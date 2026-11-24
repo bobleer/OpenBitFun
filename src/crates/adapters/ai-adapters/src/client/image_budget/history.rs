@@ -98,7 +98,7 @@ fn normalize(mime: &str, data: &str, resizable: bool) -> Result<Option<(String, 
         };
         if data.len() > MAX_IMAGE_BASE64_BYTES
             || (resizable
-                && crate::image_dimensions::inline_image_dimensions(mime, data)
+                && openbitfun_core_types::token_estimate::inline_image_dimensions(mime, data)
                     .is_some_and(|(w, h)| w.max(h) > MAX_IMAGE_EDGE))
         {
             return Err(AiProviderError::classified(
@@ -235,11 +235,10 @@ mod tests {
     #[cfg(not(feature = "vision-input"))]
     #[test]
     fn codec_free_projection_checks_the_long_edge_of_an_ordinary_image() {
-        use base64::{engine::general_purpose::STANDARD, Engine};
         // A 2,001 x 1 GIF logical screen descriptor.
-        let header = STANDARD.encode(b"GIF89a\xd1\x07\x01\x00\x00\x00\x00");
-        assert!(normalize("image/gif", &header, true).is_err());
-        assert_eq!(normalize("image/gif", &header, false).unwrap(), None);
+        let header = "R0lGODlh0QcBAAAAAA==";
+        assert!(normalize("image/gif", header, true).is_err());
+        assert_eq!(normalize("image/gif", header, false).unwrap(), None);
     }
 
     #[test]

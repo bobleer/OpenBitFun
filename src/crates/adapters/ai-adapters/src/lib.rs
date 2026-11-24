@@ -2,7 +2,6 @@
 
 pub mod client;
 pub mod diagnostics;
-mod image_dimensions;
 #[cfg(feature = "local-tokenizer")]
 pub mod local_tokenizer;
 pub mod magpie;

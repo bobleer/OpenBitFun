@@ -10,21 +10,9 @@ use image::{
 use openbitfun_core_types::tool_image_attachment::{MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_EDGE};
 use std::io::Cursor;
 
-/// Size reserved for path-only history, opaque URLs or unreadable headers.
-pub const UNKNOWN_IMAGE_DIMENSIONS: (u32, u32) = (2048, 2048);
-
-fn grid(width: u32, height: u32, edge: u32) -> u64 {
-    u64::from(width.div_ceil(edge)) * u64::from(height.div_ceil(edge))
-}
-
-/// Model-neutral estimate used before the runtime selects a provider.
-pub fn estimate_image_tokens(width: u32, height: u32) -> usize {
-    usize::try_from(50 + 200 * grid(width, height, 512)).unwrap_or(usize::MAX)
-}
-
-pub fn inline_image_dimensions(mime: &str, data: &str) -> Option<(u32, u32)> {
-    crate::image_dimensions::inline_image_dimensions(mime, data)
-}
+pub use openbitfun_core_types::token_estimate::{
+    estimate_image_tokens, inline_image_dimensions, UNKNOWN_IMAGE_DIMENSIONS,
+};
 
 pub(crate) struct ResizedInlineImage {
     pub mime_type: String,
