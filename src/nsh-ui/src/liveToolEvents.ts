@@ -1,15 +1,24 @@
 // Shared live tool projection for foreground, background and ephemeral sessions.
 
+import { basename, type ToolCallView } from "./format";
+import { appendPlanParameters, isPlanWritingTool } from "./planToolArtifact";
+import { effectiveToolInvocation, normalizeToolName, reviewProgressTool, toolInputRecord } from "./toolPresentation";
+
 export interface LiveToolItem {
   toolId: string;
   toolName: string;
   effectiveToolName?: string;
-  status: "queued" | "waiting" | "running" | "confirmation" | "completed" | "failed" | "cancelled";
+  status: "queued" | "waiting" | "running" | "confirmation" | "completed" | "failed" | "cancelled" | "rejected";
   input?: unknown;
+  planParameters?: string;
+  /** Bounded partial JSON argument stream kept while `ParamsPartial` fragments arrive. */
+  partialParams?: string;
   detail: string;
   progressMessage?: string;
   error?: string;
   durationMs?: number;
+  /** Epoch ms when the tool call first appeared, used for quiet live elapsed timers. */
+  startedAt?: number;
   /** The tool's `Completed` result payload, drawn in the expanded card. */
   result?: unknown;
   /** The text the model was given back, when the host reports it apart from `result`. */
@@ -24,6 +33,31 @@ export interface LiveToolItem {
   textOffset?: number;
 }
 
+export function liveToolToCallView(tool: LiveToolItem): ToolCallView {
+  return {
+    id: tool.toolId,
+    name: tool.effectiveToolName || tool.toolName,
+    detail: tool.progressMessage || tool.detail,
+    ...(tool.input !== undefined ? { input: tool.input } : {}),
+    ...(tool.planParameters ? { planParameters: tool.planParameters } : {}),
+    status: tool.status,
+    ...(tool.error ? { error: tool.error } : {}),
+    ...(tool.result !== undefined ? { result: tool.result } : {}),
+    ...(tool.resultForAssistant ? { resultForAssistant: tool.resultForAssistant } : {}),
+    ...(tool.durationMs !== undefined ? { durationMs: tool.durationMs } : {}),
+    ...(tool.startedAt !== undefined ? { startedAt: tool.startedAt } : {}),
+    ...(tool.genuiStream
+      ? {
+          genuiStream: {
+            source: tool.genuiStream.source,
+            format: tool.genuiStream.format,
+            ...(tool.genuiStream.title ? { title: tool.genuiStream.title } : {}),
+          },
+        }
+      : {}),
+  };
+}
+
 export interface LiveRoundMeta {
   roundId: string;
   roundIndex: number;
@@ -32,20 +66,125 @@ export interface LiveRoundMeta {
   reasoningKind?: "reasoning" | "summary";
   thinkingEnded?: boolean;
   tools: LiveToolItem[];
+  reviewTools?: ReadonlyMap<string, ToolCallView>;
   completed: boolean;
   durationMs?: number;
 }
 
+const MAX_PARTIAL_PARAM_BUFFER = 8192;
+
+const EXEC_PARTIAL_NAMES = new Set([
+  "bash", "execcommand", "runcode", "runcommand", "shell", "exec", "terminal", "writestdin",
+]);
+const FILE_PARTIAL_NAMES = new Set([
+  "read", "readfile", "write", "writefile", "createfile", "edit", "editfile",
+  "multiedit", "strreplace", "strreplaceeditor", "searchreplace", "applypatch",
+  "delete", "deletefile", "viewimage", "generateimage", "analyzeimage",
+]);
+const SEARCH_PARTIAL_NAMES = new Set(["grep", "searchfiles", "codebasesearch", "glob", "findfiles"]);
+const LS_PARTIAL_NAMES = new Set(["ls", "listdir", "listdirectory"]);
+const TASK_PARTIAL_NAMES = new Set(["task", "agentspawn", "agentfork"]);
+const SKILL_PARTIAL_NAMES = new Set(["skill", "loadskill", "useskill", "invokeskill"]);
+
+function cleanSingleLine(value: string, limit = 160): string {
+  const collapsed = value.replace(/\s+/g, " ").trim();
+  if (!collapsed) return "";
+  return collapsed.length > limit ? `${collapsed.slice(0, limit)}…` : collapsed;
+}
+
 function summarizeLiveInput(value: unknown, limit = 160): string {
   if (value === null || value === undefined) return "";
-  if (typeof value === "string") return value.length > limit ? `${value.slice(0, limit)}…` : value;
+  if (typeof value === "string") return cleanSingleLine(value, limit);
   try {
     const text = JSON.stringify(value);
     if (!text) return "";
-    return text.length > limit ? `${text.slice(0, limit)}…` : text;
+    return cleanSingleLine(text, limit);
   } catch {
     return "";
   }
+}
+
+function appendPartialParams(previous: string, fragment: string): string {
+  if (!fragment) return previous;
+  const trimmed = fragment.trimStart();
+  if (previous && trimmed.startsWith("{") && fragment.length <= MAX_PARTIAL_PARAM_BUFFER) {
+    const parsed = toolInputRecord(fragment);
+    if (Object.keys(parsed).length > 0) return fragment;
+  }
+  if (previous.length >= MAX_PARTIAL_PARAM_BUFFER) return previous;
+  return previous + fragment.slice(0, MAX_PARTIAL_PARAM_BUFFER - previous.length);
+}
+
+/** Extracts a decoded JSON string value prefix from an in-flight partial JSON buffer. */
+function pendingJsonString(buffer: string, field: string): string {
+  if (!buffer) return "";
+  const match = new RegExp(`"${field}"\\s*:\\s*"((?:\\\\(?:u[0-9a-fA-F]{4}|["\\\\/bfnrt])|[^"\\\\])*)`).exec(buffer);
+  if (!match) return "";
+  try {
+    return JSON.parse(`"${match[1]}"`) as string;
+  } catch {
+    return "";
+  }
+}
+
+function partialFieldsForTool(toolName: string): { fields: readonly string[]; basenameOnly?: boolean } {
+  const normalized = normalizeToolName(toolName);
+  if (EXEC_PARTIAL_NAMES.has(normalized)) {
+    return { fields: ["command", "cmd", "script", "shell", "description", "code"] };
+  }
+  if (FILE_PARTIAL_NAMES.has(normalized)) {
+    return {
+      fields: ["file_path", "filePath", "path", "file", "target_file", "targetFile", "image_path"],
+      basenameOnly: true,
+    };
+  }
+  if (SEARCH_PARTIAL_NAMES.has(normalized)) {
+    return { fields: ["pattern", "query", "search_pattern", "glob_pattern", "file_pattern", "regex", "text"] };
+  }
+  if (LS_PARTIAL_NAMES.has(normalized)) {
+    return { fields: ["path", "target_directory", "directory"] };
+  }
+  if (normalized === "websearch") {
+    return { fields: ["query", "search_term"] };
+  }
+  if (normalized === "webfetch") {
+    return { fields: ["url"] };
+  }
+  if (TASK_PARTIAL_NAMES.has(normalized)) {
+    return { fields: ["description", "subagent_type", "subagentType", "prompt"] };
+  }
+  if (SKILL_PARTIAL_NAMES.has(normalized)) {
+    return { fields: ["skill", "command", "skill_name", "skillName", "name"] };
+  }
+  if (normalized === "askuserquestion") {
+    return { fields: ["header", "question"] };
+  }
+  return {
+    fields: ["description", "title", "query", "path", "file_path", "url", "command", "cmd", "name", "action"],
+  };
+}
+
+/**
+ * Extracts a stable, human-readable one-line target from accumulated `ParamsPartial`
+ * JSON chunks so streaming tool cards resolve to real semantic fields instead of
+ * flashing raw JSON syntax or mid-string delta fragments.
+ */
+export function extractPartialToolDetail(toolName: string, buffer: string): string {
+  if (!buffer) return "";
+  const { fields, basenameOnly } = partialFieldsForTool(toolName);
+  const parsed = buffer.trimStart().startsWith("{") ? toolInputRecord(buffer) : {};
+  for (const field of fields) {
+    const raw =
+      typeof parsed[field] === "string" && parsed[field]
+        ? (parsed[field] as string)
+        : pendingJsonString(buffer, field);
+    if (!raw) continue;
+    const candidate = field === "prompt" ? (raw.split(/\r?\n/)[0] ?? "") : raw;
+    const cleaned = cleanSingleLine(candidate, field === "prompt" ? 80 : 160);
+    if (!cleaned) continue;
+    return basenameOnly ? basename(cleaned) : cleaned;
+  }
+  return "";
 }
 
 export function applyToolEvent<T extends LiveRoundMeta>(
@@ -75,27 +214,44 @@ export function applyToolEvent<T extends LiveRoundMeta>(
           ...(effectiveToolName ? { effectiveToolName } : {}),
           status: "running",
           detail: "",
+          startedAt: Date.now(),
           textOffset,
         };
 
+  const identity = effectiveToolInvocation(toolName, rawToolEvent.params);
+  const target = effectiveToolName ?? (identity.name !== toolName ? identity.name : existing.effectiveToolName);
   let next: LiveToolItem = {
     ...existing,
-    ...(toolName ? { toolName: effectiveToolName || toolName } : {}),
-    ...(effectiveToolName ? { effectiveToolName } : {}),
+    ...(target || toolName ? { toolName: target || toolName } : {}),
+    ...(target ? { effectiveToolName: target } : {}),
   };
 
   switch (eventType) {
     case "EarlyDetected":
     case "ParamsPartial": {
       const nextStatus = existing.status === "completed" ? "completed" : "running";
+      const fragment = typeof rawToolEvent.params === "string" ? rawToolEvent.params : "";
+      const partialParams = fragment
+        ? appendPartialParams(existing.partialParams ?? "", fragment)
+        : existing.partialParams;
+      const extractedDetail = partialParams
+        ? extractPartialToolDetail(next.effectiveToolName || next.toolName, partialParams)
+        : "";
       const nextDetail =
-        typeof rawToolEvent.params === "string" && rawToolEvent.params
+        extractedDetail ||
+        (rawToolEvent.params && typeof rawToolEvent.params === "object"
           ? summarizeLiveInput(rawToolEvent.params)
-          : next.detail;
+          : next.detail);
+      const planParameters = eventType === "ParamsPartial" && typeof rawToolEvent.params === "string"
+        && isPlanWritingTool(next.toolName) && existing.status === "running" && existing.input === undefined
+        ? appendPlanParameters(existing.planParameters ?? "", rawToolEvent.params)
+        : existing.planParameters;
       if (
         existingIdx >= 0 &&
         nextStatus === existing.status &&
         nextDetail === existing.detail &&
+        partialParams === existing.partialParams &&
+        planParameters === existing.planParameters &&
         next.toolName === existing.toolName &&
         next.effectiveToolName === existing.effectiveToolName
       ) {
@@ -105,6 +261,8 @@ export function applyToolEvent<T extends LiveRoundMeta>(
         ...next,
         status: nextStatus,
         detail: nextDetail,
+        partialParams,
+        planParameters,
       };
       break;
     }
@@ -138,8 +296,10 @@ export function applyToolEvent<T extends LiveRoundMeta>(
       next = {
         ...next,
         status: "running",
-        ...(rawToolEvent.params !== undefined
-          ? { input: rawToolEvent.params, detail: summarizeLiveInput(rawToolEvent.params) }
+        partialParams: undefined,
+        planParameters: undefined,
+        ...(identity.input !== undefined
+          ? { input: identity.input, detail: summarizeLiveInput(identity.input) }
           : {}),
       };
       break;
@@ -156,8 +316,10 @@ export function applyToolEvent<T extends LiveRoundMeta>(
       next = {
         ...next,
         status: "confirmation",
-        ...(rawToolEvent.params !== undefined
-          ? { input: rawToolEvent.params, detail: summarizeLiveInput(rawToolEvent.params) }
+        partialParams: undefined,
+        planParameters: undefined,
+        ...(identity.input !== undefined
+          ? { input: identity.input, detail: summarizeLiveInput(identity.input) }
           : {}),
       };
       break;
@@ -168,7 +330,8 @@ export function applyToolEvent<T extends LiveRoundMeta>(
     case "Cancelled":
       next = {
         ...next,
-        status: "cancelled",
+        status: eventType === "Rejected" ? "rejected" : "cancelled",
+        partialParams: undefined,
         ...(typeof rawToolEvent.reason === "string" ? { error: rawToolEvent.reason } : {}),
       };
       break;
@@ -178,6 +341,7 @@ export function applyToolEvent<T extends LiveRoundMeta>(
       next = {
         ...next,
         status: "completed",
+        partialParams: undefined,
         ...(rawToolEvent.result !== undefined ? { result: rawToolEvent.result } : {}),
         ...(typeof resultForAssistant === "string" && resultForAssistant
           ? { resultForAssistant }
@@ -192,6 +356,7 @@ export function applyToolEvent<T extends LiveRoundMeta>(
       next = {
         ...next,
         status: "failed",
+        partialParams: undefined,
         ...(typeof rawToolEvent.error === "string" ? { error: rawToolEvent.error } : {}),
         ...(typeof rawToolEvent.duration_ms === "number"
           ? { durationMs: rawToolEvent.duration_ms }
@@ -206,5 +371,14 @@ export function applyToolEvent<T extends LiveRoundMeta>(
     existingIdx >= 0
       ? round.tools.map((item, idx) => (idx === existingIdx ? next : item))
       : [...round.tools, next];
-  return { ...round, tools };
+  const wasReviewTool = round.reviewTools?.has(key) ?? false;
+  const name = next.effectiveToolName || next.toolName;
+  const sameInvocation = existingIdx >= 0 && next.input === existing.input &&
+    name === (existing.effectiveToolName || existing.toolName);
+  const isReviewTool = sameInvocation ? wasReviewTool : reviewProgressTool(name, next.input) !== null;
+  if (!isReviewTool && !wasReviewTool) return { ...round, tools };
+  const reviewTools = new Map(round.reviewTools);
+  if (isReviewTool) reviewTools.set(key, liveToolToCallView(next));
+  else reviewTools.delete(key);
+  return { ...round, tools, reviewTools: reviewTools.size ? reviewTools : undefined };
 }
