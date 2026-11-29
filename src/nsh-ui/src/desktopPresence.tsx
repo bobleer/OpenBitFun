@@ -11,8 +11,8 @@
 //   (`desktop_card_set_visible`), which the host keeps.
 // - one transparent window for the pet while `enable_agent_companion` is on,
 //   animated along the fleet's attention state (`companionStore.ts`). A press
-//   opens the main window and the Inbox. The backend's `pet.show`, `pet.hide`
-//   and `pet.resize` shell operations act on it.
+//   shows the main window. The backend's `pet.show`, `pet.hide` and
+//   `pet.resize` shell operations act on it.
 
 // `state.ts` and `sessionStatusStore.ts` import each other; the native shell
 // loads this module before the UI, so the store goes first (the order the UI uses).
@@ -341,10 +341,10 @@ function reconcilePet(actions: DesktopPresenceActions): void {
           <PetWindowContent
             pet={selectedPet()!}
             height={petHeight()}
-            onOpen={() => actions.openInbox()}
+            onOpen={() => actions.showMain()}
             onOpenSession={bubble => {
               if (actions.openSession) actions.openSession(bubble);
-              else actions.openInbox();
+              else actions.showMain();
             }}
             onHide={() => void setCompanionEnabled(false)}
             onSettings={() => actions.openPetSettings()}
@@ -409,9 +409,7 @@ export const PET_SHELL_OPERATIONS: Record<string, (args: Record<string, unknown>
 // ── Install ──────────────────────────────────────────────────────────────────
 
 export interface DesktopPresenceActions {
-  /** Shows the main window and opens the Inbox. */
-  openInbox(): void;
-  /** Shows the main window and opens a specific session or conversation from a pet bubble. */
+  /** Shows a specific session or conversation from a pet bubble. */
   openSession?(target: Pick<PetSessionBubble, "deviceId" | "workspaceId" | "sessionId" | "conversationId">): void;
   /** Shows the main window and opens Settings › Pet. */
   openPetSettings(): void;

@@ -52,9 +52,9 @@ function cloudNodeDeviceId(): string | null {
 /**
  * Re-hydrates one batch of dropped origins in a single pass. When `origins`
  * is `null` (or off fleet), the whole stream is re-read: sessions, open
- * transcript, all question prompts, all terminals, Inbox and Super Agent.
+ * transcript, all question prompts, all terminals, fleet attention and Super Agent.
  * When `origins` names specific fleet devices, the fleet navigator, prompts
- * and Inbox are each read once for the whole batch (never once per origin),
+ * and attention are each read once for the whole batch (never once per origin),
  * live turns are only cleared if the currently viewed session lives on a
  * dropped origin, and terminals/permissions/questions are scoped to those
  * origins.

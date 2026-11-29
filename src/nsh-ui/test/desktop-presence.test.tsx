@@ -219,7 +219,7 @@ test("a visible card opens its window where the store placed it and a move goes 
   await app.waitUntil(() => posts.some(post => post.action === "close" && post.id === "desktop-card-card-b"));
 });
 
-test("the pet window follows the fleet's attention and a press opens the Inbox", async () => {
+test("the pet window follows the fleet's attention and a press shows the main window", async () => {
   const state = freshState(true);
   const { host, posts } = presenceHost(state);
   const app = await open(PRESENCE, { ...DESKTOP, host: { handlers: host.handlers } });
@@ -230,11 +230,11 @@ test("the pet window follows the fleet's attention and a press opens the Inbox",
     host.calls.some(call => call.command === "load_agent_companion_pet_spritesheet"));
   // Nothing waits and nothing runs: the pet rests and never pops a status helper on hover.
   await app.waitFor("id:pet-bitblob-idle");
-  await app.hover("label:pet-open-inbox");
+  await app.hover("label:pet-show-main");
   await app.wait(800);
   expect(app.shows("text:Idle")).toBe(false);
 
-  // A job on another device needs you: the Inbox's first group wakes the pet.
+  // A job on another device needs you: the first attention group wakes the pet.
   state.attention = {
     revision: 2,
     groups: [{ id: "needs_you", items: [{ itemId: "p1", kind: "permission", source: { deviceId: "dev-b" }, title: "run_command" }] }],
@@ -252,8 +252,8 @@ test("the pet window follows the fleet's attention and a press opens the Inbox",
   await app.host.send("openbitfun.obpFrames", [eventFrame("fleet://attention-changed", { revision: 3 })]);
   await app.waitFor("id:pet-bitblob-failed");
 
-  await app.press("label:pet-open-inbox");
-  await app.waitUntil(() => posts.some(post => post.action === "openInbox"));
+  await app.press("label:pet-show-main");
+  await app.waitUntil(() => posts.some(post => post.action === "showMain"));
 });
 
 test("turning the pet off elsewhere closes its window", async () => {
@@ -274,10 +274,10 @@ test("right-clicking the Windows pet can hide it", async () => {
   const { host, posts } = presenceHost(state);
   const app = await open(PRESENCE, { ...DESKTOP, platform: "windows", host: { handlers: host.handlers } });
 
-  await app.waitFor("label:pet-open-inbox");
-  await app.press("label:pet-open-inbox");
-  await app.waitUntil(() => posts.some(post => post.action === "openInbox"));
-  await app.rightClick("label:pet-open-inbox");
+  await app.waitFor("label:pet-show-main");
+  await app.press("label:pet-show-main");
+  await app.waitUntil(() => posts.some(post => post.action === "showMain"));
+  await app.rightClick("label:pet-show-main");
   await app.chooseMenuItem("Hide desktop avatar");
 
   await app.waitUntil(() => posts.some(post => post.action === "close" && post.id === "openbitfun-pet"));
@@ -392,7 +392,7 @@ test("the native desktop announces the pet operations, answers them, and Setting
   // The pet menu opens Settings › Pet from any scene.
   await app.waitUntil(() => app.window("openbitfun-pet").state() !== null);
   expect(app.shows("label:pet-enabled")).toBe(false);
-  await app.rightClick("label:pet-open-inbox");
+  await app.rightClick("label:pet-show-main");
   await app.chooseMenuItem("Desktop avatar settings…");
   await app.waitFor("label:pet-enabled");
 
@@ -519,7 +519,7 @@ test("the pet displays at most two session bubbles at once, scrolls to reveal mo
   const longTitleLayout = app.layout("id:pet-bubble-title-s-unread-1");
   const titleLayout = app.layout("id:pet-bubble-title-s-run");
   const indicatorLayout = app.layout("id:pet-bubble-indicator-s-run");
-  const petLayout = app.layout("label:pet-open-inbox");
+  const petLayout = app.layout("label:pet-show-main");
   expect(listLayout).not.toBeNull();
   expect(bubbleLayout).not.toBeNull();
   expect(longBubbleLayout).not.toBeNull();
@@ -666,7 +666,7 @@ test("the pet displays at most two session bubbles at once, scrolls to reveal mo
   // A single visible bubble keeps the compact height and stays vertically centered against the pet.
   const singleBubbleLayout = app.layout("id:pet-bubble-s-run");
   const singleListLayout = app.layout("id:pet-session-bubbles");
-  const singlePetLayout = app.layout("label:pet-open-inbox");
+  const singlePetLayout = app.layout("label:pet-show-main");
   expect(singleBubbleLayout).not.toBeNull();
   expect(singleListLayout).not.toBeNull();
   expect(singlePetLayout).not.toBeNull();

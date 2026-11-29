@@ -8,7 +8,7 @@ test("the scene fragment keeps the loader's own parameters", () => {
   expect(addressForScene("https://x.test/app/?d=1#file=app.1.js", "settings")).toBe(
     "https://x.test/app/?d=1#file=app.1.js&scene=settings",
   );
-  expect(addressForScene("https://x.test/app/#file=a.js&scene=inbox", "library")).toBe(
+  expect(addressForScene("https://x.test/app/#file=a.js&scene=sessions", "library")).toBe(
     "https://x.test/app/#file=a.js&scene=library",
   );
   expect(addressForScene("https://x.test/app/", "sessions")).toBe("https://x.test/app/#scene=sessions");

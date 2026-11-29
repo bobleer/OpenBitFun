@@ -46,21 +46,19 @@ switcher in the main flow.
   workspace, terminal, SSH connections, settings, the jobs this computer sent, rename,
   copy id, remove, and the update a stale device needs). The app opens on the session
   view (`landingScene()` in `state.ts`); a phone opens on its Sessions tab, the same
-  tree with touch-sized rows (`scenes/SessionListScene.tsx`; tabs Sessions, Inbox,
+  tree with touch-sized rows (`scenes/SessionListScene.tsx`; tabs Sessions and
   Library).
 - **Super Agent gate** (`src/productGates.ts`, `superAgentUi()`, off by owner
   decision): hides every Super Agent entry without deleting it (the sidebar row and
   history, the `openbitfun` scene, its phone tab and ⌘N meaning, the ⌘K command,
-  Account › Super Agent, the per-device `superagent.*` switches, conversation items in
-  the Inbox, "Started by Super Agent"), and
+  Account › Super Agent, the per-device `superagent.*` switches, attention entries
+  from conversations, "Started by Super Agent"), and
   `superagentStore.ts` sends no `superagent_*` command while it is off. Setting
   `SUPER_AGENT_UI_DEFAULT` to `true` restores the surface below; suites that cover it
   open `test/fixtures/*SuperAgent.tsx` (or import `test/fixtures/superAgentOn.ts`).
 - **OpenBitFun** (`openbitfun`; `scenes/OpenBitFunScene.tsx`, gated): the
   account's cloud superagent. One input box, the conversation, and live job cards where
   the model dispatched work; no device picker, mode or model chip.
-- **Inbox** (`inbox`, and the ⌘I sheet; `scenes/InboxScene.tsx`): everything that waits
-  on the user from every device, answered in place.
 - **Session tree**: the All sessions and device pages are retired. `all-sessions` is the
   phone's Sessions tab (`scenes/SessionListScene.tsx`); on a wide window it, `devices`
   and `device` open the sidebar instead, and a device badge (`showDevice`) unfolds that
@@ -100,7 +98,7 @@ switcher in the main flow.
   raw sizes, radii or off-scale gaps, and no new color tokens.
 - `src/ui/fleet.tsx` is the only place a state takes a color: `StateMark`, `StateLabel`,
   `stateColor` / `stateWord` over `MarkState`, `DeviceBadge` (exceptions `offline`,
-  `update_required` only), `InboxCountPill`, `PhoneTabBar`. Screens compose these atoms and
+  `update_required` only), `PhoneTabBar`. Screens compose these atoms and
   never pick a state color; the backend owns every state and the atoms derive nothing.
   `ui/jobs.tsx` (`jobMarkState`) and `ui/attention.tsx` map onto this vocabulary.
 - Fleet stores keep backend answers and never sort, merge or count: `fleetStore.ts`
@@ -205,16 +203,14 @@ switcher in the main flow.
   `cursor`); they never parse persisted turn records, re-order or filter items.
   `agentEvents.ts` replaces a live turn with its record only when a view read
   reports that turn `settled`; a host without the view gets `transcriptNotice`.
-- `src/attentionStore.ts` + `src/ui/attention.tsx` + `src/scenes/InboxScene.tsx`: the
-  Inbox and every prompt answered in place. The store keeps `fleet_attention`
-  (groups, order, badge) as the entry answers it; an entry without it falls back to
-  `fleet_prompts` as one "Needs you" group with the navigator's `waiting` total as the
-  badge. `answerPrompt` sends to the device that asked (`respond_permission` /
+- `src/attentionStore.ts` + `src/ui/attention.tsx`: fleet attention state
+  (`fleet_attention`, driving the desktop companion pet) and every prompt answered
+  in place. `answerPrompt` sends to the device that asked (`respond_permission` /
   `submit_user_answers`, or `dispatch_target_answer {jobId, requestId, reply}` for a
   Detached Dispatch prompt), holds answers while the connection is down and re-checks
   the prompt's `revision` before sending them. `PromptAttention` is the one prompt
-  component: the Inbox, a job card (`placement="card"`) and the session composer draw
-  it. Tests: `test/inbox.test.tsx`, `test/session-view.test.tsx`.
+  component: job cards (`placement="card"`) and the session composer (`placement="composer"`)
+  draw it. Tests: `test/prompt-attention.test.tsx`, `test/session-view.test.tsx`.
 - `src/usageStore.ts`: the usage dashboard reads the selected period from
   `get_token_usage_statistics` and the fixed six-month grid from
   `get_token_usage_activity`. Both reads use the same IANA zone and device. A range
@@ -245,7 +241,7 @@ switcher in the main flow.
   It is read once at launch, not when the settings page opens.
 - `src/state.ts`: signals and loaders. NSH components run once, so state lives in
   signals, not in component state. It owns the `SceneId` routes (`openbitfun`,
-  `inbox`, `sessions`, `all-sessions` (the phone's session list), `library`,
+  `sessions`, `all-sessions` (the phone's session list), `library`,
   `settings`, and the tools `files` / `git` / `terminal` / `browser`; the older ids
   `home`, `assistants`, `agents`, `skills`, `routines`, `spaces`, `devices` and `device`
   resolve onto them in `navigateScene`), `libraryTab`, `revealedDevice` with
@@ -263,19 +259,18 @@ switcher in the main flow.
   proof a persisted session is not empty, and a row without a count counts as
   started.
 - `App.tsx`: the shell (visual spec §4.2, wave 15). Desktop: a sidebar (264 wide on
-  wide windows, 240 on medium ones, an overlay drawer at 720–959) holding OpenBitFun
-  (✎ new conversation), Inbox (the backend's count as a pill), Search (⌘K), the
-  conversation history (`ConversationHistory` from `ui/jobs.tsx`) over the device tree,
-  then Library and the account row (menu: Settings, update, About, sign in/out); the canvas
+  wide windows, 240 on medium ones, an overlay drawer at 720–959) holding Search (⌘K),
+  Library, and the device tree, with the account row below (menu: Settings, update,
+  About, sign in/out); the canvas
   is inset 8 with radius 12 and a 44 title bar carrying nothing scene-specific. Phone
   (< 720): a 48 top bar (☰ history drawer | title | avatar on OpenBitFun), the scene,
-  and a 56 tab bar (`PhoneTabBar` in `ui/fleet.tsx`) on OpenBitFun / Inbox / All
-  sessions / Library; a session draws its own header instead. Sessions open from the
-  device tree (the sidebar, the phone's Sessions tab), Inbox, job cards and ⌘K. The inspector (`AuxPane`) has text tabs Changes / Files /
+  and a 56 tab bar (`PhoneTabBar` in `ui/fleet.tsx`) on Sessions / Library (plus
+  OpenBitFun when that gate is on); a session draws its own header instead. Sessions open from the
+  device tree (the sidebar, the phone's Sessions tab), job cards and ⌘K. The inspector (`AuxPane`) has text tabs Changes / Files /
   Terminal / Browser and an Expand control to the full-width tool. One quiet line at the top
   of the canvas states a failed connection or a non-fleet entry reached from a
   browser or phone.
-  `⌘N` new conversation, `⌘I` the Inbox sheet. Tests reach sessions through
+  `⌘N` new session (or new conversation when Super Agent is on). Tests reach sessions through
   `openSession` / `showAllSessions` / `showDevices` / `openToolScene` in `test/support.ts`.
 - `src/ui/icons.tsx`: native `<Canvas>` + `Path2D` crisp 1.6 px vector icon library
   (`Icon`) and 5-variant expressive companion faces (`BotCharacter`: `"grok"`,

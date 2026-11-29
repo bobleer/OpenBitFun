@@ -1,10 +1,10 @@
 // The phone layout (visual spec §2.2, §3 PhoneTabBar, §4.2): under 720 px there
 // is no sidebar; a 48 top bar and a tab bar take its place. With the Super Agent
 // UI gated off (the default, `src/productGates.ts`) the tabs are Sessions (the
-// account's device → workspace → session tree, the phone's first screen),
-// Inbox and Library, and the avatar opens Settings; with it on they are
-// OpenBitFun, Inbox, All sessions and Library, and ☰ opens the conversation
-// history. A session (a pushed page) draws without the tab bar.
+// account's device → workspace → session tree, the phone's first screen) and
+// Library, and the avatar opens Settings; with it on they are OpenBitFun,
+// Sessions and Library, and ☰ opens the conversation history. A session (a
+// pushed page) draws without the tab bar.
 
 import { expect, open, test } from "nsh/test";
 import { createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow } from "./support";
@@ -39,20 +39,20 @@ function host() {
   });
 }
 
-test("a phone opens on Sessions, the device tree, with Inbox and Library as the other tabs", async () => {
+test("a phone opens on Sessions, the device tree, with Library as the other tab", async () => {
   const entry = host();
   const app = await open("./fixtures/obpApp.tsx", { ...PHONE, host: { handlers: entry.handlers } });
   await app.waitFor("phone-tab-bar");
-  for (const tab of ["all-sessions", "inbox", "library"]) {
+  for (const tab of ["all-sessions", "library"]) {
     expect([tab, app.shows(`phone-tab-${tab}`)]).toEqual([tab, true]);
   }
+  expect(app.shows("phone-tab-inbox")).toBe(false);
   expect(app.shows("phone-tab-openbitfun")).toBe(false);
   expect(app.shows("phone-history")).toBe(false);
   // The first screen is the tree: this device, its workspace, then its sessions.
   await app.waitFor("label:session-list-scene");
   await app.waitFor("NSH skeleton");
   expect(app.texts().some(text => text.includes("Super Agent"))).toBe(false);
-  await app.waitFor("inbox-count-2");
   // The avatar on the first screen opens Settings, a pushed page without the tab bar.
   await app.press("phone-account");
   await app.waitFor("text:Preferences");
@@ -61,25 +61,24 @@ test("a phone opens on Sessions, the device tree, with Inbox and Library as the 
   await app.waitFor("phone-tab-bar");
 });
 
-test("with Super Agent on, a phone gets its four tabs and the top bar instead of the sidebar", async () => {
+test("with Super Agent on, a phone gets its three tabs and the top bar instead of the sidebar", async () => {
   const entry = host();
   const app = await open(APP_SUPER_AGENT, { ...PHONE, host: { handlers: entry.handlers } });
   await app.waitFor("phone-tab-bar");
-  for (const tab of ["openbitfun", "inbox", "all-sessions", "library"]) {
+  for (const tab of ["openbitfun", "all-sessions", "library"]) {
     expect([tab, app.shows(`phone-tab-${tab}`)]).toEqual([tab, true]);
   }
+  expect(app.shows("phone-tab-inbox")).toBe(false);
   expect(app.shows("nav-all-sessions")).toBe(false);
   expect(app.shows("phone-top-bar")).toBe(true);
-  // The Inbox tab shows the count the backend projects (navigator totals here).
-  await app.waitFor("inbox-count-2");
 
   // Tabs switch destinations and the top bar names them.
   await app.press("phone-tab-library");
   await app.waitFor("library-tab-assistants");
   await app.press("phone-tab-all-sessions");
   await app.waitFor("label:session-list-scene");
-  await app.press("phone-tab-inbox");
-  await app.waitUntil(() => app.texts().includes("Inbox"));
+  await app.press("phone-tab-openbitfun");
+  await app.waitUntil(() => app.texts().includes("Super Agent"));
 });
 
 test("with Super Agent on, ☰ opens the conversation history as a drawer, and the avatar opens Settings", async () => {

@@ -210,7 +210,7 @@ export function PetSprite(props: PetSpriteProps) {
 export interface PetWindowContentProps {
   pet: CompanionPet;
   height: number;
-  /** A press on the pet: the main window and the Inbox. */
+  /** A press on the pet: shows the main window. */
   onOpen: () => void;
   /** A press on a session bubble: the main window opened straight to that session. */
   onOpenSession?: (bubble: PetSessionBubble) => void;
@@ -313,7 +313,7 @@ function PetSessionBubbleCard(props: {
  * pet, vertically centered against the pet on a transparent ground. At most
  * `MAX_PET_BUBBLES` (2) bubbles are visible at once; when more than 2 sessions
  * are active/unread, mouse-wheel/trackpad scrolling reveals the rest. The pet
- * drags the window, opens the Inbox on press, and carries its own context menu;
+ * drags the window, shows the main window on press, and carries its own context menu;
  * each bubble opens its session on press and offers Close / Close all on
  * right-click.
  */
@@ -416,7 +416,7 @@ export function PetWindowContent(props: PetWindowContentProps) {
       <View
         desktop={{ windowDrag: true }}
         role="button"
-        accessibilityLabel="pet-open-inbox"
+        accessibilityLabel="pet-show-main"
         hitSlop={touchSlop(props.height)}
         onPress={() => props.onOpen()}
         onWheel={handlePetWheel}
@@ -426,7 +426,7 @@ export function PetWindowContent(props: PetWindowContentProps) {
         onContextMenu={event =>
           void Menu.popup(
             [
-              { label: tr("pet.openInbox"), onSelect: () => props.onOpen() },
+              { label: tr("shell.tray.show"), onSelect: () => props.onOpen() },
               ...(bubbles().length > 0
                 ? [{ label: tr("pet.bubble.closeAll"), onSelect: () => dismissAllPetBubbles() }]
                 : []),

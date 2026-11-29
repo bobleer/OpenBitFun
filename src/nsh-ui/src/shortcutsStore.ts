@@ -22,7 +22,6 @@ export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = [
   { id: "search.global", keystroke: "mod+k", labelKey: "shortcuts.action.search" },
   // wave23-E: ⌘N starts a session while the Super Agent UI is gated off (`productGates.ts`).
   { id: "chat.newSession", keystroke: "mod+n", labelKey: superAgentUi() ? "shortcuts.action.newConversation" : "nav.newSession" },
-  { id: "inbox.toggle", keystroke: "mod+i", labelKey: "shortcuts.action.inbox" },
   { id: "panel.toggleLeft", keystroke: "mod+b", labelKey: "shortcuts.action.sidebar" },
   { id: "panel.toggleRight", keystroke: "mod+j", labelKey: "shortcuts.action.sidePane" },
   { id: "scene.openSettings", keystroke: "mod+,", labelKey: "shortcuts.action.settings" },

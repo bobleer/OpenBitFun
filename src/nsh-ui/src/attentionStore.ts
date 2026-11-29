@@ -1,11 +1,6 @@
-// The Inbox: everything that waits on you, from every device (visual spec §4.4,
-// ux-redesign §3.4 and §7), and the one place a prompt is answered from.
-//
-// Display only. The backend groups and orders the items and counts the badge
-// (`fleet_attention`); this store keeps its latest answer. A backend without
-// the fleet layer has no `fleet_attention`; the session view still shows its
-// own prompts (`permissionStore`, `userQuestionStore`), answered through the
-// same `answerPrompt`.
+// Fleet attention projection (`fleet_attention`) and prompt answering
+// (`answerPrompt`), shared by the session composer, job cards, and desktop
+// companion pet.
 //
 // Answering routes to the device whose runtime asked: `respond_permission` /
 // `submit_user_answers` with `target = deviceId`, or `dispatch_target_answer`
@@ -18,7 +13,7 @@
 import { computed, effect, signal, untracked } from "nsh";
 import { errorMessageOf } from "./backendConnection";
 import { connectionState, fleetActive, invokeCommand, invokeRawCommand, listenEvent } from "./bridge";
-import { fleetDeviceById, fleetPromptList, fleetTotals, refreshFleetPrompts } from "./fleetStore";
+import { fleetDeviceById, fleetPromptList, refreshFleetPrompts } from "./fleetStore";
 import {
   FLEET_ENTRY_LOST,
   fleetErrorKind,
@@ -73,23 +68,13 @@ export interface AttentionGroup {
 export interface AttentionView {
   revision: number;
   groups: AttentionGroup[];
-  /** The needs-you count the sidebar pill and the phone tab badge draw. */
   badge: number;
 }
 
 /** The latest `fleet_attention` answer; `null` before the first read. */
 export const attentionView = signal<AttentionView | null>(null);
-/** Why the last read failed; `""` otherwise. */
-export const attentionError = signal("");
 
-/** The ⌘I sheet (UI-A mounts `InboxSheet` and binds the shortcut). */
-export const inboxSheetOpen = signal(false);
-
-export function toggleInboxSheet(open?: boolean): void {
-  inboxSheetOpen.set(open ?? !inboxSheetOpen());
-}
-
-/** The groups the Inbox draws, directly from `fleet_attention`. */
+/** The fleet attention groups projected by `fleet_attention`. */
 export const attentionGroups = computed<AttentionGroup[]>(() => {
   const view = attentionView();
   if (!view) return [];
@@ -100,13 +85,6 @@ export const attentionGroups = computed<AttentionGroup[]>(() => {
       .filter(group => group.items.length > 0);
   }
   return view.groups;
-});
-
-/** The needs-you count from the backend (sidebar pill, phone tab badge). */
-export const inboxBadge = computed<number>(() => {
-  const view = attentionView();
-  if (view) return Math.max(0, view.badge | 0);
-  return fleetTotals()?.waiting ?? 0;
 });
 
 // ── Reads ────────────────────────────────────────────────────────────────────
@@ -122,10 +100,9 @@ async function readAttention(): Promise<void> {
     groups: answer.groups.map(group => ({ id: group.id, items: Array.isArray(group.items) ? group.items : [] })),
     badge: typeof answer.badge === "number" ? answer.badge : 0,
   });
-  attentionError.set("");
 }
 
-/** Reads the Inbox once more (one read in flight; a change during it reads again). */
+/** Reads `fleet_attention` once more (one read in flight; a change during it reads again). */
 export async function refreshAttention(): Promise<void> {
   if (!fleetActive()) return;
   if (inFlight) {
@@ -139,8 +116,7 @@ export async function refreshAttention(): Promise<void> {
         try {
           await readAttention();
         } catch (error) {
-          attentionError.set(errorMessageOf(error));
-          console.warn(`Inbox read failed: ${errorMessageOf(error)}`);
+          console.warn(`Fleet attention read failed: ${errorMessageOf(error)}`);
         }
       } while (again && fleetActive());
     } finally {
@@ -150,21 +126,9 @@ export async function refreshAttention(): Promise<void> {
   return inFlight;
 }
 
-/** Marks the Done and Failed items read (`fleet_attention_mark_read`). */
-export async function markAllAttentionRead(): Promise<void> {
-  const view = attentionView();
-  if (!view) return;
-  try {
-    await invokeCommand<unknown>("fleet_attention_mark_read", { revision: view.revision });
-  } catch (error) {
-    attentionError.set(errorMessageOf(error));
-  }
-  void refreshAttention();
-}
-
 let started = false;
 
-/** Follows the Inbox once per app: the first read, then a read on every change event. */
+/** Follows fleet attention once per app: the first read, then a read on every change event. */
 export function startAttentionStore(): void {
   if (started) return;
   started = true;
@@ -414,6 +378,4 @@ export function resetAttentionForTests(): void {
   held.clear();
   promptStatuses.set({});
   attentionView.set(null);
-  attentionError.set("");
-  inboxSheetOpen.set(false);
 }
