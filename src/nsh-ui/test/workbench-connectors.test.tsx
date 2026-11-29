@@ -884,6 +884,13 @@ test("distributed fleet_bots view shows cross-device hosts, binds with host pick
   expect(app.shows("text:On OldBox · Offline")).toBe(true);
   expect(app.shows("text:Not connected")).toBe(true);
 
+  // The overflow menu sits to the left of the pill button so pill buttons align in one right-edge column.
+  const connectBox = app.layout("channel-toggle-telegram")!;
+  const pauseBox = app.layout("channel-stop-weixin")!;
+  const menuBox = app.layout("channel-menu-weixin")!;
+  expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(pauseBox.x);
+  expect(Math.abs((pauseBox.x + pauseBox.width) - (connectBox.x + connectBox.width))).toBeLessThanOrEqual(1);
+
   // Connect Telegram while WeChat stays active on Ubuntu (multiple channels coexist).
   await app.press("channel-toggle-telegram");
   await app.waitFor("connector-host-select-telegram");
