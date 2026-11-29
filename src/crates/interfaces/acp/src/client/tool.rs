@@ -2,12 +2,13 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use openbitfun_agent_tools::{
-    acp_external_agent_tool_input_schema, build_acp_external_agent_tool_definition,
-    build_acp_external_agent_tool_name, build_acp_external_agent_tool_result,
-    render_acp_external_agent_rejected_message, render_acp_external_agent_result_for_assistant,
-    render_acp_external_agent_result_message, render_acp_external_agent_use_message,
-    validate_acp_external_agent_tool_input, AcpExternalAgentToolDefinition,
-    AcpExternalAgentToolDefinitionInput, ToolResult, ValidationResult,
+    acp_external_agent_tool_input_schema, acp_external_agent_tool_output_schema,
+    build_acp_external_agent_tool_definition, build_acp_external_agent_tool_name,
+    build_acp_external_agent_tool_result, render_acp_external_agent_rejected_message,
+    render_acp_external_agent_result_for_assistant, render_acp_external_agent_result_message,
+    render_acp_external_agent_use_message, validate_acp_external_agent_tool_input,
+    AcpExternalAgentToolDefinition, AcpExternalAgentToolDefinitionInput, ToolResult,
+    ValidationResult,
 };
 use openbitfun_core::agentic::tools::framework::{Tool, ToolRenderOptions, ToolUseContext};
 use openbitfun_core::util::errors::{OpenBitFunError, OpenBitFunResult};
@@ -74,6 +75,10 @@ impl Tool for AcpAgentTool {
 
     fn input_schema(&self) -> Value {
         acp_external_agent_tool_input_schema()
+    }
+
+    fn output_schema(&self) -> Value {
+        acp_external_agent_tool_output_schema()
     }
 
     fn user_facing_name(&self) -> String {

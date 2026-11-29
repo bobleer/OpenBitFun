@@ -1413,6 +1413,10 @@ impl Default for ModelRoutingConfig {
     }
 }
 
+fn default_ai_tool_presentation_mode() -> ToolPresentationMode {
+    ToolPresentationMode::Ptc
+}
+
 /// AI configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -1426,7 +1430,7 @@ pub struct AIConfig {
 
     /// Tool presentation used by sessions created after this setting changes.
     /// Existing sessions retain their persisted presentation mode.
-    #[serde(default)]
+    #[serde(default = "default_ai_tool_presentation_mode")]
     pub tool_presentation_mode: ToolPresentationMode,
 
     #[serde(default)]
@@ -2515,7 +2519,7 @@ impl Default for AIConfig {
             decision_model: DecisionModelConfig::default(),
             model_pools: crate::model_pool::ModelPoolDocument::default(),
             models: vec![],
-            tool_presentation_mode: ToolPresentationMode::default(),
+            tool_presentation_mode: default_ai_tool_presentation_mode(),
             task_models: TaskModelsConfig::default(),
             btw: crate::btw::default_btw_config(),
             default_models: DefaultModelsConfig::default(),
@@ -4024,17 +4028,31 @@ mod tests {
     }
 
     #[test]
-    fn ai_tool_presentation_defaults_to_native_and_round_trips_ptc() {
-        let legacy: super::AIConfig = serde_json::from_value(serde_json::json!({
+    fn ai_tool_presentation_defaults_to_ptc_and_round_trips_native() {
+        let default_cfg: super::AIConfig = serde_json::from_value(serde_json::json!({
             "models": []
         }))
         .expect("AI config without tool presentation should deserialize");
         assert_eq!(
-            legacy.tool_presentation_mode,
+            default_cfg.tool_presentation_mode,
+            openbitfun_core_types::ToolPresentationMode::Ptc
+        );
+        assert_eq!(
+            serde_json::to_value(&default_cfg).unwrap()["tool_presentation_mode"],
+            "ptc"
+        );
+
+        let native: super::AIConfig = serde_json::from_value(serde_json::json!({
+            "models": [],
+            "tool_presentation_mode": "native"
+        }))
+        .expect("Native AI config should deserialize");
+        assert_eq!(
+            native.tool_presentation_mode,
             openbitfun_core_types::ToolPresentationMode::Native
         );
         assert_eq!(
-            serde_json::to_value(&legacy).unwrap()["tool_presentation_mode"],
+            serde_json::to_value(&native).unwrap()["tool_presentation_mode"],
             "native"
         );
 

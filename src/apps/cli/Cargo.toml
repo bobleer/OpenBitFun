@@ -42,6 +42,7 @@ openbitfun-core = { path = "../../crates/assembly/core", features = [
     "external-sources",
     "file-watch",
     "plugin-runtime",
+    "ptc-runtime",
     "opencode-plugin-host",
     "ssh-remote",
     "dispatch-store",

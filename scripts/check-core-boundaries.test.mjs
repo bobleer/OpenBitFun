@@ -1921,6 +1921,7 @@ const CLI_REVIEWED_CORE_FEATURES = [
   'remote-connect',
   'file-watch',
   'plugin-runtime',
+  'ptc-runtime',
   'opencode-plugin-host',
   'dispatch-store',
 ];
