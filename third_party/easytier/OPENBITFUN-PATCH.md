@@ -183,22 +183,29 @@ network namespaces).
     addresses together, letting NAT-hairpin or cross-network endpoints win
     between two devices on the same network.
 
-14. **Bypass proxy fake-IP TUN (`198.18.0.0/15`) for STUN and P2P UDP**
+14. **Bypass proxy fake-IP TUN (`198.18.0.0/15`) for STUN and P2P UDP while keeping fake-IP manual relays routable**
     (`easytier-core/src/socket/mod.rs`, `instance/config.rs`,
-    `connectivity/stun/client.rs`, `easytier/src/common/network.rs`,
-    `easytier/src/socket/udp.rs`, `easytier/src/tunnel/common.rs`).
+    `connectivity/manual/mod.rs`, `connectivity/stun/client.rs`,
+    `easytier/src/common/network.rs`, `easytier/src/socket/udp.rs`,
+    `easytier/src/tunnel/common.rs`).
     Excludes `198.18.0.0/15` (Clash/Mihomo fake-IP TUN) from local interface
     collection (including the `local_ipv4()` fallback) and STUN DNS resolution;
     when `flags.bind_device` is enabled and the OS IPv4 default route lands on
     `198.18.0.0/15`, wildcard IPv4 sockets for `StunProbe`, `HolePunchControl`,
     `HolePunchCandidate`, and `DirectConnect` bind to the underlying physical
     default-route interface (macOS `sysctl` `NET_RT_DUMP`, Linux `/proc/net/route`,
-    Windows `GetIpForwardTable`), with automatic fallback if binding fails. Also
-    downgrades the macOS `bind device` log in `tunnel/common.rs` from `warn` to
-    `debug`. Why: with Clash/Mihomo TUN active, upstream bound direct-connect
-    sockets to `198.18.0.0` (`utun`) and routed STUN/UDP hole punching through
-    overseas proxy nodes, creating 400 ms+ double-proxied P2P tunnels instead of
-    ~27 ms direct links.
+    Windows `GetIpForwardTable`), with automatic fallback if binding fails. For
+    manual connectors (`collect_bind_addrs` and `connect_resolved`), when a
+    relay hostname resolves to a local proxy fake-IP (`198.18.0.0/15`), skips
+    physical interface binding and clears `bypass_proxy_tun` so the OS routes
+    the fake-IP into the proxy TUN instead of black-holing it on physical NICs.
+    Also downgrades the macOS `bind device` log in `tunnel/common.rs` from
+    `warn` to `debug`. Why: with Clash/Mihomo TUN active, upstream bound
+    direct-connect sockets to `198.18.0.0` (`utun`) and routed STUN/UDP hole
+    punching through overseas proxy nodes, creating 400 ms+ double-proxied P2P
+    tunnels instead of ~27 ms direct links; conversely, forcing physical NIC
+    binding for a fake-IP relay destination prevented `wss://` relay reconnects
+    from entering the proxy TUN.
 
 15. **Same-subnet LAN upgrade pass and UDP hole-punch head start**
     (`connectivity/direct/mod.rs`, `connectivity/hole_punch/udp/connector.rs`,

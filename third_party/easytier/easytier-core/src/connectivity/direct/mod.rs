@@ -43,7 +43,7 @@ use crate::{
         rpc_types::{self, controller::BaseController},
     },
     socket::{
-        IpVersion, SocketContext,
+        IpVersion, SocketContext, is_proxy_fake_ipv4,
         tcp::{TcpBindOptions, TcpSocketPurpose},
         udp::{
             PreferredIpv6Source, UdpBindOptions, VirtualUdpSocket, VirtualUdpSocketFactory,
@@ -1397,13 +1397,6 @@ fn is_public_ipv4(ip: Ipv4Addr) -> bool {
         && !ip.is_unspecified()
 }
 
-/// OpenBitFun: RFC 2544 benchmarking range (`198.18.0.0/15`), commonly bound by
-/// local proxy TUN interfaces (fake-IP), never a LAN destination.
-fn is_benchmark_fake_ipv4(ip: Ipv4Addr) -> bool {
-    let [a, b, ..] = ip.octets();
-    a == 198 && (b & 0xfe) == 18
-}
-
 /// OpenBitFun: whether a direct-connect target belongs to the local network
 /// (private/link-local/loopback IPv4, same `/24` as a non-private local IPv4
 /// interface, link-local/ULA/loopback IPv6, or same `/64` as a local IPv6
@@ -1411,7 +1404,7 @@ fn is_benchmark_fake_ipv4(ip: Ipv4Addr) -> bool {
 fn is_lan_direct_ip(ip: IpAddr, local: Option<&ManualInterfaceAddrs>) -> bool {
     match ip {
         IpAddr::V4(v4) => {
-            if is_benchmark_fake_ipv4(v4) {
+            if is_proxy_fake_ipv4(v4) {
                 return false;
             }
             if v4.is_private() || v4.is_link_local() || v4.is_loopback() {
@@ -1419,7 +1412,7 @@ fn is_lan_direct_ip(ip: IpAddr, local: Option<&ManualInterfaceAddrs>) -> bool {
             }
             local.is_some_and(|addrs| {
                 addrs.interface_ipv4s.iter().any(|local_v4| {
-                    !is_benchmark_fake_ipv4(*local_v4)
+                    !is_proxy_fake_ipv4(*local_v4)
                         && !local_v4.is_private()
                         && !local_v4.is_loopback()
                         && local_v4.octets()[..3] == v4.octets()[..3]
@@ -1450,7 +1443,7 @@ fn is_lan_direct_ip(ip: IpAddr, local: Option<&ManualInterfaceAddrs>) -> bool {
 fn is_same_subnet_lan_ip(ip: IpAddr, local: Option<&ManualInterfaceAddrs>) -> bool {
     match ip {
         IpAddr::V4(v4) => {
-            if is_benchmark_fake_ipv4(v4) {
+            if is_proxy_fake_ipv4(v4) {
                 return false;
             }
             if v4.is_link_local() || v4.is_loopback() {
@@ -1458,7 +1451,7 @@ fn is_same_subnet_lan_ip(ip: IpAddr, local: Option<&ManualInterfaceAddrs>) -> bo
             }
             local.is_some_and(|addrs| {
                 addrs.interface_ipv4s.iter().any(|local_v4| {
-                    !is_benchmark_fake_ipv4(*local_v4)
+                    !is_proxy_fake_ipv4(*local_v4)
                         && !local_v4.is_loopback()
                         && local_v4.octets()[..3] == v4.octets()[..3]
                 })

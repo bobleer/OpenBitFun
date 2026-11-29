@@ -29,7 +29,7 @@ use crate::{
     peers::{PeerConnectionOrigin, peer_manager::PeerManagerCore},
     proto::common::TunnelInfo,
     socket::{
-        IpVersion, SocketContext,
+        IpVersion, SocketContext, is_proxy_fake_ip,
         tcp::{TcpBindOptions, TcpSocketPurpose, VirtualTcpSocketFactory},
         udp::{UdpBindOptions, VirtualUdpSocketFactory},
     },
@@ -905,12 +905,23 @@ pub(crate) async fn connect_resolved<H>(
     transport: ManualTransport,
     remote_addr: SocketAddr,
     bind_addrs: Vec<SocketAddr>,
-    tcp_bind: TcpBindOptions,
-    udp_bind: UdpBindOptions,
+    mut tcp_bind: TcpBindOptions,
+    mut udp_bind: UdpBindOptions,
 ) -> anyhow::Result<ConnectedTransport<<H as VirtualTcpSocketFactory>::Socket>>
 where
     H: ManualConnectorHost,
 {
+    // OpenBitFun: if a manual peer hostname resolves to a local proxy fake-IP
+    // (`198.18.0.0/15`, e.g. Clash/Mihomo TUN), never bind to physical
+    // interfaces or bypass the proxy TUN — leave the socket unbound so the OS
+    // routes the fake-IP into the proxy TUN that owns it.
+    let bind_addrs = if is_proxy_fake_ip(remote_addr.ip()) {
+        tcp_bind.context.bypass_proxy_tun = false;
+        udp_bind.context.bypass_proxy_tun = false;
+        Vec::new()
+    } else {
+        bind_addrs
+    };
     match transport {
         ManualTransport::Tcp(purpose) => {
             transport::connect_tcp(host, remote_addr, bind_addrs, tcp_bind, purpose)
@@ -990,6 +1001,12 @@ pub(crate) async fn collect_bind_addrs<H>(
 where
     H: ManualConnectorHost,
 {
+    // OpenBitFun: a proxy fake-IP (`198.18.0.0/15`) is only reachable via the
+    // local proxy TUN (which is excluded from `interface_ipv4s`); binding to
+    // physical interfaces bypasses the TUN and black-holes the dial.
+    if is_proxy_fake_ip(remote_addr.ip()) {
+        return Ok(Vec::new());
+    }
     if is_udp && remote_addr.is_ipv6() {
         return Ok(Vec::new());
     }
@@ -1513,5 +1530,174 @@ mod tests {
         assert!(!state.connectors.contains(&url));
         assert!(!state.reconnecting.contains(&url));
         assert!(!state.removed.contains(&url));
+    }
+
+    struct RecordingManualHost {
+        addrs: ManualInterfaceAddrs,
+        tcp_connects: Mutex<Vec<crate::socket::tcp::TcpConnectOptions>>,
+        udp_binds: Mutex<Vec<UdpBindOptions>>,
+    }
+
+    impl RecordingManualHost {
+        fn new(interface_ipv4s: Vec<Ipv4Addr>) -> Self {
+            Self {
+                addrs: ManualInterfaceAddrs {
+                    interface_ipv4s,
+                    interface_ipv6s: Vec::new(),
+                    public_ipv6: None,
+                },
+                tcp_connects: Mutex::new(Vec::new()),
+                udp_binds: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl VirtualTcpSocketFactory for RecordingManualHost {
+        type Socket = crate::host::testkit::TestTcpSocket;
+
+        async fn connect_tcp(
+            &self,
+            options: crate::socket::tcp::TcpConnectOptions,
+        ) -> anyhow::Result<Self::Socket> {
+            self.tcp_connects.lock().unwrap().push(options);
+            anyhow::bail!("recorded tcp connect")
+        }
+    }
+
+    #[async_trait]
+    impl VirtualUdpSocketFactory for RecordingManualHost {
+        type Socket = crate::host::testkit::TestUdpSocket;
+
+        async fn bind_udp(&self, options: UdpBindOptions) -> anyhow::Result<Arc<Self::Socket>> {
+            self.udp_binds.lock().unwrap().push(options);
+            anyhow::bail!("recorded udp bind")
+        }
+    }
+
+    #[async_trait]
+    impl ManualConnectorHost for RecordingManualHost {
+        async fn local_addr_for_remote(
+            &self,
+            _remote_addr: SocketAddr,
+            _context: SocketContext,
+        ) -> anyhow::Result<SocketAddr> {
+            anyhow::bail!("unused in test")
+        }
+
+        async fn interface_addrs(&self) -> anyhow::Result<ManualInterfaceAddrs> {
+            Ok(self.addrs.clone())
+        }
+    }
+
+    #[tokio::test]
+    async fn collect_bind_addrs_skips_physical_interfaces_for_proxy_fake_ip() {
+        let (packet_tx, _packet_rx) = crate::host::packet::host_packet_channel();
+        let peer_manager = PeerManagerCore::new_portable_for_test(
+            crate::peers::peer_manager::PortablePeerManagerConfig::new(
+                crate::config::peers::PeerRuntimeSnapshot::default().runtime,
+            ),
+            packet_tx,
+        )
+        .unwrap();
+        let host = RecordingManualHost::new(vec![
+            Ipv4Addr::new(192, 168, 1, 10),
+            Ipv4Addr::new(10, 0, 0, 5),
+        ]);
+
+        // RFC 2544 fake-IP (e.g. Clash/Mihomo TUN) must stay unbound so OS routing
+        // delivers it to the proxy TUN instead of black-holing on physical NICs.
+        let fake_v4: SocketAddr = "198.18.4.67:443".parse().unwrap();
+        assert!(
+            collect_bind_addrs(&peer_manager, &host, false, fake_v4)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let fake_v4_upper: SocketAddr = "198.19.255.1:443".parse().unwrap();
+        assert!(
+            collect_bind_addrs(&peer_manager, &host, true, fake_v4_upper)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let fake_v4_mapped_v6: SocketAddr = "[::ffff:198.18.4.67]:443".parse().unwrap();
+        assert!(
+            collect_bind_addrs(&peer_manager, &host, false, fake_v4_mapped_v6)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        // Normal public IPv4 destinations still bind across physical interfaces.
+        let public_v4: SocketAddr = "47.115.208.211:443".parse().unwrap();
+        assert_eq!(
+            collect_bind_addrs(&peer_manager, &host, false, public_v4)
+                .await
+                .unwrap(),
+            vec![
+                "192.168.1.10:0".parse().unwrap(),
+                "10.0.0.5:0".parse().unwrap(),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn connect_resolved_leaves_proxy_fake_ip_unbound_without_tun_bypass() {
+        let host = Arc::new(RecordingManualHost::new(vec![Ipv4Addr::new(
+            192, 168, 1, 10,
+        )]));
+        let physical_bind = vec!["192.168.1.10:0".parse().unwrap()];
+        let context = SocketContext::default().with_bypass_proxy_tun(true);
+        let tcp_bind = TcpBindOptions::default().with_context(context.clone());
+        let udp_bind = UdpBindOptions::direct_connect().with_context(context);
+
+        let fake_remote: SocketAddr = "198.18.4.67:443".parse().unwrap();
+        let _ = connect_resolved(
+            host.clone(),
+            ManualTransport::Tcp(TcpSocketPurpose::ManualConnect),
+            fake_remote,
+            physical_bind.clone(),
+            tcp_bind.clone(),
+            udp_bind.clone(),
+        )
+        .await;
+        let _ = connect_resolved(
+            host.clone(),
+            ManualTransport::Udp(UdpSessionMode::EasyTierMux),
+            fake_remote,
+            physical_bind.clone(),
+            tcp_bind.clone(),
+            udp_bind.clone(),
+        )
+        .await;
+
+        let tcp_opts = host.tcp_connects.lock().unwrap().clone();
+        assert_eq!(tcp_opts.len(), 1);
+        assert_eq!(tcp_opts[0].remote_addr, fake_remote);
+        assert_eq!(tcp_opts[0].bind.local_addr, None);
+        assert!(!tcp_opts[0].bind.context.bypass_proxy_tun);
+
+        let udp_opts = host.udp_binds.lock().unwrap().clone();
+        assert_eq!(udp_opts.len(), 1);
+        assert_eq!(udp_opts[0].local_addr, Some("0.0.0.0:0".parse().unwrap()));
+        assert!(!udp_opts[0].context.bypass_proxy_tun);
+
+        // Normal public IPv4 destinations keep physical bind_addrs and bypass_proxy_tun.
+        host.tcp_connects.lock().unwrap().clear();
+        let public_remote: SocketAddr = "47.115.208.211:443".parse().unwrap();
+        let _ = connect_resolved(
+            host.clone(),
+            ManualTransport::Tcp(TcpSocketPurpose::ManualConnect),
+            public_remote,
+            physical_bind.clone(),
+            tcp_bind,
+            udp_bind,
+        )
+        .await;
+        let public_tcp_opts = host.tcp_connects.lock().unwrap().clone();
+        assert_eq!(public_tcp_opts.len(), 1);
+        assert_eq!(public_tcp_opts[0].bind.local_addr, Some(physical_bind[0]));
+        assert!(public_tcp_opts[0].bind.context.bypass_proxy_tun);
     }
 }

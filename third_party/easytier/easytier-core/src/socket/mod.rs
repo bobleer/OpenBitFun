@@ -17,7 +17,27 @@ pub(crate) const fn default_need_protect() -> bool {
     true
 }
 
-use std::{fmt::Debug, sync::Arc};
+use std::{
+    fmt::Debug,
+    net::{IpAddr, Ipv4Addr},
+    sync::Arc,
+};
+
+/// OpenBitFun: RFC 2544 benchmarking range (`198.18.0.0/15`), commonly bound by
+/// local proxy fake-IP DNS/TUN stacks (e.g. Clash/Mihomo, Surge, Sing-box).
+pub fn is_proxy_fake_ipv4(ip: Ipv4Addr) -> bool {
+    let [a, b, ..] = ip.octets();
+    a == 198 && (b & 0xfe) == 18
+}
+
+/// OpenBitFun: whether an IP address (including IPv4-mapped IPv6) falls in the
+/// RFC 2544 proxy fake-IP range (`198.18.0.0/15`).
+pub fn is_proxy_fake_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_proxy_fake_ipv4(v4),
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().is_some_and(is_proxy_fake_ipv4),
+    }
+}
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};

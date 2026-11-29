@@ -9,10 +9,7 @@ use std::time::{Duration, Instant};
 /// OpenBitFun: RFC 2544 benchmarking range (`198.18.0.0/15`), commonly bound by
 /// local proxy fake-IP TUN adapters (Clash/Mihomo, Surge, Sing-box). It is
 /// never a real physical LAN interface address.
-pub(crate) fn is_proxy_fake_ipv4(ip: Ipv4Addr) -> bool {
-    let [a, b, ..] = ip.octets();
-    a == 198 && (b & 0xfe) == 18
-}
+pub(crate) use easytier_core::socket::is_proxy_fake_ipv4;
 
 use network_interface::{NetworkInterface, NetworkInterfaceConfig};
 #[cfg(all(target_os = "macos", not(feature = "macos-ne")))]
