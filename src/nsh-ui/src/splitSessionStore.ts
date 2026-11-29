@@ -580,7 +580,7 @@ async function fetchSecondaryEarlierPage(
 
 export async function loadSecondaryTurns(
   sessionId: string,
-  options?: { silent?: boolean },
+  options?: { silent?: boolean; onCommit?: (loaded: TranscriptTurnView[]) => void },
 ): Promise<TranscriptTurnView[] | null> {
   if (!splitPaneOpen() || secondarySessionId() !== sessionId) return null;
   const workspaceId = secondaryWorkspaceId() || activeWorkspaceId();
@@ -668,7 +668,11 @@ export async function loadSecondaryTurns(
           secondaryTranscriptHasEarlier.set(Boolean(view!.hasEarlier));
         }
         if (!unchanged) secondaryTurns.set(list);
-        reconcileSecondaryPendingWithPersisted(sessionId, list, key);
+        if (options?.onCommit) {
+          options.onCommit(list);
+        } else {
+          reconcileSecondaryPendingWithPersisted(sessionId, list, key);
+        }
         hydratePromptSuggestionFromTranscript(
           sessionId,
           view.runningTurn?.activeTurnId ? null : view.promptSuggestion,

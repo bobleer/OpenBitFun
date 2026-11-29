@@ -606,7 +606,8 @@ test("a live round cuts its text at each tool call and shows the tool's result",
     roundId: "r1",
     toolEvent: { event_type: "Started", tool_id: "live-1", tool_name: "ExecCommand", params: { cmd: "cargo build" } },
   });
-  await app.waitFor("Running");
+  await app.waitFor("label:explore-group-explore:tool:live-1");
+  expect(app.texts()).toContain("Thinking…");
   await send("agentic://tool-event", {
     roundId: "r1",
     toolEvent: {
@@ -2730,19 +2731,20 @@ test("interleaved thinking and non-explore commands fold both live and settled w
     },
   });
 
-  // All non-text steps (thinking-1, cmd-1, thinking-2, running cmd-2) stay folded inside one row.
+  // All non-text steps (thinking-1, cmd-1, thinking-2, running cmd-2) stay folded inside one steady "Thinking…" row.
   await app.waitFor("label:explore-group-explore:tool:cmd-1");
-  expect(app.texts().join("")).toContain("Running");
+  expect(app.texts()).toContain("Thinking…");
+  expect(app.texts()).not.toContain("Running");
   expect(app.texts().join("")).toContain("2 commands");
   expect(app.texts().join("\n")).not.toContain("ps aux");
   expect(app.texts().join("\n")).not.toContain("footprint -p 123");
   expect(app.shows("label:turn-waiting-indicator")).toBe(false);
 
-  // Expanding reveals all inner rows and confirms r-2 thinking is no longer stuck in "Thinking…" while cmd-2 runs.
+  // Expanding reveals all inner rows and confirms r-2 thinking is settled (only the outer group heading shows "Thinking…").
   await app.press("label:explore-group-explore:tool:cmd-1");
   await app.waitFor("ps aux");
   await app.waitFor("footprint -p 123");
-  expect(app.texts()).not.toContain("Thinking…");
+  expect(app.texts().filter(t => t === "Thinking…").length).toBe(1);
 
   // Once cmd-2 finishes, the group settles immediately to "Ran 2 commands" (never lingering in "Running"
   // or "Thinking…" while session-1 awaits approval) and keeps the expanded rail open.
@@ -2760,7 +2762,7 @@ test("interleaved thinking and non-explore commands fold both live and settled w
       },
     },
   });
-  await app.waitUntil(() => app.texts().includes("Ran") && !app.texts().includes("Running"));
+  await app.waitUntil(() => app.texts().includes("Ran") && !app.texts().includes("Thinking…"));
   expect(app.texts().join("")).toContain("2 commands");
   expect(app.texts()).not.toContain("Thinking…");
 });
@@ -2812,7 +2814,9 @@ test("sending a message immediately shows a waiting indicator until streaming st
   });
   await app.waitFor("label:explore-group-explore:tool:read-1");
   await app.waitUntil(() => !app.shows("label:turn-waiting-indicator"));
-  expect(app.texts()).toContain("Exploring");
+  // Keeps the steady "Thinking…" label across tool execution and inter-round gaps (never flickers to "Exploring").
+  expect(app.texts()).toContain("Thinking…");
+  expect(app.texts()).not.toContain("Exploring");
 
   await app.host.send("openbitfun.event", {
     event: "agentic://tool-event",
@@ -2895,7 +2899,7 @@ test("multi-command live turn stays in one steady folded row without leaking too
   const initialRow = app.layout("label:turn-waiting-indicator");
   expect(initialRow).not.toBeNull();
 
-  // Command 1 starts directly inside the single folded group row at the same y; no raw command leaks.
+  // Command 1 starts directly inside the single folded group row at the same y; label stays steady on "Thinking…".
   await app.host.send("openbitfun.event", {
     event: "agentic://tool-event",
     payload: {
@@ -2907,13 +2911,14 @@ test("multi-command live turn stays in one steady folded row without leaking too
   });
   await app.waitFor("label:explore-group-explore:tool:c1");
   await app.waitUntil(() => !app.shows("label:turn-waiting-indicator"));
-  expect(app.texts()).toContain("Running");
+  expect(app.texts()).toContain("Thinking…");
+  expect(app.texts()).not.toContain("Running");
   expect(app.texts().join("")).toContain("1 command");
   expect(app.texts()).not.toContain("git status");
   const rowAfterCmd1Start = app.layout("label:explore-group-explore:tool:c1");
   expect(rowAfterCmd1Start?.y).toBe(initialRow?.y);
 
-  // Command 1 finishes -> same row morphs to "Thinking… 1 command" without spawning a second row.
+  // Command 1 finishes -> same row stays "Thinking… 1 command" without horizontal label jumping.
   await app.host.send("openbitfun.event", {
     event: "agentic://tool-event",
     payload: {
@@ -2928,7 +2933,7 @@ test("multi-command live turn stays in one steady folded row without leaking too
   expect(app.shows("label:turn-waiting-indicator")).toBe(false);
   expect(app.layout("label:explore-group-explore:tool:c1")?.y).toBe(initialRow?.y);
 
-  // Command 2 runs -> ticks to "Running 2 commands" in place.
+  // Command 2 runs -> ticks to "Thinking… 2 commands" in place without switching label.
   await app.host.send("openbitfun.event", {
     event: "agentic://tool-event",
     payload: {
@@ -2939,12 +2944,13 @@ test("multi-command live turn stays in one steady folded row without leaking too
     },
   });
   await app.waitUntil(() => app.texts().join("").includes("2 commands"));
-  expect(app.texts()).toContain("Running");
+  expect(app.texts()).toContain("Thinking…");
+  expect(app.texts()).not.toContain("Running");
   expect(app.texts()).not.toContain("git log -n 5");
   expect(app.shows("label:turn-waiting-indicator")).toBe(false);
   expect(app.layout("label:explore-group-explore:tool:c1")?.y).toBe(initialRow?.y);
 
-  // Command 2 completes -> same row shifts to "Thinking… 2 commands".
+  // Command 2 completes -> stays "Thinking… 2 commands".
   await app.host.send("openbitfun.event", {
     event: "agentic://tool-event",
     payload: {
@@ -2958,7 +2964,7 @@ test("multi-command live turn stays in one steady folded row without leaking too
   expect(app.texts()).not.toContain("Running");
   expect(app.layout("label:explore-group-explore:tool:c1")?.y).toBe(initialRow?.y);
 
-  // Command 3 starts and completes -> ticks to 3 commands at the exact same y.
+  // Command 3 starts and completes -> ticks to 3 commands at the exact same y without label flip.
   await app.host.send("openbitfun.event", {
     event: "agentic://tool-event",
     payload: {
@@ -2969,7 +2975,8 @@ test("multi-command live turn stays in one steady folded row without leaking too
     },
   });
   await app.waitUntil(() => app.texts().join("").includes("3 commands"));
-  expect(app.texts()).toContain("Running");
+  expect(app.texts()).toContain("Thinking…");
+  expect(app.texts()).not.toContain("Running");
   expect(app.texts()).not.toContain("git diff --stat");
 
   await app.host.send("openbitfun.event", {

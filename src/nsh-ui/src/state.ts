@@ -796,7 +796,10 @@ export function notifySecondaryRunningTurn(
 }
 
 export interface SecondaryPaneBridge {
-  loadTurns: (sessionId: string, options?: { silent?: boolean }) => Promise<TranscriptTurnView[] | null>;
+  loadTurns: (
+    sessionId: string,
+    options?: { silent?: boolean; onCommit?: (loaded: TranscriptTurnView[]) => void },
+  ) => Promise<TranscriptTurnView[] | null>;
   clearIfMatches: (predicate: { sessionId?: string; workspaceId?: string; deviceId?: string }) => void;
   getTurns: () => TranscriptTurnView[];
   getPendingTurn: () => PendingTurnState | null;
@@ -1534,7 +1537,7 @@ let turnsLoadSeq = 0;
  */
 export async function loadTurns(
   sessionId: string,
-  options?: { silent?: boolean },
+  options?: { silent?: boolean; onCommit?: (loaded: TranscriptTurnView[]) => void },
 ): Promise<TranscriptTurnView[] | null> {
   const workspaceId = activeWorkspaceId();
   if (!workspaceId) return null;
@@ -1599,7 +1602,11 @@ export async function loadTurns(
           transcriptHasEarlier.set(Boolean(view!.hasEarlier));
         }
         if (!unchanged) sessionTurns.set(list);
-        reconcilePendingTurnWithPersisted(sessionId, list, key);
+        if (options?.onCommit) {
+          options.onCommit(list);
+        } else {
+          reconcilePendingTurnWithPersisted(sessionId, list, key);
+        }
         hydratePromptSuggestionFromTranscript(
           sessionId,
           view.runningTurn?.activeTurnId ? null : view.promptSuggestion,

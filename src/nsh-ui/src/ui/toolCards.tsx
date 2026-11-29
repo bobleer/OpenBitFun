@@ -1632,7 +1632,6 @@ export function ToolCard(props: {
 
   return <ToolCardFrame
     name={props.call.name} expanded={expanded()} canExpand={expandable()}
-    headerMinHeight={props.live ? transcriptRowMinHeight() : undefined}
     leadingKey={activelyRunning() ? "running" : waiting() ? "waiting" : `settled:${kind()}`}
     muted={muted()} confirmation={state() === "confirmation"} hint={hoverHint() || undefined}
     onToggle={() => toggleCard(props.cardId)}
@@ -1837,19 +1836,10 @@ export function ExploreGroupCard(props: {
   });
 
   const headingLabel = computed(() => {
-    if (hasRunningTool()) {
-      switch (groupKind()) {
-        case "explore":
-          return tr("chat.tool.exploring");
-        case "exec":
-          return tr("chat.tool.exec.running");
-        case "thinking":
-          return tr("state.thinking");
-        default:
-          return tr("chat.tool.working");
-      }
-    }
-    if (hasLiveThinking() || awaitingNext()) {
+    // Keep a single steady heading throughout an active process group so the
+    // label and its trailing step counts never jump horizontally as tools start
+    // and finish between model rounds.
+    if (running()) {
       return tr("state.thinking");
     }
     switch (groupKind()) {

@@ -84,6 +84,7 @@ import { newSessionHere } from "../deviceTree";
 import { transcriptPlanArtifact } from "../planToolArtifact";
 import { TurnJumpRail, type TurnJumpPreviewData } from "../ui/TurnJumpRail";
 import { PlanArtifactCard, type PlanArtifactOwner } from "../ui/PlanArtifactCard";
+import { createTranscriptScrollController, type TranscriptScrollController } from "../transcriptScroll";
 import { isRemoteWorkspace } from "../shared/workspaceUtils";
 import {
   MARKDOWN_MEDIA_EXTENSION,
@@ -592,7 +593,12 @@ const modelPickerPlacement = signal<Placement>("top");
 const slashMenuPlacement = signal<Placement>("top");
 const permissionModePlacement = signal<Placement>("top");
 const contextUsagePlacement = signal<Placement>("top");
-const transcriptScrolled = signal(false);
+const primaryScroll = createTranscriptScrollController({
+  onAtBottom: () => syncActiveRailForLatest(),
+});
+const followLatest = primaryScroll.following;
+const transcriptScrolled = primaryScroll.scrolled;
+let transcriptListRef: ListRef | undefined;
 const sessionsPaneWidth = signal(0);
 const sessionOverlayWidth = signal(0);
 const sessionsInteractiveWidth = computed(() => Math.max(0, sessionsPaneWidth() - sessionOverlayWidth()));
@@ -972,11 +978,9 @@ const activeSearchTurnKey = computed(() => {
 const activeRailTurnKey = signal("");
 const hoveredPrimaryTurnKey = signal("");
 const hoveredSecondaryTurnKey = signal("");
-/** Briefly prevents an upward animated rail jump from re-locking `followLatest` on its first frames near the bottom. */
-let suppressAutoFollowUntil = 0;
 
 function syncActiveRailForLatest(): void {
-  const rows = visibleTurnRows();
+  const rows = primaryRailTurnRows();
   if (rows.length === 0) {
     if (activeRailTurnKey() !== "") activeRailTurnKey.set("");
     return;
@@ -1005,7 +1009,7 @@ function isShortHop(target: number, firstViewable: number, viewableCount: number
 function syncActiveRailFromViewable(viewableItems: ReadonlyArray<ViewToken<TranscriptBlockRow>>): void {
   primaryFirstViewableIndex = viewableItems[0]?.index ?? -1;
   primaryViewableCount = viewableItems.length;
-  const rows = visibleTurnRows();
+  const rows = primaryRailTurnRows();
   if (rows.length === 0) {
     if (activeRailTurnKey() !== "") activeRailTurnKey.set("");
     return;
@@ -1024,9 +1028,7 @@ function syncActiveRailFromViewable(viewableItems: ReadonlyArray<ViewToken<Trans
 function jumpToTurn(rowKey: string): void {
   const index = rowKey ? primaryTranscriptBlocks().firstIndexByTurnKey.get(rowKey) : undefined;
   if (index === undefined) return;
-  followLatest.set(false);
-  suppressAutoFollowUntil = Date.now() + 500;
-  cancelScheduledTranscriptScroll();
+  primaryScroll.detachForNavigation(500);
   activeRailTurnKey.set(rowKey);
   transcriptListRef?.scrollToIndex({
     index,
@@ -1039,8 +1041,7 @@ function revealSearchMatch(): void {
   const key = activeSearchTurnKey();
   const index = key ? primaryTranscriptBlocks().firstIndexByTurnId.get(key) : undefined;
   if (index === undefined) return;
-  followLatest.set(false);
-  cancelScheduledTranscriptScroll();
+  primaryScroll.detachForNavigation(200);
   transcriptListRef?.scrollToIndex({ index, viewPosition: 0, animated: false });
 }
 
@@ -3285,11 +3286,17 @@ function fullReplySignal(key: string): Signal<boolean> {
 
 const SESSION_MARKDOWN_EXTENSIONS = [MARKDOWN_MEDIA_EXTENSION];
 const COMPLETED_MARKDOWN_EXTENSIONS = [...SESSION_MARKDOWN_EXTENSIONS, ...MERMAID_MARKDOWN_EXTENSIONS];
+const MERMAID_FENCE_HINT_RE = /```[ \t]*mermaid\b/i;
 
 function MarkdownBody(props: { text: string; live?: boolean; itemKey?: string; turn?: TranscriptTurnView; fullText?: string; pane?: 0 | 1; sessionKey?: string | null }) {
   const parsed = computed(() => extractVisualizeDirectives(props.text, { streaming: props.live }));
   const columnWidth = signal<number>(layout.conversationWidth);
-  const preparedText = () => (props.live ? parsed().text : transformEmbeddedMediaMarkdown(parsed().text));
+  const preparedText = computed(() => (props.live ? parsed().text : transformEmbeddedMediaMarkdown(parsed().text)));
+  const extensions = computed(() =>
+    !props.live && MERMAID_FENCE_HINT_RE.test(preparedText())
+      ? COMPLETED_MARKDOWN_EXTENSIONS
+      : SESSION_MARKDOWN_EXTENSIONS,
+  );
   const figures = computed(() => props.fullText ? extractVisualizeDirectives(props.fullText).figures : parsed().figures);
   return (
     <View
@@ -3299,14 +3306,14 @@ function MarkdownBody(props: { text: string; live?: boolean; itemKey?: string; t
       }}
       style={{ width: "100%", gap: space.sm }}
     >
-      <If when={preparedText()}>
+      <If when={Boolean(preparedText())}>
         <TextView
           markdown={preparedText()}
           selectable
           links="report"
           onLinkPress={handleMarkdownLink}
           onImagePress={handleMarkdownImagePress}
-          extensions={props.live ? SESSION_MARKDOWN_EXTENSIONS : COMPLETED_MARKDOWN_EXTENSIONS}
+          extensions={extensions()}
           renderImage={image => <MarkdownImageView image={image} containerWidth={() => columnWidth()} />}
           renderCustom={node =>
             node.name === "media" ? (
@@ -3540,9 +3547,13 @@ function TranscriptItemView(props: {
   ephemeral?: boolean;
   /** In the virtualized transcript an open group's steps are rows of their own. */
   stepsAsRows?: boolean;
+  cardPrefix?: string;
+  awaitingNext?: boolean;
+  startedAt?: () => number | undefined;
 }) {
   const kind = () => props.item.kind;
   const pane = props.pane ?? 0;
+  const prefix = () => props.cardPrefix ?? "";
   return (
     <View style={{ width: "100%" }}>
       <If when={kind() === "text"}>
@@ -3561,7 +3572,7 @@ function TranscriptItemView(props: {
           const item = () => props.item as ItemOf<"thinking">;
           return (
             <ThinkingBlock
-              partKey={item().key}
+              partKey={`${prefix()}${item().key}`}
               text={
                 item().roundId
                   ? () => (pane === 1 ? getSecondaryLiveRoundThinking(item().roundId!) : getLiveRoundThinking(item().roundId!))
@@ -3569,6 +3580,7 @@ function TranscriptItemView(props: {
               }
               kind={item().reasoningKind}
               live={item().live}
+              startedAt={item().live ? props.startedAt : undefined}
             />
           );
         }}
@@ -3577,9 +3589,9 @@ function TranscriptItemView(props: {
         <ExploreGroupCard
           items={(props.item as ItemOf<"explore">).items}
           calls={(props.item as ItemOf<"explore">).calls}
-          cardId={props.item.key}
+          cardId={`${prefix()}${props.item.key}`}
           stateOf={persistedToolState}
-          renderThinking={entry => renderFoldedThinking(entry, pane)}
+          renderThinking={entry => renderFoldedThinking(entry, pane, prefix(), props.startedAt)}
           renderTool={(entry, cardId) => (
             <SessionTranscriptTool
               call={entry().call}
@@ -3592,6 +3604,8 @@ function TranscriptItemView(props: {
             />
           )}
           live={props.live}
+          awaitingNext={props.awaitingNext}
+          startedAt={props.startedAt}
           inlineSteps={!props.stepsAsRows}
         />
       </If>
@@ -3834,17 +3848,9 @@ function LiveTextSegment(props: { roundId: string; start: number; end?: number; 
   });
   return (
     <If when={hasVisibleTextFrom(slice())}>
-      {() => {
-        const enter =
-          isHeadlessMotionSync() || props.live === false
-            ? null
-            : liveBlockEnterMotion({ travel: 4, duration: 175 });
-        return (
-          <View style={[{ width: "100%" }, enter?.style]}>
-            <AnswerMarkdown text={slice()} live={props.live !== false} preserveFullReply={props.live === false} itemKey={props.itemKey} />
-          </View>
-        );
-      }}
+      <View style={{ width: "100%" }}>
+        <AnswerMarkdown text={slice()} live={props.live !== false} preserveFullReply={props.live === false} itemKey={props.itemKey} />
+      </View>
     </If>
   );
 }
@@ -4272,105 +4278,14 @@ function TurnFailureNotice(props: { turn: unknown; failure: TurnFailure; pane?: 
   );
 }
 
-const followLatest = signal(true);
-let transcriptListRef: ListRef | undefined;
-let transcriptScrollRafId: number | null = null;
-let peakFollowScrollY = 0;
-let lastObservedScrollY = 0;
-let lastEventContentHeight = 0;
-let lastEventViewportHeight = 0;
-
-function cancelScheduledTranscriptScroll(): void {
-  if (transcriptScrollRafId !== null && typeof cancelAnimationFrame === "function") {
-    cancelAnimationFrame(transcriptScrollRafId);
-  }
-  transcriptScrollRafId = null;
-}
-
 function resetTranscriptScrollTracking(): void {
-  cancelScheduledTranscriptScroll();
-  peakFollowScrollY = 0;
-  lastObservedScrollY = 0;
-  lastEventContentHeight = 0;
-  lastEventViewportHeight = 0;
-  suppressAutoFollowUntil = 0;
+  primaryScroll.reset();
   hoveredPrimaryTurnKey.set("");
   activeRailTurnKey.set("");
-  followLatest.set(true);
-}
-
-function atTranscriptEnd(event: ScrollEvent): boolean {
-  const max = Math.max(0, event.contentSize.height - event.size.height);
-  return event.offset.y >= max - 24;
-}
-
-/**
- * Scrolls to the bottom at most once per animation frame so high-frequency
- * token streaming never forces synchronous layout reflow on every chunk.
- */
-function stickToTranscriptEnd(): void {
-  if (!followLatest()) return;
-  if (typeof requestAnimationFrame === "function") {
-    if (transcriptScrollRafId !== null) return;
-    transcriptScrollRafId = requestAnimationFrame(() => {
-      transcriptScrollRafId = null;
-      if (!followLatest()) return;
-      transcriptListRef?.scrollToEnd({ animated: false });
-    });
-    return;
-  }
-  transcriptListRef?.scrollToEnd({ animated: false });
 }
 
 function jumpToTranscriptEnd(): void {
-  suppressAutoFollowUntil = 0;
-  followLatest.set(true);
-  peakFollowScrollY = lastObservedScrollY;
-  cancelScheduledTranscriptScroll();
-  transcriptListRef?.scrollToEnd({ animated: false });
-  stickToTranscriptEnd();
-  syncActiveRailForLatest();
-}
-
-function handleTranscriptScroll(event: ScrollEvent): void {
-  const y = event.offset.y;
-  const contentHeight = event.contentSize.height;
-  const viewportHeight = event.size.height;
-  const viewportGrow =
-    lastEventViewportHeight > 0 ? Math.max(0, viewportHeight - lastEventViewportHeight) : 0;
-  const contentShrink =
-    lastEventContentHeight > 0 ? Math.max(0, lastEventContentHeight - contentHeight) : 0;
-
-  lastObservedScrollY = y;
-  lastEventContentHeight = contentHeight;
-  lastEventViewportHeight = viewportHeight;
-  transcriptScrolled.set(y > 4);
-
-  if (atTranscriptEnd(event)) {
-    if (!followLatest() && Date.now() >= suppressAutoFollowUntil) {
-      followLatest.set(true);
-    }
-    if (followLatest()) {
-      peakFollowScrollY = y;
-    }
-    syncActiveRailForLatest();
-    return;
-  }
-
-  if (followLatest()) {
-    // Adjust the high-water mark for scroll clamping when the viewport grows
-    // (e.g. composer shrinks on submit) or content shrinks (e.g. thinking collapses),
-    // so layout clamping is never mistaken for a manual upward scroll.
-    if (viewportGrow > 0 || contentShrink > 0) {
-      peakFollowScrollY = Math.max(0, peakFollowScrollY - viewportGrow - contentShrink);
-    }
-    if (y < peakFollowScrollY - 4) {
-      followLatest.set(false);
-      cancelScheduledTranscriptScroll();
-    } else if (y > peakFollowScrollY) {
-      peakFollowScrollY = y;
-    }
-  }
+  primaryScroll.jumpToEnd({ animated: false });
 }
 
 function WelcomeStudio() {
@@ -4636,7 +4551,7 @@ const loadingEarlier = signal(false);
 async function showEarlierTurns(): Promise<void> {
   if (loadingEarlier() || !hasEarlierTurns()) return;
   loadingEarlier.set(true);
-  followLatest.set(false);
+  primaryScroll.detachForNavigation(300);
   try {
     await loadEarlierTurns();
   } finally {
@@ -4690,6 +4605,27 @@ type TranscriptBlockRow =
       images: UserImage[];
       referenceDraft?: SessionReferenceDraft;
       showRerunSlot: boolean;
+      showCopy?: boolean;
+      live?: boolean;
+      topGap: number;
+    }
+  | {
+      kind: "text";
+      key: string;
+      turnKey: string;
+      turnId: string;
+      sessionKey: string | null;
+      transcriptTurn?: TranscriptTurnView;
+      itemKey: string;
+      text?: string;
+      liveSlice?: {
+        pane: 0 | 1;
+        roundId: string;
+        start: number;
+        end?: number;
+      };
+      live: boolean;
+      preserveFullReply: boolean;
       topGap: number;
     }
   | {
@@ -4701,6 +4637,10 @@ type TranscriptBlockRow =
       transcriptTurn?: TranscriptTurnView;
       item: TranscriptItem;
       preserveFullReply: boolean;
+      live?: boolean;
+      cardPrefix?: string;
+      awaitingNext?: boolean;
+      startedAt?: () => number | undefined;
       topGap: number;
     }
   | {
@@ -4713,6 +4653,9 @@ type TranscriptBlockRow =
       entry: FoldedProcessItem;
       index: number;
       first: boolean;
+      live?: boolean;
+      cardPrefix?: string;
+      startedAt?: () => number | undefined;
       topGap: number;
     }
   | {
@@ -4723,6 +4666,7 @@ type TranscriptBlockRow =
       sessionKey: string | null;
       transcriptTurn?: TranscriptTurnView;
       figures: InlineFigureDirective[];
+      live?: boolean;
       topGap: number;
     }
   | {
@@ -4732,6 +4676,7 @@ type TranscriptBlockRow =
       turnId: string;
       turn: unknown;
       failure: TurnFailure;
+      live?: boolean;
       topGap: number;
     }
   | {
@@ -4740,6 +4685,7 @@ type TranscriptBlockRow =
       turnKey: string;
       turnId: string;
       changes: NonNullable<TranscriptTurnView["fileChanges"]>;
+      live?: boolean;
       topGap: number;
     }
   | {
@@ -4747,16 +4693,39 @@ type TranscriptBlockRow =
       key: string;
       turnKey: string;
       turnId: string;
-      turn: unknown;
+      turn?: unknown;
+      live?: boolean;
+      liveMode?: "waiting" | "reserve";
+      waitingAccessibilityLabel?: string;
+      waitingEnterDelay?: number;
+      waitingStartedAt?: () => number | undefined;
       topGap: number;
     };
 
 interface TranscriptBlockProjection {
   rows: TranscriptBlockRow[];
+  railTurnRows: TurnRow[];
   firstIndexByTurnKey: Map<string, number>;
   firstIndexByTurnId: Map<string, number>;
   /** The mean height the rows are likely to have, for the rows the list has not measured yet. */
   estimatedRowHeight: number;
+}
+
+interface LiveTurnProjectionInput {
+  pane: 0 | 1;
+  sessionKeyId: string | null;
+  liveTurnId: string;
+  pendingTurnId: string;
+  optimisticUserText: string;
+  pendingImages: UserImage[];
+  pendingCreatedAt?: number;
+  liveDisplayBlocks: ReadonlyArray<LiveDisplayBlock>;
+  fallbackItems: ReadonlyArray<TranscriptItem>;
+  awaitingResponse: boolean;
+  trailingGroupAwaitingNext: boolean;
+  waitingStartedAt: () => number | undefined;
+  reserveFooterSpace: boolean;
+  cardPrefix: string;
 }
 
 /**
@@ -4765,7 +4734,7 @@ interface TranscriptBlockProjection {
  */
 const TRANSCRIPT_ROW_GAP = 8;
 
-type CachedTurnBlocks = { turnKey: string; openGroups: string; blocks: TranscriptBlockRow[] };
+type CachedTurnBlocks = { turnKey: string; openGroups: string; preserveFullReply: boolean; blocks: TranscriptBlockRow[] };
 const cachedPrimaryTurnBlocks = new WeakMap<object, CachedTurnBlocks>();
 const cachedSecondaryTurnBlocks = new WeakMap<object, CachedTurnBlocks>();
 
@@ -4774,6 +4743,10 @@ function estimatedRowHeightOf(row: TranscriptBlockRow): number {
   switch (row.kind) {
     case "user":
       return 72 + Math.min(6, Math.floor(row.text.length / 90)) * 22;
+    case "text": {
+      const len = row.text?.length ?? 180;
+      return 48 + Math.min(18, Math.floor(len / 110)) * 22;
+    }
     case "item":
       if (row.item.kind === "text") return 48 + Math.min(18, Math.floor(row.item.text.length / 110)) * 22;
       return controlHeight.sm;
@@ -4792,6 +4765,9 @@ function estimatedRowHeightOf(row: TranscriptBlockRow): number {
 function blocksForSingleTurn(turnRow: TurnRow, isSecondary: boolean): TranscriptBlockRow[] {
   const turn = turnRow.turn;
   const cache = isSecondary ? cachedSecondaryTurnBlocks : cachedPrimaryTurnBlocks;
+  const prefix = isSecondary ? "sec-" : "";
+  const turnId = turnKeyOf(turn);
+  const preserveFullReply = liveStreamedTurnIds.has(turnId);
   const items = turnItems(turn);
   // Reading each group's open state here makes the projection follow it: an
   // open group contributes one row per step, so the list virtualizes them.
@@ -4801,11 +4777,17 @@ function blocksForSingleTurn(turnRow: TurnRow, isSecondary: boolean): Transcript
     .join("\n");
   if (turn && typeof turn === "object") {
     const hit = cache.get(turn);
-    if (hit && hit.turnKey === turnRow.key && hit.openGroups === openGroups) return hit.blocks;
+    if (
+      hit &&
+      hit.turnKey === turnRow.key &&
+      hit.openGroups === openGroups &&
+      hit.preserveFullReply === preserveFullReply
+    ) {
+      return hit.blocks;
+    }
   }
 
   const turnKey = turnRow.key;
-  const turnId = turnKeyOf(turn);
   const transcriptTurn = turn && typeof turn === "object" && Array.isArray((turn as TranscriptTurnView).publishedFigures)
     ? turn as TranscriptTurnView
     : undefined;
@@ -4814,7 +4796,6 @@ function blocksForSingleTurn(turnRow: TurnRow, isSecondary: boolean): Transcript
   const referenceDraft = turnReferenceDraft(turn);
   const images = userImagesOf(turn);
   const timestamp = turnTimestampOf(turn);
-  const prefix = isSecondary ? "sec-" : "";
 
   userParts.forEach((part, index) => {
     blocks.push({
@@ -4832,10 +4813,32 @@ function blocksForSingleTurn(turnRow: TurnRow, isSecondary: boolean): Transcript
     });
   });
 
-  const preserveFullReply = !isSecondary && liveStreamedTurnIds.has(turnId);
   const seenItemKeys = new Set<string>();
+  let textOrdinal = 0;
+  let thinkingOrdinal = 0;
   items.forEach((item, index) => {
-    const rawKey = `${turnKey}|${item.key}`;
+    const topGap = TRANSCRIPT_ROW_GAP + (index === 0 && userParts.length > 0 ? space.xs : 0);
+    if (item.kind === "text") {
+      const key = `${turnKey}|text:${textOrdinal}`;
+      textOrdinal += 1;
+      blocks.push({
+        kind: "text",
+        key,
+        turnKey,
+        turnId,
+        sessionKey: turnRow.sessionKey,
+        transcriptTurn,
+        itemKey: item.key,
+        text: item.text,
+        live: false,
+        preserveFullReply,
+        topGap,
+      });
+      return;
+    }
+    const rawKey = item.kind === "thinking"
+      ? `${turnKey}|thinking:${thinkingOrdinal++}`
+      : `${turnKey}|${item.key}`;
     const key = seenItemKeys.has(rawKey) ? `${rawKey}#${index}` : rawKey;
     seenItemKeys.add(key);
     blocks.push({
@@ -4847,9 +4850,11 @@ function blocksForSingleTurn(turnRow: TurnRow, isSecondary: boolean): Transcript
       transcriptTurn,
       item,
       preserveFullReply,
-      topGap: TRANSCRIPT_ROW_GAP + (index === 0 && userParts.length > 0 ? space.xs : 0),
+      live: false,
+      topGap,
     });
-    if (item.kind === "explore" && isCardExpanded(item.key)) {
+    const groupCardId = item.key;
+    if (item.kind === "explore" && isCardExpanded(groupCardId)) {
       item.items.forEach((entry, stepIndex) => {
         blocks.push({
           kind: "groupStep",
@@ -4857,10 +4862,11 @@ function blocksForSingleTurn(turnRow: TurnRow, isSecondary: boolean): Transcript
           turnKey,
           turnId,
           sessionKey: turnRow.sessionKey,
-          groupCardId: item.key,
+          groupCardId,
           entry,
           index: stepIndex,
           first: stepIndex === 0,
+          live: false,
           // The card's own header-to-steps gap; the gap between steps is drawn inside the rail.
           topGap: stepIndex === 0 ? space.xs : 0,
         });
@@ -4914,14 +4920,224 @@ function blocksForSingleTurn(turnRow: TurnRow, isSecondary: boolean): Transcript
       turnKey,
       turnId,
       turn,
+      live: false,
       topGap: TRANSCRIPT_ROW_GAP,
     });
   }
 
   if (turn && typeof turn === "object") {
-    cache.set(turn, { turnKey, openGroups, blocks });
+    cache.set(turn, { turnKey, openGroups, preserveFullReply, blocks });
   }
   return blocks;
+}
+
+/**
+ * Projects the active live/pending turn into the exact same `TranscriptBlockRow`
+ * model and cell keys as `blocksForSingleTurn`, so settling a turn hands off
+ * every mounted `<List>` cell (`user`, `text`, `thinking`, `explore`, `footer`)
+ * in place with zero unmount, zero `<TextView>` teardown, and zero flash.
+ *
+ * Reads ONLY coarse structural signals — never per-token streamed text — so
+ * steady-state token streaming never triggers projection recomputation.
+ */
+function blocksForLiveTurn(
+  input: LiveTurnProjectionInput,
+): { turnRow: TurnRow; blocks: TranscriptBlockRow[] } | null {
+  const hasUser = Boolean(input.optimisticUserText) || input.pendingImages.length > 0;
+  const hasDisplay = input.liveDisplayBlocks.length > 0;
+  const hasFallback = input.fallbackItems.length > 0;
+  if (!hasUser && !hasDisplay && !hasFallback && !input.awaitingResponse && !input.reserveFooterSpace) {
+    return null;
+  }
+
+  const turnId = input.liveTurnId || input.pendingTurnId || "";
+  const sessionKeyId = input.sessionKeyId ?? "";
+  const turnKey = turnId ? `${sessionKeyId}|turn:${turnId}` : `${sessionKeyId}|pending`;
+  const prefix = input.cardPrefix;
+  const blocks: TranscriptBlockRow[] = [];
+
+  if (hasUser) {
+    blocks.push({
+      kind: "user",
+      key: `${turnKey}|u:0`,
+      turnKey,
+      turnId,
+      partKey: `${prefix}pending-${turnId || input.optimisticUserText || input.pendingImages.length}`,
+      text: input.optimisticUserText,
+      timestamp: input.pendingCreatedAt,
+      images: input.pendingImages,
+      showRerunSlot: false,
+      showCopy: false,
+      live: true,
+      topGap: 0,
+    });
+  }
+
+  const seenItemKeys = new Set<string>();
+  let textOrdinal = 0;
+  let thinkingOrdinal = 0;
+  let itemCount = 0;
+
+  if (hasDisplay) {
+    const lastIdx = input.liveDisplayBlocks.length - 1;
+    input.liveDisplayBlocks.forEach((block, index) => {
+      const topGap = TRANSCRIPT_ROW_GAP + (index === 0 && hasUser ? space.xs : 0);
+      itemCount += 1;
+      if (block.kind === "liveText") {
+        const key = `${turnKey}|text:${textOrdinal}`;
+        textOrdinal += 1;
+        blocks.push({
+          kind: "text",
+          key,
+          turnKey,
+          turnId,
+          sessionKey: input.sessionKeyId,
+          itemKey: `${prefix}${block.key}`,
+          liveSlice: {
+            pane: input.pane,
+            roundId: block.roundId,
+            start: block.start,
+            ...(block.end !== undefined ? { end: block.end } : {}),
+          },
+          live: true,
+          preserveFullReply: true,
+          topGap,
+        });
+        return;
+      }
+      if (block.kind === "thinking") {
+        const key = `${turnKey}|thinking:${thinkingOrdinal}`;
+        thinkingOrdinal += 1;
+        blocks.push({
+          kind: "item",
+          key,
+          turnKey,
+          turnId,
+          sessionKey: input.sessionKeyId,
+          item: block,
+          preserveFullReply: true,
+          live: true,
+          cardPrefix: prefix,
+          startedAt: input.waitingStartedAt,
+          topGap,
+        });
+        return;
+      }
+      const rawKey = `${turnKey}|${block.key}`;
+      const key = seenItemKeys.has(rawKey) ? `${rawKey}#${index}` : rawKey;
+      seenItemKeys.add(key);
+      const groupCardId = block.key;
+      blocks.push({
+        kind: "item",
+        key,
+        turnKey,
+        turnId,
+        sessionKey: input.sessionKeyId,
+        item: block,
+        preserveFullReply: true,
+        live: true,
+        awaitingNext: input.trailingGroupAwaitingNext && index === lastIdx,
+        startedAt: input.waitingStartedAt,
+        topGap,
+      });
+      if (isCardExpanded(groupCardId)) {
+        block.items.forEach((entry, stepIndex) => {
+          blocks.push({
+            kind: "groupStep",
+            key: `${key}|step:${entry.key || stepIndex}`,
+            turnKey,
+            turnId,
+            sessionKey: input.sessionKeyId,
+            groupCardId,
+            entry,
+            index: stepIndex,
+            first: stepIndex === 0,
+            live: true,
+            startedAt: input.waitingStartedAt,
+            topGap: stepIndex === 0 ? space.xs : 0,
+          });
+        });
+      }
+    });
+  } else if (hasFallback) {
+    input.fallbackItems.forEach((item, index) => {
+      const topGap = TRANSCRIPT_ROW_GAP + (index === 0 && hasUser ? space.xs : 0);
+      itemCount += 1;
+      if (item.kind === "text") {
+        const key = `${turnKey}|text:${textOrdinal}`;
+        textOrdinal += 1;
+        blocks.push({
+          kind: "text",
+          key,
+          turnKey,
+          turnId,
+          sessionKey: input.sessionKeyId,
+          itemKey: item.key,
+          text: item.text,
+          live: true,
+          preserveFullReply: true,
+          topGap,
+        });
+        return;
+      }
+      const rawKey = item.kind === "thinking"
+        ? `${turnKey}|thinking:${thinkingOrdinal++}`
+        : `${turnKey}|${item.key}`;
+      const key = seenItemKeys.has(rawKey) ? `${rawKey}#${index}` : rawKey;
+      seenItemKeys.add(key);
+      blocks.push({
+        kind: "item",
+        key,
+        turnKey,
+        turnId,
+        sessionKey: input.sessionKeyId,
+        item,
+        preserveFullReply: true,
+        live: true,
+        cardPrefix: prefix,
+        startedAt: input.waitingStartedAt,
+        topGap,
+      });
+    });
+  }
+
+  if (input.awaitingResponse) {
+    blocks.push({
+      kind: "footer",
+      key: `${turnKey}|footer`,
+      turnKey,
+      turnId,
+      live: true,
+      liveMode: "waiting",
+      waitingAccessibilityLabel: `${prefix}turn-waiting-indicator`,
+      waitingEnterDelay: itemCount === 0 ? 45 : 0,
+      waitingStartedAt: input.waitingStartedAt,
+      topGap: TRANSCRIPT_ROW_GAP + (itemCount === 0 && hasUser ? space.xs : 0),
+    });
+  } else if (input.reserveFooterSpace) {
+    blocks.push({
+      kind: "footer",
+      key: `${turnKey}|footer`,
+      turnKey,
+      turnId,
+      live: true,
+      liveMode: "reserve",
+      topGap: TRANSCRIPT_ROW_GAP,
+    });
+  }
+
+  const turnRow: TurnRow = {
+    key: turnKey,
+    sessionKey: input.sessionKeyId,
+    turn: {
+      turnId,
+      user: input.optimisticUserText ? { text: input.optimisticUserText } : undefined,
+      ...(input.pendingCreatedAt ? { timestamp: input.pendingCreatedAt } : {}),
+      items: [],
+    },
+  };
+
+  return { turnRow, blocks };
 }
 
 /**
@@ -4942,17 +5158,18 @@ function turnOpeningRow(block: TranscriptBlockRow, topGap: number): TranscriptBl
 function buildTranscriptBlockProjection(
   turnRows: ReadonlyArray<TurnRow>,
   isSecondary: boolean,
+  liveTurnInput?: LiveTurnProjectionInput | null,
 ): TranscriptBlockProjection {
   const rows: TranscriptBlockRow[] = [];
+  const railTurnRows: TurnRow[] = [...turnRows];
   const firstIndexByTurnKey = new Map<string, number>();
   const firstIndexByTurnId = new Map<string, number>();
   let estimatedTotal = 0;
-  for (let t = 0; t < turnRows.length; t += 1) {
-    const turnRow = turnRows[t]!;
-    const turnBlocks = blocksForSingleTurn(turnRow, isSecondary);
-    if (turnBlocks.length === 0) continue;
+
+  const appendTurnBlocks = (turnKey: string, turnBlocks: TranscriptBlockRow[]) => {
+    if (turnBlocks.length === 0) return;
     const startIdx = rows.length;
-    firstIndexByTurnKey.set(turnRow.key, startIdx);
+    firstIndexByTurnKey.set(turnKey, startIdx);
     const tid = turnBlocks[0]!.turnId;
     if (tid && !firstIndexByTurnId.has(tid)) {
       firstIndexByTurnId.set(tid, startIdx);
@@ -4965,16 +5182,59 @@ function buildTranscriptBlockProjection(
       rows.push(row);
       estimatedTotal += estimatedRowHeightOf(row) + row.topGap;
     }
+  };
+
+  for (let t = 0; t < turnRows.length; t += 1) {
+    const turnRow = turnRows[t]!;
+    appendTurnBlocks(turnRow.key, blocksForSingleTurn(turnRow, isSecondary));
   }
+
+  if (liveTurnInput) {
+    const liveProjected = blocksForLiveTurn(liveTurnInput);
+    if (liveProjected) {
+      if (!firstIndexByTurnKey.has(liveProjected.turnRow.key)) {
+        railTurnRows.push(liveProjected.turnRow);
+      }
+      appendTurnBlocks(liveProjected.turnRow.key, liveProjected.blocks);
+    }
+  }
+
   // Rounded so a turn more or less does not keep changing the list's estimate.
   const estimatedRowHeight =
     rows.length > 0 ? Math.max(controlHeight.sm, Math.round(estimatedTotal / rows.length / 4) * 4) : 44;
-  return { rows, firstIndexByTurnKey, firstIndexByTurnId, estimatedRowHeight };
+  return { rows, railTurnRows, firstIndexByTurnKey, firstIndexByTurnId, estimatedRowHeight };
 }
 
-const primaryTranscriptBlocks = computed<TranscriptBlockProjection>(() =>
-  buildTranscriptBlockProjection(visibleTurnRows(), false),
-);
+const primaryTranscriptBlocks = computed<TranscriptBlockProjection>(() => {
+  const live = liveTurn();
+  const activeId = activeSessionId();
+  const activeDev = activeSessionDevice();
+  const matchingLiveId =
+    live?.turnId && live.sessionId === activeId && (live.deviceId ?? "") === activeDev
+      ? live.turnId
+      : "";
+  const pending = pendingTurnState();
+  const openKey = activeSessionKey();
+  const pendingMatches = pending && (!pending.sessionKey || !openKey || pending.sessionKey === openKey);
+  return buildTranscriptBlockProjection(visibleTurnRows(), false, {
+    pane: 0,
+    sessionKeyId: activeSessionKey() ?? activeSessionId(),
+    liveTurnId: matchingLiveId,
+    pendingTurnId: pendingMatches ? pending.turnId ?? "" : "",
+    optimisticUserText: optimisticUserText(),
+    pendingImages: pendingTurnImages(),
+    pendingCreatedAt: pendingMatches ? pending.createdAt : undefined,
+    liveDisplayBlocks: liveDisplayBlocks(),
+    fallbackItems: liveFallbackItems(),
+    awaitingResponse: primaryAwaitingResponse(),
+    trailingGroupAwaitingNext: primaryTrailingGroupAwaitingNext(),
+    waitingStartedAt: primaryWaitingStartedAt,
+    reserveFooterSpace: primaryReserveFooterSpace(),
+    cardPrefix: "",
+  });
+});
+
+const primaryRailTurnRows = computed<TurnRow[]>(() => primaryTranscriptBlocks().railTurnRows);
 
 /** Tracks a turnId that just transitioned from live → settled so its new notice/file-changes settle smoothly once. */
 const recentlySettledTurnId = signal<string>("");
@@ -4991,11 +5251,56 @@ function markRecentlySettledTurn(turnId: string): void {
 }
 
 /**
+ * Unified text row renderer for both live streaming and settled persisted turns.
+ * Subscribes directly to the round's fine-grained text signal while live, then
+ * hands off in place to `row().text` on settle without unmounting `<TextView>`.
+ */
+function TranscriptTextRow(props: {
+  row: () => Extract<TranscriptBlockRow, { kind: "text" }>;
+  pane: 0 | 1;
+}) {
+  const resolvedText = computed(() => {
+    const current = props.row();
+    if (!current.live || !current.liveSlice) {
+      return current.text ?? "";
+    }
+    const full = livePaneText(current.liveSlice.pane, current.liveSlice.roundId);
+    const start = Math.min(full.length, Math.max(0, current.liveSlice.start));
+    const end =
+      current.liveSlice.end !== undefined
+        ? Math.min(full.length, Math.max(start, current.liveSlice.end))
+        : full.length;
+    return full.slice(start, end);
+  });
+  return (
+    <If when={hasVisibleTextFrom(resolvedText())}>
+      <AnswerMarkdown
+        text={resolvedText()}
+        live={props.row().live}
+        turn={props.row().transcriptTurn}
+        pane={props.pane}
+        sessionKey={props.row().sessionKey}
+        itemKey={props.row().itemKey}
+        preserveFullReply={
+          props.row().preserveFullReply ||
+          props.row().live ||
+          liveStreamedTurnIds.has(props.row().turnId)
+        }
+      />
+    </If>
+  );
+}
+
+/**
  * One recycled virtualized cell inside `<List>`. Every branch reads `props.row()`
  * reactively and keeps per-item state external, so cell recycling across turns
  * and item kinds never leaks stale UI state.
  */
-function TranscriptBlockCell(props: { row: () => TranscriptBlockRow; pane?: 0 | 1 }) {
+function TranscriptBlockCell(props: {
+  row: () => TranscriptBlockRow;
+  pane?: 0 | 1;
+  onTailResize?: (deltaHeight: number) => void;
+}) {
   const isSecondary = props.pane === 1;
   const hoveredSignal = isSecondary ? hoveredSecondaryTurnKey : hoveredPrimaryTurnKey;
   const turnKey = () => props.row().turnKey;
@@ -5011,8 +5316,30 @@ function TranscriptBlockCell(props: { row: () => TranscriptBlockRow; pane?: 0 | 
       ? liveBlockEnterMotion({ travel: 4, duration: 185 })
       : null;
 
+  let lastMeasuredKey = "";
+  let lastMeasuredHeight = 0;
+
   return (
-    <View style={{ width: "100%", alignItems: "center" }}>
+    <View
+      style={{ width: "100%", alignItems: "center" }}
+      onLayout={event => {
+        const current = untracked(props.row);
+        const nextHeight = event.bounds.size.height;
+        if (!current.live) {
+          lastMeasuredKey = current.key;
+          lastMeasuredHeight = nextHeight;
+          return;
+        }
+        if (lastMeasuredKey === current.key && lastMeasuredHeight > 0) {
+          const delta = nextHeight - lastMeasuredHeight;
+          if (delta > 0.5) {
+            props.onTailResize?.(delta);
+          }
+        }
+        lastMeasuredKey = current.key;
+        lastMeasuredHeight = nextHeight;
+      }}
+    >
       <View
         onMouseEnter={() => hoveredSignal.set(turnKey())}
         onMouseLeave={() => {
@@ -5035,10 +5362,16 @@ function TranscriptBlockCell(props: { row: () => TranscriptBlockRow; pane?: 0 | 
               partKey={(props.row() as Extract<TranscriptBlockRow, { kind: "user" }>).partKey}
               text={(props.row() as Extract<TranscriptBlockRow, { kind: "user" }>).text}
               timestamp={(props.row() as Extract<TranscriptBlockRow, { kind: "user" }>).timestamp}
-              turnId={isSecondary ? undefined : turnId()}
+              turnId={
+                isSecondary || (props.row() as Extract<TranscriptBlockRow, { kind: "user" }>).live
+                  ? undefined
+                  : turnId()
+              }
+              showCopy={(props.row() as Extract<TranscriptBlockRow, { kind: "user" }>).showCopy}
               images={(props.row() as Extract<TranscriptBlockRow, { kind: "user" }>).images}
               referenceDraft={(props.row() as Extract<TranscriptBlockRow, { kind: "user" }>).referenceDraft}
               pane={props.pane}
+              animateEnter={initialRow.kind === "user" && Boolean(initialRow.live)}
             />
             <If
               when={
@@ -5052,16 +5385,26 @@ function TranscriptBlockCell(props: { row: () => TranscriptBlockRow; pane?: 0 | 
           </View>
         </If>
 
+        <If when={kind() === "text"}>
+          <TranscriptTextRow
+            row={() => props.row() as Extract<TranscriptBlockRow, { kind: "text" }>}
+            pane={props.pane ?? 0}
+          />
+        </If>
+
         <If when={kind() === "item"}>
           <TranscriptItemView
             item={(props.row() as Extract<TranscriptBlockRow, { kind: "item" }>).item}
             turn={(props.row() as Extract<TranscriptBlockRow, { kind: "item" }>).transcriptTurn}
             sessionKey={(props.row() as Extract<TranscriptBlockRow, { kind: "item" }>).sessionKey}
             turnId={turnId()}
+            live={(props.row() as Extract<TranscriptBlockRow, { kind: "item" }>).live}
+            cardPrefix={(props.row() as Extract<TranscriptBlockRow, { kind: "item" }>).cardPrefix}
+            awaitingNext={(props.row() as Extract<TranscriptBlockRow, { kind: "item" }>).awaitingNext}
+            startedAt={(props.row() as Extract<TranscriptBlockRow, { kind: "item" }>).startedAt}
             preserveFullReply={
-              !isSecondary &&
-              ((props.row() as Extract<TranscriptBlockRow, { kind: "item" }>).preserveFullReply ||
-                liveStreamedTurnIds.has(turnId()))
+              (props.row() as Extract<TranscriptBlockRow, { kind: "item" }>).preserveFullReply ||
+              liveStreamedTurnIds.has(turnId())
             }
             pane={props.pane}
             stepsAsRows={true}
@@ -5075,7 +5418,10 @@ function TranscriptBlockCell(props: { row: () => TranscriptBlockRow; pane?: 0 | 
             index={(props.row() as Extract<TranscriptBlockRow, { kind: "groupStep" }>).index}
             first={(props.row() as Extract<TranscriptBlockRow, { kind: "groupStep" }>).first}
             stateOf={persistedToolState}
-            renderThinking={entry => renderFoldedThinking(entry, props.pane ?? 0)}
+            renderThinking={entry => {
+              const stepRow = props.row() as Extract<TranscriptBlockRow, { kind: "groupStep" }>;
+              return renderFoldedThinking(entry, props.pane ?? 0, stepRow.cardPrefix ?? "", stepRow.startedAt);
+            }}
             renderTool={(entry, cardId) => (
               <SessionTranscriptTool
                 call={entry().call}
@@ -5083,6 +5429,7 @@ function TranscriptBlockCell(props: { row: () => TranscriptBlockRow; pane?: 0 | 
                 pane={props.pane ?? 0}
                 sessionKey={(props.row() as Extract<TranscriptBlockRow, { kind: "groupStep" }>).sessionKey}
                 turnId={turnId()}
+                live={(props.row() as Extract<TranscriptBlockRow, { kind: "groupStep" }>).live}
               />
             )}
           />
@@ -5143,10 +5490,29 @@ function TranscriptBlockCell(props: { row: () => TranscriptBlockRow; pane?: 0 | 
         </If>
 
         <If when={kind() === "footer"}>
-          <TurnFooter
-            turn={(props.row() as Extract<TranscriptBlockRow, { kind: "footer" }>).turn}
-            visible={hoveredSignal() === turnKey() || compactLayout()}
-          />
+          <If
+            when={Boolean((props.row() as Extract<TranscriptBlockRow, { kind: "footer" }>).live)}
+            else={
+              <TurnFooter
+                turn={(props.row() as Extract<TranscriptBlockRow, { kind: "footer" }>).turn}
+                visible={hoveredSignal() === turnKey() || compactLayout()}
+              />
+            }
+          >
+            <If
+              when={(props.row() as Extract<TranscriptBlockRow, { kind: "footer" }>).liveMode === "waiting"}
+              else={<View style={{ height: compactLayout() ? layout.touchTarget : controlHeight.sm }} />}
+            >
+              <TurnWaitingIndicator
+                startedAt={(props.row() as Extract<TranscriptBlockRow, { kind: "footer" }>).waitingStartedAt}
+                accessibilityLabel={
+                  (props.row() as Extract<TranscriptBlockRow, { kind: "footer" }>).waitingAccessibilityLabel ??
+                  "turn-waiting-indicator"
+                }
+                enterDelay={(props.row() as Extract<TranscriptBlockRow, { kind: "footer" }>).waitingEnterDelay ?? 0}
+              />
+            </If>
+          </If>
         </If>
       </View>
     </View>
@@ -5189,22 +5555,17 @@ interface SessionTranscriptListProps {
   swapKey: () => string;
   blocks: () => TranscriptBlockProjection;
   visibleTurnRows: () => TurnRow[];
+  railTurnRows: () => TurnRow[];
   hasEarlier: () => boolean;
   loadingEarlier: () => boolean;
   onLoadEarlier: () => void;
-  /**
-   * Until when (epoch ms) a jump is still settling: reaching the start meanwhile
-   * loads earlier turns only after it, so the rows jumped to paint first.
-   */
-  loadEarlierHoldUntil?: () => number;
+  scrollController: TranscriptScrollController;
   onListRef: (ref: ListRef | undefined) => void;
-  onScroll: (event: ScrollEvent) => void;
   onViewableItemsChange: (viewableItems: ReadonlyArray<ViewToken<TranscriptBlockRow>>) => void;
   activeRailKey: () => string;
   onJumpTurn: (key: string) => void;
   railAccessibilityLabel: string;
   railTickPrefix: string;
-  followLatest: () => boolean;
   onJumpLatest: () => void;
   latestAccessibilityLabel?: string;
   empty?: () => boolean;
@@ -5213,17 +5574,6 @@ interface SessionTranscriptListProps {
   noticeAccessibilityLabel?: string;
   loadingEmpty?: () => boolean;
   loadEarlierAccessibilityLabel: string;
-  optimisticUserText: () => string;
-  pendingImages: () => UserImage[];
-  pendingTurnId: () => string;
-  pendingCreatedAt: () => number | undefined;
-  liveDisplayBlocks: () => LiveDisplayBlock[];
-  liveFallbackItems?: () => TranscriptItem[];
-  awaitingResponse?: () => boolean;
-  trailingGroupAwaitingNext?: () => boolean;
-  waitingStartedAt?: () => number | undefined;
-  reserveFooterSpace?: () => boolean;
-  cardPrefix?: string;
   turnError: () => string;
   onDismissTurnError: () => void;
   showAuthActionOnError?: boolean;
@@ -5234,15 +5584,13 @@ interface SessionTranscriptListProps {
 
 /**
  * Single virtualized transcript list shared by Primary and Secondary Split panes.
- * Guarantees identical scroll geometry, settled/live rendering, non-text folding,
- * jump rail, latest pill, and notice/error banners across panes.
+ * Guarantees identical scroll geometry, unified live/settled cells, non-text
+ * folding, jump rail, latest pill, and notice/error banners across panes.
  */
 function SessionTranscriptList(props: SessionTranscriptListProps) {
-  const prefix = props.cardPrefix ?? "";
-  const fallbackItems = () => props.liveFallbackItems?.() ?? [];
   const turnRowsByKey = computed(() => {
     const map = new Map<string, TurnRow>();
-    for (const row of props.visibleTurnRows()) map.set(row.key, row);
+    for (const row of props.railTurnRows()) map.set(row.key, row);
     return map;
   });
   let deferredEarlierLoad: ReturnType<typeof setTimeout> | null = null;
@@ -5252,7 +5600,7 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
   });
   const requestEarlierTurns = (): void => {
     if (!props.hasEarlier() || props.loadingEarlier()) return;
-    const wait = (props.loadEarlierHoldUntil?.() ?? 0) - Date.now();
+    const wait = props.scrollController.suppressAutoFollowUntil() - Date.now();
     if (wait > 0) {
       if (deferredEarlierLoad) return;
       deferredEarlierLoad = setTimeout(() => {
@@ -5308,81 +5656,12 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
     </If>
   );
 
+  // Only transient error/notice banners stay in the list footer; live turns
+  // render as unified rows in `each` so settling never unmounts content.
   const renderFooter = () => (
-    <If
-      when={
-        Boolean(props.optimisticUserText()) ||
-        props.pendingImages().length > 0 ||
-        props.liveDisplayBlocks().length > 0 ||
-        fallbackItems().length > 0 ||
-        Boolean(props.awaitingResponse?.()) ||
-        Boolean(props.turnError()) ||
-        Boolean(props.sendNotice())
-      }
-    >
-      <View style={{ width: "100%", alignItems: "center", paddingTop: props.visibleTurnRows().length > 0 ? space.lg : 0 }}>
-        <View style={{ width: "100%", maxWidth: contentWidth(), gap: 16 }}>
-          <If
-            when={
-              Boolean(props.optimisticUserText()) ||
-              props.pendingImages().length > 0 ||
-              props.liveDisplayBlocks().length > 0 ||
-              fallbackItems().length > 0 ||
-              Boolean(props.awaitingResponse?.())
-            }
-          >
-            {/* Mirrors settled turn spacing and footer height so settling into a persisted turn causes 0px vertical jump. */}
-            <View style={{ gap: space.md }}>
-              <If when={Boolean(props.optimisticUserText()) || props.pendingImages().length > 0}>
-                <UserBubble
-                  partKey={`${prefix}pending-${props.pendingTurnId() || props.optimisticUserText() || props.pendingImages().length}`}
-                  text={props.optimisticUserText()}
-                  images={props.pendingImages()}
-                  timestamp={props.pendingCreatedAt()}
-                  showCopy={false}
-                  animateEnter={true}
-                />
-              </If>
-
-              <If
-                when={
-                  props.liveDisplayBlocks().length > 0 ||
-                  fallbackItems().length > 0 ||
-                  Boolean(props.awaitingResponse?.())
-                }
-              >
-                <View style={{ gap: TRANSCRIPT_ROW_GAP }}>
-                  <If when={props.liveDisplayBlocks().length > 0}>
-                    <LiveTranscriptBlocks
-                      blocks={props.liveDisplayBlocks}
-                      pane={props.pane}
-                      cardPrefix={props.cardPrefix}
-                      trailingGroupAwaitingNext={props.trailingGroupAwaitingNext}
-                      startedAt={props.waitingStartedAt}
-                    />
-                  </If>
-                  <If when={fallbackItems().length > 0}>
-                    <TranscriptItems items={fallbackItems()} live={true} pane={props.pane} />
-                  </If>
-                  <If
-                    when={Boolean(props.awaitingResponse?.())}
-                    else={
-                      <If when={Boolean(props.reserveFooterSpace?.())}>
-                        <View style={{ height: compactLayout() ? layout.touchTarget : controlHeight.sm }} />
-                      </If>
-                    }
-                  >
-                    <TurnWaitingIndicator
-                      startedAt={props.waitingStartedAt}
-                      accessibilityLabel={`${prefix}turn-waiting-indicator`}
-                      enterDelay={props.liveDisplayBlocks().length === 0 ? 45 : 0}
-                    />
-                  </If>
-                </View>
-              </If>
-            </View>
-          </If>
-
+    <If when={Boolean(props.turnError()) || Boolean(props.sendNotice())}>
+      <View style={{ width: "100%", alignItems: "center", paddingTop: props.blocks().rows.length > 0 ? space.lg : 0 }}>
+        <View style={{ width: "100%", maxWidth: contentWidth(), gap: space.md }}>
           <If when={props.turnError()}>
             {message => (
               <InlineBanner
@@ -5424,19 +5703,27 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
         return (
           <View style={[{ flex: 1, minHeight: 0 }, swapMotion?.style]}>
             <List<TranscriptBlockRow>
-              ref={el => props.onListRef(el)}
+              ref={el => {
+                props.scrollController.attach(el);
+                props.onListRef(el);
+              }}
               style={{ flex: 1, minHeight: 0 }}
               each={props.blocks().rows}
               keyExtractor={row => row.key}
               estimatedItemSize={props.blocks().estimatedRowHeight}
               initialScrollAtEnd={true}
-              maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 24 }}
+              maintainVisibleContentPosition={{}}
               loadMoreAtStartThreshold={0.5}
               onLoadMoreAtStart={requestEarlierTurns}
-              onScroll={props.onScroll}
+              onWheel={props.scrollController.handleWheel}
+              onScrollDragStart={props.scrollController.handleScrollDragStart}
+              onScrollDragEnd={props.scrollController.handleScrollDragEnd}
+              onMomentumStart={props.scrollController.handleMomentumStart}
+              onMomentumEnd={props.scrollController.handleMomentumEnd}
+              onScroll={props.scrollController.handleScroll}
               onViewableItemsChange={info => props.onViewableItemsChange(info.viewableItems)}
               contentStyle={{
-                paddingLeft: paneTranscriptPadLeft(props.visibleTurnRows().length >= 2),
+                paddingLeft: paneTranscriptPadLeft(props.railTurnRows().length >= 2),
                 paddingRight: sessionsPadX(),
                 paddingTop: space.xl,
                 paddingBottom: space.x3l,
@@ -5445,7 +5732,13 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
               header={renderHeader}
               footer={renderFooter}
             >
-              {row => <TranscriptBlockCell row={row} pane={props.pane} />}
+              {row => (
+                <TranscriptBlockCell
+                  row={row}
+                  pane={props.pane}
+                  onTailResize={props.scrollController.handleTailResize}
+                />
+              )}
             </List>
           </View>
         );
@@ -5460,7 +5753,7 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
       </If>
 
       <TurnJumpRail
-        rows={props.visibleTurnRows}
+        rows={props.railTurnRows}
         previewOf={key => turnJumpPreviewFromRow(turnRowsByKey().get(key))}
         activeKey={props.activeRailKey}
         onJump={props.onJumpTurn}
@@ -5468,7 +5761,7 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
         tickPrefix={props.railTickPrefix}
       />
 
-      <If when={!props.followLatest()}>
+      <If when={!props.scrollController.following()}>
         <LatestPill
           accessibilityLabel={props.latestAccessibilityLabel}
           onPress={props.onJumpLatest}
@@ -5485,6 +5778,7 @@ function Transcript() {
   cleanup(() => {
     registerTranscriptAutoBackfillGuard(null);
     registerTranscriptBeforePrependListener(null);
+    primaryScroll.dispose();
     transcriptListRef = undefined;
   });
   let lastSessionKey = activeSessionKey();
@@ -5527,8 +5821,8 @@ function Transcript() {
   });
 
   let lastLiveTurnId = liveTurn()?.turnId ?? "";
-  // Track ONLY the throttled 60fps `streamScrollTick()` and coarse structural
-  // signals — never raw `streamText()`, `thinkingText()`, or full `liveTurn()`.
+  // Structural transcript changes (new turn, added block row, settle): ensure
+  // bottom-following snaps new rows into view when following is locked.
   effect(() => {
     const live = liveTurn();
     const currentLiveId =
@@ -5543,14 +5837,19 @@ function Transcript() {
       lastLiveTurnId = "";
     }
     activeSessionId();
-    sessionTurns().length;
-    optimisticUserText();
-    streamScrollTick();
+    primaryTranscriptBlocks().rows.length;
     live?.rounds.length;
-    hasLiveContent();
     primaryAwaitingResponse();
+    syncActiveRailForLatest();
+    primaryScroll.notifyContentChanged({ immediate: true });
+  });
+
+  // Per-frame streaming ticks: let `onTailResize` smoothly glide wrapped lines
+  // while keeping the safety-net catch-up active so auto-follow never drops.
+  effect(() => {
+    streamScrollTick();
     isStreamDraining();
-    stickToTranscriptEnd();
+    primaryScroll.notifyContentChanged({ immediate: false });
   });
 
   return (
@@ -5559,20 +5858,19 @@ function Transcript() {
       swapKey={transcriptSwapKey}
       blocks={primaryTranscriptBlocks}
       visibleTurnRows={visibleTurnRows}
+      railTurnRows={primaryRailTurnRows}
       hasEarlier={() => hasEarlierTurns() && sessionTurns().length > 0}
       loadingEarlier={loadingEarlier}
       onLoadEarlier={() => void showEarlierTurns()}
-      loadEarlierHoldUntil={() => suppressAutoFollowUntil}
+      scrollController={primaryScroll}
       onListRef={el => {
         transcriptListRef = el;
       }}
-      onScroll={handleTranscriptScroll}
       onViewableItemsChange={syncActiveRailFromViewable}
       activeRailKey={activeRailTurnKey}
       onJumpTurn={jumpToTurn}
       railAccessibilityLabel="turn-jump-rail"
       railTickPrefix="turn-jump-"
-      followLatest={followLatest}
       onJumpLatest={jumpToTranscriptEnd}
       empty={isTranscriptEmpty}
       emptyView={
@@ -5593,16 +5891,6 @@ function Transcript() {
       notice={transcriptNotice}
       noticeAccessibilityLabel="transcript-host-update"
       loadEarlierAccessibilityLabel="load-earlier-turns"
-      optimisticUserText={optimisticUserText}
-      pendingImages={pendingTurnImages}
-      pendingTurnId={() => pendingTurnState()?.turnId ?? ""}
-      pendingCreatedAt={() => pendingTurnState()?.createdAt}
-      liveDisplayBlocks={liveDisplayBlocks}
-      liveFallbackItems={liveFallbackItems}
-      awaitingResponse={primaryAwaitingResponse}
-      trailingGroupAwaitingNext={primaryTrailingGroupAwaitingNext}
-      waitingStartedAt={primaryWaitingStartedAt}
-      reserveFooterSpace={primaryReserveFooterSpace}
       turnError={turnError}
       onDismissTurnError={() => turnError.set("")}
       showAuthActionOnError={true}
@@ -10946,8 +11234,7 @@ function followSearchRevealRequests(): void {
       revealTimer = null;
       const index = primaryTranscriptBlocks().firstIndexByTurnId.get(request.turnId);
       if (index === undefined) return;
-      followLatest.set(false);
-      cancelScheduledTranscriptScroll();
+      primaryScroll.detachForNavigation(200);
       transcriptListRef?.scrollToIndex({ index, viewPosition: 0, animated: false });
       searchRevealTurn.set(null);
     }, 0);
@@ -11018,17 +11305,27 @@ const secondaryReserveFooterSpace = computed<boolean>(() =>
   shouldReserveLiveFooterSpace(Boolean(secondaryLiveTurn()?.settling), secondaryLiveDisplayBlocks(), 0),
 );
 
-const secondaryVisibleTurnRows = computed(() => {
+const secondaryVisibleTurnRows = computed<TurnRow[]>(() => {
   const list = secondaryTurns();
-  const origin = secondarySessionKey();
+  const origin = secondarySessionKey() ?? secondarySessionId() ?? "";
   const live = secondaryLiveTurn();
-  const activeTurnId = live?.turnId || secondaryPendingTurnState()?.turnId || "";
-  const filtered = activeTurnId ? list.filter(turn => turn.turnId !== activeTurnId || turn.settled) : list;
-  return filtered.map((turn, idx) => ({
-    key: turnKeyOf(turn) || `sec-turn-${idx}`,
-    sessionKey: origin,
-    turn,
-  }));
+  const liveId =
+    live?.turnId && live.sessionId === secondarySessionId() && (live.deviceId ?? "") === secondarySessionDevice()
+      ? live.turnId
+      : "";
+  const filtered = liveId ? list.filter(turn => turnKeyOf(turn) !== liveId) : list;
+  const seen = new Set<string>();
+  return filtered.map((turn, idx) => {
+    const id = turnKeyOf(turn);
+    const candidate = id ? `${origin}|turn:${id}` : "";
+    const key = candidate && !seen.has(candidate) ? candidate : `${origin}|index:${idx}`;
+    seen.add(key);
+    return {
+      key,
+      sessionKey: origin || null,
+      turn,
+    };
+  });
 });
 
 const secondaryDeviceLabel = computed(() => sessionAttentionDevice(secondarySessionDevice()));
@@ -11251,44 +11548,69 @@ function SecondaryEmptyPicker() {
   );
 }
 
-const secondaryTranscriptBlocks = computed<TranscriptBlockProjection>(() =>
-  buildTranscriptBlockProjection(secondaryVisibleTurnRows(), true),
-);
+const secondaryTranscriptBlocks = computed<TranscriptBlockProjection>(() => {
+  const live = secondaryLiveTurn();
+  const secId = secondarySessionId();
+  const secDev = secondarySessionDevice();
+  const matchingLiveId =
+    live?.turnId && live.sessionId === secId && (live.deviceId ?? "") === secDev
+      ? live.turnId
+      : "";
+  const pending = secondaryPendingTurnState();
+  const pendingMatches = Boolean(pending && secId && pending.sessionId === secId);
+  return buildTranscriptBlockProjection(secondaryVisibleTurnRows(), true, {
+    pane: 1,
+    sessionKeyId: secondarySessionKey() ?? secId,
+    liveTurnId: matchingLiveId,
+    pendingTurnId: pendingMatches ? pending?.turnId ?? "" : "",
+    optimisticUserText: secondaryOptimisticUserText(),
+    pendingImages: secondaryPendingImages(),
+    pendingCreatedAt: pendingMatches ? pending?.createdAt : undefined,
+    liveDisplayBlocks: secondaryLiveDisplayBlocks(),
+    fallbackItems: [],
+    awaitingResponse: secondaryAwaitingResponse(),
+    trailingGroupAwaitingNext: secondaryTrailingGroupAwaitingNext(),
+    waitingStartedAt: secondaryWaitingStartedAt,
+    reserveFooterSpace: secondaryReserveFooterSpace(),
+    cardPrefix: "sec-",
+  });
+});
+
+const secondaryRailTurnRows = computed<TurnRow[]>(() => secondaryTranscriptBlocks().railTurnRows);
 
 function SecondaryTranscript() {
   let listRef: ListRef | undefined;
   let lastSession = secondarySessionId();
-  let secSuppressAutoFollowUntil = 0;
-  let secPeakFollowScrollY = 0;
-  let secLastEventContentHeight = 0;
-  let secLastEventViewportHeight = 0;
-  const secFollowLatest = signal(true);
   const loadingEarlierSec = signal(false);
   const secActiveRailKey = signal("");
   let secFirstViewableIndex = -1;
   let secViewableCount = 0;
 
   const syncSecRailForLatest = () => {
-    const rows = secondaryVisibleTurnRows();
+    const rows = secondaryRailTurnRows();
     if (rows.length === 0) {
       if (secActiveRailKey() !== "") secActiveRailKey.set("");
       return;
     }
-    if (secFollowLatest()) {
+    if (secScroll.following()) {
       const last = rows[rows.length - 1]!.key;
       if (secActiveRailKey() !== last) secActiveRailKey.set(last);
     }
   };
 
+  const secScroll = createTranscriptScrollController({
+    onAtBottom: syncSecRailForLatest,
+  });
+
   const syncSecRailFromViewable = (viewableItems: ReadonlyArray<ViewToken<TranscriptBlockRow>>) => {
     secFirstViewableIndex = viewableItems[0]?.index ?? -1;
     secViewableCount = viewableItems.length;
-    const rows = secondaryVisibleTurnRows();
+    const rows = secondaryRailTurnRows();
     if (rows.length === 0) {
       if (secActiveRailKey() !== "") secActiveRailKey.set("");
       return;
     }
-    if (secFollowLatest()) {
+    if (secScroll.following()) {
       const last = rows[rows.length - 1]!.key;
       if (secActiveRailKey() !== last) secActiveRailKey.set(last);
       return;
@@ -11302,8 +11624,7 @@ function SecondaryTranscript() {
   const jumpToSecTurn = (rowKey: string) => {
     const index = rowKey ? secondaryTranscriptBlocks().firstIndexByTurnKey.get(rowKey) : undefined;
     if (index === undefined) return;
-    secFollowLatest.set(false);
-    secSuppressAutoFollowUntil = Date.now() + 500;
+    secScroll.detachForNavigation(500);
     secActiveRailKey.set(rowKey);
     listRef?.scrollToIndex({
       index,
@@ -11312,18 +11633,19 @@ function SecondaryTranscript() {
     });
   };
 
-  registerSecondaryAutoBackfillGuard(() => secFollowLatest());
+  registerSecondaryAutoBackfillGuard(() => secScroll.following());
   registerSecondaryBeforePrependListener(null);
   cleanup(() => {
     registerSecondaryAutoBackfillGuard(null);
     registerSecondaryBeforePrependListener(null);
+    secScroll.dispose();
     listRef = undefined;
   });
 
   const showEarlierSecTurns = async (): Promise<void> => {
     if (loadingEarlierSec() || !secondaryHasEarlierTurns()) return;
     loadingEarlierSec.set(true);
-    secFollowLatest.set(false);
+    secScroll.detachForNavigation(300);
     try {
       await loadSecondaryEarlierTurns();
     } finally {
@@ -11334,58 +11656,41 @@ function SecondaryTranscript() {
   const secSwapKey = () =>
     secondarySessionKey() ? `${secondarySessionKey()}:${secondaryTurnsLoading() ? "loading" : "ready"}` : "empty";
 
+  let lastSecOptimisticText = secondaryOptimisticUserText();
+  effect(() => {
+    const pending = secondaryOptimisticUserText();
+    if (pending && pending !== lastSecOptimisticText) {
+      lastSecOptimisticText = pending;
+      secScroll.jumpToEnd({ animated: false });
+    } else if (!pending) {
+      lastSecOptimisticText = "";
+    }
+  });
+
   effect(() => {
     const id = secondarySessionId();
     if (id !== lastSession) {
       lastSession = id;
       hoveredSecondaryTurnKey.set("");
       secActiveRailKey.set("");
-      secFollowLatest.set(true);
-      secPeakFollowScrollY = 0;
-      secLastEventContentHeight = 0;
-      secLastEventViewportHeight = 0;
+      secScroll.reset();
     }
-    secondaryTurns().length;
-    secondaryOptimisticUserText();
-    secondaryStreamScrollTick();
+    const live = secondaryLiveTurn();
+    if (live?.turnId && live.sessionId === id && (live.deviceId ?? "") === secondarySessionDevice()) {
+      liveStreamedTurnIds.add(live.turnId);
+    }
+    secondaryTranscriptBlocks().rows.length;
     secondaryLiveRounds().length;
     secondaryAwaitingResponse();
-    if (secFollowLatest()) {
-      listRef?.scrollToEnd({ animated: false });
-      syncSecRailForLatest();
-    }
+    syncSecRailForLatest();
+    secScroll.notifyContentChanged({ immediate: true });
   });
 
-  const handleScroll = (event: ScrollEvent) => {
-    const y = event.offset.y;
-    const contentHeight = event.contentSize.height;
-    const viewportHeight = event.size.height;
-    const viewportGrow =
-      secLastEventViewportHeight > 0 ? Math.max(0, viewportHeight - secLastEventViewportHeight) : 0;
-    const contentShrink =
-      secLastEventContentHeight > 0 ? Math.max(0, secLastEventContentHeight - contentHeight) : 0;
-    secLastEventContentHeight = contentHeight;
-    secLastEventViewportHeight = viewportHeight;
-
-    const max = Math.max(0, contentHeight - viewportHeight);
-    const atBottom = y >= max - 24;
-    if (atBottom) {
-      if (!secFollowLatest() && Date.now() >= secSuppressAutoFollowUntil) {
-        secFollowLatest.set(true);
-      }
-      if (secFollowLatest()) secPeakFollowScrollY = y;
-      syncSecRailForLatest();
-    } else if (secFollowLatest()) {
-      if (viewportGrow > 0 || contentShrink > 0) {
-        secPeakFollowScrollY = Math.max(0, secPeakFollowScrollY - viewportGrow - contentShrink);
-      }
-      if (y < secPeakFollowScrollY - 4) {
-        secFollowLatest.set(false);
-      } else if (y > secPeakFollowScrollY) {
-        secPeakFollowScrollY = y;
-      }
-    }
-  };
+  effect(() => {
+    secondaryStreamScrollTick();
+    isStreamDraining();
+    secScroll.notifyContentChanged({ immediate: false });
+  });
 
   return (
     <SessionTranscriptList
@@ -11393,39 +11698,24 @@ function SecondaryTranscript() {
       swapKey={secSwapKey}
       blocks={secondaryTranscriptBlocks}
       visibleTurnRows={secondaryVisibleTurnRows}
+      railTurnRows={secondaryRailTurnRows}
       hasEarlier={() => secondaryHasEarlierTurns() && secondaryTurns().length > 0}
       loadingEarlier={loadingEarlierSec}
       onLoadEarlier={() => void showEarlierSecTurns()}
-      loadEarlierHoldUntil={() => secSuppressAutoFollowUntil}
+      scrollController={secScroll}
       onListRef={el => {
         listRef = el;
       }}
-      onScroll={handleScroll}
       onViewableItemsChange={syncSecRailFromViewable}
       activeRailKey={secActiveRailKey}
       onJumpTurn={jumpToSecTurn}
       railAccessibilityLabel="secondary-turn-jump-rail"
       railTickPrefix="secondary-turn-jump-"
-      followLatest={secFollowLatest}
-      onJumpLatest={() => {
-        secSuppressAutoFollowUntil = 0;
-        secFollowLatest.set(true);
-        listRef?.scrollToEnd({ animated: true });
-      }}
+      onJumpLatest={() => secScroll.jumpToEnd({ animated: true })}
       latestAccessibilityLabel="secondary-jump-latest"
       notice={secondaryTranscriptNotice}
       loadingEmpty={() => secondaryTurnsLoading() && secondaryTurns().length === 0}
       loadEarlierAccessibilityLabel="secondary-load-earlier"
-      optimisticUserText={secondaryOptimisticUserText}
-      pendingImages={secondaryPendingImages}
-      pendingTurnId={() => secondaryPendingTurnState()?.turnId ?? ""}
-      pendingCreatedAt={() => secondaryPendingTurnState()?.createdAt}
-      liveDisplayBlocks={secondaryLiveDisplayBlocks}
-      awaitingResponse={secondaryAwaitingResponse}
-      trailingGroupAwaitingNext={secondaryTrailingGroupAwaitingNext}
-      waitingStartedAt={secondaryWaitingStartedAt}
-      reserveFooterSpace={secondaryReserveFooterSpace}
-      cardPrefix="sec-"
       turnError={secondaryTurnError}
       onDismissTurnError={() => secondaryTurnError.set("")}
       sendNotice={secondarySendNotice}
@@ -11811,10 +12101,8 @@ export function SideQuestionCloseDialog() {
 }
 
 function BtwSessionPane(props?: { compact?: boolean }) {
-  let scrollRef: ScrollRef | undefined;
   let inputRef: ComposerInputHandle | undefined;
-  let btwSuppressAutoFollowUntil = 0;
-  const btwFollowLatest = signal(true);
+  let lastBtwContentHeight = 0;
   const btwActiveRailKey = signal("");
   const btwTurnRowRefs = new Map<string, ViewRef>();
   const btwTurnOffsets = new Map<string, number>();
@@ -11858,7 +12146,7 @@ function BtwSessionPane(props?: { compact?: boolean }) {
       if (btwActiveRailKey() !== "") btwActiveRailKey.set("");
       return;
     }
-    if (btwFollowLatest()) {
+    if (btwScroll.following()) {
       const last = rows[rows.length - 1]!.key;
       if (btwActiveRailKey() !== last) btwActiveRailKey.set(last);
       return;
@@ -11872,11 +12160,17 @@ function BtwSessionPane(props?: { compact?: boolean }) {
     if (btwActiveRailKey() !== active) btwActiveRailKey.set(active);
   };
 
+  const btwScroll = createTranscriptScrollController({
+    onAtBottom: () => syncBtwRail(0),
+  });
+  cleanup(() => {
+    btwScroll.dispose();
+  });
+
   const jumpToBtwTurn = (rowKey: string) => {
     const ref = rowKey ? btwTurnRowRefs.get(rowKey) : undefined;
     if (!ref) return;
-    btwFollowLatest.set(false);
-    btwSuppressAutoFollowUntil = Date.now() + 500;
+    btwScroll.detachForNavigation(500);
     btwActiveRailKey.set(rowKey);
     ref.reveal({ vertical: "start", animated: true });
   };
@@ -11886,10 +12180,8 @@ function BtwSessionPane(props?: { compact?: boolean }) {
     list.length;
     current()?.rounds;
     current()?.transcript;
-    if (btwFollowLatest()) {
-      scrollRef?.scrollToEnd({ animated: false });
-      syncBtwRail(0);
-    }
+    syncBtwRail(0);
+    btwScroll.notifyContentChanged({ immediate: false });
   });
 
   const btwDropOpts = () => ({
@@ -11918,7 +12210,7 @@ function BtwSessionPane(props?: { compact?: boolean }) {
   const submit = () => {
     const parent = currentSideQuestionParent();
     if (!canSend() || !parent) return;
-    btwFollowLatest.set(true);
+    btwScroll.jumpToEnd({ animated: false });
     void askSideQuestion(
       {
         ...parent,
@@ -11929,13 +12221,7 @@ function BtwSessionPane(props?: { compact?: boolean }) {
   };
 
   const handleScroll = (event: ScrollEvent) => {
-    const max = Math.max(0, event.contentSize.height - event.size.height);
-    const atBottom = event.offset.y >= max - 24;
-    if (atBottom && !btwFollowLatest() && Date.now() >= btwSuppressAutoFollowUntil) {
-      btwFollowLatest.set(true);
-    } else if (!atBottom && btwFollowLatest() && event.offset.y < max - 48) {
-      btwFollowLatest.set(false);
-    }
+    btwScroll.handleScroll(event);
     syncBtwRail(event.offset.y);
   };
 
@@ -11990,7 +12276,7 @@ function BtwSessionPane(props?: { compact?: boolean }) {
           <Scroll
             smoothWheel
             ref={el => {
-              scrollRef = el;
+              btwScroll.attach(el);
             }}
             style={{ flex: 1, minHeight: 0 }}
             contentStyle={{
@@ -12000,9 +12286,21 @@ function BtwSessionPane(props?: { compact?: boolean }) {
               paddingTop: space.xl,
               paddingBottom: space.x3l,
             }}
+            onWheel={btwScroll.handleWheel}
+            onScrollDragStart={btwScroll.handleScrollDragStart}
+            onScrollDragEnd={btwScroll.handleScrollDragEnd}
+            onMomentumStart={btwScroll.handleMomentumStart}
+            onMomentumEnd={btwScroll.handleMomentumEnd}
             onScroll={handleScroll}
           >
             <View
+              onLayout={event => {
+                const nextH = event.bounds.size.height;
+                if (lastBtwContentHeight > 0 && nextH > lastBtwContentHeight + 0.5) {
+                  btwScroll.handleTailResize(nextH - lastBtwContentHeight);
+                }
+                lastBtwContentHeight = nextH;
+              }}
               style={{
                 width: "100%",
                 maxWidth: contentWidth(),
@@ -12129,14 +12427,10 @@ function BtwSessionPane(props?: { compact?: boolean }) {
             />
           </If>
 
-          <If when={!btwFollowLatest()}>
+          <If when={!btwScroll.following()}>
             <LatestPill
               accessibilityLabel="btw-jump-latest"
-              onPress={() => {
-                btwSuppressAutoFollowUntil = 0;
-                btwFollowLatest.set(true);
-                scrollRef?.scrollToEnd({ animated: true });
-              }}
+              onPress={() => btwScroll.jumpToEnd({ animated: true })}
             />
           </If>
         </View>
