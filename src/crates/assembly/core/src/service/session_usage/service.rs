@@ -1610,7 +1610,7 @@ mod tests {
                 SystemPromptCacheIdentity::new("test"),
                 text,
             )),
-            user_context: None,
+            ..Default::default()
         };
         persistence
             .save_prompt_cache(&storage, "session-1", &cache)

@@ -190,9 +190,9 @@ fn relative_fix_path(root: &str, raw: &str) -> Option<String> {
 
 impl ReviewRemediationTracking {
     pub fn append_progress_instructions(&self, prompt: &mut String) {
-        prompt.push_str("\n\nRecord progress with TodoWrite. Use these exact item IDs in the same order as the selected findings above: ");
+        prompt.push_str("\n\nTrack and report each selected finding using these exact item IDs in the same order as above: ");
         prompt.push_str(&json!(self.item_ids).to_string());
-        prompt.push_str(". Initialize the selected items as pending. Keep every selected ID in each update. Mark an item completed only when its approved action and verification are done. Keep unfinished or blocked items pending and describe blockers in your final reply.");
+        prompt.push_str(". In your final reply, report every selected ID individually with its final outcome (fixed and verified, or blocked with concrete blockers and next steps).");
     }
 
     /// Only a successful tool receipt can report progress. IDs outside the

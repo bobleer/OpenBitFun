@@ -171,7 +171,7 @@ fn validate_mutating_action_target(
     // `rename` carries the new session title via session_name; every other
     // mutating action rejects it (only `create` otherwise accepts session_name).
     if input.session_name.is_some() && !matches!(action, SessionControlAction::Rename) {
-        return invalid("session_name is only allowed for create");
+        return invalid("session_name is only allowed for create or rename");
     }
     // `rename` requires a non-empty new title.
     if matches!(action, SessionControlAction::Rename) {
@@ -244,7 +244,7 @@ pub fn validate_session_control_input(
                 return invalid("agent_type is only allowed for create");
             }
             if input.session_name.is_some() {
-                return invalid("session_name is only allowed for create");
+                return invalid("session_name is only allowed for create or rename");
             }
             if input.session_id.is_some() {
                 return invalid("session_id is not allowed for list");
