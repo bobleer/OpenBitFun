@@ -337,7 +337,7 @@ fn creative_prompt_fetches_creative_skills_on_demand_and_keeps_product_owners() 
     }
     let normalized = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
     for required in [
-        "They are not bundled with OpenBitFun and do not appear in the `Skill` listing",
+        "They are not bundled with OpenBitFun and do not appear in `FindSkill`",
         "https://raw.githubusercontent.com/<owner>/<repo>/HEAD/<path>",
         "git clone --depth 1 --filter=blob:none --sparse",
         "Never check out a whole HyperFrames or onetake repository",
@@ -383,18 +383,12 @@ fn computer_use_delegation_preserves_user_scope_in_parents_and_child() {
     }
     let prompt = agent_prompt("general_purpose_agent").unwrap();
     assert!(
-        prompt.contains("preserve the original user's request"),
-        "general_purpose_agent"
+        !prompt.contains("## Desktop work"),
+        "general_purpose_agent does not have ComputerUse and must not carry phantom desktop instructions"
     );
     assert!(
-        prompt.contains("Default to background app control"),
-        "general_purpose_agent"
-    );
-    assert!(prompt.contains("do not require the user to select or share an app"));
-    assert!(prompt.contains("without an extra approval solely for your wording"));
-    assert!(
-        prompt.contains("unless the original user required background-only/no-disruption"),
-        "general_purpose_agent"
+        !prompt.contains("app_batch"),
+        "general_purpose_agent must not reference unavailable ComputerUse actions"
     );
     let prompt = agent_prompt("computer_use_mode").unwrap();
     assert!(prompt.contains("even when delivered in a user-role message"));
