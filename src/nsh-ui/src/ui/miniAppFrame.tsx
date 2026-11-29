@@ -52,7 +52,8 @@ import { Icon } from "./icons";
 import { pressTransition, Spinner, tactileActiveStyle } from "./motion";
 import { ModalDialog, pushToast, type DropdownMenuItem } from "./overlays";
 import { Button, focusRingStyle, IconButton, InlineBanner } from "./primitives";
-import { MoreMenu, studioCompact } from "./studio";
+import { MoreMenu, InsetGroup, STUDIO_TOUCH_MIN, studioCompact } from "./studio";
+import { LibraryInsetDivider, LibraryModalDivider, LibraryModalField, libraryTouchStyle } from "../scenes/LibraryChrome";
 
 function deviceLabel(deviceId: string): string {
   if (!fleetActive() || !deviceId) return "";
@@ -140,8 +141,10 @@ function FrameState(props: { session: SpaceFrameSession; name: string; device: s
           <Button
             label={status() === "failed" ? tr("spaces.p4.tryAgain") : tr("spaces.p4.openHere")}
             variant="secondary"
-            size="md"
+            size="sm"
+            pill={false}
             accessibilityLabel="space-frame-reopen"
+            style={libraryTouchStyle()}
             onPress={() => reopenSpace()}
           />
         </If>
@@ -213,14 +216,25 @@ function AgentSheet(props: { open: boolean; session: SpaceFrameSession; appId: s
     <ModalDialog
       open={props.open}
       title={tr("spaces.p4.agentTitle")}
-      subtitle={tr("spaces.p4.agentSubtitle")}
       accessibilityLabel="space-agent-sheet"
       onClose={props.onClose}
     >
-      <View style={{ gap: space.xs }}>
+      <InsetGroup>
         <Each of={rows()} key={row => row.id}>
-          {row => (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 32 }}>
+          {(row, index) => (
+            <View
+              style={{
+                position: "relative",
+                flexDirection: "row",
+                alignItems: "center",
+                gap: space.sm,
+                minHeight: 40,
+                paddingHorizontal: space.lg,
+              }}
+            >
+              <If when={index() > 0}>
+                <LibraryInsetDivider inset={36} />
+              </If>
               <StateMark state={row().outcome === "pending" ? "working" : row().outcome === "refused" ? "failed" : "done"} seen size={12} />
               <Text
                 style={{
@@ -243,7 +257,7 @@ function AgentSheet(props: { open: boolean; session: SpaceFrameSession; appId: s
             </View>
           )}
         </Each>
-      </View>
+      </InsetGroup>
     </ModalDialog>
   );
 }
@@ -262,11 +276,10 @@ function VersionsSheet() {
     <ModalDialog
       open={spaceSheet() === "versions"}
       title={tr("spaces.p4.versionsTitle")}
-      subtitle={tr("spaces.p4.versionsSubtitle")}
       accessibilityLabel="space-versions-sheet"
       onClose={() => spaceSheet.set(null)}
     >
-      <View style={{ gap: space.xs }}>
+      <View style={{ gap: space.md }}>
         <SheetError />
         <If when={spaceSheetBusy() && spaceVersions().length === 0}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 36 }}>
@@ -277,28 +290,45 @@ function VersionsSheet() {
         <If when={!spaceSheetBusy() && spaceVersions().length === 0 && !spaceSheetError()}>
           <Text style={textStyle("label", { color: palette().textMuted })}>{tr("spaces.p4.noVersions")}</Text>
         </If>
-        <Each of={spaceVersions()} key={version => String(version)}>
-          {version => (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 36 }}>
-              <Text style={{ ...textStyle("body", { color: palette().text, tabular: true }), flex: 1 }}>
-                {tr("spaces.p4.version", { version: version() })}
-              </Text>
-              <If
-                when={current() !== version()}
-                else={<Text style={textStyle("caption", { color: palette().textMuted })}>{tr("spaces.p4.current")}</Text>}
-              >
-                <Button
-                  label={tr("spaces.p4.restore")}
-                  variant="ghost"
-                  size="sm"
-                  disabled={spaceSheetBusy()}
-                  accessibilityLabel={`space-rollback-${version()}`}
-                  onPress={() => void rollbackSpace(version())}
-                />
-              </If>
-            </View>
-          )}
-        </Each>
+        <If when={spaceVersions().length > 0}>
+          <InsetGroup>
+            <Each of={spaceVersions()} key={version => String(version)}>
+              {(version, index) => (
+                <View
+                  style={{
+                    position: "relative",
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: space.sm,
+                    minHeight: 42,
+                    paddingHorizontal: space.lg,
+                  }}
+                >
+                  <If when={index() > 0}>
+                    <LibraryInsetDivider />
+                  </If>
+                  <Text style={{ ...textStyle("body", { color: palette().text, tabular: true }), flex: 1 }}>
+                    {tr("spaces.p4.version", { version: version() })}
+                  </Text>
+                  <If
+                    when={current() !== version()}
+                    else={<Text style={textStyle("caption", { color: palette().textMuted })}>{tr("spaces.p4.current")}</Text>}
+                  >
+                    <Button
+                      label={tr("spaces.p4.restore")}
+                      variant="secondary"
+                      size="xs"
+                      pill={false}
+                      disabled={spaceSheetBusy()}
+                      accessibilityLabel={`space-rollback-${version()}`}
+                      onPress={() => void rollbackSpace(version())}
+                    />
+                  </If>
+                </View>
+              )}
+            </Each>
+          </InsetGroup>
+        </If>
       </View>
     </ModalDialog>
   );
@@ -336,6 +366,7 @@ function CustomizeSheet() {
               label={tr("spaces.p4.startDraft")}
               variant="primary"
               size="md"
+              pill={false}
               disabled={spaceSheetBusy()}
               accessibilityLabel="space-draft-start"
               onPress={() => void startSpaceDraft()}
@@ -358,6 +389,7 @@ function CustomizeSheet() {
                   label={tr("spaces.p4.review")}
                   variant="primary"
                   size="md"
+                  pill={false}
                   disabled={spaceSheetBusy()}
                   accessibilityLabel="space-draft-review"
                   onPress={() => void reviewSpaceDraft()}
@@ -368,6 +400,7 @@ function CustomizeSheet() {
                 label={tr("spaces.p4.apply")}
                 variant={diff()?.highRisk ? "danger" : "primary"}
                 size="md"
+                pill={false}
                 disabled={spaceSheetBusy()}
                 accessibilityLabel="space-draft-apply"
                 onPress={() => void applySpaceDraft()}
@@ -377,12 +410,11 @@ function CustomizeSheet() {
         </If>
       }
     >
-      <View style={{ gap: space.md }}>
+      <View style={{ gap: space.lg }}>
         <SheetError />
         <If when={spaceDraft()}>
           {draft => (
-            <View style={{ gap: space.sm }}>
-              <Text style={textStyle("label", { color: palette().textSecondary })}>{tr("spaces.p4.draftFolder")}</Text>
+            <LibraryModalField label={tr("spaces.p4.draftFolder")} hint={tr("spaces.p4.draftHint")}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minWidth: 0 }}>
                 <Text
                   accessibilityLabel="space-draft-root"
@@ -392,10 +424,11 @@ function CustomizeSheet() {
                     minWidth: 0,
                     numberOfLines: 1,
                     textOverflow: "ellipsis-middle",
-                    backgroundColor: palette().surfaceTertiary,
-                    borderRadius: radii.sm,
-                    paddingHorizontal: space.chip,
-                    paddingVertical: space.hair,
+                    backgroundColor: palette().surfaceSubtle,
+                    borderRadius: radii.md,
+                    borderCurve: "continuous",
+                    paddingHorizontal: space.md,
+                    paddingVertical: space.sm,
                   }}
                 >
                   {draft().draftRoot}
@@ -408,23 +441,26 @@ function CustomizeSheet() {
                   onPress={() => void Clipboard.writeText(draft().draftRoot).then(() => pushToast(tr("spaces.p4.copied"), "success"))}
                 />
               </View>
-              <Text style={textStyle("caption", { color: palette().textMuted })}>{tr("spaces.p4.draftHint")}</Text>
-            </View>
+            </LibraryModalField>
           )}
         </If>
         <If when={diff()}>
           {value => (
-            <View accessibilityLabel="space-draft-diff" style={{ gap: space.sm }}>
-              <Text style={textStyle("sectionTitle", { color: palette().text })}>{tr("spaces.p4.permissionChange")}</Text>
-              <If when={value().highRisk}>
-                <InlineBanner tone="warning" message={tr("spaces.p4.highRisk")} />
-              </If>
-              <If when={noChange()}>
-                <Text style={textStyle("label", { color: palette().textMuted })}>{tr("spaces.p4.noPermissionChange")}</Text>
-              </If>
-              <DiffLines label={tr("spaces.p4.added")} items={value().added} />
-              <DiffLines label={tr("spaces.p4.expanded")} items={value().expanded} />
-              <DiffLines label={tr("spaces.p4.removed")} items={value().removed} />
+            <View accessibilityLabel="space-draft-diff" style={{ gap: space.md }}>
+              <LibraryModalDivider />
+              <LibraryModalField label={tr("spaces.p4.permissionChange")}>
+                <View style={{ gap: space.sm }}>
+                  <If when={value().highRisk}>
+                    <InlineBanner tone="warning" message={tr("spaces.p4.highRisk")} />
+                  </If>
+                  <If when={noChange()}>
+                    <Text style={textStyle("label", { color: palette().textMuted })}>{tr("spaces.p4.noPermissionChange")}</Text>
+                  </If>
+                  <DiffLines label={tr("spaces.p4.added")} items={value().added} />
+                  <DiffLines label={tr("spaces.p4.expanded")} items={value().expanded} />
+                  <DiffLines label={tr("spaces.p4.removed")} items={value().removed} />
+                </View>
+              </LibraryModalField>
             </View>
           )}
         </If>
@@ -443,29 +479,40 @@ function PermissionsSheet(props: { permissionLabel: (id: string) => string }) {
     <ModalDialog
       open={spaceSheet() === "permissions"}
       title={tr("spaces.p4.permissionsTitle")}
-      subtitle={tr("spaces.p4.permissionsSubtitle")}
       accessibilityLabel="space-permissions-sheet"
       onClose={() => spaceSheet.set(null)}
     >
-      <View style={{ gap: space.md }}>
+      <View style={{ gap: space.lg }}>
         <SheetError />
         <If
           when={badges().length > 0}
           else={<Text style={textStyle("label", { color: palette().textMuted })}>{tr("spaces.p4.permissionsUnknown")}</Text>}
         >
-          <View style={{ gap: space.xs }}>
+          <InsetGroup>
             <Each of={badges()} key={id => id}>
-              {id => (
-                <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 28 }}>
+              {(id, index) => (
+                <View
+                  style={{
+                    position: "relative",
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: space.sm,
+                    minHeight: 38,
+                    paddingHorizontal: space.lg,
+                  }}
+                >
+                  <If when={index() > 0}>
+                    <LibraryInsetDivider inset={38} />
+                  </If>
                   <Icon name="shield" size={14} color={palette().textMuted} />
                   <Text style={textStyle("body", { color: palette().text })}>{props.permissionLabel(id())}</Text>
                 </View>
               )}
             </Each>
-          </View>
+          </InsetGroup>
         </If>
-        <View style={{ gap: space.xs }}>
-          <Text style={textStyle("label", { color: palette().textSecondary })}>{tr("spaces.p4.grantsTitle")}</Text>
+        <LibraryModalDivider />
+        <LibraryModalField label={tr("spaces.p4.grantsTitle")}>
           <If
             when={openSpace()?.workspacePath}
             else={<Text style={textStyle("caption", { color: palette().textMuted })}>{tr("spaces.p4.grantNeedsWorkspace")}</Text>}
@@ -486,16 +533,17 @@ function PermissionsSheet(props: { permissionLabel: (id: string) => string }) {
                 <Button
                   label={tr("spaces.p4.grantWorkspace")}
                   variant="secondary"
-                  size={compactLayout() ? "md" : "sm"}
+                  size="sm"
+                  pill={false}
                   disabled={spaceSheetBusy()}
                   accessibilityLabel="space-grant-workspace"
-                  style={compactLayout() ? { minHeight: layout.touchTarget } : undefined}
+                  style={libraryTouchStyle()}
                   onPress={() => void grantSpaceWorkspace()}
                 />
               </View>
             )}
           </If>
-        </View>
+        </LibraryModalField>
       </View>
     </ModalDialog>
   );
@@ -704,32 +752,36 @@ export function ElsewhereList(props: {
   onOpen: (appId: string, deviceId: string) => void;
 }) {
   return (
-    <View accessibilityLabel="spaces-elsewhere" style={{ gap: 0 }}>
+    <InsetGroup accessibilityLabel="spaces-elsewhere">
       <Each of={props.apps} key={app => app.appId}>
-        {app => {
+        {(app, index) => {
           const primaryDeviceId = () => app().devices[0]?.deviceId ?? "";
           const dev = () => fleetDeviceById(primaryDeviceId());
           return (
             <View
               role="button"
               accessibilityLabel={`space-elsewhere-${app().appId}`}
-              hitSlop={touchSlop(48)}
+              hitSlop={touchSlop(STUDIO_TOUCH_MIN)}
               onPress={() => props.onOpen(app().appId, primaryDeviceId())}
               style={{
+                position: "relative",
                 flexDirection: "row",
                 alignItems: "center",
                 gap: space.md,
-                minHeight: 48,
-                paddingHorizontal: space.sm,
-                borderRadius: radii.md,
+                minHeight: compactLayout() ? layout.touchTarget : 52,
+                paddingHorizontal: space.lg,
+                paddingVertical: space.sm,
                 cursor: "pointer",
+                userSelect: "none",
                 ...pressTransition(),
               }}
               hoverStyle={compactLayout() ? undefined : { backgroundColor: palette().panelHover }}
               activeStyle={tactileActiveStyle(0.99)}
               focusVisibleStyle={{ ...focusRingStyle(), outlineOffset: -2 }}
             >
-              {/* The glyph sits on the name line; the description hangs under the name. */}
+              <If when={index() > 0}>
+                <LibraryInsetDivider inset={44} />
+              </If>
               <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "flex-start", gap: space.md }}>
                 <View style={{ height: textStyle("body").lineHeight as number, flexShrink: 0, justifyContent: "center" }}>
                   <Icon name="layout-grid" size={16} color={palette().textSecondary} />
@@ -766,7 +818,7 @@ export function ElsewhereList(props: {
           );
         }}
       </Each>
-    </View>
+    </InsetGroup>
   );
 }
 

@@ -666,7 +666,6 @@ test("AgentsScene loads catalog with exact raw flags, filters, and Start Thread 
 
   await showAllSessions(app, "NSH skeleton");
   await openLibraryTab(app, "agents");
-  await app.waitFor("Agents your sessions can use, and the helpers they call.");
   await app.waitFor("Reviewer");
   await app.waitFor("HelperSub");
 
@@ -797,7 +796,6 @@ test("AgentsScene creates, edits, deletes custom mode and configures/resets buil
   await app.press("agent-configure-Standard");
   await app.waitFor("Configure Profile · Standard");
   await app.press("agent-capability-subagents");
-  await app.press("mode-subagents-manage");
   await app.waitFor("parent-subagent-Explorer");
   expect(mock.callFor("list_manageable_subagents").at(-1)?.request).toMatchObject({
     parentAgentType: "Standard",
@@ -811,10 +809,9 @@ test("AgentsScene creates, edits, deletes custom mode and configures/resets buil
     parentAgentType: "Standard",
     enabled: false,
   });
-  await app.waitFor("mode-subagents-manage");
+  await app.waitUntil(() => !app.enabled("mode-subagents-save"));
   await app.press("mode-subagents-back");
   await app.press("agent-capability-tools");
-  await app.press("profile-manage");
   await app.press("builder-tool-Bash");
   expect(mock.callFor("set_agent_profile_config")).toHaveLength(0);
   await app.press("profile-save");
@@ -828,13 +825,13 @@ test("AgentsScene creates, edits, deletes custom mode and configures/resets buil
     },
   });
 
-  await app.waitFor("profile-manage");
+  await app.waitUntil(() => !app.enabled("profile-save"));
   await app.press("profile-reset");
   const resetProfileCall = mock.callFor("reset_agent_profile_config")[0];
   expect(resetProfileCall?.raw).toBe(true);
   expect(resetProfileCall?.request).toMatchObject({ agentId: "Standard" });
   await app.press("profile-back");
-  await app.press("agent-builder-close");
+  await app.press("label:modal-close");
 });
 
 test("Agent tool groups keep reusable definitions and profile permissions independently editable", async () => {
@@ -875,7 +872,6 @@ test("Agent tool groups keep reusable definitions and profile permissions indepe
   await app.press("agent-configure-Standard");
   await app.press("agent-capability-tools");
   await app.waitFor("Daily checks");
-  await app.press("profile-manage");
   await app.type("builder-tools-search", "indexed documentation");
   await app.waitFor("Extension · Docs server");
   await app.waitFor("builder-tool-DocsLookup");
@@ -926,7 +922,7 @@ test("Agent tool groups keep reusable definitions and profile permissions indepe
 
   await app.press("agent-tool-group-done");
   await app.press("profile-save");
-  await app.waitFor("profile-manage");
+  await app.waitUntil(() => !app.enabled("profile-save"));
   expect(mock.callFor("set_agent_profile_config")[0]).toMatchObject({
     raw: true,
     request: { agentId: "Standard", config: { enabled_tools: ["Read", "Write", "Grep", "Bash"] } },
@@ -941,7 +937,6 @@ test("Agent tool groups keep reusable definitions and profile permissions indepe
   await app.press("profile-back");
   await app.press("agent-capability-tools");
   await app.waitFor("This version cannot edit the saved tool groups.");
-  await app.press("profile-manage");
   await app.press("builder-tool-Bash");
   expect(groupWrites).toHaveLength(4);
   expect(mock.callFor("set_agent_profile_config")).toHaveLength(1);
@@ -971,7 +966,6 @@ test("subagent capability retry submits only the pending changes after a partial
   await openLibraryTab(app, "agents");
   await app.press("agent-configure-Standard");
   await app.press("agent-capability-subagents");
-  await app.press("mode-subagents-manage");
   expect(app.enabled("parent-subagent-External")).toBe(false);
   await app.press("parent-subagent-Explorer");
   await app.press("parent-subagent-HelperSub");
@@ -983,7 +977,7 @@ test("subagent capability retry submits only the pending changes after a partial
   expect(app.accessibility("id:parent-subagent-HelperSub")?.checked).toBe("false");
   refuseHelper = false;
   await app.press("mode-subagents-save");
-  await app.waitFor("mode-subagents-manage");
+  await app.waitUntil(() => !app.enabled("mode-subagents-save"));
   expect(updates).toEqual(["Explorer", "HelperSub", "HelperSub"]);
   expect(mock.callFor("update_subagent_config").map(call => call.request)).toEqual([
     { parentAgentType: "Standard", subagentId: "Explorer", enabled: false, workspaceId: "workspace-1" },
@@ -1159,7 +1153,7 @@ test("SkillsScene toggles global disabled, inspects SKILL.md, validates, install
       filePath: "/skills/reviewer/SKILL.md",
     },
   });
-  await app.press("skill-inspect-close");
+  await app.press("label:modal-close");
 
   // Install from Folder: invalid path -> Validate -> valid path -> Scope -> Install skill
   await app.press("skills-install-folder-toggle");
@@ -1329,7 +1323,6 @@ test("Skill Groups copy, edit, reorder and delete while preserving unavailable m
   await openLibraryTab(app, "agents");
   await app.press("agent-configure-Standard");
   await app.press("agent-capability-skills");
-  await app.press("mode-skills-manage");
   await app.waitFor("Changed elsewhere");
   await app.waitFor("Review Pack");
   expect(agentWrites).toHaveLength(0);
@@ -1359,9 +1352,10 @@ test("SkillsScene marketplace lists, searches, shows Installed badge, downloads,
   });
   expect(app.texts()).toContain("Installed");
 
-  // Search marketplace
+  // Search marketplace (live / Enter-to-search)
   await app.type("market-search-input", "testing");
-  await app.press("market-search-submit");
+  await app.submit("market-search-input");
+  await app.waitUntil(() => mock.callFor("search_skill_market").length > 0);
   expect(mock.callFor("search_skill_market")[0]).toMatchObject({
     raw: false,
     request: { query: "testing", limit: 30, includeDiagnostics: false },
@@ -1387,6 +1381,7 @@ test("SkillsScene marketplace lists, searches, shows Installed badge, downloads,
   await app.hover("id:sidebar-workspace-row-workspace-2");
   await app.press("sidebar-new-session-workspace-2");
   await openLibraryTab(app, "skills");
+  await app.press("skills-tab-installed");
   await app.waitFor("Remote workspace active: installing skills from a local folder path is unsupported.");
   await app.press("skills-install-folder-toggle");
   expect(app.enabled("skill-folder-validate")).toBe(false);
@@ -1499,20 +1494,19 @@ test("an agent skill draft can be discarded and retry preserves unrelated change
   expect(app.accessibility("id:agent-configure-Standard")).toMatchObject({ role: "button", label: "Standard" });
   await app.press("id:agent-configure-Standard");
   await app.press("agent-capability-skills");
-  await app.waitFor("text:deploy");
-  expect(app.shows("mode-skill-deploy")).toBe(false);
-  await app.press("mode-skills-manage");
   await app.waitFor("mode-skill-deploy");
+  expect(app.accessibility("id:mode-skill-deploy")?.checked).toBe("true");
   await app.press("mode-skill-deploy");
   expect(replaced).toHaveLength(0);
-  await app.press("mode-skills-cancel");
+  await app.press("mode-skills-back");
   await app.waitFor("Discard the unsaved changes to this agent's skills?");
   await app.press("Discard changes");
-  await app.waitFor("mode-skills-manage");
-  await app.waitFor("text:deploy");
+  await app.waitFor("agent-capability-skills");
   expect(replaced).toHaveLength(0);
 
-  await app.press("mode-skills-manage");
+  await app.press("agent-capability-skills");
+  await app.waitFor("mode-skill-deploy");
+  expect(app.accessibility("id:mode-skill-deploy")?.checked).toBe("true");
   await app.press("mode-skill-deploy");
   await app.press("mode-skills-save");
   await app.waitUntil(() => replaced.length === 1);
@@ -1522,10 +1516,10 @@ test("an agent skill draft can be discarded and retry preserves unrelated change
   enabled.push("report");
   failSave = false;
   await app.press("mode-skills-save");
-  await app.waitFor("mode-skills-manage");
+  await app.waitUntil(() => !app.enabled("mode-skills-save"));
   expect(replaced).toHaveLength(2);
   expect(replaced[1]).toMatchObject({ modeId: "Standard", enabledSkillKeys: ["review", "report"] });
-  expect(app.shows("text:deploy")).toBe(false);
+  expect(app.accessibility("id:mode-skill-deploy")?.checked).toBe("false");
   await app.press("mode-skills-back");
   await app.waitFor("agent-capability-skills");
 });
@@ -1553,7 +1547,6 @@ test("Agents and Skills switch to the compact layout at phone width and keep the
   await app.waitUntil(() => !app.shows("builder-id-input"));
 
   await app.press("library-tab-skills");
-  await app.waitFor("Instructions and tools agents load when needed.");
   await app.waitFor("Code Reviewer");
   await app.press("label:skill-toggle-user::openbitfun::reviewer");
   await app.waitUntil(() => mock.callFor("set_global_skill_disabled").length > 0);

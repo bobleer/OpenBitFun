@@ -5,8 +5,9 @@ import { localizeHostError, tr } from "../i18n";
 import { compactLayout, layout, palette, space, textStyle } from "../theme";
 import { ChoiceCheckbox } from "../ui/ChoiceIndicator";
 import { ModalDialog } from "../ui/overlays";
-import { Badge, Button, ConfigSection, IconButton, InlineBanner, InlineConfirmBar, InlineDeleteConfirm, SearchInput, TextField } from "../ui/primitives";
+import { Badge, Button, IconButton, InlineBanner, InlineConfirmBar, InlineDeleteConfirm, InputBox, SearchInput } from "../ui/primitives";
 import { InsetGroup } from "../ui/studio";
+import { LibraryModalField, libraryTouchStyle } from "./LibraryChrome";
 
 interface ToolGroupManagerProps {
   target: string | null;
@@ -105,82 +106,188 @@ export function ToolGroupManager(props: ToolGroupManagerProps) {
       return next;
     });
   };
+  const isDraftDirty = () => {
+    const item = draft();
+    if (!item) return false;
+    const originalNames = item.original?.toolNames ?? [];
+    return item.name !== (item.original?.name ?? "") || item.toolNames.length !== originalNames.length ||
+      item.toolNames.some((name, index) => name !== originalNames[index]);
+  };
+  const backToList = () => {
+    if (saving()) return;
+    if (isDraftDirty()) confirmDiscard.set(true);
+    else edit(null);
+  };
   const close = () => {
     if (saving()) return;
-    const item = draft();
-    if (!item) {
+    if (!draft()) {
       props.onClose();
       return;
     }
-    const originalNames = item.original?.toolNames ?? [];
-    if (item.name !== (item.original?.name ?? "") || item.toolNames.length !== originalNames.length ||
-      item.toolNames.some((name, index) => name !== originalNames[index])) {
-      confirmDiscard.set(true);
-    } else edit(null);
+    backToList();
   };
 
   return (
-    <ModalDialog open title={tr("agents.toolGroups.manageTitle")} size="lg"
-      keepOpenOnBackdrop={Boolean(draft())} accessibilityLabel="agent-tool-group-manager" onClose={close}
+    <ModalDialog
+      open
+      title={draft() ? tr(draft()?.original ? "agents.toolGroups.editGroup" : "agents.toolGroups.createGroup") : tr("agents.toolGroups.manageTitle")}
+      leading={
+        draft() ? (
+          <IconButton
+            icon="arrow-left"
+            size="sm"
+            disabled={saving()}
+            tooltip={tr("common.back")}
+            accessibilityLabel="agent-tool-group-back"
+            style={libraryTouchStyle(true)}
+            onPress={backToList}
+          />
+        ) : undefined
+      }
+      size="lg"
+      keepOpenOnBackdrop={Boolean(draft())}
+      accessibilityLabel="agent-tool-group-manager"
+      onClose={close}
+      onSubmit={draft() ? () => void save() : undefined}
       footer={
-        <If when={confirmDiscard()} else={
-          <If when={draft() !== null} else={
-            <Button label={tr("common.done")} disabled={saving()} onPress={close} accessibilityLabel="agent-tool-group-done" />
-          }>
-            <Button label={tr("common.cancel")} variant="secondary" disabled={saving()}
-              accessibilityLabel="agent-tool-group-cancel" onPress={close} />
-            <Button label={tr("agents.toolGroups.saveGroup")} variant="primary" loading={saving()} disabled={saving()}
-              accessibilityLabel="agent-tool-group-save" onPress={() => void save()} />
-          </If>
-        }>
-          <InlineConfirmBar message={tr("agents.toolGroups.discardMessage")} danger
-            confirmLabel={tr("common.discardChanges")} cancelLabel={tr("common.cancel")}
-            onConfirm={() => edit(null)} onCancel={() => confirmDiscard.set(false)} />
+        <If
+          when={confirmDiscard()}
+          else={
+            <If
+              when={draft() !== null}
+              else={
+                <View style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
+                  <Button
+                    label={tr("agents.toolGroups.createGroup")}
+                    leadingIcon="plus"
+                    variant="secondary"
+                    size="md"
+                    pill={false}
+                    disabled={saving()}
+                    accessibilityLabel="agent-tool-group-add"
+                    onPress={() => edit({ original: null, name: "", toolNames: [] })}
+                  />
+                  <Button
+                    label={tr("common.done")}
+                    variant="primary"
+                    size="md"
+                    pill={false}
+                    disabled={saving()}
+                    accessibilityLabel="agent-tool-group-done"
+                    onPress={close}
+                  />
+                </View>
+              }
+            >
+              <Button
+                label={tr("common.cancel")}
+                variant="ghost"
+                size="md"
+                disabled={saving()}
+                accessibilityLabel="agent-tool-group-cancel"
+                onPress={backToList}
+              />
+              <Button
+                label={tr("agents.toolGroups.saveGroup")}
+                variant="primary"
+                size="md"
+                pill={false}
+                loading={saving()}
+                disabled={saving()}
+                accessibilityLabel="agent-tool-group-save"
+                onPress={() => void save()}
+              />
+            </If>
+          }
+        >
+          <InlineConfirmBar
+            message={tr("agents.toolGroups.discardMessage")}
+            danger
+            confirmLabel={tr("common.discardChanges")}
+            cancelLabel={tr("common.cancel")}
+            onConfirm={() => edit(null)}
+            onCancel={() => confirmDiscard.set(false)}
+          />
         </If>
-      }>
-      <View style={{ gap: space.md }}>
+      }
+    >
+      <View style={{ gap: space.lg }}>
         <If when={error()}>
           {message => <InlineBanner tone="warning" message={message()} />}
         </If>
-        <If when={draft()} else={
-          <View style={{ gap: space.sm, alignItems: "stretch" }}>
-            <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
-              <Button label={tr("agents.toolGroups.createGroup")} leadingIcon="plus" variant="secondary" disabled={saving()}
-                accessibilityLabel="agent-tool-group-add" onPress={() => edit({ original: null, name: "", toolNames: [] })} />
-            </View>
-            <If when={props.groups.length > 0} else={
-              <Text style={textStyle("body", { color: palette().textSecondary })}>{tr("agents.toolGroups.noUserGroups")}</Text>
-            }>
+        <If
+          when={draft()}
+          else={
+            <If
+              when={props.groups.length > 0}
+              else={
+                <Text style={textStyle("smallBody", { color: palette().textMuted })}>
+                  {tr("agents.toolGroups.noUserGroups")}
+                </Text>
+              }
+            >
               <InsetGroup>
                 <Each of={props.groups} key={group => group.id}>
                   {(group, index) => {
                     const missing = () => group().toolNames.filter(name => !catalog().has(name)).length;
-                    const countLabel = () => formatPlural(group().toolNames.length,
-                      "agents.toolGroups.groupCountOne", "agents.toolGroups.groupCount");
+                    const countLabel = () => formatPlural(
+                      group().toolNames.length,
+                      "agents.toolGroups.groupCountOne",
+                      "agents.toolGroups.groupCount",
+                    );
                     return (
-                      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm,
-                        paddingVertical: space.sm, paddingHorizontal: space.md, borderTopWidth: index() > 0 ? 1 : 0,
-                        borderColor: palette().borderSubtle }}>
-                        <View style={{ flexGrow: 1, minWidth: 0, gap: space.xs }}>
-                          <Text style={textStyle("label")}>{group().name}</Text>
-                          <Text style={textStyle("caption", { color: palette().textSecondary })}>
-                            {missing() ? `${countLabel()} · ${tr("agents.toolGroups.unavailableCount", { count: formatCount(missing()) })}`
+                      <View
+                        style={{
+                          flexDirection: "row",
+                          flexWrap: "wrap",
+                          alignItems: "center",
+                          gap: space.sm,
+                          paddingVertical: space.sm,
+                          paddingHorizontal: space.lg,
+                          borderTopWidth: index() > 0 ? 1 : 0,
+                          borderColor: palette().borderSubtle,
+                        }}
+                      >
+                        <View style={{ flexGrow: 1, minWidth: 0, gap: space.hair }}>
+                          <Text style={{ ...textStyle("label"), fontWeight: "500" }}>{group().name}</Text>
+                          <Text style={textStyle("caption", { color: palette().textMuted })}>
+                            {missing()
+                              ? `${countLabel()} · ${tr("agents.toolGroups.unavailableCount", { count: formatCount(missing()) })}`
                               : countLabel()}
                           </Text>
                         </View>
                         <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.xs }}>
-                          <IconButton icon="arrow-up" size="sm" disabled={saving() || index() === 0}
-                            tooltip={tr("agents.toolGroups.moveUp")} accessibilityLabel={`agent-tool-group-up-${group().id}`}
-                            onPress={() => move(group().id, -1)} />
-                          <IconButton icon="arrow-down" size="sm" disabled={saving() || index() === props.groups.length - 1}
-                            tooltip={tr("agents.toolGroups.moveDown")} accessibilityLabel={`agent-tool-group-down-${group().id}`}
-                            onPress={() => move(group().id, 1)} />
-                          <IconButton icon="edit" size="sm" disabled={saving()} tooltip={tr("agents.toolGroups.editGroup")}
-                            accessibilityLabel={`agent-tool-group-edit-${group().id}`} onPress={() => {
+                          <IconButton
+                            icon="arrow-up"
+                            size="xs"
+                            disabled={saving() || index() === 0}
+                            tooltip={tr("agents.toolGroups.moveUp")}
+                            accessibilityLabel={`agent-tool-group-up-${group().id}`}
+                            onPress={() => move(group().id, -1)}
+                          />
+                          <IconButton
+                            icon="arrow-down"
+                            size="xs"
+                            disabled={saving() || index() === props.groups.length - 1}
+                            tooltip={tr("agents.toolGroups.moveDown")}
+                            accessibilityLabel={`agent-tool-group-down-${group().id}`}
+                            onPress={() => move(group().id, 1)}
+                          />
+                          <IconButton
+                            icon="edit"
+                            size="xs"
+                            disabled={saving()}
+                            tooltip={tr("agents.toolGroups.editGroup")}
+                            accessibilityLabel={`agent-tool-group-edit-${group().id}`}
+                            onPress={() => {
                               const original = group();
                               edit({ original, name: original.name, toolNames: original.toolNames });
-                            }} />
-                          <InlineDeleteConfirm size="sm" disabled={saving()} tooltip={tr("agents.toolGroups.deleteGroup")}
+                            }}
+                          />
+                          <InlineDeleteConfirm
+                            size="xs"
+                            disabled={saving()}
+                            tooltip={tr("agents.toolGroups.deleteGroup")}
                             accessibilityLabel={`agent-tool-group-delete-${group().id}`}
                             onConfirm={() => {
                               const original = group();
@@ -188,7 +295,8 @@ export function ToolGroupManager(props: ToolGroupManagerProps) {
                                 const current = requireUnchanged(groups, original);
                                 return groups.filter(item => item !== current);
                               });
-                            }} />
+                            }}
+                          />
                         </View>
                       </View>
                     );
@@ -196,47 +304,87 @@ export function ToolGroupManager(props: ToolGroupManagerProps) {
                 </Each>
               </InsetGroup>
             </If>
-          </View>
-        }>
+          }
+        >
           {item => (
-            <View style={{ gap: space.md }}>
-              <TextField label={tr("agents.toolGroups.groupName")} placeholder={tr("agents.toolGroups.groupNamePlaceholder")}
-                accessibilityLabel="agent-tool-group-name" value={item().name} disabled={saving()}
-                onChange={name => draft.set({ ...item(), name })} />
-              <ConfigSection title={tr("settings.section.tools")}>
+            <View style={{ gap: space.lg }}>
+              <LibraryModalField label={tr("agents.toolGroups.groupName")}>
+                <InputBox
+                  size="md"
+                  variant="soft"
+                  placeholder={tr("agents.toolGroups.groupNamePlaceholder")}
+                  accessibilityLabel="agent-tool-group-name"
+                  value={item().name}
+                  disabled={saving()}
+                  onChange={name => draft.set({ ...item(), name })}
+                  onSubmit={() => void save()}
+                />
+              </LibraryModalField>
+              <LibraryModalField
+                label={tr("settings.section.tools")}
+                right={
+                  <Text style={textStyle("caption", { tabular: true })}>
+                    {tr("skills.groups.selectedProgress", {
+                      selected: formatCount(item().toolNames.length),
+                      total: formatCount(catalog().size),
+                    })}
+                  </Text>
+                }
+              >
                 <View style={{ gap: space.sm }}>
                   <If when={props.toolNames.length > 0}>
-                    <SearchInput value={query()} placeholder={tr("agents.filterTools")}
-                      accessibilityLabel="agent-tool-group-search" onChange={value => query.set(value)} />
+                    <SearchInput
+                      size="sm"
+                      pill={false}
+                      value={query()}
+                      placeholder={tr("agents.filterTools")}
+                      accessibilityLabel="agent-tool-group-search"
+                      onChange={value => query.set(value)}
+                    />
                   </If>
-                  <InsetGroup>
-                    <Each of={choices()} key={name => name}>
-                      {(name, index) => (
-                        <ChoiceCheckbox checked={item().toolNames.includes(name())} disabled={saving()}
-                          accessibilityLabel={name()} testID={`agent-tool-group-tool-${name()}`}
-                          style={{ minHeight: compactLayout() ? layout.touchTarget : 36, paddingHorizontal: space.md,
-                            paddingVertical: space.xs, borderTopWidth: index() > 0 ? 1 : 0, borderColor: palette().borderSubtle }}
-                          onChange={checked => draft.set({ ...item(), toolNames: setToolSelection(item().toolNames, [name()], checked) })}>
-                          <Text style={{ ...textStyle("mono"), flex: 1, minWidth: 0 }}>{name()}</Text>
-                        </ChoiceCheckbox>
-                      )}
-                    </Each>
-                  </InsetGroup>
+                  <If when={choices().length > 0}>
+                    <InsetGroup>
+                      <Each of={choices()} key={name => name}>
+                        {(name, index) => (
+                          <ChoiceCheckbox
+                            checked={item().toolNames.includes(name())}
+                            disabled={saving()}
+                            accessibilityLabel={name()}
+                            testID={`agent-tool-group-tool-${name()}`}
+                            style={{
+                              minHeight: compactLayout() ? layout.touchTarget : 38,
+                              paddingHorizontal: space.md,
+                              paddingVertical: space.xs,
+                              borderTopWidth: index() > 0 ? 1 : 0,
+                              borderColor: palette().borderSubtle,
+                            }}
+                            onChange={checked =>
+                              draft.set({ ...item(), toolNames: setToolSelection(item().toolNames, [name()], checked) })
+                            }
+                          >
+                            <Text style={{ ...textStyle("label"), flex: 1, minWidth: 0 }}>{name()}</Text>
+                          </ChoiceCheckbox>
+                        )}
+                      </Each>
+                    </InsetGroup>
+                  </If>
                   <If when={!choices().length}>
-                    <Text style={textStyle("caption", { color: palette().textSecondary })}>
+                    <Text style={textStyle("caption", { color: palette().textMuted })}>
                       {tr(query().trim() ? "agents.noToolsMatch" : "agents.noTools")}
                     </Text>
                   </If>
                   <If when={unavailable().length > 0}>
-                    <Text style={textStyle("caption", { color: palette().textSecondary })}>
+                    <Text style={textStyle("caption", { color: palette().textMuted })}>
                       {tr("agents.toolGroups.unavailableCount", { count: formatCount(unavailable().length) })}
                     </Text>
                     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
-                      <Each of={unavailable()} key={name => name}>{name => <Badge tone="neutral" label={name()} />}</Each>
+                      <Each of={unavailable()} key={name => name}>
+                        {name => <Badge tone="neutral" label={name()} />}
+                      </Each>
                     </View>
                   </If>
                 </View>
-              </ConfigSection>
+              </LibraryModalField>
             </View>
           )}
         </If>

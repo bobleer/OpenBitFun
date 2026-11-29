@@ -350,9 +350,11 @@ export function ModalFooter(props: ModalFooterProps) {
         justifyContent: "flex-end",
         gap: space.sm,
         paddingHorizontal: compactLayout() ? space.lg : dialog.footerPaddingInline,
-        paddingTop: dialog.footerPaddingTop,
+        paddingTop: space.md,
         paddingBottom: compactLayout() ? space.md + safeArea().bottom : dialog.footerPaddingBottom,
-        backgroundColor: "transparent",
+        borderTopWidth: 1,
+        borderColor: palette().borderSubtle,
+        backgroundColor: palette().surfaceElevated,
       }}
     >
       {props.children}
