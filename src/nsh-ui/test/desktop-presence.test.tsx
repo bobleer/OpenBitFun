@@ -516,18 +516,22 @@ test("the pet displays at most two session bubbles at once, scrolls to reveal mo
   const longBubbleLayout = app.layout("id:pet-bubble-s-unread-1");
   const thirdBubbleInitial = app.layout("id:pet-bubble-s-unread-2");
   const fourthBubbleInitial = app.layout("id:pet-bubble-s-unread-3");
+  const longTitleLayout = app.layout("id:pet-bubble-title-s-unread-1");
   const titleLayout = app.layout("id:pet-bubble-title-s-run");
   const indicatorLayout = app.layout("id:pet-bubble-indicator-s-run");
   const petLayout = app.layout("label:pet-open-inbox");
   expect(listLayout).not.toBeNull();
   expect(bubbleLayout).not.toBeNull();
   expect(longBubbleLayout).not.toBeNull();
+  expect(longTitleLayout).not.toBeNull();
   expect(thirdBubbleInitial).not.toBeNull();
   expect(fourthBubbleInitial).not.toBeNull();
   expect(titleLayout).not.toBeNull();
   expect(indicatorLayout).not.toBeNull();
   expect(petLayout).not.toBeNull();
-  // Viewport height is capped to 2 bubbles even when 4 sessions are eligible.
+  // No visible scrollbar beside the bubbles even when > 2 sessions make the list scrollable.
+  expect(app.shows("label:pet-session-bubbles-scrollbar")).toBe(false);
+  // Viewport height is capped to 2 bubbles even when 5 sessions are eligible.
   expect(listLayout!.height).toBe(PET_BUBBLE_VIEWPORT_MAX_HEIGHT);
   expect(bubbleLayout!.clipped).toBe(false);
   expect(longBubbleLayout!.clipped).toBe(false);
@@ -538,15 +542,23 @@ test("the pet displays at most two session bubbles at once, scrolls to reveal mo
   // Short bubbles hug the pet tightly (right-aligned) and shrink below the max width; long titles cap at max width.
   expect(petLayout!.x - (bubbleLayout!.x + bubbleLayout!.width)).toBeLessThanOrEqual(PET_BUBBLE_GAP + 2);
   expect(PET_BUBBLE_MAX_WIDTH).toBe(168);
-  expect(bubbleLayout!.width).toBeGreaterThan(40);
+  expect(bubbleLayout!.width).toBeGreaterThan(36);
   expect(bubbleLayout!.width).toBeLessThan(PET_BUBBLE_MAX_WIDTH);
   expect(longBubbleLayout!.width).toBeGreaterThan(bubbleLayout!.width);
   expect(longBubbleLayout!.width).toBeLessThanOrEqual(PET_BUBBLE_MAX_WIDTH);
+  // Tight optically balanced horizontal padding preserves >= 130px for the title inside the 168px bubble.
+  expect(longTitleLayout!.width).toBeGreaterThanOrEqual(130);
+  expect(bubbleLayout!.x + bubbleLayout!.width - (indicatorLayout!.x + indicatorLayout!.width)).toBeLessThanOrEqual(6);
   expect(bubbleLayout!.height).toBe(PET_BUBBLE_HEIGHT);
   expect(indicatorLayout!.x).toBeGreaterThanOrEqual(titleLayout!.x + titleLayout!.width - 1);
   expect(
     Math.abs(listLayout!.y + listLayout!.height / 2 - (petLayout!.y + petLayout!.height / 2)),
   ).toBeLessThanOrEqual(1);
+  // Hovering a bubble keeps an opaque card surface (never replaced by a translucent overlay) and lifts opacity to 1.
+  await app.hover("id:pet-bubble-s-run");
+  const hoveredCardStyle = app.viewStyle("id:pet-bubble-s-run");
+  expect(hoveredCardStyle?.backgroundColor?.toLowerCase().endsWith("ff")).toBe(true);
+  expect(hoveredCardStyle?.opacity).toBe(1);
   // Pet window stays compact (sized for at most 2 visible bubbles, not all 4).
   const petWinBounds = app.window("openbitfun-pet").state()?.bounds;
   expect(petWinBounds?.size.height).toBeLessThanOrEqual(Math.max(petLayout!.height, PET_BUBBLE_VIEWPORT_MAX_HEIGHT) + 20);
