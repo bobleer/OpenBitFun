@@ -102,9 +102,7 @@ pub fn enabled_feature_groups() -> Vec<ToolPackFeatureGroup> {
 pub fn tool_feature_group(tool_name: &str) -> Option<ToolPackFeatureGroup> {
     match tool_name {
         "LS" | "Read" | "Glob" | "Grep" | "Write" | "Edit" | "Delete" | "ExecCommand"
-        | "WriteStdin" | "ExecControl" | "GetTime" | "ListModels" => {
-            Some(ToolPackFeatureGroup::Basic)
-        }
+        | "WriteStdin" | "ExecControl" | "ListModels" => Some(ToolPackFeatureGroup::Basic),
         "Worktree" | "ReviewPlatform" | "GetFileDiff" => Some(ToolPackFeatureGroup::Git),
         "ListMCPResources" | "ReadMCPResource" | "ListMCPPrompts" | "GetMCPPrompt" => {
             Some(ToolPackFeatureGroup::Mcp)
@@ -114,14 +112,14 @@ pub fn tool_feature_group(tool_name: &str) -> Option<ToolPackFeatureGroup> {
         "view_image" | "analyze_image" => Some(ToolPackFeatureGroup::ImageAnalysis),
         "generate_image" => Some(ToolPackFeatureGroup::ImageGeneration),
         "GenOfficeFile" => Some(ToolPackFeatureGroup::OfficeDocuments),
-        "InitMiniApp" | "FinalizeMiniApp" | "PublishMiniApp" | "MiniAppBrowser" | "Playbook" => {
+        "InitMiniApp" | "FinalizeMiniApp" | "PublishMiniApp" | "MiniAppBrowser" => {
             Some(ToolPackFeatureGroup::MiniApp)
         }
-        "PageManage" | "PageDeploy" | "PagePublish" => Some(ToolPackFeatureGroup::Pages),
+        "PageManage" => Some(ToolPackFeatureGroup::Pages),
         "FrontendWorkbench" => Some(ToolPackFeatureGroup::Creation),
-        "Task" | "AgentSpawn" | "AgentFork" | "AgentSendInput" | "AgentControl" | "AgentList"
-        | "AgentWait" | "LaunchReviewAgent" | "Skill" | "AskUserQuestion" | "TodoWrite"
-        | "get_goal" | "create_goal" | "update_goal" | "submit_code_review" | "GetToolSpec"
+        "AgentSpawn" | "AgentSendInput" | "AgentControl" | "AgentList" | "AgentWait"
+        | "LaunchReviewAgent" | "FindSkill" | "Skill" | "AskUserQuestion" | "get_goal"
+        | "create_goal" | "update_goal" | "submit_code_review" | "GetToolSpec"
         | "CallDeferredTool" | "ListWorkspaces" | "SessionControl" | "SessionMessage"
         | "SessionHistory" | "Cron" | "PortForward" | "DesktopCard" | "NativeUI"
         | "OpenBitFunControl" => Some(ToolPackFeatureGroup::AgentControl),
@@ -197,7 +195,6 @@ const PRODUCT_TOOL_PROVIDER_GROUP_PLAN: &[ToolProviderGroupPlan] = &[
             "ExecCommand",
             "WriteStdin",
             "ExecControl",
-            "GetTime",
             "ListModels",
         ],
     },
@@ -205,16 +202,14 @@ const PRODUCT_TOOL_PROVIDER_GROUP_PLAN: &[ToolProviderGroupPlan] = &[
         provider_id: "core.agent",
         feature_groups: CORE_AGENT_FEATURE_GROUPS,
         tool_names: &[
-            "Task",
             "AgentSpawn",
-            "AgentFork",
             "AgentSendInput",
             "AgentControl",
             "AgentList",
             "AgentWait",
+            "FindSkill",
             "Skill",
             "AskUserQuestion",
-            "TodoWrite",
             "get_goal",
             "create_goal",
             "update_goal",
@@ -275,15 +270,12 @@ const PRODUCT_TOOL_PROVIDER_GROUP_PLAN: &[ToolProviderGroupPlan] = &[
             "FinalizeMiniApp",
             "PublishMiniApp",
             "MiniAppBrowser",
-            "Playbook",
         ],
     },
     ToolProviderGroupPlan {
         provider_id: "core.pages",
         feature_groups: &[ToolPackFeatureGroup::Pages],
-        // Legacy names remain available for persisted Agent allowlists and old calls.
-        // New Agent defaults expose only PageManage.
-        tool_names: &["PageManage", "PageDeploy", "PagePublish"],
+        tool_names: &["PageManage"],
     },
     ToolProviderGroupPlan {
         provider_id: "core.creation",
@@ -567,18 +559,15 @@ mod tests {
                 "ExecCommand",
                 "WriteStdin",
                 "ExecControl",
-                "GetTime",
                 "ListModels",
-                "Task",
                 "AgentSpawn",
-                "AgentFork",
                 "AgentSendInput",
                 "AgentControl",
                 "AgentList",
                 "AgentWait",
+                "FindSkill",
                 "Skill",
                 "AskUserQuestion",
-                "TodoWrite",
                 "get_goal",
                 "create_goal",
                 "update_goal",
@@ -610,10 +599,7 @@ mod tests {
                 "FinalizeMiniApp",
                 "PublishMiniApp",
                 "MiniAppBrowser",
-                "Playbook",
                 "PageManage",
-                "PageDeploy",
-                "PagePublish",
                 "FrontendWorkbench",
             ]
         );
