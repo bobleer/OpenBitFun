@@ -560,3 +560,98 @@ fn workspace_summary_preserves_remote_connection_metadata() {
     let ids: Vec<&str> = selected.iter().map(|ws| ws.id.as_str()).collect();
     assert_eq!(ids, vec!["local_1", "remote_1", "dispatch_1"]);
 }
+
+#[tokio::test]
+async fn immediate_refresh_skips_redundant_coalesced_scan() {
+    let source = Arc::new(ScriptedSource {
+        reads: AtomicUsize::new(0),
+        snapshot: Mutex::new(FleetDigestSnapshot {
+            workspaces: vec![workspace("w1")],
+            ..Default::default()
+        }),
+    });
+    let emitter = Arc::new(RecordingEmitter::default());
+    let producer = FleetDigestProducer::with_coalesce(
+        "dev-a".into(),
+        "inst-1".into(),
+        source.clone(),
+        Some(emitter.clone()),
+        Duration::from_millis(50),
+    );
+    let _ = producer
+        .digest(FleetDigestRequest::default())
+        .await
+        .unwrap();
+
+    // Simulate `agentic://session-created` waking the coalescing worker right
+    // before `refresh_local_now()` calls `refresh_and_announce()`.
+    source
+        .snapshot
+        .lock()
+        .unwrap()
+        .sessions
+        .push(session("w1", "s-fast", 10));
+    let reads_before = source.reads.load(Ordering::SeqCst);
+    producer.notify_changed();
+    let rev = producer.refresh_and_announce().await.unwrap();
+    assert!(rev.is_some());
+    assert_eq!(source.reads.load(Ordering::SeqCst), reads_before + 1);
+    assert_eq!(emitter.events.lock().unwrap().len(), 1);
+
+    // After the coalesce window elapses, the worker sees `dirty == false` and
+    // skips a redundant disk scan.
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert_eq!(source.reads.load(Ordering::SeqCst), reads_before + 1);
+    assert_eq!(emitter.events.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn concurrent_refreshes_do_not_regress_to_older_snapshot() {
+    struct DelayedTwoStepSource {
+        calls: AtomicUsize,
+    }
+    impl FleetDigestSource for DelayedTwoStepSource {
+        fn snapshot(&self) -> FleetDigestFuture<'_, Result<FleetDigestSnapshot, String>> {
+            Box::pin(async move {
+                let n = self.calls.fetch_add(1, Ordering::SeqCst);
+                if n == 0 {
+                    tokio::time::sleep(Duration::from_millis(40)).await;
+                    Ok(FleetDigestSnapshot {
+                        workspaces: vec![workspace("w1")],
+                        sessions: vec![session("w1", "s1", 1)],
+                        ..Default::default()
+                    })
+                } else {
+                    Ok(FleetDigestSnapshot {
+                        workspaces: vec![workspace("w1")],
+                        sessions: vec![session("w1", "s1", 1), session("w1", "s2", 2)],
+                        ..Default::default()
+                    })
+                }
+            })
+        }
+    }
+
+    let producer = FleetDigestProducer::with_coalesce(
+        "dev-a".into(),
+        "inst-1".into(),
+        Arc::new(DelayedTwoStepSource {
+            calls: AtomicUsize::new(0),
+        }),
+        None,
+        Duration::from_millis(50),
+    );
+    let (r1, r2) = tokio::join!(producer.refresh(), producer.refresh());
+    assert!(r1.is_ok());
+    assert!(r2.is_ok());
+    let digest = producer
+        .digest(FleetDigestRequest::default())
+        .await
+        .unwrap();
+    let ids: Vec<&str> = digest
+        .sessions
+        .iter()
+        .map(|s| s.session_id.as_str())
+        .collect();
+    assert_eq!(ids, vec!["s1", "s2"]);
+}

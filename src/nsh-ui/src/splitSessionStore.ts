@@ -340,16 +340,18 @@ export function selectSecondarySession(
   sessionId: string,
   deviceId?: string,
   workspaceId?: string | null,
+  options?: { freshlyCreated?: boolean },
 ): void {
   const device = fleetActive() ? (deviceId ?? deviceOfSession(sessionId)) : "";
   const nextKey = `${device}/${sessionId}`;
+  const freshlyCreated = options?.freshlyCreated === true;
 
   if (activeSessionKey() === nextKey) {
     focusPane(0);
     return;
   }
   if (sideQuestionOpen()) {
-    requestSideQuestionClose(() => selectSecondarySession(sessionId, deviceId, workspaceId), "replace");
+    requestSideQuestionClose(() => selectSecondarySession(sessionId, deviceId, workspaceId, options), "replace");
     return;
   }
 
@@ -373,21 +375,22 @@ export function selectSecondarySession(
       secondarySessionDevice.set(device);
       secondaryWorkspaceId.set(resolvedWs);
       secondarySessionId.set(sessionId);
-      secondaryTurnsLoading.set(true);
+      secondaryTurnsLoading.set(!freshlyCreated);
       notifySecondarySessionSwitch("enter", sessionId, nextKey);
     } else if (resolvedWs && secondaryWorkspaceId() !== resolvedWs) {
       secondaryWorkspaceId.set(resolvedWs);
     }
   });
 
+  const secondaryWs = secondaryWorkspaceRecord();
+  if (secondaryWs) void ensureRemoteConnected(secondaryWs);
+  if (freshlyCreated) return;
   markSessionSeen(
     sessionId,
     sessionLastActivityMs(row) ?? fleetRow?.lastActivityMs,
     device,
     resolvedWs ?? undefined,
   );
-  const secondaryWs = secondaryWorkspaceRecord();
-  if (secondaryWs) void ensureRemoteConnected(secondaryWs);
   void loadSecondaryTurns(sessionId, { silent: true });
   void loadQuestionMailbox(sessionId, device);
 }
@@ -848,11 +851,13 @@ export async function createSecondarySession(
       },
       device ? { target: device } : undefined,
     );
-    await loadSessions();
+    if (!(fleetActive() && created?.sessionId && fleetSessionRow(device, created.sessionId))) {
+      await loadSessions({ autoSelect: false });
+    }
     if (created?.sessionId) {
       const createdModel = (created.modelId ?? created.modelName ?? "").trim() || undefined;
       notifySessionCreated({ sessionId: created.sessionId, deviceId: device, modelId: createdModel });
-      selectSecondarySession(created.sessionId, device, targetWs);
+      selectSecondarySession(created.sessionId, device, targetWs, { freshlyCreated: true });
     }
   });
 }

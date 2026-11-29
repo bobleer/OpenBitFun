@@ -1042,6 +1042,7 @@ pub(crate) async fn create_session(state: &PeerHostState, args: &Value) -> Resul
     if let Some(path) = session.workspace_path {
         response["workspacePath"] = Value::String(path);
     }
+    crate::fleet_host::refresh_local_now().await;
     Ok(response)
 }
 
@@ -1204,6 +1205,7 @@ async fn branch_session(
         }
     }
     .map_err(|error| format!("Failed to fork session: {}", error.into_message()))?;
+    crate::fleet_host::refresh_local_now().await;
     Ok(json!({
         "sessionId": result.session_id,
         "sessionName": result.session_name,
@@ -2383,6 +2385,24 @@ mod tests {
             .expect("CLI peer save_session_metadata boundary")
             .0;
         assert!(save_meta.contains("crate::fleet_host::refresh_local_now().await"));
+
+        let create = source
+            .split_once("pub(crate) async fn create_session(")
+            .expect("CLI peer create_session")
+            .1
+            .split_once("pub(crate) async fn delete_session(")
+            .expect("CLI peer create_session boundary")
+            .0;
+        assert!(create.contains("crate::fleet_host::refresh_local_now().await"));
+
+        let branch = source
+            .split_once("async fn branch_session(")
+            .expect("CLI peer branch_session")
+            .1
+            .split_once("pub(crate) async fn unarchive_session(")
+            .expect("CLI peer branch_session boundary")
+            .0;
+        assert!(branch.contains("crate::fleet_host::refresh_local_now().await"));
     }
 }
 

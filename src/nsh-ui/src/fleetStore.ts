@@ -123,6 +123,7 @@ export function fleetWorkspaceOwner(workspaceId: string | null | undefined): str
 let navigatorInFlight: Promise<void> | null = null;
 let navigatorAgain = false;
 let fullRequested = false;
+let wantedRevision: number | null = null;
 
 function needsFullRead(current: FleetNavigator, delta: FleetNavigator): boolean {
   const byId = new Map(current.devices.map(device => [device.deviceId, device]));
@@ -179,17 +180,29 @@ async function readNavigator(full: boolean): Promise<void> {
  * (`full`, or nothing held yet). Concurrent calls share one read and run one
  * more after it, so the latest change is never lost.
  */
-export async function refreshFleetNavigator(options?: { full?: boolean }): Promise<void> {
+export async function refreshFleetNavigator(options?: { full?: boolean; minRevision?: number }): Promise<void> {
   if (!fleetActive()) return;
+  const minRevision = typeof options?.minRevision === "number" ? options.minRevision : null;
+  if (minRevision !== null && !options?.full) {
+    const held = fleetNavigator()?.revision;
+    if (held !== undefined && held >= minRevision) return;
+  }
   if (navigatorInFlight) {
-    navigatorAgain = true;
-    if (options?.full) fullRequested = true;
+    if (options?.full) {
+      fullRequested = true;
+      navigatorAgain = true;
+    } else if (minRevision !== null) {
+      wantedRevision = wantedRevision === null ? minRevision : Math.max(wantedRevision, minRevision);
+    } else {
+      navigatorAgain = true;
+    }
     return navigatorInFlight;
   }
   let full = options?.full === true;
+  wantedRevision = minRevision;
   navigatorInFlight = (async () => {
     try {
-      do {
+      for (;;) {
         navigatorAgain = false;
         const wantFull = full || fullRequested;
         fullRequested = false;
@@ -199,9 +212,16 @@ export async function refreshFleetNavigator(options?: { full?: boolean }): Promi
         } catch (error) {
           fleetStoreError.set(errorMessageOf(error));
           console.warn(`Fleet navigator read failed: ${errorMessageOf(error)}`);
+          wantedRevision = null;
         }
-      } while (navigatorAgain && fleetActive());
+        if (!fleetActive()) break;
+        const held = fleetNavigator()?.revision;
+        const revisionPending = wantedRevision !== null && (held === undefined || held < wantedRevision);
+        if (!navigatorAgain && !fullRequested && !revisionPending) break;
+        if (!revisionPending) wantedRevision = null;
+      }
     } finally {
+      wantedRevision = null;
       navigatorInFlight = null;
     }
   })();
@@ -240,6 +260,7 @@ export async function refreshFleetPrompts(): Promise<void> {
 
 /** Drops the held views (the connection moved to an entry with another index, or lost fleet). */
 export function resetFleetStore(): void {
+  wantedRevision = null;
   fleetNavigator.set(null);
   fleetPrompts.set(null);
   fleetStoreError.set("");
@@ -264,9 +285,10 @@ export function startFleetStore(): void {
     return fleetWorkspaceOwner(id);
   });
   listenEvent<{ revision?: number }>(FLEET_INDEX_CHANGED_EVENT, payload => {
+    const rev = typeof payload?.revision === "number" ? payload.revision : undefined;
     const held = fleetNavigator()?.revision;
-    if (typeof payload?.revision === "number" && held !== undefined && payload.revision <= held) return;
-    void refreshFleetNavigator();
+    if (rev !== undefined && held !== undefined && rev <= held) return;
+    void refreshFleetNavigator(rev !== undefined ? { minRevision: rev } : undefined);
   });
   listenEvent<{ revision?: number }>(FLEET_PROMPTS_CHANGED_EVENT, payload => {
     const held = fleetPrompts()?.revision;

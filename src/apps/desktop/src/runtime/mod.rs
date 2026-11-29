@@ -217,6 +217,10 @@ mod tests {
                 && create_session.contains("ensure_workspace_runtime_ownership"),
             "Desktop session creation must validate remote facts through the shared application scope resolver"
         );
+        assert!(
+            create_session.contains("crate::fleet::refresh_local_now().await"),
+            "Desktop session creation must refresh the local fleet index immediately so the sidebar reflects new sessions without waiting for coalesce timers"
+        );
 
         let view = application
             .split_once("pub(crate) async fn restore_session_view")

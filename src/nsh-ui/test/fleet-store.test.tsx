@@ -200,3 +200,41 @@ test("an older entry has no fleet view and is never asked for one", async () => 
   expect(fleetUnavailable()).toBe("entry_without_fleet");
   expect(entry.requests.filter(item => item.command.startsWith("fleet_"))).toEqual([]);
 });
+
+test("an index-changed hint satisfied by an in-flight navigator read does not trigger a duplicate read", async () => {
+  const deltaGate: { release: (() => void) | null } = { release: null };
+  let deltaStarted = false;
+  const entry = scriptedEntry(ENTRY, (command, request) => {
+    if (command === "fleet_prompts") return { revision: 1, prompts: [] };
+    if (command !== "fleet_navigator") return null;
+    if (request.sinceRevision === undefined) {
+      return view(1, [device("dev-a", "Studio", ["s1"])]);
+    }
+    if (request.sinceRevision === 1) {
+      deltaStarted = true;
+      return new Promise<FleetNavigator>(resolve => {
+        deltaGate.release = () => resolve(view(2, [device("dev-a", "Studio", ["s1", "s2"])], false));
+      });
+    }
+    return view(Number(request.sinceRevision), [], false);
+  });
+  installBackendConnection(entry);
+  await entry.ready();
+  resetFleetStore();
+  startFleetStore();
+  await refreshFleetNavigator({ full: true });
+
+  entry.requests.length = 0;
+  const inFlight = refreshFleetNavigator();
+  await tick(5);
+  expect(deltaStarted).toBe(true);
+  // While the delta read is already in flight, the matching revision-2 event arrives.
+  entry.push([{ event: "fleet://index-changed", payload: { revision: 2, deviceIds: ["dev-a"] } }]);
+  deltaGate.release?.();
+  await inFlight;
+  await tick();
+
+  expect(navigatorReads(entry)).toEqual([{ sinceRevision: 1 }]);
+  expect(fleetNavigator()?.revision).toBe(2);
+  expect(fleetDevices()[0]!.workspaces[0]!.sessions.map(item => item.sessionId)).toEqual(["s1", "s2"]);
+});
