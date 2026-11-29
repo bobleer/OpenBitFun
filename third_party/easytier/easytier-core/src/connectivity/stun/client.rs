@@ -23,7 +23,7 @@ use crate::{
     host::dns::{DnsQuery, DnsRecordResolver, DnsResolver},
     proto::common::NatType,
     socket::{
-        IpVersion, SocketContext,
+        IpVersion, SocketContext, is_proxy_fake_ip,
         tcp::{TcpBindOptions, TcpConnectOptions, VirtualTcpSocket, VirtualTcpSocketFactory},
         udp::{UdpBindOptions, VirtualUdpSocket, VirtualUdpSocketFactory},
     },
@@ -138,23 +138,6 @@ where
                 }
             }
         }
-    }
-}
-
-/// OpenBitFun: RFC 2544 benchmarking space (`198.18.0.0/15`) used by local
-/// proxy fake-IP DNS/TUN stacks (e.g. Clash/Mihomo, Surge, Sing-box). Querying
-/// a STUN server via a fake-IP routes through the proxy and poisons NAT/public
-/// IP discovery with the proxy exit node.
-fn is_proxy_fake_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => {
-            let [a, b, ..] = v4.octets();
-            a == 198 && (b & 0xfe) == 18
-        }
-        IpAddr::V6(v6) => v6.to_ipv4_mapped().is_some_and(|v4| {
-            let [a, b, ..] = v4.octets();
-            a == 198 && (b & 0xfe) == 18
-        }),
     }
 }
 
