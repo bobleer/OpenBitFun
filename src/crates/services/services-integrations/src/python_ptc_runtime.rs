@@ -21,7 +21,7 @@ use std::pin::Pin;
 use std::process::Stdio;
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
-use tokio::sync::{Mutex, RwLock};
+use tokio::sync::{Mutex, OnceCell, RwLock};
 use tokio::time::{timeout, Duration};
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
@@ -316,7 +316,16 @@ impl Default for PythonPtcRuntime {
     }
 }
 
+static CACHED_LOCAL_PYTHON_AVAILABILITY: OnceCell<PtcRuntimeAvailability> = OnceCell::const_new();
+
 impl PythonPtcRuntime {
+    pub async fn cached_local_availability() -> PtcRuntimeAvailability {
+        CACHED_LOCAL_PYTHON_AVAILABILITY
+            .get_or_init(|| async { Self::discover().availability().await })
+            .await
+            .clone()
+    }
+
     pub fn discover() -> Self {
         Self {
             executable: RwLock::new(

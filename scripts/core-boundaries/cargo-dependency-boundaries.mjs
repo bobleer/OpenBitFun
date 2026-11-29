@@ -1556,6 +1556,7 @@ export function findProductEntrypointCoreFeatureViolations(
       // of inheriting it from `external-sources`.
       'file-watch',
       'plugin-runtime',
+      'ptc-runtime',
       'opencode-plugin-host',
       'ssh-remote',
       // Outbound controller for `openbitfun dispatch outbound`.
@@ -1625,6 +1626,7 @@ export function findProductEntrypointCoreFeatureViolations(
       'decision-model-credentials',
       'i18n-runtime',
       'plugin-runtime',
+      'ptc-runtime',
       'product-search',
       'opencode-plugin-host',
       'remote-connect',
