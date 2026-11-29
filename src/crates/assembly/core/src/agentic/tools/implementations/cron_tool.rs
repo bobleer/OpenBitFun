@@ -705,7 +705,8 @@ Job schema for "add":
   "name": "string (optional)",
   "schedule": { ... },
   "payload": "string (sent to the target session as a user message)",
-  "enabled": true | false
+  "enabled": true | false,
+  "report_policy": "inherit" | "always" | "conditional" (optional)
 }
 
 Schedule schema:
@@ -733,8 +734,44 @@ Patch schema for "update":
     }
 
     fn input_schema(&self) -> Value {
+        let schedule_schema = json!({
+            "type": "object",
+            "x-property-order": ["kind", "at", "every", "anchor", "expr", "tz"],
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "enum": ["at", "every", "cron"],
+                    "description": "Schedule type."
+                },
+                "at": {
+                    "type": "string",
+                    "description": "For kind='at': ISO-8601 timestamp."
+                },
+                "every": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "For kind='every': interval in seconds."
+                },
+                "anchor": {
+                    "type": "string",
+                    "description": "For kind='every': optional ISO-8601 anchor time (defaults to now)."
+                },
+                "expr": {
+                    "type": "string",
+                    "description": "For kind='cron': 5-field cron expression."
+                },
+                "tz": {
+                    "type": "string",
+                    "description": "For kind='cron': optional IANA timezone (defaults to local timezone)."
+                }
+            },
+            "required": ["kind"],
+            "additionalProperties": true,
+            "description": "Schedule definition: {kind:'at', at}, {kind:'every', every, anchor?}, or {kind:'cron', expr, tz?}."
+        });
         json!({
             "type": "object",
+            "x-property-order": ["action", "session_id", "job_id", "job", "patch", "report"],
             "properties": {
                 "session_id": {
                     "type": "string",
@@ -747,6 +784,7 @@ Patch schema for "update":
                 },
                 "job": {
                     "type": "object",
+                    "x-property-order": ["name", "schedule", "payload", "report_policy", "enabled"],
                     "description": "Required for add.",
                     "properties": {
                         "name": {
@@ -754,10 +792,7 @@ Patch schema for "update":
                             "description": "Optional job name. Defaults to 'Cron job'."
                         },
                         "report_policy": {"type":"string", "enum":["inherit", "always", "conditional"], "description":"Notification policy. Defaults to inheriting the task instructions."},
-                        "schedule": {
-                            "type": "object",
-                            "description": "Required schedule definition. Use { \"kind\": \"at\", \"at\": \"<ISO-8601>\" }, { \"kind\": \"every\", \"every\": <seconds>, \"anchor\": \"<optional ISO-8601>\" }, or { \"kind\": \"cron\", \"expr\": \"<cron-expression>\", \"tz\": \"<optional timezone>\" }. anchor defaults to the current time. tz defaults to the local timezone."
-                        },
+                        "schedule": schedule_schema.clone(),
                         "payload": {
                             "type": "string",
                             "description": "Required execution payload text. It will be sent to the target session as a user message."
@@ -772,14 +807,13 @@ Patch schema for "update":
                 },
                 "patch": {
                     "type": "object",
+                    "x-property-order": ["name", "schedule", "payload", "report_policy", "enabled"],
                     "description": "Required for update. Same fields as job, but all optional.",
                     "properties": {
                         "name": {
                             "type": "string"
                         },
-                        "schedule": {
-                            "type": "object"
-                        },
+                        "schedule": schedule_schema,
                         "payload": {
                             "type": "string",
                             "description": "Optional updated payload text. It will be sent to the target session as a user message."
@@ -797,6 +831,7 @@ Patch schema for "update":
                 },
                 "report": {
                     "type":"object",
+                    "x-property-order": ["disposition", "reason"],
                     "properties": {
                         "disposition":{"type":"string","enum":["quiet","report","attention"]},
                         "reason":{"type":"string","description":"Why this run should or should not be delivered under the task's instructions."}
@@ -817,12 +852,17 @@ Patch schema for "update":
                 "id": {"type": "string"},
                 "name": {"type": "string"},
                 "schedule": {"type": "object", "additionalProperties": true},
+                "payload": {"type": "string"},
+                "reportPolicy": {"type": "string"},
                 "enabled": {"type": "boolean"},
                 "sessionId": {"type": "string"},
-                "workspacePath": {"type": "string"}
+                "workspacePath": {"type": "string"},
+                "createdAtMs": {"type": "integer"},
+                "updatedAtMs": {"type": "integer"},
+                "state": {"type": "object", "additionalProperties": true}
             },
             "required": ["id", "name", "schedule", "enabled", "sessionId", "workspacePath"],
-            "additionalProperties": false
+            "additionalProperties": true
         });
         json!({
             "type": "object",

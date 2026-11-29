@@ -445,6 +445,7 @@ Arguments:
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
+            "x-property-order": ["action", "workspace", "session_id", "session_name", "agent_type"],
             "properties": {
                 "action": {
                     "type": "string",
@@ -503,14 +504,16 @@ Arguments:
                     "items": {
                         "type": "object",
                         "properties": {
-                            "session_id": {"type": "string"},
-                            "session_name": {"type": "string"},
-                            "agent_type": {"type": "string"},
-                            "created_at_ms": {"type": "integer"},
-                            "last_active_at_ms": {"type": "integer"}
+                            "sessionId": {"type": "string"},
+                            "sessionName": {"type": "string"},
+                            "agentType": {"type": "string"},
+                            "modelId": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                            "turnCount": {"type": "integer"},
+                            "createdAtMs": {"type": "integer"},
+                            "lastActiveAtMs": {"type": "integer"}
                         },
-                        "required": ["session_id", "session_name", "agent_type"],
-                        "additionalProperties": false
+                        "required": ["sessionId", "sessionName", "agentType"],
+                        "additionalProperties": true
                     }
                 }
             },
@@ -521,6 +524,13 @@ Arguments:
 
     fn is_readonly(&self) -> bool {
         false
+    }
+
+    fn is_concurrency_safe(&self, input: Option<&Value>) -> bool {
+        input
+            .and_then(|value| value.get("action"))
+            .and_then(Value::as_str)
+            == Some("list")
     }
 
     fn permission_intents(
@@ -1477,7 +1487,7 @@ mod tests {
         assert!(!validation.result);
         assert_eq!(
             validation.message.as_deref(),
-            Some("session_name is only allowed for create")
+            Some("session_name is only allowed for create or rename")
         );
     }
 

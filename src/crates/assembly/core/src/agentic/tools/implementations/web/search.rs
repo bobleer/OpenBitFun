@@ -1,4 +1,6 @@
-use crate::agentic::tools::framework::{PermissionIntent, Tool, ToolResult, ToolUseContext};
+use crate::agentic::tools::framework::{
+    PermissionIntent, Tool, ToolExposure, ToolResult, ToolUseContext, ValidationResult,
+};
 use crate::util::errors::{OpenBitFunError, OpenBitFunResult};
 use async_trait::async_trait;
 use log::{error, info};
@@ -96,18 +98,23 @@ impl Tool for WebSearchTool {
         "Search the web for up-to-date information and sources.".to_string()
     }
 
+    fn default_exposure(&self) -> ToolExposure {
+        ToolExposure::Deferred
+    }
+
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
+            "x-property-order": ["query", "num_results"],
             "properties": {
                 "query": {
                     "type": "string",
-                    "description": "The search query (recommended max 70 characters)"
+                    "minLength": 1,
+                    "description": "Search query (recommended max 70 characters)."
                 },
                 "num_results": {
-                    "type": "number",
-                    "description": "Number of search results to return (1-20, default: 10)",
-                    "default": 10,
+                    "type": "integer",
+                    "description": "Number of results to return (1-20, default 10).",
                     "minimum": 1,
                     "maximum": 20
                 }
@@ -167,6 +174,22 @@ impl Tool for WebSearchTool {
             "websearch",
             vec![query.to_string()],
         )])
+    }
+
+    async fn validate_input(
+        &self,
+        input: &Value,
+        _context: Option<&ToolUseContext>,
+    ) -> ValidationResult {
+        match input.get("query").and_then(Value::as_str).map(str::trim) {
+            Some(query) if !query.is_empty() => ValidationResult::default(),
+            _ => ValidationResult {
+                result: false,
+                message: Some("query is required and cannot be empty".to_string()),
+                error_code: Some(400),
+                meta: None,
+            },
+        }
     }
 
     async fn call_impl(

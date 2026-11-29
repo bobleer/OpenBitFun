@@ -1,7 +1,7 @@
 //! Unified account-backed Pages management for Agents.
 
 use crate::agentic::tools::framework::{
-    PermissionIntent, Tool, ToolResult, ToolUseContext, ValidationResult,
+    PermissionIntent, Tool, ToolExposure, ToolResult, ToolUseContext, ValidationResult,
 };
 use crate::agentic::tools::page_manage_host::{invoke_page_manage, PageManageRequest};
 use crate::agentic::tools::page_publish_host::page_account_available;
@@ -143,12 +143,27 @@ When the user requests an operation, call it directly. The permission system han
         "List, publish, update, delete, and manage access to OpenBitFun Pages.".into()
     }
 
+    fn default_exposure(&self) -> ToolExposure {
+        ToolExposure::Deferred
+    }
+
     fn input_schema(&self) -> Value {
         json!({
             "type": "object", "additionalProperties": false, "required": ["action"],
+            "x-property-order": ["action", "slug", "title", "visibility", "files", "directory", "note", "deploy", "version_id", "published_only"],
             "properties": {
-                "action": {"type": "string", "enum": ["list", "publish", "update", "permissions", "delete", "versions", "deploy", "unpublish"]},
-                "slug": {"type": "string", "description": "Required except for list. Lowercase letters, digits, hyphens."},
+                "action": {
+                    "type": "string",
+                    "enum": ["list", "publish", "update", "permissions", "delete", "versions", "deploy", "unpublish"],
+                    "description": "Page management action to perform."
+                },
+                "slug": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+                    "description": "Required except for list. 1-64 lowercase letters, digits, or hyphens starting with a letter or digit."
+                },
                 "published_only": {"type": "boolean", "description": "list only. Defaults to true; false also includes unpublished Pages."},
                 "title": {"type": "string", "description": "publish/update only. Page name."},
                 "visibility": {"type": "string", "enum": ["private", "relay", "public"], "description": "publish (default private) or permissions (required)."},

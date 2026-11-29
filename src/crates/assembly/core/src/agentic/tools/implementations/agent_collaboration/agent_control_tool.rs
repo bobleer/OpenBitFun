@@ -1,6 +1,7 @@
 use crate::agentic::coordination::get_global_coordinator;
 use crate::agentic::tools::framework::{
-    PermissionIntent, Tool, ToolRenderOptions, ToolResult, ToolUseContext, ValidationResult,
+    PermissionIntent, Tool, ToolExposure, ToolRenderOptions, ToolResult, ToolUseContext,
+    ValidationResult,
 };
 use crate::util::errors::{OpenBitFunError, OpenBitFunResult};
 use async_trait::async_trait;
@@ -121,6 +122,7 @@ impl AgentControlTool {
     fn input_schema() -> Value {
         json!({
             "type": "object",
+            "x-property-order": ["action", "agent_ids"],
             "properties": {
                 "action": {
                     "type": "string",
@@ -130,6 +132,7 @@ impl AgentControlTool {
                 "agent_ids": {
                     "type": "array",
                     "items": { "type": "string" },
+                    "minItems": 1,
                     "description": "Direct child agent IDs to interrupt or delete, including their descendant subtrees."
                 }
             },
@@ -157,6 +160,10 @@ impl Tool for AgentControlTool {
         "Interrupt or delete agent subtrees recursively.".to_string()
     }
 
+    fn default_exposure(&self) -> ToolExposure {
+        ToolExposure::Deferred
+    }
+
     fn input_schema(&self) -> Value {
         Self::input_schema()
     }
@@ -166,11 +173,13 @@ impl Tool for AgentControlTool {
             "type": "object",
             "properties": {
                 "action": {"type": "string"},
+                "status": {"type": "string"},
                 "agent_ids": {"type": "array", "items": {"type": "string"}},
+                "cascade": {"type": "boolean"},
                 "interrupted_background_tasks": {"type": "integer"},
                 "deleted_agents": {"type": "integer"}
             },
-            "required": ["action"],
+            "required": ["action", "status", "agent_ids", "cascade"],
             "additionalProperties": false
         })
     }

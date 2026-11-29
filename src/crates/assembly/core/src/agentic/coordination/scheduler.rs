@@ -5561,9 +5561,7 @@ mod tests {
             .take_pending(session_id, turn_id);
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].display_content, "/goal finish tests");
-        assert!(pending[0]
-            .content
-            .contains("<untrusted_objective>\nfinish tests"));
+        assert!(pending[0].content.contains("<objective>\nfinish tests"));
         assert!(!scheduler.execution.queues.has_items(session_id));
         scheduler
             .coordinator

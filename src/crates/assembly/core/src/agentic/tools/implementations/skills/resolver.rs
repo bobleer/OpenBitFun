@@ -69,7 +69,9 @@ mod tests {
         let presentation = builtin_skill("ppt-design");
         let browser = builtin_skill("agent-browser");
 
-        assert!(resolve_skill_default_enabled_for_mode(
+        // In Standard mode, office skills are discoverable via FindSkill and
+        // still explicitly invokable (e.g. PPT Live), while Claw enables them by default.
+        assert!(!resolve_skill_default_enabled_for_mode(
             &presentation,
             "Standard"
         ));

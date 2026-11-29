@@ -370,10 +370,11 @@ Allowed agent types when creating a session:
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
+            "x-property-order": ["session_id", "workspace", "session_name", "agent_type", "message"],
             "properties": {
                 "workspace": {
                     "type": "string",
-                    "description": "Required absolute target workspace path when creating a new session. Optional when session_id is provided."
+                    "description": "Required absolute target workspace path when creating a new session (omit when sending to an existing session_id)."
                 },
                 "session_id": {
                     "type": "string",

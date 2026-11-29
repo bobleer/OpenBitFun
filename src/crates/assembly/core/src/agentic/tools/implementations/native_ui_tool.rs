@@ -92,16 +92,31 @@ impl Tool for NativeUiTool {
         ToolExposure::Deferred
     }
 
+    async fn is_available_in_context(&self, context: Option<&ToolUseContext>) -> bool {
+        let Some(context) = context else {
+            return true;
+        };
+        context
+            .custom_data
+            .get(TOOL_CONTEXT_REMOTE_FILE_DELIVERY_KEY)
+            .and_then(Value::as_bool)
+            != Some(true)
+    }
+
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
+            "x-property-order": ["title", "source"],
             "properties": {
                 "title": {
                     "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120,
                     "description": "A short name for the card, shown where the card cannot run."
                 },
                 "source": {
                     "type": "string",
+                    "minLength": 1,
                     "description": "The card as one TSX module whose default export is its root component."
                 }
             },

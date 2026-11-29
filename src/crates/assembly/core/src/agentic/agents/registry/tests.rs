@@ -429,7 +429,7 @@ fn creation_tools_default_only_to_creative_mode() {
 }
 
 #[test]
-fn desktop_cards_default_to_standard_ultimate_creative_and_claw_modes() {
+fn desktop_cards_default_to_creative_and_claw_modes() {
     for spec in builtin_agent_specs()
         .iter()
         .filter(|spec| spec.category == AgentCategory::Mode)
@@ -439,7 +439,7 @@ fn desktop_cards_default_to_standard_ultimate_creative_and_claw_modes() {
             mode.default_tools()
                 .iter()
                 .any(|tool| tool == "DesktopCard"),
-            matches!(mode.id(), "Standard" | "Ultimate" | "Creative" | "Claw"),
+            matches!(mode.id(), "Creative" | "Claw"),
             "DesktopCard has unexpected default exposure in {}",
             mode.id()
         );
@@ -476,24 +476,24 @@ fn builtin_modes_carrying_the_environment_tools_can_forward_a_port_they_opened()
     // Agent then reinvents the feature as hand-written `ssh -L` instructions
     // for the user to run.
     //
-    // Cron is the marker for "carries the environment-control set" rather than
-    // ExecCommand, which even the deliberately narrow modes have: `minimal` is
-    // a fixed six-tool manifest and `Ultra` is a planner whose workers do the
-    // running, and neither carries Git or Cron either.
+    // Worktree is the marker for coding/development modes carrying the full
+    // developer environment set (`Standard`, `Creative`, `Ultimate`), rather
+    // than `ExecCommand` or `Cron`, which personal/research modes (`Claw`,
+    // `DeepResearch`) and narrow modes (`Minimal`) carry without developer
+    // SSH tunnel / git worktree tooling.
     for spec in builtin_agent_specs()
         .into_iter()
         .filter(|spec| spec.category == AgentCategory::Mode)
     {
         let mode = (spec.factory)();
         let default_tools = mode.default_tools();
-        let runs_commands = default_tools.iter().any(|tool| tool == "ExecCommand");
-        let schedules = default_tools.iter().any(|tool| tool == "Cron");
-        if !(runs_commands && schedules) {
+        let carries_dev_env = default_tools.iter().any(|tool| tool == "Worktree");
+        if !carries_dev_env {
             continue;
         }
         assert!(
             default_tools.iter().any(|tool| tool == "PortForward"),
-            "builtin mode {} can run commands but cannot forward a port it opened",
+            "builtin coding mode {} carries developer workspace tools but cannot forward a port it opened",
             mode.id()
         );
     }

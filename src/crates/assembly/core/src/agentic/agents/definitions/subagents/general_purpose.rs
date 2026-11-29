@@ -49,7 +49,7 @@ impl Agent for GeneralPurposeAgent {
     }
 
     fn description(&self) -> &str {
-        r#"General-purpose implementation and research subagent for multi-step tasks that need focused codebase search, targeted file edits."#
+        r#"General-purpose implementation and research subagent for multi-step tasks that need focused codebase search and targeted file edits."#
     }
 
     fn prompt_template_name(&self, _model_name: Option<&str>) -> &str {

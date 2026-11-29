@@ -74,8 +74,8 @@ impl Tool for GetToolSpecTool {
                 "catalog_generation": {"type": "integer"},
                 "spec_fingerprint": {"type": "string"}
             },
-            "required": ["tool_name", "description", "input_schema", "catalog_generation"],
-            "additionalProperties": false
+            "required": ["tool_name"],
+            "additionalProperties": true
         })
     }
 

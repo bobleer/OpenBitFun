@@ -2,7 +2,9 @@
 
 use crate::agentic::coordination::get_global_coordinator;
 use crate::agentic::goal_mode::user_facing_thread_goal_error;
-use crate::agentic::tools::framework::{PermissionIntent, Tool, ToolResult, ToolUseContext};
+use crate::agentic::tools::framework::{
+    PermissionIntent, Tool, ToolExposure, ToolResult, ToolUseContext,
+};
 use crate::service_agent_runtime::CoreServiceAgentRuntime;
 use crate::util::errors::{OpenBitFunError, OpenBitFunResult};
 use async_trait::async_trait;
@@ -53,9 +55,27 @@ fn thread_goal_output_schema() -> Value {
             "goal": {
                 "anyOf": [
                     {"type": "null"},
-                    {"type": "object", "properties": {"status": {"type": "string"}}, "required": ["status"], "additionalProperties": false}
+                    {
+                        "type": "object",
+                        "properties": {
+                            "goalId": {"type": "string"},
+                            "sessionId": {"type": "string"},
+                            "objective": {"type": "string"},
+                            "status": {"type": "string"},
+                            "tokenBudget": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+                            "tokensUsed": {"type": "integer"},
+                            "timeUsedSeconds": {"type": "integer"},
+                            "createdAt": {"type": "integer"},
+                            "updatedAt": {"type": "integer"},
+                            "autoContinuationCount": {"type": "integer"}
+                        },
+                        "required": ["goalId", "sessionId", "objective", "status", "tokensUsed", "timeUsedSeconds"],
+                        "additionalProperties": true
+                    }
                 ]
-            }
+            },
+            "remainingTokens": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+            "completionBudgetReport": {"anyOf": [{"type": "string"}, {"type": "null"}]}
         },
         "additionalProperties": false
     })
@@ -114,6 +134,10 @@ impl Tool for GetGoalTool {
         "Read the active session thread goal.".to_string()
     }
 
+    fn default_exposure(&self) -> ToolExposure {
+        ToolExposure::Deferred
+    }
+
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
@@ -127,6 +151,10 @@ impl Tool for GetGoalTool {
     }
 
     fn is_readonly(&self) -> bool {
+        true
+    }
+
+    fn is_concurrency_safe(&self, _input: Option<&Value>) -> bool {
         true
     }
 
@@ -212,18 +240,25 @@ Set token_budget only when an explicit token budget is requested. Fails if a goa
         "Start a new active session thread goal.".to_string()
     }
 
+    fn default_exposure(&self) -> ToolExposure {
+        ToolExposure::Deferred
+    }
+
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
             "additionalProperties": false,
             "required": ["objective"],
+            "x-property-order": ["objective", "token_budget"],
             "properties": {
                 "objective": {
                     "type": "string",
+                    "minLength": 1,
                     "description": "Required. The concrete objective to start pursuing. This starts a new active goal only when no goal is currently defined; if a goal already exists, this tool fails."
                 },
                 "token_budget": {
                     "type": "integer",
+                    "minimum": 1,
                     "description": "Positive token budget for the new goal. Omit unless explicitly requested."
                 }
             }
@@ -308,6 +343,10 @@ After an explicit resume, begin a fresh blocked audit. Do not repeat failed side
 
     fn short_description(&self) -> String {
         "Mark the session thread goal complete or blocked.".to_string()
+    }
+
+    fn default_exposure(&self) -> ToolExposure {
+        ToolExposure::Deferred
     }
 
     fn input_schema(&self) -> Value {

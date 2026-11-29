@@ -87,9 +87,9 @@ enum ToolDisplayMode {
 fn tool_display_mode(tool_name: &str, tool_state: &ToolDisplayState) -> ToolDisplayMode {
     match normalize_tool_name(tool_name) {
         // Always inline tools
-        "Read" | "Grep" | "Glob" | "LS" | "WebSearch" | "WebFetch" | "Skill" | "ReadLints"
-        | "Git" | "GetFileDiff" | "IdeControl" | "MermaidInteractive" | "ContextCompression"
-        | "AnalyzeImage" => ToolDisplayMode::Inline,
+        "Read" | "Grep" | "Glob" | "LS" | "WebSearch" | "WebFetch" | "FindSkill" | "Skill"
+        | "ReadLints" | "Git" | "GetFileDiff" | "IdeControl" | "MermaidInteractive"
+        | "ContextCompression" | "AnalyzeImage" => ToolDisplayMode::Inline,
 
         // Phase-aware: Inline when pending, Block when has output/result
         "Bash" => {
@@ -153,7 +153,7 @@ fn normalize_tool_name(name: &str) -> &str {
         "read_file" | "read_file_tool" => "Read",
         "write_file" | "write_file_tool" => "Write",
         "search_replace" => "Edit",
-        "bash_tool" | "run_terminal_cmd" => "Bash",
+        "bash_tool" | "run_terminal_cmd" | "ExecCommand" | "RunCode" => "Bash",
         "codebase_search" => "Glob",
         "grep" => "Grep",
         "list_dir" | "ls" => "LS",
@@ -429,6 +429,7 @@ fn inline_pending_text(canonical: &str, tool_state: &ToolDisplayState) -> String
         "Task" | "AgentSpawn" | "AgentFork" => "Launching agent...".to_string(),
         "TodoWrite" => "Updating todos...".to_string(),
         "HmosCompilation" => "Compiling HarmonyOS project...".to_string(),
+        "FindSkill" => "Searching skills...".to_string(),
         "Skill" => "Loading skill...".to_string(),
         "Git" => "Running git...".to_string(),
         "ReadLints" => "Checking lints...".to_string(),
@@ -530,6 +531,14 @@ fn inline_complete_text(canonical: &str, tool_state: &ToolDisplayState) -> Strin
         "WebFetch" => {
             let url = param_str(&tool_state.parameters, &["url"]);
             format!("WebFetch {}", truncate_str(&url, 60))
+        }
+        "FindSkill" => {
+            let query = param_str(&tool_state.parameters, &["query"]);
+            if query.is_empty() {
+                "FindSkill".to_string()
+            } else {
+                format!("FindSkill \"{}\"", truncate_str(&query, 50))
+            }
         }
         "Skill" => {
             let name = skill_display_name(&tool_state.parameters);
@@ -1118,7 +1127,7 @@ fn render_bash_block(
     spinner_frame: &str,
     available_width: u16,
 ) -> ToolCardRenderOutput {
-    let command = param_str(&tool_state.parameters, &["command"]);
+    let command = param_str(&tool_state.parameters, &["command", "cmd", "code"]);
     let description = param_str_opt(&tool_state.parameters, &["description"]);
     let workdir = param_str_opt(&tool_state.parameters, &["working_directory", "workdir"]);
     let is_running = matches!(
@@ -1139,13 +1148,37 @@ fn render_bash_block(
         _ => base_title,
     };
 
-    // Command line with syntax highlighting
+    // Command line(s) with syntax highlighting (handles single- and multi-line commands/scripts)
     let hl_theme = HighlightTheme::Dark; // TODO: derive from theme
-    let cmd_line = syntax_highlight::highlight_bash_command(&command, hl_theme);
-    let mut cmd_spans = vec![Span::styled("$ ", theme.style(StyleKind::CommandText))];
-    cmd_spans.extend(cmd_line.spans);
-
-    let mut content_lines = vec![Line::from(cmd_spans)];
+    let mut content_lines: Vec<Line> = Vec::new();
+    let cmd_lines: Vec<&str> = command.lines().collect();
+    if cmd_lines.is_empty() {
+        content_lines.push(Line::from(Span::styled(
+            "$ ",
+            theme.style(StyleKind::CommandText),
+        )));
+    } else {
+        let max_cmd_lines = if expanded { usize::MAX } else { 6 };
+        for (idx, line) in cmd_lines.iter().take(max_cmd_lines).enumerate() {
+            let hl = syntax_highlight::highlight_bash_command(line, hl_theme);
+            let mut spans = if idx == 0 {
+                vec![Span::styled("$ ", theme.style(StyleKind::CommandText))]
+            } else {
+                vec![Span::raw("  ")]
+            };
+            spans.extend(hl.spans);
+            content_lines.push(Line::from(spans));
+        }
+        if cmd_lines.len() > max_cmd_lines {
+            content_lines.push(Line::from(Span::styled(
+                format!(
+                    "\u{2026} ({} more lines, Ctrl+O to expand)",
+                    cmd_lines.len() - max_cmd_lines
+                ),
+                theme.style(StyleKind::Muted),
+            )));
+        }
+    }
 
     // Extract output: prefer metadata.output (structured), fallback to result (display summary)
     let output_text = tool_state

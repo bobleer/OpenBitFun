@@ -164,7 +164,7 @@ impl Tool for AgentWaitTool {
     }
 
     async fn description(&self) -> OpenBitFunResult<String> {
-        Ok("Wait for selected background agent results. The tool also returns when `timeout_seconds` has elapsed.".to_string())
+        Ok("Wait for background agent results (omit `bg_task_ids` or pass `[]` to wait for all active tasks). Returns when all selected tasks finish, user steering arrives, or `timeout_seconds` elapses.".to_string())
     }
 
     fn short_description(&self) -> String {
@@ -174,15 +174,18 @@ impl Tool for AgentWaitTool {
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
+            "x-property-order": ["bg_task_ids", "timeout_seconds"],
             "properties": {
                 "bg_task_ids": {
                     "type": "array",
                     "items": { "type": "string" },
-                    "description": "Background task IDs whose results should be collected."
+                    "description": "Background task IDs to collect; omit or pass `[]` to wait for all running background tasks."
                 },
                 "timeout_seconds": {
                     "type": "integer",
-                    "description": "Maximum time to wait in seconds, with a minimum of 30 minutes (default) and a maximum of 1 hour."
+                    "minimum": 1800,
+                    "maximum": 3600,
+                    "description": "Max wait time in seconds (clamped to 1800-3600; default 1800)."
                 }
             },
             "additionalProperties": false
@@ -202,8 +205,8 @@ impl Tool for AgentWaitTool {
                             "bg_task_id": {"type": "string"},
                             "agent_id": {"type": "string"},
                             "outcome": {"type": "string"},
-                            "content": {},
-                            "error": {}
+                            "content": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                            "error": {"anyOf": [{"type": "string"}, {"type": "null"}]}
                         },
                         "required": ["bg_task_id", "agent_id", "outcome"],
                         "additionalProperties": false

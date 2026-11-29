@@ -2078,13 +2078,32 @@ impl SkillRegistry {
         let candidates = self
             .scan_skill_candidates_for_workspace(workspace_root)
             .await;
+        let globally_disabled_user_skills = Self::globally_disabled_skill_keys(
+            workspace.and_then(SkillPolicyWorkspace::from_binding),
+        )
+        .await;
+        let candidates =
+            Self::filter_globally_disabled_candidates(candidates, &globally_disabled_user_skills);
         let filtered = self
-            .apply_mode_filters_for_workspace(candidates, workspace, agent_type)
+            .apply_mode_filters_for_workspace(candidates.clone(), workspace, agent_type)
             .await;
         let info = filtered
             .into_iter()
             .map(|candidate| candidate.info)
             .find(|skill| skill.key == skill_key)
+            .or_else(|| {
+                candidates
+                    .iter()
+                    .find(|candidate| candidate.info.key == skill_key)
+                    .and_then(|candidate| {
+                        Self::find_default_hidden_builtin_for_explicit_invocation(
+                            &candidate.info.name,
+                            candidates.clone(),
+                            agent_type,
+                        )
+                        .ok()
+                    })
+            })
             .ok_or_else(|| {
                 OpenBitFunError::tool(format!(
                     "Skill key '{}' was not found or is disabled for this mode",

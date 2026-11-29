@@ -171,16 +171,10 @@ impl Tool for GlobTool {
     }
 
     async fn description(&self) -> OpenBitFunResult<String> {
-        Ok(r#"Fast file pattern matching tool
-- Supports glob patterns like "**/*.js" or "src/**/*.ts"
-- Returns matching file paths
-- Use this tool when you need to find files by name patterns
-- The path parameter may be workspace-relative, an absolute path inside the current workspace, or an exact `openbitfun://...` URI returned by another tool
-- An absolute pattern is searched from its static parent directory (for example, `C:/logs/*.log` searches `C:/logs` with `*.log`)
-- Omit path to search the current workspace. Do not use placeholder paths such as `/workspace`.
-- Returns up to 100 matching paths. Narrow the pattern or search a more specific path if the result is truncated.
-- You can call multiple tools in a single response. It is always better to speculatively perform multiple searches in parallel if they are potentially useful.
-"#.to_string())
+        Ok(r#"Fast file-name glob search (returns up to 100 matching paths).
+- Supports patterns like `**/*.js` or `src/**/*.ts`; absolute patterns search from their static parent directory.
+- Omit `path` to search the active workspace (never pass placeholders like `/workspace`). Accepts workspace-relative paths, workspace absolute paths, or exact `openbitfun://...` URIs."#
+            .to_string())
     }
 
     fn short_description(&self) -> String {
@@ -190,17 +184,20 @@ impl Tool for GlobTool {
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
+            "x-property-order": ["pattern", "path"],
             "properties": {
                 "pattern": {
                     "type": "string",
-                    "description": "The glob pattern to match files against (relative to `path`)"
+                    "minLength": 1,
+                    "description": "Glob pattern relative to `path` (e.g. `src/**/*.ts`)."
                 },
                 "path": {
                     "type": "string",
-                    "description": "The directory to search in. Omit this field to search the current workspace. Do not enter \"undefined\", \"null\", host roots, or placeholder paths such as /workspace."
+                    "description": "Directory to search; omit for the active workspace."
                 }
             },
-            "required": ["pattern"]
+            "required": ["pattern"],
+            "additionalProperties": false
         })
     }
 
@@ -213,7 +210,7 @@ impl Tool for GlobTool {
                 "matches_relative_to": {"anyOf": [{"type": "string"}, {"type": "null"}]},
                 "matches": {"type": "array", "items": {"type": "string"}},
                 "match_count": {"type": "integer"},
-                "total_matches": {"type": "integer"},
+                "total_matches": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
                 "truncated": {"type": "boolean"}
             },
             "required": ["pattern", "path", "matches", "match_count", "total_matches", "truncated"],
@@ -248,7 +245,7 @@ impl Tool for GlobTool {
                     .map(|w| w.root_path_string())
                     .ok_or_else(|| {
                         OpenBitFunError::tool(
-                            "workspace_path is required when Glob path is omitted".to_string(),
+                            "a workspace or explicit `path` is required for Glob".to_string(),
                         )
                     })?;
                 crate::agentic::tools::framework::ToolPathResolution {

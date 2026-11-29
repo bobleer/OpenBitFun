@@ -139,8 +139,9 @@ fn cli_pages_are_independent_of_miniapp_and_acp() {
         .iter()
         .flat_map(|group| group.tool_names().iter().copied())
         .collect();
-    for tool in ["PageManage", "PagePublish", "PageDeploy"] {
-        assert!(names.contains(&tool));
+    assert!(names.contains(&"PageManage"));
+    for retired in ["PagePublish", "PageDeploy"] {
+        assert!(!names.contains(&retired));
     }
     for tool in ["InitMiniApp", "PublishMiniApp"] {
         assert!(!names.contains(&tool));

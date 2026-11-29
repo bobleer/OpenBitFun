@@ -36,24 +36,11 @@ impl SkillTool {
     }
 
     fn render_description(&self) -> String {
-        r#"Execute a skill within the main conversation
+        r#"Load and activate a skill's full `SKILL.md` instructions in this conversation.
 
-<skills_instructions>
-When users ask you to perform tasks, check whether any skills listed in the current skill listing can help complete the task more effectively. Skills provide specialized capabilities and domain knowledge.
-
-How to use skills:
-- Invoke skills using this tool with the listed skill name or stable key and optional arguments
-- Pass user-provided invocation text relevant to the skill through `arguments`; never copy an `argument-hint` into arguments
-- The skill's prompt will expand and provide detailed instructions on how to complete the task
-- Examples:
-  - `command: "writing-skills"` - invoke the writing-skills skill
-  - `command: "review", arguments: "src/main.rs carefully"` - invoke a skill with arguments
-  - `command: "user::openbitfun-system::ppt-design"` - invoke a specific built-in skill by stable key
-
-Important:
-- Only use skills listed in the current skill listing's <available_skills> section, unless a trusted host task explicitly supplies an exact stable key
-- Do not invoke a skill that is already running
-</skills_instructions>"#
+- Pass the skill name or stable key in `command`, and optional invocation text in `arguments` (never copy an `argument-hint` literally).
+- Call directly when the user explicitly names a skill (e.g. `[$SkillName]` or `/skill`), when a trusted host task supplies a stable key, or after discovering a skill via `FindSkill` (or `<available_skills>` if listed).
+- Do not invoke a skill that is already active in this turn."#
             .to_string()
     }
 
@@ -132,7 +119,7 @@ impl Tool for SkillTool {
     }
 
     fn short_description(&self) -> String {
-        "Discover and load reusable skills for specialized workflows.".to_string()
+        "Load a skill's instructions by name or stable key.".to_string()
     }
 
     async fn description_with_context(
@@ -145,9 +132,11 @@ impl Tool for SkillTool {
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
+            "x-property-order": ["command", "arguments"],
             "properties": {
                 "command": {
                     "type": "string",
+                    "minLength": 1,
                     "description": "The skill name or stable key. E.g., \"writing-skills\" or \"user::openbitfun-system::ppt-design\""
                 },
                 "arguments": {
@@ -1217,9 +1206,11 @@ Use the remote project skill.
         };
 
         let results = SkillTool::new()
-            .call_impl(&json!({ "command": "create-agent" }), &context)
+            .call_impl(&json!({ "command": "agent-browser" }), &context)
             .await
-            .expect("explicit create-agent invocation should load the local built-in skill");
+            .expect(
+                "explicit agent-browser invocation should load the default-hidden built-in skill",
+            );
 
         let ToolResult::Result {
             data,
@@ -1229,16 +1220,16 @@ Use the remote project skill.
         else {
             panic!("expected result payload");
         };
-        assert_eq!(data["skill_name"], "create-agent");
+        assert_eq!(data["skill_name"], "agent-browser");
         assert_eq!(data["location"], "user");
         assert!(data["content"]
             .as_str()
             .unwrap_or_default()
-            .contains("# Create an OpenBitFun Agent"));
+            .contains("agent-browser"));
         let assistant = result_for_assistant.as_deref().unwrap_or_default();
         assert!(assistant.contains("<skill_content>\n"));
         assert!(assistant.contains("\n</skill_content>"));
-        assert!(assistant.contains("# Create an OpenBitFun Agent"));
+        assert!(assistant.contains("agent-browser"));
         assert!(!assistant.contains("from stable key"));
     }
 

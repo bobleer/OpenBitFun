@@ -54,6 +54,30 @@ fn dedupe_preserving_order(items: Vec<String>) -> Vec<String> {
     normalized
 }
 
+fn expand_legacy_tool_aliases(tools: Vec<String>, valid_tools: &HashSet<String>) -> Vec<String> {
+    let mut expanded = Vec::with_capacity(tools.len());
+    for tool in tools {
+        let trimmed = tool.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if valid_tools.contains(trimmed) {
+            expanded.push(trimmed.to_string());
+            continue;
+        }
+        match trimmed {
+            "AgentFork" => expanded.push("AgentSpawn".to_string()),
+            "Task" => {
+                expanded.push("AgentSpawn".to_string());
+                expanded.push("AgentWait".to_string());
+            }
+            "PagePublish" | "PageDeploy" => expanded.push("PageManage".to_string()),
+            other => expanded.push(other.to_string()),
+        }
+    }
+    expanded
+}
+
 fn normalize_tools(tools: Vec<String>, valid_tools: &HashSet<String>) -> Vec<String> {
     dedupe_preserving_order(tools)
         .into_iter()
@@ -65,7 +89,7 @@ fn normalize_added_tool_overrides(
     tools: Vec<String>,
     valid_tools: &HashSet<String>,
 ) -> Vec<String> {
-    dedupe_preserving_order(tools)
+    dedupe_preserving_order(expand_legacy_tool_aliases(tools, valid_tools))
         .into_iter()
         .filter(|tool| valid_tools.contains(tool) || tool.starts_with(DYNAMIC_MCP_TOOL_PREFIX))
         .collect()
@@ -105,7 +129,12 @@ pub fn resolve_effective_tools(
         .map(|config| config.removed_tools.iter().cloned().collect())
         .unwrap_or_default();
     let added = mode_config
-        .map(|config| normalize_tools(config.added_tools.clone(), valid_tools))
+        .map(|config| {
+            normalize_tools(
+                expand_legacy_tool_aliases(config.added_tools.clone(), valid_tools),
+                valid_tools,
+            )
+        })
         .unwrap_or_default();
 
     let mut effective = Vec::new();

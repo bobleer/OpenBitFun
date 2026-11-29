@@ -17,8 +17,7 @@ Notes:
   inherit each tool's default behavior.
 - Dynamically registered MCP tools default to `Deferred`; they are discovered
   at runtime and are not enumerated in the built-in table below.
-- Pages defaults expose `PageManage`. `PagePublish` and `PageDeploy` remain
-  registered for legacy explicit Agent tool selections and existing calls only.
+- Pages defaults expose `PageManage`. Legacy `PagePublish`, `PageDeploy`, `AgentFork`, `Task`, `GetTime`, `TodoWrite`, and `Playbook` are retired from the active product tool registry (legacy mode configs canonicalize `AgentFork` -> `AgentSpawn`, `Task` -> `AgentSpawn`/`AgentWait`, and `PagePublish`/`PageDeploy` -> `PageManage`).
 - When `ai.enable_deferred_tool_loading=false`, all allowed tools are exposed as
   `Direct`, and `GetToolSpec` plus `CallDeferredTool` are removed from the
   model-visible manifest.
@@ -31,68 +30,71 @@ Notes:
 | `Read` | Direct | None | - |
 | `view_image` | Direct | None | - |
 | `analyze_image` | Direct | None | - |
-| `generate_image` | Direct | None | - |
+| `generate_image` | Deferred | None | - |
 | `Glob` | Direct | None | - |
 | `Grep` | Direct | None | - |
 | `Write` | Direct | None | - |
 | `Edit` | Direct | None | - |
 | `Delete` | Direct | None | - |
-| `GenOfficeFile` | Direct | None | - |
+| `GenOfficeFile` | Deferred | None | - |
 | `ExecCommand` | Direct | None | - |
 | `WriteStdin` | Direct | None | - |
 | `ExecControl` | Direct | None | - |
-| `GetTime` | Direct | None | - |
 | `ListModels` | Deferred | None | - |
-| `Task` | Direct | None | - |
 | `AgentSpawn` | Direct | None | - |
-| `AgentFork` | Direct | None | - |
 | `AgentSendInput` | Direct | None | - |
-| `AgentControl` | Direct | None | - |
-| `AgentList` | Direct | None | - |
+| `AgentControl` | Deferred | `Ultimate`, `SwarmPlanner` | Direct |
+| `AgentList` | Deferred | `Ultimate`, `SwarmPlanner` | Direct |
 | `AgentWait` | Direct | None | - |
 | `LaunchReviewAgent` | Direct | `CodeReview` | Deferred |
+| `FindSkill` | Direct | None | - |
 | `Skill` | Direct | None | - |
 | `AskUserQuestion` | Direct | None | - |
-| `TodoWrite` | Direct | None | - |
-| `get_goal` | Direct | None | - |
-| `create_goal` | Direct | None | - |
-| `update_goal` | Direct | None | - |
+| `get_goal` | Deferred | None | - |
+| `create_goal` | Deferred | None | - |
+| `update_goal` | Deferred | None | - |
 | `submit_code_review` | Direct | None | - |
 | `GetToolSpec` | Direct | None | - |
 | `CallDeferredTool` | Direct | None | - |
-| `OpenBitFunControl` | Direct | None | - |
-| `GetFileDiff` | Deferred | `CodeReview`, `DeepReview`, `ReviewFixer`, `ReviewWorker`, `ReviewJudge` | Direct |
+| `OpenBitFunControl` | Deferred | `OpenBitFun` | Direct |
+| `GetFileDiff` | Deferred | `CodeReview`, `DeepReview`, `ReviewFixer`, `ReviewWorker`, `ReviewJudge`, `SwarmReviewer` | Direct |
 | `ListWorkspaces` | Deferred | None | - |
 | `SessionControl` | Deferred | None | - |
 | `SessionMessage` | Deferred | None | - |
 | `SessionHistory` | Deferred | None | - |
 | `Cron` | Deferred | None | - |
 | `PortForward` | Deferred | None | - |
-| `DesktopCard` | Direct | None | - |
-| `WebSearch` | Deferred | None | - |
-| `WebFetch` | Deferred | None | - |
+| `DesktopCard` | Deferred | None | - |
+| `NativeUI` | Deferred | None | - |
+| `WebSearch` | Deferred | `DeepResearch`, `PaperWriting`, `ResearchSpecialist` | Direct |
+| `WebFetch` | Deferred | `DeepResearch`, `PaperWriting`, `ResearchSpecialist` | Direct |
 | `ListMCPResources` | Deferred | None | - |
 | `ReadMCPResource` | Deferred | None | - |
 | `ListMCPPrompts` | Deferred | None | - |
 | `GetMCPPrompt` | Deferred | None | - |
 | `Worktree` | Deferred | None | - |
 | `ReviewPlatform` | Deferred | None | - |
-| `InitMiniApp` | Direct | None | - |
-| `FinalizeMiniApp` | Direct | None | - |
-| `PublishMiniApp` | Direct | None | - |
-| `FrontendWorkbench` | Direct | None | - |
-| `PageManage` | Direct | None | - |
-| `PageDeploy` | Direct | None | - |
-| `PagePublish` | Direct | None | - |
+| `InitMiniApp` | Deferred | None | - |
+| `FinalizeMiniApp` | Deferred | None | - |
+| `PublishMiniApp` | Deferred | None | - |
+| `MiniAppBrowser` | Deferred | None | - |
+| `FrontendWorkbench` | Deferred | None | - |
+| `PageManage` | Deferred | None | - |
 | `ControlHub` | Deferred | `ComputerUse` | Direct |
-| `ComputerUse` | Direct | None | - |
-| `Playbook` | Deferred | None | - |
+| `ComputerUse` | Deferred | `ComputerUse` | Direct |
 
 ## Agents With Override Policies
 
 | Agent ID | Overrides |
 |---|---|
-| `ComputerUse` | `ControlHub`: Direct |
+| `ComputerUse` | `ComputerUse`: Direct; `ControlHub`: Direct |
+| `Ultimate` | `AgentControl`: Direct; `AgentList`: Direct |
+| `SwarmPlanner` | `AgentControl`: Direct; `AgentList`: Direct |
+| `SwarmReviewer` | `GetFileDiff`: Direct |
+| `DeepResearch` | `WebSearch`: Direct; `WebFetch`: Direct |
+| `PaperWriting` | `WebSearch`: Direct; `WebFetch`: Direct |
+| `ResearchSpecialist` | `WebSearch`: Direct; `WebFetch`: Direct |
+| `OpenBitFun` | `OpenBitFunControl`: Direct |
 | `CodeReview` | `GetFileDiff`: Direct; `LaunchReviewAgent`: Deferred |
 | `DeepReview` | `GetFileDiff`: Direct |
 | `ReviewFixer` | `GetFileDiff`: Direct |

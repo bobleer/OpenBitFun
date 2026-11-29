@@ -31,19 +31,16 @@ const PRODUCT_TOOL_REGISTRATION_ORDER: &[&str] = &[
     "ExecCommand",
     "WriteStdin",
     "ExecControl",
-    "GetTime",
     "ListModels",
-    "Task",
     "AgentSpawn",
-    "AgentFork",
     "AgentSendInput",
     "AgentControl",
     "AgentList",
     "AgentWait",
     "LaunchReviewAgent",
+    "FindSkill",
     "Skill",
     "AskUserQuestion",
-    "TodoWrite",
     "get_goal",
     "create_goal",
     "update_goal",
@@ -74,11 +71,8 @@ const PRODUCT_TOOL_REGISTRATION_ORDER: &[&str] = &[
     "MiniAppBrowser",
     "FrontendWorkbench",
     "PageManage",
-    "PageDeploy",
-    "PagePublish",
     "ControlHub",
     "ComputerUse",
-    "Playbook",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -123,20 +117,17 @@ impl StaticToolProviderFactory<dyn Tool> for ProductConcreteToolFactory {
             "ExecCommand" => Some(Arc::new(ExecCommandTool::new())),
             "WriteStdin" => Some(Arc::new(WriteStdinTool::new())),
             "ExecControl" => Some(Arc::new(ExecControlTool::new())),
-            "GetTime" => Some(Arc::new(GetTimeTool::new())),
             "ListModels" => Some(Arc::new(ListModelsTool::new())),
             "OpenBitFunControl" => Some(Arc::new(OpenBitFunControlTool::new())),
-            "Task" => Some(Arc::new(TaskTool::new())),
             "AgentSpawn" => Some(Arc::new(AgentSpawnTool::new())),
-            "AgentFork" => Some(Arc::new(AgentForkTool::new())),
             "AgentSendInput" => Some(Arc::new(AgentSendInputTool::new())),
             "AgentControl" => Some(Arc::new(AgentControlTool::new())),
             "AgentList" => Some(Arc::new(AgentListTool::new())),
             "AgentWait" => Some(Arc::new(AgentWaitTool::new())),
             "LaunchReviewAgent" => Some(Arc::new(LaunchReviewAgentTool::new())),
+            "FindSkill" => Some(Arc::new(FindSkillTool::new())),
             "Skill" => Some(Arc::new(SkillTool::new())),
             "AskUserQuestion" => Some(Arc::new(AskUserQuestionTool::new())),
-            "TodoWrite" => Some(Arc::new(TodoWriteTool::new())),
             "get_goal" => Some(Arc::new(GetGoalTool::new())),
             "create_goal" => Some(Arc::new(CreateGoalTool::new())),
             "update_goal" => Some(Arc::new(UpdateGoalTool::new())),
@@ -185,16 +176,10 @@ impl StaticToolProviderFactory<dyn Tool> for ProductConcreteToolFactory {
             "FrontendWorkbench" => Some(Arc::new(FrontendWorkbenchTool::new())),
             #[cfg(feature = "tools-pages")]
             "PageManage" => Some(Arc::new(PageManageTool::new())),
-            #[cfg(feature = "tools-pages")]
-            "PageDeploy" => Some(Arc::new(PageDeployTool::new())),
-            #[cfg(feature = "tools-pages")]
-            "PagePublish" => Some(Arc::new(PagePublishTool::new())),
             #[cfg(feature = "tools-browser-web")]
             "ControlHub" => Some(Arc::new(ControlHubTool::new())),
             #[cfg(feature = "tools-computer-use")]
             "ComputerUse" => Some(Arc::new(ComputerUseTool::new())),
-            #[cfg(feature = "tools-miniapp")]
-            "Playbook" => Some(Arc::new(PlaybookTool::new())),
             _ => None,
         }
     }

@@ -1040,17 +1040,19 @@ async fn visible_launch_tools_reject_nested_subagent_delegation() {
     };
 
     let manifest = crate::agentic::tools::resolve_tool_manifest(
-        &["AgentSpawn".into(), "AgentFork".into()],
+        &["AgentSpawn".into(), "AgentSendInput".into()],
         &Default::default(),
         &context,
     )
     .await;
-    for tool_name in ["AgentSpawn", "AgentFork"] {
-        assert!(manifest
-            .tool_definitions
-            .iter()
-            .any(|definition| definition.name == tool_name));
-    }
+    assert!(manifest
+        .tool_definitions
+        .iter()
+        .any(|definition| definition.name == "AgentSpawn"));
+    assert!(manifest
+        .tool_definitions
+        .iter()
+        .any(|definition| definition.name == "AgentSendInput"));
 
     let error = AgentExecutionTool::new()
         .call_impl(
@@ -2582,17 +2584,22 @@ async fn subagent_model_override_policy_reaches_native_and_host_catalogs() {
             let info = build_tool_info(&tool).await;
             assert!(info.input_schema["properties"].get("model_id").is_none());
             assert!(!info.description.contains("model_id"));
+            let mut overrides = crate::agentic::agents::AgentToolPolicyOverrides::default();
+            overrides.insert(
+                "AgentFork".to_string(),
+                crate::agentic::tools::framework::ToolExposure::Direct,
+            );
             let manifest = resolve_product_resolved_tool_manifest(
                 &[
                     "AgentSpawn".into(),
                     "AgentFork".into(),
                     "AgentSendInput".into(),
                 ],
-                &Default::default(),
+                &overrides,
                 &context,
             )
             .await;
-            for name in ["AgentSpawn", "AgentFork", "AgentSendInput"] {
+            for name in ["AgentSpawn", "AgentSendInput"] {
                 let definition = manifest
                     .tool_definitions
                     .iter()
@@ -2632,7 +2639,8 @@ async fn subagent_model_override_policy_reaches_ptc_bindings() {
                 .await;
                 let guide = manifest.ptc_tool_calling_guide.unwrap();
                 assert!(guide.contains("AgentSpawn"));
-                assert!(guide.contains("AgentFork"));
+                assert!(guide.contains("fork_context"));
+                assert!(guide.contains("AgentSendInput"));
                 assert_eq!(guide.contains("model_id"), allowed);
             })
             .await;

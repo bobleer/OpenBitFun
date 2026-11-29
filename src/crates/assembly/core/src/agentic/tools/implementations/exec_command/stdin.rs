@@ -116,14 +116,9 @@ impl Tool for WriteStdinTool {
     }
 
     async fn description(&self) -> OpenBitFunResult<String> {
-        Ok(r#"Writes stdin to, or polls, a running ExecCommand session.
-
-Pass the session_id returned by ExecCommand. Leave chars empty or omit it to poll for new output.
-When waiting for a long-running command to finish, explicitly set a longer yield_time_ms, such as 600000 ms, to avoid frequent polling. Use shorter waits when you need to respond to interactive prompts or inspect intermediate output.
-User steering can end the wait early and return output collected so far. The process continues running; already submitted input is not undone. Use the returned session_id to poll again without resending input.
-chars is sent only to sessions started with tty=true. For tty=false sessions, this tool only polls.
-Use append_enter=true to submit a line after chars. Use this for line-oriented interactive prompts instead of trying to encode \\r or \\n manually.
-Output is only what was produced during this tool call's wait window."#
+        Ok(r#"Write stdin to, or poll, a running `ExecCommand` session.
+- Omit `chars` to poll for new output; `chars` only writes to `tty=true` sessions. Use `append_enter: true` for line-oriented prompts instead of manual `\r`/`\n`.
+- Set a larger `yield_time_ms` (e.g. `600000`) for long builds/tests to avoid frequent polling. If user steering ends the wait early, the process keeps running and prior input is kept — poll again without resending `chars`. Output covers only this wait window."#
             .to_string())
     }
 
@@ -134,22 +129,24 @@ Output is only what was produced during this tool call's wait window."#
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
+            "x-property-order": ["session_id", "chars", "append_enter", "yield_time_ms"],
             "properties": {
                 "session_id": {
-                    "type": "number",
-                    "description": "session_id returned by ExecCommand while a process is still running."
+                    "type": "integer",
+                    "description": "Running `session_id` returned by `ExecCommand`."
                 },
                 "chars": {
                     "type": "string",
-                    "description": "Characters to write to stdin. Empty or omitted means poll for new output."
+                    "description": "Stdin text to write (`tty=true` only). Omit to poll."
                 },
                 "append_enter": {
                     "type": "boolean",
-                    "description": "When true, append an Enter key after chars."
+                    "description": "Append Enter after `chars`."
                 },
                 "yield_time_ms": {
-                    "type": "number",
-                    "description": "How long to wait for output before yielding, in milliseconds. Defaults to 180000 ms. When waiting for a long-running command to finish, explicitly set a longer wait, such as 600000 ms, to avoid frequent polling."
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Wait deadline in ms before yielding (default 180000; use e.g. 600000 for long commands)."
                 }
             },
             "required": ["session_id"],
@@ -166,9 +163,12 @@ Output is only what was produced during this tool call's wait window."#
                 "session_id": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
                 "exit_code": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
                 "wait_end_reason": {"type": "string", "enum": ["steered"]},
-                "completion": {"anyOf": [{"type": "object", "properties": {"source": {"type": "string"}, "status": {"type": "string"}}, "additionalProperties": false}, {"type": "null"}]}
+                "completion": {"anyOf": [{"type": "object", "properties": {"source": {"type": "string"}, "status": {"type": "string"}}, "additionalProperties": false}, {"type": "null"}]},
+                "status": {"type": "string"},
+                "message": {"type": "string"},
+                "requested_session_id": {"type": "integer"}
             },
-            "required": ["wall_time_seconds", "output", "session_id", "exit_code", "completion"],
+            "required": ["output", "session_id", "exit_code"],
             "additionalProperties": false
         })
     }

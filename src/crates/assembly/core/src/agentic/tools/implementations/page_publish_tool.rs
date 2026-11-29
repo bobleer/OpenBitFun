@@ -3,7 +3,9 @@
 
 use std::collections::HashMap;
 
-use crate::agentic::tools::framework::{PermissionIntent, Tool, ToolResult, ToolUseContext};
+use crate::agentic::tools::framework::{
+    PermissionIntent, Tool, ToolExposure, ToolResult, ToolUseContext,
+};
 use crate::agentic::tools::page_publish_host::page_account_available;
 use crate::agentic::tools::page_publish_host::{invoke_page_publish, PagePublishHostRequest};
 use crate::util::errors::{OpenBitFunError, OpenBitFunResult};
@@ -36,7 +38,7 @@ impl Tool for PagePublishTool {
 
 Requires a logged-in OpenBitFun account. This tool is only available after account login.
 
-When you produce self-contained publishable web content (landing page, docs site, or a Page with server/worker.js) and the user is logged in, proactively ask whether they want it published to OpenBitFun Page (suggest a slug and visibility). If they already said publish/deploy/上线, call the tool directly; the permission system requests confirmation only in Ask mode. Auto Approve and Full Access do not need an additional confirmation.
+When you produce self-contained publishable web content (landing page, docs site, or a Page with server/worker.js) and the user is logged in, proactively ask whether they want it published to OpenBitFun Page (suggest a slug and visibility). If they already asked to publish or deploy, call the tool directly; the permission system requests confirmation only in Ask mode. Auto Approve and Full Access do not need an additional confirmation.
 
 IMPORTANT — content source:
 - Prefer `files` (inline path→UTF-8 content). For agent-authored pages, pass HTML/JS directly in `files` and call PagePublish. Do NOT Write/Edit page files into the user workspace just to publish, and do NOT create folders like openbitfun-page/ unless the user explicitly asked to keep a local copy.
@@ -64,11 +66,16 @@ Use PageDeploy only to switch an already-saved version_id (rollback / promote a 
         "Publish a OpenBitFun Page (upload, save version, deploy).".to_string()
     }
 
+    fn default_exposure(&self) -> ToolExposure {
+        ToolExposure::Deferred
+    }
+
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
             "additionalProperties": false,
             "required": ["slug"],
+            "x-property-order": ["slug", "visibility", "title", "files", "directory", "note", "deploy"],
             "properties": {
                 "slug": {
                     "type": "string",

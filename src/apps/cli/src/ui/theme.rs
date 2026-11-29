@@ -667,7 +667,7 @@ pub(super) enum StyleKind {
 /// Tool icon mapping — Unicode symbols inspired by opencode TUI
 pub(super) fn tool_icon(tool_name: &str) -> &'static str {
     match tool_name {
-        "Bash" | "bash_tool" | "run_terminal_cmd" => "$",
+        "Bash" | "ExecCommand" | "RunCode" | "bash_tool" | "run_terminal_cmd" => "$",
         "Read" | "read_file" | "read_file_tool" => "\u{2192}", // →
         "Write" | "write_file" | "write_file_tool" => "\u{2190}", // ←
         "Edit" | "search_replace" => "\u{2190}",               // ←
@@ -680,6 +680,7 @@ pub(super) fn tool_icon(tool_name: &str) -> &'static str {
         "Task" | "AgentSpawn" | "AgentFork" => "#",
         "HmosCompilation" => "\u{2692}",
         "TodoWrite" => "\u{2699}", // ⚙
+        "FindSkill" => "\u{2731}", // ✱
         "Skill" => "\u{2192}",     // →
         "Git" => "\u{2387}",       // ⎇
         "AskUserQuestion" => "?",

@@ -12,14 +12,15 @@ use crate::util::errors::OpenBitFunResult;
 use async_trait::async_trait;
 use log::{debug, error, info, warn};
 use openbitfun_agent_tools::{
-    build_mcp_tool_bridge_result, mcp_tool_bridge_dynamic_tool_info,
+    build_mcp_tool_bridge_result_with_images, mcp_tool_bridge_dynamic_tool_info,
     mcp_tool_bridge_short_description, render_mcp_tool_bridge_rejected_message,
     render_mcp_tool_bridge_result_message, render_mcp_tool_bridge_use_message,
-    validate_mcp_tool_bridge_input,
+    validate_mcp_tool_bridge_input, ToolImageAttachment,
 };
 use openbitfun_services_integrations::mcp::adapter::{
-    render_mcp_tool_result_for_assistant, render_unparsed_mcp_tool_result_for_assistant,
-    MCPDynamicToolProvider, McpDynamicToolDescriptor,
+    extract_mcp_tool_result_images, render_mcp_tool_result_for_assistant,
+    render_unparsed_mcp_tool_result_for_assistant, MCPDynamicToolProvider,
+    McpDynamicToolDescriptor,
 };
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
@@ -288,12 +289,29 @@ impl Tool for MCPToolWrapper {
         let elapsed = start.elapsed();
         debug!("MCP tool returned after {:?}", elapsed);
 
+        let facts = context.primary_model_facts();
+        let image_attachments = if facts.supports_image_inputs
+            && (facts.api_format.is_empty() || facts.multimodal_tool_output_supported())
+        {
+            let images: Vec<ToolImageAttachment> = extract_mcp_tool_result_images(&result)
+                .into_iter()
+                .map(|(mime_type, data_base64)| ToolImageAttachment {
+                    mime_type,
+                    data_base64,
+                })
+                .collect();
+            (!images.is_empty()).then_some(images)
+        } else {
+            None
+        };
+
         let result_value = serde_json::to_value(&result)?;
 
         let result_for_assistant = self.render_result_for_assistant(&result_value);
-        Ok(vec![build_mcp_tool_bridge_result(
+        Ok(vec![build_mcp_tool_bridge_result_with_images(
             result_value,
             result_for_assistant,
+            image_attachments,
         )])
     }
 }

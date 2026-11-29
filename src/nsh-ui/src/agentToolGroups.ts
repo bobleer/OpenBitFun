@@ -36,7 +36,7 @@ const builtinGroups = [
   ["filesSearch", ["LS", "Read", "Glob", "Grep"]],
   ["fileEditing", ["Write", "Edit", "Delete"]],
   ["commands", ["ExecCommand", "WriteStdin", "ExecControl"]],
-  ["delegation", ["AgentSpawn", "AgentFork", "AgentSendInput", "AgentControl", "AgentList", "ListModels", "AgentWait", "Skill"]],
+  ["delegation", ["AgentSpawn", "AgentFork", "AgentSendInput", "AgentControl", "AgentList", "ListModels", "AgentWait", "FindSkill", "Skill"]],
   ["web", ["WebSearch", "WebFetch"]],
   ["imageUnderstanding", ["analyze_image", "view_image"]],
   ["interactionCanvas", ["AskUserQuestion"]],

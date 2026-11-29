@@ -169,9 +169,7 @@ impl ExecutionEngine {
         };
         let needs = manifest
             .as_ref()
-            .map(|manifest| {
-                RuntimeContextNeeds::from_tool_names(manifest.allowed_tool_names.iter())
-            })
+            .map(runtime_context_needs_for_manifest)
             .unwrap_or_default();
         let user_policy = agent.user_context_policy();
         let prompt_context = build_prompt_context_for_workspace(
@@ -187,10 +185,7 @@ impl ExecutionEngine {
         .await
         .ok_or_else(|| OpenBitFunError::service("Prompt context is unavailable"))?;
         let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
-        let mut system_identity = agent.system_prompt_cache_identity(Some(&model_config.model));
-        system_identity
-            .scope_key
-            .push_str("|genui-profile:disabled");
+        let system_identity = agent.system_prompt_cache_identity(Some(&model_config.model));
         let system_prompt = match inputs
             .prompt_cache
             .system_prompt

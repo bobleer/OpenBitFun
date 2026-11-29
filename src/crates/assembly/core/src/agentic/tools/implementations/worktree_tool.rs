@@ -168,7 +168,7 @@ impl Tool for WorktreeTool {
         Ok(
             r#"Manage isolated Git worktrees for the current main project.
 
-Actions:
+Operations (`operation`):
 - "list": Read worktrees and associated sessions.
 - "create_session": Create a managed detached worktree and a new persisted session.
 - "create_branch": Create a branch for a detached managed worktree.
@@ -196,10 +196,20 @@ The tool cannot remove or rebind the worktree in which it is running. Use Sessio
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
+            "x-property-order": [
+                "operation",
+                "worktree_id",
+                "branch",
+                "base_ref",
+                "copy_local_changes",
+                "session_name",
+                "agent_type"
+            ],
             "properties": {
                 "operation": {
                     "type": "string",
-                    "enum": ["list", "create_session", "create_branch", "remove"]
+                    "enum": ["list", "create_session", "create_branch", "remove"],
+                    "description": "Worktree operation to perform: list, create_session, create_branch, or remove."
                 },
                 "worktree_id": {
                     "type": "string",
@@ -211,8 +221,7 @@ The tool cannot remove or rebind the worktree in which it is running. Use Sessio
                 },
                 "copy_local_changes": {
                     "type": "boolean",
-                    "default": false,
-                    "description": "Copy staged, unstaged, untracked, and .worktreeinclude-selected ignored files when the base equals source HEAD."
+                    "description": "Copy staged, unstaged, untracked, and .worktreeinclude-selected ignored files when the base equals source HEAD (default false)."
                 },
                 "branch": {
                     "type": "string",
@@ -256,6 +265,13 @@ The tool cannot remove or rebind the worktree in which it is running. Use Sessio
 
     fn is_readonly(&self) -> bool {
         false
+    }
+
+    fn is_concurrency_safe(&self, input: Option<&Value>) -> bool {
+        input
+            .and_then(|value| value.get("operation"))
+            .and_then(Value::as_str)
+            == Some("list")
     }
 
     fn permission_intents(

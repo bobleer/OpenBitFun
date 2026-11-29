@@ -210,8 +210,8 @@ pub(crate) fn clip_tree_text(text: String, max_bytes: usize) -> String {
     format!(
         "{}\n[truncated] showing the first {} of {} AX nodes ({} of {} bytes). \
 This is a size limit, not the end of the UI — a control you cannot find here may still exist. \
-Narrow the view with `get_app_state` (`focus_window_only`, a smaller `max_depth`) or target it \
-directly with `locate` / `move_to_text`.\n",
+Narrow the view with `get_app_state` (`focus_window_only: true`) or target it \
+with `app_click` (`node_idx`, `ocr_text`, or `image_xy` + `screenshot_id` when vision is available).\n",
         &text[..cut],
         kept_lines,
         total_lines,
@@ -238,11 +238,11 @@ impl ComputerUseTool {
         let os = Self::host_os_label();
         let keys = Self::key_chord_os_hint();
         format!(
-            "Desktop application control on {}. {} For OpenBitFun settings and product operations (including MCP configuration), use OpenBitFunControl discovery and its supported operations first; opening settings is not configuration success. For OpenBitFun MiniApps, prefer MiniAppBrowser and its bridge/DOM/input controls; missing semantic actions alone do not justify desktop fallback. Ordinary web pages use ControlHub when available. \
+            "Desktop application control on {}. {} For OpenBitFun settings and product operations (including MCP configuration), use OpenBitFunControl discovery and its supported operations first; opening settings is not configuration success. For OpenBitFun MiniApps, prefer MiniAppBrowser when available (its bridge/DOM/input controls; missing semantic actions alone do not justify desktop fallback). Ordinary web pages use ControlHub when available. \
 Text-only model: observe the selected app through get_app_state or describe_screen and read AX/OCR facts; do not call screenshot or guess unseen pixels. \
 Begin each new user GUI task with start_control once (background by default); keep that session through verification. Use list_apps for application identity and list_windows for window titles and exact {{pid,window_id}} selection. After a missing/wrong window, inspect list_windows across processes (query matches application names, bundle ids and titles) before concluding the task is unavailable; app input results list opened_windows that appeared in any process. Reuse the selector or omit app to follow the bound window. \
 Use app_batch by default for already-decided app_click/app_type_text/app_key_chord/app_scroll steps. Focus and exact Unicode text fit in one app_type_text step. Batch known search input and its submit key, or several observed fields. \
-One batch returns ordered receipts and one final observation. End it when new information is needed; reuse the result without a duplicate read or routine delay. include_image=false omits the image when AX text is sufficient. \
+One batch returns ordered receipts and one final observation. End it when new information is needed; reuse the result without a duplicate read or routine delay. \
 Use fresh observed node_idx/ocr_text targets and echo observation_id for node/index input when available. Read capability, OCR and truncation notes; report missing evidence instead of inventing it. \
 Verify the intended content, not digest changes. Never replay completed steps after partial failure; check delivery before retrying a submission. \
 Prefer background mode. For the user's requested GUI task, switch with start_control(mode=foreground) when background delivery is unsupported or verified ineffective, unless the user required background-only/no-disruption. Use activate_app on activate-app-v1 hosts and its fresh observation before global input; Linux uses the consented portal surface. Never replay uncertain input. Respect Stop, cancellation and permission denial; stop_control releases the session when finished. \
@@ -580,6 +580,7 @@ Use ExecCommand for genuine shell work, never ad hoc GUI capture, clipboard or i
                     | "target"
                     | "focus"
                     | "text"
+                    | "max_output_bytes"
                     | "keys"
                     | "focus_idx"
                     | "observation_id"
@@ -630,6 +631,8 @@ Use ExecCommand for genuine shell work, never ad hoc GUI capture, clipboard or i
             "app_wait_for",
             "wait",
             "get_os_info",
+            "clipboard_get",
+            "clipboard_set",
             "open_app",
             "activate_app",
             "click",
@@ -663,8 +666,7 @@ Use ExecCommand for genuine shell work, never ad hoc GUI capture, clipboard or i
         let properties = schema["properties"].as_object_mut().unwrap();
         properties["app"]["description"] =
             json!("Known app from list_apps, or exact {pid,window_id} from list_windows on window-target-v1 hosts. Omit to keep the bound window. Use list_windows when the title is wrong or a helper has no window.");
-        properties["mode"]["description"] =
-            json!("Default background. Foreground only for a user-requested takeover.");
+        properties["mode"]["description"] = json!("Default background. Switch to foreground when background delivery is unsupported or verified ineffective for the user's GUI task, unless background-only/no-disruption was requested.");
         properties["ms"]["description"] = json!("wait duration. With app or a bound window, returns that window's observation after waiting; no separate get_app_state is needed.");
         properties["query"]["description"] = json!("list_windows: case-insensitive match on application name, bundle id or title across processes (finds helper processes too); includes off-screen windows.");
         properties["include_offscreen"]["description"] = json!("list_windows: also list minimized/hidden/other-Space windows. Default false unfiltered (counted per app), true with app/query.");
@@ -672,7 +674,11 @@ Use ExecCommand for genuine shell work, never ad hoc GUI capture, clipboard or i
             properties["zoom"]["description"] = json!("get_app_state on app-zoom-v1 hosts: re-capture {x,y,width,height} of an earlier screenshot (its image pixels, with its screenshot_id) at higher detail when small text, icons or tiles are hard to tell apart. Click with image_xy on the returned screenshot_id. AX tree not refreshed.");
         }
         properties["app_name"]["description"] = json!("Application name, bundle identifier or path for open_app. Background mode requests a launch without activation where the host supports it; then observe the returned target.");
-        properties["include_image"]["description"] = json!("get_app_state and app_batch/app input results: default true. describe_screen: default false, set true to attach the target image for a vision model. Keep images for canvas/game decisions; false when AX text suffices.");
+        properties["include_image"]["description"] = json!(if vision {
+            "get_app_state and app_batch/app input results: default true. describe_screen: default false, set true to attach the target image for a vision model. Keep images for canvas/game decisions; false when AX text suffices."
+        } else {
+            "Ignored for text-only models (observations return AX/OCR text without images)."
+        });
         properties["steps"]["description"] = json!("Required by app_batch as this top-level `steps` field: {\"action\":\"app_batch\",\"app\":{...},\"steps\":[{\"action\":\"app_type_text\",...},{\"action\":\"app_key_chord\",\"keys\":[\"return\"]}]}. Default for several already-decided inputs: one app, ordered steps, one final observation taken after the window settles. Examples: known search+Return; several observed form fields with stable layout. End before new information is needed. No routine waits or duplicate reads; never replay completed steps after partial failure. Batch changes neither capability nor authorization.");
         let observed_focus = if vision {
             json!({"kind":"image_xy","x":120,"y":80,"screenshot_id":"observed-frame"})
@@ -716,17 +722,113 @@ Use ExecCommand for genuine shell work, never ad hoc GUI capture, clipboard or i
         });
         properties["focus"]["description"] =
             json!("Text: focus and type together. Scroll: anchor only, never click. Omit to preserve current app focus.");
-        properties["action"]["description"] = json!("Observe known target, then app_batch for decided inputs and one final observation. Start each new user GUI task once with start_control (background by default). When background delivery is unavailable or verified ineffective for the requested GUI task, use start_control(mode=foreground) unless the user required background-only/no-disruption. activate_app, click, key_chord, type_text, scroll, mouse_move and drag need a foreground session; app_* actions do not. On activate-app-v1 hosts activate_app selects the exact window, restoring it when minimized or hidden, and returns its new observation before global input; Linux uses the consented portal surface. wait with app or a bound window returns its observation. Never replay uncertain input; click uses the current pointer.");
+        properties["action"]["description"] = json!(if vision {
+            "Observe known target, then app_batch for decided inputs and one final observation. Start each new user GUI task once with start_control (background by default). When background delivery is unavailable or verified ineffective for the requested GUI task, use start_control(mode=foreground) unless the user required background-only/no-disruption. activate_app, click, key_chord, type_text, scroll, mouse_move and drag need a foreground session; app_* actions do not. On activate-app-v1 hosts activate_app selects the exact window, restoring it when minimized or hidden, and returns its new observation before global input; Linux uses the consented portal surface. wait with app or a bound window returns its observation. Never replay uncertain input; click uses the current pointer."
+        } else {
+            "Observe known target, then app_batch for decided inputs and one final observation. Start each new user GUI task once with start_control (background by default). When background delivery is unavailable or verified ineffective for the requested GUI task, use start_control(mode=foreground) unless the user required background-only/no-disruption. activate_app, click, key_chord, type_text and scroll need a foreground session; app_* actions do not. On activate-app-v1 hosts activate_app selects the exact window, restoring it when minimized or hidden, and returns its new observation before global input; Linux uses the consented portal surface. wait with app or a bound window returns its observation. Never replay uncertain input; click uses the current pointer."
+        });
         properties["delta_x"]["description"] =
             json!("Global scroll horizontal wheel delta; app_scroll uses dx instead.");
         properties["delta_y"]["description"] =
             json!("Global scroll vertical wheel delta; app_scroll uses dy instead.");
+        for (key, desc) in [
+            (
+                "include_hidden",
+                "list_apps: include hidden or background apps.",
+            ),
+            (
+                "only_visible",
+                "list_apps: limit to currently visible apps.",
+            ),
+            (
+                "focus_window_only",
+                "get_app_state: restrict AX tree to the focused window.",
+            ),
+            (
+                "text",
+                "Text to enter (app_type_text / type_text / clipboard_set).",
+            ),
+            (
+                "max_output_bytes",
+                "clipboard_get: optional byte cap for returned clipboard text (default 65536).",
+            ),
+            (
+                "keys",
+                "Simultaneous key chord array, e.g. [\"command\", \"f\"].",
+            ),
+            (
+                "focus_idx",
+                "app_key_chord: optional AX node index to focus before sending the key chord.",
+            ),
+            (
+                "observation_id",
+                "Prior observation ID for verification or relative actions.",
+            ),
+            ("dx", "app_scroll horizontal wheel delta."),
+            ("dy", "app_scroll vertical wheel delta."),
+            (
+                "mouse_button",
+                if vision {
+                    "Mouse button for app_click/app_drag (left/right/middle)."
+                } else {
+                    "Mouse button for app_click (left/right/middle)."
+                },
+            ),
+            (
+                "click_count",
+                "Click count for app_click (default 1; 2 for double-click).",
+            ),
+            (
+                "modifier_keys",
+                "app_click: modifier keys held during click.",
+            ),
+            (
+                "wait_ms_after",
+                "app_click: optional settle delay in ms after clicking.",
+            ),
+            ("predicate", "app_wait_for condition object to wait for."),
+            (
+                "timeout_ms",
+                "app_wait_for maximum wait timeout in milliseconds.",
+            ),
+            ("poll_ms", "app_wait_for polling interval in milliseconds."),
+            (
+                "button",
+                if vision {
+                    "Mouse button for global click/drag (left/right/middle)."
+                } else {
+                    "Mouse button for global click (left/right/middle)."
+                },
+            ),
+            ("num_clicks", "Click count for global click (default 1)."),
+        ] {
+            if let Some(prop) = properties.get_mut(key).and_then(Value::as_object_mut) {
+                prop.entry("description".to_string())
+                    .or_insert_with(|| json!(desc));
+            }
+        }
         if vision {
             properties["use_screen_coordinates"]["description"] = json!("Required true for global mouse_move/drag: x,y are observed global display coordinates, never raw screenshot pixels. drag requires start_x/start_y/end_x/end_y. app_* image_xy uses screenshot pixels and screenshot_id instead.");
             properties["x"]["description"] =
                 json!("Global mouse_move X in display coordinates. drag uses start_x/start_y/end_x/end_y.");
             properties["y"]["description"] =
                 json!("Global mouse_move Y in display coordinates. drag uses start_x/start_y/end_x/end_y.");
+            for (key, desc) in [
+                ("from", "app_drag start target."),
+                ("to", "app_drag end target."),
+                ("duration_ms", "Drag duration in milliseconds."),
+                ("scroll_x", "Global scroll X in display coordinates."),
+                ("scroll_y", "Global scroll Y in display coordinates."),
+                ("start_x", "Global drag start X in display coordinates."),
+                ("start_y", "Global drag start Y in display coordinates."),
+                ("end_x", "Global drag end X in display coordinates."),
+                ("end_y", "Global drag end Y in display coordinates."),
+            ] {
+                if let Some(prop) = properties.get_mut(key).and_then(Value::as_object_mut) {
+                    prop.entry("description".to_string())
+                        .or_insert_with(|| json!(desc));
+                }
+            }
         }
         schema
     }
@@ -767,6 +869,7 @@ Use ExecCommand for genuine shell work, never ad hoc GUI capture, clipboard or i
         }));
         json!({
             "type": "object",
+            "x-property-order": ["action", "app", "target", "text", "keys", "steps", "mode", "include_image"],
             "properties": properties,
             "required": ["action"],
             "additionalProperties": false
@@ -1117,7 +1220,7 @@ Use ExecCommand for genuine shell work, never ad hoc GUI capture, clipboard or i
     fn ensure_click_has_no_coordinate_fields(input: &Value) -> OpenBitFunResult<()> {
         if input.get("x").is_some() || input.get("y").is_some() {
             return Err(OpenBitFunError::tool(
-                "click does not accept x or y. Position with move_to_text, click_element, or `mouse_move` with use_screen_coordinates: true (globals from tool results), then `click` with only button and num_clicks.".to_string(),
+                "click does not accept x or y. Use `app_click` (with node_idx, ocr_text, or image_xy + screenshot_id), or position with `mouse_move` (use_screen_coordinates: true) before global `click`.".to_string(),
             ));
         }
         if input.get("coordinate_mode").is_some() {
@@ -1495,8 +1598,7 @@ pub(crate) async fn ensure_global_xy_on_display(
         .collect();
     Err(coded_tool_error(ErrorCode::DesktopCoordOutOfDisplay, format!("global=({:.1},{:.1}) does not lie on any visible display. \
          Visible displays: [{}]. Hint: image-pixel coordinates are NOT screen coordinates. \
-         Use screenshot.pointer_global, click_element/locate result.global_center_x/y, or move_to_text. \
-         To convert image→global, use the screenshot's display_id + scale_factor.", gx,
+         Use `app_click`/`app_drag` with `image_xy` + `screenshot_id` for screenshot pixels, or observed global display coordinates for `mouse_move`/`drag`.", gx,
         gy,
         bounds.join("; "))))
 }
@@ -1596,7 +1698,7 @@ impl Tool for ComputerUseTool {
         let os = Self::host_os_label();
         let keys = Self::key_chord_os_hint();
         Ok(format!(
-            "Desktop application control on {}. {} For OpenBitFun settings and product operations (including MCP configuration), use OpenBitFunControl discovery and its supported operations first; opening settings is not configuration success. For OpenBitFun MiniApps, prefer MiniAppBrowser and its bridge/DOM/input controls; missing semantic actions alone do not justify desktop fallback. Ordinary web pages use ControlHub when available. \
+            "Desktop application control on {}. {} For OpenBitFun settings and product operations (including MCP configuration), use OpenBitFunControl discovery and its supported operations first; opening settings is not configuration success. For OpenBitFun MiniApps, prefer MiniAppBrowser when available (its bridge/DOM/input controls; missing semantic actions alone do not justify desktop fallback). Ordinary web pages use ControlHub when available. \
 Observe a known app with get_app_state. Use list_apps for application identity and list_windows for exact window titles and {{pid,window_id}}. A helper with no window or a screenshot of the wrong window calls for window discovery (list_windows query matches application names, bundle ids and titles across processes), not a conclusion that the task is closed; app input results list opened_windows that appeared in any process. On app-zoom-v1 hosts, get_app_state zoom re-captures an unclear region of a screenshot at higher detail. Begin each new user GUI task with start_control once (background by default); keep that session through verification. Reuse the selector or omit app to keep the bound window. \
 Use app_batch by default for already-decided app_click/app_type_text/app_key_chord/app_scroll/app_drag steps. Focus and Unicode input fit in one app_type_text step. Batch known search input plus its submit key, or several observed form fields; end the batch when new information is needed. \
 One batch returns ordered receipts and one final observation. Use that result for the next decision, without a duplicate screenshot or routine delay; finish when the requested outcome is verified. \
@@ -1610,11 +1712,11 @@ Use ExecCommand for genuine shell work, never ad hoc GUI capture, clipboard or i
     }
 
     fn short_description(&self) -> String {
-        "Control native desktop apps and OS dialogs. Prefer OpenBitFunControl for OpenBitFun settings, MiniAppBrowser for MiniApps and ControlHub for web pages.".to_string()
+        "Control native desktop apps and OS dialogs. Prefer OpenBitFunControl for OpenBitFun settings, ControlHub for web pages, and MiniAppBrowser when available for MiniApps.".to_string()
     }
 
     fn default_exposure(&self) -> ToolExposure {
-        ToolExposure::Direct
+        ToolExposure::Deferred
     }
 
     async fn description_with_context(
@@ -1667,6 +1769,7 @@ Use ExecCommand for genuine shell work, never ad hoc GUI capture, clipboard or i
         }));
         json!({
             "type": "object",
+            "x-property-order": ["action", "app", "target", "text", "keys", "steps", "mode", "include_image"],
             "properties": properties,
             "required": ["action"],
             "additionalProperties": false
@@ -1683,7 +1786,7 @@ Use ExecCommand for genuine shell work, never ad hoc GUI capture, clipboard or i
                 "observation": {"type": "object", "additionalProperties": true},
                 "screenshot": {"type": "object", "additionalProperties": true},
                 "screenshot_meta": {"type": "object", "additionalProperties": true},
-                "screenshot_id": {"type": "string"},
+                "screenshot_id": {"type": ["string", "null"]},
                 "windows": {"type": "array", "items": {"type": "object", "additionalProperties": true}},
                 "apps": {"type": "array", "items": {"type": "object", "additionalProperties": true}},
                 "steps": {"type": "array", "items": {"type": "object", "additionalProperties": true}},
@@ -3209,10 +3312,10 @@ mod tests {
     use serde_json::{json, Value};
 
     #[test]
-    fn computer_use_is_direct_by_default() {
+    fn computer_use_is_deferred_by_default() {
         assert_eq!(
             ComputerUseTool::new().default_exposure(),
-            ToolExposure::Direct
+            ToolExposure::Deferred
         );
     }
 
