@@ -6,7 +6,7 @@
 // `load_agent_companion_pet_still` and the shown pet's frames from
 // `load_agent_companion_pet_spritesheet`.
 //
-// What the pet shows is the Inbox's own state: the first non-empty group the
+// What the pet shows is the fleet's attention state: the first non-empty group the
 // backend ranks first in `fleet_attention` (needs you, failed, done), else
 // working while the navigator counts running sessions, else rest. So a job
 // that needs you on another machine wakes the pet on this one. The store maps
@@ -590,7 +590,7 @@ export function dismissAllPetBubbles(): void {
 }
 
 /**
- * The fleet's attention as one state: the first non-empty Inbox group in the
+ * The fleet's attention as one state: the first non-empty attention group in the
  * backend's order (an unseen item for done and failed), else working while
  * anything runs, else rest.
  */

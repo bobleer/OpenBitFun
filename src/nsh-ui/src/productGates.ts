@@ -21,7 +21,7 @@ import { signal } from "nsh";
  *   no `superagent_*` command leaves this UI;
  * - Settings: Account › Super Agent and the per-device `superagent.*`
  *   switches (they only make sense next to the entry);
- * - Inbox items that belong to a Super Agent conversation, the session
+ * - Attention entries that belong to a Super Agent conversation, the session
  *   header's "Started by Super Agent" line, the device page's Super Agent job
  *   rows and capability, and the sign-in copy that names it.
  *

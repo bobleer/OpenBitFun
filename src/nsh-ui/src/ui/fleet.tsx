@@ -416,18 +416,18 @@ export function rollupMarkState(rollup: string | null | undefined): MarkState | 
 }
 
 /**
- * The Inbox count: 18 high, min width 18, padding 0 6, `warningSoft`, 11/600
- * `warning`. On split dark-chrome appearances (Monochrome), grounds the soft
- * tint over `canvas` so `warning` ink clears WCAG AA >= 4.5:1.
+ * Count pill badge for phone tabs.
+ * On split dark-chrome appearances (Monochrome), grounds the soft tint over
+ * `canvas` so `warning` ink clears WCAG AA >= 4.5:1.
  */
-export function InboxCountPill(props: { count: number; testID?: string }) {
+function TabCountPill(props: { count: number; testID?: string }) {
   const needsCanvasUnderlay = () =>
     SurfaceContext() === "chrome" && isSplitChromePalette();
   return (
     <If when={props.count > 0}>
       <View
         testID={props.testID}
-        accessibilityLabel={`inbox-count-${props.count}`}
+        accessibilityLabel={`tab-count-${props.count}`}
         style={{
           height: 18,
           minWidth: 18,
@@ -472,7 +472,7 @@ export interface PhoneTab {
 /**
  * The phone tab bar (visual spec §3): 56 plus the safe area, `chromeBg`, a top
  * hairline, equal tabs of icon 20 and label 11/500; the active tab is `accent`,
- * the others `chromeTextMuted`. The Inbox badge is the sidebar pill.
+ * the others `chromeTextMuted`.
  */
 export function PhoneTabBar(props: { tabs: PhoneTab[]; bottomInset?: number }) {
   return (
@@ -523,7 +523,7 @@ export function PhoneTabBar(props: { tabs: PhoneTab[]; bottomInset?: number }) {
                   </If>
                   <If when={(tab().badge ?? 0) > 0}>
                     <View style={{ position: "absolute", left: space.md, top: -space.xs }}>
-                      <InboxCountPill count={tab().badge ?? 0} />
+                      <TabCountPill count={tab().badge ?? 0} />
                     </View>
                   </If>
                 </View>

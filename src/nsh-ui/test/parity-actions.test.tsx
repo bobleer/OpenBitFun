@@ -1,10 +1,8 @@
-// Parity of the old UI's session, workspace and notification actions in the
+// Parity of the old UI's session and workspace actions in the
 // new shell (wave 17): a session row in All sessions and the session header
 // share one ⋯ (rename, archive, copy ID, export, storage folder, delete with a
 // confirmation); a workspace row in By device keeps the old sidebar's
-// workspace menu; Settings › Archived sessions deletes after a confirmation;
-// and on a backend without the fleet layer the Inbox lists what the old bell
-// did (approvals waiting here, turns that finished or stopped).
+// workspace menu; and Settings › Archived sessions deletes after a confirmation.
 
 import { expect, open, test } from "nsh/test";
 import {
@@ -259,34 +257,6 @@ test("an archived session is deleted from Settings only after a confirmation", a
   await app.waitUntil(() => callsOf(backend, "delete_persisted_session").length === 1);
   expect(callsOf(backend, "delete_persisted_session")[0]?.request).toMatchObject({ session_id: "session-3" });
   await app.waitFor("settings-archived-delete-session-3", { state: "gone" });
-});
-
-test("without the fleet layer the Inbox lists this backend's approvals, answerable in place, and the turns that ended", async () => {
-  const backend = createBackend();
-  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
-  await app.waitFor("nav-library");
-  // The desktop sidebar carries no Inbox row; ⌘I opens the Inbox sheet.
-  await app.keyboard.press("mod+i");
-  await app.waitFor("inbox-group-needs_you");
-  expect(app.shows("text:NSH skeleton")).toBe(true);
-
-  // A turn that finished elsewhere lands under Done, as the old bell listed it.
-  await app.host.send("openbitfun.event", {
-    event: "agentic://dialog-turn-completed",
-    payload: { sessionId: "session-2", turnId: "turn-9" },
-  });
-  await app.waitFor("inbox-group-done");
-  expect(app.texts().some(text => text.startsWith("Terminal migration"))).toBe(true);
-  await app.press("inbox-mark-all-read");
-  await app.waitFor("inbox-mark-all-read", { state: "gone" });
-  await app.press("inbox-clear");
-  await app.waitFor("inbox-group-done", { state: "gone" });
-
-  // Allow once (in the Inbox sheet; the open session shows the same prompt) answers the
-  // backend's own request and the item leaves.
-  await app.press("id:inbox-sheet >> Allow once");
-  await app.waitUntil(() => callsOf(backend, "respond_permission").length === 1);
-  expect(callsOf(backend, "respond_permission")[0]?.request).toMatchObject({ requestId: "perm-1", reply: "once" });
 });
 
 test("recently closed workspaces reopen from the session tree and can be removed from the list", async () => {

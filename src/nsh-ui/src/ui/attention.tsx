@@ -1,29 +1,23 @@
-// Attention components (visual spec §3 AttentionItem, §4.4 Inbox; ux-redesign §6).
+// Attention components (visual spec §3 AttentionItem; ux-redesign §6).
 //
-// - `AttentionItem`: the item's shell, which the Inbox, a job card's pending
-//   prompt and the session composer's prompt box all draw. It owns the layout,
-//   the answered fade and the unanswerable state; its slots take the controls.
+// - `AttentionItem`: the item's shell, which a job card's pending prompt and
+//   the session composer's prompt box draw. It owns the layout, the answered
+//   fade and the unanswerable state; its slots take the controls.
 // - `PromptAttention`: an `AttentionItem` for one `FleetPrompt`, with the
 //   permission buttons or the question options, answered on the device that
-//   asked (`attentionStore.answerPrompt`). Job cards, the Inbox and the session
-//   view all draw a prompt through it, so a prompt looks and answers the same
-//   everywhere.
-// - `AttentionLine`: a Done or Failed item, one line of 40.
-// - `AttentionTray`: the Inbox groups (the page and the ⌘I sheet).
+//   asked (`attentionStore.answerPrompt`). Job cards and the session view draw
+//   a prompt through it, so a prompt looks and answers the same everywhere.
 // - `ReviewNotesBar`: the review-note count and "Send to agent".
 //
-// Display only: groups, order, titles, reasons and answerability come from the
-// backend; the only enum mapping here is a permission action to its verb.
+// Display only: titles, reasons and answerability come from the backend; the
+// only enum mapping here is a permission action to its verb.
 
 import { Text, View, cleanup, reduceMotion, signal, type JSX } from "nsh";
 import {
   ANSWERED_HOLD_MS,
   answerPrompt,
-  attentionGroups,
   promptStatus,
   resetPromptStatus,
-  type AttentionEntry,
-  type AttentionGroup,
   type PermissionReply,
   type PromptAnswer,
 } from "../attentionStore";
@@ -33,16 +27,16 @@ import type { FleetPrompt } from "../fleetTypes";
 import { tr } from "../i18n";
 import { readQuestions, type QuestionAnswers, type QuestionDraft, type QuestionView } from "../questionDraft";
 import { compactLayout, controlHeight, fontMono, layout, palette, radii, space, textLineHeight, textSize, textStyle } from "../theme";
-import { DeviceBadge, StateMark, deviceException, markState, type DeviceException, type MarkState } from "./fleet";
+import { DeviceBadge, StateMark, deviceException, type DeviceException, type MarkState } from "./fleet";
 import { Icon } from "./icons";
 import { MOTION_DURATION, MOTION_EASE_STANDARD, paintTransition, pressTransition, tactileActiveStyle } from "./motion";
 import { AskUser } from "./AskUser";
-import { Button, EmptyStateCard, SkeletonBlock, focusRingStyle } from "./primitives";
+import { Button, focusRingStyle } from "./primitives";
 
 export { ANSWERED_HOLD_MS };
 
 /** Where the item sits: its padding, frame and header follow (spec §3). */
-export type AttentionPlacement = "inbox" | "card" | "composer";
+export type AttentionPlacement = "card" | "composer";
 
 export interface AttentionDevice {
   name: string;
@@ -170,7 +164,7 @@ function OpenLink(props: { onOpen: () => void }) {
 
 export function AttentionItem(props: AttentionItemProps) {
   const expanded = signal(false);
-  const placement = () => props.placement ?? "inbox";
+  const placement = () => props.placement ?? "composer";
   const header = () => props.header ?? placement() !== "card";
   const answered = () => Boolean(props.answered);
   const showAllVisible = () => !expanded() && needsCollapse(props.request ?? "");
@@ -180,8 +174,8 @@ export function AttentionItem(props: AttentionItemProps) {
       accessibilityLabel={props.accessibilityLabel ?? props.source ?? props.request}
       style={{
         gap: space.sm,
-        paddingVertical: placement() === "inbox" ? space.lg : space.md,
-        paddingHorizontal: placement() === "inbox" ? 0 : space.lg,
+        paddingVertical: space.md,
+        paddingHorizontal: space.lg,
         borderRadius: placement() === "composer" ? radii.lg : 0,
         borderCurve: "continuous",
         borderWidth: placement() === "composer" ? 1 : 0,
@@ -623,95 +617,6 @@ export function PromptAttention(props: PromptAttentionProps) {
   );
 }
 
-// ── Done and Failed lines ────────────────────────────────────────────────────
-
-export interface AttentionLineProps {
-  state: MarkState;
-  /** A done item the user has seen loses its color. */
-  seen?: boolean;
-  device?: AttentionDevice | null;
-  title: string;
-  /** After " — " in `textSecondary` ("3 tests failed"). */
-  detail?: string;
-  age?: string;
-  /** Opens the conversation or session (and marks it read). */
-  onOpen?: () => void;
-  testID?: string;
-}
-
-/** A Done or Failed item: one line of 40, mark · device · title — detail, age, chevron. */
-export function AttentionLine(props: AttentionLineProps) {
-  return (
-    <View
-      testID={props.testID}
-      role={props.onOpen ? "button" : undefined}
-      accessibilityLabel={props.title}
-      onPress={props.onOpen ? () => props.onOpen?.() : undefined}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: space.md,
-        minHeight: compactLayout() ? layout.touchTarget : 40,
-        borderRadius: radii.md,
-        borderCurve: "continuous",
-        cursor: props.onOpen ? "pointer" : undefined,
-        userSelect: props.onOpen ? "none" : undefined,
-        ...pressTransition(MOTION_DURATION.fast),
-      }}
-      hoverStyle={props.onOpen ? { backgroundColor: palette().panelHover } : undefined}
-      activeStyle={props.onOpen ? tactileActiveStyle(0.985) : undefined}
-      focusVisibleStyle={props.onOpen ? focusRingStyle() : undefined}
-    >
-      <StateMark state={props.state} seen={props.seen} />
-      <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.xs }}>
-        <If when={props.device}>
-          {device => (
-            <>
-              <DeviceBadge
-                name={device().name}
-                kind={device().kind}
-                exception={device().exception}
-                onPress={compactLayout() ? undefined : device().onPress}
-              />
-              <Text style={textStyle("caption")}>·</Text>
-            </>
-          )}
-        </If>
-        <Text
-          style={{
-            ...textStyle("body", { color: palette().text }),
-            fontWeight: props.seen ? "400" : "500",
-            flexShrink: 1,
-            minWidth: 0,
-            numberOfLines: 1,
-            textOverflow: "ellipsis",
-          }}
-        >
-          {props.detail ? `${props.title} — ` : props.title}
-          <If when={props.detail ?? ""}>
-            {detail => <Text style={{ color: palette().textSecondary, fontWeight: "400" }}>{detail()}</Text>}
-          </If>
-        </Text>
-      </View>
-      <If when={props.age ?? ""}>
-        {age => <Text style={{ ...textStyle("caption", { tabular: true }), flexShrink: 0 }}>{age()}</Text>}
-      </If>
-      <If when={Boolean(props.onOpen)}>
-        <Icon name="chevron-right" size={12} color={palette().textMuted} />
-      </If>
-    </View>
-  );
-}
-
-// ── The tray ─────────────────────────────────────────────────────────────────
-
-function groupTitle(id: string): string {
-  if (id === "needs_you") return tr("inbox.needsYou");
-  if (id === "done") return tr("inbox.done");
-  if (id === "failed") return tr("inbox.failed");
-  return "";
-}
-
 /** A preformatted short age ("2 min", "1 h") from the backend's `ageMs`. */
 export function formatAge(ageMs: number | undefined): string {
   if (typeof ageMs !== "number" || !Number.isFinite(ageMs) || ageMs < 0) return "";
@@ -721,143 +626,6 @@ export function formatAge(ageMs: number | undefined): string {
   const hours = Math.floor(minutes / 60);
   if (hours < 24) return tr("time.hours", { count: hours });
   return tr("time.days", { count: Math.floor(hours / 24) });
-}
-
-function entryDevice(entry: AttentionEntry, onDevice?: (deviceId: string) => void): AttentionDevice | null {
-  const fleet = fleetDeviceById(entry.source.deviceId);
-  const name = entry.deviceName ?? fleet?.name ?? "";
-  if (!name) return null;
-  return {
-    name,
-    kind: entry.source.deviceId === "cloud" ? "cloud" : (entry.hostKind ?? fleet?.hostKind),
-    exception: deviceException(fleet?.state),
-    onPress: onDevice && entry.source.deviceId !== "cloud" ? () => onDevice(entry.source.deviceId) : undefined,
-  };
-}
-
-function lineState(entry: AttentionEntry, group: AttentionGroup): MarkState {
-  if (entry.kind === "failure" || group.id === "failed") return "failed";
-  if (entry.kind === "done" || group.id === "done") return "done";
-  return markState(entry.kind);
-}
-
-export interface AttentionTrayProps {
-  /** Opens the session or conversation an item belongs to. */
-  onOpen?: (entry: AttentionEntry) => void;
-  /** Opens a device page from a device badge. */
-  onDevice?: (deviceId: string) => void;
-  /** Raised once a device took an answer ("Answered · {device}"). */
-  onAnswered?: (entry: AttentionEntry) => void;
-  /** The groups to draw; defaults to the store's. */
-  groups?: AttentionGroup[];
-  /** True while the first async read is still in flight (draws calm static skeleton instead of flashing empty). */
-  loading?: boolean;
-  /** Sends a prompt's answer instead of the default route (a backend without the fleet layer). */
-  sendPrompt?: (prompt: FleetPrompt, answer: PromptAnswer) => Promise<void>;
-}
-
-function AttentionSkeleton() {
-  return (
-    <View accessibilityLabel="inbox-loading" style={{ gap: space.xl }}>
-      <View style={{ gap: space.md }}>
-        <SkeletonBlock width={96} height={14} borderRadius={radii.xs} />
-        <View style={{ gap: space.sm, paddingVertical: space.sm }}>
-          <SkeletonBlock width="68%" height={16} borderRadius={radii.xs} />
-          <SkeletonBlock width="46%" height={14} borderRadius={radii.xs} />
-        </View>
-        <View style={{ height: 1, marginLeft: ATTENTION_INDENT, backgroundColor: palette().borderSubtle }} />
-        <View style={{ gap: space.sm, paddingVertical: space.sm }}>
-          <SkeletonBlock width="58%" height={16} borderRadius={radii.xs} />
-          <SkeletonBlock width="38%" height={14} borderRadius={radii.xs} />
-        </View>
-      </View>
-    </View>
-  );
-}
-
-/**
- * The Inbox list: the backend's groups in its order, "Needs you" never folded,
- * items split by hairlines inset 28. A prompt that left the backend's list
- * while drawn stays until its answered hold ends.
- */
-export function AttentionTray(props: AttentionTrayProps) {
-  const settled = signal<Record<string, true>>({});
-  const visible = (group: AttentionGroup) => group.items.filter(item => !settled()[item.itemId]);
-  const groups = () => (props.groups ?? attentionGroups()).filter(group => visible(group).length > 0);
-  return (
-    <If
-      when={groups().length > 0}
-      else={
-        <If
-          when={Boolean(props.loading)}
-          else={<EmptyStateCard icon="inbox" title={tr("inbox.emptyTitle")} subtitle={tr("inbox.emptyBody")} />}
-        >
-          <AttentionSkeleton />
-        </If>
-      }
-    >
-      <View style={{ gap: space.x3l }}>
-        <Each of={groups()} key={group => group.id}>
-          {group => (
-            <View testID={`inbox-group-${group().id}`}>
-              <If when={groupTitle(group().id)}>
-                {title => (
-                  <Text
-                    style={{
-                      ...textStyle("label", { color: palette().textSecondary }),
-                      fontWeight: "600",
-                      marginBottom: space.sm,
-                    }}
-                  >
-                    {title()}
-                  </Text>
-                )}
-              </If>
-              <Each of={visible(group())} key={item => item.itemId}>
-                {(item, index) => (
-                  <View>
-                    <If when={index() > 0}>
-                      <View style={{ height: 1, marginLeft: ATTENTION_INDENT, backgroundColor: palette().borderSubtle }} />
-                    </If>
-                    <If
-                      when={item().prompt}
-                      else={
-                        <AttentionLine
-                          testID={`inbox-item-${item().itemId}`}
-                          state={lineState(item(), group())}
-                          seen={item().unread === false}
-                          device={entryDevice(item(), props.onDevice)}
-                          title={item().title}
-                          detail={item().detail}
-                          age={formatAge(item().ageMs)}
-                          onOpen={props.onOpen ? () => props.onOpen?.(item()) : undefined}
-                        />
-                      }
-                    >
-                      {prompt => (
-                        <PromptAttention
-                          testID={`inbox-item-${item().itemId}`}
-                          prompt={prompt()}
-                          placement="inbox"
-                          source={item().title}
-                          device={entryDevice(item(), props.onDevice)}
-                          age={formatAge(item().ageMs)}
-                          onOpen={props.onOpen ? () => props.onOpen?.(item()) : undefined}
-                          onAnswered={() => props.onAnswered?.(item())}
-                          send={props.sendPrompt}
-                          onSettled={() => settled.update(current => ({ ...current, [item().itemId]: true }))}
-                        />
-                      )}
-                    </If>
-                  </View>
-                )}
-              </Each>
-            </View>
-          )}
-        </Each>
-      </View>
-    </If>
-  );
 }
 
 // ── Review notes ─────────────────────────────────────────────────────────────

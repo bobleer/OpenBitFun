@@ -31,7 +31,6 @@ import {
   type WebViewNavigation,
   type WebViewRef,
 } from "nsh";
-import { inboxSheetOpen } from "../attentionStore";
 import { backgroundOutputOpen } from "../backgroundCommandsStore";
 import { entryDeviceId, fleetActive } from "../bridge";
 import { sideQuestionOpen } from "../btwStore";
@@ -119,14 +118,13 @@ const shellOverlayOccluded = signal(false);
 const openBrowserMenuCount = signal(0);
 
 /**
- * Whether any global overlay (`⌘K`, `⌘I`, modals, overlay sidebar drawer) or
+ * Whether any global overlay (`⌘K`, modals, overlay sidebar drawer) or
  * local browser dropdown is currently covering the native OS WebView surface.
  */
 const globalOverlayOccludingBrowser = computed(() => {
   if (
     shellOverlayOccluded() ||
     searchOpen() ||
-    inboxSheetOpen() ||
     aboutOpen() ||
     accountAuthModalOpen() ||
     remoteDisclaimerOpen() ||

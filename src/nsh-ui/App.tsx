@@ -273,7 +273,6 @@ import {
 } from "./src/notificationStore";
 import { OpenBitFunScene } from "./src/scenes/OpenBitFunScene";
 import { SessionsScene, SideQuestionCloseDialog } from "./src/scenes/SessionsScene";
-import { InboxScene, InboxSheet } from "./src/scenes/InboxScene";
 import { SessionListScene } from "./src/scenes/SessionListScene";
 import { DeviceActionDialogs } from "./src/deviceActions";
 import { LibraryScene, LibraryScopeChip } from "./src/scenes/LibraryScene";
@@ -286,10 +285,9 @@ import {
   superagentPhase,
   superagentStatus,
 } from "./src/superagentStore";
-import { inboxSheetOpen, startAttentionStore, toggleInboxSheet } from "./src/attentionStore";
-import { inboxBadgeCount } from "./src/localInboxStore";
+import { startAttentionStore } from "./src/attentionStore";
 import { fleetUnavailable } from "./src/fleetStore";
-import { InboxCountPill, PhoneTabBar, type PhoneTab } from "./src/ui/fleet";
+import { PhoneTabBar, type PhoneTab } from "./src/ui/fleet";
 import { FilesScene } from "./src/scenes/FilesScene";
 import { GitScene } from "./src/scenes/GitScene";
 import { TerminalScene } from "./src/scenes/TerminalScene";
@@ -331,7 +329,6 @@ interface SceneMeta {
 
 const SCENE_META: Record<SceneId, SceneMeta> = {
   openbitfun: { labelKey: "nav.superAgent", icon: "sparkles" },
-  inbox: { labelKey: "nav.inbox", icon: "inbox" },
   "all-sessions": { labelKey: "nav.sessions", icon: "layers" },
   device: { labelKey: "nav.sessions", icon: "laptop" },
   library: { labelKey: "nav.library", icon: "package" },
@@ -652,8 +649,6 @@ function sceneGroupKey(): string {
     case "home":
     case "openbitfun":
       return superAgentUi() ? "openbitfun" : "sessions";
-    case "inbox":
-      return "inbox";
     case "all-sessions":
     case "devices":
     case "device":
@@ -685,8 +680,6 @@ function sceneElementForGroup(group: string) {
   switch (group) {
     case "openbitfun":
       return <OpenBitFunScene />;
-    case "inbox":
-      return <InboxScene />;
     case "all-sessions":
       return <SessionListScene />;
     case "library":
@@ -720,7 +713,7 @@ function auxElementForTab(tab: string) {
 }
 
 // ── Sidebar (visual spec §4.2 and §3 "Sidebar row", ux-redesign §3.5) ────────
-// The sidebar holds conversations, not devices: OpenBitFun, Inbox and Search,
+// The sidebar holds conversations, not devices: OpenBitFun and Search,
 // the conversation history (UI-B's `ConversationHistory`), then All sessions,
 // Library and the account row. Devices, versions and routes never appear here.
 
@@ -1114,17 +1107,6 @@ function SuperAgentNavPanel(props: { onNavigate?: () => void }) {
               }}
             />
           }
-        />
-        <SidebarRow
-          label={tr("nav.inbox")}
-          icon="inbox"
-          active={activeScene() === "inbox"}
-          accessibilityLabel="nav-inbox"
-          onPress={() => {
-            navigateScene("inbox");
-            props.onNavigate?.();
-          }}
-          trailing={<InboxCountPill count={inboxBadgeCount()} testID="sidebar-inbox-count" />}
         />
         <SidebarRow
           label={tr("nav.search")}
@@ -2165,11 +2147,6 @@ const SHELL_SHORTCUTS: ReadonlyArray<{ id: string; keystroke: string; run: () =>
   { id: "scene.openSettings", keystroke: "mod+,", run: () => navigateScene("settings") },
   // A new conversation with OpenBitFun; a direct session starts from All sessions (New session here).
   { id: "chat.newSession", keystroke: "mod+n", run: () => startNewConversation() },
-  {
-    id: "inbox.toggle",
-    keystroke: "mod+i",
-    run: () => (compactShell() ? navigateScene("inbox") : toggleInboxSheet()),
-  },
 ];
 
 function bindShortcut(keystroke: string, run: () => void): (() => void) | null {
@@ -2430,10 +2407,10 @@ function SceneTopBar() {
 }
 
 const WORKSPACE_TOOL_SCENES: ReadonlyArray<SceneId> = ["files", "git", "terminal", "browser"];
-/** The phone's four tabs (visual spec §3 PhoneTabBar). */
-const SUPER_AGENT_PHONE_TAB_SCENES: ReadonlyArray<SceneId> = ["openbitfun", "inbox", "all-sessions", "library"];
-/** wave23-E: with Super Agent gated off, Sessions (the device tree) is the first tab. */
-const DEVICE_PHONE_TAB_SCENES: ReadonlyArray<SceneId> = ["all-sessions", "inbox", "library"];
+/** The phone's tabs when Super Agent is enabled (visual spec §3 PhoneTabBar). */
+const SUPER_AGENT_PHONE_TAB_SCENES: ReadonlyArray<SceneId> = ["openbitfun", "all-sessions", "library"];
+/** With Super Agent gated off, the phone keeps two tabs: Sessions and Library. */
+const DEVICE_PHONE_TAB_SCENES: ReadonlyArray<SceneId> = ["all-sessions", "library"];
 
 function phoneTabScenes(): ReadonlyArray<SceneId> {
   return superAgentUi() ? SUPER_AGENT_PHONE_TAB_SCENES : DEVICE_PHONE_TAB_SCENES;
@@ -2448,8 +2425,6 @@ function phoneTitle(scene: SceneId): string {
   switch (scene) {
     case "openbitfun":
       return tr("nav.superAgent");
-    case "inbox":
-      return tr("nav.inbox");
     case "all-sessions":
       return tr("nav.sessions");
     case "library":
@@ -2583,7 +2558,7 @@ function PhoneTopBar() {
 
 function PhoneTabs() {
   const tabs = (): PhoneTab[] => (superAgentUi() ? superAgentTabs() : deviceTabs());
-  // wave23-E: Sessions (the account's device → workspace → session tree), Inbox, Library.
+  // Sessions (the account's device → workspace → session tree) and Library.
   const deviceTabs = (): PhoneTab[] => [
     {
       id: "all-sessions",
@@ -2591,14 +2566,6 @@ function PhoneTabs() {
       icon: "layers",
       active: activeScene() === "all-sessions",
       onPress: () => navigateScene("all-sessions"),
-    },
-    {
-      id: "inbox",
-      label: tr("nav.inbox"),
-      icon: "inbox",
-      active: activeScene() === "inbox",
-      badge: inboxBadgeCount(),
-      onPress: () => navigateScene("inbox"),
     },
     {
       id: "library",
@@ -2615,14 +2582,6 @@ function PhoneTabs() {
       icon: "matrix",
       active: activeScene() === "openbitfun",
       onPress: () => navigateScene("openbitfun"),
-    },
-    {
-      id: "inbox",
-      label: tr("nav.inbox"),
-      icon: "inbox",
-      active: activeScene() === "inbox",
-      badge: inboxBadgeCount(),
-      onPress: () => navigateScene("inbox"),
     },
     {
       id: "all-sessions",
@@ -2790,7 +2749,7 @@ function AuxPaneSheet() {
   return (
     // Mounted in-tree (not inside `<Overlay>`) so `<BrowserPageLayer />` can
     // sit directly above it and display native WebViews inside the sheet's
-    // Browser tab, while global overlays (⌘K, Inbox, modals, dropdowns) stay on top.
+    // Browser tab, while global overlays (⌘K, modals, dropdowns) stay on top.
     <View
       style={{
         position: "absolute",
@@ -3059,7 +3018,6 @@ function StudioApp() {
     toggleSidebar: () => runShellShortcut("panel.toggleLeft"),
     about: () => openAboutDialog(),
     markAllRead: () => markAllNotificationsRead(),
-    openInbox: () => navigateScene("inbox"), // wave22-p3
     openSession: target => {
       if (target.conversationId && superAgentUi()) {
         openConversation(target.conversationId);
@@ -3083,12 +3041,6 @@ function StudioApp() {
   cleanup(() => stopControlPresenter());
 
   bindShellShortcuts();
-
-  effect(() => {
-    if (!inboxSheetOpen()) return;
-    const stop = registerEscapeDismiss(() => inboxSheetOpen.set(false));
-    cleanup(stop);
-  });
 
   // Set first: routing to the session list reads it (a phone page, else the sidebar).
   effect(() => compactLayout.set(compactShell()));
@@ -3367,7 +3319,6 @@ function StudioApp() {
           }}
         />
       </If>
-      <InboxSheet />
       <If when={searchOpen()}>
         <GlobalSearchPanel commands={localizedCommandItems} settings={settingsSearchItems} capabilities={searchCapabilities}
           activate={runShellSearchItem} icon={searchItemIcon} shortcut={shortcutLabel("mod+k", "⌘K")} />

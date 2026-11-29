@@ -254,14 +254,9 @@ export function createNshDesktopShell(deps: NshDesktopShellDeps = {}): WindowShe
       // scenes and never exist on a phone or in a browser.
       const stopPresence = startDesktopPresence({
         showMain: () => showMainWindow(),
-        openInbox: () => {
-          showMainWindow();
-          actions.openInbox?.();
-        },
         openSession: target => {
           showMainWindow();
-          if (actions.openSession) actions.openSession(target);
-          else actions.openInbox?.();
+          actions.openSession?.(target);
         },
         openPetSettings: () => {
           showMainWindow();
