@@ -21,7 +21,7 @@ import { tr } from "./i18n";
 import { acknowledgedAt, statusOfSession } from "./sessionStatusStore";
 import { deviceContext, isSessionArchived, runningTurns, sessionKey, sessionLastActivityMs, sessions } from "./state";
 import { isDeviceOnThisMachine } from "./shared/deviceScope";
-import { localSessionMarkState, sessionMarkState, type MarkState } from "./ui/fleet";
+import { deviceException, localSessionMarkState, sessionMarkState, type MarkState } from "./ui/fleet";
 
 export const COMPANION_ENABLED_PATH = "app.ai_experience.enable_agent_companion";
 export const COMPANION_PET_PATH = "app.ai_experience.agent_companion_pet";
@@ -405,15 +405,38 @@ function isBubbleDismissed(
   return bubble.activityMs <= rec.activityMs;
 }
 
+/** Peer devices currently offline, unreachable, or stale (matching sidebar visibility). */
+const offlineFleetDeviceIds = computed<Set<string>>(() => {
+  const offline = new Set<string>();
+  for (const device of fleetDevices()) {
+    if (!device.isClientDevice && deviceException(device.state) === "offline") {
+      offline.add(device.deviceId);
+    }
+  }
+  return offline;
+});
+
+function isOfflineDevice(deviceId: string | null | undefined, offline: ReadonlySet<string>): boolean {
+  return Boolean(deviceId && offline.has(deviceId));
+}
+
+function isOfflineSessionKey(key: string, offline: ReadonlySet<string>): boolean {
+  const sep = key.indexOf("/");
+  if (sep <= 0) return false;
+  return offline.has(key.slice(0, sep));
+}
+
 /**
- * All active (running / waiting) and unread sessions across the fleet (and
- * local single-device state), deduplicated and sorted by urgency then recency.
+ * All active (running / waiting) and unread sessions across reachable devices
+ * in the fleet (and local single-device state), deduplicated and sorted by
+ * urgency then recency. Offline/unreachable/stale peer devices are excluded.
  */
 const candidatePetBubbles = computed<PetSessionBubble[]>(() => {
   const byKey = new Map<string, PetSessionBubble>();
   const acked = acknowledgedAt();
   const running = runningTurns();
   const devices = fleetDevices();
+  const offline = offlineFleetDeviceIds();
   const multiDevice = devices.length > 1;
   const deviceNames = new Map<string, string>();
   for (const device of devices) {
@@ -463,6 +486,7 @@ const candidatePetBubbles = computed<PetSessionBubble[]>(() => {
       }
       if (!state) continue;
       const deviceId = item.source.deviceId ?? "";
+      if (isOfflineDevice(deviceId, offline)) continue;
       const sessionId = item.source.sessionId;
       const conversationId = item.source.conversationId;
       const key = conversationId
@@ -488,9 +512,10 @@ const candidatePetBubbles = computed<PetSessionBubble[]>(() => {
     }
   }
 
-  // 2. Fleet navigator sessions across all account devices (running, waiting, unread, failed).
+  // 2. Fleet navigator sessions across reachable account devices (running, waiting, unread, failed).
   if (fleetActive()) {
     for (const device of devices) {
+      if (offline.has(device.deviceId)) continue;
       for (const workspace of device.workspaces) {
         for (const session of workspace.sessions) {
           if (session.parentSessionId) continue;
@@ -535,6 +560,7 @@ const candidatePetBubbles = computed<PetSessionBubble[]>(() => {
     const state = toPetBubbleState(localSessionMarkState(mark?.kind));
     if (!state) continue;
     const deviceId = row.deviceId ?? fallbackDevice;
+    if (isOfflineDevice(deviceId, offline)) continue;
     const key = sessionKey(row.sessionId, deviceId);
     upsert({
       key,
@@ -590,19 +616,22 @@ export function dismissAllPetBubbles(): void {
 }
 
 /**
- * The fleet's attention as one state: the first non-empty attention group in the
- * backend's order (an unseen item for done and failed), else working while
- * anything runs, else rest.
+ * The fleet's attention as one state across reachable devices: the first
+ * non-empty attention group in the backend's order (an unseen item for done and
+ * failed), else working while any reachable device runs, else rest.
  */
 export const petState = computed<MarkState>(() => {
+  const offline = offlineFleetDeviceIds();
   for (const group of attentionGroups()) {
-    if (group.items.length === 0) continue;
+    const items = group.items.filter(item => !isOfflineDevice(item.source.deviceId, offline));
+    if (items.length === 0) continue;
     if (group.id === "needs_you") return "needs_you";
-    if (group.id === "failed" && group.items.some(item => item.unread !== false)) return "failed";
-    if (group.id === "done" && group.items.some(item => item.unread === true)) return "done";
+    if (group.id === "failed" && items.some(item => item.unread !== false)) return "failed";
+    if (group.id === "done" && items.some(item => item.unread === true)) return "done";
   }
-  if ((fleetTotals()?.running ?? 0) > 0) return "working";
-  if (Object.keys(runningTurns()).length > 0) return "working";
+  if (candidatePetBubbles().some(bubble => bubble.state === "working")) return "working";
+  if (offline.size === 0 && (fleetTotals()?.running ?? 0) > 0) return "working";
+  if (Object.keys(runningTurns()).some(key => !isOfflineSessionKey(key, offline))) return "working";
   return "idle";
 });
 
