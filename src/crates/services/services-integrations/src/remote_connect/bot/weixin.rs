@@ -1879,9 +1879,12 @@ pub struct WeixinStreamAction {
 /// - Upon reaching `8`, emit 1 prompt asking the user to reply `1` to keep
 ///   receiving progress updates.
 /// - If the user replies `1`, the counter clears (already done on inbound) and
-///   subsequent progress messages naturally keep sending (re-prompting at the
-///   next 8). If the user does not reply, progress messages stay paused and
-///   `finish` still delivers the final result cleanly.
+///   subsequent progress messages naturally keep sending (flushing any
+///   buffered segments first and re-prompting at the next 8).
+/// - If the user does not reply, progress messages stay paused and every
+///   subsequent plain-text segment is buffered in order; `finish` joins all
+///   buffered plain-text segments together with the final trailing text into
+///   one message so nothing emitted after the pause is lost.
 #[derive(Debug, Clone)]
 pub struct WeixinStreamBudget {
     max_live_messages: usize,
@@ -1890,9 +1893,15 @@ pub struct WeixinStreamBudget {
     /// never prompt twice before the user replies, and so a bare `1` reply is
     /// intercepted cleanly instead of being forwarded to the AI or menu.
     awaiting_continue_reply: bool,
-    /// Most recent skipped segment while paused, used only as a fallback if the
-    /// turn finishes with empty trailing text.
-    last_skipped_segment: Option<String>,
+    /// Plain-text segments (and unsent chunk tails) buffered after live
+    /// streaming paused or failed, kept in chronological order until flushed on
+    /// `finish` (or when live streaming resumes).
+    buffered_segments: Vec<String>,
+    /// True when the last entry in `buffered_segments` is the unsent chunk tail
+    /// of the most recent `on_live_segment` call, so `mark_send_failed` can
+    /// prepend the failed prefix back onto that exact segment without inserting
+    /// a paragraph break.
+    last_buffered_is_live_overflow: bool,
     finished: bool,
 }
 
@@ -1908,7 +1917,8 @@ impl WeixinStreamBudget {
             max_live_messages: max_live_messages.max(1),
             sent_in_window: 0,
             awaiting_continue_reply: false,
-            last_skipped_segment: None,
+            buffered_segments: Vec::new(),
+            last_buffered_is_live_overflow: false,
             finished: false,
         }
     }
@@ -1960,7 +1970,8 @@ impl WeixinStreamBudget {
             return WeixinStreamAction::default();
         }
         if self.sent_in_window >= self.max_live_messages {
-            self.last_skipped_segment = Some(trimmed.to_string());
+            self.buffered_segments.push(trimmed.to_string());
+            self.last_buffered_is_live_overflow = false;
             let send_continue_prompt = if !self.awaiting_continue_reply {
                 self.awaiting_continue_reply = true;
                 true
@@ -1975,7 +1986,15 @@ impl WeixinStreamBudget {
 
         // Sending in a fresh window clears any stale prompt flag.
         self.awaiting_continue_reply = false;
-        let chunks = chunk_text_for_weixin(trimmed);
+        self.last_buffered_is_live_overflow = false;
+        let combined = if self.buffered_segments.is_empty() {
+            trimmed.to_string()
+        } else {
+            let mut parts = std::mem::take(&mut self.buffered_segments);
+            parts.push(trimmed.to_string());
+            parts.join("\n\n")
+        };
+        let chunks = chunk_text_for_weixin(&combined);
         let remaining = self.max_live_messages.saturating_sub(self.sent_in_window);
         let take = chunks.len().min(remaining);
         let mut iter = chunks.into_iter();
@@ -1986,10 +2005,9 @@ impl WeixinStreamBudget {
             }
         }
         let overflow: Vec<String> = iter.collect();
-        if overflow.is_empty() {
-            self.last_skipped_segment = None;
-        } else {
-            self.last_skipped_segment = Some(overflow.join(""));
+        if !overflow.is_empty() {
+            self.buffered_segments.push(overflow.join(""));
+            self.last_buffered_is_live_overflow = true;
         }
         self.sent_in_window += send_now.len();
 
@@ -2020,7 +2038,16 @@ impl WeixinStreamBudget {
     /// this window so we stop spamming failing sends until the user messages.
     pub fn mark_send_failed(&mut self, failed_text: String) {
         if !failed_text.trim().is_empty() {
-            self.last_skipped_segment = Some(failed_text);
+            if self.last_buffered_is_live_overflow {
+                if let Some(tail) = self.buffered_segments.last_mut() {
+                    *tail = format!("{failed_text}{tail}");
+                } else {
+                    self.buffered_segments.push(failed_text.trim().to_string());
+                }
+            } else {
+                self.buffered_segments.push(failed_text.trim().to_string());
+            }
+            self.last_buffered_is_live_overflow = false;
         }
         if !self.finished {
             self.sent_in_window = self.max_live_messages;
@@ -2028,17 +2055,18 @@ impl WeixinStreamBudget {
         }
     }
 
-    /// Finish the turn and return the final result text to deliver.
+    /// Finish the turn and return all plain-text output buffered since live
+    /// streaming paused together with `final_result` as one combined message.
     pub fn finish(&mut self, final_result: &str) -> String {
         self.finished = true;
         self.awaiting_continue_reply = false;
+        self.last_buffered_is_live_overflow = false;
+        let mut parts = std::mem::take(&mut self.buffered_segments);
         let trimmed = final_result.trim();
-        let fallback = self.last_skipped_segment.take();
         if !trimmed.is_empty() {
-            trimmed.to_string()
-        } else {
-            fallback.unwrap_or_default()
+            parts.push(trimmed.to_string());
         }
+        parts.join("\n\n")
     }
 }
 
@@ -2719,7 +2747,7 @@ mod tests {
         assert!(eighth.send_continue_prompt);
         assert!(budget.is_awaiting_continue_reply());
 
-        // Without user reply, further process segments stay silent without re-prompting.
+        // Without user reply, further process segments are buffered silently without re-prompting.
         assert_eq!(
             budget.on_live_segment("seg-9"),
             WeixinStreamAction::default()
@@ -2735,8 +2763,15 @@ mod tests {
         assert!(budget.consume_continue_reply());
         assert!(!budget.is_awaiting_continue_reply());
 
-        // Subsequent segments naturally stream again up to 8 and prompt once more.
-        for idx in 11..=17 {
+        // Resuming flushes the paused backlog in order together with the next segment,
+        // then continues streaming up to 8 and prompts once more.
+        let resumed = budget.on_live_segment("seg-11");
+        assert_eq!(
+            resumed.send_now,
+            vec!["seg-9\n\nseg-10\n\nseg-11".to_string()]
+        );
+        assert!(!resumed.send_continue_prompt);
+        for idx in 12..=17 {
             let action = budget.on_live_segment(&format!("seg-{idx}"));
             assert_eq!(action.send_now, vec![format!("seg-{idx}")]);
             assert!(!action.send_continue_prompt);
@@ -2745,12 +2780,20 @@ mod tests {
         assert_eq!(next_eighth.send_now, vec!["seg-18".to_string()]);
         assert!(next_eighth.send_continue_prompt);
 
-        // If user never replies, finish() still delivers the final result cleanly.
+        // If user never replies after pausing, every plain-text segment emitted after
+        // the pause plus the final trailing text is returned as one combined message.
         assert_eq!(
             budget.on_live_segment("seg-19"),
             WeixinStreamAction::default()
         );
-        assert_eq!(budget.finish("final answer"), "final answer");
+        assert_eq!(
+            budget.on_live_segment("seg-20"),
+            WeixinStreamAction::default()
+        );
+        assert_eq!(
+            budget.finish("final answer"),
+            "seg-19\n\nseg-20\n\nfinal answer"
+        );
 
         // Universal inbound reset mid-window before reaching 8.
         let mut mid = WeixinStreamBudget::new(4);
@@ -2765,15 +2808,19 @@ mod tests {
         }
         assert!(mid.on_live_segment("m7").send_continue_prompt);
 
-        // If a turn ends with empty trailing text after a skipped segment, fall
-        // back to the last skipped segment so the user still receives an answer.
-        let mut fallback = WeixinStreamBudget::new(1);
-        assert!(fallback.on_live_segment("p1").send_continue_prompt);
+        // If a turn ends with empty trailing text after multiple paused segments,
+        // all buffered segments are joined into one final message in order.
+        let mut empty_tail = WeixinStreamBudget::new(1);
+        assert!(empty_tail.on_live_segment("p1").send_continue_prompt);
         assert_eq!(
-            fallback.on_live_segment("p2"),
+            empty_tail.on_live_segment("p2"),
             WeixinStreamAction::default()
         );
-        assert_eq!(fallback.finish(""), "p2");
+        assert_eq!(
+            empty_tail.on_live_segment("p3"),
+            WeixinStreamAction::default()
+        );
+        assert_eq!(empty_tail.finish(""), "p2\n\np3");
     }
 
     #[test]
@@ -2792,6 +2839,35 @@ mod tests {
         assert_eq!(action.send_now[0].len(), MAX_TEXT_CHUNK);
         assert!(action.send_continue_prompt);
         assert!(budget.is_awaiting_continue_reply());
-        assert_eq!(budget.finish("done"), "done");
+        assert_eq!(
+            budget.on_live_segment("seg-3"),
+            WeixinStreamAction::default()
+        );
+        assert_eq!(budget.finish("done"), "TAIL\n\nseg-3\n\ndone");
+    }
+
+    #[test]
+    fn weixin_stream_budget_preserves_failed_send_and_overflow_in_final_reply() {
+        let mut budget = WeixinStreamBudget::new(2);
+        let big = format!(
+            "{}{}{}",
+            "a".repeat(MAX_TEXT_CHUNK),
+            "b".repeat(MAX_TEXT_CHUNK),
+            "TAIL"
+        );
+        let action = budget.on_live_segment(&big);
+        assert_eq!(action.send_now.len(), 2);
+        assert!(action.send_continue_prompt);
+        // Simulate the second live chunk failing to send: it should stitch directly
+        // back in front of the buffered overflow from the same segment.
+        budget.mark_send_failed(action.send_now[1].clone());
+        assert_eq!(
+            budget.on_live_segment("after-fail"),
+            WeixinStreamAction::default()
+        );
+        assert_eq!(
+            budget.finish("final"),
+            format!("{}TAIL\n\nafter-fail\n\nfinal", "b".repeat(MAX_TEXT_CHUNK))
+        );
     }
 }
