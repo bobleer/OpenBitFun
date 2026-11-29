@@ -240,7 +240,7 @@ test('every product Agent tool is mapped to a user capability or explicitly clas
     'new Agent tools must be mapped in the shared manual or receive a reviewed framework-only exclusion',
   );
   assert.deepEqual(excludedTools, new Set([
-    'Task', 'GetToolSpec', 'CallDeferredTool', 'PagePublish', 'PageDeploy',
+    'GetToolSpec', 'CallDeferredTool',
     // Host tools of the retired Tauri desktop shell; hidden when no host is installed.
     'DesktopCard', 'FrontendWorkbench',
     // Generative native UI card tool stays out of default manifests while desktop runner support is deferred.

@@ -58,7 +58,7 @@ Turn domain know-how, team conventions, debugging playbooks, and helper scripts 
   - Automatically prioritize project Skills over same-named user Skills with clear badges
   - 说明：当仓库自带了同名技能时，列表会清楚标注哪个版本正在生效、哪个被遮蔽，排查为什么某条规则生效不再靠猜。
   - Why & how: When a repo defines a same-named Skill, the catalog badges which version is active and which is shadowed so precedence is never a mystery.
-- **由专用智能体工具控制 / Delegated Agent tool** · `Skill` · 在会话中由智能体按需自动加载或响应 $ 点名执行可见 Skill
+- **由专用智能体工具控制 / Delegated Agent tool** · `FindSkill` / `Skill` · 在会话中由智能体按需自动加载或响应 $ 点名执行可见 Skill
   - Load and follow a visible Skill on demand or via $ mention in chat
   - 说明：触发后智能体会先完整阅读 SKILL.md 及其配套参考文档，再严格按照里面的步骤、脚本和质量红线推进任务。
   - Why & how: Once triggered, the agent reads the complete SKILL.md instructions and bundled resources before executing the workflow step by step.
