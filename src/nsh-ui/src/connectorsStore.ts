@@ -1,11 +1,16 @@
-// Controller-local IM bot connectors state (Telegram, Feishu, WeChat).
+// Account-wide IM bot connectors state (Telegram, Feishu, WeChat).
 //
-// All `remote_connect_*` commands are declared `ControllerLocal` in the Product
-// Operation Registry (`peerSurface.ts`), so `bridge.ts` always routes them to
-// this machine whichever device the UI shows.
+// Display-only store backed by the Fleet entry's `fleet_bots` projection,
+// per-host `bot_channel_*` commands (routed via `fleet_call` to the owning
+// device), `fleet_bot_migrate` (E2E peer handoff), and `fleet_bot_force_unbind`
+// (Account Replica tombstone fencing).
+//
+// Older 2.0 hosts that do not serve `fleet_bots` fall back cleanly to the
+// controller-local `remote_connect_*` commands.
 
 import { signal } from "nsh";
-import { invokeCommand, invokeRawCommand } from "./bridge";
+import { invokeCommand, invokeRawCommand, listenEvent } from "./bridge";
+import { FLEET_INDEX_CHANGED_EVENT } from "./fleetTypes";
 import { tr } from "./i18n";
 import {
   REMOTE_CONNECT_DISCLAIMER_KEY,
@@ -26,6 +31,64 @@ export {
   remoteDisclaimerOpen,
 };
 
+export type BotChannelType = "telegram" | "feishu" | "weixin";
+
+export type FleetBotState =
+  | "unconnected"
+  | "listening"
+  | "awaiting_pairing"
+  | "stopped"
+  | "login_required"
+  | "host_offline"
+  | "error"
+  | "unknown";
+
+export interface FleetBotChannelView {
+  botType: string;
+  state: FleetBotState;
+  source: "none" | "live" | "replica" | "unknown";
+  ownerDeviceId?: string;
+  ownerDeviceName?: string;
+  ownerHostKind?: string;
+  ownerOnline: boolean;
+  ownerIsClientDevice: boolean;
+  ownerSupportsBotsV1: boolean;
+  configured: boolean;
+  paired: boolean;
+  enabled: boolean;
+  listenerRunning: boolean;
+  loginRequired: boolean;
+  chatId?: string;
+  botAccountId?: string;
+  connectedAt?: number;
+  lastError?: string;
+  lastRestoreError?: string;
+  pairingCode?: string;
+  botLink?: string;
+  canManage: boolean;
+  canMigrate: boolean;
+  canForceUnbind: boolean;
+}
+
+export interface FleetBotHostCandidate {
+  deviceId: string;
+  deviceName: string;
+  hostKind: string;
+  state: string;
+  isClientDevice: boolean;
+  supportsBotsV1: boolean;
+  hostedChannels: string[];
+}
+
+export interface FleetBotsState {
+  revision: number;
+  channels: FleetBotChannelView[];
+  hostCandidates: FleetBotHostCandidate[];
+  botVerboseMode: boolean;
+  anyConnected: boolean;
+  legacyUnreportedDevices: string[];
+}
+
 export interface ConnectorMethodInfo {
   id: string;
   name: string;
@@ -36,7 +99,7 @@ export interface ConnectorMethodInfo {
 export interface ConnectorStatus {
   botConnected: string | null;
   botVerboseMode: boolean;
-  /** `undefined` when the host does not report it (an older build). */
+  /** `undefined` when the host does not report it (an older build or remote frontend). */
   remoteControlAllowed?: boolean;
 }
 
@@ -45,6 +108,8 @@ export interface WeixinQrState {
   qrImageUrl: string;
   message: string;
   status: string;
+  pairingCode?: string;
+  targetDeviceId?: string;
 }
 
 export const connectorsSupported = signal<boolean | null>(null);
@@ -52,6 +117,9 @@ export const connectorsLoading = signal(false);
 export const connectorBusy = signal(false);
 export const connectorNotice = signal("");
 export const connectorError = signal("");
+
+export const fleetBots = signal<FleetBotsState | null>(null);
+export const selectedBotHostId = signal<string>("");
 
 export const connectorStatus = signal<ConnectorStatus | null>(null);
 export const connectorMethods = signal<ConnectorMethodInfo[]>([]);
@@ -66,9 +134,19 @@ export const weixinQr = signal<WeixinQrState | null>(null);
 /** The number WeChat shows on the phone when the login asks for it (`need_verify_code`). */
 export const weixinVerifyCode = signal("");
 
-export const botVerboseMode = signal(false);
-
 let loaded = false;
+let fleetSubscribed = false;
+let fleetBotsUnsupported = false;
+
+function isUnsupportedCommandError(error: unknown): boolean {
+  const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return (
+    msg.includes("unknown") ||
+    msg.includes("unsupported") ||
+    msg.includes("not found") ||
+    msg.includes("not implemented")
+  );
+}
 
 function readStr(record: Record<string, unknown>, keys: string[]): string {
   for (const key of keys) {
@@ -76,6 +154,119 @@ function readStr(record: Record<string, unknown>, keys: string[]): string {
     if (typeof value === "string" && value) return value;
   }
   return "";
+}
+
+function readOptStr(record: Record<string, unknown>, keys: string[]): string | undefined {
+  const value = readStr(record, keys);
+  return value || undefined;
+}
+
+function readNum(record: Record<string, unknown>, keys: string[]): number | undefined {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+  }
+  return undefined;
+}
+
+function parseBotState(raw: unknown): FleetBotState {
+  switch (raw) {
+    case "unconnected":
+    case "listening":
+    case "awaiting_pairing":
+    case "stopped":
+    case "login_required":
+    case "host_offline":
+    case "error":
+      return raw;
+    default:
+      return "unknown";
+  }
+}
+
+function parseBotSource(raw: unknown): "none" | "live" | "replica" | "unknown" {
+  switch (raw) {
+    case "none":
+    case "live":
+    case "replica":
+      return raw;
+    default:
+      return "unknown";
+  }
+}
+
+function parseFleetBots(raw: unknown): FleetBotsState | null {
+  if (!raw || typeof raw !== "object") return null;
+  const rec = raw as Record<string, unknown>;
+  if (!Array.isArray(rec.channels)) return null;
+
+  const channels: FleetBotChannelView[] = [];
+  for (const item of rec.channels) {
+    if (!item || typeof item !== "object") continue;
+    const ch = item as Record<string, unknown>;
+    const botType = readStr(ch, ["botType", "bot_type"]).toLowerCase();
+    if (!botType) continue;
+    channels.push({
+      botType,
+      state: parseBotState(ch.state),
+      source: parseBotSource(ch.source),
+      ownerDeviceId: readOptStr(ch, ["ownerDeviceId", "owner_device_id"]),
+      ownerDeviceName: readOptStr(ch, ["ownerDeviceName", "owner_device_name"]),
+      ownerHostKind: readOptStr(ch, ["ownerHostKind", "owner_host_kind"]),
+      ownerOnline: ch.ownerOnline === true || ch.owner_online === true,
+      ownerIsClientDevice: ch.ownerIsClientDevice === true || ch.owner_is_client_device === true,
+      ownerSupportsBotsV1: ch.ownerSupportsBotsV1 === true || ch.owner_supports_bots_v1 === true,
+      configured: ch.configured === true,
+      paired: ch.paired === true,
+      enabled: ch.enabled === true,
+      listenerRunning: ch.listenerRunning === true || ch.listener_running === true,
+      loginRequired: ch.loginRequired === true || ch.login_required === true,
+      chatId: readOptStr(ch, ["chatId", "chat_id"]),
+      botAccountId: readOptStr(ch, ["botAccountId", "bot_account_id"]),
+      connectedAt: readNum(ch, ["connectedAt", "connected_at"]),
+      lastError: readOptStr(ch, ["lastError", "last_error"]),
+      lastRestoreError: readOptStr(ch, ["lastRestoreError", "last_restore_error"]),
+      pairingCode: readOptStr(ch, ["pairingCode", "pairing_code"]),
+      botLink: readOptStr(ch, ["botLink", "bot_link"]),
+      canManage: ch.canManage === true || ch.can_manage === true,
+      canMigrate: ch.canMigrate === true || ch.can_migrate === true,
+      canForceUnbind: ch.canForceUnbind === true || ch.can_force_unbind === true,
+    });
+  }
+
+  const hostCandidates: FleetBotHostCandidate[] = [];
+  if (Array.isArray(rec.hostCandidates)) {
+    for (const item of rec.hostCandidates) {
+      if (!item || typeof item !== "object") continue;
+      const cand = item as Record<string, unknown>;
+      const deviceId = readStr(cand, ["deviceId", "device_id"]);
+      if (!deviceId) continue;
+      hostCandidates.push({
+        deviceId,
+        deviceName: readStr(cand, ["deviceName", "device_name"]) || deviceId,
+        hostKind: readStr(cand, ["hostKind", "host_kind"]) || "desktop",
+        state: readStr(cand, ["state"]) || "offline",
+        isClientDevice: cand.isClientDevice === true || cand.is_client_device === true,
+        supportsBotsV1: cand.supportsBotsV1 === true || cand.supports_bots_v1 === true,
+        hostedChannels: Array.isArray(cand.hostedChannels)
+          ? cand.hostedChannels.filter((v): v is string => typeof v === "string")
+          : [],
+      });
+    }
+  }
+
+  const legacyUnreportedDevices = Array.isArray(rec.legacyUnreportedDevices)
+    ? rec.legacyUnreportedDevices.filter((v): v is string => typeof v === "string")
+    : [];
+
+  return {
+    revision: readNum(rec, ["revision"]) ?? 0,
+    channels,
+    hostCandidates,
+    botVerboseMode: rec.botVerboseMode === true || rec.bot_verbose_mode === true,
+    anyConnected: rec.anyConnected === true || rec.any_connected === true,
+    legacyUnreportedDevices,
+  };
 }
 
 function parseStatus(raw: Record<string, unknown>): ConnectorStatus {
@@ -110,7 +301,48 @@ function parseMethods(raw: unknown): ConnectorMethodInfo[] {
   return rows;
 }
 
+export function onlineBotHostCandidates(): FleetBotHostCandidate[] {
+  const state = fleetBots();
+  if (!state) return [];
+  return state.hostCandidates.filter(c => c.state === "online" && c.supportsBotsV1);
+}
+
+export function defaultBotHostId(): string {
+  return onlineBotHostCandidates()[0]?.deviceId ?? "";
+}
+
+function syncSelectedBotHost(state: FleetBotsState): void {
+  const ready = state.hostCandidates.filter(c => c.state === "online" && c.supportsBotsV1);
+  const current = selectedBotHostId();
+  if (current && ready.some(c => c.deviceId === current)) return;
+  selectedBotHostId.set(ready[0]?.deviceId ?? "");
+}
+
+function channelDisplayName(botType: string): string {
+  switch (botType.toLowerCase()) {
+    case "telegram":
+      return tr("devices.telegram");
+    case "feishu":
+      return tr("devices.feishu");
+    case "weixin":
+      return tr("devices.wechat");
+    default:
+      return botType;
+  }
+}
+
+function subscribeFleetBots(): void {
+  if (fleetSubscribed) return;
+  fleetSubscribed = true;
+  listenEvent(FLEET_INDEX_CHANGED_EVENT, () => {
+    if (!fleetBotsUnsupported) {
+      void refreshFleetBots();
+    }
+  });
+}
+
 export function ensureConnectors(): void {
+  subscribeFleetBots();
   if (loaded) return;
   loaded = true;
   void loadConnectors();
@@ -138,48 +370,89 @@ export async function setRemoteControlAllowed(allowed: boolean): Promise<void> {
   }
 }
 
+export async function refreshFleetBots(): Promise<boolean> {
+  try {
+    const raw = await invokeCommand<unknown>("fleet_bots", {});
+    const parsed = parseFleetBots(raw);
+    if (!parsed) return false;
+    fleetBotsUnsupported = false;
+    fleetBots.set(parsed);
+    connectorsSupported.set(true);
+    syncSelectedBotHost(parsed);
+    return true;
+  } catch (error) {
+    if (isUnsupportedCommandError(error)) {
+      fleetBotsUnsupported = true;
+    }
+    return false;
+  }
+}
+
 export async function refreshConnectorStatus(): Promise<void> {
+  const updatedFleet = fleetBots() !== null ? await refreshFleetBots() : false;
   try {
     const rawStatus = await invokeRawCommand<Record<string, unknown>>("remote_connect_status", {});
     if (!rawStatus || typeof rawStatus !== "object") {
-      connectorsSupported.set(false);
-      connectorStatus.set(null);
+      if (!updatedFleet) {
+        connectorsSupported.set(false);
+        connectorStatus.set(null);
+      }
       return;
     }
     const parsed = parseStatus(rawStatus);
     connectorStatus.set(parsed);
-    botVerboseMode.set(parsed.botVerboseMode);
-    connectorsSupported.set(true);
+    if (!updatedFleet) {
+      connectorsSupported.set(true);
+    }
   } catch {
-    // Keep existing error/support state untouched if only status refresh failed after support was confirmed.
+    // Keep existing error/support state untouched if status refresh fails after support was confirmed.
   }
 }
 
 export async function loadConnectors(): Promise<void> {
+  subscribeFleetBots();
   if (connectorsLoading()) return;
   connectorsLoading.set(true);
   connectorError.set("");
   try {
-    const [statusRes, methodsRes, formRes, verboseRes] = await Promise.allSettled([
+    const [fleetRes, statusRes] = await Promise.allSettled([
+      invokeCommand<unknown>("fleet_bots", {}),
       invokeRawCommand<Record<string, unknown>>("remote_connect_status", {}),
-      invokeRawCommand<Array<Record<string, unknown>>>("remote_connect_get_methods", {}),
-      invokeRawCommand<Record<string, unknown>>("remote_connect_get_form_state", {}),
-      invokeRawCommand<boolean>("remote_connect_get_bot_verbose_mode", {}),
     ]);
 
-    if (
-      statusRes.status !== "fulfilled" ||
-      !statusRes.value ||
-      typeof statusRes.value !== "object"
-    ) {
+    const parsedStatus =
+      statusRes.status === "fulfilled" && statusRes.value && typeof statusRes.value === "object"
+        ? parseStatus(statusRes.value)
+        : null;
+    if (parsedStatus) {
+      connectorStatus.set(parsedStatus);
+    }
+
+    const parsedFleet = fleetRes.status === "fulfilled" ? parseFleetBots(fleetRes.value) : null;
+    if (parsedFleet) {
+      fleetBotsUnsupported = false;
+      fleetBots.set(parsedFleet);
+      connectorsSupported.set(true);
+      syncSelectedBotHost(parsedFleet);
+      return;
+    }
+    if (fleetRes.status === "rejected" && isUnsupportedCommandError(fleetRes.reason)) {
+      fleetBotsUnsupported = true;
+    }
+
+    // Fallback for older 2.0 hosts that do not expose `fleet_bots` yet.
+    fleetBots.set(null);
+    if (!parsedStatus) {
       connectorsSupported.set(false);
       connectorStatus.set(null);
       return;
     }
 
-    const parsedStatus = parseStatus(statusRes.value);
-    connectorStatus.set(parsedStatus);
     connectorsSupported.set(true);
+    const [methodsRes, formRes] = await Promise.allSettled([
+      invokeRawCommand<Array<Record<string, unknown>>>("remote_connect_get_methods", {}),
+      invokeRawCommand<Record<string, unknown>>("remote_connect_get_form_state", {}),
+    ]);
 
     if (methodsRes.status === "fulfilled") {
       connectorMethods.set(parseMethods(methodsRes.value));
@@ -192,11 +465,6 @@ export async function loadConnectors(): Promise<void> {
       weixinIlinkToken.set(readStr(form, ["weixin_ilink_token"]));
       weixinBaseUrl.set(readStr(form, ["weixin_base_url"]));
       weixinBotAccountId.set(readStr(form, ["weixin_bot_account_id"]));
-    }
-    if (verboseRes.status === "fulfilled" && typeof verboseRes.value === "boolean") {
-      botVerboseMode.set(verboseRes.value);
-    } else {
-      botVerboseMode.set(parsedStatus.botVerboseMode);
     }
   } finally {
     connectorsLoading.set(false);
@@ -214,8 +482,13 @@ async function saveFormState(): Promise<void> {
   });
 }
 
-export async function saveAndConnectTelegram(): Promise<void> {
-  if (!(await ensureRemoteDisclaimer(saveAndConnectTelegram))) return;
+function resolveTargetHost(overrideDeviceId?: string): string {
+  const chosen = (overrideDeviceId ?? selectedBotHostId()).trim();
+  return chosen || defaultBotHostId();
+}
+
+export async function saveAndConnectTelegram(targetDeviceId?: string): Promise<void> {
+  if (!(await ensureRemoteDisclaimer(() => saveAndConnectTelegram(targetDeviceId)))) return;
   const token = telegramToken().trim();
   if (!token) {
     connectorError.set(tr("devices.store.telegramTokenFirst"));
@@ -225,6 +498,28 @@ export async function saveAndConnectTelegram(): Promise<void> {
   connectorError.set("");
   connectorNotice.set("");
   try {
+    if (fleetBots() !== null) {
+      const target = resolveTargetHost(targetDeviceId);
+      if (!target) {
+        connectorError.set(tr("devices.botHostNoneOnline"));
+        return;
+      }
+      const res = await invokeCommand<Record<string, unknown>>(
+        "bot_channel_connect",
+        { botType: "telegram", botToken: token },
+        { target },
+      );
+      telegramToken.set("");
+      await refreshFleetBots();
+      const pairingCode = readOptStr(res ?? {}, ["pairingCode", "pairing_code"]);
+      connectorNotice.set(
+        pairingCode
+          ? tr("devices.botPairingCodeNotice", { code: pairingCode })
+          : tr("devices.store.telegramConnected"),
+      );
+      return;
+    }
+
     await saveFormState();
     await invokeCommand<unknown>("remote_connect_configure_bot", {
       bot_type: "telegram",
@@ -245,8 +540,8 @@ export async function saveAndConnectTelegram(): Promise<void> {
   }
 }
 
-export async function saveAndConnectFeishu(): Promise<void> {
-  if (!(await ensureRemoteDisclaimer(saveAndConnectFeishu))) return;
+export async function saveAndConnectFeishu(targetDeviceId?: string): Promise<void> {
+  if (!(await ensureRemoteDisclaimer(() => saveAndConnectFeishu(targetDeviceId)))) return;
   const appId = feishuAppId().trim();
   const appSecret = feishuAppSecret().trim();
   if (!appId || !appSecret) {
@@ -257,6 +552,29 @@ export async function saveAndConnectFeishu(): Promise<void> {
   connectorError.set("");
   connectorNotice.set("");
   try {
+    if (fleetBots() !== null) {
+      const target = resolveTargetHost(targetDeviceId);
+      if (!target) {
+        connectorError.set(tr("devices.botHostNoneOnline"));
+        return;
+      }
+      const res = await invokeCommand<Record<string, unknown>>(
+        "bot_channel_connect",
+        { botType: "feishu", appId, appSecret },
+        { target },
+      );
+      feishuAppId.set("");
+      feishuAppSecret.set("");
+      await refreshFleetBots();
+      const pairingCode = readOptStr(res ?? {}, ["pairingCode", "pairing_code"]);
+      connectorNotice.set(
+        pairingCode
+          ? tr("devices.botPairingCodeNotice", { code: pairingCode })
+          : tr("devices.store.feishuConnected"),
+      );
+      return;
+    }
+
     await saveFormState();
     await invokeCommand<unknown>("remote_connect_configure_bot", {
       bot_type: "feishu",
@@ -292,12 +610,132 @@ export async function stopBotConnector(): Promise<void> {
   }
 }
 
-export async function startWeixinQr(): Promise<void> {
-  if (!(await ensureRemoteDisclaimer(startWeixinQr))) return;
+export async function pauseBotChannel(botType: string, ownerDeviceId: string): Promise<void> {
   connectorBusy.set(true);
   connectorError.set("");
   connectorNotice.set("");
   try {
+    await invokeCommand<unknown>("bot_channel_stop", { botType }, { target: ownerDeviceId });
+    await refreshFleetBots();
+    connectorNotice.set(tr("devices.botPausedToast", { channel: channelDisplayName(botType) }));
+  } catch (error) {
+    connectorError.set(error instanceof Error ? error.message : String(error));
+  } finally {
+    connectorBusy.set(false);
+  }
+}
+
+export async function resumeBotChannel(botType: string, ownerDeviceId: string): Promise<void> {
+  connectorBusy.set(true);
+  connectorError.set("");
+  connectorNotice.set("");
+  try {
+    await invokeCommand<unknown>("bot_channel_start", { botType }, { target: ownerDeviceId });
+    await refreshFleetBots();
+    connectorNotice.set(tr("devices.botResumedToast", { channel: channelDisplayName(botType) }));
+  } catch (error) {
+    connectorError.set(error instanceof Error ? error.message : String(error));
+  } finally {
+    connectorBusy.set(false);
+  }
+}
+
+export async function unbindBotChannel(botType: string, ownerDeviceId: string): Promise<boolean> {
+  connectorBusy.set(true);
+  connectorError.set("");
+  connectorNotice.set("");
+  try {
+    await invokeCommand<unknown>("bot_channel_unbind", { botType }, { target: ownerDeviceId });
+    await refreshFleetBots();
+    connectorNotice.set(tr("devices.botUnboundToast", { channel: channelDisplayName(botType) }));
+    return true;
+  } catch (error) {
+    connectorError.set(error instanceof Error ? error.message : String(error));
+    return false;
+  } finally {
+    connectorBusy.set(false);
+  }
+}
+
+export async function forceUnbindBotChannel(botType: string): Promise<boolean> {
+  connectorBusy.set(true);
+  connectorError.set("");
+  connectorNotice.set("");
+  try {
+    await invokeCommand<unknown>("fleet_bot_force_unbind", { botType });
+    await refreshFleetBots();
+    connectorNotice.set(tr("devices.botUnboundToast", { channel: channelDisplayName(botType) }));
+    return true;
+  } catch (error) {
+    connectorError.set(error instanceof Error ? error.message : String(error));
+    return false;
+  } finally {
+    connectorBusy.set(false);
+  }
+}
+
+export async function migrateBotChannel(
+  botType: string,
+  fromDeviceId: string,
+  toDeviceId: string,
+  toDeviceName: string,
+): Promise<boolean> {
+  connectorBusy.set(true);
+  connectorError.set("");
+  connectorNotice.set("");
+  try {
+    await invokeCommand<unknown>("fleet_bot_migrate", {
+      botType,
+      fromDeviceId,
+      toDeviceId,
+    });
+    await refreshFleetBots();
+    connectorNotice.set(
+      tr("devices.botMigratedToast", {
+        channel: channelDisplayName(botType),
+        device: toDeviceName,
+      }),
+    );
+    return true;
+  } catch (error) {
+    connectorError.set(error instanceof Error ? error.message : String(error));
+    return false;
+  } finally {
+    connectorBusy.set(false);
+  }
+}
+
+export async function startWeixinQr(targetDeviceId?: string): Promise<void> {
+  if (!(await ensureRemoteDisclaimer(() => startWeixinQr(targetDeviceId)))) return;
+  connectorBusy.set(true);
+  connectorError.set("");
+  connectorNotice.set("");
+  try {
+    if (fleetBots() !== null) {
+      const target = resolveTargetHost(targetDeviceId);
+      if (!target) {
+        connectorError.set(tr("devices.botHostNoneOnline"));
+        return;
+      }
+      const res = await invokeCommand<Record<string, unknown>>(
+        "bot_channel_weixin_qr_start",
+        {},
+        { target },
+      );
+      const sessionKey = readStr(res ?? {}, ["sessionKey", "session_key"]);
+      const qrImageUrl = readStr(res ?? {}, ["qrImageUrl", "qr_image_url"]);
+      const message = readStr(res ?? {}, ["message"]);
+      weixinVerifyCode.set("");
+      weixinQr.set({
+        sessionKey,
+        qrImageUrl,
+        message,
+        status: "wait",
+        targetDeviceId: target,
+      });
+      return;
+    }
+
     const res = await invokeCommand<Record<string, unknown>>("remote_connect_weixin_qr_start", {
       base_url: null,
       existing_ilink_token: null,
@@ -323,6 +761,40 @@ export async function pollWeixinQr(): Promise<void> {
   try {
     // A code typed for `need_verify_code` travels with the next poll only.
     const verifyCode = qr.status === "need_verify_code" ? weixinVerifyCode().trim() || null : null;
+
+    if (fleetBots() !== null && qr.targetDeviceId) {
+      const res = await invokeCommand<Record<string, unknown>>(
+        "bot_channel_weixin_qr_poll",
+        {
+          sessionKey: qr.sessionKey,
+          verifyCode,
+        },
+        { target: qr.targetDeviceId },
+      );
+      if (verifyCode) weixinVerifyCode.set("");
+      const status = readStr(res ?? {}, ["status"]) || "wait";
+      const message = readStr(res ?? {}, ["message"]);
+      const nextUrl = readStr(res ?? {}, ["qrImageUrl", "qr_image_url"]) || qr.qrImageUrl;
+      const pairingCode = readOptStr(res ?? {}, ["pairingCode", "pairing_code"]);
+      weixinQr.set({
+        sessionKey: qr.sessionKey,
+        qrImageUrl: nextUrl,
+        message,
+        status,
+        pairingCode,
+        targetDeviceId: qr.targetDeviceId,
+      });
+      if (status === "confirmed") {
+        await refreshFleetBots();
+        connectorNotice.set(
+          pairingCode
+            ? tr("devices.botPairingCodeNotice", { code: pairingCode })
+            : tr("devices.store.weixinConnected"),
+        );
+      }
+      return;
+    }
+
     const res = await invokeCommand<Record<string, unknown>>("remote_connect_weixin_qr_poll", {
       session_key: qr.sessionKey,
       base_url: weixinBaseUrl().trim() || null,
@@ -354,23 +826,6 @@ export async function pollWeixinQr(): Promise<void> {
       await refreshConnectorStatus();
       connectorNotice.set(tr("devices.store.weixinConnected"));
     }
-  } catch (error) {
-    connectorError.set(error instanceof Error ? error.message : String(error));
-  } finally {
-    connectorBusy.set(false);
-  }
-}
-
-export async function setBotVerboseConnectorMode(verbose: boolean): Promise<void> {
-  connectorBusy.set(true);
-  connectorError.set("");
-  try {
-    await invokeRawCommand<unknown>("remote_connect_set_bot_verbose_mode", { verbose });
-    botVerboseMode.set(verbose);
-    connectorStatus.update(current =>
-      current ? { ...current, botVerboseMode: verbose } : current,
-    );
-    connectorNotice.set(verbose ? tr("devices.store.verboseOn") : tr("devices.store.verboseOff"));
   } catch (error) {
     connectorError.set(error instanceof Error ? error.message : String(error));
   } finally {

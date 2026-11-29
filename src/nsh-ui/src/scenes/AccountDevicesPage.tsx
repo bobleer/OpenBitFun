@@ -3,61 +3,111 @@
 // Two sections that match what their controls do. Devices: the account's
 // devices as informative rows, then this device's own switch (may the others
 // control it) and "Open on your phone", whose address and QR open in a sheet.
-// Chat apps: Telegram, Feishu and WeChat, each with its own state and action,
-// and the reply-detail switch of the bots. Everything is the backend's answer:
-// the fleet navigator for devices, the connector store for chat apps.
+// Chat apps: account-level Telegram, Feishu and WeChat channels projected by
+// the Fleet entry (`fleet_bots`), each with its live host device, pause/resume,
+// E2E peer migration, and live/offline unbind actions. Older 2.0 hosts fall
+// back cleanly to local status.
 
 import { signal, Text, View } from "nsh";
 import {
-  botVerboseMode,
   connectorBusy,
   connectorError,
   connectorNotice,
   connectorStatus,
   connectorsLoading,
   connectorsSupported,
+  defaultBotHostId,
   ensureConnectors,
   feishuAppId,
   feishuAppSecret,
+  fleetBots,
+  forceUnbindBotChannel,
   loadConnectors,
+  migrateBotChannel,
+  onlineBotHostCandidates,
+  openRemoteDisclaimer,
+  pauseBotChannel,
   pollWeixinQr,
+  remoteControlSaving,
+  resumeBotChannel,
   saveAndConnectFeishu,
   saveAndConnectTelegram,
-  setBotVerboseConnectorMode,
+  selectedBotHostId,
+  setRemoteControlAllowed,
   startWeixinQr,
   stopBotConnector,
   telegramToken,
+  unbindBotChannel,
   weixinQr,
   weixinVerifyCode,
-  openRemoteDisclaimer,
-  remoteControlSaving,
-  setRemoteControlAllowed,
+  type FleetBotChannelView,
 } from "../connectorsStore";
 import { openRenameDevice } from "../deviceActions";
 import { fleetDevices } from "../fleetStore";
 import type { FleetDevice } from "../fleetTypes";
-import { localizeHostError, tr, type MessageKey } from "../i18n";
+import { localizeHostError, tr } from "../i18n";
 import { loadObpStatus, obpStatus } from "../obpStore";
 import { superAgentUi } from "../productGates";
-import { compactLayout, controlHeight, layout, palette, radii, space, textStyle, touchSlop } from "../theme";
+import { compactLayout, layout, palette, space, textStyle } from "../theme";
 import { DeviceGlyph, deviceException, stateColor } from "../ui/fleet";
+import type { IconName } from "../ui/icons";
+import {
+  ModalDialog,
+  SelectDropdown,
+  pushToast,
+  type DropdownMenuItem,
+  type SelectDropdownOption,
+} from "../ui/overlays";
+import { Badge, Button, IconButton, InlineBanner, InputBox, ToggleSwitch } from "../ui/primitives";
+import { InsetGroup, InsetRow, MoreMenu, QrCodeView, StudioEmpty, StudioSection } from "../ui/studio";
 import { ObpPairingCard } from "./ObpPairingCard";
 import { UseOnPhonePanel } from "./UseOnPhonePanel";
-import { Icon, type IconName } from "../ui/icons";
-import { MOTION_DURATION, pressTransition, tactileActiveStyle } from "../ui/motion";
-import { InsetGroup, InsetRow, MoreMenu, QrCodeView, StudioEmpty, StudioSection } from "../ui/studio";
-import { ModalDialog, pushToast, type DropdownMenuItem } from "../ui/overlays";
-import { Badge, Button, IconButton, InlineBanner, InputBox, ToggleSwitch, focusRingStyle } from "../ui/primitives";
 
 type ChannelId = "telegram" | "feishu" | "weixin";
+type BannerOwner = ChannelId | "page" | "device" | "migrate" | "unbind";
+
+interface MigrateTarget {
+  channel: ChannelId;
+  fromDeviceId: string;
+  fromDeviceName: string;
+}
+
+interface UnbindTarget {
+  channel: ChannelId;
+  deviceId?: string;
+  deviceName: string;
+  force: boolean;
+}
 
 const activeChannelModal = signal<ChannelId | null>(null);
-const connectorBannerOwner = signal<ChannelId | "page" | "device">("page");
+const migrateModal = signal<MigrateTarget | null>(null);
+const migrateToDeviceId = signal<string>("");
+const unbindModal = signal<UnbindTarget | null>(null);
+const connectorBannerOwner = signal<BannerOwner>("page");
 const phoneSheetOpen = signal(false);
 
-function openChannelModal(channel: ChannelId): void {
+function channelLabel(channel: ChannelId): string {
+  if (channel === "telegram") return tr("devices.telegram");
+  if (channel === "feishu") return tr("devices.feishu");
+  return tr("devices.wechat");
+}
+
+function hostDisplayLabel(deviceName: string | undefined, isClientDevice: boolean): string {
+  if (isClientDevice) return tr("devices.thisDevice");
+  return deviceName?.trim() || tr("devices.thisDevice");
+}
+
+function openChannelModal(channel: ChannelId, preferredHostId?: string): void {
   connectorNotice.set("");
   connectorError.set("");
+  if (channel === "weixin") {
+    weixinQr.set(null);
+    weixinVerifyCode.set("");
+  }
+  const host = preferredHostId || defaultBotHostId();
+  if (host) {
+    selectedBotHostId.set(host);
+  }
   connectorBannerOwner.set(channel);
   activeChannelModal.set(channel);
 }
@@ -66,6 +116,44 @@ function closeChannelModal(): void {
   activeChannelModal.set(null);
   connectorBannerOwner.set("page");
   connectorNotice.set("");
+  connectorError.set("");
+}
+
+function openMigrateModal(channel: ChannelId, view: FleetBotChannelView): void {
+  if (!view.ownerDeviceId) return;
+  const targets = onlineBotHostCandidates().filter(c => c.deviceId !== view.ownerDeviceId);
+  connectorNotice.set("");
+  connectorError.set("");
+  connectorBannerOwner.set("migrate");
+  migrateToDeviceId.set(targets[0]?.deviceId ?? "");
+  migrateModal.set({
+    channel,
+    fromDeviceId: view.ownerDeviceId,
+    fromDeviceName: hostDisplayLabel(view.ownerDeviceName, view.ownerIsClientDevice),
+  });
+}
+
+function closeMigrateModal(): void {
+  migrateModal.set(null);
+  connectorBannerOwner.set("page");
+  connectorError.set("");
+}
+
+function openUnbindModal(channel: ChannelId, view: FleetBotChannelView, force: boolean): void {
+  connectorNotice.set("");
+  connectorError.set("");
+  connectorBannerOwner.set("unbind");
+  unbindModal.set({
+    channel,
+    deviceId: view.ownerDeviceId,
+    deviceName: hostDisplayLabel(view.ownerDeviceName, view.ownerIsClientDevice),
+    force,
+  });
+}
+
+function closeUnbindModal(): void {
+  unbindModal.set(null);
+  connectorBannerOwner.set("page");
   connectorError.set("");
 }
 
@@ -78,7 +166,7 @@ async function runPageAction(owner: "page" | "device", action: () => Promise<voi
   connectorNotice.set("");
   await action();
   const notice = connectorNotice();
-  if (notice && activeChannelModal() === null) {
+  if (notice && activeChannelModal() === null && migrateModal() === null && unbindModal() === null) {
     pushToast(localizeHostError(notice), "success");
     connectorNotice.set("");
   }
@@ -90,8 +178,8 @@ const CHANNEL_KEYWORDS: Record<ChannelId, readonly string[]> = {
   weixin: ["weixin", "wechat"],
 };
 
-/** The chat app whose bot this device runs now (the host runs one at a time), if it is one of ours. */
-function activeChannel(): ChannelId | null {
+/** Legacy fallback: the chat app whose bot this device runs on older backends without `fleet_bots`. */
+function legacyActiveChannel(): ChannelId | null {
   const connected = (connectorStatus()?.botConnected ?? "").toLowerCase();
   if (!connected) return null;
   for (const id of Object.keys(CHANNEL_KEYWORDS) as ChannelId[]) {
@@ -100,11 +188,39 @@ function activeChannel(): ChannelId | null {
   return null;
 }
 
-/** The host reports `Telegram(<chat>)`; the row already names the app, so show the chat only. */
-function connectedChat(): string {
+/** Legacy fallback: host reports `Telegram(<chat>)`; show the chat only. */
+function legacyConnectedChat(): string {
   const raw = connectorStatus()?.botConnected ?? "";
   const match = /^[^()]*\((.+)\)\s*$/.exec(raw);
   return match ? match[1] : raw;
+}
+
+function fleetChannelView(channel: ChannelId): FleetBotChannelView | null {
+  const fleet = fleetBots();
+  if (!fleet) return null;
+  return fleet.channels.find(item => item.botType === channel) ?? null;
+}
+
+function fleetChannelDetail(view: FleetBotChannelView): string {
+  const device = hostDisplayLabel(view.ownerDeviceName, view.ownerIsClientDevice);
+  switch (view.state) {
+    case "listening":
+      return tr("devices.botStateListening", { device });
+    case "awaiting_pairing":
+      return view.pairingCode
+        ? tr("devices.botStateAwaitingPairingCode", { code: view.pairingCode, device })
+        : tr("devices.botStateAwaitingPairing", { device });
+    case "stopped":
+      return tr("devices.botStateStopped", { device });
+    case "login_required":
+      return tr("devices.botStateLoginRequired", { device });
+    case "host_offline":
+      return tr("devices.botStateHostOffline", { device });
+    case "error":
+      return tr("devices.botStateError", { device });
+    default:
+      return tr("devices.noBotConnected");
+  }
 }
 
 /** A wrapping secondary line under an inset row's label. */
@@ -133,18 +249,221 @@ function DisconnectButton() {
   );
 }
 
-/** One chat app: its own state on the second line and the one action that fits it. */
+function candidateIcon(hostKind: string): IconName {
+  if (hostKind === "cli" || hostKind === "container") return "server";
+  return "laptop";
+}
+
+function candidateDescription(hostKind: string, isClientDevice: boolean): string {
+  const parts: string[] = [];
+  if (isClientDevice) parts.push(tr("devices.thisDevice"));
+  parts.push(deviceKindWord(hostKind));
+  return parts.join(" · ");
+}
+
+/**
+ * Host selector shown inside Connect modals when `fleet_bots` is active.
+ * Pre-selects the backend's recommended host; collapses to a quiet summary
+ * line when only one online device can host bots.
+ */
+function HostPickerField(props: { channel: ChannelId }) {
+  const candidates = () => onlineBotHostCandidates();
+  const options = (): SelectDropdownOption<string>[] =>
+    candidates().map(cand => ({
+      value: cand.deviceId,
+      label: cand.deviceName,
+      description: candidateDescription(cand.hostKind, cand.isClientDevice),
+      icon: candidateIcon(cand.hostKind),
+    }));
+  const singleHostName = () => {
+    const first = candidates()[0];
+    return first ? hostDisplayLabel(first.deviceName, first.isClientDevice) : "";
+  };
+
+  return (
+    <If when={fleetBots() !== null}>
+      <View style={{ width: "100%", gap: space.xs }}>
+        <If when={candidates().length === 0}>
+          <InlineBanner tone="warning" message={tr("devices.botHostNoneOnline")} />
+        </If>
+        <If when={candidates().length === 1}>
+          <Text style={textStyle("caption", { color: palette().textMuted })}>
+            {tr("devices.botHostSummary", { device: singleHostName() })}
+          </Text>
+        </If>
+        <If when={candidates().length > 1}>
+          <View style={{ gap: space.xs }}>
+            <Text style={textStyle("label", { color: palette().textSecondary })}>
+              {tr("devices.botHostLabel")}
+            </Text>
+            <SelectDropdown
+              fullWidth
+              options={options()}
+              value={selectedBotHostId() || defaultBotHostId()}
+              accessibilityLabel={`connector-host-select-${props.channel}`}
+              disabled={connectorBusy()}
+              onChange={nextId => {
+                selectedBotHostId.set(nextId);
+                if (props.channel === "weixin" && weixinQr()) {
+                  weixinQr.set(null);
+                  weixinVerifyCode.set("");
+                }
+              }}
+            />
+          </View>
+        </If>
+      </View>
+    </If>
+  );
+}
+
+function fleetChannelMenuItems(channel: ChannelId, view: FleetBotChannelView): DropdownMenuItem[] {
+  const items: DropdownMenuItem[] = [];
+  if (view.canMigrate && view.ownerDeviceId) {
+    items.push({
+      id: "migrate",
+      label: tr("devices.botActionMigrate"),
+      icon: "arrow-right",
+      disabled: connectorBusy(),
+      accessibilityLabel: `channel-migrate-${channel}`,
+      onSelect: () => openMigrateModal(channel, view),
+    });
+  }
+  if (!view.canManage && view.state === "host_offline" && onlineBotHostCandidates().length > 0) {
+    items.push({
+      id: "rebind",
+      label: tr("devices.botActionRebindElsewhere"),
+      icon: "refresh",
+      disabled: connectorBusy(),
+      accessibilityLabel: `channel-rebind-${channel}`,
+      onSelect: () => openChannelModal(channel),
+    });
+  }
+  if (view.canManage && view.ownerDeviceId) {
+    items.push({
+      id: "unbind",
+      label: tr("devices.botActionUnbind"),
+      icon: "trash",
+      danger: true,
+      disabled: connectorBusy(),
+      accessibilityLabel: `channel-unbind-${channel}`,
+      onSelect: () => openUnbindModal(channel, view, false),
+    });
+  } else if (view.canForceUnbind) {
+    items.push({
+      id: "force-unbind",
+      label: tr("devices.botActionForceUnbind"),
+      icon: "trash",
+      danger: true,
+      disabled: connectorBusy(),
+      accessibilityLabel: `channel-force-unbind-menu-${channel}`,
+      onSelect: () => openUnbindModal(channel, view, true),
+    });
+  }
+  return items;
+}
+
+/** Trailing controls for a bound channel in distributed `fleet_bots` mode. */
+function FleetChannelActions(props: { channel: ChannelId }) {
+  const v = () => fleetChannelView(props.channel);
+  const menuItems = () => {
+    const view = v();
+    return view ? fleetChannelMenuItems(props.channel, view) : [];
+  };
+
+  return (
+    <If when={v()}>
+      {view => (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
+          <If when={view().canManage && (view().state === "listening" || view().state === "awaiting_pairing")}>
+            <Button
+              label={tr("devices.botActionPause")}
+              variant="secondary"
+              size="sm"
+              accessibilityLabel={`channel-stop-${props.channel}`}
+              disabled={connectorBusy()}
+              onPress={() => {
+                const owner = view().ownerDeviceId;
+                if (owner) void runPageAction("page", () => pauseBotChannel(props.channel, owner));
+              }}
+            />
+          </If>
+          <If when={view().canManage && (view().state === "stopped" || view().state === "error")}>
+            <Button
+              label={tr("devices.botActionResume")}
+              variant="secondary"
+              size="sm"
+              accessibilityLabel={`channel-start-${props.channel}`}
+              disabled={connectorBusy()}
+              onPress={() => {
+                const owner = view().ownerDeviceId;
+                if (owner) void runPageAction("page", () => resumeBotChannel(props.channel, owner));
+              }}
+            />
+          </If>
+          <If when={view().canManage && view().state === "login_required"}>
+            <Button
+              label={tr("devices.botActionRelogin")}
+              variant="secondary"
+              size="sm"
+              accessibilityLabel={`channel-relogin-${props.channel}`}
+              disabled={connectorBusy()}
+              onPress={() => openChannelModal(props.channel, view().ownerDeviceId)}
+            />
+          </If>
+          <If when={!view().canManage && view().canForceUnbind}>
+            <Button
+              label={tr("devices.botActionForceUnbind")}
+              variant="secondary"
+              size="sm"
+              accessibilityLabel={`channel-force-unbind-${props.channel}`}
+              disabled={connectorBusy()}
+              onPress={() => openUnbindModal(props.channel, view(), true)}
+            />
+          </If>
+          <If when={menuItems().length > 0}>
+            <MoreMenu
+              accessibilityLabel={`channel-menu-${props.channel}`}
+              tooltip={tr("common.actions")}
+              minWidth={196}
+              items={menuItems()}
+            />
+          </If>
+        </View>
+      )}
+    </If>
+  );
+}
+
+/** One chat app: its own account-wide state on the second line and the right actions for it. */
 function ChannelRow(props: { first?: boolean; channel: ChannelId; icon: IconName; label: string }) {
-  const active = () => activeChannel() === props.channel;
+  const fleetView = () => fleetChannelView(props.channel);
+  const legacyActive = () => fleetBots() === null && legacyActiveChannel() === props.channel;
+
+  const detailText = () => {
+    const view = fleetView();
+    if (view) return fleetChannelDetail(view);
+    return legacyActive()
+      ? tr("devices.channelConnected", { bot: legacyConnectedChat() })
+      : tr("devices.noBotConnected");
+  };
+
+  const isBoundInFleet = () => {
+    const view = fleetView();
+    return Boolean(view && view.state !== "unconnected");
+  };
+
   return (
     <InsetRow
       first={props.first}
       icon={props.icon}
       label={props.label}
-      detail={active() ? tr("devices.channelConnected", { bot: connectedChat() }) : tr("devices.noBotConnected")}
+      detail={detailText()}
       accessibilityLabel={`channel-row-${props.channel}`}
       trailing={
-        active() ? (
+        isBoundInFleet() ? (
+          <FleetChannelActions channel={props.channel} />
+        ) : legacyActive() ? (
           <DisconnectButton />
         ) : (
           <Button
@@ -188,7 +507,11 @@ function PageError(props: { owner: "page" | "device" }) {
   return (
     <If
       when={
-        activeChannelModal() === null && connectorBannerOwner() === props.owner && connectorError()
+        activeChannelModal() === null &&
+        migrateModal() === null &&
+        unbindModal() === null &&
+        connectorBannerOwner() === props.owner &&
+        connectorError()
           ? connectorError()
           : ""
       }
@@ -201,15 +524,67 @@ function PageError(props: { owner: "page" | "device" }) {
 function ChannelsSection() {
   ensureConnectors();
 
+  const canConnectOnHost = () => fleetBots() === null || onlineBotHostCandidates().length > 0;
+
+  const migrateOptions = (): SelectDropdownOption<string>[] => {
+    const target = migrateModal();
+    if (!target) return [];
+    return onlineBotHostCandidates()
+      .filter(cand => cand.deviceId !== target.fromDeviceId)
+      .map(cand => ({
+        value: cand.deviceId,
+        label: cand.deviceName,
+        description: candidateDescription(cand.hostKind, cand.isClientDevice),
+        icon: candidateIcon(cand.hostKind),
+      }));
+  };
+
+  async function submitMigration(): Promise<void> {
+    const target = migrateModal();
+    const toId = migrateToDeviceId();
+    if (!target || !toId || connectorBusy()) return;
+    const toCand = onlineBotHostCandidates().find(c => c.deviceId === toId);
+    const toName = toCand ? hostDisplayLabel(toCand.deviceName, toCand.isClientDevice) : toId;
+    connectorBannerOwner.set("migrate");
+    const ok = await migrateBotChannel(target.channel, target.fromDeviceId, toId, toName);
+    if (ok) {
+      const notice = connectorNotice();
+      closeMigrateModal();
+      if (notice) {
+        pushToast(localizeHostError(notice), "success");
+        connectorNotice.set("");
+      }
+    }
+  }
+
+  async function confirmUnbind(): Promise<void> {
+    const target = unbindModal();
+    if (!target || connectorBusy()) return;
+    connectorBannerOwner.set("unbind");
+    const ok = target.force || !target.deviceId
+      ? await forceUnbindBotChannel(target.channel)
+      : await unbindBotChannel(target.channel, target.deviceId);
+    if (ok) {
+      const notice = connectorNotice();
+      closeUnbindModal();
+      if (notice) {
+        pushToast(localizeHostError(notice), "success");
+        connectorNotice.set("");
+      }
+    }
+  }
+
   return (
     <StudioSection
       title={tr("devices.chatAppsTitle")}
       accessibilityLabel="channels-section"
       footnote={
         connectorsSupported() === true
-          ? connectorStatus()?.remoteControlAllowed === false
-            ? tr("devices.chatAppsPaused")
-            : tr("devices.channelsSubtitle")
+          ? fleetBots() !== null
+            ? tr("devices.fleetBotsFootnote")
+            : connectorStatus()?.remoteControlAllowed === false
+              ? tr("devices.chatAppsPaused")
+              : tr("devices.channelsSubtitle")
           : undefined
       }
       trailing={
@@ -235,40 +610,23 @@ function ChannelsSection() {
             <ChannelRow first channel="telegram" icon="message-circle" label={tr("devices.telegram")} />
             <ChannelRow channel="feishu" icon="globe" label={tr("devices.feishu")} />
             <ChannelRow channel="weixin" icon="smartphone" label={tr("devices.wechat")} />
-            {/* A bot of a kind this build does not list still shows, and can still be stopped. */}
-            <If when={connectorStatus()?.botConnected && activeChannel() === null ? connectorStatus()!.botConnected! : ""}>
+            {/* Legacy fallback: a bot of a kind this build does not list still shows and can be stopped. */}
+            <If
+              when={
+                fleetBots() === null && connectorStatus()?.botConnected && legacyActiveChannel() === null
+                  ? connectorStatus()!.botConnected!
+                  : ""
+              }
+            >
               {name => (
                 <InsetRow
                   icon="message-circle"
                   label={name()}
-                  detail={tr("devices.channelConnected", { bot: connectedChat() })}
+                  detail={tr("devices.channelConnected", { bot: legacyConnectedChat() })}
                   trailing={<DisconnectButton />}
                 />
               )}
             </If>
-          </InsetGroup>
-          <InsetGroup accessibilityLabel="channels-options">
-            <InsetRow
-              first
-              label={tr("devices.verboseBotMode")}
-              below={
-                <RowNote
-                  text={
-                    connectorStatus()?.botConnected
-                      ? tr("devices.verboseBotModeHint")
-                      : tr("devices.verboseBotModeNeedsBot")
-                  }
-                />
-              }
-              trailing={
-                <ToggleSwitch
-                  value={botVerboseMode()}
-                  accessibilityLabel="connector-bot-verbose"
-                  disabled={connectorBusy() || !connectorStatus()?.botConnected}
-                  onChange={next => void runPageAction("page", () => setBotVerboseConnectorMode(next))}
-                />
-              }
-            />
           </InsetGroup>
         </If>
       </View>
@@ -282,7 +640,7 @@ function ChannelsSection() {
         accessibilityLabel="connector-modal-telegram"
         onClose={closeChannelModal}
         onSubmit={() => {
-          if (connectorBusy()) return;
+          if (connectorBusy() || !canConnectOnHost()) return;
           connectorBannerOwner.set("telegram");
           void saveAndConnectTelegram();
         }}
@@ -299,7 +657,7 @@ function ChannelsSection() {
               variant="primary"
               size="md"
               accessibilityLabel="connector-telegram-connect"
-              disabled={connectorBusy()}
+              disabled={connectorBusy() || !canConnectOnHost()}
               onPress={() => {
                 connectorBannerOwner.set("telegram");
                 void saveAndConnectTelegram();
@@ -309,6 +667,7 @@ function ChannelsSection() {
         }
       >
         <View style={{ gap: space.md }}>
+          <HostPickerField channel="telegram" />
           <InputBox
             label={tr("devices.botToken")}
             leadingIcon="key"
@@ -337,7 +696,7 @@ function ChannelsSection() {
         accessibilityLabel="connector-modal-feishu"
         onClose={closeChannelModal}
         onSubmit={() => {
-          if (connectorBusy()) return;
+          if (connectorBusy() || !canConnectOnHost()) return;
           connectorBannerOwner.set("feishu");
           void saveAndConnectFeishu();
         }}
@@ -354,7 +713,7 @@ function ChannelsSection() {
               variant="primary"
               size="md"
               accessibilityLabel="connector-feishu-connect"
-              disabled={connectorBusy()}
+              disabled={connectorBusy() || !canConnectOnHost()}
               onPress={() => {
                 connectorBannerOwner.set("feishu");
                 void saveAndConnectFeishu();
@@ -364,6 +723,7 @@ function ChannelsSection() {
         }
       >
         <View style={{ gap: space.md }}>
+          <HostPickerField channel="feishu" />
           <InputBox
             label={tr("devices.appId")}
             monospace
@@ -416,7 +776,7 @@ function ChannelsSection() {
                         leadingIcon="refresh"
                         accessibilityLabel="connector-weixin-qr-start"
                         loading={qr().status === "error" && connectorBusy()}
-                        disabled={connectorBusy()}
+                        disabled={connectorBusy() || !canConnectOnHost()}
                         onPress={() => {
                           connectorBannerOwner.set("weixin");
                           void startWeixinQr();
@@ -452,6 +812,7 @@ function ChannelsSection() {
         }
       >
         <View style={{ alignItems: "center", gap: space.lg, minWidth: 0, paddingVertical: space.xs }}>
+          <HostPickerField channel="weixin" />
           <If
             when={weixinQr()}
             else={
@@ -462,7 +823,7 @@ function ChannelsSection() {
                 leadingIcon="smartphone"
                 accessibilityLabel="connector-weixin-qr-start"
                 loading={connectorBusy()}
-                disabled={connectorBusy()}
+                disabled={connectorBusy() || !canConnectOnHost()}
                 onPress={() => {
                   connectorBannerOwner.set("weixin");
                   void startWeixinQr();
@@ -474,7 +835,7 @@ function ChannelsSection() {
               <View style={{ width: "100%", alignItems: "center", gap: space.md, minWidth: 0 }}>
                 <If
                   when={
-                    qr().status === "wait" &&
+                    (qr().status === "wait" || qr().status === "expired") &&
                     qr().qrImageUrl &&
                     !/^data:image\//i.test(qr().qrImageUrl) &&
                     !/\.(png|jpe?g|gif|webp|svg)(\?|#|$)/i.test(qr().qrImageUrl)
@@ -489,6 +850,11 @@ function ChannelsSection() {
                       accessibilityLabel="connector-weixin-qr"
                     />
                   )}
+                </If>
+                <If when={qr().status === "expired" && qr().message}>
+                  <Text style={{ ...textStyle("caption", { color: palette().textMuted }), textAlign: "center" }}>
+                    {localizeHostError(qr().message)}
+                  </Text>
                 </If>
                 <If when={qr().status === "scanned"}>
                   <Text style={{ ...textStyle("label", { color: palette().textSecondary }), textAlign: "center" }}>
@@ -532,7 +898,14 @@ function ChannelsSection() {
                 </If>
                 <If when={qr().status === "confirmed"}>
                   <View style={{ width: "100%" }}>
-                    <InlineBanner tone="success" message={tr("devices.store.weixinConnected")} />
+                    <InlineBanner
+                      tone="success"
+                      message={
+                        qr().pairingCode
+                          ? tr("devices.botPairingCodeNotice", { code: qr().pairingCode! })
+                          : tr("devices.store.weixinConnected")
+                      }
+                    />
                   </View>
                 </If>
                 <If when={qr().status === "error" && qr().message}>
@@ -551,6 +924,118 @@ function ChannelsSection() {
             )}
           </If>
         </View>
+      </ModalDialog>
+
+      {/* Migrate Host Modal */}
+      <ModalDialog
+        open={migrateModal() !== null}
+        title={migrateModal() ? tr("devices.botMigrateTitle", { channel: channelLabel(migrateModal()!.channel) }) : ""}
+        size="sm"
+        accessibilityLabel="connector-modal-migrate"
+        onClose={closeMigrateModal}
+        footer={
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: space.sm, flex: 1 }}>
+            <Button
+              label={tr("common.cancel")}
+              variant="secondary"
+              size="md"
+              disabled={connectorBusy()}
+              onPress={closeMigrateModal}
+            />
+            <Button
+              label={tr("devices.botMigrateSubmit")}
+              variant="primary"
+              size="md"
+              accessibilityLabel="connector-migrate-confirm"
+              loading={connectorBusy()}
+              disabled={connectorBusy() || !migrateToDeviceId()}
+              onPress={() => void submitMigration()}
+            />
+          </View>
+        }
+      >
+        <If when={migrateModal()}>
+          {target => (
+            <View style={{ gap: space.md }}>
+              <Text style={textStyle("caption", { color: palette().textMuted })}>
+                {tr("devices.botMigrateCurrentHost", { device: target().fromDeviceName })}
+              </Text>
+              <View style={{ gap: space.xs }}>
+                <Text style={textStyle("label", { color: palette().textSecondary })}>
+                  {tr("devices.botMigrateTargetLabel")}
+                </Text>
+                <SelectDropdown
+                  fullWidth
+                  options={migrateOptions()}
+                  value={migrateToDeviceId()}
+                  accessibilityLabel="connector-migrate-target"
+                  disabled={connectorBusy()}
+                  onChange={next => migrateToDeviceId.set(next)}
+                />
+              </View>
+              <Text style={textStyle("caption", { color: palette().textMuted })}>
+                {tr("devices.botMigrateNote")}
+              </Text>
+              <If when={connectorBannerOwner() === "migrate" && connectorError() ? connectorError() : ""}>
+                {err => <InlineBanner tone="danger" message={localizeHostError(err())} />}
+              </If>
+            </View>
+          )}
+        </If>
+      </ModalDialog>
+
+      {/* Unbind / Force-Unbind Confirmation Modal */}
+      <ModalDialog
+        open={unbindModal() !== null}
+        title={
+          unbindModal()
+            ? unbindModal()!.force
+              ? tr("devices.botForceUnbindTitle", { channel: channelLabel(unbindModal()!.channel) })
+              : tr("devices.botUnbindTitle", { channel: channelLabel(unbindModal()!.channel) })
+            : ""
+        }
+        size="sm"
+        accessibilityLabel="connector-modal-unbind"
+        onClose={closeUnbindModal}
+        footer={
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: space.sm, flex: 1 }}>
+            <Button
+              label={tr("common.cancel")}
+              variant="secondary"
+              size="md"
+              disabled={connectorBusy()}
+              onPress={closeUnbindModal}
+            />
+            <Button
+              label={
+                unbindModal()?.force
+                  ? tr("devices.botActionForceUnbind")
+                  : tr("devices.botActionUnbind")
+              }
+              variant="danger"
+              size="md"
+              accessibilityLabel="connector-unbind-confirm"
+              loading={connectorBusy()}
+              disabled={connectorBusy()}
+              onPress={() => void confirmUnbind()}
+            />
+          </View>
+        }
+      >
+        <If when={unbindModal()}>
+          {target => (
+            <View style={{ gap: space.md }}>
+              <Text style={textStyle("body", { color: palette().textSecondary })}>
+                {target().force
+                  ? tr("devices.botForceUnbindBody", { device: target().deviceName })
+                  : tr("devices.botUnbindBody", { device: target().deviceName })}
+              </Text>
+              <If when={connectorBannerOwner() === "unbind" && connectorError() ? connectorError() : ""}>
+                {err => <InlineBanner tone="danger" message={localizeHostError(err())} />}
+              </If>
+            </View>
+          )}
+        </If>
       </ModalDialog>
     </StudioSection>
   );

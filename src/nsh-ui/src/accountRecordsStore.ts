@@ -15,6 +15,7 @@
 import { signal } from "nsh";
 import { invokeCommand, listenEvent } from "./bridge";
 import { loadCompanionPets, loadCompanionSettings } from "./companionStore";
+import { refreshFleetBots } from "./connectorsStore";
 import { tr } from "./i18n";
 import { loadMcpDocument, refreshMcpServers } from "./mcpStore";
 import { loadQuickActions } from "./quickActionStore";
@@ -132,6 +133,7 @@ const RELOADERS: Record<string, () => void> = {
   },
   "ssh.profiles": () => void loadSavedConnections(),
   routines: () => void loadRoutines(),
+  bots: () => void refreshFleetBots(),
 };
 
 let initialized = false;

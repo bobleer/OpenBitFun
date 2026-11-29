@@ -553,8 +553,8 @@ test("devices scene configures Telegram/Feishu bots and starts WeChat QR via mod
   await app.press("Devices and chat apps");
   await app.waitFor("label:channels-section");
   await app.waitFor("Not connected");
-  // Detailed replies are a chat-app setting: without a connected bot they say what they need.
-  expect(app.shows("text:Available once a chat app is connected.")).toBe(true);
+  // The legacy verbose/concise reply-mode toggle has been removed; bots stream completed text segments automatically.
+  expect(app.shows("connector-bot-verbose")).toBe(false);
 
   // Open Telegram channel modal, configure & start, then close modal.
   await app.press("channel-toggle-telegram");
@@ -618,11 +618,8 @@ test("devices scene configures Telegram/Feishu bots and starts WeChat QR via mod
   await app.waitUntil(() => backend.allowedWrites.length === 1);
   expect(backend.allowedWrites).toEqual([false]);
 
-  // Detailed replies toggle (a bot is connected now); its confirmation is a toast.
-  expect(app.shows("text:Besides the answer, bots also send a short summary of the agent's thinking.")).toBe(true);
-  await app.press("connector-bot-verbose");
-  await app.waitUntil(() => backend.verboseWrites.length === 1);
-  expect(backend.verboseWrites).toEqual([true]);
+  // The verbose/concise toggle stays removed even after connecting a chat app.
+  expect(app.shows("connector-bot-verbose")).toBe(false);
 
   // The 1.x mobile web relay is retired in 2.0, and the OBP paired-client card stays hidden when no paired clients exist.
   expect(app.shows("channel-toggle-relay")).toBe(false);
@@ -659,6 +656,266 @@ test("chat app modal errors stay scoped to the modal that caused them", async ()
   await app.press("channel-toggle-weixin");
   await app.waitFor("connector-weixin-qr-start");
   expect(app.shows("text:feishu credentials rejected")).toBe(false);
+});
+
+test("distributed fleet_bots view shows cross-device hosts, binds with host picker, pauses, migrates, and force-unbinds offline hosts", async () => {
+  const backend = createWorkbenchBackend({}, true);
+  const baseInvoke = backend.handlers["openbitfun.invoke"];
+
+  type MockBotChannel = {
+    botType: string;
+    state: string;
+    source: string;
+    ownerDeviceId?: string;
+    ownerDeviceName?: string;
+    ownerHostKind?: string;
+    ownerOnline: boolean;
+    ownerIsClientDevice: boolean;
+    ownerSupportsBotsV1: boolean;
+    configured: boolean;
+    paired: boolean;
+    enabled: boolean;
+    listenerRunning: boolean;
+    loginRequired: boolean;
+    pairingCode?: string;
+    canManage: boolean;
+    canMigrate: boolean;
+    canForceUnbind: boolean;
+  };
+
+  let channels: MockBotChannel[] = [
+    {
+      botType: "telegram",
+      state: "unconnected",
+      source: "none",
+      ownerOnline: false,
+      ownerIsClientDevice: false,
+      ownerSupportsBotsV1: false,
+      configured: false,
+      paired: false,
+      enabled: false,
+      listenerRunning: false,
+      loginRequired: false,
+      canManage: false,
+      canMigrate: false,
+      canForceUnbind: false,
+    },
+    {
+      botType: "feishu",
+      state: "host_offline",
+      source: "replica",
+      ownerDeviceId: "old-box",
+      ownerDeviceName: "OldBox",
+      ownerHostKind: "cli",
+      ownerOnline: false,
+      ownerIsClientDevice: false,
+      ownerSupportsBotsV1: false,
+      configured: true,
+      paired: true,
+      enabled: true,
+      listenerRunning: false,
+      loginRequired: false,
+      canManage: false,
+      canMigrate: false,
+      canForceUnbind: true,
+    },
+    {
+      botType: "weixin",
+      state: "listening",
+      source: "live",
+      ownerDeviceId: "ubuntu",
+      ownerDeviceName: "Ubuntu",
+      ownerHostKind: "cli",
+      ownerOnline: true,
+      ownerIsClientDevice: false,
+      ownerSupportsBotsV1: true,
+      configured: true,
+      paired: true,
+      enabled: true,
+      listenerRunning: true,
+      loginRequired: false,
+      canManage: true,
+      canMigrate: true,
+      canForceUnbind: false,
+    },
+  ];
+  let fleetVerbose = false;
+  const botCalls: Array<{ action: string; target?: string; req?: Record<string, unknown> }> = [];
+
+  backend.handlers["openbitfun.invoke"] = (data: unknown) => {
+    const rawArgs = (data ?? {}) as { action?: string; request?: Record<string, unknown> };
+    let action = rawArgs.action ?? "";
+    let req = (rawArgs.request ?? {}) as Record<string, unknown>;
+    let target: string | undefined;
+    if (action === "fleet_call" && typeof req.command === "string") {
+      target = typeof req.target === "string" ? req.target : undefined;
+      action = req.command;
+      const innerArgs = (req.args ?? {}) as Record<string, unknown>;
+      req = ((innerArgs.request ?? innerArgs) ?? {}) as Record<string, unknown>;
+    }
+    if (action === "fleet_bots") {
+      return {
+        ok: true,
+        value: {
+          revision: 7,
+          channels,
+          hostCandidates: [
+            {
+              deviceId: "ubuntu",
+              deviceName: "Ubuntu",
+              hostKind: "cli",
+              state: "online",
+              isClientDevice: false,
+              supportsBotsV1: true,
+              hostedChannels: ["weixin"],
+            },
+            {
+              deviceId: "mac",
+              deviceName: "MacBookPro",
+              hostKind: "desktop",
+              state: "online",
+              isClientDevice: true,
+              supportsBotsV1: true,
+              hostedChannels: [],
+            },
+          ],
+          botVerboseMode: fleetVerbose,
+          anyConnected: channels.some(ch => ch.state !== "unconnected"),
+          legacyUnreportedDevices: [],
+        },
+        transport: "dev",
+      };
+    }
+    if (action === "bot_channel_connect") {
+      botCalls.push({ action, target, req });
+      channels = channels.map(ch =>
+        ch.botType === "telegram"
+          ? {
+              ...ch,
+              state: "awaiting_pairing",
+              source: "live",
+              ownerDeviceId: "ubuntu",
+              ownerDeviceName: "Ubuntu",
+              ownerHostKind: "cli",
+              ownerOnline: true,
+              ownerIsClientDevice: false,
+              ownerSupportsBotsV1: true,
+              configured: true,
+              enabled: true,
+              listenerRunning: true,
+              pairingCode: "654321",
+              canManage: true,
+              canMigrate: true,
+            }
+          : ch,
+      );
+      return {
+        ok: true,
+        value: { botType: "telegram", pairingCode: "654321", channel: channels[0] },
+        transport: "dev",
+      };
+    }
+    if (action === "bot_channel_stop") {
+      botCalls.push({ action, target, req });
+      const bt = String(req.botType ?? "");
+      channels = channels.map(ch =>
+        ch.botType === bt ? { ...ch, state: "stopped", enabled: false, listenerRunning: false } : ch,
+      );
+      return { ok: true, value: channels.find(c => c.botType === bt), transport: "dev" };
+    }
+    if (action === "fleet_bot_migrate") {
+      botCalls.push({ action, req });
+      const bt = String(req.botType ?? "");
+      channels = channels.map(ch =>
+        ch.botType === bt
+          ? {
+              ...ch,
+              state: "listening",
+              ownerDeviceId: "mac",
+              ownerDeviceName: "MacBookPro",
+              ownerHostKind: "desktop",
+              ownerIsClientDevice: true,
+              enabled: true,
+              listenerRunning: true,
+            }
+          : ch,
+      );
+      return {
+        ok: true,
+        value: { botType: bt, fromDeviceId: "ubuntu", toDeviceId: "mac", state: "listening" },
+        transport: "dev",
+      };
+    }
+    if (action === "fleet_bot_force_unbind") {
+      botCalls.push({ action, req });
+      const bt = String(req.botType ?? "");
+      channels = channels.map(ch =>
+        ch.botType === bt
+          ? {
+              ...ch,
+              state: "unconnected",
+              source: "none",
+              ownerDeviceId: undefined,
+              ownerDeviceName: undefined,
+              configured: false,
+              paired: false,
+              enabled: false,
+              listenerRunning: false,
+              canManage: false,
+              canMigrate: false,
+              canForceUnbind: false,
+            }
+          : ch,
+      );
+      return { ok: true, value: { botType: bt, unboundLive: false, replicaRevoked: true }, transport: "dev" };
+    }
+    if (action === "fleet_bot_set_verbose") {
+      botCalls.push({ action, req });
+      fleetVerbose = Boolean(req.verbose);
+      return { ok: true, value: { verbose: fleetVerbose, updatedDeviceIds: ["ubuntu", "mac"] }, transport: "dev" };
+    }
+    return baseInvoke(data);
+  };
+
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await app.press("Settings");
+  await app.press("Devices and chat apps");
+  await app.waitFor("Listening · On Ubuntu");
+  expect(app.shows("text:On OldBox · Offline")).toBe(true);
+  expect(app.shows("text:Not connected")).toBe(true);
+
+  // Connect Telegram while WeChat stays active on Ubuntu (multiple channels coexist).
+  await app.press("channel-toggle-telegram");
+  await app.waitFor("connector-host-select-telegram");
+  await app.type("connector-telegram-token", "tg-dist-token");
+  await app.press("connector-telegram-connect");
+  await app.waitFor("remote-disclaimer-agree");
+  await app.press("remote-disclaimer-agree");
+  await app.waitFor("Listener started. Send pairing code 654321 to your bot to finish linking.");
+  await app.press("text:Done");
+  await app.waitFor("Awaiting pairing (code 654321) · On Ubuntu");
+
+  // Pause WeChat running on Ubuntu.
+  await app.press("channel-stop-weixin");
+  await app.waitFor("Paused · On Ubuntu");
+
+  // Migrate WeChat from Ubuntu to MacBookPro via the row's overflow menu.
+  await app.press("channel-menu-weixin");
+  await app.press("channel-migrate-weixin");
+  await app.waitFor("connector-migrate-confirm");
+  await app.press("connector-migrate-confirm");
+  await app.waitFor("Listening · On This device");
+  expect(botCalls.some(c => c.action === "fleet_bot_migrate" && c.req?.fromDeviceId === "ubuntu" && c.req?.toDeviceId === "mac")).toBe(true);
+
+  // Force-unbind Feishu whose host OldBox is offline.
+  await app.press("channel-force-unbind-feishu");
+  await app.waitFor("connector-unbind-confirm");
+  await app.press("connector-unbind-confirm");
+  await app.waitFor("channel-toggle-feishu");
+  expect(botCalls.some(c => c.action === "fleet_bot_force_unbind" && c.req?.botType === "feishu")).toBe(true);
+
+  // The verbose/concise reply-mode toggle is no longer shown.
+  expect(app.shows("connector-bot-verbose")).toBe(false);
 });
 
 
