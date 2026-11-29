@@ -1360,13 +1360,12 @@ function ToolToggle(props: {
   id: ToolPaneId;
   icon: IconName;
   label: string;
-  labelPrefix?: string;
   onBeforeToggle?: () => void;
 }) {
   return (
     <View
       role="button"
-      accessibilityLabel={`${props.labelPrefix ?? ""}session-tool-${props.id}`}
+      accessibilityLabel={`session-tool-${props.id}`}
       accessibilityState={{ selected: toolActive(props.id) }}
       tooltip={compactLayout() ? undefined : <TooltipBubble text={props.label} />}
       onPress={() => {
@@ -1532,7 +1531,6 @@ function SessionHeaderBar(props: {
   statusState?: () => MarkState | null;
   statusLabelPrefix?: string;
   showTools?: () => boolean;
-  toolLabelPrefix?: string;
   onToolPress?: () => void;
   focusAccessibilityLabel?: string | (() => string | undefined);
   focusIndicatorTestID?: string;
@@ -1675,7 +1673,6 @@ function SessionHeaderBar(props: {
                   id={tool().id}
                   icon={tool().icon}
                   label={tr(tool().label)}
-                  labelPrefix={props.toolLabelPrefix}
                   onBeforeToggle={props.onToolPress}
                 />
               )}
@@ -11099,9 +11096,7 @@ function SecondaryHeader() {
       }
       statusState={secondaryHeaderState}
       statusLabelPrefix="secondary-session-status-"
-      showTools={() => !compactLayout() && !sessionsCompact()}
-      toolLabelPrefix="secondary-"
-      onToolPress={() => focusPane(1)}
+      // AuxPane is scoped to the primary (left) session, so only the primary header shows tool toggles.
       actions={
         <>
           <View ref={el => menuAnchor.set(el)} style={{ flexShrink: 0 }}>
