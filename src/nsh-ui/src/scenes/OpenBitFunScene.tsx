@@ -14,6 +14,7 @@
 import { Scroll, Text, View, cleanup, computed, openUrl, signal, untracked, type ScrollRef, type ViewRef } from "nsh";
 import { TextView } from "nsh/base";
 import { contentWidth } from "../contentWidthStore";
+import { createTranscriptScrollController } from "../transcriptScroll";
 import { FLEET_ENTRY_LOST, fleetErrorKind } from "../fleetTypes";
 import { localizeHostError, tr } from "../i18n";
 import {
@@ -617,23 +618,21 @@ function ConversationHeader() {
 
 function Thread(props: { height: number }) {
   let scrollRef: ScrollRef | undefined;
-  const following = signal(true);
-  const distanceFromEnd = signal(0);
+  let lastContentHeight = 0;
+  const threadScroll = createTranscriptScrollController();
   const offsets = new Map<string, number>();
   let citeTimer: ReturnType<typeof setTimeout> | null = null;
   cleanup(() => {
+    threadScroll.dispose();
     if (citeTimer) {
       clearTimeout(citeTimer);
       citeTimer = null;
     }
   });
-  const stick = () => {
-    if (following()) scrollRef?.scrollToEnd({ animated: false });
-  };
   const cite = (jobId: string) => {
     const y = offsets.get(jobId);
     if (typeof y === "number") {
-      following.set(false);
+      threadScroll.detachForNavigation(500);
       scrollRef?.scrollTo({ y: Math.max(0, y - space.xxl), animated: true });
     }
     citedJobId.set(jobId);
@@ -648,20 +647,32 @@ function Thread(props: { height: number }) {
       <View style={{ flex: 1, minHeight: 0, position: "relative" }}>
         <Scroll
           smoothWheel
-          ref={scrollRef}
+          ref={el => {
+            scrollRef = el;
+            threadScroll.attach(el);
+          }}
           testID="sa-thread"
           style={{ flex: 1, minHeight: 0 }}
           contentStyle={{ alignItems: "center", paddingHorizontal: gutter(), paddingTop: space.xxl, paddingBottom: space.lg }}
-          onLayout={() => stick()}
-          onScroll={event => {
-            const distance = Math.max(0, event.contentSize.height - event.size.height - event.offset.y);
-            distanceFromEnd.set(distance);
-            following.set(distance < space.xxl);
-          }}
+          onLayout={() => threadScroll.notifyContentChanged({ immediate: false })}
+          onWheel={threadScroll.handleWheel}
+          onScrollDragStart={threadScroll.handleScrollDragStart}
+          onScrollDragEnd={threadScroll.handleScrollDragEnd}
+          onMomentumStart={threadScroll.handleMomentumStart}
+          onMomentumEnd={threadScroll.handleMomentumEnd}
+          onScroll={threadScroll.handleScroll}
         >
           <View
             style={{ width: "100%", maxWidth: contentWidth() }}
-            onLayout={() => stick()}
+            onLayout={event => {
+              const nextH = event.bounds.size.height;
+              if (lastContentHeight > 0 && nextH > lastContentHeight + 0.5) {
+                threadScroll.handleTailResize(nextH - lastContentHeight);
+              } else {
+                threadScroll.notifyContentChanged({ immediate: false });
+              }
+              lastContentHeight = nextH;
+            }}
           >
             <Each of={settledThreadItems()} key={item => item.key}>
               {item => (
@@ -723,7 +734,7 @@ function Thread(props: { height: number }) {
             </If>
           </View>
         </Scroll>
-        <If when={distanceFromEnd() > JUMP_THRESHOLD}>
+        <If when={!threadScroll.following() || threadScroll.distanceFromEnd() > JUMP_THRESHOLD}>
           <View
             style={{ position: "absolute", left: 0, right: 0, bottom: space.md, alignItems: "center", pointerEvents: "box-none" }}
           >
@@ -731,10 +742,7 @@ function Thread(props: { height: number }) {
               role="button"
               accessibilityLabel={tr("session.jumpLatest")}
               tooltip={tr("session.jumpLatest")}
-              onPress={() => {
-                following.set(true);
-                scrollRef?.scrollToEnd({ animated: true });
-              }}
+              onPress={() => threadScroll.jumpToEnd({ animated: true })}
               style={{
                 width: compactLayout() ? layout.touchTarget : controlHeight.md,
                 height: compactLayout() ? layout.touchTarget : controlHeight.md,

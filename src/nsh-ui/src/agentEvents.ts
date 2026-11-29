@@ -34,6 +34,16 @@ import {
 import { admitRuntimeEvent } from "./runtimeEventReplay";
 import { applyToolEvent, type LiveRoundMeta, type LiveToolItem } from "./liveToolEvents";
 export { liveToolToCallView, type LiveToolItem } from "./liveToolEvents";
+import {
+  ANSWER_PACER_PROFILE,
+  THINKING_PACER_PROFILE,
+  createStreamPacerState,
+  notePacerAppended,
+  notePacerSyncedToTarget,
+  resetStreamPacerState,
+  stepStreamPacer,
+  type StreamPacerState,
+} from "./streamPacer";
 import type { RunningTurnSnapshot } from "./api";
 import { backendConnection, listenEvent, windowShellId } from "./bridge";
 import { forgetComposerDraft } from "./composerDraftStore";
@@ -126,10 +136,8 @@ interface RoundStreamChannel {
   revealed: number;
   /** Plain mirror of `displayed()` for O(1) untracked reads inside `agentEvents`. */
   displayedText: string;
-  /** Fractional character carry across animation frames. */
-  carry: number;
-  /** Smoothed reveal rate (chars/sec) for surge-free liquid token pacing. */
-  velocity: number;
+  /** Visual-unit smooth pacing state for this channel. */
+  pacer: StreamPacerState;
   /** UTF-16 offset of the latest tool boundary in this round, for coarse trailing-text checks. */
   tailOffset: number;
   /** Reactive displayed text signal bound by UI views. */
@@ -146,37 +154,14 @@ interface RoundStreamEntry {
   readonly thinking: RoundStreamChannel;
 }
 
-interface GraphemeSegment {
-  index: number;
-  segment: string;
-}
-
-interface GraphemeSegmenter {
-  segment(text: string): Iterable<GraphemeSegment>;
-}
-
-type GraphemeSegmenterCtor = new (
-  locale?: string | string[],
-  options?: { granularity: "grapheme" },
-) => GraphemeSegmenter;
-
-/** Adaptive smooth-drain tuning constants (60Hz / 120Hz display aligned). */
+/** Smooth-drain scheduler timing constants. */
 const FRAME_BUDGET_MS = 16.67;
-const MAX_FRAME_DT_MS = 64;
+const MAX_FRAME_DT_MS = 32;
 const DRAIN_SAFETY_FALLBACK_MS = 48;
-
-const TEXT_BASE_CHARS_PER_SEC = 96;
-const TEXT_ACCEL_PER_BACKLOG = 3.2;
-const TEXT_MAX_CHARS_PER_SEC = 2200;
-
-const THINKING_BASE_CHARS_PER_SEC = 160;
-const THINKING_ACCEL_PER_BACKLOG = 4.2;
-const THINKING_MAX_CHARS_PER_SEC = 2600;
-
-const RATE_SMOOTHING_TAU_MS = 90;
-const NORMAL_BACKLOG_THRESHOLD = 260;
-const NORMAL_MAX_CHARS_PER_FRAME = 20;
-const HEAVY_MAX_CHARS_PER_FRAME = 96;
+/** Minimum gap (ms) since last reveal commit before an incoming chunk steps immediately on its arrival frame. */
+const IMMEDIATE_STEP_MIN_GAP_MS = 10;
+/** Backlog ceiling (UTF-16 chars) that glides out smoothly at round/turn completion instead of snapping. */
+const SMOOTH_FINISH_MAX_BACKLOG = 360;
 
 /** Structured live rounds & tools for the active session's in-flight/settling turn. */
 export const liveTurn = signal<LiveTurnState | null>(null);
@@ -251,112 +236,13 @@ let secondaryRoundOrder: string[] = [];
 let drainRafId: number | null = null;
 let drainFallbackTimerId: ReturnType<typeof setTimeout> | null = null;
 let lastDrainFrameMs: number | null = null;
+let lastDrainCommitMs = 0;
 let smoothingOverride: boolean | null = null;
-let cachedSegmenter: GraphemeSegmenter | null | undefined;
 
 function nowTimestampMs(): number {
   return typeof performance !== "undefined" && typeof performance.now === "function"
     ? performance.now()
     : Date.now();
-}
-
-function getGraphemeSegmenter(): GraphemeSegmenter | null {
-  if (cachedSegmenter !== undefined) return cachedSegmenter;
-  try {
-    const Ctor = (Intl as typeof Intl & { Segmenter?: GraphemeSegmenterCtor }).Segmenter;
-    cachedSegmenter = Ctor ? new Ctor(undefined, { granularity: "grapheme" }) : null;
-  } catch {
-    cachedSegmenter = null;
-  }
-  return cachedSegmenter;
-}
-
-/**
- * Snaps a UTF-16 reveal offset forward to a safe grapheme and Markdown
- * micro-token boundary in O(step) time so streaming never splits an emoji,
- * surrogate pair, escape sequence, or fenced code opener mid-frame.
- */
-function safeStreamingRevealEnd(
-  target: string,
-  requestedEnd: number,
-  knownBoundary: number,
-): number {
-  const len = target.length;
-  if (knownBoundary >= len) return len;
-  const clamped = Math.max(knownBoundary + 1, Math.min(len, Math.floor(requestedEnd)));
-  if (clamped >= len) return len;
-
-  let end = snapGraphemeEnd(target, clamped, knownBoundary);
-  if (end >= len) return len;
-
-  const lastChar = target.charCodeAt(end - 1);
-  // Keep fenced code openers (```lang\n) atomic to prevent inline-code flicker.
-  if (lastChar === 96 /* ` */ && target.charCodeAt(end) === 96) {
-    let ticks = 1;
-    while (end < len && target.charCodeAt(end) === 96 && ticks < 3) {
-      end += 1;
-      ticks += 1;
-    }
-    if (ticks >= 3) {
-      const nlIdx = target.indexOf("\n", end);
-      if (nlIdx !== -1 && nlIdx - end <= 24) {
-        end = nlIdx + 1;
-      }
-    }
-  } else if (lastChar === 92 /* \ */) {
-    end = snapGraphemeEnd(target, Math.min(len, end + 1), knownBoundary);
-  } else if (
-    (lastChar === 42 /* * */ || lastChar === 95 /* _ */ || lastChar === 126 /* ~ */) &&
-    target.charCodeAt(end) === lastChar
-  ) {
-    end = Math.min(len, end + 1);
-  }
-
-  return Math.max(knownBoundary + 1, Math.min(len, end));
-}
-
-function snapGraphemeEnd(target: string, requestedEnd: number, knownBoundary: number): number {
-  const len = target.length;
-  if (requestedEnd >= len) return len;
-  const segmenter = getGraphemeSegmenter();
-  if (segmenter) {
-    // Slice only a tiny lookahead window rather than the entire remaining string.
-    const windowEnd = Math.min(len, requestedEnd + 32);
-    const slice = target.slice(knownBoundary, windowEnd);
-    const localTarget = requestedEnd - knownBoundary;
-    for (const part of segmenter.segment(slice)) {
-      const partEnd = part.index + part.segment.length;
-      if (partEnd >= localTarget) {
-        return Math.min(len, knownBoundary + partEnd);
-      }
-    }
-    return Math.min(len, windowEnd);
-  }
-
-  // O(1) surrogate-pair / variation-selector / ZWJ safe fallback.
-  let end = requestedEnd;
-  const prev = target.charCodeAt(end - 1);
-  if (prev >= 0xd800 && prev <= 0xdbff && end < len) {
-    end += 1;
-  }
-  while (end < len) {
-    const next = target.charCodeAt(end);
-    if (next === 0x200d) {
-      // Zero-width joiner binds the following code point into the same cluster.
-      end += 1;
-      if (end < len) {
-        const joined = target.charCodeAt(end);
-        end += joined >= 0xd800 && joined <= 0xdbff && end + 1 < len ? 2 : 1;
-      }
-      continue;
-    }
-    if ((next >= 0xfe00 && next <= 0xfe0f) || (next >= 0x0300 && next <= 0x036f)) {
-      end += 1;
-      continue;
-    }
-    break;
-  }
-  return Math.min(len, end);
 }
 
 function isHeadlessTestHost(): boolean {
@@ -397,8 +283,7 @@ function createChannel(): RoundStreamChannel {
     target: "",
     revealed: 0,
     displayedText: "",
-    carry: 0,
-    velocity: 0,
+    pacer: createStreamPacerState(),
     tailOffset: 0,
     displayed: signal<string>(""),
     hasAny: signal<boolean>(false),
@@ -476,11 +361,16 @@ function ensureSecondaryRoundStream(roundId: string): RoundStreamEntry {
   return entry;
 }
 
+function appendToChannel(channel: RoundStreamChannel, chunk: string): void {
+  channel.target += chunk;
+  channel.pacer.finishing = false;
+  notePacerAppended(channel.pacer, chunk);
+}
+
 function resetChannel(channel: RoundStreamChannel): void {
   channel.target = "";
   channel.revealed = 0;
-  channel.carry = 0;
-  channel.velocity = 0;
+  resetStreamPacerState(channel.pacer);
   channel.tailOffset = 0;
   if (channel.displayedText !== "") {
     channel.displayedText = "";
@@ -491,8 +381,7 @@ function resetChannel(channel: RoundStreamChannel): void {
 
 function commitChannelImmediate(channel: RoundStreamChannel): boolean {
   const target = channel.target;
-  channel.carry = 0;
-  channel.velocity = 0;
+  notePacerSyncedToTarget(channel.pacer, target);
   if (channel.revealed === target.length && channel.displayedText === target) {
     return false;
   }
@@ -505,6 +394,7 @@ function commitChannelImmediate(channel: RoundStreamChannel): boolean {
 
 function advanceChannel(
   channel: RoundStreamChannel,
+  nowMs: number,
   dtMs: number,
   smooth: boolean,
   isThinking: boolean,
@@ -512,8 +402,14 @@ function advanceChannel(
   const target = channel.target;
   const targetLen = target.length;
   if (channel.revealed >= targetLen) {
-    channel.carry = 0;
-    channel.velocity = 0;
+    stepStreamPacer(
+      channel.pacer,
+      target,
+      channel.revealed,
+      nowMs,
+      dtMs,
+      isThinking ? THINKING_PACER_PROFILE : ANSWER_PACER_PROFILE,
+    );
     if (channel.displayedText !== target) {
       channel.revealed = targetLen;
       channel.displayedText = target;
@@ -528,41 +424,55 @@ function advanceChannel(
     return commitChannelImmediate(channel);
   }
 
-  const backlog = targetLen - channel.revealed;
-  const baseRate = isThinking ? THINKING_BASE_CHARS_PER_SEC : TEXT_BASE_CHARS_PER_SEC;
-  const accel = isThinking ? THINKING_ACCEL_PER_BACKLOG : TEXT_ACCEL_PER_BACKLOG;
-  const maxRate = isThinking ? THINKING_MAX_CHARS_PER_SEC : TEXT_MAX_CHARS_PER_SEC;
-  const targetRate = Math.min(maxRate, baseRate + backlog * accel);
+  const outcome = stepStreamPacer(
+    channel.pacer,
+    target,
+    channel.revealed,
+    nowMs,
+    dtMs,
+    isThinking ? THINKING_PACER_PROFILE : ANSWER_PACER_PROFILE,
+  );
+  if (!outcome.advanced) return false;
 
-  // Exponentially ease reveal velocity so bursty SSE packets ramp smoothly
-  // instead of alternating hard surges and stalls.
-  if (channel.velocity <= 0) {
-    channel.velocity = Math.min(targetRate, baseRate * 1.15);
-  } else {
-    const alpha = 1 - Math.exp(-dtMs / RATE_SMOOTHING_TAU_MS);
-    channel.velocity += (targetRate - channel.velocity) * alpha;
-  }
-  const charsPerSec = Math.max(baseRate * 0.75, Math.min(maxRate, channel.velocity));
-
-  const maxStep =
-    backlog > NORMAL_BACKLOG_THRESHOLD
-      ? Math.min(HEAVY_MAX_CHARS_PER_FRAME, Math.ceil(backlog / 8))
-      : NORMAL_MAX_CHARS_PER_FRAME;
-
-  channel.carry = Math.min(backlog + maxStep, channel.carry + (charsPerSec * dtMs) / 1000);
-  const step = Math.min(backlog, Math.floor(channel.carry), maxStep);
-  if (step <= 0) return false;
-
-  const nextRevealed = safeStreamingRevealEnd(target, channel.revealed + step, channel.revealed);
-  const actualAdvanced = nextRevealed - channel.revealed;
-  channel.carry = Math.max(0, channel.carry - actualAdvanced);
-  channel.revealed = nextRevealed;
-
-  const nextText = nextRevealed >= targetLen ? target : target.slice(0, nextRevealed);
+  channel.revealed = outcome.nextRevealed;
+  const nextText = outcome.nextRevealed >= targetLen ? target : target.slice(0, outcome.nextRevealed);
   channel.displayedText = nextText;
   channel.displayed.set(nextText);
   syncChannelFlags(channel);
   return true;
+}
+
+/**
+ * Transitions active streaming channels into a swift smooth finishing glide on
+ * round/turn completion when smooth streaming is active and backlog is small,
+ * avoiding a harsh final clump dump while flushing immediately in headless mode.
+ */
+function finishStreamsSmoothlyOrFlush(streams: Map<string, RoundStreamEntry>, isSecondaryPane: boolean): void {
+  if (!shouldSmoothStream()) {
+    if (isSecondaryPane) flushSecondaryStreamingBuffers();
+    else flushStreamingBuffers();
+    return;
+  }
+  let totalBacklog = 0;
+  for (const entry of streams.values()) {
+    totalBacklog += Math.max(0, entry.text.target.length - entry.text.revealed);
+    totalBacklog += Math.max(0, entry.thinking.target.length - entry.thinking.revealed);
+  }
+  if (totalBacklog === 0) return;
+  if (totalBacklog > SMOOTH_FINISH_MAX_BACKLOG) {
+    if (isSecondaryPane) flushSecondaryStreamingBuffers();
+    else flushStreamingBuffers();
+    return;
+  }
+  for (const entry of streams.values()) {
+    if (entry.text.revealed < entry.text.target.length) {
+      entry.text.pacer.finishing = true;
+    }
+    if (entry.thinking.revealed < entry.thinking.target.length) {
+      entry.thinking.pacer.finishing = true;
+    }
+  }
+  scheduleDrainFrame();
 }
 
 function clearDrainSchedule(): void {
@@ -679,14 +589,14 @@ function drainFrame(nowMs: number, forceAll = false): void {
 
   batch(() => {
     for (const entry of roundStreams.values()) {
-      if (advanceChannel(entry.thinking, dtMs, smooth, true)) {
+      if (advanceChannel(entry.thinking, nowMs, dtMs, smooth, true)) {
         anyThinkingChanged = true;
       }
       if (entry.thinking.revealed < entry.thinking.target.length) {
         remaining = true;
       }
 
-      if (advanceChannel(entry.text, dtMs, smooth, false)) {
+      if (advanceChannel(entry.text, nowMs, dtMs, smooth, false)) {
         anyTextChanged = true;
       }
       if (entry.text.revealed < entry.text.target.length) {
@@ -695,14 +605,14 @@ function drainFrame(nowMs: number, forceAll = false): void {
     }
 
     for (const entry of secondaryRoundStreams.values()) {
-      if (advanceChannel(entry.thinking, dtMs, smooth, true)) {
+      if (advanceChannel(entry.thinking, nowMs, dtMs, smooth, true)) {
         anySecondaryChanged = true;
       }
       if (entry.thinking.revealed < entry.thinking.target.length) {
         remaining = true;
       }
 
-      if (advanceChannel(entry.text, dtMs, smooth, false)) {
+      if (advanceChannel(entry.text, nowMs, dtMs, smooth, false)) {
         anySecondaryChanged = true;
       }
       if (entry.text.revealed < entry.text.target.length) {
@@ -711,10 +621,12 @@ function drainFrame(nowMs: number, forceAll = false): void {
     }
 
     if (anyTextChanged || anyThinkingChanged) {
+      lastDrainCommitMs = nowMs;
       syncFlatStreamSignals(anyTextChanged, anyThinkingChanged);
       bumpScrollTick();
     }
     if (anySecondaryChanged) {
+      lastDrainCommitMs = nowMs;
       bumpSecondaryScrollTick();
     }
 
@@ -1595,41 +1507,46 @@ async function settleCompletedTurn(sessionId: string, turnId: string | null, aft
   const stillActive = () => activeSessionId() === sessionId && activeSessionDevice() === origin;
   const effectiveTurnId = turnId ?? settlingTurns.get(key)?.turnId ?? liveTurn()?.turnId ?? null;
 
-  const loaded = await loadTurns(sessionId, { silent: true });
-  if (!stillActive()) return;
-  // A failed read keeps what streamed visible; the next read settles it.
-  if (loaded === null) return;
+  let settled = false;
+  const loaded = await loadTurns(sessionId, {
+    silent: true,
+    onCommit: list => {
+      if (!stillActive()) return;
+      // Guard against a newer turn having started while `loadTurns` was in flight:
+      // never wipe `liveTurn`, `roundStreams`, or `pendingTurn` belonging to another turn.
+      const currentLive = liveTurn();
+      const currentRunning = runningTurnId();
+      if (
+        effectiveTurnId &&
+        ((currentLive?.turnId && currentLive.turnId !== effectiveTurnId) ||
+          (currentRunning && currentRunning !== effectiveTurnId))
+      ) {
+        return;
+      }
 
-  // Guard against a newer turn having started while `loadTurns` was in flight:
-  // never wipe `liveTurn`, `roundStreams`, or `pendingTurn` belonging to another turn.
-  const currentLive = liveTurn();
-  const currentRunning = runningTurnId();
-  if (
-    effectiveTurnId &&
-    ((currentLive?.turnId && currentLive.turnId !== effectiveTurnId) ||
-      (currentRunning && currentRunning !== effectiveTurnId))
-  ) {
-    return;
-  }
+      const matched = effectiveTurnId
+        ? list.find(turn => turn.turnId === effectiveTurnId)
+        : list[list.length - 1];
+      const ready = matched ? matched.settled : afterPersist;
+      if (!ready) return;
 
-  const matched = effectiveTurnId
-    ? loaded.find(turn => turn.turnId === effectiveTurnId)
-    : loaded[loaded.length - 1];
-  const ready = matched ? matched.settled : afterPersist;
-  if (!ready) return;
-
-  if (settlingTurns.get(key)?.turnId === effectiveTurnId || !effectiveTurnId) {
-    settlingTurns.delete(key);
-  }
-  batch(() => {
-    clearAllRoundStreams();
-    liveTurn.set(null);
-    clearStreamedText();
-    const pending = pendingTurnState();
-    if (!effectiveTurnId || !pending?.turnId || pending.turnId === effectiveTurnId) {
-      clearPendingTurn(sessionId);
-    }
+      if (settlingTurns.get(key)?.turnId === effectiveTurnId || !effectiveTurnId) {
+        settlingTurns.delete(key);
+      }
+      // Commit persisted turns, drop liveTurn, and clear pendingTurn in the same
+      // atomic `batch()` so unified list cells hand off in place with zero flash.
+      clearAllRoundStreams();
+      liveTurn.set(null);
+      clearStreamedText();
+      const pending = pendingTurnState();
+      if (!effectiveTurnId || !pending?.turnId || pending.turnId === effectiveTurnId) {
+        clearPendingTurn(sessionId);
+      }
+      settled = true;
+    },
   });
+  if (!stillActive() || loaded === null || !settled) return;
+
   markSessionSeen(sessionId, Date.now(), origin, activeWorkspaceId() ?? undefined);
   void refreshSessionsSilently();
 }
@@ -1672,36 +1589,41 @@ async function settleSecondaryCompletedTurn(
     splitPaneOpen() && secondarySessionId() === sessionId && secondarySessionDevice() === origin;
   const effectiveTurnId = turnId ?? settlingTurns.get(key)?.turnId ?? secondaryLiveTurn()?.turnId ?? null;
 
-  const loaded = await bridge.loadTurns(sessionId, { silent: true });
-  if (!stillSecondary() || loaded === null) return;
+  let settled = false;
+  const loaded = await bridge.loadTurns(sessionId, {
+    silent: true,
+    onCommit: list => {
+      if (!stillSecondary()) return;
+      const currentLive = secondaryLiveTurn();
+      const currentRunning = runningTurns()[key] ?? null;
+      if (
+        effectiveTurnId &&
+        ((currentLive?.turnId && currentLive.turnId !== effectiveTurnId) ||
+          (currentRunning && currentRunning !== effectiveTurnId))
+      ) {
+        return;
+      }
 
-  const currentLive = secondaryLiveTurn();
-  const currentRunning = runningTurns()[key] ?? null;
-  if (
-    effectiveTurnId &&
-    ((currentLive?.turnId && currentLive.turnId !== effectiveTurnId) ||
-      (currentRunning && currentRunning !== effectiveTurnId))
-  ) {
-    return;
-  }
+      const matched = effectiveTurnId
+        ? list.find(turn => turn.turnId === effectiveTurnId)
+        : list[list.length - 1];
+      const ready = matched ? matched.settled : afterPersist;
+      if (!ready) return;
 
-  const matched = effectiveTurnId
-    ? loaded.find(turn => turn.turnId === effectiveTurnId)
-    : loaded[loaded.length - 1];
-  const ready = matched ? matched.settled : afterPersist;
-  if (!ready) return;
-
-  if (settlingTurns.get(key)?.turnId === effectiveTurnId || !effectiveTurnId) {
-    settlingTurns.delete(key);
-  }
-  batch(() => {
-    clearSecondaryRoundStreams();
-    secondaryLiveTurn.set(null);
-    const pending = bridge.getPendingTurn();
-    if (!effectiveTurnId || !pending?.turnId || pending.turnId === effectiveTurnId) {
-      bridge.clearPendingTurn(sessionId, key);
-    }
+      if (settlingTurns.get(key)?.turnId === effectiveTurnId || !effectiveTurnId) {
+        settlingTurns.delete(key);
+      }
+      clearSecondaryRoundStreams();
+      secondaryLiveTurn.set(null);
+      const pending = bridge.getPendingTurn();
+      if (!effectiveTurnId || !pending?.turnId || pending.turnId === effectiveTurnId) {
+        bridge.clearPendingTurn(sessionId, key);
+      }
+      settled = true;
+    },
   });
+  if (!stillSecondary() || loaded === null || !settled) return;
+
   markSessionSeen(sessionId, Date.now(), origin, secondaryWorkspaceId() ?? undefined);
   void refreshSessionsSilently();
 }
@@ -1974,7 +1896,7 @@ export function subscribeAgentEvents(): void {
         }
         const entry = ensureSecondaryRoundStream(roundId);
         if (isThinking) {
-          entry.thinking.target += chunk;
+          appendToChannel(entry.thinking, chunk);
           if (payload.isThinkingEnd === true) {
             if (commitChannelImmediate(entry.thinking)) bumpSecondaryScrollTick();
             return;
@@ -1983,11 +1905,28 @@ export function subscribeAgentEvents(): void {
           if (entry.thinking.revealed < entry.thinking.target.length) {
             commitChannelImmediate(entry.thinking);
           }
-          entry.text.target += chunk;
+          appendToChannel(entry.text, chunk);
         }
+        const channel = isThinking ? entry.thinking : entry.text;
         if (!shouldCoalesceToFrame()) {
-          const channel = isThinking ? entry.thinking : entry.text;
           if (commitChannelImmediate(channel)) bumpSecondaryScrollTick();
+          return;
+        }
+        // Step immediately on a fresh frame to avoid a double-rAF stall after the wire coalescer.
+        const nowMs = nowTimestampMs();
+        if (drainRafId === null && nowMs - lastDrainCommitMs >= IMMEDIATE_STEP_MIN_GAP_MS) {
+          const dtMs = lastDrainFrameMs === null ? FRAME_BUDGET_MS : Math.min(MAX_FRAME_DT_MS, Math.max(4, nowMs - lastDrainFrameMs));
+          lastDrainFrameMs = nowMs;
+          if (advanceChannel(channel, nowMs, dtMs, shouldSmoothStream(), isThinking)) {
+            lastDrainCommitMs = nowMs;
+            bumpSecondaryScrollTick();
+          }
+          if (hasAnyPendingBacklog()) {
+            scheduleDrainFrame();
+          } else {
+            lastDrainFrameMs = null;
+            if (isStreamDraining()) isStreamDraining.set(false);
+          }
           return;
         }
         scheduleDrainFrame();
@@ -2064,7 +2003,7 @@ export function subscribeAgentEvents(): void {
 
       const entry = ensureRoundStream(roundId);
       if (isThinking) {
-        entry.thinking.target += chunk;
+        appendToChannel(entry.thinking, chunk);
         if (payload.isThinkingEnd === true) {
           if (commitChannelImmediate(entry.thinking)) {
             syncFlatStreamSignals(false, true);
@@ -2079,15 +2018,34 @@ export function subscribeAgentEvents(): void {
             syncFlatStreamSignals(false, true);
           }
         }
-        entry.text.target += chunk;
+        appendToChannel(entry.text, chunk);
       }
 
+      const channel = isThinking ? entry.thinking : entry.text;
       if (!shouldCoalesceToFrame()) {
         // Headless test runtime: reveal immediately inside this batch for 100% determinism.
-        const channel = isThinking ? entry.thinking : entry.text;
         if (commitChannelImmediate(channel)) {
           syncFlatStreamSignals(!isThinking, isThinking);
           bumpScrollTick();
+        }
+        return;
+      }
+
+      // Step immediately on a fresh frame to avoid a double-rAF stall after the wire coalescer.
+      const nowMs = nowTimestampMs();
+      if (drainRafId === null && nowMs - lastDrainCommitMs >= IMMEDIATE_STEP_MIN_GAP_MS) {
+        const dtMs = lastDrainFrameMs === null ? FRAME_BUDGET_MS : Math.min(MAX_FRAME_DT_MS, Math.max(4, nowMs - lastDrainFrameMs));
+        lastDrainFrameMs = nowMs;
+        if (advanceChannel(channel, nowMs, dtMs, shouldSmoothStream(), isThinking)) {
+          lastDrainCommitMs = nowMs;
+          syncFlatStreamSignals(!isThinking, isThinking);
+          bumpScrollTick();
+        }
+        if (hasAnyPendingBacklog()) {
+          scheduleDrainFrame();
+        } else {
+          lastDrainFrameMs = null;
+          if (isStreamDraining()) isStreamDraining.set(false);
         }
         return;
       }
@@ -2169,7 +2127,7 @@ export function subscribeAgentEvents(): void {
     const rawSession = sessionOf(payload) || activeSessionId() || "";
     if (isStaleTurnStreamEvent(rawSession, turnOf(payload))) return;
     if (isSecondary(rawSession)) {
-      flushSecondaryStreamingBuffers();
+      finishStreamsSmoothlyOrFlush(secondaryRoundStreams, true);
       const current = secondaryLiveTurn();
       if (!current) return;
       const roundId = roundOf(payload);
@@ -2191,7 +2149,7 @@ export function subscribeAgentEvents(): void {
       parkEvent("roundCompleted", payload as Record<string, unknown>);
       return;
     }
-    flushStreamingBuffers();
+    finishStreamsSmoothlyOrFlush(roundStreams, false);
     const current = liveTurn();
     if (!current) return;
     const roundId = roundOf(payload);
@@ -2500,7 +2458,11 @@ export function subscribeAgentEvents(): void {
       markSessionFailed(rawSession, eventOrigin);
     }
     if (sessionId && isSecondary(sessionId)) {
-      flushSecondaryStreamingBuffers();
+      if (kind === "completed") {
+        finishStreamsSmoothlyOrFlush(secondaryRoundStreams, true);
+      } else {
+        flushSecondaryStreamingBuffers();
+      }
       const effectiveTurnId = eventTurnId ?? secondaryLiveTurn()?.turnId ?? null;
       const message = kind === "failed" ? payload?.error ?? payload?.message ?? payload?.reason : undefined;
       const bridge = getSecondaryPaneBridge();
@@ -2523,7 +2485,11 @@ export function subscribeAgentEvents(): void {
     }
     if (finishOtherSessionTurn(payload, drainQueue)) return;
 
-    flushStreamingBuffers();
+    if (kind === "completed") {
+      finishStreamsSmoothlyOrFlush(roundStreams, false);
+    } else {
+      flushStreamingBuffers();
+    }
     const effectiveTurnId = eventTurnId ?? runningTurnId();
     const message = kind === "failed" ? payload?.error ?? payload?.message ?? payload?.reason : undefined;
 

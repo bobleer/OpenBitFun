@@ -333,3 +333,189 @@ test("waiting hands off cleanly to live thinking and SmoothDisclosure toggles wi
   expect(app.texts()).toContain("Thinking");
   expect(app.texts()).not.toContain("Thinking…");
 });
+
+test("live-to-settled handoff keeps unified cells, TurnJumpRail geometry, and answer position steady with zero jump", async () => {
+  const turns: unknown[] = [
+    {
+      turnId: "turn-1",
+      turnIndex: 0,
+      status: "completed",
+      userMessage: { content: "First prompt before live turn", timestamp: 1763150000000 },
+      modelRounds: [
+        {
+          id: "r0",
+          textItems: [{ id: "t0", content: "First persisted answer." }],
+        },
+      ],
+    },
+  ];
+  const backend = createBackend({
+    sessions: [
+      {
+        sessionId: "session-handoff",
+        sessionName: "Handoff test",
+        lastUpdated: 1763150000000,
+        messageCount: 1,
+        agentType: "Standard",
+      },
+    ],
+  });
+  withTurns(backend, { "session-handoff": turns });
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "Handoff test");
+  await app.waitFor("First persisted answer.");
+  // Only 1 persisted turn so far: TurnJumpRail is not shown yet.
+  expect(app.shows("turn-jump-rail")).toBe(false);
+
+  const turnId = "turn-2";
+  const send = (event: string, payload: Record<string, unknown> = {}) =>
+    app.host.send("openbitfun.event", { event, payload: { sessionId: "session-handoff", turnId, ...payload } });
+
+  backend.setRunningTurn("session-handoff", turnId);
+  await send("agentic://dialog-turn-started", { userInput: "Second prompt streaming live" });
+  await app.waitFor("Second prompt streaming live");
+
+  // TurnJumpRail already accounts for the live turn #2 so settling causes zero paddingLeft shift.
+  await app.waitFor("turn-jump-rail");
+  expect(app.shows("turn-jump-1")).toBe(true);
+  expect(app.shows("turn-jump-2")).toBe(true);
+
+  await send("agentic://tool-event", {
+    roundId: "r1",
+    toolEvent: { event_type: "Started", tool_id: "tool-live-1", tool_name: "ExecCommand", params: { cmd: "cargo check" } },
+  });
+  await app.waitFor("label:explore-group-explore:tool:tool-live-1");
+  expect(app.texts()).toContain("Thinking…");
+  expect(app.texts()).not.toContain("Running");
+
+  await send("agentic://tool-event", {
+    roundId: "r1",
+    toolEvent: {
+      event_type: "Completed",
+      tool_id: "tool-live-1",
+      tool_name: "ExecCommand",
+      result: { output: "ok", exit_code: 0 },
+    },
+  });
+  await send("agentic://text-chunk", {
+    roundId: "r2",
+    text: "Unified live and settled answer line.",
+  });
+  await app.waitFor("Unified live and settled answer line.");
+
+  // Expand the folded tool group while live; it must remain expanded after settle.
+  await app.press("label:explore-group-explore:tool:tool-live-1");
+  await app.waitFor("cargo check");
+
+  const answerBefore = app.layout("Unified live and settled answer line.");
+  const groupBefore = app.layout("label:explore-group-explore:tool:tool-live-1");
+  expect(answerBefore).not.toBeNull();
+  expect(groupBefore).not.toBeNull();
+
+  // Persist turn #2 (same round order: r1 tool, r2 text) and settle atomically.
+  turns.push({
+    turnId,
+    turnIndex: 1,
+    status: "completed",
+    userMessage: { content: "Second prompt streaming live", timestamp: 1763150005000 },
+    modelRounds: [
+      {
+        id: "r1",
+        toolItems: [
+          {
+            id: "tool-live-1",
+            toolName: "ExecCommand",
+            toolCall: { input: { cmd: "cargo check" } },
+            toolResult: { result: { output: "ok", exit_code: 0 }, success: true },
+          },
+        ],
+      },
+      {
+        id: "r2",
+        textItems: [{ id: "t1", content: "Unified live and settled answer line." }],
+      },
+    ],
+  });
+  backend.setRunningTurn("session-handoff", null);
+  await send("agentic://dialog-turn-completed", { success: true });
+  await app.host.send("openbitfun.event", {
+    event: "agentic://session-history-changed",
+    payload: { sessionId: "session-handoff", settledTurnId: turnId },
+  });
+  await app.waitFor(`label:turn-footer-${turnId}`);
+
+  // Answer text & expanded tool row stayed continuously rendered at identical x and y.
+  expect(app.shows("Unified live and settled answer line.")).toBe(true);
+  expect(app.shows("cargo check")).toBe(true);
+  const answerAfter = app.layout("Unified live and settled answer line.");
+  const groupAfter = app.layout("label:explore-group-explore:tool:tool-live-1");
+  expect(answerAfter?.x).toBe(answerBefore?.x);
+  expect(answerAfter?.y).toBe(answerBefore?.y);
+  expect(groupAfter?.x).toBe(groupBefore?.x);
+  expect(groupAfter?.y).toBe(groupBefore?.y);
+});
+
+test("navigating upward during active streaming detaches auto-follow without fighting and Latest re-engages", async () => {
+  const turns = Array.from({ length: 14 }, (_, idx) => ({
+    turnId: `hist-${idx + 1}`,
+    turnIndex: idx,
+    status: "completed",
+    userMessage: { content: `History prompt number ${idx + 1}`, timestamp: 1763150000000 + idx * 1000 },
+    modelRounds: [
+      {
+        id: `hr-${idx}`,
+        textItems: [
+          {
+            id: `ht-${idx}`,
+            content: `History reply ${idx + 1} with several lines of explanation.\n\nLine two of reply ${idx + 1}.\n\nLine three of reply ${idx + 1}.`,
+          },
+        ],
+      },
+    ],
+  }));
+  const backend = createBackend({
+    sessions: [
+      {
+        sessionId: "session-scroll-detach",
+        sessionName: "Scroll detach",
+        lastUpdated: 1763150050000,
+        messageCount: turns.length,
+        agentType: "Standard",
+      },
+    ],
+  });
+  withTurns(backend, { "session-scroll-detach": turns });
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "Scroll detach");
+  await app.waitFor("History prompt number 14");
+
+  const turnId = "live-scroll-turn";
+  const send = (event: string, payload: Record<string, unknown> = {}) =>
+    app.host.send("openbitfun.event", { event, payload: { sessionId: "session-scroll-detach", turnId, ...payload } });
+
+  backend.setRunningTurn("session-scroll-detach", turnId);
+  await send("agentic://dialog-turn-started", { userInput: "Stream a long explanation" });
+  await send("agentic://text-chunk", { roundId: "r1", text: "Streaming start paragraph." });
+  await app.waitFor("Streaming start paragraph.");
+
+  // Jump up to history turn #1 while streaming is active.
+  await app.waitFor("turn-jump-1");
+  await app.press("turn-jump-1");
+  await app.waitFor("History prompt number 1");
+  await app.waitFor("Latest");
+
+  // Stream more chunks: auto-follow must stay detached and NEVER yank the user back down.
+  for (let i = 1; i <= 6; i += 1) {
+    await send("agentic://text-chunk", {
+      roundId: "r1",
+      text: `\n\nAdditional streamed paragraph ${i} while reader inspects turn 1.`,
+    });
+  }
+  expect(app.shows("Latest")).toBe(true);
+  expect(app.shows("History prompt number 1")).toBe(true);
+
+  // Pressing Latest re-locks follow and jumps straight to the newest streamed paragraph.
+  await app.press("Latest");
+  await app.waitFor("Additional streamed paragraph 6 while reader inspects turn 1.");
+  await app.waitUntil(() => !app.shows("Latest"));
+});
