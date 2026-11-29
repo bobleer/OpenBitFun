@@ -676,3 +676,127 @@ test("the pet displays at most two session bubbles at once, scrolls to reveal mo
     Math.abs(singleListLayout!.y + singleListLayout!.height / 2 - (singlePetLayout!.y + singlePetLayout!.height / 2)),
   ).toBeLessThanOrEqual(1);
 });
+
+test("offline, unreachable, and stale peer devices never show pet bubbles or wake the pet", async () => {
+  const state = freshState(true);
+  const baseMs = Date.now() - 10_000;
+  state.attention = {
+    revision: 1,
+    groups: [
+      {
+        id: "needs_you",
+        items: [
+          {
+            itemId: "att-off",
+            kind: "permission",
+            source: { deviceId: "dev-offline", workspaceId: "ws-off", sessionId: "s-off-perm" },
+            title: "Offline approval",
+            unread: true,
+          },
+        ],
+      },
+      {
+        id: "done",
+        items: [
+          {
+            itemId: "att-stale",
+            kind: "done",
+            source: { deviceId: "dev-stale", workspaceId: "ws-stale", sessionId: "s-stale-done" },
+            title: "Stale done",
+            unread: true,
+          },
+        ],
+      },
+    ],
+    badge: 1,
+  };
+  const backend = withPresence(createBackend(), state);
+  const posts: Array<Record<string, unknown>> = [];
+  const navigatorPayload = {
+    revision: 1,
+    full: true,
+    devices: [
+      fleetDeviceRow("dev-a", "MacBook", [], { hostKind: "desktop", isClientDevice: true, state: "online" }),
+      fleetDeviceRow(
+        "dev-offline",
+        "Ubuntu",
+        [
+          {
+            workspaceId: "ws-off",
+            name: "OpenBitFun",
+            rootPath: "/repo",
+            sessions: [
+              { ...fleetSessionRow("dev-offline", "ws-off", "s-off-unread", "Ping测试", baseMs + 300), status: "idle", unread: true },
+              { ...fleetSessionRow("dev-offline", "ws-off", "s-off-run", "Offline running", baseMs + 200), status: "running", unread: false },
+            ],
+          },
+        ],
+        { hostKind: "cli", isClientDevice: false, state: "offline" },
+      ),
+      fleetDeviceRow(
+        "dev-unreachable",
+        "RemoteBox",
+        [
+          {
+            workspaceId: "ws-unreach",
+            name: "Server",
+            rootPath: "/srv",
+            sessions: [
+              { ...fleetSessionRow("dev-unreachable", "ws-unreach", "s-unreach-fail", "Unreachable failed", baseMs + 100), status: "error", failed: true, unread: true },
+            ],
+          },
+        ],
+        { hostKind: "cli", isClientDevice: false, state: "unreachable" },
+      ),
+      fleetDeviceRow(
+        "dev-stale",
+        "StaleBox",
+        [
+          {
+            workspaceId: "ws-stale",
+            name: "Repo",
+            rootPath: "/stale",
+            sessions: [
+              { ...fleetSessionRow("dev-stale", "ws-stale", "s-stale-done", "Stale done", baseMs + 50), status: "idle", unread: true },
+            ],
+          },
+        ],
+        { hostKind: "cli", isClientDevice: false, state: "stale" },
+      ),
+    ],
+    removedDeviceIds: [] as string[],
+    totals: { running: 1, waiting: 1, unread: 3 },
+  };
+  const host = fleetObpHost(backend, {
+    fleet: { protocol: 1, cursorState: {}, deviceId: "dev-a" },
+    navigator: navigatorPayload,
+  });
+  host.handlers["openbitfun.presence"] = (data: unknown) => {
+    posts.push(data as Record<string, unknown>);
+    return null;
+  };
+
+  const app = await open(PRESENCE, { ...DESKTOP, host: { handlers: host.handlers } });
+  await app.waitUntil(() => posts.some(post => post.action === "open" && post.id === "openbitfun-pet"));
+  // Wait for navigator and attention to hydrate; pet stays idle and shows no offline device bubbles.
+  await app.waitFor("id:pet-bitblob-idle");
+  expect(app.shows("id:pet-session-bubbles")).toBe(false);
+  expect(app.shows("id:pet-bubble-s-off-unread")).toBe(false);
+  expect(app.shows("id:pet-bubble-s-off-run")).toBe(false);
+  expect(app.shows("id:pet-bubble-s-off-perm")).toBe(false);
+  expect(app.shows("id:pet-bubble-s-unreach-fail")).toBe(false);
+  expect(app.shows("id:pet-bubble-s-stale-done")).toBe(false);
+
+  // When Ubuntu comes back online, its unread/running sessions appear; when it goes offline again, they clear.
+  navigatorPayload.revision = 2;
+  navigatorPayload.devices[1] = { ...navigatorPayload.devices[1], state: "online" };
+  await app.host.send("openbitfun.obpFrames", [eventFrame("fleet://index-changed", { revision: 2, deviceIds: ["dev-offline"] })]);
+  await app.waitFor("id:pet-bubble-s-off-unread");
+  await app.waitFor("id:pet-bitblob-needs_you");
+
+  navigatorPayload.revision = 3;
+  navigatorPayload.devices[1] = { ...navigatorPayload.devices[1], state: "offline" };
+  await app.host.send("openbitfun.obpFrames", [eventFrame("fleet://index-changed", { revision: 3, deviceIds: ["dev-offline"] })]);
+  await app.waitUntil(() => !app.shows("id:pet-session-bubbles"));
+  await app.waitFor("id:pet-bitblob-idle");
+});
