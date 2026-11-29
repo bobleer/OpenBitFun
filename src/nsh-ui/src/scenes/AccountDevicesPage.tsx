@@ -375,6 +375,14 @@ function FleetChannelActions(props: { channel: ChannelId }) {
     <If when={v()}>
       {view => (
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
+          <If when={menuItems().length > 0}>
+            <MoreMenu
+              accessibilityLabel={`channel-menu-${props.channel}`}
+              tooltip={tr("common.actions")}
+              minWidth={196}
+              items={menuItems()}
+            />
+          </If>
           <If when={view().canManage && (view().state === "listening" || view().state === "awaiting_pairing")}>
             <Button
               label={tr("devices.botActionPause")}
@@ -419,14 +427,6 @@ function FleetChannelActions(props: { channel: ChannelId }) {
               accessibilityLabel={`channel-force-unbind-${props.channel}`}
               disabled={connectorBusy()}
               onPress={() => openUnbindModal(props.channel, view(), true)}
-            />
-          </If>
-          <If when={menuItems().length > 0}>
-            <MoreMenu
-              accessibilityLabel={`channel-menu-${props.channel}`}
-              tooltip={tr("common.actions")}
-              minWidth={196}
-              items={menuItems()}
             />
           </If>
         </View>
