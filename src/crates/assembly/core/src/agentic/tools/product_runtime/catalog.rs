@@ -96,7 +96,56 @@ pub struct ResolvedToolManifest {
     pub deferred_tool_summaries: Vec<GetToolSpecDeferredToolSummary>,
     #[cfg(feature = "ptc-runtime")]
     pub ptc_tool_calling_guide: Option<String>,
+    #[cfg(feature = "ptc-runtime")]
+    pub ptc_direct_tool_names: Vec<String>,
     pub catalog_generation: u64,
+}
+
+impl ResolvedToolManifest {
+    pub fn is_ptc_mode(&self) -> bool {
+        #[cfg(feature = "ptc-runtime")]
+        {
+            self.ptc_tool_calling_guide.is_some()
+        }
+        #[cfg(not(feature = "ptc-runtime"))]
+        {
+            false
+        }
+    }
+
+    /// True when `tool_name` is directly callable by the model in this manifest
+    /// (native tool definition OR direct binding inside Code Mode `RunCode`).
+    pub fn exposes_direct_tool(&self, tool_name: &str) -> bool {
+        #[cfg(feature = "ptc-runtime")]
+        if self.ptc_tool_calling_guide.is_some() {
+            return self
+                .ptc_direct_tool_names
+                .iter()
+                .any(|name| name == tool_name);
+        }
+        self.tool_definitions
+            .iter()
+            .any(|definition| definition.name == tool_name)
+    }
+
+    /// All tool names reachable in this manifest (direct + deferred), used to
+    /// compute runtime context requirements identically in native and Code Mode.
+    pub fn all_visible_tool_names(&self) -> Vec<&str> {
+        let mut names: Vec<&str> = Vec::new();
+        #[cfg(feature = "ptc-runtime")]
+        if self.ptc_tool_calling_guide.is_some() {
+            names.extend(self.ptc_direct_tool_names.iter().map(String::as_str));
+            names.extend(self.deferred_tool_names.iter().map(String::as_str));
+            return names;
+        }
+        names.extend(
+            self.tool_definitions
+                .iter()
+                .map(|definition| definition.name.as_str()),
+        );
+        names.extend(self.deferred_tool_names.iter().map(String::as_str));
+        names
+    }
 }
 
 #[derive(Clone)]
@@ -147,6 +196,8 @@ impl From<ContextualToolManifest<dyn Tool>> for ResolvedToolManifest {
             deferred_tool_summaries,
             #[cfg(feature = "ptc-runtime")]
             ptc_tool_calling_guide: None,
+            #[cfg(feature = "ptc-runtime")]
+            ptc_direct_tool_names: Vec::new(),
             catalog_generation: 0,
         }
     }
@@ -223,11 +274,21 @@ impl ProductToolCatalogProvider {
         exposure_overrides: &AgentToolPolicyOverrides,
         context: &ToolUseContext,
     ) -> (Vec<String>, AgentToolPolicyOverrides) {
-        let allowed_tools = allowed_tools
+        let mut allowed_tools = allowed_tools
             .iter()
             .filter(|tool_name| context.runtime_tool_restrictions.is_tool_allowed(tool_name))
             .cloned()
             .collect::<Vec<_>>();
+        // Auto-admit FindSkill whenever Skill is allowed (for legacy/custom configs
+        // that predate FindSkill), unless runtime restrictions explicitly deny it.
+        if allowed_tools.iter().any(|name| name == "Skill")
+            && !allowed_tools.iter().any(|name| name == "FindSkill")
+            && context
+                .runtime_tool_restrictions
+                .is_tool_allowed("FindSkill")
+        {
+            allowed_tools.push("FindSkill".to_string());
+        }
         if Self::deferred_tool_loading_enabled(context) {
             return (allowed_tools, exposure_overrides.clone());
         }
@@ -353,6 +414,7 @@ pub(crate) async fn resolve_product_tool_manifest(
             );
         let tool_snapshot = contextual_tool_snapshot(registry, context).await;
         append_selected_plugin_tool_names(&mut allowed_tools, &tool_snapshot, context).await;
+        #[cfg_attr(not(feature = "ptc-runtime"), allow(unused_mut))]
         let mut manifest = resolve_contextual_tool_manifest(
             &tool_snapshot,
             &allowed_tools,
@@ -585,10 +647,22 @@ pub(crate) async fn resolved_manifest_from_registry(
             resolve_product_tool_manifest(registry, allowed_tools, exposure_overrides, context)
                 .await;
         #[cfg(feature = "ptc-runtime")]
-        let ptc_tool_calling_guide = if context_is_ptc_mode(context) {
+        let (ptc_tool_calling_guide, ptc_direct_tool_names) = if context_is_ptc_mode(context) {
             let include_deferred_tool_apis =
                 ProductToolCatalogProvider::deferred_tool_loading_enabled(context)
                     && !contextual_manifest.deferred_tool_names.is_empty();
+            let direct_names = contextual_manifest
+                .direct_tools
+                .iter()
+                .map(|tool| tool.name())
+                .filter(|name| {
+                    !matches!(
+                        *name,
+                        GET_TOOL_SPEC_TOOL_NAME | CALL_DEFERRED_TOOL_NAME | PTC_RUN_CODE_TOOL_NAME
+                    )
+                })
+                .map(str::to_string)
+                .collect::<Vec<_>>();
             let mut ptc_tools = contextual_manifest.direct_tools.clone();
             for tool in &contextual_manifest.deferred_tools {
                 if !ptc_tools
@@ -607,13 +681,16 @@ pub(crate) async fn resolved_manifest_from_registry(
             let language = ptc_language(context);
             let sdk_source =
                 render_ptc_sdk_with_options(&contracts, language, include_deferred_tool_apis);
-            Some(render_ptc_tool_calling_guide_for_language(
-                &sdk_source,
-                language,
-                include_deferred_tool_apis,
-            ))
+            (
+                Some(render_ptc_tool_calling_guide_for_language(
+                    &sdk_source,
+                    language,
+                    include_deferred_tool_apis,
+                )),
+                direct_names,
+            )
         } else {
-            None
+            (None, Vec::new())
         };
 
         let mut manifest: ResolvedToolManifest = contextual_manifest.into();
@@ -621,6 +698,7 @@ pub(crate) async fn resolved_manifest_from_registry(
         #[cfg(feature = "ptc-runtime")]
         {
             manifest.ptc_tool_calling_guide = ptc_tool_calling_guide;
+            manifest.ptc_direct_tool_names = ptc_direct_tool_names;
         }
         manifest
     })
@@ -874,7 +952,7 @@ mod tests {
             .iter()
             .find(|definition| definition.name == PTC_RUN_CODE_TOOL_NAME)
             .is_some_and(|definition| {
-                definition.description.contains("TypeScript program")
+                definition.description.contains("JavaScript/TypeScript")
                     && !definition.description.contains("Generated SDK")
                     && !definition.description.contains("ToolArgsMap")
             }));
@@ -900,14 +978,16 @@ mod tests {
             .iter()
             .find(|definition| definition.name == PTC_RUN_CODE_TOOL_NAME)
             .expect("PTC manifest should expose RunCode");
-        assert!(!run_code.description.contains("ToolArgsMap"));
+        assert!(!run_code.description.contains("declare function Read"));
         let guide = manifest
             .ptc_tool_calling_guide
             .as_deref()
             .expect("resolved PTC manifest should carry the SDK guide");
-        assert!(guide.starts_with("# Tool Calling Guide\n"));
-        assert!(guide.contains("ToolArgsMap"));
+        assert!(guide.starts_with("# Tool Calling Guide (Code Mode)\n"));
+        assert!(guide.contains("declare function Read"));
         assert!(guide.contains("SessionHistory"));
+        assert!(manifest.exposes_direct_tool("Read"));
+        assert!(!manifest.exposes_direct_tool("SessionHistory"));
     }
 
     #[cfg(feature = "ptc-runtime")]
@@ -934,9 +1014,7 @@ mod tests {
             .find(|definition| definition.name == PTC_RUN_CODE_TOOL_NAME)
             .expect("Python PTC manifest should expose RunCode");
         assert!(run_code.description.contains("Python program"));
-        assert!(run_code
-            .description
-            .contains("Do not emit TypeScript/JavaScript"));
+        assert!(run_code.description.contains("Python syntax only"));
         assert_eq!(run_code.parameters["properties"]["code"]["type"], "string");
         assert_eq!(
             run_code.parameters["properties"]["code"]["description"],
@@ -963,9 +1041,7 @@ mod tests {
         .await;
         let sdk = openbitfun_agent_tools::render_ptc_typescript_sdk(&contracts);
 
-        assert!(sdk.contains(
-            "/** Deferred tool: load its definition with tools.getToolSpec(\"mcp__github__search_repos\") first"
-        ));
+        assert!(sdk.contains("// - mcp__github__search_repos\n"));
         assert!(!sdk.contains("Search repositories through GitHub MCP"));
         assert!(!sdk.contains(" (GitHub)"));
     }
@@ -996,7 +1072,7 @@ mod tests {
             .expect("resolved PTC manifest should carry the SDK guide");
         assert!(!guide.contains("getToolSpec(name: string)"));
         assert!(!guide.contains("callTool(name: string, args: Record<string, unknown>)"));
-        assert!(!guide.contains("deferred tools"));
+        assert!(!guide.contains("deferred"));
     }
 
     #[tokio::test]
@@ -1070,11 +1146,6 @@ mod tests {
         assert!(exec["properties"].get("exit_code").is_some());
         assert!(exec["properties"].get("chunk_id").is_none());
         assert!(exec["properties"].get("shell").is_none());
-
-        let time = schema_for("GetTime");
-        assert!(time["properties"].get("local_time").is_some());
-        assert!(time["properties"].get("unix_timestamp_seconds").is_some());
-        assert!(time["properties"].get("unix_timestamp_millis").is_none());
     }
 
     #[cfg(feature = "opencode-plugin-host")]
@@ -1604,21 +1675,41 @@ mod tests {
         let registry = create_tool_registry();
         let tool_snapshot: Vec<Arc<dyn Tool>> = vec![
             registry.get_tool("Read").expect("Read tool"),
-            registry.get_tool("TodoWrite").expect("TodoWrite tool"),
+            registry
+                .get_tool("AskUserQuestion")
+                .expect("AskUserQuestion tool"),
             Arc::new(WebSearchTool::new()),
             Arc::new(WebFetchTool::new()),
         ];
         let allowed_tools = vec![
-            "TodoWrite".to_string(),
+            "AskUserQuestion".to_string(),
             "WebFetch".to_string(),
             "Read".to_string(),
             "WebSearch".to_string(),
         ];
 
-        let manifest = openbitfun_agent_tools::resolve_contextual_tool_manifest(
+        let default_manifest = openbitfun_agent_tools::resolve_contextual_tool_manifest(
             &tool_snapshot,
             &allowed_tools,
             &AgentToolPolicyOverrides::default(),
+            &tool_context(Some("test-agent")),
+            GET_TOOL_SPEC_TOOL_NAME,
+        )
+        .await;
+        assert_eq!(
+            default_manifest.deferred_tool_names,
+            vec!["WebSearch".to_string(), "WebFetch".to_string()],
+            "web tools should default to deferred exposure"
+        );
+
+        let mut direct_overrides = AgentToolPolicyOverrides::default();
+        direct_overrides.insert("WebSearch".to_string(), ToolExposure::Direct);
+        direct_overrides.insert("WebFetch".to_string(), ToolExposure::Direct);
+
+        let manifest = openbitfun_agent_tools::resolve_contextual_tool_manifest(
+            &tool_snapshot,
+            &allowed_tools,
+            &direct_overrides,
             &tool_context(Some("test-agent")),
             GET_TOOL_SPEC_TOOL_NAME,
         )
@@ -1627,7 +1718,7 @@ mod tests {
         assert_eq!(
             manifest.allowed_tool_names,
             vec![
-                "TodoWrite".to_string(),
+                "AskUserQuestion".to_string(),
                 "WebFetch".to_string(),
                 "Read".to_string(),
                 "WebSearch".to_string(),
@@ -1641,7 +1732,7 @@ mod tests {
                 .iter()
                 .map(|tool| tool.name.as_str())
                 .collect::<Vec<_>>(),
-            vec!["Read", "WebFetch", "WebSearch", "TodoWrite"],
+            vec!["Read", "WebFetch", "WebSearch", "AskUserQuestion"],
             "direct web definitions must follow the model-facing tool order"
         );
     }

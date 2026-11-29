@@ -136,7 +136,7 @@ The two modes are mutually exclusive: do not provide `subagent_type` when `fork_
 {model_guidance}Usage notes:
 - Provide a clear prompt for `spawn` and `send_input` so the agent can work autonomously and return the information you need.
 - The subagent inherits your workspace. If the subagent should inspect or operate on a path outside the current workspace, say that target path and scope clearly in the prompt.
-- Launch independent agents concurrently when that improves coverage or latency or when the user explicitly requests it. To do this, send parallel AgentSpawn calls in a single assistant message.
+- Launch independent agents concurrently when that improves coverage or latency or when the user explicitly requests it (in parallel or via `Promise.all` in `RunCode`).
 - When launching multiple non-read-only subagents in parallel, assign non-overlapping scopes and outputs so their file edits, commands, or external side effects do not conflict.
 - Treat subagent outputs as useful evidence, but verify details yourself before making edits or final claims that depend on exact code.
 - If an agent description mentions proactive use, consider it when relevant and use your judgment.
@@ -157,57 +157,49 @@ impl AgentSpawnTool {
     pub(super) fn agent_spawn_input_schema() -> Value {
         json!({
             "type": "object",
+            "x-property-order": ["agent_id", "agent_type", "prompt", "fork_context", "model_id"],
             "properties": {
                 "agent_id": {
                     "type": "string",
-                    "description": "A meaningful and unique ID for the new agent. It must match the pattern [a-z][a-z0-9_-]{0,31}."
-                },
-                "prompt": {
-                    "type": "string",
-                    "description": "A self-contained instruction describing the objective, scope, constraints, and expected result."
+                    "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+                    "description": "Unique lowercase ID matching `[a-z][a-z0-9_-]{0,31}`."
                 },
                 "agent_type": {
                     "type": "string",
-                    "description": "The type of agent to launch."
+                    "description": "Exact `type` from `<available_agents>`. Required unless `fork_context` is true."
+                },
+                "prompt": {
+                    "type": "string",
+                    "description": "Objective, scope, constraints, and expected result (self-contained unless `fork_context` is true)."
+                },
+                "fork_context": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "When true, fork a copy of this conversation's context instead of starting fresh (omit `agent_type`)."
                 },
                 "model_id": {
                     "type": "string",
-                    "description": "Optional model selection. Can be 'inherit', 'primary', 'fast', or a configured model ID."
+                    "description": "Optional: `inherit`, `primary`, `fast`, or a configured model ID (via `ListModels` when available)."
                 }
             },
-            "required": ["agent_id", "prompt", "agent_type"],
+            "required": ["agent_id", "prompt"],
             "additionalProperties": false
         })
     }
 
     pub(super) fn render_agent_spawn_description(&self, allow_model_override: bool) -> String {
         let model_guidance = if allow_model_override {
-            r#"Set `model_id` only when the user explicitly requests a particular model. Omit it to use the agent's configured model. `inherit` selects the current model; `primary` and `fast` select the corresponding configured model slots. Call ListModels before using a configured model ID.
-
-"#
+            "\n- `model_id`: set only if the user requested a specific model (`inherit`/`primary`/`fast`, or a configured model ID via `ListModels` when available); omit for the agent's default."
         } else {
-            r#""#
+            ""
         };
         format!(
-            r#"Launch a new agent to work independently in the background.
-
-Choose an `agent_type` permitted by the current system prompt. Pass the exact `type` value from the <available_agents> catalog. Each type has its own role and tool set.
-
-Choose a meaningful `agent_id` for this agent. It must be unique among agents launched by you and match `[a-z][a-z0-9_-]{{0,31}}`.
-
-Write a self-contained `prompt` that gives the agent everything it needs to complete the work:
-- State the objective, scope, relevant paths or symbols, constraints, and expected result.
-- Say whether code changes are expected or the work is read-only.
-- Pass precise references instead of pasting large file contents.
-- Keep the prompt under 180 lines / 16KB when practical; split broad work into focused agents with clear ownership.
-
-The agent shares your workspace. If the task targets a different workspace, explicitly include the path in the prompt.
-
-The agent starts with a fresh conversation, and does not inherit your conversation history.
-
-{model_guidance}Independent agents can be launched together when that improves coverage or latency. Give agents that may write files non-overlapping scopes so their edits and side effects do not conflict.
-
-The result includes a `bg_task_id`. Use `bg_task_id` with AgentWait to collect the result. For agents that support follow-up turns, use the requested `agent_id` with AgentSendInput; use AgentControl with `action="interrupt"` to stop active work or `action="delete"` to remove an agent subtree."#
+            r#"Launch a new background agent sharing your workspace.
+- Pick a unique `agent_id` (`[a-z][a-z0-9_-]{{0,31}}`).
+- Fresh agent (default): set exact `agent_type` from `<available_agents>` and make `prompt` self-contained (under 180 lines / 16KB): objective, scope, paths/symbols, edit vs read-only expectation, and desired output.
+- Forked agent (`fork_context: true`, omit `agent_type`): copies current conversation context so `prompt` can reference prior findings without repeating them.
+- Give parallel writers non-overlapping file scopes.{model_guidance}
+- Returns `bg_task_id`. Collect results with `AgentWait`, send follow-ups with `AgentSendInput` (`agent_id`), and stop/remove with `AgentControl`."#
         )
     }
 }
@@ -215,29 +207,27 @@ The result includes a `bg_task_id`. Use `bg_task_id` with AgentWait to collect t
 impl AgentForkTool {
     pub(super) fn agent_fork_input_schema() -> Value {
         let mut schema = AgentSpawnTool::agent_spawn_input_schema();
-        schema["properties"]
-            .as_object_mut()
-            .unwrap()
-            .remove("agent_type");
+        schema["x-property-order"] = json!(["agent_id", "prompt", "model_id"]);
+        let props = schema["properties"].as_object_mut().unwrap();
+        props.remove("agent_type");
+        props.remove("fork_context");
         schema["required"] = json!(["agent_id", "prompt"]);
-        schema["properties"]["prompt"]["description"] = json!("The fork's objective, scope, constraints, and expected result. May refer to the inherited conversation context.");
+        schema["properties"]["prompt"]["description"] = json!(
+            "Objective, scope, constraints, and expected result (may reference inherited context)."
+        );
         schema
     }
 
     pub(super) fn render_agent_fork_description(&self, allow_model_override: bool) -> String {
         let model_guidance = if allow_model_override {
-            "\n\nSet `model_id` only when the user explicitly requests a particular model. Omit it to use the configured subagent model. `inherit` selects the current model; `primary` and `fast` select the corresponding configured model slots. Call ListModels before using a configured model ID."
+            "\n- `model_id`: set only if explicitly requested (`inherit`/`primary`/`fast`, or a `ListModels` ID)."
         } else {
             ""
         };
         format!(
-            r#"Launch a new agent in the background with a copy of the current conversation context. Use this when the delegated work benefits from the discussion and findings already in this conversation.
-
-Choose a meaningful unique `agent_id` matching `[a-z][a-z0-9_-]{{0,31}}`. State the fork's objective, scope, constraints, and expected result in `prompt`. It can refer to the inherited conversation instead of repeating it. The fork runs independently after launch; later messages are not automatically shared.
-
-The agent shares your workspace. Give agents that may write files non-overlapping scopes so their edits and side effects do not conflict.{model_guidance}
-
-The result includes a `bg_task_id`. Use AgentWait with this ID to collect the result, AgentSendInput with `agent_id` to send follow-up instructions, and AgentControl to interrupt or delete the agent."#
+            r#"Launch a background agent forked with a copy of this conversation's context (runs independently after launch; later messages are not shared).
+- Choose a unique `agent_id` (`[a-z][a-z0-9_-]{{0,31}}`) and state the fork's objective, scope, and expected output in `prompt` without repeating prior conversation. Give parallel writers non-overlapping scopes.{model_guidance}
+- Returns `bg_task_id` for `AgentWait`; use `AgentSendInput` / `AgentControl` with `agent_id`."#
         )
     }
 }
@@ -246,6 +236,7 @@ impl AgentSendInputTool {
     pub(super) fn agent_send_input_schema() -> Value {
         json!({
             "type": "object",
+            "x-property-order": ["agent_id", "prompt", "model_id"],
             "properties": {
                 "agent_id": {
                     "type": "string",
@@ -265,12 +256,15 @@ impl AgentSendInputTool {
         })
     }
 
-    pub(super) fn render_agent_send_input_description(&self) -> String {
-        r#"Send a new instruction to an existing agent. The instruction starts a background turn and the call returns immediately.
-
-Use the `agent_id` chosen when the agent was launched. The agent retains its earlier conversation, so the `prompt` can refer to prior findings or ask it to continue, refine, verify, or change direction. State the new objective and expected result clearly.
-
-The result includes a new `bg_task_id`. Use it with AgentWait to collect the result of this turn."#
-            .to_string()
+    pub(super) fn render_agent_send_input_description(&self, allow_model_override: bool) -> String {
+        let model_guidance = if allow_model_override {
+            "\n- `model_id`: set only if explicitly requested (`inherit`/`primary`/`fast`, or a configured model ID via `ListModels` when available)."
+        } else {
+            ""
+        };
+        format!(
+            r#"Send a new instruction to an existing agent. Starts a background turn and returns immediately with a new `bg_task_id` for `AgentWait`.
+- Use the `agent_id` chosen at launch; the agent retains its prior conversation, so `prompt` can refer to earlier findings and state the next objective.{model_guidance}"#
+        )
     }
 }

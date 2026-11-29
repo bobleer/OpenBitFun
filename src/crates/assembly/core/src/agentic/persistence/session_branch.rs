@@ -750,6 +750,7 @@ mod tests {
                 UserContextCacheIdentity::new("workspace_context|workspace_instructions"),
                 "user context",
             )),
+            ..Default::default()
         };
         manager
             .save_prompt_cache(

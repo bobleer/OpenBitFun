@@ -1,6 +1,8 @@
 //! PageDeploy tool — deploy a saved OpenBitFun Page version to production.
 
-use crate::agentic::tools::framework::{PermissionIntent, Tool, ToolResult, ToolUseContext};
+use crate::agentic::tools::framework::{
+    PermissionIntent, Tool, ToolExposure, ToolResult, ToolUseContext,
+};
 use crate::agentic::tools::page_deploy_host::invoke_page_deploy;
 use crate::agentic::tools::page_publish_host::page_account_available;
 use crate::util::errors::{OpenBitFunError, OpenBitFunResult};
@@ -46,6 +48,10 @@ Preview a version at /p/{username}/{slug}/@v/{version_id}."#
 
     fn short_description(&self) -> String {
         "Deploy a saved OpenBitFun Page version to production.".to_string()
+    }
+
+    fn default_exposure(&self) -> ToolExposure {
+        ToolExposure::Deferred
     }
 
     fn input_schema(&self) -> Value {

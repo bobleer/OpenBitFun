@@ -14,11 +14,9 @@ pub struct FileEditTool;
 
 const EDIT_TOOL_PROMPT: &str = r#"Performs exact string replacements in files.
 
-- Inspect the current source before editing. Copy `old_string` exactly, preserving whitespace; omit Read's line-number/tab prefix.
-- A focused Read window is sufficient when it contains the full target block. Truncated lines and extracted document Markdown are not exact source; obtain a complete source view before editing.
-- Choose the smallest unique `old_string`. If it occurs more than once, add context or use `replace_all` only when every occurrence should change.
-- If matching fails, inspect the current target again and correct the text or scope before retrying.
-- `file_path` accepts a workspace-relative path, an absolute path inside the workspace, or an exact `openbitfun://...` URI returned by a tool."#;
+- Read the target file first. Copy `old_string` verbatim (preserving indentation/whitespace; omit Read's line-number/tab prefix). Never edit from truncated lines or extracted document Markdown.
+- Use the smallest unique `old_string`; add surrounding lines if non-unique, or set `replace_all: true` to replace every occurrence.
+- `file_path` accepts a workspace-relative path, an absolute path inside the workspace, or an exact `openbitfun://...` URI."#;
 
 impl Default for FileEditTool {
     fn default() -> Self {
@@ -93,6 +91,7 @@ impl Tool for FileEditTool {
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
+            "x-property-order": ["file_path", "old_string", "new_string", "replace_all"],
             "properties": {
                 "file_path": {
                     "type": "string",
@@ -100,15 +99,14 @@ impl Tool for FileEditTool {
                 },
                 "old_string": {
                     "type": "string",
-                    "description": "Exact text to replace, copied verbatim from your latest Read of this file (content after the line-number tab only). Preserve indentation; do not reformat."
+                    "description": "Exact text to replace (copy verbatim from the latest Read output after the line-number tab)"
                 },
                 "new_string": {
                     "type": "string",
-                    "description": "Replacement text with the same indentation style as old_string (must be different from old_string)"
+                    "description": "Replacement text (preserve indentation; must differ from old_string)"
                 },
                 "replace_all": {
                     "type": "boolean",
-                    "default": false,
                     "description": "Replace all occurrences of old_string (default false)"
                 }
             },
@@ -123,7 +121,10 @@ impl Tool for FileEditTool {
             "properties": {
                 "file_path": {"type": "string"},
                 "success": {"type": "boolean"},
-                "match_count": {"type": "integer"}
+                "match_count": {"type": "integer"},
+                "start_line": {"type": "integer"},
+                "old_end_line": {"type": "integer"},
+                "new_end_line": {"type": "integer"}
             },
             "required": ["file_path", "success"],
             "additionalProperties": false
@@ -392,7 +393,7 @@ impl Tool for FileEditTool {
 
 #[cfg(test)]
 mod tests {
-    use super::{FileEditTool, EDIT_TOOL_PROMPT};
+    use super::FileEditTool;
     use crate::agentic::tools::framework::Tool;
     use serde_json::{json, Value};
 

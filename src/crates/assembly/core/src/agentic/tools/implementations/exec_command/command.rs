@@ -713,30 +713,10 @@ impl Tool for ExecCommandTool {
     }
 
     async fn description(&self) -> OpenBitFunResult<String> {
-        Ok(r#"Runs the supplied shell command in a separate process in the Session's workspace environment.
-
-Command availability:
-- The command is passed as supplied to the target environment's shell and uses its PATH and installed programs. ExecCommand does not translate commands or install missing programs.
-- Built-in tools such as Grep are separate APIs; Grep can search workspace content even when the shell has no `rg` executable.
-- If a command is not found, inspect the actual output and exit status. Choose a built-in tool or a command verified to be available in the target environment for the next step. Do not automatically rewrite an explicitly requested command or install software to retry it.
-
-TTY modes:
-- `tty=false` (Default): 
-  - runs without a PTY. Local commands use pipe-backed stdio; remote commands use a non-PTY SSH exec channel.
-  - No interactive stdin is attached, so input-waiting programs may see EOF instead of a prompt.
-  - programs may block-buffer pipe output, so output may appear only after the process exits. Use unbuffered flags/env vars such as `python -u` or `PYTHONUNBUFFERED=1` or TTY mode when progressive output matters.
-- `tty=true`: allocates a PTY and gives the command terminal semantics. Use it for commands that need interactive stdin or terminal behavior.
-
-Waiting and continuation:
-- yield_time_ms waits for output until the process exits or the deadline is reached. It does not stop the process.
-- User steering can end the wait early and return output collected so far. The process continues running; use the returned session_id with WriteStdin instead of launching the command again.
-- If the process is still running after `yield_time_ms`, the result includes a numeric session_id.
-- Use WriteStdin to poll for more output or send input to tty=true sessions, and ExecControl to interrupt or kill it.
-
-Output:
-- Output is only what was produced during this tool call's wait window.
-- Bash, Zsh, and Ksh run with `pipefail`, so a pipeline reports a non-zero exit code when any stage fails unless the command explicitly handles that failure.
-- In non-TTY mode, stdout and stderr ordering is not guaranteed; use tty=true or redirect stderr with 2>&1 when terminal ordering matters."#
+        Ok(r#"Run a shell command in the workspace environment (using its native shell, PATH, and installed programs).
+- Built-in file/search tools (when available) do not depend on shell binaries like `rg`. If a shell command is missing, inspect exit status/output rather than installing software or rewriting explicitly requested commands.
+- `tty=false` (default): pipe-backed stdio (no interactive stdin; use `python -u`/`PYTHONUNBUFFERED=1` or `tty=true` when unbuffered output or terminal semantics are needed). Bash/Zsh/Ksh run with `pipefail`. Redirect `2>&1` when stdout/stderr ordering matters.
+- `yield_time_ms` waits for exit or deadline without stopping the process. User steering may also return early while the process keeps running. If still running, reuse the returned `session_id` with `WriteStdin` (poll/input) or `ExecControl` (interrupt/kill) instead of relaunching. Output covers only this call's wait window."#
             .to_string())
     }
 
@@ -754,22 +734,24 @@ Output:
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
+            "x-property-order": ["cmd", "workdir", "tty", "yield_time_ms"],
             "properties": {
                 "cmd": {
                     "type": "string",
-                    "description": "Shell command to execute as supplied, using the target environment's shell, PATH, and installed programs."
+                    "description": "Shell command to execute in the target environment."
                 },
                 "workdir": {
                     "type": "string",
-                    "description": "Optional working directory. Prefer a workspace-relative path so the command remains valid if the workspace moves or runs on a remote host. Absolute paths are also accepted; remote absolute paths must remain inside the current workspace. Defaults to the workspace root."
+                    "description": "Working directory (prefer workspace-relative; defaults to workspace root)."
                 },
                 "tty": {
                     "type": "boolean",
-                    "description": "Set true only for commands that need interactive stdin. Defaults to false."
+                    "description": "Allocate a PTY for interactive stdin/terminal programs (default false)."
                 },
                 "yield_time_ms": {
-                    "type": "number",
-                    "description": "How long to wait for output before yielding. Defaults to 180000 ms."
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Wait deadline in ms before yielding a running session_id (default 180000)."
                 }
             },
             "required": ["cmd"],

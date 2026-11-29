@@ -878,7 +878,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn tool_presentation_mode_product_control_round_trips_from_native_default() {
+    async fn tool_presentation_mode_product_control_round_trips_from_ptc_default() {
         let (service, _dir) = test_service("product-control-tool-presentation-mode").await;
         let capability = product_capability("setting.tools.execution").unwrap();
         let option = capability
@@ -890,8 +890,19 @@ mod tests {
         assert_eq!(
             read_config_backed_option(&service, option)
                 .await
-                .expect("native default should be readable"),
-            Some(Value::String("native".to_string()))
+                .expect("PTC default should be readable"),
+            Some(Value::String("ptc".to_string()))
+        );
+
+        let applied_native =
+            configure_config_backed_option(&service, option, &Value::String("native".to_string()))
+                .await
+                .expect("Native should be accepted")
+                .expect("tool presentation mode is config-backed");
+        assert_eq!(applied_native.changed_path, "ai.tool_presentation_mode");
+        assert_eq!(
+            applied_native.effective_value,
+            Value::String("native".to_string())
         );
 
         let applied =

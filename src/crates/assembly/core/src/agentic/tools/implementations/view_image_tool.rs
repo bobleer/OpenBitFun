@@ -247,15 +247,11 @@ impl Tool for ViewImageTool {
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
+            "x-property-order": ["path"],
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "Path to an image file. Use an absolute local path, a workspace-relative path, or an exact openbitfun:// URI returned by another tool."
-                },
-                "detail": {
-                    "type": "string",
-                    "enum": ["original"],
-                    "description": "Optional detail override. Supported value: original. OpenBitFun preserves image detail when possible and may optimize bytes to fit the active provider limits."
+                    "description": "Image path (absolute path in the active workspace host, workspace-relative path, or exact openbitfun:// URI)."
                 }
             },
             "required": ["path"],
@@ -268,8 +264,13 @@ impl Tool for ViewImageTool {
             "type": "object",
             "properties": {
                 "path": {"type": "string"},
+                "mime_type": {"type": "string"},
                 "width": {"type": "integer"},
                 "height": {"type": "integer"},
+                "original_width": {"type": "integer"},
+                "original_height": {"type": "integer"},
+                "was_resized": {"type": "boolean"},
+                "size": {"type": "integer"},
                 "summary": {"type": "string"}
             },
             "required": ["path", "width", "height", "summary"],
@@ -454,9 +455,27 @@ impl Tool for ViewImageTool {
             "summary": summary,
         });
 
+        let assistant_note = if processed.was_resized() {
+            format!(
+                "Image attached for model vision ({}x{}, resized from {}x{}): {}",
+                processed.width,
+                processed.height,
+                processed.original_width,
+                processed.original_height,
+                path.display_path()
+            )
+        } else {
+            format!(
+                "Image attached for model vision ({}x{}): {}",
+                processed.width,
+                processed.height,
+                path.display_path()
+            )
+        };
+
         Ok(vec![ToolResult::ok_with_images(
             data,
-            Some("Image attached for model vision.".to_string()),
+            Some(assistant_note),
             vec![ToolImageAttachment {
                 mime_type,
                 data_base64,

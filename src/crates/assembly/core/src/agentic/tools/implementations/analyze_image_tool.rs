@@ -250,14 +250,15 @@ impl Tool for AnalyzeImageTool {
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
+            "x-property-order": ["path", "prompt"],
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "Path to the image file. Use an absolute local path, a workspace-relative path, or an exact openbitfun:// URI."
+                    "description": "Image path (absolute path in the active workspace host, workspace-relative path, or exact openbitfun:// URI)."
                 },
                 "prompt": {
                     "type": "string",
-                    "description": "Optional question or instruction for the image understanding model."
+                    "description": "Optional question or instruction for the vision model."
                 }
             },
             "required": ["path"],
@@ -265,12 +266,33 @@ impl Tool for AnalyzeImageTool {
         })
     }
 
+    async fn is_available_in_context(&self, context: Option<&ToolUseContext>) -> bool {
+        !context.is_some_and(|ctx| {
+            ctx.primary_model_supports_image_understanding()
+                && ctx.primary_model_facts().multimodal_tool_output_supported()
+        })
+    }
+
     fn output_schema(&self) -> Value {
         json!({
             "type": "object",
-            "properties": {"analysis": {"type": "string"}},
+            "properties": {
+                "analysis": {"type": "string"},
+                "summary": {"type": "string"},
+                "path": {"type": "string"},
+                "mime_type": {"type": "string"},
+                "model_id": {"type": "string"},
+                "model_name": {"type": "string"},
+                "width": {"type": "integer"},
+                "height": {"type": "integer"},
+                "original_width": {"type": "integer"},
+                "original_height": {"type": "integer"},
+                "was_resized": {"type": "boolean"},
+                "coordinate_note": {"type": "string"},
+                "resize_note": {"type": "string"}
+            },
             "required": ["analysis"],
-            "additionalProperties": false
+            "additionalProperties": true
         })
     }
 
@@ -479,7 +501,7 @@ impl Tool for AnalyzeImageTool {
             "was_resized": processed.was_resized(),
             "summary": summary,
             "analysis": analysis,
-            "coordinate_note": "Any position or size mentioned in `analysis` is the vision model's estimate, in the frame of the image it was shown (`width`x`height`). It is not a measurement and not a click target. To act on something on screen, use `ComputerUse` `locate` / `move_to_text` / `describe_screen`, which return real coordinates.",
+            "coordinate_note": "Any position or size mentioned in `analysis` is the vision model's estimate, in the frame of the image it was shown (`width`x`height`). It is not a measurement and not a click target. To act on something on screen, use `ComputerUse` `get_app_state` / `describe_screen` and `app_click` (with `node_idx` or `ocr_text`).",
         });
         if processed.was_resized() {
             if let Some(obj) = data.as_object_mut() {

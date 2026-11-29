@@ -22,14 +22,15 @@ use crate::agentic::persistence::{MaterializedSessionReferenceTranscript, Persis
 use crate::agentic::session::revert::SessionRevertPhase;
 use crate::agentic::session::session_store_port::CoreSessionStorePort;
 use crate::agentic::session::{
-    prompt_cache_persist_action, reconcile_prompt_cache_restore, CachedSystemPrompt,
-    CachedUserContext, EvidenceLedgerCheckpoint, EvidenceLedgerEvent, EvidenceLedgerEventStatus,
-    EvidenceLedgerSummary, EvidenceLedgerTargetKind, FileRevision, PromptCacheLookup,
-    PromptCachePersistenceWriteAction, PromptCachePolicy, PromptCacheRestoreDecision,
-    PromptCacheScope, ReviewReadCoverage, ReviewReadReceiptStore, SessionContextStore,
-    SessionEvidenceLedger, SessionPromptCache, SessionPromptCacheStore, SystemPromptCacheIdentity,
-    TokenAnchor, TokenAnchorSelection, TokenAnchorStore, TurnSkillAgentSnapshotStore,
-    UserContextCacheIdentity,
+    prompt_cache_persist_action, reconcile_prompt_cache_restore, CachedPtcToolCallingGuide,
+    CachedRuntimeContext, CachedSystemPrompt, CachedUserContext, EvidenceLedgerCheckpoint,
+    EvidenceLedgerEvent, EvidenceLedgerEventStatus, EvidenceLedgerSummary,
+    EvidenceLedgerTargetKind, FileRevision, PromptCacheLookup, PromptCachePersistenceWriteAction,
+    PromptCachePolicy, PromptCacheRestoreDecision, PromptCacheScope,
+    PtcToolCallingGuideCacheIdentity, ReviewReadCoverage, ReviewReadReceiptStore,
+    RuntimeContextCacheIdentity, SessionContextStore, SessionEvidenceLedger, SessionPromptCache,
+    SessionPromptCacheStore, SystemPromptCacheIdentity, TokenAnchor, TokenAnchorSelection,
+    TokenAnchorStore, TurnSkillAgentSnapshotStore, UserContextCacheIdentity,
 };
 use crate::agentic::skill_agent_snapshot::TurnSkillAgentSnapshot;
 use crate::agentic::workspace::WorkspaceBinding;
@@ -85,6 +86,54 @@ use tokio::sync::OwnedSemaphorePermit;
 use tokio::time;
 
 const TOOL_PRESENTATION_MODE_CONFIG_PATH: &str = "ai.tool_presentation_mode";
+
+#[cfg(feature = "ptc-runtime")]
+async fn resolve_available_ptc_presentation_mode(
+    requested: ToolPresentationMode,
+) -> ToolPresentationMode {
+    use openbitfun_runtime_ports::PtcRuntimeAvailability;
+    use openbitfun_services_integrations::{
+        ptc_runtime::NodePtcRuntime, python_ptc_runtime::PythonPtcRuntime,
+    };
+
+    match requested {
+        ToolPresentationMode::Native => ToolPresentationMode::Native,
+        ToolPresentationMode::Ptc => {
+            if matches!(
+                NodePtcRuntime::cached_local_availability().await,
+                PtcRuntimeAvailability::Available { .. }
+            ) {
+                return ToolPresentationMode::Ptc;
+            }
+            if matches!(
+                PythonPtcRuntime::cached_local_availability().await,
+                PtcRuntimeAvailability::Available { .. }
+            ) {
+                warn!("Node.js Code Mode runtime is unavailable; falling back to Python PTC");
+                return ToolPresentationMode::PtcPython;
+            }
+            warn!("No local Node.js or Python PTC runtime is available; falling back to native tool calling");
+            ToolPresentationMode::Native
+        }
+        ToolPresentationMode::PtcPython => {
+            if matches!(
+                PythonPtcRuntime::cached_local_availability().await,
+                PtcRuntimeAvailability::Available { .. }
+            ) {
+                return ToolPresentationMode::PtcPython;
+            }
+            if matches!(
+                NodePtcRuntime::cached_local_availability().await,
+                PtcRuntimeAvailability::Available { .. }
+            ) {
+                warn!("Python PTC runtime is unavailable; falling back to Node.js Code Mode");
+                return ToolPresentationMode::Ptc;
+            }
+            warn!("No local Python or Node.js PTC runtime is available; falling back to native tool calling");
+            ToolPresentationMode::Native
+        }
+    }
+}
 
 #[cfg(test)]
 tokio::task_local! {
@@ -2683,6 +2732,15 @@ impl SessionManager {
                 }
             }
         }
+        #[cfg(feature = "ptc-runtime")]
+        if config.tool_presentation_mode.is_ptc() {
+            config.tool_presentation_mode =
+                resolve_available_ptc_presentation_mode(config.tool_presentation_mode).await;
+        }
+        #[cfg(not(feature = "ptc-runtime"))]
+        if config.tool_presentation_mode.is_ptc() {
+            config.tool_presentation_mode = ToolPresentationMode::Native;
+        }
         self.storage.normalize_workspace(&mut config).await?;
         let _workspace_path = Self::session_workspace_from_config(&config).ok_or_else(|| {
             OpenBitFunError::Validation("Session workspace_path is required".to_string())
@@ -2999,6 +3057,84 @@ impl SessionManager {
                 .await;
         }
         stored
+    }
+
+    pub async fn cached_runtime_context(
+        &self,
+        session_id: &str,
+        identity: &RuntimeContextCacheIdentity,
+    ) -> Option<String> {
+        self.ensure_prompt_cache_loaded(session_id).await;
+        match self.prompt_cache_store.lookup_runtime_context(
+            session_id,
+            identity,
+            self.config.prompt_cache_policy.cache_ttl,
+        ) {
+            PromptCacheLookup::Hit(runtime_context) => Some(runtime_context),
+            PromptCacheLookup::Miss => None,
+            PromptCacheLookup::Expired => {
+                self.persist_prompt_cache_best_effort(
+                    session_id,
+                    "runtime_context_cache_expired_cleanup",
+                )
+                .await;
+                None
+            }
+        }
+    }
+
+    pub async fn remember_runtime_context(
+        &self,
+        session_id: &str,
+        identity: RuntimeContextCacheIdentity,
+        runtime_context: String,
+    ) {
+        self.ensure_prompt_cache_loaded(session_id).await;
+        self.prompt_cache_store.set_runtime_context(
+            session_id,
+            CachedRuntimeContext::new(identity, runtime_context),
+        );
+        self.persist_prompt_cache_best_effort(session_id, "runtime_context_cached")
+            .await;
+    }
+
+    pub async fn cached_ptc_tool_calling_guide(
+        &self,
+        session_id: &str,
+        identity: &PtcToolCallingGuideCacheIdentity,
+    ) -> Option<String> {
+        self.ensure_prompt_cache_loaded(session_id).await;
+        match self.prompt_cache_store.lookup_ptc_tool_calling_guide(
+            session_id,
+            identity,
+            self.config.prompt_cache_policy.cache_ttl,
+        ) {
+            PromptCacheLookup::Hit(guide) => Some(guide),
+            PromptCacheLookup::Miss => None,
+            PromptCacheLookup::Expired => {
+                self.persist_prompt_cache_best_effort(
+                    session_id,
+                    "ptc_tool_calling_guide_cache_expired_cleanup",
+                )
+                .await;
+                None
+            }
+        }
+    }
+
+    pub async fn remember_ptc_tool_calling_guide(
+        &self,
+        session_id: &str,
+        identity: PtcToolCallingGuideCacheIdentity,
+        guide: String,
+    ) {
+        self.ensure_prompt_cache_loaded(session_id).await;
+        self.prompt_cache_store.set_ptc_tool_calling_guide(
+            session_id,
+            CachedPtcToolCallingGuide::new(identity, guide),
+        );
+        self.persist_prompt_cache_best_effort(session_id, "ptc_tool_calling_guide_cached")
+            .await;
     }
 
     pub async fn clone_prompt_cache(
@@ -5075,6 +5211,10 @@ impl SessionManager {
         workspace_path: &Path,
         session_id: &str,
     ) -> OpenBitFunResult<()> {
+        #[cfg(feature = "ptc-runtime")]
+        openbitfun_services_integrations::ptc_runtime::NodePtcRuntime::shared()
+            .close_session(session_id)
+            .await;
         let session_storage_path = self
             .resolve_storage_path_for_workspace_path(workspace_path)
             .await?;
@@ -5098,6 +5238,10 @@ impl SessionManager {
         openbitfun_core_types::validate_session_id(session_id)
             .map_err(OpenBitFunError::Validation)?;
         let _mutation_guard = self.lock_session_mutation(session_id).await;
+        #[cfg(feature = "ptc-runtime")]
+        openbitfun_services_integrations::ptc_runtime::NodePtcRuntime::shared()
+            .close_session(session_id)
+            .await;
         let session_storage_path = self.require_session_storage_path(session_id).await?;
         self.validate_session_storage_path_binding(session_id, &session_storage_path)?;
         let cleanup_workspace_path = self
@@ -5331,6 +5475,10 @@ impl SessionManager {
         session_id: &str,
         policy: SessionResourceCleanupPolicy,
     ) -> OpenBitFunResult<()> {
+        #[cfg(feature = "ptc-runtime")]
+        openbitfun_services_integrations::ptc_runtime::NodePtcRuntime::shared()
+            .close_session(session_id)
+            .await;
         let mut required_error = None;
         let mut record_error = |stage: &'static str, error: String| {
             warn!(

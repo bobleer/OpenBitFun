@@ -10,7 +10,6 @@ use crate::agentic::core::{
 use crate::service::session::TranscriptLineRange;
 use crate::util::errors::OpenBitFunResult;
 use log::{debug, trace};
-use std::borrow::Cow;
 
 struct CompressionSummaryArtifact {
     summary_text: String,
@@ -108,26 +107,6 @@ impl ContextCompressor {
         context_window: usize,
         recent_target_tokens: usize,
     ) -> OpenBitFunResult<Option<CompressionPlan>> {
-        let runtime_messages = if runtime_messages.iter().any(|message| {
-            message
-                .internal_reminder_kind()
-                .is_some_and(InternalReminderKind::should_drop_during_compaction)
-        }) {
-            Cow::Owned(
-                runtime_messages
-                    .iter()
-                    .filter(|message| {
-                        !message
-                            .internal_reminder_kind()
-                            .is_some_and(InternalReminderKind::should_drop_during_compaction)
-                    })
-                    .cloned()
-                    .collect(),
-            )
-        } else {
-            Cow::Borrowed(runtime_messages)
-        };
-        let runtime_messages = runtime_messages.as_ref();
         let system_message_count = runtime_messages
             .iter()
             .take_while(|message| message.role == MessageRole::System)
@@ -172,7 +151,17 @@ impl ContextCompressor {
             accumulated_tokens = next_tokens;
         }
 
-        let summary_messages = conversation[..cutoff].to_vec();
+        let is_kept_after_compaction = |message: &&Message| {
+            !message
+                .internal_reminder_kind()
+                .is_some_and(InternalReminderKind::should_drop_during_compaction)
+        };
+        let raw_summary_slice = &conversation[..cutoff];
+        let summary_messages: Vec<Message> = raw_summary_slice
+            .iter()
+            .filter(is_kept_after_compaction)
+            .cloned()
+            .collect();
         if summary_messages.is_empty() {
             debug!(
                 "Automatic compression plan has no summary prefix: session_id={}, recent_target_tokens={}",
@@ -181,7 +170,11 @@ impl ContextCompressor {
             return Ok(None);
         }
 
-        let recent_tail_messages = conversation[cutoff..].to_vec();
+        let recent_tail_messages: Vec<Message> = conversation[cutoff..]
+            .iter()
+            .filter(is_kept_after_compaction)
+            .cloned()
+            .collect();
         let recent_tail_tokens = accumulated_tokens;
         let current_turn_todo_checkpoint = current_turn_id.and_then(|turn_id| {
             Self::latest_successful_todo_snapshot_for_turn(conversation, turn_id).and_then(
@@ -193,8 +186,12 @@ impl ContextCompressor {
                 },
             )
         });
+        // Preserve transient reminders (`ConditionalInstructions`, `LoopRecovery`, etc.)
+        // inside `summary_request_messages` so the summary LLM call keeps a 100% identical
+        // prefix with the active conversation and hits KV cache. They are still dropped from
+        // `summary_messages` and `recent_tail_messages` in the compacted session history.
         let mut summary_request_messages = runtime_messages[..system_message_count].to_vec();
-        summary_request_messages.extend(summary_messages.clone());
+        summary_request_messages.extend_from_slice(raw_summary_slice);
         let summary_pending_image_start = pending_start.min(summary_request_messages.len());
 
         let retained_user_token_budget = (context_window / 10).min(Self::MAX_RETAINED_USER_TOKENS);
@@ -1380,8 +1377,10 @@ mod tests {
             .expect("planning succeeds")
             .expect("plan exists");
 
+        // `summary_request_messages` preserves the live pre-cutoff prefix for KV-cache hits,
+        // while `summary_messages` and `recent_tail_messages` drop the old continuation reminder.
         assert!(!plan
-            .summary_request_messages
+            .summary_messages
             .iter()
             .any(|message| message.id == old_reminder.id));
         assert!(!plan
@@ -1432,11 +1431,18 @@ mod tests {
             .expect("planning succeeds")
             .expect("plan exists");
 
+        // `summary_request_messages` preserves the pre-cutoff conditional reminder so the
+        // summarizer LLM hits the active conversation's KV cache, while compacted context
+        // (`summary_messages` and `recent_tail_messages`) excludes all conditional reminders.
+        assert!(plan
+            .summary_request_messages
+            .iter()
+            .any(|message| message.id == summarized_reminder.id));
+        assert!(!plan
+            .summary_request_messages
+            .iter()
+            .any(|message| message.id == recent_reminder.id));
         for reminder in [summarized_reminder, recent_reminder] {
-            assert!(!plan
-                .summary_request_messages
-                .iter()
-                .any(|message| message.id == reminder.id));
             assert!(!plan
                 .summary_messages
                 .iter()

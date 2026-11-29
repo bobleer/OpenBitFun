@@ -28,6 +28,7 @@ pub mod exec_command;
 pub mod file_edit_tool;
 pub mod file_read_tool;
 pub mod file_write_tool;
+pub mod find_skill_tool;
 #[cfg(feature = "tools-creation")]
 pub mod frontend_workbench_tool;
 #[cfg(feature = "tools-office-documents")]
@@ -109,6 +110,7 @@ pub use exec_command::{ExecCommandTool, ExecControlTool, WriteStdinTool};
 pub use file_edit_tool::FileEditTool;
 pub use file_read_tool::FileReadTool;
 pub use file_write_tool::FileWriteTool;
+pub use find_skill_tool::FindSkillTool;
 #[cfg(feature = "tools-creation")]
 pub use frontend_workbench_tool::FrontendWorkbenchTool;
 #[cfg(feature = "tools-office-documents")]

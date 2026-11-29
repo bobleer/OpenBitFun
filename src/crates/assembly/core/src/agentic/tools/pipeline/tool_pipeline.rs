@@ -31,12 +31,15 @@ use openbitfun_agent_tools::{
     build_tool_execution_timeout_presentation,
     build_user_rejected_tool_presentation_with_instruction,
     build_user_steering_interrupted_presentation, build_write_tail_closure_notice,
-    render_ptc_loaded_tool_sdk, render_tool_result_for_assistant,
-    validate_tool_execution_admission, DynamicToolInfo, LoadedDeferredToolSpec, PermissionIntent,
-    PtcToolContract, ResolvedToolInvocation, ToolExecutionAdmissionRejection,
-    ToolExecutionAdmissionRequest, ToolExecutionErrorPresentation, CALL_DEFERRED_TOOL_NAME,
-    GET_TOOL_SPEC_TOOL_NAME, PTC_LANGUAGE_CONTEXT_KEY, PTC_NESTED_ALLOWED_TOOLS_CONTEXT_KEY,
-    USER_STEERING_INTERRUPTED_MESSAGE,
+    render_tool_result_for_assistant, validate_tool_execution_admission, DynamicToolInfo,
+    LoadedDeferredToolSpec, PermissionIntent, ResolvedToolInvocation,
+    ToolExecutionAdmissionRejection, ToolExecutionAdmissionRequest, ToolExecutionErrorPresentation,
+    GET_TOOL_SPEC_TOOL_NAME, USER_STEERING_INTERRUPTED_MESSAGE,
+};
+#[cfg(feature = "ptc-runtime")]
+use openbitfun_agent_tools::{
+    render_ptc_loaded_tool_sdk, PtcToolContract, CALL_DEFERRED_TOOL_NAME, PTC_LANGUAGE_CONTEXT_KEY,
+    PTC_NESTED_ALLOWED_TOOLS_CONTEXT_KEY,
 };
 #[cfg(feature = "ptc-runtime")]
 use openbitfun_core_types::PtcLanguage;
@@ -49,8 +52,9 @@ use openbitfun_runtime_ports::{
 };
 #[cfg(feature = "ptc-runtime")]
 use openbitfun_runtime_ports::{
-    PortError, PortErrorKind, PtcExecutionRequest, PtcNestedToolCall, PtcRuntime, PtcToolBinding,
-    PtcToolCallHandler, PtcToolSpecRequest,
+    PortError, PortErrorKind, PtcExecutionRequest, PtcNestedToolCall, PtcRuntime,
+    PtcRuntimeAvailability, PtcSearchToolsRequest, PtcToolBinding, PtcToolCallHandler,
+    PtcToolSpecRequest,
 };
 #[cfg(feature = "ptc-runtime")]
 use openbitfun_services_integrations::ptc_runtime::NodePtcRuntime;
@@ -191,6 +195,7 @@ fn convert_tool_result_with_metadata(
                 let mut assistant_visible_data = assistant_data.clone();
                 if let Some(object) = assistant_visible_data.as_object_mut() {
                     object.remove("__ptc_language");
+                    object.remove("__ptc_read_paths");
                 }
                 Some(render_tool_result_for_assistant(
                     effective_tool_name,
@@ -795,12 +800,17 @@ pub struct ToolPipeline {
 }
 
 #[cfg(feature = "ptc-runtime")]
+const MAX_PTC_COLLECTED_IMAGES: usize = 8;
+
+#[cfg(feature = "ptc-runtime")]
 struct PtcPipelineToolCallHandler {
     pipeline: Arc<ToolPipeline>,
     context: ToolExecutionContext,
     options: ToolExecutionOptions,
     parent_tool_id: String,
     loaded_deferred_tool_specs: Arc<TokioMutex<Vec<LoadedDeferredToolSpec>>>,
+    collected_images: Arc<TokioMutex<Vec<crate::util::types::ToolImageAttachment>>>,
+    collected_read_paths: Arc<TokioMutex<Vec<String>>>,
 }
 
 #[cfg(feature = "ptc-runtime")]
@@ -809,6 +819,68 @@ fn build_ptc_tool_spec_response(language: PtcLanguage, sdk_source: String) -> se
         "language": language.as_str(),
         "sdk_source": sdk_source,
     })
+}
+
+#[cfg(feature = "ptc-runtime")]
+fn tokenize_ptc_search_query(query: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut ascii_buf = String::new();
+    for ch in query.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
+            ascii_buf.push(ch.to_ascii_lowercase());
+        } else {
+            if !ascii_buf.is_empty() {
+                tokens.push(std::mem::take(&mut ascii_buf));
+            }
+            if !ch.is_whitespace() && !ch.is_ascii_punctuation() {
+                tokens.push(ch.to_lowercase().to_string());
+            }
+        }
+    }
+    if !ascii_buf.is_empty() {
+        tokens.push(ascii_buf);
+    }
+    tokens.sort();
+    tokens.dedup();
+    tokens
+}
+
+#[cfg(feature = "ptc-runtime")]
+fn should_throw_nested_tool_error(result: &ModelToolResult, is_mcp: bool) -> Option<PortError> {
+    let category = result
+        .result
+        .get("category")
+        .or_else(|| result.result.get("error_category"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    let error_msg = result
+        .result
+        .get("error")
+        .or_else(|| result.result.get("message"))
+        .and_then(serde_json::Value::as_str)
+        .or(result.result_for_assistant.as_deref())
+        .unwrap_or("nested tool call failed")
+        .to_string();
+    if category == "cancelled" {
+        return Some(PortError::new(PortErrorKind::Cancelled, error_msg));
+    }
+    if matches!(category, "permission_denied" | "user_rejected") {
+        return Some(PortError::new(PortErrorKind::PermissionDenied, error_msg));
+    }
+    if !result.is_error {
+        return None;
+    }
+    let lowered = error_msg.to_ascii_lowercase();
+    if lowered.contains("permission denied")
+        || lowered.contains("user rejected")
+        || lowered.contains("blocked by the current permission policy")
+    {
+        return Some(PortError::new(PortErrorKind::PermissionDenied, error_msg));
+    }
+    if is_mcp {
+        return Some(PortError::new(PortErrorKind::Backend, error_msg));
+    }
+    None
 }
 
 #[cfg(feature = "ptc-runtime")]
@@ -826,6 +898,12 @@ impl PtcToolCallHandler for PtcPipelineToolCallHandler {
                 "PTC gateway tools must be accessed through the PTC SDK APIs",
             ));
         }
+        let is_mcp = {
+            let registry = self.pipeline.tool_registry.read().await;
+            registry
+                .get_dynamic_tool_info(&request.tool_name)
+                .is_some_and(|info| info.mcp.is_some())
+        };
         let tool_id = format!("{}:nested:{}", self.parent_tool_id, request.operation_id);
         let call = ToolCall {
             tool_id,
@@ -853,11 +931,71 @@ impl PtcToolCallHandler for PtcPipelineToolCallHandler {
             .execute_tools(vec![call], nested_context, self.options.clone())
             .await
             .map_err(|error| PortError::new(PortErrorKind::Backend, error.to_string()))?;
-        results
-            .into_iter()
-            .next()
-            .map(|result| result.result.result)
-            .ok_or_else(|| PortError::new(PortErrorKind::Backend, "nested tool returned no result"))
+        let Some(executed) = results.into_iter().next() else {
+            return Err(PortError::new(
+                PortErrorKind::Backend,
+                "nested tool returned no result",
+            ));
+        };
+        if let Some(images) = executed.result.image_attachments.clone() {
+            let mut collected = self.collected_images.lock().await;
+            for img in images {
+                if collected.len() >= MAX_PTC_COLLECTED_IMAGES {
+                    break;
+                }
+                collected.push(img);
+            }
+        }
+        if !executed.result.is_error {
+            let effective_name = executed
+                .result
+                .effective_tool_name
+                .as_deref()
+                .unwrap_or(&executed.result.tool_name);
+            if effective_name == "Read" {
+                if let Some(file_path) = executed
+                    .result
+                    .result
+                    .get("file_path")
+                    .and_then(serde_json::Value::as_str)
+                {
+                    let mut paths = self.collected_read_paths.lock().await;
+                    if !paths.iter().any(|existing| existing == file_path) {
+                        paths.push(file_path.to_string());
+                    }
+                }
+            }
+        }
+        if let Some(port_error) = should_throw_nested_tool_error(&executed.result, is_mcp) {
+            return Err(port_error);
+        }
+        let mut payload = executed.result.result;
+        let is_timeout = payload.get("status").and_then(serde_json::Value::as_str)
+            == Some("timeout")
+            || payload.get("category").and_then(serde_json::Value::as_str)
+                == Some("execution_timeout");
+        if (executed.result.is_error || is_timeout) && payload.get("error").is_none() {
+            let message = payload
+                .get("message")
+                .and_then(serde_json::Value::as_str)
+                .or(executed.result.result_for_assistant.as_deref())
+                .unwrap_or("nested tool call failed")
+                .to_string();
+            let code = payload
+                .get("category")
+                .or_else(|| payload.get("status"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("tool_error")
+                .to_string();
+            if let Some(obj) = payload.as_object_mut() {
+                obj.insert("error".to_string(), serde_json::Value::String(code));
+                obj.entry("message".to_string())
+                    .or_insert_with(|| serde_json::Value::String(message));
+            } else {
+                payload = serde_json::json!({ "error": code, "message": message });
+            }
+        }
+        Ok(payload)
     }
 
     async fn get_tool_spec(
@@ -868,19 +1006,6 @@ impl PtcToolCallHandler for PtcPipelineToolCallHandler {
         if let Some(allowed_tools) = ToolPipeline::ptc_nested_allowed_tools(&execution_context) {
             execution_context.allowed_tools = allowed_tools;
         }
-        let context = tool_context_runtime::build_tool_use_context_for_execution_context(
-            &execution_context,
-            None,
-            self.pipeline.computer_use_host.clone(),
-            CancellationToken::new(),
-            None,
-        );
-        let detail = crate::agentic::tools::product_runtime::resolve_product_deferred_tool_detail(
-            &request.tool_name,
-            &context,
-        )
-        .await
-        .map_err(|error| PortError::new(PortErrorKind::InvalidRequest, error))?;
         let language = if self
             .context
             .context_vars
@@ -891,6 +1016,65 @@ impl PtcToolCallHandler for PtcPipelineToolCallHandler {
         } else {
             PtcLanguage::TypeScript
         };
+        let context = tool_context_runtime::build_tool_use_context_for_execution_context(
+            &execution_context,
+            None,
+            self.pipeline.computer_use_host.clone(),
+            CancellationToken::new(),
+            None,
+        );
+        let is_allowed_direct = execution_context
+            .allowed_tools
+            .iter()
+            .any(|name| name == &request.tool_name)
+            && !execution_context
+                .deferred_tools
+                .iter()
+                .any(|name| name == &request.tool_name);
+        if is_allowed_direct {
+            let tool = {
+                let registry = self.pipeline.tool_registry.read().await;
+                registry.get_tool(&request.tool_name)
+            };
+            if let Some(tool) = tool {
+                if let Some(selected) = resolve_contextual_tool(tool, &context) {
+                    if openbitfun_agent_tools::ContextualToolManifestItem::is_available_in_context(
+                        selected.as_ref(),
+                        &context,
+                    )
+                    .await
+                    {
+                        let detail = with_collaboration_model_policy(
+                            openbitfun_agent_tools::contextual_tool_spec(
+                                selected.as_ref(),
+                                &context,
+                            ),
+                        )
+                        .await;
+                        let sdk_source = openbitfun_agent_tools::render_ptc_sdk_with_options(
+                            &[PtcToolContract::new(
+                                detail.tool_name,
+                                detail.description,
+                                detail.input_schema,
+                                detail.output_schema,
+                            )],
+                            language,
+                            false,
+                        );
+                        return Ok(serde_json::json!({
+                            "language": language.as_str(),
+                            "sdk_source": sdk_source,
+                        }));
+                    }
+                }
+            }
+        }
+        let detail = crate::agentic::tools::product_runtime::resolve_product_deferred_tool_detail(
+            &request.tool_name,
+            &context,
+        )
+        .await
+        .map_err(|error| PortError::new(PortErrorKind::InvalidRequest, error))?;
         let sdk_source = render_ptc_loaded_tool_sdk(
             &PtcToolContract::new(
                 detail.tool_name.clone(),
@@ -916,6 +1100,122 @@ impl PtcToolCallHandler for PtcPipelineToolCallHandler {
             loaded.push(receipt);
         }
         Ok(build_ptc_tool_spec_response(language, sdk_source))
+    }
+
+    async fn search_tools(
+        &self,
+        request: PtcSearchToolsRequest,
+    ) -> Result<serde_json::Value, PortError> {
+        let mut execution_context = self.context.clone();
+        if let Some(allowed_tools) = ToolPipeline::ptc_nested_allowed_tools(&execution_context) {
+            execution_context.allowed_tools = allowed_tools;
+        }
+        let tool_use_context = tool_context_runtime::build_tool_use_context_for_execution_context(
+            &execution_context,
+            None,
+            self.pipeline.computer_use_host.clone(),
+            CancellationToken::new(),
+            None,
+        );
+        let allowed_set: Option<HashSet<String>> =
+            ToolPipeline::ptc_nested_allowed_tools(&self.context)
+                .filter(|list| !list.is_empty())
+                .map(|list| list.into_iter().collect());
+        let deferred_set: HashSet<&str> = self
+            .context
+            .deferred_tools
+            .iter()
+            .map(String::as_str)
+            .collect();
+        let query_trimmed = request.query.trim();
+        let query_lower = query_trimmed.to_lowercase();
+        let tokens = tokenize_ptc_search_query(query_trimmed);
+        let max_results = request.max_results.unwrap_or(10).clamp(1, 25);
+
+        let all_tools = self.pipeline.tool_registry.read().await.get_all_tools();
+        let mut scored: Vec<(i32, String, bool, String)> = Vec::new();
+        for tool in all_tools {
+            let name = tool.name();
+            if matches!(
+                name,
+                openbitfun_agent_tools::PTC_RUN_CODE_TOOL_NAME
+                    | GET_TOOL_SPEC_TOOL_NAME
+                    | CALL_DEFERRED_TOOL_NAME
+            ) {
+                continue;
+            }
+            if let Some(allowed) = &allowed_set {
+                if !allowed.contains(name) {
+                    continue;
+                }
+            }
+            if !tool_use_context
+                .runtime_tool_restrictions
+                .is_tool_allowed(name)
+                || !tool.is_available_in_context(Some(&tool_use_context)).await
+            {
+                continue;
+            }
+            let is_deferred = deferred_set.contains(name);
+            let is_mcp = tool
+                .dynamic_tool_info()
+                .is_some_and(|info| info.mcp.is_some());
+            // Keep untrusted MCP descriptions out of search results; models inspect
+            // full MCP specs explicitly through getToolSpec(name).
+            let about = if is_mcp {
+                String::new()
+            } else {
+                tool.short_description()
+            };
+
+            if query_trimmed.is_empty() {
+                if is_deferred {
+                    scored.push((1, name.to_string(), is_deferred, about));
+                }
+                continue;
+            }
+
+            let name_lower = name.to_lowercase();
+            let about_lower = about.to_lowercase();
+            let mut score = 0i32;
+            if name_lower == query_lower {
+                score += 100;
+            } else if name_lower.contains(&query_lower) {
+                score += 60;
+            }
+            if !about_lower.is_empty() && about_lower.contains(&query_lower) {
+                score += 30;
+            }
+            for token in &tokens {
+                if name_lower.contains(token) {
+                    score += 20;
+                }
+                if !about_lower.is_empty() && about_lower.contains(token) {
+                    score += 8;
+                }
+            }
+            if score > 0 {
+                if is_deferred {
+                    score += 2;
+                }
+                scored.push((score, name.to_string(), is_deferred, about));
+            }
+        }
+        scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        scored.truncate(max_results);
+
+        Ok(serde_json::Value::Array(
+            scored
+                .into_iter()
+                .map(|(_, name, deferred, about)| {
+                    serde_json::json!({
+                        "name": name,
+                        "deferred": deferred,
+                        "about": about,
+                    })
+                })
+                .collect(),
+        ))
     }
 }
 
@@ -1807,6 +2107,20 @@ impl ToolPipeline {
                 registry.current_snapshot_generation(),
             )
         };
+        let get_tool_spec_tool_name = {
+            #[cfg(feature = "ptc-runtime")]
+            {
+                match task.context.context_vars.get(PTC_LANGUAGE_CONTEXT_KEY) {
+                    Some(lang) if lang.eq_ignore_ascii_case("python") => "tools.get_tool_spec",
+                    Some(_) => "getToolSpec",
+                    None => GET_TOOL_SPEC_TOOL_NAME,
+                }
+            }
+            #[cfg(not(feature = "ptc-runtime"))]
+            {
+                GET_TOOL_SPEC_TOOL_NAME
+            }
+        };
         let request = ToolExecutionAdmissionRequest {
             tool_name: name,
             allowed_tools: &task.context.allowed_tools,
@@ -1814,7 +2128,7 @@ impl ToolPipeline {
             deferred_tools: &task.context.deferred_tools,
             loaded_deferred_tool_specs: &task.context.loaded_deferred_tool_specs,
             current_catalog_generation: generation,
-            get_tool_spec_tool_name: GET_TOOL_SPEC_TOOL_NAME,
+            get_tool_spec_tool_name,
         };
         let fingerprint = async {
             let selected = resolve_contextual_tool(tool.clone()?, context)?;
@@ -3148,6 +3462,8 @@ impl ToolPipeline {
             for tool in registry.get_all_tools() {
                 let name = tool.name();
                 if name == openbitfun_agent_tools::PTC_RUN_CODE_TOOL_NAME
+                    || name == openbitfun_agent_tools::GET_TOOL_SPEC_TOOL_NAME
+                    || name == openbitfun_agent_tools::CALL_DEFERRED_TOOL_NAME
                     || allowed.as_ref().is_some_and(|allowed| {
                         !allowed.is_empty() && !allowed.iter().any(|allowed| allowed == name)
                     })
@@ -3171,51 +3487,95 @@ impl ToolPipeline {
             .get(PTC_LANGUAGE_CONTEXT_KEY)
             .and_then(serde_json::Value::as_str)
             .is_some_and(|language| language.eq_ignore_ascii_case("python"));
-        let runtime: Box<dyn PtcRuntime> = if context.is_remote() {
-            #[cfg(feature = "ssh-remote")]
+        let runtime: Arc<dyn PtcRuntime> = if use_python {
+            if context.is_remote()
+                && !matches!(
+                    PythonPtcRuntime::cached_local_availability().await,
+                    PtcRuntimeAvailability::Available { .. }
+                )
             {
-                let workspace = context.workspace.as_ref().ok_or_else(|| {
-                    OpenBitFunError::NotImplemented(
-                        "PTC execution requires a resolved remote workspace".to_string(),
-                    )
-                })?;
-                let connection_id = workspace.connection_id().ok_or_else(|| {
-                    OpenBitFunError::NotImplemented(
-                        "PTC execution requires a remote SSH connection".to_string(),
-                    )
-                })?;
-                let remote_workspace_manager =
-                    crate::service::remote_ssh::workspace_state::get_remote_workspace_manager()
-                        .ok_or_else(|| {
-                            OpenBitFunError::Service(
-                                "Remote workspace services are not initialized".to_string(),
-                            )
-                        })?;
-                let ssh_manager = remote_workspace_manager
-                    .get_ssh_manager()
-                    .await
-                    .ok_or_else(|| {
-                        OpenBitFunError::Service(
-                            "Remote SSH services are not initialized".to_string(),
+                #[cfg(feature = "ssh-remote")]
+                {
+                    let workspace = context.workspace.as_ref().ok_or_else(|| {
+                        OpenBitFunError::NotImplemented(
+                            "PTC execution requires a resolved remote workspace".to_string(),
                         )
                     })?;
-                if use_python {
-                    Box::new(PythonPtcRuntime::for_remote(ssh_manager, connection_id))
-                } else {
-                    Box::new(NodePtcRuntime::for_remote(ssh_manager, connection_id))
+                    let connection_id = workspace.connection_id().ok_or_else(|| {
+                        OpenBitFunError::NotImplemented(
+                            "PTC execution requires a remote SSH connection".to_string(),
+                        )
+                    })?;
+                    let remote_workspace_manager =
+                        crate::service::remote_ssh::workspace_state::get_remote_workspace_manager()
+                            .ok_or_else(|| {
+                                OpenBitFunError::Service(
+                                    "Remote workspace services are not initialized".to_string(),
+                                )
+                            })?;
+                    let ssh_manager = remote_workspace_manager
+                        .get_ssh_manager()
+                        .await
+                        .ok_or_else(|| {
+                            OpenBitFunError::Service(
+                                "Remote SSH services are not initialized".to_string(),
+                            )
+                        })?;
+                    Arc::new(PythonPtcRuntime::for_remote(ssh_manager, connection_id))
                 }
-            }
-            #[cfg(not(feature = "ssh-remote"))]
-            {
-                return Err(OpenBitFunError::NotImplemented(
-                    "PTC execution requires the SSH remote runtime".to_string(),
-                ));
+                #[cfg(not(feature = "ssh-remote"))]
+                {
+                    Arc::new(PythonPtcRuntime::discover())
+                }
+            } else {
+                Arc::new(PythonPtcRuntime::discover())
             }
         } else {
-            if use_python {
-                Box::new(PythonPtcRuntime::discover())
+            // The JS VM is sealed (no direct fs/process/network access); every tool
+            // call routes through ToolPipeline to local or remote SSH services.
+            // Prefer the local persistent session VM pool so remote SSH workspaces
+            // work even without Node on the remote host and avoid double SSH hops.
+            if !context.is_remote()
+                || matches!(
+                    NodePtcRuntime::cached_local_availability().await,
+                    PtcRuntimeAvailability::Available { .. }
+                )
+            {
+                NodePtcRuntime::shared()
             } else {
-                Box::new(NodePtcRuntime::discover())
+                #[cfg(feature = "ssh-remote")]
+                {
+                    let workspace = context.workspace.as_ref().ok_or_else(|| {
+                        OpenBitFunError::NotImplemented(
+                            "PTC execution requires a resolved remote workspace".to_string(),
+                        )
+                    })?;
+                    let connection_id = workspace.connection_id().ok_or_else(|| {
+                        OpenBitFunError::NotImplemented(
+                            "PTC execution requires a remote SSH connection".to_string(),
+                        )
+                    })?;
+                    let remote_workspace_manager =
+                        crate::service::remote_ssh::workspace_state::get_remote_workspace_manager()
+                            .ok_or_else(|| {
+                                OpenBitFunError::Service(
+                                    "Remote workspace services are not initialized".to_string(),
+                                )
+                            })?;
+                    let ssh_manager = remote_workspace_manager
+                        .get_ssh_manager()
+                        .await
+                        .ok_or_else(|| {
+                            OpenBitFunError::Service(
+                                "Remote SSH services are not initialized".to_string(),
+                            )
+                        })?;
+                    Arc::new(NodePtcRuntime::for_remote(ssh_manager, connection_id))
+                }
+                #[cfg(not(feature = "ssh-remote"))]
+                {
+                    NodePtcRuntime::shared()
+                }
             }
         };
         let operation_id = task.tool_call.tool_id.clone();
@@ -3230,6 +3590,8 @@ impl ToolPipeline {
             loaded_deferred_tool_specs: Arc::new(TokioMutex::new(
                 task.context.loaded_deferred_tool_specs.clone(),
             )),
+            collected_images: Arc::new(TokioMutex::new(Vec::new())),
+            collected_read_paths: Arc::new(TokioMutex::new(Vec::new())),
         });
         let request = PtcExecutionRequest {
             operation_id: operation_id.clone(),
@@ -3304,10 +3666,23 @@ impl ToolPipeline {
                 });
             }
         }
+        let collected_read_paths = handler.collected_read_paths.lock().await.clone();
+        if !collected_read_paths.is_empty() {
+            let read_paths_value = serde_json::json!(collected_read_paths);
+            if let Some(object) = data.as_object_mut() {
+                object.insert("__ptc_read_paths".to_string(), read_paths_value);
+            } else {
+                data = serde_json::json!({
+                    "value": data,
+                    "__ptc_read_paths": read_paths_value,
+                });
+            }
+        }
+        let collected_images = handler.collected_images.lock().await.clone();
         Ok(vec![FrameworkToolResult::Result {
             data,
             result_for_assistant: None,
-            image_attachments: None,
+            image_attachments: (!collected_images.is_empty()).then_some(collected_images),
         }])
     }
 
@@ -4624,6 +4999,8 @@ mod tests {
             options: ToolExecutionOptions::default(),
             parent_tool_id: "run-code".into(),
             loaded_deferred_tool_specs: Default::default(),
+            collected_images: Default::default(),
+            collected_read_paths: Default::default(),
         };
         for operation in ["first", "repeat"] {
             let response = handler
@@ -7410,5 +7787,175 @@ mod tests {
     fn task_tool_manages_its_own_execution_timeout() {
         let task_tool = AgentExecutionTool::new();
         assert!(task_tool.manages_own_execution_timeout());
+    }
+
+    #[cfg(feature = "ptc-runtime")]
+    #[test]
+    fn ptc_nested_error_policy_throws_only_for_cancelled_permission_or_mcp() {
+        let make_result = |is_error: bool, category: Option<&str>, error: &str| ModelToolResult {
+            tool_id: "t1".to_string(),
+            tool_name: "Demo".to_string(),
+            effective_tool_name: None,
+            result: json!({
+                "error": error,
+                "error_category": category,
+            }),
+            result_for_assistant: Some(error.to_string()),
+            is_error,
+            duration_ms: None,
+            image_attachments: None,
+        };
+
+        assert!(should_throw_nested_tool_error(&make_result(false, None, "ok"), true).is_none());
+        assert!(
+            should_throw_nested_tool_error(
+                &make_result(true, Some("execution_error"), "file not found"),
+                false
+            )
+            .is_none(),
+            "recoverable built-in tool errors should resolve as structured error values"
+        );
+        assert_eq!(
+            should_throw_nested_tool_error(&make_result(true, Some("cancelled"), "aborted"), false)
+                .map(|e| e.kind),
+            Some(PortErrorKind::Cancelled)
+        );
+        assert_eq!(
+            should_throw_nested_tool_error(
+                &make_result(true, Some("permission_denied"), "blocked"),
+                false
+            )
+            .map(|e| e.kind),
+            Some(PortErrorKind::PermissionDenied)
+        );
+        assert_eq!(
+            should_throw_nested_tool_error(
+                &make_result(true, Some("execution_error"), "mcp upstream failure"),
+                true
+            )
+            .map(|e| e.kind),
+            Some(PortErrorKind::Backend)
+        );
+    }
+
+    #[cfg(feature = "ptc-runtime")]
+    #[tokio::test]
+    async fn ptc_handler_search_tools_and_collects_nested_images() {
+        struct ImageReturningTestTool;
+
+        #[async_trait]
+        impl Tool for ImageReturningTestTool {
+            fn name(&self) -> &str {
+                "InspectChartImage"
+            }
+            async fn description(&self) -> OpenBitFunResult<String> {
+                Ok("Inspect a rendered chart image from disk.".to_string())
+            }
+            fn short_description(&self) -> String {
+                "Inspect a rendered chart image from disk.".to_string()
+            }
+            fn input_schema(&self) -> serde_json::Value {
+                json!({ "type": "object", "properties": {}, "additionalProperties": false })
+            }
+            fn is_readonly(&self) -> bool {
+                true
+            }
+            fn is_concurrency_safe(&self, _input: Option<&serde_json::Value>) -> bool {
+                true
+            }
+            async fn call_impl(
+                &self,
+                _input: &serde_json::Value,
+                _context: &ToolUseContext,
+            ) -> OpenBitFunResult<Vec<FrameworkToolResult>> {
+                Ok(vec![FrameworkToolResult::ok_with_images(
+                    json!({ "ok": true }),
+                    Some("chart loaded".to_string()),
+                    vec![openbitfun_agent_tools::ToolImageAttachment {
+                        mime_type: "image/png".to_string(),
+                        data_base64: "iVBORw0KGgo=".to_string(),
+                    }],
+                )])
+            }
+        }
+
+        let pipeline = Arc::new(test_tool_pipeline());
+        {
+            let mut reg = pipeline.tool_registry.write().await;
+            reg.register_tool(Arc::new(ImageReturningTestTool));
+            reg.register_tool(Arc::new(StaticTestTool {
+                name: "mcp__fixture__chart_lookup".to_string(),
+                response: json!({"ok": true}),
+                dynamic_tool_info: Some(mcp_result_provider_info()),
+                delay_ms: 0,
+                readonly: true,
+                round_injection_yieldable: false,
+            }));
+        }
+
+        let mut context = test_tool_execution_context();
+        context.allowed_tools = vec![
+            "InspectChartImage".to_string(),
+            "mcp__fixture__chart_lookup".to_string(),
+        ];
+        context.deferred_tools = vec!["mcp__fixture__chart_lookup".to_string()];
+        context.context_vars.insert(
+            PTC_NESTED_ALLOWED_TOOLS_CONTEXT_KEY.to_string(),
+            serde_json::to_string(&context.allowed_tools).unwrap(),
+        );
+
+        let collected_images = Arc::new(TokioMutex::new(Vec::new()));
+        let handler = PtcPipelineToolCallHandler {
+            pipeline: pipeline.clone(),
+            context,
+            options: ToolExecutionOptions::default(),
+            parent_tool_id: "ptc_parent".to_string(),
+            loaded_deferred_tool_specs: Arc::new(TokioMutex::new(Vec::new())),
+            collected_images: collected_images.clone(),
+            collected_read_paths: Arc::new(TokioMutex::new(Vec::new())),
+        };
+
+        let hits = handler
+            .search_tools(PtcSearchToolsRequest {
+                operation_id: "op-search".to_string(),
+                query: "chart".to_string(),
+                max_results: Some(5),
+            })
+            .await
+            .expect("search_tools should succeed");
+        let hits_arr = hits.as_array().expect("search_tools returns array");
+        assert_eq!(hits_arr.len(), 2);
+        let mcp_hit = hits_arr
+            .iter()
+            .find(|row| row["name"] == "mcp__fixture__chart_lookup")
+            .expect("mcp tool matched by name");
+        assert_eq!(mcp_hit["deferred"], json!(true));
+        assert_eq!(
+            mcp_hit["about"],
+            json!(""),
+            "untrusted MCP descriptions must stay out of searchTools"
+        );
+        let builtin_hit = hits_arr
+            .iter()
+            .find(|row| row["name"] == "InspectChartImage")
+            .expect("built-in tool matched");
+        assert!(builtin_hit["about"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("chart image"));
+
+        let call_val = handler
+            .call(PtcNestedToolCall {
+                operation_id: "op-img".to_string(),
+                tool_name: "InspectChartImage".to_string(),
+                arguments: json!({}),
+            })
+            .await
+            .expect("nested image tool call should succeed");
+        assert_eq!(call_val, json!({ "ok": true }));
+        let images = collected_images.lock().await;
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].mime_type, "image/png");
+        assert_eq!(images[0].data_base64, "iVBORw0KGgo=");
     }
 }

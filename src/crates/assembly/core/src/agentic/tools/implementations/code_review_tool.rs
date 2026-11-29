@@ -48,35 +48,35 @@ impl CodeReviewTool {
         require_deep_fields: bool,
     ) -> Value {
         let copy = code_review_copy_for_language(lang_code);
-        let (
-            scope_desc,
-            reviewer_summary_desc,
-            source_reviewer_desc,
-            validation_note_desc,
-            plan_desc,
-        ) = match lang_code {
-            "en-US" => (
-                "Human-readable review scope (optional, in English)",
-                "Reviewer summary (in English)",
-                "Reviewer source / role (optional, in English)",
-                "Validation or triage note (optional, in English)",
-                "Concrete remediation / follow-up plan items (in English)",
-            ),
-            "zh-TW" => (
-                "Human-readable review scope (optional, in Traditional Chinese)",
-                "Reviewer summary (in Traditional Chinese)",
-                "Reviewer source / role (optional, in Traditional Chinese)",
-                "Validation or triage note (optional, in Traditional Chinese)",
-                "Concrete remediation / follow-up plan items (in Traditional Chinese)",
-            ),
-            _ => (
-                "Human-readable review scope (optional, in Simplified Chinese)",
-                "Reviewer summary (in Simplified Chinese)",
-                "Reviewer source / role (optional, in Simplified Chinese)",
-                "Validation or triage note (optional, in Simplified Chinese)",
-                "Concrete remediation / follow-up plan items (in Simplified Chinese)",
-            ),
+        let scope_desc = match (lang_code, require_deep_fields) {
+            ("en-US", true) => "Human-readable review scope (in English)",
+            ("en-US", false) => "Human-readable review scope (optional, in English)",
+            ("zh-TW", true) => "Human-readable review scope (in Traditional Chinese)",
+            ("zh-TW", false) => "Human-readable review scope (optional, in Traditional Chinese)",
+            (_, true) => "Human-readable review scope (in Simplified Chinese)",
+            (_, false) => "Human-readable review scope (optional, in Simplified Chinese)",
         };
+        let (reviewer_summary_desc, source_reviewer_desc, validation_note_desc, plan_desc) =
+            match lang_code {
+                "en-US" => (
+                    "Reviewer summary (in English)",
+                    "Reviewer source / role (optional, in English)",
+                    "Validation or triage note (optional, in English)",
+                    "Concrete remediation / follow-up plan items (in English)",
+                ),
+                "zh-TW" => (
+                    "Reviewer summary (in Traditional Chinese)",
+                    "Reviewer source / role (optional, in Traditional Chinese)",
+                    "Validation or triage note (optional, in Traditional Chinese)",
+                    "Concrete remediation / follow-up plan items (in Traditional Chinese)",
+                ),
+                _ => (
+                    "Reviewer summary (in Simplified Chinese)",
+                    "Reviewer source / role (optional, in Simplified Chinese)",
+                    "Validation or triage note (optional, in Simplified Chinese)",
+                    "Concrete remediation / follow-up plan items (in Simplified Chinese)",
+                ),
+            };
         let mut required = vec!["summary", "issues", "positive_points"];
         if require_deep_fields {
             required.extend([
@@ -89,14 +89,21 @@ impl CodeReviewTool {
 
         json!({
             "type": "object",
+            "x-property-order": [
+                "summary",
+                "issues",
+                "positive_points",
+                "review_mode",
+                "review_scope",
+                "reviewers",
+                "remediation_plan",
+                "report_sections",
+                "reliability_signals"
+            ],
             "properties": {
-                "schema_version": {
-                    "type": "integer",
-                    "description": "Schema version for forward compatibility",
-                    "default": 1
-                },
                 "summary": {
                     "type": "object",
+                    "x-property-order": ["overall_assessment", "risk_level", "recommended_action", "confidence_note"],
                     "description": "Review summary",
                     "properties": {
                         "overall_assessment": {
@@ -125,6 +132,18 @@ impl CodeReviewTool {
                     "description": "List of issues found",
                     "items": {
                         "type": "object",
+                        "x-property-order": [
+                            "severity",
+                            "certainty",
+                            "category",
+                            "file",
+                            "line",
+                            "title",
+                            "description",
+                            "suggestion",
+                            "source_reviewer",
+                            "validation_note"
+                        ],
                         "properties": {
                             "severity": {
                                 "type": "string",
@@ -278,7 +297,7 @@ impl CodeReviewTool {
                                 },
                                 "needs_decision": {
                                     "type": "array",
-                                    "description": "Items needing user/product judgment. Each item should be an object with a 'question' and 'plan'.",
+                                    "description": "Items needing user/product judgment. Prefer an object with 'question' and 'plan' (a short string is accepted for compatibility).",
                                     "items": {
                                         "oneOf": [
                                             {

@@ -166,12 +166,12 @@ impl Tool for PluginHostToolMux {
             .values()
             .next()
             .map(|r| r.parameters.clone())
-            .unwrap_or_else(|| serde_json::json!({"type":"object"}))
+            .unwrap_or_else(|| serde_json::json!({"type": "object", "properties": {}, "additionalProperties": true}))
     }
     async fn input_schema_for_model_with_context(&self, context: Option<&ToolUseContext>) -> Value {
         self.route_for(context)
             .map(|r| r.parameters)
-            .unwrap_or_else(|| serde_json::json!({"type":"object"}))
+            .unwrap_or_else(|| serde_json::json!({"type": "object", "properties": {}, "additionalProperties": true}))
     }
     fn deferred_spec_route_id(&self, context: &ToolUseContext) -> Option<String> {
         self.route_for(Some(context))

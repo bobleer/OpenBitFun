@@ -12,7 +12,7 @@ mod tests {
     fn builtin_defaults_follow_mode_policies() {
         assert_eq!(
             resolve_builtin_default_enabled("ppt-design", "Standard"),
-            Some(true)
+            Some(false)
         );
         assert_eq!(
             resolve_builtin_default_enabled("ppt-design", "Claw"),
@@ -20,7 +20,7 @@ mod tests {
         );
         assert_eq!(
             resolve_builtin_default_enabled("ppt-design", "Ultimate"),
-            Some(true)
+            Some(false)
         );
         assert_eq!(
             resolve_builtin_default_enabled("agent-browser", "Standard"),

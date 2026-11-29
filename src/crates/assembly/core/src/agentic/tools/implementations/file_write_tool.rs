@@ -262,7 +262,7 @@ impl FileWriteTool {
             "properties": {
                 "payload": {
                     "type": "string",
-                    "description": "A path-first Write payload in the format `+++ {absolute_file_path_or_openbitfun_uri}\n{file_content}`. Content lines do not need a leading `+`."
+                    "description": "A path-first Write payload in the format `+++ {file_path}\n{file_content}` (workspace-relative path, absolute path inside the workspace, or exact `openbitfun://...` URI). Content lines do not need a leading `+`."
                 }
             },
             "required": ["payload"],
@@ -273,49 +273,13 @@ impl FileWriteTool {
     fn description() -> String {
         r#"Create or overwrite a file.
 
-Parameter: `payload` (a single string)
-- Format: `+++ {file_path}\n{file_content}`
-- This is a path-first Write payload format: the first line uses Git's `+++` marker to specify the target file, but content lines do NOT need a leading `+`. Do not include `---`, `@@`, or other Git diff headers.
-- `{file_path}` must be an absolute path or an exact `openbitfun://...` URI. Everything after the first newline is the complete content to write to that file.
-- The `+++ ` marker is required. If it is missing or has no file path, the tool saves the entire `payload` unchanged to `__OPENBITFUN_WRITE_FALLBACK_DIRECTORY__/write_{suffix}.tmp` in the workspace.
-- Do NOT pass `path`, `file_path`, or `content`, etc. They are not valid parameters for this tool. Only `payload` is accepted.
-
-Usage:
-- This tool creates the file if it does not exist; otherwise, it overwrites the existing file.
-- If this is an existing file, you MUST use the Read tool first to read the file's contents. This tool will fail if you did not read the file first.
-- Prefer the Edit tool for modifying existing files — it only sends the diff. Only use this tool to create new files or for complete rewrites.
-- NEVER create documentation files (*.md) or README files unless explicitly requested by the User.
-- Only use emojis if the user explicitly requests it. Avoid writing emojis to files unless asked.
-
-Examples:
-<good-example platform="macos-linux">
-`{"payload":"+++ /example/main.py\ndef main():\n\tprint(\"Hello world\")\n\nmain()"}`
-
-This call creates or overwrites `/example/main.py` with the following content:
-```
-def main():
-	print("Hello world")
-
-main()
-```
-</good-example>
-
-<good-example platform="windows">
-`{"payload":"+++ C:/foo/main.py\ndef main():\n\tprint(\"Hello world\")\n\nmain()"}`
-</good-example>
-
-<bad-example>
-`{"file_path":"/example/main.py","content":"print(\"Hello world\")"}`
-
-This call is invalid because Write requires the single `payload` parameter. Do not pass `file_path` and `content` separately.
-</bad-example>
-
-<bad-example>
-`{"payload":"+++ /example/main.py\nprint(\"Hello world\")","file_path":"/example/main.py"}`
-
-This call includes an unnecessary `file_path` parameter. Write only uses `payload`; specify the target path in the first `+++ {file_path}` line and do not pass additional parameters.
-</bad-example>
-"#
+Accepts ONLY the single `payload` string in format:
+`+++ {file_path}\n{file_content}`
+- Line 1 must start with `+++ ` followed by a workspace-relative path, an absolute path inside the workspace, or an exact `openbitfun://...` URI; everything after the first newline is written verbatim (do NOT add leading `+` or diff headers; do NOT pass `file_path` or `content` as separate keys).
+- If `+++ {file_path}` is missing, the payload is saved to `__OPENBITFUN_WRITE_FALLBACK_DIRECTORY__/write_{suffix}.tmp`.
+- Prefer `Edit` for existing files; if overwriting an existing file, use the Read tool first.
+- Do not create unsolicited documentation/README files or add emojis unless requested.
+Example: `{"payload":"+++ src/main.py\ndef main():\n    print(\"Hello\")\n"}`"#
             .replace(
                 WRITE_FALLBACK_DIRECTORY_PLACEHOLDER,
                 &write_fallback_directory(),

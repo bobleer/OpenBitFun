@@ -1,7 +1,9 @@
 //! FinalizeMiniApp tool — compile direct MiniApp file edits and publish the
 //! resulting runtime revision to every open product surface.
 
-use crate::agentic::tools::framework::{PermissionIntent, Tool, ToolResult, ToolUseContext};
+use crate::agentic::tools::framework::{
+    PermissionIntent, Tool, ToolExposure, ToolResult, ToolUseContext,
+};
 use crate::infrastructure::events::{emit_global_event, BackendEvent};
 use crate::miniapp::lifecycle::miniapp_runtime_event_payload;
 use crate::miniapp::try_get_global_miniapp_manager;
@@ -49,11 +51,20 @@ Returns app_id, version, changed, and source_revision."#
         "Finalize MiniApp file edits and refresh open runtimes.".to_string()
     }
 
+    fn default_exposure(&self) -> ToolExposure {
+        ToolExposure::Deferred
+    }
+
+    async fn is_available_in_context(&self, context: Option<&ToolUseContext>) -> bool {
+        !context.is_some_and(ToolUseContext::is_remote)
+    }
+
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
             "additionalProperties": false,
             "required": ["app_id"],
+            "x-property-order": ["app_id", "theme"],
             "properties": {
                 "app_id": {
                     "type": "string",
@@ -73,8 +84,9 @@ Returns app_id, version, changed, and source_revision."#
             "type": "object",
             "properties": {
                 "app_id": {"type": "string"},
-                "version": {"type": "string"},
-                "changed": {"type": "boolean"}
+                "version": {"type": "integer"},
+                "changed": {"type": "boolean"},
+                "source_revision": {"type": "string"}
             },
             "required": ["app_id", "version", "changed"],
             "additionalProperties": false
@@ -178,9 +190,9 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn finalize_miniapp_stays_expanded_for_assistant_updates() {
+    fn finalize_miniapp_is_deferred_by_default() {
         let tool = FinalizeMiniAppTool::new();
-        assert_eq!(tool.default_exposure(), ToolExposure::Direct);
+        assert_eq!(tool.default_exposure(), ToolExposure::Deferred);
     }
 
     #[test]

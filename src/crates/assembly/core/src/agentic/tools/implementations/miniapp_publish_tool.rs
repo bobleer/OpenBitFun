@@ -1,7 +1,9 @@
 //! PublishMiniApp tool — submit an installed MiniApp to the MiniApp market
 //! for human review, deriving the listing metadata from the app manifest.
 
-use crate::agentic::tools::framework::{PermissionIntent, Tool, ToolResult, ToolUseContext};
+use crate::agentic::tools::framework::{
+    PermissionIntent, Tool, ToolExposure, ToolResult, ToolUseContext, ValidationResult,
+};
 use crate::infrastructure::events::{emit_global_event, BackendEvent};
 use crate::miniapp::try_get_global_miniapp_manager;
 use crate::util::errors::{OpenBitFunError, OpenBitFunResult};
@@ -69,9 +71,9 @@ impl Tool for PublishMiniAppTool {
     async fn description(&self) -> OpenBitFunResult<String> {
         Ok(r#"Submit an installed MiniApp to the OpenBitFun MiniApp market for human review.
 
-Identify the app by `app_name` — the display name the user used (e.g. "循天问命"), matched against installed apps' manifest names in every locale — or by `app_id` if you already have one. Installed apps are resolved through the running MiniApp manager: do NOT search the filesystem for the app; if the name does not resolve, the error lists every installed app to pick from.
+Identify the app by `app_name` — the display name the user used, matched against installed apps' manifest names in every locale — or by `app_id` if you already have one. Installed apps are resolved through the running MiniApp manager: do NOT search the filesystem for the app; if the name does not resolve, the error lists every installed app to pick from.
 
-Listing metadata (name, description, icon, category, tags) is derived from the app's manifest; the marketplace slug and release number are derived automatically from the user's submission history. Provide 1-5 `listing_image_paths` (PNG/JPEG/WebP, each <= 5 MiB) for the marketplace gallery. A 16:9 composition is recommended; the first image becomes the listing-card cover. Keep key content clear and away from the edges because marketplace surfaces crop images to 16:9. If no image path is available, ask the user to provide one or have them use 市场 → 我的投稿 → 截取当前画面.
+Listing metadata (name, description, icon, category, tags) is derived from the app's manifest; the marketplace slug and release number are derived automatically from the user's submission history. Provide 1-5 `listing_image_paths` (PNG/JPEG/WebP, each <= 5 MiB) for the marketplace gallery. A 16:9 composition is recommended; the first image becomes the listing-card cover. Keep key content clear and away from the edges because marketplace surfaces crop images to 16:9. If no image path is available, ask the user to provide one or capture one via the MiniApp Market submissions panel.
 
 Marketplace administrators may submit a new release for an existing listing even when another user published it originally. The listing keeps its original creator attribution.
 
@@ -85,11 +87,28 @@ Publishing is an outward-facing action: only call this when the user explicitly 
         "Submit an installed MiniApp to the market for review.".to_string()
     }
 
+    fn default_exposure(&self) -> ToolExposure {
+        ToolExposure::Deferred
+    }
+
+    async fn is_available_in_context(&self, context: Option<&ToolUseContext>) -> bool {
+        !context.is_some_and(ToolUseContext::is_remote)
+    }
+
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
             "additionalProperties": false,
             "required": ["listing_image_paths"],
+            "x-property-order": [
+                "app_name",
+                "app_id",
+                "listing_image_paths",
+                "changelog",
+                "slug",
+                "description",
+                "category"
+            ],
             "properties": {
                 "app_name": {
                     "type": "string",
@@ -112,15 +131,21 @@ Publishing is an outward-facing action: only call this when the user explicitly 
                 },
                 "slug": {
                     "type": "string",
+                    "minLength": 3,
+                    "maxLength": 63,
+                    "pattern": "^[a-z0-9][a-z0-9-]{2,62}$",
                     "description": "Marketplace slug override (3-63 lowercase letters, digits, hyphens). Immutable after first publish. Defaults to a slug derived from the app name."
                 },
                 "description": {
                     "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500,
                     "description": "Public listing description override (1-500 chars). Defaults to the manifest description."
                 },
                 "category": {
                     "type": "string",
-                    "description": "Market category override: developer, productivity, data, creative, education, utilities, entertainment, other. Defaults to a mapping of the manifest category."
+                    "enum": ["developer", "productivity", "data", "creative", "education", "utilities", "entertainment", "other"],
+                    "description": "Market category override. Defaults to a mapping of the manifest category."
                 }
             }
         })
@@ -170,11 +195,60 @@ Publishing is an outward-facing action: only call this when the user explicitly 
         )])
     }
 
+    async fn validate_input(
+        &self,
+        input: &Value,
+        _context: Option<&ToolUseContext>,
+    ) -> ValidationResult {
+        let has_id = input
+            .get("app_id")
+            .and_then(Value::as_str)
+            .is_some_and(|v| !v.trim().is_empty());
+        let has_name = input
+            .get("app_name")
+            .and_then(Value::as_str)
+            .is_some_and(|v| !v.trim().is_empty());
+        if !has_id && !has_name {
+            return ValidationResult {
+                result: false,
+                message: Some("Either `app_name` or `app_id` is required".to_string()),
+                error_code: Some(400),
+                meta: None,
+            };
+        }
+        match listing_image_paths(input) {
+            Ok(paths) if !paths.is_empty() && paths.len() <= MARKET_MAX_SCREENSHOTS => {
+                ValidationResult::default()
+            }
+            Ok(_) => ValidationResult {
+                result: false,
+                message: Some(format!(
+                    "listing_image_paths must contain 1-{} image paths",
+                    MARKET_MAX_SCREENSHOTS
+                )),
+                error_code: Some(400),
+                meta: None,
+            },
+            Err(err) => ValidationResult {
+                result: false,
+                message: Some(err.to_string()),
+                error_code: Some(400),
+                meta: None,
+            },
+        }
+    }
+
     async fn call_impl(
         &self,
         input: &Value,
-        _context: &ToolUseContext,
+        context: &ToolUseContext,
     ) -> OpenBitFunResult<Vec<ToolResult>> {
+        if context.is_remote() {
+            return Err(OpenBitFunError::tool(
+                "PublishMiniApp reads product-host-local MiniApps and image files and cannot be used in a remote workspace."
+                    .to_string(),
+            ));
+        }
         let manager = try_get_global_miniapp_manager()
             .ok_or_else(|| OpenBitFunError::tool("MiniAppManager not initialized".to_string()))?;
 
@@ -237,7 +311,7 @@ Publishing is an outward-facing action: only call this when the user explicitly 
         let listing_image_paths = listing_image_paths(input)?;
         if listing_image_paths.is_empty() || listing_image_paths.len() > MARKET_MAX_SCREENSHOTS {
             return Err(OpenBitFunError::validation(
-                "listing_image_paths must contain 1-5 marketplace image paths (PNG/JPEG/WebP). Ask the user to provide an image, or have them add one via 市场 → 我的投稿.",
+                "listing_image_paths must contain 1-5 marketplace image paths (PNG/JPEG/WebP). Ask the user to provide an image or capture one via the MiniApp Market submissions panel.",
             ));
         }
         for path in &listing_image_paths {
@@ -556,9 +630,9 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn publish_miniapp_stays_expanded_for_assistant_use() {
+    fn publish_miniapp_is_deferred_by_default() {
         let tool = PublishMiniAppTool::new();
-        assert_eq!(tool.default_exposure(), ToolExposure::Direct);
+        assert_eq!(tool.default_exposure(), ToolExposure::Deferred);
     }
 
     #[test]

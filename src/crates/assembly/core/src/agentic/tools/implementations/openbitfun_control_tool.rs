@@ -2,7 +2,7 @@
 
 use crate::agentic::agents::get_agent_registry;
 use crate::agentic::tools::framework::{
-    PermissionIntent, Tool, ToolResult, ToolUseContext, ValidationResult,
+    PermissionIntent, Tool, ToolExposure, ToolResult, ToolUseContext, ValidationResult,
 };
 use crate::agentic::tools::openbitfun_control_config::{
     global_shared_product_control_executor, SharedProductControlExecutor,
@@ -339,11 +339,34 @@ impl Tool for OpenBitFunControlTool {
             .to_string()
     }
 
+    fn default_exposure(&self) -> ToolExposure {
+        ToolExposure::Deferred
+    }
+
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
             "additionalProperties": false,
             "required": ["action"],
+            "x-property-order": [
+                "action",
+                "target",
+                "query",
+                "capability_id",
+                "item_id",
+                "operation_id",
+                "arguments",
+                "option_id",
+                "value_boolean",
+                "value_string",
+                "value_integer",
+                "value_number",
+                "value_object",
+                "value_array",
+                "value_null",
+                "cursor",
+                "limit"
+            ],
             "properties": {
                 "action": {
                     "type": "string",
@@ -372,6 +395,7 @@ impl Tool for OpenBitFunControlTool {
                 },
                 "arguments": {
                     "type": "object",
+                    "additionalProperties": true,
                     "description": "Arguments for execute, following the operation input schema returned by get. Omit for operations with no arguments."
                 },
                 "option_id": {
@@ -396,6 +420,7 @@ impl Tool for OpenBitFunControlTool {
                 },
                 "value_object": {
                     "type": "object",
+                    "additionalProperties": true,
                     "description": "Configure value when get returns valueSchema.type=object."
                 },
                 "value_array": {

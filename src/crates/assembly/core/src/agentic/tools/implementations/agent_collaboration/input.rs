@@ -104,13 +104,13 @@ impl AgentExecutionTool {
         if is_deep_review_parent {
             if input.get("action").is_some() {
                 return Err(OpenBitFunError::tool(
-                    "action is not supported for DeepReview AgentSpawn calls".to_string(),
+                    "action is not supported for DeepReview LaunchReviewAgent calls".to_string(),
                 ));
             }
             for field in ["fork_context", "agent_id", "run_in_background"] {
                 if input.get(field).is_some() {
                     return Err(OpenBitFunError::tool(format!(
-                        "{field} is not allowed for DeepReview AgentSpawn calls"
+                        "{field} is not allowed for DeepReview LaunchReviewAgent calls"
                     )));
                 }
             }
@@ -123,15 +123,15 @@ impl AgentExecutionTool {
                 description: Self::string_field(
                     input,
                     "description",
-                    "DeepReview AgentSpawn calls",
+                    "DeepReview LaunchReviewAgent calls",
                 )?,
-                prompt: Self::string_field(input, "prompt", "DeepReview AgentSpawn calls")?,
+                prompt: Self::string_field(input, "prompt", "DeepReview LaunchReviewAgent calls")?,
                 context_mode: SubagentContextMode::Fresh,
                 target_agent_id: None,
                 subagent_type: Self::string_field(
                     input,
                     "subagent_type",
-                    "DeepReview AgentSpawn calls",
+                    "DeepReview LaunchReviewAgent calls",
                 )?,
                 model_id,
                 inherit_parent_model,
@@ -160,13 +160,14 @@ impl AgentExecutionTool {
         }
         if Self::has_deep_review_retry_fields(input) {
             return Err(OpenBitFunError::tool(
-                "DeepReview retry fields are only allowed for DeepReview AgentSpawn calls"
+                "DeepReview retry fields are only allowed for DeepReview LaunchReviewAgent calls"
                     .to_string(),
             ));
         }
         if input.get("timeout_seconds").is_some() {
             return Err(OpenBitFunError::tool(
-                "timeout_seconds is only allowed for DeepReview AgentSpawn calls".to_string(),
+                "timeout_seconds is only allowed for DeepReview LaunchReviewAgent calls"
+                    .to_string(),
             ));
         }
         let run_in_background = Self::optional_bool(input, "run_in_background")?.unwrap_or(false);

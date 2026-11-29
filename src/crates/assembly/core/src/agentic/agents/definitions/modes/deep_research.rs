@@ -1,8 +1,10 @@
-use crate::agentic::agents::{Agent, UserContextPolicy};
+use crate::agentic::agents::{Agent, AgentToolPolicyOverrides, UserContextPolicy};
+use crate::agentic::tools::framework::ToolExposure;
 use async_trait::async_trait;
 
 pub struct DeepResearchMode {
     default_tools: Vec<String>,
+    tool_exposure_overrides: AgentToolPolicyOverrides,
 }
 
 impl Default for DeepResearchMode {
@@ -13,10 +15,12 @@ impl Default for DeepResearchMode {
 
 impl DeepResearchMode {
     pub fn new() -> Self {
+        let mut tool_exposure_overrides = AgentToolPolicyOverrides::default();
+        tool_exposure_overrides.insert("WebSearch".to_string(), ToolExposure::Direct);
+        tool_exposure_overrides.insert("WebFetch".to_string(), ToolExposure::Direct);
         Self {
             default_tools: vec![
                 "AgentSpawn".to_string(),
-                "AgentFork".to_string(),
                 "AgentSendInput".to_string(),
                 "AgentControl".to_string(),
                 "AgentList".to_string(),
@@ -38,10 +42,6 @@ impl DeepResearchMode {
                 "ExecCommand".to_string(),
                 "WriteStdin".to_string(),
                 "ExecControl".to_string(),
-                // The companion to ExecCommand for remote work: a server
-                // started on an SSH host is unreachable from the user's
-                // machine until a forward exists.
-                "PortForward".to_string(),
                 "ControlHub".to_string(),
                 // Standing research ("re-check these sources every morning")
                 // belongs on a schedule, and ControlHub's `wait` points here
@@ -49,6 +49,7 @@ impl DeepResearchMode {
                 "Cron".to_string(),
                 "AskUserQuestion".to_string(),
             ],
+            tool_exposure_overrides,
         }
     }
 }
@@ -79,6 +80,10 @@ impl Agent for DeepResearchMode {
         self.default_tools.clone()
     }
 
+    fn tool_exposure_overrides(&self) -> &AgentToolPolicyOverrides {
+        &self.tool_exposure_overrides
+    }
+
     fn user_context_policy(&self) -> UserContextPolicy {
         UserContextPolicy::empty()
             .with_workspace_context()
@@ -100,7 +105,6 @@ mod tests {
         let tools = agent.default_tools();
         for tool in [
             "AgentSpawn",
-            "AgentFork",
             "AgentSendInput",
             "AgentControl",
             "AgentList",
@@ -112,6 +116,8 @@ mod tests {
             );
         }
         assert!(!tools.contains(&"Task".to_string()));
+        assert!(!tools.contains(&"AgentFork".to_string()));
+        assert!(!tools.contains(&"PortForward".to_string()));
         assert!(tools.contains(&"ListModels".to_string()));
         assert!(tools.contains(&"WebSearch".to_string()));
         assert!(tools.contains(&"WebFetch".to_string()));

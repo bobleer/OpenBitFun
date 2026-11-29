@@ -2,7 +2,8 @@ use crate::agentic::image_generation::{
     adapter_target, has_enabled_image_service, resolve_image_service, ResolvedImageService,
 };
 use crate::agentic::tools::framework::{
-    PermissionIntent, Tool, ToolRenderOptions, ToolResult, ToolUseContext, ValidationResult,
+    PermissionIntent, Tool, ToolExposure, ToolRenderOptions, ToolResult, ToolUseContext,
+    ValidationResult,
 };
 use crate::service::config::types::{ImageGenerationParams, ImageServiceConfig};
 use crate::util::errors::{OpenBitFunError, OpenBitFunResult};
@@ -221,9 +222,14 @@ impl Tool for GenerateImageTool {
         "Generate an image from a text prompt.".to_string()
     }
 
+    fn default_exposure(&self) -> ToolExposure {
+        ToolExposure::Deferred
+    }
+
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
+            "x-property-order": ["prompt", "size", "n", "negative_prompt", "service_id"],
             "properties": {
                 "prompt": {
                     "type": "string",

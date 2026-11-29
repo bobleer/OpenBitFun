@@ -29,6 +29,18 @@ impl LaunchReviewAgentTool {
     fn launch_input_schema() -> Value {
         json!({
             "type": "object",
+            "x-property-order": [
+                "subagent_type",
+                "description",
+                "prompt",
+                "packet_id",
+                "focused_assignment",
+                "model_id",
+                "timeout_seconds",
+                "retry",
+                "retry_coverage",
+                "auto_retry"
+            ],
             "properties": {
                 "description": {
                     "type": "string",
@@ -65,6 +77,16 @@ impl LaunchReviewAgentTool {
                 },
                 "focused_assignment": {
                     "type": "object",
+                    "x-property-order": [
+                        "display_label",
+                        "question",
+                        "independent_value",
+                        "target_fingerprint",
+                        "allowed_changed_paths",
+                        "expected_evidence",
+                        "capability_key",
+                        "capability_fingerprint"
+                    ],
                     "description": "A target-bound question for ReviewWorker. Required for adaptive non-packet checks; managed packets may attach a question without repeating their packet file scope. A safe display_label may be shown after runtime validation.",
                     "properties": {
                         "display_label": {
@@ -72,16 +94,35 @@ impl LaunchReviewAgentTool {
                             "maxLength": 80,
                             "description": "Optional short plain-language label for the concern, using at most eight words. Do not include internal coordination values such as agent or skill names, packet IDs, file paths, or model IDs. Unsafe labels are ignored and never block the check."
                         },
-                        "question": { "type": "string" },
-                        "independent_value": { "type": "string" },
-                        "target_fingerprint": { "type": "string" },
+                        "question": {
+                            "type": "string",
+                            "description": "Concrete review question the worker must answer."
+                        },
+                        "independent_value": {
+                            "type": "string",
+                            "description": "Why a dedicated check adds value beyond the primary review."
+                        },
+                        "target_fingerprint": {
+                            "type": "string",
+                            "description": "Stable identifier for the code path, symbol, or diff target under inspection."
+                        },
                         "allowed_changed_paths": {
                             "type": "array",
-                            "items": { "type": "string" }
+                            "items": { "type": "string" },
+                            "description": "Optional subset of changed file paths scoped to this check."
                         },
-                        "expected_evidence": { "type": "string" },
-                        "capability_key": { "type": "string" },
-                        "capability_fingerprint": { "type": "string" }
+                        "expected_evidence": {
+                            "type": "string",
+                            "description": "Specific code citations, invariants, or proof expected back."
+                        },
+                        "capability_key": {
+                            "type": "string",
+                            "description": "Exact key copied from the review capability catalog."
+                        },
+                        "capability_fingerprint": {
+                            "type": "string",
+                            "description": "Exact fingerprint paired with `capability_key` from the catalog."
+                        }
                     },
                     "required": [
                         "question",
@@ -95,6 +136,13 @@ impl LaunchReviewAgentTool {
                 },
                 "retry_coverage": {
                     "type": "object",
+                    "x-property-order": [
+                        "source_packet_id",
+                        "source_status",
+                        "capacity_reason",
+                        "covered_files",
+                        "retry_scope_files"
+                    ],
                     "description": "Retry only: structured coverage metadata proving the retry is bounded. Required when retry=true.",
                     "properties": {
                         "source_packet_id": {
@@ -108,7 +156,15 @@ impl LaunchReviewAgentTool {
                         },
                         "capacity_reason": {
                             "type": "string",
-                            "description": "Required for capacity_skipped; must be a transient capacity reason such as local_concurrency_cap, launch_batch_blocked, provider_rate_limit, provider_concurrency_limit, retry_after, or temporary_overload."
+                            "enum": [
+                                "local_concurrency_cap",
+                                "launch_batch_blocked",
+                                "provider_rate_limit",
+                                "provider_concurrency_limit",
+                                "retry_after",
+                                "temporary_overload"
+                            ],
+                            "description": "Required when source_status is capacity_skipped."
                         },
                         "covered_files": {
                             "type": "array",
@@ -126,7 +182,8 @@ impl LaunchReviewAgentTool {
                         "source_status",
                         "covered_files",
                         "retry_scope_files"
-                    ]
+                    ],
+                    "additionalProperties": false
                 }
             },
             "required": [
@@ -206,11 +263,19 @@ impl LaunchReviewAgentTool {
         })
     }
 
-    fn render_description(allow_model_override: bool) -> String {
+    fn render_description(
+        allow_model_override: bool,
+        include_capability_catalog_guidance: bool,
+    ) -> String {
         let model_field = if allow_model_override {
             "`model_id`, "
         } else {
             ""
+        };
+        let adaptive_catalog_block = if include_capability_catalog_guidance {
+            "\n\nThe capability catalog below contains short descriptions only. For an adaptive ReviewWorker call, copy the selected key and fingerprint into `focused_assignment`; full guidance is loaded only after runtime admission. When possible, give each focused assignment a short plain-language `display_label` that describes the user-visible concern without internal coordination values such as agent or skill names, packet IDs, file paths, or model IDs. The runtime ignores an unsafe label without blocking the check. Outside a manifest-declared work-packet plan, do not split files, launch routine parallel coverage, or repeat the primary review."
+        } else {
+            "\n\nOutside a manifest-declared work-packet plan, do not split files, launch routine parallel coverage, or repeat the primary review."
         };
         format!(
             r#"Launch one foreground-waited DeepReview worker.
@@ -221,9 +286,7 @@ When active work packets are empty, the owning Review agent is the primary revie
 
 Built-in review agent types:
 - `ReviewWorker`: one read-only worker whose bounded prompt supplies the dynamic review lens, concrete question, file or packet scope, and expected evidence. It may cover a narrow specialist uncertainty or a managed file packet, but must not widen its assignment.
-- `ReviewJudge`: final quality-inspector pass after reviewer outputs are available.
-
-The capability catalog below contains short descriptions only. For an adaptive ReviewWorker call, copy the selected key and fingerprint into `focused_assignment`; full guidance is loaded only after runtime admission. When possible, give each focused assignment a short plain-language `display_label` that describes the user-visible concern without internal coordination values such as agent or skill names, packet IDs, file paths, or model IDs. The runtime ignores an unsafe label without blocking the check. Outside a manifest-declared work-packet plan, do not split files, launch routine parallel coverage, or repeat the primary review.
+- `ReviewJudge`: final quality-inspector pass after reviewer outputs are available.{adaptive_catalog_block}
 
 For a managed packet, pass its exact manifest `packet_id` in the top-level `packet_id` field. Runtime rejects missing or unknown managed packet ids.
 
@@ -416,6 +479,7 @@ impl Tool for LaunchReviewAgentTool {
     async fn description(&self) -> OpenBitFunResult<String> {
         Ok(Self::render_description(
             ModelOverridePolicy::presentation().await?.allowed,
+            false,
         ))
     }
 
@@ -423,15 +487,18 @@ impl Tool for LaunchReviewAgentTool {
         &self,
         context: Option<&ToolUseContext>,
     ) -> OpenBitFunResult<String> {
-        let mut description =
-            Self::render_description(ModelOverridePolicy::presentation().await?.allowed);
-        if let Some(context) = context.filter(|context| {
+        let adaptive_ctx = context.filter(|context| {
             !context.is_remote()
                 && context
                     .custom_data
                     .get("deep_review_run_manifest")
                     .is_some_and(is_adaptive_review_manifest)
-        }) {
+        });
+        let mut description = Self::render_description(
+            ModelOverridePolicy::presentation().await?.allowed,
+            adaptive_ctx.is_some(),
+        );
+        if let Some(context) = adaptive_ctx {
             description.push_str("\n\n");
             description.push_str(
                 &crate::agentic::deep_review::capabilities::review_capability_catalog_for_context(
@@ -573,6 +640,13 @@ impl Tool for LaunchReviewAgentTool {
                                 "focused_assignment is required for adaptive ReviewWorker checks",
                             );
                         }
+                        if invocation.focused_assignment.is_some()
+                            && (invocation.is_retry || invocation.requested_auto_retry)
+                        {
+                            return AgentExecutionTool::invalid_input(
+                                "focused_assignment cannot be combined with retry or auto_retry",
+                            );
+                        }
                         if let Some(raw_assignment) = invocation.focused_assignment.as_ref() {
                             if let Err(violation) = FocusedReviewAssignment::from_input(
                                 manifest,
@@ -586,7 +660,9 @@ impl Tool for LaunchReviewAgentTool {
                         }
                     }
                 }
-                if let Some(result) = AgentExecutionTool::validate_prompt_size(input) {
+                if let Some(result) =
+                    AgentExecutionTool::validate_prompt_size_for_tool(input, "LaunchReviewAgent")
+                {
                     return result;
                 }
                 ValidationResult {

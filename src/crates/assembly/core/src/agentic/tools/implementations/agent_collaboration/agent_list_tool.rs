@@ -1,6 +1,7 @@
 use crate::agentic::coordination::get_global_coordinator;
 use crate::agentic::tools::framework::{
-    PermissionIntent, Tool, ToolRenderOptions, ToolResult, ToolUseContext, ValidationResult,
+    PermissionIntent, Tool, ToolExposure, ToolRenderOptions, ToolResult, ToolUseContext,
+    ValidationResult,
 };
 use crate::util::errors::{OpenBitFunError, OpenBitFunResult};
 use async_trait::async_trait;
@@ -52,9 +53,8 @@ impl AgentListTool {
             for agent_id in &reserved_ids {
                 assistant_text.push_str(&format!("\n- {agent_id}"));
             }
-            assistant_text.push_str(
-                "\n\nAll reserved IDs listed above are unavailable for AgentSpawn and AgentFork.",
-            );
+            assistant_text
+                .push_str("\n\nAll reserved IDs listed above are unavailable for AgentSpawn.");
             data["reserved_agent_ids"] = json!(reserved_ids);
         }
         Ok(vec![ToolResult::Result {
@@ -101,13 +101,18 @@ impl Tool for AgentListTool {
         "List direct child agents and their status.".to_string()
     }
 
+    fn default_exposure(&self) -> ToolExposure {
+        ToolExposure::Deferred
+    }
+
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
+            "x-property-order": ["include_reserved"],
             "properties": {
                 "include_reserved": {
                     "type": "boolean",
-                    "description": "Defaults to false. Set to true to also return reserved historical IDs (which cannot be reused for AgentSpawn or AgentFork)."
+                    "description": "Defaults to false. Set to true to also return reserved historical IDs (which cannot be reused for AgentSpawn)."
                 }
             },
             "additionalProperties": false
@@ -138,6 +143,10 @@ impl Tool for AgentListTool {
     }
 
     fn is_readonly(&self) -> bool {
+        true
+    }
+
+    fn is_concurrency_safe(&self, _input: Option<&Value>) -> bool {
         true
     }
 
@@ -362,9 +371,9 @@ mod tests {
                 assert_eq!(data["reserved_agent_ids"], serde_json::json!([deleted_id]));
                 assert!(text.contains("Reserved IDs without active agents (1):"));
                 assert!(text.contains(&deleted_id));
-                assert!(text.contains(
-                    "All reserved IDs listed above are unavailable for AgentSpawn and AgentFork."
-                ));
+                assert!(
+                    text.contains("All reserved IDs listed above are unavailable for AgentSpawn.")
+                );
             } else {
                 assert!(data.get("reserved_agent_ids").is_none());
                 assert!(!text.contains(&deleted_id));

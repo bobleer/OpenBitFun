@@ -20,7 +20,7 @@ use super::control_hub::{coded_tool_error, err_response, ControlHubError, ErrorC
 
 /// Opening a URL gives no observation; page tools are preferred, while native
 /// browser chrome and dialogs remain available through desktop control.
-const OPEN_URL_ROUTING_NOTE: &str = "The page opened in the user's default browser; this result gives no observation. Prefer ControlHub domain=\"browser\" for page content (browser.connect, then snapshot). For native browser chrome or dialogs, use ComputerUse with the intended application and a fresh observation.";
+const OPEN_URL_ROUTING_NOTE: &str = "The page opened in the user's default browser; this result gives no observation. Prefer ControlHub domain=\"browser\" for page content (browser.navigate with observe=\"snapshot\"). For native browser chrome or dialogs, use ComputerUse with the intended application and a fresh observation.";
 
 /// Routing note attached to successful `system.open_file` results. The file
 /// opens in an external application window the agent cannot see from this
@@ -490,7 +490,7 @@ impl ComputerUseActions {
         fn parse_click_target(v: &Value) -> OpenBitFunResult<ClickTarget> {
             if v.get("kind").is_some() {
                 return serde_json::from_value(v.clone()).map_err(|e| {
-                    coded_tool_error(ErrorCode::InvalidParams, format!("bad ClickTarget: {} (expected {{\"kind\":\"node_idx\", \"idx\":N}}, {{\"kind\":\"image_xy\",\"x\":0,\"y\":0}}, {{\"kind\":\"image_grid\",\"x0\":0,\"y0\":0,\"width\":300,\"height\":300,\"rows\":15,\"cols\":15,\"row\":7,\"col\":7,\"intersections\":true}}, {{\"kind\":\"visual_grid\",\"rows\":15,\"cols\":15,\"row\":7,\"col\":7,\"intersections\":true}}, {{\"kind\":\"screen_xy\",\"x\":0,\"y\":0}}, or {{\"kind\":\"ocr_text\",\"needle\":\"...\"}})",
+                    coded_tool_error(ErrorCode::InvalidParams, format!("bad ClickTarget: {} (expected {{\"kind\":\"node_idx\",\"idx\":N}}, {{\"kind\":\"ocr_text\",\"needle\":\"...\"}}, or {{\"kind\":\"image_xy\",\"x\":0,\"y\":0,\"screenshot_id\":\"...\"}})",
                         e))
                 });
             }
@@ -607,7 +607,7 @@ impl ComputerUseActions {
                     needle: needle.to_string(),
                 });
             }
-            Err(coded_tool_error(ErrorCode::InvalidParams, "unsupported ClickTarget. Use {\"kind\":\"node_idx\",\"idx\":N}, {\"node_idx\":N}, {\"kind\":\"image_xy\",\"x\":0,\"y\":0}, {\"image_xy\":{\"x\":0,\"y\":0}}, {\"kind\":\"image_grid\",\"x0\":0,\"y0\":0,\"width\":300,\"height\":300,\"rows\":15,\"cols\":15,\"row\":7,\"col\":7,\"intersections\":true}, {\"kind\":\"visual_grid\",\"rows\":15,\"cols\":15,\"row\":7,\"col\":7,\"intersections\":true}, {\"kind\":\"screen_xy\",\"x\":0,\"y\":0}, or {\"ocr_text\":{\"needle\":\"...\"}}."))
+            Err(coded_tool_error(ErrorCode::InvalidParams, "unsupported ClickTarget. Use {\"kind\":\"node_idx\",\"idx\":N}, {\"kind\":\"ocr_text\",\"needle\":\"...\"}, or {\"kind\":\"image_xy\",\"x\":0,\"y\":0,\"screenshot_id\":\"...\"}."))
         }
 
         fn parse_wait_predicate(v: &Value) -> OpenBitFunResult<AppWaitPredicate> {
@@ -946,7 +946,7 @@ impl ComputerUseActions {
             return Err(coded_tool_error(
                 ErrorCode::NotAvailable,
                 format!(
-                    "`{}` requires a vision-capable primary model (its result is a marked-up screenshot). Use `describe_screen` or `get_app_state` to observe as text, then act with `app_click`, `click_target`, `move_to_text`, or `key_chord`.",
+                    "`{}` requires a vision-capable primary model (its result is a marked-up screenshot). Use `describe_screen` or `get_app_state` to observe as text, then act with `app_click`, `app_type_text`, `app_batch`, or `key_chord`.",
                     action
                 ),
             ));
@@ -1126,7 +1126,7 @@ impl ComputerUseActions {
             }
             "get_app_state" => {
                 let app = parse_selector(params)?;
-                let include_image = include_app_state_image(params)?;
+                let include_image = !text_only && include_app_state_image(params)?;
                 let max_depth = params
                     .get("max_depth")
                     .and_then(|v| v.as_u64())
@@ -1183,7 +1183,7 @@ impl ComputerUseActions {
             "app_batch" | "app_drag" | "app_click" | "app_type_text" | "app_scroll"
             | "app_key_chord" => {
                 let app = parse_selector(params)?;
-                let include_image = include_app_state_image(params)?;
+                let include_image = !text_only && include_app_state_image(params)?;
                 // Legacy single-action calls are syntax aliases for a one-step
                 // input program. No separate input+capture execution path exists.
                 let raw = if action == "app_batch" {

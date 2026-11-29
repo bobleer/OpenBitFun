@@ -132,41 +132,41 @@ fn tail_chars(value: &str, max_chars: usize) -> String {
 pub(super) fn build_retry_message(outcome: &VerifyOutcome) -> String {
     match outcome.status {
         VerifyStatus::TimedOut => format!(
-            "<system-reminder>\n\
+            "<system_reminder>\n\
 The verifier we ran timed out and did not return a pass/fail signal:\n\n\
 $ {command}\n\
 (timed out after {duration_ms}ms)\n\n\
 Do not rerun the same command verbatim. Run a concretely lighter, scoped check, \
 or finalize with a concrete justification if the changes are correct.\n\
-</system-reminder>",
+</system_reminder>",
             command = outcome.command,
             duration_ms = outcome.duration_ms,
         ),
         VerifyStatus::SpawnError => format!(
-            "<system-reminder>\n\
+            "<system_reminder>\n\
 The verifier could not start:\n\n\
 $ {command}\n\
 {output}\n\n\
 Use an available, scoped verification command and finalize.\n\
-</system-reminder>",
+</system_reminder>",
             command = outcome.command,
             output = outcome.output_tail,
         ),
         VerifyStatus::Failed => format!(
-            "<system-reminder>\n\
+            "<system_reminder>\n\
 Your changes did not pass external verification (exit {exit_code:?}):\n\n\
 $ {command}\n\n\
 Last output (truncated to 4000 characters):\n\
 {output}\n\n\
 Diagnose the remaining failure, fix it, and run a relevant scoped check before \
 finalizing. If the failure is unrelated, provide concrete evidence.\n\
-</system-reminder>",
+</system_reminder>",
             exit_code = outcome.exit_code,
             command = outcome.command,
             output = outcome.output_tail,
         ),
         VerifyStatus::Passed => {
-            "<system-reminder>Verification passed; no retry is required.</system-reminder>"
+            "<system_reminder>Verification passed; no retry is required.</system_reminder>"
                 .to_string()
         }
     }

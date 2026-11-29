@@ -608,7 +608,9 @@ impl Tool for ExternalToolMux {
     fn input_schema(&self) -> Value {
         self.original()
             .map(|tool| tool.input_schema())
-            .unwrap_or_else(|| serde_json::json!({ "type": "object" }))
+            .unwrap_or_else(|| {
+                serde_json::json!({ "type": "object", "properties": {}, "additionalProperties": true })
+            })
     }
 
     async fn input_schema_for_model_with_context(&self, context: Option<&ToolUseContext>) -> Value {

@@ -38,7 +38,8 @@ use crate::agentic::image_analysis::{
 };
 use crate::agentic::round_preempt::RoundInjectionKind;
 use crate::agentic::session::{
-    ContextCompressor, SessionManager, SystemPromptCacheIdentity, TokenAnchor, TokenAnchorInput,
+    ContextCompressor, PtcToolCallingGuideCacheIdentity, RuntimeContextCacheIdentity,
+    SessionManager, SystemPromptCacheIdentity, TokenAnchor, TokenAnchorInput,
     UserContextCacheIdentity, DEFAULT_COMPRESSION_CONTRACT_LIMIT,
     INTERRUPTED_TURN_MODEL_BINDING_FINGERPRINT_METADATA_KEY,
     INTERRUPTED_TURN_PERMISSION_MODE_METADATA_KEY,
@@ -114,23 +115,21 @@ fn skill_agent_listing_reminders(
 }
 
 /// The deferred catalog comes from the listing baseline so catalog changes
-/// (for example MCP servers connecting later) arrive as diff reminders instead
-/// of rewriting the request head. Baselines that list no deferred tools,
-/// including those persisted before deferred tools were tracked, keep
-/// rendering the current catalog.
+/// (for example MCP servers connecting or disconnecting later) arrive as tail
+/// diff reminders instead of rewriting or dropping the request head.
 fn deferred_tool_listing_reminder(
     current_tool_sections: &ToolListingSections,
     baseline_tool_sections: Option<&ToolListingSections>,
 ) -> Option<String> {
-    current_tool_sections.deferred_tool_listing.as_ref()?;
-    match baseline_tool_sections.and_then(|sections| sections.deferred_tool_listing.clone()) {
-        Some(baseline_listing) => ToolListingSections {
-            deferred_tool_listing: Some(baseline_listing),
-            ..current_tool_sections.clone()
-        }
-        .render_deferred_tool_listing_reminder(),
-        None => current_tool_sections.render_deferred_tool_listing_reminder(),
+    let current_deferred = current_tool_sections.deferred_tool_listing.as_deref()?;
+    let deferred_tool_listing = baseline_tool_sections
+        .and_then(|sections| sections.deferred_tool_listing.as_deref())
+        .unwrap_or(current_deferred);
+    ToolListingSections {
+        deferred_tool_listing: Some(deferred_tool_listing.to_string()),
+        ..Default::default()
     }
+    .render_deferred_tool_listing_reminder()
 }
 
 #[cfg(test)]
@@ -138,12 +137,7 @@ use openbitfun_agent_runtime::turn_execution::reached_fixed_model_round_limit;
 use openbitfun_agent_runtime::turn_execution::{RoundOutput, ToolFailureRecovery, TurnExecution};
 
 fn runtime_context_needs_for_manifest(manifest: &ResolvedToolManifest) -> RuntimeContextNeeds {
-    RuntimeContextNeeds::from_tool_names(
-        manifest
-            .tool_definitions
-            .iter()
-            .map(|definition| definition.name.as_str()),
-    )
+    RuntimeContextNeeds::from_tool_names(manifest.all_visible_tool_names())
 }
 
 fn resolve_round_permission_mode(
@@ -1364,25 +1358,30 @@ impl ExecutionEngine {
         manifest: &ResolvedToolManifest,
         tool_context: &crate::agentic::tools::framework::ToolUseContext,
     ) -> ToolListingSections {
-        let has_tool_definition = |tool_name: &str| {
-            manifest
+        let has_native_get_tool_spec = !manifest.is_ptc_mode()
+            && manifest
                 .tool_definitions
                 .iter()
-                .any(|definition| definition.name == tool_name)
-        };
+                .any(|definition| definition.name == "GetToolSpec");
 
         ToolListingSections {
-            skill_listing: if has_tool_definition("Skill") {
+            skill_listing: if manifest.exposes_direct_tool("Skill")
+                && !manifest.exposes_direct_tool("FindSkill")
+            {
                 SkillTool::build_available_skills_context_section(Some(tool_context)).await
             } else {
                 None
             },
-            agent_listing: if has_tool_definition("Task") || has_tool_definition("AgentSpawn") {
+            agent_listing: if manifest.exposes_direct_tool("Task")
+                || manifest.exposes_direct_tool("AgentSpawn")
+            {
                 AgentExecutionTool::build_available_agents_context_section(Some(tool_context)).await
             } else {
                 None
             },
-            direct_tool_listing: (!manifest.deferred_tool_names.is_empty()).then(|| {
+            direct_tool_listing: (!manifest.is_ptc_mode()
+                && !manifest.deferred_tool_names.is_empty())
+            .then(|| {
                 render_direct_tool_listing_body(
                     manifest
                         .tool_definitions
@@ -1390,7 +1389,7 @@ impl ExecutionEngine {
                         .map(|definition| definition.name.as_str()),
                 )
             }),
-            deferred_tool_listing: if has_tool_definition("GetToolSpec") {
+            deferred_tool_listing: if has_native_get_tool_spec {
                 GetToolSpecTool::build_deferred_tools_context_section(
                     &manifest.deferred_tool_summaries,
                 )
@@ -1546,17 +1545,29 @@ impl ExecutionEngine {
             );
         }
         let user_context_identity = {
-            let base_identity = current_agent.user_context_cache_identity();
+            let mut key = current_agent.user_context_cache_identity().scope_key;
             // Append the remote connection to the cache scope so a failed overlay
             // (cached without remote hints) does not persist across reconnects.
             if let Some(connection) = &remote_connection_for_cache {
-                UserContextCacheIdentity::new(format!(
-                    "{}|remote:{}",
-                    base_identity.scope_key, connection
-                ))
-            } else {
-                base_identity
+                key.push_str("|remote:");
+                key.push_str(connection);
             }
+            if prompt_context.include_workspace_persona {
+                if prompt_context.remote_execution.is_some() {
+                    key.push_str("|persona:remote");
+                } else {
+                    let persona_text = crate::service::bootstrap::build_workspace_persona_prompt(
+                        std::path::Path::new(&prompt_context.workspace_path),
+                    )
+                    .await
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default();
+                    let digest = <sha2::Sha256 as sha2::Digest>::digest(persona_text.as_bytes());
+                    key.push_str(&format!("|persona:{digest:x}"));
+                }
+            }
+            UserContextCacheIdentity::new(key)
         };
         let user_context = if let Some(cached_user_context) = self
             .session_manager
@@ -1581,7 +1592,7 @@ impl ExecutionEngine {
             let (built_user_context, cacheable) = Self::build_user_context_for_cache_miss(
                 execution_context.workspace.as_ref(),
                 execution_context.workspace_services.as_ref(),
-                prompt_context,
+                prompt_context.clone(),
                 &user_context_policy,
             )
             .await;
@@ -1611,7 +1622,100 @@ impl ExecutionEngine {
             }
             built_user_context
         };
-        let runtime_context = prompt_builder.build_runtime_context_reminder().await;
+        let runtime_context_identity = {
+            let mut key = format!(
+                "agent:{}|needs:{}|vision:{}",
+                current_agent.name(),
+                prompt_context.runtime_context_needs.cache_key_suffix(),
+                match prompt_context.supports_image_understanding {
+                    Some(true) => "1",
+                    Some(false) => "0",
+                    None => "u",
+                }
+            );
+            if let Some(remote) = prompt_context.remote_execution.as_ref() {
+                key.push_str("|remote:");
+                key.push_str(&remote.connection_display_name.replace('|', "/"));
+            }
+            if prompt_context.include_deep_research_session {
+                key.push_str("|research:");
+                key.push_str(session_id);
+                key.push_str("|rfd:");
+                key.push_str(if prompt_context.remote_file_delivery_channel {
+                    "1"
+                } else {
+                    "0"
+                });
+            }
+            RuntimeContextCacheIdentity::new(key)
+        };
+        let runtime_context = if let Some(cached_runtime_context) = self
+            .session_manager
+            .cached_runtime_context(session_id, &runtime_context_identity)
+            .await
+        {
+            debug!(
+                "Runtime context cache hit: session_id={}, scope_key={}",
+                session_id, runtime_context_identity.scope_key
+            );
+            Some(cached_runtime_context)
+        } else {
+            let built_runtime_context = prompt_builder.build_runtime_context_reminder().await;
+            if let Some(ref runtime_context) = built_runtime_context {
+                self.session_manager
+                    .remember_runtime_context(
+                        session_id,
+                        runtime_context_identity,
+                        runtime_context.clone(),
+                    )
+                    .await;
+            }
+            built_runtime_context
+        };
+        let ptc_tool_calling_guide =
+            if let Some(current_guide) = current_tool_sections.ptc_tool_calling_guide.as_ref() {
+                let mut guide_key = format!(
+                    "agent:{}|lang:{}|vision:{}",
+                    current_agent.name(),
+                    execution_context
+                        .context
+                        .get("ptc_language")
+                        .map(String::as_str)
+                        .unwrap_or("typescript"),
+                    match prompt_context.supports_image_understanding {
+                        Some(true) => "1",
+                        Some(false) => "0",
+                        None => "u",
+                    }
+                );
+                if let Some(remote) = prompt_context.remote_execution.as_ref() {
+                    guide_key.push_str("|remote:");
+                    guide_key.push_str(&remote.connection_display_name.replace('|', "/"));
+                }
+                let guide_identity = PtcToolCallingGuideCacheIdentity::new(guide_key);
+                if let Some(cached_guide) = self
+                    .session_manager
+                    .cached_ptc_tool_calling_guide(session_id, &guide_identity)
+                    .await
+                {
+                    debug!(
+                        "PTC tool calling guide cache hit: session_id={}, scope_key={}",
+                        session_id, guide_identity.scope_key
+                    );
+                    Some(cached_guide)
+                } else {
+                    self.session_manager
+                        .remember_ptc_tool_calling_guide(
+                            session_id,
+                            guide_identity,
+                            current_guide.clone(),
+                        )
+                        .await;
+                    Some(current_guide.clone())
+                }
+            } else {
+                None
+            };
         let (skill_listing, agent_listing) =
             skill_agent_listing_reminders(baseline_tool_sections.as_ref());
 
@@ -1620,7 +1724,7 @@ impl ExecutionEngine {
                 &current_tool_sections,
                 baseline_tool_sections.as_ref(),
             ),
-            ptc_tool_calling_guide: current_tool_sections.ptc_tool_calling_guide.clone(),
+            ptc_tool_calling_guide,
             skill_listing,
             agent_listing,
             runtime_context,
@@ -1635,12 +1739,24 @@ impl ExecutionEngine {
         prompt_context: Option<&PromptBuilderContext>,
         prompt_policy_id: Option<&str>,
     ) -> OpenBitFunResult<String> {
-        let identity = match prompt_policy_id {
+        let base_identity = match prompt_policy_id {
             Some(policy_id) => SystemPromptCacheIdentity::new(format!("harness:{policy_id}")),
             None => current_agent.system_prompt_cache_identity(
                 prompt_context.and_then(|context| context.model_name.as_deref()),
             ),
         };
+        let language_code = crate::service::config::get_app_language_code().await;
+        let mut scope_key = format!("{}|lang:{}", base_identity.scope_key, language_code);
+        if let Some(ctx) = prompt_context {
+            scope_key.push_str(&format!(
+                "|remote:{}|cu:{}|ch:{}|mb:{}",
+                u8::from(ctx.remote_execution.is_some()),
+                u8::from(ctx.runtime_context_needs.computer_use),
+                u8::from(ctx.runtime_context_needs.control_hub),
+                u8::from(ctx.runtime_context_needs.miniapp_browser),
+            ));
+        }
+        let identity = SystemPromptCacheIdentity::new(scope_key);
 
         if let Some(cached_system_prompt) = self
             .session_manager
@@ -1698,7 +1814,11 @@ impl ExecutionEngine {
             input.runtime_context_needs,
             &input.current_agent.user_context_policy(),
         )
-        .await;
+        .await
+        .map(|ctx| {
+            ctx.with_workspace_persona(input.current_agent.id() == "Claw")
+                .with_deep_research_session(input.current_agent.id() == "DeepResearch")
+        });
         let prepended_prompt_reminders = self
             .build_cached_prepended_prompt_reminders(
                 input.context,
@@ -2353,8 +2473,9 @@ impl ExecutionEngine {
                     let view_image_reply = view_data.is_some()
                         && (view_source.is_some()
                             || view_path.is_some()
-                            || result_for_assistant.as_deref()
-                                == Some("Image attached for model vision."));
+                            || result_for_assistant
+                                .as_deref()
+                                .is_some_and(|s| s.starts_with("Image attached for model vision")));
                     let pending = attach_images && msg_idx >= fresh;
                     let references = &msg.metadata.tool_image_references;
                     let mut images = None;
@@ -2705,9 +2826,7 @@ impl ExecutionEngine {
         };
         let runtime_context_needs = tool_manifest
             .as_ref()
-            .map(|manifest| {
-                RuntimeContextNeeds::from_tool_names(manifest.allowed_tool_names.iter())
-            })
+            .map(runtime_context_needs_for_manifest)
             .unwrap_or_default();
         // Snapshot prompt-visible tool definitions once for this turn. Do not
         // re-resolve or rewrite them after GetToolSpec loads a deferred tool spec:
@@ -3605,6 +3724,19 @@ impl ExecutionEngine {
         } else {
             None
         };
+        #[cfg(feature = "ptc-runtime")]
+        if let Some(manifest) = tool_manifest.as_ref().filter(|m| m.is_ptc_mode()) {
+            let nested: Vec<&str> = manifest
+                .allowed_tool_names
+                .iter()
+                .map(String::as_str)
+                .filter(|name| *name != openbitfun_agent_tools::PTC_RUN_CODE_TOOL_NAME)
+                .collect();
+            execution_context_vars.insert(
+                PTC_NESTED_ALLOWED_TOOLS_CONTEXT_KEY.to_string(),
+                serde_json::to_string(&nested).unwrap_or_else(|_| "[]".to_string()),
+            );
+        }
         let mut deferred_tools = tool_manifest
             .as_ref()
             .map(|manifest| manifest.deferred_tool_names.clone())
@@ -4265,6 +4397,10 @@ impl ExecutionEngine {
                                 stage: "model_pool_switch",
                             })
                             .await?;
+                        Self::apply_turn_prompt_scaffold_to_messages(
+                            &mut messages,
+                            &turn_prompt_scaffold,
+                        );
                     }
                     Some(attempt)
                 } else {
@@ -5214,7 +5350,15 @@ impl ExecutionEngine {
                         // Persist runtime reminders before handing off, so background
                         // results arriving at this boundary stay in session context.
                         // Already-started tools and results keep their original turn.
-                        turn.finish(Some("user_steering"));
+                        // If this round already produced a final tool-less assistant
+                        // answer, let the turn settle as complete (`has_final_response = true`)
+                        // while still handing off immediately to the promoted user turn.
+                        if round_result.has_more_rounds
+                            || !round_result.had_assistant_text
+                            || round_result.partial_recovery_reason.is_some()
+                        {
+                            turn.finish(Some("user_steering"));
+                        }
                         break;
                     }
                 }
@@ -6628,6 +6772,8 @@ mod tests {
             deferred_tool_summaries: Vec::new(),
             #[cfg(feature = "ptc-runtime")]
             ptc_tool_calling_guide: None,
+            #[cfg(feature = "ptc-runtime")]
+            ptc_direct_tool_names: Vec::new(),
             catalog_generation: 0,
         }
     }
@@ -6675,7 +6821,7 @@ mod tests {
 
         let head = deferred_tool_listing_reminder(&current, Some(&baseline))
             .expect("current agent lists deferred tools");
-        assert!(head.contains("<direct_tools>\n- Read\n</direct_tools>"));
+        assert!(!head.contains("<direct_tools>"));
         assert!(head.contains("<deferred_tools>\n- WebFetch\n</deferred_tools>"));
         assert!(!head.contains("mcp__late__tool"));
 
@@ -6790,7 +6936,7 @@ mod tests {
         let head = tracked
             .deferred_tool_listing
             .expect("the agent still exposes deferred tools");
-        assert!(head.contains("<direct_tools>\n- GetToolSpec\n</direct_tools>"));
+        assert!(!head.contains("<direct_tools>"));
         assert!(head.contains("<deferred_tools>\n- WebFetch\n</deferred_tools>"));
         assert!(!head.contains("mcp__late__search"));
     }

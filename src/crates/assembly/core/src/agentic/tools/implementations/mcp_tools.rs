@@ -62,6 +62,24 @@ async fn list_prompts_for_server(
     Ok(prompts)
 }
 
+async fn any_mcp_server_connected(context: Option<&ToolUseContext>) -> bool {
+    let Ok(manager) = get_mcp_server_manager().await else {
+        return false;
+    };
+    let workspace_id = context.and_then(|ctx| ctx.workspace_id());
+    let is_remote = context.is_some_and(|ctx| ctx.is_remote());
+    for server_id in manager.get_all_server_ids().await {
+        if manager.get_connection(&server_id).await.is_some()
+            && manager
+                .server_available_for_context(&server_id, workspace_id, is_remote)
+                .await
+        {
+            return true;
+        }
+    }
+    false
+}
+
 async fn ensure_mcp_server_available_for_context(
     manager: &Arc<MCPServerManager>,
     server_id: &str,
@@ -266,9 +284,14 @@ impl Tool for ListMCPResourcesTool {
         ToolExposure::Deferred
     }
 
+    async fn is_available_in_context(&self, context: Option<&ToolUseContext>) -> bool {
+        any_mcp_server_connected(context).await
+    }
+
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
+            "x-property-order": ["server_id", "refresh"],
             "properties": {
                 "server_id": {
                     "type": "string",
@@ -404,9 +427,14 @@ impl Tool for ReadMCPResourceTool {
         ToolExposure::Deferred
     }
 
+    async fn is_available_in_context(&self, context: Option<&ToolUseContext>) -> bool {
+        any_mcp_server_connected(context).await
+    }
+
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
+            "x-property-order": ["server_id", "uri"],
             "properties": {
                 "server_id": {
                     "type": "string",
@@ -548,9 +576,14 @@ impl Tool for ListMCPPromptsTool {
         ToolExposure::Deferred
     }
 
+    async fn is_available_in_context(&self, context: Option<&ToolUseContext>) -> bool {
+        any_mcp_server_connected(context).await
+    }
+
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
+            "x-property-order": ["server_id", "refresh"],
             "properties": {
                 "server_id": {
                     "type": "string",
@@ -686,9 +719,14 @@ impl Tool for GetMCPPromptTool {
         ToolExposure::Deferred
     }
 
+    async fn is_available_in_context(&self, context: Option<&ToolUseContext>) -> bool {
+        any_mcp_server_connected(context).await
+    }
+
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
+            "x-property-order": ["server_id", "name", "arguments"],
             "properties": {
                 "server_id": {
                     "type": "string",

@@ -477,7 +477,7 @@ impl AgentExecutionTool {
         if is_deep_review_parent {
             let subagent_type = subagent_type.as_deref().ok_or_else(|| {
                 OpenBitFunError::tool(
-                    "subagent_type is required for DeepReview AgentSpawn calls".to_string(),
+                    "subagent_type is required for DeepReview LaunchReviewAgent calls".to_string(),
                 )
             })?;
             let base_policy = load_default_deep_review_policy().await.map_err(|error| {
@@ -525,7 +525,7 @@ impl AgentExecutionTool {
                 .transpose()
                 .map_err(|violation| {
                     OpenBitFunError::tool(format!(
-                        "DeepReview AgentSpawn policy violation: {}",
+                        "DeepReview LaunchReviewAgent policy violation: {}",
                         violation.to_tool_error_message()
                     ))
                 })?
@@ -535,14 +535,15 @@ impl AgentExecutionTool {
                 .classify_subagent(subagent_type)
                 .map_err(|violation| {
                     OpenBitFunError::tool(format!(
-                        "DeepReview AgentSpawn policy violation: {}",
+                        "DeepReview LaunchReviewAgent policy violation: {}",
                         violation.to_tool_error_message()
                     ))
                 })?;
             deep_review_subagent_role = Some(role);
             if requested_auto_retry && !is_retry {
                 return Err(OpenBitFunError::tool(
-                    "auto_retry requires retry=true for DeepReview AgentSpawn calls".to_string(),
+                    "auto_retry requires retry=true for DeepReview LaunchReviewAgent calls"
+                        .to_string(),
                 ));
             }
             if let Some(gate) = deep_review_run_manifest
@@ -551,7 +552,7 @@ impl AgentExecutionTool {
             {
                 gate.ensure_active(subagent_type).map_err(|violation| {
                     OpenBitFunError::tool(format!(
-                        "DeepReview AgentSpawn policy violation: {}",
+                        "DeepReview LaunchReviewAgent policy violation: {}",
                         violation.to_tool_error_message()
                     ))
                 })?;
@@ -578,7 +579,7 @@ impl AgentExecutionTool {
                                 );
                             }
                             return Err(OpenBitFunError::tool(format!(
-                                "DeepReview AgentSpawn policy violation: {}",
+                                "DeepReview LaunchReviewAgent policy violation: {}",
                                 violation.to_tool_error_message()
                             )));
                         }
@@ -595,7 +596,7 @@ impl AgentExecutionTool {
                             LaunchReviewAgentTool::auto_retry_suppression_reason(violation.code),
                         );
                         OpenBitFunError::tool(format!(
-                            "DeepReview AgentSpawn policy violation: {}",
+                            "DeepReview LaunchReviewAgent policy violation: {}",
                             violation.to_tool_error_message()
                         ))
                     })?;
@@ -606,7 +607,7 @@ impl AgentExecutionTool {
                 .unwrap_or(false);
             if !is_readonly {
                 return Err(OpenBitFunError::tool(format!(
-                    "DeepReview AgentSpawn policy violation: {}",
+                    "DeepReview LaunchReviewAgent policy violation: {}",
                     json!({
                         "code": "deep_review_subagent_not_readonly",
                         "message": format!(
@@ -621,7 +622,7 @@ impl AgentExecutionTool {
                 .unwrap_or(false);
             if !is_review {
                 return Err(OpenBitFunError::tool(format!(
-                    "DeepReview AgentSpawn policy violation: {}",
+                    "DeepReview LaunchReviewAgent policy violation: {}",
                     json!({
                         "code": "deep_review_subagent_not_review",
                         "message": format!(
@@ -715,7 +716,7 @@ impl AgentExecutionTool {
                         },
                         Err(violation) => {
                             return Err(OpenBitFunError::tool(format!(
-                                "DeepReview AgentSpawn policy violation: {}",
+                                "DeepReview LaunchReviewAgent policy violation: {}",
                                 violation.to_tool_error_message()
                             )));
                         }
@@ -763,7 +764,7 @@ impl AgentExecutionTool {
                     );
                 }
                 OpenBitFunError::tool(format!(
-                    "DeepReview AgentSpawn policy violation: {}",
+                    "DeepReview LaunchReviewAgent policy violation: {}",
                     violation.to_tool_error_message()
                 ))
             })?;
@@ -1244,7 +1245,7 @@ impl AgentExecutionTool {
                                                 }
                                                 Err(violation) => {
                                                     return Err(OpenBitFunError::tool(format!(
-                                                        "DeepReview AgentSpawn policy violation: {}",
+                                                        "DeepReview LaunchReviewAgent policy violation: {}",
                                                         violation.to_tool_error_message()
                                                     )));
                                                 }

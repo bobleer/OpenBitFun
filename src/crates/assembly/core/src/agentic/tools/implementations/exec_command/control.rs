@@ -248,13 +248,10 @@ impl Tool for ExecControlTool {
     }
 
     async fn description(&self) -> OpenBitFunResult<String> {
-        Ok(r#"Interrupts or kills a running ExecCommand session.
-
-Pass the session_id returned by ExecCommand.
-Use action="interrupt" when a command should stop gracefully, like pressing Ctrl+C. Use action="kill" when the process must be terminated.
-After the action, yield_time_ms waits for output or exit status.
-Output is only what was produced during this tool call's wait window."#
-            .to_string())
+        Ok(
+            "Interrupt (Ctrl+C / SIGINT) or force-kill a running `ExecCommand` session, then wait up to `yield_time_ms` for output or exit status."
+                .to_string(),
+        )
     }
 
     fn short_description(&self) -> String {
@@ -264,19 +261,21 @@ Output is only what was produced during this tool call's wait window."#
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
+            "x-property-order": ["session_id", "action", "yield_time_ms"],
             "properties": {
                 "session_id": {
-                    "type": "number",
-                    "description": "session_id returned by ExecCommand."
+                    "type": "integer",
+                    "description": "Running `session_id` returned by `ExecCommand`."
                 },
                 "action": {
                     "type": "string",
                     "enum": ["interrupt", "kill"],
-                    "description": "Use interrupt to stop gracefully; use kill to force termination."
+                    "description": "`interrupt` for graceful stop; `kill` for forced termination."
                 },
                 "yield_time_ms": {
-                    "type": "number",
-                    "description": "How long to wait for output after the control action before yielding. Defaults to 10000 ms."
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Wait deadline in ms after the signal (default 10000)."
                 }
             },
             "required": ["session_id", "action"],
@@ -291,9 +290,13 @@ Output is only what was produced during this tool call's wait window."#
                 "wall_time_seconds": {"type": "number"},
                 "output": {"type": "string"},
                 "session_id": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
-                "exit_code": {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+                "exit_code": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+                "status": {"type": "string"},
+                "message": {"type": "string"},
+                "requested_session_id": {"type": "integer"},
+                "action": {"type": "string"}
             },
-            "required": ["wall_time_seconds", "output", "session_id", "exit_code"],
+            "required": ["output", "session_id", "exit_code"],
             "additionalProperties": false
         })
     }
