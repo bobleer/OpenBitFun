@@ -4570,8 +4570,8 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "pet.characterBody": "内置形象和从 petdex.dev 导入的角色包。",
   "pet.import": "导入 .zip…",
   "pet.bubble.openSession": "打开会话",
-  "pet.bubble.close": "关闭该气泡",
-  "pet.bubble.closeAll": "关闭所有气泡",
+  "pet.bubble.markRead": "标记为已读",
+  "pet.bubble.markAllRead": "全部标记为已读",
   // end wave22-p3 desktop presence
   // wave22-p5
   "goal.menu": "设定目标…",

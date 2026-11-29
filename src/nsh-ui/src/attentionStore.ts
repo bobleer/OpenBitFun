@@ -73,6 +73,8 @@ export interface AttentionView {
 
 /** The latest `fleet_attention` answer; `null` before the first read. */
 export const attentionView = signal<AttentionView | null>(null);
+/** Wall-clock timestamp (`ms`) when `attentionView` was received, anchoring relative `ageMs` values. */
+export const attentionReceivedAt = signal<number>(0);
 
 /** The fleet attention groups projected by `fleet_attention`. */
 export const attentionGroups = computed<AttentionGroup[]>(() => {
@@ -95,11 +97,24 @@ let again = false;
 async function readAttention(): Promise<void> {
   const answer = await invokeCommand<AttentionView>("fleet_attention", {});
   if (!answer || !Array.isArray(answer.groups)) throw new Error("fleet_attention answered without groups");
+  attentionReceivedAt.set(Date.now());
   attentionView.set({
     revision: typeof answer.revision === "number" ? answer.revision : 0,
     groups: answer.groups.map(group => ({ id: group.id, items: Array.isArray(group.items) ? group.items : [] })),
     badge: typeof answer.badge === "number" ? answer.badge : 0,
   });
+}
+
+/** Marks the Done and Failed items read on the fleet entry (`fleet_attention_mark_read`). */
+export async function markAllAttentionRead(): Promise<void> {
+  const view = attentionView();
+  if (!view || !fleetActive()) return;
+  try {
+    await invokeCommand<unknown>("fleet_attention_mark_read", { revision: view.revision });
+  } catch (error) {
+    console.warn(`Fleet attention mark read failed: ${errorMessageOf(error)}`);
+  }
+  void refreshAttention();
 }
 
 /** Reads `fleet_attention` once more (one read in flight; a change during it reads again). */
@@ -149,6 +164,7 @@ export function startAttentionStore(): void {
       if (active) {
         void refreshAttention();
       } else {
+        attentionReceivedAt.set(0);
         attentionView.set(null);
       }
     });
@@ -377,5 +393,6 @@ export function noteAnsweredElsewhere(prompt: FleetPrompt): void {
 export function resetAttentionForTests(): void {
   held.clear();
   promptStatuses.set({});
+  attentionReceivedAt.set(0);
   attentionView.set(null);
 }

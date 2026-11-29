@@ -13,12 +13,20 @@
 // that state onto a sprite row and draws nothing else into it.
 
 import { computed, signal, untracked } from "nsh";
-import { attentionGroups } from "./attentionStore";
+import {
+  attentionGroups,
+  attentionReceivedAt,
+  attentionView,
+  markAllAttentionRead,
+  type AttentionEntry,
+} from "./attentionStore";
 import { errorMessageOf } from "./backendConnection";
 import { entryDeviceId, fleetActive, invokeCommand, windowShellId } from "./bridge";
-import { fleetDevices, fleetTotals } from "./fleetStore";
+import { fleetDevices, fleetSessionRow, fleetTotals } from "./fleetStore";
 import { tr } from "./i18n";
-import { acknowledgedAt, statusOfSession } from "./sessionStatusStore";
+// `sessionStatusStore` must load before `notificationStore`/`state` (`permissionStore` ↔ `state` ↔ `sessionStatusStore` init order).
+import { acknowledgedAt, markSessionSeen, statusOfSession } from "./sessionStatusStore";
+import { markSessionNotificationsRead } from "./notificationStore";
 import { deviceContext, isSessionArchived, runningTurns, sessionKey, sessionLastActivityMs, sessions } from "./state";
 import { isDeviceOnThisMachine } from "./shared/deviceScope";
 import { deviceException, localSessionMarkState, sessionMarkState, type MarkState } from "./ui/fleet";
@@ -359,14 +367,17 @@ export interface PetSessionBubble {
   conversationId?: string;
   title: string;
   state: PetBubbleState;
-  /** Latest known activity timestamp (ms) used for ordering and dismissal re-arming. */
+  /** Latest known activity timestamp (ms) used for ordering and read-state checks. */
   activityMs: number;
 }
 
-type PetBubbleDismissBucket = "active" | "notice";
+/** Whether a pet session bubble represents an unread result that can be marked read. */
+export function isPetBubbleUnread(bubble: Pick<PetSessionBubble, "state">): boolean {
+  return bubble.state === "done" || bubble.state === "failed";
+}
 
-interface PetBubbleDismissRecord {
-  bucket: PetBubbleDismissBucket;
+interface AcknowledgedAttentionRecord {
+  revision: number;
   activityMs: number;
 }
 
@@ -389,21 +400,8 @@ function toPetBubbleState(mark: MarkState): PetBubbleState | null {
   }
 }
 
-function petBubbleDismissBucket(state: PetBubbleState): PetBubbleDismissBucket {
-  return state === "working" ? "active" : "notice";
-}
-
-const dismissedPetBubbles = signal<Record<string, PetBubbleDismissRecord>>({});
-
-function isBubbleDismissed(
-  bubble: PetSessionBubble,
-  dismissed: Record<string, PetBubbleDismissRecord>,
-): boolean {
-  const rec = dismissed[bubble.key];
-  if (!rec) return false;
-  if (rec.bucket !== petBubbleDismissBucket(bubble.state)) return false;
-  return bubble.activityMs <= rec.activityMs;
-}
+/** Read marks for non-session `fleet_attention` items (e.g. cloud jobs without a session id). */
+const acknowledgedAttention = signal<Record<string, AcknowledgedAttentionRecord>>({});
 
 /** Peer devices currently offline, unreachable, or stale (matching sidebar visibility). */
 const offlineFleetDeviceIds = computed<Set<string>>(() => {
@@ -426,14 +424,85 @@ function isOfflineSessionKey(key: string, offline: ReadonlySet<string>): boolean
   return offline.has(key.slice(0, sep));
 }
 
+function attentionItemKey(item: AttentionEntry): string {
+  const deviceId = item.source.deviceId ?? "";
+  if (item.source.conversationId) return `cloud/${item.source.conversationId}`;
+  return `${deviceId}/${item.source.sessionId ?? item.itemId}`;
+}
+
+function attentionItemActivityMs(item: AttentionEntry, receivedAt: number): number {
+  const deviceId = item.source.deviceId ?? "";
+  const sessionId = item.source.sessionId;
+  if (sessionId && fleetActive()) {
+    const fleetMs = fleetSessionRow(deviceId, sessionId)?.lastActivityMs;
+    if (typeof fleetMs === "number" && fleetMs > 0) return fleetMs;
+  }
+  if (typeof item.ageMs === "number" && Number.isFinite(item.ageMs)) {
+    return Math.max(0, (receivedAt || Date.now()) - item.ageMs);
+  }
+  return 0;
+}
+
+function isSessionKeyAcked(
+  acked: Record<string, number>,
+  key: string,
+  activityMs: number,
+  bareId?: string,
+): boolean {
+  const stamp = acked[key] ?? (!fleetActive() && bareId ? acked[bareId] : undefined);
+  return stamp !== undefined && activityMs <= stamp;
+}
+
+function isAttentionEntryAcked(
+  item: AttentionEntry,
+  key: string,
+  activityMs: number,
+  revision: number | undefined,
+  acked: Record<string, number>,
+  ackedAttention: Record<string, AcknowledgedAttentionRecord>,
+): boolean {
+  if (item.source.sessionId && isSessionKeyAcked(acked, key, activityMs, item.source.sessionId)) {
+    return true;
+  }
+  const rec = ackedAttention[key];
+  if (!rec) return false;
+  if (revision !== undefined && revision === rec.revision) return true;
+  return activityMs > 0 && activityMs <= rec.activityMs;
+}
+
+function hasReachableUnreadAttention(
+  offline: ReadonlySet<string>,
+  acked: Record<string, number>,
+  ackedAttention: Record<string, AcknowledgedAttentionRecord>,
+): boolean {
+  const revision = attentionView()?.revision;
+  const receivedAt = attentionReceivedAt();
+  for (const group of attentionGroups()) {
+    if (group.id !== "failed" && group.id !== "done") continue;
+    for (const item of group.items) {
+      if (isOfflineDevice(item.source.deviceId, offline)) continue;
+      if (group.id === "failed" && item.unread === false) continue;
+      if (group.id === "done" && item.unread !== true) continue;
+      const key = attentionItemKey(item);
+      const activityMs = attentionItemActivityMs(item, receivedAt);
+      if (!isAttentionEntryAcked(item, key, activityMs, revision, acked, ackedAttention)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * All active (running / waiting) and unread sessions across reachable devices
  * in the fleet (and local single-device state), deduplicated and sorted by
  * urgency then recency. Offline/unreachable/stale peer devices are excluded.
+ * Up to `MAX_PET_BUBBLES` are visible at once; more are revealed by scrolling.
  */
-const candidatePetBubbles = computed<PetSessionBubble[]>(() => {
+export const petSessionBubbles = computed<PetSessionBubble[]>(() => {
   const byKey = new Map<string, PetSessionBubble>();
   const acked = acknowledgedAt();
+  const ackedAttention = acknowledgedAttention();
   const running = runningTurns();
   const devices = fleetDevices();
   const offline = offlineFleetDeviceIds();
@@ -442,11 +511,6 @@ const candidatePetBubbles = computed<PetSessionBubble[]>(() => {
   for (const device of devices) {
     deviceNames.set(device.deviceId, device.name);
   }
-
-  const isAcked = (key: string, activityMs: number, bareId?: string): boolean => {
-    const stamp = acked[key] ?? (!fleetActive() && bareId ? acked[bareId] : undefined);
-    return stamp !== undefined && activityMs <= stamp;
-  };
 
   const upsert = (next: PetSessionBubble) => {
     const existing = byKey.get(next.key);
@@ -473,7 +537,8 @@ const candidatePetBubbles = computed<PetSessionBubble[]>(() => {
   };
 
   // 1. Attention groups (`fleet_attention` / `fleet_prompts`): needs_you, unread failed, unread done.
-  const now = Date.now();
+  const attentionRev = attentionView()?.revision;
+  const receivedAt = attentionReceivedAt();
   for (const group of attentionGroups()) {
     for (const item of group.items) {
       let state: PetBubbleState | null = null;
@@ -489,13 +554,12 @@ const candidatePetBubbles = computed<PetSessionBubble[]>(() => {
       if (isOfflineDevice(deviceId, offline)) continue;
       const sessionId = item.source.sessionId;
       const conversationId = item.source.conversationId;
-      const key = conversationId
-        ? `cloud/${conversationId}`
-        : `${deviceId}/${sessionId ?? item.itemId}`;
-      const activityMs = typeof item.ageMs === "number" && Number.isFinite(item.ageMs)
-        ? Math.max(0, now - item.ageMs)
-        : 0;
-      if (state !== "needs_you" && sessionId && isAcked(key, activityMs, sessionId)) {
+      const key = attentionItemKey(item);
+      const activityMs = attentionItemActivityMs(item, receivedAt);
+      if (
+        state !== "needs_you" &&
+        isAttentionEntryAcked(item, key, activityMs, attentionRev, acked, ackedAttention)
+      ) {
         continue;
       }
       upsert({
@@ -525,7 +589,7 @@ const candidatePetBubbles = computed<PetSessionBubble[]>(() => {
           const waiting =
             session.status === "waiting" ||
             (session.needsAttention === true && !session.failed && session.status !== "error");
-          const ackedHere = isAcked(key, activityMs, session.sessionId);
+          const ackedHere = isSessionKeyAcked(acked, key, activityMs, session.sessionId);
           const rawMark: MarkState = waiting
             ? "needs_you"
             : liveRunning
@@ -582,37 +646,72 @@ const candidatePetBubbles = computed<PetSessionBubble[]>(() => {
   );
 });
 
-/** All eligible active/unread session bubbles shown to the left of the pet (up to `MAX_PET_BUBBLES` visible at once, scrollable for more). */
-export const petSessionBubbles = computed<PetSessionBubble[]>(() => {
-  const dismissed = dismissedPetBubbles();
-  return candidatePetBubbles().filter(bubble => !isBubbleDismissed(bubble, dismissed));
-});
+/** All unread (`done` / `failed`) session bubbles across reachable devices. */
+export const unreadPetBubbles = computed<PetSessionBubble[]>(() =>
+  petSessionBubbles().filter(isPetBubbleUnread),
+);
 
-/** Closes one session bubble (silences its current active or notice bucket until state/activity changes). */
-export function dismissPetBubble(bubble: Pick<PetSessionBubble, "key" | "state" | "activityMs">): void {
-  dismissedPetBubbles.update(current => ({
+/** Marks one unread (`done` / `failed`) session bubble as read on its owning host. */
+export function markPetBubbleRead(bubble: PetSessionBubble): void {
+  if (!isPetBubbleUnread(bubble)) return;
+  if (bubble.sessionId) {
+    markSessionSeen(
+      bubble.sessionId,
+      bubble.activityMs,
+      bubble.deviceId || undefined,
+      bubble.workspaceId || undefined,
+      { observedUnread: true },
+    );
+    markSessionNotificationsRead(bubble.sessionId);
+    return;
+  }
+  const revision = attentionView()?.revision ?? 0;
+  const stamp = Math.max(Date.now(), bubble.activityMs);
+  acknowledgedAttention.update(current => ({
     ...current,
-    [bubble.key]: {
-      bucket: petBubbleDismissBucket(bubble.state),
-      activityMs: bubble.activityMs,
-    },
+    [bubble.key]: { revision, activityMs: stamp },
   }));
+  if (!hasReachableUnreadAttention(offlineFleetDeviceIds(), acknowledgedAt(), acknowledgedAttention())) {
+    void markAllAttentionRead();
+  }
 }
 
-/** Closes every currently eligible session bubble so queued items do not immediately replace the closed pair. */
-export function dismissAllPetBubbles(): void {
-  const candidates = candidatePetBubbles();
-  if (candidates.length === 0) return;
-  dismissedPetBubbles.update(current => {
-    const next = { ...current };
-    for (const bubble of candidates) {
-      next[bubble.key] = {
-        bucket: petBubbleDismissBucket(bubble.state),
-        activityMs: bubble.activityMs,
+/** Marks every unread (`done` / `failed`) session bubble across reachable devices as read. */
+export function markAllPetBubblesRead(): void {
+  const offline = offlineFleetDeviceIds();
+  const unread = unreadPetBubbles();
+  const shouldMarkAttention = hasReachableUnreadAttention(offline, acknowledgedAt(), acknowledgedAttention());
+  if (unread.length === 0 && !shouldMarkAttention) return;
+
+  const revision = attentionView()?.revision ?? 0;
+  const now = Date.now();
+  let attentionPatch: Record<string, AcknowledgedAttentionRecord> | null = null;
+
+  for (const bubble of unread) {
+    if (bubble.sessionId) {
+      markSessionSeen(
+        bubble.sessionId,
+        bubble.activityMs,
+        bubble.deviceId || undefined,
+        bubble.workspaceId || undefined,
+        { observedUnread: true },
+      );
+      markSessionNotificationsRead(bubble.sessionId);
+    } else {
+      attentionPatch ??= {};
+      attentionPatch[bubble.key] = {
+        revision,
+        activityMs: Math.max(now, bubble.activityMs),
       };
     }
-    return next;
-  });
+  }
+
+  if (attentionPatch) {
+    acknowledgedAttention.update(current => ({ ...current, ...attentionPatch }));
+  }
+  if (shouldMarkAttention) {
+    void markAllAttentionRead();
+  }
 }
 
 /**
@@ -622,14 +721,34 @@ export function dismissAllPetBubbles(): void {
  */
 export const petState = computed<MarkState>(() => {
   const offline = offlineFleetDeviceIds();
+  const acked = acknowledgedAt();
+  const ackedAttention = acknowledgedAttention();
+  const revision = attentionView()?.revision;
+  const receivedAt = attentionReceivedAt();
   for (const group of attentionGroups()) {
     const items = group.items.filter(item => !isOfflineDevice(item.source.deviceId, offline));
     if (items.length === 0) continue;
     if (group.id === "needs_you") return "needs_you";
-    if (group.id === "failed" && items.some(item => item.unread !== false)) return "failed";
-    if (group.id === "done" && items.some(item => item.unread === true)) return "done";
+    if (group.id === "failed") {
+      const hasUnread = items.some(item => {
+        if (item.unread === false) return false;
+        const key = attentionItemKey(item);
+        const activityMs = attentionItemActivityMs(item, receivedAt);
+        return !isAttentionEntryAcked(item, key, activityMs, revision, acked, ackedAttention);
+      });
+      if (hasUnread) return "failed";
+    }
+    if (group.id === "done") {
+      const hasUnread = items.some(item => {
+        if (item.unread !== true) return false;
+        const key = attentionItemKey(item);
+        const activityMs = attentionItemActivityMs(item, receivedAt);
+        return !isAttentionEntryAcked(item, key, activityMs, revision, acked, ackedAttention);
+      });
+      if (hasUnread) return "done";
+    }
   }
-  if (candidatePetBubbles().some(bubble => bubble.state === "working")) return "working";
+  if (petSessionBubbles().some(bubble => bubble.state === "working")) return "working";
   if (offline.size === 0 && (fleetTotals()?.running ?? 0) > 0) return "working";
   if (Object.keys(runningTurns()).some(key => !isOfflineSessionKey(key, offline))) return "working";
   return "idle";
@@ -642,7 +761,7 @@ export function resetCompanionForTests(): void {
   companionPets.set(null);
   companionNotice.set("");
   companionBusy.set(null);
-  dismissedPetBubbles.set({});
+  acknowledgedAttention.set({});
   petSheets.set({});
   petSheetErrors.set({});
   loadingSheets.clear();
