@@ -16,8 +16,8 @@ export function ChoiceIndicator(props: {
 }) {
   const radio = () => props.kind === "radio";
   const marked = () => props.checked || props.indeterminate;
-  // Match the Checkbox and Radio size variants from the public component CSS.
-  const diameter = () => (radio() ? 16 : 14) + (props.size === "lg" ? 2 : 0);
+  // Match the Checkbox and Radio size variants with unmistakable square-vs-circle geometry.
+  const diameter = () => (radio() ? 16 : 15) + (props.size === "lg" ? 2 : 0);
   const checkedFill = () => radio() ? palette().accent : designControlColors()?.selectionIndicator ?? palette().accent;
   const checkedMark = () => {
     const colors = designControlColors();
@@ -34,7 +34,8 @@ export function ChoiceIndicator(props: {
         width: diameter(),
         height: diameter(),
         flexShrink: 0,
-        borderRadius: radio() ? radii.pill : radii.sm,
+        borderRadius: radio() ? radii.pill : radii.xs,
+        borderCurve: "continuous",
         borderWidth: 1,
         borderColor: marked() ? checkedFill() : designControlColors()?.fieldBorder ?? palette().borderStrong,
         backgroundColor: marked() && (!props.disabled || radio()) ? checkedFill() : palette().inputBg,

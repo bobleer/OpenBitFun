@@ -1,12 +1,140 @@
-// The Library page column (visual spec §4.8) shared by the Library scene and
-// the five scenes it hosts (Assistants, Agents, Skills, Spaces, Routines). A
-// hosted scene drops its own title, subtitle and KPI rows and draws only its
-// toolbar (search, filters and its one primary button) and its body in this
-// column. Kept apart from `LibraryScene.tsx`, which imports the five scenes.
+// Shared Library UI grammar (Assistants, Agents, Skills, Spaces, Routines).
+// Every Library tab, sub-view, card, inset row, detail page, and modal form
+// composes these primitives so heights (32 px toolbar / 40 px modal fields),
+// corner radii (8 px controls / 12 px cards & groups), section counts, and
+// interaction feedback stay 100% unified across all 5 tabs.
 
-import { View, type JSX, type ViewStyle } from "nsh";
-import { layout, space } from "../theme";
+import { signal, Text, View, type JSX, type StyleProp, type ViewRef, type ViewStyle } from "nsh";
+import { fleetActive } from "../bridge";
+import { fleetDeviceById, fleetDevices } from "../fleetStore";
+import type { FleetDevice } from "../fleetTypes";
+import { tr } from "../i18n";
+import { deviceContext, selectDeviceContext } from "../state";
+import {
+  compactLayout,
+  controlHeight,
+  layout,
+  palette,
+  radii,
+  space,
+  textLineHeight,
+  textSize,
+  textStyle,
+  touchSlop,
+} from "../theme";
+import { deviceGlyphIcon } from "../ui/fleet";
+import { Icon, type IconName } from "../ui/icons";
+import { MOTION_DURATION, paintTransition, pressTransition, tactileActiveStyle } from "../ui/motion";
+import { DropdownMenu, type DropdownMenuItem } from "../ui/overlays";
+import { Button, IconButton, ToggleSwitch, focusRingStyle, type ButtonVariant } from "../ui/primitives";
+import { SceneCaptionInset } from "../ui/titleBar";
 import { studioCompact } from "../ui/studio";
+
+const NON_RUNTIME_HOST_KINDS = new Set(["cloud", "mobile", "phone", "browser", "web"]);
+
+/**
+ * Runtime devices the Library can look at: includes this local desktop
+ * (`isClientDevice: true`) and remote desktop/CLI/container runtimes, while
+ * excluding the cloud control-plane node and frontend-only phones/browsers.
+ */
+function scopeDevices(): FleetDevice[] {
+  return fleetDevices().filter(device => !NON_RUNTIME_HOST_KINDS.has(device.hostKind.toLowerCase()));
+}
+
+function unavailableWord(device: FleetDevice): string | null {
+  if (device.state === "offline" || device.state === "unreachable") return tr("state.offline");
+  return null;
+}
+
+function scopeMenuItems(): DropdownMenuItem[] {
+  const current = deviceContext();
+  return scopeDevices().map(device => {
+    const word = unavailableWord(device);
+    return {
+      id: `library-scope-${device.deviceId}`,
+      label: device.name,
+      icon: deviceGlyphIcon(device.hostKind),
+      active: device.deviceId === current,
+      disabled: Boolean(word),
+      trailingHint: word ?? (device.state === "update_required" ? tr("state.updateNeeded") : undefined),
+      accessibilityLabel: `library-scope-${device.deviceId}`,
+      onSelect: () => void selectDeviceContext(device.deviceId),
+    };
+  });
+}
+
+/**
+ * "On {device}": the device whose library is shown. With the fleet layer it
+ * opens a menu of the account's runtime devices (offline ones listed but
+ * disabled); without it, this device and no menu.
+ */
+export function LibraryScopeChip() {
+  const open = signal(false);
+  const anchor = signal<ViewRef | null>(null);
+  const current = () => fleetDeviceById(deviceContext());
+  const label = () => {
+    const name = current()?.name;
+    return name ? tr("library.on", { device: name }) : tr("library.thisDevice");
+  };
+  const menuEnabled = () => fleetActive() && scopeDevices().length > 0;
+
+  return (
+    <View ref={el => anchor.set(el)} style={{ flexShrink: 1, minWidth: 0 }}>
+      <View
+        role={menuEnabled() ? "button" : undefined}
+        accessibilityLabel="library-scope-chip"
+        accessibilityState={{ expanded: open() }}
+        hitSlop={menuEnabled() ? touchSlop(compactLayout() ? layout.touchTarget : controlHeight.sm) : undefined}
+        onPress={menuEnabled() ? () => open.update(value => !value) : undefined}
+        style={{
+          boxSizing: "border-box",
+          height: compactLayout() ? layout.touchTarget : controlHeight.sm,
+          minHeight: compactLayout() ? layout.touchTarget : controlHeight.sm,
+          maxWidth: "100%",
+          paddingHorizontal: space.md,
+          borderRadius: radii.md,
+          borderCurve: "continuous",
+          borderWidth: 1,
+          borderColor: palette().borderSubtle,
+          backgroundColor: palette().panelRaised,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: space.chip,
+          cursor: menuEnabled() ? "pointer" : "default",
+          userSelect: "none",
+          ...pressTransition(MOTION_DURATION.fast),
+        }}
+        hoverStyle={
+          menuEnabled() && !compactLayout()
+            ? { backgroundColor: palette().panelHover, borderColor: palette().border }
+            : undefined
+        }
+        activeStyle={menuEnabled() ? tactileActiveStyle(0.97) : undefined}
+        focusVisibleStyle={menuEnabled() ? focusRingStyle() : undefined}
+      >
+        <Icon name={deviceGlyphIcon(current()?.hostKind ?? "laptop")} size={14} color={palette().textSecondary} />
+        <Text style={{ ...textStyle("label"), flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }}>
+          {label()}
+        </Text>
+        <If when={menuEnabled()}>
+          <Icon name="chevron-down" size={12} color={palette().textMuted} />
+        </If>
+      </View>
+      <DropdownMenu
+        open={open()}
+        anchor={anchor()}
+        placement="bottom"
+        align="end"
+        minWidth={220}
+        items={scopeMenuItems()}
+        onClose={() => open.set(false)}
+      />
+    </View>
+  );
+}
+
+/** True while Spaces is presenting a full-page detail/listing/app view (hides the Library tab header). */
+export const spaceDetailHeaderHidden = signal(false);
 
 /** All Library tabs share the exact 720 px page column width so tab switches never jump horizontally. */
 export const LIBRARY_GALLERY_WIDTH = layout.pageWidth;
@@ -14,6 +142,22 @@ export const LIBRARY_GALLERY_WIDTH = layout.pageWidth;
 /** Page gutter: 32, 16 on a phone-sized scene. */
 export function libraryGutter(): number {
   return studioCompact() ? layout.phoneGutter : layout.pageGutter;
+}
+
+/** Touch-target dimensions for Library controls when in compact/phone layout. */
+export function libraryTouchStyle(square = false): ViewStyle | undefined {
+  if (!compactLayout()) return undefined;
+  return square
+    ? {
+        width: layout.touchTarget,
+        height: layout.touchTarget,
+        minWidth: layout.touchTarget,
+        minHeight: layout.touchTarget,
+      }
+    : {
+        height: layout.touchTarget,
+        minHeight: layout.touchTarget,
+      };
 }
 
 /** The centred 720 px page column plus its gutters (kept uniform across all 5 Library tabs). */
@@ -27,15 +171,20 @@ export function libraryColumnStyle(_wide = false): ViewStyle {
   };
 }
 
-/** `StudioBody` style for a hosted scene: the Library column, sections 32 apart. */
+/** `StudioBody` style for a hosted scene: the Library column, clean 24 px vertical section rhythm. */
 export function libraryBodyStyle(wide = false): ViewStyle {
-  return { ...libraryColumnStyle(wide), paddingBottom: space.x5l, gap: layout.sectionGap };
+  return {
+    ...libraryColumnStyle(wide),
+    paddingBottom: space.x5l,
+    gap: space.xxl,
+  };
 }
 
 /**
- * The hosted scene's toolbar: 24 under the Library header, then its search
- * and filters on the left and its one primary button on the right, 16 above
- * the rows.
+ * Primary action bar for every Library tab:
+ * - Uniform 32 px control rail (`44 px` on phone)
+ * - Left: sub-view `SegmentedTabs size="sm"` (only when the tab has sub-views)
+ * - Right: optional single refresh `IconButton size="sm"` + single primary CTA `Button size="sm"`
  */
 export function LibraryToolbar(props: {
   leading?: JSX.Element;
@@ -81,6 +230,474 @@ export function LibraryToolbar(props: {
           {props.primary}
         </View>
       </If>
+    </View>
+  );
+}
+
+/**
+ * Secondary filter bar sitting directly below `LibraryToolbar` when a view
+ * offers search and/or scope/category/sort dropdowns. Every child uses `size="sm"`
+ * (32 px desktop / 44 px phone) and `radii.md` (8 px continuous) corners.
+ */
+export function LibraryFilterBar(props: {
+  children: JSX.Element;
+  wide?: boolean;
+  accessibilityLabel?: string;
+  /** Render flush inside `StudioBody` (no extra horizontal page gutter). */
+  inset?: boolean;
+}) {
+  return (
+    <View
+      accessibilityLabel={props.accessibilityLabel}
+      style={{
+        ...(props.inset ? { width: "100%", minWidth: 0 } : libraryColumnStyle(props.wide)),
+        paddingBottom: props.inset ? 0 : space.md,
+        flexDirection: studioCompact() ? "column" : "row",
+        alignItems: studioCompact() ? "stretch" : "center",
+        gap: space.sm,
+      }}
+    >
+      {props.children}
+    </View>
+  );
+}
+
+/** Standardized single refresh icon button for Library toolbars (32 px desktop / 44 px phone). */
+export function LibraryRefreshButton(props: {
+  tooltip: string;
+  accessibilityLabel: string;
+  disabled?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <IconButton
+      icon="refresh"
+      size="sm"
+      tooltip={props.tooltip}
+      disabled={props.disabled}
+      accessibilityLabel={props.accessibilityLabel}
+      style={libraryTouchStyle(true)}
+      onPress={props.onPress}
+    />
+  );
+}
+
+/** Standardized toolbar CTA button (32 px height, continuous 8 px corners matching all Library controls). */
+export function LibraryActionButton(props: {
+  label: string;
+  variant?: ButtonVariant;
+  leadingIcon?: IconName;
+  loading?: boolean;
+  disabled?: boolean;
+  tooltip?: string;
+  accessibilityLabel?: string;
+  onPress: () => void;
+}) {
+  return (
+    <Button
+      label={props.label}
+      variant={props.variant ?? "primary"}
+      size="sm"
+      pill={false}
+      leadingIcon={props.leadingIcon}
+      loading={props.loading}
+      disabled={props.disabled}
+      tooltip={props.tooltip}
+      accessibilityLabel={props.accessibilityLabel}
+      style={libraryTouchStyle()}
+      onPress={props.onPress}
+    />
+  );
+}
+
+/** Uniform quiet right-aligned tabular count (and optional brief status) on section headers. */
+export function LibrarySectionCount(props: { count: string | number; suffix?: string }) {
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, flexShrink: 0 }}>
+      <If when={props.suffix ?? ""}>
+        {extra => (
+          <Text
+            style={{
+              color: palette().textMuted,
+              fontSize: textSize(12),
+              fontVariant: ["tabular-nums"],
+              lineHeight: textLineHeight(12, 1.35),
+            }}
+          >
+            {extra()}
+          </Text>
+        )}
+      </If>
+      <Text
+        style={{
+          color: palette().textMuted,
+          fontSize: textSize(12),
+          fontVariant: ["tabular-nums"],
+          lineHeight: textLineHeight(12, 1.35),
+        }}
+      >
+        {String(props.count)}
+      </Text>
+    </View>
+  );
+}
+
+/** Inset hairline divider aligned to the text column inside `InsetGroup` rows. */
+export function LibraryInsetDivider(props: { inset?: number }) {
+  return (
+    <View
+      style={{
+        position: "absolute",
+        top: 0,
+        left: props.inset ?? space.lg,
+        right: 0,
+        height: 1,
+        backgroundColor: palette().borderSubtle,
+        pointerEvents: "none",
+      }}
+    />
+  );
+}
+
+/**
+ * Unified architectural card used across all Library grid surfaces (Agents,
+ * Spaces, Market, Capability cards): `panelRaised`, 1 px `borderSubtle` rim,
+ * continuous `12 px` radius, crisp hover border lift, and an independent
+ * action slot so nested buttons never fight card navigation.
+ */
+export function LibraryCard(props: {
+  label: string;
+  description?: string;
+  testID?: string;
+  children: JSX.Element;
+  actions?: JSX.Element;
+  actionPlacement?: "bottom" | "trailing";
+  viewRef?: (node: ViewRef | null) => void;
+  style?: StyleProp<ViewStyle>;
+  onOpen: () => void;
+}) {
+  const trailing = () => props.actionPlacement === "trailing";
+  return (
+    <View
+      style={[
+        {
+          minWidth: 0,
+          justifyContent: "space-between",
+          gap: space.md,
+          flexDirection: trailing() ? "row" : "column",
+          alignItems: trailing() ? "flex-start" : "stretch",
+          borderRadius: radii.lg,
+          borderCurve: "continuous",
+          borderWidth: 1,
+          borderColor: palette().borderSubtle,
+          backgroundColor: palette().panelRaised,
+          padding: space.lg,
+          ...paintTransition(MOTION_DURATION.fast),
+        },
+        props.style,
+      ]}
+      hoverStyle={
+        compactLayout()
+          ? undefined
+          : {
+              backgroundColor: palette().panelHover,
+              borderColor: palette().border,
+            }
+      }
+    >
+      <View
+        ref={props.viewRef}
+        role="button"
+        testID={props.testID}
+        accessibilityLabel={props.label}
+        accessibilityDescription={props.description}
+        onPress={props.onOpen}
+        style={{
+          flexGrow: 1,
+          flexBasis: trailing() ? 0 : undefined,
+          minWidth: 0,
+          gap: space.sm,
+          borderRadius: radii.sm,
+          cursor: "pointer",
+          userSelect: "none",
+          ...pressTransition(MOTION_DURATION.fast),
+        }}
+        activeStyle={tactileActiveStyle(0.99)}
+        focusVisibleStyle={focusRingStyle()}
+      >
+        {props.children}
+      </View>
+      <If when={Boolean(props.actions)}>
+        <View style={{ flexShrink: 0 }}>{props.actions}</View>
+      </If>
+    </View>
+  );
+}
+
+/**
+ * Unified full-page detail header for Library drill-downs (Assistant Studio,
+ * Installed Space Detail, Market Listing Detail): clean back link, identity
+ * row, trailing action bar, and optional bottom underline tabs.
+ */
+export function LibraryDetailHeader(props: {
+  backLabel: string;
+  backAccessibilityLabel: string;
+  onBack: () => void;
+  leading?: JSX.Element;
+  title: JSX.Element;
+  subtitle?: JSX.Element;
+  actions?: JSX.Element;
+  extra?: JSX.Element;
+  tabs?: JSX.Element;
+  showBack?: boolean;
+  /** When true and fleet is active on desktop, shows the device scope switcher flush right on the back row. */
+  showDeviceScope?: boolean;
+}) {
+  const captionInset = SceneCaptionInset();
+  const hasTabs = () => Boolean(props.tabs);
+  const showScope = () => Boolean(props.showDeviceScope) && fleetActive() && !compactLayout();
+  return (
+    <View
+      style={{
+        width: "100%",
+        borderBottomWidth: 1,
+        borderColor: palette().borderSubtle,
+        backgroundColor: palette().canvas,
+        flexShrink: 0,
+      }}
+    >
+      <View
+        style={{
+          ...libraryColumnStyle(),
+          paddingTop: captionInset() > 0 ? space.sm : studioCompact() ? space.md : space.xl,
+          paddingBottom: hasTabs() ? 0 : space.lg,
+          gap: space.md,
+        }}
+      >
+        <If when={props.showBack !== false || showScope()}>
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.md }}>
+            <If when={props.showBack !== false} else={<View />}>
+              <Button
+                label={props.backLabel}
+                variant="ghost"
+                size="sm"
+                leadingIcon="chevron-left"
+                accessibilityLabel={props.backAccessibilityLabel}
+                style={{
+                  marginLeft: -space.md,
+                  ...(libraryTouchStyle() ?? {}),
+                }}
+                onPress={props.onBack}
+              />
+            </If>
+            <If when={showScope()}>
+              <LibraryScopeChip />
+            </If>
+          </View>
+        </If>
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            flexWrap: studioCompact() ? "wrap" : "nowrap",
+            gap: space.md,
+            minWidth: 0,
+          }}
+        >
+          <If when={Boolean(props.leading)}>
+            <View style={{ flexShrink: 0 }}>{props.leading}</View>
+          </If>
+          <View style={{ flex: 1, minWidth: 0, gap: space.xs }}>
+            {props.title}
+            {props.subtitle}
+          </View>
+          <If when={Boolean(props.actions)}>
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                flexWrap: "wrap",
+                flexShrink: 0,
+                gap: space.sm,
+              }}
+            >
+              {props.actions}
+            </View>
+          </If>
+        </View>
+        <If when={Boolean(props.extra)}>
+          <View style={{ minWidth: 0 }}>{props.extra}</View>
+        </If>
+        <If when={Boolean(props.tabs)}>
+          <View style={{ marginBottom: -1 }}>{props.tabs}</View>
+        </If>
+      </View>
+    </View>
+  );
+}
+
+// ── Flat Modal Form Primitives (Zero Nested Bordered Boxes) ───────────────────
+
+/** Flat labeled modal field matching `NewWorkspaceModal` craft. */
+export function LibraryModalField(props: {
+  label: string;
+  right?: JSX.Element;
+  hint?: string;
+  children?: JSX.Element;
+  style?: StyleProp<ViewStyle>;
+}) {
+  return (
+    <View style={[{ minWidth: 0, gap: space.xs }, props.style]}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minWidth: 0 }}>
+        <Text
+          style={{
+            flex: 1,
+            minWidth: 0,
+            color: palette().textSecondary,
+            fontSize: textSize(12),
+            fontWeight: "500",
+            lineHeight: textLineHeight(12, 1.35),
+          }}
+        >
+          {props.label}
+        </Text>
+        <If when={Boolean(props.right)}>
+          <View style={{ flexShrink: 0 }}>{props.right}</View>
+        </If>
+      </View>
+      {props.children}
+      <If when={props.hint ?? ""}>
+        {note => (
+          <Text
+            style={{
+              color: palette().textMuted,
+              fontSize: textSize(12),
+              lineHeight: textLineHeight(12, 1.42),
+            }}
+          >
+            {note()}
+          </Text>
+        )}
+      </If>
+    </View>
+  );
+}
+
+/** Hairline horizontal separator between logical groups inside a modal form. */
+export function LibraryModalDivider() {
+  return <View style={{ height: 1, backgroundColor: palette().borderSubtle }} />;
+}
+
+/** Flat borderless switch row inside a modal form. */
+export function LibraryModalToggleRow(props: {
+  label: string;
+  description?: string;
+  value: boolean;
+  disabled?: boolean;
+  accessibilityLabel: string;
+  onChange: (next: boolean) => void;
+}) {
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: space.md,
+        minHeight: compactLayout() ? layout.touchTarget : 36,
+        minWidth: 0,
+      }}
+    >
+      <View style={{ flex: 1, minWidth: 0, gap: space.hair }}>
+        <Text
+          style={{
+            color: palette().text,
+            fontSize: textSize(13),
+            fontWeight: "500",
+            lineHeight: textLineHeight(13, 1.35),
+          }}
+        >
+          {props.label}
+        </Text>
+        <If when={props.description ?? ""}>
+          {desc => (
+            <Text
+              style={{
+                color: palette().textMuted,
+                fontSize: textSize(12),
+                lineHeight: textLineHeight(12, 1.4),
+              }}
+            >
+              {desc()}
+            </Text>
+          )}
+        </If>
+      </View>
+      <ToggleSwitch
+        value={props.value}
+        disabled={props.disabled}
+        accessibilityLabel={props.accessibilityLabel}
+        onChange={props.onChange}
+      />
+    </View>
+  );
+}
+
+/** Tactile selectable preset/filter chip with unambiguous active border & tint. */
+export function LibraryPresetChip(props: {
+  label: string;
+  active: boolean;
+  disabled?: boolean;
+  accessibilityLabel?: string;
+  onPress: () => void;
+}) {
+  return (
+    <View
+      role="button"
+      disabled={props.disabled}
+      accessibilityLabel={props.accessibilityLabel ?? props.label}
+      accessibilityState={{ selected: props.active, disabled: Boolean(props.disabled) }}
+      hitSlop={touchSlop(28)}
+      onPress={() => {
+        if (!props.disabled) props.onPress();
+      }}
+      style={{
+        boxSizing: "border-box",
+        height: compactLayout() ? layout.touchTarget : 28,
+        paddingHorizontal: space.md,
+        borderRadius: radii.sm,
+        borderCurve: "continuous",
+        borderWidth: 1,
+        borderColor: props.active ? palette().accentBorder : palette().borderSubtle,
+        backgroundColor: props.active ? palette().accentSoft : "transparent",
+        alignItems: "center",
+        justifyContent: "center",
+        cursor: props.disabled ? "not-allowed" : "pointer",
+        userSelect: "none",
+        opacity: props.disabled ? 0.45 : 1,
+        ...pressTransition(MOTION_DURATION.fast),
+      }}
+      hoverStyle={
+        props.disabled || compactLayout()
+          ? undefined
+          : {
+              backgroundColor: props.active ? palette().accentSoft : palette().panelHover,
+              borderColor: props.active ? palette().accentBorder : palette().border,
+            }
+      }
+      activeStyle={props.disabled ? undefined : tactileActiveStyle(0.97)}
+      focusVisibleStyle={focusRingStyle()}
+    >
+      <Text
+        style={{
+          color: props.active ? palette().accent : palette().textSecondary,
+          fontSize: textSize(12),
+          fontWeight: props.active ? "600" : "500",
+          lineHeight: textLineHeight(12, 1.3),
+          numberOfLines: 1,
+        }}
+      >
+        {props.label}
+      </Text>
     </View>
   );
 }

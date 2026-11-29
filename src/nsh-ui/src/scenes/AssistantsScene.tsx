@@ -83,7 +83,6 @@ import { localizeHostError, tr } from "../i18n";
 import { deviceContext, sessionLastActivityMs } from "../state";
 import {
   compactLayout,
-  controlHeight,
   fontMono,
   layout,
   palette,
@@ -97,11 +96,11 @@ import {
   inputFontSans,
 } from "../theme";
 import { stateColor } from "../ui/fleet";
-import { SceneCaptionInset } from "../ui/titleBar";
 import { Icon } from "../ui/icons";
 import {
   AssistantAvatar,
   InsetGroup,
+  InsetRow,
   STUDIO_CONTENT_MAX,
   STUDIO_TOUCH_MIN,
   StudioEmpty,
@@ -110,12 +109,22 @@ import {
   studioTitleSize,
   trackStudioWidth,
 } from "../ui/studio";
-import { LibraryToolbar, libraryBodyStyle } from "./LibraryChrome";
+import {
+  LibraryActionButton,
+  LibraryDetailHeader,
+  LibraryFilterBar,
+  LibraryInsetDivider,
+  LibraryModalField,
+  LibraryRefreshButton,
+  LibraryToolbar,
+  libraryBodyStyle,
+  libraryTouchStyle,
+} from "./LibraryChrome";
 import { AssistantRoutinesSection } from "./RoutinesScene";
 import {
   MarkdownDocumentEditor,
-  MarkdownDocumentToolbar,
   MarkdownPreview,
+  copyDocumentMarkdown,
   type MarkdownDocumentMode,
   visualEditBlock,
   VisualEditNotice,
@@ -136,8 +145,10 @@ import {
   InlineBanner,
   InlineConfirmBar,
   InputBox,
+  SearchInput,
   SegmentedTabs,
   SkeletonBlock,
+  UnderlineTabs,
   focusRingStyle,
 } from "../ui/primitives";
 
@@ -175,6 +186,19 @@ const PERSONA_TAB_OPTIONS: ReadonlyArray<{
 
 const studioMenuOpen = signal(false);
 const studioMenuAnchor = signal<ViewRef | null>(null);
+const assistantSearch = signal("");
+
+const visibleGalleryAssistants = computed(() => {
+  const list = galleryAssistants();
+  const q = assistantSearch().trim().toLowerCase();
+  if (!q) return list;
+  return list.filter(item =>
+    item.name.toLowerCase().includes(q) ||
+    (item.identity.vibe ?? "").toLowerCase().includes(q) ||
+    (item.identity.creature ?? "").toLowerCase().includes(q) ||
+    (item.description ?? "").toLowerCase().includes(q),
+  );
+});
 
 function buildAssistantMenuItems(assistant: AssistantWorkspaceView): DropdownMenuItem[] {
   const isPrimary = primaryAssistantId() === assistant.id;
@@ -290,92 +314,110 @@ function CompanionGalleryRow(props: { item: AssistantWorkspaceView; first: boole
 
   return (
     <View
-      role="button"
-      accessibilityLabel={`assistant-card-${props.item.id}`}
-      accessibilityState={{ selected: isSelected() }}
-      onPress={() => {
-        studioMenuOpen.set(false);
-        openAssistantConfig(props.item.id);
-      }}
       style={{
         position: "relative",
-        minHeight: assistantsEmbedded() ? 64 : STUDIO_TOUCH_MIN + space.sm,
+        minHeight: assistantsEmbedded() ? 60 : STUDIO_TOUCH_MIN + space.sm,
         flexDirection: "row",
         alignItems: "center",
-        gap: assistantsEmbedded() ? space.lg : space.md,
-        paddingHorizontal: assistantsEmbedded() ? space.lg : space.md,
-        paddingVertical: assistantsEmbedded() ? space.md : space.sm,
+        paddingRight: assistantsEmbedded() ? space.md : 0,
         borderRadius: listDetailFlow() ? 0 : radii.md,
         borderCurve: "continuous",
         backgroundColor: isSelected() && !listDetailFlow() ? palette().panelHover : "transparent",
-        cursor: "pointer",
-        userSelect: "none",
-        ...pressTransition(MOTION_DURATION.fast),
+        ...paintTransition(MOTION_DURATION.fast),
       }}
       hoverStyle={compactLayout() ? undefined : { backgroundColor: palette().panelHover }}
-      activeStyle={tactileActiveStyle(0.985)}
-      focusVisibleStyle={{ ...focusRingStyle(), outlineOffset: -2 }}
     >
       <If when={listDetailFlow() && !props.first}>
-        <View
-          style={{
-            position: "absolute",
-            top: 0,
-            left: assistantsEmbedded() ? 68 : 56,
-            right: 0,
-            height: 1,
-            backgroundColor: palette().borderSubtle,
-            pointerEvents: "none",
-          }}
-        />
+        <LibraryInsetDivider inset={assistantsEmbedded() ? 68 : 56} />
       </If>
-      <AssistantAvatar
-        avatar={props.item.identity.avatar}
-        emoji={props.item.identity.emoji}
-        name={props.item.name}
-        size={assistantsEmbedded() ? 36 : 32}
-        active={isSelected()}
-        accessibilityLabel={`assistant-avatar-${props.item.id}`}
-      />
-      <View style={{ flex: 1, minWidth: 0, gap: space.xs }}>
-        <View style={{ flexDirection: "row", alignItems: "center", minWidth: 0, gap: space.sm }}>
+      <View
+        role="button"
+        accessibilityLabel={`assistant-card-${props.item.id}`}
+        accessibilityState={{ selected: isSelected() }}
+        onPress={() => {
+          studioMenuOpen.set(false);
+          openAssistantConfig(props.item.id);
+        }}
+        style={{
+          flex: 1,
+          minWidth: 0,
+          minHeight: assistantsEmbedded() ? 60 : STUDIO_TOUCH_MIN + space.sm,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: assistantsEmbedded() ? space.md : space.md,
+          paddingLeft: assistantsEmbedded() ? space.lg : space.md,
+          paddingRight: assistantsEmbedded() ? space.sm : space.md,
+          paddingVertical: assistantsEmbedded() ? space.md : space.sm,
+          cursor: "pointer",
+          userSelect: "none",
+          ...pressTransition(MOTION_DURATION.fast),
+        }}
+        activeStyle={tactileActiveStyle(0.99)}
+        focusVisibleStyle={{ ...focusRingStyle(), outlineOffset: -2 }}
+      >
+        <AssistantAvatar
+          avatar={props.item.identity.avatar}
+          emoji={props.item.identity.emoji}
+          name={props.item.name}
+          size={assistantsEmbedded() ? 36 : 32}
+          active={isSelected()}
+          accessibilityLabel={`assistant-avatar-${props.item.id}`}
+        />
+        <View style={{ flex: 1, minWidth: 0, gap: space.hair }}>
+          <View style={{ flexDirection: "row", alignItems: "center", minWidth: 0, gap: space.sm }}>
+            <Text
+              style={{
+                flexShrink: 1,
+                minWidth: 0,
+                color: palette().text,
+                fontSize: textSize(14),
+                fontWeight: "500",
+                lineHeight: textLineHeight(14, 1.35),
+                numberOfLines: 1,
+                textOverflow: "ellipsis",
+              }}
+            >
+              {props.item.name}
+            </Text>
+            <If when={isPrimary()}>
+              <Badge
+                label={tr("common.primary")}
+                size="xs"
+                tone="accent"
+                accessibilityLabel={`assistant-primary-dot-${props.item.id}`}
+              />
+            </If>
+          </View>
           <Text
             style={{
-              flexShrink: 1,
-              minWidth: 0,
-              color: palette().text,
-              fontSize: textSize(14),
-              fontWeight: isSelected() || assistantsEmbedded() ? "600" : "500",
-              lineHeight: textLineHeight(14, 1.3),
+              color: palette().textMuted,
+              fontSize: textSize(12),
+              lineHeight: textLineHeight(12, 1.4),
               numberOfLines: 1,
               textOverflow: "ellipsis",
             }}
           >
-            {props.item.name}
+            {assistantMeta(props.item)}
           </Text>
-          <If when={isPrimary()}>
-            <Badge
-              label={tr("common.primary")}
-              size="xs"
-              tone="accent"
-              accessibilityLabel={`assistant-primary-dot-${props.item.id}`}
-            />
-          </If>
         </View>
-        <Text
-          style={{
-            color: palette().textMuted,
-            fontSize: textSize(12),
-            lineHeight: textLineHeight(12, 1.36),
-            numberOfLines: 1,
-            textOverflow: "ellipsis",
-          }}
-        >
-          {assistantMeta(props.item)}
-        </Text>
       </View>
-      <If when={listDetailFlow()}>
-        <Icon name="chevron-right" size={12} color={palette().textMuted} />
+      <If when={assistantsEmbedded()}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 0 }}>
+          <IconButton
+            icon="chat"
+            size="xs"
+            tooltip={tr("assistants.chat")}
+            accessibilityLabel={`assistant-row-chat-${props.item.id}`}
+            style={libraryTouchStyle(true)}
+            onPress={() => chatWithAssistant(props.item)}
+          />
+          <Icon name="chevron-right" size={12} color={palette().textMuted} />
+        </View>
+      </If>
+      <If when={!assistantsEmbedded() && listDetailFlow()}>
+        <View style={{ paddingRight: space.md }}>
+          <Icon name="chevron-right" size={12} color={palette().textMuted} />
+        </View>
       </If>
     </View>
   );
@@ -610,65 +652,62 @@ function CompanionsRail() {
   );
 }
 
-/** The Library's Assistants tab: its toolbar (refresh, New assistant), then the rows. */
+/** The Library's Assistants tab: clean uniform action bar, adaptive search (> 6), and inset list. */
 function AssistantLibraryList() {
-  const phone = () => compactLayout();
+  const showSearch = () => assistants().length > 6 || assistantSearch().trim().length > 0;
   return (
     <Scroll smoothWheel style={{ flex: 1, minHeight: 0 }}>
       <LibraryToolbar
         accessibilityLabel="assistants-toolbar"
-        leading={
-          <If when={assistants().length > 0}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-              <Text
-                style={{
-                  color: palette().textSecondary,
-                  fontSize: textSize(13),
-                  fontWeight: "600",
-                  lineHeight: textLineHeight(13, 1.3),
-                }}
-              >
-                {tr("assistants.title")}
-              </Text>
-              <Badge label={formatCount(assistants().length)} size="xs" tone="neutral" />
-            </View>
-          </If>
-        }
         primary={
           <>
-            <IconButton
-              icon="refresh"
-              size="sm"
+            <LibraryRefreshButton
               tooltip={tr("assistants.refreshTooltip")}
               disabled={assistantsLoading()}
               accessibilityLabel="assistants-refresh"
-              style={phone() ? { width: layout.touchTarget, height: layout.touchTarget } : undefined}
               onPress={() => void loadAssistants()}
             />
-            <Button
+            <LibraryActionButton
               label={tr("assistants.newAssistant")}
-              variant="primary"
-              size="sm"
               leadingIcon="plus"
               disabled={assistantsBusy()}
               accessibilityLabel="assistants-new"
-              style={phone() ? { height: layout.touchTarget, minHeight: layout.touchTarget } : undefined}
               onPress={openNewAssistantModal}
             />
           </>
         }
       />
+      <If when={showSearch()}>
+        <LibraryFilterBar>
+          <SearchInput
+            size="sm"
+            pill={false}
+            value={assistantSearch()}
+            placeholder={tr("assistants.searchPlaceholder")}
+            accessibilityLabel="assistants-search-input"
+            style={{ flex: 1, minWidth: 0, ...(libraryTouchStyle() ?? {}) }}
+            onChange={val => assistantSearch.set(val)}
+          />
+        </LibraryFilterBar>
+      </If>
       <View style={libraryBodyStyle()}>
         <If when={assistantsNotice()}>
-          {notice => <Text style={textStyle("caption", { color: stateColor("done") })}>{notice()}</Text>}
+          {notice => (
+            <InlineBanner
+              tone="neutral"
+              icon="check-circle"
+              message={notice()}
+              onDismiss={() => assistantsNotice.set("")}
+            />
+          )}
         </If>
         <If when={assistantsError() && assistants().length > 0 ? assistantsError() : ""}>
-          {err => <Text style={textStyle("caption", { color: stateColor("failed") })}>{localizeHostError(err())}</Text>}
+          {err => <InlineBanner tone="danger" message={localizeHostError(err())} />}
         </If>
         <If when={assistantsLoading() && assistants().length === 0}>
           <View style={{ gap: space.sm }}>
-            <SkeletonBlock height={56} borderRadius={radii.lg} />
-            <SkeletonBlock height={56} borderRadius={radii.lg} />
+            <SkeletonBlock height={60} borderRadius={radii.lg} />
+            <SkeletonBlock height={60} borderRadius={radii.lg} />
           </View>
         </If>
         <If when={!assistantsLoading() && assistants().length === 0}>
@@ -678,23 +717,39 @@ function AssistantLibraryList() {
             message={assistantsError() ? tr("assistants.unavailableTitle") : tr("assistants.noneYetTitle")}
             detail={assistantsError() ? localizeHostError(assistantsError()) : tr("assistants.noneYetSubtitle")}
             action={
+              assistantsError() ? (
+                <Button
+                  label={tr("common.retry")}
+                  variant="secondary"
+                  size="sm"
+                  pill={false}
+                  accessibilityLabel="assistants-empty-action"
+                  style={libraryTouchStyle()}
+                  onPress={() => void loadAssistants()}
+                />
+              ) : undefined
+            }
+          />
+        </If>
+        <If when={assistants().length > 0 && visibleGalleryAssistants().length === 0}>
+          <StudioEmpty
+            icon="search"
+            message={tr("common.noMatchingOptions")}
+            action={
               <Button
-                label={assistantsError() ? tr("common.retry") : tr("assistants.newAssistant")}
+                label={tr("common.clearSearch")}
                 variant="secondary"
-                size="md"
-                accessibilityLabel="assistants-empty-action"
-                style={phone() ? { height: layout.touchTarget, minHeight: layout.touchTarget } : undefined}
-                onPress={() => {
-                  if (assistantsError()) void loadAssistants();
-                  else openNewAssistantModal();
-                }}
+                size="sm"
+                pill={false}
+                style={libraryTouchStyle()}
+                onPress={() => assistantSearch.set("")}
               />
             }
           />
         </If>
-        <If when={assistants().length > 0}>
+        <If when={visibleGalleryAssistants().length > 0}>
           <InsetGroup accessibilityLabel="assistants-list">
-            <Each of={galleryAssistants()} key={item => item.id}>
+            <Each of={visibleGalleryAssistants()} key={item => item.id}>
               {(item, idx) => <CompanionGalleryRow item={item()} first={idx() === 0} />}
             </Each>
           </InsetGroup>
@@ -715,12 +770,12 @@ function identityStatusText(): string {
     case "error":
       return tr("assistants.avatar.saveFailed");
     default:
-      return tr("assistants.avatar.autosave");
+      return "";
   }
 }
 
 function avatarOptionStyle(selected: boolean) {
-  const tile = compactLayout() ? layout.touchTarget : 36;
+  const tile = compactLayout() ? layout.touchTarget : 34;
   return {
     width: tile,
     height: tile,
@@ -820,7 +875,7 @@ function AvatarPicker(props: { assistant: AssistantWorkspaceView; size: number }
             style={[
               {
                 ...menuSurfaceStyle(),
-                width: compactLayout() ? 280 : 296,
+                width: compactLayout() ? 300 : 320,
                 maxWidth: "100%",
                 gap: space.md,
                 padding: space.lg,
@@ -828,27 +883,16 @@ function AvatarPicker(props: { assistant: AssistantWorkspaceView; size: number }
               popoverMotion.style,
             ]}
           >
-            <View style={{ gap: space.hair }}>
-              <Text
-                style={{
-                  color: palette().text,
-                  fontSize: textSize(13),
-                  fontWeight: "600",
-                  lineHeight: textLineHeight(13, 1.3),
-                }}
-              >
-                {tr("assistants.avatar.title")}
-              </Text>
-              <Text
-                style={{
-                  color: palette().textMuted,
-                  fontSize: textSize(12),
-                  lineHeight: textLineHeight(12, 1.4),
-                }}
-              >
-                {tr("assistants.avatar.hint")}
-              </Text>
-            </View>
+            <Text
+              style={{
+                color: palette().text,
+                fontSize: textSize(13),
+                fontWeight: "600",
+                lineHeight: textLineHeight(13, 1.3),
+              }}
+            >
+              {tr("assistants.avatar.title")}
+            </Text>
             <View style={{ gap: space.xs }}>
               <AvatarPickerLabel label={tr("assistants.avatar.official")} />
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.hair }}>
@@ -858,14 +902,14 @@ function AvatarPicker(props: { assistant: AssistantWorkspaceView; size: number }
                       role="button"
                       accessibilityLabel={`assistant-avatar-preset-${preset()}`}
                       accessibilityState={{ selected: props.assistant.identity.avatar === preset() }}
-                      hitSlop={touchSlop(36)}
+                      hitSlop={touchSlop(34)}
                       onPress={() => void chooseAvatarPreset(preset())}
                       style={avatarOptionStyle(props.assistant.identity.avatar === preset())}
                       hoverStyle={compactLayout() ? undefined : { backgroundColor: listRowHoverBg() }}
                       activeStyle={tactileActiveStyle(0.95)}
                       focusVisibleStyle={focusRingStyle()}
                     >
-                      <AssistantAvatar avatar={preset()} size={28} />
+                      <AssistantAvatar avatar={preset()} size={26} />
                     </View>
                   )}
                 </Each>
@@ -873,7 +917,13 @@ function AvatarPicker(props: { assistant: AssistantWorkspaceView; size: number }
             </View>
             <View style={{ gap: space.xs }}>
               <AvatarPickerLabel label={tr("assistants.avatar.emoji")} />
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.hair }}>
+              <View
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: compactLayout() ? "repeat(6, minmax(0, 1fr))" : "repeat(8, minmax(0, 1fr))",
+                  gap: space.hair,
+                }}
+              >
                 <Each of={[...ASSISTANT_EMOJI_PRESETS]} key={item => item}>
                   {(emoji, index) => (
                     <View
@@ -882,7 +932,7 @@ function AvatarPicker(props: { assistant: AssistantWorkspaceView; size: number }
                       accessibilityState={{
                         selected: !props.assistant.identity.avatar && props.assistant.identity.emoji === emoji(),
                       }}
-                      hitSlop={touchSlop(36)}
+                      hitSlop={touchSlop(34)}
                       onPress={() => void chooseAvatarEmoji(emoji())}
                       style={avatarOptionStyle(
                         !props.assistant.identity.avatar && props.assistant.identity.emoji === emoji(),
@@ -900,49 +950,41 @@ function AvatarPicker(props: { assistant: AssistantWorkspaceView; size: number }
               </View>
             </View>
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-              <Input
+              <InputBox
+                size="sm"
+                variant="soft"
                 value={avatarCustomInput()}
                 placeholder={tr("assistants.avatar.customPlaceholder")}
                 accessibilityLabel="assistant-avatar-custom"
-                submitBehavior="submit"
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  height: compactLayout() ? layout.touchTarget : 32,
-                  paddingHorizontal: space.sm,
-                  borderRadius: radii.md,
-                  borderWidth: 1,
-                  borderColor: palette().borderSubtle,
-                  backgroundColor: palette().inputBg,
-                  color: palette().text,
-                  placeholderColor: palette().textMuted,
-                  caretColor: palette().accent,
-                  fontFamily: inputFontSans(),
-                  fontSize: compactLayout() ? Math.max(16, textSize(13)) : textSize(13),
-                }}
-                onChange={event => avatarCustomInput.set(event.value)}
+                style={{ flex: 1, minWidth: 0 }}
+                onChange={val => avatarCustomInput.set(val)}
                 onSubmit={() => void submitCustomAvatar()}
               />
               <Button
                 label={tr("assistants.avatar.useCustom")}
                 variant="secondary"
-                size={compactLayout() ? "md" : "sm"}
+                size="sm"
+                pill={false}
                 disabled={!avatarCustomInput().trim()}
                 accessibilityLabel="assistant-avatar-custom-apply"
-                style={compactLayout() ? { height: layout.touchTarget, minHeight: layout.touchTarget } : undefined}
+                style={libraryTouchStyle()}
                 onPress={() => void submitCustomAvatar()}
               />
             </View>
-            <Text
-              accessibilityLabel="assistant-identity-status"
-              style={{
-                color: identitySaveStatus() === "error" ? stateColor("failed") : palette().textMuted,
-                fontSize: textSize(12),
-                lineHeight: textLineHeight(12, 1.4),
-              }}
-            >
-              {identityStatusText()}
-            </Text>
+            <If when={identityStatusText()}>
+              {status => (
+                <Text
+                  accessibilityLabel="assistant-identity-status"
+                  style={{
+                    color: identitySaveStatus() === "error" ? stateColor("failed") : palette().textMuted,
+                    fontSize: textSize(12),
+                    lineHeight: textLineHeight(12, 1.4),
+                  }}
+                >
+                  {status()}
+                </Text>
+              )}
+            </If>
           </View>
         </Overlay>
       </If>
@@ -1030,61 +1072,19 @@ function AssistantNameEditor(props: { assistant: AssistantWorkspaceView }) {
   );
 }
 
-/** Quiet text tabs under the header: the persona documents or the assistant's sessions. */
+/** Unified underline tabs matching the Library top bar (`palette().text` active underline). */
 function StudioTabs() {
-  const tabs: ReadonlyArray<{ value: StudioTab; label: () => string }> = [
-    { value: "persona", label: () => tr("assistants.tab.persona") },
-    { value: "sessions", label: () => tr("assistants.page.sessionsTitle") },
-  ];
   return (
-    <View role="tablist" style={{ flexDirection: "row", alignItems: "stretch", gap: space.xl }}>
-      <Each of={tabs} key={tab => tab.value}>
-        {tab => (
-          <View
-            role="tab"
-            accessibilityLabel={`assistant-tab-${tab().value}`}
-            accessibilityState={{ selected: studioTab() === tab().value }}
-            hitSlop={touchSlop(compactLayout() ? layout.touchTarget : 36)}
-            onPress={() => studioTab.set(tab().value)}
-            activeStyle={tactileActiveStyle(0.97)}
-            focusVisibleStyle={focusRingStyle()}
-            style={{
-              position: "relative",
-              height: compactLayout() ? layout.touchTarget : 36,
-              justifyContent: "center",
-              cursor: "pointer",
-              userSelect: "none",
-              ...pressTransition(MOTION_DURATION.fast),
-            }}
-          >
-            <Text
-              style={{
-                color: studioTab() === tab().value ? palette().text : palette().textSecondary,
-                fontSize: textSize(13),
-                fontWeight: studioTab() === tab().value ? "600" : "500",
-                lineHeight: textLineHeight(13, 1.3),
-                ...paintTransition(MOTION_DURATION.fast),
-              }}
-            >
-              {tab().label()}
-            </Text>
-            <View
-              style={{
-                position: "absolute",
-                left: 0,
-                right: 0,
-                bottom: -1,
-                height: 2,
-                borderRadius: radii.pill,
-                backgroundColor: studioTab() === tab().value ? palette().accent : "transparent",
-                pointerEvents: "none",
-                ...paintTransition(MOTION_DURATION.fast),
-              }}
-            />
-          </View>
-        )}
-      </Each>
-    </View>
+    <UnderlineTabs
+      size="sm"
+      style={{ borderBottomWidth: 0 }}
+      options={[
+        { value: "persona" as StudioTab, label: tr("assistants.tab.persona"), accessibilityLabel: "assistant-tab-persona" },
+        { value: "sessions" as StudioTab, label: tr("assistants.page.sessionsTitle"), accessibilityLabel: "assistant-tab-sessions" },
+      ]}
+      value={studioTab()}
+      onChange={next => studioTab.set(next)}
+    />
   );
 }
 
@@ -1094,135 +1094,75 @@ function AssistantSessionsPane(props: { assistant: AssistantWorkspaceView }) {
     <Scroll
       smoothWheel
       style={{ flex: 1, minHeight: 0 }}
-      contentStyle={{ paddingHorizontal: studioGutter(), paddingTop: 20, paddingBottom: 16, alignItems: "center" }}
+      contentStyle={{ paddingHorizontal: studioGutter(), paddingTop: space.xl, paddingBottom: space.lg, alignItems: "center" }}
     >
-      <View style={{ width: "100%", maxWidth: STUDIO_CONTENT_MAX, gap: space.sm }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 28 }}>
-          <Text
-            style={{
-              flex: 1,
-              minWidth: 0,
-              color: palette().textSecondary,
-              fontSize: textSize(13),
-              fontWeight: "600",
-              lineHeight: textLineHeight(13, 1.3),
-            }}
-          >
-            {assistantSessionsState() === "ready" && assistantSessions().length > 0
-              ? formatPlural(assistantSessions().length, "format.sessionOne", "format.sessionOther")
-              : tr("assistants.page.sessionsTitle")}
-          </Text>
-          <IconButton
-            icon="refresh"
-            size="sm"
-            tooltip={tr("assistants.page.sessionsRefresh")}
-            disabled={assistantSessionsState() === "loading"}
-            accessibilityLabel="assistant-sessions-refresh"
-            onPress={() => void loadAssistantSessions(props.assistant)}
-          />
-        </View>
-        <If
-          when={assistantSessionsState() === "ready" && assistantSessions().length > 0}
-          else={
+      <View style={{ width: "100%", maxWidth: STUDIO_CONTENT_MAX, gap: space.lg }}>
+        <View style={{ gap: space.sm }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 28, paddingHorizontal: space.xs }}>
             <Text
               style={{
-                paddingVertical: space.md,
-                color: assistantSessionsState() === "error" ? stateColor("failed") : palette().textSecondary,
+                flex: 1,
+                minWidth: 0,
+                color: palette().textSecondary,
                 fontSize: textSize(13),
-                lineHeight: textLineHeight(13, 1.45),
+                fontWeight: "600",
+                lineHeight: textLineHeight(13, 1.3),
               }}
             >
-              {assistantSessionsState() === "error"
-                ? tr("assistants.page.sessionsFailed", {
-                    error: localizeHostError(assistantSessionsError()),
-                  })
-                : assistantSessionsState() === "ready"
-                  ? tr("assistants.page.sessionsEmpty")
-                  : tr("common.loading")}
+              {assistantSessionsState() === "ready" && assistantSessions().length > 0
+                ? formatPlural(assistantSessions().length, "format.sessionOne", "format.sessionOther")
+                : tr("assistants.page.sessionsTitle")}
             </Text>
-          }
-        >
-          <View
-            style={{
-              borderRadius: radii.lg,
-              borderCurve: "continuous",
-              borderWidth: 1,
-              borderColor: palette().borderSubtle,
-              backgroundColor: palette().panelRaised,
-              overflow: "hidden",
-            }}
-          >
-            <Each of={assistantSessions()} key={item => item.sessionId}>
-              {(session, index) => (
-                <View
-                  role="button"
-                  accessibilityLabel={`assistant-session-${session().sessionId}`}
-                  onPress={() => void openAssistantSession(props.assistant, session().sessionId)}
-                  style={{
-                    position: "relative",
-                    minHeight: STUDIO_TOUCH_MIN,
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: space.sm,
-                    paddingHorizontal: space.lg,
-                    cursor: "pointer",
-                    userSelect: "none",
-                    ...pressTransition(MOTION_DURATION.fast),
-                  }}
-                  hoverStyle={compactLayout() ? undefined : { backgroundColor: palette().panelHover }}
-                  activeStyle={tactileActiveStyle(0.985)}
-                  focusVisibleStyle={{ ...focusRingStyle(), outlineOffset: -2 }}
-                >
-                  <If when={index() > 0}>
-                    <View
-                      style={{
-                        position: "absolute",
-                        top: 0,
-                        left: 16,
-                        right: 0,
-                        height: 1,
-                        backgroundColor: palette().borderSubtle,
-                        pointerEvents: "none",
-                      }}
-                    />
-                  </If>
-                  <Text
-                    style={{
-                      flex: 1,
-                      minWidth: 0,
-                      color: palette().text,
-                      fontSize: textSize(14),
-                      lineHeight: textLineHeight(14, 1.35),
-                      numberOfLines: 1,
-                      textOverflow: "ellipsis",
-                    }}
-                  >
-                    {session().sessionName || tr("assistants.page.untitledSession")}
-                  </Text>
-                  <Text
-                    style={{
-                      flexShrink: 0,
-                      color: palette().textSecondary,
-                      fontSize: textSize(13),
-                      lineHeight: textLineHeight(13, 1.3),
-                      fontVariant: ["tabular-nums"],
-                    }}
-                  >
-                    {formatRelativeTime(sessionLastActivityMs(session()))}
-                  </Text>
-                  <Icon name="chevron-right" size={12} color={palette().textMuted} />
-                </View>
-              )}
-            </Each>
-          </View>
-        </If>
-        <If when={assistantCatalogDevice() === deviceContext()}>
-          <View style={{ marginTop: space.md }}>
-            <AssistantRoutinesSection
-              workspace={{ workspaceId: props.assistant.id, workspacePath: props.assistant.rootPath }}
-              assistantSessions={assistantSessions}
+            <LibraryRefreshButton
+              tooltip={tr("assistants.page.sessionsRefresh")}
+              disabled={assistantSessionsState() === "loading"}
+              accessibilityLabel="assistant-sessions-refresh"
+              onPress={() => void loadAssistantSessions(props.assistant)}
             />
           </View>
+          <If
+            when={assistantSessionsState() === "ready" && assistantSessions().length > 0}
+            else={
+              <Text
+                style={{
+                  paddingVertical: space.md,
+                  paddingHorizontal: space.xs,
+                  color: assistantSessionsState() === "error" ? stateColor("failed") : palette().textSecondary,
+                  fontSize: textSize(13),
+                  lineHeight: textLineHeight(13, 1.45),
+                }}
+              >
+                {assistantSessionsState() === "error"
+                  ? tr("assistants.page.sessionsFailed", {
+                      error: localizeHostError(assistantSessionsError()),
+                    })
+                  : assistantSessionsState() === "ready"
+                    ? tr("assistants.page.sessionsEmpty")
+                    : tr("common.loading")}
+              </Text>
+            }
+          >
+            <InsetGroup>
+              <Each of={assistantSessions()} key={item => item.sessionId}>
+                {(session, index) => (
+                  <InsetRow
+                    first={index() === 0}
+                    label={session().sessionName || tr("assistants.page.untitledSession")}
+                    value={formatRelativeTime(sessionLastActivityMs(session()))}
+                    chevron
+                    accessibilityLabel={`assistant-session-${session().sessionId}`}
+                    onPress={() => void openAssistantSession(props.assistant, session().sessionId)}
+                  />
+                )}
+              </Each>
+            </InsetGroup>
+          </If>
+        </View>
+        <If when={assistantCatalogDevice() === deviceContext()}>
+          <AssistantRoutinesSection
+            workspace={{ workspaceId: props.assistant.id, workspacePath: props.assistant.rootPath }}
+            assistantSessions={assistantSessions}
+          />
         </If>
       </View>
     </Scroll>
@@ -1250,7 +1190,11 @@ function personaImageWorkspace(assistant: AssistantWorkspaceView): MarkdownImage
 }
 
 function PersonaStudioPane() {
-  const captionInset = SceneCaptionInset();
+  const modeOptions = () => [
+    { value: "preview" as MarkdownDocumentMode, label: tr("common.preview"), accessibilityLabel: "persona-preview" },
+    { value: "visual" as MarkdownDocumentMode, label: tr("doc.richText"), accessibilityLabel: "persona-rich-text" },
+    { value: "source" as MarkdownDocumentMode, label: tr("doc.source"), accessibilityLabel: "persona-source" },
+  ];
   return (
     <View style={{ flex: 1, minWidth: 0, minHeight: 0, backgroundColor: palette().canvas }}>
       <If
@@ -1266,6 +1210,7 @@ function PersonaStudioPane() {
                   label={tr("assistants.newAssistant")}
                   variant="secondary"
                   size="sm"
+                  pill={false}
                   onPress={openNewAssistantModal}
                 />
               }
@@ -1275,161 +1220,132 @@ function PersonaStudioPane() {
       >
         {assistant => (
           <View style={{ flex: 1, minHeight: 0 }}>
-            {/* Studio header: avatar, large name, one detail line, quiet trailing actions. */}
-            <View
-              style={{
-                paddingHorizontal: studioGutter(),
-                paddingTop: captionInset() > 0 ? space.sm : studioCompact() ? 12 : 24,
-                borderBottomWidth: 1,
-                borderColor: palette().borderSubtle,
-                backgroundColor: palette().canvas,
-                alignItems: "center",
-              }}
-            >
-              <View style={{ width: "100%", maxWidth: STUDIO_CONTENT_MAX, alignSelf: "center", gap: 12 }}>
-                <If when={listDetailFlow()}>
-                  <View style={{ flexDirection: "row" }}>
-                    <Button
-                      label={tr("assistants.title")}
-                      variant="ghost"
-                      size="sm"
-                      leadingIcon="chevron-left"
-                      accessibilityLabel="assistants-back"
-                      style={{ marginLeft: -space.sm, minHeight: compactLayout() ? layout.touchTarget : controlHeight.sm }}
-                      onPress={openAssistantGallery}
-                    />
-                  </View>
-                </If>
-                <View
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    flexWrap: studioCompact() ? "wrap" : "nowrap",
-                    gap: space.md,
-                  }}
-                >
-                  <AvatarPicker assistant={assistant()} size={44} />
-
-                  <View style={{ flex: 1, minWidth: 0, gap: space.xs }}>
-                    <View style={{ flexDirection: "row", alignItems: "center", minWidth: 0, gap: space.sm }}>
-                      <AssistantNameEditor assistant={assistant()} />
-                      <If when={primaryAssistantId() === assistant().id && !editingAssistantName()}>
-                        <Badge label={tr("common.primary")} size="xs" tone="accent" pill />
-                      </If>
-                    </View>
-                    <Text
-                      style={{
-                        color: palette().textSecondary,
-                        fontSize: textSize(13),
-                        lineHeight: textLineHeight(13, 1.4),
-                        maxWidth: 560,
-                        numberOfLines: 1,
-                        textOverflow: "ellipsis",
-                      }}
-                    >
-                      {[
-                        assistant().identity.vibe ||
-                          assistant().description ||
-                          tr("assistants.personaStudio"),
-                        assistant().identity.creature,
-                        assistant().lastAccessedText
-                          ? tr("assistants.lastActive", { time: assistant().lastAccessedText })
-                          : "",
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </Text>
-                    <If when={identitySaveStatus() === "error" ? identitySaveError() : ""}>
-                      {err => (
-                        <Text
-                          style={{
-                            color: stateColor("failed"),
-                            fontSize: textSize(12),
-                            lineHeight: textLineHeight(12, 1.4),
-                          }}
-                        >
-                          {`${tr("assistants.avatar.saveFailed")} ${localizeHostError(err())}`}
-                        </Text>
-                      )}
-                    </If>
-                  </View>
-
-                  <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 0, gap: space.xs }}>
-                    <Button
-                      label={tr("assistants.chat")}
-                      variant="secondary"
-                      size="sm"
-                      leadingIcon="chat"
-                      accessibilityLabel={`assistant-chat-${assistant().id}`}
-                      style={compactLayout() ? { height: layout.touchTarget, minHeight: layout.touchTarget } : undefined}
-                      onPress={() => chatWithAssistant(assistant())}
-                    />
-                    <View ref={el => studioMenuAnchor.set(el)} style={{ flexShrink: 0 }}>
-                      <IconButton
-                        icon="more"
-                        size="sm"
-                        tooltip={tr("assistants.actions")}
-                        active={studioMenuOpen()}
-                        accessibilityLabel={`assistant-actions-${assistant().id}`}
-                        style={compactLayout() ? { width: layout.touchTarget, height: layout.touchTarget } : undefined}
-                        onPress={() => studioMenuOpen.update(open => !open)}
-                      />
-                    </View>
-                    <DropdownMenu
-                      open={studioMenuOpen()}
-                      anchor={studioMenuAnchor()}
-                      placement="bottom"
-                      align="end"
-                      minWidth={220}
-                      items={buildAssistantMenuItems(assistant())}
-                      onClose={() => studioMenuOpen.set(false)}
-                    />
-                  </View>
+            <LibraryDetailHeader
+              showBack={listDetailFlow()}
+              backLabel={tr("assistants.title")}
+              backAccessibilityLabel="assistants-back"
+              onBack={openAssistantGallery}
+              leading={<AvatarPicker assistant={assistant()} size={44} />}
+              title={
+                <View style={{ flexDirection: "row", alignItems: "center", minWidth: 0, gap: space.sm }}>
+                  <AssistantNameEditor assistant={assistant()} />
+                  <If when={primaryAssistantId() === assistant().id && !editingAssistantName()}>
+                    <Badge label={tr("common.primary")} size="xs" tone="accent" pill />
+                  </If>
                 </View>
-
-                {/* With the list out of view, its notice and error show under the open assistant. */}
-                <If when={listDetailFlow() ? assistantsNotice() : ""}>
-                  {notice => <Text style={textStyle("caption", { color: stateColor("done") })}>{notice()}</Text>}
-                </If>
-                <If when={listDetailFlow() ? assistantsError() : ""}>
-                  {err => (
-                    <Text style={textStyle("caption", { color: stateColor("failed") })}>{localizeHostError(err())}</Text>
-                  )}
-                </If>
-                <If
-                  when={
-                    confirmingAssistantAction()?.id === assistant().id
-                      ? confirmingAssistantAction()
-                      : null
-                  }
-                >
-                  {confirm => (
-                    <InlineConfirmBar
-                      message={
-                        confirm().kind === "delete"
-                          ? tr("assistants.deleteConfirmMessage", { name: assistant().name })
-                          : tr("assistants.resetConfirmMessage", { name: assistant().name })
-                      }
-                      confirmLabel={
-                        confirm().kind === "delete"
-                          ? tr("common.confirmDelete")
-                          : tr("assistants.confirmReset")
-                      }
-                      danger={confirm().kind === "delete"}
-                      onCancel={cancelAssistantConfirm}
-                      onConfirm={() => void executeAssistantConfirm()}
+              }
+              subtitle={
+                <>
+                  <Text
+                    style={{
+                      color: palette().textSecondary,
+                      fontSize: textSize(13),
+                      lineHeight: textLineHeight(13, 1.4),
+                      maxWidth: 520,
+                      numberOfLines: 1,
+                      textOverflow: "ellipsis",
+                    }}
+                  >
+                    {[
+                      assistant().identity.vibe ||
+                        assistant().description ||
+                        tr("assistants.personaStudio"),
+                      assistant().identity.creature,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </Text>
+                  <If when={identitySaveStatus() === "error" ? identitySaveError() : ""}>
+                    {err => (
+                      <Text
+                        style={{
+                          color: stateColor("failed"),
+                          fontSize: textSize(12),
+                          lineHeight: textLineHeight(12, 1.4),
+                        }}
+                      >
+                        {`${tr("assistants.avatar.saveFailed")} ${localizeHostError(err())}`}
+                      </Text>
+                    )}
+                  </If>
+                </>
+              }
+              actions={
+                <>
+                  <LibraryActionButton
+                    label={tr("assistants.chat")}
+                    variant="secondary"
+                    leadingIcon="chat"
+                    accessibilityLabel={`assistant-chat-${assistant().id}`}
+                    onPress={() => chatWithAssistant(assistant())}
+                  />
+                  <View ref={el => studioMenuAnchor.set(el)} style={{ flexShrink: 0 }}>
+                    <IconButton
+                      icon="more"
+                      size="sm"
+                      tooltip={tr("assistants.actions")}
+                      active={studioMenuOpen()}
+                      accessibilityLabel={`assistant-actions-${assistant().id}`}
+                      style={libraryTouchStyle(true)}
+                      onPress={() => studioMenuOpen.update(open => !open)}
                     />
-                  )}
-                </If>
-                <StudioTabs />
-              </View>
-            </View>
+                  </View>
+                  <DropdownMenu
+                    open={studioMenuOpen()}
+                    anchor={studioMenuAnchor()}
+                    placement="bottom"
+                    align="end"
+                    minWidth={220}
+                    items={buildAssistantMenuItems(assistant())}
+                    onClose={() => studioMenuOpen.set(false)}
+                  />
+                </>
+              }
+              extra={
+                <View style={{ gap: space.sm }}>
+                  <If when={listDetailFlow() ? assistantsNotice() : ""}>
+                    {notice => <Text style={textStyle("caption", { color: stateColor("done") })}>{notice()}</Text>}
+                  </If>
+                  <If when={listDetailFlow() ? assistantsError() : ""}>
+                    {err => (
+                      <Text style={textStyle("caption", { color: stateColor("failed") })}>{localizeHostError(err())}</Text>
+                    )}
+                  </If>
+                  <If
+                    when={
+                      confirmingAssistantAction()?.id === assistant().id
+                        ? confirmingAssistantAction()
+                        : null
+                    }
+                  >
+                    {confirm => (
+                      <InlineConfirmBar
+                        message={
+                          confirm().kind === "delete"
+                            ? tr("assistants.deleteConfirmMessage", { name: assistant().name })
+                            : tr("assistants.resetConfirmMessage", { name: assistant().name })
+                        }
+                        confirmLabel={
+                          confirm().kind === "delete"
+                            ? tr("common.confirmDelete")
+                            : tr("assistants.confirmReset")
+                        }
+                        danger={confirm().kind === "delete"}
+                        onCancel={cancelAssistantConfirm}
+                        onConfirm={() => void executeAssistantConfirm()}
+                      />
+                    )}
+                  </If>
+                </View>
+              }
+              tabs={<StudioTabs />}
+            />
 
             <If
               when={studioTab() === "sessions"}
               else={
                 <>
-                    {/* Single calm document bar: file switcher on the left, unsaved status and Save on the right. */}
+                    {/* Centered 720px persona document control bar (file switcher + view mode + copy + save). */}
                     <View
                       style={{
                         paddingHorizontal: studioGutter(),
@@ -1444,58 +1360,85 @@ function PersonaStudioPane() {
                           width: "100%",
                           maxWidth: STUDIO_CONTENT_MAX,
                           alignSelf: "center",
-                          flexDirection: "row",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          flexWrap: "wrap",
                           gap: space.sm,
                         }}
                       >
-                        <Scroll smoothWheel horizontal scrollbar={false} style={{ maxWidth: "100%", minWidth: 0 }}>
-                          <SegmentedTabs
-                            size="sm"
-                            options={PERSONA_TAB_OPTIONS}
-                            value={activePersonaFile()}
-                            onChange={selectPersonaFile}
-                          />
-                        </Scroll>
                         <View
                           style={{
                             flexDirection: "row",
                             alignItems: "center",
-                            flexShrink: 0,
-                            gap: space.xs,
+                            justifyContent: "space-between",
+                            flexWrap: "wrap",
+                            gap: space.sm,
                           }}
                         >
-                          <If when={personaLoading() || personaDirty()}>
-                            <Text
-                              style={{
-                                ...textStyle("caption", {
-                                  color: personaDirty() ? stateColor("needs_you") : palette().textMuted,
-                                }),
-                                marginRight: space.xs,
-                              }}
-                            >
-                              {personaLoading() ? tr("common.loading") : tr("assistants.unsavedChanges")}
-                            </Text>
-                          </If>
-                          <Button
-                            label={personaSaving() ? tr("common.saving") : tr("common.save")}
-                            variant={personaDirty() ? "primary" : "secondary"}
-                            size="sm"
-                            loading={personaSaving()}
-                            disabled={personaSaving() || !personaDirty()}
-                            accessibilityLabel="persona-save"
-                            style={compactLayout() ? { height: layout.touchTarget, minHeight: layout.touchTarget } : undefined}
-                            onPress={() => void savePersonaFile()}
+                          <Scroll smoothWheel horizontal scrollbar={false} style={{ maxWidth: "100%", minWidth: 0 }}>
+                            <SegmentedTabs
+                              size="sm"
+                              options={PERSONA_TAB_OPTIONS}
+                              value={activePersonaFile()}
+                              onChange={selectPersonaFile}
+                            />
+                          </Scroll>
+                          <View
+                            style={{
+                              flexDirection: "row",
+                              alignItems: "center",
+                              flexShrink: 0,
+                              gap: space.xs,
+                            }}
+                          >
+                            <If when={personaLoading() || personaDirty()}>
+                              <Text
+                                style={{
+                                  ...textStyle("caption", {
+                                    color: personaDirty() ? stateColor("needs_you") : palette().textMuted,
+                                  }),
+                                  marginRight: space.xs,
+                                }}
+                              >
+                                {personaLoading() ? tr("common.loading") : tr("assistants.unsavedChanges")}
+                              </Text>
+                            </If>
+                            <LibraryActionButton
+                              label={personaSaving() ? tr("common.saving") : tr("common.save")}
+                              variant={personaDirty() ? "primary" : "secondary"}
+                              loading={personaSaving()}
+                              disabled={personaSaving() || !personaDirty()}
+                              accessibilityLabel="persona-save"
+                              onPress={() => void savePersonaFile()}
+                            />
+                          </View>
+                        </View>
+                        <View
+                          style={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: space.sm,
+                            paddingBottom: space.sm,
+                            borderBottomWidth: 1,
+                            borderColor: palette().borderSubtle,
+                          }}
+                        >
+                          <SegmentedTabs
+                            size="xs"
+                            options={modeOptions()}
+                            value={personaDocumentMode()}
+                            onChange={selectPersonaDocumentMode}
+                          />
+                          <IconButton
+                            icon="copy"
+                            size="xs"
+                            tooltip={tr("doc.copyMarkdown")}
+                            accessibilityLabel="persona-copy-markdown"
+                            disabled={personaLoading()}
+                            style={libraryTouchStyle(true)}
+                            onPress={() => void copyDocumentMarkdown(personaDraft())}
                           />
                         </View>
                       </View>
                     </View>
-
-                    <MarkdownDocumentToolbar mode={personaDocumentMode()} onModeChange={selectPersonaDocumentMode}
-                      markdown={personaDraft()} copyDisabled={personaLoading()}
-                      ids={{ preview: "persona-preview", visual: "persona-rich-text", source: "persona-source", copy: "persona-copy-markdown" }} />
 
                     <If when={confirmingPersonaReset()}>
                       <View
@@ -1737,15 +1680,13 @@ function PersonaStudioPane() {
                   onChange={event => assistantQuickPrompt.set(event.value)}
                   onSubmit={() => void sendQuickPromptToAssistant()}
                 />
-                <Button
+                <LibraryActionButton
                   label={assistantQuickSending() ? tr("common.sending") : tr("common.send")}
                   variant={personaDirty() ? "secondary" : "primary"}
-                  size="sm"
                   leadingIcon="arrow-up"
                   loading={assistantQuickSending()}
                   disabled={assistantQuickSending() || !assistantQuickPrompt().trim()}
                   accessibilityLabel="assistant-quick-send"
-                  style={compactLayout() ? { height: layout.touchTarget, minHeight: layout.touchTarget } : undefined}
                   onPress={() => void sendQuickPromptToAssistant()}
                 />
               </View>
@@ -1758,14 +1699,17 @@ function PersonaStudioPane() {
 }
 
 function NewAssistantModal() {
+  const submit = () => {
+    if (!assistantsBusy()) void createAssistant();
+  };
   return (
     <ModalDialog
       open={newAssistantModalOpen()}
       size="sm"
       title={tr("assistants.newModalTitle")}
-      subtitle={tr("assistants.newModalSubtitle")}
       accessibilityLabel="new-assistant-modal"
       onClose={closeNewAssistantModal}
+      onSubmit={submit}
       footer={
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
           <Button
@@ -1779,28 +1723,26 @@ function NewAssistantModal() {
             label={assistantsBusy() ? tr("assistants.creating") : tr("assistants.createAssistant")}
             variant="primary"
             size="md"
-            leadingIcon="plus"
+            pill={false}
             loading={assistantsBusy()}
             disabled={assistantsBusy()}
             accessibilityLabel="assistants-create-confirm"
-            onPress={() => {
-              if (!assistantsBusy()) void createAssistant();
-            }}
+            onPress={submit}
           />
         </View>
       }
     >
-      <InputBox
-        label={tr("assistants.displayNameLabel")}
-        hint={tr("assistants.displayNameHint")}
-        value={newAssistantNameInput()}
-        placeholder={tr("assistants.displayNamePlaceholder")}
-        accessibilityLabel="new-assistant-name-input"
-        onChange={val => newAssistantNameInput.set(val)}
-        onSubmit={() => {
-          if (!assistantsBusy()) void createAssistant();
-        }}
-      />
+      <LibraryModalField label={tr("assistants.displayNameLabel")}>
+        <InputBox
+          size="md"
+          variant="soft"
+          value={newAssistantNameInput()}
+          placeholder={tr("assistants.displayNamePlaceholder")}
+          accessibilityLabel="new-assistant-name-input"
+          onChange={val => newAssistantNameInput.set(val)}
+          onSubmit={submit}
+        />
+      </LibraryModalField>
     </ModalDialog>
   );
 }

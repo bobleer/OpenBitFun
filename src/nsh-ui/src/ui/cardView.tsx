@@ -698,7 +698,7 @@ export function CardsList(props: { deviceId: string; showDevice?: boolean; minCo
  * actions. A device that keeps no cards (a CLI host, an older desktop) says
  * so; one with cards turned off says that.
  */
-export function CardsSection(props: { deviceId: string }) {
+export function CardsSection(props: { deviceId: string; hideHeader?: boolean }) {
   effect(() => {
     const deviceId = props.deviceId;
     untracked(() => void loadDeviceCards(deviceId));
@@ -707,7 +707,7 @@ export function CardsSection(props: { deviceId: string }) {
   const list = () => deviceCards()[props.deviceId];
   const device = () => deviceName(props.deviceId) || tr("cards.thisDevice");
   return (
-    <StudioSection title={tr("cards.title")} accessibilityLabel="cards-section">
+    <StudioSection title={props.hideHeader ? undefined : tr("cards.title")} accessibilityLabel="cards-section">
       <If when={cardActionError()}>
         {error => <InlineBanner tone="danger" message={localizeHostError(error())} onDismiss={() => cardActionError.set("")} />}
       </If>
@@ -718,30 +718,38 @@ export function CardsSection(props: { deviceId: string }) {
         </GalleryGrid>
       </If>
       <If when={problem()?.kind === "unsupported"}>
-        <Text accessibilityLabel="cards-unsupported" style={metaText()}>
-          {tr("cards.unsupported", { device: device() })}
-        </Text>
+        <StudioEmpty
+          icon="layout-grid"
+          accessibilityLabel="cards-unsupported"
+          message={tr("cards.unsupported", { device: device() })}
+        />
       </If>
       <If when={problem()?.kind === "failed"}>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }}>
-          <Text accessibilityLabel="cards-failed" style={{ ...metaText(), color: palette().danger, flexShrink: 1 }}>
-            {tr("cards.loadFailed", { device: device() })}
-          </Text>
-          <Button
-            label={tr("common.tryAgain")}
-            size="xs"
-            variant="ghost"
-            accessibilityLabel="cards-retry"
-            onPress={() => void loadDeviceCards(props.deviceId)}
-          />
-        </View>
+        <StudioEmpty
+          icon="warning"
+          tone="danger"
+          accessibilityLabel="cards-failed"
+          message={tr("cards.loadFailed", { device: device() })}
+          action={
+            <Button
+              label={tr("common.tryAgain")}
+              size="sm"
+              pill={false}
+              variant="secondary"
+              accessibilityLabel="cards-retry"
+              onPress={() => void loadDeviceCards(props.deviceId)}
+            />
+          }
+        />
       </If>
       <If when={list() && list()!.enabled === false}>
-        <Text accessibilityLabel="cards-disabled" style={metaText()}>
-          {tr("cards.turnedOff", { device: device() })}
-        </Text>
+        <StudioEmpty
+          icon="layout-grid"
+          accessibilityLabel="cards-disabled"
+          message={tr("cards.turnedOff", { device: device() })}
+        />
       </If>
-      <If when={list() && list()!.cards.length === 0}>
+      <If when={list() && list()!.enabled !== false && list()!.cards.length === 0}>
         <StudioEmpty icon="layout-grid" accessibilityLabel="cards-empty" message={tr("cards.emptyTitle")} detail={tr("cards.emptyBody")} />
       </If>
       <If when={(list()?.cards.length ?? 0) > 0}>

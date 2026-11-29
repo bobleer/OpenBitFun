@@ -1,4 +1,4 @@
-import { computed, effect, lifecycle, openUrl, Scroll, signal, Text, untracked, View, type ViewRef } from "nsh";
+import { cleanup, computed, effect, lifecycle, openUrl, Scroll, signal, Text, untracked, View } from "nsh";
 import { revealPath } from "../fileStore";
 import { formatCount, formatPlural } from "../format";
 import { localizeHostError, tr } from "../i18n";
@@ -9,7 +9,6 @@ import {
   canDeleteInstalledSkill,
   canToggleInstalledSkill,
   closeSkillInspector,
-  confirmDeleteSkillKey,
   directSkillManagementSupported,
   downloadingPackage,
   filteredInstalledSkills,
@@ -38,7 +37,6 @@ import {
   marketSearchQuery,
   marketSkills,
   marketSourceErrors,
-  pendingDeleteSkill,
   removeInstalledSkill,
   setFolderPathValue,
   skillDiagnostics,
@@ -69,20 +67,33 @@ import {
   space,
   textLineHeight,
   textSize,
-  textTracking,
+  textStyle,
   touchSlop,
 } from "../theme";
-import { LibraryToolbar, libraryBodyStyle } from "./LibraryChrome";
-import { SkillGroupsView } from "./SkillGroupsView";
+import {
+  LibraryActionButton,
+  LibraryFilterBar,
+  LibraryInsetDivider,
+  LibraryModalField,
+  LibraryRefreshButton,
+  LibrarySectionCount,
+  LibraryToolbar,
+  libraryBodyStyle,
+  libraryTouchStyle,
+} from "./LibraryChrome";
+import {
+  SkillGroupsView,
+  skillGroupsBusy,
+  triggerCreateSkillGroup,
+  triggerRefreshSkillGroups,
+} from "./SkillGroupsView";
 import { stateColor } from "../ui/fleet";
 import { Icon, type IconName } from "../ui/icons";
 import { MarkdownPreview } from "../ui/markdownEditor";
-import { TabGroup } from "../ui/TabGroup";
 import {
   GallerySkeleton,
   InsetGroup,
   MoreMenu,
-  STUDIO_SECTION_GAP,
   STUDIO_TOUCH_MIN,
   StudioBody,
   StudioEmpty,
@@ -93,13 +104,10 @@ import {
   trackStudioWidth,
 } from "../ui/studio";
 import { MOTION_DURATION, paintTransition, pressTransition, Spinner, tactileActiveStyle } from "../ui/motion";
-import { DropdownMenu, ModalDialog, type SelectDropdownOption } from "../ui/overlays";
+import { ModalDialog, SelectDropdown, type SelectDropdownOption } from "../ui/overlays";
 import {
   Button,
-  ConfigRow,
-  ConfigSection,
   focusRingStyle,
-  IconButton,
   InlineBanner,
   InputBox,
   SearchInput,
@@ -143,11 +151,6 @@ function normalizeTagToken(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, "");
 }
 
-/**
- * Returns the skill's source label only when it adds information distinct from
- * the scope badge (eliminating duplicate `[Built-in] Built-in` metadata on
- * built-in skills like `research-synthesis`).
- */
 function distinctSkillSourceLabel(skill: SkillRecord): string {
   const raw = (skill.sourceLabel || "").trim();
   if (!raw) return "";
@@ -167,7 +170,11 @@ function distinctSkillSourceLabel(skill: SkillRecord): string {
 
 function inspectSubtitle(skill: SkillRecord | null): string | undefined {
   if (!skill) return undefined;
-  const parts = [skillScopeTag(skill), distinctSkillSourceLabel(skill)].filter(Boolean);
+  const parts = [
+    skillScopeTag(skill),
+    distinctSkillSourceLabel(skill),
+    isSkillDisabled(skill.key) ? tr("common.disabled") : tr("common.enabled"),
+  ].filter(Boolean);
   return parts.join(" · ");
 }
 
@@ -213,20 +220,30 @@ function projectScopeUnavailableReason(): string | null {
 
 function FolderInstallModal() {
   const projectDisabledReason = () => projectScopeUnavailableReason();
+  const canInstall = () =>
+    !folderInstallUnsupportedReason() &&
+    !addingFolderSkill() &&
+    Boolean(folderPathInput().trim()) &&
+    folderValidation()?.valid === true;
 
   return (
     <ModalDialog
       open={installDrawerOpen()}
       title={tr("skills.installModalTitle")}
-      subtitle={tr("skills.installModalSubtitle")}
       size="md"
       accessibilityLabel="skills-folder-install-dialog"
       onClose={() => installDrawerOpen.set(false)}
+      onSubmit={() => {
+        if (canInstall()) void installFolderSkill();
+        else if (!folderInstallUnsupportedReason() && !validatingFolder() && folderPathInput().trim()) {
+          void validateFolderSkillPath();
+        }
+      }}
       footer={
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
           <Button
             label={tr("common.cancel")}
-            variant="secondary"
+            variant="ghost"
             size="md"
             accessibilityLabel="skill-folder-close"
             onPress={() => installDrawerOpen.set(false)}
@@ -235,13 +252,9 @@ function FolderInstallModal() {
             label={addingFolderSkill() ? tr("common.installing") : tr("skills.installSkill")}
             variant="primary"
             size="md"
+            pill={false}
             loading={addingFolderSkill()}
-            disabled={
-              Boolean(folderInstallUnsupportedReason())
-              || addingFolderSkill()
-              || !folderPathInput().trim()
-              || folderValidation()?.valid !== true
-            }
+            disabled={!canInstall()}
             tooltip={
               !folderInstallUnsupportedReason() && folderPathInput().trim() && folderValidation()?.valid !== true
                 ? tr("skills.validateBeforeInstall")
@@ -258,28 +271,21 @@ function FolderInstallModal() {
           {reason => <InlineBanner tone="warning" message={reason()} />}
         </If>
 
-        <ConfigSection
-          title={tr("skills.folderSource")}
-          subtitle={tr("skills.folderSourceHint")}
-        >
-          <View style={{ gap: space.sm }}>
-            <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.sm }}>
-              <InputBox
-                size="md"
-                value={folderPathInput()}
-                placeholder={tr("skills.folderPlaceholder")}
-                leadingIcon="folder-open"
-                monospace
-                readonly={Boolean(folderInstallUnsupportedReason())}
-                accessibilityLabel="skill-folder-path-input"
-                style={{ flex: 1, minWidth: 160 }}
-                onChange={val => setFolderPathValue(val)}
-                onSubmit={() => void validateFolderSkillPath()}
-              />
+        <LibraryModalField label={tr("skills.folderSource")}>
+          <InputBox
+            size="md"
+            variant="soft"
+            value={folderPathInput()}
+            placeholder={tr("skills.folderPlaceholder")}
+            leadingIcon="folder-open"
+            readonly={Boolean(folderInstallUnsupportedReason())}
+            accessibilityLabel="skill-folder-path-input"
+            trailing={
               <Button
                 label={validatingFolder() ? tr("common.validating") : tr("skills.validate")}
                 variant="secondary"
-                size="md"
+                size="xs"
+                pill={false}
                 loading={validatingFolder()}
                 disabled={
                   Boolean(folderInstallUnsupportedReason())
@@ -287,137 +293,82 @@ function FolderInstallModal() {
                   || !folderPathInput().trim()
                 }
                 accessibilityLabel="skill-folder-validate"
-                style={compactLayout() ? { minHeight: layout.touchTarget } : undefined}
                 onPress={() => void validateFolderSkillPath()}
               />
-            </View>
-
-            <If when={folderValidation()}>
-              {validation => (
-                <View style={{ gap: space.xs, paddingHorizontal: space.hair }}>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, minWidth: 0 }}>
-                    <Icon
-                      name={validation().valid ? "check-circle" : "warning"}
-                      size={14}
-                      color={validation().valid ? palette().textSecondary : stateColor("failed")}
-                    />
-                    <Text
-                      style={{
-                        flexShrink: 0,
-                        color: validation().valid ? palette().textSecondary : stateColor("failed"),
-                        fontSize: textSize(13),
-                        fontWeight: "500",
-                        lineHeight: textLineHeight(13, 1.4),
-                      }}
-                    >
-                      {validation().valid ? tr("common.valid") : tr("common.invalid")}
-                    </Text>
-                    <If when={validation().name ?? ""}>
-                      {name => (
-                        <Text
-                          style={{
-                            flex: 1,
-                            minWidth: 0,
-                            color: palette().text,
-                            fontSize: textSize(13),
-                            fontWeight: "600",
-                            lineHeight: textLineHeight(13, 1.4),
-                            numberOfLines: 1,
-                            textOverflow: "ellipsis",
-                          }}
-                        >
-                          {name()}
-                        </Text>
-                      )}
-                    </If>
-                  </View>
-                  <If when={validation().description ?? ""}>
-                    {desc => (
-                      <Text
-                        style={{
-                          minWidth: 0,
-                          color: palette().textSecondary,
-                          fontSize: textSize(12),
-                          lineHeight: textLineHeight(12, 1.45),
-                        }}
-                      >
-                        {desc()}
-                      </Text>
-                    )}
-                  </If>
-                  <If when={validation().error ?? ""}>
-                    {err => (
-                      <Text
-                        style={{
-                          minWidth: 0,
-                          color: stateColor("failed"),
-                          fontSize: textSize(12),
-                          lineHeight: textLineHeight(12, 1.45),
-                        }}
-                      >
-                        {localizeHostError(err())}
-                      </Text>
-                    )}
-                  </If>
-                </View>
-              )}
-            </If>
-
-            <If when={folderInstallError() ?? ""}>
-              {err => <InlineBanner tone="danger" message={localizeHostError(err())} />}
-            </If>
-          </View>
-        </ConfigSection>
-
-        <ConfigSection
-          title={tr("skills.installScope")}
-          flush
-          controlWidth={compactLayout() ? undefined : 200}
-        >
-          <ConfigRow
-            label={tr("skills.targetScope")}
-            description={
-              projectDisabledReason()
-                ?? tr("skills.targetScopeHint")
             }
-            divider={false}
-          >
+            onChange={val => setFolderPathValue(val)}
+            onSubmit={() => void validateFolderSkillPath()}
+          />
+        </LibraryModalField>
+
+        <If when={folderValidation()}>
+          {validation => (
+            <View
+              style={{
+                gap: space.xs,
+                padding: space.md,
+                borderRadius: radii.md,
+                borderCurve: "continuous",
+                borderWidth: 1,
+                borderColor: validation().valid ? palette().borderSubtle : palette().dangerBorder,
+                backgroundColor: validation().valid ? palette().canvasSubtle : palette().dangerSoft,
+              }}
+            >
+              <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, minWidth: 0 }}>
+                <Icon
+                  name={validation().valid ? "check-circle" : "warning"}
+                  size={14}
+                  color={validation().valid ? stateColor("done") : stateColor("failed")}
+                />
+                <Text
+                  style={{
+                    flexShrink: 0,
+                    color: validation().valid ? palette().text : stateColor("failed"),
+                    fontSize: textSize(13),
+                    fontWeight: "600",
+                    lineHeight: textLineHeight(13, 1.35),
+                  }}
+                >
+                  {validation().name || (validation().valid ? tr("common.valid") : tr("common.invalid"))}
+                </Text>
+              </View>
+              <If when={validation().description ?? ""}>
+                {desc => <Text style={textStyle("caption", { color: palette().textSecondary })}>{desc()}</Text>}
+              </If>
+              <If when={validation().error ?? ""}>
+                {err => <Text style={textStyle("caption", { color: stateColor("failed") })}>{localizeHostError(err())}</Text>}
+              </If>
+            </View>
+          )}
+        </If>
+
+        <If when={folderInstallError() ?? ""}>
+          {err => <InlineBanner tone="danger" message={localizeHostError(err())} />}
+        </If>
+
+        <If
+          when={!projectDisabledReason()}
+          else={
+            <Text style={textStyle("caption", { color: palette().textMuted })}>
+              {projectDisabledReason() ?? ""}
+            </Text>
+          }
+        >
+          <LibraryModalField label={tr("skills.targetScope")}>
             <SegmentedTabs
-              size="sm"
-              options={
-                projectDisabledReason()
-                  ? [
-                      { value: "user", label: tr("common.user"), accessibilityLabel: "skill-folder-scope-user" },
-                    ]
-                  : [
-                      { value: "user", label: tr("common.user"), accessibilityLabel: "skill-folder-scope-user" },
-                      { value: "project", label: tr("common.project"), accessibilityLabel: "skill-folder-scope-project" },
-                    ]
-              }
-              value={projectDisabledReason() ? "user" : folderLevel()}
+              size="md"
+              fill
+              options={[
+                { value: "user", label: tr("common.user"), accessibilityLabel: "skill-folder-scope-user" },
+                { value: "project", label: tr("common.project"), accessibilityLabel: "skill-folder-scope-project" },
+              ]}
+              value={folderLevel()}
               onChange={next => folderLevel.set(next)}
             />
-          </ConfigRow>
-        </ConfigSection>
+          </LibraryModalField>
+        </If>
       </View>
     </ModalDialog>
-  );
-}
-
-/** The hairline between two rows of an inset group, inset to the text column. */
-function RowSeparator(props: { inset: number }) {
-  return (
-    <View
-      style={{
-        position: "absolute",
-        top: 0,
-        left: props.inset,
-        right: 0,
-        height: 1,
-        backgroundColor: palette().borderSubtle,
-        pointerEvents: "none",
-      }}
-    />
   );
 }
 
@@ -443,7 +394,7 @@ function InstalledSkillRow(props: { skill: SkillRecord; first: boolean }) {
       hoverStyle={compactLayout() ? undefined : { backgroundColor: palette().panelHover }}
     >
       <If when={!props.first}>
-        <RowSeparator inset={layout.touchTarget} />
+        <LibraryInsetDivider inset={layout.touchTarget} />
       </If>
       <View
         role="button"
@@ -460,12 +411,12 @@ function InstalledSkillRow(props: { skill: SkillRecord; first: boolean }) {
           paddingLeft: space.lg,
           paddingVertical: space.sm,
           cursor: "pointer",
-          ...pressTransition(),
+          userSelect: "none",
+          ...pressTransition(MOTION_DURATION.fast),
         }}
         activeStyle={tactileActiveStyle(0.99)}
         focusVisibleStyle={{ ...focusRingStyle(), outlineOffset: -2 }}
       >
-        {/* The glyph sits on the name line; description and notes hang under the name. */}
         <View style={{ alignSelf: "flex-start", height: textLineHeight(14, 1.35), flexShrink: 0, justifyContent: "center" }}>
           <Icon
             name={semanticSkillIcon(`${props.skill.name} ${props.skill.description ?? ""}`, "bulb")}
@@ -481,6 +432,7 @@ function InstalledSkillRow(props: { skill: SkillRecord; first: boolean }) {
                 minWidth: 0,
                 color: isEnabled() ? palette().text : palette().textSecondary,
                 fontSize: textSize(14),
+                fontWeight: "500",
                 lineHeight: textLineHeight(14, 1.35),
                 numberOfLines: 1,
                 textOverflow: "ellipsis",
@@ -544,6 +496,7 @@ function InstalledSkillRow(props: { skill: SkillRecord; first: boolean }) {
         onChange={next => void toggleSkillGlobalDisabled(props.skill, next)}
       />
       <MoreMenu
+        size="xs"
         accessibilityLabel={`skill-actions-${props.skill.key}`}
         tooltip={tr("skills.skillActions")}
         minWidth={184}
@@ -586,118 +539,63 @@ function SkillInspectModal() {
       size="lg"
       accessibilityLabel="skill-inspect-dialog"
       onClose={closeSkillInspector}
-      footer={
-        <Button
-          label={tr("common.close")}
-          variant="secondary"
-          size="md"
-          accessibilityLabel="skill-inspect-close"
-          onPress={closeSkillInspector}
-        />
-      }
     >
       <If when={inspectedSkill()}>
         {skill => (
           <View style={{ gap: space.lg }}>
-            <ConfigSection
-              title={tr("skills.skillMetadata")}
-              flush
-              controlWidth={compactLayout() ? undefined : 200}
-            >
-              <ConfigRow
-                label={tr("skills.statusSource")}
-                description={distinctSkillSourceLabel(skill()) || undefined}
-              >
+            {/* Clean compact metadata strip (zero redundant card nesting or repeated scope labels) */}
+            <View style={{ gap: space.xs }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: space.md, minWidth: 0 }}>
                 <Text
                   style={{
-                    flexShrink: 0,
-                    color: palette().textSecondary,
-                    fontSize: textSize(13),
-                    lineHeight: textLineHeight(13, 1.4),
-                  }}
-                >
-                  {`${skillScopeTag(skill())} · ${isSkillDisabled(skill().key) ? tr("common.disabled") : tr("common.enabled")}`}
-                </Text>
-              </ConfigRow>
-              <View style={{ paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.xs }}>
-                <Text
-                  style={{
+                    flex: 1,
                     minWidth: 0,
                     color: palette().textSecondary,
                     fontFamily: fontMono(),
                     fontSize: textSize(12),
                     lineHeight: textLineHeight(12, 1.44),
                     userSelect: "text",
+                    numberOfLines: 1,
+                    textOverflow: "ellipsis-middle",
                   }}
                 >
                   {tr("skills.pathLabel", { path: skill().path || tr("common.unavailable") })}
                 </Text>
-                <If when={skill().installationSource ?? ""}>
-                  {src => (
-                    <Text
-                      style={{
-                        minWidth: 0,
-                        color: palette().textMuted,
-                        fontSize: textSize(12),
-                        lineHeight: textLineHeight(12, 1.42),
-                      }}
-                    >
-                      {tr("skills.sourcePackageLabel", { source: src() })}
-                    </Text>
-                  )}
-                </If>
-                <If when={skill().argumentHint ?? ""}>
-                  {hint => (
-                    <Text
-                      style={{
-                        minWidth: 0,
-                        color: palette().textMuted,
-                        fontSize: textSize(12),
-                        lineHeight: textLineHeight(12, 1.42),
-                      }}
-                    >
-                      {tr("skills.argumentHintLabel", { hint: hint() })}
-                    </Text>
-                  )}
+                <If when={canToggleInstalledSkill(skill())}>
+                  <ToggleSwitch
+                    value={!isSkillDisabled(skill().key)}
+                    disabled={Boolean(togglingSkillKey())}
+                    accessibilityLabel={`skill-inspect-toggle-${skill().key}`}
+                    onChange={next => void toggleSkillGlobalDisabled(skill(), next)}
+                  />
                 </If>
               </View>
-            </ConfigSection>
+              <If when={skill().installationSource ?? ""}>
+                {src => (
+                  <Text style={textStyle("caption")}>
+                    {tr("skills.sourcePackageLabel", { source: src() })}
+                  </Text>
+                )}
+              </If>
+              <If when={skill().argumentHint ?? ""}>
+                {hint => (
+                  <Text style={textStyle("caption")}>
+                    {tr("skills.argumentHintLabel", { hint: hint() })}
+                  </Text>
+                )}
+              </If>
+            </View>
 
-            {/* Clean SKILL.md reading canvas constrained to ~65ch editorial measure */}
+            {/* Clean SKILL.md reading canvas */}
             <View style={{ gap: space.sm }}>
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: space.sm,
-                  paddingHorizontal: space.hair,
-                }}
-              >
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
                   <Icon name="file-text" size={14} color={palette().textMuted} />
-                  <Text
-                    style={{
-                      color: palette().text,
-                      fontSize: textSize(14),
-                      fontWeight: "600",
-                      letterSpacing: textTracking(14),
-                      lineHeight: textLineHeight(14, 1.3),
-                    }}
-                  >
-                    SKILL.md
-                  </Text>
+                  <Text style={{ ...textStyle("label"), fontWeight: "600" }}>SKILL.md</Text>
                 </View>
-                <If when={skill().entryFile ?? ""}>
+                <If when={skill().entryFile && skill().entryFile !== "SKILL.md" ? skill().entryFile! : ""}>
                   {entry => (
-                    <Text
-                      style={{
-                        color: palette().textMuted,
-                        fontFamily: fontMono(),
-                        fontSize: textSize(12),
-                        lineHeight: textLineHeight(12, 1.35),
-                      }}
-                    >
+                    <Text style={{ ...textStyle("mono", { color: palette().textMuted }), numberOfLines: 1 }}>
                       {entry()}
                     </Text>
                   )}
@@ -719,32 +617,18 @@ function SkillInspectModal() {
                   }}
                 >
                   <Spinner size={14} />
-                  <Text
-                    style={{
-                      color: palette().textMuted,
-                      fontSize: textSize(12),
-                      lineHeight: textLineHeight(12, 1.4),
-                    }}
-                  >
-                    {tr("skills.readingSkillMd")}
-                  </Text>
+                  <Text style={textStyle("caption")}>{tr("skills.readingSkillMd")}</Text>
                 </View>
               </If>
 
               <If when={inspectedSkillError() ?? ""}>
                 {err => (
-                  <View style={{ gap: 8 }}>
+                  <View style={{ gap: space.sm }}>
                     <InlineBanner
                       tone="warning"
                       message={tr("skills.readError", { error: localizeHostError(err()) })}
                     />
-                    <Text
-                      style={{
-                        color: palette().textSecondary,
-                        fontSize: textSize(13),
-                        lineHeight: textLineHeight(13, 1.5),
-                      }}
-                    >
+                    <Text style={textStyle("smallBody", { color: palette().textSecondary })}>
                       {skill().description || tr("common.noDescription")}
                     </Text>
                   </View>
@@ -755,8 +639,8 @@ function SkillInspectModal() {
                 <View
                   style={{
                     minWidth: 0,
-                    padding: 20,
-                    borderRadius: radii.md,
+                    padding: space.xl,
+                    borderRadius: radii.lg,
                     borderCurve: "continuous",
                     borderWidth: 1,
                     borderColor: palette().borderSubtle,
@@ -766,17 +650,7 @@ function SkillInspectModal() {
                   <View style={{ width: "100%", maxWidth: 624, minWidth: 0 }}>
                     <If
                       when={(inspectedSkillContent() ?? "").trim()}
-                      else={
-                        <Text
-                          style={{
-                            color: palette().textMuted,
-                            fontSize: textSize(13),
-                            lineHeight: textLineHeight(13, 1.5),
-                          }}
-                        >
-                          {tr("skills.emptySkillMd")}
-                        </Text>
-                      }
+                      else={<Text style={textStyle("caption")}>{tr("skills.emptySkillMd")}</Text>}
                     >
                       <MarkdownPreview
                         markdown={stripYamlFrontmatter(inspectedSkillContent() ?? "")}
@@ -818,7 +692,7 @@ function SkillInspectModal() {
   );
 }
 
-/** One marketplace package: name, one quiet status mark, description, source, then Install and "…". */
+/** One marketplace package row inside `InsetGroup`. */
 function MarketSkillRow(props: { item: SkillMarketRecord; first: boolean }) {
   const installed = () => isMarketItemInstalled(props.item);
   const busy = () => downloadingPackage() === (props.item.installId || props.item.id);
@@ -834,14 +708,14 @@ function MarketSkillRow(props: { item: SkillMarketRecord; first: boolean }) {
         gap: space.md,
         paddingLeft: space.lg,
         paddingRight: space.md,
-        paddingVertical: space.sm,
+        paddingVertical: space.md,
         minWidth: 0,
         ...paintTransition(MOTION_DURATION.fast),
       }}
       hoverStyle={compactLayout() ? undefined : { backgroundColor: palette().panelHover }}
     >
       <If when={!props.first}>
-        <RowSeparator inset={compactLayout() ? space.lg : layout.touchTarget} />
+        <LibraryInsetDivider inset={compactLayout() ? space.lg : layout.touchTarget} />
       </If>
       <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "flex-start", gap: space.md }}>
         <View style={{ height: textLineHeight(14, 1.35), flexShrink: 0, justifyContent: "center" }}>
@@ -859,6 +733,7 @@ function MarketSkillRow(props: { item: SkillMarketRecord; first: boolean }) {
                 minWidth: 0,
                 color: palette().text,
                 fontSize: textSize(14),
+                fontWeight: "500",
                 lineHeight: textLineHeight(14, 1.35),
                 numberOfLines: 1,
                 textOverflow: "ellipsis",
@@ -868,16 +743,8 @@ function MarketSkillRow(props: { item: SkillMarketRecord; first: boolean }) {
             </Text>
             <If when={installed()}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 0 }}>
-                <Icon name="check-circle" size={12} color={palette().textMuted} />
-                <Text
-                  style={{
-                    color: palette().textMuted,
-                    fontSize: textSize(12),
-                    lineHeight: textLineHeight(12, 1.35),
-                  }}
-                >
-                  {tr("skills.installed")}
-                </Text>
+                <Icon name="check-circle" size={12} color={stateColor("done")} />
+                <Text style={textStyle("caption")}>{tr("skills.installed")}</Text>
               </View>
             </If>
           </View>
@@ -913,22 +780,24 @@ function MarketSkillRow(props: { item: SkillMarketRecord; first: boolean }) {
           flexDirection: "row",
           alignItems: "center",
           justifyContent: compactLayout() ? "flex-end" : "flex-start",
-          gap: space.sm,
+          gap: space.xs,
           flexShrink: 0,
         }}
       >
         <Button
           label={busy() ? tr("common.installing") : tr("skills.installUser")}
           variant="secondary"
-          size={compactLayout() ? "md" : "sm"}
+          size="xs"
+          pill={false}
           leadingIcon="download"
           loading={busy()}
           disabled={busy()}
           accessibilityLabel={`market-install-user-${props.item.id}`}
-          style={compactLayout() ? { minHeight: layout.touchTarget } : undefined}
+          style={libraryTouchStyle()}
           onPress={() => void installMarketSkill(props.item, "user")}
         />
         <MoreMenu
+          size="xs"
           accessibilityLabel={`market-actions-${props.item.id}`}
           tooltip={tr("skills.packageActions")}
           minWidth={200}
@@ -950,57 +819,6 @@ function MarketSkillRow(props: { item: SkillMarketRecord; first: boolean }) {
   );
 }
 
-/** A quiet filter control: an icon that opens a menu of choices and tints while one is applied. */
-function FilterMenu<T extends string>(props: {
-  value: T;
-  defaultValue: T;
-  options: ReadonlyArray<SelectDropdownOption<T>>;
-  accessibilityLabel: string;
-  tooltip: string;
-  onChange: (value: T) => void;
-}) {
-  const open = signal(false);
-  const anchor = signal<ViewRef | null>(null);
-  return (
-    <View ref={el => anchor.set(el)} style={{ flexShrink: 0 }}>
-      <IconButton
-        icon="filter"
-        size="md"
-        active={open() || props.value !== props.defaultValue}
-        tooltip={props.tooltip}
-        accessibilityLabel={props.accessibilityLabel}
-        style={
-          compactLayout()
-            ? {
-                width: layout.touchTarget,
-                height: layout.touchTarget,
-                minWidth: layout.touchTarget,
-                minHeight: layout.touchTarget,
-              }
-            : undefined
-        }
-        onPress={() => open.update(value => !value)}
-      />
-      <If when={open()}>
-        <DropdownMenu
-          open={true}
-          anchor={anchor()}
-          align="end"
-          minWidth={180}
-          items={props.options.map(option => ({
-            id: option.value,
-            label: option.label,
-            active: option.value === props.value,
-            accessibilityLabel: option.accessibilityLabel,
-            onSelect: () => props.onChange(option.value),
-          }))}
-          onClose={() => open.set(false)}
-        />
-      </If>
-    </View>
-  );
-}
-
 type SkillGroupId = "project" | "user" | "builtin";
 
 function skillGroupOf(skill: SkillRecord): SkillGroupId {
@@ -1014,8 +832,6 @@ function skillGroupTitle(id: SkillGroupId): string {
   return tr("common.builtin");
 }
 
-// Installed skills are drawn as one inset group per scope; recomputed only when
-// the filtered list changes.
 const installedSkillGroups = computed(() => {
   const buckets: Record<SkillGroupId, SkillRecord[]> = { project: [], user: [], builtin: [] };
   for (const skill of filteredInstalledSkills()) buckets[skillGroupOf(skill)].push(skill);
@@ -1024,29 +840,17 @@ const installedSkillGroups = computed(() => {
     .map(id => ({ id, skills: buckets[id] }));
 });
 
-/** The quiet count beside a section header. */
-function SectionCount(props: { count: number }) {
-  return (
-    <Text
-      style={{
-        color: palette().textMuted,
-        fontSize: textSize(12),
-        fontVariant: ["tabular-nums"],
-        lineHeight: textLineHeight(12, 1.35),
-      }}
-    >
-      {formatCount(props.count)}
-    </Text>
-  );
-}
-
 export function SkillsScene(props: { embedded?: boolean }) {
-  // The catalogue does not need a workspace (the host answers user-level
-  // entries without one, as the desktop asks). It reloads on every scene entry,
-  // when the selected device or workspace changes, and when the window regains focus.
   let enteredScene = false;
   const groupSearch = signal("");
+  let marketSearchTimer: ReturnType<typeof setTimeout> | null = null;
+  cleanup(() => {
+    if (marketSearchTimer) clearTimeout(marketSearchTimer);
+  });
+
   const groupsActive = () => skillsTab() === "groups";
+  const marketActive = () => skillsTab() === "marketplace";
+
   effect(() => {
     const key = skillsCatalogContextKey();
     if (!enteredScene || untracked(() => skillsLoadedKey()) !== key) {
@@ -1083,138 +887,146 @@ export function SkillsScene(props: { embedded?: boolean }) {
     }
   };
 
+  const onMarketSearchChange = (val: string) => {
+    marketSearchQuery.set(val);
+    if (marketSearchTimer) clearTimeout(marketSearchTimer);
+    marketSearchTimer = setTimeout(() => {
+      marketSearchTimer = null;
+      void loadSkillMarketCatalog(val);
+    }, 280);
+  };
+
+  const submitMarketSearch = (override?: string) => {
+    if (marketSearchTimer) {
+      clearTimeout(marketSearchTimer);
+      marketSearchTimer = null;
+    }
+    void loadSkillMarketCatalog(override);
+  };
+
   const viewTabs = () => (
-    <TabGroup
+    <SegmentedTabs
       size="sm"
-      items={[
-        { value: "installed", label: tr("skills.installed"), testID: "skills-tab-installed" },
-        { value: "groups", label: tr("skills.groups.title"), testID: "skills-tab-groups" },
-        { value: "marketplace", label: tr("skills.marketplace"), testID: "skills-tab-marketplace" },
+      options={[
+        { value: "installed" as SkillTab, label: tr("skills.installed"), accessibilityLabel: "skills-tab-installed" },
+        { value: "groups" as SkillTab, label: tr("skills.groups.title"), accessibilityLabel: "skills-tab-groups" },
+        { value: "marketplace" as SkillTab, label: tr("skills.marketplace"), accessibilityLabel: "skills-tab-marketplace" },
       ]}
       value={skillsTab()}
       onChange={chooseTab}
     />
   );
-  const groupFilter = () => (
-    <SearchInput size={compactLayout() ? "lg" : "md"}
-      value={groupSearch()} placeholder={tr("skills.groups.search")}
-      accessibilityLabel="skills-groups-search-input"
-      style={{ flex: 1, minWidth: 140, maxWidth: studioCompact() ? undefined : 260 }}
-      onChange={value => groupSearch.set(value)} onClear={() => groupSearch.set("")} />
-  );
-  const filterControls = () => (
+
+  const filterBarContent = () => (
     <If
-      when={skillsTab() === "installed"}
+      when={groupsActive()}
       else={
-        <>
-          <SearchInput
-            size={compactLayout() ? "lg" : "md"}
-            value={marketSearchQuery()}
-            placeholder={tr("skills.searchMarketplace")}
-            accessibilityLabel="market-search-input"
-            style={{
-              flex: 1,
-              minWidth: compactLayout() ? 140 : 160,
-              maxWidth: studioCompact() ? undefined : 260,
-              ...(compactLayout() ? { height: layout.touchTarget, minHeight: layout.touchTarget } : {}),
-            }}
-            onChange={val => marketSearchQuery.set(val)}
-            onSubmit={() => void loadSkillMarketCatalog()}
-          />
-          <Button
-            label={tr("common.search")}
-            variant="secondary"
-            size={compactLayout() ? "md" : "sm"}
-            accessibilityLabel="market-search-submit"
-            style={compactLayout() ? { minHeight: layout.touchTarget } : undefined}
-            onPress={() => void loadSkillMarketCatalog()}
-          />
-          <If when={marketSearchQuery().trim()}>
-            <Button
-              label={tr("common.reset")}
-              variant="ghost"
-              size={compactLayout() ? "md" : "sm"}
-              style={compactLayout() ? { minHeight: layout.touchTarget } : undefined}
-              onPress={() => {
+        <If
+          when={skillsTab() === "installed"}
+          else={
+            <SearchInput
+              size="sm"
+              pill={false}
+              value={marketSearchQuery()}
+              placeholder={tr("skills.searchMarketplace")}
+              accessibilityLabel="market-search-input"
+              style={{ flex: 1, minWidth: 160, ...(libraryTouchStyle() ?? {}) }}
+              onChange={onMarketSearchChange}
+              onClear={() => {
                 marketSearchQuery.set("");
-                void loadSkillMarketCatalog("");
+                submitMarketSearch("");
               }}
+              onSubmit={() => submitMarketSearch()}
             />
-          </If>
-        </>
+          }
+        >
+          <>
+            <SearchInput
+              size="sm"
+              pill={false}
+              value={skillSearchQuery()}
+              placeholder={tr("skills.searchInstalled")}
+              countLabel={
+                hasActiveInstalledFilter()
+                  ? `${formatCount(filteredInstalledSkills().length)}/${formatCount(installedSkills().length)}`
+                  : undefined
+              }
+              accessibilityLabel="skills-search-input"
+              style={{ flex: 1, minWidth: 160, ...(libraryTouchStyle() ?? {}) }}
+              onChange={val => skillSearchQuery.set(val)}
+            />
+            <SelectDropdown
+              size="sm"
+              minWidth={studioCompact() ? 120 : 132}
+              options={scopeOptions()}
+              value={skillScopeFilter()}
+              accessibilityLabel="skills-scope-select"
+              style={studioCompact() ? { width: "100%" } : undefined}
+              onChange={next => skillScopeFilter.set(next)}
+            />
+            <If when={skillScopeFilter() !== "all"}>
+              <Button
+                label={tr("common.clear")}
+                variant="ghost"
+                size="sm"
+                accessibilityLabel="skills-filters-clear"
+                style={libraryTouchStyle()}
+                onPress={resetInstalledFilters}
+              />
+            </If>
+          </>
+        </If>
       }
     >
-      <>
-        <SearchInput
-          size={compactLayout() ? "lg" : "md"}
-          value={skillSearchQuery()}
-          placeholder={tr("skills.searchInstalled")}
-          countLabel={
-            hasActiveInstalledFilter()
-              ? `${formatCount(filteredInstalledSkills().length)}/${formatCount(installedSkills().length)}`
-              : undefined
-          }
-          accessibilityLabel="skills-search-input"
-          style={{
-            flex: 1,
-            minWidth: compactLayout() ? 140 : 160,
-            maxWidth: studioCompact() ? undefined : 260,
-            ...(compactLayout() ? { height: layout.touchTarget, minHeight: layout.touchTarget } : {}),
-          }}
-          onChange={val => skillSearchQuery.set(val)}
-        />
-        <FilterMenu
-          value={skillScopeFilter()}
-          defaultValue="all"
-          options={scopeOptions()}
-          accessibilityLabel="skills-scope-select"
-          tooltip={tr("skills.scopeFilter")}
-          onChange={next => skillScopeFilter.set(next)}
-        />
-        <If when={hasActiveInstalledFilter()}>
-          <Button
-            label={tr("common.clear")}
-            variant="ghost"
-            size={compactLayout() ? "md" : "sm"}
-            accessibilityLabel="skills-filters-clear"
-            style={compactLayout() ? { minHeight: layout.touchTarget } : undefined}
-            onPress={resetInstalledFilters}
-          />
-        </If>
-      </>
+      <SearchInput
+        size="sm"
+        pill={false}
+        value={groupSearch()}
+        placeholder={tr("skills.groups.search")}
+        accessibilityLabel="skills-groups-search-input"
+        style={{ flex: 1, minWidth: 160, ...(libraryTouchStyle() ?? {}) }}
+        onChange={value => groupSearch.set(value)}
+        onClear={() => groupSearch.set("")}
+      />
     </If>
   );
+
   const refreshButton = () => (
-    <IconButton
-      icon="refresh"
-      size="md"
-      accessibilityLabel="skills-refresh"
-      tooltip={tr("skills.refreshTooltip")}
-      disabled={skillsLoading()}
-      style={
-        compactLayout()
-          ? {
-              width: layout.touchTarget,
-              height: layout.touchTarget,
-              minWidth: layout.touchTarget,
-              minHeight: layout.touchTarget,
-            }
-          : undefined
-      }
-      onPress={() => void loadSkillsCatalog(true)}
+    <LibraryRefreshButton
+      accessibilityLabel={groupsActive() ? "skills-groups-refresh" : "skills-refresh"}
+      tooltip={groupsActive() ? tr("skills.groups.refresh") : marketActive() ? tr("skills.reloadMarketplace") : tr("skills.refreshTooltip")}
+      disabled={groupsActive() ? skillGroupsBusy() || skillsLoading() : marketActive() ? marketLoading() : skillsLoading()}
+      onPress={() => {
+        if (groupsActive()) triggerRefreshSkillGroups();
+        else if (marketActive()) void loadSkillMarketCatalog();
+        else void loadSkillsCatalog(true);
+      }}
     />
   );
-  const installButton = () => (
-    <Button
-      label={tr("skills.installFromFolder")}
-      leadingIcon="plus"
-      variant={folderInstallUnsupportedReason() ? "secondary" : "primary"}
-      size="md"
-      tooltip={folderInstallUnsupportedReason() ?? undefined}
-      accessibilityLabel="skills-install-folder-toggle"
-      style={compactLayout() ? { height: layout.touchTarget, minHeight: layout.touchTarget } : undefined}
-      onPress={() => installDrawerOpen.update(open => !open)}
-    />
+
+  const primaryActions = () => (
+    <>
+      {refreshButton()}
+      <If when={skillsTab() === "installed"}>
+        <LibraryActionButton
+          label={tr("skills.installFromFolder")}
+          leadingIcon="plus"
+          variant={folderInstallUnsupportedReason() ? "secondary" : "primary"}
+          tooltip={folderInstallUnsupportedReason() ?? undefined}
+          accessibilityLabel="skills-install-folder-toggle"
+          onPress={() => installDrawerOpen.update(open => !open)}
+        />
+      </If>
+      <If when={groupsActive()}>
+        <LibraryActionButton
+          label={tr("skills.groups.create")}
+          leadingIcon="plus"
+          disabled={skillGroupsBusy()}
+          accessibilityLabel="skill-group-create"
+          onPress={triggerCreateSkillGroup}
+        />
+      </If>
+    </>
   );
 
   return (
@@ -1229,36 +1041,21 @@ export function SkillsScene(props: { embedded?: boolean }) {
             <StudioHeader
               title={tr("skills.title")}
               subtitle={tr("skills.subtitle")}
-              actions={<If when={!groupsActive()}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-                  {refreshButton()}
-                  {installButton()}
-                </View>
-              </If>}
-              extra={<StudioToolbar leading={viewTabs()}
-                trailing={<If when={groupsActive()} else={filterControls()}>{groupFilter()}</If>} />}
+              actions={<View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>{primaryActions()}</View>}
+              extra={<StudioToolbar leading={viewTabs()} trailing={filterBarContent()} />}
             />
           }
         >
-          <LibraryToolbar
-            accessibilityLabel="skills-toolbar"
-            leading={
-              <>
-                {viewTabs()}
-                <If when={groupsActive()} else={filterControls()}>
-                  {groupFilter()}
-                </If>
-              </>
-            }
-            primary={
-              <If when={!groupsActive()}>
-                <>
-                  {refreshButton()}
-                  {installButton()}
-                </>
-              </If>
-            }
-          />
+          <>
+            <LibraryToolbar
+              accessibilityLabel="skills-toolbar"
+              leading={viewTabs()}
+              primary={primaryActions()}
+            />
+            <LibraryFilterBar accessibilityLabel="skills-filter-bar">
+              {filterBarContent()}
+            </LibraryFilterBar>
+          </>
         </If>
 
         <StudioBody style={props.embedded ? libraryBodyStyle() : undefined}>
@@ -1269,11 +1066,11 @@ export function SkillsScene(props: { embedded?: boolean }) {
               || Boolean(skillsNotice())
             }
           >
-            <View style={{ gap: 8 }}>
-              <If when={!groupsActive() && isRemoteWorkspace(activeWorkspace()) ? (folderInstallUnsupportedReason() ?? "") : ""}>
+            <View style={{ gap: space.sm }}>
+              <If when={skillsTab() === "installed" && isRemoteWorkspace(activeWorkspace()) ? (folderInstallUnsupportedReason() ?? "") : ""}>
                 {warning => <InlineBanner tone="warning" message={warning()} />}
               </If>
-              <If when={!groupsActive() && !directSkillManagementSupported() && !skillsLoading()}>
+              <If when={skillsTab() === "installed" && !directSkillManagementSupported() && !skillsLoading()}>
                 <InlineBanner tone="neutral" icon="lock" message={tr("skills.togglesReadOnly")} />
               </If>
               <If when={skillsNotice() ?? ""}>
@@ -1289,15 +1086,18 @@ export function SkillsScene(props: { embedded?: boolean }) {
             </View>
           </If>
 
-          <If when={groupsActive()}><SkillGroupsView search={groupSearch()} /></If>
+          <If when={groupsActive()}>
+            <SkillGroupsView search={groupSearch()} />
+          </If>
+
           <If when={skillsTab() === "installed"}>
-            <View style={{ gap: studioCompact() ? 28 : STUDIO_SECTION_GAP }}>
+            <View style={{ gap: space.xxl }}>
               <If when={skillsError() ?? ""}>
                 {err => <InlineBanner tone="danger" message={localizeHostError(err())} />}
               </If>
 
               <If when={skillsLoading() && installedSkills().length === 0}>
-                <GallerySkeleton count={3} height={64} minColumn={560} />
+                <GallerySkeleton count={3} height={60} minColumn={560} />
               </If>
 
               <If when={!skillsLoading() && !skillsError() && filteredInstalledSkills().length === 0}>
@@ -1309,8 +1109,9 @@ export function SkillsScene(props: { embedded?: boolean }) {
                     <Button
                       label={hasActiveInstalledFilter() ? tr("common.resetFilter") : tr("skills.emptyAction")}
                       variant="secondary"
-                      size="md"
-                      style={compactLayout() ? { minHeight: layout.touchTarget } : undefined}
+                      size="sm"
+                      pill={false}
+                      style={libraryTouchStyle()}
                       onPress={() => {
                         if (hasActiveInstalledFilter()) resetInstalledFilters();
                         else chooseTab("marketplace");
@@ -1324,7 +1125,7 @@ export function SkillsScene(props: { embedded?: boolean }) {
                 {group => (
                   <StudioSection
                     title={skillGroupTitle(group().id)}
-                    trailing={<SectionCount count={group().skills.length} />}
+                    trailing={<LibrarySectionCount count={formatCount(group().skills.length)} />}
                   >
                     <InsetGroup>
                       <Each of={group().skills} key={skill => skill.key}>
@@ -1356,29 +1157,18 @@ export function SkillsScene(props: { embedded?: boolean }) {
                           }}
                         >
                           <If when={idx() > 0}>
-                            <RowSeparator inset={44} />
+                            <LibraryInsetDivider inset={44} />
                           </If>
                           <View style={{ paddingTop: space.hair, flexShrink: 0 }}>
                             <Icon name="warning" size={16} color={stateColor("needs_you")} />
                           </View>
                           <View style={{ flex: 1, minWidth: 0, gap: space.hair }}>
-                            <Text
-                              style={{
-                                minWidth: 0,
-                                color: palette().text,
-                                fontSize: textSize(13),
-                                lineHeight: textLineHeight(13, 1.45),
-                              }}
-                            >
+                            <Text style={textStyle("smallBody")}>
                               {localizeHostError(diag().message)}
                             </Text>
                             <Text
                               style={{
-                                minWidth: 0,
-                                color: palette().textMuted,
-                                fontFamily: fontMono(),
-                                fontSize: textSize(12),
-                                lineHeight: textLineHeight(12, 1.4),
+                                ...textStyle("mono", { color: palette().textMuted }),
                                 numberOfLines: 1,
                                 textOverflow: "ellipsis-middle",
                               }}
@@ -1407,26 +1197,12 @@ export function SkillsScene(props: { embedded?: boolean }) {
                     <Icon name="warning" size={16} color={stateColor("needs_you")} />
                   </View>
                   <View style={{ flex: 1, minWidth: 0, gap: space.xs }}>
-                    <Text
-                      style={{
-                        color: palette().text,
-                        fontSize: textSize(13),
-                        fontWeight: "600",
-                        lineHeight: textLineHeight(13, 1.4),
-                      }}
-                    >
+                    <Text style={{ ...textStyle("label"), fontWeight: "600" }}>
                       {tr("skills.marketWarnings")}
                     </Text>
                     <Each of={marketSourceErrors()} key="index">
                       {err => (
-                        <Text
-                          style={{
-                            minWidth: 0,
-                            color: palette().textSecondary,
-                            fontSize: textSize(12),
-                            lineHeight: textLineHeight(12, 1.45),
-                          }}
-                        >
+                        <Text style={textStyle("caption", { color: palette().textSecondary })}>
                           {localizeHostError(err())}
                         </Text>
                       )}
@@ -1460,12 +1236,13 @@ export function SkillsScene(props: { embedded?: boolean }) {
                           : tr("skills.reloadMarketplace")
                       }
                       variant="secondary"
-                      size="md"
-                      style={compactLayout() ? { minHeight: layout.touchTarget } : undefined}
+                      size="sm"
+                      pill={false}
+                      style={libraryTouchStyle()}
                       onPress={() => {
                         if (marketSearchQuery().trim()) {
                           marketSearchQuery.set("");
-                          void loadSkillMarketCatalog("");
+                          submitMarketSearch("");
                         } else {
                           void loadSkillMarketCatalog();
                         }
@@ -1476,16 +1253,11 @@ export function SkillsScene(props: { embedded?: boolean }) {
               </If>
 
               <If when={marketSkills().length > 0}>
-                <StudioSection
-                  title={tr("skills.marketplace")}
-                  trailing={<SectionCount count={marketSkills().length} />}
-                >
-                  <InsetGroup>
-                    <Each of={marketSkills()} key={item => item.installId || item.id}>
-                      {(item, index) => <MarketSkillRow item={item()} first={index() === 0} />}
-                    </Each>
-                  </InsetGroup>
-                </StudioSection>
+                <InsetGroup>
+                  <Each of={marketSkills()} key={item => item.installId || item.id}>
+                    {(item, index) => <MarketSkillRow item={item()} first={index() === 0} />}
+                  </Each>
+                </InsetGroup>
               </If>
             </View>
           </If>

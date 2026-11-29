@@ -5,10 +5,11 @@ import { fleetDeviceContext } from "../bridge";
 import { formatCount } from "../format";
 import { localizeHostError, tr } from "../i18n";
 import { skillsCatalogContextKey } from "../skillsCatalogStore";
-import { compactLayout, layout, palette, space, textStyle } from "../theme";
+import { compactLayout, layout, palette, space, textLineHeight, textSize, textStyle } from "../theme";
 import { ChoiceCheckbox } from "../ui/ChoiceIndicator";
-import { Badge, Button, ConfigSection, InlineBanner, SearchInput } from "../ui/primitives";
+import { Badge, Button, InlineBanner, SearchInput } from "../ui/primitives";
 import { InsetGroup } from "../ui/studio";
+import { LibraryPresetChip } from "./LibraryChrome";
 import { ToolGroupManager } from "./ToolGroupManager";
 
 export function AgentToolGroups(props: {
@@ -16,6 +17,8 @@ export function AgentToolGroups(props: {
   changes?: ReadonlyMap<string, boolean>;
   editing: boolean;
   disabled?: boolean;
+  /** Hide the outer heading when the parent modal title already names Tools. */
+  hideHeader?: boolean;
   onChange: (names: readonly string[], enabled: boolean) => void;
 }) {
   const personal = signal<UserToolGroup[]>([]);
@@ -75,61 +78,118 @@ export function AgentToolGroups(props: {
       return names.length ? [{ group, names }] : [];
     });
   });
+
   return (
-    <ConfigSection
-      title={tr("agents.toolPermissionsTitle", {
-        selected: formatCount(selected().size), total: formatCount(selectableToolNames().length),
-      })}>
-      <View style={{ gap: space.md }}>
-        <If when={props.editing}>
-          <View style={{ gap: space.sm }}>
-            <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.xs }}>
-              <Button label={tr("agents.toolGroups.manageGroups")} leadingIcon="settings" variant="secondary" size="xs"
-                disabled={props.disabled || groupsLoading() || Boolean(groupError())}
-                accessibilityLabel="agent-tool-groups-manage" onPress={() => managerOpen.set(true)} />
-              <Button label={tr("common.selected")} variant={selectedOnly() ? "secondary" : "ghost"} size="xs"
-                accessibilityLabel="builder-tools-selected-only" onPress={() => selectedOnly.update(value => !value)} />
-              <Button label={tr("common.all")} variant="ghost" size="xs"
-                disabled={props.disabled || !selectableToolNames().length} accessibilityLabel="builder-tools-select-all"
-                onPress={() => props.onChange(selectableToolNames(), true)} />
-              <Button label={tr("common.clear")} variant="ghost" size="xs"
-                disabled={props.disabled || !selected().size} accessibilityLabel="builder-tools-clear" onPress={() => {
-                  selectedOnly.set(false);
-                  props.onChange([...selected()], false);
-                }} />
-            </View>
-            <SearchInput value={query()} size={compactLayout() ? "lg" : "md"} placeholder={tr("agents.filterTools")}
-              accessibilityLabel="builder-tools-search" onChange={value => query.set(value)} />
-          </View>
-        </If>
-        <If when={toolCatalogError() ?? ""}>
-          {message => <InlineBanner tone="warning" message={localizeHostError(message())} />}
-        </If>
-        <If when={groupError()}>{message => <InlineBanner tone="warning" message={message()} />}</If>
-        <Each of={visible()} key={row => row.group.id}>
-          {row => (
-            <ToolGroupCard group={row().group} visibleNames={row().names} selected={selected()}
-              editing={props.editing} disabled={props.disabled}
-              primaryGroupByTool={primaryGroupByTool()} onChange={props.onChange} />
-          )}
-        </Each>
-        <If when={!visible().length}>
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
-            <Text style={{ ...textStyle("caption", { color: palette().textSecondary }), flex: 1 }}>
-              {tr(!props.editing ? "agents.noToolBindings" : !selectableToolNames().length ? "agents.noTools"
-                : selectedOnly() && !query().trim() ? "agents.noToolsSelected" : "agents.noToolsMatch")}
-            </Text>
-            <If when={props.editing && Boolean(query() || selectedOnly())}>
-              <Button label={tr("common.resetFilter")} variant="ghost" size="xs" onPress={resetFilter} />
-            </If>
-          </View>
-        </If>
-      </View>
-      <If when={props.editing && managerOpen()}>
-        <ToolGroupManager target={target} current={current} groups={personal()} toolNames={agentToolNames()}
-          onChange={groups => personal.set(groups)} onClose={() => managerOpen.set(false)} />
+    <View style={{ gap: space.md, minWidth: 0 }}>
+      <If when={!props.hideHeader}>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
+          <Text
+            style={{
+              color: palette().textSecondary,
+              fontSize: textSize(12),
+              fontWeight: "600",
+              lineHeight: textLineHeight(12, 1.35),
+            }}
+          >
+            {tr("agents.toolPermissionsTitle", {
+              selected: formatCount(selected().size),
+              total: formatCount(selectableToolNames().length),
+            })}
+          </Text>
+        </View>
       </If>
-    </ConfigSection>
+      <If when={props.editing}>
+        <View style={{ gap: space.sm }}>
+          <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.sm }}>
+            <SearchInput
+              value={query()}
+              size="sm"
+              pill={false}
+              placeholder={tr("agents.filterTools")}
+              accessibilityLabel="builder-tools-search"
+              style={{ flex: 1, minWidth: 160 }}
+              onChange={value => query.set(value)}
+            />
+            <LibraryPresetChip
+              label={tr("common.selected")}
+              active={selectedOnly()}
+              accessibilityLabel="builder-tools-selected-only"
+              onPress={() => selectedOnly.update(value => !value)}
+            />
+          </View>
+          <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.xs }}>
+            <Button
+              label={tr("agents.toolGroups.manageGroups")}
+              leadingIcon="settings"
+              variant="secondary"
+              size="xs"
+              pill={false}
+              disabled={props.disabled || groupsLoading() || Boolean(groupError())}
+              accessibilityLabel="agent-tool-groups-manage"
+              onPress={() => managerOpen.set(true)}
+            />
+            <View style={{ flex: 1 }} />
+            <Button
+              label={tr("common.all")}
+              variant="ghost"
+              size="xs"
+              disabled={props.disabled || !selectableToolNames().length}
+              accessibilityLabel="builder-tools-select-all"
+              onPress={() => props.onChange(selectableToolNames(), true)}
+            />
+            <Button
+              label={tr("common.clear")}
+              variant="ghost"
+              size="xs"
+              disabled={props.disabled || !selected().size}
+              accessibilityLabel="builder-tools-clear"
+              onPress={() => {
+                selectedOnly.set(false);
+                props.onChange([...selected()], false);
+              }}
+            />
+          </View>
+        </View>
+      </If>
+      <If when={toolCatalogError() ?? ""}>
+        {message => <InlineBanner tone="warning" message={localizeHostError(message())} />}
+      </If>
+      <If when={groupError()}>{message => <InlineBanner tone="warning" message={message()} />}</If>
+      <Each of={visible()} key={row => row.group.id}>
+        {row => (
+          <ToolGroupCard
+            group={row().group}
+            visibleNames={row().names}
+            selected={selected()}
+            editing={props.editing}
+            disabled={props.disabled}
+            primaryGroupByTool={primaryGroupByTool()}
+            onChange={props.onChange}
+          />
+        )}
+      </Each>
+      <If when={!visible().length}>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
+          <Text style={{ ...textStyle("caption", { color: palette().textSecondary }), flex: 1 }}>
+            {tr(!props.editing ? "agents.noToolBindings" : !selectableToolNames().length ? "agents.noTools"
+              : selectedOnly() && !query().trim() ? "agents.noToolsSelected" : "agents.noToolsMatch")}
+          </Text>
+          <If when={props.editing && Boolean(query() || selectedOnly())}>
+            <Button label={tr("common.resetFilter")} variant="ghost" size="xs" onPress={resetFilter} />
+          </If>
+        </View>
+      </If>
+      <If when={props.editing && managerOpen()}>
+        <ToolGroupManager
+          target={target}
+          current={current}
+          groups={personal()}
+          toolNames={agentToolNames()}
+          onChange={groups => personal.set(groups)}
+          onClose={() => managerOpen.set(false)}
+        />
+      </If>
+    </View>
   );
 }
 
@@ -146,45 +206,71 @@ function ToolGroupCard(props: {
   const count = () => props.group.toolNames.filter(name => props.selected.has(name)).length;
   const checked = () => count() === total();
   const rowStyle = () => ({
-    minHeight: compactLayout() ? layout.touchTarget : 36,
+    minHeight: compactLayout() ? layout.touchTarget : 38,
     paddingHorizontal: space.md,
     paddingVertical: space.xs,
   });
   return (
-    <If when={props.editing} else={
-      <InsetGroup style={{ padding: space.md }}>
-        <View style={{ gap: space.sm }}>
-          <Text role="header" style={textStyle("label")}>{props.group.label}</Text>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
-            <Each of={props.visibleNames} key={name => name}>{name => <Badge tone="neutral" label={name()} />}</Each>
+    <If
+      when={props.editing}
+      else={
+        <InsetGroup style={{ padding: space.md }}>
+          <View style={{ gap: space.sm }}>
+            <Text role="header" style={{ ...textStyle("label"), fontWeight: "600" }}>{props.group.label}</Text>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
+              <Each of={props.visibleNames} key={name => name}>
+                {name => <Badge tone="neutral" label={name()} />}
+              </Each>
+            </View>
           </View>
-        </View>
-      </InsetGroup>
-    }>
+        </InsetGroup>
+      }
+    >
       <InsetGroup>
-        <ChoiceCheckbox checked={checked()} indeterminate={count() > 0 && !checked()} disabled={props.disabled}
+        <ChoiceCheckbox
+          checked={checked()}
+          indeterminate={count() > 0 && !checked()}
+          disabled={props.disabled}
           accessibilityLabel={tr(checked() ? "agents.toolGroups.clearGroupTools" : "agents.toolGroups.enableGroupTools", {
             name: props.group.label,
           })}
-          testID={`agent-tool-group-${props.group.id}`} onChange={enabled => props.onChange(props.group.toolNames, enabled)}
-          style={rowStyle()}>
-          <Text role="header" style={{ ...textStyle("label"), flex: 1, minWidth: 0 }}>{props.group.label}</Text>
-          <Text style={textStyle("caption", { color: palette().textSecondary })}>
+          testID={`agent-tool-group-${props.group.id}`}
+          onChange={enabled => props.onChange(props.group.toolNames, enabled)}
+          style={{ ...rowStyle(), backgroundColor: palette().canvasSubtle }}
+        >
+          <Text role="header" style={{ ...textStyle("label"), fontWeight: "600", flex: 1, minWidth: 0 }}>
+            {props.group.label}
+          </Text>
+          <Text style={textStyle("caption", { color: palette().textMuted, tabular: true })}>
             {formatCount(count())}/{formatCount(total())}
           </Text>
         </ChoiceCheckbox>
         <Each of={props.visibleNames} key={name => name}>
           {name => (
-            <ChoiceCheckbox checked={props.selected.has(name())} disabled={props.disabled} accessibilityLabel={name()}
+            <ChoiceCheckbox
+              checked={props.selected.has(name())}
+              disabled={props.disabled}
+              accessibilityLabel={name()}
               testID={props.primaryGroupByTool.get(name()) === props.group.id
-                ? `builder-tool-${name()}` : `agent-tool-${props.group.id}-${name()}`}
+                ? `builder-tool-${name()}`
+                : `agent-tool-${props.group.id}-${name()}`}
               onChange={enabled => props.onChange([name()], enabled)}
-              style={{ ...rowStyle(), paddingLeft: space.lg, borderTopWidth: 1, borderColor: palette().borderSubtle }}>
+              style={{ ...rowStyle(), paddingLeft: space.xl, borderTopWidth: 1, borderColor: palette().borderSubtle }}
+            >
               <View style={{ flex: 1, minWidth: 0, gap: space.hair }}>
-                <Text style={{ ...textStyle("mono"), numberOfLines: 1, textOverflow: "ellipsis" }}>{name()}</Text>
+                <Text style={{ ...textStyle("label"), numberOfLines: 1, textOverflow: "ellipsis" }}>{name()}</Text>
                 <If when={agentToolMetadata().get(name())?.description?.trim()}>
-                  {description => <Text style={{ ...textStyle("caption", { color: palette().textSecondary }),
-                    numberOfLines: 1, textOverflow: "ellipsis" }}>{description()}</Text>}
+                  {description => (
+                    <Text
+                      style={{
+                        ...textStyle("caption", { color: palette().textMuted }),
+                        numberOfLines: 1,
+                        textOverflow: "ellipsis",
+                      }}
+                    >
+                      {description()}
+                    </Text>
+                  )}
                 </If>
               </View>
             </ChoiceCheckbox>

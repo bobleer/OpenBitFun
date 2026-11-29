@@ -72,34 +72,30 @@ function openLibrary(size: typeof DESKTOP | typeof PHONE = DESKTOP, options: { f
   return open(HARNESS, { ...size, host: { handlers: host.handlers } }).then(app => ({ app, host }));
 }
 
-test("the Library header draws the title, the scope chip, five tabs and the tab's one subtitle", async () => {
+test("the Library header draws the title, the scope chip, and five tabs", async () => {
   const { app } = await openLibrary();
   await app.waitFor("Library");
   await app.waitFor("On MacBook");
   for (const tab of ["Assistants", "Agents", "Skills", "Spaces", "Routines"]) {
     expect([tab, app.shows(`text:${tab}`)]).toEqual([tab, true]);
   }
-  expect(app.shows("text:Personal assistants with their own memory and voice.")).toBe(true);
   // The title uses the same page-title role as the design system.
   expect(Number(app.spanStyle("Library").fontSize)).toBe(designTokens.typography.pageTitle.size);
   expect(String(app.spanStyle("Library").fontWeight)).toBe(designTokens.typography.pageTitle.weight);
 
   await app.press("library-tab-agents");
-  await app.waitFor("Agents your sessions can use, and the helpers they call.");
   // The hosted scene keeps its toolbar and its one primary button, and drops its own title.
   await app.waitFor("New agent");
   expect(app.shows("label:agents-search-input")).toBe(true);
   expect(app.texts()).not.toContain("Agents & Subagents");
 
   await app.press("library-tab-skills");
-  await app.waitFor("Instructions and tools agents load when needed.");
-  expect(app.shows("label:skills-search-input")).toBe(true);
+  await app.waitFor("label:skills-search-input");
 
   await app.press("library-tab-spaces");
-  await app.waitFor("Small apps you build and run with OpenBitFun.");
+  await app.waitFor("label:spaces-view-library");
 
   await app.press("library-tab-routines");
-  await app.waitFor("Work that runs on a schedule.");
   await app.waitFor("New routine");
 });
 

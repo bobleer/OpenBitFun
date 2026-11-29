@@ -4,9 +4,10 @@ import { formatCount } from "../format";
 import { tr, type MessageKey } from "../i18n";
 import { readUserSkillGroups, resolveSkillGroups, type UserSkillGroup } from "../skillGroups";
 import { skillsCatalogContextKey } from "../skillsCatalogStore";
-import { palette, space, textStyle } from "../theme";
+import { compactLayout, layout, palette, space, textLineHeight, textSize, textStyle } from "../theme";
 import { ChoiceCheckbox } from "../ui/ChoiceIndicator";
 import { Badge, Button, InlineBanner } from "../ui/primitives";
+import { InsetGroup } from "../ui/studio";
 
 const sections = [
   ["user", "agents.skillGroupPicker.myGroups"],
@@ -63,17 +64,22 @@ export function AgentSkillGroups(props: {
   const label = (skill: ModeSkillRow) => duplicateNames().has(skill.name)
     ? `${skill.name} [${skill.sourceLabel || skill.key}]`
     : skill.name;
+  const rowStyle = () => ({
+    minHeight: compactLayout() ? layout.touchTarget : 40,
+    paddingHorizontal: space.md,
+    paddingVertical: space.xs,
+  });
 
   return (
     <View style={{ gap: space.lg }}>
       <If when={loadFailed()}>
-        <View style={{ gap: space.sm, padding: space.md, alignItems: "flex-start" }}>
+        <View style={{ gap: space.sm, alignItems: "flex-start" }}>
           <InlineBanner tone="warning" message={tr("agents.skillGroupPicker.loadFailed")} />
-          <Button label={tr("common.retry")} size="sm" variant="secondary" onPress={() => void load()} />
+          <Button label={tr("common.retry")} size="sm" pill={false} variant="secondary" onPress={() => void load()} />
         </View>
       </If>
       <If when={!editing() && visibleGroups().length === 0}>
-        <Text style={{ ...textStyle("caption"), padding: space.lg }}>{tr("common.none")}</Text>
+        <Text style={textStyle("caption")}>{tr("common.none")}</Text>
       </If>
       <Each of={sections} key={section => section[0]}>
         {section => {
@@ -81,7 +87,16 @@ export function AgentSkillGroups(props: {
           return (
             <If when={entries().length > 0}>
               <View style={{ gap: space.sm }}>
-                <Text role="header" style={{ ...textStyle("caption"), paddingHorizontal: space.lg }}>
+                <Text
+                  role="header"
+                  style={{
+                    color: palette().textSecondary,
+                    fontSize: textSize(12),
+                    fontWeight: "600",
+                    lineHeight: textLineHeight(12, 1.35),
+                    paddingHorizontal: space.xs,
+                  }}
+                >
                   {tr(section()[1])}
                 </Text>
                 <Each of={entries()} key={group => group.id}>
@@ -90,16 +105,21 @@ export function AgentSkillGroups(props: {
                     const count = () => selectable().filter(selected).length;
                     const checked = () => selectable().length > 0 && count() === selectable().length;
                     return (
-                      <View>
+                      <InsetGroup>
                         <If when={editing() && group().kind !== "other"}>
-                          <ChoiceCheckbox checked={checked()} indeterminate={count() > 0 && !checked()}
+                          <ChoiceCheckbox
+                            checked={checked()}
+                            indeterminate={count() > 0 && !checked()}
                             disabled={props.disabled || selectable().length === 0}
                             testID={`agent-skill-group-${group().id}`}
                             accessibilityLabel={tr(checked() ? "agents.skillGroupPicker.clearGroupSkills"
                               : "agents.skillGroupPicker.enableGroupSkills", { name: group().label })}
-                            style={{ paddingHorizontal: space.lg, paddingVertical: space.sm }}
-                            onChange={enabled => props.onChange(selectable().map(skill => skill.key), enabled)}>
-                            <Text style={{ ...textStyle("label"), flex: 1 }}>{group().label}</Text>
+                            style={{ ...rowStyle(), backgroundColor: palette().canvasSubtle }}
+                            onChange={enabled => props.onChange(selectable().map(skill => skill.key), enabled)}
+                          >
+                            <Text style={{ ...textStyle("label"), fontWeight: "600", flex: 1, minWidth: 0 }}>
+                              {group().label}
+                            </Text>
                             <Text style={textStyle("caption", { tabular: true })}>
                               {formatCount(count())}/{formatCount(selectable().length)}
                             </Text>
@@ -110,30 +130,49 @@ export function AgentSkillGroups(props: {
                             </If>
                           </ChoiceCheckbox>
                         </If>
-                        <If when={editing()} else={
-                          <View style={{ paddingHorizontal: space.lg, paddingBottom: space.sm, gap: space.xs }}>
-                            <If when={group().kind !== "other"}>
-                              <Text style={textStyle("label")}>{group().label}</Text>
-                            </If>
-                            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
-                              <Each of={group().skills} key={skill => skill.key}>
-                                {skill => <Badge tone="neutral" label={label(skill())} />}
-                              </Each>
+                        <If
+                          when={editing()}
+                          else={
+                            <View style={{ padding: space.md, gap: space.sm }}>
+                              <If when={group().kind !== "other"}>
+                                <Text style={{ ...textStyle("label"), fontWeight: "600" }}>{group().label}</Text>
+                              </If>
+                              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
+                                <Each of={group().skills} key={skill => skill.key}>
+                                  {skill => <Badge tone="neutral" label={label(skill())} />}
+                                </Each>
+                              </View>
                             </View>
-                          </View>
-                        }>
+                          }
+                        >
                           <Each of={group().skills} key={skill => skill.key}>
-                            {skill => (
-                              <ChoiceCheckbox checked={selected(skill())} disabled={props.disabled || !skill().globallyEnabled}
+                            {(skill, index) => (
+                              <ChoiceCheckbox
+                                checked={selected(skill())}
+                                disabled={props.disabled || !skill().globallyEnabled}
                                 testID={firstGroup().get(skill().key) === group().id
-                                  ? `mode-skill-${skill().key}` : `mode-skill-${group().id}-${skill().key}`}
+                                  ? `mode-skill-${skill().key}`
+                                  : `mode-skill-${group().id}-${skill().key}`}
                                 accessibilityLabel={label(skill())}
-                                style={{ marginHorizontal: space.lg, paddingVertical: space.sm, borderBottomWidth: 1,
-                                  borderColor: palette().borderSubtle }}
-                                onChange={enabled => props.onChange([skill().key], enabled)}>
-                                <View style={{ flex: 1, minWidth: 0, gap: space.xs }}>
-                                  <Text style={textStyle("label")}>{label(skill())}</Text>
-                                  <Text style={textStyle("caption")}>
+                                style={{
+                                  ...rowStyle(),
+                                  paddingLeft: group().kind !== "other" ? space.xl : space.md,
+                                  borderTopWidth: group().kind !== "other" || index() > 0 ? 1 : 0,
+                                  borderColor: palette().borderSubtle,
+                                }}
+                                onChange={enabled => props.onChange([skill().key], enabled)}
+                              >
+                                <View style={{ flex: 1, minWidth: 0, gap: space.hair }}>
+                                  <Text style={{ ...textStyle("label"), numberOfLines: 1, textOverflow: "ellipsis" }}>
+                                    {label(skill())}
+                                  </Text>
+                                  <Text
+                                    style={{
+                                      ...textStyle("caption"),
+                                      numberOfLines: 1,
+                                      textOverflow: "ellipsis",
+                                    }}
+                                  >
                                     {skill().globallyEnabled ? skill().description : tr("agents.modeSkillGloballyOff")}
                                   </Text>
                                 </View>
@@ -141,7 +180,7 @@ export function AgentSkillGroups(props: {
                             )}
                           </Each>
                         </If>
-                      </View>
+                      </InsetGroup>
                     );
                   }}
                 </Each>

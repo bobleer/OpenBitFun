@@ -1,6 +1,7 @@
 import { cleanup, computed, effect, Scroll, signal, Text, untracked, View } from "nsh";
 import type { SessionSummary } from "../api";
 import {
+  formatCount,
   formatDuration,
   formatMonthYear,
   formatPlural,
@@ -13,10 +14,8 @@ import {
   calendarCells,
   calendarMonth,
   calendarYear,
-  cancelDeleteRoutine,
   closeRoutineEditor,
   confirmDeleteRoutine,
-  confirmingDeleteRoutineId,
   dueNext24Hours,
   editorOpen,
   ensureCronHostReady,
@@ -28,7 +27,6 @@ import {
   openEditRoutineDraft,
   draftSchedulePreview,
   routineIssueText,
-  requestDeleteRoutine,
   routineDraft,
   routineFilter,
   routineFormError,
@@ -64,7 +62,20 @@ import {
   textStyle,
   touchSlop,
 } from "../theme";
-import { LibraryToolbar, libraryBodyStyle } from "./LibraryChrome";
+import {
+  LibraryActionButton,
+  LibraryFilterBar,
+  LibraryInsetDivider,
+  LibraryModalDivider,
+  LibraryModalField,
+  LibraryModalToggleRow,
+  LibraryPresetChip,
+  LibraryRefreshButton,
+  LibrarySectionCount,
+  LibraryToolbar,
+  libraryBodyStyle,
+  libraryTouchStyle,
+} from "./LibraryChrome";
 // wave24-replica: the account's routines that run on another device.
 import {
   loadAccountRecords,
@@ -97,12 +108,9 @@ import {
 } from "../ui/overlays";
 import {
   Button,
-  ConfigRow,
-  ConfigSection,
   focusRingStyle,
   IconButton,
   InlineBanner,
-  InlineConfirmBar,
   InputBox,
   SearchInput,
   SegmentedTabs,
@@ -128,12 +136,17 @@ function policyOptions(): ReadonlyArray<SelectDropdownOption<RoutineReportPolicy
   ];
 }
 
-function scheduleKindOptions(): ReadonlyArray<SelectDropdownOption<RoutineScheduleKind>> {
+function scheduleKindSegmentOptions(): ReadonlyArray<SegmentedTabOption<RoutineScheduleKind>> {
   return [
-    { value: "every", label: tr("routines.kindInterval") },
-    { value: "cron", label: tr("routines.cronExpression") },
-    { value: "at", label: tr("routines.kindAt") },
+    { value: "every", label: tr("routines.scheduleShortInterval"), accessibilityLabel: "routine-schedule-kind-every" },
+    { value: "cron", label: tr("routines.scheduleShortCron"), accessibilityLabel: "routine-schedule-kind-cron" },
+    { value: "at", label: tr("routines.scheduleShortAt"), accessibilityLabel: "routine-schedule-kind-at" },
   ];
+}
+
+function todayDayKey(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
 
 const EVERY_PRESET_MINUTES: ReadonlyArray<number> = [15, 30, 60, 360, 1440];
@@ -311,11 +324,11 @@ function routineMenuItems(job: CronJobRecord, workspace?: CronWorkspaceRef): Dro
 }
 
 /** A run time in a list row's leading column (13 px, tabular, secondary). */
-function TimeLabel(props: { label: string }) {
+function TimeLabel(props: { label: string; wide?: boolean }) {
   return (
     <Text
       style={{
-        minWidth: 48,
+        minWidth: props.wide ? 72 : 48,
         flexShrink: 0,
         color: palette().textSecondary,
         fontSize: textSize(13),
@@ -373,17 +386,7 @@ function RoutineRow(props: {
       hoverStyle={compactLayout() ? undefined : { backgroundColor: palette().panelHover }}
     >
       <If when={!props.first}>
-        <View
-          style={{
-            position: "absolute",
-            top: 0,
-            left: space.lg,
-            right: 0,
-            height: 1,
-            backgroundColor: palette().borderSubtle,
-            pointerEvents: "none",
-          }}
-        />
+        <LibraryInsetDivider inset={40} />
       </If>
       <View
         style={{
@@ -397,7 +400,13 @@ function RoutineRow(props: {
           minWidth: 0,
         }}
       >
-        <View style={{ alignSelf: "flex-start", paddingTop: space.xs }}>
+        <View
+          style={{
+            height: textLineHeight(14, 1.35),
+            alignSelf: "flex-start",
+            justifyContent: "center",
+          }}
+        >
           <StateMark state={routineMarkState(props.job())} size={12} />
         </View>
         <View
@@ -488,6 +497,7 @@ function RoutineRow(props: {
         <MoreMenu
           accessibilityLabel={`routine-more-${props.job().id}`}
           tooltip={tr("routines.routineActions")}
+          size="xs"
           minWidth={184}
           items={routineMenuItems(props.job(), props.workspace)}
         />
@@ -527,6 +537,10 @@ function ExpandLink(props: { total: number; cap: number; expanded: boolean; onTo
 }
 
 function DueSection() {
+  const hasTomorrow = () => {
+    const today = todayDayKey();
+    return visibleDue().some(item => item.dayKey !== today);
+  };
   return (
     <If when={dueNext24Hours().length > 0}>
       <StudioSection
@@ -535,17 +549,23 @@ function DueSection() {
       >
         <InsetGroup>
           <Each of={visibleDue()} key={item => `due:${item.job.id}:${item.atMs}`}>
-            {(item, index) => (
-              <InsetRow
-                first={index() === 0}
-                leading={<TimeLabel label={item().timeLabel} />}
-                label={item().job.name}
-                detail={`${scheduleText(item().job.schedule)} · ${routineTargetLabel(item().job)}`}
-                chevron
-                accessibilityLabel={`routine-due-${item().job.id}-${item().atMs}`}
-                onPress={() => openEditRoutineDraft(item().job)}
-              />
-            )}
+            {(item, index) => {
+              const dueLabel = () =>
+                item().dayKey !== todayDayKey()
+                  ? tr("routines.tomorrowTime", { time: item().timeLabel })
+                  : item().timeLabel;
+              return (
+                <InsetRow
+                  first={index() === 0}
+                  leading={<TimeLabel label={dueLabel()} wide={hasTomorrow()} />}
+                  label={item().job.name}
+                  detail={`${scheduleText(item().job.schedule)} · ${routineTargetLabel(item().job)}`}
+                  chevron
+                  accessibilityLabel={`routine-due-${item().job.id}-${item().atMs}`}
+                  onPress={() => openEditRoutineDraft(item().job)}
+                />
+              );
+            }}
           </Each>
         </InsetGroup>
         <ExpandLink
@@ -579,16 +599,10 @@ function RoutineListSection() {
         title={tr("routines.polish.listSection")}
         trailing={
           <If when={!isEmpty()}>
-            <Text
-              style={{
-                color: palette().textSecondary,
-                fontSize: textSize(13),
-                fontVariant: ["tabular-nums"],
-                lineHeight: textLineHeight(13, 1.35),
-              }}
-            >
-              {tr("routines.activeCount", { count: activeRoutineCount() })}
-            </Text>
+            <LibrarySectionCount
+              count={formatCount(routines().length)}
+              suffix={tr("routines.activeCount", { count: activeRoutineCount() })}
+            />
           </If>
         }
       >
@@ -609,8 +623,9 @@ function RoutineListSection() {
                       label={tr("routines.showAllRoutines")}
                       variant="secondary"
                       size="sm"
+                      pill={false}
                       accessibilityLabel="routines-empty-action"
-                      style={compactLayout() ? { minHeight: layout.touchTarget } : undefined}
+                      style={libraryTouchStyle()}
                       onPress={() => {
                         routineFilter.set("all");
                         routineQuery.set("");
@@ -719,12 +734,12 @@ function CalendarGrid() {
               }}
               style={{
                 minWidth: 0,
-                height: compactLayout() ? layout.touchTarget : 38,
+                height: compactLayout() ? layout.touchTarget : 42,
                 borderRadius: radii.md,
                 borderCurve: "continuous",
                 alignItems: "center",
                 justifyContent: "center",
-                gap: space.hair,
+                gap: space.xs,
                 cursor: "pointer",
                 userSelect: "none",
                 ...pressTransition(),
@@ -999,32 +1014,37 @@ function RoutineEditorModal(props: { assistantSessions?: () => SessionSummary[] 
   const everyCheck = () => schedulePreviewLine("every");
   const cronCheck = () => schedulePreviewLine("cron");
   const atCheck = () => schedulePreviewLine("at");
+  const canSave = () => !routinesBusy() && Boolean(routineDraft().name.trim()) && Boolean(routineDraft().prompt.trim());
 
   return (
     <ModalDialog
       open={editorOpen()}
       title={routineDraft().editingJobId ? tr("routines.editModalTitle") : tr("routines.newRoutine")}
-      subtitle={tr("routines.modalSubtitle")}
       size="md"
       onClose={() => closeRoutineEditor()}
+      onSubmit={() => {
+        if (canSave()) void saveRoutineDraft();
+      }}
       footer={
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
           <Button
             label={tr("common.cancel")}
-            variant="secondary"
+            variant="ghost"
             size="md"
-            style={compactLayout() ? { minHeight: layout.touchTarget } : undefined}
+            accessibilityLabel="routine-cancel"
+            style={libraryTouchStyle()}
             onPress={() => closeRoutineEditor()}
           />
           <Button
             label={tr("routines.saveRoutine")}
             variant="primary"
             size="md"
+            pill={false}
             leadingIcon="calendar"
             loading={routinesBusy()}
-            disabled={routinesBusy() || !routineDraft().name.trim() || !routineDraft().prompt.trim()}
+            disabled={!canSave()}
             accessibilityLabel="routine-save"
-            style={compactLayout() ? { minHeight: layout.touchTarget } : undefined}
+            style={libraryTouchStyle()}
             onPress={() => void saveRoutineDraft()}
           />
         </View>
@@ -1035,18 +1055,21 @@ function RoutineEditorModal(props: { assistantSessions?: () => SessionSummary[] 
           {err => <InlineBanner tone="danger" message={localizeHostError(err())} />}
         </If>
 
-        <ConfigSection title={tr("routines.routinePrompt")}>
-          <View style={{ gap: space.md }}>
+        {/* Identity & Prompt */}
+        <View style={{ gap: space.md }}>
+          <LibraryModalField label={tr("routines.routineName")}>
             <InputBox
-              label={tr("routines.routineName")}
               size="md"
+              variant="soft"
               value={routineDraft().name}
               placeholder={tr("routines.routineNamePlaceholder")}
               accessibilityLabel="routine-name-input"
               onChange={name => updateRoutineDraft({ name })}
             />
+          </LibraryModalField>
+          <LibraryModalField label={tr("routines.promptInstruction")}>
             <InputBox
-              label={tr("routines.promptInstruction")}
+              variant="soft"
               multiline
               minHeight={84}
               value={routineDraft().prompt}
@@ -1054,289 +1077,245 @@ function RoutineEditorModal(props: { assistantSessions?: () => SessionSummary[] 
               accessibilityLabel="routine-prompt-input"
               onChange={prompt => updateRoutineDraft({ prompt })}
             />
-          </View>
-        </ConfigSection>
+          </LibraryModalField>
+        </View>
 
-        <ConfigSection title={tr("routines.schedule")}>
-          <View style={{ gap: space.md }}>
-            <View style={{ gap: space.xs }}>
-              <Text
-                style={{
-                  color: palette().textSecondary,
-                  fontSize: textSize(12),
-                  fontWeight: "500",
-                  lineHeight: textLineHeight(12, 1.35),
-                }}
-              >
-                {tr("routines.scheduleKind")}
-              </Text>
-              <SelectDropdown
-                size="md"
-                options={scheduleKindOptions()}
-                value={routineDraft().scheduleKind}
-                accessibilityLabel="routine-schedule-kind"
-                style={{ width: "100%" }}
-                onChange={kind => updateRoutineDraft({ scheduleKind: kind })}
-              />
-            </View>
+        <LibraryModalDivider />
 
-            <If when={routineDraft().scheduleKind === "every"}>
-              <View style={{ gap: space.sm }}>
+        {/* Schedule */}
+        <View style={{ gap: space.md }}>
+          <LibraryModalField label={tr("routines.scheduleKind")}>
+            <SegmentedTabs
+              size="md"
+              fill
+              accessibilityLabel="routine-schedule-kind"
+              options={scheduleKindSegmentOptions()}
+              value={routineDraft().scheduleKind}
+              onChange={kind => updateRoutineDraft({ scheduleKind: kind })}
+            />
+          </LibraryModalField>
+
+          <If when={routineDraft().scheduleKind === "every"}>
+            <View style={{ gap: space.sm }}>
+              <LibraryModalField label={tr("routines.intervalMinutes")}>
                 <InputBox
-                  label={tr("routines.intervalMinutes")}
                   size="md"
+                  variant="soft"
                   monospace
                   value={routineDraft().everyMinutes}
                   placeholder="30"
                   accessibilityLabel="routine-every-minutes"
                   onChange={everyMinutes => updateRoutineDraft({ everyMinutes })}
                 />
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
-                  <Each of={EVERY_PRESET_MINUTES} key={mins => String(mins)}>
-                    {mins => (
-                      <Button
-                        label={formatDuration(mins() * 60_000)}
-                        size={compactLayout() ? "sm" : "xs"}
-                        variant={routineDraft().everyMinutes.trim() === String(mins()) ? "secondary" : "ghost"}
-                        onPress={() => updateRoutineDraft({ everyMinutes: String(mins()) })}
-                      />
-                    )}
-                  </Each>
-                </View>
-                <Text
-                  style={{
-                    color: everyCheck().valid ? palette().textMuted : stateColor("failed"),
-                    fontSize: textSize(12),
-                    fontVariant: ["tabular-nums"],
-                    lineHeight: textLineHeight(12, 1.4),
-                  }}
-                >
-                  {everyCheck().text}
-                </Text>
+              </LibraryModalField>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
+                <Each of={EVERY_PRESET_MINUTES} key={mins => String(mins)}>
+                  {mins => (
+                    <LibraryPresetChip
+                      label={formatDuration(mins() * 60_000)}
+                      active={routineDraft().everyMinutes.trim() === String(mins())}
+                      onPress={() => updateRoutineDraft({ everyMinutes: String(mins()) })}
+                    />
+                  )}
+                </Each>
               </View>
-            </If>
+              <Text
+                style={{
+                  color: everyCheck().valid ? palette().textMuted : stateColor("failed"),
+                  fontSize: textSize(12),
+                  fontVariant: ["tabular-nums"],
+                  lineHeight: textLineHeight(12, 1.4),
+                }}
+              >
+                {everyCheck().text}
+              </Text>
+            </View>
+          </If>
 
-            <If when={routineDraft().scheduleKind === "cron"}>
-              <View style={{ gap: space.sm }}>
-                <View style={{ flexDirection: "row", alignItems: "flex-start", flexWrap: "wrap", gap: space.sm }}>
+          <If when={routineDraft().scheduleKind === "cron"}>
+            <View style={{ gap: space.sm }}>
+              <View style={{ flexDirection: "row", alignItems: "flex-start", flexWrap: "wrap", gap: space.sm }}>
+                <LibraryModalField label={tr("routines.cronExpression")} style={{ flex: 2, minWidth: 160 }}>
                   <InputBox
-                    label={tr("routines.cronExpression")}
                     size="md"
+                    variant="soft"
                     monospace
                     value={routineDraft().cronExpr}
                     placeholder="0 9 * * 1-5"
                     accessibilityLabel="routine-cron-expr"
-                    style={{ flex: 2, minWidth: 160 }}
                     onChange={cronExpr => updateRoutineDraft({ cronExpr })}
                   />
+                </LibraryModalField>
+                <LibraryModalField label={tr("routines.timezoneOptional")} style={{ flex: 1, minWidth: 110 }}>
                   <InputBox
-                    label={tr("routines.timezoneOptional")}
                     size="md"
+                    variant="soft"
                     monospace
                     value={routineDraft().cronTz}
                     placeholder="UTC"
                     accessibilityLabel="routine-cron-tz"
-                    style={{ flex: 1, minWidth: 110 }}
                     onChange={cronTz => updateRoutineDraft({ cronTz })}
                   />
-                </View>
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
-                  <Each of={cronPresets()} key={p => p.expr}>
-                    {preset => (
-                      <Button
-                        label={preset().label}
-                        size={compactLayout() ? "sm" : "xs"}
-                        variant={routineDraft().cronExpr.trim() === preset().expr ? "secondary" : "ghost"}
-                        onPress={() => updateRoutineDraft({ cronExpr: preset().expr })}
-                      />
-                    )}
-                  </Each>
-                </View>
-                <Text
-                  style={{
-                    color: cronCheck().valid ? palette().textMuted : stateColor("needs_you"),
-                    fontSize: textSize(12),
-                    fontVariant: ["tabular-nums"],
-                    lineHeight: textLineHeight(12, 1.4),
-                  }}
-                >
-                  {cronCheck().text}
-                </Text>
+                </LibraryModalField>
               </View>
-            </If>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
+                <Each of={cronPresets()} key={p => p.expr}>
+                  {preset => (
+                    <LibraryPresetChip
+                      label={preset().label}
+                      active={routineDraft().cronExpr.trim() === preset().expr}
+                      onPress={() => updateRoutineDraft({ cronExpr: preset().expr })}
+                    />
+                  )}
+                </Each>
+              </View>
+              <Text
+                style={{
+                  color: cronCheck().valid ? palette().textMuted : stateColor("needs_you"),
+                  fontSize: textSize(12),
+                  fontVariant: ["tabular-nums"],
+                  lineHeight: textLineHeight(12, 1.4),
+                }}
+              >
+                {cronCheck().text}
+              </Text>
+            </View>
+          </If>
 
-            <If when={routineDraft().scheduleKind === "at"}>
-              <View style={{ gap: space.xs }}>
+          <If when={routineDraft().scheduleKind === "at"}>
+            <View style={{ gap: space.xs }}>
+              <LibraryModalField label={tr("routines.runOnceAt")}>
                 <InputBox
-                  label={tr("routines.runOnceAt")}
                   size="md"
+                  variant="soft"
                   monospace
                   value={routineDraft().atIso}
                   placeholder="2026-11-20T09:00:00Z"
                   accessibilityLabel="routine-at-iso"
                   onChange={atIso => updateRoutineDraft({ atIso })}
                 />
-                <Text
-                  style={{
-                    color: atCheck().valid ? palette().textMuted : stateColor("needs_you"),
-                    fontSize: textSize(12),
-                    fontVariant: ["tabular-nums"],
-                    lineHeight: textLineHeight(12, 1.4),
-                  }}
-                >
-                  {atCheck().text}
-                </Text>
-              </View>
-            </If>
-          </View>
-        </ConfigSection>
+              </LibraryModalField>
+              <Text
+                style={{
+                  color: atCheck().valid ? palette().textMuted : stateColor("needs_you"),
+                  fontSize: textSize(12),
+                  fontVariant: ["tabular-nums"],
+                  lineHeight: textLineHeight(12, 1.4),
+                }}
+              >
+                {atCheck().text}
+              </Text>
+            </View>
+          </If>
+        </View>
 
-        <ConfigSection
-          title={tr("routines.targetDelivery")}
-          flush
-          controlWidth={compactLayout() ? undefined : 220}
-        >
-          <View
-            style={{
-              paddingHorizontal: space.lg,
-              paddingVertical: space.md,
-              gap: space.md,
-              borderBottomWidth: 1,
-              borderColor: palette().borderSubtle,
-            }}
-          >
-            <If
-              when={Boolean(routineDraft().preservedTarget) && !routineDraft().assistantWorkspace}
-              else={
-                <View style={{ gap: space.sm }}>
-                  <Scroll smoothWheel horizontal scrollbar={false} style={{ maxWidth: "100%", minWidth: 0 }}>
-                    <SegmentedTabs
-                      size="sm"
-                      value={routineDraft().targetKind ?? "workspace"}
-                      options={[
-                        { value: "workspace", label: tr("routines.targetNewSession"), accessibilityLabel: "routine-target-workspace" },
-                        { value: "session", label: tr("routines.targetExistingSession"), accessibilityLabel: "routine-target-session" },
-                      ]}
-                      onChange={kind => updateRoutineDraft({ targetKind: kind })}
-                    />
-                  </Scroll>
-                  <View style={{ flexDirection: "row", alignItems: "flex-start", flexWrap: "wrap", gap: space.sm }}>
-                    <If when={!routineDraft().assistantWorkspace}>
-                      <View style={{ flex: 1, minWidth: 150, gap: space.xs }}>
-                        <Text
-                          style={{
-                            color: palette().textSecondary,
-                            fontSize: textSize(12),
-                            fontWeight: "500",
-                            lineHeight: textLineHeight(12, 1.35),
-                          }}
-                        >
-                          {tr("routines.targetWorkspace")}
-                        </Text>
-                        <SelectDropdown
-                          size="md"
-                          options={workspaceSelectOptions()}
-                          value={routineDraft().workspaceId}
-                          placeholder={tr("routines.selectWorkspace")}
-                          accessibilityLabel="routine-workspace-select"
-                          style={{ width: "100%" }}
-                          onChange={wsId => updateRoutineDraft({ workspaceId: wsId })}
-                        />
-                      </View>
-                    </If>
-                    <If when={!routineDraft().assistantWorkspace || routineDraft().targetKind === "session"}>
-                      <View style={{ flex: 1, minWidth: 150, gap: space.xs }}>
-                        <Text
-                          style={{
-                            color: palette().textSecondary,
-                            fontSize: textSize(12),
-                            fontWeight: "500",
-                            lineHeight: textLineHeight(12, 1.35),
-                          }}
-                        >
-                          {(routineDraft().targetKind ?? "workspace") === "session"
-                            ? tr("routines.targetSessionLabel")
-                            : tr("routines.agentMode")}
-                        </Text>
-                        <If
-                          when={(routineDraft().targetKind ?? "workspace") === "session"}
-                          else={
-                            <SelectDropdown
-                              size="md"
-                              options={agentOptions()}
-                              value={routineDraft().agentType}
-                              accessibilityLabel="routine-agent-select"
-                              style={{ width: "100%" }}
-                              onChange={agentType => updateRoutineDraft({ agentType })}
-                            />
-                          }
-                        >
+        <LibraryModalDivider />
+
+        {/* Target & Delivery */}
+        <View style={{ gap: space.md }}>
+          <If
+            when={Boolean(routineDraft().preservedTarget) && !routineDraft().assistantWorkspace}
+            else={
+              <View style={{ gap: space.md }}>
+                <LibraryModalField label={tr("routines.targetDelivery")}>
+                  <SegmentedTabs
+                    size="md"
+                    fill
+                    value={routineDraft().targetKind ?? "workspace"}
+                    options={[
+                      { value: "workspace", label: tr("routines.targetNewSession"), accessibilityLabel: "routine-target-workspace" },
+                      { value: "session", label: tr("routines.targetExistingSession"), accessibilityLabel: "routine-target-session" },
+                    ]}
+                    onChange={kind => updateRoutineDraft({ targetKind: kind })}
+                  />
+                </LibraryModalField>
+                <View style={{ flexDirection: "row", alignItems: "flex-start", flexWrap: "wrap", gap: space.sm }}>
+                  <If when={!routineDraft().assistantWorkspace}>
+                    <LibraryModalField label={tr("routines.targetWorkspace")} style={{ flex: 1, minWidth: 150 }}>
+                      <SelectDropdown
+                        size="md"
+                        options={workspaceSelectOptions()}
+                        value={routineDraft().workspaceId}
+                        placeholder={tr("routines.selectWorkspace")}
+                        accessibilityLabel="routine-workspace-select"
+                        style={{ width: "100%" }}
+                        onChange={wsId => updateRoutineDraft({ workspaceId: wsId })}
+                      />
+                    </LibraryModalField>
+                  </If>
+                  <If when={!routineDraft().assistantWorkspace || routineDraft().targetKind === "session"}>
+                    <LibraryModalField
+                      label={
+                        (routineDraft().targetKind ?? "workspace") === "session"
+                          ? tr("routines.targetSessionLabel")
+                          : tr("routines.agentMode")
+                      }
+                      style={{ flex: 1, minWidth: 150 }}
+                    >
+                      <If
+                        when={(routineDraft().targetKind ?? "workspace") === "session"}
+                        else={
                           <SelectDropdown
                             size="md"
-                            searchable
-                            options={props.assistantSessions
-                              ? routineSessionOptions(props.assistantSessions())
-                              : routineSessionOptions()}
-                            value={routineDraft().sessionId || null}
-                            placeholder={tr("routines.selectSession")}
-                            emptyLabel={tr(props.assistantSessions
-                              ? "assistants.page.sessionsEmpty"
-                              : "routines.sessionsOtherWorkspace")}
-                            accessibilityLabel="routine-session-select"
+                            options={agentOptions()}
+                            value={routineDraft().agentType}
+                            accessibilityLabel="routine-agent-select"
                             style={{ width: "100%" }}
-                            onChange={sessionId => updateRoutineDraft({ sessionId })}
+                            onChange={agentType => updateRoutineDraft({ agentType })}
                           />
-                        </If>
-                      </View>
-                    </If>
-                  </View>
+                        }
+                      >
+                        <SelectDropdown
+                          size="md"
+                          searchable
+                          options={props.assistantSessions
+                            ? routineSessionOptions(props.assistantSessions())
+                            : routineSessionOptions()}
+                          value={routineDraft().sessionId || null}
+                          placeholder={tr("routines.selectSession")}
+                          emptyLabel={tr(props.assistantSessions
+                            ? "assistants.page.sessionsEmpty"
+                            : "routines.sessionsOtherWorkspace")}
+                          accessibilityLabel="routine-session-select"
+                          style={{ width: "100%" }}
+                          onChange={sessionId => updateRoutineDraft({ sessionId })}
+                        />
+                      </If>
+                    </LibraryModalField>
+                  </If>
                 </View>
-              }
-            >
-              <InlineBanner
-                tone="neutral"
-                icon="pin"
-                title={tr("routines.pinnedSessionPreserved")}
-                message={tr("routines.pinnedSessionHint")}
-              />
-            </If>
-
-            <View style={{ gap: space.sm }}>
-              <View style={{ gap: space.xs }}>
-                <Text
-                  style={{
-                    color: palette().textSecondary,
-                    fontSize: textSize(12),
-                    fontWeight: "500",
-                    lineHeight: textLineHeight(12, 1.35),
-                  }}
-                >
-                  {tr("routines.deliveryTitle")}
-                </Text>
-                <SelectDropdown
-                  size="md"
-                  options={policyOptions()}
-                  value={routineDraft().reportPolicy}
-                  accessibilityLabel="routine-policy-select"
-                  style={{ width: "100%" }}
-                  onChange={reportPolicy => updateRoutineDraft({ reportPolicy })}
-                />
               </View>
-            </View>
-          </View>
-
-          <ConfigRow
-            label={tr("routines.enabledOnSchedule")}
-            description={tr("routines.enabledOnScheduleHint")}
-            divider={false}
+            }
           >
-            <ToggleSwitch
-              value={routineDraft().enabled}
-              onChange={enabled => updateRoutineDraft({ enabled })}
-              accessibilityLabel="routine-draft-enabled"
+            <InlineBanner
+              tone="neutral"
+              icon="pin"
+              title={tr("routines.pinnedSessionPreserved")}
+              message={tr("routines.pinnedSessionHint")}
             />
-          </ConfigRow>
-        </ConfigSection>
+          </If>
+
+          <LibraryModalField label={tr("routines.deliveryTitle")}>
+            <SelectDropdown
+              size="md"
+              options={policyOptions()}
+              value={routineDraft().reportPolicy}
+              accessibilityLabel="routine-policy-select"
+              style={{ width: "100%" }}
+              onChange={reportPolicy => updateRoutineDraft({ reportPolicy })}
+            />
+          </LibraryModalField>
+        </View>
+
+        <LibraryModalDivider />
+
+        <LibraryModalToggleRow
+          label={tr("routines.enabledOnSchedule")}
+          description={tr("routines.enabledOnScheduleHint")}
+          value={routineDraft().enabled}
+          accessibilityLabel="routine-draft-enabled"
+          onChange={enabled => updateRoutineDraft({ enabled })}
+        />
       </View>
     </ModalDialog>
   );
@@ -1392,22 +1371,17 @@ export function AssistantRoutinesSection(props: {
       accessibilityLabel="assistant-routines-section"
       trailing={
         <>
-          <IconButton
-            icon="refresh"
-            size="sm"
+          <LibraryRefreshButton
             tooltip={tr("routines.refreshTooltip")}
             accessibilityLabel="assistant-routines-refresh"
             disabled={routinesBusy()}
-            style={compactLayout() ? { width: layout.touchTarget, height: layout.touchTarget } : undefined}
             onPress={() => void reload()}
           />
-          <Button
+          <LibraryActionButton
             label={tr("routines.newRoutine")}
             variant="secondary"
-            size="sm"
             leadingIcon="plus"
             accessibilityLabel="assistant-routines-new"
-            style={compactLayout() ? { minHeight: layout.touchTarget } : undefined}
             disabled={routinesBusy() || (routines().length === 0 && Boolean(routinesError()))}
             onPress={start}
           />
@@ -1475,34 +1449,20 @@ export function RoutinesScene(props: { embedded?: boolean }) {
       <If when={routinesBusy()}>
         <Spinner size={14} />
       </If>
-      <IconButton
-        icon="refresh"
-        size="md"
+      <LibraryRefreshButton
         accessibilityLabel="routines-refresh"
         tooltip={tr("routines.refreshTooltip")}
         disabled={routinesBusy()}
-        style={
-          compactLayout()
-            ? {
-                width: layout.touchTarget,
-                height: layout.touchTarget,
-                minWidth: layout.touchTarget,
-                minHeight: layout.touchTarget,
-              }
-            : undefined
-        }
         onPress={() => void loadRoutines()}
       />
     </View>
   );
   const newButton = () => (
-    <Button
+    <LibraryActionButton
       label={tr("routines.newRoutine")}
       variant="primary"
-      size="md"
       leadingIcon="plus"
       accessibilityLabel="routines-new"
-      style={compactLayout() ? { height: layout.touchTarget, minHeight: layout.touchTarget } : undefined}
       onPress={() => openCreateRoutineDraft()}
     />
   );
@@ -1511,18 +1471,19 @@ export function RoutinesScene(props: { embedded?: boolean }) {
       <SegmentedTabs size="sm" options={filterTabOptions()} value={routineFilter()} onChange={next => routineFilter.set(next)} />
     </If>
   );
+  const showSearch = () => routines().length > 4 || routineQuery().trim().length > 0;
   const searchField = () => (
-    <If when={routines().length > 4 || routineQuery().trim().length > 0}>
+    <If when={showSearch()}>
       <SearchInput
-        size={compactLayout() ? "lg" : "md"}
+        size="sm"
+        pill={false}
         value={routineQuery()}
         placeholder={tr("routines.polish.searchPlaceholder")}
         accessibilityLabel="routines-search-input"
         style={{
           flex: 1,
-          minWidth: compactLayout() ? 140 : 160,
-          maxWidth: studioCompact() ? undefined : 240,
-          ...(compactLayout() ? { height: layout.touchTarget, minHeight: layout.touchTarget } : {}),
+          minWidth: 0,
+          ...(libraryTouchStyle() ?? {}),
         }}
         onChange={value => routineQuery.set(value)}
       />
@@ -1565,21 +1526,23 @@ export function RoutinesScene(props: { embedded?: boolean }) {
             />
           }
         >
-          <LibraryToolbar
-            accessibilityLabel="routines-toolbar"
-            leading={
-              <>
-                {filterTabs()}
+          <>
+            <LibraryToolbar
+              accessibilityLabel="routines-toolbar"
+              leading={filterTabs()}
+              primary={
+                <>
+                  {refreshControls()}
+                  {newButton()}
+                </>
+              }
+            />
+            <If when={showSearch()}>
+              <LibraryFilterBar accessibilityLabel="routines-filter-bar">
                 {searchField()}
-              </>
-            }
-            primary={
-              <>
-                {refreshControls()}
-                {newButton()}
-              </>
-            }
-          />
+              </LibraryFilterBar>
+            </If>
+          </>
         </If>
         <RoutinesBody embedded={props.embedded} />
       </Scroll>

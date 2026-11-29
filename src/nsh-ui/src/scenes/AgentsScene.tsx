@@ -1,4 +1,4 @@
-import { computed, effect, lifecycle, Scroll, signal, Text, untracked, View, type ViewRef } from "nsh";
+import { computed, effect, lifecycle, Scroll, signal, Text, untracked, View } from "nsh";
 import {
   agentKindFilter,
   agentInspectorScopeCurrent,
@@ -10,7 +10,6 @@ import {
   agentsNotice,
   allCatalogAgents,
   availableModes,
-  availableSubagents,
   builderDraft,
   POOL_TOKEN_PREFIX,
   parentSubagents,
@@ -35,7 +34,6 @@ import {
   builderOpen,
   builderSaving,
   closeBuilder,
-  confirmDeleteAgentUid,
   deleteCatalogAgent,
   effectiveToolCountForAgent,
   filteredAgents,
@@ -46,7 +44,6 @@ import {
   loadAgentsCatalog,
   openAgentInspector,
   openCreateBotBuilder,
-  pendingDeleteAgent,
   reloadAgentsCatalog,
   resetProfileConfig,
   saveBuilderBot,
@@ -68,24 +65,32 @@ import { ensurePools, pools } from "../poolStore";
 import { activeWorkspace, activeWorkspaceId, deviceContext } from "../state";
 import {
   compactLayout,
-  fontMono,
   layout,
   palette,
-  radii,
   space,
   textLineHeight,
   textSize,
   textStyle,
 } from "../theme";
-import { LibraryToolbar, libraryBodyStyle } from "./LibraryChrome";
+import {
+  LibraryActionButton,
+  LibraryCard,
+  LibraryFilterBar,
+  LibraryModalDivider,
+  LibraryModalField,
+  LibraryModalToggleRow,
+  LibraryRefreshButton,
+  LibrarySectionCount,
+  LibraryToolbar,
+  libraryBodyStyle,
+  libraryTouchStyle,
+} from "./LibraryChrome";
 import { AgentSkillGroups } from "./AgentSkillGroups";
 import { AgentToolGroups } from "./AgentToolGroups";
-import { designTokens } from "../generated/designTokens";
-import { CatalogCard } from "../ui/CatalogCard";
 import { ChoiceCheckbox } from "../ui/ChoiceIndicator";
 import { Icon, type IconName } from "../ui/icons";
 import type { MessageKey } from "../locales/en-US";
-import { MOTION_DURATION, paintTransition, pressTransition, Spinner, tactileActiveStyle } from "../ui/motion";
+import { Spinner } from "../ui/motion";
 import {
   GalleryGrid,
   GallerySkeleton,
@@ -100,7 +105,6 @@ import {
   trackStudioWidth,
 } from "../ui/studio";
 import {
-  DropdownMenu,
   ModalDialog,
   SelectDropdown,
   type DropdownMenuItem,
@@ -109,16 +113,12 @@ import {
 import {
   Badge,
   Button,
-  ConfigRow,
-  ConfigSection,
   IconButton,
   InlineBanner,
   InlineConfirmBar,
   InputBox,
   SearchInput,
   SegmentedTabs,
-  ToggleSwitch,
-  focusRingStyle,
 } from "../ui/primitives";
 
 /** Strips simple inline Markdown emphasis (`**bold**`, `__bold__`, `` `code` ``) for plain-text summary lines. */
@@ -179,12 +179,7 @@ function builderTitle(): string {
 
 function builderSubtitle(): string | undefined {
   const draft = builderDraft();
-  if (draft.path) return draft.path;
-  if (draft.mode === "create") return tr("agents.createSubtitle");
-  if (draft.mode === "configure-profile") return tr("agents.configureProfileSubtitle");
-  if (draft.mode === "configure-subagent") return tr("agents.configureSubagentSubtitle");
-  if (draft.mode === "inspect-external") return tr("agents.inspectExternalSubtitle");
-  return undefined;
+  return draft.path || undefined;
 }
 
 function botSummaryLine(item: AgentCatalogItem): string {
@@ -213,7 +208,6 @@ function resetCatalogFilters(): void {
   agentSearchQuery.set("");
 }
 
-/** Kind and identity line under a card's name: "Built-in · Standard". */
 function cardMetaLine(item: AgentCatalogItem): string {
   return [cardBadgeLabel(item), distinctSubtitle(item)].filter(Boolean).join(" · ");
 }
@@ -243,12 +237,6 @@ function botMenuItems(item: AgentCatalogItem): DropdownMenuItem[] {
           onSelect: open,
         },
       ];
-  items.push({
-    id: "reload",
-    label: tr("agents.reloadCatalog"),
-    icon: "refresh",
-    onSelect: () => void reloadAgentsCatalog(),
-  });
   if (isCustomSource(item.source)) {
     items.push({
       id: "delete",
@@ -267,85 +255,81 @@ function botMenuItems(item: AgentCatalogItem): DropdownMenuItem[] {
   return items;
 }
 
-/** The card opens its details and keeps session and menu actions separate. */
+/** Unified LibraryCard for both primary agents and subagents. */
 function BotCard(props: { item: AgentCatalogItem }) {
   const unavailable = () => props.item.kind === "subagent" && !props.item.effectiveEnabled;
-  const metrics = designTokens.metrics.card;
   const description = () => plainDescriptionText(props.item.description) || tr("common.noDescription");
   return (
-    <CatalogCard label={props.item.name} description={description()} testID={`agent-configure-${props.item.id}`}
+    <LibraryCard
+      label={props.item.name}
+      description={description()}
+      testID={`agent-configure-${props.item.id}`}
       onOpen={() => void openAgentInspector(props.item)}
       actions={
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: metrics.footerGap, minWidth: 0 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm, minWidth: 0 }}>
           <If when={props.item.kind === "mode"} else={<View style={{ flex: 1 }} />}>
-            <Button label={tr("agents.startThread")} variant="secondary" size="sm" leadingIcon="chat"
+            <Button
+              label={tr("agents.startThread")}
+              variant="secondary"
+              size="xs"
+              pill={false}
+              leadingIcon="chat"
               accessibilityLabel={`agent-start-thread-${props.item.id}`}
-              style={compactLayout() ? { height: layout.touchTarget, minHeight: layout.touchTarget } : undefined}
-              onPress={() => startThreadWithMode(props.item.id)} />
+              style={libraryTouchStyle()}
+              onPress={() => startThreadWithMode(props.item.id)}
+            />
           </If>
-          <MoreMenu accessibilityLabel={`agent-actions-${props.item.id}`}
-            tooltip={tr("agents.botActions")} items={botMenuItems(props.item)} />
+          <MoreMenu
+            size="xs"
+            accessibilityLabel={`agent-actions-${props.item.id}`}
+            tooltip={tr("agents.botActions")}
+            items={botMenuItems(props.item)}
+          />
         </View>
-      }>
-      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: metrics.headerGap, minWidth: 0 }}>
-        <Icon name={props.item.kind === "subagent" ? "sparkles" : "bot"} size={16} color={palette().textSecondary} />
-        <View style={{ flex: 1, minWidth: 0, gap: metrics.titleGap }}>
-          <Text style={{ ...textStyle("cardTitle"), numberOfLines: 1, textOverflow: "ellipsis" }}>{props.item.name}</Text>
-          <Text style={{ ...textStyle("caption"), numberOfLines: 1, textOverflow: "ellipsis" }}>{cardMetaLine(props.item)}</Text>
+      }
+    >
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space.sm, minWidth: 0 }}>
+        <View style={{ height: textLineHeight(14, 1.35), justifyContent: "center", flexShrink: 0 }}>
+          <Icon name={props.item.kind === "subagent" ? "sparkles" : "bot"} size={16} color={palette().textSecondary} />
         </View>
-        <If when={unavailable()}>
-          <Text style={textStyle("caption")}>{tr("common.disabled")}</Text>
-        </If>
+        <View style={{ flex: 1, minWidth: 0, gap: space.hair }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minWidth: 0 }}>
+            <Text
+              style={{
+                flexShrink: 1,
+                minWidth: 0,
+                color: palette().text,
+                fontSize: textSize(14),
+                fontWeight: "600",
+                lineHeight: textLineHeight(14, 1.35),
+                numberOfLines: 1,
+                textOverflow: "ellipsis",
+              }}
+            >
+              {props.item.name}
+            </Text>
+            <If when={unavailable()}>
+              <Text style={textStyle("caption", { color: palette().textMuted })}>{tr("common.disabled")}</Text>
+            </If>
+          </View>
+          <Text style={{ ...textStyle("caption"), numberOfLines: 1, textOverflow: "ellipsis" }}>
+            {cardMetaLine(props.item)}
+          </Text>
+        </View>
       </View>
-      <Text style={{ ...textStyle("smallBody", { color: palette().textSecondary }), numberOfLines: 2, textOverflow: "ellipsis" }}>
+      <Text
+        style={{
+          ...textStyle("smallBody", { color: palette().textSecondary }),
+          numberOfLines: 2,
+          textOverflow: "ellipsis",
+        }}
+      >
         {description()}
       </Text>
       <Text style={{ ...textStyle("caption", { tabular: true }), numberOfLines: 1, textOverflow: "ellipsis" }}>
         {botSummaryLine(props.item)}
       </Text>
-    </CatalogCard>
-  );
-}
-
-/** A quiet filter control: an icon that opens a menu of choices and tints while one is applied. */
-function FilterMenu<T extends string>(props: {
-  value: T;
-  defaultValue: T;
-  options: ReadonlyArray<SelectDropdownOption<T>>;
-  accessibilityLabel: string;
-  tooltip: string;
-  onChange: (value: T) => void;
-}) {
-  const open = signal(false);
-  const anchor = signal<ViewRef | null>(null);
-  return (
-    <View ref={el => anchor.set(el)} style={{ flexShrink: 0 }}>
-      <IconButton
-        icon="filter"
-        size="md"
-        active={open() || props.value !== props.defaultValue}
-        tooltip={props.tooltip}
-        accessibilityLabel={props.accessibilityLabel}
-        style={compactLayout() ? { width: layout.touchTarget, height: layout.touchTarget } : undefined}
-        onPress={() => open.update(value => !value)}
-      />
-      <If when={open()}>
-        <DropdownMenu
-          open={true}
-          anchor={anchor()}
-          align="end"
-          minWidth={180}
-          items={props.options.map(option => ({
-            id: option.value,
-            label: option.label,
-            active: option.value === props.value,
-            accessibilityLabel: option.accessibilityLabel,
-            onSelect: () => props.onChange(option.value),
-          }))}
-          onClose={() => open.set(false)}
-        />
-      </If>
-    </View>
+    </LibraryCard>
   );
 }
 
@@ -353,21 +337,20 @@ type AgentCapability = "tools" | "skills" | "subagents";
 
 const capabilityCopy = {
   tools: {
-    title: "agents.toolsTitle", description: "agents.toolPermissionsSubtitle", edit: "agents.toolsDraftHint",
+    title: "agents.toolsTitle", description: "agents.toolPermissionsSubtitle",
     discard: "agents.toolsDiscardConfirm", icon: "wrench", id: "profile",
   },
   skills: {
-    title: "agents.modeSkillsTitle", description: "agents.modeSkillsHint", edit: "agents.modeSkillsDraftHint",
+    title: "agents.modeSkillsTitle", description: "agents.modeSkillsHint",
     discard: "agents.modeSkillsDiscardConfirm", icon: "sparkles", id: "mode-skills",
   },
   subagents: {
-    title: "agents.parentSubagentsTitle", description: "agents.parentSubagentsHint", edit: "agents.subagentsDraftHint",
+    title: "agents.parentSubagentsTitle", description: "agents.parentSubagentsHint",
     discard: "agents.subagentsDiscardConfirm", icon: "bot", id: "mode-subagents",
   },
 } as const satisfies Record<AgentCapability, {
   title: MessageKey;
   description: MessageKey;
-  edit: MessageKey;
   discard: MessageKey;
   icon: IconName;
   id: string;
@@ -408,29 +391,45 @@ function capabilityError(capability: AgentCapability): string | null {
 function AgentBuilderModal() {
   const capability = signal<AgentCapability | null>(null);
   const selectionDraft = signal<ReadonlyMap<string, boolean> | null>(null);
-  const confirmDiscard = signal(false);
+  const discardTarget = signal<"back" | "close" | null>(null);
   const inCapability = () => capability() !== null;
   const copy = () => capabilityCopy[capability() ?? "skills"];
-  const editing = () => selectionDraft() !== null;
   const saving = () => builderSaving() || modeSkillsSaving() || parentSubagentsSaving();
   const busy = () => saving() || capabilityLoading(capability() ?? "skills");
-  const canManage = () => {
-    const active = capability();
-    if (!active || busy() || isRemoteAgentWorkspace()) return false;
+  const canManageCapability = (active: AgentCapability | null) => {
+    if (!active || isRemoteAgentWorkspace()) return false;
     if (active === "tools") return !toolCatalogError() && selectableToolNames().length > 0;
     if (active === "skills") return modeSkills().some(skill => skill.globallyEnabled);
     return parentSubagents().some(agent => agent.source !== "external");
   };
+  const canManage = () => !busy() && canManageCapability(capability());
+  const editing = () => selectionDraft() !== null;
+  const hasUnsavedCapability = () => Boolean(selectionDraft()?.size);
+
   const leaveCapability = () => {
     selectionDraft.set(null);
-    confirmDiscard.set(false);
+    discardTarget.set(null);
     capability.set(null);
   };
-  const openCapability = (next: AgentCapability) => capability.set(next);
-  const cancelEdit = () => {
+  const openCapability = (next: AgentCapability) => {
+    discardTarget.set(null);
+    capability.set(next);
+    // Open directly into interactive checkboxes when writable (no useless intermediate read-only screen).
+    selectionDraft.set(canManageCapability(next) ? new Map() : null);
+  };
+  const backFromCapability = () => {
     if (saving()) return;
-    if (selectionDraft()?.size) confirmDiscard.set(true);
-    else selectionDraft.set(null);
+    if (hasUnsavedCapability()) discardTarget.set("back");
+    else leaveCapability();
+  };
+  const handleClose = () => {
+    if (saving()) return;
+    if (inCapability() && hasUnsavedCapability()) {
+      discardTarget.set("close");
+      return;
+    }
+    leaveCapability();
+    closeBuilder();
   };
   const stage = (keys: readonly string[], enabled: boolean) => {
     const active = capability();
@@ -450,337 +449,400 @@ function AgentBuilderModal() {
     if (!active || !draft?.size || busy() || !capabilityAvailable(active)) return;
     if (active === "subagents") {
       const remaining = await saveParentSubagentSelection(builderDraft().id, draft);
-      if (remaining && selectionDraft() === draft) selectionDraft.set(remaining.size ? remaining : null);
+      if (remaining && selectionDraft() === draft) {
+        selectionDraft.set(remaining.size ? remaining : new Map());
+      }
       return;
     }
     const saved = active === "skills"
       ? await saveModeSkillSelection(builderDraft().id, draft)
       : await saveProfileToolSelection(draft);
-    if (saved && selectionDraft() === draft) selectionDraft.set(null);
+    if (saved && selectionDraft() === draft) {
+      selectionDraft.set(new Map());
+    }
   };
   const subagentDefaults = () => parentSubagents()
     .filter(agent => agent.source !== "external" && agent.defaultEnabled !== undefined && agent.defaultEnabled !== agent.effectiveEnabled);
   const reset = async () => {
     const active = capability();
     if (!active || busy() || !capabilityAvailable(active) || isRemoteAgentWorkspace()) return;
-    if (active === "tools") await resetProfileConfig();
-    else if (active === "skills") await resetModeSkills(builderDraft().id);
-    else {
+    if (active === "tools") {
+      await resetProfileConfig();
+      if (capability() === active) selectionDraft.set(new Map());
+    } else if (active === "skills") {
+      await resetModeSkills(builderDraft().id);
+      if (capability() === active) selectionDraft.set(new Map());
+    } else {
       const changes = new Map(subagentDefaults().map(agent => [agent.id, agent.defaultEnabled === true]));
       const remaining = await saveParentSubagentSelection(builderDraft().id, changes);
-      if (remaining?.size && capability() === active) selectionDraft.set(remaining);
+      if (capability() === active) selectionDraft.set(remaining?.size ? remaining : new Map());
     }
   };
+
   effect(() => {
     const active = capability();
-    if (!builderOpen()) untracked(leaveCapability);
-    else if (!agentInspectorScopeCurrent()) untracked(() => { leaveCapability(); closeBuilder(); });
-    else if (active && !capabilityAvailable(active)) untracked(leaveCapability);
+    if (!builderOpen()) {
+      untracked(leaveCapability);
+    } else if (!agentInspectorScopeCurrent()) {
+      untracked(() => { leaveCapability(); closeBuilder(); });
+    } else if (active && !capabilityAvailable(active)) {
+      untracked(leaveCapability);
+    } else if (active && !capabilityLoading(active) && canManageCapability(active) && untracked(selectionDraft) === null) {
+      untracked(() => selectionDraft.set(new Map()));
+    }
   });
-  const handleClose = () => {
-    if (saving()) return;
+
+  const editableRootMode = () => {
+    const mode = builderDraft().mode;
+    return mode === "create" || mode === "edit-custom" || mode === "configure-subagent";
+  };
+
+  const hasFooter = () => {
+    if (inCapability()) return Boolean(discardTarget()) || editing();
+    return editableRootMode();
+  };
+
+  const submitCurrent = () => {
     if (inCapability()) {
-      if (editing()) cancelEdit();
-      else leaveCapability();
+      if (hasUnsavedCapability() && !busy()) void save();
       return;
     }
-    closeBuilder();
+    const mode = builderDraft().mode;
+    if ((mode === "create" || mode === "edit-custom") && !builderSaving() && !builderLoading()) {
+      void saveBuilderBot();
+    } else if (mode === "configure-subagent" && !builderSaving()) {
+      void saveSubagentRuntimeConfig();
+    }
   };
+
+  const showScopeSwitcher = () =>
+    builderDraft().mode === "create" && builderDraft().kind === "subagent" && Boolean(activeWorkspaceId());
 
   return (
     <ModalDialog
       open={builderOpen()}
       title={inCapability() ? tr(copy().title) : builderTitle()}
-      subtitle={inCapability() ? tr(editing() ? copy().edit : copy().description) : builderSubtitle()}
+      subtitle={inCapability() ? undefined : builderSubtitle()}
+      leading={
+        inCapability() ? (
+          <IconButton
+            icon="arrow-left"
+            size="sm"
+            disabled={saving()}
+            tooltip={tr("common.back")}
+            accessibilityLabel={`${copy().id}-back`}
+            style={libraryTouchStyle(true)}
+            onPress={backFromCapability}
+          />
+        ) : undefined
+      }
       size="lg"
-      keepOpenOnBackdrop={inCapability()}
+      keepOpenOnBackdrop={inCapability() && hasUnsavedCapability()}
       accessibilityLabel="agent-builder-dialog"
       onClose={handleClose}
-      footer={<If when={inCapability()} else={
-        <View style={{ flex: 1, flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-          <View style={{ flex: 1, minWidth: 8 }} />
-
-          <If when={builderDraft().mode === "create" || builderDraft().mode === "edit-custom"}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 }}>
-              <Button
-                label={tr("common.cancel")}
-                variant="secondary"
-                size="md"
-                accessibilityLabel="agent-builder-close"
-                onPress={handleClose}
-              />
-              <Button
-                label={
-                  builderSaving()
-                    ? tr("common.saving")
-                    : builderDraft().mode === "create"
-                      ? tr("agents.createBot")
-                      : tr("common.saveChanges")
-                }
-                variant="primary"
-                size="md"
-                loading={builderSaving()}
-                disabled={builderSaving() || builderLoading()}
-                accessibilityLabel="builder-save"
-                onPress={() => void saveBuilderBot()}
-              />
-            </View>
-          </If>
-
-          <If when={builderDraft().mode === "configure-profile"}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 }}>
-              <Button
-                label={tr("common.close")}
-                variant="secondary"
-                size="md"
-                accessibilityLabel="agent-builder-close"
-                onPress={handleClose}
-              />
-            </View>
-          </If>
-
-          <If when={builderDraft().mode === "configure-subagent"}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 }}>
-              <Button
-                label={tr("common.close")}
-                variant="secondary"
-                size="md"
-                accessibilityLabel="agent-builder-close"
-                onPress={handleClose}
-              />
-              <Button
-                label={builderSaving() ? tr("common.saving") : tr("agents.saveSubagentConfig")}
-                variant="primary"
-                size="md"
-                loading={builderSaving()}
-                disabled={builderSaving()}
-                accessibilityLabel="subagent-config-save"
-                onPress={() => void saveSubagentRuntimeConfig()}
-              />
-            </View>
-          </If>
-
-          <If when={builderDraft().mode === "inspect-external"}>
-            <Button
-              label={tr("common.close")}
-              variant="secondary"
-              size="md"
-              accessibilityLabel="agent-builder-close"
-              onPress={handleClose}
-            />
-          </If>
-        </View>
-      }>
-        <If when={confirmDiscard()} else={
-          <View style={{ flex: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
-            <If when={editing()} else={
-              <>
-                <Button label={tr("common.resetDefaults")} variant="secondary" size="md" accessibilityLabel={`${copy().id}-reset`}
-                  disabled={busy() || isRemoteAgentWorkspace() ||
-                    (capability() === "tools" && Boolean(toolCatalogError())) ||
-                    (capability() === "subagents" && subagentDefaults().length === 0)}
-                  onPress={() => void reset()} />
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
-                  <Button label={tr("common.back")} variant="secondary" size="md" accessibilityLabel={`${copy().id}-back`}
-                    disabled={saving()} onPress={handleClose} />
-                  <Button label={tr("common.manage")} variant="primary" size="md" accessibilityLabel={`${copy().id}-manage`}
-                    disabled={!canManage()} onPress={() => selectionDraft.set(new Map())} />
-                </View>
-              </>
-            }>
-              <View style={{ flex: 1 }} />
-              <Button label={tr("common.cancel")} variant="secondary" size="md" accessibilityLabel={`${copy().id}-cancel`}
-                disabled={saving()} onPress={cancelEdit} />
-              <Button label={tr("common.saveChanges")} variant="primary" size="md" accessibilityLabel={`${copy().id}-save`}
-                loading={saving()} disabled={busy() || !selectionDraft()?.size} onPress={() => void save()} />
-            </If>
-          </View>
-        }>
-          <InlineConfirmBar message={tr(copy().discard)} danger
-            confirmLabel={tr("common.discardChanges")} cancelLabel={tr("common.cancel")}
-            onConfirm={() => { selectionDraft.set(null); confirmDiscard.set(false); }}
-            onCancel={() => confirmDiscard.set(false)} />
-        </If>
-      </If>}
-    >
-      <If when={inCapability()} else={<View style={{ gap: space.lg }}>
-        <If when={builderLoading()}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-            <Spinner size={14} />
-            <Text
-              style={{
-                color: palette().textMuted,
-                fontSize: textSize(12),
-                lineHeight: textLineHeight(12, 1.4),
-              }}
-            >
-              {tr("agents.loadingDefinition")}
-            </Text>
-          </View>
-        </If>
-
-        <If when={builderError() ?? ""}>
-          {err => <InlineBanner tone="danger" message={localizeHostError(err())} />}
-        </If>
-
-        <If when={builderDraft().mode === "create" || builderDraft().mode === "edit-custom"}>
-          <View style={{ gap: space.lg }}>
-            <If when={builderDraft().mode === "create"}>
-              <ConfigSection title={tr("agents.identityScope")} flush controlWidth={240}>
-                <ConfigRow
-                  label={tr("agents.botKind")}
-                  description={tr("agents.botKindHint")}
-                >
-                  <SegmentedTabs
-                    size="sm"
-                    options={[
-                      { value: "mode", label: tr("agents.primaryAgent"), accessibilityLabel: "builder-kind-mode" },
-                      { value: "subagent", label: tr("agents.subagent"), accessibilityLabel: "builder-kind-subagent" },
-                    ]}
-                    value={builderDraft().kind}
-                    onChange={next => {
-                      updateBuilderDraft({
-                        kind: next,
-                        readonly: next === "subagent",
-                        level: next === "mode" ? "user" : builderDraft().level,
-                      });
-                    }}
-                  />
-                </ConfigRow>
-
-                <ConfigRow
-                  label={tr("agents.scope")}
-                  description={
-                    builderDraft().kind === "mode"
-                      ? tr("agents.scopePrimaryHint")
-                      : tr("agents.scopeSubagentHint")
-                  }
-                >
-                  <SegmentedTabs
-                    size="sm"
-                    options={
-                      builderDraft().kind === "subagent" && Boolean(activeWorkspaceId())
-                        ? [
-                            { value: "user", label: tr("common.user"), accessibilityLabel: "builder-level-user" },
-                            { value: "project", label: tr("common.project"), accessibilityLabel: "builder-level-project" },
-                          ]
-                        : [
-                            { value: "user", label: tr("common.user"), accessibilityLabel: "builder-level-user" },
-                          ]
-                    }
-                    value={builderDraft().level}
-                    onChange={next => updateBuilderDraft({ level: next })}
-                  />
-                </ConfigRow>
-
-                <View style={{ paddingHorizontal: 16, paddingVertical: 14 }}>
-                  <InputBox
-                    label={tr("agents.botId")}
-                    hint={tr("agents.botIdHint")}
-                    size="md"
-                    monospace
-                    value={builderDraft().id}
-                    placeholder={tr("agents.botIdPlaceholder")}
-                    accessibilityLabel="builder-id-input"
-                    onChange={id => updateBuilderDraft({ id })}
-                  />
-                </View>
-              </ConfigSection>
-            </If>
-
-            <ConfigSection title={tr("agents.profilePrompt")}>
-              <View style={{ gap: 12 }}>
-                <InputBox
-                  label={tr("common.name")}
+      onSubmit={editableRootMode() || inCapability() ? submitCurrent : undefined}
+      footer={
+        hasFooter() ? (
+          <If
+            when={inCapability()}
+            else={
+              <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+                <Button
+                  label={tr("common.cancel")}
+                  variant="ghost"
                   size="md"
-                  value={builderDraft().name}
-                  placeholder={tr("agents.displayNamePlaceholder")}
-                  accessibilityLabel="builder-name-input"
-                  onChange={name => updateBuilderDraft({ name })}
+                  accessibilityLabel="agent-builder-close"
+                  onPress={handleClose}
                 />
-                <InputBox
-                  label={tr("common.description")}
-                  size="md"
-                  value={builderDraft().description}
-                  placeholder={tr("agents.descriptionPlaceholder")}
-                  accessibilityLabel="builder-description-input"
-                  onChange={description => updateBuilderDraft({ description })}
-                />
-                <InputBox
-                  label={tr("agents.model")}
-                  hint={tr("agents.modelHint")}
-                  size="md"
-                  monospace
-                  value={builderDraft().model}
-                  placeholder={tr("agents.modelPlaceholder")}
-                  accessibilityLabel="builder-model-input"
-                  onChange={model => updateBuilderDraft({ model })}
-                />
-                <InputBox
-                  label={tr("agents.systemPrompt")}
-                  multiline
-                  minHeight={96}
-                  monospace
-                  value={builderDraft().prompt}
-                  placeholder={tr("agents.systemPromptPlaceholder")}
-                  accessibilityLabel="builder-prompt-input"
-                  onChange={prompt => updateBuilderDraft({ prompt })}
-                />
-              </View>
-            </ConfigSection>
-
-            <ConfigSection title={tr("agents.safetyToolAccess")} flush controlWidth={240}>
-              <ConfigRow
-                label={tr("agents.readonlyTools")}
-                description={tr("agents.readonlyToolsHint")}
-                divider={false}
-              >
-                <ToggleSwitch
-                  value={builderDraft().readonly}
-                  accessibilityLabel="builder-readonly-toggle"
-                  onChange={next => updateBuilderDraft({ readonly: next })}
-                />
-              </ConfigRow>
-            </ConfigSection>
-
-            <AgentCapabilityCards onOpen={openCapability} />
-            <AgentToolGroups tools={builderDraft().tools} editing
-              disabled={builderSaving() || builderLoading() || agentsLoading() || Boolean(toolCatalogError())}
-              onChange={(names, enabled) => updateBuilderDraft({ tools: setToolSelection(builderDraft().tools, names, enabled) })} />
-
-            <If when={builderDraft().mode === "edit-custom" && builderDraft().kind === "subagent"}>
-              <ConfigSection
-                title={tr("agents.runtimeOverride")}
-                subtitle={tr("agents.runtimeOverrideHint")}
-                flush
-                controlWidth={220}
-                extra={
+                <If when={builderDraft().mode === "create" || builderDraft().mode === "edit-custom"}>
                   <Button
-                    label={builderSaving() ? tr("common.updating") : tr("agents.saveSubagentConfig")}
-                    variant="secondary"
-                    size="sm"
+                    label={
+                      builderSaving()
+                        ? tr("common.saving")
+                        : builderDraft().mode === "create"
+                          ? tr("agents.createBot")
+                          : tr("common.saveChanges")
+                    }
+                    variant="primary"
+                    size="md"
+                    pill={false}
+                    loading={builderSaving()}
+                    disabled={builderSaving() || builderLoading()}
+                    accessibilityLabel="builder-save"
+                    onPress={() => void saveBuilderBot()}
+                  />
+                </If>
+                <If when={builderDraft().mode === "configure-subagent"}>
+                  <Button
+                    label={builderSaving() ? tr("common.saving") : tr("agents.saveSubagentConfig")}
+                    variant="primary"
+                    size="md"
+                    pill={false}
+                    loading={builderSaving()}
                     disabled={builderSaving()}
                     accessibilityLabel="subagent-config-save"
                     onPress={() => void saveSubagentRuntimeConfig()}
                   />
-                }
-              >
-                <ConfigRow
-                  label={tr("agents.enabledForParent")}
-                  description={tr("agents.enabledForParentHint")}
-                >
-                  <ToggleSwitch
-                    value={builderDraft().enabled}
-                    accessibilityLabel="subagent-enabled-toggle"
-                    onChange={next => updateBuilderDraft({ enabled: next })}
+                </If>
+              </View>
+            }
+          >
+            <If
+              when={Boolean(discardTarget())}
+              else={
+                <View style={{ flex: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
+                  <Button
+                    label={tr("common.resetDefaults")}
+                    variant="ghost"
+                    size="md"
+                    accessibilityLabel={`${copy().id}-reset`}
+                    disabled={
+                      busy() ||
+                      isRemoteAgentWorkspace() ||
+                      (capability() === "tools" && Boolean(toolCatalogError())) ||
+                      (capability() === "subagents" && subagentDefaults().length === 0)
+                    }
+                    onPress={() => void reset()}
                   />
-                </ConfigRow>
-                <ConfigRow
-                  label={tr("agents.parentAgentMode")}
-                  description={tr("agents.parentAgentModeHint")}
-                  controlAlign="stretch"
-                  divider={false}
-                >
+                  <Button
+                    label={tr("common.saveChanges")}
+                    variant="primary"
+                    size="md"
+                    pill={false}
+                    accessibilityLabel={`${copy().id}-save`}
+                    loading={saving()}
+                    disabled={busy() || !hasUnsavedCapability()}
+                    onPress={() => void save()}
+                  />
+                </View>
+              }
+            >
+              <InlineConfirmBar
+                message={tr(copy().discard)}
+                danger
+                confirmLabel={tr("common.discardChanges")}
+                cancelLabel={tr("common.cancel")}
+                onConfirm={() => {
+                  const target = discardTarget();
+                  leaveCapability();
+                  if (target === "close") closeBuilder();
+                }}
+                onCancel={() => discardTarget.set(null)}
+              />
+            </If>
+          </If>
+        ) : undefined
+      }
+    >
+      <If
+        when={inCapability()}
+        else={
+          <View style={{ gap: space.lg }}>
+            <If when={builderLoading()}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+                <Spinner size={14} />
+                <Text style={textStyle("caption")}>{tr("agents.loadingDefinition")}</Text>
+              </View>
+            </If>
+
+            <If when={builderError() ?? ""}>
+              {err => <InlineBanner tone="danger" message={localizeHostError(err())} />}
+            </If>
+
+            {/* Create / Edit Custom Agent — flat, clean fields without nested bordered cards */}
+            <If when={builderDraft().mode === "create" || builderDraft().mode === "edit-custom"}>
+              <View style={{ gap: space.lg }}>
+                <If when={builderDraft().mode === "create"}>
+                  <View style={{ gap: space.md }}>
+                    <LibraryModalField label={tr("agents.botKind")}>
+                      <SegmentedTabs
+                        size="md"
+                        fill
+                        options={[
+                          { value: "mode", label: tr("agents.primaryAgent"), accessibilityLabel: "builder-kind-mode" },
+                          { value: "subagent", label: tr("agents.subagent"), accessibilityLabel: "builder-kind-subagent" },
+                        ]}
+                        value={builderDraft().kind}
+                        onChange={next => {
+                          updateBuilderDraft({
+                            kind: next,
+                            readonly: next === "subagent",
+                            level: next === "mode" ? "user" : builderDraft().level,
+                          });
+                        }}
+                      />
+                    </LibraryModalField>
+
+                    <If when={showScopeSwitcher()}>
+                      <LibraryModalField label={tr("agents.scope")}>
+                        <SegmentedTabs
+                          size="md"
+                          fill
+                          options={[
+                            { value: "user", label: tr("common.user"), accessibilityLabel: "builder-level-user" },
+                            { value: "project", label: tr("common.project"), accessibilityLabel: "builder-level-project" },
+                          ]}
+                          value={builderDraft().level}
+                          onChange={next => updateBuilderDraft({ level: next })}
+                        />
+                      </LibraryModalField>
+                    </If>
+
+                    <LibraryModalField label={tr("agents.botId")} hint={tr("agents.botIdHint")}>
+                      <InputBox
+                        size="md"
+                        variant="soft"
+                        value={builderDraft().id}
+                        placeholder={tr("agents.botIdPlaceholder")}
+                        accessibilityLabel="builder-id-input"
+                        onChange={id => updateBuilderDraft({ id })}
+                      />
+                    </LibraryModalField>
+                  </View>
+                  <LibraryModalDivider />
+                </If>
+
+                <View style={{ gap: space.md }}>
+                  <LibraryModalField label={tr("common.name")}>
+                    <InputBox
+                      size="md"
+                      variant="soft"
+                      value={builderDraft().name}
+                      placeholder={tr("agents.displayNamePlaceholder")}
+                      accessibilityLabel="builder-name-input"
+                      onChange={name => updateBuilderDraft({ name })}
+                    />
+                  </LibraryModalField>
+                  <LibraryModalField label={tr("common.description")}>
+                    <InputBox
+                      size="md"
+                      variant="soft"
+                      value={builderDraft().description}
+                      placeholder={tr("agents.descriptionPlaceholder")}
+                      accessibilityLabel="builder-description-input"
+                      onChange={description => updateBuilderDraft({ description })}
+                    />
+                  </LibraryModalField>
+                  <LibraryModalField label={tr("agents.model")} hint={tr("agents.modelHint")}>
+                    <InputBox
+                      size="md"
+                      variant="soft"
+                      value={builderDraft().model}
+                      placeholder={tr("agents.modelPlaceholder")}
+                      accessibilityLabel="builder-model-input"
+                      onChange={model => updateBuilderDraft({ model })}
+                    />
+                  </LibraryModalField>
+                  <LibraryModalField label={tr("agents.systemPrompt")}>
+                    <InputBox
+                      variant="soft"
+                      multiline
+                      minHeight={96}
+                      value={builderDraft().prompt}
+                      placeholder={tr("agents.systemPromptPlaceholder")}
+                      accessibilityLabel="builder-prompt-input"
+                      onChange={prompt => updateBuilderDraft({ prompt })}
+                    />
+                  </LibraryModalField>
+                </View>
+
+                <LibraryModalDivider />
+
+                <LibraryModalToggleRow
+                  label={tr("agents.readonlyTools")}
+                  description={tr("agents.readonlyToolsHint")}
+                  value={builderDraft().readonly}
+                  accessibilityLabel="builder-readonly-toggle"
+                  onChange={next => updateBuilderDraft({ readonly: next })}
+                />
+
+                <AgentCapabilityCards onOpen={openCapability} />
+
+                <LibraryModalDivider />
+
+                <AgentToolGroups
+                  tools={builderDraft().tools}
+                  editing
+                  disabled={builderSaving() || builderLoading() || agentsLoading() || Boolean(toolCatalogError())}
+                  onChange={(names, enabled) => updateBuilderDraft({ tools: setToolSelection(builderDraft().tools, names, enabled) })}
+                />
+
+                <If when={builderDraft().mode === "edit-custom" && builderDraft().kind === "subagent"}>
+                  <LibraryModalDivider />
+                  <View style={{ gap: space.md }}>
+                    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
+                      <Text style={{ ...textStyle("label"), fontWeight: "600", color: palette().textSecondary }}>
+                        {tr("agents.runtimeOverride")}
+                      </Text>
+                      <Button
+                        label={builderSaving() ? tr("common.updating") : tr("agents.saveSubagentConfig")}
+                        variant="secondary"
+                        size="xs"
+                        pill={false}
+                        disabled={builderSaving()}
+                        accessibilityLabel="subagent-config-save"
+                        onPress={() => void saveSubagentRuntimeConfig()}
+                      />
+                    </View>
+                    <LibraryModalToggleRow
+                      label={tr("agents.enabledForParent")}
+                      description={tr("agents.enabledForParentHint")}
+                      value={builderDraft().enabled}
+                      accessibilityLabel="subagent-enabled-toggle"
+                      onChange={next => updateBuilderDraft({ enabled: next })}
+                    />
+                    <LibraryModalField label={tr("agents.parentAgentMode")}>
+                      <SelectDropdown
+                        size="md"
+                        fullWidth
+                        options={availableModes().map(mode => ({
+                          value: mode.id,
+                          label: mode.name,
+                          accessibilityLabel: `subagent-parent-${mode.id}`,
+                        }))}
+                        value={builderDraft().parentChosen ? builderDraft().parentAgentType : null}
+                        placeholder={tr("agents.chooseParent")}
+                        accessibilityLabel="subagent-parent-select"
+                        onChange={next => updateBuilderDraft({ parentAgentType: next, parentChosen: true })}
+                      />
+                    </LibraryModalField>
+                  </View>
+                </If>
+              </View>
+            </If>
+
+            {/* Built-in Profile Overview — crisp summary + direct-entry capability cards */}
+            <If when={builderDraft().mode === "configure-profile"}>
+              <View style={{ gap: space.lg }}>
+                <View style={{ gap: space.xs }}>
+                  <Text style={textStyle("smallBody", { color: palette().textSecondary })}>
+                    {builderDraft().description || tr("agents.builtinProfileDesc")}
+                  </Text>
+                  <Text style={textStyle("caption", { color: palette().textMuted })}>
+                    {[
+                      tr("common.builtin"),
+                      builderDraft().readonly ? tr("common.readonly") : tr("common.readWrite"),
+                      builderDraft().id,
+                    ].join(" · ")}
+                  </Text>
+                </View>
+
+                <AgentCapabilityCards onOpen={openCapability} />
+              </View>
+            </If>
+
+            {/* Built-in Subagent Config — flat clean form */}
+            <If when={builderDraft().mode === "configure-subagent"}>
+              <View style={{ gap: space.lg }}>
+                <LibraryModalToggleRow
+                  label={tr("agents.enabledForParent")}
+                  description={builderDraft().description || tr("agents.builtinSubagentDesc")}
+                  value={builderDraft().enabled}
+                  accessibilityLabel="subagent-enabled-toggle"
+                  onChange={next => updateBuilderDraft({ enabled: next })}
+                />
+
+                <LibraryModalField label={tr("agents.parentAgentMode")}>
                   <SelectDropdown
                     size="md"
                     fullWidth
@@ -794,131 +856,61 @@ function AgentBuilderModal() {
                     accessibilityLabel="subagent-parent-select"
                     onChange={next => updateBuilderDraft({ parentAgentType: next, parentChosen: true })}
                   />
-                </ConfigRow>
-              </ConfigSection>
+                </LibraryModalField>
+
+                <LibraryModalField label={tr("agents.modelOverride")}>
+                  <SelectDropdown
+                    size="md"
+                    fullWidth
+                    searchable
+                    options={subagentModelOptions(true)}
+                    value={builderDraft().model}
+                    accessibilityLabel="subagent-model-select"
+                    onChange={model => updateBuilderDraft({ model })}
+                  />
+                </LibraryModalField>
+
+                <LibraryModalDivider />
+
+                <LibraryModalField
+                  label={tr("agents.defaultToolsTitle", { count: formatCount(builderDraft().tools.length) })}
+                >
+                  <ToolListText empty={tr("agents.noDefaultTools")} />
+                </LibraryModalField>
+              </View>
+            </If>
+
+            {/* External / Read-only Agent Inspector */}
+            <If when={builderDraft().mode === "inspect-external"}>
+              <View style={{ gap: space.md }}>
+                <View style={{ gap: space.xs }}>
+                  <Text style={textStyle("smallBody", { color: palette().textSecondary })}>
+                    {builderDraft().description || tr("agents.externalAgentDesc")}
+                  </Text>
+                  <Text style={textStyle("caption", { color: palette().textMuted })}>
+                    {`${sourceLabel(builderDraft().source)} · ${tr("agents.readonlyNotice")}`}
+                  </Text>
+                </View>
+                <LibraryModalDivider />
+                <LibraryModalField label={tr("agents.toolsTitle")}>
+                  <ToolListText empty={tr("agents.noToolBindings")} />
+                </LibraryModalField>
+              </View>
             </If>
           </View>
-        </If>
-
-        <If when={builderDraft().mode === "configure-profile"}>
-          <View style={{ gap: 18 }}>
-            <ConfigSection title={tr("agents.builtinProfile")} flush controlWidth={220}>
-              <ConfigRow
-                label={builderDraft().name}
-                description={builderDraft().description || tr("agents.builtinProfileDesc")}
-              >
-                <Badge label={tr("common.builtin")} tone="neutral" />
-              </ConfigRow>
-              <ConfigRow
-                label={tr("agents.accessMode")}
-                description={tr("agents.profileIdLabel", { id: builderDraft().id })}
-                divider={false}
-              >
-                <Text
-                  style={{
-                    color: palette().textSecondary,
-                    fontSize: textSize(12),
-                    fontWeight: "500",
-                    lineHeight: textLineHeight(12, 1.38),
-                  }}
-                >
-                  {builderDraft().readonly ? tr("common.readonly") : tr("common.readWrite")}
-                </Text>
-              </ConfigRow>
-            </ConfigSection>
-
-            <AgentCapabilityCards onOpen={openCapability} />
-          </View>
-        </If>
-
-        <If when={builderDraft().mode === "configure-subagent"}>
-          <View style={{ gap: 18 }}>
-            <ConfigSection title={tr("agents.runtimeConfig")} flush controlWidth={220}>
-              <ConfigRow
-                label={tr("agents.enabledForParent")}
-                description={builderDraft().description || tr("agents.builtinSubagentDesc")}
-              >
-                <ToggleSwitch
-                  value={builderDraft().enabled}
-                  accessibilityLabel="subagent-enabled-toggle"
-                  onChange={next => updateBuilderDraft({ enabled: next })}
-                />
-              </ConfigRow>
-
-              <ConfigRow
-                label={tr("agents.parentAgentMode")}
-                description={tr("agents.targetPrimaryProfile")}
-                controlAlign="stretch"
-              >
-                <SelectDropdown
-                  size="md"
-                  fullWidth
-                  options={availableModes().map(mode => ({
-                    value: mode.id,
-                    label: mode.name,
-                    accessibilityLabel: `subagent-parent-${mode.id}`,
-                  }))}
-                  value={builderDraft().parentChosen ? builderDraft().parentAgentType : null}
-                  placeholder={tr("agents.chooseParent")}
-                  accessibilityLabel="subagent-parent-select"
-                  onChange={next => updateBuilderDraft({ parentAgentType: next, parentChosen: true })}
-                />
-              </ConfigRow>
-
-              <ConfigRow
-                label={tr("agents.modelOverride")}
-                description={tr("agents.modelSelectorHint")}
-                controlAlign="stretch"
-                divider={false}
-              >
-                <SelectDropdown
-                  size="md"
-                  fullWidth
-                  searchable
-                  options={subagentModelOptions(true)}
-                  value={builderDraft().model}
-                  accessibilityLabel="subagent-model-select"
-                  onChange={model => updateBuilderDraft({ model })}
-                />
-              </ConfigRow>
-            </ConfigSection>
-
-            <ConfigSection
-              title={tr("agents.defaultToolsTitle", { count: formatCount(builderDraft().tools.length) })}
-            >
-              <ToolListText empty={tr("agents.noDefaultTools")} />
-            </ConfigSection>
-          </View>
-        </If>
-
-        <If when={builderDraft().mode === "inspect-external"}>
-          <ConfigSection title={tr("agents.readonlyDetails")} flush controlWidth={220}>
-            <ConfigRow
-              label={builderDraft().name}
-              description={builderDraft().description || tr("agents.externalAgentDesc")}
-            >
-              <Badge label={sourceLabel(builderDraft().source)} tone="neutral" />
-            </ConfigRow>
-            <View style={{ paddingHorizontal: 16, paddingVertical: 14, gap: 10 }}>
-              <Text
-                style={{
-                  color: palette().textMuted,
-                  fontSize: textSize(12),
-                  lineHeight: textLineHeight(12, 1.45),
-                }}
-              >
-                {tr("agents.readonlyNotice")}
-              </Text>
-              <ToolListText empty={tr("agents.noToolBindings")} />
-            </View>
-          </ConfigSection>
-        </If>
-      </View>}>
+        }
+      >
         <If when={capability() === "tools"}>
           <View style={{ gap: space.md }}>
             <If when={builderError()}>{error => <InlineBanner tone="danger" message={localizeHostError(error())} />}</If>
-            <AgentToolGroups tools={builderDraft().tools} changes={selectionDraft() ?? undefined}
-              editing={editing()} disabled={busy()} onChange={stage} />
+            <AgentToolGroups
+              tools={builderDraft().tools}
+              changes={selectionDraft() ?? undefined}
+              editing={editing()}
+              disabled={busy()}
+              hideHeader
+              onChange={stage}
+            />
           </View>
         </If>
         <If when={capability() === "skills"}>
@@ -951,35 +943,58 @@ function ToolListText(props: { empty: string }) {
 
 function AgentCapabilityCards(props: { onOpen: (capability: AgentCapability) => void }) {
   const cards = computed(() => (["tools", "skills", "subagents"] as const).filter(capabilityAvailable));
-  // AgentDetailDialog switches to one column at a 460 px content width.
   const narrow = signal(compactLayout());
   return (
     <If when={cards().length > 0}>
-      <View role="group" style={{ display: "grid", minWidth: 0, gap: space.md,
-        gridTemplateColumns: narrow() ? "minmax(0, 1fr)" : "repeat(2, minmax(0, 1fr))" }}
-        onLayout={event => narrow.set(event.bounds.size.width <= 460)}>
+      <View
+        role="group"
+        style={{
+          display: "grid",
+          minWidth: 0,
+          gap: space.md,
+          gridTemplateColumns: narrow() ? "minmax(0, 1fr)" : "repeat(2, minmax(0, 1fr))",
+        }}
+        onLayout={event => narrow.set(event.bounds.size.width <= 460)}
+      >
         <Each of={cards()} key={card => card}>
           {(card, index) => {
             const copy = () => capabilityCopy[card()];
             const lastOddCard = () => !narrow() && cards().length % 2 === 1 && index() === cards().length - 1;
             return (
-                <CatalogCard label={tr(copy().title)} description={tr(copy().description)}
-                  style={{ minHeight: 112, gridColumn: lastOddCard() ? "1 / 3" : undefined }}
-                  testID={`agent-capability-${card()}`} onOpen={() => props.onOpen(card())}>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: designTokens.metrics.card.headerGap }}>
-                    <Icon name={copy().icon} size={16} color={palette().textSecondary} />
-                    <Text style={{ ...textStyle("cardTitle"), flex: 1, numberOfLines: 1, textOverflow: "ellipsis" }}>{tr(copy().title)}</Text>
-                    <If when={!capabilityLoading(card()) && !capabilityError(card())}>
-                      <Text style={textStyle("caption", { tabular: true })}>
-                        {formatCount(savedCapabilitySelection(card()).length)}/{formatCount(capabilityAvailableCount(card()))}
-                      </Text>
-                    </If>
-                    <Icon name="chevron-right" size={14} color={palette().textMuted} />
-                  </View>
-                  <Text style={{ ...textStyle("smallBody", { color: palette().textSecondary }), flexGrow: 1 }}>
-                    {tr(copy().description)}
+              <LibraryCard
+                label={tr(copy().title)}
+                description={tr(copy().description)}
+                style={{ minHeight: 96, gridColumn: lastOddCard() ? "1 / 3" : undefined }}
+                testID={`agent-capability-${card()}`}
+                onOpen={() => props.onOpen(card())}
+              >
+                <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+                  <Icon name={copy().icon} size={15} color={palette().textSecondary} />
+                  <Text
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      color: palette().text,
+                      fontSize: textSize(14),
+                      fontWeight: "600",
+                      lineHeight: textLineHeight(14, 1.35),
+                      numberOfLines: 1,
+                      textOverflow: "ellipsis",
+                    }}
+                  >
+                    {tr(copy().title)}
                   </Text>
-                </CatalogCard>
+                  <If when={!capabilityLoading(card()) && !capabilityError(card())}>
+                    <Text style={textStyle("caption", { tabular: true })}>
+                      {formatCount(savedCapabilitySelection(card()).length)}/{formatCount(capabilityAvailableCount(card()))}
+                    </Text>
+                  </If>
+                  <Icon name="chevron-right" size={13} color={palette().textMuted} />
+                </View>
+                <Text style={{ ...textStyle("caption", { color: palette().textSecondary }), flexGrow: 1 }}>
+                  {tr(copy().description)}
+                </Text>
+              </LibraryCard>
             );
           }}
         </Each>
@@ -1009,7 +1024,7 @@ function ModeSkillsPanel(props: {
           <View style={{ gap: space.sm, alignItems: "flex-start" }}>
             <InlineBanner tone="danger" message={localizeHostError(err())} />
             <If when={!modeSkills().length}>
-              <Button label={tr("common.retry")} variant="secondary" size="sm" onPress={() => void loadModeSkills(builderDraft().id)} />
+              <Button label={tr("common.retry")} variant="secondary" size="sm" pill={false} onPress={() => void loadModeSkills(builderDraft().id)} />
             </If>
           </View>
         )}
@@ -1024,8 +1039,12 @@ function ModeSkillsPanel(props: {
         <Text style={textStyle("caption")}>{tr("agents.modeSkillsEmpty")}</Text>
       </If>
       <If when={modeSkills().length > 0}>
-        <AgentSkillGroups skills={modeSkills()} changes={props.changes}
-          disabled={modeSkillsSaving() || modeSkillsLoading() || isRemoteAgentWorkspace()} onChange={props.onChange} />
+        <AgentSkillGroups
+          skills={modeSkills()}
+          changes={props.changes}
+          disabled={modeSkillsSaving() || modeSkillsLoading() || isRemoteAgentWorkspace()}
+          onChange={props.onChange}
+        />
       </If>
     </View>
   );
@@ -1048,7 +1067,7 @@ function ParentSubagentsPanel(props: {
           <View style={{ gap: space.sm, alignItems: "flex-start" }}>
             <InlineBanner tone="danger" message={localizeHostError(error())} />
             <If when={!parentSubagents().length && !props.changes}>
-              <Button label={tr("common.retry")} variant="secondary" size="sm" onPress={() => void loadParentSubagents(builderDraft().id)} />
+              <Button label={tr("common.retry")} variant="secondary" size="sm" pill={false} onPress={() => void loadParentSubagents(builderDraft().id)} />
             </If>
           </View>
         )}
@@ -1067,15 +1086,25 @@ function ParentSubagentsPanel(props: {
           <InsetGroup>
             <Each of={parentSubagents()} key={item => item.uid}>
               {(item, index) => (
-                <ChoiceCheckbox checked={props.changes?.get(item().id) ?? item().effectiveEnabled}
+                <ChoiceCheckbox
+                  checked={props.changes?.get(item().id) ?? item().effectiveEnabled}
                   disabled={props.disabled || item().source === "external"}
-                  accessibilityLabel={rowLabel(item())} testID={`parent-subagent-${item().id}`}
-                  style={{ paddingVertical: space.sm, paddingHorizontal: space.md,
-                    borderTopWidth: index() > 0 ? 1 : 0, borderColor: palette().borderSubtle }}
-                  onChange={enabled => props.onChange([item().id], enabled)}>
-                  <View style={{ flex: 1, minWidth: 0, gap: space.xs }}>
-                    <Text style={textStyle("label")}>{rowLabel(item())}</Text>
-                    <Text style={textStyle("caption")}>{plainDescriptionText(item().description) || item().id}</Text>
+                  accessibilityLabel={rowLabel(item())}
+                  testID={`parent-subagent-${item().id}`}
+                  style={{
+                    minHeight: compactLayout() ? layout.touchTarget : 44,
+                    paddingVertical: space.sm,
+                    paddingHorizontal: space.md,
+                    borderTopWidth: index() > 0 ? 1 : 0,
+                    borderColor: palette().borderSubtle,
+                  }}
+                  onChange={enabled => props.onChange([item().id], enabled)}
+                >
+                  <View style={{ flex: 1, minWidth: 0, gap: space.hair }}>
+                    <Text style={{ ...textStyle("label"), fontWeight: "500" }}>{rowLabel(item())}</Text>
+                    <Text style={{ ...textStyle("caption"), numberOfLines: 1, textOverflow: "ellipsis" }}>
+                      {plainDescriptionText(item().description) || item().id}
+                    </Text>
                   </View>
                 </ChoiceCheckbox>
               )}
@@ -1087,7 +1116,6 @@ function ParentSubagentsPanel(props: {
   );
 }
 
-/** The model choices a subagent can take, as the desktop's agent model selector lists them. */
 function subagentModelOptions(includePools: boolean): SelectDropdownOption<string>[] {
   const options: SelectDropdownOption<string>[] = [
     { value: "", label: tr("agents.modelDefault"), accessibilityLabel: "subagent-model-default" },
@@ -1113,7 +1141,6 @@ function subagentModelOptions(includePools: boolean): SelectDropdownOption<strin
       });
     }
   }
-  // A stored choice this list no longer offers stays visible instead of reading as unset.
   const current = builderDraft().model.trim();
   if (current && !options.some(option => option.value === current)) {
     options.push({ value: current, label: current });
@@ -1121,33 +1148,12 @@ function subagentModelOptions(includePools: boolean): SelectDropdownOption<strin
   return options;
 }
 
-// The gallery is drawn in two sections; each reads its own slice so a filter
-// change recomputes once instead of per card.
 const filteredModeAgents = computed(() => filteredAgents().filter(item => item.kind === "mode"));
 const filteredSubagentAgents = computed(() => filteredAgents().filter(item => item.kind === "subagent"));
-
-/** The quiet count beside a section header. */
-function SectionCount(props: { count: number }) {
-  return (
-    <Text
-      style={{
-        color: palette().textMuted,
-        fontSize: textSize(12),
-        fontVariant: ["tabular-nums"],
-        lineHeight: textLineHeight(12, 1.35),
-      }}
-    >
-      {formatCount(props.count)}
-    </Text>
-  );
-}
 
 export function AgentsScene(props: { embedded?: boolean }) {
   if (!modelSettingsLoaded()) void loadModels();
   ensurePools();
-  // The catalogue does not need a workspace (the host answers user-level
-  // entries without one, as the desktop asks). It reloads on every scene entry,
-  // when the selected device or workspace changes, and when the window regains focus.
   let enteredScene = false;
   effect(() => {
     const device = deviceContext();
@@ -1186,10 +1192,12 @@ export function AgentsScene(props: { embedded?: boolean }) {
       onChange={next => agentKindFilter.set(next)}
     />
   );
+
   const filterControls = () => (
     <>
       <SearchInput
-        size={compactLayout() ? "lg" : "md"}
+        size="sm"
+        pill={false}
         value={agentSearchQuery()}
         placeholder={tr("agents.searchPlaceholder")}
         countLabel={
@@ -1198,55 +1206,47 @@ export function AgentsScene(props: { embedded?: boolean }) {
             : undefined
         }
         accessibilityLabel="agents-search-input"
-        style={{
-          flex: 1,
-          minWidth: 160,
-          maxWidth: studioCompact() ? undefined : 260,
-          ...(compactLayout() ? { height: layout.touchTarget, minHeight: layout.touchTarget } : {}),
-        }}
+        style={{ flex: 1, minWidth: 160, ...(libraryTouchStyle() ?? {}) }}
         onChange={val => agentSearchQuery.set(val)}
       />
-      <FilterMenu
-        value={agentSourceFilter()}
-        defaultValue="all"
+      <SelectDropdown
+        size="sm"
+        minWidth={studioCompact() ? 120 : 132}
         options={sourceOptions()}
+        value={agentSourceFilter()}
         accessibilityLabel="agents-source-select"
-        tooltip={tr("agents.sourceFilter")}
+        style={studioCompact() ? { width: "100%" } : undefined}
         onChange={next => agentSourceFilter.set(next)}
       />
-      <If when={hasActiveFilter()}>
+      <If when={agentSourceFilter() !== "all"}>
         <Button
           label={tr("common.clear")}
           variant="ghost"
           size="sm"
           accessibilityLabel="agents-filters-clear"
-          style={compactLayout() ? { height: layout.touchTarget, minHeight: layout.touchTarget } : undefined}
+          style={libraryTouchStyle()}
           onPress={resetCatalogFilters}
         />
       </If>
     </>
   );
+
   const reloadButton = () => (
-    <IconButton
-      icon="refresh"
-      size="md"
+    <LibraryRefreshButton
       accessibilityLabel="agents-reload"
       tooltip={tr("agents.reload")}
       disabled={agentsLoading()}
-      style={compactLayout() ? { width: layout.touchTarget, height: layout.touchTarget } : undefined}
       onPress={() => void reloadAgentsCatalog()}
     />
   );
+
   const createButton = () => (
-    <Button
+    <LibraryActionButton
       label={tr("agents.newAgent")}
       leadingIcon="plus"
-      variant="primary"
-      size="md"
       accessibilityLabel="agents-create-bot"
       disabled={isRemoteAgentWorkspace()}
       tooltip={isRemoteAgentWorkspace() ? tr("agents.unavailableRemote") : undefined}
-      style={compactLayout() ? { height: layout.touchTarget, minHeight: layout.touchTarget } : undefined}
       onPress={openCreate}
     />
   );
@@ -1273,26 +1273,28 @@ export function AgentsScene(props: { embedded?: boolean }) {
             />
           }
         >
-          <LibraryToolbar
-            accessibilityLabel="agents-toolbar"
-            leading={
-              <>
-                {kindTabs()}
+          <>
+            <LibraryToolbar
+              accessibilityLabel="agents-toolbar"
+              leading={kindTabs()}
+              primary={
+                <>
+                  {reloadButton()}
+                  {createButton()}
+                </>
+              }
+            />
+            <If when={allCatalogAgents().length > 0 || hasActiveFilter()}>
+              <LibraryFilterBar accessibilityLabel="agents-filter-bar">
                 {filterControls()}
-              </>
-            }
-            primary={
-              <>
-                {reloadButton()}
-                {createButton()}
-              </>
-            }
-          />
+              </LibraryFilterBar>
+            </If>
+          </>
         </If>
 
         <StudioBody style={props.embedded ? libraryBodyStyle() : undefined}>
           <If when={isRemoteAgentWorkspace() || Boolean(agentsCatalogError()) || Boolean(agentsNotice())}>
-            <View style={{ gap: 8 }}>
+            <View style={{ gap: space.sm }}>
               <If when={isRemoteAgentWorkspace()}>
                 <InlineBanner tone="warning" message={tr("agents.remoteUnsupportedBanner")} />
               </If>
@@ -1315,7 +1317,7 @@ export function AgentsScene(props: { embedded?: boolean }) {
           </If>
 
           <If when={agentsLoading() && allCatalogAgents().length === 0}>
-            <GallerySkeleton count={4} height={156} />
+            <GallerySkeleton count={4} height={148} />
           </If>
 
           <If when={!agentsLoading() && filteredAgents().length === 0}>
@@ -1329,13 +1331,15 @@ export function AgentsScene(props: { embedded?: boolean }) {
                     label={tr("common.resetFilter")}
                     variant="secondary"
                     size="sm"
+                    pill={false}
                     onPress={resetCatalogFilters}
                   />
                 ) : isRemoteAgentWorkspace() ? undefined : (
                   <Button
                     label={tr("agents.newAgent")}
                     variant="secondary"
-                    size="md"
+                    size="sm"
+                    pill={false}
                     leadingIcon="plus"
                     onPress={openCreate}
                   />
@@ -1347,7 +1351,7 @@ export function AgentsScene(props: { embedded?: boolean }) {
           <If when={filteredModeAgents().length > 0}>
             <StudioSection
               title={tr("agents.sectionPrimary")}
-              trailing={<SectionCount count={filteredModeAgents().length} />}
+              trailing={<LibrarySectionCount count={formatCount(filteredModeAgents().length)} />}
             >
               <GalleryGrid>
                 <Each of={filteredModeAgents()} key={item => item.uid}>
@@ -1360,7 +1364,7 @@ export function AgentsScene(props: { embedded?: boolean }) {
           <If when={filteredSubagentAgents().length > 0}>
             <StudioSection
               title={tr("agents.subagents")}
-              trailing={<SectionCount count={filteredSubagentAgents().length} />}
+              trailing={<LibrarySectionCount count={formatCount(filteredSubagentAgents().length)} />}
             >
               <GalleryGrid>
                 <Each of={filteredSubagentAgents()} key={item => item.uid}>

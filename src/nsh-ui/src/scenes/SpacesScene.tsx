@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, Image, Scroll, signal, Text, untracked, View, type JSX, type ScrollRef, type ViewRef } from "nsh";
+import { cleanup, computed, effect, Image, Scroll, signal, Text, untracked, View, type ScrollRef, type ViewRef } from "nsh";
 import { backendConnection } from "../bridge";
 import { rendererAssets } from "../documentRenderers";
 import { Editor } from "nsh/base";
@@ -52,8 +52,20 @@ import {
   textStyle,
 } from "../theme";
 import { deviceContext } from "../state";
-import { LibraryToolbar, libraryBodyStyle } from "./LibraryChrome";
-import { CatalogCard } from "../ui/CatalogCard";
+import {
+  LibraryActionButton,
+  LibraryCard,
+  LibraryDetailHeader,
+  LibraryModalDivider,
+  LibraryModalField,
+  LibraryRefreshButton,
+  LibrarySectionCount,
+  LibraryToolbar,
+  libraryBodyStyle,
+  libraryTouchStyle,
+  spaceDetailHeaderHidden,
+} from "./LibraryChrome";
+import { StateMark, stateColor } from "../ui/fleet";
 import { Icon } from "../ui/icons";
 import { createEditorStyles, inferCodeLanguage } from "../ui/markdown";
 import { Spinner } from "../ui/motion";
@@ -76,10 +88,12 @@ import {
   loadSubmissions,
   marketDetailSlug,
   marketDetailTarget,
+  marketLoading,
   marketOrigins,
   openMarketListing,
   openPackageImport,
   spacesView,
+  submissionsLoading,
   type MarketCategory,
   type MarketSort,
   type SpacesView,
@@ -87,7 +101,6 @@ import {
 import {
   Badge,
   Button,
-  ConfigSection,
   IconButton,
   InlineBanner,
   InlineDeleteConfirm,
@@ -97,6 +110,8 @@ import {
 import {
   GalleryGrid,
   GallerySkeleton,
+  InsetGroup,
+  InsetRow,
   MoreMenu,
   StudioBody,
   StudioEmpty,
@@ -105,10 +120,10 @@ import {
   trackStudioWidth,
 } from "../ui/studio";
 import { CardsSection } from "../ui/cardView"; // wave22-p3
-import { SpacePinButton, SpaceSystemAppActions, SpaceWindowButton } from "../ui/SpaceDetailActions";
+import { SpacePinButton, SpaceStatusLabel, SpaceSystemAppRow, SpaceWindowButton } from "../ui/SpaceDetailActions";
 import { SpaceIcon, spaceIconName } from "../ui/SpaceIcon";
 import { changeSpaceSystemApp, spaceSystemAppBusy, spaceSystemAppScope } from "../spaceSystemAppStore";
-import { cardsDeviceForLibrary } from "../desktopCardsStore"; // wave22-p3
+import { cardsDeviceForLibrary, loadDeviceCards } from "../desktopCardsStore"; // wave22-p3
 import { ElsewhereList, SpacePage } from "../ui/miniAppFrame"; // wave22-p4
 import {
   accountCatalogLoading,
@@ -216,11 +231,19 @@ function refreshCurrentView(): void {
   const view = spacesView();
   if (view === "market") enterMarket();
   else if (view === "submissions") void loadSubmissions();
+  else if (view === "cards") void loadDeviceCards(cardsDeviceForLibrary());
   else if (view === "library") {
     void loadSpaces();
     void loadMarketOrigins();
     void loadAccountCatalog();
   }
+}
+
+function currentViewBusy(): boolean {
+  const view = spacesView();
+  if (view === "market") return marketLoading();
+  if (view === "submissions") return submissionsLoading();
+  return spacesBusy();
 }
 
 function openElsewhereSpace(appId: string, deviceId: string): void {
@@ -333,67 +356,107 @@ function SpaceCard(props: {
   const copy = () => localizedSpace(app());
   const running = () => runningWorkerSet().has(app().id);
   return (
-    <CatalogCard
+    <LibraryCard
       testID={`space-details-${app().id}`}
       label={tr("spaces.detail.open", { name: copy().name })}
       description={copy().description}
       viewRef={props.onRef}
       onOpen={props.onDetails}
       actionPlacement="trailing"
-      actions={<View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
-        <IconButton icon="play" size={compactLayout() ? "lg" : "sm"}
-          accessibilityLabel={`space-open-${app().id}`} tooltip={spaceOpenBlockedReason() || tr("spaces.p4.open")}
-          disabled={Boolean(spaceOpenBlockedReason())}
-          onPress={() => openInstalledSpace({ id: app().id, name: copy().name })} />
-        <MoreMenu accessibilityLabel={`space-more-${app().id}`} tooltip={tr("spaces.spaceActions")}
-          minWidth={210} items={spaceMenuItems(app(), running(), props.onManage)} />
-      </View>}
+      style={{ minHeight: 132 }}
+      actions={
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
+          <IconButton
+            icon="play"
+            size={compactLayout() ? "lg" : "sm"}
+            accessibilityLabel={`space-open-${app().id}`}
+            tooltip={spaceOpenBlockedReason() || tr("spaces.p4.open")}
+            disabled={Boolean(spaceOpenBlockedReason())}
+            onPress={() => openInstalledSpace({ id: app().id, name: copy().name })}
+          />
+          <MoreMenu
+            accessibilityLabel={`space-more-${app().id}`}
+            tooltip={tr("spaces.spaceActions")}
+            minWidth={210}
+            items={spaceMenuItems(app(), running(), props.onManage)}
+          />
+        </View>
+      }
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minWidth: 0 }}>
-        <SpaceIcon icon={app().icon} color={palette().textSecondary} size={24} />
-        <Text style={{ ...textStyle("sectionTitle"), flexShrink: 1, numberOfLines: 1, textOverflow: "ellipsis" }}>
+        <SpaceIcon icon={app().icon} color={palette().textSecondary} size={22} />
+        <Text
+          style={{
+            flex: 1,
+            minWidth: 0,
+            color: palette().text,
+            fontSize: textSize(14),
+            fontWeight: "600",
+            lineHeight: textLineHeight(14, 1.35),
+            numberOfLines: 1,
+            textOverflow: "ellipsis",
+          }}
+        >
           {copy().name}
         </Text>
       </View>
-      <If when={running() || props.updateAvailable}>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
-          <If when={running()}>
-            <View accessibilityLabel={`space-running-${app().id}`}>
-              <Badge tone="accent" label={tr("spaces.workerRunning")} />
-            </View>
-          </If>
-          <If when={props.updateAvailable}>
-            <Badge tone="warning" accessibilityLabel={`space-update-${app().id}`}
-              label={tr("market.updateAvailable")} />
-          </If>
-        </View>
-      </If>
-      <If when={copy().description}>
-        {description => <Text style={{ ...textStyle("body"), color: palette().textSecondary, numberOfLines: 2 }}>
-          {description()}
-        </Text>}
-      </If>
-    </CatalogCard>
-  );
-}
-
-function SpaceDetailsFrame(props: {
-  accessibilityLabel: string;
-  backLabel: string;
-  backText?: string;
-  onBack: () => void;
-  children: JSX.Element;
-}) {
-  return (
-    <Scroll smoothWheel accessibilityLabel={props.accessibilityLabel} style={{ flex: 1, minHeight: 0 }}>
-      <StudioBody style={libraryBodyStyle()}>
-        <View style={{ paddingTop: space.lg, alignSelf: "flex-start" }}>
-          <Button label={props.backText ?? tr("spaces.p4.back")} leadingIcon="chevron-left" variant="ghost"
-            size={compactLayout() ? "md" : "sm"} accessibilityLabel={props.backLabel} onPress={props.onBack} />
-        </View>
-        {props.children}
-      </StudioBody>
-    </Scroll>
+      <Text
+        style={{
+          minWidth: 0,
+          color: palette().textSecondary,
+          fontSize: textSize(13),
+          lineHeight: textLineHeight(13, 1.48),
+          numberOfLines: 2,
+          textOverflow: "ellipsis",
+        }}
+      >
+        {copy().description || tr("common.noDescription")}
+      </Text>
+      <View style={{ flex: 1 }} />
+      <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.sm, minWidth: 0 }}>
+        <Text
+          style={{
+            color: palette().textMuted,
+            fontSize: textSize(12),
+            fontVariant: ["tabular-nums"],
+            lineHeight: textLineHeight(12, 1.35),
+          }}
+        >
+          {`v${app().version}`}
+        </Text>
+        <If when={running()}>
+          <View
+            accessibilityLabel={`space-running-${app().id}`}
+            style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}
+          >
+            <StateMark state="working" size={12} />
+            <Text
+              style={{
+                color: palette().accent,
+                fontSize: textSize(12),
+                fontWeight: "500",
+                lineHeight: textLineHeight(12, 1.35),
+              }}
+            >
+              {tr("spaces.workerRunning")}
+            </Text>
+          </View>
+        </If>
+        <If when={props.updateAvailable}>
+          <Text
+            accessibilityLabel={`space-update-${app().id}`}
+            style={{
+              color: stateColor("needs_you"),
+              fontSize: textSize(12),
+              fontWeight: "500",
+              lineHeight: textLineHeight(12, 1.35),
+            }}
+          >
+            {tr("market.updateAvailable")}
+          </Text>
+        </If>
+      </View>
+    </LibraryCard>
   );
 }
 
@@ -412,75 +475,159 @@ function InstalledSpaceDetails(props: {
   const version = () => `v${origin()?.releaseNumber ?? app().version}`;
   const running = () => runningWorkerSet().has(app().id);
   const launch = () => openInstalledSpace({ id: app().id, name: copy().name });
-  const actionSize = () => compactLayout() ? "md" : "sm";
+  const tags = () => [...new Set(copy().tags)];
   return (
-    <SpaceDetailsFrame accessibilityLabel="space-installed-details" backLabel="space-detail-back"
-      backText={props.backText} onBack={props.onBack}>
-        <View style={{ gap: space.lg }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
-            <SpaceIcon icon={app().icon} color={palette().textSecondary} size={32} />
-            <Text role="header" style={{ ...textStyle("pageTitle"), flex: 1, minWidth: 0 }}>{copy().name}</Text>
-          </View>
-          <If when={copy().description}>
-            {description => <Text style={textStyle("prose")}>{description()}</Text>}
-          </If>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
-            <Badge tone="neutral" label={source()} />
-            <Badge tone="neutral" label={version()} />
-            <Each of={[...new Set(copy().tags)]} key={tag => tag}>
+    <View
+      accessibilityLabel="space-installed-details"
+      style={{ flex: 1, minHeight: 0, flexDirection: "column", backgroundColor: palette().canvas }}
+    >
+      <LibraryDetailHeader
+        showDeviceScope
+        backLabel={props.backText ?? tr("spaces.p4.back")}
+        backAccessibilityLabel="space-detail-back"
+        onBack={props.onBack}
+        leading={<SpaceIcon icon={app().icon} color={palette().textSecondary} size={36} />}
+        title={
+          <Text role="header" style={{ ...textStyle("pageTitle"), minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }}>
+            {copy().name}
+          </Text>
+        }
+        subtitle={
+          <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.xs }}>
+            <Text style={textStyle("caption", { color: palette().textMuted, tabular: true })}>
+              {`${source()} · ${version()}`}
+            </Text>
+            <Each of={tags()} key={tag => tag}>
               {tag => <Badge tone="neutral" label={tag()} />}
             </Each>
           </View>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
-            <Button label={tr("spaces.p4.open")} leadingIcon="play" variant="primary" size={actionSize()}
-              accessibilityLabel="space-detail-launch" disabled={Boolean(spaceOpenBlockedReason())} onPress={launch} />
+        }
+        extra={
+          <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.sm }}>
+            <Button
+              label={tr("spaces.p4.open")}
+              leadingIcon="play"
+              variant="primary"
+              size="sm"
+              pill={false}
+              accessibilityLabel="space-detail-launch"
+              disabled={Boolean(spaceOpenBlockedReason())}
+              style={libraryTouchStyle()}
+              onPress={launch}
+            />
             <SpacePinButton appId={app().id} accessibilityLabel="space-detail-pin" />
             <SpaceWindowButton appId={app().id} accessibilityLabel="space-detail-window" />
-            <SpaceSystemAppActions app={app} />
             <If when={props.onViewListing && origin()?.listingId}>
-              {listingId => <Button label={tr("market.viewListing")} leadingIcon="package"
-                variant="outline" size={actionSize()} accessibilityLabel="space-detail-market-listing"
-                buttonRef={props.listingButtonRef} onPress={() => props.onViewListing?.(listingId())} />}
+              {listingId => (
+                <Button
+                  label={tr("market.viewListing")}
+                  leadingIcon="package"
+                  variant="secondary"
+                  size="sm"
+                  pill={false}
+                  accessibilityLabel="space-detail-market-listing"
+                  buttonRef={props.listingButtonRef}
+                  style={libraryTouchStyle()}
+                  onPress={() => props.onViewListing?.(listingId())}
+                />
+              )}
             </If>
-            <Button label={tr("spaces.inspectSource")} leadingIcon="code" variant="outline" size={actionSize()}
-              accessibilityLabel="space-detail-source" onPress={() => void inspectSpace(app().id)} />
+            <Button
+              label={tr("spaces.inspectSource")}
+              leadingIcon="code"
+              variant="secondary"
+              size="sm"
+              pill={false}
+              accessibilityLabel="space-detail-source"
+              style={libraryTouchStyle()}
+              onPress={() => void inspectSpace(app().id)}
+            />
             <If when={running()}>
-              <Button label={tr("spaces.stopWorkerTitle")} leadingIcon="stop" variant="outline" size={actionSize()} disabled={spacesBusy()}
-                accessibilityLabel="space-detail-stop" onPress={() => void stopSpaceWorker(app().id)} />
+              <Button
+                label={tr("spaces.stopWorkerTitle")}
+                leadingIcon="stop"
+                variant="secondary"
+                size="sm"
+                pill={false}
+                disabled={spacesBusy()}
+                accessibilityLabel="space-detail-stop"
+                style={libraryTouchStyle()}
+                onPress={() => void stopSpaceWorker(app().id)}
+              />
             </If>
-            <InlineDeleteConfirm label={tr("spaces.deleteSpace")} icon="trash" variant="danger" size={actionSize()}
-              confirming={confirmingDeleteSpaceId() === app().id} disabled={spacesBusy() || spaceSystemAppBusy() === app().id}
-              onConfirmingChange={next => next ? requestDeleteSpace(app().id) : cancelDeleteSpace()}
-              accessibilityLabel="space-detail-delete" confirmAccessibilityLabel="space-detail-delete-confirm"
-              onConfirm={() => void deleteSpaceAndUpdateListing(app().id)} />
+            <InlineDeleteConfirm
+              confirming={confirmingDeleteSpaceId() === app().id}
+              disabled={spacesBusy() || spaceSystemAppBusy() === app().id}
+              onConfirmingChange={next => (next ? requestDeleteSpace(app().id) : cancelDeleteSpace())}
+              size="sm"
+              confirmAccessibilityLabel="space-detail-delete-confirm"
+              onConfirm={() => void deleteSpaceAndUpdateListing(app().id)}
+              trigger={openConfirm => (
+                <Button
+                  label={tr("spaces.deleteSpace")}
+                  leadingIcon="trash"
+                  variant="danger"
+                  size="sm"
+                  pill={false}
+                  disabled={spacesBusy() || spaceSystemAppBusy() === app().id}
+                  accessibilityLabel="space-detail-delete"
+                  style={libraryTouchStyle()}
+                  onPress={openConfirm}
+                />
+              )}
+            />
           </View>
-          <If when={spaceOpenBlockedReason()}>
-            {reason => <InlineBanner tone="neutral" message={reason()} />}
+        }
+      />
+
+      <Scroll smoothWheel style={{ flex: 1, minHeight: 0 }}>
+        <StudioBody style={{ ...libraryBodyStyle(), paddingTop: space.xl }}>
+          <If when={copy().description || spaceOpenBlockedReason() || spacesError()}>
+            <View style={{ gap: space.md, minWidth: 0 }}>
+              <If when={copy().description}>
+                {description => <Text style={textStyle("prose")}>{description()}</Text>}
+              </If>
+              <If when={spaceOpenBlockedReason()}>
+                {reason => <InlineBanner tone="neutral" message={reason()} />}
+              </If>
+              <If when={spacesError()}>
+                {error => <InlineBanner tone="danger" message={localizeHostError(error())} />}
+              </If>
+            </View>
           </If>
-          <If when={spacesError()}>
-            {error => <InlineBanner tone="danger" message={localizeHostError(error())} />}
+
+          <If when={rendererAssets()?.spaceShowcases?.[app().id]}>
+            {showcase => (
+              <Image
+                src={showcase()}
+                accessibilityLabel={tr("spaces.detail.showcase", { name: copy().name })}
+                style={{ width: "100%", aspectRatio: 16 / 9, borderRadius: radii.lg, backgroundColor: palette().surfaceSubtle }}
+              />
+            )}
           </If>
-        </View>
-        <If when={rendererAssets()?.spaceShowcases?.[app().id]}>
-          {showcase => <Image src={showcase()} accessibilityLabel={tr("spaces.detail.showcase", { name: copy().name })}
-            style={{ width: "100%", aspectRatio: 16 / 9, borderRadius: radii.lg, backgroundColor: palette().surfaceSubtle }} />}
-        </If>
-        <StudioSection title={tr("spaces.polish.permissions")}>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
-            <Each of={spacePermissionBadges(app())} key={badge => badge}>
-              {badge => <Badge tone="neutral" label={localizePermission(badge())} />}
-            </Each>
-            <If when={spacePermissionBadges(app()).length === 0}>
-              <Text style={textStyle("body")}>{tr("spaces.detail.noPermissions")}</Text>
-            </If>
-          </View>
-        </StudioSection>
-        <StudioSection title={tr("spaces.detail.information")}>
-          <QuietList label={tr("spaces.detail.version")} items={[version()]} />
-          <QuietList label={tr("spaces.detail.source")} items={[source()]} />
-          <QuietList label={tr("spaces.detail.status")} items={[tr(running() ? "spaces.workerRunning" : "spaces.detail.installed")]} />
-        </StudioSection>
-    </SpaceDetailsFrame>
+
+          <StudioSection title={tr("spaces.detail.information")}>
+            <InsetGroup>
+              <InsetRow first label={tr("spaces.detail.version")} value={version()} />
+              <InsetRow label={tr("spaces.detail.source")} value={source()} />
+              <InsetRow label={tr("spaces.detail.status")} trailing={<SpaceStatusLabel running={running()} />} />
+              <SpaceSystemAppRow app={app} />
+            </InsetGroup>
+          </StudioSection>
+
+          <StudioSection title={tr("spaces.polish.permissions")}>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
+              <Each of={spacePermissionBadges(app())} key={badge => badge}>
+                {badge => <Badge tone="neutral" label={localizePermission(badge())} />}
+              </Each>
+              <If when={spacePermissionBadges(app()).length === 0}>
+                <Text style={textStyle("body", { color: palette().textSecondary })}>{tr("spaces.detail.noPermissions")}</Text>
+              </If>
+            </View>
+          </StudioSection>
+        </StudioBody>
+      </Scroll>
+    </View>
   );
 }
 
@@ -516,17 +663,25 @@ function SpaceInspectorModal() {
                 if (next && id) requestDeleteSpace(id);
                 else cancelDeleteSpace();
               }}
-              label={tr("spaces.deleteSpace")}
-              icon="trash"
-              variant="danger"
               size="md"
               disabled={spacesBusy() || spaceSystemAppBusy() === selectedSpaceId()}
-              accessibilityLabel="space-inspector-delete"
               confirmAccessibilityLabel="space-inspector-delete-confirm"
               onConfirm={() => {
                 const id = selectedSpaceId();
                 if (id) void deleteSpaceAndUpdateListing(id);
               }}
+              trigger={openConfirm => (
+                <Button
+                  label={tr("spaces.deleteSpace")}
+                  leadingIcon="trash"
+                  variant="danger"
+                  size="md"
+                  pill={false}
+                  disabled={spacesBusy() || spaceSystemAppBusy() === selectedSpaceId()}
+                  accessibilityLabel="space-inspector-delete"
+                  onPress={openConfirm}
+                />
+              )}
             />
           </If>
 
@@ -536,12 +691,13 @@ function SpaceInspectorModal() {
             <If when={Boolean(selectedSpaceId() && runningWorkerSet().has(selectedSpaceId()!))}>
               <Button
                 label={tr("spaces.stopWorkerTitle")}
-                variant="outline"
+                variant="secondary"
                 size="md"
+                pill={false}
                 leadingIcon="stop"
                 disabled={spacesBusy()}
                 accessibilityLabel="space-inspector-stop"
-                style={compactLayout() ? { minHeight: layout.touchTarget } : undefined}
+                style={libraryTouchStyle()}
                 onPress={() => {
                   const id = selectedSpaceId();
                   if (id) void stopSpaceWorker(id);
@@ -550,10 +706,10 @@ function SpaceInspectorModal() {
             </If>
             <Button
               label={tr("common.close")}
-              variant="secondary"
+              variant="ghost"
               size="md"
               accessibilityLabel="space-inspector-close"
-              style={compactLayout() ? { minHeight: layout.touchTarget } : undefined}
+              style={libraryTouchStyle()}
               onPress={() => closeSpaceInspector()}
             />
             <If when={Boolean(selectedSpaceId()) && !spaceWindowBlockedReason()}>
@@ -561,10 +717,11 @@ function SpaceInspectorModal() {
                 label={tr("spaces.openWindow")}
                 variant="primary"
                 size="md"
+                pill={false}
                 leadingIcon="external-link"
                 disabled={spaceOpening() !== null}
                 accessibilityLabel="space-inspector-open"
-                style={compactLayout() ? { minHeight: layout.touchTarget } : undefined}
+                style={libraryTouchStyle()}
                 onPress={() => {
                   const id = selectedSpaceId();
                   if (id) void openSpaceWindow(id);
@@ -576,31 +733,8 @@ function SpaceInspectorModal() {
       }
     >
       <View style={{ gap: space.lg }}>
-        {/* Calm inline note instead of heavy notice rectangle */}
-        <View
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            gap: space.sm,
-            paddingHorizontal: space.hair,
-          }}
-        >
-          <Icon name="info" size={14} color={palette().textMuted} />
-          <Text
-            style={{
-              flex: 1,
-              minWidth: 0,
-              color: palette().textMuted,
-              fontSize: textSize(12),
-              lineHeight: textLineHeight(12, 1.44),
-            }}
-          >
-            {tr("spaces.inspectorWebviewHint")}
-          </Text>
-        </View>
-
         <If when={spaceInspectorBusy()}>
-          <View style={{ padding: 24, alignItems: "center", gap: 8 }}>
+          <View style={{ padding: space.xxl, alignItems: "center", gap: space.sm }}>
             <Spinner size={18} />
             <Text
               style={{
@@ -620,7 +754,7 @@ function SpaceInspectorModal() {
 
         <If when={!spaceInspectorBusy() ? selectedSpaceDetail() : null}>
           {detail => (
-            <View style={{ gap: 16 }}>
+            <View style={{ gap: space.lg }}>
               <Text
                 style={{
                   minWidth: 0,
@@ -638,62 +772,70 @@ function SpaceInspectorModal() {
                   items={spacePermissionBadges(detail()).map(localizePermission)}
                 />
                 <If when={visibleTags()}>
-                  {tags => <QuietList
-                    label={tr("spaces.polish.tags")}
-                    items={tags().slice(0, INSPECTOR_TAG_CAP)}
-                    overflow={
-                      tags().length > INSPECTOR_TAG_CAP
-                        ? tr("spaces.overflowTags", {
-                            count: formatCount(tags().length - INSPECTOR_TAG_CAP),
-                          })
-                        : ""
-                    }
-                  />}
+                  {tags => (
+                    <QuietList
+                      label={tr("spaces.polish.tags")}
+                      items={tags().slice(0, INSPECTOR_TAG_CAP)}
+                      overflow={
+                        tags().length > INSPECTOR_TAG_CAP
+                          ? tr("spaces.overflowTags", {
+                              count: formatCount(tags().length - INSPECTOR_TAG_CAP),
+                            })
+                          : ""
+                      }
+                    />
+                  )}
                 </If>
               </View>
 
               <If when={detail().originalPrompt}>
                 {prompt => (
-                  <ConfigSection title={tr("spaces.originalPrompt")}>
-                    <Text
-                      style={{
-                        minWidth: 0,
-                        color: palette().text,
-                        fontSize: textSize(13),
-                        lineHeight: textLineHeight(13, 1.52),
-                      }}
-                    >
-                      {prompt()}
-                    </Text>
-                  </ConfigSection>
+                  <>
+                    <LibraryModalDivider />
+                    <LibraryModalField label={tr("spaces.originalPrompt")}>
+                      <Text
+                        style={{
+                          minWidth: 0,
+                          color: palette().text,
+                          fontSize: textSize(13),
+                          lineHeight: textLineHeight(13, 1.52),
+                        }}
+                      >
+                        {prompt()}
+                      </Text>
+                    </LibraryModalField>
+                  </>
                 )}
               </If>
 
               <If when={selectedSpaceVersions().length > 0}>
-                <ConfigSection
-                  title={tr("spaces.savedVersions", {
-                    count: formatCount(selectedSpaceVersions().length),
-                  })}
-                >
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: space.md, rowGap: space.xs }}>
-                    <Each of={selectedSpaceVersions()} key={v => v.version}>
-                      {ver => (
-                        <Text
-                          style={{
-                            color:
-                              ver().label === `v${detail().version}` ? palette().text : palette().textSecondary,
-                            fontSize: textSize(13),
-                            fontWeight: ver().label === `v${detail().version}` ? "600" : "400",
-                            fontVariant: ["tabular-nums"],
-                            lineHeight: textLineHeight(13, 1.4),
-                          }}
-                        >
-                          {ver().label}
-                        </Text>
-                      )}
-                    </Each>
-                  </View>
-                </ConfigSection>
+                <>
+                  <LibraryModalDivider />
+                  <LibraryModalField
+                    label={tr("spaces.savedVersions", {
+                      count: formatCount(selectedSpaceVersions().length),
+                    })}
+                  >
+                    <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: space.md, rowGap: space.xs }}>
+                      <Each of={selectedSpaceVersions()} key={v => v.version}>
+                        {ver => (
+                          <Text
+                            style={{
+                              color:
+                                ver().label === `v${detail().version}` ? palette().text : palette().textSecondary,
+                              fontSize: textSize(13),
+                              fontWeight: ver().label === `v${detail().version}` ? "600" : "400",
+                              fontVariant: ["tabular-nums"],
+                              lineHeight: textLineHeight(13, 1.4),
+                            }}
+                          >
+                            {ver().label}
+                          </Text>
+                        )}
+                      </Each>
+                    </View>
+                  </LibraryModalField>
+                </>
               </If>
 
               {/* Syntax-highlighted Read-Only Source Bundle Viewer */}
@@ -781,14 +923,6 @@ function SpaceInspectorModal() {
       </View>
     </ModalDialog>
   );
-}
-
-function installedSummary(): string {
-  const installed = tr("spaces.installedCount", { count: formatCount(spaces().length) });
-  const running = runningSpaceWorkers().length;
-  return running > 0
-    ? `${installed} · ${formatPlural(running, "spaces.activeWorkersOne", "spaces.activeWorkers")}`
-    : installed;
 }
 
 /** The Library's Spaces gallery: `minmax(280, 1fr)` columns (visual spec §4.8). */
@@ -903,29 +1037,26 @@ export function SpacesScene(props: { embedded?: boolean }) {
       installedDetail.set(null);
     }
   });
-  const refreshControls = () => (
+  const toolbarActions = () => (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-      <If when={spacesBusy() && !spacesInitialLoad()}>
+      <If when={currentViewBusy() && !spacesInitialLoad()}>
         <Spinner size={14} />
       </If>
-      <IconButton
-        icon="refresh"
-        size="md"
+      <LibraryRefreshButton
         accessibilityLabel="spaces-refresh"
         tooltip={tr("spaces.refreshTooltip")}
-        disabled={spacesBusy()}
-        style={
-          compactLayout()
-            ? {
-                width: layout.touchTarget,
-                height: layout.touchTarget,
-                minWidth: layout.touchTarget,
-                minHeight: layout.touchTarget,
-              }
-            : undefined
-        }
+        disabled={currentViewBusy()}
         onPress={() => refreshCurrentView()}
       />
+      <If when={spacesView() === "library"}>
+        <LibraryActionButton
+          label={tr("market.import.open")}
+          variant="secondary"
+          leadingIcon="download"
+          accessibilityLabel="spaces-import-package"
+          onPress={() => openPackageImport()}
+        />
+      </If>
     </View>
   );
   const spaceViewTabs = () => (
@@ -933,6 +1064,9 @@ export function SpacesScene(props: { embedded?: boolean }) {
       <SegmentedTabs size="sm" options={viewTabs()} value={spacesView()} onChange={next => spacesView.set(next)} />
     </Scroll>
   );
+  effect(() => {
+    spaceDetailHeaderHidden.set(Boolean(openSpace() || detailedSpace() || detailedMarket()));
+  });
   effect(() => {
     // The device the Library looks at (fleet) or the driven peer (older backends).
     void deviceContext();
@@ -969,6 +1103,7 @@ export function SpacesScene(props: { embedded?: boolean }) {
   cleanup(() => {
     unsubscribe();
     closeMarketListing();
+    spaceDetailHeaderHidden.set(false);
   });
   // wave22-p4: a Space page belongs to the device it opened on.
   let openedFor = deviceContext();
@@ -989,177 +1124,238 @@ export function SpacesScene(props: { embedded?: boolean }) {
         <SpacePage permissionLabel={localizePermission} />
       </If>
       <If when={detailedSpace()}>
-        {app => <View accessibilityElementsHidden={installedCovered()}
-          style={{ flex: 1, minHeight: 0, display: installedCovered() ? "none" : "flex" }}>
-          <InstalledSpaceDetails space={app} onBack={backFromInstalledDetails}
-            backText={installedDetail()?.from === "market" ? tr("market.backToListing") : undefined}
-            listingButtonRef={node => { listingButton = node; }}
-            onViewListing={installedDetail()?.from === "library" ? listingId => {
-              if (spaceInCurrentCatalog(app().id)) void openMarketListing({ listingId });
-            } : undefined} />
-        </View>}
+        {app => (
+          <View
+            accessibilityElementsHidden={installedCovered()}
+            style={{ flex: 1, minHeight: 0, display: installedCovered() ? "none" : "flex" }}
+          >
+            <InstalledSpaceDetails
+              space={app}
+              onBack={backFromInstalledDetails}
+              backText={installedDetail()?.from === "market" ? tr("market.backToListing") : undefined}
+              listingButtonRef={node => {
+                listingButton = node;
+              }}
+              onViewListing={
+                installedDetail()?.from === "library"
+                  ? listingId => {
+                      if (spaceInCurrentCatalog(app().id)) void openMarketListing({ listingId });
+                    }
+                  : undefined
+              }
+            />
+          </View>
+        )}
       </If>
       <If when={detailedMarket()}>
-        <View accessibilityElementsHidden={marketCovered()}
-          style={{ flex: 1, minHeight: 0, display: marketCovered() ? "none" : "flex" }}>
-          <SpaceDetailsFrame accessibilityLabel="market-listing" backLabel="market-close"
-            backText={marketFromInstalled() ? tr("market.backToInstalled") : undefined} onBack={backToMarket}>
-            <MarketListingDetails manageButtonRef={node => { manageButton = node; }}
-              onManage={appId => {
-                if (!spaceInCurrentCatalog(appId) || !detailedMarket()) return;
-                if (marketFromInstalled()) backToMarket();
-                else installedDetail.set({ appId, from: "market" });
-              }} />
-          </SpaceDetailsFrame>
+        <View
+          accessibilityElementsHidden={marketCovered()}
+          style={{ flex: 1, minHeight: 0, display: marketCovered() ? "none" : "flex" }}
+        >
+          <MarketListingDetails
+            backText={marketFromInstalled() ? tr("market.backToInstalled") : undefined}
+            onBack={backToMarket}
+            manageButtonRef={node => {
+              manageButton = node;
+            }}
+            onManage={appId => {
+              if (!spaceInCurrentCatalog(appId) || !detailedMarket()) return;
+              if (marketFromInstalled()) backToMarket();
+              else installedDetail.set({ appId, from: "market" });
+            }}
+          />
         </View>
       </If>
       <If when={!openSpace() && !detailedSpace() && !detailedMarket()}>
-      <Scroll testID="spaces-catalog-scroll" smoothWheel
-        ref={node => {
-          viewport = node;
-          if (!node) { viewportHeight = 0; contentHeight = 0; }
-        }}
-        onLayout={event => { viewportHeight = event.bounds.size.height; queueMicrotask(restoreCatalog); }}
-        onWheel={stopRestoringCatalog} onTouchStart={stopRestoringCatalog}
-        onKeyDown={stopRestoringCatalog} onScrollDragStart={stopRestoringCatalog}
-        onScroll={event => {
-          if (appliedOffset !== null && Math.abs(event.offset.y - appliedOffset) < 1) stopRestoringCatalog();
-          if (!installedDetail() && !marketDetailTarget() && restoreOffset === null) catalogOffset = Math.max(0, event.offset.y);
-        }}
-        style={{ flex: 1, minHeight: 0 }}>
-        <View onLayout={event => { contentHeight = event.bounds.size.height; queueMicrotask(restoreCatalog); }}>
-        <If
-          when={props.embedded}
-          else={
-            <StudioHeader
-              title={tr("spaces.title")}
-              subtitle={tr("spaces.subtitle")}
-              actions={refreshControls()}
-              extra={spaceViewTabs()}
-            />
-          }
-        >
-          <LibraryToolbar accessibilityLabel="spaces-toolbar" leading={spaceViewTabs()} primary={refreshControls()} />
-        </If>
-        <StudioBody style={props.embedded ? libraryBodyStyle() : undefined}>
-          <If when={spacesError()}>
-            {err => <InlineBanner tone="danger" message={localizeHostError(err())} />}
-          </If>
-          <If when={spacesNotice() && !spacesError()}>
-            <InlineBanner
-              tone="neutral"
-              icon="check-circle"
-              message={localizeHostError(spacesNotice() ?? "")}
-              onDismiss={() => spacesNotice.set("")}
-            />
-          </If>
-
-          <If when={spacesView() === "market"}>
-            <MiniAppMarketView onCardRef={(slug, node) => restoreCardFocus("market", slug, node)} />
-          </If>
-          <If when={spacesView() === "submissions"}>
-            <MiniAppSubmissionsView />
-          </If>
-          {/* wave22-p3 cards, under Library › Spaces › Cards (wave22-p4). */}
-          <If when={spacesView() === "cards"}>
-            <CardsSection deviceId={cardsDeviceForLibrary()} />
-          </If>
-          <If when={spacesView() === "library"}>
-          <SpaceCatalogToolbar scope="spaces" query={query()} placeholder={tr("spaces.searchPlaceholder")}
-            onQueryChange={query.set} category={category()} onCategoryChange={category.set}
-            sort={{ value: effectiveSort(), onChange: installedSort.set, rankingsAvailable: rankingsAvailable() }} />
-
-          <If when={installedMarketSummaries().status === "unsupported"}>
-            <InlineBanner tone="neutral" message={tr("market.installedRankingsOutdated")} />
-          </If>
-          <If when={installedMarketSummaries().status === "unavailable"}>
-            <InlineBanner tone="neutral" message={tr("market.installedRankingsUnavailable")} actionLabel={tr("common.retry")}
-              onAction={() => void loadInstalledMarketSummaries(installedListingIds())} />
-          </If>
-
-          <StudioSection
-            title={tr("spaces.polish.installedSection")}
-            accessibilityLabel="spaces-installed-section"
-            trailing={
-              <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.sm }}>
-                <Text
-                  style={{
-                    color: palette().textSecondary,
-                    fontSize: textSize(13),
-                    fontVariant: ["tabular-nums"],
-                    lineHeight: textLineHeight(13, 1.35),
-                  }}
-                >
-                  {installedSummary()}
-                </Text>
-                <Button
-                  label={tr("market.import.open")}
-                  variant="ghost"
-                  size={compactLayout() ? "md" : "sm"}
-                  leadingIcon="upload"
-                  accessibilityLabel="spaces-import-package"
-                  style={compactLayout() ? { minHeight: layout.touchTarget } : undefined}
-                  onPress={() => openPackageImport()}
-                />
-              </View>
+        <Scroll
+          testID="spaces-catalog-scroll"
+          smoothWheel
+          ref={node => {
+            viewport = node;
+            if (!node) {
+              viewportHeight = 0;
+              contentHeight = 0;
             }
+          }}
+          onLayout={event => {
+            viewportHeight = event.bounds.size.height;
+            queueMicrotask(restoreCatalog);
+          }}
+          onWheel={stopRestoringCatalog}
+          onTouchStart={stopRestoringCatalog}
+          onKeyDown={stopRestoringCatalog}
+          onScrollDragStart={stopRestoringCatalog}
+          onScroll={event => {
+            if (appliedOffset !== null && Math.abs(event.offset.y - appliedOffset) < 1) stopRestoringCatalog();
+            if (!installedDetail() && !marketDetailTarget() && restoreOffset === null) {
+              catalogOffset = Math.max(0, event.offset.y);
+            }
+          }}
+          style={{ flex: 1, minHeight: 0 }}
+        >
+          <View
+            onLayout={event => {
+              contentHeight = event.bounds.size.height;
+              queueMicrotask(restoreCatalog);
+            }}
           >
-            <If when={spaces().length === 0 && spacesBusy() && spacesInitialLoad()}>
-              <GallerySkeleton count={4} />
+            <If
+              when={props.embedded}
+              else={
+                <StudioHeader
+                  title={tr("spaces.title")}
+                  subtitle={tr("spaces.subtitle")}
+                  actions={toolbarActions()}
+                  extra={spaceViewTabs()}
+                />
+              }
+            >
+              <LibraryToolbar accessibilityLabel="spaces-toolbar" leading={spaceViewTabs()} primary={toolbarActions()} />
             </If>
-            <If when={!hasFilters() && spaces().length === 0 && !spacesError() && !(spacesBusy() && spacesInitialLoad())}>
-              <StudioEmpty
-                icon="layout-grid"
-                message={tr("spaces.emptyTitle")}
-                detail={tr("spaces.emptySubtitle")}
-              />
-            </If>
-            <If when={hasFilters() && !spacesBusy() && !accountCatalogLoading() && !spacesError()
-              && installedMarketSummaries().status !== "loading"
-              && visibleInstalled().length === 0 && visibleElsewhere().length === 0}>
-              <StudioEmpty
-                accessibilityLabel="spaces-no-matches"
-                icon="search"
-                message={tr("market.emptyTitle")}
-                detail={tr("market.emptyFiltered")}
-                action={<Button label={tr("common.resetFilter")} variant="secondary" size="md"
-                  accessibilityLabel="spaces-reset-filters"
-                  style={compactLayout() ? { minHeight: layout.touchTarget } : undefined}
-                  onPress={resetFilters} />}
-              />
-            </If>
-            <If when={visibleInstalled().length > 0}>
-              <GalleryGrid minColumn={props.embedded ? SPACE_GALLERY_MIN_COLUMN : undefined} gap={space.md}>
-                <Each of={visibleInstalled()} key={item => item.app.id}>
-                  {item => <SpaceCard space={() => item().app} updateAvailable={item().updateAvailable}
-                    onManage={item().listing ? () => {
-                      if (spaceInCurrentCatalog(item().app.id)) installedDetail.set({ appId: item().app.id, from: "library" });
-                    } : undefined}
-                    onDetails={() => {
-                      const { app, listing } = item();
-                      if (!spaceInCurrentCatalog(app.id)) return;
-                      if (listing) {
-                        marketFromAppCard.set(app.id);
-                        void openMarketListing({ listingId: listing.listingId });
-                      } else installedDetail.set({ appId: app.id, from: "library" });
-                    }}
-                    onRef={node => restoreCardFocus("library", item().app.id, node)} />}
-                </Each>
-              </GalleryGrid>
-            </If>
-          </StudioSection>
+            <StudioBody style={props.embedded ? libraryBodyStyle() : undefined}>
+              <If when={spacesError()}>
+                {err => <InlineBanner tone="danger" message={localizeHostError(err())} />}
+              </If>
+              <If when={spacesNotice() && !spacesError()}>
+                <InlineBanner
+                  tone="neutral"
+                  icon="check-circle"
+                  message={localizeHostError(spacesNotice() ?? "")}
+                  onDismiss={() => spacesNotice.set("")}
+                />
+              </If>
 
-          {/* wave22-p4: the account's Spaces that live on other devices. */}
-          <If when={visibleElsewhere().length > 0}>
-            <StudioSection title={tr("spaces.p4.elsewhereTitle")} accessibilityLabel="spaces-elsewhere-section">
-              <ElsewhereList apps={visibleElsewhere()} onOpen={openElsewhereSpace} />
-            </StudioSection>
-          </If>
-          {/* wave22-p4: Spaces open inside the app everywhere; only "Open in window" is desktop-only. */}
-          </If>
-        </StudioBody>
-        </View>
-      </Scroll>
+              <If when={spacesView() === "market"}>
+                <MiniAppMarketView onCardRef={(slug, node) => restoreCardFocus("market", slug, node)} />
+              </If>
+              <If when={spacesView() === "submissions"}>
+                <MiniAppSubmissionsView />
+              </If>
+              {/* wave22-p3 cards, under Library › Spaces › Cards (wave22-p4). */}
+              <If when={spacesView() === "cards"}>
+                <CardsSection deviceId={cardsDeviceForLibrary()} hideHeader />
+              </If>
+              <If when={spacesView() === "library"}>
+                <SpaceCatalogToolbar
+                  scope="spaces"
+                  query={query()}
+                  placeholder={tr("spaces.searchPlaceholder")}
+                  onQueryChange={query.set}
+                  category={category()}
+                  onCategoryChange={category.set}
+                  sort={{ value: effectiveSort(), onChange: installedSort.set, rankingsAvailable: rankingsAvailable() }}
+                />
+
+                <If when={installedMarketSummaries().status === "unsupported"}>
+                  <InlineBanner tone="neutral" message={tr("market.installedRankingsOutdated")} />
+                </If>
+                <If when={installedMarketSummaries().status === "unavailable"}>
+                  <InlineBanner
+                    tone="neutral"
+                    message={tr("market.installedRankingsUnavailable")}
+                    actionLabel={tr("common.retry")}
+                    onAction={() => void loadInstalledMarketSummaries(installedListingIds())}
+                  />
+                </If>
+
+                <StudioSection
+                  title={tr("spaces.polish.installedSection")}
+                  accessibilityLabel="spaces-installed-section"
+                  trailing={
+                    <LibrarySectionCount
+                      count={formatCount(spaces().length)}
+                      suffix={
+                        runningSpaceWorkers().length > 0
+                          ? formatPlural(runningSpaceWorkers().length, "spaces.activeWorkersOne", "spaces.activeWorkers")
+                          : undefined
+                      }
+                    />
+                  }
+                >
+                  <If when={spaces().length === 0 && spacesBusy() && spacesInitialLoad()}>
+                    <GallerySkeleton count={4} />
+                  </If>
+                  <If when={!hasFilters() && spaces().length === 0 && !spacesError() && !(spacesBusy() && spacesInitialLoad())}>
+                    <StudioEmpty
+                      icon="layout-grid"
+                      message={tr("spaces.emptyTitle")}
+                      detail={tr("spaces.emptySubtitle")}
+                    />
+                  </If>
+                  <If
+                    when={
+                      hasFilters() &&
+                      !spacesBusy() &&
+                      !accountCatalogLoading() &&
+                      !spacesError() &&
+                      installedMarketSummaries().status !== "loading" &&
+                      visibleInstalled().length === 0 &&
+                      visibleElsewhere().length === 0
+                    }
+                  >
+                    <StudioEmpty
+                      accessibilityLabel="spaces-no-matches"
+                      icon="search"
+                      message={tr("market.emptyTitle")}
+                      detail={tr("market.emptyFiltered")}
+                      action={
+                        <Button
+                          label={tr("common.resetFilter")}
+                          variant="secondary"
+                          size="sm"
+                          pill={false}
+                          accessibilityLabel="spaces-reset-filters"
+                          style={libraryTouchStyle()}
+                          onPress={resetFilters}
+                        />
+                      }
+                    />
+                  </If>
+                  <If when={visibleInstalled().length > 0}>
+                    <GalleryGrid minColumn={props.embedded ? SPACE_GALLERY_MIN_COLUMN : undefined} gap={space.md}>
+                      <Each of={visibleInstalled()} key={item => item.app.id}>
+                        {item => (
+                          <SpaceCard
+                            space={() => item().app}
+                            updateAvailable={item().updateAvailable}
+                            onManage={
+                              item().listing
+                                ? () => {
+                                    if (spaceInCurrentCatalog(item().app.id)) {
+                                      installedDetail.set({ appId: item().app.id, from: "library" });
+                                    }
+                                  }
+                                : undefined
+                            }
+                            onDetails={() => {
+                              const { app, listing } = item();
+                              if (!spaceInCurrentCatalog(app.id)) return;
+                              if (listing) {
+                                marketFromAppCard.set(app.id);
+                                void openMarketListing({ listingId: listing.listingId });
+                              } else {
+                                installedDetail.set({ appId: app.id, from: "library" });
+                              }
+                            }}
+                            onRef={node => restoreCardFocus("library", item().app.id, node)}
+                          />
+                        )}
+                      </Each>
+                    </GalleryGrid>
+                  </If>
+                </StudioSection>
+
+                {/* wave22-p4: the account's Spaces that live on other devices. */}
+                <If when={visibleElsewhere().length > 0}>
+                  <StudioSection title={tr("spaces.p4.elsewhereTitle")} accessibilityLabel="spaces-elsewhere-section">
+                    <ElsewhereList apps={visibleElsewhere()} onOpen={openElsewhereSpace} />
+                  </StudioSection>
+                </If>
+                {/* wave22-p4: Spaces open inside the app everywhere; only "Open in window" is desktop-only. */}
+              </If>
+            </StudioBody>
+          </View>
+        </Scroll>
       </If>
 
       <SpaceInspectorModal />

@@ -707,8 +707,7 @@ test("routines: loads schedules, renders 24h & calendar, creates/edits/toggles/d
   await app.press("label:routines-new");
   await app.waitFor("label:routine-name-input");
   await app.type("label:routine-name-input", "Morning Digest");
-  await app.press("label:routine-schedule-kind");
-  await app.press("Custom schedule (5-field)");
+  await app.press("label:routine-schedule-kind-cron");
   await app.clear("label:routine-cron-expr");
   await app.type("label:routine-cron-expr", "30 9 * * *");
   await app.type("label:routine-prompt-input", "Summarize overnight CI status.");
@@ -1424,8 +1423,7 @@ test("routines: the editor previews and validates through the host scheduler", a
 
   await app.press("label:routines-new");
   await app.waitFor("label:routine-name-input");
-  await app.press("label:routine-schedule-kind");
-  await app.press("Custom schedule (5-field)");
+  await app.press("label:routine-schedule-kind-cron");
   await app.clear("label:routine-cron-expr");
   await app.type("label:routine-cron-expr", "bad cron");
   await app.waitFor("Enter a valid 5-field schedule expression (e.g. 0 9 * * 1-5).");
