@@ -428,8 +428,13 @@ test("split view keeps TurnJumpRail in both Primary and Secondary panes with uni
   expect(app.shows("turn-jump-rail")).toBe(true);
   expect(app.shows("secondary-turn-jump-rail")).toBe(true);
   expect(app.shows("id:secondary-session-header")).toBe(true);
-  expect(app.shows("session-tool-files")).toBe(true);
-  expect(app.shows("secondary-session-tool-files")).toBe(true);
+  for (const tool of ["files", "git", "terminal", "browser"] as const) {
+    expect(app.shows(`id:session-header >> label:session-tool-${tool}`)).toBe(true);
+    expect(app.shows(`id:secondary-session-header >> label:session-tool-${tool}`)).toBe(false);
+    expect(app.shows(`secondary-session-tool-${tool}`)).toBe(false);
+  }
+  expect(app.shows("secondary-thread-actions-trigger")).toBe(true);
+  expect(app.shows("session-pane-close-1")).toBe(true);
   expect(app.shows("secondary-composer-plus")).toBe(true);
   expect(app.shows("secondary-agent-picker")).toBe(true);
   expect(app.shows("secondary-bot-capsule-trigger")).toBe(true);
