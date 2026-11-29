@@ -46,6 +46,7 @@ fn journal_answers_deltas_tombstones_and_full_snapshots() {
         prompts: vec![prompt("p1")],
         sessions_truncated: false,
         models: None,
+        bots: None,
     };
     assert!(journal.absorb(first.clone()));
     let r1 = journal.revision();
@@ -75,6 +76,7 @@ fn journal_answers_deltas_tombstones_and_full_snapshots() {
         prompts: vec![prompt("p1"), prompt("p2")],
         sessions_truncated: false,
         models: None,
+        bots: None,
     }));
     let delta = journal.digest(&since(r1));
     assert!(!delta.full);
@@ -118,6 +120,7 @@ fn journal_answers_deltas_tombstones_and_full_snapshots() {
         prompts: vec![prompt("p2")],
         sessions_truncated: true,
         models: None,
+        bots: None,
     }));
     let r3 = journal.revision();
     let delta = journal.digest(&since(r3 - 1));

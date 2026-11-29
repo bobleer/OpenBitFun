@@ -93,9 +93,10 @@ pub fn parse_command(text: &str) -> BotCommand {
             return BotCommand::SwitchMode(BotDisplayMode::Assistant);
         }
 
-        // Verbose toggles.
-        "/verbose" | "详细" => return BotCommand::SetVerbose(true),
-        "/concise" | "简洁" => return BotCommand::SetVerbose(false),
+        // Legacy verbose slash commands (kept only to return the automatic
+        // streaming notice; plain Chinese words are no longer hijacked).
+        "/verbose" => return BotCommand::SetVerbose(true),
+        "/concise" => return BotCommand::SetVerbose(false),
 
         // Generic switch (picks workspace or assistant by mode).
         "/switch" | "切换" => return BotCommand::SwitchContext,
@@ -118,12 +119,17 @@ pub fn parse_command(text: &str) -> BotCommand {
         }
 
         // Switch model for the current session.
-        "/model" | "/switch_model" | "切换模型" => return BotCommand::SwitchModel,
+        "/model" | "/switch_model" | "切换模型" | "模型列表" => {
+            return BotCommand::SwitchModel
+        }
         _ => {}
     }
 
-    // Multi-device commands (require account login on paired desktop).
-    if lower == "/devices" || lower == "/list_devices" || lower == "设备列表" {
+    // Multi-device commands (via Fleet Link or account directory).
+    if matches!(
+        lower.as_str(),
+        "/devices" | "/list_devices" | "设备列表" | "切换设备"
+    ) {
         return BotCommand::ListDevices;
     }
 
@@ -156,6 +162,7 @@ mod tests {
             parse_command("/resume"),
             BotCommand::ResumeSession
         ));
+        assert!(matches!(parse_command("/devices"), BotCommand::ListDevices));
     }
 
     #[test]

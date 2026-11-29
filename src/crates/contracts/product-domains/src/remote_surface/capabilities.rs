@@ -81,6 +81,9 @@ pub enum PeerHostCapability {
     ProductControlV1,
     /// Remote Connect bot and Mobile Web management on the executing host.
     RemoteConnectControlV1,
+    /// Per-channel Fleet-routable IM bot lifecycle (`bot_channel_*`), live
+    /// `FleetDigest::bots` publishing, and E2E peer handoff.
+    FleetBotsV1,
     /// ProductControl definitions that need a host-native provider run here.
     ProductControlNativeV1,
     /// ProductControl definitions that need a live presentation surface run here.
@@ -181,6 +184,7 @@ impl PeerHostCapability {
         Self::ComputerUseSharingV1,
         Self::ProductControlV1,
         Self::RemoteConnectControlV1,
+        Self::FleetBotsV1,
         Self::ProductControlNativeV1,
         Self::ProductControlPresentationV1,
         Self::CancelTool,
@@ -250,6 +254,7 @@ impl PeerHostCapability {
             Self::ComputerUseSharingV1 => "computer_use_sharing_v1",
             Self::ProductControlV1 => "product_control_v1",
             Self::RemoteConnectControlV1 => "remote_connect_control_v1",
+            Self::FleetBotsV1 => "fleet_bots_v1",
             Self::ProductControlNativeV1 => "product_control_native_v1",
             Self::ProductControlPresentationV1 => "product_control_presentation_v1",
             Self::CancelTool => "cancel_tool",
@@ -326,6 +331,7 @@ const DESKTOP_CAPABILITIES: &[PeerHostCapability] = &[
     PeerHostCapability::ComputerUseSharingV1,
     PeerHostCapability::ProductControlV1,
     PeerHostCapability::RemoteConnectControlV1,
+    PeerHostCapability::FleetBotsV1,
     PeerHostCapability::ProductControlNativeV1,
     PeerHostCapability::ProductControlPresentationV1,
     PeerHostCapability::CancelTool,
@@ -380,6 +386,7 @@ const CLI_CAPABILITIES: &[PeerHostCapability] = &[
     PeerHostCapability::ResponsesWebsocketV1,
     PeerHostCapability::ProductControlV1,
     PeerHostCapability::RemoteConnectControlV1,
+    PeerHostCapability::FleetBotsV1,
     PeerHostCapability::CancelTool,
     PeerHostCapability::ToolCatalog,
     PeerHostCapability::WholeSessionCopyV1,

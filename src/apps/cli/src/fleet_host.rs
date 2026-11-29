@@ -445,7 +445,72 @@ pub(crate) fn start(start: CliFleetStart) {
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(host);
     // Sessions here may run other devices' models (`fleet_models`).
     openbitfun_core::service::fleet::models::install_peers(Arc::new(CliModelPeers));
+    openbitfun_core::service::remote_connect::bot::install_bot_fleet_port(Arc::new(
+        CliBotFleetPort,
+    ));
+    openbitfun_core::service::remote_connect::bot::ensure_fleet_proactive_push_subscriber();
     schedule_model_sync();
+}
+
+struct CliBotFleetPort;
+
+#[async_trait::async_trait]
+impl openbitfun_core::service::remote_connect::bot::BotFleetPort for CliBotFleetPort {
+    async fn local_device_id(&self) -> Option<String> {
+        let host = current()?;
+        Some(host.device_id().to_string())
+    }
+
+    async fn navigator(&self) -> Option<openbitfun_product_domains::fleet::FleetNavigator> {
+        let host = current()?;
+        Some(
+            host.router()
+                .navigator(openbitfun_product_domains::fleet::FleetNavigatorRequest::default()),
+        )
+    }
+
+    async fn models(
+        &self,
+        device_id: Option<&str>,
+    ) -> Option<openbitfun_product_domains::fleet::FleetModels> {
+        let host = current()?;
+        Some(
+            host.views()
+                .models(&openbitfun_product_domains::fleet::FleetModelsRequest {
+                    device_id: device_id.map(str::to_string),
+                }),
+        )
+    }
+
+    async fn bots(&self) -> Option<openbitfun_product_domains::fleet::FleetBotsResponse> {
+        let host = current()?;
+        Some(host.bots())
+    }
+
+    async fn deliver_to_channel(
+        &self,
+        request: openbitfun_product_domains::fleet::BotChannelDeliverRequest,
+    ) -> Result<openbitfun_product_domains::fleet::BotChannelDeliverResponse, String> {
+        let host = current().ok_or_else(|| fleet_unavailable("fleet_bot_deliver"))?;
+        host.bot_deliver(request).await
+    }
+
+    async fn call_fleet(
+        &self,
+        target_device_id: &str,
+        command: &str,
+        args: Value,
+    ) -> Result<Value, String> {
+        let host = current().ok_or_else(|| fleet_unavailable("fleet_call"))?;
+        host.router()
+            .fleet_call(openbitfun_product_domains::fleet::FleetCallRequest {
+                target: Some(target_device_id.to_string()),
+                command: command.to_string(),
+                args,
+            })
+            .await
+            .map_err(|error| error.into_message())
+    }
 }
 
 /// The running fleet as the model catalog's peers: owner facts from the

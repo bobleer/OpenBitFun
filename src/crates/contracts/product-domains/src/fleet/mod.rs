@@ -16,12 +16,14 @@
 
 pub mod account_records;
 pub mod attention;
+pub mod bots;
 pub mod dto;
 pub mod models;
 pub mod policy;
 pub mod views;
 
 pub use attention::*;
+pub use bots::*;
 pub use dto::*;
 pub use models::*;
 pub use policy::*;

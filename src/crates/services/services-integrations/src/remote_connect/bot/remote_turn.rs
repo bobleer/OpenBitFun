@@ -199,6 +199,12 @@ impl FileTransfer {
 #[derive(Default, Debug)]
 pub struct ObservedTurn {
     pub text: String,
+    /// Ordered non-empty plain-text segments from the turn's direct assistant output.
+    pub text_segments: Vec<String>,
+    /// Number of leading entries in [`Self::text_segments`] guaranteed complete
+    /// (all of them once terminal, or every segment followed by a tool /
+    /// steering item while still running).
+    pub completed_segment_count: usize,
     pub status: String,
     pub error: Option<String>,
     pub tools: Vec<RemoteToolStatus>,
@@ -233,31 +239,62 @@ pub fn observe_turn(poll: &Value, turn_id: &str) -> Option<ObservedTurn> {
     } else {
         message?
     };
+    let status: String = source["status"].as_str().unwrap_or_default().into();
+    let is_terminal = matches!(
+        status.as_str(),
+        "done" | "completed" | "failed" | "cancelled" | "error"
+    );
+    let mut text_segments = Vec::new();
+    let mut completed_segment_count = 0usize;
+    let text = if let Some(items) = source["items"].as_array().filter(|items| !items.is_empty()) {
+        let mut raw_parts = Vec::new();
+        for (idx, item) in items.iter().enumerate() {
+            if item["type"] != "text" || item["is_subagent"] == true {
+                continue;
+            }
+            let Some(content) = item["content"].as_str() else {
+                continue;
+            };
+            raw_parts.push(content);
+            let trimmed = content.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let followed_by_boundary = items[idx + 1..].iter().any(|next| {
+                matches!(next["type"].as_str(), Some("tool" | "user-steering"))
+                    && next["is_subagent"] != true
+            });
+            text_segments.push(trimmed.to_string());
+            if is_terminal || followed_by_boundary {
+                completed_segment_count = text_segments.len();
+            }
+        }
+        raw_parts.join("\n\n")
+    } else {
+        let fallback = source["text"]
+            .as_str()
+            .or(source["content"].as_str())
+            .unwrap_or_default()
+            .to_string();
+        let trimmed = fallback.trim();
+        if !trimmed.is_empty() {
+            text_segments.push(trimmed.to_string());
+            if is_terminal {
+                completed_segment_count = 1;
+            }
+        }
+        fallback
+    };
     Some(ObservedTurn {
         background_delivery:
             openbitfun_core_types::background_delivery::BackgroundDelivery::from_metadata(
                 source.get("metadata"),
                 turn_id,
             ),
-        text: source["items"]
-            .as_array()
-            .filter(|items| !items.is_empty())
-            .map(|items| {
-                items
-                    .iter()
-                    .filter(|item| item["type"] == "text" && item["is_subagent"] != true)
-                    .filter_map(|item| item["content"].as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n\n")
-            })
-            .unwrap_or_else(|| {
-                source["text"]
-                    .as_str()
-                    .or(source["content"].as_str())
-                    .unwrap_or_default()
-                    .into()
-            }),
-        status: source["status"].as_str().unwrap_or_default().into(),
+        text,
+        text_segments,
+        completed_segment_count,
+        status,
         error: source["error"].as_str().map(str::to_string),
         tools: serde_json::from_value(source["tools"].clone()).unwrap_or_default(),
     })
@@ -290,6 +327,31 @@ mod tests {
             observed.text,
             "![image](result.png)\n\n[report](report.pdf)"
         );
+        assert_eq!(
+            observed.text_segments,
+            vec!["![image](result.png)", "[report](report.pdf)"]
+        );
+        assert_eq!(observed.completed_segment_count, 2);
+    }
+
+    #[test]
+    fn running_turn_marks_only_segments_followed_by_tool_or_steering_complete() {
+        let poll = json!({"active_turn":{"turn_id":"ours","status":"active","text":"",
+        "items":[
+            {"type":"text","content":"Checking files"},
+            {"type":"tool","tool":{"id":"t1","name":"Read","status":"completed"}},
+            {"type":"text","content":"Subagent note","is_subagent":true},
+            {"type":"text","content":"Applying fix"},
+            {"type":"tool","tool":{"id":"t2","name":"Edit","status":"running"}},
+            {"type":"text","content":"Still streaming"}
+        ]}});
+        let observed = observe_turn(&poll, "ours").unwrap();
+        assert!(!observed.terminal());
+        assert_eq!(
+            observed.text_segments,
+            vec!["Checking files", "Applying fix", "Still streaming"]
+        );
+        assert_eq!(observed.completed_segment_count, 2);
     }
     #[test]
     fn chunks_preserve_binary_bytes_and_legacy_payloads() {

@@ -3639,6 +3639,16 @@ pub enum TrackerEvent {
     TextChunk(String),
     ThinkingChunk(String),
     ThinkingEnd,
+    ModelRoundStarted {
+        turn_id: String,
+    },
+    ModelRoundCompleted {
+        turn_id: String,
+        has_tool_calls: bool,
+    },
+    ModelRoundAttemptSuperseded {
+        turn_id: String,
+    },
     ToolStarted {
         tool_id: String,
         tool_name: String,
@@ -4073,7 +4083,9 @@ impl RemoteSessionStateTracker {
                 }
                 drop(state);
                 self.bump_version();
-                let _ = self.event_tx.send(TrackerEvent::TextChunk(text.clone()));
+                if !is_subagent {
+                    let _ = self.event_tx.send(TrackerEvent::TextChunk(text.clone()));
+                }
             }
             AE::ThinkingChunk {
                 content, is_end, ..
@@ -4401,11 +4413,35 @@ impl RemoteSessionStateTracker {
                     turn_id: turn_id.clone(),
                 });
             }
-            AE::ModelRoundStarted { round_index, .. } if is_direct => {
+            AE::ModelRoundStarted {
+                turn_id,
+                round_index,
+                ..
+            } if is_direct => {
                 let mut state = self.state.write().unwrap();
                 state.round_index = *round_index;
                 drop(state);
                 self.bump_version();
+                let _ = self.event_tx.send(TrackerEvent::ModelRoundStarted {
+                    turn_id: turn_id.clone(),
+                });
+            }
+            AE::ModelRoundCompleted {
+                turn_id,
+                has_tool_calls,
+                ..
+            } if is_direct => {
+                let _ = self.event_tx.send(TrackerEvent::ModelRoundCompleted {
+                    turn_id: turn_id.clone(),
+                    has_tool_calls: *has_tool_calls,
+                });
+            }
+            AE::ModelRoundAttemptSuperseded { turn_id, .. } if is_direct => {
+                let _ = self
+                    .event_tx
+                    .send(TrackerEvent::ModelRoundAttemptSuperseded {
+                        turn_id: turn_id.clone(),
+                    });
             }
             AE::SessionStateChanged { new_state, .. } if is_direct => {
                 let mut state = self.state.write().unwrap();

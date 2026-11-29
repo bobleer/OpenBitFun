@@ -132,6 +132,9 @@ pub struct ApplyContext {
     /// edit, or a first sync where both sides had it): prose owners keep a
     /// conflict copy of the local content.
     pub concurrent: bool,
+    /// True when the incoming record is an initial offer (`Hlc::seed`, wall
+    /// time 0) rather than an explicit write.
+    pub is_seed: bool,
 }
 
 /// One owner's collection on this device.
@@ -1009,6 +1012,7 @@ impl Round<'_> {
                 device: self.device.clone(),
                 concurrent: here.is_some()
                     && (known.stamp.is_empty() || envelope.base != known.stamp),
+                is_seed: record.stamp.starts_with("0000000000000000-"),
             };
             let item = RemoteItem {
                 id: record.id.clone(),

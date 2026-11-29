@@ -527,14 +527,51 @@ fn get_service_holder() -> &'static Arc<RwLock<Option<RemoteConnectService>>> {
     SERVICE.get_or_init(|| Arc::new(RwLock::new(None)))
 }
 
-fn bot_control() -> &'static openbitfun_core::service::remote_connect::control::RemoteBotControl {
-    static CONTROL: OnceLock<openbitfun_core::service::remote_connect::control::RemoteBotControl> =
-        OnceLock::new();
+fn bot_control() -> &'static Arc<openbitfun_core::service::remote_connect::control::RemoteBotControl>
+{
+    static CONTROL: OnceLock<
+        Arc<openbitfun_core::service::remote_connect::control::RemoteBotControl>,
+    > = OnceLock::new();
     CONTROL.get_or_init(|| {
-        openbitfun_core::service::remote_connect::control::RemoteBotControl::new(
-            get_service_holder().clone(),
-        )
+        let control = Arc::new(
+            openbitfun_core::service::remote_connect::control::RemoteBotControl::new(
+                get_service_holder().clone(),
+            ),
+        );
+        openbitfun_core::service::remote_connect::control::install_global_bot_control(Arc::clone(
+            &control,
+        ));
+        openbitfun_core::service::remote_connect::control::install_bot_state_observer(Arc::new(
+            || {
+                crate::fleet::notify_digests();
+            },
+        ));
+        control
     })
+}
+
+async fn resolve_bot_account_user_id() -> Result<String, String> {
+    if let Ok((session, _)) = super::account_directory::read_directory_context().await {
+        if !session.user_id.trim().is_empty() {
+            return Ok(session.user_id);
+        }
+    }
+    read_account_context()
+        .await
+        .map(|(session, _)| session.user_id)
+        .map_err(|_| {
+            "account_required: Sign in to OpenBitFun on the executing Desktop host first"
+                .to_string()
+        })
+}
+
+async fn ensure_bot_account_ready() -> Result<String, String> {
+    ensure_service().await?;
+    let user_id = resolve_bot_account_user_id().await?;
+    if let Some(service) = get_service_holder().read().await.as_ref() {
+        service.set_bot_account(Some(user_id.clone())).await;
+    }
+    Ok(user_id)
 }
 
 /// ProductControl adapter: all mutations execute on this host without requiring
@@ -558,9 +595,6 @@ pub(crate) async fn execute_remote_control(
         return Ok(status);
     }
     // Do not open an unanswerable host-only login dialog from a remote Agent.
-    read_account_context().await.map_err(|_| {
-        "account_required: Sign in to OpenBitFun on the executing Desktop host first".to_string()
-    })?;
     match request {
         // The 1.x relay methods (phone web pairing, LAN relay).
         Request::Start {
@@ -571,12 +605,7 @@ pub(crate) async fn execute_remote_control(
             method: Method::MobileWeb | Method::Lan,
         } => Err(RELAY_METHOD_RETIRED.to_string()),
         other => {
-            let generation = account_context_generation();
-            let _account_guard = lock_account_operation(generation).await?;
-            let (session, _) = read_account_context_for_generation(generation).await?;
-            if let Some(service) = get_service_holder().read().await.as_ref() {
-                service.set_bot_account(Some(session.user_id)).await;
-            }
+            let _ = ensure_bot_account_ready().await?;
             bot_control()
                 .execute(other)
                 .await
@@ -667,6 +696,9 @@ fn monitor_remote_control_permission() {
 
 pub fn init_on_startup() {
     register_page_tool_hosts();
+    // Eagerly register global bot control, Account Replica revocation hook,
+    // and Fleet digest observer before any digest or replica sync runs.
+    let _ = bot_control();
     monitor_remote_control_permission();
     tokio::spawn(async {
         let startup_generation = account_context_generation();
@@ -763,7 +795,8 @@ pub fn init_on_startup() {
             }
             Ok(None) => {
                 sync_account_login_capability(false);
-                // No persisted session — normal for first-time users.
+                // No legacy relay session; initialize remote-connect service
+                // and attempt restore using the 2.0 account directory session.
                 if let Err(e) = ensure_service().await {
                     log::warn!("Remote connect startup init failed: {e}");
                 }
@@ -808,17 +841,33 @@ fn new_remote_connect_service(config: RemoteConnectConfig) -> anyhow::Result<Rem
 }
 
 /// Restore any bot connections that were previously saved to disk.
-async fn restore_saved_bots() {
-    let generation = account_context_generation();
-    let Ok(_account_guard) = lock_account_operation(generation).await else {
+pub(crate) async fn restore_saved_bots() {
+    if let Err(error) = ensure_service_without_restore().await {
+        log::warn!("Failed to initialize remote connect before bot restore: {error}");
+        return;
+    }
+    let Ok(user_id) = resolve_bot_account_user_id().await else {
         return;
     };
-    let Ok((session, _)) = read_account_context_for_generation(generation).await else {
-        return;
-    };
-    if let Err(error) = bot_control().restore(&session.user_id).await {
+    if let Err(error) = bot_control().restore(&user_id).await {
         log::warn!("Failed to restore saved bot state: {error}");
     }
+}
+
+async fn ensure_service_without_restore() -> Result<(), String> {
+    let holder = get_service_holder();
+    if holder.read().await.is_some() {
+        return Ok(());
+    }
+    let mut guard = holder.write().await;
+    if guard.is_some() {
+        return Ok(());
+    }
+    *guard = Some(
+        new_remote_connect_service(RemoteConnectConfig::default())
+            .map_err(|error| format!("init remote connect: {error}"))?,
+    );
+    Ok(())
 }
 
 // ── Request / Response DTOs ────────────────────────────────────────
@@ -935,15 +984,10 @@ pub async fn remote_connect_start(
     let _start_stop = START_STOP_LOCK.lock().await;
     device::require_remote_control().map_err(|e| e.to_string())?;
     // IM transports require the signed-in account before pairing.
-    if read_account_context().await.is_err() {
+    if resolve_bot_account_user_id().await.is_err() {
         account_login(AccountAuthRequest {}).await?;
     }
-    let generation = account_context_generation();
-    let _account_guard = lock_account_operation(generation).await?;
-    let (session, _) = read_account_context_for_generation(generation).await?;
-    if let Some(service) = get_service_holder().read().await.as_ref() {
-        service.set_bot_account(Some(session.user_id)).await;
-    }
+    let _ = ensure_bot_account_ready().await?;
     let bot_type = match method {
         ConnectionMethod::BotFeishu => "feishu",
         ConnectionMethod::BotTelegram => "telegram",
@@ -1111,9 +1155,211 @@ pub async fn remote_connect_set_bot_verbose_mode(verbose: bool) -> Result<(), St
         "remote_connect_set_bot_verbose_mode called with verbose={}",
         verbose
     );
-    bot::update_bot_persistence(|data| data.verbose_mode = verbose);
+    bot_control()
+        .set_verbose_mode(verbose)
+        .await
+        .map_err(|error| error.to_string())?;
     log::info!("Saved bot verbose_mode={} to persistence", verbose);
     Ok(())
+}
+
+// ── Distributed per-host IM bot channel commands (`fleet_bots_v1`) ──────
+
+// @backend-command
+pub async fn bot_channel_status(
+    _request: openbitfun_core::service::remote_connect::control::BotChannelStatusRequest,
+) -> Result<openbitfun_core::service::remote_connect::control::BotChannelStatusResponse, String> {
+    ensure_service().await?;
+    let channels = bot_control()
+        .channel_snapshots()
+        .await
+        .map_err(|error| error.to_string())?;
+    let verbose_mode = bot::load_bot_persistence().verbose_mode;
+    Ok(
+        openbitfun_core::service::remote_connect::control::BotChannelStatusResponse {
+            channels,
+            verbose_mode,
+        },
+    )
+}
+
+// @backend-command
+pub async fn bot_channel_connect(
+    request: openbitfun_core::service::remote_connect::control::BotChannelConnectRequest,
+) -> Result<openbitfun_core::service::remote_connect::control::BotChannelConnectResponse, String> {
+    let _start_stop = START_STOP_LOCK.lock().await;
+    let _ = ensure_bot_account_ready().await?;
+    let config = request
+        .into_bot_config()
+        .map_err(|error| error.to_string())?;
+    let bot_type = config.bot_type().to_string();
+    let result = bot_control()
+        .connect_channel(config)
+        .await
+        .map_err(|error| error.to_string())?;
+    crate::fleet::refresh_local_now().await;
+    let channel = bot_control()
+        .channel_snapshot(&bot_type)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(
+        openbitfun_core::service::remote_connect::control::BotChannelConnectResponse {
+            bot_type,
+            pairing_code: result.bot_pairing_code,
+            bot_link: result.bot_link,
+            channel,
+        },
+    )
+}
+
+// @backend-command
+pub async fn bot_channel_start(
+    request: openbitfun_core::service::remote_connect::control::BotChannelActionRequest,
+) -> Result<openbitfun_product_domains::fleet::FleetBotChannel, String> {
+    let _start_stop = START_STOP_LOCK.lock().await;
+    let _ = ensure_bot_account_ready().await?;
+    let bot_type = request.bot_type.trim().to_ascii_lowercase();
+    let _ = bot_control()
+        .start_connection(&bot_type)
+        .await
+        .map_err(|error| error.to_string())?;
+    crate::fleet::refresh_local_now().await;
+    bot_control()
+        .channel_snapshot(&bot_type)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+// @backend-command
+pub async fn bot_channel_stop(
+    request: openbitfun_core::service::remote_connect::control::BotChannelActionRequest,
+) -> Result<openbitfun_product_domains::fleet::FleetBotChannel, String> {
+    let _start_stop = START_STOP_LOCK.lock().await;
+    ensure_service().await?;
+    let bot_type = request.bot_type.trim().to_ascii_lowercase();
+    bot_control()
+        .stop(&bot_type)
+        .await
+        .map_err(|error| error.to_string())?;
+    crate::fleet::refresh_local_now().await;
+    bot_control()
+        .channel_snapshot(&bot_type)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+// @backend-command
+pub async fn bot_channel_unbind(
+    request: openbitfun_core::service::remote_connect::control::BotChannelActionRequest,
+) -> Result<openbitfun_product_domains::fleet::FleetBotChannel, String> {
+    let _start_stop = START_STOP_LOCK.lock().await;
+    ensure_service().await?;
+    let bot_type = request.bot_type.trim().to_ascii_lowercase();
+    bot_control()
+        .unbind(&bot_type)
+        .await
+        .map_err(|error| error.to_string())?;
+    crate::fleet::refresh_local_now().await;
+    bot_control()
+        .channel_snapshot(&bot_type)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+// @backend-command
+pub async fn bot_channel_set_verbose(
+    request: openbitfun_core::service::remote_connect::control::BotChannelSetVerboseRequest,
+) -> Result<openbitfun_core::service::remote_connect::control::BotChannelSetVerboseResponse, String>
+{
+    let verbose = bot_control()
+        .set_verbose_mode(request.verbose)
+        .await
+        .map_err(|error| error.to_string())?;
+    crate::fleet::refresh_local_now().await;
+    Ok(openbitfun_core::service::remote_connect::control::BotChannelSetVerboseResponse { verbose })
+}
+
+// @backend-command
+pub async fn bot_channel_weixin_qr_start(
+    _request: openbitfun_core::service::remote_connect::control::BotChannelWeixinQrStartRequest,
+) -> Result<
+    openbitfun_core::service::remote_connect::control::BotChannelWeixinQrStartResponse,
+    String,
+> {
+    let _ = ensure_bot_account_ready().await?;
+    let response = bot_control()
+        .weixin_qr_start_for_ui()
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(
+        openbitfun_core::service::remote_connect::control::BotChannelWeixinQrStartResponse {
+            session_key: response.session_key,
+            qr_image_url: response.qr_image_url,
+            message: response.message,
+        },
+    )
+}
+
+// @backend-command
+pub async fn bot_channel_weixin_qr_poll(
+    request: openbitfun_core::service::remote_connect::control::BotChannelWeixinQrPollRequest,
+) -> Result<openbitfun_core::service::remote_connect::control::WeixinUiPollResult, String> {
+    let _ = ensure_bot_account_ready().await?;
+    let result = bot_control()
+        .weixin_qr_poll_for_ui(&request.session_key, request.verify_code)
+        .await
+        .map_err(|error| error.to_string())?;
+    if result.status == "confirmed" {
+        crate::fleet::refresh_local_now().await;
+    }
+    Ok(result)
+}
+
+// @backend-command
+pub async fn bot_channel_export_handoff(
+    request: openbitfun_core::service::remote_connect::control::BotChannelActionRequest,
+) -> Result<bot::BotHandoffBundle, String> {
+    let _start_stop = START_STOP_LOCK.lock().await;
+    ensure_service().await?;
+    let bot_type = request.bot_type.trim().to_ascii_lowercase();
+    let bundle = bot_control()
+        .export_handoff(&bot_type)
+        .await
+        .map_err(|error| error.to_string())?;
+    crate::fleet::refresh_local_now().await;
+    Ok(bundle)
+}
+
+// @backend-command
+pub async fn bot_channel_import_handoff(
+    request: openbitfun_core::service::remote_connect::control::BotChannelImportHandoffRequest,
+) -> Result<openbitfun_product_domains::fleet::FleetBotChannel, String> {
+    let _start_stop = START_STOP_LOCK.lock().await;
+    let _ = ensure_bot_account_ready().await?;
+    let channel = bot_control()
+        .import_handoff(request.bundle)
+        .await
+        .map_err(|error| error.to_string())?;
+    crate::fleet::refresh_local_now().await;
+    Ok(channel)
+}
+
+// @backend-command
+pub async fn bot_channel_deliver(
+    request: openbitfun_product_domains::fleet::BotChannelDeliverRequest,
+) -> Result<openbitfun_product_domains::fleet::BotChannelDeliverResponse, String> {
+    ensure_service().await?;
+    bot_control()
+        .deliver_channel(request)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+// @backend-command
+pub async fn bot_channel_run_turn(
+    request: openbitfun_product_domains::fleet::BotChannelRunTurnRequest,
+) -> Result<openbitfun_product_domains::fleet::BotChannelRunTurnResponse, String> {
+    bot::command_router::run_bot_channel_turn(request).await
 }
 
 // ── Account commands ────────────────────────────────────────────────────

@@ -70,6 +70,34 @@ impl ObpBackend for HostBackend {
                     }
                     Ok(json!({ "published": count }))
                 }
+                "bot_channel_export_handoff" => {
+                    let bot_type = args["request"]["botType"].as_str().unwrap_or_default();
+                    Ok(json!({
+                        "version": 1,
+                        "botType": bot_type,
+                        "enabled": true,
+                        "connection": { "botType": bot_type },
+                    }))
+                }
+                "bot_channel_import_handoff" => {
+                    let bot_type = args["request"]["bundle"]["botType"]
+                        .as_str()
+                        .unwrap_or_default();
+                    if bot_type == "feishu" {
+                        return Err("simulated target import failure".to_string());
+                    }
+                    Ok(json!({
+                        "botType": bot_type,
+                        "state": "listening",
+                    }))
+                }
+                "bot_channel_start" | "bot_channel_unbind" | "bot_channel_set_verbose" => {
+                    Ok(json!({ "ok": true }))
+                }
+                "bot_channel_deliver" => {
+                    hub.publish("test://bot-delivered", args["request"].clone());
+                    Ok(json!({ "delivered": true }))
+                }
                 other => Err(format!("{}: {other}", crate::UNSUPPORTED_IN_NATIVE_HOST)),
             }
         })
@@ -89,7 +117,7 @@ impl ObpBackend for HostBackend {
 
     fn mesh_capabilities(&self) -> Vec<&'static str> {
         if self.fleet.get().is_some() {
-            vec![FLEET_V1_CAPABILITY]
+            vec![FLEET_V1_CAPABILITY, FLEET_BOTS_V1_CAPABILITY]
         } else {
             Vec::new()
         }
@@ -120,6 +148,10 @@ impl FleetBackend for FakeOwner {
             is_client_device: true,
             state: FleetDeviceState::Online,
             fleet_protocol: Some(FLEET_PROTOCOL_VERSION),
+            host_capabilities: vec![
+                FLEET_V1_CAPABILITY.to_string(),
+                FLEET_BOTS_V1_CAPABILITY.to_string(),
+            ],
             ..FleetDeviceFacts::default()
         }
     }
@@ -153,6 +185,21 @@ impl FleetBackend for FakeOwner {
                     last_activity_ms: 5,
                     ..FleetSession::default()
                 }],
+                bots: if self.device_id == "bot-b" {
+                    Some(vec![openbitfun_product_domains::fleet::FleetBotChannel {
+                        bot_type: "weixin".into(),
+                        state: openbitfun_product_domains::fleet::FleetBotState::Listening,
+                        configured: true,
+                        paired: true,
+                        enabled: true,
+                        listener_running: true,
+                        bound_device_id: Some("bot-a".into()),
+                        bound_session_id: Some("s-bot-a".into()),
+                        ..openbitfun_product_domains::fleet::FleetBotChannel::default()
+                    }])
+                } else {
+                    Some(Vec::new())
+                },
                 ..FleetDigest::default()
             })
         })
@@ -1009,4 +1056,288 @@ async fn fleet_call_without_a_fleet_runs_here_and_refuses_elsewhere() {
             .await
             .unwrap_err();
     assert_eq!(forbidden.code, -32003);
+}
+
+#[tokio::test]
+async fn fleet_bots_projection_migration_rollback_and_force_unbind() {
+    use std::sync::Mutex;
+
+    struct BotTestBackend {
+        device_id: String,
+        calls: Arc<Mutex<Vec<(String, String)>>>,
+        fail_import_on: Arc<Mutex<Option<String>>>,
+        bots: Arc<Mutex<Vec<FleetBotChannel>>>,
+    }
+
+    impl FleetBackend for BotTestBackend {
+        fn local_device_id(&self) -> Option<String> {
+            Some(self.device_id.clone())
+        }
+
+        fn local_facts(&self) -> FleetDeviceFacts {
+            FleetDeviceFacts {
+                device_id: self.device_id.clone(),
+                name: self.device_id.clone(),
+                host_kind: FleetHostKind::Desktop,
+                state: FleetDeviceState::Online,
+                fleet_protocol: Some(FLEET_PROTOCOL_VERSION),
+                host_capabilities: vec![
+                    FLEET_V1_CAPABILITY.to_string(),
+                    FLEET_BOTS_V1_CAPABILITY.to_string(),
+                ],
+                is_client_device: true,
+                ..FleetDeviceFacts::default()
+            }
+        }
+
+        fn local_digest(
+            &self,
+            _request: FleetDigestRequest,
+        ) -> FleetFuture<'_, Result<FleetDigest, String>> {
+            let device_id = self.device_id.clone();
+            let bots = self.bots.lock().unwrap().clone();
+            Box::pin(async move {
+                Ok(FleetDigest {
+                    device_id,
+                    instance_id: "inst-bot".into(),
+                    revision: 1,
+                    full: true,
+                    bots: Some(bots),
+                    ..FleetDigest::default()
+                })
+            })
+        }
+
+        fn dispatch_local(
+            &self,
+            command: String,
+            args: Value,
+        ) -> FleetFuture<'_, Result<Value, FleetCallError>> {
+            let device_id = self.device_id.clone();
+            let calls = Arc::clone(&self.calls);
+            let fail_import_on = Arc::clone(&self.fail_import_on);
+            Box::pin(async move {
+                calls
+                    .lock()
+                    .unwrap()
+                    .push((device_id.clone(), command.clone()));
+                match command.as_str() {
+                    "bot_channel_export_handoff" => Ok(json!({
+                        "version": 1,
+                        "botType": args["request"]["botType"],
+                        "enabled": true,
+                        "connection": { "botType": args["request"]["botType"] },
+                    })),
+                    "bot_channel_import_handoff" => {
+                        if fail_import_on.lock().unwrap().as_deref() == Some(device_id.as_str()) {
+                            return Err(FleetCallError::command("import boom"));
+                        }
+                        Ok(json!({
+                            "botType": args["request"]["bundle"]["botType"],
+                            "state": "listening",
+                        }))
+                    }
+                    "bot_channel_start" | "bot_channel_unbind" | "bot_channel_set_verbose" => {
+                        Ok(json!({ "ok": true }))
+                    }
+                    other => Err(FleetCallError::command(format!("unsupported: {other}"))),
+                }
+            })
+        }
+    }
+
+    let calls = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+    let fail_import_on = Arc::new(Mutex::new(Some("ubuntu".to_string())));
+    let bots = Arc::new(Mutex::new(vec![FleetBotChannel {
+        bot_type: "weixin".into(),
+        state: FleetBotState::Listening,
+        configured: true,
+        paired: true,
+        enabled: true,
+        listener_running: true,
+        ..FleetBotChannel::default()
+    }]));
+
+    let hub = EventHub::new(32);
+    let backend = Arc::new(BotTestBackend {
+        device_id: "mac".into(),
+        calls: Arc::clone(&calls),
+        fail_import_on: Arc::clone(&fail_import_on),
+        bots: Arc::clone(&bots),
+    });
+
+    let fleet = FleetHost::start_local("mac".into(), backend, hub, None);
+    let replica = crate::fleet::replica::AccountReplica::open("mac", None);
+    replica
+        .put(
+            "bots",
+            "telegram",
+            json!({
+                "v": {
+                    "botType": "telegram",
+                    "ownerDeviceId": "offline-box",
+                    "ownerDeviceName": "OfflineBox",
+                    "enabled": true,
+                    "paired": true
+                }
+            }),
+        )
+        .unwrap();
+    let _sync = fleet.attach_replica(Arc::clone(&replica));
+
+    // Seed local digest into the index so `fleet_bots` sees mac's WeChat channel.
+    for _ in 0..40 {
+        if fleet
+            .bots()
+            .channels
+            .iter()
+            .any(|c| c.bot_type == "weixin" && c.state == FleetBotState::Listening)
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+
+    // Check `fleet_bots`: WeChat is live on mac, Telegram is HostOffline from replica.
+    let view = fleet.bots();
+    let wx = view
+        .channels
+        .iter()
+        .find(|c| c.bot_type == "weixin")
+        .unwrap();
+    assert_eq!(wx.state, FleetBotState::Listening);
+    assert_eq!(wx.owner_device_id.as_deref(), Some("mac"));
+    let tg = view
+        .channels
+        .iter()
+        .find(|c| c.bot_type == "telegram")
+        .unwrap();
+    assert_eq!(tg.state, FleetBotState::HostOffline);
+    assert_eq!(tg.owner_device_id.as_deref(), Some("offline-box"));
+    assert!(tg.can_force_unbind);
+
+    // Offline force-unbind tombstones `bots/telegram` so it disappears immediately.
+    let forced = fleet
+        .bot_force_unbind(FleetBotForceUnbindRequest {
+            bot_type: "telegram".into(),
+        })
+        .await
+        .unwrap();
+    assert!(!forced.unbound_live);
+    assert!(forced.replica_revoked);
+    assert!(replica.get("bots", "telegram").unwrap().is_tombstone());
+    let after_force = fleet.bots();
+    let tg_after = after_force
+        .channels
+        .iter()
+        .find(|c| c.bot_type == "telegram")
+        .unwrap();
+    assert_eq!(tg_after.state, FleetBotState::Unconnected);
+
+    // Two-host real OBP mesh test: live migration (success + rollback on target
+    // error) and account-wide verbose fanout over real TCP device handshakes.
+    let ports: Ports = Arc::new(std::sync::Mutex::new(HashMap::new()));
+    let a = host("bot-a", "bot-b", &ports).await;
+    let b = host("bot-b", "bot-a", &ports).await;
+    for _ in 0..60 {
+        let ready = a
+            .fleet
+            .bots()
+            .host_candidates
+            .iter()
+            .filter(|c| c.state == FleetDeviceState::Online && c.supports_bots_v1)
+            .count();
+        if ready >= 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    let migrated = a
+        .fleet
+        .bot_migrate(FleetBotMigrateRequest {
+            bot_type: "weixin".into(),
+            from_device_id: "bot-a".into(),
+            to_device_id: "bot-b".into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(migrated.bot_type, "weixin");
+    assert_eq!(migrated.from_device_id, "bot-a");
+    assert_eq!(migrated.to_device_id, "bot-b");
+    assert_eq!(migrated.state, FleetBotState::Listening);
+
+    // Simulated import failure on target triggers rollback and returns error.
+    let err = a
+        .fleet
+        .bot_migrate(FleetBotMigrateRequest {
+            bot_type: "feishu".into(),
+            from_device_id: "bot-a".into(),
+            to_device_id: "bot-b".into(),
+        })
+        .await
+        .unwrap_err();
+    assert!(err.contains("simulated target import failure"), "{err}");
+
+    // Account-wide verbose fanout hits both online hosts.
+    let verbose = a
+        .fleet
+        .bot_set_verbose(FleetBotSetVerboseRequest { verbose: true })
+        .await
+        .unwrap();
+    assert!(verbose.verbose);
+    assert_eq!(verbose.updated_device_ids.len(), 2);
+
+    // Direct cross-device push (`fleet_bot_deliver`) from `bot-a` resolves live
+    // channel owner `bot-b` from Fleet digests and delivers over 1-hop E2E Link.
+    for _ in 0..40 {
+        if a.fleet.bots().channels.iter().any(|ch| {
+            ch.bot_type == "weixin"
+                && ch.owner_device_id.as_deref() == Some("bot-b")
+                && ch.bound_device_id.as_deref() == Some("bot-a")
+                && ch.bound_session_id.as_deref() == Some("s-bot-a")
+        }) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let delivered = a
+        .fleet
+        .bot_deliver(
+            openbitfun_product_domains::fleet::BotChannelDeliverRequest {
+                bot_type: "weixin".into(),
+                chat_id: Some("wx-peer-1".into()),
+                payload:
+                    openbitfun_product_domains::fleet::BotChannelDeliveryPayload::ProcessSegment {
+                        turn_id: "turn-e2e-1".into(),
+                        text: "Live paragraph pushed from bot-a".into(),
+                    },
+            },
+        )
+        .await
+        .unwrap();
+    assert!(delivered.delivered);
+    assert_eq!(delivered.owner_device_id.as_deref(), Some("bot-b"));
+
+    // Pushing to an unconnected channel degrades loudly with `bot_channel_offline`.
+    let offline_err = a
+        .fleet
+        .bot_deliver(
+            openbitfun_product_domains::fleet::BotChannelDeliverRequest {
+                bot_type: "telegram".into(),
+                chat_id: None,
+                payload:
+                    openbitfun_product_domains::fleet::BotChannelDeliveryPayload::ProcessSegment {
+                        turn_id: "turn-e2e-2".into(),
+                        text: "unreachable".into(),
+                    },
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(offline_err.contains("bot_channel_offline"), "{offline_err}");
+
+    a.fleet.shutdown();
+    b.fleet.shutdown();
+    fleet.shutdown();
 }

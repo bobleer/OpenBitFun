@@ -105,7 +105,9 @@ const CLOUD_AGENT_FORBIDDEN_COMMANDS: &[&str] = &[
 ];
 
 fn is_cloud_agent_forbidden(command: &str) -> bool {
-    CLOUD_AGENT_FORBIDDEN_COMMANDS.contains(&command) || command.starts_with("computer_use_")
+    CLOUD_AGENT_FORBIDDEN_COMMANDS.contains(&command)
+        || command.starts_with("computer_use_")
+        || command.starts_with("bot_channel_")
 }
 
 /// The device's switches for the cloud agent (`superagent.acceptDispatch`,
@@ -173,7 +175,12 @@ pub fn check_command(
     }
     if matches!(scope, Scope::CloudAgent { .. }) && is_cloud_agent_forbidden(command) {
         return Err(format!(
-            "forbidden_for_scope: command '{command}' changes device policy, configuration, or local OS automation and is never served to the cloud agent"
+            "forbidden_for_scope: command '{command}' changes device policy, configuration, bot credentials, or local OS automation and is never served to the cloud agent"
+        ));
+    }
+    if command.starts_with("bot_channel_") && !matches!(scope, Scope::AccountDevice { .. }) {
+        return Err(format!(
+            "forbidden_for_scope: command '{command}' manages account bot channels and is served only to same-account devices"
         ));
     }
     // The model relay serves the account's cloud agent and the account's
@@ -705,6 +712,10 @@ mod tests {
             "reset_config",
             "computer_use_get_status",
             "computer_use_share_input",
+            "bot_channel_connect",
+            "bot_channel_export_handoff",
+            "bot_channel_import_handoff",
+            "bot_channel_unbind",
         ] {
             let error = check_command(&cloud, command, &cloud_host_verbs).unwrap_err();
             assert!(
@@ -720,6 +731,24 @@ mod tests {
             assert!(
                 check_command(&device, command, &cloud_host_verbs).is_ok(),
                 "{command}"
+            );
+        }
+        // Paired clients (QR-paired external viewers) must never manage, deliver to,
+        // or extract/inject credentials for account bot channels.
+        let paired = Scope::PairedClient {
+            client_id: "p1".into(),
+        };
+        for command in [
+            "bot_channel_connect",
+            "bot_channel_deliver",
+            "bot_channel_unbind",
+            "bot_channel_export_handoff",
+            "bot_channel_import_handoff",
+        ] {
+            let error = check_command(&paired, command, &cloud_host_verbs).unwrap_err();
+            assert!(
+                error.starts_with("forbidden_for_scope:"),
+                "{command}: {error}"
             );
         }
     }

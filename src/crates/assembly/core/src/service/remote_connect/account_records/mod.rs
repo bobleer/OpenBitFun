@@ -76,7 +76,7 @@ pub fn core_collections(config: Arc<ConfigService>) -> Vec<Arc<dyn LocalCollecti
         Arc::new(memory_document::MemoryRecords::new(
             paths.memories_root_dir(),
         )),
-        Arc::new(bots::BotBindingRecords),
+        Arc::new(bots::BotBindingRecords::new()),
     ];
     #[cfg(feature = "scheduled-jobs")]
     collections.push(Arc::new(routines::RoutineRecords::new(Arc::new(

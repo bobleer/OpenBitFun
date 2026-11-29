@@ -163,9 +163,20 @@ pub struct RemoteConnectService {
     telegram_bot: Arc<RwLock<Option<Arc<bot::telegram::TelegramBot>>>>,
     feishu_bot: Arc<RwLock<Option<Arc<bot::feishu::FeishuBot>>>>,
     weixin_bot: Arc<RwLock<Option<Arc<bot::weixin::WeixinBot>>>>,
-    /// Independent bot connection state.
-    /// Stores the peer description (e.g. "Telegram(7096812005)") when a bot is active.
-    bot_connected_info: Arc<RwLock<Option<String>>>,
+    /// Independent per-channel bot connection state (`bot_type` -> `chat_id`),
+    /// allowing multiple IM channels (Telegram, Feishu, WeChat) to run
+    /// concurrently on the same host without clobbering one another.
+    bot_connected_channels: Arc<RwLock<std::collections::BTreeMap<String, String>>>,
+}
+
+fn format_bot_connected_entry(bot_type: &str, chat_id: &str) -> String {
+    let label = match bot_type {
+        "telegram" => "Telegram",
+        "feishu" => "Feishu",
+        "weixin" => "Weixin",
+        other => other,
+    };
+    format!("{label}({chat_id})")
 }
 
 impl RemoteConnectService {
@@ -187,7 +198,7 @@ impl RemoteConnectService {
             telegram_bot: Arc::new(RwLock::new(None)),
             feishu_bot: Arc::new(RwLock::new(None)),
             weixin_bot: Arc::new(RwLock::new(None)),
-            bot_connected_info: Arc::new(RwLock::new(None)),
+            bot_connected_channels: Arc::new(RwLock::new(std::collections::BTreeMap::new())),
         })
     }
 
@@ -305,7 +316,7 @@ impl RemoteConnectService {
 
                         let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
 
-                        let bot_connected_info = self.bot_connected_info.clone();
+                        let bot_connected_channels = self.bot_connected_channels.clone();
                         let bot_for_pair = tg_bot.clone();
                         let bot_for_loop = tg_bot.clone();
                         let tg_bot_ref = self.telegram_bot.clone();
@@ -321,12 +332,15 @@ impl RemoteConnectService {
                                 Ok(chat_id) => {
                                     let lifecycle = bot_lifecycle.lock().await;
                                     // Guard against the race where stop_bots() cleared
-                                    // bot_connected_info between pairing completing and
+                                    // connected state between pairing completing and
                                     // this task running.
                                     if !*stop_rx.borrow() && bot_slot.is_current(generation) {
-                                        *bot_connected_info.write().await =
-                                            Some(format!("Telegram({chat_id})"));
+                                        bot_connected_channels
+                                            .write()
+                                            .await
+                                            .insert("telegram".to_string(), chat_id.to_string());
                                         drop(lifecycle);
+                                        control::notify_bot_state_changed();
                                         info!("Telegram bot paired, starting message loop");
                                         bot_for_loop.run_message_loop(stop_rx).await;
                                     } else {
@@ -380,7 +394,7 @@ impl RemoteConnectService {
 
                         let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
 
-                        let bot_connected_info = self.bot_connected_info.clone();
+                        let bot_connected_channels = self.bot_connected_channels.clone();
                         let bot_for_pair = fs_bot.clone();
                         let bot_for_loop = fs_bot.clone();
                         let fs_bot_ref = self.feishu_bot.clone();
@@ -396,12 +410,15 @@ impl RemoteConnectService {
                                 Ok(chat_id) => {
                                     let lifecycle = bot_lifecycle.lock().await;
                                     // Guard against the race where stop_bots() cleared
-                                    // bot_connected_info between pairing completing and
+                                    // connected state between pairing completing and
                                     // this task running.
                                     if !*stop_rx.borrow() && bot_slot.is_current(generation) {
-                                        *bot_connected_info.write().await =
-                                            Some(format!("Feishu({chat_id})"));
+                                        bot_connected_channels
+                                            .write()
+                                            .await
+                                            .insert("feishu".to_string(), chat_id);
                                         drop(lifecycle);
+                                        control::notify_bot_state_changed();
                                         info!("Feishu bot paired, starting message loop");
                                         bot_for_loop.run_message_loop(stop_rx).await;
                                     } else {
@@ -470,7 +487,7 @@ impl RemoteConnectService {
 
                         let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
 
-                        let bot_connected_info = self.bot_connected_info.clone();
+                        let bot_connected_channels = self.bot_connected_channels.clone();
                         let bot_for_pair = wx_bot.clone();
                         let bot_for_loop = wx_bot.clone();
                         let wx_bot_ref = self.weixin_bot.clone();
@@ -489,9 +506,12 @@ impl RemoteConnectService {
                                 Ok(peer_id) => {
                                     let lifecycle = bot_lifecycle.lock().await;
                                     if !*stop_rx.borrow() && bot_slot.is_current(generation) {
-                                        *bot_connected_info.write().await =
-                                            Some(format!("Weixin({peer_id})"));
+                                        bot_connected_channels
+                                            .write()
+                                            .await
+                                            .insert("weixin".to_string(), peer_id);
                                         drop(lifecycle);
+                                        control::notify_bot_state_changed();
                                         info!("Weixin bot paired, starting message loop");
                                         bot_for_loop.run_message_loop(stop_rx).await;
                                     } else {
@@ -584,7 +604,10 @@ impl RemoteConnectService {
 
                 let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
                 *self.telegram_bot.write().await = Some(tg_bot.clone());
-                *self.bot_connected_info.write().await = Some(format!("Telegram({chat_id})"));
+                self.bot_connected_channels
+                    .write()
+                    .await
+                    .insert("telegram".to_string(), chat_id.to_string());
 
                 let bot_for_loop = tg_bot.clone();
                 let task = tokio::spawn(async move {
@@ -630,7 +653,10 @@ impl RemoteConnectService {
                 *self.feishu_bot.write().await = Some(fs_bot.clone());
 
                 let cid = saved.chat_id.clone();
-                *self.bot_connected_info.write().await = Some(format!("Feishu({cid})"));
+                self.bot_connected_channels
+                    .write()
+                    .await
+                    .insert("feishu".to_string(), cid);
 
                 let bot_for_loop = fs_bot.clone();
                 let task = tokio::spawn(async move {
@@ -688,7 +714,10 @@ impl RemoteConnectService {
                 *self.weixin_bot.write().await = Some(wx_bot.clone());
 
                 let cid = saved.chat_id.clone();
-                *self.bot_connected_info.write().await = Some(format!("Weixin({cid})"));
+                self.bot_connected_channels
+                    .write()
+                    .await
+                    .insert("weixin".to_string(), cid);
 
                 let bot_for_loop = wx_bot.clone();
                 let bot_for_notify = wx_bot.clone();
@@ -754,13 +783,7 @@ impl RemoteConnectService {
             }
             _ => anyhow::bail!("Unknown bot type"),
         }
-        let mut info = self.bot_connected_info.write().await;
-        if info
-            .as_deref()
-            .is_some_and(|info| info.to_ascii_lowercase().starts_with(bot_type))
-        {
-            *info = None;
-        }
+        self.bot_connected_channels.write().await.remove(bot_type);
         Ok(())
     }
 
@@ -786,7 +809,7 @@ impl RemoteConnectService {
                 warn!("Weixin notify-stop failed during bot shutdown: {err}");
             }
         }
-        *self.bot_connected_info.write().await = None;
+        self.bot_connected_channels.write().await.clear();
 
         info!("Bot connections stopped");
     }
@@ -833,8 +856,81 @@ impl RemoteConnectService {
         }
     }
 
+    pub async fn bot_connected_chat(&self, bot_type: &str) -> Option<String> {
+        self.bot_connected_channels
+            .read()
+            .await
+            .get(bot_type)
+            .cloned()
+    }
+
+    /// Returns `(bound_device_id, bound_session_id)` for a running bot's paired
+    /// chat (`bound_device_id == None` means this host itself).
+    pub async fn bot_bound_target(
+        &self,
+        bot_type: &str,
+    ) -> Option<(Option<String>, Option<String>)> {
+        match bot_type {
+            "weixin" => {
+                let bot = self.weixin_bot.read().await.clone()?;
+                bot.active_bound_target().await
+            }
+            "telegram" => {
+                let bot = self.telegram_bot.read().await.clone()?;
+                bot.active_bound_target().await
+            }
+            "feishu" => {
+                let bot = self.feishu_bot.read().await.clone()?;
+                bot.active_bound_target().await
+            }
+            _ => None,
+        }
+    }
+
+    /// Delivers a pushed payload from any runtime device in the account to the
+    /// live IM bot instance hosted by this service.
+    pub async fn deliver_bot_channel(
+        &self,
+        request: openbitfun_product_domains::fleet::BotChannelDeliverRequest,
+    ) -> Result<bool, String> {
+        let bot_type = request.bot_type.trim().to_ascii_lowercase();
+        match bot_type.as_str() {
+            "weixin" => {
+                let bot = self.weixin_bot.read().await.clone().ok_or_else(|| {
+                    "bot_channel_not_running: WeChat bot is not running on this device".to_string()
+                })?;
+                bot.handle_channel_delivery(request.chat_id.as_deref(), request.payload)
+                    .await
+            }
+            "telegram" => {
+                let bot = self.telegram_bot.read().await.clone().ok_or_else(|| {
+                    "bot_channel_not_running: Telegram bot is not running on this device"
+                        .to_string()
+                })?;
+                bot.handle_channel_delivery(request.chat_id.as_deref(), request.payload)
+                    .await
+            }
+            "feishu" => {
+                let bot = self.feishu_bot.read().await.clone().ok_or_else(|| {
+                    "bot_channel_not_running: Feishu bot is not running on this device".to_string()
+                })?;
+                bot.handle_channel_delivery(request.chat_id.as_deref(), request.payload)
+                    .await
+            }
+            other => Err(format!("Unsupported bot channel type: {other}")),
+        }
+    }
+
     pub async fn bot_connected_info(&self) -> Option<String> {
-        self.bot_connected_info.read().await.clone()
+        let map = self.bot_connected_channels.read().await;
+        if map.is_empty() {
+            return None;
+        }
+        let entries: Vec<String> = map
+            .iter()
+            .map(|(bot_type, chat_id)| format_bot_connected_entry(bot_type, chat_id))
+            .collect();
+        Some(entries.join(", "))
     }
 }
 

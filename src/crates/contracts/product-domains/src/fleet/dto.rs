@@ -735,6 +735,10 @@ pub struct FleetDigest {
     /// catalog: its models are not offered to other devices.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub models: Option<Vec<super::models::FleetModel>>,
+    /// The owner's hosted IM bot channels (`bots::FleetBotChannel`), in every
+    /// answer (full or delta). `None` from a build before `fleet_bots_v1`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bots: Option<Vec<super::bots::FleetBotChannel>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
