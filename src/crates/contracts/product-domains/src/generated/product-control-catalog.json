@@ -4,8 +4,8 @@
   "title": "OpenBitFun Playbook",
   "origin": "https://playbook.openbitfun.com",
   "source": "src/shared/interactive-capabilities/catalog.json",
-  "digest": "e54d9f17091b3e1e87b0330930e1966746c774ffa22883e6b5d76470436a503c",
-  "ownerDigest": "48edc9f88a35a8dddba83137de5c632e2315ebb39337c8c091e3d305e419dce0",
+  "digest": "db79a5349807241489dbe0f61e43221c7edd08ea096f32a50f32e5ffa1a4377c",
+  "ownerDigest": "d4ab42762a5d0ffd59a8c9b853ea4d6d4d2aa6563854cb85b0fce2c630532163",
   "searchAcceptance": [
     {
       "id": "native-office-generation",
@@ -1057,7 +1057,7 @@
         "additionalProperties": true
       },
       "delegateTools": [
-        "TodoWrite",
+        "Write",
         "AskUserQuestion"
       ],
       "presentationTarget": {
@@ -2094,7 +2094,6 @@
       },
       "delegateTools": [
         "AgentSpawn",
-        "AgentFork",
         "AgentWait",
         "AgentSendInput",
         "AgentControl",
@@ -6177,8 +6176,7 @@
         "additionalProperties": true
       },
       "delegateTools": [
-        "ControlHub",
-        "Playbook"
+        "ControlHub"
       ],
       "presentationTarget": {
         "kind": "action",
@@ -7831,6 +7829,7 @@
         "additionalProperties": true
       },
       "delegateTools": [
+        "FindSkill",
         "Skill"
       ],
       "presentationTarget": {
@@ -9194,7 +9193,6 @@
         "additionalProperties": true
       },
       "delegateTools": [
-        "GetTime",
         "Cron"
       ],
       "presentationTarget": {
@@ -11479,6 +11477,66 @@
               "feishu",
               "mobile_web",
               "lan"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "method"
+        ],
+        "type": "object"
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "valueSource": {
+        "kind": "provider",
+        "providerId": "remote-connect"
+      },
+      "presentationTarget": {
+        "kind": "event",
+        "eventName": "openbitfun:open-remote-connect"
+      }
+    },
+    {
+      "id": "feature.remote-connect:operation:unbind",
+      "capabilityId": "feature.remote-connect",
+      "itemIds": [
+        "bots"
+      ],
+      "kind": "operation",
+      "risk": "write",
+      "executionHost": "productHost",
+      "availability": {
+        "desktop": {
+          "available": true
+        },
+        "cli": {
+          "available": true
+        },
+        "peer": {
+          "available": true,
+          "requiredCapabilities": [
+            "product_control_v1",
+            "remote_connect_control_v1"
+          ]
+        },
+        "remoteControl": {
+          "available": true
+        },
+        "detachedDispatch": {
+          "available": true
+        }
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "method": {
+            "enum": [
+              "weixin",
+              "telegram",
+              "feishu"
             ],
             "type": "string"
           }
@@ -27573,20 +27631,20 @@
         },
         {
           "id": "working-plan",
-          "titleZh": "让智能体拆解待办进度、编写 .openbitfun/plans 实施计划，并在关键分岔点向你提问确认",
-          "titleEn": "Let the agent track step-by-step todos, write .openbitfun/plans specs, and ask clarifying questions when choices matter",
+          "titleZh": "让智能体编写 .openbitfun/plans 实施计划，并在关键分岔点向你提问确认",
+          "titleEn": "Let the agent write .openbitfun/plans specs and ask clarifying questions when choices matter",
           "control": {
             "kind": "delegate",
             "tools": [
-              "TodoWrite",
+              "Write",
               "AskUserQuestion"
             ],
             "workflowZh": [
-              "复杂任务用 TodoWrite 维护当前进度；正式计划产物通过 Write 写入项目的 .openbitfun/plans 目录",
+              "正式计划产物通过 Write 写入项目的 .openbitfun/plans 目录，供用户在计划视图审阅",
               "缺少会改变结果的用户选择时用 AskUserQuestion；能从仓库或当前上下文查明的信息不重复询问"
             ],
             "workflowEn": [
-              "Use TodoWrite to maintain progress for complex work; create formal plan artifacts with Write under the project's .openbitfun/plans directory",
+              "Create formal plan artifacts with Write under the project's .openbitfun/plans directory for review",
               "Use AskUserQuestion only for a missing choice that changes the outcome; do not ask again for facts available from the repository or current context"
             ]
           }
@@ -27849,8 +27907,8 @@
         "Set a persistent multi-turn session goal with /goal so the agent keeps driving until completion",
         "在会话顶部目标条随时修改目标描述或清除当前目标",
         "Edit the active goal objective or clear the session goal from the goal banner",
-        "让智能体拆解待办进度、编写 .openbitfun/plans 实施计划，并在关键分岔点向你提问确认",
-        "Let the agent track step-by-step todos, write .openbitfun/plans specs, and ask clarifying questions when choices matter",
+        "让智能体编写 .openbitfun/plans 实施计划，并在关键分岔点向你提问确认",
+        "Let the agent write .openbitfun/plans specs and ask clarifying questions when choices matter",
         "用 /btw（或 Ctrl+Alt+B）随手发起临时「侧问」，以及在代码编辑器中使用内联 AI",
         "Ask quick ephemeral side questions with /btw (or Ctrl+Alt+B) and invoke inline AI inside the code editor",
         "通过已配置的默认图像模型在对话中直接生成配图与素材",
@@ -27884,11 +27942,11 @@
         "目标真正达成时才用 update_goal 标记 complete；同一阻塞条件连续满足门槛且无法继续时才标记 blocked",
         "Inspect the current goal with get_goal; create one with create_goal only when the user explicitly asks",
         "Use update_goal complete only after the objective is achieved, and blocked only after the repeated-blocker threshold is genuinely met",
-        "TodoWrite",
+        "Write",
         "AskUserQuestion",
-        "复杂任务用 TodoWrite 维护当前进度；正式计划产物通过 Write 写入项目的 .openbitfun/plans 目录",
+        "正式计划产物通过 Write 写入项目的 .openbitfun/plans 目录，供用户在计划视图审阅",
         "缺少会改变结果的用户选择时用 AskUserQuestion；能从仓库或当前上下文查明的信息不重复询问",
-        "Use TodoWrite to maintain progress for complex work; create formal plan artifacts with Write under the project's .openbitfun/plans directory",
+        "Create formal plan artifacts with Write under the project's .openbitfun/plans directory for review",
         "Use AskUserQuestion only for a missing choice that changes the outcome; do not ask again for facts available from the repository or current context",
         "generate_image",
         "使用 generate_image 按用户描述生成图片，默认省略 service_id 以使用已配置的默认图像模型",
@@ -28041,7 +28099,6 @@
             "kind": "delegate",
             "tools": [
               "AgentSpawn",
-              "AgentFork",
               "AgentWait",
               "AgentSendInput",
               "AgentControl",
@@ -28370,7 +28427,6 @@
         "Spawn parallel subagents to audit error handling across auth, billing, and gateway, then synthesize the findings",
         "Help me draft a read-only subagent specialized in reviewing SQL migration safety",
         "AgentSpawn",
-        "AgentFork",
         "AgentWait",
         "AgentSendInput",
         "AgentControl",
@@ -31038,16 +31094,15 @@
           "control": {
             "kind": "delegate",
             "tools": [
-              "ControlHub",
-              "Playbook"
+              "ControlHub"
             ],
             "workflowZh": [
-              "普通页面操作直接用 ControlHub；匹配内置常见流程时可先让 Playbook 返回已解析步骤，再逐步交给 ControlHub 执行",
-              "每次页面变化后重新快照并使用最新元素引用；Playbook 只是步骤指南，不能把尚未执行的步骤报告为完成"
+              "通过 ControlHub 对内置网页或浏览器页面执行快照、点击、输入、导航、脚本求值和截图",
+              "每次页面变化后重新快照并使用最新元素引用，所有操作以实际执行结果为准"
             ],
             "workflowEn": [
-              "Use ControlHub directly for normal page actions; for a matching built-in common flow, resolve steps with Playbook and execute each through ControlHub",
-              "Take a fresh snapshot after page changes and use current element refs; Playbook is only a step guide and unexecuted steps must never be reported as complete"
+              "Use ControlHub directly to snapshot, click, type, navigate, evaluate scripts, and capture screenshots on built-in or browser pages",
+              "Take a fresh snapshot after page changes and use current element refs, reporting only steps that were actually executed"
             ]
           }
         },
@@ -31284,11 +31339,10 @@
         "Address that session_id with target set to builtin; to select an existing page, use browser.connect with a unique target_url or target_title match. Portable actions share the external CDP contract",
         "Reuse the observation returned by navigate; refresh only when the next decision needs new page state. For account/login-dependent work, prefer the external browser the user authorized in Settings; if unavailable, ask the user to connect it and never enable permissions yourself. CDP extensions also require an available external connection",
         "ControlHub",
-        "Playbook",
-        "普通页面操作直接用 ControlHub；匹配内置常见流程时可先让 Playbook 返回已解析步骤，再逐步交给 ControlHub 执行",
-        "每次页面变化后重新快照并使用最新元素引用；Playbook 只是步骤指南，不能把尚未执行的步骤报告为完成",
-        "Use ControlHub directly for normal page actions; for a matching built-in common flow, resolve steps with Playbook and execute each through ControlHub",
-        "Take a fresh snapshot after page changes and use current element refs; Playbook is only a step guide and unexecuted steps must never be reported as complete",
+        "通过 ControlHub 对内置网页或浏览器页面执行快照、点击、输入、导航、脚本求值和截图",
+        "每次页面变化后重新快照并使用最新元素引用，所有操作以实际执行结果为准",
+        "Use ControlHub directly to snapshot, click, type, navigate, evaluate scripts, and capture screenshots on built-in or browser pages",
+        "Take a fresh snapshot after page changes and use current element refs, reporting only steps that were actually executed",
         "WebSearch",
         "WebFetch",
         "先用 WebSearch 找到候选来源并保留标题与 URL，再只对需要核实的页面调用 WebFetch",
@@ -31890,14 +31944,15 @@
           "control": {
             "kind": "delegate",
             "tools": [
+              "FindSkill",
               "Skill"
             ],
             "workflowZh": [
-              "只有任务匹配且 Skill 对当前智能体可见时才调用 Skill；先读取完整 SKILL.md，再按其约束执行",
+              "先按需用 FindSkill 检索当前可见的匹配 Skill，确认适用后再调用 Skill 读取完整 SKILL.md 并按其约束执行",
               "Skill 的安装、删除和全局启停仍通过 Skills 场景管理，执行工具不会伪装成包管理器"
             ],
             "workflowEn": [
-              "Call Skill only when the task matches and it is visible to the current agent; read the complete SKILL.md before following it",
+              "Discover matching visible skills on demand with FindSkill, then call Skill to load the complete SKILL.md before following its instructions",
               "Installation, removal, and global enablement remain owned by the Skills surface; the execution tool does not pretend to be a package manager"
             ]
           }
@@ -32220,9 +32275,10 @@
         "Use the openbitfun-skin-designer Skill to create a dark visual skin inspired by this image",
         "Check which Skills are available in this project and run our release-checklist workflow",
         "Open Skills so I can browse the Skill Market",
-        "只有任务匹配且 Skill 对当前智能体可见时才调用 Skill；先读取完整 SKILL.md，再按其约束执行",
+        "FindSkill",
+        "先按需用 FindSkill 检索当前可见的匹配 Skill，确认适用后再调用 Skill 读取完整 SKILL.md 并按其约束执行",
         "Skill 的安装、删除和全局启停仍通过 Skills 场景管理，执行工具不会伪装成包管理器",
-        "Call Skill only when the task matches and it is visible to the current agent; read the complete SKILL.md before following it",
+        "Discover matching visible skills on demand with FindSkill, then call Skill to load the complete SKILL.md before following its instructions",
         "Installation, removal, and global enablement remain owned by the Skills surface; the execution tool does not pretend to be a package manager"
       ],
       "docsUrl": "https://playbook.openbitfun.com/capabilities/feature.skills/"
@@ -33039,15 +33095,14 @@
           "control": {
             "kind": "delegate",
             "tools": [
-              "GetTime",
               "Cron"
             ],
             "workflowZh": [
-              "涉及相对日期或时区时先用 GetTime 确认当前时间，再使用 Cron 的 at、every 或 cron schedule 结构",
+              "涉及相对日期或时区时先核对运行时环境或系统当前时间，再使用 Cron 的 at、every 或 cron schedule 结构",
               "创建前向用户复述绝对执行时间和时区，避免把“明天”等相对描述解析错"
             ],
             "workflowEn": [
-              "Use GetTime first for relative dates or timezone-sensitive requests, then express the schedule with Cron at, every, or cron",
+              "Verify the current host date and timezone when resolving relative dates, then express the schedule with Cron at, every, or cron",
               "Restate the absolute run time and timezone before creation so relative phrases such as tomorrow are not misinterpreted"
             ]
           }
@@ -33178,10 +33233,9 @@
         "用 add、update、remove 或 run 创建、修改、启停、删除或立即运行任务",
         "If Cron is deferred, load it with GetToolSpec and use list to obtain the job_id",
         "Use add, update, remove, or run to create, edit, enable/disable, delete, or immediately run a job",
-        "GetTime",
-        "涉及相对日期或时区时先用 GetTime 确认当前时间，再使用 Cron 的 at、every 或 cron schedule 结构",
+        "涉及相对日期或时区时先核对运行时环境或系统当前时间，再使用 Cron 的 at、every 或 cron schedule 结构",
         "创建前向用户复述绝对执行时间和时区，避免把“明天”等相对描述解析错",
-        "Use GetTime first for relative dates or timezone-sensitive requests, then express the schedule with Cron at, every, or cron",
+        "Verify the current host date and timezone when resolving relative dates, then express the schedule with Cron at, every, or cron",
         "Restate the absolute run time and timezone before creation so relative phrases such as tomorrow are not misinterpreted"
       ],
       "docsUrl": "https://playbook.openbitfun.com/capabilities/feature.tasks-automation/"
@@ -34598,8 +34652,8 @@
         },
         {
           "id": "bots",
-          "titleZh": "接入微信扫码、飞书或 Telegram 聊天机器人（每次连接一个聊天应用，与手机远控并行不悖）",
-          "titleEn": "Connect a WeChat (QR login), Feishu, or Telegram bot",
+          "titleZh": "接入微信扫码、飞书或 Telegram 聊天机器人（账号级多渠道托管，支持在线迁移托管设备）",
+          "titleEn": "Connect WeChat (QR login), Feishu, and Telegram bots across your account devices",
           "control": {
             "kind": "direct",
             "operations": [
@@ -34609,6 +34663,7 @@
               "set-bot-verbose",
               "start",
               "stop",
+              "unbind",
               "status"
             ],
             "options": []
@@ -34761,6 +34816,36 @@
             "kind": "provider",
             "providerId": "remote-connect",
             "operationId": "stop"
+          }
+        },
+        {
+          "id": "unbind",
+          "titleZh": "解绑远控渠道",
+          "titleEn": "Unbind a Remote Connect channel",
+          "descriptionZh": "停止选定机器人监听并清除本机保存的该渠道凭据与配对状态。",
+          "descriptionEn": "Stop the selected bot listener and clear its saved credentials and pairing state on the executing host.",
+          "risk": "write",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "method": {
+                "enum": [
+                  "weixin",
+                  "telegram",
+                  "feishu"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "method"
+            ],
+            "type": "object"
+          },
+          "handler": {
+            "kind": "provider",
+            "providerId": "remote-connect",
+            "operationId": "unbind"
           }
         },
         {
@@ -34920,8 +35005,8 @@
         "Show shareable QR invitations",
         "在手机或浏览器中打开同一界面，扫码配对并随时撤销",
         "Open the same UI on a phone or browser, pair by QR, and revoke at any time",
-        "接入微信扫码、飞书或 Telegram 聊天机器人（每次连接一个聊天应用，与手机远控并行不悖）",
-        "Connect a WeChat (QR login), Feishu, or Telegram bot",
+        "接入微信扫码、飞书或 Telegram 聊天机器人（账号级多渠道托管，支持在线迁移托管设备）",
+        "Connect WeChat (QR login), Feishu, and Telegram bots across your account devices",
         "在应用内用邮箱验证码登录（或用 GitHub 在浏览器中登录）并查看身份状态",
         "Sign in with an email code inside the app (or with GitHub in the browser) and check account status",
         "查看同账号在线设备、系统型号、自定义设备别名与移除旧设备",

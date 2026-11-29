@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
   "generatedFrom": "src/shared/interactive-capabilities/catalog.json",
-  "catalogDigest": "e54d9f17091b3e1e87b0330930e1966746c774ffa22883e6b5d76470436a503c",
-  "commandCount": 727,
+  "catalogDigest": "db79a5349807241489dbe0f61e43221c7edd08ea096f32a50f32e5ffa1a4377c",
+  "commandCount": 744,
   "coverage": {
-    "commandCount": 727,
-    "documentedCommandCount": 634,
+    "commandCount": 744,
+    "documentedCommandCount": 651,
     "implementationCommandCount": 93,
     "implementationDigest": "6cac33f43a412c239a45eafef50d2c055a2c43d046e13239355da3d8f4f8ac2d"
   },
@@ -487,6 +487,198 @@
       "sourceFile": "src/apps/desktop/src/api/session_api.rs",
       "signature": "fn archive_session( request: ArchiveSessionRequest, runtime: State<'_, DesktopRuntimeContext>, ) -> Result<(), String>",
       "remoteWorkspacePolicy": "LegacyUnaudited"
+    },
+    {
+      "id": "bot_channel_connect",
+      "moduleId": "remote_connect",
+      "capabilityId": "feature.remote-connect",
+      "capabilityIds": [
+        "feature.remote-connect"
+      ],
+      "documentedItemIds": [
+        "feature.remote-connect:bots"
+      ],
+      "visibility": "documented",
+      "rustPath": "api::remote_connect_api::bot_channel_connect",
+      "sourceFile": "src/apps/desktop/src/api/remote_connect_api.rs",
+      "signature": "fn bot_channel_connect( request: openbitfun_core::service::remote_connect::control::BotChannelConnectRequest, ) -> Result<openbitfun_core::service::remote_connect::control::BotChannelConnectResponse, String>",
+      "remoteWorkspacePolicy": "WorkspaceAgnostic"
+    },
+    {
+      "id": "bot_channel_deliver",
+      "moduleId": "remote_connect",
+      "capabilityId": "feature.remote-connect",
+      "capabilityIds": [
+        "feature.remote-connect"
+      ],
+      "documentedItemIds": [
+        "feature.remote-connect:bots"
+      ],
+      "visibility": "documented",
+      "rustPath": "api::remote_connect_api::bot_channel_deliver",
+      "sourceFile": "src/apps/desktop/src/api/remote_connect_api.rs",
+      "signature": "fn bot_channel_deliver( request: openbitfun_product_domains::fleet::BotChannelDeliverRequest, ) -> Result<openbitfun_product_domains::fleet::BotChannelDeliverResponse, String>",
+      "remoteWorkspacePolicy": "WorkspaceAgnostic"
+    },
+    {
+      "id": "bot_channel_export_handoff",
+      "moduleId": "remote_connect",
+      "capabilityId": "feature.remote-connect",
+      "capabilityIds": [
+        "feature.remote-connect"
+      ],
+      "documentedItemIds": [
+        "feature.remote-connect:bots"
+      ],
+      "visibility": "documented",
+      "rustPath": "api::remote_connect_api::bot_channel_export_handoff",
+      "sourceFile": "src/apps/desktop/src/api/remote_connect_api.rs",
+      "signature": "fn bot_channel_export_handoff( request: openbitfun_core::service::remote_connect::control::BotChannelActionRequest, ) -> Result<bot::BotHandoffBundle, String>",
+      "remoteWorkspacePolicy": "WorkspaceAgnostic"
+    },
+    {
+      "id": "bot_channel_import_handoff",
+      "moduleId": "remote_connect",
+      "capabilityId": "feature.remote-connect",
+      "capabilityIds": [
+        "feature.remote-connect"
+      ],
+      "documentedItemIds": [
+        "feature.remote-connect:bots"
+      ],
+      "visibility": "documented",
+      "rustPath": "api::remote_connect_api::bot_channel_import_handoff",
+      "sourceFile": "src/apps/desktop/src/api/remote_connect_api.rs",
+      "signature": "fn bot_channel_import_handoff( request: openbitfun_core::service::remote_connect::control::BotChannelImportHandoffRequest, ) -> Result<openbitfun_product_domains::fleet::FleetBotChannel, String>",
+      "remoteWorkspacePolicy": "WorkspaceAgnostic"
+    },
+    {
+      "id": "bot_channel_run_turn",
+      "moduleId": "remote_connect",
+      "capabilityId": "feature.remote-connect",
+      "capabilityIds": [
+        "feature.remote-connect"
+      ],
+      "documentedItemIds": [
+        "feature.remote-connect:bots"
+      ],
+      "visibility": "documented",
+      "rustPath": "api::remote_connect_api::bot_channel_run_turn",
+      "sourceFile": "src/apps/desktop/src/api/remote_connect_api.rs",
+      "signature": "fn bot_channel_run_turn( request: openbitfun_product_domains::fleet::BotChannelRunTurnRequest, ) -> Result<openbitfun_product_domains::fleet::BotChannelRunTurnResponse, String>",
+      "remoteWorkspacePolicy": "WorkspaceAgnostic"
+    },
+    {
+      "id": "bot_channel_set_verbose",
+      "moduleId": "remote_connect",
+      "capabilityId": "feature.remote-connect",
+      "capabilityIds": [
+        "feature.remote-connect"
+      ],
+      "documentedItemIds": [
+        "feature.remote-connect:bots"
+      ],
+      "visibility": "documented",
+      "rustPath": "api::remote_connect_api::bot_channel_set_verbose",
+      "sourceFile": "src/apps/desktop/src/api/remote_connect_api.rs",
+      "signature": "fn bot_channel_set_verbose( request: openbitfun_core::service::remote_connect::control::BotChannelSetVerboseRequest, ) -> Result<openbitfun_core::service::remote_connect::control::BotChannelSetVerboseResponse, String>",
+      "remoteWorkspacePolicy": "WorkspaceAgnostic"
+    },
+    {
+      "id": "bot_channel_start",
+      "moduleId": "remote_connect",
+      "capabilityId": "feature.remote-connect",
+      "capabilityIds": [
+        "feature.remote-connect"
+      ],
+      "documentedItemIds": [
+        "feature.remote-connect:bots"
+      ],
+      "visibility": "documented",
+      "rustPath": "api::remote_connect_api::bot_channel_start",
+      "sourceFile": "src/apps/desktop/src/api/remote_connect_api.rs",
+      "signature": "fn bot_channel_start( request: openbitfun_core::service::remote_connect::control::BotChannelActionRequest, ) -> Result<openbitfun_product_domains::fleet::FleetBotChannel, String>",
+      "remoteWorkspacePolicy": "WorkspaceAgnostic"
+    },
+    {
+      "id": "bot_channel_status",
+      "moduleId": "remote_connect",
+      "capabilityId": "feature.remote-connect",
+      "capabilityIds": [
+        "feature.remote-connect"
+      ],
+      "documentedItemIds": [
+        "feature.remote-connect:bots"
+      ],
+      "visibility": "documented",
+      "rustPath": "api::remote_connect_api::bot_channel_status",
+      "sourceFile": "src/apps/desktop/src/api/remote_connect_api.rs",
+      "signature": "fn bot_channel_status( _request: openbitfun_core::service::remote_connect::control::BotChannelStatusRequest, ) -> Result<openbitfun_core::service::remote_connect::control::BotChannelStatusResponse, String>",
+      "remoteWorkspacePolicy": "WorkspaceAgnostic"
+    },
+    {
+      "id": "bot_channel_stop",
+      "moduleId": "remote_connect",
+      "capabilityId": "feature.remote-connect",
+      "capabilityIds": [
+        "feature.remote-connect"
+      ],
+      "documentedItemIds": [
+        "feature.remote-connect:bots"
+      ],
+      "visibility": "documented",
+      "rustPath": "api::remote_connect_api::bot_channel_stop",
+      "sourceFile": "src/apps/desktop/src/api/remote_connect_api.rs",
+      "signature": "fn bot_channel_stop( request: openbitfun_core::service::remote_connect::control::BotChannelActionRequest, ) -> Result<openbitfun_product_domains::fleet::FleetBotChannel, String>",
+      "remoteWorkspacePolicy": "WorkspaceAgnostic"
+    },
+    {
+      "id": "bot_channel_unbind",
+      "moduleId": "remote_connect",
+      "capabilityId": "feature.remote-connect",
+      "capabilityIds": [
+        "feature.remote-connect"
+      ],
+      "documentedItemIds": [
+        "feature.remote-connect:bots"
+      ],
+      "visibility": "documented",
+      "rustPath": "api::remote_connect_api::bot_channel_unbind",
+      "sourceFile": "src/apps/desktop/src/api/remote_connect_api.rs",
+      "signature": "fn bot_channel_unbind( request: openbitfun_core::service::remote_connect::control::BotChannelActionRequest, ) -> Result<openbitfun_product_domains::fleet::FleetBotChannel, String>",
+      "remoteWorkspacePolicy": "WorkspaceAgnostic"
+    },
+    {
+      "id": "bot_channel_weixin_qr_poll",
+      "moduleId": "remote_connect",
+      "capabilityId": "feature.remote-connect",
+      "capabilityIds": [
+        "feature.remote-connect"
+      ],
+      "documentedItemIds": [
+        "feature.remote-connect:bots"
+      ],
+      "visibility": "documented",
+      "rustPath": "api::remote_connect_api::bot_channel_weixin_qr_poll",
+      "sourceFile": "src/apps/desktop/src/api/remote_connect_api.rs",
+      "signature": "fn bot_channel_weixin_qr_poll( request: openbitfun_core::service::remote_connect::control::BotChannelWeixinQrPollRequest, ) -> Result<openbitfun_core::service::remote_connect::control::WeixinUiPollResult, String>",
+      "remoteWorkspacePolicy": "WorkspaceAgnostic"
+    },
+    {
+      "id": "bot_channel_weixin_qr_start",
+      "moduleId": "remote_connect",
+      "capabilityId": "feature.remote-connect",
+      "capabilityIds": [
+        "feature.remote-connect"
+      ],
+      "documentedItemIds": [
+        "feature.remote-connect:bots"
+      ],
+      "visibility": "documented",
+      "rustPath": "api::remote_connect_api::bot_channel_weixin_qr_start",
+      "sourceFile": "src/apps/desktop/src/api/remote_connect_api.rs",
+      "signature": "fn bot_channel_weixin_qr_start( _request: openbitfun_core::service::remote_connect::control::BotChannelWeixinQrStartRequest, ) -> Result< openbitfun_core::service::remote_connect::control::BotChannelWeixinQrStartResponse, String, >",
+      "remoteWorkspacePolicy": "WorkspaceAgnostic"
     },
     {
       "id": "browser_control_disconnect",
@@ -2637,6 +2829,86 @@
       "rustPath": "fleet::fleet_api::fleet_attention_mark_read",
       "sourceFile": "src/apps/desktop/src/fleet/fleet_api.rs",
       "signature": "fn fleet_attention_mark_read( request: FleetAttentionMarkReadRequest, ) -> Result<FleetAttentionMarkReadResponse, String>",
+      "remoteWorkspacePolicy": "WorkspaceAgnostic"
+    },
+    {
+      "id": "fleet_bot_deliver",
+      "moduleId": "fleet",
+      "capabilityId": "feature.remote-connect",
+      "capabilityIds": [
+        "feature.remote-connect"
+      ],
+      "documentedItemIds": [
+        "feature.remote-connect:bots"
+      ],
+      "visibility": "documented",
+      "rustPath": "fleet::fleet_api::fleet_bot_deliver",
+      "sourceFile": "src/apps/desktop/src/fleet/fleet_api.rs",
+      "signature": "fn fleet_bot_deliver( request: BotChannelDeliverRequest, ) -> Result<BotChannelDeliverResponse, String>",
+      "remoteWorkspacePolicy": "WorkspaceAgnostic"
+    },
+    {
+      "id": "fleet_bot_force_unbind",
+      "moduleId": "fleet",
+      "capabilityId": "feature.remote-connect",
+      "capabilityIds": [
+        "feature.remote-connect"
+      ],
+      "documentedItemIds": [
+        "feature.remote-connect:bots"
+      ],
+      "visibility": "documented",
+      "rustPath": "fleet::fleet_api::fleet_bot_force_unbind",
+      "sourceFile": "src/apps/desktop/src/fleet/fleet_api.rs",
+      "signature": "fn fleet_bot_force_unbind( request: FleetBotForceUnbindRequest, ) -> Result<FleetBotForceUnbindResponse, String>",
+      "remoteWorkspacePolicy": "WorkspaceAgnostic"
+    },
+    {
+      "id": "fleet_bot_migrate",
+      "moduleId": "fleet",
+      "capabilityId": "feature.remote-connect",
+      "capabilityIds": [
+        "feature.remote-connect"
+      ],
+      "documentedItemIds": [
+        "feature.remote-connect:bots"
+      ],
+      "visibility": "documented",
+      "rustPath": "fleet::fleet_api::fleet_bot_migrate",
+      "sourceFile": "src/apps/desktop/src/fleet/fleet_api.rs",
+      "signature": "fn fleet_bot_migrate( request: FleetBotMigrateRequest, ) -> Result<FleetBotMigrateResponse, String>",
+      "remoteWorkspacePolicy": "WorkspaceAgnostic"
+    },
+    {
+      "id": "fleet_bot_set_verbose",
+      "moduleId": "fleet",
+      "capabilityId": "feature.remote-connect",
+      "capabilityIds": [
+        "feature.remote-connect"
+      ],
+      "documentedItemIds": [
+        "feature.remote-connect:bots"
+      ],
+      "visibility": "documented",
+      "rustPath": "fleet::fleet_api::fleet_bot_set_verbose",
+      "sourceFile": "src/apps/desktop/src/fleet/fleet_api.rs",
+      "signature": "fn fleet_bot_set_verbose( request: FleetBotSetVerboseRequest, ) -> Result<FleetBotSetVerboseResponse, String>",
+      "remoteWorkspacePolicy": "WorkspaceAgnostic"
+    },
+    {
+      "id": "fleet_bots",
+      "moduleId": "fleet",
+      "capabilityId": "feature.remote-connect",
+      "capabilityIds": [
+        "feature.remote-connect"
+      ],
+      "documentedItemIds": [
+        "feature.remote-connect:bots"
+      ],
+      "visibility": "documented",
+      "rustPath": "fleet::fleet_api::fleet_bots",
+      "sourceFile": "src/apps/desktop/src/fleet/fleet_api.rs",
+      "signature": "fn fleet_bots(request: FleetBotsRequest) -> Result<FleetBotsResponse, String>",
       "remoteWorkspacePolicy": "WorkspaceAgnostic"
     },
     {

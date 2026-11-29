@@ -34,7 +34,7 @@ Preview local dev servers and web pages right beside your chat: click any DOM no
   - Use the browser as a standalone scene or an auxiliary panel beside a session
   - 说明：当你在会话中呼出浏览器时，它会自动停靠在对话旁边的分栏里，方便边聊边看实时渲染效果；也可拖拽到顶部成为独立场景标签。
   - Why & how: Opens automatically in the split pane beside an active chat for side-by-side UI iteration, or runs as a full-width scene tab.
-- **由专用智能体工具控制 / Delegated Agent tool** · `ControlHub` / `Playbook` · 让智能体对内置网页执行快照、读取、点击、悬停、填写、按键、滚动、等待、脚本求值和截图
+- **由专用智能体工具控制 / Delegated Agent tool** · `ControlHub` · 让智能体对内置网页执行快照、读取、点击、悬停、填写、按键、滚动、等待、脚本求值和截图
   - Let an agent snapshot, read, click, hover, fill, press keys, scroll, wait, evaluate scripts, and capture the built-in page
   - 说明：智能体可以先观察页面结构拿到精确的元素引用，再模拟真实用户操作走完端到端流程并截图验收。
   - Why & how: Agents inspect structured page snapshots, interact with current element refs, run scripts, and capture screenshots to verify end-to-end UI flows.

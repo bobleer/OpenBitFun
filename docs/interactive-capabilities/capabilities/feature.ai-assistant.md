@@ -66,10 +66,10 @@ Collaborate in durable project sessions: switch between Standard, Ultimate, Deep
   - Edit the active goal objective or clear the session goal from the goal banner
   - 说明：中途需求调整时，可直接在会话顶部的目标状态条修改目标说明，或一键结束目标模式回到普通一问一答。
   - Why & how: Refine what success looks like mid-task by editing the goal banner text, or clear the goal anytime to return to normal turn-by-turn chat.
-- **由专用智能体工具控制 / Delegated Agent tool** · `TodoWrite` / `AskUserQuestion` · 让智能体拆解待办进度、编写 .openbitfun/plans 实施计划，并在关键分岔点向你提问确认
-  - Let the agent track step-by-step todos, write .openbitfun/plans specs, and ask clarifying questions when choices matter
+- **由专用智能体工具控制 / Delegated Agent tool** · `Write` / `AskUserQuestion` · 让智能体编写 .openbitfun/plans 实施计划，并在关键分岔点向你提问确认
+  - Let the agent write .openbitfun/plans specs and ask clarifying questions when choices matter
   - 说明：面对复杂特性，智能体会先阅读代码库并把结构化方案保存到 `.openbitfun/plans` 供你在专属计划视图中审阅，只在仓库里查不到、需要你拍板的设计取舍上弹出单选/多选卡片。
-  - Why & how: For complex work, the Agent tracks live progress items, saves structured plans under .openbitfun/plans for review, and asks concise multiple-choice questions only when a product decision is needed.
+  - Why & how: For complex work, the Agent reads the codebase first, saves structured plans under .openbitfun/plans for review, and asks concise multiple-choice questions only when a product decision is needed.
 - **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 用 /btw（或 Ctrl+Alt+B）随手发起临时「侧问」，以及在代码编辑器中使用内联 AI
   - Ask quick ephemeral side questions with /btw (or Ctrl+Alt+B) and invoke inline AI inside the code editor
   - 说明：正在跑大重构时突然想查个语法或正则？输入 `/btw 这个问题` 会开启一个继承当前上下文、不调工具、关掉即焚的轻量侧问，完全不打断也不撑爆主对话；写代码时也可直接在编辑器内呼出内联 AI。

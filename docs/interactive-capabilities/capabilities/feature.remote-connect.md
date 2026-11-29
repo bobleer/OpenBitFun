@@ -46,10 +46,10 @@ Follow sessions, approve permissions, and keep working from the OpenBitFun phone
   - Open the same UI on a phone or browser, pair by QR, and revoke at any time
   - 说明：原生桌面应用在本机提供网页界面与 OBP 协议：本机浏览器凭一次性启动链接以所有者身份连接；手机加入账号设备网络后，扫描一次性二维码（携带自签名证书指纹）完成配对，配对设备只能执行可远程代理的命令，可在设备页随时撤销。局域网监听已下线，同一网络内的设备经设备网络直连。
   - Why & how: The native desktop serves its web UI and the OBP protocol: a browser on this computer connects as the owner through a one-time launch link; a phone that joined the account device mesh pairs by scanning a one-time QR code that carries the self-signed certificate fingerprint, runs only proxied commands, and can be revoked in Devices at any time. The LAN listener was retired: devices on the same network connect directly through the mesh.
-- **智能体可直接控制 / Direct Agent control** · 接入微信扫码、飞书或 Telegram 聊天机器人（每次连接一个聊天应用，与手机远控并行不悖）
-  - Connect a WeChat (QR login), Feishu, or Telegram bot
-  - 说明：支持微信扫码登录或从本机私有凭据文件加载飞书 / Telegram 配置；同一主机一次连接一个聊天应用（切换前先断开当前机器人，与「手机或浏览器」远控互不影响），凭据安全保存在执行主机。
-  - Why & how: Launch WeChat QR login in chat or load Feishu/Telegram configs from a private host file—one chat app stays connected at a time (disconnect before switching; phone and browser control run independently alongside it), and credentials never enter model context.
+- **智能体可直接控制 / Direct Agent control** · 接入微信扫码、飞书或 Telegram 聊天机器人（账号级多渠道托管，支持在线迁移托管设备）
+  - Connect WeChat (QR login), Feishu, and Telegram bots across your account devices
+  - 说明：支持微信扫码登录、飞书或 Telegram 机器人；一个账号每种渠道连接一个，可由任意在线主机（桌面端或 CLI daemon）托管并支持端到端加密迁移，凭据仅保存在托管主机。
+  - Why & how: Connect WeChat (QR), Feishu, and Telegram channels at the account level—each channel runs on any online Desktop or CLI daemon host, can live-migrate over E2E Link, and keeps credentials strictly on its hosting device.
 - **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 在应用内用邮箱验证码登录（或用 GitHub 在浏览器中登录）并查看身份状态
   - Sign in with an email code inside the app (or with GitHub in the browser) and check account status
   - 说明：统一承载多设备发现、手机远控与 Pages 发布的身份认证，随时查看当前登录账号或安全退出。
@@ -83,6 +83,7 @@ Follow sessions, approve permissions, and keep working from the OpenBitFun phone
 | 查看远控状态 / Inspect Remote Connect status | 读取当前执行主机的监听、配对、停用与恢复错误；不返回凭据，监听任务存活不等于消息已完成往返。 | Read listener, pairing, disabled and restore-error state on the executing host without credentials. A live listener task does not prove a message round trip. |
 | 启动远控渠道 / Start a Remote Connect channel | 启动指定机器人。CLI 自动启动 daemon，退出当前聊天后继续监听。新机器人需将返回的配对码发给机器人。 | Start the selected bot. CLI starts its daemon and keeps listening after this chat exits. Send the returned pairing code to a new bot. |
 | 停用远控渠道 / Stop a Remote Connect channel | 停用选定渠道并保留配置和会话。机器人停用状态跨重启保留。 | Stop the selected channel while retaining configuration and sessions. Bot disablement survives restart. |
+| 解绑远控渠道 / Unbind a Remote Connect channel | 停止选定机器人监听并清除本机保存的该渠道凭据与配对状态。 | Stop the selected bot listener and clear its saved credentials and pairing state on the executing host. |
 | 从主机凭据文件配置机器人 / Configure a bot from a private host credential file | 读取执行主机上用户提供的私有 JSON 凭据文件并保存配置；不会自动启动。文件包含 bot_type 和对应凭据字段，需绝对路径和仅所有者可读权限；不要把凭据贴到聊天中。远程工作区路径不能用作主机凭据路径。 | Load a user-supplied private JSON BotConfig file on the executing host, with bot_type and provider credential fields; save without starting. Requires an absolute host path and owner-only permissions. Do not paste credentials into chat or use a remote-workspace path. |
 | 开始微信扫码登录 / Begin WeChat QR login | 生成微信登录二维码。CLI TUI 在工具卡片中直接显示 qrTerminal，无需模型重写；其他终端逐字显示，图形界面显示 qrImageUrl，再用 sessionKey 轮询。扫码本身尚未完成机器人监听和配对。 | Create a WeChat login QR. CLI TUI renders qrTerminal in the tool card without model transcription; other terminals show it verbatim and graphical surfaces show qrImageUrl. Poll using sessionKey; scanning alone does not complete listening and pairing. |
 | 完成微信登录并启动监听 / Complete WeChat login and start listening | 轮询同一登录会话。确认后在主机保存凭据并启动监听，向用户展示返回的机器人配对码。凭据不会返回给模型。 | Poll the same login session. Confirmation saves credentials on the host and starts listening; show the returned bot pairing code. Credentials are never returned to the model. |
