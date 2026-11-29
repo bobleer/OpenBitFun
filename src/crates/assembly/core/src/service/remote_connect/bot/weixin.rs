@@ -3366,13 +3366,13 @@ mod tests {
             sent_first_window[8]
         );
 
-        // 3. Without a user reply, further process segments are ignored quietly.
+        // 3. Without a user reply, further process segments are buffered silently.
         stream
             .emit_message(
                 &bot,
                 OWNER,
                 epoch,
-                BotTurnMessage::TextSegment("Skipped 9".into()),
+                BotTurnMessage::TextSegment("Paused 9".into()),
             )
             .await;
         stream
@@ -3380,14 +3380,15 @@ mod tests {
                 &bot,
                 OWNER,
                 epoch,
-                BotTurnMessage::TextSegment("Skipped 10".into()),
+                BotTurnMessage::TextSegment("Paused 10".into()),
             )
             .await;
         assert!(replies_to(&mut requests, OWNER).is_empty());
 
         // 4. User replies `1`: inbound resets counter to 0, bare `1` is swallowed
         // without forwarding to AI/menu or sending any extra message, and
-        // subsequent segments naturally continue sending (up to 8 again).
+        // subsequent segments resume by flushing the paused backlog in order
+        // (up to 8 messages again).
         bot.process_provider_message(OWNER.into(), text_message("1"), epoch)
             .await;
         assert!(
@@ -3409,7 +3410,10 @@ mod tests {
         }
         let sent_second_window = replies_to(&mut requests, OWNER);
         assert_eq!(sent_second_window.len(), 9); // 8 segments + 1 prompt
-        assert_eq!(sent_second_window[0], "Paragraph 11");
+        assert_eq!(
+            sent_second_window[0],
+            "Paused 9\n\nPaused 10\n\nParagraph 11"
+        );
         assert_eq!(sent_second_window[7], "Paragraph 18");
         assert!(stream.is_awaiting_continue_reply());
 
@@ -3434,7 +3438,8 @@ mod tests {
         assert_eq!(final_after_resume, "Final answer");
 
         // 6. No reply after 8 messages -> stays quiet until finish(), then
-        // delivers final result cleanly.
+        // delivers all plain-text output produced since the pause together with
+        // the final text in one message.
         let stream2 = Arc::new(WeixinActiveStream::new("turn-wx-2".into(), 0));
         bot.register_stream_gate(OWNER, stream2.clone()).await;
         for idx in 1..=8 {
@@ -3448,19 +3453,87 @@ mod tests {
                 .await;
         }
         assert_eq!(replies_to(&mut requests, OWNER).len(), 9);
-        stream2
-            .emit_message(
-                &bot,
-                OWNER,
-                epoch,
-                BotTurnMessage::TextSegment("Silent 9".into()),
-            )
-            .await;
+        for idx in 9..=11 {
+            stream2
+                .emit_message(
+                    &bot,
+                    OWNER,
+                    epoch,
+                    BotTurnMessage::TextSegment(format!("Silent {idx}")),
+                )
+                .await;
+        }
         assert!(replies_to(&mut requests, OWNER).is_empty());
-        let final_no_reply = stream2.finish("Final result only").await;
+        let final_no_reply = stream2.finish("Final result").await;
         bot.unregister_stream_gate(OWNER, "turn-wx-2").await;
-        assert_eq!(final_no_reply, "Final result only");
+        assert_eq!(
+            final_no_reply,
+            "Silent 9\n\nSilent 10\n\nSilent 11\n\nFinal result"
+        );
+        bot.deliver_final_reply(OWNER, &final_no_reply).await;
+        assert_eq!(
+            replies_to(&mut requests, OWNER),
+            vec!["Silent 9\n\nSilent 10\n\nSilent 11\n\nFinal result".to_string()]
+        );
         assert!(!bot.consume_awaiting_continue_reply(OWNER).await);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn channel_delivery_combines_all_post_pause_segments_into_one_final_message() {
+        use openbitfun_product_domains::fleet::BotChannelDeliveryPayload;
+
+        let (base, mut requests, server) = mock_provider(vec![]).await;
+        let bot = connected_bot(base).await;
+
+        for idx in 1..=8 {
+            assert!(bot
+                .handle_channel_delivery(
+                    Some(OWNER),
+                    BotChannelDeliveryPayload::ProcessSegment {
+                        turn_id: "push-turn-pause".into(),
+                        text: format!("Step {idx}"),
+                    },
+                )
+                .await
+                .unwrap());
+        }
+        assert_eq!(replies_to(&mut requests, OWNER).len(), 9); // 8 live + 1 continue prompt
+
+        // User does not reply; subsequent pushed segments are buffered quietly.
+        for idx in 9..=11 {
+            assert!(bot
+                .handle_channel_delivery(
+                    Some(OWNER),
+                    BotChannelDeliveryPayload::ProcessSegment {
+                        turn_id: "push-turn-pause".into(),
+                        text: format!("Step {idx}"),
+                    },
+                )
+                .await
+                .unwrap());
+        }
+        assert!(replies_to(&mut requests, OWNER).is_empty());
+
+        // FinalResult merges everything produced after the 8-message pause into one reply.
+        assert!(bot
+            .handle_channel_delivery(
+                Some(OWNER),
+                BotChannelDeliveryPayload::FinalResult {
+                    turn_id: "push-turn-pause".into(),
+                    session_id: "sess-mac".into(),
+                    source_device_id: "mac-dev".into(),
+                    display_text: "Step 12 final".into(),
+                    full_text: "Step 1\n\n...\n\nStep 12 final".into(),
+                    completed_tool_ids: vec![],
+                },
+            )
+            .await
+            .unwrap());
+        assert_eq!(
+            replies_to(&mut requests, OWNER),
+            vec!["Step 9\n\nStep 10\n\nStep 11\n\nStep 12 final".to_string()]
+        );
         server.abort();
     }
 
