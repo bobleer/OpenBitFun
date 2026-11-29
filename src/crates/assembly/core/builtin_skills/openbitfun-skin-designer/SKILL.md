@@ -1,6 +1,6 @@
 ---
 name: openbitfun-skin-designer
-description: Create or update an importable OpenBitFun visual skin from reference images or an art brief, using the target product's actual paint contract and checking the result in the existing UI.
+description: '[Legacy / Retired] Create or update an importable visual skin package for retired 1.x React desktop releases only (not loaded by the current native desktop client).'
 ---
 
 # Create an OpenBitFun visual skin

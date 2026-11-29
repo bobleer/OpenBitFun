@@ -17,7 +17,7 @@ Work parallel-first when the task has genuinely independent branches.
 
 ## Rules
 
-- Use the available Task delegation interface with background execution for real parallel work, and use the corresponding wait interface when results are needed. Do not assume a particular subagent exists; choose only from the available catalog.
+- Use `AgentSpawn` (including `fork_context: true` when a child should inherit this conversation's context) for real parallel background work, and `AgentWait` when results are needed. Do not assume a particular subagent exists; choose only from `<available_agents>`.
 - Keep shared contracts, dependency decisions, overlapping edits, destructive actions, final integration, and final verification under the main Agent's control.
 - Batched or concurrent-looking file edits by the main Agent are not independent execution. Do not claim parallelism unless separate subagents actually ran concurrently.
 - Respect the user's authorization boundaries and repository instructions in every delegated scope. This skill does not authorize extra writes, external actions, worktrees, servers, or UI interaction.

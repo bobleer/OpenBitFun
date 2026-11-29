@@ -111,6 +111,11 @@ const ENABLE_AGENT_BROWSER: SkillPolicyRule = SkillPolicyRule {
     effect: PolicyEffect::Enable,
 };
 
+const ENABLE_IM_SEND_MESSAGE: SkillPolicyRule = SkillPolicyRule {
+    selector: SkillSelector::DirName("im-send-message"),
+    effect: PolicyEffect::Enable,
+};
+
 const ENABLE_VISUALIZE: SkillPolicyRule = SkillPolicyRule {
     selector: SkillSelector::DirName("visualize"),
     effect: PolicyEffect::Enable,
@@ -129,10 +134,11 @@ const OPEN_META_ONLY_POLICY: ModeSkillPolicy = ModeSkillPolicy {
 const AGENTIC_POLICY: ModeSkillPolicy = ModeSkillPolicy {
     builtin_default: PolicyEffect::Enable,
     rules: &[
+        DISABLE_OFFICE,
         DISABLE_COMPUTER_USE,
         DISABLE_MINIAPP,
         DISABLE_CREATION,
-        ENABLE_GENERATE_IMAGE,
+        ENABLE_IM_SEND_MESSAGE,
         ENABLE_VISUALIZE,
     ],
 };
@@ -145,14 +151,30 @@ const CLAW_POLICY: ModeSkillPolicy = ModeSkillPolicy {
         DISABLE_CREATION,
         DISABLE_DEBUGGING,
         DISABLE_COMMIT_PUSH_PR,
+        ENABLE_IM_SEND_MESSAGE,
         ENABLE_GENERATE_IMAGE,
         ENABLE_VISUALIZE,
     ],
 };
 
+const DISABLE_SKIN_DESIGNER: SkillPolicyRule = SkillPolicyRule {
+    selector: SkillSelector::DirName("openbitfun-skin-designer"),
+    effect: PolicyEffect::Disable,
+};
+
 const CREATIVE_POLICY: ModeSkillPolicy = ModeSkillPolicy {
     builtin_default: PolicyEffect::Enable,
-    rules: &[DISABLE_OFFICE, DISABLE_COMPUTER_USE, DISABLE_DEBUGGING],
+    rules: &[
+        DISABLE_OFFICE,
+        DISABLE_COMPUTER_USE,
+        DISABLE_DEBUGGING,
+        DISABLE_SKIN_DESIGNER,
+    ],
+};
+
+const COMPUTER_USE_POLICY: ModeSkillPolicy = ModeSkillPolicy {
+    builtin_default: PolicyEffect::Disable,
+    rules: &[ENABLE_IM_SEND_MESSAGE],
 };
 
 const DEEP_RESEARCH_POLICY: ModeSkillPolicy = ModeSkillPolicy {
@@ -163,11 +185,11 @@ const DEEP_RESEARCH_POLICY: ModeSkillPolicy = ModeSkillPolicy {
 const ULTRA_POLICY: ModeSkillPolicy = ModeSkillPolicy {
     builtin_default: PolicyEffect::Enable,
     rules: &[
+        DISABLE_OFFICE,
         DISABLE_COORDINATION,
         DISABLE_COMPUTER_USE,
         DISABLE_MINIAPP,
         DISABLE_CREATION,
-        ENABLE_GENERATE_IMAGE,
         ENABLE_VISUALIZE,
     ],
 };
@@ -186,7 +208,8 @@ fn policy_for_mode(mode_id: &str) -> ModeSkillPolicy {
         SkillModeId::DeepResearch => DEEP_RESEARCH_POLICY,
         SkillModeId::Ultra => ULTRA_POLICY,
         SkillModeId::SwarmWorker => SWARM_WORKER_POLICY,
-        SkillModeId::ComputerUse | SkillModeId::Other => OPEN_META_ONLY_POLICY,
+        SkillModeId::ComputerUse => COMPUTER_USE_POLICY,
+        SkillModeId::Other => OPEN_META_ONLY_POLICY,
     }
 }
 
@@ -238,17 +261,48 @@ mod tests {
     }
 
     #[test]
-    fn image_generation_defaults_on_in_main_workflows_and_remains_opt_in_for_specialist_agents() {
-        for mode in ["Standard", "Ultimate", "Claw", "Creative", "DeepResearch"] {
+    fn image_generation_defaults_on_in_media_capable_workflows_and_remains_opt_in_for_coding_modes()
+    {
+        for mode in ["Claw", "Creative", "DeepResearch"] {
             assert_eq!(
                 resolve_builtin_default_enabled("generate-image", mode),
                 Some(true)
             );
         }
-        for mode in ["SwarmWorker", "ComputerUse", "SomeUnknownMode"] {
+        for mode in [
+            "Standard",
+            "Ultimate",
+            "SwarmWorker",
+            "ComputerUse",
+            "SomeUnknownMode",
+        ] {
             assert_eq!(
                 resolve_builtin_default_enabled("generate-image", mode),
                 Some(false)
+            );
+        }
+    }
+
+    #[test]
+    fn im_send_message_defaults_on_only_for_computer_use_capable_modes() {
+        for mode in ["Standard", "Claw", "ComputerUse"] {
+            assert_eq!(
+                resolve_builtin_default_enabled("im-send-message", mode),
+                Some(true),
+                "im-send-message should be available in {mode}"
+            );
+        }
+        for mode in [
+            "Ultimate",
+            "Creative",
+            "DeepResearch",
+            "SwarmWorker",
+            "SomeUnknownMode",
+        ] {
+            assert_eq!(
+                resolve_builtin_default_enabled("im-send-message", mode),
+                Some(false),
+                "im-send-message should default off in {mode}"
             );
         }
     }
@@ -294,9 +348,7 @@ mod tests {
                         | "find-skills"
                         | "writing-skills"
                         | "create-agent"
-                        | "generate-image"
                         | "visualize"
-                        | "ppt-design"
                 )),
                 "Ultimate has unexpected default exposure for {}",
                 spec.dir_name
@@ -324,9 +376,8 @@ mod tests {
                         | "find-skills"
                         | "writing-skills"
                         | "create-agent"
-                        | "generate-image"
+                        | "im-send-message"
                         | "visualize"
-                        | "ppt-design"
                 )),
                 "Standard has unexpected default exposure for {}",
                 spec.dir_name
@@ -340,6 +391,7 @@ mod tests {
                         | "find-skills"
                         | "writing-skills"
                         | "create-agent"
+                        | "im-send-message"
                         | "generate-image"
                         | "visualize"
                         | "ppt-design"

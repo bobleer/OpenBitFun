@@ -480,11 +480,16 @@ fn builtin_skill_catalog_and_mode_policy_are_runtime_owned() {
     assert_eq!(builtin_skill_group_key("plan"), Some("planning"));
     assert_eq!(builtin_skill_group_key("unknown-skill"), None);
 
-    for mode in ["Standard", "Ultimate", "Claw"] {
+    assert_eq!(
+        resolve_builtin_default_enabled("ppt-design", "Claw"),
+        Some(true),
+        "ppt-design should default on in Claw"
+    );
+    for mode in ["Standard", "Ultimate"] {
         assert_eq!(
             resolve_builtin_default_enabled("ppt-design", mode),
-            Some(true),
-            "ppt-design should default on in {mode}"
+            Some(false),
+            "ppt-design should be default-hidden in coding mode {mode} (still explicitly invocable for PPT Live)"
         );
     }
     for mode in ["Standard", "Ultimate", "Creative", "DeepResearch"] {
@@ -1318,8 +1323,24 @@ fn explicit_invocation_requires_an_agent_and_resolves_default_hidden_builtin() {
 
 #[test]
 fn explicit_invocation_reaches_default_hidden_agent_browser() {
-    // Modes that use ControlHub keep agent-browser default-hidden, but an exact
-    // explicit invocation must still resolve it.
+    // Modes that use ControlHub keep agent-browser default-hidden, and coding
+    // modes keep ppt-design default-hidden, while exact explicit invocations
+    // (e.g. PPT Live running under Standard) must still resolve them.
+    let ppt_candidate = SkillCandidate {
+        info: builtin_skill("ppt-design"),
+        priority: 10,
+    };
+    match resolve_default_hidden_builtin_for_explicit_invocation(
+        "ppt-design",
+        vec![ppt_candidate],
+        Some("Standard"),
+    ) {
+        ExplicitSkillInvocationResolution::Found(skill) => {
+            assert_eq!(skill.key, "user::openbitfun-system::ppt-design");
+        }
+        other => panic!("expected hidden ppt-design fallback for Standard, got {other:?}"),
+    }
+
     let candidate = SkillCandidate {
         info: builtin_skill("agent-browser"),
         priority: 10,
