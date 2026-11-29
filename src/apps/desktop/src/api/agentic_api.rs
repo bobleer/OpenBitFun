@@ -2170,6 +2170,10 @@ pub(crate) async fn create_desktop_session(
             .map_err(|e| format!("Failed to persist Review target evidence: {}", e))?;
     }
 
+    if !matches!(session_kind, SessionKind::Subagent) {
+        crate::fleet::refresh_local_now().await;
+    }
+
     Ok(session.into())
 }
 
@@ -3947,7 +3951,9 @@ pub async fn delete_session(
             request.session_id,
         )
         .await
-        .map_err(|error| format!("Failed to delete session: {error}"))
+        .map_err(|error| format!("Failed to delete session: {error}"))?;
+    crate::fleet::refresh_local_now().await;
+    Ok(())
 }
 
 // @backend-command

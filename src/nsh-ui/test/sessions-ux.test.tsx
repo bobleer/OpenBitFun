@@ -3169,3 +3169,51 @@ test("session actions menu matches sidebar session row height and composer mode/
   await app.waitFor("session-delete-inline-confirm");
   expect(app.layout("session-delete-inline-confirm")?.height).toBe(sessionRow?.height);
 });
+
+test("creating a session on the active workspace reuses cached default mode and skips empty-session open RPCs", async () => {
+  const backend = createBackend();
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.waitFor("label:agent-picker >> text:Standard");
+
+  const startIndex = backend.calls.length;
+  await app.hover("id:sidebar-workspace-row-workspace-1");
+  await app.press("sidebar-new-session-workspace-1");
+  await app.waitUntil(() =>
+    backend.calls.slice(startIndex).some(call => call.action === "create_session"),
+  );
+  await app.waitFor("How can I help today?");
+
+  const callsAfter = backend.calls.slice(startIndex);
+  const createIdx = callsAfter.findIndex(call => call.action === "create_session");
+  expect(createIdx).toBeGreaterThanOrEqual(0);
+  // Cached default mode for the active workspace: no blocking mode-catalog RPC before create_session.
+  const catalogBeforeCreate = callsAfter
+    .slice(0, createIdx)
+    .filter(call => call.action === "get_session_mode_catalog");
+  expect(catalogBeforeCreate).toEqual([]);
+
+  // Freshly created empty sessions skip redundant transcript, mailbox, and unread-receipt RPCs.
+  const newSessionId = "session-new";
+  expect(
+    callsAfter.some(
+      call =>
+        call.action === "get_session_transcript_view" &&
+        (call.request as { session_id?: string })?.session_id === newSessionId,
+    ),
+  ).toBe(false);
+  expect(
+    callsAfter.some(
+      call =>
+        call.action === "mark_session_seen" &&
+        (call.request as { sessionId?: string })?.sessionId === newSessionId,
+    ),
+  ).toBe(false);
+  expect(
+    callsAfter.some(
+      call =>
+        call.action === "get_session_interaction_mailbox" &&
+        (call.request as { sessionId?: string })?.sessionId === newSessionId,
+    ),
+  ).toBe(false);
+});

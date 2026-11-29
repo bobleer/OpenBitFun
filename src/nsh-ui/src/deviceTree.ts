@@ -12,7 +12,7 @@ import { localDeviceId } from "./devicePrefsStore";
 import { fleetDevices } from "./fleetStore";
 import type { FleetDevice, FleetRouteKind } from "./fleetTypes";
 import { tr } from "./i18n";
-import { loadAgentModes } from "./agentModeStore";
+import { resolveDefaultAgentMode } from "./agentModeStore";
 import { reuseRows, sameRecord } from "./rowReuse";
 import { isSessionAcknowledged, statusOfSession } from "./sessionStatusStore";
 import { createSecondarySession, selectSecondarySession } from "./splitSessionStore";
@@ -379,7 +379,7 @@ export async function newSessionHere(workspaceId: string, deviceId: string): Pro
     });
   }
   if (splitPaneOpen() && focusedPane() === 1) {
-    const defaultMode = await loadAgentModes(workspaceId);
+    const defaultMode = await resolveDefaultAgentMode(workspaceId);
     await createSecondarySession(workspaceId, fleetActive() ? deviceId : null, defaultMode ?? undefined);
     navigateScene("sessions");
     return;
@@ -390,8 +390,9 @@ export async function newSessionHere(workspaceId: string, deviceId: string): Pro
   });
   // backend-owned: `create_session` requires an agent type, and the host's
   // default (`default_mode_strategy` / `last_mode_id`, or `Claw` for assistant
-  // workspaces) arrives with its mode catalogue, so that is read first.
-  const defaultMode = await loadAgentModes(workspaceId);
+  // workspaces) arrives with its mode catalogue, so that is read first when
+  // not already cached for the active workspace.
+  const defaultMode = await resolveDefaultAgentMode(workspaceId);
   await createSessionInWorkspace(tr("nav.newSession"), defaultMode ?? undefined);
   navigateScene("sessions");
 }

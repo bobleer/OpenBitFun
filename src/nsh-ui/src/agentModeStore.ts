@@ -103,6 +103,10 @@ function choiceOf(entry: SessionModeCatalogEntry): AgentChoice {
 /** The catalogue key the last read answered: workspace and open session. */
 let catalogueKey: string | null = null;
 let loadingKey: string | null = null;
+let inFlightLoad: { key: string; promise: Promise<string | null> } | null = null;
+/** The workspace and default mode id answered by the host's last catalogue read. */
+let loadedDefaultWorkspaceId: string | null = null;
+let loadedDefaultModeId: string | null = null;
 /** An explicit pick made with no session open, recorded once a session takes it. */
 let pendingModeRecord: string | null = null;
 
@@ -135,70 +139,102 @@ export function ensureAgentModes(): void {
 /** Re-reads the catalogue, for a host that failed the first time or just changed. */
 export function reloadAgentModes(): void {
   catalogueKey = null;
+  inFlightLoad = null;
+  loadedDefaultWorkspaceId = null;
+  loadedDefaultModeId = null;
   agentCatalogNotice.set("");
   ensureAgentModes();
+}
+
+/**
+ * Returns the host's default agent mode for `workspaceId`, reusing the
+ * already-loaded catalogue answer when `workspaceId` is the active workspace
+ * and no mode update or reload has invalidated it.
+ */
+export async function resolveDefaultAgentMode(workspaceId: string): Promise<string | null> {
+  if (
+    agentCatalogAnswered() &&
+    activeWorkspaceId() === workspaceId &&
+    loadedDefaultWorkspaceId === workspaceId &&
+    loadedDefaultModeId !== null
+  ) {
+    return loadedDefaultModeId;
+  }
+  return loadAgentModes(workspaceId);
 }
 
 export async function loadAgentModes(workspaceId: string): Promise<string | null> {
   const sessionId = sessionIdForWorkspace(workspaceId);
   const key = keyOf(workspaceId, sessionId);
+  if (inFlightLoad && inFlightLoad.key === key) {
+    return inFlightLoad.promise;
+  }
   loadingKey = key;
   const root = workspaces().find(item => item.id === workspaceId)?.rootPath || activeWorkspaceRoot();
-  try {
-    const catalog = await getSessionModeCatalog({
-      workspaceId,
-      ...(root ? { workspacePath: root } : {}),
-      ...(sessionId ? { sessionId } : {}),
-    });
-    // A read for a workspace the user already left must not publish.
-    if (activeWorkspaceId() !== workspaceId) return null;
-    const sameSession = sessionIdForWorkspace(workspaceId) === sessionId;
-    if (sameSession) {
-      catalogueKey = key;
-      catalogSessionStarted.set(sessionId ? catalog.sessionStarted === true : null);
-    }
-    const entries = (catalog.entries ?? []).map(choiceOf);
-    agentChoices.set(entries);
-    if (
-      pendingModeRecord !== null &&
-      !entries.some(entry => agentIdsMatch(entry.id, pendingModeRecord!))
-    ) {
-      pendingModeRecord = null;
-    }
-    const pendingSwitch = pendingAgentSession();
-    if (pendingSwitch && !entries.some(entry => agentIdsMatch(entry.id, pendingSwitch))) {
-      pendingAgentSession.set(null);
-    }
-    // Sync the default whenever no session is open without a valid draft pick,
-    // or whenever the previously chosen agent is not in this workspace's catalog
-    // (for example switching between a project workspace and an Assistant workspace).
-    if (catalog.defaultModeId) {
-      const chosenInCatalog = entries.some(entry => agentIdsMatch(entry.id, chosenAgentType()));
-      if ((!sessionId && pendingModeRecord === null) || (entries.length > 0 && !chosenInCatalog)) {
-        chosenAgentType.set(catalog.defaultModeId);
+  const promise = (async (): Promise<string | null> => {
+    try {
+      const catalog = await getSessionModeCatalog({
+        workspaceId,
+        ...(root ? { workspacePath: root } : {}),
+        ...(sessionId ? { sessionId } : {}),
+      });
+      // A read for a workspace the user already left must not publish.
+      if (activeWorkspaceId() !== workspaceId) return null;
+      const sameSession = sessionIdForWorkspace(workspaceId) === sessionId;
+      if (sameSession) {
+        catalogueKey = key;
+        catalogSessionStarted.set(sessionId ? catalog.sessionStarted === true : null);
       }
+      loadedDefaultWorkspaceId = workspaceId;
+      loadedDefaultModeId = catalog.defaultModeId ?? null;
+      const entries = (catalog.entries ?? []).map(choiceOf);
+      agentChoices.set(entries);
+      if (
+        pendingModeRecord !== null &&
+        !entries.some(entry => agentIdsMatch(entry.id, pendingModeRecord!))
+      ) {
+        pendingModeRecord = null;
+      }
+      const pendingSwitch = pendingAgentSession();
+      if (pendingSwitch && !entries.some(entry => agentIdsMatch(entry.id, pendingSwitch))) {
+        pendingAgentSession.set(null);
+      }
+      // Sync the default whenever no session is open without a valid draft pick,
+      // or whenever the previously chosen agent is not in this workspace's catalog
+      // (for example switching between a project workspace and an Assistant workspace).
+      if (catalog.defaultModeId) {
+        const chosenInCatalog = entries.some(entry => agentIdsMatch(entry.id, chosenAgentType()));
+        if ((!sessionId && pendingModeRecord === null) || (entries.length > 0 && !chosenInCatalog)) {
+          chosenAgentType.set(catalog.defaultModeId);
+        }
+      }
+      agentCatalogAnswered.set(true);
+      agentCatalogNotice.set("");
+      if (agentModeLockedToSingle()) {
+        agentPickerOpen.set(false);
+      }
+      return catalog.defaultModeId ?? null;
+    } catch (error) {
+      if (activeWorkspaceId() !== workspaceId) return null;
+      if (sessionIdForWorkspace(workspaceId) === sessionId) {
+        catalogueKey = key;
+      }
+      loadedDefaultWorkspaceId = null;
+      loadedDefaultModeId = null;
+      agentChoices.set([]);
+      catalogSessionStarted.set(null);
+      agentCatalogAnswered.set(false);
+      agentCatalogNotice.set(
+        tr("sessions.agentCatalogUnavailable", { error: error instanceof Error ? error.message : String(error) }),
+      );
+      return null;
+    } finally {
+      if (loadingKey === key) loadingKey = null;
+      if (inFlightLoad?.key === key) inFlightLoad = null;
     }
-    agentCatalogAnswered.set(true);
-    agentCatalogNotice.set("");
-    if (agentModeLockedToSingle()) {
-      agentPickerOpen.set(false);
-    }
-    return catalog.defaultModeId ?? null;
-  } catch (error) {
-    if (activeWorkspaceId() !== workspaceId) return null;
-    if (sessionIdForWorkspace(workspaceId) === sessionId) {
-      catalogueKey = key;
-    }
-    agentChoices.set([]);
-    catalogSessionStarted.set(null);
-    agentCatalogAnswered.set(false);
-    agentCatalogNotice.set(
-      tr("sessions.agentCatalogUnavailable", { error: error instanceof Error ? error.message : String(error) }),
-    );
-    return null;
-  } finally {
-    if (loadingKey === key) loadingKey = null;
-  }
+  })();
+  inFlightLoad = { key, promise };
+  return promise;
 }
 
 /** Kept for callers that read the preference; the catalogue now carries the default. */
@@ -247,6 +283,10 @@ async function bindSessionAgent(sessionId: string, modeId: string): Promise<bool
       sessions.update(current =>
         current.map(row => (row.sessionId === sessionId ? { ...row, agentType: modeId } : row)));
       chosenAgentType.set(modeId);
+      // Updating a session's mode can advance `app.flow_chat.last_mode_id` on
+      // the host depending on `default_mode_strategy`, so ask the host fresh.
+      loadedDefaultWorkspaceId = null;
+      loadedDefaultModeId = null;
       bound = true;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -287,6 +327,9 @@ onSessionSwitch((phase, sessionId) => {
 // device) catalogue is still loading.
 onWorkspaceChanged(() => {
   catalogueKey = null;
+  inFlightLoad = null;
+  loadedDefaultWorkspaceId = null;
+  loadedDefaultModeId = null;
   pendingModeRecord = null;
   agentChoices.set([]);
   agentCatalogAnswered.set(false);

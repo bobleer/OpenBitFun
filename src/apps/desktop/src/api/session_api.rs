@@ -750,7 +750,7 @@ pub async fn fork_session(
     request: ForkSessionRequest,
     runtime: State<'_, DesktopRuntimeContext>,
 ) -> Result<ForkSessionResponse, String> {
-    runtime
+    let response = runtime
         .session_application()
         .fork_session(
             desktop_session_scope(
@@ -763,7 +763,9 @@ pub async fn fork_session(
             request.source_turn_id,
         )
         .await
-        .map_err(|error| format!("Failed to fork session: {}", desktop_session_error(error)))
+        .map_err(|error| format!("Failed to fork session: {}", desktop_session_error(error)))?;
+    crate::fleet::refresh_local_now().await;
+    Ok(response)
 }
 
 /// Copies the whole session through its latest persisted turn.
@@ -772,14 +774,16 @@ pub async fn copy_session(
     request: CopySessionRequest,
     runtime: State<'_, DesktopRuntimeContext>,
 ) -> Result<CopySessionResponse, String> {
-    runtime
+    let response = runtime
         .session_application()
         .copy_session(
             desktop_session_scope(Some(request.workspace_id), String::new(), None, None),
             request.source_session_id,
         )
         .await
-        .map_err(|error| format!("Failed to copy session: {}", desktop_session_error(error)))
+        .map_err(|error| format!("Failed to copy session: {}", desktop_session_error(error)))?;
+    crate::fleet::refresh_local_now().await;
+    Ok(response)
 }
 
 // @backend-command
@@ -805,7 +809,9 @@ pub async fn archive_session(
                 "Failed to save session metadata: {}",
                 desktop_session_error(error)
             )
-        })
+        })?;
+    crate::fleet::refresh_local_now().await;
+    Ok(())
 }
 
 // @backend-command
@@ -831,7 +837,9 @@ pub async fn unarchive_session(
                 "Failed to save session metadata: {}",
                 desktop_session_error(error)
             )
-        })
+        })?;
+    crate::fleet::refresh_local_now().await;
+    Ok(())
 }
 
 // @backend-command
@@ -869,6 +877,10 @@ pub async fn archive_all_sessions(
                 })?;
             archived_count += 1;
         }
+    }
+
+    if archived_count > 0 {
+        crate::fleet::refresh_local_now().await;
     }
 
     Ok(archived_count)
@@ -919,6 +931,10 @@ pub async fn delete_all_archived_sessions(
                 format!("Failed to delete session: {}", desktop_session_error(error))
             })?;
         deleted_count += 1;
+    }
+
+    if deleted_count > 0 {
+        crate::fleet::refresh_local_now().await;
     }
 
     Ok(deleted_count)

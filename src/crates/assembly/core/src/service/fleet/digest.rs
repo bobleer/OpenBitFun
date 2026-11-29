@@ -412,11 +412,11 @@ impl FleetDigestProducer {
 
     /// Re-read the owners now; returns the revision when it moved.
     pub async fn refresh(&self) -> Result<Option<u64>, String> {
+        let mut journal = self.journal.lock().await;
         self.dirty.store(false, Ordering::SeqCst);
         let snapshot = self.source.snapshot().await.inspect_err(|_| {
             self.dirty.store(true, Ordering::SeqCst);
         })?;
-        let mut journal = self.journal.lock().await;
         Ok(journal.absorb(snapshot).then(|| journal.revision()))
     }
 
@@ -456,6 +456,9 @@ impl FleetDigestProducer {
                     return;
                 };
                 tokio::time::sleep(producer.coalesce).await;
+                if !producer.dirty.load(Ordering::SeqCst) {
+                    continue;
+                }
                 match producer.refresh().await {
                     Ok(Some(revision)) => producer.announce(revision).await,
                     Ok(None) => {}
