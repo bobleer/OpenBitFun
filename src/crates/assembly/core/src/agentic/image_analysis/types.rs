@@ -109,7 +109,8 @@ impl ImageLimits {
     pub fn for_provider(provider: &str) -> Self {
         match provider.to_lowercase().as_str() {
             "anthropic" => Self {
-                max_size: 3_700_000, // Leave room for base64 within the provider limit.
+                // Anthropic's 5 MB limit applies to the base64-encoded payload (~3.75 MiB raw).
+                max_size: 3_700_000,
                 max_width: 1568,
                 max_height: MAX_IMAGE_EDGE,
                 max_images_per_request: usize::MAX,
