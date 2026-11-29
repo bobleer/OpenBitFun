@@ -8,7 +8,6 @@
 // the palette (the selection ring), the pet itself is its artwork.
 
 import { cleanup, effect, Image, platform, reduceMotion, Scroll, signal, Text, untracked, View, type ScrollRef, type WheelEvent } from "nsh";
-import { Scrollbar } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import {
   companionBusy,
@@ -37,7 +36,7 @@ import {
 } from "../companionStore";
 import { tr } from "../i18n";
 import { compactLayout, palette, radii, space, textLineHeight, textSize, textStyle, touchSlop } from "../theme";
-import { StateMark, stateBorderColor, stateWord, type MarkState } from "./fleet";
+import { StateMark, stateBorderColor, stateColor, stateWord, type MarkState } from "./fleet";
 import { Icon } from "./icons";
 import { pressTransition, tactileActiveStyle } from "./motion";
 import { focusRingStyle, SkeletonBlock, TooltipBubble } from "./primitives";
@@ -246,8 +245,8 @@ function PetSessionBubbleCard(props: {
           event.pagePosition,
         )
       }
-      hoverStyle={{ backgroundColor: palette().panelHover, borderColor: palette().borderStrong }}
-      activeStyle={tactileActiveStyle(0.98, reduceMotion() ? { opacity: 0.78 } : undefined)}
+      hoverStyle={{ opacity: 1, borderColor: stateColor(b().state) }}
+      activeStyle={tactileActiveStyle(0.98, reduceMotion() ? { opacity: 0.9 } : undefined)}
       focusVisibleStyle={focusRingStyle()}
       style={{
         boxSizing: "border-box",
@@ -255,12 +254,10 @@ function PetSessionBubbleCard(props: {
         height: PET_BUBBLE_HEIGHT,
         flexShrink: 0,
         flexDirection: "row",
-        alignItems: "center",
-        gap: space.sm,
-        paddingHorizontal: space.md,
-        paddingVertical: space.chip,
+        alignItems: "stretch",
         borderRadius: radii.md,
         borderCurve: "continuous",
+        overflow: "hidden",
         borderWidth: 1,
         borderColor: stateBorderColor(b().state),
         backgroundColor: palette().popoverBg,
@@ -270,25 +267,43 @@ function PetSessionBubbleCard(props: {
         ...pressTransition(120),
       }}
     >
-      <Text
-        testID={`pet-bubble-title-${targetId()}`}
+      {/* Keep `popoverBg` opaque on the card so translucent `panelHover` overlays stay legible over light desktop backgrounds. */}
+      <View
+        hoverStyle={{ backgroundColor: palette().panelHover }}
         style={{
-          ...textStyle("caption", { color: palette().text }),
-          fontSize: textSize(12),
-          fontWeight: "500",
-          lineHeight: titleLineHeight(),
           flexShrink: 1,
           minWidth: 0,
-          numberOfLines: 1,
-          textOverflow: "ellipsis",
+          height: "100%",
+          flexDirection: "row",
+          alignItems: "center",
+          gap: space.xs,
+          paddingLeft: space.sm,
+          paddingRight: space.xs,
+          paddingVertical: space.chip,
+          backgroundColor: "transparent",
+          ...pressTransition(120),
         }}
       >
-        {b().title}
-      </Text>
-      <StateMark
-        testID={`pet-bubble-indicator-${targetId()}`}
-        state={b().state}
-      />
+        <Text
+          testID={`pet-bubble-title-${targetId()}`}
+          style={{
+            ...textStyle("caption", { color: palette().text }),
+            fontSize: textSize(12),
+            fontWeight: "500",
+            lineHeight: titleLineHeight(),
+            flexShrink: 1,
+            minWidth: 0,
+            numberOfLines: 1,
+            textOverflow: "ellipsis",
+          }}
+        >
+          {b().title}
+        </Text>
+        <StateMark
+          testID={`pet-bubble-indicator-${targetId()}`}
+          state={b().state}
+        />
+      </View>
     </View>
   );
 }
@@ -358,82 +373,45 @@ export function PetWindowContent(props: PetWindowContentProps) {
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "flex-end",
+        gap: PET_BUBBLE_GAP,
         padding: space.sm,
         backgroundColor: "transparent",
       }}
     >
       <If when={bubbles().length > 0}>
-        <View
+        <Scroll
+          ref={node => scrollRef.set(node)}
+          testID="pet-session-bubbles"
+          accessibilityLabel="pet-session-bubbles"
+          smoothWheel
+          wheelLineHeight={wheelLineHeight}
+          scrollbar={false}
+          scrollable={bubbles().length > MAX_PET_BUBBLES}
+          onScroll={event => {
+            scrollOffsetY.set(event.offset.y);
+          }}
           style={{
-            flexDirection: "row",
-            alignItems: "stretch",
+            width: PET_BUBBLE_MAX_WIDTH,
             height: petBubbleViewportHeight(bubbles().length),
+            minHeight: 0,
             flexShrink: 0,
           }}
+          contentStyle={{
+            width: PET_BUBBLE_MAX_WIDTH,
+            flexDirection: "column",
+            alignItems: "flex-end",
+            gap: PET_BUBBLE_LIST_GAP,
+          }}
         >
-          <Scroll
-            ref={node => scrollRef.set(node)}
-            testID="pet-session-bubbles"
-            accessibilityLabel="pet-session-bubbles"
-            smoothWheel
-            wheelLineHeight={wheelLineHeight}
-            scrollbar={false}
-            scrollable={bubbles().length > MAX_PET_BUBBLES}
-            onScroll={event => {
-              scrollOffsetY.set(event.offset.y);
-            }}
-            style={{
-              width: PET_BUBBLE_MAX_WIDTH,
-              height: petBubbleViewportHeight(bubbles().length),
-              minHeight: 0,
-              flexShrink: 0,
-            }}
-            contentStyle={{
-              width: PET_BUBBLE_MAX_WIDTH,
-              flexDirection: "column",
-              alignItems: "flex-end",
-              gap: PET_BUBBLE_LIST_GAP,
-            }}
-          >
-            <Each of={bubbles()} key={item => item.key}>
-              {item => (
-                <PetSessionBubbleCard
-                  bubble={item()}
-                  onOpenSession={props.onOpenSession}
-                />
-              )}
-            </Each>
-          </Scroll>
-          <View
-            style={{
-              width: PET_BUBBLE_GAP,
-              alignSelf: "stretch",
-              position: "relative",
-              flexShrink: 0,
-            }}
-          >
-            <Scrollbar
-              scroll={scrollRef() ?? undefined}
-              axis="vertical"
-              mode="always"
-              minThumbLength={space.lg}
-              accessibilityLabel="pet-session-bubbles-scrollbar"
-              style={{
-                position: "absolute",
-                top: space.hair,
-                bottom: space.hair,
-                left: 0,
-                right: 0,
-                paddingHorizontal: space.hair,
-                backgroundColor: "transparent",
-              }}
-              thumbStyle={{
-                borderRadius: radii.pill,
-                backgroundColor: palette().scrollbarThumb,
-              }}
-            />
-          </View>
-        </View>
+          <Each of={bubbles()} key={item => item.key}>
+            {item => (
+              <PetSessionBubbleCard
+                bubble={item()}
+                onOpenSession={props.onOpenSession}
+              />
+            )}
+          </Each>
+        </Scroll>
       </If>
       <View
         desktop={{ windowDrag: true }}
