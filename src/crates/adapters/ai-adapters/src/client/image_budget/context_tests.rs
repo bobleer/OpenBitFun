@@ -110,9 +110,7 @@ fn openai_preserves_literal_json_and_validates_explicit_image_parts() {
         project(&mut mixed, &config, None, None, None).unwrap();
         assert_eq!(mixed[0].content, original);
 
-        let mut unsupported = [Message::user(
-            json!([image, {"type":"audio", "data":"audio"}]).to_string(),
-        )];
+        let mut unsupported = [Message::user(json!([image, {"type":"audio"}]).to_string())];
         let error = project(&mut unsupported, &config, None, None, None).unwrap_err();
         assert!(error
             .to_string()

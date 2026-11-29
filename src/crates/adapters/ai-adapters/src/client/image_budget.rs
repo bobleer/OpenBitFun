@@ -214,6 +214,11 @@ fn user_parts(content: &Option<String>, format: ApiFormat) -> Option<Vec<Value>>
     {
         return None;
     }
+    if format == ApiFormat::Anthropic
+        && !crate::providers::anthropic::message_converter::AnthropicMessageConverter::is_user_content_parts(&parts)
+    {
+        return None;
+    }
     if matches!(format, ApiFormat::Gemini | ApiFormat::GeminiCodeAssist)
         && !crate::providers::GeminiMessageConverter::is_user_content_parts(&parts)
     {
@@ -292,7 +297,13 @@ fn is_image_part(part: &Value) -> bool {
 }
 
 fn is_content_part(part: &Value) -> bool {
-    if is_image_part(part) || inline_media(part).is_some() {
+    if is_image_part(part)
+        || inline_media(part).is_some()
+        || part
+            .get("fileData")
+            .or_else(|| part.get("file_data"))
+            .is_some()
+    {
         return true;
     }
     match part.get("type").and_then(Value::as_str) {
@@ -300,7 +311,9 @@ fn is_content_part(part: &Value) -> bool {
             part.get("text").and_then(Value::as_str).is_some()
         }
         // Preserve non-image multimodal parts without charging the image budget.
-        Some("input_audio" | "audio" | "video" | "file" | "input_file" | "document") => true,
+        Some(
+            "input_audio" | "audio" | "video" | "video_url" | "file" | "input_file" | "document",
+        ) => true,
         _ => false,
     }
 }

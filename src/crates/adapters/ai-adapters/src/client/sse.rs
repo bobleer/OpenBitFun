@@ -57,15 +57,16 @@ async fn send_stream_request(
     request_body: &serde_json::Value,
     ttft_timeout: Option<Duration>,
 ) -> StreamSendOutcome {
+    let ordered_body = crate::providers::shared::OrderedRequestBody::new(request_body);
     match ttft_timeout {
         Some(timeout) => {
-            match tokio::time::timeout(timeout, request.json(request_body).send()).await {
+            match tokio::time::timeout(timeout, request.json(&ordered_body).send()).await {
                 Ok(Ok(response)) => StreamSendOutcome::Response(response),
                 Ok(Err(error)) => StreamSendOutcome::Transport(error),
                 Err(_) => StreamSendOutcome::TtftTimeout,
             }
         }
-        None => match request.json(request_body).send().await {
+        None => match request.json(&ordered_body).send().await {
             Ok(response) => StreamSendOutcome::Response(response),
             Err(error) => StreamSendOutcome::Transport(error),
         },

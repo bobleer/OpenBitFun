@@ -447,7 +447,10 @@ fn can_resize_tool(message: &Message, history: &[Message]) -> bool {
                 .and_then(|call| call.arguments["tool_name"].as_str())
         });
     }
-    !matches!(name, None | Some("ComputerUse" | "ControlHub"))
+    !matches!(
+        name,
+        None | Some("ComputerUse" | "ControlHub" | "MiniAppBrowser")
+    )
 }
 
 pub(in crate::client) fn apply(messages: &mut [Message], budget: Budget) -> Result<()> {

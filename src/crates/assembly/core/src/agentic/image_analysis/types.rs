@@ -114,12 +114,13 @@ impl ImageLimits {
                 max_images_per_request: usize::MAX,
             },
             "anthropic" => Self {
-                max_size: 5 * 1024 * 1024, // 5MB
+                // Anthropic's 5 MB limit applies to the base64-encoded payload (~3.75 MiB raw).
+                max_size: 3_700_000,
                 max_width: 1568,
                 max_height: 2390,
                 max_images_per_request: usize::MAX,
             },
-            "google" | "gemini" => Self {
+            "google" | "gemini" | "gemini-code-assist" => Self {
                 max_size: 10 * 1024 * 1024, // 10MB
                 max_width: 4096,
                 max_height: 4096,

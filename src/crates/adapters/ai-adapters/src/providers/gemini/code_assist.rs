@@ -398,18 +398,47 @@ fn antigravity_onboard_body(client: &AIClient, tier: &str) -> serde_json::Value 
     serde_json::json!({ "tier_id": tier, "metadata": metadata })
 }
 
+fn antigravity_session_id_with_context(
+    request: &serde_json::Value,
+    request_context: Option<&crate::types::ModelRequestContext>,
+) -> String {
+    if let Some(route_key) = request_context
+        .and_then(|ctx| ctx.prompt_cache_route_key.as_deref())
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+    {
+        let digest = Sha256::digest(route_key.as_bytes());
+        let value =
+            u64::from_be_bytes(digest[..8].try_into().expect("SHA-256 prefix")) & i64::MAX as u64;
+        return format!("-{value}");
+    }
+    antigravity_session_id(request)
+}
+
 fn antigravity_session_id(request: &serde_json::Value) -> String {
     let contents = request
         .get("contents")
         .and_then(serde_json::Value::as_array);
     let first_user =
         contents.and_then(|contents| contents.iter().find(|content| content["role"] == "user"));
+    // Skip prepended static `<system_reminder>` / `<system-reminder>` scaffold parts
+    // so unrelated sessions sharing the same prompt scaffold do not collide on sessionId.
     let text = first_user
         .and_then(|content| content["parts"].as_array())
         .and_then(|parts| {
             parts
                 .iter()
-                .find_map(|part| part["text"].as_str().filter(|text| !text.is_empty()))
+                .filter_map(|part| part["text"].as_str().filter(|text| !text.is_empty()))
+                .find(|text| {
+                    let trimmed = text.trim_start();
+                    !trimmed.starts_with("<system_reminder>")
+                        && !trimmed.starts_with("<system-reminder>")
+                })
+                .or_else(|| {
+                    parts
+                        .iter()
+                        .find_map(|part| part["text"].as_str().filter(|text| !text.is_empty()))
+                })
         });
     // Match Magpie's conversation identity without keeping host/session state in
     // the adapter. Image-only requests still get a stable, content-derived id.
@@ -705,24 +734,29 @@ pub(crate) async fn send_stream(
     extra_body: Option<serde_json::Value>,
     max_tries: usize,
     trace: Option<ModelExchangeTraceConfig>,
+    request_context: Option<crate::types::ModelRequestContext>,
 ) -> Result<StreamResponse> {
     let project = discover_project(client).await?;
 
     let (system_instruction, contents) =
         GeminiMessageConverter::convert_messages(messages, &client.config.model);
     let gemini_tools = GeminiMessageConverter::convert_tools(tools);
-    let mut inner = gemini_request::try_build_request_body(
+    let mut inner = gemini_request::try_build_request_body_with_context(
         client,
         system_instruction,
         contents,
         gemini_tools,
         extra_body,
+        request_context.as_ref(),
     )?;
 
     let antigravity = is_antigravity(client);
     let model = wire_model(client, &mut inner);
     if antigravity {
-        inner["sessionId"] = serde_json::json!(antigravity_session_id(&inner));
+        inner["sessionId"] = serde_json::json!(antigravity_session_id_with_context(
+            &inner,
+            request_context.as_ref()
+        ));
     }
     let mut request_body = serde_json::json!({
         "model": model,
@@ -752,6 +786,7 @@ pub(crate) async fn send_stream(
     } else {
         client.config.request_url.clone()
     };
+    gemini_request::check_inline_request_size(&configured_url, &request_body)?;
     // Hub clients use daily first, with the legacy sandbox as a transport/route
     // fallback. Production Code Assist inference serves a different product.
     let urls = if antigravity {
