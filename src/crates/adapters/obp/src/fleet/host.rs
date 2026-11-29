@@ -59,6 +59,11 @@ pub const FLEET_HOST_COMMANDS: &[&str] = &[
     "fleet_attention_mark_read",
     "fleet_blob_get",
     "fleet_blob_holders",
+    "fleet_bot_deliver",
+    "fleet_bot_force_unbind",
+    "fleet_bot_migrate",
+    "fleet_bot_set_verbose",
+    "fleet_bots",
     "fleet_call",
     "fleet_device_detail",
     "fleet_digest",
@@ -1354,6 +1359,31 @@ impl FleetHost {
             return Some(result.map_err(FleetCallError::into_message));
         }
         Some(match command {
+            "fleet_bots" => {
+                request_of::<FleetBotsRequest>(&args).and_then(|_| to_value(self.bots()))
+            }
+            "fleet_bot_deliver" => match args
+                .get("request")
+                .ok_or_else(|| "missing fleet request".to_string())
+                .and_then(|request| {
+                    serde_json::from_value::<BotChannelDeliverRequest>(request.clone())
+                        .map_err(|error| format!("invalid fleet request: {error}"))
+                }) {
+                Ok(request) => self.bot_deliver(request).await.and_then(to_value),
+                Err(error) => Err(error),
+            },
+            "fleet_bot_migrate" => match request_of::<FleetBotMigrateRequest>(&args) {
+                Ok(request) => self.bot_migrate(request).await.and_then(to_value),
+                Err(error) => Err(error),
+            },
+            "fleet_bot_force_unbind" => match request_of::<FleetBotForceUnbindRequest>(&args) {
+                Ok(request) => self.bot_force_unbind(request).await.and_then(to_value),
+                Err(error) => Err(error),
+            },
+            "fleet_bot_set_verbose" => match request_of::<FleetBotSetVerboseRequest>(&args) {
+                Ok(request) => self.bot_set_verbose(request).await.and_then(to_value),
+                Err(error) => Err(error),
+            },
             "fleet_replay" => request_of::<FleetReplayRequest>(&args)
                 .and_then(|request| to_value(serve_replay(&self.hub, instance_id, &request))),
             "fleet_subscribe" => match request_of::<FleetSubscribeRequest>(&args) {
@@ -1367,6 +1397,389 @@ impl FleetHost {
             "fleet_ui_bundle" => self.ui_bundle().await.and_then(to_value),
             other => Err(format!("fleet verb {other} has no handler on this host")),
         })
+    }
+
+    /// `fleet_bots`: account-wide IM bot channel projection merging live host
+    /// digests with Account Replica `bots` ownership records.
+    pub fn bots(&self) -> FleetBotsResponse {
+        let replica_records = self
+            .replica_sync()
+            .map(|sync| {
+                sync.replica()
+                    .records("bots")
+                    .into_iter()
+                    .filter_map(|record| {
+                        let envelope = record.value?;
+                        let inner = envelope.get("v").cloned().unwrap_or(envelope);
+                        let mut parsed: FleetBotReplicaRecord =
+                            serde_json::from_value(inner).ok()?;
+                        if parsed.bot_type.trim().is_empty() {
+                            parsed.bot_type = record.id.to_ascii_lowercase();
+                        } else {
+                            parsed.bot_type = parsed.bot_type.to_ascii_lowercase();
+                        }
+                        (!parsed.bot_type.is_empty()).then_some(parsed)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        self.index.bots(&replica_records, None)
+    }
+
+    async fn call_bot_device(
+        &self,
+        device_id: &str,
+        command: &str,
+        request: Value,
+    ) -> Result<Value, String> {
+        self.router
+            .fleet_call(FleetCallRequest {
+                target: Some(device_id.to_string()),
+                command: command.to_string(),
+                args: json!({ "request": request }),
+            })
+            .await
+            .map_err(FleetCallError::into_message)
+    }
+
+    /// `fleet_bot_migrate`: E2E live handoff of one IM bot channel between two
+    /// online `fleet_bots_v1` runtime hosts with zero server-side credentials.
+    pub async fn bot_migrate(
+        &self,
+        request: FleetBotMigrateRequest,
+    ) -> Result<FleetBotMigrateResponse, String> {
+        let bot_type = request.bot_type.trim().to_ascii_lowercase();
+        if !CANONICAL_BOT_TYPES.contains(&bot_type.as_str()) {
+            return Err(format!(
+                "Unsupported bot channel type: {}",
+                request.bot_type
+            ));
+        }
+        let from = request.from_device_id.trim().to_string();
+        let to = request.to_device_id.trim().to_string();
+        if from.is_empty() || to.is_empty() {
+            return Err("Source and target device ids are required for bot migration".to_string());
+        }
+        if from == to {
+            return Err("Source and target devices must be different".to_string());
+        }
+        let view = self.bots();
+        let find_ready = |id: &str| {
+            view.host_candidates
+                .iter()
+                .find(|candidate| candidate.device_id == id)
+                .map(|candidate| {
+                    candidate.state == FleetDeviceState::Online && candidate.supports_bots_v1
+                })
+                .unwrap_or(false)
+        };
+        if !find_ready(&from) {
+            return Err(format!(
+                "fleet_device_offline: source device {from} is offline or does not support fleet_bots_v1"
+            ));
+        }
+        if !find_ready(&to) {
+            return Err(format!(
+                "fleet_device_offline: target device {to} is offline or does not support fleet_bots_v1"
+            ));
+        }
+
+        // Phase 1: stop & export encrypted-over-Link handoff bundle on source.
+        let bundle = self
+            .call_bot_device(
+                &from,
+                "bot_channel_export_handoff",
+                json!({ "botType": bot_type }),
+            )
+            .await?;
+        let was_enabled = bundle
+            .get("enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+
+        // Phase 2: import & start on target; rollback source if import fails.
+        let imported = match self
+            .call_bot_device(
+                &to,
+                "bot_channel_import_handoff",
+                json!({ "bundle": bundle }),
+            )
+            .await
+        {
+            Ok(channel) => channel,
+            Err(import_err) => {
+                if was_enabled {
+                    let _ = self
+                        .call_bot_device(&from, "bot_channel_start", json!({ "botType": bot_type }))
+                        .await;
+                }
+                return Err(format!(
+                    "Failed to start migrated bot on target: {import_err}"
+                ));
+            }
+        };
+
+        // Phase 3: clear credentials on source (source is already stopped, and
+        // Account Replica HLC fencing also revokes it if this call drops).
+        if let Err(err) = self
+            .call_bot_device(&from, "bot_channel_unbind", json!({ "botType": bot_type }))
+            .await
+        {
+            log::warn!(
+                "Bot migration succeeded on target but source cleanup failed (replica will fence): bot_type={}, from={}, error={}",
+                bot_type,
+                from,
+                err
+            );
+        }
+
+        // Refresh the local/peer digest partitions immediately so subsequent
+        // `fleet_bots` reads reflect the new host without waiting for the
+        // debounce window.
+        let self_id = self.device_id().to_string();
+        if from == self_id || to == self_id {
+            let _ = self.sync().refresh_local().await;
+        }
+        if from != self_id {
+            self.sync().hint(&from);
+        }
+        if to != self_id {
+            self.sync().hint(&to);
+        }
+
+        let state = imported
+            .get("state")
+            .and_then(|v| serde_json::from_value::<FleetBotState>(v.clone()).ok())
+            .unwrap_or(if was_enabled {
+                FleetBotState::Listening
+            } else {
+                FleetBotState::Stopped
+            });
+
+        Ok(FleetBotMigrateResponse {
+            bot_type,
+            from_device_id: from,
+            to_device_id: to,
+            state,
+        })
+    }
+
+    /// `fleet_bot_force_unbind`: unbinds a channel live when its host is
+    /// reachable and always writes an Account Replica tombstone so an offline
+    /// or returning host automatically stops and clears its stale listener.
+    pub async fn bot_force_unbind(
+        &self,
+        request: FleetBotForceUnbindRequest,
+    ) -> Result<FleetBotForceUnbindResponse, String> {
+        let bot_type = request.bot_type.trim().to_ascii_lowercase();
+        if !CANONICAL_BOT_TYPES.contains(&bot_type.as_str()) {
+            return Err(format!(
+                "Unsupported bot channel type: {}",
+                request.bot_type
+            ));
+        }
+
+        let view = self.bots();
+        let existing = view
+            .channels
+            .into_iter()
+            .find(|channel| channel.bot_type == bot_type);
+
+        let mut unbound_live = false;
+        if let Some(channel) = existing.as_ref() {
+            if channel.can_manage {
+                if let Some(owner) = channel.owner_device_id.as_deref() {
+                    match self
+                        .call_bot_device(
+                            owner,
+                            "bot_channel_unbind",
+                            json!({ "botType": bot_type }),
+                        )
+                        .await
+                    {
+                        Ok(_) => unbound_live = true,
+                        Err(err) => {
+                            log::warn!(
+                                "Live unbind failed during force_unbind; falling back to replica revocation: bot_type={}, owner={}, error={}",
+                                bot_type,
+                                owner,
+                                err
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut replica_revoked = false;
+        if let Some(sync) = self.replica_sync() {
+            let replica = sync.replica();
+            let current = replica.get("bots", &bot_type);
+            let revoke_result = match current {
+                Some(record) if record.is_tombstone() => Ok(true),
+                Some(_) => replica.delete("bots", &bot_type).map(|_| true),
+                None => {
+                    // Write a non-secret revocation marker then tombstone it so
+                    // an offline host that had not pushed yet is still fenced
+                    // by a monotonic HLC tombstone on reconnect.
+                    let _ = replica.put(
+                        "bots",
+                        &bot_type,
+                        json!({
+                            "v": {
+                                "botType": bot_type,
+                                "unbound": true,
+                            }
+                        }),
+                    );
+                    replica.delete("bots", &bot_type).map(|_| true)
+                }
+            };
+            match revoke_result {
+                Ok(revoked) => {
+                    replica_revoked = revoked;
+                    sync.wake();
+                }
+                Err(err) => {
+                    log::warn!(
+                        "Failed to write bot revocation tombstone to account replica: bot_type={}, error={:?}",
+                        bot_type,
+                        err
+                    );
+                }
+            }
+        }
+
+        let had_owner = existing
+            .as_ref()
+            .and_then(|channel| channel.owner_device_id.as_ref())
+            .is_some();
+        if had_owner && !unbound_live && !replica_revoked {
+            return Err(format!(
+                "{FLEET_UNAVAILABLE}: host is unreachable and account replica is not running on this device"
+            ));
+        }
+
+        if unbound_live {
+            if let Some(owner) = existing
+                .as_ref()
+                .and_then(|channel| channel.owner_device_id.as_deref())
+            {
+                if owner == self.device_id() {
+                    let _ = self.sync().refresh_local().await;
+                } else {
+                    self.sync().hint(owner);
+                }
+            }
+        }
+
+        Ok(FleetBotForceUnbindResponse {
+            bot_type,
+            unbound_live,
+            replica_revoked,
+        })
+    }
+
+    /// `fleet_bot_set_verbose`: updates the bot reply verbosity preference
+    /// across all online `fleet_bots_v1` hosts in the account.
+    pub async fn bot_set_verbose(
+        &self,
+        request: FleetBotSetVerboseRequest,
+    ) -> Result<FleetBotSetVerboseResponse, String> {
+        let candidates: Vec<String> = self
+            .bots()
+            .host_candidates
+            .into_iter()
+            .filter(|candidate| {
+                candidate.state == FleetDeviceState::Online && candidate.supports_bots_v1
+            })
+            .map(|candidate| candidate.device_id)
+            .collect();
+
+        let calls = candidates.iter().map(|device_id| {
+            let device_id = device_id.clone();
+            let verbose = request.verbose;
+            async move {
+                let res = self
+                    .call_bot_device(
+                        &device_id,
+                        "bot_channel_set_verbose",
+                        json!({ "verbose": verbose }),
+                    )
+                    .await;
+                (device_id, res)
+            }
+        });
+
+        let mut updated_device_ids = Vec::new();
+        let mut first_error = None;
+        for (device_id, res) in futures::future::join_all(calls).await {
+            match res {
+                Ok(_) => updated_device_ids.push(device_id),
+                Err(err) => {
+                    log::warn!(
+                        "Failed to update bot verbose mode on device: device_id={}, error={}",
+                        device_id,
+                        err
+                    );
+                    if first_error.is_none() {
+                        first_error = Some(err);
+                    }
+                }
+            }
+        }
+
+        if !candidates.is_empty() && updated_device_ids.is_empty() {
+            if let Some(err) = first_error {
+                return Err(err);
+            }
+        }
+
+        Ok(FleetBotSetVerboseResponse {
+            verbose: request.verbose,
+            updated_device_ids,
+        })
+    }
+
+    /// `fleet_bot_deliver`: delivers a turn segment, interaction prompt, final
+    /// result, or proactive notification from ANY device in the account
+    /// directly to whichever online device currently owns `request.bot_type`
+    /// (in-process if local, or 1-hop E2E OBP Link if hosted on a peer).
+    pub async fn bot_deliver(
+        &self,
+        mut request: BotChannelDeliverRequest,
+    ) -> Result<BotChannelDeliverResponse, String> {
+        let bot_type = request.bot_type.trim().to_ascii_lowercase();
+        if !CANONICAL_BOT_TYPES.contains(&bot_type.as_str()) {
+            return Err(format!(
+                "Unsupported bot channel type: {}",
+                request.bot_type
+            ));
+        }
+        request.bot_type = bot_type.clone();
+        let bots = self.bots();
+        let owner_device_id = bots
+            .channels
+            .into_iter()
+            .find(|ch| ch.bot_type == bot_type)
+            .filter(|ch| ch.owner_online && ch.owner_supports_bots_v1 && ch.listener_running)
+            .and_then(|ch| ch.owner_device_id)
+            .ok_or_else(|| {
+                format!("bot_channel_offline: Channel '{bot_type}' has no online listening host")
+            })?;
+        let payload = serde_json::to_value(&request).map_err(|error| error.to_string())?;
+        let raw = self
+            .call_bot_device(&owner_device_id, "bot_channel_deliver", payload)
+            .await?;
+        let mut resp: BotChannelDeliverResponse =
+            serde_json::from_value(raw).unwrap_or(BotChannelDeliverResponse {
+                delivered: true,
+                owner_device_id: Some(owner_device_id.clone()),
+            });
+        if resp.owner_device_id.is_none() {
+            resp.owner_device_id = Some(owner_device_id);
+        }
+        Ok(resp)
     }
 
     /// `fleet_subscribe` for the in-process client.

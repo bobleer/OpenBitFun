@@ -520,6 +520,25 @@ pub type BotInteractionHandler =
 pub type BotMessageSender =
     Arc<dyn Fn(String) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
 
+/// Mid-turn message emitted while an agent turn is still running.
+///
+/// Adapters treat completed plain-text segments differently from transient
+/// runtime notices (for example, WeChat caps live plain-text delivery at 8
+/// messages per user reply window and buffers subsequent segments until the
+/// user replies `0`/`1` or the turn completes, whereas transient notices are
+/// never buffered for end-of-turn replay).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BotTurnMessage {
+    /// One complete plain-text paragraph/segment emitted before tools or the
+    /// next model round.
+    TextSegment(String),
+    /// Transient runtime status notice (still running, host offline/recovered).
+    SystemNotice(String),
+}
+
+pub type BotTurnMessageSender =
+    Arc<dyn Fn(BotTurnMessage) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
+
 #[cfg(test)]
 mod tests {
     use super::*;

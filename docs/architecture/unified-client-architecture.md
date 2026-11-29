@@ -345,6 +345,26 @@ any of them can be the entry, there is no home device, and the user never picks 
   `BackendService::dispatch` and CLI's `peer_host::handle_obp_call`, degrading loudly
   for Desktop-only operations on headless CLI and keeping unattended dispatch workers
   strictly read-only.
+- **Account-level IM bots (`fleet_bots` / `fleet_bots_v1`)**: Telegram, Feishu, and WeChat are account-level
+  channels (at most one active binding per channel type per account), while any single online runtime host
+  (Desktop or CLI daemon) may host multiple channels simultaneously and different devices may host different
+  channels. Each runtime host publishes its local non-secret channel states in `FleetDigest::bots`, and
+  non-secret ownership metadata (`botType`, `ownerDeviceId`, `ownerDeviceName`, `enabled`, `paired`,
+  `connectedAt`) replicates in the Account Replica `bots` collection (credentials, tokens, app secrets, and chat
+  ids never leave the hosting device). The Fleet entry projects `fleet_bots` (`product_domains::fleet::bots`),
+  merging live digests with Replica records so Desktop, Browser, and Phone all show where each channel runs—even
+  while its host is offline. Per-host management travels over `fleet_call` (`bot_channel_*`, advertised as
+  `fleet_bots_v1`; `CloudAgent` is refused all `bot_channel_*`, and `PairedClient` is refused credential
+  handoffs). `fleet_bot_migrate` transfers a channel live between two online `fleet_bots_v1` hosts over E2E Link
+  (`bot_channel_export_handoff` → `bot_channel_import_handoff` with rollback on failure → `bot_channel_unbind`),
+  keeping zero secrets on any server and requiring no QR rescan. `fleet_bot_force_unbind` live-unbinds reachable
+  hosts and writes an HLC tombstone in the Account Replica so an offline or returning host automatically stops
+  and clears its stale local listener (`BotRevocationHook`). Any online runtime device can push completed
+  progress segments, blocking interactions, final results, and proactive settled turns directly to an account IM
+  channel via `fleet_bot_deliver` (`bot_channel_deliver` on the live channel owner), and cross-device bot turns
+  execute natively on the target runtime via `bot_channel_run_turn` (no 2-second polling; older 2.0 peers fall
+  back cleanly). Inside the bot command router, `/devices` reads the live `FleetNavigator` and `/model` merges
+  account-wide `FleetModels` (`fleet:<deviceId>/<modelId>`).
 - **Compatibility.** An entry without `fleet` on its hello leaves the UI on that one backend (with an "update
   this device" notice) and its legacy Peer Device Mode ([peer-device-mode.md](peer-device-mode.md)). Fleet DTOs
   read tolerantly: every field defaults, unknown fields are ignored, every enum has an `Unknown` variant.

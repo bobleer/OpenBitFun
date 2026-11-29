@@ -150,6 +150,20 @@ pub(super) const OPERATIONS: &[OperationDefinition] = &[
     op("apply_patch",                                                Agnostic,    Proxied,          CLI_NOT_IMPLEMENTED),
     op("archive_all_sessions",                                       Unaudited,   Proxied,          HANDLED),
     op("archive_session",                                            Unaudited,   Proxied,          HANDLED),
+    // Per-channel distributed IM bot host commands (`fleet_bots_v1`): proxied
+    // to any runtime host (Desktop or CLI daemon) over E2E-encrypted OBP Link.
+    op("bot_channel_connect",                                        Agnostic,    Proxied,          HANDLED),
+    op("bot_channel_deliver",                                        Agnostic,    Proxied,          HANDLED),
+    op("bot_channel_export_handoff",                                 Agnostic,    Proxied,          HANDLED),
+    op("bot_channel_import_handoff",                                 Agnostic,    Proxied,          HANDLED),
+    op("bot_channel_run_turn",                                       Agnostic,    Proxied,          HANDLED),
+    op("bot_channel_set_verbose",                                    Agnostic,    Proxied,          HANDLED),
+    op("bot_channel_start",                                          Agnostic,    Proxied,          HANDLED),
+    op("bot_channel_status",                                         Agnostic,    Proxied,          HANDLED),
+    op("bot_channel_stop",                                           Agnostic,    Proxied,          HANDLED),
+    op("bot_channel_unbind",                                         Agnostic,    Proxied,          HANDLED),
+    op("bot_channel_weixin_qr_poll",                                 Agnostic,    Proxied,          HANDLED),
+    op("bot_channel_weixin_qr_start",                                Agnostic,    Proxied,          HANDLED),
     op("browser_control_disconnect",                                 LocalOnly,   Proxied,          CLI_NO_BROWSER_OR_OS_AUTOMATION),
     op("browser_control_enable_default_cdp",                         LocalOnly,   Proxied,          CLI_NO_BROWSER_OR_OS_AUTOMATION),
     op("browser_control_get_status",                                 LocalOnly,   Proxied,          CLI_NO_BROWSER_OR_OS_AUTOMATION),
@@ -323,6 +337,12 @@ pub(super) const OPERATIONS: &[OperationDefinition] = &[
     // a blob by hash from another runtime host of the account.
     host_invoke_only("fleet_blob_get",                               Agnostic,    OperatorOnly,     REFUSED),
     host_invoke_only("fleet_blob_holders",                           Agnostic,    OperatorOnly,     REFUSED),
+    // Account-wide IM bot views and entry-orchestrated fleet actions (`fleet_bots_v1`).
+    op("fleet_bot_deliver",                                          Agnostic,    FleetEntry,       FLEET_LAYER_ONLY),
+    op("fleet_bot_force_unbind",                                     Agnostic,    FleetEntry,       FLEET_LAYER_ONLY),
+    op("fleet_bot_migrate",                                          Agnostic,    FleetEntry,       FLEET_LAYER_ONLY),
+    op("fleet_bot_set_verbose",                                      Agnostic,    FleetEntry,       FLEET_LAYER_ONLY),
+    op("fleet_bots",                                                 Agnostic,    FleetEntry,       FLEET_LAYER_ONLY),
     op("fleet_call",                                                 Agnostic,    FleetEntry,       FLEET_LAYER_ONLY),
     // The device page (`fleet_device_detail`): an index projection of the
     // serving runtime host, with the cloud agent's queued jobs.

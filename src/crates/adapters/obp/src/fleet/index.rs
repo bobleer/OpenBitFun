@@ -715,6 +715,27 @@ impl FleetIndex {
         )
     }
 
+    /// The `fleet_bots` answer: account-wide IM bot channel projection combining
+    /// live device digests with Account Replica `bots` ownership records.
+    pub fn bots(
+        &self,
+        replica_records: &[FleetBotReplicaRecord],
+        account_verbose_override: Option<bool>,
+    ) -> FleetBotsResponse {
+        let state = self.lock();
+        let facts: Vec<(String, FleetDeviceFacts)> = state
+            .devices
+            .iter()
+            .map(|(id, entry)| (id.clone(), entry.facts(id)))
+            .collect();
+        project_fleet_bots(
+            state.revision,
+            &Self::inputs(&state, &facts),
+            replica_records,
+            account_verbose_override,
+        )
+    }
+
     /// One device's published catalog (`None`: unknown device, no partition
     /// yet, or a build without a catalog) and whether it is online now.
     pub fn device_models(
@@ -930,6 +951,7 @@ type PartitionContent<'a> = (
     &'a [FleetPrompt],
     bool,
     Option<&'a [FleetModel]>,
+    Option<&'a [FleetBotChannel]>,
 );
 
 fn content_of(partition: &FleetDigest) -> PartitionContent<'_> {
@@ -939,6 +961,7 @@ fn content_of(partition: &FleetDigest) -> PartitionContent<'_> {
         &partition.prompts,
         partition.sessions_truncated,
         partition.models.as_deref(),
+        partition.bots.as_deref(),
     )
 }
 
@@ -963,9 +986,13 @@ fn merge_delta(held: &FleetDigest, delta: FleetDigest) -> FleetDigest {
     let mut next = held.clone();
     next.revision = delta.revision;
     next.sessions_truncated = delta.sessions_truncated;
-    // The catalog comes whole in every answer of a build that has one.
+    // The catalog and bot channel lists come whole in every answer of a build
+    // that publishes them.
     if delta.models.is_some() {
         next.models = delta.models.clone();
+    }
+    if delta.bots.is_some() {
+        next.bots = delta.bots.clone();
     }
     let removed = &delta.removed;
     let gone_ws: BTreeSet<&str> = removed.workspace_ids.iter().map(String::as_str).collect();
@@ -1035,6 +1062,9 @@ fn normalize_partition(partition: &mut FleetDigest) {
     });
     if let Some(models) = partition.models.as_mut() {
         bound_catalog(models);
+    }
+    if let Some(bots) = partition.bots.as_mut() {
+        bound_bot_channels(bots);
     }
 }
 

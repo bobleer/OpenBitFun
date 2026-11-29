@@ -51,6 +51,10 @@ pub struct FleetDigestSnapshot {
     /// answer carries them (`None` publishes no catalog, like an older
     /// build).
     pub models: Option<Vec<FleetModel>>,
+    /// This device's hosted IM bot channel states (never tokens or secrets);
+    /// every answer carries them (`None` when compiled without remote-connect
+    /// or from an older build).
+    pub bots: Option<Vec<FleetBotChannel>>,
 }
 
 /// Where the producer reads its snapshots.
@@ -117,6 +121,7 @@ pub struct FleetDigestJournal {
     tombstones: Vec<(Kind, String, u64)>,
     sessions_truncated: bool,
     models: Option<Vec<FleetModel>>,
+    bots: Option<Vec<FleetBotChannel>>,
     absorbed: bool,
 }
 
@@ -225,6 +230,14 @@ impl FleetDigestJournal {
             self.models = models;
             changed = true;
         }
+        let mut bots = snapshot.bots;
+        if let Some(bots) = bots.as_mut() {
+            bound_bot_channels(bots);
+        }
+        if bots != self.bots {
+            self.bots = bots;
+            changed = true;
+        }
         if changed {
             self.revision = next;
         }
@@ -289,6 +302,7 @@ impl FleetDigestJournal {
             sessions_truncated: self.sessions_truncated,
             // The catalog is small: every answer carries it whole.
             models: self.models.clone(),
+            bots: self.bots.clone(),
         }
     }
 }
@@ -844,8 +858,13 @@ impl CoreFleetDigestSource {
             service.get_opened_workspaces().await,
             service.get_recent_workspaces().await,
         );
+        #[cfg(feature = "remote-connect")]
+        let bots = Some(crate::service::remote_connect::control::bot_digest_snapshot().await);
+        #[cfg(not(feature = "remote-connect"))]
+        let bots = None;
         let mut snapshot = FleetDigestSnapshot {
             models: Some(super::models::local_catalog().await),
+            bots,
             ..FleetDigestSnapshot::default()
         };
         if records.len() > MAX_WORKSPACES_PER_DEVICE {

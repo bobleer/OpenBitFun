@@ -57,6 +57,18 @@ pub const NATIVE_COMMANDS: &[(&str, NativeCommandSupport)] = &[
     ("apply_patch", NativeCommandSupport::Native),
     ("archive_all_sessions", NativeCommandSupport::Native),
     ("archive_session", NativeCommandSupport::Native),
+    ("bot_channel_connect", NativeCommandSupport::Native),
+    ("bot_channel_deliver", NativeCommandSupport::Native),
+    ("bot_channel_export_handoff", NativeCommandSupport::Native),
+    ("bot_channel_import_handoff", NativeCommandSupport::Native),
+    ("bot_channel_run_turn", NativeCommandSupport::Native),
+    ("bot_channel_set_verbose", NativeCommandSupport::Native),
+    ("bot_channel_start", NativeCommandSupport::Native),
+    ("bot_channel_status", NativeCommandSupport::Native),
+    ("bot_channel_stop", NativeCommandSupport::Native),
+    ("bot_channel_unbind", NativeCommandSupport::Native),
+    ("bot_channel_weixin_qr_poll", NativeCommandSupport::Native),
+    ("bot_channel_weixin_qr_start", NativeCommandSupport::Native),
     ("browser_control_disconnect", NativeCommandSupport::Native),
     ("browser_control_enable_default_cdp", NativeCommandSupport::Native),
     ("browser_control_get_status", NativeCommandSupport::Native),
@@ -192,6 +204,11 @@ pub const NATIVE_COMMANDS: &[(&str, NativeCommandSupport)] = &[
     ("fetch_mcp_app_resource", NativeCommandSupport::Native),
     ("fleet_attention", NativeCommandSupport::Native),
     ("fleet_attention_mark_read", NativeCommandSupport::Native),
+    ("fleet_bot_deliver", NativeCommandSupport::Native),
+    ("fleet_bot_force_unbind", NativeCommandSupport::Native),
+    ("fleet_bot_migrate", NativeCommandSupport::Native),
+    ("fleet_bot_set_verbose", NativeCommandSupport::Native),
+    ("fleet_bots", NativeCommandSupport::Native),
     ("fleet_call", NativeCommandSupport::Native),
     ("fleet_device_detail", NativeCommandSupport::Native),
     ("fleet_events", NativeCommandSupport::Native),
@@ -796,6 +813,18 @@ pub(super) fn dispatch<'a>(
         "apply_patch" => command_apply_patch(host, args),
         "archive_all_sessions" => command_archive_all_sessions(host, args),
         "archive_session" => command_archive_session(host, args),
+        "bot_channel_connect" => command_bot_channel_connect(host, args),
+        "bot_channel_deliver" => command_bot_channel_deliver(host, args),
+        "bot_channel_export_handoff" => command_bot_channel_export_handoff(host, args),
+        "bot_channel_import_handoff" => command_bot_channel_import_handoff(host, args),
+        "bot_channel_run_turn" => command_bot_channel_run_turn(host, args),
+        "bot_channel_set_verbose" => command_bot_channel_set_verbose(host, args),
+        "bot_channel_start" => command_bot_channel_start(host, args),
+        "bot_channel_status" => command_bot_channel_status(host, args),
+        "bot_channel_stop" => command_bot_channel_stop(host, args),
+        "bot_channel_unbind" => command_bot_channel_unbind(host, args),
+        "bot_channel_weixin_qr_poll" => command_bot_channel_weixin_qr_poll(host, args),
+        "bot_channel_weixin_qr_start" => command_bot_channel_weixin_qr_start(host, args),
         "browser_control_disconnect" => command_browser_control_disconnect(host, args),
         "browser_control_enable_default_cdp" => command_browser_control_enable_default_cdp(host, args),
         "browser_control_get_status" => command_browser_control_get_status(host, args),
@@ -931,6 +960,11 @@ pub(super) fn dispatch<'a>(
         "fetch_mcp_app_resource" => command_fetch_mcp_app_resource(host, args),
         "fleet_attention" => command_fleet_attention(host, args),
         "fleet_attention_mark_read" => command_fleet_attention_mark_read(host, args),
+        "fleet_bot_deliver" => command_fleet_bot_deliver(host, args),
+        "fleet_bot_force_unbind" => command_fleet_bot_force_unbind(host, args),
+        "fleet_bot_migrate" => command_fleet_bot_migrate(host, args),
+        "fleet_bot_set_verbose" => command_fleet_bot_set_verbose(host, args),
+        "fleet_bots" => command_fleet_bots(host, args),
         "fleet_call" => command_fleet_call(host, args),
         "fleet_device_detail" => command_fleet_device_detail(host, args),
         "fleet_events" => command_fleet_events(host, args),
@@ -1805,6 +1839,126 @@ fn command_archive_session(host: &Arc<NativeHost>, args: Value) -> DispatchFutur
         let result = crate::archive_session(
             arg(&args, "request", "archive_session")?,
             host.command_state("archive_session")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
+fn command_bot_channel_connect(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::api::remote_connect_api::bot_channel_connect(
+            arg(&args, "request", "bot_channel_connect")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
+fn command_bot_channel_deliver(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::api::remote_connect_api::bot_channel_deliver(
+            arg(&args, "request", "bot_channel_deliver")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
+fn command_bot_channel_export_handoff(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::api::remote_connect_api::bot_channel_export_handoff(
+            arg(&args, "request", "bot_channel_export_handoff")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
+fn command_bot_channel_import_handoff(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::api::remote_connect_api::bot_channel_import_handoff(
+            arg(&args, "request", "bot_channel_import_handoff")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
+fn command_bot_channel_run_turn(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::api::remote_connect_api::bot_channel_run_turn(
+            arg(&args, "request", "bot_channel_run_turn")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
+fn command_bot_channel_set_verbose(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::api::remote_connect_api::bot_channel_set_verbose(
+            arg(&args, "request", "bot_channel_set_verbose")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
+fn command_bot_channel_start(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::api::remote_connect_api::bot_channel_start(
+            arg(&args, "request", "bot_channel_start")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
+fn command_bot_channel_status(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::api::remote_connect_api::bot_channel_status(
+            arg(&args, "request", "bot_channel_status")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
+fn command_bot_channel_stop(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::api::remote_connect_api::bot_channel_stop(
+            arg(&args, "request", "bot_channel_stop")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
+fn command_bot_channel_unbind(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::api::remote_connect_api::bot_channel_unbind(
+            arg(&args, "request", "bot_channel_unbind")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
+fn command_bot_channel_weixin_qr_poll(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::api::remote_connect_api::bot_channel_weixin_qr_poll(
+            arg(&args, "request", "bot_channel_weixin_qr_poll")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
+fn command_bot_channel_weixin_qr_start(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::api::remote_connect_api::bot_channel_weixin_qr_start(
+            arg(&args, "request", "bot_channel_weixin_qr_start")?,
         ).await;
         CommandResponse(result).finish()
     })
@@ -3174,6 +3328,56 @@ fn command_fleet_attention_mark_read(host: &Arc<NativeHost>, args: Value) -> Dis
     Box::pin(async move {
         let result = crate::fleet::fleet_api::fleet_attention_mark_read(
             arg(&args, "request", "fleet_attention_mark_read")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
+fn command_fleet_bot_deliver(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::fleet::fleet_api::fleet_bot_deliver(
+            arg(&args, "request", "fleet_bot_deliver")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
+fn command_fleet_bot_force_unbind(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::fleet::fleet_api::fleet_bot_force_unbind(
+            arg(&args, "request", "fleet_bot_force_unbind")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
+fn command_fleet_bot_migrate(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::fleet::fleet_api::fleet_bot_migrate(
+            arg(&args, "request", "fleet_bot_migrate")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
+fn command_fleet_bot_set_verbose(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::fleet::fleet_api::fleet_bot_set_verbose(
+            arg(&args, "request", "fleet_bot_set_verbose")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
+fn command_fleet_bots(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::fleet::fleet_api::fleet_bots(
+            arg(&args, "request", "fleet_bots")?,
         ).await;
         CommandResponse(result).finish()
     })

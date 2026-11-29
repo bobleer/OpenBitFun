@@ -1844,6 +1844,14 @@ pub fn owner_definitions() -> Vec<ProductControlOwnerDefinition> {
         ),
         operation(
             "feature.remote-connect",
+            "unbind",
+            Write,
+            json!({"type": "object", "properties": {"method": {"type": "string", "enum": ["weixin", "telegram", "feishu"]}}, "required": ["method"], "additionalProperties": false}),
+            &[],
+            operation_provider("remote-connect", "unbind"),
+        ),
+        operation(
+            "feature.remote-connect",
             "configure-bot",
             Write,
             json!({"type": "object", "properties": {"method": {"type": "string", "enum": ["weixin", "telegram", "feishu"]}, "credentialsFile": {"type": "string", "minLength": 1}}, "required": ["method", "credentialsFile"], "additionalProperties": false}),

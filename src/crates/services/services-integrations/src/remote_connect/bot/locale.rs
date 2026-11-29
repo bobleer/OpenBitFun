@@ -171,6 +171,8 @@ pub struct BotStrings {
     pub verbose_disabled: &'static str,
     pub verbose_status_on: &'static str,
     pub verbose_status_off: &'static str,
+    pub stream_auto_mode_notice: &'static str,
+    pub weixin_stream_continue_prompt: &'static str,
 
     pub session_created_prefix: &'static str,
     pub session_workspace_label: &'static str,
@@ -221,6 +223,9 @@ pub struct BotStrings {
     pub devices_switched_local: &'static str,
     pub devices_remote_prefix: &'static str,
     pub devices_msg_sent: &'static str,
+    pub devices_route_lan: &'static str,
+    pub devices_route_p2p: &'static str,
+    pub devices_route_relay: &'static str,
 }
 
 const STRINGS_ZH: BotStrings = BotStrings {
@@ -289,7 +294,7 @@ const STRINGS_ZH: BotStrings = BotStrings {
 
     welcome_body: "当前未配对。",
     paired_body_intro: "可以直接发送消息开始对话。",
-    help_body: "回复编号执行对应操作，或直接发送消息开始对话。\n执行任务时可发送 /cancel 取消。",
+    help_body: "直接发消息即可对话，或回复菜单编号操作。\n常用命令：/menu 主菜单 · /new 新建会话 · /resume 恢复会话 · /switch 切换助理或工作区 · /model 切换模型 · /devices 切换设备 · /cancel 取消任务",
 
     switch_pick_workspace: "请选择要切换的工作区：",
     switch_pick_assistant: "请选择要切换的助理：",
@@ -358,6 +363,8 @@ const STRINGS_ZH: BotStrings = BotStrings {
     verbose_disabled: "已关闭「执行细节」，仅显示最终结果。",
     verbose_status_on: "开",
     verbose_status_off: "关",
+    stream_auto_mode_notice: "现已默认在任务过程中自动分段发送完整纯文字消息，无需手动切换详细/简洁模式。",
+    weixin_stream_continue_prompt: "已发送 8 条过程消息，任务仍在进行中。\n如需继续接收后续过程消息，请回复 1（不回复将暂停过程消息，不影响最终结果送达）。",
 
     session_created_prefix: "已创建新会话：",
     session_workspace_label: "工作区：",
@@ -407,6 +414,9 @@ const STRINGS_ZH: BotStrings = BotStrings {
     devices_switched_local: "已切换回本地设备",
     devices_remote_prefix: "远程设备",
     devices_msg_sent: "消息已发送，回复和附件将发回此聊天。",
+    devices_route_lan: "局域网",
+    devices_route_p2p: "直连",
+    devices_route_relay: "中继",
 };
 
 const STRINGS_ZH_TW: BotStrings = BotStrings {
@@ -475,7 +485,7 @@ const STRINGS_ZH_TW: BotStrings = BotStrings {
 
     welcome_body: "當前未配對。",
     paired_body_intro: "可以直接發送消息開始對話。",
-    help_body: "回覆編號執行對應操作，或直接發送消息開始對話。\n執行任務時可發送 /cancel 取消。",
+    help_body: "直接傳送訊息即可對話，或回覆選單編號操作。\n常用指令：/menu 主選單 · /new 新建會話 · /resume 恢復會話 · /switch 切換助理或工作區 · /model 切換模型 · /devices 切換裝置 · /cancel 取消任務",
 
     switch_pick_workspace: "請選擇要切換的工作區：",
     switch_pick_assistant: "請選擇要切換的助理：",
@@ -544,6 +554,8 @@ const STRINGS_ZH_TW: BotStrings = BotStrings {
     verbose_disabled: "已關閉「執行細節」，僅顯示最終結果。",
     verbose_status_on: "開",
     verbose_status_off: "關",
+    stream_auto_mode_notice: "現已預設在任務過程中自動分段傳送完整純文字訊息，無需手動切換詳細/簡潔模式。",
+    weixin_stream_continue_prompt: "已傳送 8 則過程訊息，任務仍在進行中。\n如需繼續接收後續過程訊息，請回覆 1（不回覆將暫停過程訊息，不影響最終結果送達）。",
 
     session_created_prefix: "已創建新會話：",
     session_workspace_label: "工作區：",
@@ -593,6 +605,9 @@ const STRINGS_ZH_TW: BotStrings = BotStrings {
     devices_switched_local: "已切換回本地裝置",
     devices_remote_prefix: "遠端裝置",
     devices_msg_sent: "訊息已傳送，回覆和附件將傳回此聊天。",
+    devices_route_lan: "區域網路",
+    devices_route_p2p: "直連",
+    devices_route_relay: "中繼",
 };
 
 const STRINGS_EN: BotStrings = BotStrings {
@@ -662,7 +677,7 @@ Open Remote Connect in OpenBitFun Desktop and send the 6-digit pairing code here
 
     welcome_body: "Not paired yet.",
     paired_body_intro: "Send a message to start the conversation.",
-    help_body: "Reply with a number to perform the action, or send a message to start chatting.\nSend /cancel to abort a running task.",
+    help_body: "Send a message to start chatting, or reply with a menu number.\nCommands: /menu · /new · /resume · /switch · /model · /devices · /cancel",
 
     switch_pick_workspace: "Pick a workspace to switch to:",
     switch_pick_assistant: "Pick an assistant to switch to:",
@@ -731,6 +746,8 @@ Open Remote Connect in OpenBitFun Desktop and send the 6-digit pairing code here
     verbose_disabled: "Execution details disabled. Only final results will be shown.",
     verbose_status_on: "on",
     verbose_status_off: "off",
+    stream_auto_mode_notice: "Completed plain-text updates are now streamed automatically during tasks; verbose/concise switching is no longer needed.",
+    weixin_stream_continue_prompt: "Sent 8 progress messages while the task is still running.\nReply 1 to keep receiving progress messages (if you don't reply, progress updates pause and the final result will still be delivered).",
 
     session_created_prefix: "New session created: ",
     session_workspace_label: "Workspace: ",
@@ -781,6 +798,9 @@ Open Remote Connect in OpenBitFun Desktop and send the 6-digit pairing code here
     devices_switched_local: "Switched back to local device",
     devices_remote_prefix: "Remote device",
     devices_msg_sent: "Message sent. Replies and attachments will return to this chat.",
+    devices_route_lan: "LAN",
+    devices_route_p2p: "P2P",
+    devices_route_relay: "Relay",
 };
 
 pub fn strings_for(language: BotLanguage) -> &'static BotStrings {

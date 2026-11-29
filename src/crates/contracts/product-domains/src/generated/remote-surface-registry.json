@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "digest": "fnv1a64:65f3beef2dd7ec87",
+  "digest": "fnv1a64:80e7555665cfcd18",
   "capabilities": {
     "ids": [
       "model_routing_v1",
@@ -37,6 +37,7 @@
       "computer_use_sharing_v1",
       "product_control_v1",
       "remote_connect_control_v1",
+      "fleet_bots_v1",
       "product_control_native_v1",
       "product_control_presentation_v1",
       "cancel_tool",
@@ -103,6 +104,7 @@
       "computer_use_sharing_v1",
       "product_control_v1",
       "remote_connect_control_v1",
+      "fleet_bots_v1",
       "product_control_native_v1",
       "product_control_presentation_v1",
       "cancel_tool",
@@ -154,6 +156,7 @@
       "responses_websocket_v1",
       "product_control_v1",
       "remote_connect_control_v1",
+      "fleet_bots_v1",
       "cancel_tool",
       "tool_catalog",
       "whole_session_copy_v1",
@@ -514,6 +517,138 @@
       "id": "archive_session",
       "surface": "tauri_command",
       "remoteWorkspace": "LegacyUnaudited",
+      "peer": {
+        "kind": "proxied"
+      },
+      "cliPeer": {
+        "kind": "handled"
+      }
+    },
+    {
+      "id": "bot_channel_connect",
+      "surface": "tauri_command",
+      "remoteWorkspace": "WorkspaceAgnostic",
+      "peer": {
+        "kind": "proxied"
+      },
+      "cliPeer": {
+        "kind": "handled"
+      }
+    },
+    {
+      "id": "bot_channel_deliver",
+      "surface": "tauri_command",
+      "remoteWorkspace": "WorkspaceAgnostic",
+      "peer": {
+        "kind": "proxied"
+      },
+      "cliPeer": {
+        "kind": "handled"
+      }
+    },
+    {
+      "id": "bot_channel_export_handoff",
+      "surface": "tauri_command",
+      "remoteWorkspace": "WorkspaceAgnostic",
+      "peer": {
+        "kind": "proxied"
+      },
+      "cliPeer": {
+        "kind": "handled"
+      }
+    },
+    {
+      "id": "bot_channel_import_handoff",
+      "surface": "tauri_command",
+      "remoteWorkspace": "WorkspaceAgnostic",
+      "peer": {
+        "kind": "proxied"
+      },
+      "cliPeer": {
+        "kind": "handled"
+      }
+    },
+    {
+      "id": "bot_channel_run_turn",
+      "surface": "tauri_command",
+      "remoteWorkspace": "WorkspaceAgnostic",
+      "peer": {
+        "kind": "proxied"
+      },
+      "cliPeer": {
+        "kind": "handled"
+      }
+    },
+    {
+      "id": "bot_channel_set_verbose",
+      "surface": "tauri_command",
+      "remoteWorkspace": "WorkspaceAgnostic",
+      "peer": {
+        "kind": "proxied"
+      },
+      "cliPeer": {
+        "kind": "handled"
+      }
+    },
+    {
+      "id": "bot_channel_start",
+      "surface": "tauri_command",
+      "remoteWorkspace": "WorkspaceAgnostic",
+      "peer": {
+        "kind": "proxied"
+      },
+      "cliPeer": {
+        "kind": "handled"
+      }
+    },
+    {
+      "id": "bot_channel_status",
+      "surface": "tauri_command",
+      "remoteWorkspace": "WorkspaceAgnostic",
+      "peer": {
+        "kind": "proxied"
+      },
+      "cliPeer": {
+        "kind": "handled"
+      }
+    },
+    {
+      "id": "bot_channel_stop",
+      "surface": "tauri_command",
+      "remoteWorkspace": "WorkspaceAgnostic",
+      "peer": {
+        "kind": "proxied"
+      },
+      "cliPeer": {
+        "kind": "handled"
+      }
+    },
+    {
+      "id": "bot_channel_unbind",
+      "surface": "tauri_command",
+      "remoteWorkspace": "WorkspaceAgnostic",
+      "peer": {
+        "kind": "proxied"
+      },
+      "cliPeer": {
+        "kind": "handled"
+      }
+    },
+    {
+      "id": "bot_channel_weixin_qr_poll",
+      "surface": "tauri_command",
+      "remoteWorkspace": "WorkspaceAgnostic",
+      "peer": {
+        "kind": "proxied"
+      },
+      "cliPeer": {
+        "kind": "handled"
+      }
+    },
+    {
+      "id": "bot_channel_weixin_qr_start",
+      "surface": "tauri_command",
+      "remoteWorkspace": "WorkspaceAgnostic",
       "peer": {
         "kind": "proxied"
       },
@@ -2291,6 +2426,66 @@
       "cliPeer": {
         "kind": "unsupported",
         "reason": "the controller keeps this command; peer hosts refuse it before dispatch"
+      }
+    },
+    {
+      "id": "fleet_bot_deliver",
+      "surface": "tauri_command",
+      "remoteWorkspace": "WorkspaceAgnostic",
+      "peer": {
+        "kind": "fleet_entry"
+      },
+      "cliPeer": {
+        "kind": "unsupported",
+        "reason": "fleet commands are answered by the fleet layer of an OpenBitFun runtime host over OBP, not over the relay HostInvoke bridge"
+      }
+    },
+    {
+      "id": "fleet_bot_force_unbind",
+      "surface": "tauri_command",
+      "remoteWorkspace": "WorkspaceAgnostic",
+      "peer": {
+        "kind": "fleet_entry"
+      },
+      "cliPeer": {
+        "kind": "unsupported",
+        "reason": "fleet commands are answered by the fleet layer of an OpenBitFun runtime host over OBP, not over the relay HostInvoke bridge"
+      }
+    },
+    {
+      "id": "fleet_bot_migrate",
+      "surface": "tauri_command",
+      "remoteWorkspace": "WorkspaceAgnostic",
+      "peer": {
+        "kind": "fleet_entry"
+      },
+      "cliPeer": {
+        "kind": "unsupported",
+        "reason": "fleet commands are answered by the fleet layer of an OpenBitFun runtime host over OBP, not over the relay HostInvoke bridge"
+      }
+    },
+    {
+      "id": "fleet_bot_set_verbose",
+      "surface": "tauri_command",
+      "remoteWorkspace": "WorkspaceAgnostic",
+      "peer": {
+        "kind": "fleet_entry"
+      },
+      "cliPeer": {
+        "kind": "unsupported",
+        "reason": "fleet commands are answered by the fleet layer of an OpenBitFun runtime host over OBP, not over the relay HostInvoke bridge"
+      }
+    },
+    {
+      "id": "fleet_bots",
+      "surface": "tauri_command",
+      "remoteWorkspace": "WorkspaceAgnostic",
+      "peer": {
+        "kind": "fleet_entry"
+      },
+      "cliPeer": {
+        "kind": "unsupported",
+        "reason": "fleet commands are answered by the fleet layer of an OpenBitFun runtime host over OBP, not over the relay HostInvoke bridge"
       }
     },
     {
@@ -9215,6 +9410,80 @@
         "kind": "by_owner",
         "entity": "session",
         "path": "request.session_id"
+      }
+    },
+    {
+      "id": "bot_channel_connect",
+      "route": {
+        "kind": "by_target"
+      }
+    },
+    {
+      "id": "bot_channel_deliver",
+      "route": {
+        "kind": "by_target"
+      }
+    },
+    {
+      "id": "bot_channel_export_handoff",
+      "route": {
+        "kind": "by_target"
+      }
+    },
+    {
+      "id": "bot_channel_import_handoff",
+      "route": {
+        "kind": "by_target"
+      }
+    },
+    {
+      "id": "bot_channel_run_turn",
+      "route": {
+        "kind": "by_owner",
+        "entity": "session",
+        "path": "request.sessionId"
+      }
+    },
+    {
+      "id": "bot_channel_set_verbose",
+      "route": {
+        "kind": "by_target"
+      }
+    },
+    {
+      "id": "bot_channel_start",
+      "route": {
+        "kind": "by_target"
+      }
+    },
+    {
+      "id": "bot_channel_status",
+      "route": {
+        "kind": "by_target"
+      }
+    },
+    {
+      "id": "bot_channel_stop",
+      "route": {
+        "kind": "by_target"
+      }
+    },
+    {
+      "id": "bot_channel_unbind",
+      "route": {
+        "kind": "by_target"
+      }
+    },
+    {
+      "id": "bot_channel_weixin_qr_poll",
+      "route": {
+        "kind": "by_target"
+      }
+    },
+    {
+      "id": "bot_channel_weixin_qr_start",
+      "route": {
+        "kind": "by_target"
       }
     },
     {

@@ -794,7 +794,7 @@ mod tests {
     #[test]
     fn fleet_verbs_are_answered_by_the_fleet_layer_not_the_relay_bridge() {
         let entry: Vec<&str> = fleet_entry_commands().collect();
-        assert_eq!(entry.len(), 11, "{entry:?}");
+        assert_eq!(entry.len(), 16, "{entry:?}");
         for id in entry {
             let op = operation(id).unwrap();
             // Registered backend commands of the desktop host.

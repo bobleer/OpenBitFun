@@ -97,7 +97,7 @@ pub(crate) async fn retire_daemon_account() {
 pub(crate) struct CliRemoteControlHost {
     runtime: Weak<CliRuntimeContext>,
     service: RemoteConnectServiceHolder,
-    bots: RemoteBotControl,
+    bots: Arc<RemoteBotControl>,
     routing_operation: Mutex<()>,
     routing_error: RwLock<Option<String>>,
     shutdown_requested: tokio::sync::Notify,
@@ -108,14 +108,36 @@ impl CliRemoteControlHost {
         let service = Arc::new(RwLock::new(Some(RemoteConnectService::new(
             RemoteConnectConfig::default(),
         )?)));
+        let bots = Arc::new(RemoteBotControl::new(service.clone()));
+        openbitfun_core::service::remote_connect::control::install_global_bot_control(Arc::clone(
+            &bots,
+        ));
+        openbitfun_core::service::remote_connect::control::install_bot_state_observer(Arc::new(
+            || {
+                crate::fleet_host::notify_digest_changed();
+            },
+        ));
         Ok(Arc::new(Self {
             runtime: Arc::downgrade(runtime),
-            bots: RemoteBotControl::new(service.clone()),
+            bots,
             service,
             routing_operation: Mutex::new(()),
             routing_error: RwLock::new(None),
             shutdown_requested: tokio::sync::Notify::new(),
         }))
+    }
+
+    pub(crate) fn bot_control(&self) -> Arc<RemoteBotControl> {
+        Arc::clone(&self.bots)
+    }
+
+    pub(crate) async fn ensure_bot_account(&self) -> Result<String> {
+        let runtime = self.runtime()?;
+        let info = runtime.account_runtime().account_info().await?;
+        if let Some(service) = self.service.read().await.as_ref() {
+            service.set_bot_account(Some(info.user_id.clone())).await;
+        }
+        Ok(info.user_id)
     }
 
     fn runtime(&self) -> Result<Arc<CliRuntimeContext>> {
@@ -170,7 +192,7 @@ impl CliRemoteControlHost {
         let runtime = self.runtime()?;
         let account = runtime.account_runtime();
         if !request.is_readonly() {
-            account.read_account_context().await?;
+            let _ = self.ensure_bot_account().await?;
         }
         match request {
             RemoteControlRequest::Status => {

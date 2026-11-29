@@ -1791,7 +1791,7 @@ fn context_tokens_path(bot_account_id: &str) -> PathBuf {
         .join(format!("{bot_account_id}_context_tokens.json"))
 }
 
-fn chunk_text_for_weixin(text: &str) -> Vec<String> {
+pub fn chunk_text_for_weixin(text: &str) -> Vec<String> {
     if text.len() <= MAX_TEXT_CHUNK {
         return vec![text.to_string()];
     }
@@ -1823,6 +1823,223 @@ fn chunk_text_for_weixin(text: &str) -> Vec<String> {
 /// what `send_text_chunks` actually sends.
 pub fn weixin_reply_count(text: &str) -> usize {
     chunk_text_for_weixin(text).len()
+}
+
+/// Maximum live in-turn process messages WeChat may send since the user's last
+/// inbound message before asking whether to keep sending process updates
+/// Maximum live process messages sent on WeChat per user-reply window before
+/// prompting the user to reply `1` to reset the counter and keep receiving
+/// progress updates (leaving room for the prompt and final result).
+pub const WEIXIN_LIVE_SEGMENT_MSG_LIMIT: usize = 8;
+
+/// Returns true when an inbound WeChat message is a bare `1` reply to continue
+/// receiving progress messages (accepting ASCII/fullwidth `1` plus common
+/// trailing punctuation).
+pub fn is_weixin_continue_reply(text: &str) -> bool {
+    let normalized: String = text
+        .trim()
+        .chars()
+        .map(|c| match c {
+            '\u{FF10}'..='\u{FF19}' => {
+                char::from_u32(c as u32 - 0xFF10 + u32::from(b'0')).unwrap_or(c)
+            }
+            c => c,
+        })
+        .collect();
+    let token = normalized
+        .trim()
+        .trim_end_matches(|c: char| {
+            matches!(
+                c,
+                '.' | '。' | '、' | ',' | '，' | ':' | '：' | ';' | '；' | ')' | '）' | ']' | '】'
+            )
+        })
+        .trim();
+    token == "1"
+}
+
+/// Outbound messages to emit immediately for a WeChat streaming turn step.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct WeixinStreamAction {
+    /// Pre-chunked messages (each `<= MAX_TEXT_CHUNK`) to send in order now.
+    pub send_now: Vec<String>,
+    /// True when the 8-message count was reached while the task is still
+    /// running and the caller should send 1 prompt asking the user to reply
+    /// `1` if they want to keep receiving progress updates.
+    pub send_continue_prompt: bool,
+}
+
+/// Counter-based live progress budget for one WeChat turn.
+///
+/// Rules:
+/// - **Any** inbound message received from the user on WeChat clears the
+///   counter (`on_inbound_user_message`).
+/// - While `sent_in_window < 8`, completed plain-text progress segments are
+///   sent live immediately.
+/// - Upon reaching `8`, emit 1 prompt asking the user to reply `1` to keep
+///   receiving progress updates.
+/// - If the user replies `1`, the counter clears (already done on inbound) and
+///   subsequent progress messages naturally keep sending (re-prompting at the
+///   next 8). If the user does not reply, progress messages stay paused and
+///   `finish` still delivers the final result cleanly.
+#[derive(Debug, Clone)]
+pub struct WeixinStreamBudget {
+    max_live_messages: usize,
+    sent_in_window: usize,
+    /// True after sending the 8-message prompt in the current window so we
+    /// never prompt twice before the user replies, and so a bare `1` reply is
+    /// intercepted cleanly instead of being forwarded to the AI or menu.
+    awaiting_continue_reply: bool,
+    /// Most recent skipped segment while paused, used only as a fallback if the
+    /// turn finishes with empty trailing text.
+    last_skipped_segment: Option<String>,
+    finished: bool,
+}
+
+impl Default for WeixinStreamBudget {
+    fn default() -> Self {
+        Self::new(WEIXIN_LIVE_SEGMENT_MSG_LIMIT)
+    }
+}
+
+impl WeixinStreamBudget {
+    pub fn new(max_live_messages: usize) -> Self {
+        Self {
+            max_live_messages: max_live_messages.max(1),
+            sent_in_window: 0,
+            awaiting_continue_reply: false,
+            last_skipped_segment: None,
+            finished: false,
+        }
+    }
+
+    pub fn with_initial_sent(max_live_messages: usize, initial_sent: usize) -> Self {
+        let mut budget = Self::new(max_live_messages);
+        budget.sent_in_window = initial_sent.min(budget.max_live_messages);
+        budget
+    }
+
+    pub fn sent_in_window(&self) -> usize {
+        self.sent_in_window
+    }
+
+    pub fn is_awaiting_continue_reply(&self) -> bool {
+        !self.finished && self.awaiting_continue_reply
+    }
+
+    /// Called whenever WeChat receives **any** inbound message from the user:
+    /// resets the outbound counter to 0. Keeps `awaiting_continue_reply` intact
+    /// until message routing decides whether the message was a bare `1` ack or
+    /// a normal command/chat message.
+    pub fn on_inbound_user_message(&mut self) {
+        self.sent_in_window = 0;
+    }
+
+    /// Consumes a bare `1` reply when this turn had asked the user whether to
+    /// continue receiving progress messages. Returns `true` if intercepted.
+    pub fn consume_continue_reply(&mut self) -> bool {
+        if self.finished || !self.awaiting_continue_reply {
+            return false;
+        }
+        self.sent_in_window = 0;
+        self.awaiting_continue_reply = false;
+        true
+    }
+
+    /// Clears the pending continue-reply interception flag after a non-`1`
+    /// message (or higher-priority pending action) has been handled.
+    pub fn clear_awaiting_continue_reply(&mut self) {
+        self.awaiting_continue_reply = false;
+    }
+
+    /// Admit one completed mid-turn plain-text progress segment while the turn
+    /// is still running.
+    pub fn on_live_segment(&mut self, segment: &str) -> WeixinStreamAction {
+        let trimmed = segment.trim();
+        if self.finished || trimmed.is_empty() {
+            return WeixinStreamAction::default();
+        }
+        if self.sent_in_window >= self.max_live_messages {
+            self.last_skipped_segment = Some(trimmed.to_string());
+            let send_continue_prompt = if !self.awaiting_continue_reply {
+                self.awaiting_continue_reply = true;
+                true
+            } else {
+                false
+            };
+            return WeixinStreamAction {
+                send_now: Vec::new(),
+                send_continue_prompt,
+            };
+        }
+
+        // Sending in a fresh window clears any stale prompt flag.
+        self.awaiting_continue_reply = false;
+        let chunks = chunk_text_for_weixin(trimmed);
+        let remaining = self.max_live_messages.saturating_sub(self.sent_in_window);
+        let take = chunks.len().min(remaining);
+        let mut iter = chunks.into_iter();
+        let mut send_now = Vec::with_capacity(take);
+        for _ in 0..take {
+            if let Some(chunk) = iter.next() {
+                send_now.push(chunk);
+            }
+        }
+        let overflow: Vec<String> = iter.collect();
+        if overflow.is_empty() {
+            self.last_skipped_segment = None;
+        } else {
+            self.last_skipped_segment = Some(overflow.join(""));
+        }
+        self.sent_in_window += send_now.len();
+
+        let send_continue_prompt = if self.sent_in_window >= self.max_live_messages {
+            self.awaiting_continue_reply = true;
+            true
+        } else {
+            false
+        };
+
+        WeixinStreamAction {
+            send_now,
+            send_continue_prompt,
+        }
+    }
+
+    /// Transient notices (e.g. still running after 1h) are only sent while
+    /// there is budget room so they never crowd out the prompt or final reply.
+    pub fn try_consume_system_notice(&mut self) -> bool {
+        if self.finished || self.sent_in_window + 1 >= self.max_live_messages {
+            return false;
+        }
+        self.sent_in_window += 1;
+        true
+    }
+
+    /// If a live send failed (e.g. early token expiry), cap the counter for
+    /// this window so we stop spamming failing sends until the user messages.
+    pub fn mark_send_failed(&mut self, failed_text: String) {
+        if !failed_text.trim().is_empty() {
+            self.last_skipped_segment = Some(failed_text);
+        }
+        if !self.finished {
+            self.sent_in_window = self.max_live_messages;
+            self.awaiting_continue_reply = true;
+        }
+    }
+
+    /// Finish the turn and return the final result text to deliver.
+    pub fn finish(&mut self, final_result: &str) -> String {
+        self.finished = true;
+        self.awaiting_continue_reply = false;
+        let trimmed = final_result.trim();
+        let fallback = self.last_skipped_segment.take();
+        if !trimmed.is_empty() {
+            trimmed.to_string()
+        } else {
+            fallback.unwrap_or_default()
+        }
+    }
 }
 
 fn is_weixin_media_item_type(type_id: i64) -> bool {
@@ -2469,5 +2686,112 @@ mod tests {
             )
             .await
             .is_err());
+    }
+
+    #[test]
+    fn weixin_continue_reply_matches_bare_one_only() {
+        for cont in ["1", " 1 ", "1.", "１", "１。", "1、"] {
+            assert!(
+                is_weixin_continue_reply(cont),
+                "expected continue reply for {cont:?}"
+            );
+        }
+        for nope in ["", "0", "2", "10", "01", "hello", "/menu", "1 2"] {
+            assert!(
+                !is_weixin_continue_reply(nope),
+                "expected false for {nope:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn weixin_stream_budget_uses_counter_resets_on_inbound_and_prompts_every_8() {
+        let mut budget = WeixinStreamBudget::default();
+        for idx in 1..=7 {
+            let action = budget.on_live_segment(&format!("seg-{idx}"));
+            assert_eq!(action.send_now, vec![format!("seg-{idx}")]);
+            assert!(!action.send_continue_prompt);
+            assert!(!budget.is_awaiting_continue_reply());
+        }
+        // 8th message triggers 1 prompt asking to reply `1`.
+        let eighth = budget.on_live_segment("seg-8");
+        assert_eq!(eighth.send_now, vec!["seg-8".to_string()]);
+        assert!(eighth.send_continue_prompt);
+        assert!(budget.is_awaiting_continue_reply());
+
+        // Without user reply, further process segments stay silent without re-prompting.
+        assert_eq!(
+            budget.on_live_segment("seg-9"),
+            WeixinStreamAction::default()
+        );
+        assert_eq!(
+            budget.on_live_segment("seg-10"),
+            WeixinStreamAction::default()
+        );
+
+        // User replies `1`: inbound resets counter to 0 and continue reply is consumed.
+        budget.on_inbound_user_message();
+        assert_eq!(budget.sent_in_window(), 0);
+        assert!(budget.consume_continue_reply());
+        assert!(!budget.is_awaiting_continue_reply());
+
+        // Subsequent segments naturally stream again up to 8 and prompt once more.
+        for idx in 11..=17 {
+            let action = budget.on_live_segment(&format!("seg-{idx}"));
+            assert_eq!(action.send_now, vec![format!("seg-{idx}")]);
+            assert!(!action.send_continue_prompt);
+        }
+        let next_eighth = budget.on_live_segment("seg-18");
+        assert_eq!(next_eighth.send_now, vec!["seg-18".to_string()]);
+        assert!(next_eighth.send_continue_prompt);
+
+        // If user never replies, finish() still delivers the final result cleanly.
+        assert_eq!(
+            budget.on_live_segment("seg-19"),
+            WeixinStreamAction::default()
+        );
+        assert_eq!(budget.finish("final answer"), "final answer");
+
+        // Universal inbound reset mid-window before reaching 8.
+        let mut mid = WeixinStreamBudget::new(4);
+        for idx in 1..=3 {
+            assert!(!mid.on_live_segment(&format!("m{idx}")).send_continue_prompt);
+        }
+        assert_eq!(mid.sent_in_window(), 3);
+        mid.on_inbound_user_message();
+        assert_eq!(mid.sent_in_window(), 0);
+        for idx in 4..=6 {
+            assert!(!mid.on_live_segment(&format!("m{idx}")).send_continue_prompt);
+        }
+        assert!(mid.on_live_segment("m7").send_continue_prompt);
+
+        // If a turn ends with empty trailing text after a skipped segment, fall
+        // back to the last skipped segment so the user still receives an answer.
+        let mut fallback = WeixinStreamBudget::new(1);
+        assert!(fallback.on_live_segment("p1").send_continue_prompt);
+        assert_eq!(
+            fallback.on_live_segment("p2"),
+            WeixinStreamAction::default()
+        );
+        assert_eq!(fallback.finish(""), "p2");
+    }
+
+    #[test]
+    fn weixin_stream_budget_splits_oversized_segment_within_remaining_count() {
+        let mut budget = WeixinStreamBudget::new(2);
+        assert_eq!(
+            budget.on_live_segment("seg-1"),
+            WeixinStreamAction {
+                send_now: vec!["seg-1".to_string()],
+                send_continue_prompt: false,
+            }
+        );
+        let big = format!("{}{}", "a".repeat(MAX_TEXT_CHUNK), "TAIL");
+        let action = budget.on_live_segment(&big);
+        assert_eq!(action.send_now.len(), 1);
+        assert_eq!(action.send_now[0].len(), MAX_TEXT_CHUNK);
+        assert!(action.send_continue_prompt);
+        assert!(budget.is_awaiting_continue_reply());
+        assert_eq!(budget.finish("done"), "done");
     }
 }

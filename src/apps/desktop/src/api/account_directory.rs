@@ -102,6 +102,7 @@ pub(crate) fn signed_in() {
         match read_directory_context().await {
             Ok(_) => {
                 super::remote_connect_api::sync_device_routing_claim().await;
+                super::remote_connect_api::restore_saved_bots().await;
                 if let Some(mesh) = crate::mesh::global() {
                     mesh.wake();
                 }

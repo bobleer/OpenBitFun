@@ -2,6 +2,7 @@
 
 mod acp;
 mod agents;
+mod bots;
 mod btw;
 mod config;
 mod cron;
@@ -255,6 +256,19 @@ pub(crate) fn dispatch<'a>(
 
         // The web UI bundle a browser loads from this host (wave 10).
         "ui_bundle_manifest" => Box::pin(system::ui_bundle_manifest()),
+        // Distributed IM bot channel host commands (`fleet_bots_v1`).
+        "bot_channel_status"
+        | "bot_channel_connect"
+        | "bot_channel_deliver"
+        | "bot_channel_start"
+        | "bot_channel_stop"
+        | "bot_channel_unbind"
+        | "bot_channel_set_verbose"
+        | "bot_channel_weixin_qr_start"
+        | "bot_channel_weixin_qr_poll"
+        | "bot_channel_export_handoff"
+        | "bot_channel_import_handoff"
+        | "bot_channel_run_turn" => Box::pin(bots::dispatch(command, args)),
         "terminal_execute" => Box::pin(terminal::execute(args)),
         "terminal_create" => Box::pin(terminal::create(state, args)),
         "terminal_write" => Box::pin(terminal::write(args)),
@@ -979,6 +993,18 @@ pub(crate) const HANDLED_COMMANDS: &[&str] = &[
     "plan_external_hook_import_command",
     "apply_external_hook_import_command",
     "mutate_external_hook_import_command",
+    "bot_channel_status",
+    "bot_channel_connect",
+    "bot_channel_deliver",
+    "bot_channel_start",
+    "bot_channel_stop",
+    "bot_channel_unbind",
+    "bot_channel_set_verbose",
+    "bot_channel_weixin_qr_start",
+    "bot_channel_weixin_qr_poll",
+    "bot_channel_export_handoff",
+    "bot_channel_import_handoff",
+    "bot_channel_run_turn",
 ];
 
 /// Commands answered by `soft.rs` with a declared empty or no-op success.

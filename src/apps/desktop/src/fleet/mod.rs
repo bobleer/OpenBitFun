@@ -98,12 +98,73 @@ fn ensure_model_config_follower() {
 /// The digest producer of the running fleet (Detached Dispatch pokes it).
 static DIGEST: RwLock<Option<Arc<FleetDigestProducer>>> = RwLock::new(None);
 
+struct DesktopBotFleetPort;
+
+#[async_trait::async_trait]
+impl openbitfun_core::service::remote_connect::bot::BotFleetPort for DesktopBotFleetPort {
+    async fn local_device_id(&self) -> Option<String> {
+        let host = serving("fleet_navigator").ok()?;
+        Some(host.device_id().to_string())
+    }
+
+    async fn navigator(&self) -> Option<openbitfun_product_domains::fleet::FleetNavigator> {
+        let host = serving("fleet_navigator").ok()?;
+        Some(
+            host.router()
+                .navigator(openbitfun_product_domains::fleet::FleetNavigatorRequest::default()),
+        )
+    }
+
+    async fn models(
+        &self,
+        device_id: Option<&str>,
+    ) -> Option<openbitfun_product_domains::fleet::FleetModels> {
+        let host = serving("fleet_models").ok()?;
+        Some(
+            host.views()
+                .models(&openbitfun_product_domains::fleet::FleetModelsRequest {
+                    device_id: device_id.map(str::to_string),
+                }),
+        )
+    }
+
+    async fn bots(&self) -> Option<openbitfun_product_domains::fleet::FleetBotsResponse> {
+        let host = serving("fleet_bots").ok()?;
+        Some(host.bots())
+    }
+
+    async fn deliver_to_channel(
+        &self,
+        request: openbitfun_product_domains::fleet::BotChannelDeliverRequest,
+    ) -> Result<openbitfun_product_domains::fleet::BotChannelDeliverResponse, String> {
+        serving("fleet_bot_deliver")?.bot_deliver(request).await
+    }
+
+    async fn call_fleet(
+        &self,
+        target_device_id: &str,
+        command: &str,
+        args: Value,
+    ) -> Result<Value, String> {
+        fleet_api::fleet_call(openbitfun_product_domains::fleet::FleetCallRequest {
+            target: Some(target_device_id.to_string()),
+            command: command.to_string(),
+            args,
+        })
+        .await
+    }
+}
+
 /// Remembers the backend and data directory the fleet runs with (the native
 /// host, once at startup).
 pub fn install(service: BackendService, data_dir: PathBuf) {
     if INSTALLED.set(Installed { service, data_dir }).is_err() {
         log::debug!("Fleet layer was already installed in this process");
     }
+    openbitfun_core::service::remote_connect::bot::install_bot_fleet_port(Arc::new(
+        DesktopBotFleetPort,
+    ));
+    openbitfun_core::service::remote_connect::bot::ensure_fleet_proactive_push_subscriber();
 }
 
 /// The running fleet, if this host serves one now.
@@ -201,7 +262,7 @@ fn stop_local() {
 
 /// Every digest producer of this host (the account fleet's and the
 /// local-only one's) re-reads its owners.
-fn notify_digests() {
+pub(crate) fn notify_digests() {
     let account = DIGEST
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner())

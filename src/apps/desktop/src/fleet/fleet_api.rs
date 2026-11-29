@@ -18,12 +18,15 @@
 
 use openbitfun_obp::fleet::FleetCallError;
 use openbitfun_product_domains::fleet::{
-    FleetAttentionMarkReadRequest, FleetAttentionMarkReadResponse, FleetAttentionRequest,
-    FleetAttentionView, FleetCallRequest, FleetDeviceDetail, FleetDeviceDetailRequest,
-    FleetEventsRequest, FleetEventsResponse, FleetModels, FleetModelsRequest, FleetNavigator,
-    FleetNavigatorRequest, FleetPromptsRequest, FleetPromptsResponse, FleetRecentSessions,
-    FleetRecentSessionsRequest, FleetSubscribeRequest, FleetSubscribeResponse,
-    FleetUiBundleRequest, FleetUiBundleResponse,
+    BotChannelDeliverRequest, BotChannelDeliverResponse, FleetAttentionMarkReadRequest,
+    FleetAttentionMarkReadResponse, FleetAttentionRequest, FleetAttentionView,
+    FleetBotForceUnbindRequest, FleetBotForceUnbindResponse, FleetBotMigrateRequest,
+    FleetBotMigrateResponse, FleetBotSetVerboseRequest, FleetBotSetVerboseResponse,
+    FleetBotsRequest, FleetBotsResponse, FleetCallRequest, FleetDeviceDetail,
+    FleetDeviceDetailRequest, FleetEventsRequest, FleetEventsResponse, FleetModels,
+    FleetModelsRequest, FleetNavigator, FleetNavigatorRequest, FleetPromptsRequest,
+    FleetPromptsResponse, FleetRecentSessions, FleetRecentSessionsRequest, FleetSubscribeRequest,
+    FleetSubscribeResponse, FleetUiBundleRequest, FleetUiBundleResponse,
 };
 use serde_json::Value;
 
@@ -94,6 +97,59 @@ pub async fn fleet_recent_sessions(
 // @backend-command
 pub async fn fleet_models(request: FleetModelsRequest) -> Result<FleetModels, String> {
     Ok(super::serving("fleet_models")?.views().models(&request))
+}
+
+/// `fleet_bots`: account-wide IM bot channels across all online devices and
+/// Account Replica ownership records.
+// @backend-command
+pub async fn fleet_bots(request: FleetBotsRequest) -> Result<FleetBotsResponse, String> {
+    let _ = request;
+    Ok(super::serving("fleet_bots")?.bots())
+}
+
+/// `fleet_bot_deliver`: delivers a bot turn segment, interaction prompt, final
+/// result, or proactive update from any device directly to the account channel
+/// owner.
+// @backend-command
+pub async fn fleet_bot_deliver(
+    request: BotChannelDeliverRequest,
+) -> Result<BotChannelDeliverResponse, String> {
+    super::serving("fleet_bot_deliver")?
+        .bot_deliver(request)
+        .await
+}
+
+/// `fleet_bot_migrate`: E2E live migration of an IM bot channel between two
+/// online runtime hosts without moving secrets through any server.
+// @backend-command
+pub async fn fleet_bot_migrate(
+    request: FleetBotMigrateRequest,
+) -> Result<FleetBotMigrateResponse, String> {
+    super::serving("fleet_bot_migrate")?
+        .bot_migrate(request)
+        .await
+}
+
+/// `fleet_bot_force_unbind`: live-unbinds a channel if its host is online and
+/// tombstones it in the Account Replica so an offline host revokes on reconnect.
+// @backend-command
+pub async fn fleet_bot_force_unbind(
+    request: FleetBotForceUnbindRequest,
+) -> Result<FleetBotForceUnbindResponse, String> {
+    super::serving("fleet_bot_force_unbind")?
+        .bot_force_unbind(request)
+        .await
+}
+
+/// `fleet_bot_set_verbose`: updates bot reply verbosity across all online
+/// runtime hosts in the account.
+// @backend-command
+pub async fn fleet_bot_set_verbose(
+    request: FleetBotSetVerboseRequest,
+) -> Result<FleetBotSetVerboseResponse, String> {
+    super::serving("fleet_bot_set_verbose")?
+        .bot_set_verbose(request)
+        .await
 }
 
 /// `fleet_device_detail {deviceId}`: the device page (facts, route,
