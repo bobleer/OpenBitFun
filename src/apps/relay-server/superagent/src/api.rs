@@ -1149,8 +1149,9 @@ impl Service {
             sessions_truncated: state.summaries.len() > MAX_SESSIONS_PER_DEVICE,
             sessions,
             prompts,
-            // The cloud node holds no models of its own.
+            // The cloud node holds no models or IM bots of its own.
             models: None,
+            bots: None,
             removed: Default::default(),
         };
         serde_json::to_value(digest).map_err(|e| e.to_string())
