@@ -13,10 +13,11 @@ import {
   companionBusy,
   companionPets,
   deleteCompanionPet,
-  dismissAllPetBubbles,
-  dismissPetBubble,
+  isPetBubbleUnread,
   loadPetSheet,
   loadPetStill,
+  markAllPetBubblesRead,
+  markPetBubbleRead,
   MAX_PET_BUBBLES,
   PET_COLUMNS,
   PET_FRAME_MS,
@@ -31,6 +32,7 @@ import {
   petStills,
   selectCompanionPet,
   selectedPet,
+  unreadPetBubbles,
   type CompanionPet,
   type PetSessionBubble,
 } from "../companionStore";
@@ -228,23 +230,35 @@ function PetSessionBubbleCard(props: {
     if (props.onOpenSession) props.onOpenSession(b());
   };
   const titleLineHeight = () => textLineHeight(12, 1.35);
+  const isWindows = platform.os === "windows";
   return (
     <View
       testID={`pet-bubble-${targetId()}`}
       role="button"
       accessibilityLabel={`pet-bubble-${b().key}`}
       onPress={openTarget}
-      onContextMenu={event =>
+      onContextMenu={event => {
+        const current = b();
+        const canMarkThis = isPetBubbleUnread(current);
+        const canMarkAll = unreadPetBubbles().length > 0;
         void Menu.popup(
           [
             { label: tr("pet.bubble.openSession"), onSelect: openTarget },
-            { type: "separator" },
-            { label: tr("pet.bubble.close"), onSelect: () => dismissPetBubble(b()) },
-            { label: tr("pet.bubble.closeAll"), onSelect: () => dismissAllPetBubbles() },
+            ...(canMarkThis || canMarkAll
+              ? [
+                  { type: "separator" as const },
+                  ...(canMarkThis
+                    ? [{ label: tr("pet.bubble.markRead"), onSelect: () => markPetBubbleRead(current) }]
+                    : []),
+                  ...(canMarkAll
+                    ? [{ label: tr("pet.bubble.markAllRead"), onSelect: () => markAllPetBubblesRead() }]
+                    : []),
+                ]
+              : []),
           ],
-          event.pagePosition,
-        )
-      }
+          isWindows ? undefined : event.pagePosition,
+        );
+      }}
       hoverStyle={{ opacity: 1, borderColor: stateColor(b().state) }}
       activeStyle={tactileActiveStyle(0.98, reduceMotion() ? { opacity: 0.9 } : undefined)}
       focusVisibleStyle={focusRingStyle()}
@@ -314,8 +328,8 @@ function PetSessionBubbleCard(props: {
  * `MAX_PET_BUBBLES` (2) bubbles are visible at once; when more than 2 sessions
  * are active/unread, mouse-wheel/trackpad scrolling reveals the rest. The pet
  * drags the window, shows the main window on press, and carries its own context menu;
- * each bubble opens its session on press and offers Close / Close all on
- * right-click.
+ * each bubble opens its session on press and offers Mark as read / Mark all as read on
+ * right-click for unread sessions.
  */
 export function PetWindowContent(props: PetWindowContentProps) {
   const bubbles = () => petSessionBubbles();
@@ -427,8 +441,8 @@ export function PetWindowContent(props: PetWindowContentProps) {
           void Menu.popup(
             [
               { label: tr("shell.tray.show"), onSelect: () => props.onOpen() },
-              ...(bubbles().length > 0
-                ? [{ label: tr("pet.bubble.closeAll"), onSelect: () => dismissAllPetBubbles() }]
+              ...(unreadPetBubbles().length > 0
+                ? [{ label: tr("pet.bubble.markAllRead"), onSelect: () => markAllPetBubblesRead() }]
                 : []),
               { type: "separator" },
               { label: tr("pet.hide"), onSelect: () => props.onHide() },

@@ -4571,8 +4571,8 @@ export const enUSMessages = {
   "pet.characterBody": "Built-in characters and packs imported from petdex.dev.",
   "pet.import": "Import .zip…",
   "pet.bubble.openSession": "Open session",
-  "pet.bubble.close": "Close bubble",
-  "pet.bubble.closeAll": "Close all bubbles",
+  "pet.bubble.markRead": "Mark as read",
+  "pet.bubble.markAllRead": "Mark all as read",
   // end wave22-p3 desktop presence
   // wave22-p5
   "goal.menu": "Set goal…",

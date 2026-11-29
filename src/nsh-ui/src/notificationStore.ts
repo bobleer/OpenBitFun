@@ -59,7 +59,7 @@ export const unreadCompletionCount = computed(() => {
   return ids.size;
 });
 
-function markSessionNotificationsRead(sessionId: string): void {
+export function markSessionNotificationsRead(sessionId: string): void {
   if (!notifications().some(item => !item.read && item.sessionId === sessionId)) return;
   notifications.update(list =>
     list.map(item => (item.read || item.sessionId !== sessionId ? item : { ...item, read: true })),

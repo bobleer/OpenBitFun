@@ -4570,8 +4570,8 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "pet.characterBody": "內建形象和從 petdex.dev 匯入的角色包。",
   "pet.import": "匯入 .zip…",
   "pet.bubble.openSession": "開啟工作階段",
-  "pet.bubble.close": "關閉此氣泡",
-  "pet.bubble.closeAll": "關閉所有氣泡",
+  "pet.bubble.markRead": "標記為已讀",
+  "pet.bubble.markAllRead": "全部標記為已讀",
   // end wave22-p3 desktop presence
   // wave22-p5
   "goal.menu": "設定目標…",

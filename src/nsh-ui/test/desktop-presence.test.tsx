@@ -433,7 +433,7 @@ test("the native desktop announces the pet operations, answers them, and Setting
   expect(state.configWrites.find(write => write.path === "app.ai_experience.enable_desktop_cards")?.value).toBe(false);
 });
 
-test("the pet displays at most two session bubbles at once, scrolls to reveal more, and supports right-click close/close-all", async () => {
+test("the pet displays at most two session bubbles at once, scrolls to reveal more, and marks unread bubbles read", async () => {
   const state = freshState(true);
   const backend = withPresence(createBackend(), state);
   const posts: Array<Record<string, unknown>> = [];
@@ -581,10 +581,23 @@ test("the pet displays at most two session bubbles at once, scrolls to reveal mo
     posts.some(post => post.action === "openSession" && (post.target as { sessionId?: string })?.sessionId === "s-unread-4"),
   );
 
-  // Closing the scrolled-to bottom bubble clamps the scroll offset and keeps the remaining bubbles visible.
+  // Marking the scrolled-to bottom unread bubble as read sends mark_session_seen, clamps scroll, and keeps the rest visible.
   await app.rightClick("id:pet-bubble-s-unread-4");
-  await app.chooseMenuItem("Close bubble");
+  const unreadMenuLabels = (app.menu() ?? []).map(entry => entry.label);
+  expect(unreadMenuLabels).toContain("Open session");
+  expect(unreadMenuLabels).toContain("Mark as read");
+  expect(unreadMenuLabels).toContain("Mark all as read");
+  await app.chooseMenuItem("Mark as read");
   await app.waitUntil(() => !app.shows("id:pet-bubble-s-unread-4"));
+  await app.waitUntil(() =>
+    host.fleetCalls.some(
+      call =>
+        call.target === "dev-a" &&
+        call.command === "mark_session_seen" &&
+        (call.args.request as Record<string, unknown>)?.sessionId === "s-unread-4" &&
+        (call.args.request as Record<string, unknown>)?.workspaceId === "ws-1",
+    ),
+  );
   await app.waitUntil(() => {
     const third = app.layout("id:pet-bubble-s-unread-2");
     const fourth = app.layout("id:pet-bubble-s-unread-3");
@@ -609,32 +622,82 @@ test("the pet displays at most two session bubbles at once, scrolls to reveal mo
   expect(opened?.sessionId).toBe("s-run");
   expect(opened?.deviceId).toBe("dev-a");
 
-  // Right-clicking a bubble offers "Close bubble" and "Close all bubbles".
+  // Right-clicking a running bubble does not offer "Mark as read", only "Open session" and "Mark all as read" while unread bubbles exist.
   await app.rightClick("id:pet-bubble-s-run");
-  const menuLabels = (app.menu() ?? []).map(entry => entry.label);
-  expect(menuLabels).toContain("Close bubble");
-  expect(menuLabels).toContain("Close all bubbles");
-  await app.chooseMenuItem("Close bubble");
+  const runningMenuLabels = (app.menu() ?? []).map(entry => entry.label);
+  expect(runningMenuLabels).toContain("Open session");
+  expect(runningMenuLabels).not.toContain("Mark as read");
+  expect(runningMenuLabels).toContain("Mark all as read");
 
-  // Closing the running bubble removes it and shifts s-unread-2 into the 2nd visible slot (with s-unread-3 still off-screen below).
-  await app.waitUntil(() => !app.shows("id:pet-bubble-s-run"));
+  // Right-clicking an unread bubble offers "Mark as read" and "Mark all as read".
+  await app.rightClick("id:pet-bubble-s-unread-1");
+  const menuLabels = (app.menu() ?? []).map(entry => entry.label);
+  expect(menuLabels).toContain("Mark as read");
+  expect(menuLabels).toContain("Mark all as read");
+  await app.chooseMenuItem("Mark as read");
+
+  // Marking s-unread-1 read removes it, notifies the host, and shifts s-unread-2 into the 2nd visible slot (with s-unread-3 still clipped below).
+  await app.waitUntil(() => !app.shows("id:pet-bubble-s-unread-1"));
+  await app.waitUntil(() =>
+    host.fleetCalls.some(
+      call =>
+        call.target === "dev-a" &&
+        call.command === "mark_session_seen" &&
+        (call.args.request as Record<string, unknown>)?.sessionId === "s-unread-1",
+    ),
+  );
   await app.waitUntil(() => {
     const second = app.layout("id:pet-bubble-s-unread-2");
     return second !== null && !second.clipped;
   });
-  expect(app.layout("id:pet-bubble-s-unread-1")?.clipped).toBe(false);
+  expect(app.layout("id:pet-bubble-s-run")?.clipped).toBe(false);
   expect(app.layout("id:pet-bubble-s-unread-3")?.clipped).toBe(true);
 
-  // Right-clicking a bubble and choosing "Close all bubbles" clears every bubble at once (including off-screen ones).
-  await app.rightClick("id:pet-bubble-s-unread-1");
-  await app.chooseMenuItem("Close all bubbles");
-  await app.waitUntil(() => !app.shows("id:pet-session-bubbles"));
+  // Choosing "Mark all as read" clears every unread bubble (including off-screen ones) while leaving the active running bubble visible.
+  await app.rightClick("id:pet-bubble-s-unread-2");
+  await app.chooseMenuItem("Mark all as read");
+  await app.waitUntil(() => !app.shows("id:pet-bubble-s-unread-2") && !app.shows("id:pet-bubble-s-unread-3"));
+  expect(app.shows("id:pet-bubble-s-run")).toBe(true);
   expect(app.shows("id:pet-bubble-s-unread-1")).toBe(false);
-  expect(app.shows("id:pet-bubble-s-unread-2")).toBe(false);
-  expect(app.shows("id:pet-bubble-s-unread-3")).toBe(false);
   expect(app.shows("id:pet-bubble-s-unread-4")).toBe(false);
+  for (const sid of ["s-unread-2", "s-unread-3"]) {
+    await app.waitUntil(() =>
+      host.fleetCalls.some(
+        call =>
+          call.target === "dev-a" &&
+          call.command === "mark_session_seen" &&
+          (call.args.request as Record<string, unknown>)?.sessionId === sid,
+      ),
+    );
+  }
+  expect(
+    host.fleetCalls.some(
+      call =>
+        call.command === "mark_session_seen" &&
+        (call.args.request as Record<string, unknown>)?.sessionId === "s-run",
+    ),
+  ).toBe(false);
 
-  // When the previously closed running session later finishes unread, its completion notice still gets through.
+  // With only a running bubble left, neither the bubble nor the pet offers "Mark all as read".
+  await app.rightClick("id:pet-bubble-s-run");
+  expect((app.menu() ?? []).map(entry => entry.label)).toEqual(["Open session"]);
+  await app.rightClick("label:pet-show-main");
+  expect((app.menu() ?? []).map(entry => entry.label)).not.toContain("Mark all as read");
+
+  // A single visible bubble keeps the compact height and stays vertically centered against the pet.
+  const singleBubbleLayout = app.layout("id:pet-bubble-s-run");
+  const singleListLayout = app.layout("id:pet-session-bubbles");
+  const singlePetLayout = app.layout("label:pet-show-main");
+  expect(singleBubbleLayout).not.toBeNull();
+  expect(singleListLayout).not.toBeNull();
+  expect(singlePetLayout).not.toBeNull();
+  expect(singleBubbleLayout!.height).toBe(PET_BUBBLE_HEIGHT);
+  expect(singleListLayout!.height).toBe(PET_BUBBLE_HEIGHT);
+  expect(
+    Math.abs(singleListLayout!.y + singleListLayout!.height / 2 - (singlePetLayout!.y + singlePetLayout!.height / 2)),
+  ).toBeLessThanOrEqual(1);
+
+  // When the running session later finishes unread (and s-unread-1 gets a newer completion), they show up while earlier read sessions stay hidden.
   const finishedMs = Date.now() + 5_000;
   navigatorPayload.revision = 2;
   navigatorPayload.devices = [
@@ -649,7 +712,7 @@ test("the pet displays at most two session bubbles at once, scrolls to reveal mo
           sessions: [
             { ...fleetSessionRow("dev-a", "ws-1", "s-idle", "Idle done", baseMs + 600), status: "idle", unread: false },
             { ...fleetSessionRow("dev-a", "ws-1", "s-run", "Running build", finishedMs), status: "idle", unread: true },
-            { ...fleetSessionRow("dev-a", "ws-1", "s-unread-1", "Unread newer", baseMs + 400), status: "idle", unread: true },
+            { ...fleetSessionRow("dev-a", "ws-1", "s-unread-1", "Unread newer", finishedMs - 100), status: "idle", unread: true },
             { ...fleetSessionRow("dev-a", "ws-1", "s-unread-2", "Unread older", baseMs + 300), status: "idle", unread: true },
             { ...fleetSessionRow("dev-a", "ws-1", "s-unread-3", "Unread third", baseMs + 200), status: "idle", unread: true },
             { ...fleetSessionRow("dev-a", "ws-1", "s-unread-4", "Unread oldest", baseMs + 100), status: "idle", unread: true },
@@ -662,19 +725,170 @@ test("the pet displays at most two session bubbles at once, scrolls to reveal mo
   navigatorPayload.totals = { running: 0, waiting: 0, unread: 5 };
   await app.host.send("openbitfun.obpFrames", [eventFrame("fleet://index-changed", { revision: 2, deviceIds: ["dev-a"] })]);
   await app.waitFor("id:pet-bubble-s-run");
-  expect(app.shows("id:pet-bubble-s-unread-1")).toBe(false);
-  // A single visible bubble keeps the compact height and stays vertically centered against the pet.
-  const singleBubbleLayout = app.layout("id:pet-bubble-s-run");
-  const singleListLayout = app.layout("id:pet-session-bubbles");
-  const singlePetLayout = app.layout("label:pet-show-main");
-  expect(singleBubbleLayout).not.toBeNull();
-  expect(singleListLayout).not.toBeNull();
-  expect(singlePetLayout).not.toBeNull();
-  expect(singleBubbleLayout!.height).toBe(PET_BUBBLE_HEIGHT);
-  expect(singleListLayout!.height).toBe(PET_BUBBLE_HEIGHT);
-  expect(
-    Math.abs(singleListLayout!.y + singleListLayout!.height / 2 - (singlePetLayout!.y + singlePetLayout!.height / 2)),
-  ).toBeLessThanOrEqual(1);
+  await app.waitFor("id:pet-bubble-s-unread-1");
+  expect(app.shows("id:pet-bubble-s-unread-2")).toBe(false);
+
+  // Right-clicking the pet offers "Mark all as read" and clears every newly unread bubble.
+  await app.rightClick("label:pet-show-main");
+  expect((app.menu() ?? []).map(entry => entry.label)).toContain("Mark all as read");
+  await app.chooseMenuItem("Mark all as read");
+  await app.waitUntil(() => !app.shows("id:pet-session-bubbles"));
+  await app.waitUntil(() =>
+    host.fleetCalls.some(
+      call =>
+        call.target === "dev-a" &&
+        call.command === "mark_session_seen" &&
+        (call.args.request as Record<string, unknown>)?.sessionId === "s-run",
+    ),
+  );
+});
+
+test("marking unread and failed pet bubbles read routes mark_session_seen per device and updates fleet attention", async () => {
+  const state = freshState(true);
+  const baseMs = Date.now() - 10_000;
+  state.attention = {
+    revision: 4,
+    groups: [
+      {
+        id: "failed",
+        items: [
+          {
+            itemId: "session:dev-b/s-remote-fail",
+            kind: "failure",
+            source: { deviceId: "dev-b", workspaceId: "ws-b", sessionId: "s-remote-fail" },
+            title: "Remote build",
+            unread: true,
+          },
+          {
+            itemId: "job-fail-1",
+            kind: "failure",
+            source: { deviceId: "dev-b" },
+            title: "Nightly check",
+            unread: true,
+          },
+        ],
+      },
+    ],
+    badge: 0,
+  };
+  const backend = withPresence(createBackend(), state);
+  const posts: Array<Record<string, unknown>> = [];
+  const navigatorPayload = {
+    revision: 1,
+    full: true,
+    devices: [
+      fleetDeviceRow(
+        "dev-a",
+        "MacBook",
+        [
+          {
+            workspaceId: "ws-a",
+            name: "Local",
+            rootPath: "/repo",
+            sessions: [
+              { ...fleetSessionRow("dev-a", "ws-a", "s-local-done", "问候", baseMs + 200), status: "idle", unread: true },
+            ],
+          },
+        ],
+        { hostKind: "desktop", isClientDevice: true, state: "online" },
+      ),
+      fleetDeviceRow(
+        "dev-b",
+        "LinuxServer",
+        [
+          {
+            workspaceId: "ws-b",
+            name: "Srv",
+            rootPath: "/srv",
+            sessions: [
+              {
+                ...fleetSessionRow("dev-b", "ws-b", "s-remote-fail", "Remote build", baseMs + 300),
+                status: "error",
+                failed: true,
+                unread: true,
+              },
+            ],
+          },
+        ],
+        { hostKind: "cli", isClientDevice: false, state: "online" },
+      ),
+    ],
+    removedDeviceIds: [] as string[],
+    totals: { running: 0, waiting: 0, unread: 2 },
+  };
+  const host = fleetObpHost(backend, {
+    fleet: { protocol: 1, cursorState: {}, deviceId: "dev-a" },
+    navigator: navigatorPayload,
+  });
+  host.handlers["openbitfun.presence"] = (data: unknown) => {
+    posts.push(data as Record<string, unknown>);
+    return null;
+  };
+
+  const app = await open(PRESENCE, { ...DESKTOP, host: { handlers: host.handlers } });
+  await app.waitFor("id:pet-bitblob-failed");
+  await app.waitFor("id:pet-bubble-s-remote-fail");
+
+  // Marking the remote failed session read routes mark_session_seen to dev-b with its workspaceId.
+  await app.rightClick("id:pet-bubble-s-remote-fail");
+  await app.chooseMenuItem("Mark as read");
+  await app.waitUntil(() => !app.shows("id:pet-bubble-s-remote-fail"));
+  await app.waitUntil(() =>
+    host.fleetCalls.some(
+      call =>
+        call.target === "dev-b" &&
+        call.command === "mark_session_seen" &&
+        (call.args.request as Record<string, unknown>)?.sessionId === "s-remote-fail" &&
+        (call.args.request as Record<string, unknown>)?.workspaceId === "ws-b",
+    ),
+  );
+  // Another failed attention item remains, so the pet stays in failed state until all are marked read.
+  expect(app.shows("id:pet-bitblob-failed")).toBe(true);
+
+  // Marking all as read clears the remaining local session and attention item, calls fleet_attention_mark_read, and rests the pet.
+  await app.rightClick("label:pet-show-main");
+  await app.chooseMenuItem("Mark all as read");
+  await app.waitUntil(() => !app.shows("id:pet-session-bubbles"));
+  await app.waitFor("id:pet-bitblob-idle");
+  await app.waitUntil(() =>
+    host.fleetCalls.some(
+      call =>
+        call.target === "dev-a" &&
+        call.command === "mark_session_seen" &&
+        (call.args.request as Record<string, unknown>)?.sessionId === "s-local-done" &&
+        (call.args.request as Record<string, unknown>)?.workspaceId === "ws-a",
+    ),
+  );
+  await app.waitUntil(() =>
+    host.calls.some(
+      call =>
+        call.command === "fleet_attention_mark_read" &&
+        (call.args.request as Record<string, unknown>)?.revision === 4,
+    ),
+  );
+});
+
+test("marking a pet bubble read also clears the session's unread mark in the main window sidebar", async () => {
+  const state = freshState(true);
+  const wire = nativeHost(state);
+  const app = await open("./fixtures/nativeApp.tsx", { ...DESKTOP, host: { handlers: wire.handlers } });
+
+  await app.waitFor("id:sidebar-session-session-2");
+  await app.waitFor("id:pet-bubble-session-2");
+  expect(app.shows("id:sidebar-session-session-2 >> label:Done")).toBe(true);
+
+  await app.rightClick("id:pet-bubble-session-2");
+  await app.chooseMenuItem("Mark as read");
+
+  await app.waitUntil(() => !app.shows("id:pet-bubble-session-2"));
+  await app.waitUntil(() => !app.shows("id:sidebar-session-session-2 >> label:Done"));
+  await app.waitUntil(() =>
+    wire.invokes.some(
+      call =>
+        call.command === "mark_session_seen" &&
+        (call.args.request as Record<string, unknown>)?.sessionId === "session-2",
+    ),
+  );
 });
 
 test("offline, unreachable, and stale peer devices never show pet bubbles or wake the pet", async () => {
