@@ -4,7 +4,7 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -26,9 +26,9 @@ export function windowsInstallerFilename({ appName, version, arch }) {
 export function findIscc({ env = process.env, exists = existsSync, probePath = true } = {}) {
   const candidates = [
     env.ISCC_PATH,
-    env["ProgramFiles(x86)"] ? join(env["ProgramFiles(x86)"], "Inno Setup 6", "ISCC.exe") : null,
-    env.ProgramFiles ? join(env.ProgramFiles, "Inno Setup 6", "ISCC.exe") : null,
-    env.LOCALAPPDATA ? join(env.LOCALAPPDATA, "Programs", "Inno Setup 6", "ISCC.exe") : null,
+    env["ProgramFiles(x86)"] ? win32.join(env["ProgramFiles(x86)"], "Inno Setup 6", "ISCC.exe") : null,
+    env.ProgramFiles ? win32.join(env.ProgramFiles, "Inno Setup 6", "ISCC.exe") : null,
+    env.LOCALAPPDATA ? win32.join(env.LOCALAPPDATA, "Programs", "Inno Setup 6", "ISCC.exe") : null,
   ].filter(Boolean);
 
   for (const candidate of candidates) {
