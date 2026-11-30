@@ -438,8 +438,14 @@ function quickProfileOptions(): SelectDropdownOption<string>[] {
   }));
 }
 
-function TerminalViewport(props: { scrollback: number }) {
-  const fontSize = () => terminalPreferences()?.fontSize ?? textSize(13);
+interface TerminalGrid {
+  fontFamily: string;
+  fontSize: number;
+  lineHeight: number;
+  scrollback: number;
+}
+
+function TerminalViewport(props: TerminalGrid) {
   const cursorStyle = () => {
     const accent = palette().accent;
     const common = { backgroundColor: accent, opacity: 0.72 };
@@ -501,9 +507,9 @@ function TerminalViewport(props: { scrollback: number }) {
         });
       }}
       style={{ flex: 1, minHeight: 0, minWidth: 0 }}
-      fontFamily={terminalPreferences()?.fontFamily ?? fontMono()}
-      fontSize={fontSize()}
-      lineHeight={Math.round(fontSize() * (18 / 13))}
+      fontFamily={props.fontFamily}
+      fontSize={props.fontSize}
+      lineHeight={props.lineHeight}
       cursorStyle={cursorStyle()}
       accessibilityLabel="terminal-viewport"
       scrollback={props.scrollback}
@@ -519,11 +525,19 @@ function TerminalViewport(props: { scrollback: number }) {
 
 export function TerminalScene(props: { compact?: boolean } = {}) {
   attachTerminalWriter(writeToMountedTerminals, resetMountedTerminals);
-  // NSH measures each rendered row in whole device pixels. Use that same
-  // height for the grid so fractional display scaling cannot clip the top row.
-  const rowHeight = computed(() => {
+  const grid = computed<TerminalGrid>(() => {
+    const prefs = terminalPreferences();
+    const fontSize = prefs?.fontSize ?? textSize(13);
+    const lineHeight = Math.round(fontSize * (18 / 13));
     const scale = pixelRatio();
-    return Math.round(textLineHeight(13, 18 / 13) * scale) / scale;
+    // NSH lays out each rendered row on whole device pixels. Its grid and
+    // cursor must use that same height, including on fractional displays.
+    return {
+      fontFamily: prefs?.fontFamily ?? fontMono(),
+      fontSize,
+      lineHeight: Math.round(lineHeight * scale) / scale,
+      scrollback: prefs?.scrollback ?? 10_000,
+    };
   });
   const sceneWidth = createSceneWidth();
   const tabStrip = createSceneWidth();
@@ -531,7 +545,6 @@ export function TerminalScene(props: { compact?: boolean } = {}) {
   const compactMenuAnchor = signal<ViewRef | null>(null);
   const runProfileOpen = signal(false);
   const runProfileAnchor = signal<ViewRef | null>(null);
-  const terminalScrollback = () => terminalPreferences()?.scrollback ?? 10_000;
 
   const scopeDevice = () => fleetDeviceById(deviceContext());
   const deviceOffline = () => deviceException(scopeDevice()?.state) === "offline";
@@ -1083,10 +1096,10 @@ export function TerminalScene(props: { compact?: boolean } = {}) {
           padding: space.sm,
         }}
       >
-        {/* NSH reads the line limit when it creates the renderer. A limit
-            change replays this tab into a fresh renderer over the same PTY. */}
-        <Each of={[terminalScrollback()]} key={limit => limit}>
-          {limit => <TerminalViewport scrollback={limit()} />}
+        {/* NSH measures columns and rows on layout and takes its scrollback
+            limit at mount. Remeasure even when the pane's bounds stay fixed. */}
+        <Each of={[grid()]} key={metrics => JSON.stringify(metrics)}>
+          {metrics => <TerminalViewport {...metrics()} />}
         </Each>
         <If when={visibleTerminalTabs().length === 0}>
           <View
