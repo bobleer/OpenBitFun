@@ -101,6 +101,7 @@ export interface ComposerInputHandle {
   focus(): void;
   setSelection(start: number, end?: number): void;
   selection(): ComposerSelection | undefined;
+  insertText(text: string): void;
 }
 
 export function PromptReferenceEditor(props: {
@@ -164,13 +165,7 @@ export function PromptReferenceEditor(props: {
       if (!mounted || props.disabled) return true;
       if (!data.text) return false;
       if (!props.onPaste) {
-        const selection = currentSelection();
-        const text = data.text.replace(/\r\n?/g, "\n");
-        const next = selection.text.slice(0, selection.start) + text + selection.text.slice(selection.end);
-        editor.setContent(draftDocument(next), "json");
-        const pos = draftProjection(editor.doc).positionAt(selection.start + text.length);
-        editor.run(setTextSelection(pos));
-        emitChange();
+        insertText(data.text);
         return true;
       }
       props.onPaste({ text: data.text, files: [], uris: [] });
@@ -226,6 +221,37 @@ export function PromptReferenceEditor(props: {
     const head = typeof selection.head === "number" ? selection.head : selection.type === "node" ? anchor + 1 : anchor;
     return { text: snapshot.text, start: snapshot.offsetAt(Math.min(anchor, head)), end: snapshot.offsetAt(Math.max(anchor, head)) };
   }
+  function insertText(rawText: string) {
+    if (!mounted || props.disabled) return;
+    const text = rawText.replace(/\r\n?/g, "\n");
+    if (!text) return;
+    const old = draftProjection(editor.doc);
+    const selection = currentSelection(old);
+    const next = selection.text.slice(0, selection.start) + text + selection.text.slice(selection.end);
+    const caret = selection.start + text.length;
+    const doc = draftDocument(next);
+    const pos = draftProjection(doc).positionAt(caret);
+    editor.dispatch({
+      steps: [{ stepType: "replace", from: 0, to: old.positionAt(old.text.length) + 1, slice: { content: doc.content } }],
+      selection: { type: "text", anchor: pos, head: pos },
+      meta: { "closeHistory$": true },
+      origin: "api",
+    });
+    editor.dispatch({ steps: [], meta: { "closeHistory$": true } });
+    lastRevision = editor.revision;
+    if (next !== props.draft()) props.onChange(next, caret);
+    ref?.focus();
+  }
+  const handle: ComposerInputHandle = {
+    focus: () => { if (mounted) ref?.focus(); },
+    setSelection: (start, end = start) => {
+      if (!mounted) return;
+      const snapshot = draftProjection(editor.doc);
+      editor.run(setTextSelection(snapshot.positionAt(start), snapshot.positionAt(end)));
+    },
+    selection: () => mounted ? currentSelection() : undefined,
+    insertText,
+  };
   function emitChange() {
     const doc = editor.doc;
     const snapshot = draftProjection(doc);
@@ -277,15 +303,7 @@ export function PromptReferenceEditor(props: {
     <RichEditor
       ref={value => {
         ref = value;
-        props.onMount?.({
-          focus: () => { if (mounted) ref?.focus(); },
-          setSelection: (start, end = start) => {
-            if (!mounted) return;
-            const snapshot = draftProjection(editor.doc);
-            editor.run(setTextSelection(snapshot.positionAt(start), snapshot.positionAt(end)));
-          },
-          selection: () => mounted ? currentSelection() : undefined,
-        });
+        props.onMount?.(value ? handle : undefined);
       }}
       testID={props.inputLabel + "-editor"}
       editor={editor}
