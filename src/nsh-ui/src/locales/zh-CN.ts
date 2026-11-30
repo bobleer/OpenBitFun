@@ -2750,6 +2750,8 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "chat.tool.working": "正在处理",
   "chat.tool.worked": "已完成",
   "chat.showMore": "展开更多",
+  "chat.selectionQuote": "引用",
+  "chat.selectionBtw": "侧问",
   "chat.showLess": "收起",
   "chat.editAndRerun": "编辑并重发",
   "chat.rollbackAction": "回滚到此处",

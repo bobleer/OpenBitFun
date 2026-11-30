@@ -171,16 +171,17 @@ function oneLine(text: string): string {
   return line.length > 48 ? `${line.slice(0, 48)}…` : line;
 }
 
-export function openSideQuestion(target: SideQuestionTarget, question: string): void {
+export function openSideQuestion(target: SideQuestionTarget, question: string, onOpen?: () => void): void {
   if (sideQuestionClosing() || sideQuestionCloseRequest()) return;
   const previous = sideQuestionTarget();
   if (previous && (previous.sessionId !== target.sessionId || previous.deviceId !== target.deviceId)) {
-    requestSideQuestionClose(() => openSideQuestion(target, question), "replace");
+    requestSideQuestionClose(() => openSideQuestion(target, question, onOpen), "replace");
     return;
   }
   sideQuestionTarget.set(target);
   sideQuestionUnsupported.set(false);
   sideQuestionOpen.set(true);
+  onOpen?.();
   if (question) void askSideQuestion(target, question);
 }
 

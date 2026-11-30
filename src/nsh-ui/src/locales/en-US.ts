@@ -2751,6 +2751,8 @@ export const enUSMessages = {
   "chat.tool.working": "Working",
   "chat.tool.worked": "Completed",
   "chat.showMore": "Show more",
+  "chat.selectionQuote": "Quote",
+  "chat.selectionBtw": "Btw",
   "chat.showLess": "Show less",
   "chat.editAndRerun": "Edit and rerun from here",
   "chat.rollbackAction": "Roll back to here",

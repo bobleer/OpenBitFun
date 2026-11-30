@@ -2750,6 +2750,8 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "chat.tool.working": "正在處理",
   "chat.tool.worked": "已完成",
   "chat.showMore": "展開更多",
+  "chat.selectionQuote": "引用",
+  "chat.selectionBtw": "側問",
   "chat.showLess": "收起",
   "chat.editAndRerun": "編輯並重送",
   "chat.rollbackAction": "回復到此處",
