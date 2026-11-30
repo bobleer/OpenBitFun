@@ -1782,12 +1782,14 @@ function ExploreCountComma() {
   return (
     <Text
       style={{
+        flexShrink: 0,
+        marginRight: space.xs,
         color: palette().textMuted,
         fontSize: textSize(13),
         lineHeight: textLineHeight(13, 18 / 13),
       }}
     >
-      {", "}
+      ,
     </Text>
   );
 }
