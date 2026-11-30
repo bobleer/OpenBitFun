@@ -7887,10 +7887,12 @@ function ModelReasoningCapsule(props: {
             lineHeight: textLineHeight(12.5, 1.35),
             fontWeight: "500",
             numberOfLines: 1,
-            textOverflow: "ellipsis",
+            // DirectWrite can end a clamped line at the space before a long device name.
+            // Middle truncation measures the visible characters against the full width.
+            textOverflow: "ellipsis-middle",
           }}
         >
-          {resolvedLabel()}
+          {resolvedLabel().replace(/\s+/g, " ").trim()}
         </Text>
         <If when={metaBadge()}>
           {meta => (
