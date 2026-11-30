@@ -102,8 +102,8 @@ pub fn resolve_vision_model_from_ai_config(
 
 pub async fn resolve_vision_model_from_global_config() -> OpenBitFunResult<AIModelConfig> {
     let config_service = get_global_config_service().await?;
-    let ai_config: ServiceAIConfig = config_service
-        .get_config(Some("ai"))
+    let ai_config = config_service
+        .get_effective_ai_config()
         .await
         .map_err(|e| OpenBitFunError::service(format!("Failed to get AI config: {}", e)))?;
 

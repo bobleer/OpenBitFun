@@ -1134,22 +1134,6 @@ impl ExecutionEngine {
         Self::is_recoverable_historical_image_error(err)
     }
 
-    fn resolve_configured_model_id(
-        ai_config: &crate::service::config::types::AIConfig,
-        model_id: &str,
-    ) -> String {
-        let trimmed = model_id.trim();
-        let selector = if trimmed.is_empty() || trimmed == "default" {
-            "primary"
-        } else {
-            trimmed
-        };
-        ai_config
-            .resolve_model_selection(selector)
-            .or_else(|| ai_config.resolve_model_selection("primary"))
-            .unwrap_or_else(|| selector.to_string())
-    }
-
     fn resolve_model_id_for_turn_selection(
         ai_config: &crate::service::config::types::AIConfig,
         configured_model_id: &str,
@@ -1315,40 +1299,32 @@ impl ExecutionEngine {
 
     async fn resolve_primary_model_context(
         model_id: &str,
-        model_binding_policy: SessionModelBindingPolicy,
         ai_client_model: &str,
         ai_client_api_format: &str,
         unavailable_log_message: &str,
     ) -> PrimaryModelFacts {
-        let config_service = get_global_config_service().await.ok();
-        if let Some(service) = config_service {
-            let ai_config: crate::service::config::types::AIConfig =
-                service.get_config(Some("ai")).await.unwrap_or_default();
-
-            let resolved_id = if matches!(
-                model_binding_policy,
-                SessionModelBindingPolicy::ApprovedImmutable
-            ) {
-                ai_config
-                    .resolve_model_reference(model_id)
-                    .unwrap_or_else(|| model_id.to_string())
-            } else {
-                Self::resolve_configured_model_id(&ai_config, model_id)
-            };
-            let model_cfg = ai_config.models.iter().find(|m| m.id == resolved_id);
-
-            let supports = model_cfg.is_some_and(|m| {
-                m.capabilities
-                    .iter()
-                    .any(|cap| matches!(cap, ModelCapability::ImageUnderstanding))
-                    || matches!(m.category, ModelCategory::Multimodal)
-            });
-
-            PrimaryModelFacts::new(resolved_id, ai_client_model, ai_client_api_format, supports)
-        } else {
-            warn!("{}", unavailable_log_message);
-            PrimaryModelFacts::new(model_id, ai_client_model, ai_client_api_format, false)
-        }
+        // The client is already bound to a concrete model. Its capabilities
+        // must come from that entry, including models installed by the fleet.
+        let supports_images = match SessionManager::load_ai_config_for_model_resolution().await {
+            Some(config) => config.models.iter().any(|model| {
+                model.id == model_id
+                    && model.enabled
+                    && (model
+                        .capabilities
+                        .contains(&ModelCapability::ImageUnderstanding)
+                        || matches!(model.category, ModelCategory::Multimodal))
+            }),
+            None => {
+                warn!("{}", unavailable_log_message);
+                false
+            }
+        };
+        PrimaryModelFacts::new(
+            model_id,
+            ai_client_model,
+            ai_client_api_format,
+            supports_images,
+        )
     }
 
     async fn build_tool_listing_sections(
@@ -2794,7 +2770,6 @@ impl ExecutionEngine {
 
         let primary_model_facts = Self::resolve_primary_model_context(
             &model_id,
-            session.config.model_binding_policy,
             &ai_client.config.model,
             &ai_client.config.format,
             "Config service unavailable, assuming compression model is text-only for image input gating",
@@ -3659,7 +3634,6 @@ impl ExecutionEngine {
         // Primary model vision capability (tools + system prompt appendix; also used below for API message stripping).
         let mut primary_model_facts = Self::resolve_primary_model_context(
             &model_id,
-            session.config.model_binding_policy,
             &ai_client.config.model,
             &ai_client.config.format,
             "Config service unavailable, assuming primary model is text-only for image input gating",
@@ -4198,13 +4172,12 @@ impl ExecutionEngine {
                             baseline_primary_model_facts.clone()
                         } else {
                             Self::resolve_primary_model_context(
-                        &client.model_id,
-                        session.config.model_binding_policy,
-                        &client.ai_client.config.model,
-                        &client.ai_client.config.format,
-                        "Config service unavailable, assuming routed model is text-only for image input gating",
-                    )
-                    .await
+                                &client.model_id,
+                                &client.ai_client.config.model,
+                                &client.ai_client.config.format,
+                                "Config service unavailable, assuming routed model is text-only for image input gating",
+                            )
+                            .await
                         };
                         if route == RoundModelRoute::Economy {
                             let fresh = Self::fresh_image_start(
@@ -4373,7 +4346,6 @@ impl ExecutionEngine {
                         prepared_model = Some(next_prepared);
                         primary_model_facts = Self::resolve_primary_model_context(
                             &model_id,
-                            SessionModelBindingPolicy::ApprovedImmutable,
                             &ai_client.config.model,
                             &ai_client.config.format,
                             "Model pool configuration unavailable",
@@ -4850,7 +4822,7 @@ impl ExecutionEngine {
                     };
                 if send_image_requirement != ImageInputRequirement::None {
                     let config_service = get_global_config_service().await?;
-                    let ai_config = config_service.get_config(Some("ai")).await?;
+                    let ai_config = config_service.get_effective_ai_config().await?;
                     if let Err(error) = send_image_requirement.validate(&ai_config, &model_id) {
                         if selected_pool.is_some() {
                             // A tool/config change since preparation is request incompatibility,
@@ -7661,7 +7633,7 @@ mod tests {
         ai_config.default_models.fast = Some("deleted-fast-model".to_string());
 
         assert_eq!(
-            ExecutionEngine::resolve_configured_model_id(&ai_config, "fast"),
+            ExecutionEngine::resolve_model_id_for_turn_selection(&ai_config, "fast", None).unwrap(),
             "model-primary"
         );
     }

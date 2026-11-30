@@ -454,3 +454,154 @@ fn two_models_that_read_the_same_are_numbered_in_the_published_catalog() {
     assert_eq!(entry.name, "OpenAI #3 (Laptop)");
     assert_eq!(entry.model_name, "gpt-5");
 }
+
+#[cfg(feature = "agent-runtime")]
+#[tokio::test]
+async fn fleet_model_image_turn() {
+    use crate::agentic::coordination::coordinator::test_support::test_coordinator;
+    use crate::agentic::core::SessionConfig;
+    use crate::agentic::image_analysis::attachments::test_image;
+    use crate::service::config::{get_global_config_service, initialize_global_config};
+    use openbitfun_runtime_ports::{DialogSubmissionPolicy, DialogTriggerSource};
+
+    // Give this host its own config, client factory and fleet peers.
+    const FIXTURE_WORKSPACE: &str = "OPENBITFUN_TEST_FLEET_IMAGE_WORKSPACE";
+    let Some(workspace) = std::env::var_os(FIXTURE_WORKSPACE).map(std::path::PathBuf::from) else {
+        let root = tempfile::tempdir().unwrap();
+        let workspace = root.path().join("workspace");
+        std::fs::create_dir(&workspace).unwrap();
+        let output = openbitfun_services_core::process_manager::create_command(
+            std::env::current_exe().unwrap(),
+        )
+        .args([
+            "--exact",
+            "service::fleet::models::tests::fleet_model_image_turn",
+            "--nocapture",
+        ])
+        .env(FIXTURE_WORKSPACE, workspace)
+        .env("OPENBITFUN_USER_ROOT", root.path().join("user"))
+        .env("OPENBITFUN_HOME", root.path().join("home"))
+        .env("RUST_MIN_STACK", "16777216")
+        .output()
+        .unwrap();
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    };
+
+    struct ImageModel;
+    impl ModelProvider for ImageModel {
+        fn open(&self, request: ProviderRequest) -> BoxFuture<Result<ProviderStream, RelayError>> {
+            Box::pin(async move {
+                assert_eq!(request.model.as_deref(), Some("big"));
+                let image = test_image().data_url.unwrap();
+                let saw_image = request
+                    .messages
+                    .iter()
+                    .filter(|message| message.role == "user")
+                    .filter_map(|message| {
+                        serde_json::from_str::<Vec<Value>>(message.content.as_deref()?).ok()
+                    })
+                    .flatten()
+                    .any(|part| part["image_url"]["url"].as_str() == Some(&image));
+                let text = if saw_image {
+                    "Received image"
+                } else {
+                    "Missing image"
+                };
+                Ok(ProviderStream {
+                    model_id: "big".into(),
+                    model_name: "big".into(),
+                    stream: futures::stream::once(async move {
+                        Ok(UnifiedResponse {
+                            text: Some(text.into()),
+                            finish_reason: Some("stop".into()),
+                            ..Default::default()
+                        })
+                    })
+                    .boxed(),
+                })
+            })
+        }
+    }
+
+    initialize_global_config().await.unwrap();
+    crate::infrastructure::ai::AIClientFactory::initialize_global()
+        .await
+        .unwrap();
+    let config = get_global_config_service().await.unwrap();
+    let entry = runtime_entry("desk-2", "Laptop", &choice("desk-2", "big", false).model);
+    config
+        .install_runtime_ai_model(AIModelConfig {
+            capabilities: vec![ModelCapability::TextChat],
+            ..entry.clone()
+        })
+        .await
+        .unwrap();
+    install_peers(Arc::new(FakePeers {
+        online: true,
+        relay: ModelRelay::new(
+            Arc::new(ImageModel),
+            Arc::new(NoUsage),
+            RelayLimits::default(),
+        ),
+        calls: Mutex::new(Vec::new()),
+    }));
+    let (coordinator, manager) = test_coordinator();
+    let record =
+        crate::service::workspace::legacy_compat::register_local_fixture(&workspace, None).await;
+    let session = manager
+        .create_session(
+            "Fleet image".into(),
+            "Standard".into(),
+            SessionConfig {
+                workspace_id: Some(record.id),
+                workspace_path: Some(workspace.to_string_lossy().into_owned()),
+                model_id: Some(entry.id.clone()),
+                enable_tools: false,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let submit_image = |turn_id: &str| {
+        coordinator.start_dialog_turn_with_image_contexts(
+            session.session_id.clone(),
+            "Describe this image".into(),
+            None,
+            vec![test_image()],
+            Some(turn_id.into()),
+            "Standard".into(),
+            None,
+            None,
+            None,
+            DialogSubmissionPolicy::for_source(DialogTriggerSource::DesktopUi),
+            None,
+        )
+    };
+    let error = submit_image("text-only-turn")
+        .await
+        .expect_err("tools are off and this model cannot read images");
+    assert!(error.to_string().contains("cannot read images"), "{error}");
+    config.install_runtime_ai_model(entry).await.unwrap();
+    let turn_id = "image-turn";
+    submit_image(turn_id)
+        .await
+        .expect("admit an image turn with a runtime-only vision model");
+    coordinator
+        .wait_for_turn_settlement(&session.session_id, turn_id, Duration::from_secs(10))
+        .await
+        .unwrap();
+    let result = manager
+        .turn_settlement_result(&session.session_id, turn_id)
+        .expect("settled image turn");
+    assert_eq!(
+        result.final_response.as_deref(),
+        Some("Received image"),
+        "{result:?}"
+    );
+}

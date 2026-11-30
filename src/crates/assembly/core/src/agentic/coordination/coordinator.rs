@@ -7420,8 +7420,7 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
             .await?;
         if image_requirement != ImageInputRequirement::None {
             let config_service = crate::service::config::get_global_config_service().await?;
-            let ai_config: crate::service::config::types::AIConfig =
-                config_service.get_config(Some("ai")).await?;
+            let ai_config = config_service.get_effective_ai_config().await?;
             image_requirement.validate(&ai_config, &resolved_model_id)?;
             Self::validate_input_image_count(
                 &ai_config,
