@@ -3317,3 +3317,66 @@ test("creating a session on the active workspace reuses cached default mode and 
     ),
   ).toBe(false);
 });
+
+test("live folded process summary keeps visual space after commas between count segments", async () => {
+  const backend = createBackend({
+    sessions: [
+      {
+        sessionId: "session-comma-space",
+        sessionName: "Comma spacing",
+        lastUpdated: 1763150000000,
+        messageCount: 0,
+        agentType: "Standard",
+      },
+    ],
+  });
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "Comma spacing");
+  await app.waitFor("How can I help today?");
+
+  const send = (event: string, payload: Record<string, unknown>) =>
+    app.host.send("openbitfun.event", {
+      event,
+      payload: { sessionId: "session-comma-space", turnId: "turn-comma-1", ...payload },
+    });
+
+  await send("agentic://dialog-turn-started", { userInput: "Inspect and run" });
+  await send("agentic://tool-event", {
+    roundId: "r-1",
+    toolEvent: { event_type: "Started", tool_id: "read-1", tool_name: "Read", params: { file_path: "/repo/a.ts" } },
+  });
+  await send("agentic://tool-event", {
+    roundId: "r-1",
+    toolEvent: { event_type: "Completed", tool_id: "read-1", tool_name: "Read", result: { content: "a" } },
+  });
+  await send("agentic://tool-event", {
+    roundId: "r-1",
+    toolEvent: { event_type: "Started", tool_id: "grep-1", tool_name: "Grep", params: { pattern: "foo" } },
+  });
+  await send("agentic://tool-event", {
+    roundId: "r-1",
+    toolEvent: { event_type: "Completed", tool_id: "grep-1", tool_name: "Grep", result: { matches: 2 } },
+  });
+  await send("agentic://tool-event", {
+    roundId: "r-1",
+    toolEvent: { event_type: "Started", tool_id: "exec-1", tool_name: "ExecCommand", params: { command: "ls" } },
+  });
+
+  const groupSelector = "label:explore-group-explore:tool:read-1";
+  await app.waitFor(groupSelector);
+  await app.waitUntil(() => app.texts().join("").includes("1 command"));
+
+  const firstComma = app.layout(`${groupSelector} >> text:, >> nth=0`);
+  const secondCount = app.layout(`${groupSelector} >> text:1 >> nth=1`);
+  const secondComma = app.layout(`${groupSelector} >> text:, >> nth=1`);
+  const thirdCount = app.layout(`${groupSelector} >> text:1 >> nth=2`);
+
+  expect(firstComma).not.toBeNull();
+  expect(secondCount).not.toBeNull();
+  expect(secondComma).not.toBeNull();
+  expect(thirdCount).not.toBeNull();
+
+  // Standalone <Text>{", "}</Text> loses trailing whitespace in text layout; marginRight keeps an explicit 4px gap.
+  expect(secondCount!.x - (firstComma!.x + firstComma!.width)).toBeGreaterThanOrEqual(4);
+  expect(thirdCount!.x - (secondComma!.x + secondComma!.width)).toBeGreaterThanOrEqual(4);
+});
