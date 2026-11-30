@@ -1,5 +1,5 @@
 import { expect, open, test } from "nsh/test";
-import { createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession } from "./support";
+import { composerValue, createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession } from "./support";
 
 const desktop = { width: 1440, height: 900, platform: "macos" as const };
 const archive = {
@@ -38,7 +38,7 @@ test("session references replace inline queries, queue with their locator and st
   expect(lookups.at(-1)).toMatchObject({ query: "arch", limit: 25 });
   expect(app.shows("mention-option-Current session")).toBe(false);
   await app.submit("composer");
-  expect(app.value("composer")).toBe("Compare ");
+  expect(composerValue(app)).toBe("Compare ");
   await app.waitFor("session-reference-Archive review");
   expect(backend.actions()).not.toContain("submit_user_message");
 
@@ -62,7 +62,7 @@ test("session references replace inline queries, queue with their locator and st
   expect(app.enabled("label:queued-panel >> label:Send now")).toBe(true);
   await app.press("label:queued-panel >> label:Edit");
   await app.waitFor("session-reference-Archive review");
-  expect(app.value("composer")).toBe("Compare");
+  expect(composerValue(app)).toBe("Compare");
 
   await app.press("thread-actions-trigger");
   await app.press("session-split-open");
@@ -142,7 +142,7 @@ test("a queue hydrated from its owner restores an editable session reference", a
   await app.waitFor("queued-panel");
   await app.press("label:queued-panel >> label:Edit");
   await app.waitFor("session-reference-Archive review");
-  expect(app.value("composer")).toBe("Recheck");
+  expect(composerValue(app)).toBe("Recheck");
   await app.press("remove-session-reference-Archive review");
   await app.press("Send");
   const sent = backend.calls.find(call => call.action === "submit_user_message")?.request as Record<string, unknown>;
@@ -323,7 +323,7 @@ test("the composer references an available skill and finds an MCP server by its 
   await app.waitFor("mention-option-Build service");
   await app.press("mention-option-Build service");
   await app.waitFor("secondary-composer-prompt-reference-mcp-Build service");
-  expect(app.value("composer")).toBe("");
+  expect(composerValue(app)).toBe("");
   await app.press("secondary-send-turn");
   expect(backend.calls.filter(call => call.action === "submit_user_message").at(-1)?.request).toMatchObject({
     sessionId: "session-2", text: 'MCP "Build service" (server: "build")',

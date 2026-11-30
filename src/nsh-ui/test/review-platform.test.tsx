@@ -1,7 +1,7 @@
 import { expect, open, test } from "nsh/test";
 import { formatTimestamp } from "../src/format";
 import { messageWithSessionReferences, sessionReferenceDraft } from "../src/sessionReferences";
-import { createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession, openToolScene } from "./support";
+import { composerValue, createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession, openToolScene } from "./support";
 
 const DESKTOP = { width: 1440, height: 900, platform: "windows" as const };
 const SNAPSHOT = "review_platform_get_workspace_snapshot";
@@ -168,7 +168,7 @@ test("Review binds the displayed provider and commits and opens a child beside t
   await app.type("composer", "Keep my draft");
   await app.press("pr-start-review");
   await app.waitFor("Review: PR #17");
-  expect(app.value("composer")).toBe("Keep my draft");
+  expect(composerValue(app)).toBe("Keep my draft");
   expect(calls.find(call => call.command === LAUNCH_REVIEW)?.request).toMatchObject({
     parentSessionId: "session-1", workspaceId: "workspace-1", remoteId: "upstream", pullRequestId: "review-17",
     provider: { platform: "github", host: "github.com", projectPath: "example/project" },

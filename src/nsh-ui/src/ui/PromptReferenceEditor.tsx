@@ -1,12 +1,10 @@
-import { cleanup, Clipboard, effect, type Bounds, type PasteEvent } from "nsh";
+import { cleanup, Clipboard, effect, signal, type Bounds, type PasteEvent } from "nsh";
 import {
   createRichEditor, defineExtension, Document, HardBreak, Paragraph, RichEditor, RichEditorPlugin,
-  history, keymap, type RichEditorRef, type RichNodeJSON,
+  history, keymap, setTextSelection, type RichEditorRef, type RichNodeJSON, type RichStepJSON,
 } from "nsh/base";
 import { promptReferenceParts, promptReferencesIn } from "../promptReferences";
-import {
-  dispatchRichEditorKey, richEditorForwardKeys, shortcutRecording,
-} from "../shortcutsStore";
+import { dispatchRichEditorKey, richEditorForwardKeys, shortcutRecording } from "../shortcutsStore";
 import { inputFontSans, palette } from "../theme";
 import { PromptReferenceCapsule } from "./PromptReferenceText";
 
@@ -36,6 +34,28 @@ function draftDocument(text: string): RichNodeJSON {
         : { type: referenceNode, attrs: { token: part.token } }),
     })),
   };
+}
+
+/** Replace complete references typed into a text node, preserving the editor's selection mapping. */
+function typedReferenceSteps(doc: RichNodeJSON): RichStepJSON[] {
+  const steps: RichStepJSON[] = [];
+  let pos = 0;
+  for (const block of doc.content ?? []) {
+    pos += 1;
+    for (const node of block.content ?? []) {
+      if (node.text) {
+        for (const reference of promptReferencesIn(node.text)) {
+          steps.push({
+            stepType: "replace", from: pos + reference.start, to: pos + reference.end,
+            slice: { content: [{ type: referenceNode, attrs: { token: reference.token } }] },
+          });
+        }
+      }
+      pos += node.text?.length ?? 1;
+    }
+    pos += 1;
+  }
+  return steps.reverse();
 }
 
 /** Native positions count each reference atom once while the draft keeps its entire token. */
@@ -75,23 +95,12 @@ export interface ComposerSelection {
   end: number;
 }
 
+export type ComposerPaste = Pick<PasteEvent, "text" | "files" | "uris">;
+
 export interface ComposerInputHandle {
   focus(): void;
   setSelection(start: number, end?: number): void;
   selection(): ComposerSelection | undefined;
-}
-
-let supported: boolean | undefined;
-export function promptReferenceEditorAvailable(): boolean {
-  if (supported === undefined) {
-    try {
-      createRichEditor({ extensions: [Document, Paragraph, textNode, referenceExtension] }).dispose();
-      supported = true;
-    } catch {
-      supported = false;
-    }
-  }
-  return supported;
 }
 
 export function PromptReferenceEditor(props: {
@@ -103,9 +112,10 @@ export function PromptReferenceEditor(props: {
   lineHeight: number;
   minHeight: number;
   maxHeight: number;
-  autoFocus?: boolean;
-  initialSelection?: { start: number; end: number };
   labelPrefix?: string;
+  autoFocus?: boolean;
+  suggestionActive?: () => boolean;
+  onAcceptSuggestion?: () => void;
   pickerOpen?: () => boolean;
   onChange: (draft: string, caret: number) => void;
   onSelection?: (selection: ComposerSelection) => void;
@@ -116,25 +126,30 @@ export function PromptReferenceEditor(props: {
   onMount?: (handle: ComposerInputHandle | undefined) => void;
   onSubmit?: () => void;
   onPickerKey?: (key: string) => void;
-  onPaste?: (event: PasteEvent) => void;
+  onPaste?: (event: ComposerPaste) => void;
 }) {
   let ref: RichEditorRef | undefined;
+  const contentHeight = signal(props.minHeight);
   let composition = false;
+  let mounted = true;
   const resetComposition = () => {
     if (!composition) return;
     composition = false;
     props.onComposition?.(false);
   };
   const submitKeys = new RichEditorPlugin("composer-enter").captureKeys(["Enter"], () => {
-    if (props.disabled || composition || editor.composing) return;
+    if (!mounted || props.disabled || composition || editor.composing) return;
     emitChange();
     props.onSubmit?.();
   });
   const pickerKeys = new RichEditorPlugin("composer-picker").captureKeys(
     ["ArrowUp", "ArrowDown", "Escape", "Tab"], key => {
-      if (!composition && !editor.composing) props.onPickerKey?.(key);
+      if (mounted && !composition && !editor.composing) props.onPickerKey?.(key);
     },
   );
+  const suggestionKeys = new RichEditorPlugin("composer-suggestion").captureKeys(["Tab", "ArrowRight"], () => {
+    if (mounted && !composition && !editor.composing) props.onAcceptSuggestion?.();
+  });
   // Forward app/shell shortcuts through RichEditor so NSH's catch-all `ctrl+`/`cmd+`
   // binding table does not swallow them (especially on web where `overFocused` is ignored).
   const shortcutKeys = new RichEditorPlugin("composer-shortcuts").captureKeys(
@@ -146,7 +161,7 @@ export function PromptReferenceEditor(props: {
   );
   const pastePlugin = new RichEditorPlugin("composer-paste")
     .handlePaste((_slice, data) => {
-      if (props.disabled) return true;
+      if (!mounted || props.disabled) return true;
       if (!data.text) return false;
       if (!props.onPaste) {
         const selection = currentSelection();
@@ -154,21 +169,23 @@ export function PromptReferenceEditor(props: {
         const next = selection.text.slice(0, selection.start) + text + selection.text.slice(selection.end);
         editor.setContent(draftDocument(next), "json");
         const pos = draftProjection(editor.doc).positionAt(selection.start + text.length);
-        ref?.setSelection(pos, pos);
+        editor.run(setTextSelection(pos));
         emitChange();
         return true;
       }
-      props.onPaste({ ...data, files: [], uris: [], tooLarge: [] });
+      props.onPaste({ text: data.text, files: [], uris: [] });
       return true;
     });
   // Only capture Mod-c / Mod-x while the composer itself holds a non-empty selection
   // so copying highlighted text in the transcript above still works seamlessly.
   const copyKeys = new RichEditorPlugin("composer-copy")
     .captureKeys(["Mod-c", "Mod-x"], key => {
+      if (!mounted) return;
       const selection = currentSelection();
       if (selection.end === selection.start) return;
       const version = editor.revision;
       void Clipboard.writeText(selection.text.slice(selection.start, selection.end)).then(() => {
+        if (!mounted) return;
         const current = currentSelection();
         if (key.toLowerCase().endsWith("x") && !props.disabled && editor.revision === version &&
           current?.start === selection.start && current.end === selection.end) {
@@ -179,36 +196,30 @@ export function PromptReferenceEditor(props: {
   const behavior = defineExtension({
     name: "composerBehavior",
     priority: 1000,
-    addProseMirrorPlugins: () => [submitKeys, pickerKeys, shortcutKeys, pastePlugin, copyKeys, history(), keymap({
+    addProseMirrorPlugins: () => [submitKeys, pickerKeys, suggestionKeys, shortcutKeys, pastePlugin, copyKeys, history(), keymap({
       "Mod-z": { command: "undo" },
       "Mod-y": { command: "redo" },
       "Mod-Shift-z": { command: "redo" },
-      "Shift-Enter": { command: "insertContent", content: { type: "hardBreak" } },
+      "Shift-Enter": { command: "splitBlock" },
       "Alt-Enter": { command: "insertContent", content: { type: "hardBreak" } },
     })],
   });
   const references = props.labelPrefix ? referenceExtension.configure({ labelPrefix: props.labelPrefix }) : referenceExtension;
   const initialText = props.draft();
   const initialDoc = draftDocument(initialText);
-  const initialProjection = draftProjection(initialDoc);
-  const initialAnchor = props.initialSelection
-    ? initialProjection.positionAt(Math.min(props.initialSelection.start, initialText.length))
-    : initialProjection.positionAt(initialText.length);
-  const initialHead = props.initialSelection
-    ? initialProjection.positionAt(Math.min(props.initialSelection.end, initialText.length))
-    : initialAnchor;
+  const end = draftProjection(initialDoc).positionAt(initialText.length);
   const editor = createRichEditor({
     doc: initialDoc,
-    selection: { type: "text", anchor: initialAnchor, head: initialHead },
+    selection: { type: "text", anchor: end, head: end },
     extensions: [behavior, Document, Paragraph, textNode, HardBreak, references],
   });
   submitKeys.capturing = Boolean(props.onSubmit);
   copyKeys.capturing = false;
   effect(() => { pickerKeys.capturing = Boolean(props.pickerOpen?.()); });
   effect(() => { shortcutKeys.capturing = !shortcutRecording(); });
+  effect(() => { suggestionKeys.capturing = Boolean(props.suggestionActive?.()) && !props.pickerOpen?.(); });
   let lastRevision = editor.revision;
-  function currentSelection(): ComposerSelection {
-    const snapshot = draftProjection(editor.doc);
+  function currentSelection(snapshot = draftProjection(editor.doc)): ComposerSelection {
     const selection = editor.selection;
     if (selection.type === "all") return { text: snapshot.text, start: 0, end: snapshot.text.length };
     const anchor = typeof selection.anchor === "number" ? selection.anchor : 1;
@@ -216,38 +227,48 @@ export function PromptReferenceEditor(props: {
     return { text: snapshot.text, start: snapshot.offsetAt(Math.min(anchor, head)), end: snapshot.offsetAt(Math.max(anchor, head)) };
   }
   function emitChange() {
-    const snapshot = draftProjection(editor.doc);
-    if (snapshot.text === props.draft()) return;
+    const doc = editor.doc;
+    const snapshot = draftProjection(doc);
+    const selection = currentSelection(snapshot);
+    if (!composition && !editor.composing) {
+      const steps = typedReferenceSteps(doc);
+      if (steps.length) editor.dispatch({ steps, meta: { addToHistory: false } });
+    }
     lastRevision = editor.revision;
-    props.onChange(snapshot.text, currentSelection().end);
+    if (snapshot.text !== props.draft()) props.onChange(snapshot.text, selection.end);
   }
   effect(() => {
     const text = props.draft();
-    const prev = currentSelection();
-    if (text === prev.text) return;
-    const appendedAtEnd =
-      prev.start === prev.end && prev.end === prev.text.length && text.startsWith(prev.text);
-    editor.setContent(draftDocument(text), "json");
-    const nextSnapshot = draftProjection(editor.doc);
-    const nextStart = appendedAtEnd ? text.length : Math.min(prev.start, text.length);
-    const nextEnd = appendedAtEnd ? text.length : Math.min(prev.end, text.length);
-    const anchor = nextSnapshot.positionAt(nextStart);
-    const head = nextSnapshot.positionAt(nextEnd);
-    // Apply synchronously on the session state so consecutive external draft updates
-    // (e.g. rapid typing across the `<Input>` -> `<PromptReferenceEditor>` swap) do not
-    // observe `setContent`'s temporary start-of-document caret before the view commits.
-    editor.run({ command: "setTextSelection", pos: anchor, head });
+    const old = draftProjection(editor.doc);
+    if (text === old.text) return;
+    const doc = draftDocument(text);
+    const end = draftProjection(doc).positionAt(text.length);
+    // A picker/paste replaces the draft as one undoable edit, with its caret
+    // in the same transaction. Subsequent typing starts a new history group.
+    editor.dispatch({
+      steps: [{ stepType: "replace", from: 0, to: old.positionAt(old.text.length) + 1, slice: { content: doc.content } }],
+      selection: { type: "text", anchor: end, head: end },
+      meta: { "closeHistory$": true },
+      origin: "api",
+    });
+    editor.dispatch({ steps: [], meta: { "closeHistory$": true } });
     lastRevision = editor.revision;
   });
   cleanup(() => {
+    mounted = false;
     resetComposition();
     props.onBlur?.();
+    if (editor.isFocused) ref?.blur();
+    // Release the native view as well as its session: the focused view owns the hardware key bindings.
+    ref = undefined;
+    for (const plugin of [submitKeys, pickerKeys, suggestionKeys, shortcutKeys, copyKeys]) plugin.capturing = false;
     props.onMount?.(undefined);
     editor.dispose();
     behavior.dispose();
     if (references !== referenceExtension) references.dispose();
     submitKeys.dispose();
     pickerKeys.dispose();
+    suggestionKeys.dispose();
     shortcutKeys.dispose();
     pastePlugin.dispose();
     copyKeys.dispose();
@@ -257,20 +278,23 @@ export function PromptReferenceEditor(props: {
       ref={value => {
         ref = value;
         props.onMount?.({
-          focus: () => ref?.focus(),
+          focus: () => { if (mounted) ref?.focus(); },
           setSelection: (start, end = start) => {
+            if (!mounted) return;
             const snapshot = draftProjection(editor.doc);
-            ref?.setSelection(snapshot.positionAt(start), snapshot.positionAt(end));
+            editor.run(setTextSelection(snapshot.positionAt(start), snapshot.positionAt(end)));
           },
-          selection: currentSelection,
+          selection: () => mounted ? currentSelection() : undefined,
         });
       }}
+      testID={props.inputLabel + "-editor"}
       editor={editor}
-      autoFocus={props.autoFocus}
       accessibilityLabel={props.inputLabel}
       placeholder={props.placeholder}
+      autoFocus={props.autoFocus}
       editable={!props.disabled}
-      style={{ flex: 1, minWidth: 0, minHeight: props.minHeight, maxHeight: props.maxHeight }}
+      onContentSizeChange={({ contentSize }) => contentHeight.set(contentSize.height)}
+      style={{ flex: 1, minWidth: 0, height: Math.min(props.maxHeight, Math.max(props.minHeight, contentHeight())) }}
       styles={{
         content: { padding: 0, color: palette().text, fontFamily: inputFontSans(), fontSize: props.fontSize, lineHeight: props.lineHeight },
         nodes: { paragraph: { margin: 0, padding: 0 } },
@@ -278,19 +302,21 @@ export function PromptReferenceEditor(props: {
         placeholder: { color: palette().textMuted },
       }}
       onChange={event => {
-        if (event.change.revision > lastRevision) emitChange();
+        if (mounted && event.change.revision > lastRevision) emitChange();
       }}
-      onSelectionChange={({ selection }) => {
+      onSelectionChange={() => {
+        if (!mounted) return;
         const current = currentSelection();
         copyKeys.capturing = current.end > current.start;
         props.onSelection?.(current);
-        if (props.onCaretMove) {
-          const rect = editor.pageCoordsAtPos(selection.head) as { x: number; y: number; width: number; height: number } | null;
+        const head = editor.selection.head;
+        if (props.onCaretMove && typeof head === "number") {
+          const rect = editor.pageCoordsAtPos(head) as { x: number; y: number; width: number; height: number } | null;
           if (rect) props.onCaretMove({ origin: { x: rect.x, y: rect.y }, size: { width: rect.width, height: rect.height } });
         }
       }}
       onPasteFiles={props.onPaste ? ({ paste }) => props.onPaste?.({
-        text: "", html: "", uris: paste.uris, tooLarge: [],
+        text: "", uris: paste.uris,
         files: paste.files.map(file => new File([file.data], file.name, { type: file.mime })),
       }) : undefined}
       onFocus={props.onFocus}
@@ -301,6 +327,7 @@ export function PromptReferenceEditor(props: {
       onCompositionChange={event => {
         composition = event.composing;
         props.onComposition?.(composition);
+        if (mounted && !composition) emitChange();
       }}
     />
   );

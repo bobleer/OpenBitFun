@@ -22,7 +22,7 @@ import {
 import { enUSMessages } from "./src/locales/en-US";
 import { zhCNMessages } from "./src/locales/zh-CN";
 import { zhTWMessages } from "./src/locales/zh-TW";
-import { showDevices,
+import { clearComposer, composerValue, showDevices,
   type BackendOptions,
   DEFAULT_USAGE,
   createBackend,
@@ -483,7 +483,7 @@ test("editing or cancelling a queued message never wipes the currently running t
   });
 
   // Draft returns to composer, queue closes, AND Turn A's user bubble + live stream + Stop stay intact!
-  await app.waitUntil(() => app.value("composer") === "Follow-up draft");
+  await app.waitUntil(() => composerValue(app) === "Follow-up draft");
   expect(app.shows("queued-panel")).toBe(false);
   expect(app.texts()).toContain("Search the web for this");
   expect(app.texts()).toContain("Searching now...");
@@ -502,7 +502,7 @@ test("the session composer defaults to one input row above its controls and grow
   const backend = createBackend();
   const app = await open("./App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
   const surfaceHeight = () => app.layout("id:chat-composer-surface")?.height ?? 0;
-  const inputHeight = () => app.layout("composer")?.height ?? 0;
+  const inputHeight = () => app.layout("id:composer-editor")?.height ?? 0;
   await app.waitFor("composer");
 
   // Default state: 1-line text input above the action button row.
@@ -511,8 +511,8 @@ test("the session composer defaults to one input row above its controls and grow
   expect(baseInputHeight).toBe(20);
   expect(baseSurfaceHeight).toBeGreaterThan(baseInputHeight);
   expect(baseSurfaceHeight).toBeLessThan(100);
-  expect(app.layout("composer")!.y + baseInputHeight).toBeLessThan(app.layout("composer-plus")!.y);
-  expect(app.layout("composer")!.y + baseInputHeight).toBeLessThan(app.layout("bot-capsule-trigger")!.y);
+  expect(app.layout("id:composer-editor")!.y + baseInputHeight).toBeLessThan(app.layout("composer-plus")!.y);
+  expect(app.layout("id:composer-editor")!.y + baseInputHeight).toBeLessThan(app.layout("bot-capsule-trigger")!.y);
 
   // Typing explicit newlines grows the text input line-by-line up to 5 lines and caps there.
   await app.type("composer", "Line 1");
@@ -534,21 +534,21 @@ test("the session composer defaults to one input row above its controls and grow
   expect(cappedSurfaceHeight).toBe(baseSurfaceHeight + baseInputHeight * 4);
 
   // Clearing shrinks back to the 1-line default.
-  await app.clear("composer");
+  await clearComposer(app);
   await app.waitUntil(() => inputHeight() === baseInputHeight && surfaceHeight() === baseSurfaceHeight);
 
   // Long wrapped prose also grows and caps at 5 lines.
   await app.type("composer", "A draft long enough to wrap past five lines inside the composer input. ".repeat(14));
   await app.waitUntil(() => inputHeight() === baseInputHeight * 5);
   expect(surfaceHeight()).toBe(cappedSurfaceHeight);
-  await app.clear("composer");
+  await clearComposer(app);
   await app.waitUntil(() => inputHeight() === baseInputHeight && surfaceHeight() === baseSurfaceHeight);
 
   // Shift+Enter inserts a newline without sending; Return submits.
   await app.type("composer", "First line");
   await app.keyboard.press("shift+enter");
   await app.waitUntil(() => inputHeight() === baseInputHeight * 2);
-  expect(app.value("composer")).toBe("First line\n");
+  expect(composerValue(app)).toBe("First line\n");
   expect(backend.userMessages).toHaveLength(0);
   await app.submit("composer");
   await app.waitUntil(() => backend.userMessages.some(message => message.text === "First line"));
@@ -3212,7 +3212,7 @@ test("Return takes the offered reference first, then sends the message", async (
   // raw `#file:` text into the input, and nothing is sent yet.
   await app.submit("composer");
   expect(backend.actions()).not.toContain("submit_user_message");
-  expect(app.value("composer")).toBe("Explain ");
+  expect(composerValue(app)).toBe("Explain ");
   await app.waitFor("file-attachment-README.md");
 
   // The next Return sends what the composer holds together with the attached file tag.

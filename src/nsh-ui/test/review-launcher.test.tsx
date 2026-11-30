@@ -4,7 +4,7 @@
 // surface only sends the user's choices and opens the child it is given.
 
 import { expect, open, test } from "nsh/test";
-import { createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession as openSessionRowOf, withReviewLaunchFixtures } from "./support";
+import { composerValue, createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession as openSessionRowOf, withReviewLaunchFixtures } from "./support";
 
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
 
@@ -82,7 +82,7 @@ test("/review in the composer is read by the host instead of being sent as a tur
   });
   expect(backend.reviewRequests[0].dryRun).toBeUndefined();
   expect(backend.actions()).not.toContain("submit_user_message");
-  expect(app.value("composer")).toBe("");
+  expect(composerValue(app)).toBe("");
   await app.waitFor("Review: Strict");
 });
 
@@ -132,7 +132,7 @@ test("a strict Git range is prepared and launched on the session owner and keeps
   await app.type("composer", commandText);
   await app.submit("composer");
   await app.waitFor("Review acknowledgement lost");
-  expect(app.value("composer")).toBe(commandText);
+  expect(composerValue(app)).toBe(commandText);
   await app.submit("composer");
   await app.waitFor("Review 1111111..2222222");
   expect(requests).toHaveLength(3);
@@ -145,7 +145,7 @@ test("a strict Git range is prepared and launched on the session owner and keeps
   expect(requests[1].commandText).toBeUndefined();
   expect(host.fleetCalls.filter(call => call.command === "launch_review").map(call => call.target)).toEqual(["range-owner", "range-owner", "range-owner"]);
   expect(host.pageHostCalls).toHaveLength(0);
-  expect(app.value("composer")).toBe("");
+  expect(composerValue(app)).toBe("");
 });
 
 test("an older Review owner cannot launch a workspace review from a Git range command", async () => {
@@ -164,7 +164,7 @@ test("an older Review owner cannot launch a workspace review from a Git range co
   expect(backend.reviewRequests).toHaveLength(1);
   expect(backend.reviewRequests[0]).toMatchObject({ commandText: command, dryRun: true });
   expect(app.shows("label:review-launcher")).toBe(false);
-  expect(app.value("composer")).toBe(command);
+  expect(composerValue(app)).toBe(command);
   expect(backend.actions()).not.toContain("submit_user_message");
 });
 
@@ -260,7 +260,7 @@ test("/review in a split composer uses that session and opens its child in the s
   });
   await app.waitFor("Review: Strict");
   expect(app.texts()).toContain("Port the session list.");
-  expect(app.value("composer")).toBe("Primary draft");
+  expect(composerValue(app)).toBe("Primary draft");
 });
 
 test("an older host's oversized target can be narrowed in the sheet", async () => {

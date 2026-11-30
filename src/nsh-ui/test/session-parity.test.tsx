@@ -1,7 +1,7 @@
 // Wave 22 P5: session goal, side questions, background commands and MCP
 // prompts, each against the backend command that owns it.
 import { expect, open, test } from "nsh/test";
-import { createBackend, openSession } from "./support";
+import { clearComposer, composerValue, createBackend, openSession } from "./support";
 
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
 
@@ -162,7 +162,7 @@ test("closing a side conversation keeps the draft on cancel or refusal and persi
   await app.press("id:side-question-skip-close");
   await app.press("side-question-close-cancel");
   await app.waitFor(dialog, { state: "gone" });
-  expect(app.value("side-question-input")).toBe("Follow-up draft");
+  expect(composerValue(app, "side-question-input")).toBe("Follow-up draft");
   expect(sent.btw_cancel).toBeUndefined();
   expect(app.storage()[skipKey]).toBeUndefined();
 
@@ -182,7 +182,7 @@ test("closing a side conversation keeps the draft on cancel or refusal and persi
   await app.type("composer", "/btw");
   await app.press("Send");
   await app.waitFor("id:side-question-pane");
-  expect(app.value("side-question-input")).toBe("");
+  expect(composerValue(app, "side-question-input")).toBe("");
   await app.press("side-question-close");
   await app.waitFor("id:side-question-pane", { state: "gone" });
   expect(app.shows(dialog)).toBe(false);
@@ -298,7 +298,7 @@ test("a side question launched from the split keeps that parent across follow-up
   expect(sent.btw_ask_stream?.[1]).toMatchObject({
     sessionId: "session-2", childSessionId: original?.childSessionId, question: "Follow up",
   });
-  expect(app.value("composer")).toBe("Primary draft");
+  expect(composerValue(app)).toBe("Primary draft");
 });
 
 test("an MCP prompt form fills the composer it was opened from", async () => {
@@ -324,9 +324,9 @@ test("an MCP prompt form fills the composer it was opened from", async () => {
   await app.waitFor("mcp-prompt-dialog");
   await app.type("mcp-prompt-arg-path", "src/lib.rs");
   await app.press("mcp-prompt-insert");
-  await app.waitUntil(() => app.value("secondary-composer") === "Explain src/lib.rs");
+  await app.waitUntil(() => composerValue(app, "secondary-composer") === "Explain src/lib.rs");
   expect(sent.get_mcp_prompt?.[0]).toMatchObject({ serverId: "fs-server", promptName: "explain", arguments: { path: "src/lib.rs" } });
-  expect(app.value("composer")).toBe("Main draft");
+  expect(composerValue(app)).toBe("Main draft");
 });
 
 test("MCP prompts of the device's running servers are offered under `/` and fill the composer", async () => {
@@ -368,17 +368,17 @@ test("MCP prompts of the device's running servers are offered under `/` and fill
   await app.type("composer", "/");
   await app.waitFor("mcp-prompt-fs-server-summarize");
   await app.press("mcp-prompt-fs-server-summarize");
-  await app.waitUntil(() => app.value("composer") === "Summarize the workspace folder.");
+  await app.waitUntil(() => composerValue(app) === "Summarize the workspace folder.");
   expect(sent.get_mcp_prompt?.[0]).toEqual({ serverId: "fs-server", promptName: "summarize" });
 
   // A prompt with arguments asks for them first.
-  await app.clear("composer");
+  await clearComposer(app);
   await app.type("composer", "/expl");
   await app.press("mcp-prompt-fs-server-explain");
   await app.waitFor("mcp-prompt-dialog");
   await app.type("mcp-prompt-arg-path", "src/main.rs");
   await app.press("mcp-prompt-insert");
-  await app.waitUntil(() => app.value("composer") === "Explain src/main.rs");
+  await app.waitUntil(() => composerValue(app) === "Explain src/main.rs");
   expect(sent.get_mcp_prompt?.[1]).toEqual({ serverId: "fs-server", promptName: "explain", arguments: { path: "src/main.rs" } });
   expect(backend.actions()).not.toContain("submit_user_message");
 });

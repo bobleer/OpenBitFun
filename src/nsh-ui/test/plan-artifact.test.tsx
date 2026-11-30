@@ -1,5 +1,5 @@
 import { expect, open, test } from "nsh/test";
-import { createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession } from "./support";
+import { composerValue, createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession } from "./support";
 
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
 const PROJECT_FILE = "/repo/.openbitfun/plans/release.plan.md";
@@ -117,8 +117,8 @@ test("a split pane builds its own plan without moving the primary session or sen
   expect(submitted.length).toBe(1);
   expect(submitted[0].request).toMatchObject({ sessionId: "session-2", workspaceId: "workspace-1", sendDuringTurn: "queue" });
   expect(submitted[0].request.text).toContain(PROJECT_FILE);
-  expect(app.value("composer")).toBe("Keep this primary draft");
-  expect(app.value("secondary-composer")).toBe("Keep this secondary draft");
+  expect(composerValue(app)).toBe("Keep this primary draft");
+  expect(composerValue(app, "secondary-composer")).toBe("Keep this secondary draft");
 });
 
 test("a legacy runtime plan uses its fleet owner and copies to the project without replacing another file", async () => {

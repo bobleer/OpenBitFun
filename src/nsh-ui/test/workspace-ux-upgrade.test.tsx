@@ -8,7 +8,7 @@
 // 7. `@` immediate workspace files & folders browsing (`explorer_get_children`), folder drill-down, live search, and styled chips
 
 import { expect, open, test } from "nsh/test";
-import { createBackend, openSession } from "./support";
+import { clearComposer, composerValue, createBackend, openSession } from "./support";
 
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
 
@@ -133,7 +133,7 @@ test("session panel layout keeps overlay geometry separate from docking and the 
   expect(app.shows("aux-pane-sheet-scrim")).toBe(false);
   expect(app.layout(primary)!.width).toBe(fullWidth);
   expect(app.layout(overlay)!.width).toBeLessThan(dockedWidth);
-  expect(app.value("composer")).toBe("Keep this draft");
+  expect(composerValue(app)).toBe("Keep this draft");
   const panel = app.layout(overlay)!;
   const composer = app.layout("composer")!;
   expect(composer.x + composer.width).toBeLessThan(panel.x);
@@ -157,7 +157,7 @@ test("session panel layout keeps overlay geometry separate from docking and the 
   await pickLayout("split");
   await app.waitFor("aux-split-handle-right");
   expect(app.layout("id:session-panel-docked-pane")!.width).toBe(dockedWidth);
-  expect(app.value("composer")).toBe("Keep this draft");
+  expect(composerValue(app)).toBe("Keep this draft");
 });
 
 test("long text paste (>50 lines or >1000 chars) auto-saves to .openbitfun/pasted/ and attaches a styled chip", async () => {
@@ -173,11 +173,11 @@ test("long text paste (>50 lines or >1000 chars) auto-saves to .openbitfun/paste
 
   // Short paste stays inline in the composer and writes nothing to disk.
   await app.paste("composer", { text: "short snippet" });
-  await app.waitUntil(() => app.value("composer") === "short snippet");
+  await app.waitUntil(() => composerValue(app) === "short snippet");
   expect(sent.write_file_content ?? []).toHaveLength(0);
 
   // Clear and paste >50 lines: auto-saved into `<workspace>/.openbitfun/pasted/pasted-*.txt`.
-  await app.clear("composer");
+  await clearComposer(app);
   const longText = Array.from({ length: 55 }, (_, i) => `log line ${i + 1}: payload entry`).join("\n");
   await app.paste("composer", { text: longText });
 
@@ -190,7 +190,7 @@ test("long text paste (>50 lines or >1000 chars) auto-saves to .openbitfun/paste
   expect(String(writeReq.filePath)).toMatch(/^\/repo\/\.openbitfun\/pasted\/pasted-\d{8}-\d{6}-[0-9a-f]{4}\.txt$/);
   expect(writeReq.content).toBe(longText);
   // Composer input stays clean (not flooded with 55 lines) and renders the pasted file identically to normal file chips (TXT badge + filename, no line-count badge).
-  expect(app.value("composer")).toBe("");
+  expect(composerValue(app)).toBe("");
   expect(app.texts()).toContain("TXT");
   expect(app.texts().some(t => /^pasted-\d{8}-\d{6}-[0-9a-f]{4}$/.test(t))).toBe(true);
   expect(app.texts().some(t => /lines|行/.test(t))).toBe(false);
@@ -288,10 +288,10 @@ test("slash keyboard navigation keeps commands and skills visible across scroll 
     await app.keyboard.press("up");
     expectVisible(row);
   }
-  expect(app.value("composer")).toBe("/");
+  expect(composerValue(app)).toBe("/");
   // Filtering resets the highlight and scrolling; Return inserts the visible skill.
   await app.keyboard.press("up");
-  await app.clear("composer");
+  await clearComposer(app);
   await app.type("composer", "/test-skill");
   await app.waitFor("slash-skill-test-skill-0");
   expectVisible("slash-skill-test-skill-0");
@@ -333,7 +333,7 @@ test("slash menu includes /goal, /btw, /review, /usage and searchable Skills ins
   expect(app.shows("slash-skill-disabled-skill")).toBe(false);
 
   // Filtering by skill name narrows and inserts `[$code-review] ` into the composer.
-  await app.clear("composer");
+  await clearComposer(app);
   await app.type("composer", "/code-rev");
   await app.waitFor("slash-skill-code-review");
   await app.press("slash-skill-code-review");
@@ -407,7 +407,7 @@ test("@ mention immediately lists workspace files & folders, drills into folders
   // Selecting a folder removes `@` and attaches a styled folder chip (`#dir:docs`).
   await app.press("mention-option-docs");
   await app.waitFor("file-attachment-docs");
-  expect(app.value("composer")).toBe("Check ");
+  expect(composerValue(app)).toBe("Check ");
   await app.press("Send");
   const submitted = backend.calls.find(c => c.action === "submit_user_message")?.request as Record<string, unknown>;
   expect(submitted?.text).toBe("Check #dir:docs");
@@ -692,12 +692,12 @@ test("primary, split, and BTW composers paste text via controlled selection inse
   // Primary composer: type + consecutive pastes + CRLF normalization.
   await app.type("composer", "hello ");
   await app.paste("composer", { text: "world" });
-  await app.waitUntil(() => app.value("composer") === "hello world");
+  await app.waitUntil(() => composerValue(app) === "hello world");
   await app.paste("composer", { text: "!" });
-  await app.waitUntil(() => app.value("composer") === "hello world!");
-  await app.clear("composer");
+  await app.waitUntil(() => composerValue(app) === "hello world!");
+  await clearComposer(app);
   await app.paste("composer", { text: "line1\r\nline2" });
-  await app.waitUntil(() => app.value("composer") === "line1\nline2");
+  await app.waitUntil(() => composerValue(app) === "line1\nline2");
 
   // Secondary split composer: type + consecutive pastes.
   await app.press("thread-actions-trigger");
@@ -705,18 +705,18 @@ test("primary, split, and BTW composers paste text via controlled selection inse
   await app.waitFor("id:secondary-session-pane");
   await app.type("secondary-composer", "sec: ");
   await app.paste("secondary-composer", { text: "alpha" });
-  await app.waitUntil(() => app.value("secondary-composer") === "sec: alpha");
+  await app.waitUntil(() => composerValue(app, "secondary-composer") === "sec: alpha");
   await app.paste("secondary-composer", { text: " beta" });
-  await app.waitUntil(() => app.value("secondary-composer") === "sec: alpha beta");
+  await app.waitUntil(() => composerValue(app, "secondary-composer") === "sec: alpha beta");
 
   // BTW composer: open via /btw and paste text.
-  await app.clear("composer");
+  await clearComposer(app);
   await app.type("composer", "/btw");
   await app.press("Send");
   await app.waitFor("side-question-sheet");
   await app.type("side-question-input", "btw: ");
   await app.paste("side-question-input", { text: "note" });
-  await app.waitUntil(() => app.value("side-question-input") === "btw: note");
+  await app.waitUntil(() => composerValue(app, "side-question-input") === "btw: note");
 });
 
 test("dragging AuxPane header from bottom docks to left or right accurately and preserves bottom zone on diagonal drags", async () => {

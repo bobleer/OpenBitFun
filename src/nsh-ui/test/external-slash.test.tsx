@@ -1,5 +1,5 @@
 import { expect, open, test } from "nsh/test";
-import { createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession } from "./support";
+import { composerValue, createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession } from "./support";
 
 const desktop = { width: 1440, height: 900, platform: "macos" as const };
 const source = { providerId: "fixture", sourceId: "fixture-commands" };
@@ -123,7 +123,7 @@ test("a shell review is explicit and a changed plan requires another confirmatio
   await app.type("composer", "/ins");
   await app.waitFor("label:slash-external-fixture:inspect");
   await app.press("label:slash-external-fixture:inspect");
-  expect(app.value("composer")).toBe("/inspect ");
+  expect(composerValue(app)).toBe("/inspect ");
   expect(requests.some(call => call.action === "expand_external_prompt_command_command")).toBe(false);
   await app.type("composer", "report");
   await app.submit("composer");
@@ -229,7 +229,7 @@ test("the split composer offers the same sources and sends only to its own sessi
   });
   expect(requests.some(call => call.action === "expand_external_prompt_command_command")).toBe(true);
   expect(backend.actions()).not.toContain("execute_session_command");
-  expect(app.value("composer")).toBe("Keep this draft");
+  expect(composerValue(app)).toBe("Keep this draft");
 });
 
 test("both slash menus follow keyboard focus and keep their drafts independent", async () => {
@@ -246,15 +246,15 @@ test("both slash menus follow keyboard focus and keep their drafts independent",
   await app.waitFor("label:secondary-slash-external-fixture:inspect");
   expect(app.shows("slash-command-reload")).toBe(false);
   await app.press("label:secondary-slash-external-fixture:inspect");
-  expect(app.value("secondary-composer")).toBe("/inspect ");
-  expect(app.value("composer")).toBe("/rel");
+  expect(composerValue(app, "secondary-composer")).toBe("/inspect ");
+  expect(composerValue(app)).toBe("/rel");
   await app.type("secondary-composer", "split");
   await app.submit("secondary-composer");
   await app.waitUntil(() => backend.actions().includes("submit_user_message"));
   expect(backend.calls.find(call => call.action === "submit_user_message")?.request).toMatchObject({
     sessionId: "session-2", text: "Expanded split", displayText: "/inspect split",
   });
-  expect(app.value("composer")).toBe("/rel");
+  expect(composerValue(app)).toBe("/rel");
 });
 
 test("a split browser controller expands and sends on the right pane's device", async () => {
@@ -285,7 +285,7 @@ test("a split browser controller expands and sends on the right pane's device", 
   expect(host.fleetCalls.find(call => call.command === "submit_user_message")?.args.request).toMatchObject({
     sessionId: "s-b1", text: "Expanded fleet", displayText: "/inspect fleet",
   });
-  expect(app.value("composer")).toBe("Entry draft");
+  expect(composerValue(app)).toBe("Entry draft");
   expect(host.pageHostCalls).toHaveLength(0);
 });
 
@@ -307,5 +307,5 @@ test("a fresh external Agent starts a right-pane turn without clearing the other
     originalUserInput: "/specialist split", execution,
   });
   expect(backend.actions()).not.toContain("submit_user_message");
-  expect(app.value("composer")).toBe("Other draft");
+  expect(composerValue(app)).toBe("Other draft");
 });

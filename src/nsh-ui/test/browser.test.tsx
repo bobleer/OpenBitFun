@@ -7,7 +7,7 @@
 // none.
 
 import { expect, open, test } from "nsh/test";
-import { createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession, openToolScene } from "./support";
+import { composerValue, createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession, openToolScene } from "./support";
 
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
 const PHONE = { width: 375, height: 812, platform: "macos" as const };
@@ -347,8 +347,8 @@ test("the element picker puts the clicked element into the composer as a referen
   await app.waitUntil(() =>
     wire.fake.some(item => item.action === "evaluate" && String(item.script).includes("__openbitfunPicker")),
   );
-  await app.waitUntil(() => (app.value("composer") ?? "").includes("#element"));
-  expect(app.value("composer")).toBe("#element `main > button.primary` “Sign in” (https://openbitfun.com/) ");
+  await app.waitUntil(() => (composerValue(app) ?? "").includes("#element"));
+  expect(composerValue(app)).toBe("#element `main > button.primary` “Sign in” (https://openbitfun.com/) ");
   expect(app.shows("browser-picking")).toBe(false);
   // Nothing is sent: the reference waits in the composer.
   expect(wire.invokes.some(call => call.command === "submit_user_message")).toBe(false);
