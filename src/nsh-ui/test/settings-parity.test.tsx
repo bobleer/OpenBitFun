@@ -51,6 +51,8 @@ const MAC_PERMISSIONS = {
         detail: "Needed to click and type for you.",
       },
       { kind: "screen_recording", state: "granted", requestable: false, settings_url: null, detail: "Screenshots." },
+      { kind: "input_posting", state: "session_required", requestable: true, settings_url: null },
+      { kind: "input_monitoring", state: "required", requestable: false, settings_url: "test:settings" },
     ],
   },
 };
@@ -59,6 +61,7 @@ const MAC_PERMISSIONS = {
 async function openFleetSettings(backend = createBackend()) {
   const base = backend.handlers["openbitfun.invoke"];
   const sent: Array<{ action: string; target: string | null; request: unknown }> = [];
+  let accessibilityGranted = false;
   let imported: unknown = null;
   // eslint-disable-next-line prefer-const
   let host: ReturnType<typeof fleetObpHost>;
@@ -73,7 +76,15 @@ async function openFleetSettings(backend = createBackend()) {
         if (target === "dev-b") {
           return { ok: false, error: `${action} is not available on this host: no browser or OS automation` };
         }
-        return { ok: true, value: action === "computer_use_get_status" ? MAC_PERMISSIONS : null };
+        if (action === "computer_use_request_permission" && (request as { kind: string }).kind === "accessibility") {
+          accessibilityGranted = true;
+        }
+        if (action !== "computer_use_get_status") return { ok: true, value: null };
+        return { ok: true, value: { ...MAC_PERMISSIONS, accessibilityGranted, permissions: {
+          ...MAC_PERMISSIONS.permissions,
+          permissions: MAC_PERMISSIONS.permissions.permissions.map(row => row.kind === "accessibility" && accessibilityGranted
+            ? { ...row, state: "granted", requestable: false } : row),
+        } } };
       case "export_config":
         sent.push({ action, target, request });
         return {
@@ -204,10 +215,20 @@ test("desktop control lists the device's own permissions and asks for one there;
   await app.press("nav-settings-page-desktop-control");
   await app.waitFor("Desktop control permissions");
   await app.waitFor("computer-use-accessibility");
-  expect(app.texts()).toContain("Needs your permission");
+  const pending = "Permission required";
+  await app.waitFor(`id:computer-use-request-accessibility >> text:${pending}`);
+  expect(app.texts().filter(text => text === pending)).toHaveLength(2);
+  expect(app.shows("id:computer-use-request-input_posting >> text:Session permission required")).toBe(true);
+  expect(app.shows("id:computer-use-request-input_monitoring")).toBe(false);
+  expect(app.shows("id:computer-use-input_monitoring >> text:Permission required")).toBe(true);
+  expect(app.shows("id:computer-use-open-input_monitoring")).toBe(true);
   expect(app.texts()).toContain("Allowed");
   // A granted permission offers nothing to do.
   expect(app.shows("computer-use-request-screen_recording")).toBe(false);
+
+  await app.press("computer-use-open-accessibility");
+  await app.waitUntil(() => sent.some(call => call.action === "computer_use_open_system_settings"));
+  expect(sent.find(call => call.action === "computer_use_open_system_settings")?.request).toEqual({ pane: "accessibility" });
 
   await app.press("computer-use-request-accessibility");
   await app.waitUntil(() => sent.some(call => call.action === "computer_use_request_permission"));
@@ -215,9 +236,8 @@ test("desktop control lists the device's own permissions and asks for one there;
     target: "dev-a",
     request: { kind: "accessibility" },
   });
-  await app.press("computer-use-open-accessibility");
-  await app.waitUntil(() => sent.some(call => call.action === "computer_use_open_system_settings"));
-  expect(sent.find(call => call.action === "computer_use_open_system_settings")?.request).toEqual({ pane: "accessibility" });
+  await app.waitFor("id:computer-use-accessibility >> text:Allowed");
+  expect(app.shows("id:computer-use-request-accessibility")).toBe(false);
 
   await app.press("settings-scope-chip");
   await app.press("settings-scope-device-dev-b");

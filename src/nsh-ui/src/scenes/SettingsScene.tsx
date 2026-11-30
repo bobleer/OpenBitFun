@@ -10493,18 +10493,21 @@ function ComputerPermissionRowView(props: { row: () => ComputerPermissionRow; fi
     <SettingsRow label={label()} description={props.row().detail} first={props.first()}>
       <View
         style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm, marginLeft: "auto" }}
-        accessibilityLabel={`computer-use-${props.row().kind}`}
+        testID={`computer-use-${props.row().kind}`}
       >
-        <Text style={textStyle("caption", { color: needsAction() ? stateColor("needs_you") : palette().textMuted })}>
-          {stateWord()}
-        </Text>
-        <If when={needsAction() && props.row().requestable}>
+        <If when={needsAction() && props.row().requestable} else={
+          <Text style={textStyle("caption", { color: needsAction() ? stateColor("needs_you") : palette().textMuted })}>
+            {stateWord()}
+          </Text>
+        }>
           <Button
-            label={tr("computerUse.request")}
-            variant="secondary"
+            label={stateWord()}
+            tooltip={tr("computerUse.request", { permission: label() })}
+            variant="outline"
             size="sm"
             loading={computerUseBusy() === props.row().kind}
-            accessibilityLabel={`computer-use-request-${props.row().kind}`}
+            testID={`computer-use-request-${props.row().kind}`}
+            accessibilityLabel={`${stateWord()} · ${tr("computerUse.request", { permission: label() })}`}
             onPress={() => void requestComputerPermission(props.row().kind)}
           />
         </If>
@@ -10513,7 +10516,8 @@ function ComputerPermissionRowView(props: { row: () => ComputerPermissionRow; fi
             label={tr("computerUse.openSettings")}
             variant="ghost"
             size="sm"
-            accessibilityLabel={`computer-use-open-${props.row().kind}`}
+            testID={`computer-use-open-${props.row().kind}`}
+            accessibilityLabel={`${tr("computerUse.openSettings")} · ${label()}`}
             onPress={() => void openComputerUseSettings(props.row().kind)}
           />
         </If>
