@@ -443,10 +443,7 @@ export function modelTextForSession(sessionId: string | null, deviceId?: string)
   const owner = modelCatalogTarget(id, sessionDevice);
   const device = fleetModelGroups()?.find(group => group.deviceId === owner.deviceId);
   const choice = device?.models.find(model => model.modelId === owner.modelId);
-  if (device && choice) {
-    const text = fleetModelText(choice);
-    return owner.deviceId === sessionDevice ? text : { label: `${text.label} · ${device.name}`, detail: text.detail };
-  }
+  if (device && choice) return fleetModelText(choice);
   const match = findOption(id);
   if (match) return { label: match.label, detail: match.detail };
   return { label: id, detail: "" };
@@ -468,7 +465,7 @@ const activeModelText = computed<{ label: string; detail: string }>(() =>
   modelTextForSession(activeSessionId(), activeSessionDevice()),
 );
 
-/** The session's model as the composer badge names it: the model, and the device for another device's. */
+/** The session's model name as the composer badge displays it. */
 export const activeModelLabel = computed<string>(() => activeModelText().label);
 
 /** The secondary text of the session's model (its provider), for the badge's tooltip. */

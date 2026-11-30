@@ -7794,10 +7794,7 @@ function ModelReasoningCapsule(props: {
       const override = sideQuestionModelOverride();
       if (override) {
         const remote = fleetChoiceOf(override);
-        if (remote) {
-          const text = fleetModelText(remote.choice);
-          return remote.device.isThisDevice ? text.label : `${text.label} · ${remote.device.name}`;
-        }
+        if (remote) return fleetModelText(remote.choice).label;
         const match = chatModels().find(option => option.id === override || option.modelName === override);
         if (match) return match.label;
         return override;

@@ -2,12 +2,11 @@
 // draws `fleet_models` as the entry projects it (the device that runs the
 // session first, one header per device with its state, rows that cannot be
 // picked disabled), picking another device's model stores its qualified
-// reference, the chip names the model and its device, a session on another
-// device asks for the catalog relative to that device, and an entry without
+// reference, the chip names only the model, a session on another device
+// asks for the catalog relative to that device, and an entry without
 // the command keeps the local list exactly as before.
 
 import { expect, open, test } from "nsh/test";
-import { space } from "../src/theme";
 import { createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession, type BackendOptions } from "./support";
 
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
@@ -110,8 +109,9 @@ test("the picker groups every device's models in the entry's order and stores an
   const update = host.fleetCalls.filter(call => call.command === "update_session_model").pop()!;
   expect(update.target).toBe("dev-a");
   expect((update.args.request as { modelName?: string }).modelName).toBe("fleet:dev-b/big");
-  // The chip names the model and the device it lives on.
-  await app.waitFor("label:bot-capsule-trigger >> text:Big model · linux-box");
+  // The chip names only the model; the picker's device group still identifies its owner.
+  await app.waitFor("label:bot-capsule-trigger >> text:Big model");
+  expect(app.shows("label:bot-capsule-trigger >> text:Big model · linux-box")).toBe(false);
 });
 
 test("a session on another device reads the catalog relative to that device", async () => {
@@ -159,7 +159,7 @@ test("setting context length for a cross-device fleet model writes to the sessio
   await openSession(app, "Fix flaky test");
   await app.press("bot-capsule-trigger");
   await app.press("label:model-option-fleet:dev-b/big");
-  await app.waitFor("label:bot-capsule-trigger >> text:Big model · linux-box");
+  await app.waitFor("label:bot-capsule-trigger >> text:Big model");
   await app.waitFor("id:model-config-side-panel");
   await app.press("context-option-500000");
   await app.waitUntil(() =>
@@ -307,16 +307,12 @@ test("rows show the host's label and provider, and two models that read the same
   expect(app.shows("label:model-option-m1 >> text:OpenAI")).toBe(false);
   await app.press("label:model-option-fleet:dev-b/big");
   await app.waitUntil(() => host.fleetCalls.some(call => call.command === "update_session_model"));
-  // Model and device share one line in the composer even if the device name contains a line break.
-  const name = "label:bot-capsule-trigger >> text:gemini-4-neon · Build WORKSTATION123456789";
+  // The composer keeps only the model name even when the device name contains a line break.
+  const name = "label:bot-capsule-trigger >> text:gemini-4-neon";
   await app.waitFor(name);
-  const label = app.layout(name)!;
-  const meta = app.layout("label:bot-capsule-trigger >> text:High · 300K")!;
-  expect(meta.x - (label.x + label.width)).toBe(space.chip);
+  expect(app.shows("label:bot-capsule-trigger >> text:gemini-4-neon · Build WORKSTATION123456789")).toBe(false);
   await app.press("label:model-option-m1");
-  const shortName = "label:bot-capsule-trigger >> text:gpt-5";
-  await app.waitFor(shortName);
-  expect(app.layout(shortName)!.width).toBeLessThan(label.width);
+  await app.waitFor("label:bot-capsule-trigger >> text:gpt-5");
 });
 
 test("model picker supports search, hover/click reasoning (default high) & context length presets + custom", async () => {
