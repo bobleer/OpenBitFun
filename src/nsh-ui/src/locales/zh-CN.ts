@@ -1840,6 +1840,8 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "settings.models.reading": "正在读取模型列表…",
   "settings.models.empty": "尚未配置任何模型，请先添加一个模型以开始对话。",
   "settings.models.discoverHint": "快速配置：选择服务商后将自动填充接口地址与协议。",
+  "settings.models.moreProviders": "更多供应商",
+  "settings.models.fewerProviders": "收起",
   "settings.models.providerFormat": "接口协议",
   "settings.models.baseUrl": "基础 URL",
   "settings.models.baseUrlHint": "在 URL 末尾添加 # 可按原样请求，不自动拼接接口路径。",

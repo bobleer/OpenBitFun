@@ -1840,6 +1840,8 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "settings.models.reading": "正在讀取模型清單…",
   "settings.models.empty": "尚未設定任何模型，請先新增一個模型以開始對話。",
   "settings.models.discoverHint": "快速設定：選取供應商後將自動填入介面位址與協定。",
+  "settings.models.moreProviders": "更多供應商",
+  "settings.models.fewerProviders": "收合",
   "settings.models.providerFormat": "介面協定",
   "settings.models.baseUrl": "基礎 URL",
   "settings.models.baseUrlHint": "於 URL 結尾加上 # 可按原樣請求，不自動附加路徑。",

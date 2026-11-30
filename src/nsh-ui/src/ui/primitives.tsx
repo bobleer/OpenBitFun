@@ -253,6 +253,7 @@ export interface ButtonProps {
   leadingIcon?: IconName;
   trailingIcon?: IconName;
   loading?: boolean;
+  expanded?: boolean;
   disabled?: boolean;
   tooltip?: string | JSX.Element;
   accessibilityLabel?: string;
@@ -377,6 +378,7 @@ export function Button(props: ButtonProps) {
       accessibilityState={{
         disabled: Boolean(props.disabled || props.loading),
         busy: Boolean(props.loading),
+        expanded: props.expanded,
       }}
       onPress={() => {
         if (!props.disabled && !props.loading) props.onPress();
