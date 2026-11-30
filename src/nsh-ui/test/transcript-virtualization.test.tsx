@@ -83,3 +83,93 @@ test("an open group of 120 steps mounts only the rows near the viewport, also af
   await app.press("Latest");
   await app.waitFor("Answer 6");
 });
+
+test("expanding and collapsing a folded group at the bottom keeps its header and upper text anchored", async () => {
+  const turns = Array.from({ length: 12 }, (_, idx) => {
+    const n = idx + 1;
+    const isTarget = n === 11;
+    return {
+      turnId: `anchor-${n}`,
+      userMessage: { id: `anchor-u-${n}`, content: `Prompt line ${n} with enough text to fill the transcript vertically.` },
+      status: "completed",
+      modelRounds: [
+        {
+          id: `anchor-r-${n}`,
+          thinkingItems: isTarget
+            ? [{ id: "anchor-think-11", content: "Detailed reasoning ".repeat(24), orderIndex: 1 }]
+            : [],
+          toolItems: isTarget
+            ? [
+                {
+                  id: "anchor-tool-11",
+                  toolName: "ExecCommand",
+                  orderIndex: 2,
+                  toolCall: { id: "anchor-tool-11", input: { cmd: "du -sh target" } },
+                  toolResult: { success: true, result: { output: "46G target", exit_code: 0 } },
+                },
+              ]
+            : [],
+          textItems: [
+            {
+              id: `anchor-text-${n}`,
+              content: `Reply ${n}: summary paragraph for scroll anchoring verification.
+
+Second paragraph for turn ${n}.`,
+              orderIndex: 10,
+            },
+          ],
+        },
+      ],
+    };
+  });
+  const backend = createBackend({
+    sessions: [
+      { sessionId: "session-anchor", sessionName: "Anchor check", lastUpdated: 1763100000000, messageCount: 24, turnCount: turns.length, agentType: "Standard" } as never,
+    ],
+  });
+  const base = backend.handlers["openbitfun.invoke"];
+  backend.handlers["openbitfun.invoke"] = (data: unknown) => {
+    const args = (data ?? {}) as { action?: string; request?: Record<string, unknown> };
+    if (args.action === "load_session_turns" && args.request?.session_id === "session-anchor") {
+      return { ok: true, value: turns, transport: "dev" };
+    }
+    return base(data);
+  };
+
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "Anchor check");
+  await app.waitFor("Reply 12: summary paragraph for scroll anchoring verification.");
+  const groupSel = "label:explore-group-explore:tool:anchor-tool-11";
+  await app.waitFor(groupSel);
+
+  const beforeGroup = app.layout(groupSel);
+  const beforeAbove = app.layout("text:Prompt line 11 with enough text to fill the transcript vertically.");
+  expect(beforeGroup).not.toBeNull();
+  expect(beforeAbove).not.toBeNull();
+
+  await app.press(groupSel);
+  await app.waitFor("du -sh target");
+  const afterExpandGroup = app.layout(groupSel);
+  const afterExpandAbove = app.layout("text:Prompt line 11 with enough text to fill the transcript vertically.");
+  expect(afterExpandGroup).not.toBeNull();
+  expect(afterExpandAbove).not.toBeNull();
+  expect(Math.abs(afterExpandGroup!.y - beforeGroup!.y)).toBeLessThanOrEqual(1);
+  expect(Math.abs(afterExpandAbove!.y - beforeAbove!.y)).toBeLessThanOrEqual(1);
+
+  // Expanding a nested ThinkingBlock inside the opened group also keeps the group header anchored.
+  await app.waitFor("Thinking");
+  await app.press("Thinking");
+  await app.waitUntil(() => app.texts().some(text => text.includes("Detailed reasoning")));
+  const afterExpandThinking = app.layout(groupSel);
+  expect(afterExpandThinking).not.toBeNull();
+  expect(Math.abs(afterExpandThinking!.y - beforeGroup!.y)).toBeLessThanOrEqual(1);
+
+  await app.press(groupSel);
+  await app.waitUntil(() => !app.shows("du -sh target"));
+  const afterCollapseGroup = app.layout(groupSel);
+  const afterCollapseAbove = app.layout("text:Prompt line 11 with enough text to fill the transcript vertically.");
+  expect(afterCollapseGroup).not.toBeNull();
+  expect(afterCollapseAbove).not.toBeNull();
+  expect(Math.abs(afterCollapseGroup!.y - beforeGroup!.y)).toBeLessThanOrEqual(1);
+  expect(Math.abs(afterCollapseAbove!.y - beforeAbove!.y)).toBeLessThanOrEqual(1);
+});
