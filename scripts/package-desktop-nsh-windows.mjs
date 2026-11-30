@@ -99,5 +99,5 @@ if (process.platform === "win32") {
 }
 console.log(`packaged ${app}\narchive ${archive}`);
 if (!options.skipBuild) {
-  runDesktopTargetGc({ profile: options.profileDir, target: options.target });
+  runDesktopTargetGc({ profile: options.profileDir, target: options.target, productEnv });
 }
