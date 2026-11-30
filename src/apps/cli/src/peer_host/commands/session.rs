@@ -1006,6 +1006,10 @@ pub(crate) async fn create_session(state: &PeerHostState, args: &Value) -> Resul
         .filter(|s| !s.is_empty())
         .or_else(|| optional_string(request, "modelName"));
 
+    let mut metadata = serde_json::Map::new();
+    if let Some(preference) = request.get("reuseBlank").filter(|value| !value.is_null()) {
+        metadata.insert("reuseBlank".into(), preference.clone());
+    }
     let create_request = AgentSessionCreateRequest {
         session_name,
         agent_type,
@@ -1017,7 +1021,7 @@ pub(crate) async fn create_session(state: &PeerHostState, args: &Value) -> Resul
         remote_connection_id,
         remote_ssh_host,
         model_id,
-        metadata: serde_json::Map::new(),
+        metadata,
     };
     let session = match session_id {
         Some(session_id) => {
@@ -1036,13 +1040,18 @@ pub(crate) async fn create_session(state: &PeerHostState, args: &Value) -> Resul
         "agentType": session.agent_type,
         "modelId": session.model_id,
     });
+    if session.reused {
+        response["reused"] = Value::Bool(true);
+    }
     if let Some(id) = session.workspace_id {
         response["workspaceId"] = Value::String(id);
     }
     if let Some(path) = session.workspace_path {
         response["workspacePath"] = Value::String(path);
     }
-    crate::fleet_host::refresh_local_now().await;
+    if !session.reused {
+        crate::fleet_host::refresh_local_now().await;
+    }
     Ok(response)
 }
 

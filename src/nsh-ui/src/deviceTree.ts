@@ -6,8 +6,9 @@
 // state is the extra session pages a workspace was asked to show ("Show more").
 
 import { batch, computed, signal } from "nsh";
-import { listSessions, type SessionSummary } from "./api";
+import { getSessionModeCatalog, listSessions, type SessionSummary } from "./api";
 import { fleetActive } from "./bridge";
+import { sessionsWithDrafts } from "./composerDraftStore";
 import { localDeviceId } from "./devicePrefsStore";
 import { fleetDevices } from "./fleetStore";
 import type { FleetDevice, FleetRouteKind } from "./fleetTypes";
@@ -15,7 +16,7 @@ import { tr } from "./i18n";
 import { resolveDefaultAgentMode } from "./agentModeStore";
 import { reuseRows, sameRecord } from "./rowReuse";
 import { isSessionAcknowledged, statusOfSession } from "./sessionStatusStore";
-import { createSecondarySession, selectSecondarySession } from "./splitSessionStore";
+import { createSecondarySession, secondaryPendingTurnState, selectSecondarySession } from "./splitSessionStore";
 import { remoteWorkspaceAliasOf } from "./sshRemoteStore";
 import {
   activeSessionDevice,
@@ -23,12 +24,15 @@ import {
   activeWorkspaceId,
   collapsedWorkspaces,
   createSessionInWorkspace,
+  deviceContext,
   focusPane,
+  pendingTurnState,
   focusedPane,
   isSessionArchived,
   navigateScene,
   secondarySessionDevice,
   secondarySessionId,
+  runStep,
   selectSession,
   selectWorkspace,
   sessionLastActivityMs,
@@ -368,7 +372,11 @@ export function openSessionRow(sessionId: string, deviceId: string, workspaceId:
 }
 
 /** Starts a session in a workspace of the tree (in the focused pane while the split view is open). */
-export async function newSessionHere(workspaceId: string, deviceId: string): Promise<void> {
+export async function newSessionHere(
+  workspaceId: string,
+  deviceId: string,
+  options?: { reuseBlank?: boolean },
+): Promise<void> {
   const branchDeviceId = fleetActive() ? deviceId : (deviceId || localDeviceId() || "");
   const branchKey = `${branchDeviceId}/${workspaceId}`;
   if (collapsedWorkspaces()[branchKey] === true) {
@@ -378,10 +386,35 @@ export async function newSessionHere(workspaceId: string, deviceId: string): Pro
       return next;
     });
   }
-  if (splitPaneOpen() && focusedPane() === 1) {
-    const defaultMode = await resolveDefaultAgentMode(workspaceId);
-    await createSecondarySession(workspaceId, fleetActive() ? deviceId : null, defaultMode ?? undefined);
-    navigateScene("sessions");
+  const device = fleetActive() ? deviceId : "";
+  const secondary = splitPaneOpen() && focusedPane() === 1;
+  // Keep a draft or a just-submitted prompt, and the session in the opposite
+  // pane, out of the host's candidates. Only send IDs belonging to this device.
+  const preference = () => {
+    if (!options?.reuseBlank) return undefined;
+    const excluded = new Set(sessionsWithDrafts(device));
+    const otherId = secondary ? activeSessionId() : secondarySessionId();
+    const otherDevice = secondary ? activeSessionDevice() : secondarySessionDevice();
+    if (splitPaneOpen() && otherId && otherDevice === device) excluded.add(otherId);
+    for (const pending of [pendingTurnState(), secondaryPendingTurnState()]) {
+      if (pending && pending.sessionKey === `${device}/${pending.sessionId}`) excluded.add(pending.sessionId);
+    }
+    const current = secondary ? secondarySessionId() : activeSessionId();
+    const currentDevice = secondary ? secondarySessionDevice() : activeSessionDevice();
+    return {
+      ...(current && currentDevice === device ? { preferredSessionId: current } : {}),
+      excludedSessionIds: [...excluded],
+    };
+  };
+  if (secondary) {
+    await runStep(async () => {
+      const sameWorkspace = activeWorkspaceId() === workspaceId && (!fleetActive() || deviceContext() === device);
+      const defaultMode = sameWorkspace
+        ? await resolveDefaultAgentMode(workspaceId)
+        : (await getSessionModeCatalog({ workspaceId }, device ? { target: device } : undefined)).defaultModeId;
+      await createSecondarySession(workspaceId, device, defaultMode ?? undefined, preference());
+      navigateScene("sessions");
+    });
     return;
   }
   selectWorkspace(workspaceId, {
@@ -393,7 +426,8 @@ export async function newSessionHere(workspaceId: string, deviceId: string): Pro
   // workspaces) arrives with its mode catalogue, so that is read first when
   // not already cached for the active workspace.
   const defaultMode = await resolveDefaultAgentMode(workspaceId);
-  await createSessionInWorkspace(tr("nav.newSession"), defaultMode ?? undefined);
+  if (activeWorkspaceId() !== workspaceId || (fleetActive() && deviceContext() !== device)) return;
+  await createSessionInWorkspace(tr("nav.newSession"), defaultMode ?? undefined, preference());
   navigateScene("sessions");
 }
 

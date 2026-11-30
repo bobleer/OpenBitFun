@@ -2953,6 +2953,16 @@ impl SessionManager {
         Ok(session)
     }
 
+    /// Check live facts that may be ahead of the persisted workspace index.
+    pub(crate) fn resident_allows_blank_reuse(&self, session_id: &str, agent_type: &str) -> bool {
+        self.sessions.get(session_id).is_none_or(|session| {
+            matches!(session.state, SessionState::Idle)
+                && session.dialog_turn_ids.is_empty()
+                && session.last_submitted_agent_type.is_none()
+                && session.agent_type == agent_type
+        })
+    }
+
     /// Read only the execution fact; navigation must not clone Session content.
     pub fn get_session_state(&self, session_id: &str) -> Option<SessionState> {
         self.sessions
