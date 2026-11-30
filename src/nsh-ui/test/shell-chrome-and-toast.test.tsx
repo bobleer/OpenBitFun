@@ -6,6 +6,43 @@ import { createBackend, fleetDeviceRow, fleetObpHost, openSession } from "./supp
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
 const PHONE = { width: 375, height: 812, platform: "macos" as const };
 
+for (const setting of [
+  { page: "permissions", control: "permission-mode-control",
+    notice: "Permission mode selector disabled in the composer.",
+    nextNotice: "Permission mode selector enabled in the composer." },
+  { page: "input", control: "mid-turn-policy-immediate",
+    notice: "Saved Steer now", nextControl: "mid-turn-policy-queue", nextNotice: "Saved Queue" },
+]) {
+  test(`settings ${setting.page} notifications do not replay when reopening the page`, async () => {
+    const backend = createBackend();
+    const app = await open("../App.tsx", { ...DESKTOP, clock: {}, host: { handlers: backend.handlers } });
+    await app.press("Settings");
+    await app.press(`nav-settings-page-${setting.page}`);
+    await app.waitFor(setting.control);
+    await app.press(setting.control);
+    await app.waitFor(`text:${setting.notice}`);
+    const writes = backend.settingsWrites.length;
+
+    // Leave before the toast expires, then reopen without making another edit.
+    await openSession(app, "NSH skeleton");
+    await app.waitFor("composer");
+    await app.press("Settings");
+    await app.press(`nav-settings-page-${setting.page}`);
+    await app.waitFor(setting.control);
+    expect(app.shows(`text:${setting.notice}`)).toBe(false);
+    expect(backend.settingsWrites.length).toBe(writes);
+
+    // A new edit still notifies, and switching settings pages also consumes it.
+    await app.press(setting.nextControl ?? setting.control);
+    await app.waitFor(`text:${setting.nextNotice}`);
+    await app.press("nav-settings-page-general");
+    await app.waitFor("auto-update");
+    await app.press(`nav-settings-page-${setting.page}`);
+    await app.waitFor(setting.control);
+    expect(app.shows(`text:${setting.nextNotice}`)).toBe(false);
+  });
+}
+
 test("ToastHost appears at the bottom-left on desktop and auto-dismisses after 6s", async () => {
   const app = await open("./fixtures/toastFixture.tsx", { ...DESKTOP, clock: {} });
 
