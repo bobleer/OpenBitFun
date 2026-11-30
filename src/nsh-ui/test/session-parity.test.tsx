@@ -247,17 +247,11 @@ test("background commands show their output, take input and can be interrupted",
   });
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
   await openSession(app, "NSH skeleton");
-  await app.waitFor("background-commands-strip");
+  const button = "id:session-header >> id:background-commands-button";
+  await app.waitFor(button);
   expect(sent.list_background_command_activities?.[0]).toEqual({ agentSessionId: "session-1" });
-  expect(app.texts()).toContain("1 command running");
-  const stripBox = app.layout("background-commands-strip");
-  const composerBox = app.layout("id:chat-composer-surface");
-  expect(stripBox).not.toBeNull();
-  expect(composerBox).not.toBeNull();
-  expect(stripBox!.x).toBe(composerBox!.x);
-  expect(stripBox!.width).toBe(composerBox!.width);
-
-  await app.press("background-commands-strip");
+  expect(app.shows("id:session-header >> label:1 command running")).toBe(true);
+  await app.press(button);
   await app.press("background-command-7");
   await app.waitFor("background-output-text");
   expect(sent.read_background_command_output?.[0]).toEqual({ execSessionId: 7, remote: false, cursor: null });
@@ -272,6 +266,40 @@ test("background commands show their output, take input and can be interrupted",
   await app.waitUntil(() => (sent.control_background_command ?? []).length === 1);
   expect(sent.control_background_command?.[0]).toEqual({ execSessionId: 7, action: "interrupt", remote: false });
 });
+
+for (const width of [1440, 375]) {
+  test(`background commands keep the conversation in place at width ${width}`, async () => {
+    const backend = createBackend();
+    let runningCount = 0;
+    withCommands(backend, {
+      list_background_command_activities: () => ({
+        activities: Array.from({ length: runningCount }, (_, index) => ({
+          execSessionId: index + 1, command: "pnpm test", status: "running",
+        })),
+      }),
+    });
+    const app = await open("../App.tsx", { ...DESKTOP, width, host: { handlers: backend.handlers } });
+    await openSession(app, "NSH skeleton");
+    await app.waitFor("Port the session list.");
+    const button = "id:session-header >> id:background-commands-button";
+    const bounds = () => [
+      app.layout("id:session-header"),
+      app.layout("Port the session list."),
+      app.layout("id:primary-session-controls"),
+      app.layout("id:chat-composer-surface"),
+    ];
+    expect(app.shows(button)).toBe(false);
+    const initial = bounds();
+    expect(initial.every(Boolean)).toBe(true);
+    for (const count of [1, 2, 0]) {
+      runningCount = count;
+      await app.host.send("openbitfun.event", { event: "agentic://tool-event", payload: { sessionId: "session-1" } });
+      if (count > 0) await app.waitFor(`${button} >> text:${count}`);
+      else await app.waitFor(button, { state: "gone" });
+      expect(bounds()).toEqual(initial);
+    }
+  });
+}
 
 test("a side question launched from the split keeps that parent across follow-ups", async () => {
   const backend = createBackend();

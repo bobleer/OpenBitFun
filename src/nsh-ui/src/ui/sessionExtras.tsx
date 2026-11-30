@@ -37,7 +37,7 @@ import {
   sideQuestionOpen,
   subscribeSideQuestionEvents,
 } from "../btwStore";
-import type { ToolCallView } from "../format";
+import { formatCount, formatPlural, type ToolCallView } from "../format";
 import {
   clearSessionGoal,
   goalBusy,
@@ -399,53 +399,22 @@ function backgroundStatusWord(command: BackgroundCommand): string {
   return key ? tr(key) : command.status;
 }
 
-/** A 32 row above the composer while the session has commands running, aligned to the composer column. */
-export function BackgroundCommandsStrip(props: {
-  padding?: () => number;
-  width?: () => number;
-} = {}): JSX.Element {
+export function BackgroundCommandsButton(): JSX.Element {
   const running = computed(() => runningBackgroundCommands().length);
+  const description = () => formatPlural(running(), "background.runningOne", "background.runningOther");
   return (
-    <If when={running() > 0}>
-      <View
-        style={{
-          paddingHorizontal: props.padding ? props.padding() : 0,
-          paddingTop: space.chip,
-        }}
-      >
-        <View
-          role="button"
-          accessibilityLabel="background-commands-strip"
-          onPress={() => backgroundListOpen.set(true)}
-          style={{
-            alignSelf: "center",
-            width: "100%",
-            maxWidth: props.width ? props.width() : layout.conversationWidth,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: space.sm,
-            minHeight: compactLayout() ? layout.touchTarget : space.x3l,
-            paddingHorizontal: space.md,
-            borderRadius: radii.md,
-            borderCurve: "continuous",
-            cursor: "pointer",
-            userSelect: "none",
-            ...pressTransition(MOTION_DURATION.fast),
-          }}
-          hoverStyle={{ backgroundColor: palette().panelHover }}
-          activeStyle={tactileActiveStyle(0.985)}
-          focusVisibleStyle={focusRingStyle()}
-        >
-          <Icon name="terminal" size={14} color={palette().textMuted} />
-          <Text style={{ ...textStyle("label", { color: palette().textSecondary }), flex: 1, minWidth: 0 }}>
-            {running() === 1
-              ? tr("background.runningOne")
-              : tr("background.runningOther", { count: running() })}
-          </Text>
-          <Text style={textStyle("caption", { color: palette().textMuted })}>{tr("background.show")}</Text>
-          <Icon name="chevron-right" size={12} color={palette().textMuted} />
-        </View>
-      </View>
+    <If when={Boolean(activeSessionId()) && running() > 0}>
+      <Button
+        testID="background-commands-button"
+        leadingIcon="terminal"
+        label={formatCount(running())}
+        tooltip={description()}
+        accessibilityLabel={description()}
+        variant="secondary"
+        size="sm"
+        style={compactLayout() ? { minWidth: layout.touchTarget, height: layout.touchTarget } : undefined}
+        onPress={() => backgroundListOpen.set(true)}
+      />
     </If>
   );
 }
