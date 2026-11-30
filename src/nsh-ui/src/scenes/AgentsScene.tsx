@@ -105,6 +105,7 @@ import {
   trackStudioWidth,
 } from "../ui/studio";
 import {
+  FloatingNotice,
   ModalDialog,
   SelectDropdown,
   type DropdownMenuItem,
@@ -646,7 +647,7 @@ function AgentBuilderModal() {
             </If>
 
             <If when={builderError() ?? ""}>
-              {err => <InlineBanner tone="danger" message={localizeHostError(err())} />}
+              {err => <FloatingNotice tone="danger" message={localizeHostError(err())} />}
             </If>
 
             {/* Create / Edit Custom Agent — flat, clean fields without nested bordered cards */}
@@ -902,7 +903,7 @@ function AgentBuilderModal() {
       >
         <If when={capability() === "tools"}>
           <View style={{ gap: space.md }}>
-            <If when={builderError()}>{error => <InlineBanner tone="danger" message={localizeHostError(error())} />}</If>
+            <If when={builderError()}>{error => <FloatingNotice tone="danger" message={localizeHostError(error())} />}</If>
             <AgentToolGroups
               tools={builderDraft().tools}
               changes={selectionDraft() ?? undefined}
@@ -1021,12 +1022,9 @@ function ModeSkillsPanel(props: {
     <View style={{ gap: space.md }}>
       <If when={modeSkillsError()}>
         {err => (
-          <View style={{ gap: space.sm, alignItems: "flex-start" }}>
-            <InlineBanner tone="danger" message={localizeHostError(err())} />
-            <If when={!modeSkills().length}>
-              <Button label={tr("common.retry")} variant="secondary" size="sm" pill={false} onPress={() => void loadModeSkills(builderDraft().id)} />
-            </If>
-          </View>
+          <FloatingNotice tone="danger" message={localizeHostError(err())}
+            actionLabel={!modeSkills().length ? tr("common.retry") : undefined}
+            onAction={!modeSkills().length ? () => void loadModeSkills(builderDraft().id) : undefined} />
         )}
       </If>
       <If when={modeSkillsLoading() && !modeSkills().length}>
@@ -1064,12 +1062,9 @@ function ParentSubagentsPanel(props: {
     <View style={{ gap: space.md }}>
       <If when={parentSubagentsError()}>
         {error => (
-          <View style={{ gap: space.sm, alignItems: "flex-start" }}>
-            <InlineBanner tone="danger" message={localizeHostError(error())} />
-            <If when={!parentSubagents().length && !props.changes}>
-              <Button label={tr("common.retry")} variant="secondary" size="sm" pill={false} onPress={() => void loadParentSubagents(builderDraft().id)} />
-            </If>
-          </View>
+          <FloatingNotice tone="danger" message={localizeHostError(error())}
+            actionLabel={!parentSubagents().length && !props.changes ? tr("common.retry") : undefined}
+            onAction={!parentSubagents().length && !props.changes ? () => void loadParentSubagents(builderDraft().id) : undefined} />
         )}
       </If>
       <If when={parentSubagentsLoading() && !parentSubagents().length}>
@@ -1293,27 +1288,23 @@ export function AgentsScene(props: { embedded?: boolean }) {
         </If>
 
         <StudioBody style={props.embedded ? libraryBodyStyle() : undefined}>
-          <If when={isRemoteAgentWorkspace() || Boolean(agentsCatalogError()) || Boolean(agentsNotice())}>
-            <View style={{ gap: space.sm }}>
-              <If when={isRemoteAgentWorkspace()}>
-                <InlineBanner tone="warning" message={tr("agents.remoteUnsupportedBanner")} />
-              </If>
+          <If when={isRemoteAgentWorkspace()}>
+            <InlineBanner tone="warning" message={tr("agents.remoteUnsupportedBanner")} />
+          </If>
 
-              <If when={agentsCatalogError() ?? ""}>
-                {err => <InlineBanner tone="danger" message={localizeHostError(err())} />}
-              </If>
+          <If when={agentsCatalogError() ?? ""}>
+            {err => <FloatingNotice tone="danger" message={localizeHostError(err())} />}
+          </If>
 
-              <If when={agentsNotice() ?? ""}>
-                {notice => (
-                  <InlineBanner
-                    tone="neutral"
-                    icon="check-circle"
-                    message={localizeHostError(notice())}
-                    onDismiss={() => agentsNotice.set(null)}
-                  />
-                )}
-              </If>
-            </View>
+          <If when={agentsNotice() ?? ""}>
+            {notice => (
+              <FloatingNotice
+                tone="neutral"
+                icon="check-circle"
+                message={localizeHostError(notice())}
+                onDismiss={() => agentsNotice.set(null)}
+              />
+            )}
           </If>
 
           <If when={agentsLoading() && allCatalogAgents().length === 0}>

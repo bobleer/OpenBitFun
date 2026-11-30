@@ -1,6 +1,7 @@
 // Run the scene with the usual shell prompts on headless and native test hosts.
 // Native hosts cannot receive the test runner's host.handlers.
 import "../../src/agentEvents";
+import { ToastHost } from "../../src/ui/overlays";
 import { mount } from "nsh";
 import { backendConnection, installBackendConnection } from "../../src/bridge";
 import { TerminalScene } from "../../src/scenes/TerminalScene";
@@ -20,4 +21,4 @@ installBackendConnection({
   },
 });
 activeWorkspaceKey.set({ deviceId: "", workspaceId: "workspace-1" });
-mount(() => <TerminalScene />);
+mount(() => <><TerminalScene /><ToastHost /></>);

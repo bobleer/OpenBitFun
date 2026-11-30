@@ -5,7 +5,7 @@ import { isSkillDisabled, type SkillRecord } from "../skillsCatalogStore";
 import type { UserSkillGroup } from "../skillGroups";
 import { compactLayout, layout, palette, space, textStyle } from "../theme";
 import { ChoiceCheckbox } from "../ui/ChoiceIndicator";
-import { ModalDialog } from "../ui/overlays";
+import { FloatingNotice, ModalDialog } from "../ui/overlays";
 import { Button, InlineBanner, InlineConfirmBar, InputBox, SearchInput } from "../ui/primitives";
 import { InsetGroup } from "../ui/studio";
 import { LibraryModalField, LibraryPresetChip } from "./LibraryChrome";
@@ -174,7 +174,7 @@ export function SkillGroupEditor(props: {
             <If when={!props.catalogComplete}>
               <InlineBanner tone="neutral" message={tr("skills.groups.catalogUnavailable")} />
             </If>
-            <If when={error()}>{message => <InlineBanner tone="warning" message={message()} />}</If>
+            <If when={error()}>{message => <FloatingNotice tone="warning" message={message()} />}</If>
             <If when={visible().length === 0}>
               <Text style={textStyle("caption")}>{tr("skills.groups.noMatchingSkills")}</Text>
             </If>

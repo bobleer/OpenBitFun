@@ -15,7 +15,7 @@ import { canToggleInstalledSkill, directSkillManagementVersion, installedSkills,
 import { activeWorkspace } from "../state";
 import { palette, space, textStyle } from "../theme";
 import { ChoiceCheckbox } from "../ui/ChoiceIndicator";
-import { ModalDialog } from "../ui/overlays";
+import { FloatingNotice, ModalDialog } from "../ui/overlays";
 import { Badge, Button, ConfigRow, ConfigSection, ConfigSectionHeader, InlineBanner, ToggleSwitch } from "../ui/primitives";
 
 interface AssetProps {
@@ -72,10 +72,10 @@ export function ExternalAppSkills(props: AssetProps) {
         <Button label={tr(expanded() ? "common.showLess" : "common.showAll")} size="sm" variant="ghost"
           accessibilityLabel="external-skills-expand" onPress={() => expanded.update(open => !open)} />
       </If>}>
-      <If when={loadError()}>{message => <InlineBanner tone="warning"
+      <If when={loadError()}>{message => <FloatingNotice tone="warning"
         message={localizeHostError(message())} actionLabel={tr("common.retry")} onAction={() => void loadSkillsCatalog(true)} />}
       </If>
-      <If when={notice()}>{message => <InlineBanner tone="neutral" message={localizeHostError(message())} />}</If>
+      <If when={notice()}>{message => <FloatingNotice tone="neutral" message={localizeHostError(message())} />}</If>
       <Each of={diagnostics()}>{item => <InlineBanner tone="warning"
         message={[item().path, localizeHostError(item().message)].filter(Boolean).join(" · ")} />}
       </Each>
@@ -461,7 +461,7 @@ export function ExternalAppHooks(props: AssetProps & {
   }
 
   const noticeBanner = () => <If when={notice()}>{value =>
-    <InlineBanner tone={value().tone} message={value().message} onDismiss={() => notice.set(null)} />}
+    <FloatingNotice tone={value().tone} message={value().message} onDismiss={() => notice.set(null)} />}
   </If>;
   return (
     <ConfigSection title={tr("settings.externalImports.hooks.title")} subtitle={tr("settings.externalImports.hooks.description")} flush
@@ -494,20 +494,12 @@ export function ExternalAppHooks(props: AssetProps & {
               ].filter(Boolean).join(" · ")}>
               <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: space.sm }}>
                 <If when={row().imported}>
-                  {entry => <>
-                    <ToggleSwitch value={entry().enabled} disabled={!canStart()}
-                      accessibilityLabel={`external-hook-enabled-${entry().importId}`}
-                      onChange={enabled => {
-                        const revision = snapshot()?.revision;
-                        if (revision) void mutate(revision, { kind: "set_enabled", importId: entry().importId, enabled });
-                      }} />
-                    <Button label={tr("common.remove")} variant="ghost" size="sm" disabled={!canStart()}
-                      accessibilityLabel={`external-hook-remove-${entry().importId}`}
-                      onPress={() => {
-                        const revision = snapshot()?.revision;
-                        if (revision) { notice.set(null); review.set({ kind: "remove", entry: entry(), revision }); }
-                      }} />
-                  </>}
+                  {entry => <Button label={tr("common.remove")} variant="ghost" size="sm" disabled={!canStart()}
+                    accessibilityLabel={`external-hook-remove-${entry().importId}`}
+                    onPress={() => {
+                      const revision = snapshot()?.revision;
+                      if (revision) { notice.set(null); review.set({ kind: "remove", entry: entry(), revision }); }
+                    }} />}
                 </If>
                 <If when={row().discovered && canPlanHook(row().source) && Boolean(snapshot()?.revision)
                   && (!row().imported || row().imported?.state !== "current")}>
@@ -515,6 +507,14 @@ export function ExternalAppHooks(props: AssetProps & {
                     variant="secondary" size="sm" disabled={!canStart() || !sourceCurrent(row().source)}
                     accessibilityLabel={`external-hook-review-${row().source.key.sourceId}`}
                     onPress={() => void prepare(row().source)} />
+                </If>
+                <If when={row().imported}>
+                  {entry => <ToggleSwitch value={entry().enabled} disabled={!canStart()}
+                    accessibilityLabel={`external-hook-enabled-${entry().importId}`}
+                    onChange={enabled => {
+                      const revision = snapshot()?.revision;
+                      if (revision) void mutate(revision, { kind: "set_enabled", importId: entry().importId, enabled });
+                    }} />}
                 </If>
               </View>
             </ConfigRow>

@@ -11,8 +11,8 @@ import { binaryFileHash, workspaceBinaryHash, writeWorkspaceBinary } from "../wo
 import { activeWorkspace, activeWorkspaceKey } from "../state";
 import { palette, space, textStyle } from "../theme";
 import { PdfDocumentViewer, type PdfCopyBlock, type PdfCopyFactory } from "./PdfDocumentViewer";
-import { DropdownMenu, ModalDialog, pushToast } from "./overlays";
-import { Button, IconButton, InlineBanner, InlineConfirmBar, InputBox, SegmentedTabs } from "./primitives";
+import { FloatingNotice, DropdownMenu, ModalDialog, pushToast } from "./overlays";
+import { Button, IconButton, InlineConfirmBar, InputBox, SegmentedTabs } from "./primitives";
 import { Toolbar } from "./Toolbar";
 import { createSceneWidth } from "./workbenchLayout";
 
@@ -111,12 +111,11 @@ export function PdfReviewWorkspace(props: { path: string; name: string; base64: 
         const action = await localExport.run({
           title: tr("pdfReview.exportCopy"), fileName: outputName, base64, mimeType: "application/pdf",
         });
-        if (!disposed && action !== "cancelled") pushToast(tr("pdfReview.copyExported"), "success");
+        if (!disposed && action === "started") pushToast(tr("pdfReview.copyExported"), "success");
       } else {
         const sha256 = await binaryFileHash(base64);
         await writeWorkspaceBinary({ workspace, path: outputPath, base64, sha256, expectedHash, assertCurrent });
         session.exportedHash = sha256;
-        pushToast(tr("pdfReview.copySaved", { name: outputName }), "success");
       }
     } catch (error) {
       if (disposed || String(error).includes("Error: closed")) return;
@@ -210,7 +209,7 @@ export function PdfReviewWorkspace(props: { path: string; name: string; base64: 
         </Text>
       </If>} />
     <If when={stale()}>
-      <InlineBanner tone="warning" message={tr("pdfReview.layoutChanged")} actionLabel={tr("pdfReview.confirmLayout")}
+      <FloatingNotice tone="warning" message={tr("pdfReview.layoutChanged")} actionLabel={tr("pdfReview.confirmLayout")}
         onAction={editable() ? () => session.confirmLayout(fingerprint()) : undefined} />
     </If>
     <If when={reviewOpen()}>
@@ -241,7 +240,7 @@ export function PdfReviewWorkspace(props: { path: string; name: string; base64: 
         </If>
       </View>
       <If when={blockedCopy() || copyError()}>
-        <InlineBanner tone="warning" message={copyError() || tr(blockedCopy() === "encrypted"
+        <FloatingNotice tone="warning" message={copyError() || tr(blockedCopy() === "encrypted"
           ? "pdfReview.encrypted" : "pdfReview.copyUnavailable")} />
       </If>
       <If when={overwrite()}>
@@ -250,7 +249,7 @@ export function PdfReviewWorkspace(props: { path: string; name: string; base64: 
           onCancel={() => overwrite.set(undefined)} onConfirm={() => void saveCopy("workspace", hash())} />}
       </If>
       <If when={snapshot().conflict}>
-        <InlineBanner tone="warning" message={tr("pdfReview.conflict")} action={<>
+        <FloatingNotice dismissible={false} persistent tone="warning" message={tr("pdfReview.conflict")} action={<>
           <Button size="xs" label={tr("pdfReview.reload")} accessibilityLabel="pdf-review-reload" disabled={resolving()}
             onPress={() => void resolve("reload")} />
           <Button size="xs" label={tr("pdfReview.keep")} accessibilityLabel="pdf-review-keep"
@@ -262,7 +261,7 @@ export function PdfReviewWorkspace(props: { path: string; name: string; base64: 
         </If>
       </If>
       <If when={snapshot().error}>
-        {failure => <InlineBanner tone="warning" message={localizeHostError(failure())}
+        {failure => <FloatingNotice tone="warning" message={localizeHostError(failure())}
           actionLabel={tr("common.retry")} onAction={() => { if (snapshot().conflict) void resolve("reload"); else void session.retry(); }} />}
       </If>
     </If>

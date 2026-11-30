@@ -1,3 +1,4 @@
+import { FloatingNotice } from "../ui/overlays";
 import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
 import { agentToolMetadata, agentToolNames, selectableToolNames, toolCatalogError } from "../agentsCatalogStore";
 import { readUserToolGroups, resolveAgentToolGroups, type AgentToolGroup, type UserToolGroup } from "../agentToolGroups";
@@ -7,7 +8,7 @@ import { localizeHostError, tr } from "../i18n";
 import { skillsCatalogContextKey } from "../skillsCatalogStore";
 import { compactLayout, layout, palette, space, textLineHeight, textSize, textStyle } from "../theme";
 import { ChoiceCheckbox } from "../ui/ChoiceIndicator";
-import { Badge, Button, InlineBanner, SearchInput } from "../ui/primitives";
+import { Badge, Button, SearchInput } from "../ui/primitives";
 import { InsetGroup } from "../ui/studio";
 import { LibraryPresetChip } from "./LibraryChrome";
 import { ToolGroupManager } from "./ToolGroupManager";
@@ -152,9 +153,9 @@ export function AgentToolGroups(props: {
         </View>
       </If>
       <If when={toolCatalogError() ?? ""}>
-        {message => <InlineBanner tone="warning" message={localizeHostError(message())} />}
+        {message => <FloatingNotice tone="warning" message={localizeHostError(message())} />}
       </If>
-      <If when={groupError()}>{message => <InlineBanner tone="warning" message={message()} />}</If>
+      <If when={groupError()}>{message => <FloatingNotice tone="warning" message={message()} />}</If>
       <Each of={visible()} key={row => row.group.id}>
         {row => (
           <ToolGroupCard

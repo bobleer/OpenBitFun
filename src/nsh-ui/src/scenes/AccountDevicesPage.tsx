@@ -52,6 +52,7 @@ import { compactLayout, layout, palette, space, textStyle } from "../theme";
 import { DeviceGlyph, deviceException, stateColor } from "../ui/fleet";
 import type { IconName } from "../ui/icons";
 import {
+  FloatingNotice,
   ModalDialog,
   SelectDropdown,
   pushToast,
@@ -516,7 +517,7 @@ function PageError(props: { owner: "page" | "device" }) {
           : ""
       }
     >
-      {err => <InlineBanner tone="danger" message={localizeHostError(err())} onDismiss={() => connectorError.set("")} />}
+      {err => <FloatingNotice tone="danger" message={localizeHostError(err())} onDismiss={() => connectorError.set("")} />}
     </If>
   );
 }
@@ -679,10 +680,10 @@ function ChannelsSection() {
             onChange={val => telegramToken.set(val)}
           />
           <If when={connectorBannerOwner() === "telegram" && connectorNotice() ? connectorNotice() : ""}>
-            {msg => <InlineBanner tone="success" message={localizeHostError(msg())} />}
+            {msg => <FloatingNotice tone="success" message={localizeHostError(msg())} />}
           </If>
           <If when={connectorBannerOwner() === "telegram" && connectorError() ? connectorError() : ""}>
-            {err => <InlineBanner tone="danger" message={localizeHostError(err())} />}
+            {err => <FloatingNotice tone="danger" message={localizeHostError(err())} />}
           </If>
         </View>
       </ModalDialog>
@@ -743,10 +744,10 @@ function ChannelsSection() {
             onChange={val => feishuAppSecret.set(val)}
           />
           <If when={connectorBannerOwner() === "feishu" && connectorNotice() ? connectorNotice() : ""}>
-            {msg => <InlineBanner tone="success" message={localizeHostError(msg())} />}
+            {msg => <FloatingNotice tone="success" message={localizeHostError(msg())} />}
           </If>
           <If when={connectorBannerOwner() === "feishu" && connectorError() ? connectorError() : ""}>
-            {err => <InlineBanner tone="danger" message={localizeHostError(err())} />}
+            {err => <FloatingNotice tone="danger" message={localizeHostError(err())} />}
           </If>
         </View>
       </ModalDialog>
@@ -909,18 +910,14 @@ function ChannelsSection() {
                   </View>
                 </If>
                 <If when={qr().status === "error" && qr().message}>
-                  <View style={{ width: "100%" }}>
-                    <InlineBanner tone="danger" message={localizeHostError(qr().message)} />
-                  </View>
+                  <FloatingNotice tone="danger" message={localizeHostError(qr().message)} />
                 </If>
               </View>
             )}
           </If>
           <If when={connectorBannerOwner() === "weixin" && connectorError() ? connectorError() : ""}>
             {err => (
-              <View style={{ width: "100%" }}>
-                <InlineBanner tone="danger" message={localizeHostError(err())} />
-              </View>
+              <FloatingNotice tone="danger" message={localizeHostError(err())} />
             )}
           </If>
         </View>
@@ -977,7 +974,7 @@ function ChannelsSection() {
                 {tr("devices.botMigrateNote")}
               </Text>
               <If when={connectorBannerOwner() === "migrate" && connectorError() ? connectorError() : ""}>
-                {err => <InlineBanner tone="danger" message={localizeHostError(err())} />}
+                {err => <FloatingNotice tone="danger" message={localizeHostError(err())} />}
               </If>
             </View>
           )}
@@ -1031,7 +1028,7 @@ function ChannelsSection() {
                   : tr("devices.botUnbindBody", { device: target().deviceName })}
               </Text>
               <If when={connectorBannerOwner() === "unbind" && connectorError() ? connectorError() : ""}>
-                {err => <InlineBanner tone="danger" message={localizeHostError(err())} />}
+                {err => <FloatingNotice tone="danger" message={localizeHostError(err())} />}
               </If>
             </View>
           )}

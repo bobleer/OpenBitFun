@@ -7,7 +7,7 @@ import {
 import { isCommandMissing } from "../externalImportStore";
 import { tr } from "../i18n";
 import { space, textStyle } from "../theme";
-import { ModalDialog } from "../ui/overlays";
+import { FloatingNotice, ModalDialog } from "../ui/overlays";
 import { Badge, Button, ConfigRow, ConfigSection, InlineBanner } from "../ui/primitives";
 
 function PetPreview(props: { candidate: ExternalCompanionPet; large?: boolean }) {
@@ -139,7 +139,7 @@ export function ExternalAppPets(props: { refreshVersion: number; onManage: () =>
             accessibilityLabel="external-pets-manage" disabled={busy()} onPress={props.onManage} />
         </View>
       </If>}>
-      <If when={feedback()}>{value => <InlineBanner tone={value() === "imported" ? "success" : "warning"}
+      <If when={feedback()}>{value => <FloatingNotice tone={value() === "imported" ? "success" : "warning"}
         message={tr(value() === "imported" ? "settings.externalImports.pets.imported" : "settings.externalImports.pets.failed")}
         onDismiss={() => feedback.set(null)} />}
       </If>

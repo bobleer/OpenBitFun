@@ -16,7 +16,7 @@ import { FigureResourceControls } from "./FigureResourceControls";
 import { Icon } from "./icons";
 import type { InlineFigureDirective } from "./markdown";
 import { BrandSpinner } from "./motion";
-import { ModalDialog, pushToast } from "./overlays";
+import { FloatingNotice, ModalDialog, pushToast } from "./overlays";
 import { Badge, Button, InlineBanner, ToggleSwitch } from "./primitives";
 
 type FigureFollowUp = (message: string) => boolean;
@@ -376,7 +376,7 @@ export function InlineFigureCard(props: {
           )}
         </If>
         <If when={notice()}>
-          {key => <InlineBanner tone="warning" message={tr(key())} />}
+          {key => <FloatingNotice tone="warning" message={tr(key())} />}
         </If>
       </ModalDialog>
     </View>

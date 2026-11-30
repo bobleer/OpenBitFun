@@ -27,10 +27,9 @@ import {
 } from "../reviewStore";
 import { activeWorkspace } from "../state";
 import { compactLayout, fontMono, inputFontSans, layout, palette, radii, space, textLineHeight, textSize } from "../theme";
-import { Icon } from "./icons";
 import { ChoiceIndicator } from "./ChoiceIndicator";
 import { MOTION_DURATION, Spinner, paintTransition, pressTransition, tactileActiveStyle } from "./motion";
-import { ModalDialog } from "./overlays";
+import { FloatingNotice, ModalDialog } from "./overlays";
 import { Button, SegmentedTabs, focusRingStyle } from "./primitives";
 
 const STATUS_MARK: Record<string, string> = {
@@ -307,19 +306,7 @@ export function ReviewLauncherDialog() {
       </View>
 
       <If when={reviewNotice()}>
-        <View accessibilityLabel="review-notice" style={{ flexDirection: "row", gap: space.sm, alignItems: "flex-start" }}>
-          <Icon name="info" size={14} color={palette().textSecondary} />
-          <Text
-            style={{
-              flex: 1,
-              color: palette().textSecondary,
-              fontSize: textSize(13),
-              lineHeight: textLineHeight(13, 1.5),
-            }}
-          >
-            {reviewNotice()}
-          </Text>
-        </View>
+        <FloatingNotice accessibilityLabel="review-notice" message={reviewNotice()} />
       </If>
     </ModalDialog>
   );

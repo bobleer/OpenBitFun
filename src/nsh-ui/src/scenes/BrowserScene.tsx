@@ -108,8 +108,8 @@ import { accountAuthModalOpen } from "../ui/AccountAuthModal";
 import { remoteDisclaimerOpen } from "../remoteDisclaimerStore";
 import { deviceException } from "../ui/fleet";
 import { Spinner } from "../ui/motion";
-import { DropdownMenu, pushToast, type DropdownMenuItem } from "../ui/overlays";
-import { Button, EmptyStateCard, IconButton, InlineBanner, TextField, splitDragging } from "../ui/primitives";
+import { FloatingNotice, DropdownMenu, pushToast, type DropdownMenuItem } from "../ui/overlays";
+import { Button, EmptyStateCard, IconButton, TextField, splitDragging } from "../ui/primitives";
 
 let layerRef: ViewRef | undefined;
 const shellOverlayOccluded = signal(false);
@@ -216,11 +216,24 @@ function BrowserPageView(props: { page: () => BrowserPage }) {
   const initialUrl = props.page().initialUrl;
   const events = browserPageEvents(label);
   const driver = browserViewDriver();
-  cleanup(() => registerBrowserHandle(label, null));
+  let webViewRef: WebViewRef | undefined;
+  cleanup(() => {
+    webViewRef?.blur();
+    webViewRef = undefined;
+    registerBrowserHandle(label, null);
+  });
+
+  const presented = () =>
+    Boolean(browserViewport()) && presentedLabel() === label && !browserOccluded() && !htmlPreview();
+
+  // Blur an off-screen/occluded WebView so a native WebView2/WKWebView cannot trap keyboard focus.
+  effect(() => {
+    if (!presented()) webViewRef?.blur();
+  });
 
   const placement = () => {
     const viewport = browserViewport();
-    if (viewport && presentedLabel() === label && !browserOccluded() && !htmlPreview()) {
+    if (viewport && presented()) {
       return { position: "absolute" as const, left: viewport.x, top: viewport.y, width: viewport.width, height: viewport.height };
     }
     // Off screen at its own size: the document keeps running for agents.
@@ -248,7 +261,10 @@ function BrowserPageView(props: { page: () => BrowserPage }) {
       }}
     >
       <WebView
-        ref={(node: WebViewRef) => registerBrowserHandle(label, node ?? null)}
+        ref={(node: WebViewRef) => {
+          webViewRef = node ?? undefined;
+          registerBrowserHandle(label, node ?? null);
+        }}
         src={initialUrl}
         style={{ flex: 1, pointerEvents: splitDragging() ? "none" : "auto" }}
         desktop={{ allowsBackForwardNavigationGestures: true }}
@@ -553,36 +569,33 @@ function NativeBody(props: { compact: boolean }) {
       <View style={{ flex: 1, minWidth: 0, minHeight: 0, flexDirection: "column" }}>
         <Toolbar compact={props.compact} />
         <If when={browserPicking() ? "picking" : ""}>
-          <InlineBanner
+          <FloatingNotice
             tone="info"
             icon="compass"
             message={tr("browser.picking")}
             actionLabel={tr("browser.pickCancel")}
             onAction={() => cancelElementPicker()}
             accessibilityLabel="browser-picking"
-            style={{ marginHorizontal: space.md, marginTop: space.sm }}
           />
         </If>
         <If when={browserNotice() ?? ""}>
           {notice => (
-            <InlineBanner
+            <FloatingNotice
               tone="danger"
               message={localizeHostError(notice())}
               accessibilityLabel="browser-notice"
               onDismiss={() => browserNotice.set(null)}
-              style={{ marginHorizontal: space.md, marginTop: space.sm }}
             />
           )}
         </If>
         <If when={presentedPage()?.error ?? ""}>
           {error => (
-            <InlineBanner
+            <FloatingNotice
               tone="warning"
               message={tr("browser.pageFailed", { error: localizeHostError(error()) })}
               actionLabel={tr("browser.reload")}
               onAction={() => void reloadBrowserPage()}
               accessibilityLabel="browser-page-error"
-              style={{ marginHorizontal: space.md, marginTop: space.sm }}
             />
           )}
         </If>
@@ -653,12 +666,11 @@ function PreviewBody(props: { compact: boolean }) {
       </View>
       <If when={htmlPreviewNotice() ?? ""}>
         {notice => (
-          <InlineBanner
+          <FloatingNotice
             tone="danger"
             message={localizeHostError(notice())}
             accessibilityLabel="browser-preview-notice"
             onDismiss={() => htmlPreviewNotice.set(null)}
-            style={{ marginHorizontal: space.md, marginTop: space.sm }}
           />
         )}
       </If>

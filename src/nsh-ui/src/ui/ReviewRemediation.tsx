@@ -7,7 +7,7 @@ import { reviewPhaseLabel } from "../reviewPresentation";
 import { openReviewChild, reviewRefusalText, type ReviewLaunchAnswer, type ReviewTarget } from "../reviewStore";
 import { fontMono, palette, space, textStyle } from "../theme";
 import { ChoiceCheckbox } from "./ChoiceIndicator";
-import { ModalDialog, pushToast, SelectDropdown } from "./overlays";
+import { FloatingNotice, ModalDialog, pushToast, SelectDropdown } from "./overlays";
 import { Badge, Button, InlineBanner, InputBox } from "./primitives";
 
 const GROUP_LABELS = {
@@ -323,8 +323,8 @@ export function ReviewRemediation(props: { target: ReviewTarget; reportId: strin
       <View style={{ gap: space.md }}>
         <If when={busy() && !plan()}><Text style={textStyle("caption")}>{tr("common.loading")}</Text></If>
 
-        <If when={issue()}>{message => <InlineBanner tone="warning" message={message()} />}</If>
-        <If when={refreshIssue()}>{message => <InlineBanner tone="warning" message={message()} />}</If>
+        <If when={issue()}>{message => <FloatingNotice tone="warning" message={message()} />}</If>
+        <If when={refreshIssue()}>{message => <FloatingNotice tone="warning" message={message()} />}</If>
         <If when={activeRun()}>
           {run => <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }}>
             <Badge label={tr(RUN_STATE[run().state] ?? "review.fixRunUnconfirmed")}

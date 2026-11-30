@@ -13,7 +13,7 @@ import { errorMessageOf } from "../shared/errorUtils";
 import { elevationShadow, palette, radii, space, textLineHeight, textSize, textStyle } from "../theme";
 import { Icon } from "./icons";
 import { MOTION_DURATION, modalEnterMotion, pressTransition, tactileActiveStyle } from "./motion";
-import { pushToast, registerEscapeDismiss } from "./overlays";
+import { pushToast, ToastHost, registerEscapeDismiss } from "./overlays";
 import { IconButton, TooltipBubble, focusRingStyle } from "./primitives";
 import { Toolbar, ToolbarSeparator } from "./Toolbar";
 
@@ -136,8 +136,7 @@ function ImageViewerToolbar(props: ImageViewerToolbarProps) {
         title: exportLabel(), fileName: imageExportName(props.fileName),
         mimeType: header[1], base64: src.slice(separator + 1),
       });
-      if (outcome === "saved") pushToast(tr("common.saved"), "success");
-      else if (outcome === "started") pushToast(tr("files.imageDownloadStarted"), "info");
+      if (outcome === "started") pushToast(tr("files.imageDownloadStarted"), "info");
     } catch (error) {
       pushToast(errorMessageOf(error).includes("IMAGE_SHARE_TOO_LARGE")
         ? tr("files.imageShareTooLarge") : localizeHostError(error), "error");
@@ -588,6 +587,7 @@ export function ImageLightboxHost() {
           }}
         >
           <ImageLightboxView image={image()} />
+          <ToastHost inOverlay />
         </Dialog>
       )}
     </If>

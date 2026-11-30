@@ -8,8 +8,8 @@ import {
   openMcpAuth, openMcpDraft, refreshMcpServers, restartMcpServer, startMcpServer, stopMcpServer, type McpServerRow,
 } from "../mcpStore";
 import { space, textStyle } from "../theme";
-import { DropdownMenu } from "../ui/overlays";
-import { Badge, Button, ConfigRow, IconButton, InlineBanner, type BadgeTone } from "../ui/primitives";
+import { FloatingNotice, DropdownMenu } from "../ui/overlays";
+import { Badge, Button, ConfigRow, IconButton, type BadgeTone } from "../ui/primitives";
 
 const statuses: Readonly<Record<string, { label: MessageKey; tone: BadgeTone }>> = {
   uninitialized: { label: "settings.mcp.status.uninitialized", tone: "neutral" },
@@ -83,7 +83,7 @@ function McpServerItem(props: { row: McpServerRow; first: boolean }) {
 
   return <View>
     <ConfigRow label={row().name} description={row().name !== id() ? id() : undefined} topDivider={!props.first} divider={false} wrap
-      style={{ paddingHorizontal: space.lg, paddingBottom: space.sm }} controlStyle={{ gap: space.xs }}>
+      style={{ paddingHorizontal: space.lg }} controlStyle={{ gap: space.xs }}>
       <Badge accessibilityLabel={`mcp-row-status-${id()}`} label={statusLabel()} size="xs" pill
         tone={row().enabled ? knownStatus()?.tone : "neutral"} />
       <If when={row().importOrigin}><Badge label={importLabel()} size="xs" pill /></If>
@@ -135,7 +135,7 @@ function McpServerItem(props: { row: McpServerRow; first: boolean }) {
 export function McpServerList() {
   return <>
     <If when={mcpListError()}>{error => <View style={{ padding: space.lg }}>
-      <InlineBanner tone="warning" message={tr(mcpServerRows().length ? "settings.mcp.staleList" : "settings.mcp.listFailed")}
+      <FloatingNotice tone="warning" message={tr(mcpServerRows().length ? "settings.mcp.staleList" : "settings.mcp.listFailed")}
         actionLabel={tr("common.retry")} onAction={() => void refreshMcpServers()} />
       <Text style={textStyle("caption")}>{localizeHostError(error())}</Text>
     </View>}</If>

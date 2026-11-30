@@ -465,6 +465,7 @@ import {
   tactileActiveStyle,
 } from "../ui/motion";
 import {
+  FloatingNotice,
   DropdownMenu,
   ListRowContent,
   ModalDialog,
@@ -472,6 +473,7 @@ import {
   listRowTitleLineHeight,
   menuSurfaceStyle,
   pushToast,
+  ToastHost,
   registerEscapeDismiss,
   type DropdownMenuItem,
 } from "../ui/overlays";
@@ -575,6 +577,8 @@ const quickActionMenuOpen = signal(false);
 const queueCollapsed = signal(false);
 const composerFileDragActive = signal(false);
 const composerComposing = signal(false);
+const primaryComposerFocused = signal(false);
+const secondaryComposerFocused = signal(false);
 const composerCaretBounds = signal<Bounds | null>(null);
 const secondaryComposerCaretBounds = signal<Bounds | null>(null);
 const turnChangesReview = signal<TurnChangesReviewState | null>(null);
@@ -1699,13 +1703,6 @@ function ThreadMenuTrigger() {
  * Phone: 48, ‹ back, the title 15/600 over the device badge, ⋯.
  */
 function ConversationHeader(props: { paneToRight: () => boolean }) {
-  let searchRevealTimer: ReturnType<typeof setTimeout> | null = null;
-  cleanup(() => {
-    if (searchRevealTimer) {
-      clearTimeout(searchRevealTimer);
-      searchRevealTimer = null;
-    }
-  });
   return (
     <View>
       <If
@@ -4709,23 +4706,12 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
   const renderHeader = () => (
     <If
       when={
-        Boolean(props.notice()) ||
         (props.hasEarlier() && props.visibleTurnRows().length > 0) ||
         Boolean(props.loadingEmpty?.())
       }
     >
       <View style={{ width: "100%", alignItems: "center", paddingBottom: space.lg }}>
         <View style={{ width: "100%", maxWidth: contentWidth(), gap: space.md }}>
-          <If when={props.notice()}>
-            {notice => (
-              <InlineBanner
-                tone="info"
-                accessibilityLabel={props.noticeAccessibilityLabel}
-                message={notice()}
-              />
-            )}
-          </If>
-
           <If when={props.hasEarlier() && props.visibleTurnRows().length > 0}>
             <View style={{ alignSelf: "center" }}>
               <Button
@@ -4744,43 +4730,6 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
             <View style={{ alignItems: "center", paddingVertical: space.xxl }}>
               <BrandSpinner size={20} />
             </View>
-          </If>
-        </View>
-      </View>
-    </If>
-  );
-
-  // Only transient error/notice banners stay in the list footer; live turns
-  // render as unified rows in `each` so settling never unmounts content.
-  const renderFooter = () => (
-    <If when={Boolean(props.turnError()) || Boolean(props.sendNotice())}>
-      <View style={{ width: "100%", alignItems: "center", paddingTop: props.blocks().rows.length > 0 ? space.lg : 0 }}>
-        <View style={{ width: "100%", maxWidth: contentWidth(), gap: space.md }}>
-          <If when={props.turnError()}>
-            {message => (
-              <InlineBanner
-                tone="danger"
-                message={localizeHostError(message())}
-                actionLabel={props.showAuthActionOnError && isAuthRequiredError(message()) ? tr("devices.signInCta") : undefined}
-                onAction={
-                  props.showAuthActionOnError && isAuthRequiredError(message())
-                    ? () => openAccountAuthModal({ autoStart: true })
-                    : undefined
-                }
-                onDismiss={props.onDismissTurnError}
-              />
-            )}
-          </If>
-
-          <If when={props.sendNotice()}>
-            {message => (
-              <InlineBanner
-                tone="warning"
-                accessibilityLabel={props.sendNoticeAccessibilityLabel}
-                message={message()}
-                onDismiss={props.onDismissSendNotice}
-              />
-            )}
           </If>
         </View>
       </View>
@@ -4826,7 +4775,6 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
                 gap: 0,
               }}
               header={renderHeader}
-              footer={renderFooter}
             >
               {row => (
                 <TranscriptBlockCell
@@ -4845,6 +4793,14 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
 
   return (
     <View style={{ flex: 1, minHeight: 0, position: "relative" }}>
+      <FloatingNotice tone="info" accessibilityLabel={props.noticeAccessibilityLabel} message={props.notice()} />
+      <FloatingNotice tone="warning" accessibilityLabel={props.sendNoticeAccessibilityLabel}
+        message={props.sendNotice()} onDismiss={props.onDismissSendNotice} />
+      <If when={props.turnError()}>
+        {message => <FloatingNotice tone="danger" message={localizeHostError(message())} onDismiss={props.onDismissTurnError}
+          actionLabel={props.showAuthActionOnError && isAuthRequiredError(message()) ? tr("devices.signInCta") : undefined}
+          onAction={props.showAuthActionOnError && isAuthRequiredError(message()) ? () => openAccountAuthModal({ autoStart: true }) : undefined} />}
+      </If>
       <If when={Boolean(props.empty?.()) && Boolean(props.emptyView)} else={renderList()}>
         {props.emptyView}
       </If>
@@ -5025,6 +4981,7 @@ interface ComposerSlashPane {
   anchor: () => ViewRef | null;
   modelAnchor: () => ViewRef | null;
   focus: () => void;
+  focused: () => boolean;
   error: (message: string) => void;
   reloadTurns: (sessionId: string) => void;
   send: (text: string, policy?: "immediate" | "queue", expansion?: ExternalCommandSubmission) => Promise<void>;
@@ -5154,6 +5111,7 @@ function createComposerSlash(pane: ComposerSlashPane) {
   const scope = computed(() => composerSlashScope(pane));
   const placement = signal<Placement>("top");
   const selectedIndex = signal(0);
+  const dismissedDraft = signal<string | null>(null);
   const picked = signal<{ key: string; name: string; id: string; version?: string } | null>(null);
   const tokenOpen = computed(() => /^\/\S*$/.test(pane.draft()));
   const scopeKey = computed(() => scope()?.key);
@@ -5179,7 +5137,11 @@ function createComposerSlash(pane: ComposerSlashPane) {
   });
   const rows = computed(() => sections().flatMap(section => section.rows));
   const visible = () => Boolean(pane.sessionKey()) && focusedPane() === pane.index
-    && tokenOpen() && !mentionOpen();
+    && tokenOpen() && !mentionOpen() && dismissedDraft() !== pane.draft();
+  const dismiss = () => {
+    const draft = pane.draft();
+    if (draft) dismissedDraft.set(draft);
+  };
   const model = () => agentTypeOf(pane.sessionId(), pane.deviceId());
   const root = () => pane.workspace()?.rootPath ?? "";
   const notice = (message: string) => pushToast(localizeHostError(message), "warning");
@@ -5529,7 +5491,7 @@ function createComposerSlash(pane: ComposerSlashPane) {
     });
   }
 
-  return { pane, sections, rows, visible, unsupported: catalog.unsupported, selectedIndex, placement, handleKey, select, submit, mount };
+  return { pane, sections, rows, visible, dismiss, unsupported: catalog.unsupported, selectedIndex, placement, handleKey, select, submit, mount };
 }
 
 const primarySlash = createComposerSlash({
@@ -5542,6 +5504,7 @@ const primarySlash = createComposerSlash({
   },
   draft: composerText, images: imageAttachments, files: fileAttachments, references: sessionReferenceAttachments,
   running: runningTurnId, pending: pendingTurnState, anchor: composerCardAnchor, focus: () => composerInputRef?.focus(),
+  focused: primaryComposerFocused,
   modelAnchor: () => composerModelAnchor() ?? composerPlusAnchor(),
   error: turnError.set, reloadTurns: id => { void loadTurns(id, { silent: true }); }, send: sendComposerTurn,
 });
@@ -5552,7 +5515,7 @@ const secondarySlash = createComposerSlash({
   images: secondaryImageAttachments, files: secondaryFileAttachments, references: secondarySessionReferences,
   running: secondaryRunningTurnId, pending: secondaryPendingTurnState, anchor: secondaryComposerCardAnchor,
   modelAnchor: () => secondaryComposerModelAnchor() ?? secondaryComposerPlusAnchor(),
-  focus: () => secondaryComposerInputRef?.focus(), error: secondaryTurnError.set,
+  focus: () => secondaryComposerInputRef?.focus(), focused: secondaryComposerFocused, error: secondaryTurnError.set,
   reloadTurns: id => { void loadSecondaryTurns(id, { silent: true }); },
   send: async (text, policy, externalCommand) => { await sendSecondaryTurn(text, policy, { externalCommand }); },
 });
@@ -5625,11 +5588,26 @@ function SlashCommandSurface(props: { placement: Placement; slash: ComposerSlash
   const slash = props.slash;
   const prefix = slash.pane.index === 1 ? "secondary-" : "";
   const motion = usePopoverMotion(() => props.placement, "start", () => slash.pane.draft.set(""));
-  // Hardware arrow keys are not delivered by Input.onKeyPress on every NSH target.
-  cleanup(keymap.bind({
-    down: () => slash.handleKey("ArrowDown"),
-    up: () => slash.handleKey("ArrowUp"),
-  }, { when: "always" }));
+  // Hardware arrow and Tab keys are not delivered by Input.onKeyPress on every NSH target.
+  // Gate on the owning composer's live focus so another input (search, rename, editor) is never hijacked.
+  effect(() => {
+    if (!slash.pane.focused() || composerComposing()) return;
+    try {
+      const unbindArrows = keymap.bind({
+        down: () => slash.handleKey("ArrowDown"),
+        up: () => slash.handleKey("ArrowUp"),
+      }, { when: "always", overFocused: true, repeat: true });
+      const unbindTab = keymap.bind({
+        tab: () => slash.handleKey("Tab"),
+      }, { when: "always", overFocused: true });
+      return () => {
+        unbindArrows();
+        unbindTab();
+      };
+    } catch {
+      return undefined;
+    }
+  });
   return (
     <View
       style={[
@@ -5952,9 +5930,7 @@ function PermissionModeSurface(props: { placement: Placement; align: "start" | "
       </Each>
       <If when={permissionModeNotice()}>
         {notice => (
-          <Text style={{ paddingHorizontal: space.sm, color: palette().danger, fontSize: textSize(12), lineHeight: textLineHeight(12, 1.4) }}>
-            {notice()}
-          </Text>
+          <FloatingNotice tone="info" message={notice()} />
         )}
       </If>
     </View>
@@ -6349,7 +6325,9 @@ function ComposerAttachmentStrip(props: {
   const prefix = props.idPrefix ?? "";
   const noticeText = () => props.notice?.() ?? "";
   return (
-    <If when={props.images().length > 0 || props.files().length > 0 || (props.references?.().length ?? 0) > 0 || noticeText().length > 0}>
+    <>
+      <FloatingNotice tone="warning" message={noticeText() ? localizeHostError(noticeText()) : ""} />
+    <If when={props.images().length > 0 || props.files().length > 0 || (props.references?.().length ?? 0) > 0}>
       <View
         style={{
           paddingHorizontal: 0,
@@ -6594,19 +6572,9 @@ function ComposerAttachmentStrip(props: {
             label={`${prefix}session-reference-${reference().sessionName}`}
             onRemove={() => props.onRemoveReference?.(sessionReferenceKey(reference()))} />}
         </Each>
-        <If when={noticeText().length > 0}>
-          <Text
-            style={{
-              color: palette().warning,
-              fontSize: textSize(12),
-              lineHeight: textLineHeight(12, 1.35),
-            }}
-          >
-            {localizeHostError(noticeText())}
-          </Text>
-        </If>
       </View>
     </If>
+    </>
   );
 }
 
@@ -6855,6 +6823,7 @@ interface SessionComposerProps {
   onSubmit: () => void;
   onStop: () => void;
   onFocusPane?: () => void;
+  onFocusChange?: (focused: boolean) => void;
   onPaste?: (event: PasteEvent, insertText: (text: string) => void) => void;
   dragActive?: Signal<boolean>;
   onFileDrop?: (event: { uris: string[]; mimeTypes: string[] }) => void;
@@ -6916,21 +6885,76 @@ function SessionComposer(props: SessionComposerProps) {
   let richInputRef: ComposerInputHandle | undefined;
   let pendingRichSelection: { start: number; end: number } | undefined;
   let pendingRichFocus = false;
+  let pendingPlainFocus = false;
+  let pendingPlainSelection: { start: number; end: number } | undefined;
   const richDraft = signal(false);
   let selectionStart: number | null = null;
   let selectionEnd: number | null = null;
   let lastTrackedText = props.draft();
+  const setComposing = (active: boolean) => {
+    if (localComposing() === active) return;
+    localComposing.set(active);
+    props.onComposingChange?.(active);
+  };
+  const setFocused = (active: boolean) => {
+    if (inputFocused() === active) return;
+    inputFocused.set(active);
+    props.onFocusChange?.(active);
+  };
+  const activeSlashOpen = () => {
+    if (props.pane === 0) return primarySlash.visible();
+    if (props.pane === 1) return secondarySlash.visible();
+    return false;
+  };
   let lastOwner = "";
+  let lastRich = false;
   effect(() => {
     const owner = JSON.stringify([props.deviceId?.(), props.sessionId(), props.workspaceId?.()]);
     const text = props.draft();
-    if (owner !== lastOwner || !text) {
+    const ownerChanged = owner !== lastOwner;
+    if (ownerChanged || !text) {
+      if (ownerChanged) {
+        setComposing(false);
+        setFocused(false);
+      }
       lastOwner = owner;
       selectionStart = null;
       selectionEnd = null;
-      richDraft.set(false);
     }
-    if (!btwMode && promptReferencesIn(text).length && promptReferenceEditorAvailable()) richDraft.set(true);
+    const nextRich =
+      Boolean(text) &&
+      !btwMode &&
+      promptReferenceEditorAvailable() &&
+      ((!ownerChanged && untracked(richDraft)) || promptReferencesIn(text).length > 0);
+    if (nextRich !== lastRich) {
+      const preserveFocus = !ownerChanged && untracked(inputFocused);
+      const caret = selectionEnd ?? text.length;
+      lastRich = nextRich;
+      // On Windows/web, unmounting a focused `<Input>` when toggling richDraft emits no `onBlur`.
+      // Prepare carried focus + caret BEFORE toggling `richDraft` so the newly mounted editor
+      // receives `autoFocus` and `initialSelection` in the same mount batch without a frame gap.
+      setComposing(false);
+      if (nextRich) {
+        if (preserveFocus) {
+          pendingRichFocus = true;
+          pendingRichSelection = pendingRichSelection ?? { start: caret, end: caret };
+        } else if (!pendingRichFocus) {
+          setFocused(false);
+        }
+      } else {
+        if (preserveFocus) {
+          pendingPlainFocus = true;
+          pendingPlainSelection = { start: caret, end: caret };
+        } else {
+          setFocused(false);
+        }
+      }
+    }
+    if (untracked(richDraft) !== nextRich) richDraft.set(nextRich);
+  });
+  cleanup(() => {
+    setComposing(false);
+    setFocused(false);
   });
   const inputHandle: ComposerInputHandle = {
     focus: () => {
@@ -6975,8 +6999,11 @@ function SessionComposer(props: SessionComposerProps) {
       const active =
         Boolean(suggestion) &&
         inputFocused() &&
+        !richDraft() &&
         !localComposing() &&
         !isDisabled() &&
+        !mentionOpen() &&
+        !activeSlashOpen() &&
         props.draft().length === 0;
       if (!active) return;
       try {
@@ -7072,12 +7099,25 @@ function SessionComposer(props: SessionComposerProps) {
               <If when={richDraft()} else={<Input
                 ref={el => {
                   localInputRef = el;
+                  if (!el) return;
+                  if (pendingPlainFocus || pendingPlainSelection) {
+                    const sel = pendingPlainSelection;
+                    const textAtMount = props.draft();
+                    pendingPlainFocus = false;
+                    pendingPlainSelection = undefined;
+                    if (sel) {
+                      queueMicrotask(() => {
+                        if (localInputRef !== el || props.draft() !== textAtMount) return;
+                        el.setSelection(sel.start, sel.end);
+                      });
+                    }
+                  }
                 }}
                 value={props.draft()}
                 placeholder={props.placeholder()}
                 accessibilityLabel={props.inputAccessibilityLabel}
                 multiline={true}
-                autoFocus={props.autoFocus}
+                autoFocus={pendingPlainFocus || Boolean(props.autoFocus)}
                 readonly={isDisabled()}
                 submitBehavior="submit"
                 pasteBehavior={props.onPaste ? "report" : undefined}
@@ -7095,10 +7135,13 @@ function SessionComposer(props: SessionComposerProps) {
                   caretColor: palette().accent,
                 }}
                 onFocus={() => {
-                  inputFocused.set(true);
+                  setFocused(true);
                   props.onFocusPane?.();
                 }}
-                onBlur={() => inputFocused.set(false)}
+                onBlur={() => {
+                  setFocused(false);
+                  setComposing(false);
+                }}
                 onChange={event => {
                   const prev = props.draft();
                   const next = event.value;
@@ -7138,8 +7181,13 @@ function SessionComposer(props: SessionComposerProps) {
                   lineHeight={editorLineHeight()}
                   minHeight={editorLineHeight()}
                   maxHeight={editorMaxHeight()}
-                  pickerOpen={() => mentionOpen() && mentionInline() &&
-                    mentionPane() === (props.pane === 1 ? "secondary" : "primary")}
+                  autoFocus={pendingRichFocus || Boolean(props.autoFocus)}
+                  initialSelection={pendingRichSelection}
+                  pickerOpen={() =>
+                    (mentionOpen() && mentionInline() &&
+                      mentionPane() === (props.pane === 1 ? "secondary" : "primary")) ||
+                    activeSlashOpen()
+                  }
                   onChange={applyDraftValue}
                   onSelection={selection => {
                     if (selection.text !== props.draft()) return;
@@ -7337,7 +7385,7 @@ function ComposerSlashOverlay(props: { slash: ComposerSlash }) {
   return (
     <If when={slash.visible() && (slash.rows().length > 0 || slash.unsupported())}>
       <Overlay anchor={slash.pane.anchor()} placement="top" align="start" offset={6} margin={8}
-        onPosition={pos => slash.placement.set(pos.placement)} onPressOutside={() => undefined} onCancel={dismiss}>
+        onPosition={pos => slash.placement.set(pos.placement)} onPressOutside={() => slash.dismiss()} onCancel={dismiss}>
         <If when={slash.rows().length > 0}
           else={<SlashCommandsUnavailable placement={slash.placement()} dismiss={dismiss} />}>
           <SlashCommandSurface placement={slash.placement()} slash={slash} />
@@ -7371,6 +7419,7 @@ function ComposerOverlays() {
           onCancel={closeMentionPopover}
         >
           <MentionPopoverSurface placement={mentionPlacement()} />
+          <ToastHost inOverlay />
         </Overlay>
       </If>
 
@@ -7401,6 +7450,7 @@ function ComposerOverlays() {
           onCancel={() => closePickers()}
         >
           <AgentPickerSurface placement={agentPickerPlacement()} />
+          <ToastHost inOverlay />
         </Overlay>
       </If>
 
@@ -7622,6 +7672,7 @@ function ComposerDock() {
         syncInlineMention(next, caret);
       }}
       onComposingChange={composing => composerComposing.set(composing)}
+      onFocusChange={focused => primaryComposerFocused.set(focused)}
       onSelectionChange={end => {
         composerCaretPos.set(end);
         syncInlineMention(composerText(), end, true);
@@ -8159,6 +8210,8 @@ function ModelReasoningCapsule(props: {
 function MentionPopoverSurface(props: { placement: Placement }) {
   // Inline `@` mention is keyboard-triggered (100+/day) -> zero animation (Raycast/autocomplete bar).
   const isInline = mentionInline();
+  const queryComposing = signal(false);
+  cleanup(() => queryComposing.set(false));
   let motion: Motion | null = null;
   if (isInline) {
     cleanup(registerEscapeDismiss(closeMentionPopover));
@@ -8168,6 +8221,36 @@ function MentionPopoverSurface(props: { placement: Placement }) {
   const source = () => mentionResultSource();
   const browsedSource = () => mentionInline() || mentionBrowseDir()
     ? undefined : mentionSourceRows.find(row => row.id === source());
+  const confirmHighlighted = () => {
+    if (source() === "sources") {
+      const row = mentionSourceRows[mentionSelectedIndex()];
+      if (row) selectMentionSourceRow(row.id);
+    } else {
+      insertHighlightedMention();
+    }
+  };
+  // Hardware arrow / Tab keys are not delivered by Input.onKeyPress across desktop & web.
+  effect(() => {
+    if (!mentionOpen() || composerComposing() || queryComposing()) return;
+    const inline = mentionInline();
+    const emptyQuery = !mentionQuery().trim();
+    try {
+      const unbindArrows = keymap.bind({
+        down: () => handleMentionKeyNavigation("ArrowDown"),
+        up: () => handleMentionKeyNavigation("ArrowUp"),
+      }, { when: "always", overFocused: true, repeat: true });
+      const unbindActions = keymap.bind({
+        tab: confirmHighlighted,
+        ...(!inline && emptyQuery ? { left: () => handleMentionKeyNavigation("ArrowLeft") } : {}),
+      }, { when: "always", overFocused: true });
+      return () => {
+        unbindArrows();
+        unbindActions();
+      };
+    } catch {
+      return undefined;
+    }
+  });
   return (
     <View
       style={[
@@ -8295,19 +8378,11 @@ function MentionPopoverSurface(props: { placement: Placement }) {
         </View>
       </If>
       <If when={mentionNotice().length > 0}>
-        <Text
-          style={{
-            color: palette().warning,
-            fontSize: textSize(12),
-            lineHeight: textLineHeight(12, 1.35),
-          }}
-        >
-          {localizeHostError(mentionNotice())}
-        </Text>
-      </If>
-      <If when={mentionRetryable()}>
-        <Button label={tr("common.retry")} size="sm" variant="secondary"
-          accessibilityLabel="mention-retry-catalog" onPress={retryMentionCatalog} />
+        <FloatingNotice tone="warning" message={localizeHostError(mentionNotice())} persistent={mentionRetryable()}
+          action={<If when={mentionRetryable()}>
+            <Button label={tr("common.retry")} size="sm" variant="secondary"
+              accessibilityLabel="mention-retry-catalog" onPress={retryMentionCatalog} />
+          </If>} />
       </If>
       <If
         when={
@@ -8603,37 +8678,11 @@ function AgentPickerSurface(props: { placement: Placement }) {
             : tr("sessions.agentPickerNewHint")}
         </Text>
         <If when={agentCatalogNotice().length > 0}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-            <Text
-              style={{
-                flex: 1,
-                minWidth: 0,
-                color: palette().warning,
-                fontSize: textSize(12),
-                lineHeight: textLineHeight(12, 1.35),
-              }}
-            >
-              {localizeHostError(agentCatalogNotice())}
-            </Text>
-            <Button
-              label={tr("common.reload")}
-              variant="secondary"
-              size="xs"
-              style={compactLayout() ? { minHeight: layout.touchTarget } : undefined}
-              onPress={() => reloadAgentModes()}
-            />
-          </View>
+          <FloatingNotice tone="warning" message={localizeHostError(agentCatalogNotice())}
+            actionLabel={tr("common.reload")} onAction={() => reloadAgentModes()} />
         </If>
         <If when={agentNotice().length > 0}>
-          <Text
-            style={{
-              color: palette().danger,
-              fontSize: textSize(12),
-              lineHeight: textLineHeight(12, 1.35),
-            }}
-          >
-            {localizeHostError(agentNotice())}
-          </Text>
+          <FloatingNotice tone="info" message={localizeHostError(agentNotice())} />
         </If>
       </View>
     </View>
@@ -9853,23 +9902,8 @@ function PermissionCard(props: { requests?: () => PermissionRequestView[] } = {}
   );
 }
 
-/** A transcript notice (spec §3 Notice): `info` 14 + 13 `textMuted`, no rail. */
 function SessionOfflineNotice() {
-  return (
-    <If when={offlineNoticeText()}>
-      {text => (
-        <View style={{ paddingHorizontal: primaryColumnPadX(), paddingTop: space.sm }}>
-          <View
-            accessibilityLabel="session-offline-notice"
-            style={{ width: "100%", maxWidth: contentWidth(), alignSelf: "center", flexDirection: "row", alignItems: "center", gap: space.sm }}
-          >
-            <Icon name="info" size={14} color={palette().textMuted} />
-            <Text style={{ ...textStyle("label", { color: palette().textMuted }), fontWeight: "400", flex: 1, minWidth: 0 }}>{text()}</Text>
-          </View>
-        </View>
-      )}
-    </If>
-  );
+  return <FloatingNotice persistent accessibilityLabel="session-offline-notice" tone="warning" message={offlineNoticeText()} />;
 }
 
 /** "{count} notes · Send to agent" above the composer while this session has review notes. */
@@ -10010,17 +10044,7 @@ function canReorder(source: "host" | "local"): boolean {
 function QueueHostNotice() {
   return (
     <If when={queuedForActive().length === 0 && Boolean(runningTurnId()) && queueFallbackReason().length > 0}>
-      <Text
-        accessibilityLabel="queue-host-update"
-        style={{
-          paddingHorizontal: space.md,
-          color: palette().textMuted,
-          fontSize: textSize(12),
-          lineHeight: textLineHeight(12, 1.35),
-        }}
-      >
-        {localizeHostError(queueFallbackReason())}
-      </Text>
+      <FloatingNotice accessibilityLabel="queue-host-update" message={localizeHostError(queueFallbackReason())} />
     </If>
   );
 }
@@ -10251,24 +10275,7 @@ function QueuedPanel() {
                       </View>
                     </If>
                     <If when={queueNotice().length > 0}>
-                      <View
-                        style={{
-                          paddingHorizontal: space.md,
-                          paddingVertical: space.xs,
-                          borderTopWidth: 1,
-                          borderColor: palette().borderSubtle,
-                        }}
-                      >
-                        <Text
-                          style={{
-                            color: palette().danger,
-                            fontSize: textSize(12),
-                            lineHeight: textLineHeight(12, 1.35),
-                          }}
-                        >
-                          {localizeHostError(queueNotice())}
-                        </Text>
-                      </View>
+                      <FloatingNotice tone="info" message={localizeHostError(queueNotice())} />
                     </If>
                   </View>
                 </Scroll>
@@ -11004,6 +11011,7 @@ function SecondaryComposerDock() {
         secondaryComposerText.set(next);
         syncInlineMention(next, caret, false, secondaryMentionOwner);
       }}
+      onFocusChange={focused => secondaryComposerFocused.set(focused)}
       onSelectionChange={end => syncInlineMention(secondaryComposerText(), end, true, secondaryMentionOwner)}
       onCaretMove={bounds => secondaryComposerCaretBounds.set(bounds)}
       onKeyPress={key => {
@@ -11249,7 +11257,7 @@ export function SideQuestionCloseDialog() {
           <Text style={{ ...textStyle("label"), color: palette().text }}>{tr("btw.skipClosePrompt")}</Text>
         </ChoiceCheckbox>
         <If when={sideQuestionStopError()}>
-          {error => <InlineBanner tone="danger" message={tr("btw.stopFailed", { error: localizeHostError(error()) })} />}
+          {error => <FloatingNotice tone="danger" message={tr("btw.stopFailed", { error: localizeHostError(error()) })} />}
         </If>
       </View>
     </ModalDialog>
@@ -11466,7 +11474,7 @@ function BtwSessionPane(props?: { compact?: boolean }) {
               }}
             >
               <If when={!sideQuestionCloseRequest() && sideQuestionStopError()}>
-                {error => <InlineBanner tone="danger" message={tr("btw.stopFailed", { error: localizeHostError(error()) })} />}
+                {error => <FloatingNotice tone="danger" message={tr("btw.stopFailed", { error: localizeHostError(error()) })} />}
               </If>
               <If when={sideQuestionUnsupported()}>
                 <InlineBanner

@@ -3,7 +3,7 @@ import type { RefreshableBinding } from "../figureBindingDeclarations";
 import { formatCount } from "../format";
 import { tr } from "../i18n";
 import { palette, space, textStyle } from "../theme";
-import { SelectDropdown } from "./overlays";
+import { FloatingNotice, SelectDropdown } from "./overlays";
 import { Button } from "./primitives";
 import type { createFigureResourceBinding } from "./figureResourceBinding";
 
@@ -53,7 +53,7 @@ export function FigureResourceControls(props: {
         </View>
       </If>
       <If when={feedback()}>
-        {message => <Text style={textStyle("smallBody", { color: palette().textMuted })}>{message()}</Text>}
+        {message => <FloatingNotice tone="info" message={message()} />}
       </If>
     </View>
   );

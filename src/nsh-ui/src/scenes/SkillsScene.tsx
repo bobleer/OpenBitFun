@@ -104,7 +104,7 @@ import {
   trackStudioWidth,
 } from "../ui/studio";
 import { MOTION_DURATION, paintTransition, pressTransition, Spinner, tactileActiveStyle } from "../ui/motion";
-import { ModalDialog, SelectDropdown, type SelectDropdownOption } from "../ui/overlays";
+import { FloatingNotice, ModalDialog, SelectDropdown, type SelectDropdownOption } from "../ui/overlays";
 import {
   Button,
   focusRingStyle,
@@ -343,7 +343,7 @@ function FolderInstallModal() {
         </If>
 
         <If when={folderInstallError() ?? ""}>
-          {err => <InlineBanner tone="danger" message={localizeHostError(err())} />}
+          {err => <FloatingNotice tone="danger" message={localizeHostError(err())} />}
         </If>
 
         <If
@@ -489,12 +489,6 @@ function InstalledSkillRow(props: { skill: SkillRecord; first: boolean }) {
         </View>
       </View>
 
-      <ToggleSwitch
-        value={isEnabled()}
-        disabled={!canToggleInstalledSkill(props.skill) || Boolean(togglingSkillKey())}
-        accessibilityLabel={`skill-toggle-${props.skill.key}`}
-        onChange={next => void toggleSkillGlobalDisabled(props.skill, next)}
-      />
       <MoreMenu
         size="xs"
         accessibilityLabel={`skill-actions-${props.skill.key}`}
@@ -525,6 +519,12 @@ function InstalledSkillRow(props: { skill: SkillRecord; first: boolean }) {
               ]
             : []),
         ]}
+      />
+      <ToggleSwitch
+        value={isEnabled()}
+        disabled={!canToggleInstalledSkill(props.skill) || Boolean(togglingSkillKey())}
+        accessibilityLabel={`skill-toggle-${props.skill.key}`}
+        onChange={next => void toggleSkillGlobalDisabled(props.skill, next)}
       />
     </View>
   );
@@ -624,7 +624,7 @@ function SkillInspectModal() {
               <If when={inspectedSkillError() ?? ""}>
                 {err => (
                   <View style={{ gap: space.sm }}>
-                    <InlineBanner
+                    <FloatingNotice
                       tone="warning"
                       message={tr("skills.readError", { error: localizeHostError(err()) })}
                     />
@@ -1075,7 +1075,7 @@ export function SkillsScene(props: { embedded?: boolean }) {
               </If>
               <If when={skillsNotice() ?? ""}>
                 {notice => (
-                  <InlineBanner
+                  <FloatingNotice
                     tone="neutral"
                     icon="check-circle"
                     message={localizeHostError(notice())}
@@ -1093,7 +1093,7 @@ export function SkillsScene(props: { embedded?: boolean }) {
           <If when={skillsTab() === "installed"}>
             <View style={{ gap: space.xxl }}>
               <If when={skillsError() ?? ""}>
-                {err => <InlineBanner tone="danger" message={localizeHostError(err())} />}
+                {err => <FloatingNotice tone="danger" message={localizeHostError(err())} />}
               </If>
 
               <If when={skillsLoading() && installedSkills().length === 0}>
@@ -1188,7 +1188,7 @@ export function SkillsScene(props: { embedded?: boolean }) {
           <If when={skillsTab() === "marketplace"}>
             <View style={{ gap: space.lg }}>
               <If when={marketError() ?? ""}>
-                {err => <InlineBanner tone="danger" message={localizeHostError(err())} />}
+                {err => <FloatingNotice tone="danger" message={localizeHostError(err())} />}
               </If>
 
               <If when={marketSourceErrors().length > 0}>

@@ -7,7 +7,7 @@ import {
 } from "../mcpStore";
 import { space, textStyle } from "../theme";
 import { ChoiceCheckbox } from "../ui/ChoiceIndicator";
-import { ModalDialog } from "../ui/overlays";
+import { FloatingNotice, ModalDialog } from "../ui/overlays";
 import { Button, ConfigRow, ConfigSection, InlineBanner, InputBox } from "../ui/primitives";
 
 function importBusy(): boolean {
@@ -41,11 +41,11 @@ export function McpImportDialog(props: { onClose: () => void; onSave: () => void
     </View>}>
     <View style={{ gap: space.md }}>
       <If when={mcpImportConflict()}>
-        <InlineBanner tone="warning" message={tr("settings.mcp.importConflict")}
+        <FloatingNotice dismissible={false} persistent tone="warning" message={tr("settings.mcp.importConflict")}
           actionLabel={tr("settings.mcp.importReloadTarget")} onAction={() => void reloadMcpImportTarget()} />
       </If>
       <If when={issue()}>{value => <InlineBanner tone="warning" message={tr(value())} />}</If>
-      <If when={mcpImportNotice()}>{message => <InlineBanner tone="danger" message={localizeHostError(message())} />}</If>
+      <If when={mcpImportNotice()}>{message => <FloatingNotice tone="danger" message={localizeHostError(message())} />}</If>
       <InputBox label={tr("settings.mcp.importSource")} multiline monospace minHeight={168} value={mcpImportText()}
         readonly={importBusy()} placeholder={'{\n  "mcpServers": {}\n}'} accessibilityLabel="mcp-import-text" onChange={setMcpImportText} />
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }}>

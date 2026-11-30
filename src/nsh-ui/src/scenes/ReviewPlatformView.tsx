@@ -28,8 +28,8 @@ import { ActionCard } from "../ui/ActionCard";
 import { createDiffViewStyles } from "../ui/markdown";
 import { MarkdownPreview } from "../ui/markdownEditor";
 import { Spinner } from "../ui/motion";
-import { pushToast } from "../ui/overlays";
-import { Button, EmptyStateCard, IconButton, InlineBanner, InputBox } from "../ui/primitives";
+import { FloatingNotice, pushToast } from "../ui/overlays";
+import { Button, EmptyStateCard, IconButton, InputBox } from "../ui/primitives";
 import { TabGroup } from "../ui/TabGroup";
 import { Toolbar } from "../ui/Toolbar";
 import { ReviewPlatformAuthDialog, type ReviewPlatformAuthTarget } from "./ReviewPlatformAuthDialog";
@@ -210,7 +210,7 @@ function ReviewCheckCard(props: {
       <If when={expanded()}>
         <If when={busy()}><Spinner size={16} /></If>
         <If when={error()}>
-          <InlineBanner tone="warning" message={error()} actionLabel={tr("common.retry")} onAction={() => void log()} />
+          <FloatingNotice tone="warning" message={error()} actionLabel={tr("common.retry")} onAction={() => void log()} />
         </If>
         <If when={result()}>
           {output => <>
@@ -622,16 +622,16 @@ export function ReviewPlatformView(props: { compact: boolean }) {
                 <IconButton icon="arrow-right" size="sm" tooltip={tr("pullRequests.openRequest")}
                   accessibilityLabel="pr-lookup-open" disabled={!lookup().trim() || listBusy()} onPress={openFromInput} />
               </View>
-              <If when={lookupError()}><InlineBanner tone="warning" message={tr("pullRequests.invalidLookup")} /></If>
+              <If when={lookupError()}><FloatingNotice tone="warning" message={tr("pullRequests.invalidLookup")} /></If>
             </If>
             <If when={listBusy()}><Spinner size={18} /></If>
             <If when={listError()}>
-              <InlineBanner tone="warning" message={listError()} actionLabel={tr("common.retry")} onAction={() => void loadList(listPage())} />
+              <FloatingNotice tone="warning" message={listError()} actionLabel={tr("common.retry")} onAction={() => void loadList(listPage())} />
             </If>
             <If when={listBusy() || listError() ? null : snapshot()}>
               {data => <>
                 <If when={data().authChallenge?.message || data().message}>
-                  {message => <InlineBanner tone="info" message={localizeHostError(message())}
+                  {message => <FloatingNotice tone="info" message={localizeHostError(message())}
                     actionLabel={authTarget() && data().authChallenge ? tr("pullRequests.auth.manage") : undefined}
                     onAction={openAuthentication} />}
                 </If>
@@ -678,11 +678,11 @@ export function ReviewPlatformView(props: { compact: boolean }) {
           <Scroll smoothWheel style={{ flex: 1, minHeight: 0 }} contentStyle={{ padding: space.md, gap: space.sm }}>
             <If when={detailBusy()}><Spinner size={18} /></If>
             <If when={detailError()}>
-              <InlineBanner tone="warning" message={detailError()} actionLabel={tr("common.retry")}
+              <FloatingNotice tone="warning" message={detailError()} actionLabel={tr("common.retry")}
                 onAction={() => void loadDetail(section(), detailPage())} />
             </If>
             <If when={currentReviewFeedback()}>
-              {feedback => <InlineBanner tone="warning" message={feedback().message}
+              {feedback => <FloatingNotice tone="warning" message={feedback().message}
                 actionLabel={feedback().refresh ? tr("common.refresh") : undefined}
                 onAction={() => { reviewFeedback.set(null); void refreshReviewPanel(); }} />}
             </If>
@@ -691,7 +691,7 @@ export function ReviewPlatformView(props: { compact: boolean }) {
                 const tab = section;
                 return <>
                   <Each of={item().limitations ?? []} key={value => value}>
-                    {value => <InlineBanner tone="info" message={localizeHostError(value())} />}
+                    {value => <FloatingNotice tone="info" message={localizeHostError(value())} />}
                   </Each>
                   <If when={!sectionHasData(item(), tab())}>
                     <Text style={textStyle("caption")}>{tr("pullRequests.emptySection")}</Text>
@@ -717,7 +717,7 @@ export function ReviewPlatformView(props: { compact: boolean }) {
                   </View>
                   <If when={tab() === "overview"}>
                     <If when={history.error()}>
-                      <InlineBanner tone="warning" message={history.error()}
+                      <FloatingNotice tone="warning" message={history.error()}
                         actionLabel={tr("common.retry")} onAction={history.reload} />
                     </If>
                     <If when={history.page()?.runs.length || history.hasNewer() || history.loading()}>

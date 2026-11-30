@@ -65,7 +65,7 @@ import { StateMark, stateColor, stateWord, type MarkState } from "../ui/fleet";
 import { Icon } from "../ui/icons";
 import { createMarkdownCodeActions, createMarkdownStyles } from "../ui/markdown";
 import { MOTION_DURATION, pressTransition, tactileActiveStyle } from "../ui/motion";
-import { ModalDialog, SelectDropdown, type DropdownMenuItem } from "../ui/overlays";
+import { FloatingNotice, ModalDialog, SelectDropdown, type DropdownMenuItem } from "../ui/overlays";
 import { Button, ConfigRow, InlineBanner, InputBox, SegmentedTabs, ToggleSwitch, focusRingStyle } from "../ui/primitives";
 import { InsetGroup, InsetRow, MoreMenu, StudioEmpty } from "../ui/studio";
 
@@ -182,7 +182,7 @@ function JobList() {
     <View style={{ gap: space.md, minWidth: 0 }}>
       <Text style={textStyle("label", { color: palette().textSecondary })}>{tr("deviceJobs.subtitle")}</Text>
       <If when={dispatchNotice()}>
-        {notice => <InlineBanner tone="neutral" message={localizeHostError(notice())} />}
+        {notice => <FloatingNotice tone="neutral" message={localizeHostError(notice())} />}
       </If>
       <If
         when={dispatchJobs().length > 0}
@@ -259,7 +259,7 @@ function JobForm() {
   return (
     <View style={{ gap: space.lg, minWidth: 0 }}>
       <If when={dispatchNotice()}>
-        {notice => <InlineBanner tone="neutral" message={localizeHostError(notice())} />}
+        {notice => <FloatingNotice tone="neutral" message={localizeHostError(notice())} />}
       </If>
       <View style={{ gap: space.chip }}>
         <FieldLabel text={tr("deviceJobs.target")} />
@@ -509,7 +509,7 @@ function JobLog() {
         {title => <Text style={textStyle("sectionTitle")}>{title()}</Text>}
       </If>
       <If when={observedNotice()}>
-        {notice => <InlineBanner tone="neutral" message={localizeHostError(notice())} />}
+        {notice => <FloatingNotice tone="neutral" message={localizeHostError(notice())} />}
       </If>
       <If when={observedTruncated()}>
         <InlineBanner tone="warning" message={tr("deviceJobs.truncated")} />

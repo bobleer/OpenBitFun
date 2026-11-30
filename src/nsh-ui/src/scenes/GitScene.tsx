@@ -137,6 +137,7 @@ import {
   tactileActiveStyle,
 } from "../ui/motion";
 import {
+  FloatingNotice,
   DropdownMenu,
   ModalDialog,
   pushToast,
@@ -2307,7 +2308,7 @@ function CommitDetailsPane(props: { compact?: boolean; stacked?: boolean }) {
                   </View>
                 </If>
                 <If when={commitFilesNote()}>
-                  {note => <InlineBanner tone="warning" message={localizeHostError(note())} />}
+                  {note => <FloatingNotice tone="warning" message={localizeHostError(note())} />}
                 </If>
                 <Each of={commitFiles()} key={file => file.path}>
                   {file => (
@@ -2809,77 +2810,41 @@ function GitSyncActions(props: { compact?: boolean }) {
  * The checkout git refused because local changes would be overwritten: name
  * the files and offer Commit & switch, as the desktop's branch switcher does.
  */
-function BranchSwitchBlockerBar(props: { compact?: boolean }) {
+function BranchSwitchBlockerBar() {
   return (
     <If when={branchSwitchBlocker()}>
       {blocker => (
-        <View
-          role="alert"
-          accessibilityLabel="git-switch-blocker"
-          style={{
-            gap: space.sm,
-            paddingHorizontal: props.compact ? space.md : space.lg,
-            paddingVertical: space.md,
-            borderBottomWidth: 1,
-            borderLeftWidth: 2,
-            borderColor: palette().borderSubtle,
-            borderLeftColor: palette().warning,
-            backgroundColor: palette().canvasSubtle,
-          }}
-        >
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-            <Icon name="warning" size={14} color={palette().warning} />
-            <Text
-              style={{
-                flex: 1,
-                minWidth: 0,
-                ...textStyle("caption", { color: palette().text }),
-                fontWeight: "600",
-              }}
-            >
-              {blocker().kind === "untracked"
-                ? tr("git.switchBlockedUntracked", { branch: blocker().targetBranch })
-                : tr("git.switchBlocked", { branch: blocker().targetBranch })}
+        <FloatingNotice tone="warning" accessibilityLabel="git-switch-blocker" group="git-switch-blocker"
+          message={blocker().kind === "untracked"
+            ? tr("git.switchBlockedUntracked", { branch: blocker().targetBranch })
+            : tr("git.switchBlocked", { branch: blocker().targetBranch })}
+          dismissLabel="git-switch-blocker-dismiss" onDismiss={dismissBranchSwitchBlocker}
+          action={<View style={{ gap: space.sm }}>
+            <Text style={{ ...textStyle("mono", { color: palette().textSecondary }), numberOfLines: 4 }}>
+              {blocker().files.map(file => displayRepoFilePath(file)).join("\n")}
             </Text>
-            <IconButton
-              icon="close"
-              size="xs"
-              iconSize={12}
-              tooltip={tr("common.dismissNotice")}
-              accessibilityLabel="git-switch-blocker-dismiss"
-              onPress={dismissBranchSwitchBlocker}
-            />
-          </View>
-          <Text
-            style={{
-              ...textStyle("mono", { color: palette().textSecondary }),
-              numberOfLines: 4,
-            }}
-          >
-            {blocker().files.map(file => displayRepoFilePath(file)).join("\n")}
-          </Text>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }}>
-            <InputBox
-              size="sm"
-              value={switchCommitMessage()}
-              placeholder={tr("git.commitPlaceholder")}
-              accessibilityLabel="git-switch-commit-message"
-              style={{ flex: 1, minWidth: 140 }}
-              onChange={value => switchCommitMessage.set(value)}
-              onSubmit={() => void commitAndSwitchBranch()}
-            />
-            <Button
-              label={tr("git.commitAndSwitch")}
-              variant="primary"
-              size="xs"
-              leadingIcon="git-commit"
-              loading={gitActionBusy()}
-              disabled={gitActionBusy() || !switchCommitMessage().trim()}
-              accessibilityLabel="git-commit-and-switch"
-              onPress={() => void commitAndSwitchBranch()}
-            />
-          </View>
-        </View>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }}>
+              <InputBox
+                size="sm"
+                value={switchCommitMessage()}
+                placeholder={tr("git.commitPlaceholder")}
+                accessibilityLabel="git-switch-commit-message"
+                style={{ flex: 1, minWidth: 140 }}
+                onChange={value => switchCommitMessage.set(value)}
+                onSubmit={() => void commitAndSwitchBranch()}
+              />
+              <Button
+                label={tr("git.commitAndSwitch")}
+                variant="primary"
+                size="xs"
+                leadingIcon="git-commit"
+                loading={gitActionBusy()}
+                disabled={gitActionBusy() || !switchCommitMessage().trim()}
+                accessibilityLabel="git-commit-and-switch"
+                onPress={() => void commitAndSwitchBranch()}
+              />
+            </View>
+          </View>} />
       )}
     </If>
   );
@@ -2925,14 +2890,12 @@ export function GitScene(props: GitSceneProps = {}) {
       </If>
       <RemoteWorkspaceStatusBanner compact={props.compact} />
       <If when={deviceOffline()}>
-        <View style={{ paddingHorizontal: props.compact ? space.sm : space.lg, paddingTop: space.sm }}>
-          <InlineBanner
-            tone="warning"
-            message={tr("pane.terminal.offline", { device: deviceLabel() })}
-          />
-        </View>
+        <FloatingNotice
+          tone="warning"
+          message={tr("pane.terminal.offline", { device: deviceLabel() })}
+        />
       </If>
-      <BranchSwitchBlockerBar compact={narrow()} />
+      <BranchSwitchBlockerBar />
       <If
         when={narrow()}
         else={
@@ -2979,84 +2942,28 @@ export function GitScene(props: GitSceneProps = {}) {
           gitRepoState() !== "error"
         }
       >
-        <View
-          style={{
-            paddingHorizontal:
-              gitRepoState() === "trusted" && gitTab() === "working"
-                ? props.compact
-                  ? space.sm
-                  : space.lg
-                : props.compact
-                  ? space.md
-                  : space.xl,
-            paddingTop: space.sm,
-          }}
-        >
-          <View
-            style={{
-              width: "100%",
-              maxWidth:
-                gitRepoState() !== "trusted"
-                  ? 560
-                  : gitTab() === "working"
-                    ? undefined
-                    : layout.pageWidth,
-              alignSelf: "center",
-            }}
-          >
-            <InlineBanner
-              tone="danger"
-              message={localizeHostError(gitError())}
-              onDismiss={() => gitError.set("")}
-            />
-          </View>
-        </View>
+        <FloatingNotice
+          tone="danger"
+          message={localizeHostError(gitError())}
+          group="git-operation-error" onDismiss={() => gitError.set("")}
+        />
       </If>
 
       <If when={Boolean(gitLiveNotice()) && gitRepoState() === "trusted"}>
-        <View style={{ paddingHorizontal: props.compact ? space.sm : space.lg, paddingTop: space.sm }}>
-          <InlineBanner
-            tone="info"
-            message={gitLiveNotice()}
-            actionLabel={tr("git.refreshRepo")}
-            onAction={() => void refreshGitWorkbench()}
-          />
-        </View>
+        <FloatingNotice
+          tone="info"
+          message={gitLiveNotice()}
+          actionLabel={tr("git.refreshRepo")}
+          onAction={() => void refreshGitWorkbench()}
+        />
       </If>
 
       <If when={gitNotice() && !gitError()}>
-        <View
-          style={{
-            paddingHorizontal:
-              gitRepoState() === "trusted" && gitTab() === "working"
-                ? props.compact
-                  ? space.sm
-                  : space.lg
-                : props.compact
-                  ? space.md
-                  : space.xl,
-            paddingTop: space.sm,
-          }}
-        >
-          <View
-            style={{
-              width: "100%",
-              maxWidth:
-                gitRepoState() !== "trusted"
-                  ? 560
-                  : gitTab() === "working"
-                    ? undefined
-                    : layout.pageWidth,
-              alignSelf: "center",
-            }}
-          >
-            <InlineBanner
-              tone="success"
-              message={localizeHostError(gitNotice())}
-              onDismiss={() => gitNotice.set("")}
-            />
-          </View>
-        </View>
+        <FloatingNotice
+          tone="success"
+          message={localizeHostError(gitNotice())}
+          onDismiss={() => gitNotice.set("")}
+        />
       </If>
 
       <If when={!activeWorkspace()}>
@@ -3280,10 +3187,10 @@ export function GitScene(props: GitSceneProps = {}) {
         <View style={{ gap: space.md }}>
           <If when={gitError()}>
             {err => (
-              <InlineBanner
+              <FloatingNotice
                 tone="danger"
                 message={localizeHostError(err())}
-                onDismiss={() => gitError.set("")}
+                group="git-operation-error" onDismiss={() => gitError.set("")}
               />
             )}
           </If>
@@ -3343,10 +3250,10 @@ export function GitScene(props: GitSceneProps = {}) {
         <View style={{ gap: space.md }}>
           <If when={gitError()}>
             {err => (
-              <InlineBanner
+              <FloatingNotice
                 tone="danger"
                 message={localizeHostError(err())}
-                onDismiss={() => gitError.set("")}
+                group="git-operation-error" onDismiss={() => gitError.set("")}
               />
             )}
           </If>

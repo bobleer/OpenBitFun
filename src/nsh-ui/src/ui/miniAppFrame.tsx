@@ -50,7 +50,7 @@ import { SPACE_FRAME_SHIM, type SpaceFrameSession } from "../spaceFrame";
 import { DeviceBadge, StateMark, deviceException } from "./fleet";
 import { Icon } from "./icons";
 import { pressTransition, Spinner, tactileActiveStyle } from "./motion";
-import { ModalDialog, pushToast, type DropdownMenuItem } from "./overlays";
+import { FloatingNotice, ModalDialog, pushToast, type DropdownMenuItem } from "./overlays";
 import { Button, focusRingStyle, IconButton, InlineBanner } from "./primitives";
 import { MoreMenu, InsetGroup, STUDIO_TOUCH_MIN, studioCompact } from "./studio";
 import { LibraryInsetDivider, LibraryModalDivider, LibraryModalField, libraryTouchStyle } from "../scenes/LibraryChrome";
@@ -265,7 +265,7 @@ function AgentSheet(props: { open: boolean; session: SpaceFrameSession; appId: s
 function SheetError() {
   return (
     <If when={spaceSheetError()}>
-      {error => <InlineBanner tone="danger" message={localizeHostError(error())} />}
+      {error => <FloatingNotice tone="danger" message={localizeHostError(error())} />}
     </If>
   );
 }

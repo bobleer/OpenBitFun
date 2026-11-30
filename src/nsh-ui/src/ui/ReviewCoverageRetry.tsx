@@ -7,7 +7,7 @@ import {
   type ReviewLaunchAnswer, type ReviewLaunchFile, type ReviewTarget,
 } from "../reviewStore";
 import { fontMono, space, textStyle } from "../theme";
-import { ModalDialog, pushToast } from "./overlays";
+import { FloatingNotice, ModalDialog, pushToast } from "./overlays";
 import { Button, InlineBanner } from "./primitives";
 
 interface ScopePreview {
@@ -114,7 +114,7 @@ export function ReviewCoverageRetry(props: { target: ReviewTarget; reportId: str
         </View>
       }>
       <View style={{ gap: space.sm }}>
-        <If when={issue()}>{message => <InlineBanner tone="warning" message={message()} />}</If>
+        <If when={issue()}>{message => <FloatingNotice tone="warning" message={message()} />}</If>
         <If when={preview()}>{scope => <>
           <If when={scope().range} else={<Text style={textStyle("body")}>{tr("review.retry.currentWorkspace")}</Text>}>
             {range => <Text style={textStyle("body")}>{gitRangeReviewLabel(range())}</Text>}

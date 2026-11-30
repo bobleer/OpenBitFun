@@ -61,10 +61,7 @@ export function ReviewMarkdownActions(props: { report: CodeReviewReport }) {
       const outcome = await fileExport.run({
         text: markdown, title: exportLabel(), fileName: `review-${timestamp}.md`,
       });
-      if (outcome === "saved") {
-        if (fromEditor) original.set(markdown);
-        pushToast(tr("common.saved"), "success");
-      }
+      if (outcome === "saved" && fromEditor) original.set(markdown);
       if (outcome === "started") pushToast(tr("chat.review.downloadStarted"), "info");
     } catch (error) {
       pushToast(localizeHostError(error), "error");

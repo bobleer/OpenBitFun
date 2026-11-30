@@ -26,8 +26,8 @@ import { deviceContext } from "../state";
 import { layout, palette, radii, space, textStyle } from "../theme";
 import { deviceException } from "./fleet";
 import { Spinner } from "./motion";
-import { pushToast } from "./overlays";
-import { Button, IconButton } from "./primitives";
+import { FloatingNotice, pushToast } from "./overlays";
+import { Button, IconButton, configInlineRowStyle } from "./primitives";
 
 /** The browser's display name, as the host reports its kind. */
 function browserName(kind: string): string {
@@ -208,9 +208,7 @@ export function ExternalBrowserSection() {
                   </If>
                   <If when={externalBrowserError()}>
                     {err => (
-                      <Text style={textStyle("caption", { color: palette().danger })}>
-                        {localizeHostError(err())}
-                      </Text>
+                      <FloatingNotice tone="danger" message={localizeHostError(err())} />
                     )}
                   </If>
                   <If when={!externalBrowserError() ? externalBrowserStatus() : null}>

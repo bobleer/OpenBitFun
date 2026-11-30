@@ -7,7 +7,7 @@ import type { ReviewPlatformAuthProvider } from "../reviewPlatform";
 import { openInAuxPane } from "../state";
 import { openTerminal } from "../terminalStore";
 import { palette, space, textStyle } from "../theme";
-import { ModalDialog, pushToast } from "../ui/overlays";
+import { FloatingNotice, ModalDialog, pushToast } from "../ui/overlays";
 import { Button, InlineBanner, InlineDeleteConfirm, InputBox } from "../ui/primitives";
 
 export interface ReviewPlatformAuthTarget {
@@ -177,7 +177,7 @@ export function ReviewPlatformAuthDialog(props: {
             <InlineBanner tone="info" message={tr("pullRequests.auth.terminalUnavailable", { device: ownerLabel() })} />
           </If>
         </If>
-        <If when={error()}><InlineBanner tone="danger" message={error()} /></If>
+        <If when={error()}><FloatingNotice tone="danger" message={error()} /></If>
       </View>
     </ModalDialog>
   );

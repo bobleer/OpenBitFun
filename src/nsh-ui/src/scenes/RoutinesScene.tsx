@@ -101,6 +101,7 @@ import {
   trackStudioWidth,
 } from "../ui/studio";
 import {
+  FloatingNotice,
   ModalDialog,
   SelectDropdown,
   type DropdownMenuItem,
@@ -489,17 +490,17 @@ function RoutineRow(props: {
             )}
           </If>
         </View>
-        <ToggleSwitch
-          value={props.job().enabled}
-          accessibilityLabel={`routine-toggle-${props.job().id}`}
-          onChange={() => void toggleRoutineEnabled(props.job())}
-        />
         <MoreMenu
           accessibilityLabel={`routine-more-${props.job().id}`}
           tooltip={tr("routines.routineActions")}
           size="xs"
           minWidth={184}
           items={routineMenuItems(props.job(), props.workspace)}
+        />
+        <ToggleSwitch
+          value={props.job().enabled}
+          accessibilityLabel={`routine-toggle-${props.job().id}`}
+          onChange={() => void toggleRoutineEnabled(props.job())}
         />
       </View>
     </View>
@@ -1052,7 +1053,7 @@ function RoutineEditorModal(props: { assistantSessions?: () => SessionSummary[] 
     >
       <View style={{ gap: space.lg }}>
         <If when={routineFormError()}>
-          {err => <InlineBanner tone="danger" message={localizeHostError(err())} />}
+          {err => <FloatingNotice tone="danger" message={localizeHostError(err())} />}
         </If>
 
         {/* Identity & Prompt */}
@@ -1389,7 +1390,7 @@ export function AssistantRoutinesSection(props: {
       }
     >
       <If when={routinesError()}>
-        {error => <InlineBanner tone="danger" message={localizeHostError(error())} />}
+        {error => <FloatingNotice tone="danger" message={localizeHostError(error())} />}
       </If>
       <If when={routinesBusy() && routines().length === 0}>
         <GallerySkeleton count={2} height={64} minColumn={560} />
@@ -1415,10 +1416,10 @@ function RoutinesBody(props: { embedded?: boolean }) {
   return (
     <StudioBody style={props.embedded ? libraryBodyStyle() : undefined}>
       <If when={routinesError()}>
-        {err => <InlineBanner tone="danger" message={localizeHostError(err())} />}
+        {err => <FloatingNotice tone="danger" message={localizeHostError(err())} />}
       </If>
       <If when={routinesNotice() && !routinesError()}>
-        <InlineBanner
+        <FloatingNotice
           tone="neutral"
           icon="check-circle"
           message={routinesNotice() ?? ""}

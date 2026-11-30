@@ -72,6 +72,7 @@ import {
   tactileActiveStyle,
 } from "../ui/motion";
 import {
+  FloatingNotice,
   ContextMenuOverlay,
   DropdownMenu,
   ModalDialog,
@@ -84,7 +85,6 @@ import {
   EmptyStateCard,
   focusRingStyle,
   IconButton,
-  InlineBanner,
   InputBox,
   TooltipBubble,
   type InlineBannerTone,
@@ -1036,7 +1036,7 @@ export function TerminalScene(props: { compact?: boolean } = {}) {
               </View>
               <If when={profileNotice()}>
                 {notice => (
-                  <InlineBanner
+                  <FloatingNotice
                     tone={profileNoticeTone()}
                     message={localizeHostError(notice())}
                   />
@@ -1049,29 +1049,21 @@ export function TerminalScene(props: { compact?: boolean } = {}) {
 
       <If when={terminalMessage()}>
         {message => (
-          <View
-            style={{
-              paddingHorizontal: props.compact ? space.md : space.lg,
-              paddingTop: space.sm,
-              flexShrink: 0,
-            }}
-          >
-            <InlineBanner
-              tone="danger"
-              message={localizeHostError(message())}
-              actionLabel={
-                terminalStatus().toLowerCase() === "failed" || terminalStatus().toLowerCase() === "closed"
-                  ? tr("pane.terminal.restart")
-                  : undefined
-              }
-              onAction={
-                terminalStatus().toLowerCase() === "failed" || terminalStatus().toLowerCase() === "closed"
-                  ? startNewShell
-                  : undefined
-              }
-              onDismiss={() => terminalMessage.set("")}
-            />
-          </View>
+          <FloatingNotice
+            tone="danger"
+            message={localizeHostError(message())}
+            actionLabel={
+              terminalStatus().toLowerCase() === "failed" || terminalStatus().toLowerCase() === "closed"
+                ? tr("pane.terminal.restart")
+                : undefined
+            }
+            onAction={
+              terminalStatus().toLowerCase() === "failed" || terminalStatus().toLowerCase() === "closed"
+                ? startNewShell
+                : undefined
+            }
+            onDismiss={() => terminalMessage.set("")}
+          />
         )}
       </If>
 

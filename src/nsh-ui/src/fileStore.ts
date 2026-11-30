@@ -12,7 +12,8 @@ import { currentDeviceScopeKey, isRemotePeerContext } from "./shared/deviceScope
 import { errorMessageOf } from "./shared/errorUtils";
 import { invalidateMarkdownMediaCache } from "./ui/markdownMedia";
 import { readFileWithEncoding, type EditorFileByteIdentity, type EditorFileEncoding } from "./editorFileEncoding";
-import { tr } from "./i18n";
+import { localizeHostError, tr } from "./i18n";
+import { pushToast } from "./ui/overlays";
 import { rendererAssets } from "./documentRenderers";
 import {
   dirnameOfPath,
@@ -94,7 +95,6 @@ export const openFile = signal<OpenFile | null>(null);
 export const editingContent = signal<string | null>(null);
 export const fileSaving = signal(false);
 export const pendingEdit = signal<PendingEdit | null>(null);
-export const fileNotice = signal<string>("");
 export const searchQuery = signal<string>("");
 /** `name` matches file names, `content` greps inside files through the same command. */
 export const searchMode = signal<"name" | "content">("name");
@@ -663,10 +663,9 @@ export async function reopenWithEncoding(encoding: EditorFileEncoding): Promise<
     setActiveFileEditorOptions({ encoding });
     setChangedOnDisk(file.path, null);
     diskVersions.set(file.path, version);
-    fileNotice.set("");
     return true;
   } catch (error) {
-    if (stillCurrent()) fileNotice.set(encodingErrorMessage(error));
+    if (stillCurrent()) pushToast(localizeHostError(encodingErrorMessage(error)), "error");
     return false;
   }
 }
@@ -905,7 +904,7 @@ export async function commitEdit(value: string): Promise<void> {
       movePathState(edit.base, next);
       await refreshDirectory(parentOf(edit.base));
       void loadGitStatus();
-      fileNotice.set(`Renamed to ${name}`);
+      pushToast(localizeHostError(`Renamed to ${name}`), "success");
       return;
     }
     const path = joinPath(edit.base, name);
@@ -918,7 +917,7 @@ export async function commitEdit(value: string): Promise<void> {
     await refreshDirectory(edit.base);
     void loadGitStatus();
     selectedPath.set(path);
-    fileNotice.set(`Created ${name}`);
+    pushToast(localizeHostError(`Created ${name}`), "success");
   });
 }
 
@@ -935,7 +934,7 @@ export async function pasteFromClipboard(target?: string): Promise<void> {
   if (isRemotePeerContext() || activeIsRemote()) {
     // Never forward controller-local clipboard filesystem paths to a remote peer
     // or remote SSH/Docker workspace: the remote host would read its own disk.
-    fileNotice.set("Pasting local clipboard file paths is unsupported on remote workspaces or remote devices.");
+    pushToast(localizeHostError("Pasting local clipboard file paths is unsupported on remote workspaces or remote devices."), "info");
     return;
   }
   const targetDirectory = directoryTargetOf(target ?? selectedPath(), root);
@@ -945,11 +944,11 @@ export async function pasteFromClipboard(target?: string): Promise<void> {
       const urls = await Clipboard.readFiles();
       paths = urls.map(fileUrlToPath).filter(path => Boolean(path));
     } catch (error) {
-      fileNotice.set(errorMessageOf(error));
+      pushToast(localizeHostError(errorMessageOf(error)), "error");
       return;
     }
     if (!paths.length) {
-      fileNotice.set("The clipboard holds no files to paste");
+      pushToast(localizeHostError("The clipboard holds no files to paste"), "info");
       return;
     }
     try {
@@ -958,13 +957,13 @@ export async function pasteFromClipboard(target?: string): Promise<void> {
       const failed = result?.failedFiles ?? [];
       await refreshDirectory(targetDirectory);
       void loadGitStatus();
-      fileNotice.set(
+      pushToast(localizeHostError(
         failed.length
           ? `Pasted ${copied}, ${failed.length} failed: ${failed[0].path}: ${failed[0].error}`
           : `Pasted ${copied} item${copied === 1 ? "" : "s"}`,
-      );
+      ), failed.length ? "warning" : "success");
     } catch (error) {
-      fileNotice.set(errorMessageOf(error));
+      pushToast(localizeHostError(errorMessageOf(error)), "error");
     }
   });
 }
@@ -1081,7 +1080,7 @@ export async function removeSelected(explicitTarget?: string): Promise<void> {
     selectedPath.set(null);
     await refreshDirectory(parentOf(target));
     void loadGitStatus();
-    fileNotice.set(`Deleted ${basename(target)}`);
+    pushToast(localizeHostError(`Deleted ${basename(target)}`), "success");
   });
 }
 
@@ -1146,9 +1145,9 @@ export async function runFileSearch(): Promise<void> {
     searchTruncated.set(Array.isArray(rows) && rows.length >= SEARCH_MAX_RESULTS);
     searchResults.set(hits);
     if (hits.length === 0) {
-      fileNotice.set(
+      pushToast(localizeHostError(
         mode === "content" ? `No file contents match “${query}”` : `No file names match “${query}”`,
-      );
+      ), "info");
     }
   });
 }
@@ -1192,7 +1191,6 @@ export function beginEditFile(): void {
   if (!file) return;
   if (file.kind !== "code" && file.kind !== "markdown" && file.kind !== "text") return;
   if (editingContent() === null) editingContent.set(file.content);
-  fileNotice.set("");
 }
 
 /**
@@ -1321,7 +1319,6 @@ export async function saveEditedFile(options: { force?: boolean; convertEncoding
           ...parked, base: byteIdentity ? content : diskContent, byteIdentity, version,
         });
       }
-      fileNotice.set(`Saved ${file.name}`);
       void loadGitStatus();
     });
   } finally {
@@ -1692,7 +1689,6 @@ onWorkspaceChanged(() => {
   confirmingDelete.set(null);
   gitStatus.set(null);
   gitListOpen.set(false);
-  fileNotice.set("");
   searchQuery.set("");
   searchResults.set([]);
   searchMode.set("name");

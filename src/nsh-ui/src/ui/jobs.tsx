@@ -55,7 +55,7 @@ import { DeviceBadge, StateLabel, StateMark, deviceException as fleetDeviceExcep
 import { OpenBitFunLogoMark } from "./studio";
 import { Icon } from "./icons";
 import { MOTION_DURATION, MOTION_EASE_STANDARD, drawerEnterMotion, enterMotion, paintTransition, pressTransition, tactileActiveStyle } from "./motion";
-import { DropdownMenu, ModalDialog, pushToast, registerEscapeDismiss } from "./overlays";
+import { FloatingNotice, DropdownMenu, ModalDialog, pushToast, ToastHost, registerEscapeDismiss } from "./overlays";
 import { Button, IconButton, TextField, focusRingStyle } from "./primitives";
 
 /** How long a cited card keeps its `accentSoft` highlight while it fades out. */
@@ -751,6 +751,7 @@ function JobActionsSheetPanel(props: { card: JobCardData; onClose: () => void; o
         {row(tr("job.steer"), actions().message, () => props.onSteer())}
         {row(tr("job.stop"), actions().cancel, () => void stopCard(props.card), true)}
       </View>
+      <ToastHost inOverlay />
     </Dialog>
   );
 }
@@ -1405,7 +1406,7 @@ export function ConversationDialogs() {
             }}
           />
           <If when={conversationDialogError()}>
-            {error => <Text style={textStyle("caption", { color: palette().danger })}>{error()}</Text>}
+            {error => <FloatingNotice tone="danger" message={error()} />}
           </If>
         </View>
       </ModalDialog>

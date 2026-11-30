@@ -10,8 +10,8 @@ import {
 import { poolStrategyArtwork } from "../poolStrategyArtwork";
 import { palette, radii, space, textStyle } from "../theme";
 import { ChoiceIndicator } from "../ui/ChoiceIndicator";
-import { DropdownMenu, ModalDialog } from "../ui/overlays";
-import { Badge, Button, ConfigRow, focusRingStyle, IconButton, InlineBanner, InputBox, SearchInput, type BadgeTone } from "../ui/primitives";
+import { FloatingNotice, DropdownMenu, ModalDialog } from "../ui/overlays";
+import { Badge, Button, ConfigRow, focusRingStyle, IconButton, InputBox, SearchInput, type BadgeTone } from "../ui/primitives";
 
 const strategyPresentation = {
   ordered: { label: "settings.pools.strategyOrdered", hint: "settings.pools.strategyOrderedHint" },
@@ -142,7 +142,7 @@ export function ModelPoolEditor() {
   const members = () => poolDraft()?.members ?? [];
   const nameLabel = () => tr("settings.pools.poolName");
   return <View style={{ gap: space.md }}>
-    <If when={poolsNotice()}>{notice => <InlineBanner tone="danger" message={localizeHostError(notice())} />}</If>
+    <If when={poolsNotice()}>{notice => <FloatingNotice tone="danger" message={localizeHostError(notice())} />}</If>
     <ConfigRow label={nameLabel()} stacked divider={false} controlAlign="stretch"
       style={{ paddingHorizontal: 0, paddingVertical: 0 }}>
       <InputBox size="md" value={poolDraft()?.name ?? ""} placeholder={tr("settings.pools.namePlaceholder")}

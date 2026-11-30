@@ -7,8 +7,8 @@ import {
   switchMcpDraftEditor, updateMcpDraft, updateMcpDraftJson,
 } from "../mcpStore";
 import { space, textStyle } from "../theme";
-import { ModalDialog, SelectDropdown } from "../ui/overlays";
-import { Button, ConfigRow, IconButton, InlineBanner, InputBox, SegmentedTabs, ToggleSwitch } from "../ui/primitives";
+import { FloatingNotice, ModalDialog, SelectDropdown } from "../ui/overlays";
+import { Button, ConfigRow, IconButton, InputBox, SegmentedTabs, ToggleSwitch } from "../ui/primitives";
 
 const authLabels: Record<McpFormAuth, MessageKey> = {
   preserve: "settings.mcp.formAuthPreserve", auto: "settings.mcp.formAuthAuto", oauth: "settings.mcp.browserOAuth",
@@ -87,9 +87,9 @@ export function McpServerEditor(props: { onClose: () => void; onReload: () => vo
         accessibilityLabel="mcp-draft-save" onPress={props.onSave} />
     </View>}>
     <If when={mcpDraft()}>{draft => <View style={{ gap: space.md }}>
-      <If when={mcpDraftConflict()}><InlineBanner tone="warning" message={tr("settings.mcp.jsonConflict")}
+      <If when={mcpDraftConflict()}><FloatingNotice dismissible={false} persistent tone="warning" message={tr("settings.mcp.jsonConflict")}
         actionLabel={tr("settings.mcp.jsonReload")} onAction={props.onReload} /></If>
-      <If when={issueLabel()}>{message => <InlineBanner tone="danger" message={message()} />}</If>
+      <If when={issueLabel()}>{message => <FloatingNotice tone="danger" message={message()} />}</If>
       <View style={{ alignItems: "flex-start" }}>
         <Button label={tr(raw() ? "settings.mcp.formBack" : "settings.mcp.formEditJson")} variant="secondary" size="sm" disabled={busy()}
           accessibilityLabel="mcp-draft-switch-editor" onPress={switchMcpDraftEditor} />

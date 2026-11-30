@@ -14,6 +14,7 @@ import {
   Video,
   View,
   WebView,
+  type InputRef,
   type Point,
   type ViewRef,
 } from "nsh";
@@ -62,7 +63,6 @@ import {
   dirnameOf,
   editingContent,
   expandedDirs,
-  fileNotice,
   fileSaving,
   fileWatchState,
   gitChanges,
@@ -187,7 +187,8 @@ import { LatexSourceTools } from "../ui/LatexSourceTools";
 import { rendererAssets } from "../documentRenderers";
 import { defaultEditorIndentation, editorLanguages, resolveEditorLanguage } from "../ui/editorLanguages";
 import { guessEditorIndentation } from "../ui/editorIndentation";
-import { ContextMenuOverlay, DropdownMenu, menuSurfaceStyle, pushToast, type DropdownMenuItem } from "../ui/overlays";
+import { FloatingNotice, ContextMenuOverlay, DropdownMenu, menuSurfaceStyle, pushToast, registerEscapeDismiss, type DropdownMenuItem } from "../ui/overlays";
+import { bindShortcutById, codeEditorFocused, markdownVisualFocused, shortcutLabelFor } from "../shortcutsStore";
 import { TabGroup } from "../ui/TabGroup";
 import { buildOpenPlan, currentPlanBuild, planBuildBlocked } from "../planBuildActions";
 import { isPlanDocument, readPlanDocument } from "../planDocument";
@@ -197,7 +198,6 @@ import {
   EmptyStateCard,
   focusRingStyle,
   IconButton,
-  InlineBanner,
   InlineConfirmBar,
   InputBox,
   SegmentedTabs,
@@ -1319,7 +1319,6 @@ function SearchResults(props: { compact?: boolean; onOpenDetail: () => void }) {
           accessibilityLabel="clear-file-search-results"
           onPress={() => {
             searchResults.set([]);
-            fileNotice.set("");
           }}
         />
       </View>
@@ -1591,6 +1590,10 @@ function FileTree(props: {
     return Boolean(root && root in dirChildren());
   };
 
+  const watchFailureHint = () => {
+    const state = fileWatchState();
+    return state.kind === "failed" ? state.hint : undefined;
+  };
   return (
     <View
       style={{
@@ -1715,7 +1718,6 @@ function FileTree(props: {
               searchQuery.set(val);
               if (!val.trim()) {
                 searchResults.set([]);
-                fileNotice.set("");
               }
               scheduleFileSearch();
             }}
@@ -1761,42 +1763,11 @@ function FileTree(props: {
         </If>
 
         <If when={fileWatchState().kind === "failed"}>
-          <View
-            role="alert"
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              gap: space.sm,
-              paddingHorizontal: space.xs,
-              paddingVertical: space.xs,
-            }}
-          >
-            <Icon name="warning" size={14} color={palette().warning} />
-            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-              <Text style={{ ...textStyle("caption", { color: palette().text }) }}>
-                {tr("files.watchFailed")}
-              </Text>
-              <If when={(() => { const state = fileWatchState(); return state.kind === "failed" ? state.hint ?? "" : ""; })()}>
-                {hint => (
-                  <Text
-                    style={{
-                      userSelect: "text",
-                      ...textStyle("mono", { color: palette().textSecondary }),
-                    }}
-                  >
-                    {hint()}
-                  </Text>
-                )}
-              </If>
-            </View>
-            <Button
-              label={tr("files.watchRetry")}
-              accessibilityLabel="file-watch-retry"
-              variant="ghost"
-              size="xs"
-              onPress={() => void retryFileWatch()}
-            />
-          </View>
+          <FloatingNotice tone="warning" persistent group="file-watch-failure"
+            title={watchFailureHint() ? tr("files.watchFailed") : undefined}
+            message={watchFailureHint() || tr("files.watchFailed")}
+            action={<Button label={tr("files.watchRetry")} accessibilityLabel="file-watch-retry"
+              variant="secondary" size="xs" onPress={() => void retryFileWatch()} />} />
         </If>
 
         <If when={confirmingDelete()}>
@@ -1853,7 +1824,6 @@ function FileTree(props: {
             onPress={() => {
               searchQuery.set("");
               searchResults.set([]);
-              fileNotice.set("");
             }}
           />
         </View>
@@ -2282,6 +2252,7 @@ function hasCodeSelection(): boolean {
   return Boolean(editorRef() && path && selection?.key === editorSelectionKey(path));
 }
 const findOpen = signal(false);
+const findInputRef = signal<InputRef | null>(null);
 const findQuery = signal("");
 const findCase = signal(false);
 const findWord = signal(false);
@@ -2295,9 +2266,17 @@ const activeRevealLine = computed(() => {
   return target && path && selectedPath() === path && target.key === editorDocumentKey() ? target : null;
 });
 
-function openFind(): void {
-  if (!editorRef() || latexPreviewOnly()) return;
+function openFind(): boolean {
+  if (!editorRef() || latexPreviewOnly()) return false;
+  if (findOpen()) {
+    const input = findInputRef();
+    input?.focus();
+    const len = findQuery().length;
+    if (len > 0) input?.setSelection(0, len);
+    return true;
+  }
   findOpen.set(true);
+  return true;
 }
 
 function closeFind(): void {
@@ -2662,49 +2641,24 @@ function openMarkdownLink(url: string, documentPath: string): void {
 }
 
 /**
- * The bars above the editor that need an answer: a dirty tab waiting to close,
- * a save stopped by a newer disk copy, an open file that changed or went away
- * on disk. Each is in-scene, so a remote controller can answer it too.
+ * Decisions for a dirty tab, an encoding conversion, or a changed disk copy.
+ * The controller that owns the editor presents the actions.
  */
-function FileAttentionBars(props: { compact?: boolean }) {
+function FileAttentionNotices() {
   return (
-    <View style={{ flexDirection: "column" }}>
+    <>
       <If when={confirmingCloseTab()}>
         {path => (
-          <View
-            style={{
-              flexDirection: "row",
-              flexWrap: "wrap",
-              alignItems: "center",
-              gap: space.sm,
-              paddingHorizontal: props.compact ? space.sm : space.md,
-              paddingVertical: space.xs,
-              borderBottomWidth: 1,
-              borderColor: palette().borderSubtle,
-              backgroundColor: palette().canvasSubtle,
-            }}
-          >
-            <View style={{ flex: 1, minWidth: 220 }}>
-              <InlineConfirmBar
-                message={tr("files.closeDirtyConfirm", { name: basename(path()) })}
-                confirmLabel={tr("files.discardAndClose")}
-                cancelLabel={tr("common.cancel")}
-                danger={true}
-                onConfirm={() => closeTab(path())}
-                onCancel={cancelCloseTab}
-              />
-            </View>
-            <If when={openFile()?.path === path()}>
-              <Button
-                label={tr("files.saveAndClose")}
-                accessibilityLabel="file-save-and-close"
-                variant="primary"
-                size="xs"
-                loading={fileSaving()}
-                onPress={() => void saveAndCloseTab(path())}
-              />
-            </If>
-          </View>
+          <FloatingNotice group="file-close-dirty" tone="warning" dismissible={false}
+            message={tr("files.closeDirtyConfirm", { name: basename(path()) })}
+            action={<View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
+              <If when={openFile()?.path === path()}>
+                <Button label={tr("files.saveAndClose")} accessibilityLabel="file-save-and-close"
+                  variant="primary" size="xs" loading={fileSaving()} onPress={() => void saveAndCloseTab(path())} />
+              </If>
+              <Button label={tr("files.discardAndClose")} variant="danger" size="xs" onPress={() => closeTab(path())} />
+              <Button label={tr("common.cancel")} variant="ghost" size="xs" onPress={cancelCloseTab} />
+            </View>} />
         )}
       </If>
       <If when={confirmingEncodingSave() === openFile()?.path ? confirmingEncodingSave() : null}>
@@ -2776,7 +2730,7 @@ function FileAttentionBars(props: { compact?: boolean }) {
           />
         )}
       </If>
-    </View>
+    </>
   );
 }
 
@@ -2794,50 +2748,13 @@ function AttentionBar(props: {
   actions: AttentionAction[];
 }) {
   return (
-    <View
-      role="alert"
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        flexWrap: "wrap",
-        gap: space.sm,
-        paddingHorizontal: space.md,
-        paddingVertical: space.sm,
-        borderBottomWidth: 1,
-        borderLeftWidth: 2,
-        borderColor: palette().borderSubtle,
-        borderLeftColor: props.tone === "danger" ? palette().danger : palette().warning,
-        backgroundColor: palette().canvasSubtle,
-      }}
-    >
-      <Icon
-        name={props.icon}
-        size={14}
-        color={props.tone === "danger" ? palette().danger : palette().warning}
-      />
-      <Text
-        style={{
-          flex: 1,
-          minWidth: 160,
-          ...textStyle("caption", { color: palette().text }),
-        }}
-      >
-        {props.message}
-      </Text>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 0 }}>
+    <FloatingNotice group={props.actions[0]?.a11y} tone={props.tone} icon={props.icon} message={props.message} persistent dismissible={false}
+      action={<View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
         <Each of={props.actions} key={action => action.a11y}>
-          {action => (
-            <Button
-              label={action().label}
-              accessibilityLabel={action().a11y}
-              variant={action().variant}
-              size="xs"
-              onPress={action().onPress}
-            />
-          )}
+          {action => <Button label={action().label} accessibilityLabel={action().a11y} variant={action().variant}
+            size="xs" onPress={action().onPress} />}
         </Each>
-      </View>
-    </View>
+      </View>} />
   );
 }
 
@@ -3002,7 +2919,7 @@ function PreviewBody(props: { compact?: boolean }) {
   </View>;
     return <If when={props.file.kind === "code" && extensionOf(props.file.path) === "tex"} else={renderSource()}>
       <Each of={[editorDocumentKey()]} key={key => key}>{() =>
-        <LatexDocumentLayout path={props.file.path} renderSource={renderSource} />
+        <LatexDocumentLayout path={props.file.path} renderSource={renderSource} onHideSource={() => editorRef()?.blur()} />
       }</Each>
     </If>;
   }
@@ -3150,6 +3067,10 @@ function PreviewBody(props: { compact?: boolean }) {
               imageWorkspace={fileImageWorkspace()}
               ai={{ documentKey: editorDocumentKey(), target: deviceContext() || null }}
               onLinkPress={url => openMarkdownLink(url, file().path)}
+              onSave={() => {
+                if (hasUnsavedEdit()) void saveEditedFile();
+                void saveOpenPdfReviews();
+              }}
             />
           </If>
           <If when={markdownMode() === "split"}>
@@ -3266,11 +3187,11 @@ function PreviewBody(props: { compact?: boolean }) {
                   view={view}
                   padding={props.compact ? space.md : space.xl}
                   onError={message =>
-                    fileNotice.set(
+                    pushToast(
                       tr("files.cannotShowImage", {
                         name: file().name,
                         error: localizeHostError(message),
-                      }),
+                      }), "error",
                     )
                   }
                   />;
@@ -3709,7 +3630,7 @@ function Preview(props: { compact?: boolean; stacked?: boolean; onBack?: () => v
         )}
       </If>
 
-      <FileAttentionBars compact={narrow()} />
+      <FileAttentionNotices />
       <PreviewBody compact={narrow()} />
       <If when={openFile() && openFile()?.kind !== "image" && openFile()?.kind !== "pdf" && !latexPreviewOnly() &&
         (!narrow() || editorRef() || canReopenWithEncoding())}>
@@ -3858,29 +3779,10 @@ export function FilesScene(props: { compact?: boolean } = {}) {
       </If>
       <RemoteWorkspaceStatusBanner compact={props.compact} />
       <If when={deviceOffline()}>
-        <View style={{ paddingHorizontal: props.compact ? space.sm : space.md, paddingTop: space.sm }}>
-          <InlineBanner
-            tone="warning"
-            message={tr("pane.terminal.offline", { device: deviceLabel() })}
-          />
-        </View>
-      </If>
-      <If when={fileNotice()}>
-        {notice => (
-          <View
-            accessibilityLabel="file-notice-banner"
-            style={{
-              paddingHorizontal: props.compact ? space.sm : space.md,
-              paddingTop: space.sm,
-            }}
-          >
-            <InlineBanner
-              tone="info"
-              message={localizeHostError(notice())}
-              onDismiss={() => fileNotice.set("")}
-            />
-          </View>
-        )}
+        <FloatingNotice
+          tone="warning"
+          message={tr("pane.terminal.offline", { device: deviceLabel() })}
+        />
       </If>
       {/* Width-driven: narrow (< 600px) stacks list -> detail; wide (>= 600px, incl. bottom dock) renders side-by-side. */}
       <If

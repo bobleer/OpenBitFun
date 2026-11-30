@@ -69,7 +69,7 @@ import { StateMark, stateColor } from "../ui/fleet";
 import { Icon } from "../ui/icons";
 import { createEditorStyles, inferCodeLanguage } from "../ui/markdown";
 import { Spinner } from "../ui/motion";
-import { ModalDialog, type DropdownMenuItem } from "../ui/overlays";
+import { FloatingNotice, ModalDialog, type DropdownMenuItem } from "../ui/overlays";
 import {
   MarketListingDetails,
   MiniAppMarketView,
@@ -591,7 +591,7 @@ function InstalledSpaceDetails(props: {
                 {reason => <InlineBanner tone="neutral" message={reason()} />}
               </If>
               <If when={spacesError()}>
-                {error => <InlineBanner tone="danger" message={localizeHostError(error())} />}
+                {error => <FloatingNotice tone="danger" message={localizeHostError(error())} />}
               </If>
             </View>
           </If>
@@ -749,7 +749,7 @@ function SpaceInspectorModal() {
         </If>
 
         <If when={!spaceInspectorBusy() && !selectedSpaceDetail() && Boolean(spacesError())}>
-          <InlineBanner tone="danger" message={localizeHostError(spacesError())} />
+          <FloatingNotice tone="danger" message={localizeHostError(spacesError())} />
         </If>
 
         <If when={!spaceInspectorBusy() ? selectedSpaceDetail() : null}>
@@ -1214,10 +1214,10 @@ export function SpacesScene(props: { embedded?: boolean }) {
             </If>
             <StudioBody style={props.embedded ? libraryBodyStyle() : undefined}>
               <If when={spacesError()}>
-                {err => <InlineBanner tone="danger" message={localizeHostError(err())} />}
+                {err => <FloatingNotice tone="danger" message={localizeHostError(err())} />}
               </If>
               <If when={spacesNotice() && !spacesError()}>
-                <InlineBanner
+                <FloatingNotice
                   tone="neutral"
                   icon="check-circle"
                   message={localizeHostError(spacesNotice() ?? "")}

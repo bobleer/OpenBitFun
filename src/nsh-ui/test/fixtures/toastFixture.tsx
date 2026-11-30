@@ -1,8 +1,11 @@
-import { Text, View, mount } from "nsh";
+import { Text, View, mount, signal } from "nsh";
 import { palette } from "../../src/theme";
-import { ToastHost, pushToast } from "../../src/ui/overlays";
+import { FloatingNotice, ModalDialog, ToastHost, pushToast } from "../../src/ui/overlays";
 
 function ToastHarness() {
+  const issue = signal(false);
+  const modal = signal(false);
+  const modalIssue = signal(false);
   return (
     <View style={{ flex: 1, backgroundColor: palette().canvas }}>
       <View role="button" accessibilityLabel="push-success" onPress={() => pushToast("Saved settings", "success")}>
@@ -11,6 +14,23 @@ function ToastHarness() {
       <View role="button" accessibilityLabel="push-error" onPress={() => pushToast("Action failed", "error")}>
         <Text>push-error</Text>
       </View>
+      <View role="button" accessibilityLabel="show-scoped" onPress={() => issue.set(true)}>
+        <Text>show-scoped</Text>
+      </View>
+      <If when={issue()}>
+        <FloatingNotice accessibilityLabel="scoped-notice" message="Needs attention" tone="warning"
+          actionLabel="Resolve" onAction={() => issue.set(false)} />
+      </If>
+      <View role="button" accessibilityLabel="open-modal" onPress={() => modal.set(true)}><Text>open-modal</Text></View>
+      <ModalDialog open={modal()} title="Edit" accessibilityLabel="edit-modal" onClose={() => modal.set(false)}>
+        <View testID="modal-content" role="button" accessibilityLabel="validate" onPress={() => modalIssue.set(true)}>
+          <Text>validate</Text>
+        </View>
+        <If when={modalIssue()}>
+          <FloatingNotice message="Validation failed" tone="danger" actionLabel="Try again" onAction={() => modalIssue.set(false)} />
+        </If>
+      </ModalDialog>
+      <View testID="content-after-notice" style={{ flex: 1, minHeight: 0 }} />
       <ToastHost />
     </View>
   );

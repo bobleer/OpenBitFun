@@ -5,6 +5,7 @@
 // its one primary button and its rows under that. Which tab is open is
 // `libraryTab` in `state.ts`, so the older scene ids open the right tab.
 
+import { FloatingNotice } from "../ui/overlays";
 import { Scroll, Text, View } from "nsh";
 import { fleetActive } from "../bridge";
 import { fleetDeviceById } from "../fleetStore";
@@ -16,7 +17,7 @@ import { compactLayout, layout, palette, space, textStyle } from "../theme";
 import { deviceException } from "../ui/fleet";
 import { CaptionDragStrip, SceneCaptionInset } from "../ui/titleBar";
 import { SmoothSwap } from "../ui/motion";
-import { InlineBanner, UnderlineTabs } from "../ui/primitives";
+import { UnderlineTabs } from "../ui/primitives";
 import { studioCompact, trackStudioWidth } from "../ui/studio";
 import { AgentsScene } from "./AgentsScene";
 import { AssistantsScene, assistantDetailShown } from "./AssistantsScene";
@@ -97,9 +98,7 @@ function LibraryHeader() {
         </If>
         <If when={scopeOfflineNotice()}>
           {notice => (
-            <View style={{ paddingTop: space.md }}>
-              <InlineBanner tone="warning" message={notice()} />
-            </View>
+            <FloatingNotice tone="warning" message={notice()} />
           )}
         </If>
       </View>

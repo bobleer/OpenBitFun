@@ -397,7 +397,8 @@ test("files scene edits code and markdown files, tracks open tabs, uses dropdown
   await app.press("file-tab-main.rs");
   await app.waitFor("Unsaved changes");
   await app.press("file-save");
-  await app.waitFor("Saved main.rs");
+  await app.waitUntil(() => !app.shows("file-save"));
+  expect(app.shows("Saved main.rs")).toBe(false);
 
   expect(backend.fileWrites).toHaveLength(1);
   expect(backend.fileWrites[0]).toMatchObject({
@@ -415,18 +416,24 @@ test("files scene edits code and markdown files, tracks open tabs, uses dropdown
   await app.waitFor("file-tab-README.md");
   await app.waitFor("file-editor");
   await app.type("file-editor", "More notes.\n");
+  const editorBeforeSave = app.layout("file-editor")!;
   await app.press("file-save");
-  await app.waitFor("Saved README.md");
+  await app.waitUntil(() => !app.shows("Unsaved changes"));
+  expect(app.shows("Saved README.md")).toBe(false);
+  expect(app.layout("file-editor")?.y).toBe(editorBeforeSave.y);
   expect(backend.fileWrites).toHaveLength(2);
 
   // A save that finds a newer disk copy stops and asks; Overwrite writes anyway.
   await app.type("file-editor", "Mine.\n");
+  const editorBeforeConflict = app.layout("file-editor")!;
   backend.externalWrite("/repo/README.md", "# Agent rewrote this\n");
   await app.press("file-save");
   await app.waitFor("file-conflict-overwrite");
+  expect(app.layout("file-editor")).toEqual(editorBeforeConflict);
+  expect(app.layout("file-conflict-overwrite")!.x).toBeLessThan(200);
   expect(backend.fileWrites).toHaveLength(2);
   await app.press("file-conflict-overwrite");
-  await app.waitFor("Saved README.md");
+  await app.waitUntil(() => !app.shows("Unsaved changes"));
   expect(backend.fileWrites).toHaveLength(3);
   expect(backend.fileWrites[2].content).toContain("Mine.");
   // Overwrite is the user's choice to replace the newer copy: it sends no hash.
@@ -1273,7 +1280,7 @@ test("settings scene resolves model URL preview, tests connections, discovers re
   await app.type("model-model-name", "gpt-4.1");
 
   // Test transient draft connection inside modal.
-  await app.press("model-draft-test");
+  await checkTestButton("model-draft-test");
   await app.waitFor("Connected · 142 ms");
   expect(backend.connectionTestCalls).toHaveLength(2);
 

@@ -237,6 +237,7 @@ import {
   tactileActiveStyle,
 } from "./src/ui/motion";
 import {
+  FloatingNotice,
   ContextMenuOverlay,
   DropdownMenu,
   ModalDialog,
@@ -249,7 +250,6 @@ import {
   Badge,
   Button,
   IconButton,
-  InlineBanner,
   KbdHint,
   SplitHandle,
   StatusDot,
@@ -1952,9 +1952,9 @@ function BackendConnectionBanner() {
   };
   return (
     <If when={message()}>
-      <CanvasNotice
+      <FloatingNotice persistent
         icon="wifi"
-        text={message()}
+        message={message()}
         accessibilityLabel="backend-connection-banner"
         action={
           <Button
@@ -1978,32 +1978,30 @@ function ErrorBanner() {
   return (
     <If when={lastError()}>
       {message => (
-        <View style={{ paddingHorizontal: 12, paddingTop: 8 }}>
-          <InlineBanner
-            tone="danger"
-            message={localizeHostError(message())}
-            action={
-              isAuthRequiredError(message()) ? (
-                <Button
-                  label={tr("devices.signInCta")}
-                  variant="secondary"
-                  size="xs"
-                  leadingIcon="log-in"
-                  accessibilityLabel="error-banner-sign-in"
-                  onPress={() =>
-                    openAccountAuthModal({
-                      onSuccess: () => {
-                        clearError();
-                        refreshAccountFacts();
-                      },
-                    })
-                  }
-                />
-              ) : undefined
-            }
-            onDismiss={clearError}
-          />
-        </View>
+        <FloatingNotice
+          tone="danger"
+          message={localizeHostError(message())}
+          action={
+            isAuthRequiredError(message()) ? (
+              <Button
+                label={tr("devices.signInCta")}
+                variant="secondary"
+                size="xs"
+                leadingIcon="log-in"
+                accessibilityLabel="error-banner-sign-in"
+                onPress={() =>
+                  openAccountAuthModal({
+                    onSuccess: () => {
+                      clearError();
+                      refreshAccountFacts();
+                    },
+                  })
+                }
+              />
+            ) : undefined
+          }
+          onDismiss={clearError}
+        />
       )}
     </If>
   );
@@ -2273,11 +2271,7 @@ const auxAtCanvasRight = computed(() =>
 );
 
 function showSceneTopBar(): boolean {
-  if (!sidebarDocked() || pageDrawsWindowControls()) return true;
-  if (!windowControlsRightInsetPx()) return false;
-  // Notices sit above the scene and have no caption inset of their own.
-  if (lastError() || connectionState() === "failed" || connectionState() === "reconnecting") return true;
-  return false;
+  return !sidebarDocked() || pageDrawsWindowControls();
 }
 
 function sceneAtWindowTop(): boolean {
@@ -2851,38 +2845,11 @@ function SideAuxPane() {
   );
 }
 
-/**
- * One quiet line at the top of the canvas (visual spec §4.12): the entry is
- * not a fleet entry (an older device), or every connection failed.
- */
-function CanvasNotice(props: { icon: IconName; text: string; accessibilityLabel: string; action?: JSX.Element }) {
-  return (
-    <View
-      accessibilityLabel={props.accessibilityLabel}
-      style={{
-        minHeight: controlHeight.md,
-        flexShrink: 0,
-        paddingHorizontal: space.lg,
-        flexDirection: "row",
-        alignItems: "center",
-        gap: space.sm,
-        backgroundColor: palette().canvasSubtle,
-      }}
-    >
-      <Icon name={props.icon} size={14} color={palette().textSecondary} />
-      <Text style={{ ...textStyle("label", { color: palette().textSecondary }), fontWeight: "400", flex: 1, minWidth: 0 }}>
-        {props.text}
-      </Text>
-      {props.action}
-    </View>
-  );
-}
-
 /** The device answered without the fleet layer: its other devices need it updated. */
 function FleetUpdateNotice() {
   return (
     <If when={Boolean(controllerPort()) && fleetUnavailable() === "entry_without_fleet"}>
-      <CanvasNotice icon="info" text={tr("shell.fleetUpdate")} accessibilityLabel="fleet-update-notice" />
+      <FloatingNotice persistent icon="info" message={tr("shell.fleetUpdate")} accessibilityLabel="fleet-update-notice" />
     </If>
   );
 }
@@ -2898,28 +2865,13 @@ function WebUiUpdateNotice() {
   };
   return (
     <If when={Boolean(controllerPort()) && Boolean(controllerUiUpdate())}>
-      <CanvasNotice
+      <FloatingNotice persistent
         icon="refresh"
-        text={label()}
+        message={label()}
         accessibilityLabel="web-ui-update-notice"
-        action={
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
-            <Button
-              label={tr("common.reload")}
-              variant="secondary"
-              size="xs"
-              disabled={controllerUiUpdating()}
-              accessibilityLabel="web-ui-update-reload"
-              onPress={() => void applyControllerUiUpdate()}
-            />
-            <IconButton
-              icon="close"
-              size="xs"
-              accessibilityLabel="web-ui-update-dismiss"
-              onPress={() => dismissControllerUiUpdate()}
-            />
-          </View>
-        }
+        dismissLabel="web-ui-update-dismiss" onDismiss={dismissControllerUiUpdate}
+        action={<Button label={tr("common.reload")} variant="secondary" size="xs" disabled={controllerUiUpdating()}
+          accessibilityLabel="web-ui-update-reload" onPress={() => void applyControllerUiUpdate()} />}
       />
     </If>
   );
@@ -3188,12 +3140,6 @@ function StudioApp() {
             <SceneTopBar />
           </If>
         </If>
-        <If when={!(compactShell() && activeScene() === "sessions")}>
-          <BackendConnectionBanner />
-          <FleetUpdateNotice />
-          <WebUiUpdateNotice />
-        </If>
-        <ErrorBanner />
 
         <View style={{ flex: 1, minWidth: 0, minHeight: 0, flexDirection: "column", position: "relative" }}>
           {/* Keep the pane's z-order local. BrowserPageLayer is drawn above the canvas. */}
@@ -3279,12 +3225,6 @@ function StudioApp() {
             )}
           </If>
         </View>
-        {/* A phone session keeps its own header on top; the connection lines sit under the scene. */}
-        <If when={compactShell() && activeScene() === "sessions"}>
-          <BackendConnectionBanner />
-          <FleetUpdateNotice />
-          <WebUiUpdateNotice />
-        </If>
         <If when={compactShell() && phoneTabScenes().includes(activeScene())}>
           <PhoneTabs />
         </If>
@@ -3333,7 +3273,10 @@ function StudioApp() {
       <AboutDialog />
       <CloseAskDialog />
       <ImageLightboxHost />
-      <ToastHost />
+      <BackendConnectionBanner />
+      <FleetUpdateNotice />
+      <WebUiUpdateNotice />
+      <ErrorBanner />
     </View>
   );
 }
@@ -3344,7 +3287,10 @@ function StudioApp() {
  * once a device is connected.
  */
 function App() {
-  return controllerPort() ? <ControllerShell>{() => <StudioApp />}</ControllerShell> : <StudioApp />;
+  return <>
+    {controllerPort() ? <ControllerShell>{() => <StudioApp />}</ControllerShell> : <StudioApp />}
+    <ToastHost />
+  </>;
 }
 
 mount(App);

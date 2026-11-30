@@ -100,7 +100,7 @@ import { stateColor } from "./fleet";
 import { Icon } from "./icons";
 import { SpaceIcon } from "./SpaceIcon";
 import { pressTransition, Spinner, tactileActiveStyle } from "./motion";
-import { ModalDialog, pushToast, SelectDropdown, type SelectDropdownOption } from "./overlays";
+import { FloatingNotice, ModalDialog, pushToast, SelectDropdown, type SelectDropdownOption } from "./overlays";
 import { Badge, Button, focusRingStyle, InlineBanner, InlineConfirmBar, InlineDeleteConfirm, InputBox, SearchInput } from "./primitives";
 import {
   GalleryGrid,
@@ -786,7 +786,7 @@ export function MarketListingDetails(props: MarketManageActions) {
           </If>
           <If when={!marketDetailLoading() ? marketDetailError() : ""}>
             {error => (
-              <InlineBanner
+              <FloatingNotice
                 tone="danger"
                 message={localizeHostError(error())}
                 actionLabel={tr("common.retry")}
@@ -1129,7 +1129,7 @@ export function PackageImportModal() {
           />
         </LibraryModalField>
         <If when={packageImportError()}>
-          {error => <InlineBanner tone="danger" message={localizeHostError(error())} />}
+          {error => <FloatingNotice tone="danger" message={localizeHostError(error())} />}
         </If>
         <If when={packageInspection()}>
           {inspection => (
