@@ -215,6 +215,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "nav.browseRemoteFiles": "瀏覽遠端檔案…",
   "nav.portForwarding": "連接埠轉發",
   "nav.portForwardingEllipsis": "連接埠轉發…",
+  "nav.openAuxPane": "開啟側邊面板",
   "nav.closeAuxPane": "關閉側邊面板",
   "nav.disconnectSsh": "中斷 SSH",
   "nav.manageSshConnection": "管理 SSH 連線…",

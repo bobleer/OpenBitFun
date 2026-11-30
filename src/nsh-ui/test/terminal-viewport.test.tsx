@@ -1,6 +1,6 @@
 import { expect, open, test } from "nsh/test";
 import { createLightTerminalOutput } from "../src/ui/terminalLightColors";
-import { createBackend, openSession } from "./support";
+import { createBackend, openSession, openSessionToolTab } from "./support";
 
 test("the right terminal header leaves room for Windows caption controls", async () => {
   const backend = createBackend();
@@ -8,7 +8,7 @@ test("the right terminal header leaves room for Windows caption controls", async
     platform: "windows", width: 1440, height: 900, host: { handlers: backend.handlers },
   });
   await openSession(app, "NSH skeleton");
-  await app.press("session-tool-terminal");
+  await openSessionToolTab(app, "terminal");
   await app.waitFor("aux-split-handle-right");
   const rightEdge = () => {
     const close = app.layout("aux-close")!;

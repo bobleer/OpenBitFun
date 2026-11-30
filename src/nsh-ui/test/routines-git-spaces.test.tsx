@@ -1,5 +1,5 @@
 import { expect, open, test } from "nsh/test";
-import { openSession, openToolScene, showDevices, createBackend, type BackendOptions, selectTreeWorkspace, fleetDeviceRow, fleetObpHost } from "./support";
+import { openSession, openSessionToolTab, openToolScene, showDevices, createBackend, type BackendOptions, selectTreeWorkspace, fleetDeviceRow, fleetObpHost } from "./support";
 
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
 
@@ -999,7 +999,7 @@ test("git: working copy stage/unstage/discard/AI commit, branches, worktrees, hi
   await selectTreeWorkspace(app, "workspace-2");
   await selectTreeWorkspace(app, "workspace-1");
   await openSession(app, "NSH skeleton");
-  await app.press("label:session-tool-git");
+  await openSessionToolTab(app, "git");
   await app.waitFor("label:git-branch-switcher");
   expect(app.texts()).toContain("Changes");
   expect(app.texts()).toContain("Worktrees");

@@ -171,7 +171,7 @@ test("Windows canvas aligns flush with the frame and avoids fractured top bars a
   await app.setViewport(1440, 900);
   await openSession(app, "NSH skeleton");
   await app.waitFor("id:session-header");
-  await app.press("session-tool-files");
+  await app.press("id:session-tools-toggle");
   await app.waitFor("id:aux-pane-header");
   await app.press("Settings");
   await app.waitFor("nav-settings-page-general");

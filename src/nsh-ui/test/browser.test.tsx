@@ -7,7 +7,7 @@
 // none.
 
 import { expect, open, test } from "nsh/test";
-import { composerValue, createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession, openToolScene } from "./support";
+import { composerValue, createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession, openSessionToolTab, openToolScene } from "./support";
 
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
 const PHONE = { width: 375, height: 812, platform: "macos" as const };
@@ -281,8 +281,8 @@ test("the inspector's Browser tab sits beside the session and an agent page of t
   await openSession(app, "NSH skeleton");
   await app.waitUntil(() => wire.invokes.some(call => call.command === "host_shell_attach"));
 
-  // The header's Browser toggle opens the fourth inspector tab, not a scene.
-  await app.press("session-tool-browser");
+  // Select Browser in the session's inspector.
+  await openSessionToolTab(app, "browser");
   await app.waitFor("aux-tab-browser");
   expect(app.shows("aux-tab-changes") || app.shows("aux-tab-git")).toBe(true);
   const sessionHeaderBox = app.layout("id:session-header");
@@ -334,7 +334,7 @@ test("the element picker puts the clicked element into the composer as a referen
   const app = await open("./fixtures/browserApp.tsx", { ...DESKTOP, host: { handlers: wire.handlers } });
   await openSession(app, "NSH skeleton");
   await app.waitUntil(() => wire.invokes.some(call => call.command === "host_shell_attach"));
-  await app.press("session-tool-browser");
+  await openSessionToolTab(app, "browser");
   await app.waitFor("browser-toolbar");
   await app.waitUntil(() => wire.invokes.some(call => call.command === "browser_webview_create"));
   await pump(app, wire);
@@ -602,8 +602,7 @@ test("over the fleet, a browser's live view asks the device that runs the sessio
   const host = fleetObpHost(backend, { fleet: { protocol: 1, cursorState: {}, deviceId: "dev-a" }, navigator: settingsFleet() });
   const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, host: { handlers: host.handlers } });
   await openSession(app, "NSH skeleton");
-  await app.waitFor("session-tool-browser");
-  await app.press("session-tool-browser");
+  await openSessionToolTab(app, "browser");
   await app.waitFor("browser-live-frame");
   // A `fleet_call` addressed to the session's device, never a page this client opens.
   const call = host.fleetCalls.find(item => item.command === "browser_webview_capture_preview");
@@ -620,8 +619,7 @@ test("medium-width inspector sheet keeps the embedded browser page visible above
   const app = await open("./fixtures/browserApp.tsx", { width: 1100, height: 800, platform: "macos", host: { handlers: wire.handlers } });
   await openSession(app, "NSH skeleton");
 
-  await app.waitFor("session-tool-browser");
-  await app.press("session-tool-browser");
+  await openSessionToolTab(app, "browser");
   await app.waitFor("aux-pane-sheet");
   await app.waitFor("browser-toolbar");
 
@@ -653,7 +651,7 @@ test("the saved session panel overlay keeps the native browser viewport visible"
     host: { handlers: wire.handlers },
   });
   await openSession(app, "NSH skeleton");
-  await app.press("session-tool-browser");
+  await openSessionToolTab(app, "browser");
   await app.waitFor("id:session-panel-overlay-pane");
   expect(app.shows("aux-pane-sheet-scrim")).toBe(false);
   await app.waitUntil(() => wire.invokes.some(call => call.command === "browser_webview_create"));
@@ -678,8 +676,7 @@ test("docked right-side browser at default 1200px width drags wider and narrower
   });
   await openSession(app, "NSH skeleton");
 
-  await app.waitFor("session-tool-browser");
-  await app.press("session-tool-browser");
+  await openSessionToolTab(app, "browser");
   await app.waitFor("aux-split-handle-right");
   expect(app.shows("aux-pane-sheet")).toBe(false);
 
@@ -718,8 +715,7 @@ test("medium-width inspector sheet browser edge handle resizes wider and narrowe
   });
   await openSession(app, "NSH skeleton");
 
-  await app.waitFor("session-tool-browser");
-  await app.press("session-tool-browser");
+  await openSessionToolTab(app, "browser");
   await app.waitFor("aux-pane-sheet");
   await app.waitFor("aux-sheet-split-handle-right");
 

@@ -317,7 +317,7 @@ import {
   activeWorkspaceKey,
   activeWorkspaceRoot,
   auxPaneOpen,
-  auxPaneTab,
+  auxPaneSide,
   canGoBack,
   goBackScene,
   navigateScene,
@@ -360,6 +360,7 @@ import {
   setSessionSplitRatio,
   splitPaneOpen,
   stopRunningTurn,
+  toggleAuxPane,
   turnError,
   transcriptNotice,
   turnsLoading,
@@ -1445,63 +1446,6 @@ function openOrigin(origin: SessionOrigin): void {
   navigateScene("openbitfun");
 }
 
-type ToolPaneId = "files" | "git" | "terminal" | "browser";
-
-const TOOL_TOGGLES: ReadonlyArray<{ id: ToolPaneId; icon: IconName; label: MessageKey }> = [
-  { id: "files", icon: "folder", label: "tools.files" },
-  { id: "git", icon: "git-branch", label: "tools.changes" },
-  { id: "terminal", icon: "terminal", label: "tools.terminal" },
-  { id: "browser", icon: "globe", label: "tools.browser" },
-];
-
-// wave22-p2: the Browser is the inspector's fourth tab, like the other tools.
-function toolActive(id: ToolPaneId): boolean {
-  return auxPaneOpen() && auxPaneTab() === id;
-}
-
-function toggleTool(id: ToolPaneId): void {
-  if (toolActive(id)) auxPaneOpen.set(false);
-  else openInAuxPane(id);
-}
-
-/** A 28 tool toggle; active = `accentSoft` + `accent` (spec §3 Session header). */
-function ToolToggle(props: {
-  id: ToolPaneId;
-  icon: IconName;
-  label: string;
-  onBeforeToggle?: () => void;
-}) {
-  return (
-    <View
-      role="button"
-      accessibilityLabel={`session-tool-${props.id}`}
-      accessibilityState={{ selected: toolActive(props.id) }}
-      tooltip={compactLayout() ? undefined : <TooltipBubble text={props.label} />}
-      onPress={() => {
-        props.onBeforeToggle?.();
-        toggleTool(props.id);
-      }}
-      style={{
-        width: controlHeight.sm,
-        height: controlHeight.sm,
-        alignItems: "center",
-        justifyContent: "center",
-        borderRadius: radii.md,
-        borderCurve: "continuous",
-        backgroundColor: toolActive(props.id) ? palette().accentSoft : "transparent",
-        cursor: "pointer",
-        userSelect: "none",
-        ...pressTransition(MOTION_DURATION.fast),
-      }}
-      hoverStyle={{ backgroundColor: toolActive(props.id) ? palette().accentSoft : palette().panelHover }}
-      activeStyle={tactileActiveStyle(0.97)}
-      focusVisibleStyle={focusRingStyle()}
-    >
-      <Icon name={props.icon} size={16} color={toolActive(props.id) ? palette().accent : palette().textSecondary} />
-    </View>
-  );
-}
-
 /** The workspace the open session belongs to: the device's index row, else the open workspace. */
 function sessionWorkspaceName(): string {
   const id = activeSessionId();
@@ -1639,8 +1583,6 @@ function SessionHeaderBar(props: {
   deviation?: JSX.Element;
   statusState?: () => MarkState | null;
   statusLabelPrefix?: string;
-  showTools?: () => boolean;
-  onToolPress?: () => void;
   focusAccessibilityLabel?: string | (() => string | undefined);
   focusIndicatorTestID?: string;
   onFocus?: () => void;
@@ -1775,18 +1717,6 @@ function SessionHeaderBar(props: {
               );
             }}
           </If>
-          <If when={Boolean(props.showTools?.())}>
-            <Each of={TOOL_TOGGLES} key={tool => tool.id}>
-              {tool => (
-                <ToolToggle
-                  id={tool().id}
-                  icon={tool().icon}
-                  label={tr(tool().label)}
-                  onBeforeToggle={props.onToolPress}
-                />
-              )}
-            </Each>
-          </If>
           {props.actions}
         </CaptionActionStrip>
       </View>
@@ -1834,10 +1764,11 @@ function ThreadMenuTrigger() {
 /**
  * The session header (spec §3, §4.5). Desktop: 44 (64 with the origin line),
  * padding 0 24; title 16/600, the device › workspace breadcrumb, then on the
- * right the state word (only when not idle), the tool toggles (≥ 720) and ⋯.
+ * right the state word (only when not idle), the pane controls and ⋯.
  * Phone: 48, ‹ back, the title 15/600 over the device badge, ⋯.
  */
 function ConversationHeader(props: { paneToRight: () => boolean }) {
+  const toolsLabel = () => tr(auxPaneOpen() ? "nav.closeAuxPane" : "nav.openAuxPane");
   return (
     <View>
       <If
@@ -1872,13 +1803,21 @@ function ConversationHeader(props: { paneToRight: () => boolean }) {
             }
             statusState={headerState}
             statusLabelPrefix="session-status-"
-            showTools={() => !compactLayout() && !sessionsCompact()}
-            onToolPress={() => {
-              if (splitPaneOpen()) focusPane(0);
-            }}
             actions={
               <>
                 <BackgroundCommandsButton />
+                <IconButton
+                  icon={`panel-${auxPaneSide()}`}
+                  active={auxPaneOpen()}
+                  expanded={auxPaneOpen()}
+                  testID="session-tools-toggle"
+                  accessibilityLabel={toolsLabel()}
+                  tooltip={toolsLabel()}
+                  onPress={() => {
+                    if (splitPaneOpen()) focusPane(0);
+                    toggleAuxPane();
+                  }}
+                />
                 <ThreadMenuTrigger />
                 <If when={splitPaneOpen()}>
                   <IconButton
@@ -10336,7 +10275,6 @@ function SecondaryHeader() {
       }
       statusState={secondaryHeaderState}
       statusLabelPrefix="secondary-session-status-"
-      // AuxPane is scoped to the primary (left) session, so only the primary header shows tool toggles.
       actions={
         <>
           <View ref={el => menuAnchor.set(el)} style={{ flexShrink: 0 }}>

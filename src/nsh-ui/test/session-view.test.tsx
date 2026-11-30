@@ -1,6 +1,6 @@
 // The session view (visual spec §3 Session header, §4.5): the device ›
 // workspace breadcrumb, the "Started by OpenBitFun" origin line, the tool
-// toggles, the phone header, and review notes sent back to the agent. The
+// pane controls, the phone header, and review notes sent back to the agent. The
 // session runs on another device than the entry, so every action names it.
 import { expect, open, test } from "nsh/test";
 import { createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow } from "./support";
@@ -76,19 +76,18 @@ test("with Super Agent gated off, a session it started shows no origin line", as
   expect(app.texts().some(text => text.includes("Super Agent"))).toBe(false);
 });
 
-test("the device badge reveals the device in the sidebar, and the tool toggles open the inspector", async () => {
+test("the device badge reveals the device in the sidebar, and the tools button toggles the inspector", async () => {
   const host = sessionHost(null);
   const app = await open(APP, { ...DESKTOP, host: { handlers: host.handlers } });
   await openSession(app);
   // Without a superagent origin there is no origin line.
   expect(app.texts().some(text => text.startsWith("Started by Super Agent"))).toBe(false);
   for (const tool of ["files", "git", "terminal", "browser"]) {
-    expect([tool, app.shows(`label:session-tool-${tool}`)]).toEqual([tool, true]);
+    expect(app.shows(`label:session-tool-${tool}`)).toBe(false);
   }
-  await app.press("session-tool-git");
-  await app.waitFor("text:aux:git");
-  // Pressing the active tool closes it again.
-  await app.press("session-tool-git");
+  await app.press("id:session-tools-toggle");
+  await app.waitFor("text:aux:files");
+  await app.press("id:session-tools-toggle");
   await app.waitFor("text:aux:closed");
   await app.press("id:session-breadcrumb-device");
   // The device is revealed in the session tree (the sidebar, opened if folded away).
@@ -117,8 +116,7 @@ test("a phone shows a 48 back header with the title over the device", async () =
   await openSession(app);
   expect(app.shows("label:session-back")).toBe(true);
   expect(app.shows("id:session-header >> text:linux-box")).toBe(true);
-  // The tool toggles are for 720 and wider.
-  expect(app.shows("label:session-tool-files")).toBe(false);
+  expect(app.shows("id:session-tools-toggle")).toBe(false);
   expect(app.shows("label:session-breadcrumb-workspace")).toBe(false);
 });
 
