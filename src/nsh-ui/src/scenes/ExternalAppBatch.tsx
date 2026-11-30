@@ -13,8 +13,8 @@ import { skillsCatalogContextKey } from "../skillsCatalogStore";
 import { activeWorkspace } from "../state";
 import { compactLayout, palette, radii, space, textStyle } from "../theme";
 import { ChoiceCheckbox } from "../ui/ChoiceIndicator";
-import { ModalDialog } from "../ui/overlays";
-import { Badge, Button, ConfigSection, ConfigSectionHeader, InlineBanner } from "../ui/primitives";
+import { FloatingNotice, ModalDialog } from "../ui/overlays";
+import { Badge, Button, ConfigSection, ConfigSectionHeader } from "../ui/primitives";
 import { ProductBrandIcon } from "../ui/ProductBrandIcon";
 import { Toolbar } from "../ui/Toolbar";
 import { HookPlanDetails, type ExternalAppHookBatchState } from "./ExternalAppAssets";
@@ -243,7 +243,7 @@ export function ExternalAppBatchHeader(props: {
         <If when={processed() > 0 || busy()}><Text style={textStyle("caption")}>
           {tr("settings.externalImports.appBatchProgress", { processed: formatCount(processed()), total: formatCount(draft().mcp.length + draft().hooks.length) })}
         </Text></If>
-        <If when={externalMcpNotice()}>{notice => <InlineBanner tone={notice().tone}
+        <If when={externalMcpNotice()}>{notice => <FloatingNotice tone={notice().tone}
           message={tr(notice().key, notice().name ? { name: notice().name! } : undefined)} />}</If>
         <If when={draft().mcp.length + draft().hooks.length === 0}>
           <Text style={textStyle("caption")}>{tr("settings.externalImports.batchEmpty")}</Text>

@@ -3,8 +3,8 @@ import { localizeHostError, tr } from "../i18n";
 import { isAutomaticReasoning, reasoningEffort, reasoningPresetLabel, type ReasoningChoice } from "../modelStore";
 import { palette, radii, space, textStyle } from "../theme";
 import { Icon } from "./icons";
-import { ListRowContent } from "./overlays";
-import { focusRingStyle, InlineBanner, SegmentedTabs } from "./primitives";
+import { FloatingNotice, ListRowContent } from "./overlays";
+import { focusRingStyle, SegmentedTabs } from "./primitives";
 
 function equivalence(preset: ReasoningChoice): string {
   const effort = reasoningEffort(preset);
@@ -89,7 +89,7 @@ export function ReasoningControl(props: {
         <SegmentedTabs options={config().options} value={config().value} size="sm" wrap disabled={props.pending}
           interaction="buttons" accessibilityLabel="reasoning-preset-segments" onChange={value => void select(value)} />
       </Scroll>
-      <If when={error()}>{message => <InlineBanner tone="warning" message={message()} />}</If>
+      <If when={error()}>{message => <FloatingNotice tone="warning" message={message()} />}</If>
     </If>
   </View>;
 }

@@ -3262,7 +3262,8 @@ function bannerStyleTokens(tone: InlineBannerTone): {
 }
 
 /**
- * Dismissible semantic inline banner for error alerts, warnings, and notices.
+ * Context that belongs to the document or form, such as a capability constraint.
+ * Report operation results through pushToast or FloatingNotice in the window overlay.
  */
 export function InlineBanner(props: InlineBannerProps) {
   return (

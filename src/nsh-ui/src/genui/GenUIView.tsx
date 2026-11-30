@@ -26,7 +26,7 @@ import { LUCIDE_PATHS } from "../ui/lucideIcons";
 import { createMarkdownStyles } from "../ui/markdown";
 import { DisplayMath } from "../ui/markdownEditor";
 import { MOTION_DURATION, paintTransition, pressTransition, tactileActiveStyle } from "../ui/motion";
-import { SelectDropdown } from "../ui/overlays";
+import { SelectDropdown, pushToast } from "../ui/overlays";
 import { Button, IconButton, SegmentedTabs, focusRingStyle, type ButtonVariant } from "../ui/primitives";
 import type { ToolRunState } from "../ui/toolCards";
 import { genuiDocumentOf, type GenUIDocument } from "./genuiSource";
@@ -47,8 +47,6 @@ import {
 
 /** What the user changed in each card (`$name` → value), scoped by session, turn and tool. */
 const cardStates = new Map<string, Signal<Record<string, unknown>>>();
-/** The last action failure of each card, shown under it. */
-const cardNotices = new Map<string, Signal<string>>();
 
 function cardState(cardId: string): Signal<Record<string, unknown>> {
   let entry = cardStates.get(cardId);
@@ -59,19 +57,9 @@ function cardState(cardId: string): Signal<Record<string, unknown>> {
   return entry;
 }
 
-function cardNotice(cardId: string): Signal<string> {
-  let entry = cardNotices.get(cardId);
-  if (!entry) {
-    entry = signal("");
-    cardNotices.set(cardId, entry);
-  }
-  return entry;
-}
-
 /** Forgets every card's state; the transcript calls it when it is disposed. */
 export function resetGenUIState(): void {
   cardStates.clear();
-  cardNotices.clear();
 }
 
 interface GenContext {
@@ -159,7 +147,6 @@ function GenUIApplication(props: {
   submit: (message: string) => Promise<boolean>;
 }) {
   const state = cardState(props.stateKey);
-  const notice = cardNotice(props.stateKey);
   const program = computed<ParsedProgram>(() => parseOpenUi(props.doc.content));
   const evaluator = computed(() => new Evaluator(program(), { ...props.doc.values, ...state() }));
   const evaluation = computed(() => evaluator().evaluateRoot());
@@ -173,7 +160,6 @@ function GenUIApplication(props: {
       state.update(current => ({ ...current, [name]: value }));
     },
     run(action, fallbackMessage) {
-      notice.set("");
       const steps = action
         ? evaluator().resolveAction(action)
         : fallbackMessage
@@ -194,8 +180,8 @@ function GenUIApplication(props: {
             break;
           }
           case "openUrl":
-            if (/^https?:\/\//i.test(step.url)) void openUrl(step.url).catch(() => notice.set(tr("genui.openFailed")));
-            else notice.set(tr("genui.urlRefused"));
+            if (/^https?:\/\//i.test(step.url)) void openUrl(step.url).catch(() => pushToast(tr("genui.openFailed"), "warning"));
+            else pushToast(tr("genui.urlRefused"), "warning");
             break;
           case "copy":
             void Clipboard.writeText(step.text);
@@ -204,8 +190,8 @@ function GenUIApplication(props: {
             const context =
               step.context === undefined || step.context === null ? "" : `\n\n${tr("genui.contextLabel")} ${display(step.context)}`;
             void props.submit(`${step.message}${context}`).then(accepted => {
-              if (!accepted) notice.set(tr("genui.sendFailed"));
-            }, () => notice.set(tr("genui.sendFailed")));
+              if (!accepted) pushToast(tr("genui.sendFailed"), "warning");
+            }, () => pushToast(tr("genui.sendFailed"), "warning"));
             break;
           }
         }
@@ -241,13 +227,6 @@ function GenUIApplication(props: {
             style={{ color: palette().textMuted, fontSize: textSize(12), lineHeight: textLineHeight(12, 1.4) }}
           >
             {tr("genui.unsupportedParts", { names: names() })}
-          </Text>
-        )}
-      </If>
-      <If when={notice()}>
-        {text => (
-          <Text style={{ color: palette().warning, fontSize: textSize(12), lineHeight: textLineHeight(12, 1.4) }}>
-            {text()}
           </Text>
         )}
       </If>

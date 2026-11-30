@@ -188,7 +188,7 @@ test("the editor status bar jumps to a line and column and keeps the document in
   await app.submit("file-go-to-line-input");
   await app.waitFor("Ln 2, Col 5");
 
-  await app.keyboard.press("mod+g");
+  await app.keyboard.press("ctrl+g");
   await app.waitFor("file-go-to-line-input");
   expect(app.value("file-go-to-line-input")).toBe("2:5");
   await app.clear("file-go-to-line-input");
@@ -529,7 +529,7 @@ test("Editable Markdown Preview, Split and Source share the draft copied and sav
   await app.waitFor("file-editor");
 
   await app.press("file-save");
-  await app.waitFor("Saved README.md");
+  await app.waitUntil(() => !app.shows("Unsaved changes"));
   expect(backend.writes).toHaveLength(1);
   expect(backend.writes[0]).toMatchObject({ workspaceId: "workspace-1", filePath: "/repo/README.md" });
   expect(backend.writes[0].content).toBe(draft);
@@ -622,7 +622,7 @@ test("a remote Markdown image is rendered and edited without replacing its relat
   expect(backend.writes).toHaveLength(0);
 
   await app.press("file-save");
-  await app.waitFor("Saved README.md");
+  await app.waitUntil(() => !app.shows("Unsaved changes"));
   expect(backend.writes[0]).toMatchObject({ workspaceId: "ws-remote", filePath: "/repo/README.md" });
   expect(backend.writes[0].content).toContain('![Revised diagram](./updated.png "Overview")');
   expect(backend.writes[0].content).not.toContain("data:image");
@@ -693,7 +693,7 @@ test("a plan renders its metadata and saves visual body edits with byte-for-byte
   expect(app.shows("doc-source-fallback")).toBe(false);
   await app.type("file-editor", "Step: ");
   await app.press("file-save");
-  await app.waitFor("Saved ship.plan.md");
+  await app.waitUntil(() => !app.shows("Unsaved changes"));
   expect(backend.writes[0]).toMatchObject({ workspaceId: "workspace-1", filePath: PLAN_PATH });
   expect(backend.writes[0].content).toBe(PLAN_TEXT.replace("# Rollout", "# Step: Rollout"));
 });
@@ -714,7 +714,7 @@ test("a plan edits, removes and adds to-dos through the same file draft and save
   await app.waitFor("Notify the team");
   expect(backend.writes).toHaveLength(0);
   await app.press("file-save");
-  await app.waitFor("Saved ship.plan.md");
+  await app.waitUntil(() => !app.shows("Unsaved changes"));
   const written = backend.writes[0].content;
   const plan = readPlanDocument(written);
   expect(plan.kind).toBe("plan");
@@ -757,7 +757,7 @@ test("a saved plan builds in its workspace session and follows the submitted tur
   await app.waitFor("Save the latest version of the plan before building.");
   expect(backend.calls.some(call => call.action === "submit_user_message")).toBe(false);
   await app.press("file-save");
-  await app.waitFor("Saved ship.plan.md");
+  await app.waitUntil(() => !app.shows("Unsaved changes"));
 
   await app.press("plan-build");
   await app.waitFor("Building…");
@@ -906,7 +906,7 @@ test("YAML frontmatter and common Markdown lists/tables/images edit visually wit
   expect(app.shows("Unsaved changes")).toBe(false);
   await app.type("file-editor", "Draft ");
   await app.press("file-save");
-  await app.waitFor("Saved notes.md");
+  await app.waitUntil(() => !app.shows("Unsaved changes"));
   expect(backend.writes[0].content).toBe("---\ntitle: Notes\n---\n\n# Draft Notes\n\nKept as written.\n");
 
   // Expanding Frontmatter edits YAML metadata cleanly in place.
@@ -915,7 +915,7 @@ test("YAML frontmatter and common Markdown lists/tables/images edit visually wit
   await app.clear("doc-frontmatter-input");
   await app.type("doc-frontmatter-input", "title: Updated Notes");
   await app.press("file-save");
-  await app.waitFor("Saved notes.md");
+  await app.waitUntil(() => !app.shows("Unsaved changes"));
   expect(backend.writes[1].content).toContain("---\ntitle: Updated Notes\n---");
   expect(backend.writes[1].content).toContain("# Draft Notes");
 
@@ -931,7 +931,7 @@ test("YAML frontmatter and common Markdown lists/tables/images edit visually wit
   );
   await app.type("file-editor", "Quick ");
   await app.press("file-save");
-  await app.waitFor("Saved guide.md");
+  await app.waitUntil(() => !app.shows("Unsaved changes"));
   expect(backend.writes[2].content).toContain("# Quick Guide");
   expect(backend.writes[2].content).toContain("![Logo](./logo.png)");
 });
@@ -965,7 +965,7 @@ test("raw HTML stays read-only in Preview and edits safely via Split or Source w
   await app.waitFor("doc-source-fallback");
   await app.type("file-editor", "<!-- note -->\n");
   await app.press("file-save");
-  await app.waitFor("Saved page.md");
+  await app.waitUntil(() => !app.shows("Unsaved changes"));
   expect(backend.writes[0].content).toContain('<div align="center">Centered</div>');
 
   // A visually editable file can still switch between visual and source via the document menu.
@@ -994,7 +994,7 @@ test("a visual save that finds a newer disk copy still stops at the conflict ban
   await app.waitFor("file-conflict-overwrite");
   expect(backend.writes).toHaveLength(0);
   await app.press("file-conflict-overwrite");
-  await app.waitFor("Saved README.md");
+  await app.waitUntil(() => !app.shows("Unsaved changes"));
   expect(backend.writes).toHaveLength(1);
   expect(backend.writes[0].content).toContain("Mine Project");
   expect(backend.writes[0].expectedHash).toBeUndefined();
@@ -1040,7 +1040,7 @@ test("inline AI asks the document's device and inserts the answer as Markdown", 
   await app.press("doc-ai-insert");
   await app.waitFor("Unsaved changes");
   await app.press("file-save");
-  await app.waitFor("Saved README.md");
+  await app.waitUntil(() => !app.shows("Unsaved changes"));
   // Inserted at the caret (the start of the document), as Markdown.
   expect(backend.writes[0].content).toMatch(/\*\*Summary:\*\* a tidy project\.[\s\S]*Markdown preview from the host\./);
 
@@ -1612,7 +1612,7 @@ test("a remote workspace's document saves through its own workspace id", async (
   await app.waitFor("file-editor");
   await app.type("file-editor", "Remote ");
   await app.press("file-save");
-  await app.waitFor("Saved README.md");
+  await app.waitUntil(() => !app.shows("Unsaved changes"));
   expect(backend.writes[0]).toMatchObject({ workspaceId: "ws-remote", filePath: "/repo/README.md" });
   expect(backend.writes[0].content).toContain("Remote Project");
   const reads = backend.calls.filter(call => call.action === "read_file_content");

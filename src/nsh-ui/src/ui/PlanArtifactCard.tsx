@@ -1,3 +1,4 @@
+import { FloatingNotice } from "./overlays";
 import { cleanup, computed, effect, openUrl, signal, Text, untracked, View } from "nsh";
 import { createWorkspaceDirectory } from "../api";
 import { invokeCommand } from "../bridge";
@@ -16,7 +17,7 @@ import { Icon } from "./icons";
 import { MarkdownPreview } from "./markdownEditor";
 import { Spinner } from "./motion";
 import { PlanBuildButton, PlanTodoRows } from "./PlanDocument";
-import { Button, focusRingStyle, IconButton, InlineBanner } from "./primitives";
+import { Button, focusRingStyle, IconButton } from "./primitives";
 import { toolCardMetrics as metrics } from "./ToolCardFrame";
 import type { ToolRunState } from "./toolCards";
 
@@ -222,7 +223,7 @@ export function PlanArtifactCard(props: {
     </If>
     <View style={{ ...inset, gap: space.sm, borderTopWidth: metrics.borderWidth, borderColor: palette().borderSubtle }}>
       <If when={notice()}>
-        {message => <InlineBanner tone="warning" message={message()} onDismiss={() => notice.set("")} />}
+        {message => <FloatingNotice tone="warning" message={message()} onDismiss={() => notice.set("")} />}
       </If>
       <If when={activeWrite() || reading()}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>

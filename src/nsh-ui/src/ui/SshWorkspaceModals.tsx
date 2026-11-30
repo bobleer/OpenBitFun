@@ -215,6 +215,7 @@ import {
   tactileActiveStyle,
 } from "./motion";
 import {
+  FloatingNotice,
   ContextMenuOverlay,
   listRowHoverBg,
   ModalDialog,
@@ -231,7 +232,6 @@ import {
   DeviceGlyph,
   focusRingStyle,
   IconButton,
-  InlineBanner,
   InlineConfirmBar,
   InlineDeleteConfirm,
   InputBox,
@@ -256,7 +256,7 @@ function ModalAlertBanner(props: {
   return (
     <If when={props.message.trim()}>
       {msg => (
-        <InlineBanner
+        <FloatingNotice
           tone={props.tone ?? "danger"}
           message={localizeHostError(msg())}
           onDismiss={props.onDismiss}
@@ -3245,87 +3245,34 @@ export function RemoteWorkspaceStatusBanner(props: {
     );
   };
   const isWarning = () => state() === "reconnecting" || state() === "host-outdated";
-  const accentColor = () => (isWarning() ? stateColor("needs_you") : stateColor("failed"));
   const host = () => {
     const ws = workspace();
     return remoteWorkspaceAliasOf(ws) || resolvedConnectionIdOf(ws) || ws?.name || "";
   };
   const detail = () => remoteLinkErrorOf(workspace());
+  const headline = () => {
+    if (state() === "reconnecting") {
+      const attempt = remoteLinkAttemptOf(workspace());
+      return attempt > 1
+        ? tr("ssh.link.reconnectingAttempt", { host: host(), attempt: String(attempt) })
+        : tr("ssh.link.reconnecting", { host: host() });
+    }
+    return tr(state() === "auth-required" ? "ssh.link.authRequired"
+      : state() === "host-outdated" ? "ssh.link.hostOutdated" : "ssh.link.offline", { host: host() });
+  };
   return (
     <If when={visible()}>
-      <View
-        role="alert"
-        accessibilityLabel={`remote-link-${state() ?? "unknown"}`}
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          flexWrap: "wrap",
-          gap: space.sm,
-          paddingHorizontal: props.compact ? space.sm : space.md,
-          paddingVertical: space.sm,
-          borderLeftWidth: 2,
-          borderLeftColor: accentColor(),
-          borderBottomWidth: 1,
-          borderBottomColor: palette().borderSubtle,
-          backgroundColor: palette().canvasSubtle,
-        }}
-      >
-        <If
-          when={state() === "reconnecting"}
-          else={<Icon name="server" size={14} color={accentColor()} />}
-        >
-          <Spinner size={12} color={stateColor("working")} />
-        </If>
-        <View style={{ flex: 1, minWidth: 160, gap: space.hair }}>
-          <Text
-            style={{
-              color: palette().text,
-              fontSize: textSize(12),
-              fontWeight: "600",
-              lineHeight: textLineHeight(12, 1.35),
-            }}
-          >
-            {state() === "reconnecting"
-              ? remoteLinkAttemptOf(workspace()) > 1
-                ? tr("ssh.link.reconnectingAttempt", {
-                    host: host(),
-                    attempt: String(remoteLinkAttemptOf(workspace())),
-                  })
-                : tr("ssh.link.reconnecting", { host: host() })
-              : state() === "auth-required"
-                ? tr("ssh.link.authRequired", { host: host() })
-                : state() === "host-outdated"
-                  ? tr("ssh.link.hostOutdated", { host: host() })
-                  : tr("ssh.link.offline", { host: host() })}
-          </Text>
-          <If when={state() !== "reconnecting"}>
-            <Text
-              style={{
-                color: palette().textSecondary,
-                fontSize: textSize(12),
-                lineHeight: textLineHeight(12, 1.4),
-              }}
-            >
-              {state() === "host-outdated"
-                ? tr("ssh.link.hostOutdatedHint")
-                : detail()
-                  ? localizeHostError(detail())
-                  : tr("ssh.link.offlineHint")}
-            </Text>
-          </If>
-        </View>
-        <If when={state() !== "reconnecting" && state() !== "host-outdated"}>
-          <Button
-            label={state() === "auth-required" ? tr("ssh.link.signIn") : tr("ssh.link.reconnect")}
-            accessibilityLabel="remote-link-reconnect"
-            variant="secondary"
-            size={compactLayout() ? "sm" : "xs"}
+      <FloatingNotice persistent group={`remote-link-${workspace()?.id}`} icon="server" tone={isWarning() ? "warning" : "danger"}
+        accessibilityLabel={`remote-link-${state()}`}
+        title={state() === "reconnecting" ? undefined : headline()}
+        message={state() === "reconnecting" ? headline() : state() === "host-outdated"
+          ? tr("ssh.link.hostOutdatedHint") : detail() ? localizeHostError(detail()) : tr("ssh.link.offlineHint")}
+        action={<If when={state() !== "reconnecting" && state() !== "host-outdated"}>
+          <Button label={state() === "auth-required" ? tr("ssh.link.signIn") : tr("ssh.link.reconnect")}
+            accessibilityLabel="remote-link-reconnect" variant="secondary" size={compactLayout() ? "sm" : "xs"}
             leadingIcon={state() === "auth-required" ? "key" : "refresh"}
-            style={compactLayout() ? { minHeight: layout.touchTarget } : undefined}
-            onPress={() => void retryRemoteWorkspace(workspace())}
-          />
-        </If>
-      </View>
+            onPress={() => void retryRemoteWorkspace(workspace())} />
+        </If>} />
     </If>
   );
 }

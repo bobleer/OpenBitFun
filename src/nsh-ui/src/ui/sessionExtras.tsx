@@ -89,12 +89,11 @@ import {
   palette,
   radii,
   space,
-  textLineHeight,
-  textSize,
   textStyle,
 } from "../theme";
 import { BrandSpinner, MOTION_DURATION, paintTransition, pressTransition, tactileActiveStyle } from "./motion";
 import {
+  FloatingNotice,
   DropdownMenu,
   ModalDialog,
   pushToast,
@@ -368,7 +367,7 @@ function GoalDialog(): JSX.Element {
           onChange={value => goalDraft.set(value)}
         />
         <If when={goalError()}>
-          <Text style={textStyle("caption", { color: palette().danger })}>{goalError()}</Text>
+          <FloatingNotice tone="danger" message={goalError()} />
         </If>
       </View>
     </ModalDialog>
@@ -600,7 +599,7 @@ function BackgroundCommandsDialog(): JSX.Element {
               />
             </If>
             <If when={backgroundOutputNotice()}>
-              <Text style={textStyle("caption", { color: palette().danger })}>{errorText(backgroundOutputNotice())}</Text>
+              <FloatingNotice tone="info" message={errorText(backgroundOutputNotice())} />
             </If>
           </View>
         )}

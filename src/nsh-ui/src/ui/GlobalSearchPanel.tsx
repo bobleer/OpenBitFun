@@ -13,8 +13,8 @@ import { compactLayout, controlHeight, designControlColors, palette, space, text
 import { ActionCard } from "./ActionCard";
 import { Icon, type IconName } from "./icons";
 import { Spinner } from "./motion";
-import { registerEscapeDismiss } from "./overlays";
-import { Button, IconButton, InlineBanner, KbdHint } from "./primitives";
+import { FloatingNotice, registerEscapeDismiss } from "./overlays";
+import { Button, IconButton, KbdHint } from "./primitives";
 import { TabGroup } from "./TabGroup";
 import { Toolbar } from "./Toolbar";
 
@@ -192,7 +192,7 @@ export function GlobalSearchPanel(props: {
               onPress={() => { reset(); input?.focus(); }} />
           </If>
           <If when={searchNotice()}>
-            {notice => <InlineBanner tone="warning" message={localizeHostError(notice())} />}
+            {notice => <FloatingNotice tone="warning" message={localizeHostError(notice())} />}
           </If>
           <If when={results().length === 0 && !searchBusy()}>
             <Text style={{ ...textStyle("caption"), textAlign: "center", padding: space.lg }}>{emptyLabel()}</Text>

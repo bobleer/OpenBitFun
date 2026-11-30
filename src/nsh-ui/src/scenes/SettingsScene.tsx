@@ -537,6 +537,7 @@ import {
   tactileActiveStyle,
 } from "../ui/motion";
 import {
+  FloatingNotice,
   DropdownMenu,
   ListRowContent,
   ModalDialog,
@@ -1675,36 +1676,8 @@ function SectionFootnote(props: { text: string }) {
   );
 }
 
-/**
- * The one place a settings section reports the outcome of its own load or
- * write. A success is a toast (it never inserts a banner that pushes the page
- * up and down while the user is still editing); a warning or a failure stays
- * inline between the header and the list, localized, until it is dismissed.
- */
 function SectionNoticeBanner(props: { notice: string; onDismiss?: () => void }) {
-  effect(() => {
-    const notice = props.notice;
-    if (!notice || noticeTone(notice) !== "success" || !props.onDismiss) return;
-    const dismiss = props.onDismiss;
-    untracked(() => {
-      pushToast(localizeHostError(notice), "success");
-      dismiss();
-    });
-  });
-  const inlineNotice = (): string => {
-    const notice = props.notice;
-    if (!notice) return "";
-    return noticeTone(notice) === "success" && props.onDismiss ? "" : notice;
-  };
-  return (
-    <If when={inlineNotice()}>
-      {notice => (
-        <View style={{ marginBottom: space.sm }}>
-          <InlineBanner tone={noticeTone(notice())} message={localizeHostError(notice())} onDismiss={props.onDismiss} />
-        </View>
-      )}
-    </If>
-  );
+  return <FloatingNotice tone={noticeTone(props.notice)} message={props.notice ? localizeHostError(props.notice) : ""} onDismiss={props.onDismiss} />;
 }
 
 /** A row's trailing value: 13 secondary, tabular. */
@@ -2876,15 +2849,8 @@ function PermissionsSection() {
                 accessibilityLabel="add-permission-rule"
                 onPress={() => addPermissionRule()}
               />
-              <Text
-                style={{
-                  ...textStyle("caption"),
-                  flex: 1,
-                  minWidth: 0,
-                }}
-              >
-                {localizeHostError(rulesNotice())}
-              </Text>
+              <View style={{ flex: 1 }} />
+              <FloatingNotice message={rulesNotice() ? localizeHostError(rulesNotice()) : ""} />
               <Button
                 label={tr("common.discardChanges")}
                 variant="ghost"
@@ -3530,6 +3496,7 @@ function WebSearchSection() {
 }
 
 function QuickActionsSection() {
+  const compact = ConfigFormCompactContext();
   useDeviceScopedLoad("quick-actions", ensureQuickActions, () => void loadQuickActions());
   const draft = () => quickActionDraft();
   const quickActionModalOpen = usePresenceFlag(() => Boolean(quickActionDraft()));
@@ -3583,22 +3550,13 @@ function QuickActionsSection() {
                 >
                   {action().label}
                 </Text>
-                <Text
-                  style={{
-                    ...textStyle("caption"),
-                    numberOfLines: 2,
-                    textOverflow: "ellipsis",
-                  }}
-                >
-                  {action().prompt}
-                </Text>
+                <If when={action().prompt}>
+                  {prompt => <Text style={{ ...textStyle("caption"), numberOfLines: 2, textOverflow: "ellipsis" }}>
+                    {prompt()}
+                  </Text>}
+                </If>
               </View>
               <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 0, gap: space.sm }}>
-                <ToggleSwitch
-                  value={action().enabled}
-                  accessibilityLabel={`quick-action-toggle-${action().id}`}
-                  onChange={() => void toggleQuickAction(action().id)}
-                />
                 <View ref={el => setRowAnchor(`qa:${action().id}`, el)} style={{ flexShrink: 0 }}>
                   <IconButton
                     icon="more"
@@ -3613,6 +3571,11 @@ function QuickActionsSection() {
                     }
                   />
                 </View>
+                <ToggleSwitch
+                  value={action().enabled}
+                  accessibilityLabel={`quick-action-toggle-${action().id}`}
+                  onChange={() => void toggleQuickAction(action().id)}
+                />
               </View>
               <DropdownMenu
                 open={rowMenuId() === `qa:${action().id}`}
@@ -3793,24 +3756,14 @@ function McpSection() {
       <If when={mcpJsonOpen()} else={<View>
         <If when={mcpNotice()}>
           {notice => (
-            <View
-              style={{
-                position: "relative",
-                paddingHorizontal: SETTINGS_ROW_INSET,
-                paddingVertical: space.md,
-              }}
-            >
-              <RowSeparator edge="bottom" />
-              <Text style={textStyle("caption")}>{localizeHostError(notice())}</Text>
-            </View>
+            <FloatingNotice tone="info" message={localizeHostError(notice())} />
           )}
         </If>
 
         <If when={mcpIsInitialLoading()}>
           <View
             style={{
-              flexDirection: "row",
-              alignItems: "center",
+              ...configInlineRowStyle,
               gap: space.sm,
               paddingHorizontal: SETTINGS_ROW_INSET,
               paddingVertical: space.lg,
@@ -3997,7 +3950,7 @@ function McpSection() {
               />
               <View style={{ flex: 1 }} />
               <If when={mcpOAuthNotice()}>
-                {notice => <Text style={textStyle("caption")}>{localizeHostError(notice())}</Text>}
+                {notice => <FloatingNotice tone="info" message={localizeHostError(notice())} />}
               </If>
             </View>
           </View>
@@ -4043,7 +3996,7 @@ function McpSection() {
             <Text style={textStyle("caption")}>{tr("settings.mcp.readingResources")}</Text>
           </If>
           <If when={mcpResourcesNotice()}>
-            {notice => <InlineBanner tone="danger" message={localizeHostError(notice())} />}
+            {notice => <FloatingNotice tone="danger" message={localizeHostError(notice())} />}
           </If>
           <If
             when={
@@ -4175,16 +4128,7 @@ function AcpSection() {
         <View>
           <If when={acpNotice()}>
             {notice => (
-              <View
-                style={{
-                  position: "relative",
-                  paddingHorizontal: SETTINGS_ROW_INSET,
-                  paddingVertical: space.md,
-                }}
-              >
-                <RowSeparator edge="bottom" />
-                <Text style={textStyle("caption")}>{localizeHostError(notice())}</Text>
-              </View>
+              <FloatingNotice tone="info" message={localizeHostError(notice())} />
             )}
           </If>
 
@@ -4322,7 +4266,7 @@ function AcpSection() {
         >
           <View style={{ gap: 10 }}>
             <If when={acpJsonNotice()}>
-              {notice => <InlineBanner tone="danger" message={localizeHostError(notice())} />}
+              {notice => <FloatingNotice tone="danger" message={localizeHostError(notice())} />}
             </If>
             <InputBox
               multiline
@@ -4622,9 +4566,7 @@ function UsageSection() {
             </If>
             <If when={usageActivityNotice()}>
               {notice => (
-                <Text style={textStyle("caption", { color: stateColor("needs_you") })}>
-                  {localizeHostError(notice())}
-                </Text>
+                <FloatingNotice tone="info" message={localizeHostError(notice())} />
               )}
             </If>
           </View>
@@ -5139,6 +5081,7 @@ function TaskModelsSection() {
 }
 
 function ModelRow(props: { model: () => ReturnType<typeof storedModels>[number]; index: () => number }) {
+  const compact = ConfigFormCompactContext();
   const compactMeta = (): string => {
     const m = props.model();
     // The model leads the row already; the meta line names it only when it differs.
@@ -5202,12 +5145,6 @@ function ModelRow(props: { model: () => ReturnType<typeof storedModels>[number];
                 {modelOptionDetail(props.model())}
               </Text>
             </If>
-            <If when={outcome().status === "testing"}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
-                <Spinner size={11} color={palette().accent} />
-                <Text style={textStyle("micro")}>{tr("common.testing")}</Text>
-              </View>
-            </If>
             <If when={outcome().status === "success"}>
               <Text style={textStyle("caption", { color: palette().textSecondary })}>
                 {outcome().message || tr("common.connected")}
@@ -5219,15 +5156,10 @@ function ModelRow(props: { model: () => ReturnType<typeof storedModels>[number];
               </Text>
             </If>
           </View>
-          <Text
-            style={{
-              ...textStyle("caption", { color: palette().textMuted, tabular: true }),
-              numberOfLines: 1,
-              textOverflow: "ellipsis",
-            }}
-          >
-            {compactMeta()}
-          </Text>
+          <If when={compactMeta()}>
+            {meta => <Text style={{ ...textStyle("caption", { color: palette().textMuted, tabular: true }),
+              numberOfLines: 1, textOverflow: "ellipsis" }}>{meta()}</Text>}
+          </If>
           <If when={outcome().status === "error" && outcome().errorDetails ? outcome().errorDetails! : ""}>
             {detail => (
               <Text style={textStyle("caption", { color: stateColor("failed") })}>
@@ -5241,14 +5173,9 @@ function ModelRow(props: { model: () => ReturnType<typeof storedModels>[number];
             label={testing() ? tr("common.testing") : tr("common.test")}
             variant="secondary"
             size="sm"
-            disabled={testing()}
+            loading={testing()}
             accessibilityLabel={`model-test-${props.model().id}`}
             onPress={() => void testSavedModelConnection(props.model())}
-          />
-          <ToggleSwitch
-            checked={!disabled()}
-            accessibilityLabel={`model-enabled-${props.model().id}`}
-            onChange={next => void setModelEnabled(props.model().id, next)}
           />
           <View ref={el => setRowAnchor(menuKey(), el)} style={{ flexShrink: 0 }}>
             <IconButton
@@ -5259,6 +5186,11 @@ function ModelRow(props: { model: () => ReturnType<typeof storedModels>[number];
               onPress={() => rowMenuId.set(rowMenuId() === menuKey() ? null : menuKey())}
             />
           </View>
+          <ToggleSwitch
+            checked={!disabled()}
+            accessibilityLabel={`model-enabled-${props.model().id}`}
+            onChange={next => void setModelEnabled(props.model().id, next)}
+          />
         </View>
         <DropdownMenu
           open={rowMenuId() === menuKey()}
@@ -6377,13 +6309,10 @@ function ModelSection() {
                   label={testStatus().status === "testing" ? tr("common.testing") : tr("common.test")}
                   variant="secondary"
                   size="md"
-                  disabled={testStatus().status === "testing"}
+                  loading={testStatus().status === "testing"}
                   accessibilityLabel="model-draft-test"
                   onPress={() => void testDraftConnection(modelDraft())}
                 />
-                <If when={testStatus().status === "testing"}>
-                  <Spinner size={14} color={palette().accent} />
-                </If>
                 <If when={testStatus().status === "success"}>
                   <Text style={textStyle("caption", { color: palette().textSecondary })}>
                     {testStatus().message || tr("common.connected")}
@@ -6419,7 +6348,7 @@ function ModelSection() {
         >
           <View style={{ gap: space.lg }}>
             <If when={testStatus().status === "error" && testStatus().errorDetails ? testStatus().errorDetails! : ""}>
-              {err => <InlineBanner tone="danger" message={localizeHostError(err())} />}
+              {err => <FloatingNotice tone="danger" message={localizeHostError(err())} />}
             </If>
             {/* Presets: a provider fills the endpoint and protocol; models are typed or discovered remotely. */}
             <If when={!modelDraft().editingId && modelCatalogLoaded() && modelCatalog().length > 0}>
@@ -6451,7 +6380,7 @@ function ModelSection() {
                   </Each>
                 </View>
                 <If when={modelCatalogNotice() !== ""}>
-                  <Text style={textStyle("caption")}>{localizeHostError(modelCatalogNotice())}</Text>
+                  <FloatingNotice tone="info" message={localizeHostError(modelCatalogNotice())} />
                 </If>
               </View>
             </If>
@@ -6548,9 +6477,7 @@ function ModelSection() {
               </If>
               <If when={remoteDiscoveryError()}>
                 {err => (
-                  <Text style={textStyle("caption", { color: stateColor("needs_you") })}>
-                    {localizeHostError(err())}
-                  </Text>
+                  <FloatingNotice tone="danger" message={localizeHostError(err())} />
                 )}
               </If>
             </View>
@@ -6748,9 +6675,7 @@ function ModelSection() {
             </View>
             <If when={remoteDiscoveryError()}>
               {err => (
-                <Text style={textStyle("caption", { color: stateColor("needs_you") })}>
-                  {localizeHostError(err())}
-                </Text>
+                <FloatingNotice tone="danger" message={localizeHostError(err())} />
               )}
             </If>
             <If when={discoveredMatches().length === 0}>
@@ -7382,7 +7307,7 @@ function PoolRow(props: { pool: () => ModelPool; first: boolean }) {
       </View>}>
       <View style={{ gap: space.sm }}>
         <Text style={textStyle("body")}>{tr("settings.pools.deleteHint")}</Text>
-        <If when={poolsNotice()}>{notice => <InlineBanner tone="danger" message={localizeHostError(notice())} />}</If>
+        <If when={poolsNotice()}>{notice => <FloatingNotice tone="danger" message={localizeHostError(notice())} />}</If>
       </View>
     </ModalDialog>
   </>;
@@ -7799,7 +7724,7 @@ function DesktopCompanionRow() {
     >
       <View>
         <If when={companionNotice()}>
-          {notice => <InlineBanner tone="danger" message={notice()} onDismiss={() => companionNotice.set("")} />}
+          {notice => <FloatingNotice tone="danger" message={notice()} onDismiss={() => companionNotice.set("")} />}
         </If>
         <SettingsRow label={tr("pet.enabled")} description={tr("pet.enabledBody")} first={true}>
           <If when={companionEnabled() !== null}>
@@ -8149,7 +8074,7 @@ function AccountSyncSection() {
         <UnsupportedNote title={tr("settings.sync.title")} message={tr("settings.sync.hostUnsupported")} />
       </If>
       <If when={accountSyncLoad() === "failed"}>
-        <InlineBanner
+        <FloatingNotice
           tone="danger"
           accessibilityLabel="account-sync-load-failed"
           message={localizeHostError(accountSyncNote())}
@@ -8160,7 +8085,7 @@ function AccountSyncSection() {
       <If when={accountSyncLoad() === "ready" && accountSync() !== null}>
         <If when={writeErrorText()}>
           {message => (
-            <InlineBanner
+            <FloatingNotice
               tone="danger"
               accessibilityLabel="account-sync-write-failed"
               message={message()}
@@ -8204,7 +8129,7 @@ function OpenBitFunSection() {
         <UnsupportedNote title={tr("obf.toggle")} message={tr("obf.unsupported")} />
       </If>
       <If when={obfState() === "failed"}>
-        <InlineBanner
+        <FloatingNotice
           tone="danger"
           accessibilityLabel="obf-load-failed"
           message={localizeHostError(obfNote())}
@@ -8216,7 +8141,7 @@ function OpenBitFunSection() {
         <View style={{ gap: layout.sectionGap }}>
           <If when={obfWriteError()}>
             {err => (
-              <InlineBanner
+              <FloatingNotice
                 tone="danger"
                 accessibilityLabel="obf-write-failed"
                 message={localizeHostError(err())}
@@ -8348,7 +8273,7 @@ function InsightsStatusLine() {
         </View>
       </If>
       <If when={!insightsGenerating() && insightsNotice() ? insightsNotice() : ""}>
-        {notice => <Text style={textStyle("caption", { color: palette().textSecondary })}>{notice()}</Text>}
+        {notice => <FloatingNotice tone="info" message={notice()} />}
       </If>
       <If when={insightsError()}>
         {error => (
@@ -8571,7 +8496,7 @@ function ActivityPage() {
         <UnsupportedNote title={tr("settings.page.activity")} message={tr("settings.activity.updateNeeded")} />
       </If>
       <If when={activityState() === "failed"}>
-        <InlineBanner
+        <FloatingNotice
           tone="danger"
           message={localizeHostError(activityNote())}
           actionLabel={tr("common.retry")}
@@ -8839,7 +8764,7 @@ function SnapshotStorageSection() {
         extra={<IconButton icon="refresh" size="xs" tooltip={tr("storage.refresh")} disabled={busy()}
           accessibilityLabel="snapshot-storage-refresh" onPress={() => void scan()} />}>
         <If when={scanning()}><SettingsRow first label={tr("storage.scanning")} /></If>
-        <If when={error()}>{msg => <InlineBanner tone="danger" message={msg()} />}</If>
+        <If when={error()}>{msg => <FloatingNotice tone="danger" message={msg()} />}</If>
         <If when={data()}>{overview => <>
           <SettingsRow first label={tr("storage.total")}>
             <Text style={textStyle("sectionTitle")}>{formatBytes(overview().totalBytes)}</Text>
@@ -8914,7 +8839,7 @@ function SnapshotStorageSection() {
           </If>
         </SettingsGroup>
       }</If>
-      <If when={outcome()}>{result => <InlineBanner tone={result().warning ? "warning" : "success"} message={result().message} />}</If>
+      <If when={outcome()}>{result => <FloatingNotice tone={result().warning ? "warning" : "success"} message={result().message} />}</If>
       <ModalDialog open={confirming()} title={tr("storage.confirmTitle")} size="sm"
         subtitle={tr("storage.confirm", { preview: preview() })} onClose={() => confirming.set(false)}
         footer={<View style={{ flex: 1, flexDirection: "row", justifyContent: "flex-end", gap: space.sm }}>
@@ -9073,6 +8998,7 @@ function ExternalDiscoveryRow() {
 
 /** One source another application exposes, with its scope and health. */
 function ExternalSourceRowView(props: { row: () => ExternalSourceRow; first: () => boolean }) {
+  const compact = ConfigFormCompactContext();
   const control = () => externalSourceControl()?.sources.get(props.row().stableKey);
   const locked = () => externalLoadState() !== "ready" || externalDiscoverySaving() || Boolean(externalSourceControlBusy());
   return (
@@ -9113,7 +9039,7 @@ function ExternalSourceRowView(props: { row: () => ExternalSourceRow; first: () 
           {[externalScopeLabel(props.row().scope), props.row().location].filter(Boolean).join(" · ")}
         </Text>
       </View>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: space.sm }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: space.sm, marginLeft: "auto" }}>
         <Text style={{
           ...textStyle("caption", { color: externalHealthColor(props.row().health, props.row().lifecycle) }),
           flexShrink: 0,
@@ -9138,7 +9064,7 @@ function ExternalSourceRowView(props: { row: () => ExternalSourceRow; first: () 
 function ExternalSourceControlNotice() {
   const messages = { changed: "settings.externalImports.sourceControls.changed", saveFailed: "settings.externalImports.sourceControls.saveFailed",
     revealFailed: "settings.externalImports.sourceControls.revealFailed" } as const;
-  return <If when={externalSourceControlError()}>{error => <InlineBanner tone={error().key === "changed" ? "warning" : "danger"}
+  return <If when={externalSourceControlError()}>{error => <FloatingNotice tone={error().key === "changed" ? "warning" : "danger"}
     message={[tr(messages[error().key]),
       error().key === "changed" || !error().detail ? "" : localizeHostError(error().detail)].filter(Boolean).join(" ")}
     onDismiss={() => externalSourceControlError.set(null)} />}</If>;
@@ -9201,13 +9127,11 @@ function ExternalSourcesGroup(props: { ecosystemId: string; onSelect: (id: strin
       <ExternalSourceControlNotice />
       <If when={externalDiscoveryError()}>
         {err => (
-          <View style={{ paddingHorizontal: SETTINGS_ROW_INSET, paddingBottom: space.md }}>
-            <InlineBanner
-              tone="danger"
-              accessibilityLabel="external-discovery-error"
-              message={`${tr("settings.externalImports.discoverySaveFailed")} ${localizeHostError(err())}`}
-            />
-          </View>
+          <FloatingNotice
+            tone="danger"
+            accessibilityLabel="external-discovery-error"
+            message={`${tr("settings.externalImports.discoverySaveFailed")} ${localizeHostError(err())}`}
+          />
         )}
       </If>
       <If
@@ -9285,7 +9209,7 @@ function ExternalApplicationSessions(props: { ecosystemId: string; name: string 
         onChange={next => void setSessionDiscovery(props.ecosystemId, next)} />
     </SettingsRow>
     <If when={sessionDiscoveryError()}>
-      {error => <InlineBanner tone="danger" message={localizeHostError(error())} />}
+      {error => <FloatingNotice tone="danger" message={localizeHostError(error())} />}
     </If>
   </SettingsGroup>;
 }
@@ -9460,7 +9384,7 @@ function ExternalImportSection() {
         </UnsupportedNote>
       </If>
       <If when={externalLoadState() === "error"}>
-        <InlineBanner
+        <FloatingNotice
           tone="danger"
           accessibilityLabel="external-import-error"
           message={`${tr("settings.externalImports.loadFailed")} ${localizeHostError(externalError())}`}
@@ -9501,7 +9425,7 @@ function ExternalImportSection() {
           </>}
         </If>
         <If when={notice()}>
-          {message => <InlineBanner tone={externalMcpNotice()?.tone ?? "info"}
+          {message => <FloatingNotice tone={externalMcpNotice()?.tone ?? "info"}
             accessibilityLabel="external-mcp-notice" message={message()} onDismiss={() => externalMcpNotice.set(null)} />}
         </If>
         <If when={mcpOwners().size > 0} else={<ExternalMcpImportGroup ownerId="" externalBatchBusy={appBatchBusy()} onManage={manageMcp} />}>
@@ -9971,7 +9895,7 @@ function SettingsPageViewport(props: { pageId: SettingsPageId; deviceId: string 
           </If>
         </View>
         <If when={settingsNotice()}>
-          {notice => <InlineBanner tone={settingsNoticeTone(notice())} message={localizeHostError(notice())}
+          {notice => <FloatingNotice tone={settingsNoticeTone(notice())} message={localizeHostError(notice())}
             onDismiss={() => settingsNotice.set("")} />}
         </If>
         <If when={settingsLoaded()} else={<Text style={textStyle("caption")}>{tr("settings.loading")}</Text>}>
@@ -10202,7 +10126,6 @@ function scopeDeviceOptions(): SelectDropdownOption<string>[] {
         value: device.deviceId,
         label: device.name,
         icon: deviceGlyphIcon(device.hostKind),
-        description: offline ? tr("settings.offline") : undefined,
         disabled: offline,
         accessibilityLabel: `settings-scope-device-${device.deviceId}`,
       };
@@ -10617,6 +10540,7 @@ type ExternalControlRequest =
   | { operation: "revoke"; id: string };
 
 function ExternalControlSection() {
+  const compact = ConfigFormCompactContext();
   const settings = signal<ExternalControlSettings | null>(null);
   const busy = signal(false);
   const notice = signal("");
@@ -10664,7 +10588,13 @@ function ExternalControlSection() {
   void run({ operation: "status" });
   return (
     <SettingsGroup id="external-control" title={tr("externalControl.title")}
-      description={tr("externalControl.description")} notice={notice() || settings()?.error || ""}>
+      description={tr("externalControl.description")}>
+      <If when={notice() || settings()?.error}>
+        {error => <FloatingNotice tone="danger" message={localizeHostError(error())}
+          action={<Button size="sm" label={tr("common.retry")} disabled={busy() || (!!settings()?.enabled && !validPort())}
+            onPress={() => void run(settings()?.enabled && !settings()?.listening
+              ? { operation: "setEnabled", enabled: true, port: Number(port()) } : { operation: "status" })} />} />}
+      </If>
       <SettingsRow first label={tr("externalControl.enable")}>
         <ToggleSwitch accessibilityLabel="external-control-enabled" value={settings()?.enabled === true}
           disabled={!settings() || busy() || !validPort()}
@@ -10673,13 +10603,6 @@ function ExternalControlSection() {
       <If when={settings() && !settings()?.listening}>
         <SettingsRow wrap={false} label={tr("externalControl.port")}>
           <TextField size="sm" style={{ width: 96, maxWidth: "100%" }} value={port()} onChange={value => port.set(value)} accessibilityLabel="external-control-port" />
-        </SettingsRow>
-      </If>
-      <If when={notice() || settings()?.error}>
-        <SettingsRow label={tr("common.retry")}>
-          <Button label={tr("common.retry")} disabled={busy() || (!!settings()?.enabled && !validPort())}
-            onPress={() => void run(settings()?.enabled && !settings()?.listening
-              ? { operation: "setEnabled", enabled: true, port: Number(port()) } : { operation: "status" })} />
         </SettingsRow>
       </If>
       <If when={settings()?.listening}>

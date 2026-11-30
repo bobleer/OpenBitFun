@@ -4,6 +4,7 @@
 import "./installObpSocket";
 // The shell loads its stores before the scenes (which read `state.ts`); keep that order.
 import "../../src/agentEvents";
+import { ToastHost } from "../../src/ui/overlays";
 import { mount, View } from "nsh";
 import { openHostEventChannel } from "../../src/bridge";
 import { DeviceRenameDialog } from "../../src/deviceActions";
@@ -25,6 +26,7 @@ function SettingsHarness() {
       <SettingsScene />
       <DeviceRenameDialog />
       <RemoteDisclaimerModal />
+      <ToastHost />
     </View>
   );
 }

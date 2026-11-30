@@ -22,14 +22,14 @@ export function McpJsonEditor(props: { onClose: () => void; onReload: () => void
     </View>
     <If when={!mcpDocumentLoaded()}><Text style={textStyle("caption")}>{tr("common.loading")}</Text></If>
     <If when={mcpJsonConflict()}>
-      <InlineBanner tone="warning" message={tr("settings.mcp.jsonConflict")}
+      <FloatingNotice dismissible={false} persistent tone="warning" message={tr("settings.mcp.jsonConflict")}
         actionLabel={tr("settings.mcp.jsonReload")} onAction={props.onReload} />
     </If>
     <If when={mcpDocumentLoaded() && !mcpJsonWritable() && !mcpJsonConflict()}>
-      <InlineBanner tone="warning" message={tr("settings.mcp.jsonUnavailable")}
+      <FloatingNotice tone="warning" message={tr("settings.mcp.jsonUnavailable")}
         actionLabel={tr("settings.mcp.jsonReload")} onAction={props.onReload} />
     </If>
-    <If when={mcpJsonNotice()}>{notice => <InlineBanner tone="danger" message={localizeHostError(notice())} />}</If>
+    <If when={mcpJsonNotice()}>{notice => <FloatingNotice tone="danger" message={localizeHostError(notice())} />}</If>
     <InputBox multiline monospace minHeight={300} value={mcpJsonText()} accessibilityLabel="mcp-json"
       readonly={!mcpJsonWritable() || saving()} error={validationMessage()} onChange={updateMcpJson}
       onKeyPress={event => { if (event.key === "Escape") props.onClose(); }} />

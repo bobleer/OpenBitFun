@@ -13,8 +13,8 @@ import {
 } from "../state";
 import { layout, palette, radii, space, textStyle } from "../theme";
 import { Icon } from "./icons";
-import { ModalDialog, pushToast } from "./overlays";
-import { Button, focusRingStyle, InlineBanner, InlineDeleteConfirm, SkeletonBlock } from "./primitives";
+import { FloatingNotice, ModalDialog, pushToast } from "./overlays";
+import { Button, focusRingStyle, InlineDeleteConfirm, SkeletonBlock } from "./primitives";
 import type { WorkspaceActionTarget } from "./workspaceActions";
 
 const target = signal<WorkspaceActionTarget | null>(null);
@@ -235,7 +235,7 @@ export function WorkspaceSessionBatchDialog(): JSX.Element {
         </View>
         <If when={loading()}><SkeletonBlock height={layout.touchTarget} /></If>
         <If when={notice()}>
-          {message => <InlineBanner tone="danger" message={message()} />}
+          {message => <FloatingNotice tone="danger" message={message()} />}
         </If>
         <If when={!busy() && notice() !== ""}>
           <Button label={tr("common.retry")} variant="secondary" accessibilityLabel="session-batch-retry"

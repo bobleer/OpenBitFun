@@ -4,8 +4,8 @@ import { formatCount, formatPlural } from "../format";
 import { localizeHostError, tr } from "../i18n";
 import { compactLayout, layout, palette, space, textStyle } from "../theme";
 import { ChoiceCheckbox } from "../ui/ChoiceIndicator";
-import { ModalDialog } from "../ui/overlays";
-import { Badge, Button, IconButton, InlineBanner, InlineConfirmBar, InlineDeleteConfirm, InputBox, SearchInput } from "../ui/primitives";
+import { FloatingNotice, ModalDialog } from "../ui/overlays";
+import { Badge, Button, IconButton, InlineConfirmBar, InlineDeleteConfirm, InputBox, SearchInput } from "../ui/primitives";
 import { InsetGroup } from "../ui/studio";
 import { LibraryModalField, libraryTouchStyle } from "./LibraryChrome";
 
@@ -213,7 +213,7 @@ export function ToolGroupManager(props: ToolGroupManagerProps) {
     >
       <View style={{ gap: space.lg }}>
         <If when={error()}>
-          {message => <InlineBanner tone="warning" message={message()} />}
+          {message => <FloatingNotice tone="warning" message={message()} />}
         </If>
         <If
           when={draft()}

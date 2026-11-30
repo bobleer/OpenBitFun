@@ -8,8 +8,8 @@ import { formatCount } from "../format";
 import { tr } from "../i18n";
 import { palette, radii, space, textStyle } from "../theme";
 import { ChoiceCheckbox } from "../ui/ChoiceIndicator";
-import { ModalDialog } from "../ui/overlays";
-import { Badge, Button, ConfigRow, ConfigSection, InlineBanner } from "../ui/primitives";
+import { FloatingNotice, ModalDialog } from "../ui/overlays";
+import { Badge, Button, ConfigRow, ConfigSection } from "../ui/primitives";
 
 interface ReviewSelection {
   rows: McpImportItem[];
@@ -189,7 +189,7 @@ export function ExternalMcpImportGroup(props: {
         </If>
       </View>}>
       <View style={{ gap: space.md }}>
-        <If when={externalMcpNotice()}>{notice => <InlineBanner tone={notice().tone}
+        <If when={externalMcpNotice()}>{notice => <FloatingNotice tone={notice().tone}
           message={tr(notice().key, notice().name ? { name: notice().name! } : undefined)} />}</If>
         <If when={review()?.rows.length === 0}>
           <Text style={textStyle("caption")}>{tr("settings.externalImports.batchEmpty")}</Text>

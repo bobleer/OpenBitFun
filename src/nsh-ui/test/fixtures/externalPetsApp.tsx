@@ -1,4 +1,5 @@
 import "../../src/agentEvents";
+import { ToastHost } from "../../src/ui/overlays";
 import { mount, View } from "nsh";
 import { installWindowShell, openHostEventChannel } from "../../src/bridge";
 import { createNshDesktopShell } from "../../src/nshDesktopShell";
@@ -10,4 +11,4 @@ installWindowShell(createNshDesktopShell());
 openHostEventChannel();
 void loadWorkspaces();
 requestSettingsPage("external-import");
-mount(() => <View style={{ flex: 1, minHeight: 0, backgroundColor: palette().canvas }}><SettingsScene /></View>);
+mount(() => <View style={{ flex: 1, minHeight: 0, backgroundColor: palette().canvas }}><SettingsScene /><ToastHost /></View>);

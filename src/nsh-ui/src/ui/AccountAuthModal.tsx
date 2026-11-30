@@ -41,7 +41,7 @@ import { superAgentUi } from "../productGates";
 import { ensureRemoteDisclaimer, remoteDisclaimerAgreed } from "../remoteDisclaimerStore";
 import { compactLayout, layout, palette, space, textStyle } from "../theme";
 import { deviceException } from "./fleet";
-import { ModalDialog, pushToast } from "./overlays";
+import { FloatingNotice, ModalDialog, pushToast } from "./overlays";
 import { Button } from "./primitives";
 import { SignInView, signInStepBody, signInStepTitle, type SignInDevice, type SignInStep } from "./SignInView";
 
@@ -274,7 +274,7 @@ function SignedInAccount() {
       <Text style={textStyle("body", { color: palette().text })}>
         {accountHandle() ? tr("signin.signedInAs", { account: accountHandle() }) : tr("signin.signedIn")}
       </Text>
-      <If when={authError()}>{err => <Text style={textStyle("label", { color: palette().danger })}>{err()}</Text>}</If>
+      <If when={authError()}>{err => <FloatingNotice tone="danger" message={err()} />}</If>
     </View>
   );
 }

@@ -51,8 +51,8 @@ import { Icon, type IconName } from "./icons";
 import { pressTransition, tactileActiveStyle } from "./motion";
 import { sessionIsOnThisMachine } from "./sessionActions";
 import { openWorkspaceSessionBatch, WorkspaceSessionBatchDialog } from "./workspaceSessionBatch";
-import { ModalDialog, pushToast, type DropdownMenuItem } from "./overlays";
-import { Button, focusRingStyle, IconButton, InlineBanner, SkeletonBlock, TextField } from "./primitives";
+import { FloatingNotice, ModalDialog, pushToast, type DropdownMenuItem } from "./overlays";
+import { Button, focusRingStyle, IconButton, SkeletonBlock, TextField } from "./primitives";
 
 /** A workspace anywhere on the account. `deviceId` is `""` on a backend without the fleet layer. */
 export interface WorkspaceActionTarget {
@@ -467,7 +467,7 @@ export function WorkspaceActionDialogs(): JSX.Element {
             onSubmit={() => void submitRename()}
           />
           <If when={renameError()}>
-            {err => <InlineBanner tone="danger" message={err()} />}
+            {err => <FloatingNotice tone="danger" message={err()} />}
           </If>
         </View>
       </ModalDialog>
@@ -791,7 +791,7 @@ function WorkspaceIconDialog(): JSX.Element {
           </Text>
         </If>
         <If when={iconNotice()}>
-          {notice => <InlineBanner tone="danger" message={notice()} />}
+          {notice => <FloatingNotice tone="danger" message={notice()} />}
         </If>
       </View>
     </ModalDialog>
@@ -1038,7 +1038,7 @@ function TransferDialog(): JSX.Element {
           </View>
         </If>
         <If when={transferNotice()}>
-          {notice => <InlineBanner tone="danger" message={notice()} />}
+          {notice => <FloatingNotice tone="danger" message={notice()} />}
         </If>
       </View>
     </ModalDialog>

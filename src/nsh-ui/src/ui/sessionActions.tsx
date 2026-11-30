@@ -30,7 +30,7 @@ import {
 } from "../state";
 import { openSplitPane } from "../splitSessionStore";
 import { palette, space, textStyle } from "../theme";
-import { ModalDialog, pushToast, type DropdownMenuItem } from "./overlays";
+import { FloatingNotice, ModalDialog, pushToast, type DropdownMenuItem } from "./overlays";
 import { Button, TextField } from "./primitives";
 
 /** A session anywhere on the account. `deviceId` is `""` on a backend without the fleet layer. */
@@ -335,7 +335,7 @@ export function SessionActionDialogs(): JSX.Element {
           onSubmit={() => submitRename()}
         />
         <If when={renameError()}>
-          {error => <Text style={textStyle("caption", { color: palette().danger })}>{error()}</Text>}
+          {error => <FloatingNotice tone="danger" message={error()} />}
         </If>
       </View>
     </ModalDialog>

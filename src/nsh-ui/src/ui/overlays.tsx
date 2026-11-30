@@ -9,6 +9,7 @@ import {
   Text,
   View,
   cleanup,
+  computed,
   createMotion,
   effect,
   keymap,
@@ -61,7 +62,7 @@ import {
   tactileActiveStyle,
 } from "./motion";
 import { ModalFormContext, type ModalFormBinding } from "./modalForm";
-import { TooltipBubble, focusRingStyle } from "./primitives";
+import { Button, TooltipBubble, focusRingStyle, type InlineBannerProps } from "./primitives";
 
 export type ModalSize = "sm" | "md" | "lg" | "xl";
 const dialog = designTokens.metrics.dialog;
@@ -583,6 +584,7 @@ export function ModalDialog(props: ModalDialogProps) {
             backdropFilter: dialog.backdropBlur,
           }}
         />
+        <ToastHost inOverlay />
         <ModalFormContext.Provider value={form}>
           <ModalCard {...props} onEscapeKey={escapeKey} escapeArmed={escapeArmed} />
         </ModalFormContext.Provider>
@@ -694,14 +696,20 @@ function MenuSurface(props: {
   effect(() => {
     if (confirmingId() !== null) return;
     menuRef?.focus();
-    return keymap.bind({
+    const unbindArrows = keymap.bind({
       up: () => move(-1),
       down: () => move(1),
+    }, { when: "always", forFocus: true, overFocused: true, repeat: true });
+    const unbindActions = keymap.bind({
       home: () => highlight(enabledItems()[0]?.id ?? null, true),
       end: () => highlight(enabledItems().at(-1)?.id ?? null, true),
       enter: pick,
       space: pick,
-    }, { when: "always", forFocus: true });
+    }, { when: "always", forFocus: true, overFocused: true });
+    return () => {
+      unbindArrows();
+      unbindActions();
+    };
   });
   const typeahead = ({ key, modifiers, defaultPrevented }: KeyEvent) => {
     if (confirmingId() !== null || defaultPrevented || key.length !== 1 || !key.trim()
@@ -1156,17 +1164,17 @@ function SelectPopoverSurface<T extends string>(props: {
     if (option) props.onSelect(option.value);
   };
   try {
-    cleanup(keymap.bind({ down: () => moveHighlight(1), up: () => moveHighlight(-1) }, { when: "always" }));
+    cleanup(keymap.bind({ down: () => moveHighlight(1), up: () => moveHighlight(-1) }, { when: "always", overFocused: true, repeat: true }));
     if (props.searchable) {
       // Re-anchor tab navigation before the portalled input is removed.
-      cleanup(keymap.bind({ tab: props.onClose, "shift+tab": props.onClose }, { when: "always", passThrough: true }));
+      cleanup(keymap.bind({ tab: props.onClose, "shift+tab": props.onClose }, { when: "always", overFocused: true, passThrough: true }));
     } else {
       cleanup(keymap.bind({
         home: () => highlight(enabledOptions()[0]?.value ?? null, true),
         end: () => highlight(enabledOptions().at(-1)?.value ?? null, true),
         enter: pickHighlighted,
         space: pickHighlighted,
-      }, { forFocus: true, when: "always" }));
+      }, { forFocus: true, when: "always", overFocused: true }));
     }
   } catch {
     // Touch targets still offer the pointer and the filter.
@@ -1567,7 +1575,17 @@ export interface ToastEntry {
   tone: ToastTone;
 }
 
+interface FloatingNoticeProps extends Omit<InlineBannerProps, "style"> {
+  testID?: string;
+  persistent?: boolean;
+  dismissible?: boolean;
+  dismissLabel?: string;
+  /** Panels that report the same underlying state share one visible card. */
+  group?: string;
+}
+
 interface InternalToastEntry extends ToastEntry {
+  notice?: FloatingNoticeProps;
   exiting?: boolean;
 }
 
@@ -1579,6 +1597,15 @@ interface ToastTimerState {
 
 const TOAST_EXIT_MS = 160;
 const toasts = signal<InternalToastEntry[]>([]);
+const visibleToasts = computed(() => {
+  const entries = toasts();
+  const latest = new Map<string, string>();
+  for (const entry of entries) {
+    const group = entry.notice?.group;
+    if (group) latest.set(group, entry.id);
+  }
+  return entries.filter(entry => !entry.notice?.group || latest.get(entry.notice.group) === entry.id);
+});
 const toastTimers = new Map<string, ToastTimerState>();
 const toastExitTimers = new Map<string, ReturnType<typeof setTimeout>>();
 let toastSeq = 0;
@@ -1610,7 +1637,8 @@ function scheduleToastTimer(id: string, ms: number): void {
   const startedAt = Date.now();
   const timer = setTimeout(() => {
     toastTimers.delete(id);
-    dismissToast(id);
+    if (visibleToasts().some(entry => entry.id === id)) dismissToast(id);
+    else removeToastNow(id);
   }, ms);
   toastTimers.set(id, { timer, remainingMs: ms, startedAt });
 }
@@ -1643,6 +1671,12 @@ export function dismissToast(id: string): void {
   clearToastTimer(id);
   const existing = toasts().find(item => item.id === id);
   if (!existing || existing.exiting) return;
+  const group = existing.notice?.group;
+  if (group) {
+    for (const other of toasts()) {
+      if (other.id !== id && other.notice?.group === group) removeToastNow(other.id);
+    }
+  }
   toasts.update(current =>
     current.map(item => (item.id === id ? { ...item, exiting: true } : item)),
   );
@@ -1651,35 +1685,45 @@ export function dismissToast(id: string): void {
     removeToastNow(id);
   }, reduceMotion() ? 80 : TOAST_EXIT_MS);
   toastExitTimers.set(id, exitHandle);
+  existing.notice?.onDismiss?.();
 }
 
 export const DEFAULT_TOAST_DURATION_MS = 6000;
-
-function defaultToastDurationMs(_tone: ToastTone): number {
-  return DEFAULT_TOAST_DURATION_MS;
-}
 
 export function pushToast(
   message: string,
   tone: ToastTone = "neutral",
   durationMs?: number,
 ): string {
-  const resolvedDuration = durationMs !== undefined ? durationMs : defaultToastDurationMs(tone);
+  return enqueueToast(message, tone, durationMs ?? DEFAULT_TOAST_DURATION_MS);
+}
+
+function enqueueToast(message: string, tone: ToastTone, duration: number, notice?: FloatingNoticeProps): string {
   const id = `toast-${++toastSeq}`;
-  const current = toasts();
-  const active = current.filter(t => !t.exiting);
-  if (active.length >= 3) {
-    const dropped = active.slice(0, active.length - 2);
-    for (const d of dropped) clearToastTimer(d.id);
-    const dropIds = new Set(dropped.map(d => d.id));
-    toasts.set([...current.filter(item => !dropIds.has(item.id)), { id, message, tone }]);
-  } else {
-    toasts.set([...current, { id, message, tone }]);
+  const entry = { id, message, tone, notice };
+  if (duration > 0) {
+    const expiring = toasts().filter(item => toastTimers.has(item.id) && !item.exiting);
+    for (const old of expiring.slice(0, Math.max(0, expiring.length - 2))) removeToastNow(old.id);
   }
-  if (resolvedDuration > 0) {
-    scheduleToastTimer(id, resolvedDuration);
-  }
+  toasts.update(current => [...current, entry]);
+  scheduleToastTimer(id, duration);
   return id;
+}
+
+/** A scene-owned notification rendered in the window host, outside the originating layout. */
+export function FloatingNotice(props: FloatingNoticeProps) {
+  let id = "";
+  effect(() => {
+    const message = props.message;
+    const tone = props.tone ?? "info";
+    const persistent = props.persistent ?? Boolean((props.actionLabel && props.onAction) || "action" in props);
+    untracked(() => {
+      if (id) removeToastNow(id);
+      id = message ? enqueueToast(message, tone, persistent ? 0 : DEFAULT_TOAST_DURATION_MS, props) : "";
+    });
+  });
+  cleanup(() => { if (id) removeToastNow(id); });
+  return <></>;
 }
 
 function toastToneTokens(tone: ToastTone): {
@@ -1770,7 +1814,8 @@ function ToastCard(props: { entry: InternalToastEntry }) {
   return (
     <View
       role="alert"
-      accessibilityLabel={props.entry.message}
+      testID={props.entry.notice?.testID}
+      accessibilityLabel={props.entry.notice?.accessibilityLabel ?? props.entry.message}
       style={[
         {
           flexDirection: "row",
@@ -1794,67 +1839,76 @@ function ToastCard(props: { entry: InternalToastEntry }) {
     >
       <View style={{ flexShrink: 0, pointerEvents: "none" }}>
         <Icon
-          name={toastToneTokens(props.entry.tone).icon}
+          name={props.entry.notice?.icon ?? toastToneTokens(props.entry.tone).icon}
           size={15}
           color={toastToneTokens(props.entry.tone).color}
         />
       </View>
-      <Text
-        style={{
-          flex: 1,
-          minWidth: 0,
-          color: palette().text,
-          fontSize: textSize(13),
-          fontWeight: "500",
-          lineHeight: textLineHeight(13, 1.4),
-          numberOfLines: 3,
-          textOverflow: "ellipsis",
-          pointerEvents: "none",
-        }}
-      >
-        {props.entry.message}
-      </Text>
-      <View
-        role="button"
-        accessibilityLabel={`dismiss-${props.entry.id}`}
-        hitSlop={touchSlop(controlHeight.xs)}
-        onPress={() => dismissToast(props.entry.id)}
-        style={{
-          width: controlHeight.xs,
-          height: controlHeight.xs,
-          flexShrink: 0,
-          borderRadius: radii.xs,
-          borderCurve: "continuous",
-          alignItems: "center",
-          justifyContent: "center",
-          cursor: "pointer",
-          userSelect: "none",
-          ...pressTransition(MOTION_DURATION.fast),
-        }}
-        hoverStyle={{ backgroundColor: palette().surfaceSubtle }}
-        activeStyle={tactileActiveStyle(0.96, { backgroundColor: palette().panelHover })}
-        focusVisibleStyle={focusRingStyle()}
-      >
-        <Icon name="close" size={12} color={palette().textElevatedMuted} />
+      <View style={{ flex: 1, minWidth: 0, gap: space.xs, pointerEvents: "box-none" }}>
+        <If when={props.entry.notice?.title}>
+          {title => <Text style={{ ...textStyle("label"), fontWeight: "600" }}>{title()}</Text>}
+        </If>
+        <Text style={{
+          color: palette().text, fontSize: textSize(13), fontWeight: "500",
+          lineHeight: textLineHeight(13, 1.4), numberOfLines: props.entry.notice ? undefined : 3,
+          textOverflow: "ellipsis", pointerEvents: "none",
+        }}>
+          {props.entry.message}
+        </Text>
+        {props.entry.notice?.action}
+        <If when={props.entry.notice?.onAction && props.entry.notice?.actionLabel}>
+          {label => <Button label={label()} size="xs" variant="secondary" style={{ alignSelf: "flex-start" }}
+            onPress={() => props.entry.notice?.onAction?.()} />}
+        </If>
       </View>
+      <If when={props.entry.notice?.dismissible !== false}>
+        <View
+          role="button"
+          accessibilityLabel={props.entry.notice?.dismissLabel ?? `dismiss-${props.entry.id}`}
+          hitSlop={touchSlop(controlHeight.xs)}
+          onPress={() => dismissToast(props.entry.id)}
+          style={{
+            width: controlHeight.xs,
+            height: controlHeight.xs,
+            flexShrink: 0,
+            borderRadius: radii.xs,
+            borderCurve: "continuous",
+            alignItems: "center",
+            justifyContent: "center",
+            cursor: "pointer",
+            userSelect: "none",
+            ...pressTransition(MOTION_DURATION.fast),
+          }}
+          hoverStyle={{ backgroundColor: palette().surfaceSubtle }}
+          activeStyle={tactileActiveStyle(0.96, { backgroundColor: palette().panelHover })}
+          focusVisibleStyle={focusRingStyle()}
+        >
+          <Icon name="close" size={12} color={palette().textElevatedMuted} />
+        </View>
+      </If>
     </View>
   );
 }
 
-export function ToastHost(props: { bottomOffset?: number } = {}) {
+// The active overlay owns notification hit testing, including presses outside an anchored picker.
+const toastScopes = signal<symbol[]>([]);
+
+export function ToastHost(props: { inOverlay?: boolean; bottomOffset?: number } = {}) {
   const hovered = signal(false);
-
+  const owner = props.inOverlay ? Symbol("toast-scope") : undefined;
+  if (owner) toastScopes.update(current => [...current, owner]);
+  const active = () => toastScopes().at(-1) === owner;
   effect(() => {
-    const appHidden = lifecycle() !== "active";
-    setToastsPaused(hovered() || appHidden);
+    if (!active() || !toasts().length) hovered.set(false);
+    if (active()) setToastsPaused(hovered() || lifecycle() !== "active");
   });
-
   cleanup(() => {
-    setToastsPaused(false);
+    if (owner) toastScopes.update(current => current.filter(scope => scope !== owner));
+    else setToastsPaused(false);
   });
 
   return (
-    <If when={toasts().length > 0}>
+    <If when={active() && toasts().length > 0}>
       <Overlay
         accessibilityLabel="toast-host"
         style={
@@ -1883,7 +1937,7 @@ export function ToastHost(props: { bottomOffset?: number } = {}) {
             pointerEvents: "box-none",
           }}
         >
-          <Each of={toasts()} key={item => item.id}>
+          <Each of={visibleToasts()} key={item => item.id}>
             {item => <ToastCard entry={item()} />}
           </Each>
         </View>

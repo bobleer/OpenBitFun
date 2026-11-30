@@ -42,6 +42,45 @@ test("ToastHost stays anchored at the bottom-left on compact viewports too", asy
   expect(pos!.y).toBeGreaterThan(PHONE.height / 2);
 });
 
+for (const size of [DESKTOP, PHONE]) {
+  test(`notifications float and leave the content bounds unchanged at width ${size.width}`, async () => {
+    const app = await open("./fixtures/toastFixture.tsx", { ...size, clock: {} });
+    const content = () => app.layout("id:content-after-notice");
+    const before = content();
+    expect(before!.height).toBeGreaterThan(100);
+    await app.press("show-scoped");
+    await app.waitFor("scoped-notice");
+    await app.press("push-success");
+    const scoped = app.layout("scoped-notice")!;
+    const toast = app.layout("label:Saved settings")!;
+    expect(scoped.x).toBe(toast.x);
+    expect(scoped.x).toBeLessThan(32);
+    expect(scoped.y + scoped.height).toBeLessThanOrEqual(toast.y);
+    expect(Math.abs(size.height - toast.y - toast.height)).toBeLessThan(32);
+    expect(content()).toEqual(before);
+    await app.press("label:Saved settings >> role:button");
+    await app.waitUntil(() => !app.shows("text:Saved settings"));
+    expect(content()).toEqual(before);
+    await app.press("Resolve");
+    await app.waitUntil(() => !app.shows("scoped-notice"));
+    expect(content()).toEqual(before);
+  });
+}
+
+test("a notification from a dialog stays actionable over the backdrop and preserves the dialog geometry", async () => {
+  const app = await open("./fixtures/toastFixture.tsx", DESKTOP);
+  await app.press("push-success");
+  await app.press("open-modal");
+  await app.waitFor("validate");
+  const before = app.layout("id:modal-content");
+  await app.press("validate");
+  await app.waitFor("Try again");
+  expect(app.layout("id:modal-content")).toEqual(before);
+  await app.press("Try again");
+  await app.waitUntil(() => !app.shows("Validation failed"));
+  expect(app.layout("id:modal-content")).toEqual(before);
+});
+
 test("bottom-left Settings button highlights without a border and toggles Settings closed on second press", async () => {
   const host = fleetObpHost(createBackend(), {
     fleet: { protocol: 1, cursorState: {}, deviceId: "dev-a" },

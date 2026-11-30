@@ -369,7 +369,6 @@ export async function savePersonaFile(): Promise<void> {
     personaOriginal.set(content);
     personaFileExistsOnDisk = true;
     personaOriginalHash = await contentHash(content);
-    personaNotice.set(tr("assistants.store.savedFile", { file: fileName }));
     if (fileName === "IDENTITY.md") {
       void loadAssistants(assistant.id);
       syncWorkspaceSidebar();

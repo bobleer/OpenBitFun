@@ -12,7 +12,7 @@ import {
 } from "../skillsCatalogStore";
 import { compactLayout, layout, palette, space, textLineHeight, textSize, textStyle } from "../theme";
 import { MOTION_DURATION, paintTransition, pressTransition, Spinner, tactileActiveStyle } from "../ui/motion";
-import type { DropdownMenuItem } from "../ui/overlays";
+import { FloatingNotice, type DropdownMenuItem } from "../ui/overlays";
 import { Button, focusRingStyle, InlineBanner } from "../ui/primitives";
 import { InsetGroup, MoreMenu, STUDIO_TOUCH_MIN, StudioEmpty, StudioSection } from "../ui/studio";
 import { LibraryInsetDivider, LibrarySectionCount, libraryTouchStyle } from "./LibraryChrome";
@@ -230,7 +230,7 @@ export function SkillGroupsView(props: { search: string }) {
         </View>
       </If>
       <If when={loadError() || actionError()}>
-        {message => <InlineBanner tone="warning" message={message()} />}
+        {message => <FloatingNotice tone="warning" message={message()} />}
       </If>
       <If when={!skillsLoading() && !complete()}>
         <InlineBanner tone="neutral" message={tr("skills.groups.catalogUnavailable")} />

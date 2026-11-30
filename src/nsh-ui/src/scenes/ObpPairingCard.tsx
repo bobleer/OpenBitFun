@@ -5,6 +5,7 @@
 // Errors are sanitized through `localizeHostError` and destructive revocations
 // require explicit confirmation.
 
+import { FloatingNotice } from "../ui/overlays";
 import { Text, View } from "nsh";
 import { formatRelativeTime } from "../format";
 import { localizeHostError, tr } from "../i18n";
@@ -46,7 +47,7 @@ export function ObpPairingCard(props: { autoload?: boolean } = {}) {
       <View style={{ gap: space.sm, minWidth: 0 }}>
         <If when={obpError()}>
           {code => (
-            <InlineBanner
+            <FloatingNotice
               tone={code() === "obp_owner_only" ? "info" : "warning"}
               message={errorText(code())}
               accessibilityLabel="obp-error"

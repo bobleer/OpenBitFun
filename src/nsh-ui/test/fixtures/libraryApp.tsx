@@ -4,6 +4,7 @@
 import "./installObpSocket";
 // The shell loads its stores before the scenes (which read `state.ts`); keep that order.
 import "../../src/agentEvents";
+import { ToastHost } from "../../src/ui/overlays";
 import { mount, View } from "nsh";
 import { openHostEventChannel } from "../../src/bridge";
 import { LibraryScene } from "../../src/scenes/LibraryScene";
@@ -21,6 +22,7 @@ function LibraryHarness() {
       style={{ flex: 1, minHeight: 0, backgroundColor: palette().canvas }}
     >
       <LibraryScene />
+      <ToastHost />
     </View>
   );
 }

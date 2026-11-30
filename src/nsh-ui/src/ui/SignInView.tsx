@@ -8,6 +8,7 @@
 // the only sign-in that goes through the user's browser (`browser`). One step
 // replaces the next with a 160 ms crossfade; there is no stepper.
 
+import { FloatingNotice } from "./overlays";
 import { cleanup, effect, signal, Text, untracked, View, type JSX } from "nsh";
 import { Input } from "nsh/base";
 import { tr } from "../i18n";
@@ -188,19 +189,7 @@ function tallButton() {
 }
 
 function ErrorLine(props: { text?: string; idPrefix: string }) {
-  return (
-    <If when={props.text ?? ""}>
-      {text => (
-        <Text
-          role="alert"
-          accessibilityLabel={`${props.idPrefix}-error`}
-          style={textStyle("label", { color: palette().danger })}
-        >
-          {text()}
-        </Text>
-      )}
-    </If>
-  );
+  return <FloatingNotice tone="danger" accessibilityLabel={`${props.idPrefix}-error`} message={props.text ?? ""} />;
 }
 
 function LinkButton(props: {

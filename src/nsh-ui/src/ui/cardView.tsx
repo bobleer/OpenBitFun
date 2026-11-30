@@ -38,9 +38,9 @@ import { ChoiceIndicator } from "./ChoiceIndicator";
 import { DesktopCardChart } from "./DesktopCardChart";
 import { documentWebViewsAvailable } from "./markdownEditor";
 import { pressTransition, Spinner, tactileActiveStyle } from "./motion";
-import { Button, focusRingStyle, IconButton, InlineBanner, InlineConfirmBar, SkeletonBlock } from "./primitives";
+import { Button, focusRingStyle, IconButton, InlineConfirmBar, SkeletonBlock } from "./primitives";
 import { GalleryGrid, galleryCardStyle, MoreMenu, StudioEmpty, StudioSection } from "./studio";
-import type { DropdownMenuItem } from "./overlays";
+import { FloatingNotice, type DropdownMenuItem } from "./overlays";
 
 // ── Sizes (the spacing scale) ───────────────────────────────────────────────
 
@@ -611,7 +611,7 @@ export function CardView(props: CardViewProps) {
       </View>
       <If when={props.placement === "window" && cardActionError()}>
         {error => (
-          <InlineBanner
+          <FloatingNotice
             tone="danger"
             message={localizeHostError(error())}
             onDismiss={() => cardActionError.set("")}
@@ -709,7 +709,7 @@ export function CardsSection(props: { deviceId: string; hideHeader?: boolean }) 
   return (
     <StudioSection title={props.hideHeader ? undefined : tr("cards.title")} accessibilityLabel="cards-section">
       <If when={cardActionError()}>
-        {error => <InlineBanner tone="danger" message={localizeHostError(error())} onDismiss={() => cardActionError.set("")} />}
+        {error => <FloatingNotice tone="danger" message={localizeHostError(error())} onDismiss={() => cardActionError.set("")} />}
       </If>
       <If when={list() === undefined && !problem()}>
         <GalleryGrid minColumn={CARD_COLUMN} gap={space.md}>

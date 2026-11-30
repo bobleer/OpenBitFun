@@ -137,12 +137,11 @@ import {
   pressTransition,
   tactileActiveStyle,
 } from "../ui/motion";
-import { DropdownMenu, ModalDialog, listRowHoverBg, menuSurfaceStyle, type DropdownMenuItem } from "../ui/overlays";
+import { FloatingNotice, DropdownMenu, ModalDialog, listRowHoverBg, menuSurfaceStyle, type DropdownMenuItem } from "../ui/overlays";
 import {
   Badge,
   Button,
   IconButton,
-  InlineBanner,
   InlineConfirmBar,
   InputBox,
   SearchInput,
@@ -556,28 +555,12 @@ function CompanionsRail() {
 
         <If when={assistantsNotice()}>
           {notice => (
-            <Text
-              style={{
-                color: stateColor("done"),
-                fontSize: textSize(12),
-                lineHeight: textLineHeight(12, 1.4),
-              }}
-            >
-              {notice()}
-            </Text>
+            <FloatingNotice tone="success" message={notice()} />
           )}
         </If>
         <If when={assistantsError() && assistants().length > 0 ? assistantsError() : ""}>
           {err => (
-            <Text
-              style={{
-                color: stateColor("failed"),
-                fontSize: textSize(12),
-                lineHeight: textLineHeight(12, 1.4),
-              }}
-            >
-              {localizeHostError(err())}
-            </Text>
+            <FloatingNotice tone="danger" message={localizeHostError(err())} />
           )}
         </If>
       </View>
@@ -693,7 +676,7 @@ function AssistantLibraryList() {
       <View style={libraryBodyStyle()}>
         <If when={assistantsNotice()}>
           {notice => (
-            <InlineBanner
+            <FloatingNotice
               tone="neutral"
               icon="check-circle"
               message={notice()}
@@ -702,7 +685,7 @@ function AssistantLibraryList() {
           )}
         </If>
         <If when={assistantsError() && assistants().length > 0 ? assistantsError() : ""}>
-          {err => <InlineBanner tone="danger" message={localizeHostError(err())} />}
+          {err => <FloatingNotice tone="danger" message={localizeHostError(err())} />}
         </If>
         <If when={assistantsLoading() && assistants().length === 0}>
           <View style={{ gap: space.sm }}>
@@ -1170,19 +1153,7 @@ function AssistantSessionsPane(props: { assistant: AssistantWorkspaceView }) {
 }
 
 function personaNoticeTone(notice: string): "info" | "success" {
-  if (
-    notice === tr("assistants.store.fileMissing", { file: activePersonaFile() }) ||
-    notice === tr("assistants.persona.fileMissing")
-  ) {
-    return "info";
-  }
-  if (
-    notice === tr("assistants.store.savedFile", { file: activePersonaFile() }) ||
-    notice === tr("assistants.store.personaReset")
-  ) {
-    return "success";
-  }
-  return "info";
+  return notice === tr("assistants.store.personaReset") ? "success" : "info";
 }
 
 function personaImageWorkspace(assistant: AssistantWorkspaceView): MarkdownImageWorkspace {
@@ -1257,15 +1228,7 @@ function PersonaStudioPane() {
                   </Text>
                   <If when={identitySaveStatus() === "error" ? identitySaveError() : ""}>
                     {err => (
-                      <Text
-                        style={{
-                          color: stateColor("failed"),
-                          fontSize: textSize(12),
-                          lineHeight: textLineHeight(12, 1.4),
-                        }}
-                      >
-                        {`${tr("assistants.avatar.saveFailed")} ${localizeHostError(err())}`}
-                      </Text>
+                      <FloatingNotice tone="danger" message={`${tr("assistants.avatar.saveFailed")} ${localizeHostError(err())}`} />
                     )}
                   </If>
                 </>
@@ -1304,11 +1267,11 @@ function PersonaStudioPane() {
               extra={
                 <View style={{ gap: space.sm }}>
                   <If when={listDetailFlow() ? assistantsNotice() : ""}>
-                    {notice => <Text style={textStyle("caption", { color: stateColor("done") })}>{notice()}</Text>}
+                    {notice => <FloatingNotice tone="success" message={notice()} />}
                   </If>
                   <If when={listDetailFlow() ? assistantsError() : ""}>
                     {err => (
-                      <Text style={textStyle("caption", { color: stateColor("failed") })}>{localizeHostError(err())}</Text>
+                      <FloatingNotice tone="danger" message={localizeHostError(err())} />
                     )}
                   </If>
                   <If
@@ -1466,28 +1429,18 @@ function PersonaStudioPane() {
 
                     <If when={personaNotice()}>
                       {notice => (
-                        <View style={{ paddingHorizontal: studioGutter(), paddingBottom: space.sm, alignItems: "center" }}>
-                          <View style={{ width: "100%", maxWidth: STUDIO_CONTENT_MAX, alignSelf: "center" }}>
-                            <InlineBanner
-                              tone={personaNoticeTone(notice())}
-                              message={notice()}
-                              style={{ paddingHorizontal: space.md, paddingVertical: space.sm }}
-                            />
-                          </View>
-                        </View>
+                        <FloatingNotice
+                          tone={personaNoticeTone(notice())}
+                          message={notice()}
+                        />
                       )}
                     </If>
                     <If when={personaError()}>
                       {err => (
-                        <View style={{ paddingHorizontal: studioGutter(), paddingBottom: space.sm, alignItems: "center" }}>
-                          <View style={{ width: "100%", maxWidth: STUDIO_CONTENT_MAX, alignSelf: "center" }}>
-                            <InlineBanner
-                              tone="danger"
-                              message={localizeHostError(err())}
-                              style={{ paddingHorizontal: space.md, paddingVertical: space.sm }}
-                            />
-                          </View>
-                        </View>
+                        <FloatingNotice
+                          tone="danger"
+                          message={localizeHostError(err())}
+                        />
                       )}
                     </If>
 
@@ -1552,6 +1505,9 @@ function PersonaStudioPane() {
                                   documentName={activePersonaFile()}
                                   text={personaDraft()}
                                   onChange={setPersonaDraftText}
+                                  onSave={() => {
+                                    if (personaDirty() && !personaSaving()) void savePersonaFile();
+                                  }}
                                   accessibilityLabel="persona-editor-input"
                                   placeholder={tr("assistants.editorPlaceholder", { file: activePersonaFile() })}
                                   compact={true}

@@ -405,7 +405,8 @@ test("assistants scene supports modal creation, dropdown CRUD, persona studio ed
   expect(recorded.some(c => c.action === "write_file_content")).toBe(false);
   await app.press("persona-save");
   expect(recorded.some(c => c.action === "write_file_content")).toBe(true);
-  await app.waitFor("Saved IDENTITY.md");
+  await app.waitUntil(() => !app.enabled("persona-save"));
+  expect(app.shows("Saved IDENTITY.md")).toBe(false);
   expect(files["/tmp/assistants/asst-1/IDENTITY.md"]).toBe(
     "# Muse Studio\n\nUpdated **identity** doc.",
   );
@@ -422,7 +423,8 @@ test("assistants scene supports modal creation, dropdown CRUD, persona studio ed
   await app.clear("persona-editor-input");
   await app.type("persona-editor-input", "# Soul v2\n\nDirect and grounded.");
   await app.press("persona-save");
-  await app.waitFor("Saved SOUL.md");
+  await app.waitUntil(() => !app.enabled("persona-save"));
+  expect(app.shows("Saved SOUL.md")).toBe(false);
   expect(files["/tmp/assistants/asst-1/SOUL.md"]).toBe("# Soul v2\n\nDirect and grounded.");
 
   // Missing USER.md degrades gracefully to an empty draft.

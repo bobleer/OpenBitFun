@@ -65,7 +65,7 @@ import {
 } from "../ui/jobs";
 import { createMarkdownCodeActions, createMarkdownStyles, STATIC_MARKDOWN_OPTIONS, STREAMING_MARKDOWN_OPTIONS } from "../ui/markdown";
 import { BrandSpinner, MOTION_DURATION, paintTransition, pressTransition, tactileActiveStyle } from "../ui/motion";
-import { DropdownMenu, type DropdownMenuItem } from "../ui/overlays";
+import { FloatingNotice, DropdownMenu, type DropdownMenuItem } from "../ui/overlays";
 import { Button, EmptyStateCard, IconButton, focusRingStyle } from "../ui/primitives";
 import { CardsStrip } from "../ui/cardView"; // wave22-p3
 
@@ -262,9 +262,7 @@ function Composer(props: { maxFieldHeight: number }) {
       />
       <If when={sendErrorText()}>
         {message => (
-          <Text testID="sa-send-error" style={{ ...textStyle("caption", { color: palette().danger }), paddingHorizontal: space.lg }}>
-            {message()}
-          </Text>
+          <FloatingNotice testID="sa-send-error" tone="danger" message={message()} />
         )}
       </If>
       <If when={pickNote()}>
@@ -274,9 +272,7 @@ function Composer(props: { maxFieldHeight: number }) {
       </If>
       <If when={modelPickErrorText()}>
         {message => (
-          <Text testID="sa-model-error" style={{ ...textStyle("caption", { color: palette().danger }), paddingHorizontal: space.lg }}>
-            {message()}
-          </Text>
+          <FloatingNotice testID="sa-model-error" tone="danger" message={message()} />
         )}
       </If>
     </View>
