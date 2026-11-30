@@ -1309,7 +1309,7 @@ test("settings scene resolves model URL preview, tests connections, discovers re
 
   // Detect models from remote /models endpoint.
   await app.press("model-detect-btn");
-  await app.waitFor("2 models detected — open Quick Add Models to pick one or batch-import.");
+  await app.waitFor("2 models found. Select one or add several at once.");
   expect(backend.modelDiscoveryCalls).toHaveLength(1);
   expect(backend.modelDiscoveryCalls[0]).toMatchObject({
     provider: "openai",
@@ -1328,9 +1328,9 @@ test("settings scene resolves model URL preview, tests connections, discovers re
   await app.press("model-discovery-option-o3-mini");
   await app.waitFor("2 selected");
   await app.press("model-discovery-confirm");
-  await app.waitFor("Added 2 models The output limit was lowered to what the context window allows.");
+  await app.waitFor("Added 2 models");
 
-  // One batch intent; the host clamps each output limit to its window.
+  // Both records use the form settings even when discovery advertised different limits.
   const upserts = backend.calls.filter(call => call.action === "ai_model_upsert");
   expect(upserts).toHaveLength(1);
   expect((upserts[0].request as { models: unknown[] }).models).toHaveLength(2);
@@ -1338,9 +1338,9 @@ test("settings scene resolves model URL preview, tests connections, discovers re
     []) as Array<Record<string, unknown>>;
   const gpt41 = savedBatch.find(entry => entry.model_name === "gpt-4.1");
   const o3Mini = savedBatch.find(entry => entry.model_name === "o3-mini");
-  // The host's ceiling: 1,000,000 * 0.4 = 400,000; 200,000 * 0.4 = 80,000.
-  expect(gpt41).toMatchObject({ context_window: 1000000, max_tokens: 400000 });
-  expect(o3Mini).toMatchObject({ context_window: 200000, max_tokens: 80000 });
+  for (const model of [gpt41, o3Mini]) {
+    expect(model).toMatchObject({ context_window: 300000, max_tokens: null, category: "multimodal" });
+  }
 });
 
 test("settings scene renders subscription quotas and switches OpenBitFun appearance presets via theme gallery", async () => {

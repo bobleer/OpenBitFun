@@ -3,6 +3,15 @@
 //! host's config write lock. Model-specific limits and routing stay on each model.
 use super::*;
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
+
+// The add-model form reads the same template, including when driving an older host.
+static NEW_MODEL_DEFAULTS: LazyLock<AiModelUpsertRequest> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../../../shared/ai-provider-catalog/new-model-defaults.json"
+    ))
+    .expect("valid built-in model creation defaults")
+});
 
 const INSTANCE: &str = "provider_instance_id";
 const CONNECTION_FIELDS: &[&str] = &[
@@ -140,8 +149,10 @@ impl ProviderPatch {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderModel {
     model_name: String,
-    context_window: Option<u32>,
-    max_tokens: Option<u32>,
+    #[serde(default, deserialize_with = "double_option")]
+    context_window: Option<Option<u32>>,
+    #[serde(default, deserialize_with = "double_option")]
+    max_tokens: Option<Option<u32>>,
     category: Option<String>,
     capabilities: Option<Vec<String>>,
 }
@@ -253,9 +264,12 @@ pub fn update_provider(
                 patch.name.clone()
             },
             model_name: Some(model.model_name.clone()),
-            context_window: model.context_window.map(Some),
-            max_tokens: model.max_tokens.map(Some),
-            category: model.category.clone(),
+            context_window: model.context_window.or(NEW_MODEL_DEFAULTS.context_window),
+            max_tokens: model.max_tokens.or(NEW_MODEL_DEFAULTS.max_tokens),
+            category: model
+                .category
+                .clone()
+                .or_else(|| NEW_MODEL_DEFAULTS.category.clone()),
             capabilities: model.capabilities.clone(),
             ..patch.clone()
         });
@@ -365,7 +379,13 @@ mod tests {
             assert_eq!(entry["custom_headers"], updated[0]["custom_headers"]);
             assert_eq!(entry["skip_ssl_verify"], true);
             assert_eq!(entry["metadata"]["model_source"], "example");
+            assert_eq!(entry["context_window"], 300_000);
             assert!(entry["max_tokens"].is_null());
+            assert_eq!(entry["category"], "multimodal");
+            assert_eq!(
+                entry["capabilities"],
+                json!(["text_chat", "image_understanding"])
+            );
             assert!(entry["metadata"]["future"].is_null());
             let _: AIModelConfig = serde_json::from_value(entry.clone()).unwrap();
         }
@@ -374,6 +394,21 @@ mod tests {
             groups["providers"][0]["modelIds"].as_array().unwrap().len(),
             4
         );
+    }
+
+    #[test]
+    fn new_provider_model_options_respect_explicit_values_and_cleared_limits() {
+        let models = change(
+            &json!([]),
+            json!({"kind":"create", "connection":{"name":"Lab","provider":"openai","baseUrl":"https://gateway.test/v1"},
+                "models":[{"modelName":"alpha","contextWindow":null},
+                    {"modelName":"beta","contextWindow":200000,"maxTokens":8192,"category":"general_chat"}]}),
+        ).unwrap();
+        assert!(models[0]["context_window"].is_null());
+        assert_eq!(models[0]["category"], "multimodal");
+        assert_eq!(models[1]["context_window"], 200_000);
+        assert_eq!(models[1]["max_tokens"], 8192);
+        assert_eq!(models[1]["capabilities"], json!(["text_chat"]));
     }
 
     #[test]

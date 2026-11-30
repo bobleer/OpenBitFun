@@ -2039,7 +2039,7 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "settings.models.detectModels": "探测模型",
   "settings.models.detecting": "探测中…",
   "settings.models.quickAddModels": "快速添加模型",
-  "settings.models.detectedSummary": "已发现 {{count}} 个模型 — 打开「快速添加模型」单选或批量导入。",
+  "settings.models.detectedSummary": "已发现 {{count}} 个模型，可单选或批量添加。",
   "settings.models.selectedCount": "已选 {{count}} 项",
   "settings.models.addCountModels": "添加 {{count}} 个模型",
   "settings.models.useSelectedModel": "使用所选模型",

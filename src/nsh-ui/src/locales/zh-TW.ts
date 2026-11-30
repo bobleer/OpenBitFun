@@ -2039,7 +2039,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "settings.models.detectModels": "偵測模型",
   "settings.models.detecting": "偵測中…",
   "settings.models.quickAddModels": "快速新增模型",
-  "settings.models.detectedSummary": "已偵測到 {{count}} 個模型 — 開啟「快速新增模型」單選或批次匯入。",
+  "settings.models.detectedSummary": "已找到 {{count}} 個模型，可單選或批次新增。",
   "settings.models.selectedCount": "已選 {{count}} 項",
   "settings.models.addCountModels": "新增 {{count}} 個模型",
   "settings.models.useSelectedModel": "使用所選模型",

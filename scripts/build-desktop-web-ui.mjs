@@ -116,10 +116,10 @@ export function computeDesktopWebSourceFingerprint({
     hash.update(readFileSync(entry.full));
     hash.update('\0');
   }
-  const localeContract = 'src/shared/i18n/contract/locales.json';
-  if (existsSync(path.join(rootDir, localeContract))) {
-    hash.update(`file:${localeContract}\0`);
-    hash.update(readFileSync(path.join(rootDir, localeContract)));
+  for (const contract of ['src/shared/i18n/contract/locales.json', 'src/shared/ai-provider-catalog/new-model-defaults.json']) {
+    if (!existsSync(path.join(rootDir, contract))) continue;
+    hash.update(`file:${contract}\0`);
+    hash.update(readFileSync(path.join(rootDir, contract)));
     hash.update('\0');
   }
   return hash.digest('hex');
