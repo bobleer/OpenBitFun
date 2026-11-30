@@ -889,6 +889,7 @@ impl AIClientFactory {
             )
             .await?;
         let configuration_fingerprint = model_runtime_binding_fingerprint(&model_config);
+        let stream_options = build_stream_options_for_model(&global_config.ai, Some(&model_config));
 
         let models_dev = load_models_dev_reasoning_catalog().await;
         let reasoning_projection =
@@ -990,6 +991,8 @@ impl AIClientFactory {
                     && static_key_unchanged
                     && cached.configuration_fingerprint == configuration_fingerprint
                     && cached.default_reasoning_preset == default_reasoning_preset
+                    && cached.client.stream_idle_timeout() == stream_options.idle_timeout
+                    && cached.client.stream_ttft_timeout() == stream_options.ttft_timeout
                     && !subscription_credential_stale(&effective_auth, cached)
                 {
                     return Ok(cached.client.clone());
@@ -1030,7 +1033,6 @@ impl AIClientFactory {
         #[cfg(not(feature = "subscription-auth"))]
         let _ = credential_expires_at;
 
-        let stream_options = build_stream_options_for_model(&global_config.ai, Some(&model_config));
         let client = apply_default_reasoning_preset(
             apply_subscription_request_profile(
                 &effective_auth,
@@ -1947,7 +1949,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn static_key_rotation_invalidates_the_cached_client_without_reapproving_the_model() {
+    async fn cached_client_refreshes_stream_timeouts_and_rotated_keys_without_reapproval() {
         let dir = tempfile::tempdir().unwrap();
         let config = Arc::new(
             ConfigService::with_settings(ConfigManagerSettings {
@@ -1980,6 +1982,26 @@ mod tests {
             .get_client_by_approved_binding(&model.id, &fingerprint)
             .await
             .unwrap();
+        config
+            .set_config("ai.stream_idle_timeout_secs", 73)
+            .await
+            .unwrap();
+        let refreshed = factory
+            .get_client_by_approved_binding(&model.id, &fingerprint)
+            .await
+            .unwrap();
+        assert_eq!(
+            refreshed.stream_idle_timeout(),
+            Some(std::time::Duration::from_secs(73))
+        );
+        assert!(!Arc::ptr_eq(&old, &refreshed));
+        assert!(Arc::ptr_eq(
+            &refreshed,
+            &factory
+                .get_client_by_approved_binding(&model.id, &fingerprint)
+                .await
+                .unwrap()
+        ));
         model.api_key = "synthetic-new".into();
         assert_eq!(model_runtime_binding_fingerprint(&model), fingerprint);
         config
