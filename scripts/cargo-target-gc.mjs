@@ -7,12 +7,14 @@
  * - .fingerprint: protect the successful Cargo build, plus recent variants and
  *   the newest generation of other Cargo units
  * - deps / build: delete hashes with no remaining fingerprint directory
+ * - macOS desktop-dev: prune expired loose objects from superseded generations
  *
  * Env:
  *   OPENBITFUN_TARGET_GC=0          disable
  *   OPENBITFUN_TARGET_GC_DRY_RUN=1  report only
  *   OPENBITFUN_TARGET_GC_MIN_AGE_HOURS=24
  */
+import { splitDebugObjectName, planSplitDebugObjectPrune } from './cargo-split-debug-gc.mjs';
 import { readCargoInventory } from './cargo-build-inventory.mjs';
 import { execFileSync } from 'node:child_process';
 import {
@@ -23,7 +25,7 @@ import {
   rmSync,
   statSync,
 } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -250,14 +252,26 @@ export function planFingerprintPrune(
   return { toDelete, keptHashes };
 }
 
-export function planDepsOrphanPrune(depsDir, keptHashes, cutoffMs = Infinity) {
+export function planDepsOrphanPrune(depsDir, keptHashes, cutoffMs = Infinity, inspectDebugObjects = false) {
   const toDelete = [];
-  for (const name of [...listFiles(depsDir), ...listDirs(depsDir)]) {
+  const objects = [];
+  for (const name of listFiles(depsDir)) {
+    const hash = extractDepsArtifactHash(name);
+    const orphan = Boolean(hash && !keptHashes.has(hash));
+    const path = join(depsDir, name);
+    const match = inspectDebugObjects && splitDebugObjectName.exec(name);
+    if (match) {
+      objects.push({ path, crate: match[1], generation: match[2], orphan });
+    } else if (orphan && safeStatMtimeMs(path) <= cutoffMs) {
+      toDelete.push(path);
+    }
+  }
+  for (const name of listDirs(depsDir)) {
     const hash = extractDepsArtifactHash(name);
     const path = join(depsDir, name);
     if (hash && !keptHashes.has(hash) && safeStatMtimeMs(path) <= cutoffMs) toDelete.push(path);
   }
-  return toDelete;
+  return toDelete.concat(planSplitDebugObjectPrune(dirname(depsDir), objects, cutoffMs));
 }
 
 export function planBuildOrphanPrune(buildDir, keptHashes, cutoffMs = Infinity) {
@@ -357,7 +371,12 @@ export function isTargetProfileBusy({
 
 export function collectGcPlan(
   profileDir,
-  { now = Date.now(), fingerprintMinAgeMs = DEFAULT_FINGERPRINT_MIN_AGE_MS, inventory = readCargoInventory(profileDir) } = {}
+  {
+    now = Date.now(),
+    fingerprintMinAgeMs = DEFAULT_FINGERPRINT_MIN_AGE_MS,
+    inventory = readCargoInventory(profileDir),
+    triple = null,
+  } = {}
 ) {
   const incrementalDir = join(profileDir, 'incremental');
   const fingerprintDir = join(profileDir, '.fingerprint');
@@ -371,7 +390,9 @@ export function collectGcPlan(
     inventory,
   });
   const cutoffMs = now - fingerprintMinAgeMs;
-  const deps = planDepsOrphanPrune(depsDir, fingerprintPlan.keptHashes, cutoffMs);
+  const macTarget = process.platform === 'darwin' && (!triple || triple.endsWith('-apple-darwin'));
+  const inspectDebugObjects = macTarget && basename(profileDir) === 'desktop-dev';
+  const deps = planDepsOrphanPrune(depsDir, fingerprintPlan.keptHashes, cutoffMs, inspectDebugObjects);
   const build = planBuildOrphanPrune(buildDir, fingerprintPlan.keptHashes, cutoffMs);
 
   return {
@@ -450,7 +471,7 @@ export function runCargoTargetGc(options = {}) {
     logger.info?.(`[target-gc] Skipping: no valid Cargo build inventory under ${profileDir}`);
     return { skipped: true, reason: 'missing-inventory', removed: [], profileDir };
   }
-  const plan = collectGcPlan(profileDir, { fingerprintMinAgeMs, inventory });
+  const plan = collectGcPlan(profileDir, { fingerprintMinAgeMs, inventory, triple });
   // Another build may have started or published a new inventory during the scan.
   if (plan.all.length && skipIfBusy) {
     if (isTargetProfileBusy({ profileDir }) || readCargoInventory(profileDir).source !== inventory.source) {
