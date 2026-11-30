@@ -5766,7 +5766,7 @@ function ComposerPermissionShield(props: {
         activeStyle={tactileActiveStyle(0.95)}
         focusVisibleStyle={focusRingStyle()}
       >
-        <Icon name="shield" size={15} color={isFullAccess() ? palette().warning : palette().textMuted} />
+        <Icon name="shield" size={16} color={isFullAccess() ? palette().warning : palette().textMuted} />
       </View>
     </If>
   );
@@ -5911,13 +5911,13 @@ function ContextUsageRing(props: {
             focusVisibleStyle={focusRingStyle()}
           >
             <Canvas
-              style={{ width: 16, height: 16, pointerEvents: "none" }}
+              style={{ width: 14, height: 14, pointerEvents: "none" }}
               draw={(cx, size) => {
                 const ratio = usage().ratio ?? 0;
-                const r = Math.min(size.width, size.height) / 2 - 1.5;
+                const r = Math.min(size.width, size.height) / 2 - 1.8;
                 const x = size.width / 2;
                 const y = size.height / 2;
-                cx.lineWidth = 2;
+                cx.lineWidth = 1.8;
                 cx.strokeStyle = palette().borderStrong;
                 cx.beginPath();
                 cx.arc(x, y, r, 0, Math.PI * 2);
@@ -6545,7 +6545,12 @@ function ComposerSubmitAction(props: {
   const label = () => showStop() ? props.stopLabel ?? "Stop" : props.sendLabel ?? "Send";
   const activate = () => showStop() ? props.onStop() : props.onSend();
   return (
-    <MorphSlot morphKey={() => (showStop() ? "stop" : "send")} mode="scale" duration={140} style={{ flexShrink: 0 }}>
+    <MorphSlot
+      morphKey={() => (showStop() ? "stop" : "send")}
+      mode="scale"
+      duration={140}
+      style={{ flexShrink: 0, ...(useTouch() ? {} : { marginLeft: space.chip }) }}
+    >
       <If when={useTouch()} else={
         <IconCircleButton
           icon={icon()}
@@ -7027,7 +7032,7 @@ function SessionComposer(props: SessionComposerProps) {
             </View>
           }
           endActions={
-            <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 1, minWidth: 0, maxWidth: "100%", gap: isCompact() ? space.hair : space.xs }}>
+            <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 1, minWidth: 0, maxWidth: "100%", gap: space.hair }}>
               <ModelReasoningCapsule
                 primary={props.pane === 0}
                 modelAnchor={props.pane === 0 ? composerModelAnchor : props.pane === 1 ? secondaryComposerModelAnchor : undefined}
@@ -7837,7 +7842,8 @@ function ModelReasoningCapsule(props: {
           minWidth: 0,
           flexShrink: 1,
           maxWidth: props.compact() ? 196 : 292,
-          paddingHorizontal: props.compact() ? space.sm : space.sm,
+          paddingLeft: compactLayout() ? space.sm : space.chip,
+          paddingRight: compactLayout() ? space.sm : space.xs,
           borderRadius: radii.pill,
           borderWidth: 1,
           borderColor: modelPickerOpen()
