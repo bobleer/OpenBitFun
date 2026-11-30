@@ -1,5 +1,5 @@
 import { expect, open, test } from "nsh/test";
-import { createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession } from "./support";
+import { composerValue, createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession } from "./support";
 
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
 
@@ -14,15 +14,15 @@ test("composer drafts move with text and attachments through swap, close and reo
   await app.press("thread-actions-trigger");
   await app.press("session-split-open");
   await app.waitFor("secondary-composer");
-  expect(app.value("secondary-composer")).toBe("");
+  expect(composerValue(app, "secondary-composer")).toBe("");
   await app.type("secondary-composer", "Second session draft");
   await app.paste("secondary-composer", { uris: ["file:///tmp/second.txt"] });
   await app.waitFor("secondary-file-attachment-second.txt");
 
   await app.hover("id:split-divider-proximity-left");
   await app.press("split-divider-swap");
-  expect(app.value("composer")).toBe("Second session draft");
-  expect(app.value("secondary-composer")).toBe("First session draft");
+  expect(composerValue(app)).toBe("Second session draft");
+  expect(composerValue(app, "secondary-composer")).toBe("First session draft");
   await app.waitFor("file-attachment-second.txt");
   await app.waitFor("secondary-file-attachment-first.txt");
   await app.waitFor("secondary-attachment-preview-attachment-drop-1");
@@ -32,7 +32,7 @@ test("composer drafts move with text and attachments through swap, close and reo
   await app.press("session-split-close");
   expect(app.shows("secondary-composer")).toBe(false);
   await openSession(app, "NSH skeleton");
-  expect(app.value("composer")).toBe("First session draft");
+  expect(composerValue(app)).toBe("First session draft");
   await app.waitFor("file-attachment-first.txt");
   await app.waitFor("attachment-preview-attachment-drop-1");
   expect(app.shows("file-attachment-second.txt")).toBe(false);
@@ -54,23 +54,23 @@ test("a late send refusal restores its original draft once, without replacing ne
   await app.paste("composer", { uris: ["file:///tmp/original.txt"] });
   await app.waitFor("file-attachment-original.txt");
   const firstSend = app.press("Send");
-  await app.waitUntil(() => respond.length === 1 && app.value("composer") === "");
+  await app.waitUntil(() => respond.length === 1 && composerValue(app) === "");
   await openSession(app, "Terminal migration");
   await app.type("composer", "Other session draft");
   respond[0]!({ ok: false, error: "The original runtime refused the message." });
   await firstSend;
-  expect(app.value("composer")).toBe("Other session draft");
+  expect(composerValue(app)).toBe("Other session draft");
   expect(app.shows("file-attachment-original.txt")).toBe(false);
   await openSession(app, "NSH skeleton");
-  expect(app.value("composer")).toBe("Original text");
+  expect(composerValue(app)).toBe("Original text");
   await app.waitFor("file-attachment-original.txt");
 
   const retry = app.press("Send");
-  await app.waitUntil(() => respond.length === 2 && app.value("composer") === "");
+  await app.waitUntil(() => respond.length === 2 && composerValue(app) === "");
   await app.type("composer", "Newer draft after the retry");
   respond[1]!({ ok: false, error: "The retry was refused." });
   await retry;
-  expect(app.value("composer")).toBe("Newer draft after the retry");
+  expect(composerValue(app)).toBe("Newer draft after the retry");
   expect(app.shows("file-attachment-original.txt")).toBe(false);
 });
 
@@ -121,8 +121,8 @@ test("a delayed long paste stays with its fleet device and workspace when split 
   await app.press("split-divider-swap");
   await app.host.send("openbitfun.obpFrames", heldWrite);
   await pending;
-  expect(app.value("composer")).toBe("Owner draft");
-  expect(app.value("secondary-composer")).toBe("Entry draft");
+  expect(composerValue(app)).toBe("Owner draft");
+  expect(composerValue(app, "secondary-composer")).toBe("Entry draft");
   const path = (writes[1]!.args.request as { filePath: string }).filePath;
   const name = path.split("/").at(-1)!;
   await app.waitFor(`file-attachment-${name}`);

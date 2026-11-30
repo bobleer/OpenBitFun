@@ -19,11 +19,9 @@ import { fileURLToPath } from 'node:url';
 
 import { buildDesktopWebUiAsync } from './build-desktop-web-ui.mjs';
 import {
-  backendCargoArgs,
+  buildDesktopCargo,
   buildNativeUiAsync,
   root,
-  runAsync,
-  runnerCargoArgs,
   shouldParallelizeCargo,
   stageRunnerBinary,
   stampDevAppIdentity,
@@ -79,11 +77,11 @@ export async function runDesktopNshBuild(options = {}) {
     : timed('web-ui', () => buildDesktopWebUiAsync({ force, env }));
 
   const backendTask = () =>
-    timed('backend', () => runAsync('cargo', backendCargoArgs({ profile, target }), { env }));
+    timed('backend', () => buildDesktopCargo({ profile, target, env }));
 
   const runnerTask = () =>
     timed('runner', async () => {
-      await runAsync('cargo', runnerCargoArgs({ profile, target, env }), { env });
+      await buildDesktopCargo({ runner: true, profile, target, env });
       stageRunnerBinary({ profileDir, target, env });
     });
 

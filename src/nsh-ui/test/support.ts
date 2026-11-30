@@ -4145,6 +4145,18 @@ export function fleetDeviceRow(
 // unfold what hides a row (a folded device or workspace, "Show more") the way a
 // user does, so a test reads the way a user gets there.
 
+/** The editable document is rendered by RichEditor. Its native input holds only IME text. */
+export function composerValue(app: Pick<import("nsh/test").App, "accessibility">, label = "composer"): string | null {
+  const document = app.accessibility("id:" + label + "-draft");
+  return document ? document.value ?? "" : null;
+}
+
+export async function clearComposer(app: Pick<import("nsh/test").App, "type" | "keyboard">, label = "composer"): Promise<void> {
+  await app.type(label, "");
+  await app.keyboard.press("mod+a");
+  await app.keyboard.press("backspace");
+}
+
 /** The part of `nsh/test`'s app handle the helpers press. */
 export interface ShellNavigator {
   press(target: string): Promise<unknown>;

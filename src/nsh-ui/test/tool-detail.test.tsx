@@ -7,7 +7,7 @@ import { hasFigureDeclaration } from "../src/ui/figurePreviewDocument";
 import { materializeFigureAtlas } from "../src/ui/figureAtlas";
 import { buildFigureBindingGuest } from "../src/ui/figureBindingGuest";
 import { parseFigureReaderEvent } from "../src/figureReaderStore";
-import { createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession } from "./support";
+import { composerValue, createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession } from "./support";
 
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
 const EDIT_NEW = Array.from({ length: 41 }, (_, i) => `line ${i}`).join("\n");
@@ -200,7 +200,7 @@ test("published figures read and refresh the exact owning turn even when two tur
   await app.press("label:figure-resource-disconnect-totals");
   await app.press("label:figure-refresh-source-totals");
   await app.waitUntil(() => !app.shows("label:inline-figure-document"));
-  const draft = app.value("composer") as string;
+  const draft = composerValue(app) as string;
   const token = draft.match(/\[visualize:[a-f0-9]{32}\]/)?.[0];
   expect(Boolean(token)).toBe(true);
   expect(draft.startsWith("Existing draft\n\nRefresh totals using this source")).toBe(true);

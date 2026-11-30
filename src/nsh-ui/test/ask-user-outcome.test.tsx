@@ -1,6 +1,6 @@
 import { expect, open, test } from "nsh/test";
 import type { TranscriptToolView, TranscriptTurnView } from "../src/api";
-import { createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession } from "./support";
+import { composerValue, createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession } from "./support";
 
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
 
@@ -149,13 +149,13 @@ test("a timed-out split question retains its draft on failure and sends from the
   await app.press(`${secondary} >> id:question-send-followup-shared-question`);
   await app.waitFor("Could not send the follow-up. Your answers are still here.");
   expect(app.value(`${secondary} >> id:question-followup-shared-question-1-text`)).toBe("Verify signatures");
-  expect(app.value("composer")).toBe("Entry composer draft");
-  expect(app.value("secondary-composer")).toBe("Owner composer draft");
+  expect(composerValue(app)).toBe("Entry composer draft");
+  expect(composerValue(app, "secondary-composer")).toBe("Owner composer draft");
 
   await app.hover("id:split-divider-proximity-left");
   await app.press("split-divider-swap");
-  expect(app.value("composer")).toBe("Owner composer draft");
-  expect(app.value("secondary-composer")).toBe("Entry composer draft");
+  expect(composerValue(app)).toBe("Owner composer draft");
+  expect(composerValue(app, "secondary-composer")).toBe("Entry composer draft");
   await app.press(`${primary} >> label:explore-group-explore:tool:shared-question`);
   await app.press(`${primary} >> id:question-result-shared-question`);
   await app.press(`${primary} >> id:question-next-followup-shared-question`);
@@ -163,8 +163,8 @@ test("a timed-out split question retains its draft on failure and sends from the
   await app.press(`${primary} >> id:question-send-followup-shared-question`);
   await app.waitFor(`${primary} >> id:question-reply-shared-question >> text:Verify signatures`);
   expect(app.shows(`${secondary} >> id:question-result-shared-question`)).toBe(true);
-  expect(app.value("composer")).toBe("Owner composer draft");
-  expect(app.value("secondary-composer")).toBe("Entry composer draft");
+  expect(composerValue(app)).toBe("Owner composer draft");
+  expect(composerValue(app, "secondary-composer")).toBe("Entry composer draft");
   const sends = host.fleetCalls.filter(call => call.command === "submit_user_message");
   expect(sends.map(call => call.target)).toEqual(["dev-b", "dev-b"]);
   expect(sends[1]?.args).toEqual({ request: {
