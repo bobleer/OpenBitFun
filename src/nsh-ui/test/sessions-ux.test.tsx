@@ -169,13 +169,13 @@ test("tauri transcript progressively discloses thinking, compact tool strips, ch
   await app.press("open-tool-file-edit");
   await app.waitFor("Explorer");
 
-  // Live streaming turn shows ambient status strip above composer and live thinking block.
+  // Live streaming turn switches composer to Stop and renders live thinking block without a header status badge.
   await app.host.send("openbitfun.event", {
     event: "agentic://dialog-turn-started",
     payload: { sessionId: "session-rich", turnId: "turn-live-tauri" },
   });
-  // The header carries the running state; the ambient strip above the composer is gone (visual spec §5).
-  await app.waitFor("session-status-working");
+  await app.waitFor("label:Stop");
+  expect(app.shows("label:session-status-working")).toBe(false);
 
   await app.host.send("openbitfun.event", {
     event: "agentic://text-chunk",
