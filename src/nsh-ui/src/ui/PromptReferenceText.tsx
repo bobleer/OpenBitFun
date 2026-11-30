@@ -78,26 +78,38 @@ export function PromptReferenceCapsule(props: {
   );
 }
 
+/** Fast pre-filter: every prompt reference token contains either `[$` or `"`. */
+function hasPotentialPromptReference(text: string): boolean {
+  return text.includes("[$") || text.includes('"');
+}
+
 /** Keep the surrounding prose in one native paragraph while drawing prompt objects inline. */
 export function PromptReferenceText(props: { text: string; labelPrefix: string; style?: TextProps["style"] }) {
-  const parts = computed(() => promptReferenceParts(props.text));
+  const parts = computed(() => (hasPotentialPromptReference(props.text) ? promptReferenceParts(props.text) : null));
+  const hasReferences = computed(() => {
+    const list = parts();
+    if (!list) return false;
+    return list.length > 1 || (list.length === 1 && list[0]!.kind !== "text");
+  });
   return (
     <Text style={props.style}>
-      <Each of={parts()} key={part => `${part.kind}:${part.start}`}>
-        {part => {
-          const reference = () => {
-            const value = part();
-            return value.kind === "text" ? null : value;
-          };
-          const text = () => {
-            const value = part();
-            return value.kind === "text" ? value.text : "";
-          };
-          return <If when={reference()} else={text()}>
-            {item => <PromptReferenceCapsule reference={item()} labelPrefix={props.labelPrefix} />}
-          </If>;
-        }}
-      </Each>
+      <If when={hasReferences()} else={props.text}>
+        <Each of={parts() ?? []} key={part => `${part.kind}:${part.start}`}>
+          {part => {
+            const reference = () => {
+              const value = part();
+              return value.kind === "text" ? null : value;
+            };
+            const text = () => {
+              const value = part();
+              return value.kind === "text" ? value.text : "";
+            };
+            return <If when={reference()} else={text()}>
+              {item => <PromptReferenceCapsule reference={item()} labelPrefix={props.labelPrefix} />}
+            </If>;
+          }}
+        </Each>
+      </If>
     </Text>
   );
 }
