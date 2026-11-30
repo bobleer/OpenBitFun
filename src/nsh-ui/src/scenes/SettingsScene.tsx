@@ -6170,6 +6170,7 @@ function ModelSection() {
     return visible.sort(compareProviderGroups);
   });
   const hasActiveSearch = () => modelSearchQuery().trim().length > 0;
+  const filterControlSize = () => compactLayout() ? "md" : "sm";
 
   const isGroupExpanded = (key: string): boolean => hasActiveSearch() || providerGroupExpanded()[key] === true;
 
@@ -6256,11 +6257,13 @@ function ModelSection() {
               value={modelSearchQuery()}
               placeholder={tr("settings.models.searchPlaceholder")}
               accessibilityLabel="models-filter-search"
+              size={filterControlSize()}
+              pill={false}
               style={{ flex: 1, minWidth: 160 }}
               onChange={value => modelSearchQuery.set(value)}
             />
             <SegmentedTabs
-              size="sm"
+              size={filterControlSize()}
               value={modelStatusFilter()}
               options={[
                 { value: "all", label: tr("settings.models.filterAll"), accessibilityLabel: "models-filter-all" },
