@@ -331,7 +331,7 @@ pub struct PathMetadata {
 }
 
 pub async fn metadata(
-    service: &FileSystemService,
+    _service: &FileSystemService,
     path: &str,
     hint: Option<&str>,
 ) -> Result<PathMetadata, String> {

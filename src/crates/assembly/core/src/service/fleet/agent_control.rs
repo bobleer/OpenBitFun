@@ -2034,8 +2034,7 @@ pub async fn execute_fleet_control(
             let started = Instant::now();
 
             // Prefer `execute_tool(ExecCommand)` (non-PTY pipe-backed stdout/exitCode).
-            let mut try_terminal_fallback = resolved_ws_id.is_none() && resolved_ws_path.is_none();
-            if !try_terminal_fallback {
+            if resolved_ws_id.is_some() || resolved_ws_path.is_some() {
                 let mut tool_input = json!({
                     "cmd": command,
                     "tty": false,
@@ -2116,9 +2115,7 @@ pub async fn execute_fleet_control(
                             "output": output,
                         }));
                     }
-                    Err(error) if is_unsupported_command_error(&error) => {
-                        try_terminal_fallback = true;
-                    }
+                    Err(error) if is_unsupported_command_error(&error) => {}
                     Err(error) => return Err(error),
                 }
             }

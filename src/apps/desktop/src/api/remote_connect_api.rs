@@ -115,16 +115,6 @@ impl Drop for AccountContextTransitionGuard {
     }
 }
 
-async fn lock_account_operation(
-    generation: u64,
-) -> Result<tokio::sync::MutexGuard<'static, ()>, String> {
-    let guard = ACCOUNT_OPERATION_LOCK.lock().await;
-    if !account_context_is_current(generation) {
-        return Err("account context changed".to_string());
-    }
-    Ok(guard)
-}
-
 async fn begin_account_transition() -> AccountContextTransitionGuard {
     // Serialize transition creation so a stale invalidation can re-check its
     // generation before it makes the current account undiscoverable.

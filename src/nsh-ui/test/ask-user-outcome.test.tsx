@@ -167,9 +167,11 @@ test("a timed-out split question retains its draft on failure and sends from the
   expect(composerValue(app, "secondary-composer")).toBe("Entry composer draft");
   const sends = host.fleetCalls.filter(call => call.command === "submit_user_message");
   expect(sends.map(call => call.target)).toEqual(["dev-b", "dev-b"]);
-  expect(sends[1]?.args).toEqual({ request: {
+  const { turnId, ...request } = (sends[1]?.args as { request: Record<string, unknown> }).request;
+  expect(turnId).toMatch(/^turn_.+/);
+  expect(request).toEqual({
     sessionId: "s-b1", workspaceId: "ws-b", agentType: "Standard", sendDuringTurn: "immediate",
     text: "Which channel for owner?\nowner stable\n\nWhich checks for owner?\nSmoke\nVerify signatures",
-  } });
+  });
   expect(host.fleetCalls.some(call => call.command === "submit_user_answers")).toBe(false);
 });
