@@ -6,6 +6,7 @@
 
 import { expect, open, test } from "nsh/test";
 import { designTokens } from "../src/generated/designTokens";
+import type { MediaConfig } from "../src/api";
 import { createBackend, DEFAULT_USAGE, fixtureUsageActivity, fleetDeviceRow, fleetObpHost, fleetSessionRow } from "./support";
 
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
@@ -13,6 +14,11 @@ const PHONE = { width: 375, height: 812, platform: "ios" as const };
 const HARNESS = "./fixtures/settingsApp.tsx";
 /** The same harness with the Super Agent UI gate on (`src/productGates.ts`). */
 const HARNESS_SUPER_AGENT = "./fixtures/settingsAppSuperAgent.tsx";
+const IMAGE_TEST_RESULT = {
+  success: true,
+  mime: "image/png",
+  image_base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+};
 
 function fleetNavigator(peerCapabilities: string[] = ["fleet_v1"]) {
   return {
@@ -182,6 +188,180 @@ test("MCP ignores delayed catalog and config responses from the previous device"
   expect(host.fleetCalls.filter(call => call.command === "save_mcp_json_config")).toMatchObject([
     { target: "dev-b", args: { expectedFingerprint: "fp-1" } },
   ]);
+});
+
+test("image settings keep stored services and send draft tests and writes to the selected device", async () => {
+  const legacy = {
+    id: "legacy-image",
+    name: "Legacy image service",
+    enabled: true,
+    dialect: "openai_images",
+    base_url: "https://images.example.test/v1",
+    request_url: "https://images.example.test/custom/generate",
+    model_name: "old-image-model",
+    api_key: "fixture-key",
+    params: { size: "768x768", quality: "high" },
+    custom_headers: { "X-Provider": "fixture" },
+  };
+  let media: MediaConfig = { image_services: [{ ...legacy, dialect: "openai_images" }], default_image_service: legacy.id };
+  const host = fleetObpHost(createBackend(), {
+    fleet: { protocol: 1, cursorState: {}, deviceId: "dev-a" },
+    navigator: fleetNavigator(),
+  });
+  const send = host.handlers["openbitfun.obpSend"];
+  const imageCalls: Array<{ target: string; command: string; args: unknown }> = [];
+  let providerReads = 0;
+  host.handlers["openbitfun.obpSend"] = data => {
+    const frame = JSON.parse((data as { frame: string }).frame);
+    const call = frame.params?.args?.request;
+    if (frame.params?.command !== "fleet_call" || !call) return send(data);
+    const args = call.args.request;
+    const reply = (result: unknown) => [JSON.stringify({ jsonrpc: "2.0", id: frame.id, result })];
+    if (call.command === "get_config" && args?.path === "media") {
+      return reply(call.target === "dev-b" ? media : { image_services: [] });
+    }
+    if (call.target === "dev-b" && call.command === "set_config" && args?.path === "media") {
+      imageCalls.push({ ...call, args });
+      media = args.value;
+      return reply("saved");
+    }
+    if (call.target === "dev-b" && call.command === "test_image_generation_service") {
+      imageCalls.push({ ...call, args });
+      return reply(IMAGE_TEST_RESULT);
+    }
+    if (call.target === "dev-b" && call.command === "get_image_generation_providers") {
+      providerReads += 1;
+      return reply([{
+        id: "siliconflow", label: "SiliconFlow", available: true, endpoint_required: false,
+        model_required: true, model_example: "OpenMOSS-Team/MOSS-Image", client_id_required: false,
+        fields: ["size", "num_inference_steps", "guidance_scale"],
+      }]);
+    }
+    return send(data);
+  };
+
+  const app = await open(HARNESS, { ...DESKTOP, host: { handlers: host.handlers } });
+  await app.press("nav-settings-page-models");
+  await app.waitFor("No image services configured");
+  await app.press("settings-scope-chip");
+  await app.press("settings-scope-device-dev-b");
+  await app.waitFor("image-service-edit-legacy-image");
+  await app.press("image-service-edit-legacy-image");
+  await app.waitFor("image-service-model");
+  expect(app.shows("image-service-size")).toBe(false);
+  expect(app.shows("image-service-advanced")).toBe(false);
+  await app.clear("image-service-model");
+  await app.type("image-service-model", "updated-image-model");
+  await app.clear("image-service-base-url");
+  await app.type("image-service-base-url", "https://images.example.test/custom/new");
+  await app.press("image-service-test");
+  expect(imageCalls).toEqual([]);
+  await app.press("Confirm");
+  await app.waitFor("The service generated an image successfully.");
+  await app.waitFor("image-service-test-preview");
+  expect(imageCalls).toMatchObject([{
+    target: "dev-b",
+    command: "test_image_generation_service",
+    args: { service: { id: legacy.id, params: legacy.params, request_url: "https://images.example.test/custom/new" } },
+  }]);
+  expect(media.image_services).toEqual([legacy]);
+  await app.press("image-service-save");
+  await app.waitFor("image-service-editor", { state: "gone" });
+  expect(imageCalls[1]).toMatchObject({
+    target: "dev-b",
+    command: "set_config",
+    args: { expectedMedia: { image_services: [legacy], default_image_service: legacy.id } },
+  });
+  expect(media.image_services[0]).toMatchObject({
+    id: legacy.id, params: legacy.params, custom_headers: legacy.custom_headers,
+    base_url: legacy.base_url, request_url: "https://images.example.test/custom/new",
+  });
+
+  await app.press("image-service-add");
+  await app.waitUntil(() => providerReads >= 2);
+  await app.press("image-service-provider");
+  await app.press("label:image-provider-siliconflow");
+  await app.type("image-service-api-key", "fixture-key");
+  expect(app.shows("image-service-size")).toBe(false);
+  await app.press("image-service-advanced");
+  await app.type("image-service-size", "1024x1024");
+  await app.type("image-service-steps", "20");
+  await app.type("image-service-guidance", "7.5");
+  await app.press("image-service-save");
+  await app.waitFor("image-service-editor", { state: "gone" });
+  expect(media.image_services[1]).toMatchObject({
+    name: "SiliconFlow", provider: { id: "siliconflow" },
+    params: { size: "1024x1024", num_inference_steps: 20, guidance_scale: 7.5 },
+  });
+  const added = media.image_services[1];
+  await app.press("image-service-default");
+  await app.press(`label:image-service-default-${added.id}`);
+  await app.waitUntil(() => media.default_image_service === added.id);
+  expect(imageCalls.slice(1).every(call => call.target === "dev-b")).toBe(true);
+});
+
+test("image provider presets are negotiated and use provider-specific configuration", async () => {
+  const presets = [
+    {
+      id: "together", label: "Together AI", available: true, endpoint_required: false,
+      model_required: true, model_example: "black-forest-labs/FLUX.1-schnell", client_id_required: false,
+      fields: ["size", "n"],
+    },
+    {
+      id: "midjourney", label: "Midjourney", available: false, endpoint_required: false,
+      model_required: false, model_example: "", client_id_required: false, fields: [],
+    },
+  ];
+  let media: MediaConfig = { image_services: [] };
+  let tested: unknown;
+  let testCalls = 0;
+  const { app, host } = await openSettings({
+    onInvoke(command, request) {
+      if (command === "get_image_generation_providers") return { ok: true, value: presets };
+      if (command === "get_config" && request?.path === "media") return { ok: true, value: media };
+      if (command === "set_config" && request?.path === "media") {
+        media = request.value as MediaConfig;
+        return { ok: true, value: "saved" };
+      }
+      if (command === "test_image_generation_service") {
+        tested = request?.service;
+        return { ok: true, value: ++testCalls === 1 ? IMAGE_TEST_RESULT : { success: true } };
+      }
+      return undefined;
+    },
+  });
+  await app.press("nav-settings-page-models");
+  await app.waitFor("No image services configured");
+  await app.press("image-service-add");
+  await app.waitUntil(() => host.fleetCalls.some(call => call.command === "get_image_generation_providers"));
+  await app.press("image-service-provider");
+  expect(app.shows("label:image-provider-midjourney")).toBe(true);
+  await app.press("label:image-provider-together");
+  expect(app.shows("image-service-base-url")).toBe(false);
+  await app.type("image-service-api-key", "fixture-key");
+  expect(app.shows("image-service-size")).toBe(false);
+  await app.press("image-service-advanced");
+  expect(app.shows("image-service-steps")).toBe(false);
+  await app.type("image-service-size", "1280x768");
+  await app.press("image-service-test");
+  await app.press("Confirm");
+  await app.waitFor("The service generated an image successfully.");
+  await app.waitFor("image-service-test-preview");
+  expect(tested).toMatchObject({
+    provider: { id: "together" }, base_url: "", model_name: "black-forest-labs/FLUX.1-schnell",
+    params: { size: "1280x768" },
+  });
+  expect(media.image_services).toEqual([]);
+  await app.clear("image-service-size");
+  await app.type("image-service-size", "1024x1024");
+  expect(app.shows("image-service-test-preview")).toBe(false);
+  await app.press("image-service-test");
+  await app.press("Confirm");
+  await app.waitFor("The service did not return a preview image.");
+  expect(app.shows("image-service-test-preview")).toBe(false);
+  await app.press("image-service-save");
+  await app.waitFor("image-service-editor", { state: "gone" });
+  expect(media.image_services[0]).toMatchObject({ provider: { id: "together" }, base_url: "" });
 });
 
 test("model pools show the selected device and retry a member on its owning device", async () => {

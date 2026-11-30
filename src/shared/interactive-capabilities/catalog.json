@@ -9990,14 +9990,14 @@
         "接入内置厂商、自定义兼容端点、多号订阅池与 Magpie 网关一键发现",
         "为主模型、快速模型、经济模型及视觉、生图、语音分配默认槽位",
         "按需配置智能模式路由（主模型 + 经济模型 + 路由分类模型）或多成员模型池",
-        "支持 OpenAI Images 与阿里云百炼（DashScope Native）两种独立图像生成服务",
+        "使用厂商预设或 OpenAI Images 兼容端点配置独立图像生成服务",
         "切换请求格式时实时预览派生 URL，并在“更多设置”中分别保存代理、首次响应超时与响应间隔超时（默认均 600 秒）"
       ],
       "highlightsEn": [
         "Connect built-in providers, custom compatible endpoints, multi-account subscription pools, and Magpie gateways",
         "Assign Primary, Fast, and Economy defaults plus vision, image-generation, and speech slots",
         "Configure Smart Mode routing (Primary + Economy + router classifier) or multi-member model pools",
-        "Set up standalone image generation with OpenAI Images or DashScope Native dialects",
+        "Set up standalone image generation with provider presets or an OpenAI Images compatible endpoint",
         "Preview derived request URLs live per API format and save proxy, First response timeout, and Response idle timeout (600s default) under More settings"
       ],
       "scenariosZh": [
@@ -10015,8 +10015,8 @@
           "id": "providers",
           "titleZh": "添加内置或自定义供应商、探测 Magpie 网关与配置独立生图服务",
           "titleEn": "Add built-in or custom providers, probe Magpie gateways, and set up standalone image services",
-          "descriptionZh": "除主流厂商与兼容端点外，还支持一键探测 Magpie 网关批量导入模型，以及按 OpenAI Images 或阿里云百炼（DashScope Native）方言配置独立生图服务（含分辨率、质量、透明背景、水印与提示词扩展）。",
-          "descriptionEn": "Supports built-in vendors, custom compatible endpoints, one-click Magpie gateway discovery, and standalone image services using OpenAI Images or DashScope Native dialects (with resolution, quality, background, watermark, and prompt extension controls).",
+          "descriptionZh": "除主流厂商与兼容端点外，还支持一键探测 Magpie 网关批量导入模型，以及选择独立生图厂商，填写该厂商支持的尺寸、宽高比等参数，并设置默认服务。",
+          "descriptionEn": "Supports built-in vendors, custom compatible endpoints, one-click Magpie gateway discovery, and standalone image generation with provider presets, model-specific settings, and a default service.",
           "control": {
             "kind": "open",
             "reasonCode": "unstructuredInteraction",
@@ -10025,6 +10025,7 @@
           },
           "evidence": [
             "command:get_model_configs",
+            "command:get_image_generation_providers",
             "command:refresh_model_client"
           ]
         },

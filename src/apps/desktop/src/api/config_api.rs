@@ -36,6 +36,8 @@ pub struct SetConfigRequest {
     pub value: Value,
     #[serde(default)]
     pub expected_models: Option<Value>,
+    #[serde(default)]
+    pub expected_media: Option<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -215,11 +217,17 @@ pub async fn set_config(
     let trace_started = Instant::now();
     let trace_target = request.path.clone();
 
+    if request.expected_models.is_some() && request.path != "ai.models" {
+        return Err("A model snapshot requires the ai.models array path".into());
+    }
+    if request.expected_media.is_some() && request.path != "media" {
+        return Err("An image service snapshot requires the media path".into());
+    }
     let result = match crate::openbitfun_control_host::set_config_from_gui(
         &app,
         &request.path,
         request.value,
-        request.expected_models,
+        request.expected_models.or(request.expected_media),
     )
     .await
     {

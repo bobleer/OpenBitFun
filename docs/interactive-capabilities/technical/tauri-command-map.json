@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
   "generatedFrom": "src/shared/interactive-capabilities/catalog.json",
-  "catalogDigest": "db79a5349807241489dbe0f61e43221c7edd08ea096f32a50f32e5ffa1a4377c",
-  "commandCount": 744,
+  "catalogDigest": "44e884ff8b51af94a7bb2e95f759213a80fbea41bc877ccf941a719372fd0b13",
+  "commandCount": 745,
   "coverage": {
-    "commandCount": 744,
-    "documentedCommandCount": 651,
+    "commandCount": 745,
+    "documentedCommandCount": 652,
     "implementationCommandCount": 93,
     "implementationDigest": "6cac33f43a412c239a45eafef50d2c055a2c43d046e13239355da3d8f4f8ac2d"
   },
@@ -3775,6 +3775,22 @@
       "rustPath": "get_health_status",
       "sourceFile": "src/apps/desktop/src/api/commands.rs",
       "signature": "fn get_health_status( state: State<'_, AppState>, ) -> Result<crate::api::HealthStatus, String>",
+      "remoteWorkspacePolicy": "WorkspaceAgnostic"
+    },
+    {
+      "id": "get_image_generation_providers",
+      "moduleId": "commands",
+      "capabilityId": "setting.ai.models",
+      "capabilityIds": [
+        "setting.ai.models"
+      ],
+      "documentedItemIds": [
+        "setting.ai.models:providers"
+      ],
+      "visibility": "documented",
+      "rustPath": "get_image_generation_providers",
+      "sourceFile": "src/apps/desktop/src/api/commands.rs",
+      "signature": "fn get_image_generation_providers( request: ImageGenerationProvidersRequest, ) -> Result<Vec<&'static openbitfun_core::agentic::image_generation::ImageProviderPreset>, String>",
       "remoteWorkspacePolicy": "WorkspaceAgnostic"
     },
     {
@@ -11267,7 +11283,7 @@
       "visibility": "documented",
       "rustPath": "test_image_generation_service",
       "sourceFile": "src/apps/desktop/src/api/commands.rs",
-      "signature": "fn test_image_generation_service( request: TestImageGenerationServiceRequest, ) -> Result<openbitfun_core::agentic::image_generation::ImageServiceTestOutcome, String>",
+      "signature": "fn test_image_generation_service( request: openbitfun_core::agentic::image_generation::TestImageGenerationServiceRequest, ) -> Result<openbitfun_core::agentic::image_generation::ImageServiceTestOutcome, String>",
       "remoteWorkspacePolicy": "WorkspaceAgnostic"
     },
     {
