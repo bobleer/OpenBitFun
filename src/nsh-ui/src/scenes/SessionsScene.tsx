@@ -477,6 +477,10 @@ import {
   registerEscapeDismiss,
   type DropdownMenuItem,
 } from "../ui/overlays";
+import {
+  appendTranscriptQuote, TranscriptSelectionContext, TranscriptSelectionToolbar,
+  useTranscriptSelection, useTranscriptSelectionSource,
+} from "../ui/TranscriptSelectionToolbar";
 import { InlineFigureCard } from "../ui/InlineFigureCard";
 import { publishedFigure } from "../toolDetailStore";
 import {
@@ -486,6 +490,7 @@ import {
   askSideQuestion,
   cancelSideQuestion,
   dismissSideQuestionClose,
+  openSideQuestion,
   removeSideQuestionFileAttachment,
   removeSideQuestionImageAttachment,
   requestSideQuestionClose,
@@ -631,6 +636,7 @@ function paneColumnPadX(hasRail: boolean): number {
 
 let composerInputRef: ComposerInputHandle | undefined;
 let secondaryComposerInputRef: ComposerInputHandle | undefined;
+let btwComposerInputRef: ComposerInputHandle | undefined;
 const secondaryMentionOwner: MentionOwner = {
   pane: "secondary",
   key: secondarySessionKey,
@@ -2425,6 +2431,7 @@ function UserBubble(props: {
   pane?: 0 | 1;
   isScrolling?: () => boolean;
 }) {
+  const selection = useTranscriptSelectionSource(() => props.partKey);
   const hovered = signal(false);
   effect(() => {
     // Reset local hover when a virtualized list cell is recycled for another turn.
@@ -2540,6 +2547,9 @@ function UserBubble(props: {
       </If>
       <If when={displayText().length > 0 || (parsed().files.length === 0 && (props.images?.length ?? 0) === 0 && !props.referenceDraft)}>
       <View
+        ref={selection.ref}
+        selectable
+        onSelectionChange={selection.changed}
         style={{
           backgroundColor: palette().userBubble,
           borderRadius: radii.lg,
@@ -2554,7 +2564,6 @@ function UserBubble(props: {
           labelPrefix={props.pane === 1 ? "secondary-user-prompt-reference" : "user-prompt-reference"}
           style={{
             ...textStyle("prose", { color: palette().userBubbleText }),
-            userSelect: "text",
             numberOfLines: long() && !expanded() ? USER_MESSAGE_CLAMP_LINES : undefined,
             textOverflow: long() && !expanded() ? "ellipsis" : undefined,
           }}
@@ -2853,6 +2862,7 @@ function ThinkingBlock(props: {
   /** Shared live turn start timestamp so elapsed time continues seamlessly from `TurnWaitingIndicator`. */
   startedAt?: () => number | undefined;
 }) {
+  const selection = useTranscriptSelectionSource(() => props.partKey);
   let tailRef: ScrollRef | undefined;
   const expanded = computed(() => thinkingOverrides()[props.partKey] === true);
   const resolvedText = () => (typeof props.text === "function" ? props.text() : props.text);
@@ -2887,6 +2897,8 @@ function ThinkingBlock(props: {
           <Scroll smoothWheel ref={tailRef} style={{ maxHeight: 300, minHeight: 0 }} scrollbar={true}>
             <TextView
               markdown={resolvedText()}
+              ref={selection.textViewRef}
+              onSelectionChange={selection.changed}
               selectable
               links="report"
               onLinkPress={handleMarkdownLink}
@@ -3072,6 +3084,7 @@ const MERMAID_FENCE_HINT_RE = /```[ \t]*mermaid\b/i;
 const EMPTY_FIGURES: InlineFigureDirective[] = [];
 
 function MarkdownBody(props: { text: string; live?: boolean; itemKey?: string; turn?: TranscriptTurnView; fullText?: string; pane?: 0 | 1; sessionKey?: string | null }) {
+  const selection = useTranscriptSelectionSource(() => props.itemKey);
   const parsed = computed(() =>
     props.text.includes("\uE200")
       ? extractVisualizeDirectives(props.text, { streaming: props.live })
@@ -3094,6 +3107,8 @@ function MarkdownBody(props: { text: string; live?: boolean; itemKey?: string; t
       <If when={Boolean(preparedText())}>
         <TextView
           markdown={preparedText()}
+          ref={selection.textViewRef}
+          onSelectionChange={selection.changed}
           selectable
           links="report"
           onLinkPress={handleMarkdownLink}
@@ -4567,6 +4582,23 @@ interface SessionTranscriptListProps {
  * folding, jump rail, latest pill, and notice/error banners across panes.
  */
 function SessionTranscriptList(props: SessionTranscriptListProps) {
+  const composer = (props.pane === 1 ? secondarySlash : primarySlash).pane;
+  const selection = useTranscriptSelection(composer.deviceId);
+  const quote = (text: string) => {
+    composer.draft.update(draft => appendTranscriptQuote(draft, text));
+    focusPane(props.pane);
+    composer.focus();
+  };
+  const btw = (text: string) => {
+    const sessionId = composer.sessionId();
+    if (!sessionId) return;
+    openSideQuestion({
+      sessionId,
+      deviceId: composer.deviceId(),
+      workspaceId: composer.workspaceId(),
+      workspacePath: composer.workspace()?.rootPath,
+    }, "", () => quoteInSideQuestion(text));
+  };
   const turnRowsByKey = computed(() => {
     const map = new Map<string, TurnRow>();
     for (const row of props.railTurnRows()) map.set(row.key, row);
@@ -4654,7 +4686,10 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
               onScrollDragEnd={props.scrollController.handleScrollDragEnd}
               onMomentumStart={props.scrollController.handleMomentumStart}
               onMomentumEnd={props.scrollController.handleMomentumEnd}
-              onScroll={props.scrollController.handleScroll}
+              onScroll={event => {
+                selection.scrolled(event.offset.y);
+                props.scrollController.handleScroll(event);
+              }}
               onViewableItemsChange={info => props.onViewableItemsChange(info.viewableItems)}
               contentStyle={{
                 paddingHorizontal: paneColumnPadX(props.railTurnRows().length >= 2),
@@ -4665,12 +4700,14 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
               header={renderHeader}
             >
               {row => (
-                <TranscriptBlockCell
-                  row={row}
-                  pane={props.pane}
-                  onTailResize={props.scrollController.handleTailResize}
-                  isScrolling={props.scrollController.isScrolling}
-                />
+                <TranscriptSelectionContext.Provider value={selection}>
+                  <TranscriptBlockCell
+                    row={row}
+                    pane={props.pane}
+                    onTailResize={props.scrollController.handleTailResize}
+                    isScrolling={props.scrollController.isScrolling}
+                  />
+                </TranscriptSelectionContext.Provider>
               )}
             </List>
           </View>
@@ -4693,6 +4730,7 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
         {props.emptyView}
       </If>
 
+      <TranscriptSelectionToolbar selection={selection} onQuote={quote} onBtw={btw} />
       <TurnJumpRail
         rows={props.railTurnRows}
         previewOf={key => turnJumpPreviewFromRow(turnRowsByKey().get(key))}
@@ -10986,8 +11024,13 @@ export function SideQuestionCloseDialog() {
   );
 }
 
+function quoteInSideQuestion(text: string): void {
+  sideQuestionDraft.update(draft => appendTranscriptQuote(draft, text));
+  btwComposerInputRef?.focus();
+}
+
 function BtwSessionPane(props?: { compact?: boolean }) {
-  let inputRef: ComposerInputHandle | undefined;
+  const selection = useTranscriptSelection(() => currentSideQuestionParent()?.deviceId ?? "");
   let lastBtwContentHeight = 0;
   const btwActiveRailKey = signal("");
   const btwTurnRowRefs = new Map<string, ViewRef>();
@@ -11089,7 +11132,7 @@ function BtwSessionPane(props?: { compact?: boolean }) {
       deviceId: parent?.deviceId,
       isRemote,
       onInsertText: insertText,
-      onFocusInput: () => inputRef?.focus(),
+      onFocusInput: () => btwComposerInputRef?.focus(),
     });
   };
 
@@ -11107,6 +11150,7 @@ function BtwSessionPane(props?: { compact?: boolean }) {
   };
 
   const handleScroll = (event: ScrollEvent) => {
+    selection.scrolled(event.offset.y);
     btwScroll.handleScroll(event);
     syncBtwRail(event.offset.y);
   };
@@ -11260,7 +11304,9 @@ function BtwSessionPane(props?: { compact?: boolean }) {
                     }}
                     style={{ gap: space.md }}
                   >
-                    <BtwTurn entry={entry()} />
+                    <TranscriptSelectionContext.Provider value={selection}>
+                      <BtwTurn entry={entry()} />
+                    </TranscriptSelectionContext.Provider>
 
                     <If when={entry().state === "cancelled"}>
                       <View
@@ -11301,6 +11347,7 @@ function BtwSessionPane(props?: { compact?: boolean }) {
               </Each>
             </View>
           </Scroll>
+          <TranscriptSelectionToolbar selection={selection} onQuote={quoteInSideQuestion} onBtw={quoteInSideQuestion} />
 
           <If when={!isCompact}>
             <TurnJumpRail
@@ -11355,9 +11402,7 @@ function BtwSessionPane(props?: { compact?: boolean }) {
           onFileDrop={event => {
             if (event.uris?.length) handlePaneUriDrop(event.uris, event.mimeTypes ?? [], btwDropOpts());
           }}
-          inputRef={el => {
-            inputRef = el;
-          }}
+          inputRef={el => { btwComposerInputRef = el; }}
           autoFocus={true}
           inputAccessibilityLabel="side-question-input"
           sendAccessibilityLabel="side-question-ask"
