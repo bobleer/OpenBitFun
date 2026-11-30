@@ -215,7 +215,7 @@ test("compact side conversation honors the saved close preference", async () => 
   expect(app.shows("side-question-close-dialog")).toBe(false);
 });
 
-test("background commands show their output, take input and can be interrupted", async () => {
+test("background tasks list only running processes and allow input and interruption", async () => {
   const backend = createBackend();
   const running = {
     agentSessionId: "session-1",
@@ -234,7 +234,9 @@ test("background commands show their output, take input and can be interrupted",
   };
   const sent = withCommands(backend, {
     get_session_thread_goal: () => ({ goal: null }),
-    list_background_command_activities: () => ({ activities: [running] }),
+    list_background_command_activities: () => ({
+      activities: [running, { ...running, execSessionId: 8, command: "pnpm build", status: "exited", exitCode: 0 }],
+    }),
     read_background_command_output: request => ({
       metadata: running,
       cursor: 2,
@@ -250,8 +252,10 @@ test("background commands show their output, take input and can be interrupted",
   const button = "id:session-header >> id:background-commands-button";
   await app.waitFor(button);
   expect(sent.list_background_command_activities?.[0]).toEqual({ agentSessionId: "session-1" });
-  expect(app.shows("id:session-header >> label:1 command running")).toBe(true);
+  expect(app.shows("id:session-header >> label:1 background task running")).toBe(true);
   await app.press(button);
+  await app.waitFor("text:Background tasks");
+  expect(app.shows("background-command-8")).toBe(false);
   await app.press("background-command-7");
   await app.waitFor("background-output-text");
   expect(sent.read_background_command_output?.[0]).toEqual({ execSessionId: 7, remote: false, cursor: null });
@@ -265,6 +269,16 @@ test("background commands show their output, take input and can be interrupted",
   await app.press("background-output-interrupt");
   await app.waitUntil(() => (sent.control_background_command ?? []).length === 1);
   expect(sent.control_background_command?.[0]).toEqual({ execSessionId: 7, action: "interrupt", remote: false });
+  await app.press("background-output-back");
+  await app.waitFor("background-command-7");
+  running.status = "interrupted";
+  await app.host.send("openbitfun.event", {
+    event: "backend-event-backgroundcommandlifecycle",
+    payload: { type: "BackgroundCommandLifecycle", value: { agent_session_id: "session-1", exec_session_id: 7, status: "interrupted" } },
+  });
+  await app.waitFor("No background tasks are running in this session.");
+  expect(app.shows("background-command-7")).toBe(false);
+  expect(app.shows(button)).toBe(false);
 });
 
 for (const width of [1440, 800, 375]) {
