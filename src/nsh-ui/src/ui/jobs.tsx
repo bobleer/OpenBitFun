@@ -1018,6 +1018,11 @@ export interface SuperComposerProps {
  */
 export function SuperComposer(props: SuperComposerProps) {
   const focused = signal(false);
+  const composing = signal(false);
+  cleanup(() => {
+    focused.set(false);
+    composing.set(false);
+  });
   const empty = () => props.value.trim().length === 0;
   const blocked = () => props.blocked ?? null;
   return (
@@ -1100,10 +1105,14 @@ export function SuperComposer(props: SuperComposerProps) {
             caretColor: palette().accent,
           }}
           onFocus={() => focused.set(true)}
-          onBlur={() => focused.set(false)}
+          onBlur={() => {
+            focused.set(false);
+            composing.set(false);
+          }}
+          onCompositionChange={event => composing.set(event.composing)}
           onChange={event => props.onChange(event.value)}
           onSubmit={() => {
-            if (!blocked() && !props.running) props.onSubmit();
+            if (!composing() && !blocked() && !props.running) props.onSubmit();
           }}
         />
       </View>

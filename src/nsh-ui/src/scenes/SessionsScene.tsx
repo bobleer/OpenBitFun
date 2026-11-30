@@ -7149,8 +7149,7 @@ function SessionComposer(props: SessionComposerProps) {
                   applyDraftValue(next, caret);
                 }}
                 onCompositionChange={event => {
-                  localComposing.set(event.composing);
-                  props.onComposingChange?.(event.composing);
+                  setComposing(event.composing);
                 }}
                 onSelectionChange={event => {
                   selectionStart = event.start;
@@ -7197,16 +7196,22 @@ function SessionComposer(props: SessionComposerProps) {
                     props.onSelectionChange?.(selection.end);
                   }}
                   onCaretMove={props.onCaretMove}
-                  onFocus={props.onFocusPane}
+                  onFocus={() => {
+                    setFocused(true);
+                    props.onFocusPane?.();
+                  }}
+                  onBlur={() => {
+                    setFocused(false);
+                    setComposing(false);
+                  }}
                   onComposition={composing => {
-                    localComposing.set(composing);
-                    props.onComposingChange?.(composing);
+                    setComposing(composing);
                   }}
                   onMount={handle => {
                     richInputRef = handle;
                     if (!handle) return;
-                    if (pendingRichFocus) handle.focus();
-                    if (pendingRichSelection) handle.setSelection(pendingRichSelection.start, pendingRichSelection.end);
+                    // `autoFocus` and `initialSelection` already carry pending focus and caret
+                    // synchronously on mount; clear the handoff flags without clobbering later edits.
                     pendingRichFocus = false;
                     pendingRichSelection = undefined;
                   }}
@@ -8274,12 +8279,12 @@ function MentionPopoverSurface(props: { placement: Placement }) {
           placeholder={tr("sessions.mentionSearchReferences")}
           accessibilityLabel="mention-query"
           onChange={value => setMentionQuery(value)}
+          onBlur={() => queryComposing.set(false)}
+          onCompositionChange={active => queryComposing.set(active)}
           onKeyPress={event => handleMentionKeyNavigation(event.key)}
           onSubmit={() => {
-            if (source() === "sources") {
-              const row = mentionSourceRows[mentionSelectedIndex()];
-              if (row) selectMentionSourceRow(row.id);
-            } else insertHighlightedMention();
+            if (queryComposing()) return;
+            confirmHighlighted();
           }}
         />
       </If>
@@ -8919,6 +8924,11 @@ function ModelPickerSurface(props: {
     if (!inputFocused() || composing() || props.filterOpen || savingModel()) return;
     return keymap.bind({ down: () => move(1), up: () => move(-1) }, { when: "always", overFocused: true, repeat: true });
   });
+  cleanup(() => {
+    inputFocused.set(false);
+    composing.set(false);
+    props.onCompositionChange(false);
+  });
 
   const submitSearch = () => {
     if (savingModel() || composing() || props.filterOpen) return;
@@ -8994,7 +9004,11 @@ function ModelPickerSurface(props: {
           accessibilityLabel="model-picker-search"
           accessibilityActiveDescendant={rowRefs.get(highlighted() ?? "") ?? null}
           onFocus={() => inputFocused.set(true)}
-          onBlur={() => inputFocused.set(false)}
+          onBlur={() => {
+            inputFocused.set(false);
+            composing.set(false);
+            props.onCompositionChange(false);
+          }}
           onCompositionChange={active => { composing.set(active); props.onCompositionChange(active); }}
           onSubmit={submitSearch}
           onChange={value => {

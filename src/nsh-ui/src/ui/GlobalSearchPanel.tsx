@@ -114,6 +114,10 @@ export function GlobalSearchPanel(props: {
       closeGlobalSearch();
     }
   };
+  cleanup(() => {
+    inputFocused.set(false);
+    composing.set(false);
+  });
   cleanup(registerEscapeDismiss(dismiss));
 
   const move = (key: string) => {
@@ -162,7 +166,11 @@ export function GlobalSearchPanel(props: {
               role="combobox" accessibilityLabel="global-search-input"
               accessibilityState={{ expanded: true }} accessibilityActiveDescendant={selectedNode()}
               placeholder={tr("search.placeholder")} onChange={event => edit(event.value)} onSubmit={submit}
-              onFocus={() => inputFocused.set(true)} onBlur={() => inputFocused.set(false)}
+              onFocus={() => inputFocused.set(true)}
+              onBlur={() => {
+                inputFocused.set(false);
+                composing.set(false);
+              }}
               onCompositionChange={event => composing.set(event.composing)}
               style={{ flex: 1, minWidth: 0, height: controlHeight.sm, backgroundColor: "transparent", borderWidth: 0,
                 color: palette().text, placeholderColor: designControlColors()?.fieldPlaceholder ?? palette().textMuted,

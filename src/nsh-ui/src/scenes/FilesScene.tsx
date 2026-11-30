@@ -2329,6 +2329,22 @@ function FindToggle(props: { label: string; a11y: string; active: boolean; toolt
 
 /** The editor's find bar: the Editor's own `search`, with case / word / regex and match count. */
 function EditorFindBar() {
+  const focused = signal(false);
+  const composing = signal(false);
+  cleanup(() => {
+    focused.set(false);
+    composing.set(false);
+    findInputRef.set(null);
+  });
+  cleanup(registerEscapeDismiss(closeFind));
+  effect(() => {
+    if (!focused() || composing()) return;
+    try {
+      return keymap.bind("shift+enter", () => editorRef()?.run("findPrevious"), { when: "always", overFocused: true });
+    } catch {
+      return undefined;
+    }
+  });
   return (
     <View
       style={{
@@ -2350,11 +2366,20 @@ function EditorFindBar() {
           value={findQuery()}
           placeholder={tr("files.findPlaceholder")}
           accessibilityLabel="file-find-input"
+          inputRef={node => findInputRef.set(node ?? null)}
           autoFocus={true}
+          onFocus={() => focused.set(true)}
+          onBlur={() => {
+            focused.set(false);
+            composing.set(false);
+          }}
+          onCompositionChange={active => composing.set(active)}
           onChange={value => findQuery.set(value)}
-          onSubmit={() => editorRef()?.run("findNext")}
+          onSubmit={() => {
+            if (!composing()) editorRef()?.run("findNext");
+          }}
           onKeyPress={event => {
-            if (event.key === "Escape") closeFind();
+            if (event.key === "Escape" && !composing()) closeFind();
           }}
         />
       </View>

@@ -742,7 +742,8 @@ export function ConfigRow(props: ConfigRowProps) {
   const resolvedControlWidth = () =>
     props.controlWidth ?? ConfigSectionControlWidthContext();
   const isStretch = () => (props.controlAlign ?? "end") === "stretch";
-  const stacked = () => props.stacked || (props.wrap !== false && compact());
+  const needsFullRail = () => Boolean(props.description) || resolvedControlWidth() !== undefined || isStretch();
+  const stacked = () => props.stacked || (props.wrap !== false && compact() && needsFullRail());
   const hasControl = () => Boolean(props.children);
   const controlFillsRail = () => resolvedControlWidth() !== undefined && isStretch();
   const labelSize = configFieldMetrics.labelSize;
@@ -833,7 +834,7 @@ export function ConfigRow(props: ConfigRowProps) {
               flexShrink: 1,
               minWidth: 0,
               width: stacked() ? "100%" : resolvedControlWidth(),
-              maxWidth: stacked() ? "100%" : "60%",
+              maxWidth: stacked() || (compact() && props.wrap !== false) ? "100%" : "60%",
               marginLeft: stacked() ? undefined : "auto",
               gap: space.sm,
             },
@@ -2744,6 +2745,9 @@ export interface TextFieldProps {
   onChange: (value: string) => void;
   onSubmit?: (text: string) => void;
   onKeyPress?: (e: { key: string }) => void;
+  onFocus?: () => void;
+  onBlur?: () => void;
+  onCompositionChange?: (composing: boolean) => void;
   label?: string;
   hint?: string;
   error?: string;
@@ -2782,6 +2786,13 @@ export interface TextFieldProps {
 export function TextField(props: TextFieldProps) {
   // Inside a dialog: report edits, take the first focus, and let Return run the dialog's action.
   const modalForm = ModalFormContext();
+  let composing = false;
+  const setComposing = (active: boolean) => {
+    if (composing === active) return;
+    composing = active;
+    props.onCompositionChange?.(active);
+  };
+  cleanup(() => setComposing(false));
   const editable = !props.readonly && !props.disabled;
   const autoFocus = props.autoFocus
     ? (modalForm?.claimAutoFocus(), true)
@@ -2891,12 +2902,19 @@ export function TextField(props: TextFieldProps) {
           autoComplete={props.content === "number" ? undefined : props.content}
           accessibilityLabel={props.accessibilityLabel ?? props.label ?? props.placeholder}
           accessibilityDescription={props.accessibilityDescription}
+          onFocus={props.onFocus}
+          onBlur={() => {
+            setComposing(false);
+            props.onBlur?.();
+          }}
+          onCompositionChange={event => setComposing(event.composing)}
           onChange={e => {
             if (props.disabled) return;
             modalForm?.markEdited();
             props.onChange(e.value);
           }}
           onSubmit={e => {
+            if (composing) return;
             if (props.onSubmit) props.onSubmit(e.text);
             else if (!props.multiline && modalForm?.hasSubmit()) modalForm.submit();
           }}
@@ -3003,6 +3021,13 @@ export interface SearchInputProps {
  * shortcut/match counter.
  */
 export function SearchInput(props: SearchInputProps) {
+  let composing = false;
+  const setComposing = (active: boolean) => {
+    if (composing === active) return;
+    composing = active;
+    props.onCompositionChange?.(active);
+  };
+  cleanup(() => setComposing(false));
   const chrome = () => props.surface === "chrome";
   const colors = designControlColors;
   const placeholderColor = () => chrome() ? palette().chromeTextMuted : colors()?.fieldPlaceholder ?? palette().textMuted;
@@ -3063,11 +3088,16 @@ export function SearchInput(props: SearchInputProps) {
         accessibilityState={props.accessibilityExpanded === undefined ? undefined : { expanded: props.accessibilityExpanded }}
         accessibilityActiveDescendant={props.accessibilityActiveDescendant}
         onChange={e => props.onChange(e.value)}
-        onSubmit={e => props.onSubmit?.(e.text)}
+        onSubmit={e => {
+          if (!composing) props.onSubmit?.(e.text);
+        }}
         onKeyPress={props.onKeyPress}
         onFocus={props.onFocus}
-        onBlur={props.onBlur}
-        onCompositionChange={props.onCompositionChange ? event => props.onCompositionChange?.(event.composing) : undefined}
+        onBlur={() => {
+          setComposing(false);
+          props.onBlur?.();
+        }}
+        onCompositionChange={event => setComposing(event.composing)}
         style={{
           flex: 1,
           minWidth: 0,
