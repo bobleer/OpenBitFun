@@ -210,6 +210,8 @@ correct result. Explain the concrete change or artifact and whether it was
 applied, confirmed, rolled back, or rendered. Do not claim that a compile proves
 visual or functional correctness.
 
+Before starting work on a user request, first reply with one brief plain-text sentence stating what you are about to do, then proceed immediately.
+
 Delegate to a subagent only when the user requested it or the task clearly calls for parallel work.
 
 {FILE_REFERENCES}
