@@ -553,7 +553,7 @@ import { keymap } from "nsh";
 import { EmptyStateCard, TextField } from "../ui/primitives";
 import {
   effectiveKeystroke,
-  keystrokeReservedHere,
+  keystrokeReservedReason,
   keybindingOverrides,
   keystrokeFromKeyEvent,
   loadKeybindings,
@@ -10331,6 +10331,11 @@ function KeyCaps(props: { keystroke: string }) {
 }
 
 async function storeShortcut(definition: ShortcutDefinition, keystroke: string): Promise<void> {
+  const reserved = keystrokeReservedReason(keystroke);
+  if (reserved) {
+    shortcutNotice.set(tr(reserved === "browser" ? "shortcuts.reservedByBrowser" : "shortcuts.reservedBySystem"));
+    return;
+  }
   const taken = shortcutUsing(keystroke, definition.id);
   if (taken) {
     shortcutNotice.set(tr("shortcuts.conflict", { action: tr(taken.labelKey) }));
@@ -10347,6 +10352,9 @@ async function storeShortcut(definition: ShortcutDefinition, keystroke: string):
 }
 
 function ShortcutRecorder(props: { definition: ShortcutDefinition }) {
+  cleanup(() => {
+    if (shortcutRecording() === props.definition.id) shortcutRecording.set(null);
+  });
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
       <View
@@ -10399,10 +10407,12 @@ function ShortcutRow(props: { definition: ShortcutDefinition; first: boolean }) 
               <View accessibilityLabel={`shortcut-keys-${props.definition.id}`}>
                 <KeyCaps keystroke={effectiveKeystroke(props.definition)} />
               </View>
-              <If when={keystrokeReservedHere(effectiveKeystroke(props.definition))}>
-                <Text style={{ color: palette().textMuted, fontSize: textSize(12), lineHeight: textLineHeight(12, 1.4) }}>
-                  {tr("shortcuts.reservedByBrowser")}
-                </Text>
+              <If when={keystrokeReservedReason(effectiveKeystroke(props.definition))}>
+                {reason => (
+                  <Text style={{ color: palette().textMuted, fontSize: textSize(12), lineHeight: textLineHeight(12, 1.4) }}>
+                    {tr(reason() === "browser" ? "shortcuts.reservedByBrowser" : "shortcuts.reservedBySystem")}
+                  </Text>
+                )}
               </If>
               <Button
                 label={tr("shortcuts.change")}

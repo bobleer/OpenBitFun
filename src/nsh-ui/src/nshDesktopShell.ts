@@ -9,7 +9,7 @@ import { Application, isAvailable, Menu, Tray, Window, type MenuItem, type Windo
 import { startDesktopPresence } from "./desktopPresence";
 import { startMiniAppWindows } from "./miniAppWindows";
 import { tr } from "./i18n";
-import { effectiveKeystroke, SHORTCUT_DEFINITIONS } from "./shortcutsStore";
+import { effectiveKeystroke, keystrokeReservedHere, SHORTCUT_DEFINITIONS } from "./shortcutsStore";
 import type { FileDialogOptions, ShellActions, WindowChromeSink, WindowShell } from "./windowShell";
 
 export interface NshDesktopShellDeps {
@@ -73,9 +73,10 @@ export function createNshDesktopShell(deps: NshDesktopShellDeps = {}): WindowShe
     for (const handler of [...closeHandlers]) handler();
   }
 
-  function menuShortcut(id: string, fallback: string): string {
+  function menuShortcut(id: string, fallback: string): string | undefined {
     const def = SHORTCUT_DEFINITIONS.find(item => item.id === id);
-    return def ? effectiveKeystroke(def) : fallback;
+    const chord = def ? effectiveKeystroke(def) : fallback;
+    return chord && !keystrokeReservedHere(chord) ? chord : undefined;
   }
 
   function buildApplicationMenu(actions: ShellActions): MenuItem[] {
@@ -100,6 +101,9 @@ export function createNshDesktopShell(deps: NshDesktopShellDeps = {}): WindowShe
           { label: tr("nav.newSession"), shortcut: menuShortcut("chat.newSession", "mod+n"), onSelect: () => actions.newSession() },
           { label: tr("nav.newWorkspace"), onSelect: () => actions.newWorkspace() },
           { label: tr("shell.openFolder"), shortcut: "mod+o", onSelect: () => actions.openFolder() },
+          { type: "separator" },
+          { label: tr("shortcuts.action.save"), shortcut: menuShortcut("file.save", "mod+s"), onSelect: () => actions.save?.() },
+          { label: tr("shortcuts.action.closeTab"), shortcut: menuShortcut("tab.close", "mod+w"), onSelect: () => actions.closeTab?.() },
         ],
       },
       {
@@ -120,6 +124,8 @@ export function createNshDesktopShell(deps: NshDesktopShellDeps = {}): WindowShe
         label: tr("shell.menu.view"),
         submenu: [
           { label: tr("nav.toggleSidebar"), shortcut: menuShortcut("panel.toggleLeft", "mod+b"), onSelect: () => actions.toggleSidebar() },
+          { label: tr("shortcuts.action.sidePane"), shortcut: menuShortcut("panel.toggleRight", "mod+j"), onSelect: () => actions.toggleSidePane?.() },
+          { label: tr("shortcuts.action.terminal"), shortcut: menuShortcut("panel.toggleTerminal", "ctrl+`"), onSelect: () => actions.toggleTerminal?.() },
           { type: "separator" },
           { label: tr("shell.fullscreen"), role: "toggleFullScreen" },
         ],

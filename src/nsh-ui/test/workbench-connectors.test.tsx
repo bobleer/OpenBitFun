@@ -979,7 +979,8 @@ test("settings opens on General, renders one page at a time, and finds a field b
 
 test("settings remembers each page's scroll position", async () => {
   const backend = createWorkbenchBackend();
-  const app = await open("../App.tsx", { ...DESKTOP, height: 460, host: { handlers: backend.handlers } });
+  // Keep the default shortcut list tall enough to scroll after single-line rows are compacted.
+  const app = await open("../App.tsx", { ...DESKTOP, height: 320, host: { handlers: backend.handlers } });
   const titleY = () => app.layout("id:settings-page-title")?.y ?? -10000;
 
   await app.press("Settings");

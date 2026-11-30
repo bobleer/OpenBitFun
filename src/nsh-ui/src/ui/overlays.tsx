@@ -198,31 +198,19 @@ export function ListRowContent(props: ListRowContentProps) {
 }
 
 // LIFO Escape stack so Escape always dismisses only the topmost open modal,
-// menu, drawer, or sheet — even when no `<Input>` inside it holds focus.
-const escapeStack: Array<() => void> = [];
-let unbindEscapeKey: (() => void) | null = null;
+// menu, drawer, or sheet — even when a focused `<Input>`, `<Editor>`,
+// `<RichEditor>`, or `<Terminal>` is beneath or inside it. Each entry owns its
+// own `keymap.bind` handle so unmounting an earlier overlay while a later one
+// stays open never tears down the shared Escape binding via owner cleanup.
+interface EscapeEntry {
+  onDismiss: () => void;
+  unbind: (() => void) | null;
+}
+const escapeStack: EscapeEntry[] = [];
 
-function syncEscapeBinding(): void {
-  if (escapeStack.length > 0 && !unbindEscapeKey) {
-    try {
-      // "always": a field with the focus (a dialog focuses its first one) must not
-      // keep Escape from the dialog or menu around it; no field uses the key itself.
-      unbindEscapeKey = keymap.bind(
-        "escape",
-        () => {
-          const top = escapeStack[escapeStack.length - 1];
-          if (top) top();
-        },
-        { when: "always" },
-      );
-    } catch {
-      unbindEscapeKey = null;
-    }
-  } else if (escapeStack.length === 0 && unbindEscapeKey) {
-    const stop = unbindEscapeKey;
-    unbindEscapeKey = null;
-    stop();
-  }
+function dispatchTopEscape(): void {
+  const top = escapeStack[escapeStack.length - 1];
+  if (top) top.onDismiss();
 }
 
 /**
@@ -231,12 +219,25 @@ function syncEscapeBinding(): void {
  * and pair with `cleanup(...)`.
  */
 export function registerEscapeDismiss(onDismiss: () => void): () => void {
-  escapeStack.push(onDismiss);
-  syncEscapeBinding();
+  let unbind: (() => void) | null = null;
+  try {
+    // "always" + "overFocused": a focused field, editor, or terminal must not
+    // trap Escape while a modal, popover, or menu is open above it.
+    unbind = keymap.bind("escape", dispatchTopEscape, { when: "always", overFocused: true });
+  } catch {
+    unbind = null;
+  }
+  const entry: EscapeEntry = { onDismiss, unbind };
+  escapeStack.push(entry);
+  let removed = false;
   return () => {
-    const idx = escapeStack.lastIndexOf(onDismiss);
+    if (removed) return;
+    removed = true;
+    const idx = escapeStack.lastIndexOf(entry);
     if (idx >= 0) escapeStack.splice(idx, 1);
-    syncEscapeBinding();
+    const stop = entry.unbind;
+    entry.unbind = null;
+    stop?.();
   };
 }
 
