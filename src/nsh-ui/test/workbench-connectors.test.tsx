@@ -471,9 +471,9 @@ test("files scene edits code and markdown files, tracks open tabs, uses dropdown
   await app.waitFor("file-delete-confirm");
   await app.press("file-delete-confirm");
 
-  // A session's inspector mounts FilesScene in compact mode when its tool toggle is pressed.
+  // A session's inspector mounts FilesScene in compact mode when the side pane opens on Files.
   await openSession(app, "NSH skeleton");
-  await app.press("session-tool-files");
+  await app.press("id:session-tools-toggle");
   await app.waitFor("Explorer");
 });
 

@@ -51,7 +51,7 @@ test("dual 2-session split view streams concurrently, coexists with right AuxPan
   expect(app.texts()).toContain("Port the terminal.");
 
   // Open right AuxPane (Files) while split view is active -> all 4 zones coexist simultaneously!
-  await app.press("session-tool-files");
+  await app.press("id:session-tools-toggle");
   await app.waitFor("aux-split-handle-right");
   expect(app.shows("id:primary-session-pane")).toBe(true);
   expect(app.shows("id:secondary-session-pane")).toBe(true);
@@ -99,6 +99,12 @@ test("dual 2-session split view streams concurrently, coexists with right AuxPan
   await app.press("session-pane-close-1");
   await app.waitFor("id:secondary-session-pane", { state: "gone" });
   expect(app.texts()).not.toContain("Secondary live stream OK");
+  await app.press("aux-tab-git");
+  await app.press("id:session-tools-toggle");
+  await app.waitFor("aux-tab-git", { state: "gone" });
+  await app.press("id:session-tools-toggle");
+  await app.waitFor("aux-tab-git");
+  expect(app.accessibility("aux-tab-git")?.selected).toBe(true);
 });
 
 test("session panel layout keeps overlay geometry separate from docking and the composer reachable", async () => {
@@ -113,7 +119,7 @@ test("session panel layout keeps overlay geometry separate from docking and the 
   await app.waitFor(primary);
   const fullWidth = app.layout(primary)!.width;
   await app.type("composer", "Keep this draft");
-  await app.press("session-tool-files");
+  await app.press("id:session-tools-toggle");
   await app.waitFor("aux-split-handle-right");
   const dockedWidth = app.layout("id:session-panel-docked-pane")!.width;
   expect(app.layout(primary)!.width).toBeLessThan(fullWidth);
@@ -428,11 +434,8 @@ test("split view keeps TurnJumpRail in both Primary and Secondary panes with uni
   expect(app.shows("turn-jump-rail")).toBe(true);
   expect(app.shows("secondary-turn-jump-rail")).toBe(true);
   expect(app.shows("id:secondary-session-header")).toBe(true);
-  for (const tool of ["files", "git", "terminal", "browser"] as const) {
-    expect(app.shows(`id:session-header >> label:session-tool-${tool}`)).toBe(true);
-    expect(app.shows(`id:secondary-session-header >> label:session-tool-${tool}`)).toBe(false);
-    expect(app.shows(`secondary-session-tool-${tool}`)).toBe(false);
-  }
+  expect(app.shows("id:session-header >> id:session-tools-toggle")).toBe(true);
+  expect(app.shows("id:secondary-session-header >> id:session-tools-toggle")).toBe(false);
   expect(app.shows("secondary-thread-actions-trigger")).toBe(true);
   expect(app.shows("session-pane-close-1")).toBe(true);
   expect(app.shows("secondary-composer-plus")).toBe(true);
@@ -578,7 +581,7 @@ test("image viewers share zoom controls and keep the file view when entering and
   await app.waitFor("image-lightbox-dialog", { state: "gone" });
 
   // Open Files inspector -> compact explorer rows & clicking an image renders the exact same shared toolbar.
-  await app.press("session-tool-files");
+  await app.press("id:session-tools-toggle");
   await app.waitFor("explorer-row-README.md");
   await app.waitFor("explorer-row-logo.png");
   await app.press("explorer-row-logo.png");
@@ -632,7 +635,7 @@ test("split pane focus switches on clicking anywhere in either pane, and bottom-
   // Close split pane, open Files in right AuxPane -> narrow stacked mode (< 600px), then dock to bottom -> wide side-by-side.
   await app.press("session-pane-close-1");
   await app.waitFor("id:secondary-session-pane", { state: "gone" });
-  await app.press("session-tool-files");
+  await app.press("id:session-tools-toggle");
   await app.waitFor("explorer-row-README.md");
   await app.press("explorer-row-README.md");
   await app.waitFor("files-stack-back");
@@ -732,7 +735,7 @@ test("dragging AuxPane header from bottom docks to left or right accurately and 
   };
 
   // Open AuxPane on the right, then dock it at the bottom.
-  await app.press("session-tool-files");
+  await app.press("id:session-tools-toggle");
   await app.waitFor("aux-split-handle-right");
   await app.press("aux-dock-toggle");
   await app.waitFor("aux-split-handle-bottom");

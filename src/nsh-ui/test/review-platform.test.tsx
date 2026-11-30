@@ -1,7 +1,7 @@
 import { expect, open, test } from "nsh/test";
 import { formatTimestamp } from "../src/format";
 import { messageWithSessionReferences, sessionReferenceDraft } from "../src/sessionReferences";
-import { composerValue, createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession, openToolScene } from "./support";
+import { composerValue, createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession, openSessionToolTab, openToolScene } from "./support";
 
 const DESKTOP = { width: 1440, height: 900, platform: "windows" as const };
 const SNAPSHOT = "review_platform_get_workspace_snapshot";
@@ -77,7 +77,7 @@ test("Git pull requests page through the workspace and put the selected overview
   const { backend, calls } = reviewBackend();
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
   await openSession(app, "NSH skeleton");
-  await app.press("session-tool-git");
+  await openSessionToolTab(app, "git");
   await app.press("git-tab-pull-requests");
   await app.waitFor("id:pr-row-review-17");
   await app.press("Next");
@@ -137,7 +137,7 @@ test("the review surface routes remote workspace reads and the draft to the owni
   });
   const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, host: { handlers: host.handlers } });
   await openSession(app, "Remote review chat");
-  await app.press("session-tool-git");
+  await openSessionToolTab(app, "git");
   await app.press("git-tab-pull-requests");
   await app.press("id:pr-row-review-17");
   await app.press("pr-add-section");
@@ -155,7 +155,7 @@ test("the review surface routes remote workspace reads and the draft to the owni
 
 async function openPullRequest(app: Awaited<ReturnType<typeof open>>, title: string) {
   await openSession(app, title);
-  await app.press("session-tool-git");
+  await openSessionToolTab(app, "git");
   await app.press("git-tab-pull-requests");
   await app.press("id:pr-row-review-17");
   await app.waitFor("pr-start-review");
@@ -308,7 +308,7 @@ test("a running current review can be opened and settles from a refreshed owner 
     : { runs: [{ ...active, phase: "completed" }] } });
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
   await openSession(app, "NSH skeleton");
-  await app.press("session-tool-git");
+  await openSessionToolTab(app, "git");
   await app.press("git-tab-pull-requests");
   await app.press("id:pr-row-review-17");
   await app.waitFor("pr-open-running-review");
@@ -499,7 +499,7 @@ function reviewAuthHost(platform: "github" | "gitlab", canOpenHostTerminal = tru
 
 async function openAuth(app: Awaited<ReturnType<typeof open>>) {
   await openSession(app, "Remote review chat");
-  await app.press("session-tool-git");
+  await openSessionToolTab(app, "git");
   await app.press("git-tab-pull-requests");
   await app.press("pr-auth-open");
   await app.waitFor("pr-auth-dialog");

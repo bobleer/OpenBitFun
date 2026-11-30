@@ -216,6 +216,7 @@ export const enUSMessages = {
   "nav.browseRemoteFiles": "Browse remote files…",
   "nav.portForwarding": "Port forwarding",
   "nav.portForwardingEllipsis": "Port forwarding…",
+  "nav.openAuxPane": "Open side pane",
   "nav.closeAuxPane": "Close side pane",
   "nav.disconnectSsh": "Disconnect SSH",
   "nav.manageSshConnection": "Manage SSH connection…",

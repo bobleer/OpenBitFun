@@ -215,6 +215,7 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "nav.browseRemoteFiles": "浏览远程文件…",
   "nav.portForwarding": "端口转发",
   "nav.portForwardingEllipsis": "端口转发…",
+  "nav.openAuxPane": "打开侧边面板",
   "nav.closeAuxPane": "关闭侧边面板",
   "nav.disconnectSsh": "断开 SSH",
   "nav.manageSshConnection": "管理 SSH 连接…",

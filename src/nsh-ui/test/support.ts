@@ -4244,6 +4244,13 @@ export async function openSession(app: ShellNavigator, title: string, options: {
   await app.press(`${TREE} >> ${title.includes(" >> ") ? title : `${title} >> nth=0`}`);
 }
 
+/** Selects one of the tool tabs in the session's side pane. */
+export async function openSessionToolTab(app: ShellNavigator, tab: "files" | "git" | "terminal" | "browser"): Promise<void> {
+  const target = `aux-tab-${tab}`;
+  if (!app.shows(target)) await app.press("id:session-tools-toggle");
+  await app.press(target);
+}
+
 /** Shows the account's devices: the session tree, every device row in it. */
 export async function showDevices(app: ShellNavigator): Promise<void> {
   await openSessionTree(app);
