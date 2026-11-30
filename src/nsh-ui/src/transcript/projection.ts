@@ -198,6 +198,10 @@ export type TranscriptBlockRow =
 
 export interface TranscriptBlockProjection {
   rows: TranscriptBlockRow[];
+  /** Count of rows excluding expanded `groupStep` children (invariant across fold toggles). */
+  structuralRowCount: number;
+  /** Key of the trailing non-`groupStep` row (detects tail swaps without reacting to fold toggles). */
+  lastStructuralRowKey: string;
   railTurnRows: TurnRow[];
   firstIndexByTurnKey: Map<string, number>;
   firstIndexByTurnId: Map<string, number>;
@@ -994,6 +998,8 @@ export function buildTranscriptBlockProjection(
   liveTurnInput?: LiveTurnProjectionInput | null,
 ): TranscriptBlockProjection {
   const rows: TranscriptBlockRow[] = [];
+  let structuralRowCount = 0;
+  let lastStructuralRowKey = "";
   const railTurnRows: TurnRow[] = [...turnRows];
   const firstIndexByTurnKey = new Map<string, number>();
   const firstIndexByTurnId = new Map<string, number>();
@@ -1011,6 +1017,10 @@ export function buildTranscriptBlockProjection(
       const block = turnBlocks[i]!;
       const row = i === 0 && turnGap !== block.topGap ? turnOpeningRow(block, turnGap) : block;
       rows.push(row);
+      if (row.kind !== "groupStep") {
+        structuralRowCount += 1;
+        lastStructuralRowKey = row.key;
+      }
     }
   };
 
@@ -1051,5 +1061,5 @@ export function buildTranscriptBlockProjection(
     }
   }
 
-  return { rows, railTurnRows, firstIndexByTurnKey, firstIndexByTurnId };
+  return { rows, structuralRowCount, lastStructuralRowKey, railTurnRows, firstIndexByTurnKey, firstIndexByTurnId };
 }

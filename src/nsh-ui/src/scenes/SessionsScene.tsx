@@ -4316,7 +4316,7 @@ function TranscriptBlockCell(props: {
   const handleLiveLayout = (event: { bounds: Bounds }) => {
     const current = untracked(props.row);
     const nextHeight = event.bounds.size.height;
-    if (!current.live) {
+    if (!current.live || current.kind !== "text") {
       lastMeasuredKey = current.key;
       lastMeasuredHeight = nextHeight;
       return;
@@ -4334,7 +4334,7 @@ function TranscriptBlockCell(props: {
   return (
     <View
       style={{ width: "100%", alignItems: "center" }}
-      onLayout={props.row().live ? handleLiveLayout : undefined}
+      onLayout={props.row().live && props.row().kind === "text" ? handleLiveLayout : undefined}
     >
       <View
         onMouseEnter={() => {
@@ -4778,12 +4778,18 @@ function Transcript() {
   });
 
   let lastLiveTurnId = liveTurn()?.turnId ?? "";
-  // Structural transcript changes (new turn, added block row, steer, settle):
-  // coalesce bottom-following into one frame when following is locked.
+  let lastFollowStructureKey = "";
+  // Structural transcript changes (new turn, added non-folded block row, steer,
+  // settle): coalesce bottom-following into one frame when following is locked.
+  // Expanding/collapsing folded process groups only adds/removes `groupStep` rows
+  // and must keep the clicked header anchored instead of snapping to the end.
   effect(() => {
+    const activeId = activeSessionId();
+    const activeDev = activeSessionDevice();
+    const blocks = primaryTranscriptBlocks();
     const live = liveTurn();
     const currentLiveId =
-      live?.turnId && live.sessionId === activeSessionId() && (live.deviceId ?? "") === activeSessionDevice()
+      live?.turnId && live.sessionId === activeId && (live.deviceId ?? "") === activeDev
         ? live.turnId
         : "";
     if (currentLiveId) {
@@ -4793,13 +4799,25 @@ function Transcript() {
       markRecentlySettledTurn(lastLiveTurnId);
       lastLiveTurnId = "";
     }
-    activeSessionId();
-    primaryTranscriptBlocks().rows.length;
-    live?.rounds.length;
-    live?.steeredMessages?.length;
-    primaryAwaitingResponse();
     syncActiveRailForLatest();
-    primaryScroll.notifyContentChanged();
+    const liveStepCount = currentLiveId
+      ? (live?.rounds ?? []).reduce((sum, round) => sum + round.tools.length + (round.thinking ? 1 : 0), 0)
+      : 0;
+    const nextFollowKey = [
+      activeId ?? "",
+      activeDev,
+      blocks.structuralRowCount,
+      blocks.lastStructuralRowKey,
+      currentLiveId,
+      currentLiveId ? live?.rounds.length ?? 0 : 0,
+      liveStepCount,
+      currentLiveId ? live?.steeredMessages?.length ?? 0 : 0,
+      primaryAwaitingResponse() ? 1 : 0,
+    ].join("|");
+    if (nextFollowKey !== lastFollowStructureKey) {
+      lastFollowStructureKey = nextFollowKey;
+      primaryScroll.notifyContentChanged();
+    }
   });
 
   return (
@@ -10503,24 +10521,44 @@ function SecondaryTranscript() {
     }
   });
 
+  let lastSecFollowStructureKey = "";
   effect(() => {
     const id = secondarySessionId();
+    const dev = secondarySessionDevice();
     if (id !== lastSession) {
       lastSession = id;
+      lastSecFollowStructureKey = "";
       hoveredSecondaryTurnKey.set("");
       secActiveRailKey.set("");
       secScroll.reset();
     }
+    const blocks = secondaryTranscriptBlocks();
     const live = secondaryLiveTurn();
-    if (live?.turnId && live.sessionId === id && (live.deviceId ?? "") === secondarySessionDevice()) {
-      liveStreamedTurnIds.add(live.turnId);
+    const currentLiveId =
+      live?.turnId && live.sessionId === id && (live.deviceId ?? "") === dev ? live.turnId : "";
+    if (currentLiveId) {
+      liveStreamedTurnIds.add(currentLiveId);
     }
-    secondaryTranscriptBlocks().rows.length;
-    secondaryLiveRounds().length;
-    live?.steeredMessages?.length;
-    secondaryAwaitingResponse();
+    const liveRounds = secondaryLiveRounds();
     syncSecRailForLatest();
-    secScroll.notifyContentChanged();
+    const liveStepCount = currentLiveId
+      ? liveRounds.reduce((sum, round) => sum + round.tools.length + (round.thinking ? 1 : 0), 0)
+      : 0;
+    const nextFollowKey = [
+      id ?? "",
+      dev,
+      blocks.structuralRowCount,
+      blocks.lastStructuralRowKey,
+      currentLiveId,
+      currentLiveId ? liveRounds.length : 0,
+      liveStepCount,
+      currentLiveId ? live?.steeredMessages?.length ?? 0 : 0,
+      secondaryAwaitingResponse() ? 1 : 0,
+    ].join("|");
+    if (nextFollowKey !== lastSecFollowStructureKey) {
+      lastSecFollowStructureKey = nextFollowKey;
+      secScroll.notifyContentChanged();
+    }
   });
 
   return (
