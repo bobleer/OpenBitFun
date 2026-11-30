@@ -1211,6 +1211,41 @@ test("a narrow chat runs full width with the composer controls in its + menu", a
   await app.waitFor("agent-picker");
 });
 
+test("long model names stay capped near 20 characters and never overlap the left + button on narrow composers", async () => {
+  const backend = createBackend();
+  const baseInvoke = backend.handlers["openbitfun.invoke"];
+  const longModelName = "DeepSeek-V4.1-Flash-1017-Extended";
+  backend.handlers["openbitfun.invoke"] = (data: unknown) => {
+    const result = baseInvoke(data) as { ok?: boolean; value?: { models?: Array<Record<string, unknown>> } } | undefined;
+    const args = (data ?? {}) as { action?: string };
+    if (args.action === "get_ai_model_catalog" && result?.ok && result.value) {
+      return {
+        ...result,
+        value: {
+          ...result.value,
+          models: (result.value.models ?? []).map((entry, index) =>
+            index === 0 ? { ...entry, label: longModelName, name: longModelName } : entry,
+          ),
+        },
+      };
+    }
+    return result;
+  };
+
+  const app = await open("../App.tsx", { ...DESKTOP, width: 1440, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.waitFor(`label:bot-capsule-trigger >> text:${longModelName}`);
+
+  for (const width of [375, 390, 480]) {
+    await app.setViewport(width, 844);
+    await app.waitFor("agent-picker", { state: "gone" });
+    const plus = app.layout("composer-plus")!;
+    const model = app.layout("bot-capsule-trigger")!;
+    expect(model.width).toBeLessThanOrEqual(196);
+    expect(model.x).toBeGreaterThanOrEqual(plus.x + plus.width);
+  }
+});
+
 // transcript view (wave 4)
 test("an older host without the transcript view says so instead of projecting turns itself", async () => {
   const backend = createBackend({ transcriptViewUnsupported: true });
