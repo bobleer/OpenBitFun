@@ -600,6 +600,8 @@ const ConfigSectionControlWidthContext = context<number | undefined>(undefined);
 const ConfigRowInRailContext = context<boolean>(false);
 /** A config page can measure its own viewport, independently of the shell. */
 export const ConfigFormCompactContext = context<() => boolean>(compactLayout);
+/** Join related read-only paragraphs into one selection inside settings. */
+export const SettingsTextSelectionContext = context(false);
 const configFieldMetrics = designTokens.metrics.fieldGroup;
 const configSectionMetrics = designTokens.metrics.formSection;
 
@@ -642,6 +644,7 @@ export interface ConfigSectionProps {
 
 export function ConfigSectionHeader(props: { title: string; description?: string; extra?: JSX.Element }) {
   const compact = ConfigFormCompactContext();
+  const selectable = SettingsTextSelectionContext();
   return (
     <View style={{
       flexDirection: compact() ? "column" : "row",
@@ -652,7 +655,8 @@ export function ConfigSectionHeader(props: { title: string; description?: string
       minWidth: 0,
     }}>
       <If when={props.title || props.description}>
-        <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: compact() ? undefined : 240,
+        <View selectable={selectable && Boolean(props.title && props.description)}
+          style={{ flexGrow: 1, flexShrink: 1, flexBasis: compact() ? undefined : 240,
           minWidth: 0, maxWidth: "100%", gap: configSectionMetrics.textGap }}>
           <If when={props.title}>
             <Text role="header" style={textStyle("sectionTitle")}>{props.title}</Text>
@@ -739,6 +743,7 @@ export interface ConfigRowProps {
 
 export function ConfigRow(props: ConfigRowProps) {
   const compact = ConfigFormCompactContext();
+  const selectable = SettingsTextSelectionContext();
   const resolvedControlWidth = () =>
     props.controlWidth ?? ConfigSectionControlWidthContext();
   const isStretch = () => (props.controlAlign ?? "end") === "stretch";
@@ -748,7 +753,8 @@ export function ConfigRow(props: ConfigRowProps) {
   const controlFillsRail = () => resolvedControlWidth() !== undefined && isStretch();
   const labelSize = configFieldMetrics.labelSize;
   const headerText = () => (
-    <View style={{ flexGrow: stacked() && !props.headerExtra ? 0 : 1, flexShrink: 1,
+    <View selectable={selectable && Boolean(props.description)}
+      style={{ flexGrow: stacked() && !props.headerExtra ? 0 : 1, flexShrink: 1,
       flexBasis: !stacked() && props.wrap !== false && hasControl() ? 150 : undefined,
       minWidth: 0, gap: configSectionMetrics.textGap }}>
       <Text

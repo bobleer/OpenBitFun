@@ -605,6 +605,7 @@ import {
   InlineConfirmBar,
   InlineDeleteConfirm,
   ConfigFormCompactContext,
+  SettingsTextSelectionContext,
   ConfigRow,
   ConfigSection,
   ConfigSectionHeader,
@@ -3551,7 +3552,7 @@ function QuickActionsSection() {
               <If when={index() !== 0}>
                 <RowSeparator edge="top" />
               </If>
-              <View style={{ flex: 1, minWidth: 0, gap: space.hair }}>
+              <View selectable={Boolean(action().prompt)} style={{ flex: 1, minWidth: 0, gap: space.hair }}>
                 <Text
                   style={{
                     ...textStyle("body"),
@@ -5137,7 +5138,7 @@ function ModelRow(props: { providerLabel?: string; lastInProvider?: boolean; mod
           gap: space.md,
         }}
       >
-        <View style={{ flex: 1, minWidth: 180, gap: space.hair }}>
+        <View selectable style={{ flex: 1, minWidth: 180, gap: space.hair }}>
           <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.sm, minWidth: 0 }}>
             <Text
               style={{
@@ -9993,13 +9994,13 @@ function SettingsPageViewport(props: { pageId: SettingsPageId; deviceId: string 
         }
       }}>
       <View onLayout={event => { contentHeight = event.bounds.size.height; queueMicrotask(restore); }} style={{
-        width: "100%", maxWidth: SETTINGS_CONTENT_MAX + settingsGutter() * 2, minWidth: 0,
+        userSelect: "text", width: "100%", maxWidth: SETTINGS_CONTENT_MAX + settingsGutter() * 2, minWidth: 0,
         paddingHorizontal: settingsGutter(),
         paddingTop: captionInset() > 0 ? space.sm : settingsCompact() ? space.lg : space.xl,
         paddingBottom: space.x5l, gap: settingsCompact() ? space.x3l : space.x3l + space.xs,
       }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-          <View style={{ flex: 1, minWidth: 0, gap: space.xs }}>
+          <View selectable style={{ flex: 1, minWidth: 0, gap: space.xs }}>
             <Text role="header" testID="settings-page-title" style={textStyle("pageTitle")}>{tr(page().labelKey)}</Text>
             <If when={settingsScopeOf(pageId) === "preferences" && accountSyncCaptionShown()}>
               <Text accessibilityLabel="settings-synced" style={textStyle("caption", { color: palette().textMuted })}>
@@ -10030,7 +10031,9 @@ function SettingsPageViewport(props: { pageId: SettingsPageId; deviceId: string 
         <If when={settingsLoaded()} else={<Text style={textStyle("caption")}>{tr("settings.loading")}</Text>}>
           <View style={subtleCrossfadeMotion().style}>
             <ConfigFormCompactContext.Provider value={compactForm}>
-              <SettingsPageBody pageId={pageId} />
+              <SettingsTextSelectionContext.Provider value={true}>
+                <SettingsPageBody pageId={pageId} />
+              </SettingsTextSelectionContext.Provider>
             </ConfigFormCompactContext.Provider>
           </View>
         </If>
