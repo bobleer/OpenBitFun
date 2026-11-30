@@ -3380,3 +3380,32 @@ test("live folded process summary keeps visual space after commas between count 
   expect(secondCount!.x - (firstComma!.x + firstComma!.width)).toBeGreaterThanOrEqual(4);
   expect(thirdCount!.x - (secondComma!.x + secondComma!.width)).toBeGreaterThanOrEqual(4);
 });
+
+test("composer endActions keep uniform optical spacing across model pill, shield, context ring, and submit button", async () => {
+  const backend = createBackend();
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.host.send("openbitfun.event", {
+    event: "agentic://token-usage-updated",
+    payload: { sessionId: "session-1", turnId: "t", inputTokens: 1200, outputTokens: 300, maxContextTokens: 128000, isSubagent: false },
+  });
+  await app.waitFor("context-usage");
+
+  const model = app.layout("bot-capsule-trigger")!;
+  const shield = app.layout("permission-mode-pill")!;
+  const ring = app.layout("context-usage")!;
+  const submit = app.layout("Send")!;
+
+  expect(model).not.toBeNull();
+  expect(shield).not.toBeNull();
+  expect(ring).not.toBeNull();
+  expect(submit).not.toBeNull();
+
+  // Transparent 24x24 controls sit 2px apart; the solid submit circle adds 6px left optical compensation (8px box gap).
+  const modelToShield = shield.x - (model.x + model.width);
+  const shieldToRing = ring.x - (shield.x + shield.width);
+  const ringToSubmit = submit.x - (ring.x + ring.width);
+  expect(Math.abs(modelToShield - 2)).toBeLessThanOrEqual(1);
+  expect(Math.abs(shieldToRing - 2)).toBeLessThanOrEqual(1);
+  expect(Math.abs(ringToSubmit - 8)).toBeLessThanOrEqual(1);
+});
