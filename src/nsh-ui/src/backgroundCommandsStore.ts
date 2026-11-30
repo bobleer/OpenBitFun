@@ -5,7 +5,7 @@
 // `send_background_command_input` / `control_background_command` reach the
 // process. The store mirrors those answers and decides nothing about status.
 
-import { signal } from "nsh";
+import { computed, signal } from "nsh";
 import { fleetActive, invokeCommand, type InvokeCommandOptions } from "./bridge";
 import { isMissingCommand } from "./settingsMutations";
 
@@ -30,7 +30,8 @@ export interface BackgroundCommandsTarget {
 }
 
 /** The commands of the open session, as the host lists them. */
-export const backgroundCommands = signal<BackgroundCommand[]>([]);
+const backgroundCommands = signal<BackgroundCommand[]>([]);
+let latestListRequest = 0;
 export const backgroundCommandsSession = signal<string>("");
 export const backgroundCommandsUnsupported = signal(false);
 
@@ -62,7 +63,7 @@ function readCommand(raw: unknown): BackgroundCommand | null {
     ...(typeof value.workdir === "string" ? { workdir: value.workdir } : {}),
     remote: value.remote === true,
     tty: value.tty === true,
-    status: typeof value.status === "string" ? value.status : "running",
+    status: typeof value.status === "string" ? value.status : "unknown",
     ...(typeof value.exitCode === "number" ? { exitCode: value.exitCode } : {}),
     ...(typeof value.startedAt === "number" ? { startedAt: value.startedAt } : {}),
     ...(typeof value.endedAt === "number" ? { endedAt: value.endedAt } : {}),
@@ -71,12 +72,13 @@ function readCommand(raw: unknown): BackgroundCommand | null {
 }
 
 /** The commands still running, in the host's order. */
-export function runningBackgroundCommands(): BackgroundCommand[] {
-  return backgroundCommands().filter(command => command.status === "running");
-}
+export const runningBackgroundCommands = computed(() =>
+  backgroundCommands().filter(command => command.status === "running"),
+);
 
 /** Lists the session's background commands on its device. */
 export async function loadBackgroundCommands(target: BackgroundCommandsTarget): Promise<void> {
+  const request = ++latestListRequest;
   const key = `${target.deviceId}/${target.sessionId}`;
   if (backgroundCommandsSession() !== key) {
     backgroundCommands.set([]);
@@ -88,7 +90,7 @@ export async function loadBackgroundCommands(target: BackgroundCommandsTarget): 
       { agentSessionId: target.sessionId },
       route(target.deviceId),
     );
-    if (backgroundCommandsSession() !== key) return;
+    if (request !== latestListRequest) return;
     backgroundCommandsUnsupported.set(false);
     backgroundCommands.set(
       (Array.isArray(answer?.activities) ? answer.activities : [])
@@ -96,7 +98,7 @@ export async function loadBackgroundCommands(target: BackgroundCommandsTarget): 
         .filter((row): row is BackgroundCommand => row !== null),
     );
   } catch (error) {
-    if (backgroundCommandsSession() !== key) return;
+    if (request !== latestListRequest) return;
     backgroundCommands.set([]);
     backgroundCommandsUnsupported.set(isMissingCommand(error, "list_background_command_activities"));
   }
@@ -110,6 +112,9 @@ function appendOutput(text: string, reset: boolean): void {
 async function readOutput(): Promise<void> {
   const command = backgroundOutputOpen();
   if (!command) return;
+  const listSession = backgroundCommandsSession();
+  const matchesCommand = (row: BackgroundCommand | null) =>
+    row?.execSessionId === command.execSessionId && row.remote === command.remote;
   try {
     const answer = await invokeCommand<{
       metadata?: unknown;
@@ -126,7 +131,7 @@ async function readOutput(): Promise<void> {
       },
       route(outputDevice),
     );
-    if (backgroundOutputOpen()?.execSessionId !== command.execSessionId) return;
+    if (backgroundCommandsSession() !== listSession || !matchesCommand(backgroundOutputOpen())) return;
     const reset = answer?.reset === true || outputCursor === null;
     const text = `${answer?.snapshot ?? ""}${(answer?.chunks ?? []).join("")}`;
     if (reset || text) appendOutput(text, reset);
@@ -134,9 +139,9 @@ async function readOutput(): Promise<void> {
     const metadata = readCommand(answer?.metadata);
     if (metadata) {
       backgroundOutputOpen.set(metadata);
-      backgroundCommands.set(
-        backgroundCommands().map(row => (row.execSessionId === metadata.execSessionId ? metadata : row)),
-      );
+      if (metadata.status !== "running") {
+        backgroundCommands.update(rows => rows.map(row => matchesCommand(row) ? metadata : row));
+      }
     }
     backgroundOutputNotice.set("");
   } catch (error) {

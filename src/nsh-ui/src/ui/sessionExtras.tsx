@@ -18,7 +18,6 @@ import {
   type WebViewRef,
 } from "nsh";
 import {
-  backgroundCommands,
   backgroundInputDraft,
   backgroundOutputNotice,
   backgroundOutputOpen,
@@ -31,7 +30,7 @@ import {
   sendBackgroundInput,
   type BackgroundCommand,
 } from "../backgroundCommandsStore";
-import { listenEvent } from "../bridge";
+import { listenEvent, type EventMeta } from "../bridge";
 import {
   openSideQuestion,
   sideQuestionOpen,
@@ -114,8 +113,7 @@ function goalTarget(): GoalTarget | null {
 
 let extrasMountCount = 0;
 let extrasTimer: ReturnType<typeof setTimeout> | null = null;
-let extrasUnsubTool: (() => void) | null = null;
-let extrasUnsubTurn: (() => void) | null = null;
+let extrasUnsubscribe: Array<() => void> = [];
 
 /** Starts the per-session reads; mounted once with the session scene. */
 export function useSessionExtras(): void {
@@ -134,19 +132,23 @@ export function useSessionExtras(): void {
   cleanup(closeTargetMcpPrompt);
   extrasMountCount += 1;
   if (extrasMountCount === 1) {
-    // Background commands start and end with the agent's tool calls.
-    const refresh = (payload: unknown) => {
-      const sessionId = payload && typeof payload === "object" ? (payload as Record<string, unknown>).sessionId : null;
+    const refresh = (sessionId: string | null | undefined, origin: string) => {
       const target = goalTarget();
-      if (!target || sessionId !== target.sessionId) return;
-      if (extrasTimer) clearTimeout(extrasTimer);
+      if (!target || sessionId !== target.sessionId || (origin && target.deviceId && origin !== target.deviceId)) return;
+      if (extrasTimer) return;
       extrasTimer = setTimeout(() => {
         extrasTimer = null;
-        void loadBackgroundCommands({ sessionId: target.sessionId, deviceId: target.deviceId });
+        const current = goalTarget();
+        if (current) void loadBackgroundCommands(current);
       }, 600);
     };
-    extrasUnsubTool = listenEvent("agentic://tool-event", refresh);
-    extrasUnsubTurn = listenEvent("agentic://dialog-turn-completed", refresh);
+    const refreshTurn = (payload: { sessionId?: string }, meta: EventMeta) => refresh(payload?.sessionId, meta.origin);
+    extrasUnsubscribe = [
+      listenEvent("agentic://tool-event", refreshTurn),
+      listenEvent("agentic://dialog-turn-completed", refreshTurn),
+      listenEvent<{ value?: { agent_session_id?: string | null } }>("backend-event-backgroundcommandlifecycle",
+        (payload, meta) => refresh(payload?.value?.agent_session_id, meta.origin)),
+    ];
   }
   cleanup(() => {
     extrasMountCount -= 1;
@@ -156,10 +158,8 @@ export function useSessionExtras(): void {
         clearTimeout(extrasTimer);
         extrasTimer = null;
       }
-      extrasUnsubTool?.();
-      extrasUnsubTool = null;
-      extrasUnsubTurn?.();
-      extrasUnsubTurn = null;
+      for (const unsubscribe of extrasUnsubscribe) unsubscribe();
+      extrasUnsubscribe = [];
     }
   });
 }
@@ -413,7 +413,12 @@ export function BackgroundCommandsButton(): JSX.Element {
         variant="secondary"
         size="sm"
         style={compactLayout() ? { minWidth: layout.touchTarget, height: layout.touchTarget } : undefined}
-        onPress={() => backgroundListOpen.set(true)}
+        onPress={() => {
+          const target = goalTarget();
+          if (!target) return;
+          void loadBackgroundCommands(target);
+          backgroundListOpen.set(true);
+        }}
       />
     </If>
   );
@@ -509,10 +514,10 @@ function BackgroundCommandsDialog(): JSX.Element {
         when={viewing()}
         else={
           <View style={{ gap: space.hair }}>
-            <If when={backgroundCommands().length === 0}>
+            <If when={runningBackgroundCommands().length === 0}>
               <Text style={textStyle("body", { color: palette().textSecondary })}>{tr("background.none")}</Text>
             </If>
-            <Each of={backgroundCommands()} key={command => String(command.execSessionId)}>
+            <Each of={runningBackgroundCommands()} key={command => `${command.remote}:${command.execSessionId}`}>
               {command => <BackgroundCommandRow command={command()} />}
             </Each>
           </View>
