@@ -777,8 +777,14 @@ export const updateSessionModelTarget = (request: {
 }, route?: InvokeCommandOptions) => invokeCommand<SessionModelTargetResponse>("update_session_model_target", request, route);
 
 /** Session lifecycle and row actions; sessions address a workspace by `workspace_id`. */
+export interface BlankSessionPreference {
+  preferredSessionId?: string;
+  excludedSessionIds: string[];
+}
+
 export const createSession = (
   request: {
+    reuseBlank?: BlankSessionPreference;
     sessionId?: string;
     sessionName: string;
     agentType: string;
@@ -793,6 +799,7 @@ export const createSession = (
     agentType: string;
     modelId?: string | null;
     modelName?: string | null;
+    reused?: boolean;
   }>("create_session", request, route);
 
 export interface FreshExternalSubagentExecution {
@@ -1021,7 +1028,7 @@ export const getSessionModeCatalog = (request: {
   workspaceId?: string;
   workspacePath?: string;
   sessionId?: string;
-}) => invokeCommand<SessionModeCatalog>("get_session_mode_catalog", request);
+}, route?: InvokeCommandOptions) => invokeCommand<SessionModeCatalog>("get_session_mode_catalog", request, route);
 
 export interface SessionCommandDescriptor {
   id: string;

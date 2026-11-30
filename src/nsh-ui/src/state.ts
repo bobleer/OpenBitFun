@@ -64,6 +64,7 @@ import {
   openWorkspace,
   openWorkspaceById,
   removeRecentWorkspace,
+  type BlankSessionPreference,
   saveSessionName,
   sessionMetadataForSave,
   setActiveWorkspace,
@@ -2032,6 +2033,7 @@ export function notifySessionCreated(info: { sessionId: string; deviceId: string
 export async function createSessionInWorkspace(
   name: string,
   agentType: string = chosenAgentType(),
+  reuseBlank?: BlankSessionPreference,
 ): Promise<void> {
   const workspaceId = activeWorkspaceId();
   if (!workspaceId) return;
@@ -2039,13 +2041,14 @@ export async function createSessionInWorkspace(
   await runStep(async () => {
     const created = await createSession({
       sessionName: name,
+      ...(reuseBlank ? { reuseBlank } : {}),
       agentType,
       workspaceId,
       ...(activeWorkspaceRoot() ? { workspacePath: activeWorkspaceRoot() } : {}),
     });
     // The row the catalogue returns carries the binding too, but the composer has
     // to agree with the answer that created the session before that read lands.
-    if (created?.sessionId) {
+    if (created?.sessionId && !created.reused) {
       const bound = created.agentType || agentType;
       sessionAgentTypes.update(current => ({ ...current, [sessionKey(created.sessionId, device)]: bound }));
       if (
@@ -2065,6 +2068,10 @@ export async function createSessionInWorkspace(
     }
     if (created?.sessionId) {
       if (activeWorkspaceId() !== workspaceId || (fleetActive() && deviceContext() !== device)) return;
+      if (created.reused) {
+        selectSession(created.sessionId, device, workspaceId);
+        return;
+      }
       const existing = sessionRowsById().get(created.sessionId);
       if (!existing) {
         upsertSessionFromEvent({

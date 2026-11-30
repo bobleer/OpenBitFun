@@ -3308,6 +3308,75 @@ test("session actions menu matches sidebar session row height and composer mode/
   expect(app.layout("session-delete-inline-confirm")?.height).toBe(sessionRow?.height);
 });
 
+test("workspace plus reopens the owner's blank session and preserves an unsent draft", async () => {
+  const backend = createBackend();
+  const invoke = backend.handlers["openbitfun.invoke"];
+  const requests: { preferredSessionId?: string; excludedSessionIds: string[] }[] = [];
+  backend.handlers["openbitfun.invoke"] = data => {
+    const call = data as { action: string; request?: { reuseBlank?: typeof requests[number] } };
+    if (call.action === "create_session" && call.request?.reuseBlank) {
+      requests.push(call.request.reuseBlank);
+      if (requests.length === 2) {
+        return { ok: true, value: { sessionId: "session-new", sessionName: "New session", agentType: "Standard", reused: true } };
+      }
+    }
+    return invoke(data);
+  };
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  const plus = async () => {
+    await app.hover("id:sidebar-workspace-row-workspace-1");
+    await app.press("sidebar-new-session-workspace-1");
+  };
+  await plus();
+  await app.waitFor("How can I help today?");
+  const start = backend.calls.length;
+  await plus();
+  await app.waitUntil(() => backend.calls.slice(start).some(call =>
+    call.action === "get_session_transcript_view" && (call.request as { session_id?: string }).session_id === "session-new"));
+  expect(requests[1]).toEqual({ preferredSessionId: "session-new", excludedSessionIds: [] });
+
+  await app.type("composer", "Keep this draft");
+  await plus();
+  await app.waitFor("id:sidebar-session-session-new-2");
+  expect(requests[2].excludedSessionIds).toContain("session-new");
+  await app.press("id:sidebar-session-session-new");
+  await app.waitUntil(() => composerValue(app) === "Keep this draft");
+});
+
+test("workspace plus in a split pane reuses a session on the selected fleet device", async () => {
+  const backend = createBackend();
+  const invoke = backend.handlers["openbitfun.invoke"];
+  backend.handlers["openbitfun.invoke"] = data => (data as { action?: string }).action === "create_session"
+    ? { ok: true, value: { sessionId: "peer-blank", sessionName: "Peer blank", agentType: "Standard", reused: true } }
+    : invoke(data);
+  const host = fleetObpHost(backend, {
+    fleet: { protocol: 1, cursorState: {}, deviceId: "dev-a" },
+    navigator: { revision: 1, full: true, removedDeviceIds: [], devices: [
+      fleetDeviceRow("dev-a", "Entry", [{ workspaceId: "ws-a", name: "Entry project", rootPath: "/entry",
+        sessions: [fleetSessionRow("dev-a", "ws-a", "s-a", "Entry session")] }], { isClientDevice: true }),
+      fleetDeviceRow("dev-b", "Owner", [{ workspaceId: "ws-b", name: "Peer project", rootPath: "/peer",
+        kind: "remote_ssh", connectionId: "ssh-peer", sessions: [fleetSessionRow("dev-b", "ws-b", "peer-blank", "Peer blank")] }]),
+    ] },
+  });
+  const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, platform: "web", host: { handlers: host.handlers } });
+  await app.press("id:sidebar-session-s-a");
+  await app.type("composer", "Draft on entry");
+  await app.press("id:session-split-toggle");
+  await app.waitFor("id:secondary-session-pane");
+  await app.press("id:sidebar-session-peer-blank");
+  const start = host.fleetCalls.length;
+  await app.hover("id:sidebar-workspace-row-ws-b");
+  await app.press("sidebar-new-session-ws-b");
+  await app.waitUntil(() => host.fleetCalls.slice(start).some(call =>
+    call.command === "get_session_transcript_view" && call.target === "dev-b"));
+  expect(host.fleetCalls.slice(start).find(call => call.command === "create_session")).toMatchObject({
+    target: "dev-b", args: { request: { workspaceId: "ws-b", workspacePath: "/peer",
+      reuseBlank: { preferredSessionId: "peer-blank", excludedSessionIds: [] } } },
+  });
+  expect(host.pageHostCalls).toEqual([]);
+});
+
 test("creating a session on the active workspace reuses cached default mode and skips empty-session open RPCs", async () => {
   const backend = createBackend();
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });

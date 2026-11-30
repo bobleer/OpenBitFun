@@ -5,6 +5,7 @@
 
 import { batch, computed, signal } from "nsh";
 import {
+  type BlankSessionPreference,
   createSession,
   startDialogTurn,
   submitUserMessage,
@@ -39,7 +40,6 @@ import {
   activeSessionKey,
   activeWorkspaceId,
   activeWorkspaceKey,
-  activeWorkspaceRoot,
   agentTypeOf,
   chosenAgentType,
   createClientTurnId,
@@ -842,19 +842,20 @@ export async function createSecondarySession(
   workspaceId?: string | null,
   deviceId?: string | null,
   agentType?: string | null,
+  reuseBlank?: BlankSessionPreference,
 ): Promise<void> {
   const targetWs = workspaceId || secondaryWorkspaceId() || activeWorkspaceId();
   if (!targetWs) return;
-  const targetWsRoot =
-    workspaces().find(item => item.id === targetWs)?.rootPath ||
-    secondaryWorkspaceRoot() ||
-    activeWorkspaceRoot();
   const device = fleetActive() ? (deviceId || secondarySessionDevice() || deviceContext()) : "";
+  const targetWsRoot = fleetActive()
+    ? fleetWorkspaceByKey({ deviceId: device, workspaceId: targetWs })?.rootPath
+    : workspaces().find(item => item.id === targetWs)?.rootPath;
 
   await runStep(async () => {
     const created = await createSession(
       {
         sessionName: tr("nav.newSession"),
+        ...(reuseBlank ? { reuseBlank } : {}),
         agentType: agentType || chosenAgentType(),
         workspaceId: targetWs,
         ...(targetWsRoot ? { workspacePath: targetWsRoot } : {}),
@@ -865,6 +866,10 @@ export async function createSecondarySession(
       await loadSessions({ autoSelect: false });
     }
     if (created?.sessionId) {
+      if (created.reused) {
+        selectSecondarySession(created.sessionId, device, targetWs);
+        return;
+      }
       const createdModel = (created.modelId ?? created.modelName ?? "").trim() || undefined;
       notifySessionCreated({ sessionId: created.sessionId, deviceId: device, modelId: createdModel });
       selectSecondarySession(created.sessionId, device, targetWs, { freshlyCreated: true });

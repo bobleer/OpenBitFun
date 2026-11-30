@@ -2,6 +2,8 @@
 //!
 //! Top-level component that integrates all subsystems and provides a unified interface
 
+mod blank_session;
+
 use super::{
     coordination_store::{BackgroundTaskRegistration, CoordinationStore},
     scheduler::{
@@ -1551,6 +1553,7 @@ pub struct ConversationCoordinator {
     /// cancellation reaches its terminal persistence boundary.
     interrupted_turn_intents: Arc<DashMap<String, InterruptedTurnIntentState>>,
     thread_goal_runtimes: dashmap::DashMap<String, Arc<ThreadGoalRuntime>>,
+    blank_session_operations: crate::agentic::keyed_lock::KeyedAsyncLock,
     thread_goal_operations: crate::agentic::keyed_lock::KeyedAsyncLock,
     terminal_port: OnceLock<Arc<dyn TerminalPort>>,
     remote_exec_port: OnceLock<Arc<dyn RemoteExecPort>>,
@@ -2447,6 +2450,7 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
             manual_compaction_controls: Arc::new(DashMap::new()),
             interrupted_turn_intents: Arc::new(DashMap::new()),
             thread_goal_runtimes: dashmap::DashMap::new(),
+            blank_session_operations: Default::default(),
             thread_goal_operations: crate::agentic::keyed_lock::KeyedAsyncLock::default(),
             terminal_port: OnceLock::new(),
             remote_exec_port: OnceLock::new(),
@@ -14833,6 +14837,40 @@ async fn create_agent_session_from_runtime_request(
     transient: bool,
     map_core_error: fn(OpenBitFunError) -> openbitfun_runtime_ports::PortError,
 ) -> openbitfun_runtime_ports::PortResult<openbitfun_runtime_ports::AgentSessionCreateResult> {
+    if let Some(preference) = request.metadata.get("reuseBlank") {
+        if transient
+            || session_id.is_some()
+            || request.execution_target.is_some()
+            || request.agent_route_key.is_some()
+            || request.project_workspace_path.is_some()
+            || request.model_id.is_some()
+            || request.metadata.len() != 1
+        {
+            return Err(map_core_error(OpenBitFunError::validation(
+                "Blank session reuse requires an ordinary workspace session",
+            )));
+        }
+        let preference = serde_json::from_value(preference.clone()).map_err(|err| {
+            map_core_error(OpenBitFunError::validation(format!(
+                "Invalid blank session preference: {err}"
+            )))
+        })?;
+        return coordinator
+            .open_blank_workspace_session(
+                request.session_name,
+                request.agent_type,
+                SessionConfig {
+                    workspace_id: request.workspace_id,
+                    workspace_path: request.workspace_path,
+                    remote_connection_id: request.remote_connection_id,
+                    remote_ssh_host: request.remote_ssh_host,
+                    ..Default::default()
+                },
+                preference,
+            )
+            .await
+            .map_err(map_core_error);
+    }
     let workspace_path = request.workspace_path.clone().ok_or_else(|| {
         openbitfun_runtime_ports::PortError::new(
             openbitfun_runtime_ports::PortErrorKind::InvalidRequest,

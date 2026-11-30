@@ -38,6 +38,20 @@ function draftsFor(connection: BackendConnection): Map<string | symbol, DraftEnt
   return drafts;
 }
 
+/** Only the controller can protect text and attachments it has not submitted yet. */
+export function sessionsWithDrafts(deviceId: string): string[] {
+  const prefix = `${deviceId}/`;
+  const ids: string[] = [];
+  for (const [key, entry] of draftsFor(backendConnection())) {
+    if (typeof key !== "string" || !key.startsWith(prefix)) continue;
+    const draft = entry.value();
+    if (draft.text || draft.images.length || draft.files.length || draft.references.length) {
+      ids.push(key.slice(prefix.length));
+    }
+  }
+  return ids;
+}
+
 function emptyDraft(): ComposerDraft {
   return { text: "", images: [], files: [], references: [] };
 }

@@ -1331,6 +1331,12 @@ fn merge_ui_owned_session_metadata(
     fields: &[UiSessionMetadataField],
 ) {
     if fields.contains(&UiSessionMetadataField::SessionName) {
+        if current.session_name != incoming.session_name
+            && !fields.contains(&UiSessionMetadataField::TitleMetadata)
+            && openbitfun_services_core::session::naming::is_default_title(current)
+        {
+            openbitfun_services_core::session::naming::clear_default_title(current, true);
+        }
         current.session_name = incoming.session_name.clone();
     }
     if fields.contains(&UiSessionMetadataField::Tags) {

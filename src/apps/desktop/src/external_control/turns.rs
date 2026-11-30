@@ -205,6 +205,7 @@ async fn start(
             app.state::<AppState>().inner(),
             &context,
             CreateSessionRequest {
+                reuse_blank: None,
                 session_id: Some(session_id.clone()),
                 session_name: title,
                 agent_type: "Standard".into(),

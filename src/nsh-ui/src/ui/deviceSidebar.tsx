@@ -375,7 +375,7 @@ function WorkspaceBranch(props: { node: DeviceTreeNode; workspace: TreeWorkspace
   const current = () =>
     activeWorkspaceId() === props.workspace.workspaceId && (!fleetActive() || deviceContext() === props.node.deviceId);
   const newSession = () => {
-    void newSessionHere(props.workspace.workspaceId, props.node.deviceId);
+    void newSessionHere(props.workspace.workspaceId, props.node.deviceId, { reuseBlank: true });
     props.onNavigate?.();
   };
   // Without the fleet layer a workspace other than the selected one reads its

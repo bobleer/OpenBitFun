@@ -337,6 +337,91 @@ async fn agent_submission_create_session_preserves_requested_session_id() {
 }
 
 #[tokio::test]
+async fn workspace_blank_session_reuses_one_concurrent_create_and_respects_exclusions() {
+    let (coordinator, manager) = test_persistent_coordinator();
+    let dir = tempfile::tempdir().unwrap();
+    let workspace =
+        crate::service::workspace::legacy_compat::register_local_fixture_blocking(dir.path());
+    let request = |preference| AgentSessionCreateRequest {
+        session_name: "New session".into(),
+        agent_type: "Standard".into(),
+        workspace_id: Some(workspace.id.clone()),
+        workspace_path: Some(dir.path().display().to_string()),
+        agent_route_key: None,
+        project_workspace_path: None,
+        execution_target: None,
+        remote_connection_id: None,
+        remote_ssh_host: None,
+        model_id: None,
+        metadata: serde_json::Map::from_iter([("reuseBlank".into(), preference)]),
+    };
+    let open = |p| AgentSubmissionPort::create_session(&coordinator, request(p));
+    // A legacy literal title is ambiguous, even if it happens to equal today's label.
+    let mut legacy = request(serde_json::json!({}));
+    legacy.metadata.clear();
+    let literal = AgentSubmissionPort::create_session(&coordinator, legacy)
+        .await
+        .unwrap();
+    let (a, b) = tokio::join!(open(serde_json::json!({})), open(serde_json::json!({})));
+    let (a, b) = (a.unwrap(), b.unwrap());
+    assert_eq!(a.session_id, b.session_id);
+    assert_ne!(a.reused, b.reused);
+    assert_ne!(a.session_id, literal.session_id);
+    let mut different_mode = request(serde_json::json!({"preferredSessionId": a.session_id}));
+    different_mode.agent_type = "Ultimate".into();
+    assert!(
+        !AgentSubmissionPort::create_session(&coordinator, different_mode)
+            .await
+            .unwrap()
+            .reused
+    );
+    let other = open(serde_json::json!({"excludedSessionIds": [a.session_id]}))
+        .await
+        .unwrap();
+    assert!(!other.reused);
+    let preferred = serde_json::json!({"preferredSessionId": a.session_id});
+    assert_eq!(
+        open(preferred.clone()).await.unwrap().session_id,
+        a.session_id
+    );
+
+    let storage = coordinator
+        .session_storage_for_reference(Some(&workspace.id), "", None, None)
+        .await
+        .unwrap();
+    manager
+        .update_session_metadata(&storage, &a.session_id, |m| {
+            m.session_name = "My plan".into()
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        open(preferred.clone()).await.unwrap().session_id,
+        other.session_id
+    );
+    manager
+        .update_session_metadata(&storage, &other.session_id, |m| {
+            m.last_submitted_agent_type = Some("Standard".into())
+        })
+        .await
+        .unwrap();
+    let fresh = open(preferred).await.unwrap();
+    assert!(!fresh.reused);
+    manager
+        .update_session_metadata(&storage, &fresh.session_id, |m| {
+            m.status = SessionStatus::Archived
+        })
+        .await
+        .unwrap();
+    assert!(
+        !open(serde_json::json!({"preferredSessionId": fresh.session_id}))
+            .await
+            .unwrap()
+            .reused
+    );
+}
+
+#[tokio::test]
 async fn runtime_default_title_is_shared_and_explicit_remote_titles_stay_literal() {
     let (coordinator, session_manager) = test_persistent_coordinator();
     let workspace_path = std::env::temp_dir().join(format!(

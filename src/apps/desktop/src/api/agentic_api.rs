@@ -115,6 +115,7 @@ pub(crate) fn desktop_session_scope(
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateSessionRequest {
+    pub reuse_blank: Option<openbitfun_runtime_ports::BlankSessionPreference>,
     pub session_id: Option<String>,
     pub session_name: String,
     pub agent_type: String,
@@ -1688,6 +1689,19 @@ pub(crate) async fn create_desktop_session(
     fn norm_conn(s: Option<String>) -> Option<String> {
         s.map(|x| x.trim().to_string()).filter(|x| !x.is_empty())
     }
+    if request.reuse_blank.is_some()
+        && (request.session_id.is_some()
+            || request.request_id.is_some()
+            || request.session_kind.unwrap_or_default() != SessionKind::Standard
+            || request.execution_target.is_some()
+            || request.project_workspace_path.is_some()
+            || request.relationship.is_some()
+            || request.deep_review_run_manifest.is_some()
+            || request.review_target_evidence.is_some()
+            || request.config.is_some())
+    {
+        return Err("Blank session reuse requires an ordinary workspace session".into());
+    }
     sanitize_create_session_review_metadata(&mut request);
     let remote_conn = norm_conn(request.remote_connection_id.clone()).or_else(|| {
         request
@@ -2082,6 +2096,21 @@ pub(crate) async fn create_desktop_session(
         });
 
     let execution_workspace_path = request.workspace_path.clone();
+    if let Some(preference) = request.reuse_blank {
+        let result = coordinator
+            .open_blank_workspace_session(
+                request.session_name,
+                request.agent_type,
+                config,
+                preference,
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+        if !result.reused {
+            crate::fleet::refresh_local_now().await;
+        }
+        return Ok(result);
+    }
     let worktree_recovery_path = execution_workspace_path.clone();
     let create_result = if matches!(session_kind, SessionKind::Subagent) {
         coordinator
@@ -5148,6 +5177,7 @@ mod tests {
 
     fn idempotent_create_request() -> CreateSessionRequest {
         CreateSessionRequest {
+            reuse_blank: None,
             session_id: Some("review_child_request-1".to_string()),
             session_name: "Review fixes".to_string(),
             agent_type: "CodeReview".to_string(),
