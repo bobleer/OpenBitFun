@@ -2435,6 +2435,39 @@ test("per-turn snapshot file changes start collapsed, expand on click, and open 
   expect(app.texts()).toContain("-5");
   expect(app.shows("turn-change-file-turn-2-agentEvents.ts")).toBe(false);
 
+  // Desktop review bar and review button stay compact with uniform inset around the button
+  // and align pixel-for-pixel with the composer column even when TurnJumpRail is visible.
+  await app.waitFor("turn-jump-rail");
+  const desktopCard = app.layout("turn-changes-card-turn-2")!;
+  const desktopReviewBtn = app.layout("turn-changes-review-turn-2")!;
+  const desktopComposer = app.layout("id:chat-composer-surface")!;
+  expect(desktopCard.x).toBe(desktopComposer.x);
+  expect(desktopCard.width).toBe(desktopComposer.width);
+  expect(desktopCard.height).toBeLessThanOrEqual(40);
+  expect(desktopReviewBtn.height).toBeLessThanOrEqual(26);
+  const desktopTopInset = desktopReviewBtn.y - desktopCard.y;
+  const desktopBottomInset = desktopCard.y + desktopCard.height - (desktopReviewBtn.y + desktopReviewBtn.height);
+  const desktopRightInset = desktopCard.x + desktopCard.width - (desktopReviewBtn.x + desktopReviewBtn.width);
+  expect(Math.abs(desktopTopInset - desktopRightInset)).toBeLessThanOrEqual(1);
+  expect(Math.abs(desktopBottomInset - desktopRightInset)).toBeLessThanOrEqual(1);
+
+  // Turn footer buttons stay compact (24px) with tight horizontal spacing.
+  const desktopCopy = app.layout("copy-answer-turn-2")!;
+  const desktopFork = app.layout("fork-turn-turn-2")!;
+  expect(desktopCopy.width).toBe(24);
+  expect(desktopCopy.height).toBe(24);
+  expect(desktopFork.width).toBe(24);
+  expect(desktopFork.x - (desktopCopy.x + desktopCopy.width)).toBeLessThanOrEqual(2);
+
+  // Narrow desktop viewport (rail visible, pane narrower than contentWidth + 2 * railPad) stays aligned too.
+  await app.setViewport(820, 900);
+  await app.waitUntil(() => {
+    const card = app.layout("turn-changes-card-turn-2");
+    const composer = app.layout("id:chat-composer-surface");
+    return Boolean(card && composer && card.x === composer.x && card.width === composer.width);
+  });
+  await app.setViewport(1440, 900);
+
   // Clicking header expands per-file rows.
   await app.press("turn-changes-toggle-turn-2");
   await app.waitFor("turn-change-file-turn-2-agentEvents.ts");
@@ -2449,6 +2482,28 @@ test("per-turn snapshot file changes start collapsed, expand on click, and open 
     filePath: "/repo/src/nsh-ui/src/agentEvents.ts",
     operationId: "op-1",
   });
+
+  // Compact layout keeps the same balanced review bar/button proportions, column alignment, and tight footer spacing (touch area via hitSlop).
+  const compactApp = await open("../App.tsx", {
+    width: 640,
+    height: 820,
+    platform: "macos" as const,
+    host: { handlers: backend.handlers },
+  });
+  await openSession(compactApp, "NSH skeleton");
+  await compactApp.waitFor("turn-changes-card-turn-2");
+  const compactCard = compactApp.layout("turn-changes-card-turn-2")!;
+  const compactReviewBtn = compactApp.layout("turn-changes-review-turn-2")!;
+  const compactComposer = compactApp.layout("id:chat-composer-surface")!;
+  expect(compactCard.x).toBe(compactComposer.x);
+  expect(compactCard.width).toBe(compactComposer.width);
+  expect(compactCard.height).toBeLessThanOrEqual(40);
+  expect(compactReviewBtn.height).toBeLessThanOrEqual(26);
+  const compactCopy = compactApp.layout("copy-answer-turn-2")!;
+  const compactFork = compactApp.layout("fork-turn-turn-2")!;
+  expect(compactCopy.width).toBe(24);
+  expect(compactCopy.height).toBe(24);
+  expect(compactFork.x - (compactCopy.x + compactCopy.width)).toBeLessThanOrEqual(2);
 });
 
 test("welcome page with no active session hides the disabled composer dock until a session opens", async () => {
