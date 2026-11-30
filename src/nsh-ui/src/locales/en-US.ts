@@ -2171,6 +2171,7 @@ export const enUSMessages = {
   "settings.mcp.oauthStartedFor": "Started authorization for {{server}}",
   "settings.mcp.oauthFinishedFor": "{{server}} is authorized",
   "settings.mcp.oauthFailedFor": "Authorization failed for {{server}}",
+  "settings.mcp.oauthRegistrationUnavailable": "This service does not support automatic OAuth client registration. Use a manual token or configure a registered OAuth client.",
   "settings.mcp.oauthTimedOutFor": "Authorization timed out for {{server}}",
   "settings.mcp.oauthCancelledFor": "Cancelled authorization for {{server}}",
   "settings.mcp.oauthAddressCopied": "Copied the authorization address",

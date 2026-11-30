@@ -2168,6 +2168,7 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "settings.mcp.oauthStartedFor": "已为 {{server}} 发起授权",
   "settings.mcp.oauthFinishedFor": "{{server}} 已授权",
   "settings.mcp.oauthFailedFor": "{{server}} 授权失败",
+  "settings.mcp.oauthRegistrationUnavailable": "此服务不支持自动注册 OAuth 客户端。请使用手动令牌，或配置已注册的 OAuth 客户端。",
   "settings.mcp.oauthTimedOutFor": "{{server}} 授权超时",
   "settings.mcp.oauthCancelledFor": "已取消对 {{server}} 的授权",
   "settings.mcp.oauthAddressCopied": "已复制授权地址",

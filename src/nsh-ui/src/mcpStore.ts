@@ -170,6 +170,14 @@ function stopOAuthPolling(): void {
   oauthTimer = null;
 }
 
+function mcpOAuthErrorNotice(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  if (/dynamic registration failed|registration failed/i.test(message)) {
+    return tr("settings.mcp.oauthRegistrationUnavailable");
+  }
+  return message;
+}
+
 /** What each status means in words, the way the desktop labels it. */
 export function mcpOAuthStatusLabel(session: McpOAuthSession | null): string {
   if (!session) return tr("settings.mcp.oauthNotStarted");
@@ -195,7 +203,7 @@ function readOAuthSession(raw: unknown): McpOAuthSession | null {
     status,
     authorizationUrl: typeof entry.authorizationUrl === "string" ? entry.authorizationUrl : undefined,
     redirectUri: typeof entry.redirectUri === "string" ? entry.redirectUri : undefined,
-    message: typeof entry.message === "string" ? entry.message : undefined,
+    message: typeof entry.message === "string" ? mcpOAuthErrorNotice(entry.message) : undefined,
   };
 }
 
@@ -209,7 +217,7 @@ async function readOAuthOnce(serverId: string, observing: boolean): Promise<void
   } catch (error) {
     if (!current()) return;
     stopOAuthPolling();
-    mcpOAuthNotice.set(error instanceof Error ? error.message : String(error));
+    mcpOAuthNotice.set(mcpOAuthErrorNotice(error));
     return;
   }
   if (!current()) return;
@@ -320,7 +328,7 @@ export async function startMcpRemoteOAuth(): Promise<void> {
     if (!session?.message) mcpOAuthNotice.set(tr("settings.mcp.oauthStartedFor", { server: serverId }));
     startOAuthPolling(serverId);
   } catch (error) {
-    if (current()) mcpOAuthNotice.set(error instanceof Error ? error.message : String(error));
+    if (current()) mcpOAuthNotice.set(mcpOAuthErrorNotice(error));
   } finally {
     if (scope.current()) mcpOAuthBusy.set(false);
   }
@@ -344,7 +352,7 @@ export async function cancelMcpRemoteOAuth(options: { close?: boolean } = {}): P
     }
   } catch (error) {
     if (!scope.current()) return;
-    mcpOAuthNotice.set(error instanceof Error ? error.message : String(error));
+    mcpOAuthNotice.set(mcpOAuthErrorNotice(error));
     startOAuthPolling(serverId);
   } finally {
     if (scope.current()) mcpOAuthBusy.set(false);
@@ -388,7 +396,7 @@ export async function saveMcpRemoteAuth(): Promise<void> {
     await refreshMcpServers();
   } catch (error) {
     if (!scope.current()) return;
-    mcpOAuthNotice.set(error instanceof Error ? error.message : String(error));
+    mcpOAuthNotice.set(mcpOAuthErrorNotice(error));
     if (mcpOAuthPending()) startOAuthPolling(serverId);
   } finally {
     if (scope.current()) mcpOAuthBusy.set(false);
@@ -411,7 +419,7 @@ export async function clearMcpRemoteAuth(): Promise<void> {
     await refreshMcpServers();
   } catch (error) {
     if (!scope.current()) return;
-    mcpOAuthNotice.set(error instanceof Error ? error.message : String(error));
+    mcpOAuthNotice.set(mcpOAuthErrorNotice(error));
     if (mcpOAuthPending()) startOAuthPolling(serverId);
   } finally {
     if (scope.current()) mcpOAuthBusy.set(false);
@@ -741,7 +749,7 @@ async function lifecycle(id: string, action: "start" | "stop" | "restart"): Prom
 
 // Lifecycle failures from older and current hosts carry an error string.
 function isRemoteAuthError(message: string): boolean {
-  return /\b(?:unauthorized|forbidden|(?:auth|authorization|authentication) required|authentication failed|www-authenticate|(?:invalid|expired) token|(?:token|session) expired|token refresh failed)\b/i.test(message)
+  return /\b(?:unauthorized|forbidden|(?:auth|authorization|authentication) required|authentication failed|www-authenticate|(?:invalid|expired) token|(?:invalid_token|insufficient_scope)|insufficient scope|(?:token|session) expired|token refresh failed)\b/i.test(message)
     || /\b(?:https?(?: status)?|status(?: code)?)[\s:]+(?:401|403)\b/i.test(message);
 }
 

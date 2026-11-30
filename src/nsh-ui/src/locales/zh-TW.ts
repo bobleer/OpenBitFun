@@ -2168,6 +2168,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "settings.mcp.oauthStartedFor": "已為 {{server}} 發起授權",
   "settings.mcp.oauthFinishedFor": "{{server}} 已授權",
   "settings.mcp.oauthFailedFor": "{{server}} 授權失敗",
+  "settings.mcp.oauthRegistrationUnavailable": "此服務不支援自動註冊 OAuth 用戶端。請使用手動權杖，或設定已註冊的 OAuth 用戶端。",
   "settings.mcp.oauthTimedOutFor": "{{server}} 授權逾時",
   "settings.mcp.oauthCancelledFor": "已取消對 {{server}} 的授權",
   "settings.mcp.oauthAddressCopied": "已複製授權網址",
