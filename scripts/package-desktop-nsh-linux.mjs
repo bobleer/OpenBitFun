@@ -99,5 +99,5 @@ rmSync(archive, { force: true });
 run("tar", ["-czf", archive, "-C", join(outDir, "linux"), appName]);
 console.log(`packaged ${app}\narchive ${archive}`);
 if (!options.skipBuild) {
-  runDesktopTargetGc({ profile: options.profileDir, target: options.target });
+  runDesktopTargetGc({ profile: options.profileDir, target: options.target, productEnv });
 }

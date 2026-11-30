@@ -141,5 +141,5 @@ if (options.updaterArchive) {
 }
 
 if (!options.skipBuild) {
-  runDesktopTargetGc({ profile: options.profileDir, target: options.target });
+  runDesktopTargetGc({ profile: options.profileDir, target: options.target, productEnv });
 }

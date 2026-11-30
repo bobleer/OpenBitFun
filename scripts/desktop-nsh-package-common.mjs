@@ -51,6 +51,7 @@ import {
   readNshVersion,
   resolveNshEnvironment,
 } from "./build-desktop-web-ui.mjs";
+import { buildWithCargoInventory } from "./cargo-build-inventory.mjs";
 import { runGcBestEffort } from "./cargo-target-gc.mjs";
 import { ensureFlashgrepBinary, flashgrepBinaryName } from "./prepare-flashgrep-resource.mjs";
 import { syncVendorAssets } from "./sync-nsh-vendor-assets.mjs";
@@ -227,11 +228,11 @@ export function shouldParallelizeCargo({
  * Best-effort Cargo target GC after local (non-CI) dev/package runs, covering
  * both root `target/` and the isolated `target/desktop-nsh-runner/`.
  */
-export function runDesktopTargetGc({ profile, target = null, env = process.env } = {}) {
+export function runDesktopTargetGc({ profile, target = null, env = process.env, productEnv = {} } = {}) {
   if (env.CI) return;
   const enabled = !["0", "false", "no"].includes(String(env.OPENBITFUN_TARGET_GC ?? "1").toLowerCase());
   if (!enabled) return;
-  const baseTargetDir = env.CARGO_TARGET_DIR ? resolve(root, env.CARGO_TARGET_DIR) : join(root, "target");
+  const baseTargetDir = resolve(root, productEnv.CARGO_TARGET_DIR ?? env.CARGO_TARGET_DIR ?? "target");
   runGcBestEffort({ rootDir: root, targetDir: baseTargetDir, profile, triple: target });
   runGcBestEffort({ rootDir: root, targetDir: runnerTargetDir(env), profile, triple: target });
 }
@@ -418,6 +419,16 @@ export function backendCargoArgs({ profile, target }) {
   return ["build", "-p", "openbitfun-desktop", "--lib", ...profileArgs, ...targetArgs];
 }
 
+export function buildDesktopCargo({ runner = false, profile, target, env = process.env }) {
+  const profileDir = profile === "dev" ? "debug" : profile;
+  const outEnv = runner ? { ...env, CARGO_TARGET_DIR: runnerTargetDir(env) } : env;
+  const args = runner ? runnerCargoArgs({ profile, target, env }) : backendCargoArgs({ profile, target });
+  return buildWithCargoInventory(args, {
+    cwd: root, env, profileDir: cargoOutDir({ profileDir, target }, outEnv),
+    rootPackage: runner ? "openbitfun-nsh-native" : "openbitfun-desktop",
+  });
+}
+
 /**
  * Builds the UI bundle, the web bundle, the backend library, the runner and
  * the DeepSeek Harness profile. Independent steps run in parallel: UI/JS/network
@@ -431,7 +442,7 @@ export async function buildAll({ profile, target, nshOut, webOut, productEnv = {
   const startedAt = performance.now();
 
   const buildRunner = async () => {
-    await runAsync("cargo", runnerCargoArgs({ profile, target }));
+    await buildDesktopCargo({ profile, target, runner: true });
     stageRunnerBinary({ profileDir, target });
   };
 
@@ -447,7 +458,7 @@ export async function buildAll({ profile, target, nshOut, webOut, productEnv = {
     runAsync(process.execPath, ["scripts/prepare-flashgrep-resource.mjs", ...(target ? ["--target", target] : [])]),
   ];
 
-  const backendTask = runAsync("cargo", backendCargoArgs({ profile, target }), {
+  const backendTask = buildDesktopCargo({ profile, target,
     env: backendEnv(productEnv),
   });
 
