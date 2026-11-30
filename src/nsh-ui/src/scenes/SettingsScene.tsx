@@ -3053,7 +3053,7 @@ function ApprovalSection() {
         notice={approvalNotice()}
         onDismissNotice={() => approvalNotice.set("")}
       >
-        <ConfigRow label={tr("settings.polish.assessedBy")}>
+        <ConfigRow label={tr("settings.permissions.approvalModelType")}>
           <SegmentedTabs
             size="sm"
             value={kind()}
@@ -3073,34 +3073,34 @@ function ApprovalSection() {
           />
         </ConfigRow>
         <If when={kind() === "chat"}>
-          <View style={{ position: "relative" }}>
-            <View style={{ paddingHorizontal: SETTINGS_ROW_INSET, paddingTop: 10, paddingBottom: 6 }}>
-              <Text style={textStyle("caption")}>
-                {approvalModels().length === 0
-                  ? tr("settings.permissions.noApprovalModels")
-                  : tr("settings.permissions.chatApprovalHint")}
-              </Text>
-            </View>
-            <Each of={approvalModels()} key={option => option.value}>
-              {(option, index) => (
-                <ChoiceRow
-                  label={option().label}
-                  detail={option().hint}
-                  selected={approvalSettings()?.chatModelId === option().value}
-                  first={index() === 0}
-                  disabled={Boolean(option().disabled)}
-                  accessibilityLabel={`approval-model-${option().value}`}
-                  onPress={() => void saveApproval({ chatModelId: option().value })}
-                />
-              )}
-            </Each>
-            <RowSeparator edge="bottom" />
-          </View>
+          <ConfigRow
+            label={tr("settings.permissions.chatModelForApproval")}
+            description={approvalModels().length === 0 ? tr("settings.permissions.noApprovalModels") : undefined}
+          >
+            <SelectDropdown
+              size="sm"
+              value={approvalSettings()?.chatModelId}
+              options={approvalModels().map(option => ({
+                value: option.value,
+                label: option.label,
+                description: option.hint,
+                disabled: option.disabled,
+                accessibilityLabel: `approval-model-${option.value}`,
+              }))}
+              placeholder={tr("settings.defaultModels.choose")}
+              searchable={approvalModels().length > 8}
+              accessibilityLabel="approval-chat-model"
+              disabled={!approvalSettings() || approvalModels().length === 0}
+              minWidth={140}
+              maxWidth={settingsCompact() ? undefined : 300}
+              align="end"
+              onChange={value => void saveApproval({ chatModelId: value })}
+            />
+          </ConfigRow>
         </If>
         <If when={kind() === "decision"}>
           <ConfigRow
-            label={tr("settings.permissions.decisionModel")}
-            description={tr("settings.permissions.decisionModelHint")}
+            label={tr("settings.permissions.decisionModelForApproval")}
           >
             <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, flex: 1, minWidth: 0 }}>
               <InputBox

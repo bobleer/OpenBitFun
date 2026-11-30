@@ -1660,8 +1660,8 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "settings.permissions.autoTitle": "自动审批配置",
   "settings.permissions.autoHint": "在上方选择「智能审批」后生效，用于配置自动评估方式。",
   "settings.permissions.chatModel": "对话模型",
-  "settings.permissions.decisionModel": "专用决策模型",
-  "settings.permissions.decisionModelHint": "使用托管决策模型而非普通对话模型来评估工具风险。",
+  "settings.permissions.decisionModel": "决策模型",
+  "settings.permissions.decisionModelForApproval": "用于审批的决策模型",
   "settings.permissions.timeout": "审批超时",
   "settings.permissions.seconds": "秒",
   "settings.permissions.whenUnsure": "无法判断时",
@@ -2049,8 +2049,9 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "settings.permissions.composerSwitchOn": "输入框模式切换已开启",
   "settings.permissions.composerSwitchOff": "输入框模式切换已关闭",
   "settings.permissions.composerSwitchHint": "在桌面端输入框工具栏中显示权限模式选择器。",
+  "settings.permissions.unavailableModel": "模型不可用（{{model}}）",
   "settings.permissions.noApprovalModels": "未获取到模型列表，自动审批将使用默认轻量模型。",
-  "settings.permissions.chatApprovalHint": "当规则未明确决定时，负责评估权限请求的对话模型。",
+  "settings.permissions.chatModelForApproval": "用于审批的对话模型",
   "settings.permissions.decisionModelNamePlaceholder": "模型名称",
   "settings.permissions.decisionEndpointPlaceholder": "服务地址",
   "settings.permissions.keyConfiguredReplace": "已配置密钥 · 输入以替换",
@@ -3044,7 +3045,7 @@ export const zhCNMessages: Record<MessageKey, string> = {
   // end shell (round 4)
   // Work polish (round 5) — settings
   "settings.polish.globalRules": "全局规则",
-  "settings.polish.assessedBy": "评估方式",
+  "settings.permissions.approvalModelType": "审批模型类型",
   "settings.polish.decisionKey": "决策模型密钥",
   // end work polish (round 5) — settings
   // Studio polish (round 5) — agents/skills

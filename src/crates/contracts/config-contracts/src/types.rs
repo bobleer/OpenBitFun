@@ -1057,6 +1057,25 @@ pub struct DefaultModelsConfig {
     pub speech_recognition: Option<String>,
 }
 
+impl DefaultModelsConfig {
+    /// Shares role fallback semantics between runtime selection and settings projections.
+    pub(crate) fn resolve_model_selection_with(
+        &self,
+        model_ref: &str,
+        resolve: impl Fn(&str) -> Option<String>,
+    ) -> Option<String> {
+        match model_ref {
+            "primary" => self.primary.as_deref().and_then(|value| resolve(value)),
+            "fast" => self
+                .fast
+                .as_deref()
+                .and_then(|value| resolve(value))
+                .or_else(|| self.primary.as_deref().and_then(|value| resolve(value))),
+            _ => resolve(model_ref),
+        }
+    }
+}
+
 /// Per-service generation parameters. They act as `generate_image` tool defaults
 /// and can be overridden per call.
 ///
@@ -1848,25 +1867,8 @@ impl AIConfig {
     /// the target model to be enabled — disabled models are treated as if they did
     /// not exist.
     pub fn resolve_model_selection(&self, model_ref: &str) -> Option<String> {
-        match model_ref {
-            "primary" => self
-                .default_models
-                .primary
-                .as_deref()
-                .and_then(|value| self.resolve_model_reference(value)),
-            "fast" => self
-                .default_models
-                .fast
-                .as_deref()
-                .and_then(|value| self.resolve_model_reference(value))
-                .or_else(|| {
-                    self.default_models
-                        .primary
-                        .as_deref()
-                        .and_then(|value| self.resolve_model_reference(value))
-                }),
-            _ => self.resolve_model_reference(model_ref),
-        }
+        self.default_models
+            .resolve_model_selection_with(model_ref, |id| self.resolve_model_reference(id))
     }
 }
 

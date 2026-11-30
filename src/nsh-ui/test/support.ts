@@ -1916,10 +1916,13 @@ export function createBackend(options: BackendOptions = {}): Backend {
         const defaults = (readLive("ai.default_models") ?? {}) as Record<string, unknown>;
         const approvalModels: Array<Record<string, unknown>> = [];
         for (const role of ["fast", "primary"]) {
-          const stored = typeof defaults[role] === "string" ? String(defaults[role]) : "";
+          const stored = String(defaults[role] || (role === "fast" ? defaults.primary : "") || "");
           if (!stored) continue;
-          const match = configured.find(entry => entry.id === stored);
-          approvalModels.push({ value: role, role, modelId: stored, modelName: match?.name ?? null, available: Boolean(match) });
+          const active = (id: string) => models.some(entry => entry.id === id && entry.enabled !== false);
+          const resolved = active(stored) ? stored : role === "fast" && active(String(defaults.primary || ""))
+            ? String(defaults.primary) : "";
+          const match = configured.find(entry => entry.id === resolved);
+          approvalModels.push({ value: role, role, modelId: resolved || stored, modelName: match?.name ?? null, available: Boolean(match) });
         }
         for (const model of configured) {
           approvalModels.push({ value: model.id, modelId: model.id, modelName: model.name, available: true });
