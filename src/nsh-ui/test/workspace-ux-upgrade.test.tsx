@@ -40,9 +40,8 @@ test("dual 2-session split view streams concurrently, coexists with right AuxPan
   await openSession(app, "NSH skeleton");
   await app.waitFor("Port the session list.");
 
-  // Open split view from `...` menu: Pane 0 + Pane 1 display two distinct sessions simultaneously.
-  await app.press("thread-actions-trigger");
-  await app.press("session-split-open");
+  // Open two sessions side by side from the header.
+  await app.press("id:session-header >> id:session-split-toggle");
   await app.waitFor("id:primary-session-pane");
   await app.waitFor("id:secondary-session-pane");
   await app.waitFor("Port the terminal.");
@@ -95,8 +94,8 @@ test("dual 2-session split view streams concurrently, coexists with right AuxPan
   await app.press("aux-dock-toggle");
   await app.waitFor("aux-split-handle-right");
 
-  // Close Pane 1 -> returns to single-pane mode and releases Pane 1 content.
-  await app.press("session-pane-close-1");
+  // Press the same header control to return to a single session.
+  await app.press("id:session-header >> id:session-split-toggle");
   await app.waitFor("id:secondary-session-pane", { state: "gone" });
   expect(app.texts()).not.toContain("Secondary live stream OK");
   await app.press("aux-tab-git");
@@ -434,8 +433,10 @@ test("split view keeps TurnJumpRail in both Primary and Secondary panes with uni
   expect(app.shows("turn-jump-rail")).toBe(true);
   expect(app.shows("secondary-turn-jump-rail")).toBe(true);
   expect(app.shows("id:secondary-session-header")).toBe(true);
-  expect(app.shows("id:session-header >> id:session-tools-toggle")).toBe(true);
-  expect(app.shows("id:secondary-session-header >> id:session-tools-toggle")).toBe(false);
+  for (const control of ["session-tools-toggle", "session-split-toggle"]) {
+    expect(app.shows(`id:session-header >> id:${control}`)).toBe(true);
+    expect(app.shows(`id:secondary-session-header >> id:${control}`)).toBe(false);
+  }
   expect(app.shows("secondary-thread-actions-trigger")).toBe(true);
   expect(app.shows("session-pane-close-1")).toBe(true);
   expect(app.shows("secondary-composer-plus")).toBe(true);

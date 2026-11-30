@@ -117,6 +117,7 @@ test("a phone shows a 48 back header with the title over the device", async () =
   expect(app.shows("label:session-back")).toBe(true);
   expect(app.shows("id:session-header >> text:linux-box")).toBe(true);
   expect(app.shows("id:session-tools-toggle")).toBe(false);
+  expect(app.shows("id:session-split-toggle")).toBe(false);
   expect(app.shows("label:session-breadcrumb-workspace")).toBe(false);
 });
 
