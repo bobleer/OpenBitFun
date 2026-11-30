@@ -114,6 +114,11 @@ export function PromptReferenceEditor(props: {
 }) {
   let ref: RichEditorRef | undefined;
   let composition = false;
+  const resetComposition = () => {
+    if (!composition) return;
+    composition = false;
+    props.onComposition?.(false);
+  };
   const submitKeys = new RichEditorPlugin("composer-enter").captureKeys(["Enter"], () => {
     if (props.disabled || composition || editor.composing) return;
     emitChange();
@@ -244,6 +249,10 @@ export function PromptReferenceEditor(props: {
         files: paste.files.map(file => new File([file.data], file.name, { type: file.mime })),
       }) : undefined}
       onFocus={props.onFocus}
+      onBlur={() => {
+        resetComposition();
+        props.onBlur?.();
+      }}
       onCompositionChange={event => {
         composition = event.composing;
         props.onComposition?.(composition);

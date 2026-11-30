@@ -10226,13 +10226,21 @@ function SettingsNavigationPanel(props: { compact?: boolean }) {
     return keymap.bind({ up: move, down: move, home: move, end: move, escape: clear },
       { when: "always", overFocused: true });
   });
+  cleanup(() => {
+    focused.set(false);
+    composing.set(false);
+  });
 
   return (
     <View style={{ flex: 1, minHeight: 0, minWidth: 0, gap: metrics.gap, paddingTop: inset() }}>
       <View style={{ flexShrink: 0, paddingHorizontal: inset() }}>
         <SearchInput value={settingsSearchQuery()} onChange={edit} onSubmit={submit} onClear={clear}
           inputRef={node => { input = node; }}
-          onFocus={() => focused.set(true)} onBlur={() => focused.set(false)}
+          onFocus={() => focused.set(true)}
+          onBlur={() => {
+            focused.set(false);
+            composing.set(false);
+          }}
           onCompositionChange={value => composing.set(value)}
           accessibilityExpanded={searchMode()} accessibilityActiveDescendant={activeNode()}
           placeholder={tr("settings.search.placeholder")} size={props.compact ? "lg" : "sm"}
