@@ -48,11 +48,8 @@ import {
   writeWebBundleManifest,
 } from "./desktop-nsh-package-common.mjs";
 import {
-  assembleWindowsInstaller,
-  buildInstallerMetadata,
-  installerStubCargoArgs,
-  installerStubPath,
-  windowsInstallerFilename,
+  buildWindowsInstaller,
+  findIscc,
 } from "./windows-installer.mjs";
 
 const options = parseArgs();
@@ -109,26 +106,27 @@ if (process.platform === "win32") {
 }
 
 let installer = null;
-if (!options.noInstaller) {
-  const stubEnv = existsSync(icon)
-    ? { ...process.env, OPENBITFUN_INSTALLER_ICON: icon }
-    : process.env;
-  const stub = installerStubPath(cargoOutDir(options));
-  if (!options.skipBuild || !existsSync(stub)) {
-    run("cargo", installerStubCargoArgs(options), { env: stubEnv });
-  }
-  installer = join(outDir, windowsInstallerFilename({ appName, version: pkg.version, arch }));
-  await assembleWindowsInstaller({
-    stubPath: stub,
-    archivePath: archive,
-    outputPath: installer,
-    metadata: buildInstallerMetadata({
+if (!options.noInstaller && process.platform === "win32") {
+  const isccPath = findIscc();
+  if (isccPath) {
+    const result = buildWindowsInstaller({
+      sourceDir: app,
+      outputDir: outDir,
       identity,
       version: pkg.version,
+      arch,
       executable,
-      stripTopDir: appName,
-    }),
-  });
+      iconPath: existsSync(icon) ? icon : undefined,
+      isccPath,
+      run,
+    });
+    installer = result.outputPath;
+  } else {
+    console.warn(
+      "[desktop-package] Inno Setup 6 (ISCC.exe) not found; skipping Windows installer. "
+        + "Install via `winget install JRSoftware.InnoSetup` or set ISCC_PATH.",
+    );
+  }
 }
 
 console.log(
