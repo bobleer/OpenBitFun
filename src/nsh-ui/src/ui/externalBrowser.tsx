@@ -90,12 +90,11 @@ function Row(props: {
       accessibilityLabel={props.accessibilityLabel}
       style={{
         position: "relative",
-        minHeight: layout.touchTarget + space.xs,
+        minHeight: layout.settingsRowMinHeight,
         paddingHorizontal: space.lg,
-        paddingVertical: space.sm,
-        flexDirection: "row",
+        paddingVertical: props.detail || props.detailNode ? space.sm : space.xs,
+        ...configInlineRowStyle,
         flexWrap: "wrap",
-        alignItems: "center",
         columnGap: space.lg,
         rowGap: space.sm,
       }}

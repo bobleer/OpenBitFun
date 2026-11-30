@@ -1228,6 +1228,7 @@ export const layout = {
   conversationWidth: designTokens.metrics.flowChat.transcriptWidth,
   pageWidth: 720,
   settingsWidth: 680,
+  settingsRowMinHeight: space.x5l,
   signInWidth: 360,
   modalConfirmWidth: 400,
   modalFormWidth: 480,

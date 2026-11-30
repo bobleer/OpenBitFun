@@ -113,6 +113,7 @@ import {
   SearchInput,
   SegmentedTabs,
   ToggleSwitch,
+  configRowInset,
 } from "../ui/primitives";
 
 /** Removes a leading YAML frontmatter block (`--- ... ---`) so SKILL.md metadata isn't rendered as a giant heading. */
@@ -386,7 +387,7 @@ function InstalledSkillRow(props: { skill: SkillRecord; first: boolean }) {
         flexDirection: "row",
         alignItems: "center",
         gap: space.sm,
-        paddingRight: space.md,
+        paddingRight: configRowInset(compactLayout()),
         minWidth: 0,
         backgroundColor: isInspected() ? palette().panelHover : "transparent",
         ...paintTransition(MOTION_DURATION.fast),
