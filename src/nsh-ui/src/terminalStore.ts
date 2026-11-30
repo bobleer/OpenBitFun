@@ -237,7 +237,7 @@ export function loadTerminalPreferences(force = false): Promise<void> {
       preferences: {
         defaultShell: typeof default_shell === "string" ? default_shell.trim() : "",
         fontSize: typeof font_size === "number" && font_size >= 8 && font_size <= 72 ? font_size : undefined,
-        fontFamily: typeof font_family === "string" ? font_family.split(",")[0]?.trim().replace(/^(['"])(.*)\1$/, "$2") || undefined : undefined,
+        fontFamily: typeof font_family === "string" ? font_family.trim() || undefined : undefined,
         cursor: cursor_style === "bar" || cursor_style === "underline" ? cursor_style : "block",
         scrollback: typeof scrollback === "number" && Number.isInteger(scrollback) && scrollback >= 0 && scrollback <= 100_000
           ? scrollback : undefined,

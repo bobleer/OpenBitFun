@@ -1,6 +1,6 @@
 import { expect, open, test } from "nsh/test";
 import { createLightTerminalOutput } from "../src/ui/terminalLightColors";
-import { createBackend, openSession, openSessionToolTab } from "./support";
+import { createBackend, openSession, openSessionToolTab, openToolScene } from "./support";
 
 test("the right terminal header leaves room for Windows caption controls", async () => {
   const backend = createBackend();
@@ -55,4 +55,49 @@ test("a new terminal keeps the whole first prompt visible", async () => {
   await checkFirstRow("terminal-1 %");
   await app.press("New shell");
   await checkFirstRow("terminal-2 %");
+});
+
+test("a font change in a fixed pane updates the PTY size and the cursor's wrap column", async () => {
+  const backend = createBackend();
+  const invoke = backend.handlers["openbitfun.invoke"]!;
+  const fontFamily = '"Missing Mono", "Courier New", monospace';
+  let fontSize = 13;
+  backend.handlers["openbitfun.invoke"] = (data: unknown) => {
+    const { action, request } = data as { action: string; request?: { path?: string } };
+    if (action === "get_config" && request?.path === "terminal") {
+      return { ok: true, value: { font_size: fontSize, font_family: fontFamily, scrollback: 1000 } };
+    }
+    return invoke(data);
+  };
+  const app = await open("../App.tsx", {
+    platform: "windows", width: 1200, height: 850, host: { handlers: backend.handlers },
+  });
+  await openToolScene(app, "terminal");
+  await app.waitFor("terminal-1 %");
+  expect(app.spanStyle("terminal-1 %").fontFamily).toBe(fontFamily);
+  const size = (id: string) => backend.calls.findLast(call =>
+    call.action === "terminal_resize" && (call.request as { sessionId: string }).sessionId === id,
+  )?.request as { cols: number; rows: number } | undefined;
+  await app.waitUntil(() => !!size("terminal-1"));
+  const initial = size("terminal-1")!;
+
+  // Opening the next shell reloads the device preferences while the pane stays mounted.
+  fontSize = 26;
+  await app.press("New shell");
+  await app.waitFor("terminal-2 %");
+  await app.waitUntil(() => (size("terminal-2")?.cols ?? initial.cols) < initial.cols);
+  const resized = size("terminal-2")!;
+  expect(resized.rows).toBeLessThan(initial.rows);
+  await app.press("label:terminal-tab-shell 1");
+  await app.waitFor("terminal-1 %");
+  expect(size("terminal-1")).toMatchObject({ cols: resized.cols, rows: resized.rows });
+  // From the rightmost cell, the second character must wrap to row 2.
+  await app.host.send("openbitfun.event", {
+    event: "terminal_event",
+    payload: { type: "Data", payload: { session_id: "terminal-1", data: `\x1b[1;${resized.cols}HAB\x1b[6n` } },
+  });
+  await app.waitUntil(() => backend.calls.some(call => {
+    const input = call.request as { sessionId?: string; data?: string } | null;
+    return call.action === "terminal_write" && input?.sessionId === "terminal-1" && input.data === "\x1b[2;2R";
+  }));
 });
