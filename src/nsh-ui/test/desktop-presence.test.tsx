@@ -583,10 +583,10 @@ test("the pet displays at most two session bubbles at once, scrolls to reveal mo
 
   // Marking the scrolled-to bottom unread bubble as read sends mark_session_seen, clamps scroll, and keeps the rest visible.
   await app.rightClick("id:pet-bubble-s-unread-4");
-  const unreadMenuLabels = (app.menu() ?? []).map(entry => entry.label);
-  expect(unreadMenuLabels).toContain("Open session");
-  expect(unreadMenuLabels).toContain("Mark as read");
-  expect(unreadMenuLabels).toContain("Mark all as read");
+  expect(app.menu()?.map(entry => [entry.label, entry.disabled])).toEqual([
+    ["Mark as read", false],
+    ["Mark all as read", false],
+  ]);
   await app.chooseMenuItem("Mark as read");
   await app.waitUntil(() => !app.shows("id:pet-bubble-s-unread-4"));
   await app.waitUntil(() =>
@@ -622,12 +622,12 @@ test("the pet displays at most two session bubbles at once, scrolls to reveal mo
   expect(opened?.sessionId).toBe("s-run");
   expect(opened?.deviceId).toBe("dev-a");
 
-  // Right-clicking a running bubble does not offer "Mark as read", only "Open session" and "Mark all as read" while unread bubbles exist.
+  // A running session has no unread result of its own, but other bubbles can still be marked read.
   await app.rightClick("id:pet-bubble-s-run");
-  const runningMenuLabels = (app.menu() ?? []).map(entry => entry.label);
-  expect(runningMenuLabels).toContain("Open session");
-  expect(runningMenuLabels).not.toContain("Mark as read");
-  expect(runningMenuLabels).toContain("Mark all as read");
+  expect(app.menu()?.map(entry => [entry.label, entry.disabled])).toEqual([
+    ["Mark as read", true],
+    ["Mark all as read", false],
+  ]);
 
   // Right-clicking an unread bubble offers "Mark as read" and "Mark all as read".
   await app.rightClick("id:pet-bubble-s-unread-1");
@@ -678,9 +678,12 @@ test("the pet displays at most two session bubbles at once, scrolls to reveal mo
     ),
   ).toBe(false);
 
-  // With only a running bubble left, neither the bubble nor the pet offers "Mark all as read".
+  // With only a running bubble left, both bubble menu actions are disabled.
   await app.rightClick("id:pet-bubble-s-run");
-  expect((app.menu() ?? []).map(entry => entry.label)).toEqual(["Open session"]);
+  expect(app.menu()?.map(entry => [entry.label, entry.disabled])).toEqual([
+    ["Mark as read", true],
+    ["Mark all as read", true],
+  ]);
   await app.rightClick("label:pet-show-main");
   expect((app.menu() ?? []).map(entry => entry.label)).not.toContain("Mark all as read");
 

@@ -239,22 +239,18 @@ function PetSessionBubbleCard(props: {
       onPress={openTarget}
       onContextMenu={event => {
         const current = b();
-        const canMarkThis = isPetBubbleUnread(current);
-        const canMarkAll = unreadPetBubbles().length > 0;
         void Menu.popup(
           [
-            { label: tr("pet.bubble.openSession"), onSelect: openTarget },
-            ...(canMarkThis || canMarkAll
-              ? [
-                  { type: "separator" as const },
-                  ...(canMarkThis
-                    ? [{ label: tr("pet.bubble.markRead"), onSelect: () => markPetBubbleRead(current) }]
-                    : []),
-                  ...(canMarkAll
-                    ? [{ label: tr("pet.bubble.markAllRead"), onSelect: () => markAllPetBubblesRead() }]
-                    : []),
-                ]
-              : []),
+            {
+              label: tr("pet.bubble.markRead"),
+              disabled: !isPetBubbleUnread(current),
+              onSelect: () => markPetBubbleRead(current),
+            },
+            {
+              label: tr("pet.bubble.markAllRead"),
+              disabled: unreadPetBubbles().length === 0,
+              onSelect: markAllPetBubblesRead,
+            },
           ],
           isWindows ? undefined : event.pagePosition,
         );
@@ -329,7 +325,7 @@ function PetSessionBubbleCard(props: {
  * are active/unread, mouse-wheel/trackpad scrolling reveals the rest. The pet
  * drags the window, shows the main window on press, and carries its own context menu;
  * each bubble opens its session on press and offers Mark as read / Mark all as read on
- * right-click for unread sessions.
+ * right-click.
  */
 export function PetWindowContent(props: PetWindowContentProps) {
   const bubbles = () => petSessionBubbles();

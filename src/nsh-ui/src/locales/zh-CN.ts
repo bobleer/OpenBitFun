@@ -4637,7 +4637,7 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "cards.emptyTitle": "还没有卡片",
   "cards.emptyBody": "让智能体做一个倒计时、清单或实时数字，它会显示在这里。",
   "cards.settingsEnabled": "桌面卡片",
-  "cards.settingsEnabledBody": "智能体留在桌面上的实时小卡片。关闭后卡片会隐藏，智能体也不再创建；已保存的卡片会保留。",
+  "cards.settingsEnabledBody": "智能体留在桌面上的实时小卡片。关闭后隐藏，已保存的卡片会保留。",
   "pet.hide": "隐藏桌面形象",
   "pet.settings": "桌面形象设置…",
   "pet.delete": "删除",
@@ -4648,9 +4648,8 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "pet.character": "形象",
   "pet.characterBody": "内置形象和从 petdex.dev 导入的角色包。",
   "pet.import": "导入 .zip…",
-  "pet.bubble.openSession": "打开会话",
-  "pet.bubble.markRead": "标记为已读",
-  "pet.bubble.markAllRead": "全部标记为已读",
+  "pet.bubble.markRead": "标记已读",
+  "pet.bubble.markAllRead": "标记全部已读",
   // end wave22-p3 desktop presence
   // wave22-p5
   "goal.menu": "设定目标…",

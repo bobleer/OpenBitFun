@@ -4637,7 +4637,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "cards.emptyTitle": "還沒有卡片",
   "cards.emptyBody": "讓智能體做一個倒數計時、清單或即時數字，它會顯示在這裡。",
   "cards.settingsEnabled": "桌面卡片",
-  "cards.settingsEnabledBody": "智能體留在桌面上的即時小卡片。關閉後卡片會隱藏，智能體也不再建立；已儲存的卡片會保留。",
+  "cards.settingsEnabledBody": "智能體留在桌面上的即時小卡片。關閉後隱藏，已儲存的卡片會保留。",
   "pet.hide": "隱藏桌面形象",
   "pet.settings": "桌面形象設定…",
   "pet.delete": "刪除",
@@ -4648,7 +4648,6 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "pet.character": "形象",
   "pet.characterBody": "內建形象和從 petdex.dev 匯入的角色包。",
   "pet.import": "匯入 .zip…",
-  "pet.bubble.openSession": "開啟工作階段",
   "pet.bubble.markRead": "標記為已讀",
   "pet.bubble.markAllRead": "全部標記為已讀",
   // end wave22-p3 desktop presence
