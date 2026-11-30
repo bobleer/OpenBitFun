@@ -267,7 +267,7 @@ test("background commands show their output, take input and can be interrupted",
   expect(sent.control_background_command?.[0]).toEqual({ execSessionId: 7, action: "interrupt", remote: false });
 });
 
-for (const width of [1440, 375]) {
+for (const width of [1440, 800, 375]) {
   test(`background commands keep the conversation in place at width ${width}`, async () => {
     const backend = createBackend();
     let runningCount = 0;
@@ -297,6 +297,17 @@ for (const width of [1440, 375]) {
       if (count > 0) await app.waitFor(`${button} >> text:${count}`);
       else await app.waitFor(button, { state: "gone" });
       expect(bounds()).toEqual(initial);
+      if (width === 800 && count === 2) {
+        const header = app.layout("id:session-header")!;
+        let right = header.x;
+        for (const selector of [button, "id:session-split-toggle", "id:session-tools-toggle", "thread-actions-trigger"]) {
+          const box = app.layout(selector)!;
+          expect(box.width).toBeGreaterThan(0);
+          expect(box.x).toBeGreaterThanOrEqual(right);
+          right = box.x + box.width;
+        }
+        expect(right).toBeLessThanOrEqual(header.x + header.width);
+      }
     }
   });
 }

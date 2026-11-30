@@ -1768,6 +1768,11 @@ function ThreadMenuTrigger() {
  * Phone: 48, ‹ back, the title 15/600 over the device badge, ⋯.
  */
 function ConversationHeader(props: { paneToRight: () => boolean }) {
+  const toggleSplit = () => {
+    if (splitPaneOpen()) closeSplitPane(1);
+    else openSplitPane();
+  };
+  const splitLabel = () => tr(splitPaneOpen() ? "sessions.splitClose" : "sessions.splitOpen");
   const toolsLabel = () => tr(auxPaneOpen() ? "nav.closeAuxPane" : "nav.openAuxPane");
   return (
     <View>
@@ -1806,6 +1811,17 @@ function ConversationHeader(props: { paneToRight: () => boolean }) {
             actions={
               <>
                 <BackgroundCommandsButton />
+                <If when={Boolean(activeSessionId())}>
+                  <IconButton
+                    icon="columns"
+                    active={splitPaneOpen()}
+                    expanded={splitPaneOpen()}
+                    testID="session-split-toggle"
+                    accessibilityLabel={splitLabel()}
+                    tooltip={splitLabel()}
+                    onPress={toggleSplit}
+                  />
+                </If>
                 <IconButton
                   icon={`panel-${auxPaneSide()}`}
                   active={auxPaneOpen()}
@@ -1923,10 +1939,7 @@ function ConversationHeader(props: { paneToRight: () => boolean }) {
           <ThreadActionsSurface
             placement={threadMenuPlacement()}
             splitOpen={splitPaneOpen()}
-            onToggleSplit={() => {
-              if (splitPaneOpen()) closeSplitPane(1);
-              else openSplitPane();
-            }}
+            onToggleSplit={compactLayout() ? undefined : toggleSplit}
           />
         </Overlay>
       </If>
