@@ -1042,10 +1042,12 @@ test("a long history opens on its newest turns and loads earlier ones on request
   await app.waitFor("Answer 24");
   expect(transcriptCalls[0]).toMatchObject({ session_id: "session-long", limit: 2 });
   // Stage 2 idle backfill pulls earlier turns incrementally via before_turn_index.
+  // Wait for both automatic pages and the idle button before requesting a manual
+  // page; the first request can be observed while backfill is still in flight.
   await app.waitUntil(() =>
-    transcriptCalls.some(call => typeof call.before_turn_index === "number"),
+    transcriptCalls.filter(call => typeof call.before_turn_index === "number").length >= 2
+      && app.enabled("load-earlier-turns"),
   );
-  await app.waitFor("load-earlier-turns");
   const beforeCount = transcriptCalls.filter(call => typeof call.before_turn_index === "number").length;
   await app.press("load-earlier-turns");
   await app.waitUntil(() =>

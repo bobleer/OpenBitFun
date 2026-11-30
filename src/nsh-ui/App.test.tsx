@@ -2367,6 +2367,11 @@ test("settings assigns a model to a product task, in the shape the host reads", 
 
 test("settings exposes the AI execution scalars the host reconciles", async () => {
   const backend = createBackend();
+  const invoke = backend.handlers["openbitfun.invoke"];
+  backend.handlers["openbitfun.invoke"] = data =>
+    (data as { action: string }).action === "list_subagents"
+      ? { ok: true, value: [] }
+      : invoke(data);
   const app = await open("./App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
 
   await app.press("Settings");
@@ -2389,7 +2394,8 @@ test("settings exposes the AI execution scalars the host reconciles", async () =
   await app.press("user-question-timeout-clear");
   expect(backend.settingsWrites).toContainEqual({ path: "ai.user_question_timeout_secs", value: null });
   await app.press("execution-manage-subagents");
-  await app.waitFor("Agents your sessions can use, and the helpers they call.");
+  await app.waitFor("agents-toolbar");
+  expect(app.shows("agents-tab-subagent")).toBe(true);
 });
 
 test("settings reads the permission policy and writes the mode back as the desktop does", async () => {
