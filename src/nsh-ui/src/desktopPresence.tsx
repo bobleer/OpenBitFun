@@ -460,7 +460,10 @@ export function startDesktopPresence(actions: DesktopPresenceActions, options: {
     cardWindows.get(payload.cardId)?.window.focus();
   });
   // An agent changed the pet through OpenBitFun control: read the settings again.
-  const stopApplied = listenEvent<unknown>(CONTROL_APPLIED_EVENT, () => void loadCompanionSettings());
+  const stopApplied = listenEvent<{ capabilityId?: string }>(CONTROL_APPLIED_EVENT, (change, meta) => {
+    if (meta.origin && meta.origin !== device()) return;
+    if (!change?.capabilityId || change.capabilityId === "setting.application.pet") void loadCompanionSettings();
+  });
 
   stopPresence = () => {
     stopFocus();

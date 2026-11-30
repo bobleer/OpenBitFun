@@ -481,11 +481,19 @@ function readDefaultModels(value: unknown): Record<string, string | null> {
   return result;
 }
 
+let defaultModelsTicket = 0;
+
 export async function loadDefaultModels(): Promise<void> {
+  const device = deviceContext();
+  const ticket = ++defaultModelsTicket;
+  const current = () => device === deviceContext() && ticket === defaultModelsTicket;
   try {
-    defaultModels.set(readDefaultModels(await getConfig("ai.default_models", true)));
+    const stored = readDefaultModels(await getConfig("ai.default_models", true));
+    if (!current()) return;
+    defaultModels.set(stored);
   } catch {
     // An older host may not store the section yet; every slot reads as unset.
+    if (!current()) return;
     defaultModels.set({});
   }
   defaultModelsLoaded.set(true);

@@ -1,7 +1,7 @@
 // The OpenBitFunControl presentation surface: the host resolves where an Agent
 // request leads (`destination`), this UI opens that screen and reports back.
 import { expect, open, test } from "nsh/test";
-import { showAllSessions, createBackend } from "./support";
+import { showAllSessions, createBackend, fleetObpHost, fleetDeviceRow } from "./support";
 
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
 
@@ -114,4 +114,68 @@ test("the storage destination opens settings without scanning a non-native contr
   await app.waitFor("Open Storage in the desktop app to manage snapshots on this device.");
   expect(backend.controlReports?.[0]).toMatchObject({ success: true, result: { target: "settings:storage" } });
   expect(backend.actions()).not.toContain("inspect_snapshot_storage");
+});
+
+test("an applied default-model operation refreshes the composer and settings without a second write", async () => {
+  const backend = createBackend();
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await showAllSessions(app, "NSH skeleton");
+  const start = backend.calls.length;
+  await app.host.send("openbitfun.event", {
+    event: "agentic://openbitfun-control-applied",
+    payload: { capabilityId: "setting.ai.models", operationId: "set-default-models" },
+  });
+  await app.waitUntil(() => {
+    const calls = backend.calls.slice(start);
+    return calls.some(call => call.action === "get_ai_model_catalog")
+      && calls.some(call => call.action === "get_config" && (call.request as { path?: string } | null)?.path === "ai.default_models");
+  });
+  const actions = backend.calls.slice(start).map(call => call.action);
+  expect(actions).not.toContain("set_config");
+  expect(actions).not.toContain("report_openbitfun_control_result");
+});
+
+test("a fleet controller refreshes the settings of the selected device only", async () => {
+  const backend = createBackend();
+  const host = fleetObpHost(backend, {
+    fleet: { protocol: 1, cursorState: {}, deviceId: "dev-a" },
+    navigator: {
+      revision: 1, full: true, removedDeviceIds: [], totals: { running: 0, waiting: 0, unread: 0 },
+      devices: [fleetDeviceRow("dev-a", "MacBook", [], { isClientDevice: true }), fleetDeviceRow("dev-b", "Linux", [])],
+    },
+  });
+  const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, host: { handlers: host.handlers } });
+  await app.waitUntil(() => host.calls.some(call => call.command === "fleet_navigator"));
+  const start = backend.calls.length;
+  const event = (origin: string, seq: number, capabilityId: string, optionId: string) => JSON.stringify({
+    jsonrpc: "2.0", method: "event", params: { seq, origin, event: "agentic://openbitfun-control-applied", payload: { capabilityId, optionId } },
+  });
+  await app.host.send("openbitfun.obpFrames", [
+    event("dev-b", 71, "setting.application.terminal", "terminal-font-size"),
+    event("dev-a", 72, "setting.application.input", "send-during-turn"),
+  ]);
+  const paths = () => backend.calls.slice(start).filter(call => call.action === "get_config")
+    .map(call => (call.request as { path: string }).path);
+  await app.waitUntil(() => paths().includes("app.flow_chat.send_during_turn"));
+  expect(paths()).not.toContain("terminal");
+});
+
+test("an applied entry language change repaints a connected surface without acknowledging the transaction", async () => {
+  const backend = createBackend();
+  let language = "en-US";
+  const invoke = backend.handlers["openbitfun.invoke"];
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: {
+    ...backend.handlers,
+    "openbitfun.invoke": (data: unknown) => (data as { action?: string }).action === "i18n_get_current_language"
+      ? { ok: true, value: language, transport: "dev" } : invoke(data),
+  } } });
+  await showAllSessions(app, "NSH skeleton");
+  language = "zh-CN";
+  await app.host.send("openbitfun.event", {
+    event: "agentic://openbitfun-control-applied",
+    payload: { capabilityId: "setting.application.appearance", optionId: "language" },
+  });
+  await app.waitFor("资源库");
+  expect(backend.controlReports?.length ?? 0).toBe(0);
+  expect(backend.settingsWrites.length).toBe(0);
 });

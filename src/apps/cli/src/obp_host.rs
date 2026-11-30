@@ -60,11 +60,11 @@ struct CliObpHost {
 
 static HOST: OnceLock<CliObpHost> = OnceLock::new();
 
-/// Publishes one event to OBP controllers (no-op until the host runs).
-pub(crate) fn publish_event(event: &str, payload: &Value) {
-    if let Some(host) = HOST.get() {
-        host.hub.publish(event, payload.clone());
-    }
+/// Returns whether the running OBP host accepted the event for its controller stream.
+pub(crate) fn publish_event(event: &str, payload: &Value) -> bool {
+    let Some(host) = HOST.get() else { return false };
+    host.hub.publish(event, payload.clone());
+    true
 }
 
 /// Re-checks whether this process should be on Link now (routing started or

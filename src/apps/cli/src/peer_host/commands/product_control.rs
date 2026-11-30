@@ -52,10 +52,11 @@ pub(crate) async fn invoke(_state: &PeerHostState, args: &Value) -> Result<Value
                 .await
         }
         ProductControlAction::Configure => {
-            let result = global_shared_product_control_executor()
+            let mut result = global_shared_product_control_executor()
                 .await?
                 .configure(&request)
                 .await?;
+            crate::remote_control::notify_setting_applied(&request, &mut result);
             Ok(result)
         }
         ProductControlAction::Open => Err(
