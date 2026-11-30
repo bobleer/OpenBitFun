@@ -2452,6 +2452,25 @@ test("settings reads the permission policy and writes the mode back as the deskt
     path: "app.flow_chat.show_permission_mode_control",
     value: false,
   });
+  await app.waitFor("Composer switch off");
+
+  await openSession(app, "NSH skeleton");
+  await app.press("id:session-split-toggle");
+  await app.waitFor("secondary-composer");
+  expect(app.shows("permission-mode-pill")).toBe(false);
+  expect(app.shows("permission-mode-warning")).toBe(false);
+  expect(app.shows("secondary-permission-mode-pill")).toBe(false);
+  expect(app.shows("secondary-permission-mode-warning")).toBe(false);
+
+  // Restoring the selector preserves the effective mode in both panes.
+  await app.press("Settings");
+  await app.press("nav-settings-page-permissions");
+  await app.waitFor("Composer switch off");
+  await app.press("permission-mode-control");
+  await app.waitFor("Composer switch on");
+  await openSession(app, "NSH skeleton");
+  await app.waitFor("permission-mode-warning");
+  await app.waitFor("secondary-permission-mode-warning");
 });
 
 test("the rule editor and automatic approval write the policy document the desktop owns", async () => {

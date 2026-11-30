@@ -2108,6 +2108,8 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "settings.permissions.composerSwitchOn": "输入框模式切换已开启",
   "settings.permissions.composerSwitchOff": "输入框模式切换已关闭",
   "settings.permissions.composerSwitchHint": "在桌面端输入框工具栏中显示权限模式选择器。",
+  "settings.permissions.composerSwitchEnabledNotice": "已开启输入框权限模式切换",
+  "settings.permissions.composerSwitchDisabledNotice": "已关闭输入框权限模式切换",
   "settings.permissions.unavailableModel": "模型不可用（{{model}}）",
   "settings.permissions.noApprovalModels": "未获取到模型列表，自动审批将使用默认轻量模型。",
   "settings.permissions.chatModelForApproval": "用于审批的对话模型",

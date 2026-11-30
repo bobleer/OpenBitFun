@@ -2111,6 +2111,8 @@ export const enUSMessages = {
   "settings.permissions.composerSwitchOn": "Composer switch on",
   "settings.permissions.composerSwitchOff": "Composer switch off",
   "settings.permissions.composerSwitchHint": "Show the permission mode selector in the desktop composer.",
+  "settings.permissions.composerSwitchEnabledNotice": "Permission mode selector enabled in the composer.",
+  "settings.permissions.composerSwitchDisabledNotice": "Permission mode selector disabled in the composer.",
   "settings.permissions.unavailableModel": "Unavailable model ({{model}})",
   "settings.permissions.noApprovalModels": "This device reports no models, so automatic approval keeps the lightweight default.",
   "settings.permissions.chatModelForApproval": "Chat model for approval",
