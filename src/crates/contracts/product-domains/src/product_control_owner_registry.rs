@@ -1406,7 +1406,8 @@ pub fn owner_definitions() -> Vec<ProductControlOwnerDefinition> {
             json!({"type": "object", "properties": {
                 "provider": {"type": "string", "minLength": 1, "maxLength": 64},
                 "endpoint": {"type": "string", "minLength": 1, "maxLength": 1024},
-                "protocol": {"type": "string", "minLength": 1, "maxLength": 64}
+                "authMode": {"type": "string", "enum": ["none", "bearer", "header"]},
+                "authHeaderName": {"type": "string", "minLength": 1, "maxLength": 128}
             }, "required": [], "additionalProperties": false}),
             &[],
             operation_provider("ai-policy-ops", "set-web-search-provider"),
@@ -2456,6 +2457,42 @@ pub fn owner_definitions() -> Vec<ProductControlOwnerDefinition> {
             "swarm-max-concurrency",
             integer_range(1.0, 64.0),
             config("ai.swarm_max_concurrency"),
+        ),
+        option(
+            "setting.tools.execution",
+            "question-timeout",
+            nullable_integer_range(0.0, u32::MAX as f64),
+            config("ai.user_question_timeout_secs"),
+        ),
+        option(
+            "setting.workspace.worktrees",
+            "git-commit-coauthor",
+            boolean(),
+            config("app.ai_experience.enable_git_commit_coauthor"),
+        ),
+        option(
+            "setting.application.input",
+            "send-during-turn",
+            string_enum(&["queue", "immediate"]),
+            config("app.flow_chat.send_during_turn"),
+        ),
+        option(
+            "setting.application.terminal",
+            "terminal-font-size",
+            integer_range(8.0, 72.0),
+            config("terminal.font_size"),
+        ),
+        option(
+            "setting.application.terminal",
+            "terminal-scrollback",
+            integer_range(0.0, 100_000.0),
+            config("terminal.scrollback"),
+        ),
+        option(
+            "setting.application.terminal",
+            "terminal-cursor-style",
+            string_enum(&["block", "bar", "underline"]),
+            config("terminal.cursor_style"),
         ),
         option(
             "setting.tools.execution",

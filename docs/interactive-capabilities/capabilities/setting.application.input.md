@@ -46,7 +46,7 @@ Configure on-device speech-to-text dictation (SenseVoice & Qwen3-ASR local model
   - Test transcription on a client with microphone input
   - 说明：支持录音的客户端向桌面语音服务发送音频并接收转写结果。原生 NSH 桌面未提供录音入口。
   - Why & how: A recording client supplies audio to the desktop speech service and receives the transcript. The native NSH desktop has no recording control.
-- **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 配置智能体执行期间发送消息的默认行为（立即发送纠偏 vs 排队等待）
+- **智能体可直接控制 / Direct Agent control** · 配置智能体执行期间发送消息的默认行为（立即发送纠偏 vs 排队等待）
   - Choose whether messages sent during an active turn steer immediately or wait in queue
   - 说明：默认“立即发送”会把新消息实时注入当前原生智能体回合，方便中途纠偏或补充条件；改为“排队发送”则会暂存消息等本轮结束后再发出（注：ACP 外部智能体会话始终等待当前回合完成）。
   - Why & how: Defaults to Send Immediately so new messages steer or supplement the running native Agent turn in real time; switch to Queue to hold messages until the current turn finishes (note: ACP external-agent sessions always wait for turn completion).
@@ -80,6 +80,7 @@ Configure on-device speech-to-text dictation (SenseVoice & Qwen3-ASR local model
 | 启用语音输入 / Enable voice input | `boolean` | 在聊天输入框显示麦克风按钮并启用本机离线语音转文字。 | Show the microphone button in the chat composer for local speech-to-text dictation. |
 | 默认识别语言 / Default recognition language | `auto` / `zh` / `en` / `ja` / `yue` | 通过智能体快速设为自动检测（auto）或中文（zh）、英文（en）、日文（ja）、粤语（yue）；若在界面启用 Qwen3-ASR 模型还可选 30+ 种语言。 | Set via Agent to `auto`, Chinese (`zh`), English (`en`), Japanese (`ja`), or Cantonese (`yue`), with 30+ languages selectable in the UI when using `Qwen3-ASR`. |
 | 最长录音时间 / Maximum recording duration | `integer` (10–600) | 单次语音输入允许录音的最长秒数（10–600 秒，默认 60 秒）。 | Maximum seconds allowed for a single voice-input recording (10–600 s, default 60 s). |
+| 发送进行中消息的方式 / Messages during a turn | `queue` / `immediate` | 选择立即发送或排队等待当前轮次结束。 | Choose immediate steering or queue messages until the turn finishes. |
 
 ## 可以直接对智能体说 / Try saying
 

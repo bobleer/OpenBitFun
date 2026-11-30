@@ -34,7 +34,7 @@ Choose the runtime search provider backing the agent WebSearch tool—from zero-
   - Inspect search credential status on the current execution host and save, replace, or clear API keys
   - 说明：凭据严格绑定在当前执行智能体轮次的主机上加密保存（对端或远程主机拥有各自独立的设备凭据状态），智能体永远无法读取明文密钥。
   - Why & how: Credentials are stored encrypted on the host that executes agent turns (peer/remote hosts maintain their own vault state) and are never readable in plaintext by agents.
-- **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 为 OpenBitFun Search HTTP Protocol 配置请求端点、鉴权方式与安全受限 Header 名
+- **智能体可直接控制 / Direct Agent control** · 为 OpenBitFun Search HTTP Protocol 配置请求端点、鉴权方式与安全受限 Header 名
   - Configure the endpoint URL, auth mode, and validated header name for OpenBitFun Search HTTP Protocol
   - 说明：支持无需认证、Bearer Token 或自定义请求头（自动拦截覆盖 Host / Content-Length 等危险保留头），确保自建搜索网关接入规范安全。
   - Why & how: Supports unauthenticated, Bearer token, or custom header auth (automatically blocking unsafe reserved HTTP headers) for custom search gateways.
@@ -61,7 +61,7 @@ Choose the runtime search provider backing the agent WebSearch tool—from zero-
 | 操作 / Action | 中文说明 | English description |
 | --- | --- | --- |
 | 查看联网搜索配置与凭证就绪状态 / Inspect web search status | 查看当前联网搜索服务商配置与凭证是否已就绪（不回显密钥）。 | Inspect active web search provider settings and credential readiness without revealing secrets. |
-| 切换联网搜索服务商配置 / Configure web search provider | 设置联网搜索服务商、自定义 HTTP 端点与协议类型。 | Configure web search provider, custom HTTP endpoint, and protocol. |
+| 切换联网搜索服务商配置 / Configure web search provider | 设置联网搜索服务商、自建 HTTP 端点、鉴权模式或请求头名称。 | Set the web search provider, custom HTTP endpoint, authentication mode, or header name. |
 
 ## 可配置选项 / Configurable options
 

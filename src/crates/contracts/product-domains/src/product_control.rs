@@ -875,6 +875,16 @@ pub fn discover(request: &ProductControlRequest) -> Result<Value, String> {
                     capability.title_en.as_str(),
                 ];
                 fields.extend(capability.search_terms.iter().map(String::as_str));
+                for option in &capability.options {
+                    fields.extend([option.id.as_str(), &option.title_zh, &option.title_en]);
+                }
+                for operation in &capability.operations {
+                    fields.extend([
+                        operation.id.as_str(),
+                        &operation.title_zh,
+                        &operation.title_en,
+                    ]);
+                }
                 score_text_match(query, &fields)
             } else {
                 1
@@ -1505,6 +1515,17 @@ mod tests {
                     acceptance.id
                 );
             }
+        }
+    }
+
+    #[test]
+    fn discovery_finds_registered_setting_options_and_operations_by_id() {
+        for (query, owner) in [
+            ("send-during-turn", "setting.application.input"),
+            ("set-default-models", "setting.ai.models"),
+        ] {
+            let result = discover(&request(ProductControlAction::Search, Some(query))).unwrap();
+            assert_eq!(result["items"][0]["capabilityId"], owner);
         }
     }
 

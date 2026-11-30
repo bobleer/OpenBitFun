@@ -331,7 +331,11 @@ impl ProductControlPort for CliProductControlPort {
                                 .collect(),
                         );
                         if any_available {
-                            result["controlAvailability"] = json!({"status":"available", "adapter":"cli-host", "readBack":true, "actions":{"execute":{"status":"available"}}});
+                            let availability = &mut result["controlAvailability"];
+                            availability["status"] = json!("available");
+                            availability["adapter"] = json!("cli-host");
+                            availability["readBack"] = json!(true);
+                            availability["actions"]["execute"] = json!({"status":"available"});
                         }
                     }
                     if id == "feature.detached-dispatch" {

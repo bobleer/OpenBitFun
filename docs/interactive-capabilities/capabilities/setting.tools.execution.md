@@ -34,7 +34,7 @@ Tune tool call and user-question timeouts, subagent default models and concurren
   - Set or disable the per-tool call timeout
   - 说明：限制单次命令或工具最长可持续运行的秒数；遇到耗时较长的全量构建、端到端测试时可适当调大或取消限制（界面设 0 或通过智能体设 null 表示不限时）。
   - Why & how: Caps how many seconds a single tool or command execution may run; raise it or disable the limit (0 in UI or null via Agent) for long builds and test suites.
-- **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 设置向用户提问的最长等待响应时间（默认 180 秒）
+- **智能体可直接控制 / Direct Agent control** · 设置向用户提问的最长等待响应时间（默认 180 秒）
   - Set how long user questions wait for your reply (180s default)
   - 说明：控制智能体发起提问卡片后等待你开始作答的秒数（默认 180 秒，设为 0 表示一直等待不超时），避免远程或后台协作时因短暂离开而提前中断。
   - Why & how: Controls how long AskUserQuestion waits for you to start answering (180s default; set 0 for no timeout) so turns do not time out while you review options.
@@ -127,6 +127,7 @@ Tune tool call and user-question timeouts, subagent default models and concurren
 | 启动时自动连接浏览器 / Auto-connect browser on startup | `boolean` | 控制 OpenBitFun 启动时是否自动尝试连接外部 CDP 浏览器（默认关闭）。 | Choose whether OpenBitFun automatically tries to connect external CDP browser control on launch (off by default). |
 | 工具参数 JSON 安全修复 / Safe tool-argument JSON repair | `boolean` | 在严格安全边界内自动修复模型输出的轻微 JSON 语法瑕疵，减少因格式小错导致的调用失败。 | Automatically repair minor JSON syntax glitches in model tool arguments within strict safety bounds. |
 | 允许 Agent 指定子 Agent 模型 / Allow agents to choose subagent models | `boolean` | 控制 Agent 能否在启动或继续执行子 Agent 时指定模型。 | Control whether agents can override subagent models when launching or continuing work. |
+| 用户问题等待时间 / Time to wait for an answer | `integer` (0–4294967295) / `null` | 设置提问后等待用户回复的秒数。0 或 null 表示一直等待。 | Set the waiting time in seconds. Zero or null waits indefinitely. |
 
 ## 可以直接对智能体说 / Try saying
 

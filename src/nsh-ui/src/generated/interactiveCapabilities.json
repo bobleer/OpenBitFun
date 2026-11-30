@@ -1,5 +1,5 @@
 {
-  "digest": "44e884ff8b51af94a7bb2e95f759213a80fbea41bc877ccf941a719372fd0b13",
+  "digest": "e5cfe32e982378cea9743f82a6d4e57416c57a89b26d7745dc357aeb9d6ac794",
   "capabilities": [
     {
       "id": "feature.home-search",
@@ -4417,6 +4417,12 @@
         "Auto-detect or choose your default terminal shell from installed shells",
         "兼容旧版终端面板位置配置项（当前终端停靠已由工作台分栏布局接管）",
         "Maintain legacy terminal-panel position compatibility setting (superseded by workbench split-pane layout)",
+        "终端字号",
+        "Terminal font size",
+        "终端回滚行数",
+        "Terminal scrollback",
+        "终端光标形状",
+        "Terminal cursor style",
         "打开终端设置",
         "把默认终端 Shell 改回自动检测",
         "Open terminal settings",
@@ -4436,6 +4442,21 @@
           "id": "terminal-position",
           "titleZh": "兼容旧版终端面板位置配置项（当前终端停靠已由工作台分栏布局接管）",
           "titleEn": "Maintain legacy terminal-panel position compatibility setting (superseded by workbench split-pane layout)"
+        },
+        {
+          "id": "terminal-font-size",
+          "titleZh": "终端字号",
+          "titleEn": "Terminal font size"
+        },
+        {
+          "id": "terminal-scrollback",
+          "titleZh": "终端回滚行数",
+          "titleEn": "Terminal scrollback"
+        },
+        {
+          "id": "terminal-cursor-style",
+          "titleZh": "终端光标形状",
+          "titleEn": "Terminal cursor style"
         }
       ]
     },

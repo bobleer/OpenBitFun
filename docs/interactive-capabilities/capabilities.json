@@ -4,8 +4,8 @@
   "title": "OpenBitFun Playbook",
   "origin": "https://playbook.openbitfun.com",
   "source": "src/shared/interactive-capabilities/catalog.json",
-  "digest": "44e884ff8b51af94a7bb2e95f759213a80fbea41bc877ccf941a719372fd0b13",
-  "ownerDigest": "d4ab42762a5d0ffd59a8c9b853ea4d6d4d2aa6563854cb85b0fce2c630532163",
+  "digest": "e5cfe32e982378cea9743f82a6d4e57416c57a89b26d7745dc357aeb9d6ac794",
+  "ownerDigest": "9f05cf1003feb5292bffb31dba5a28f4f7eaefa6cadb0b1b57d7659f872a05dd",
   "searchAcceptance": [
     {
       "id": "native-office-generation",
@@ -178,11 +178,11 @@
     "features": 24,
     "settings": 24,
     "userFacing": 48,
-    "documentedItems": 361,
+    "documentedItems": 364,
     "controlCoverage": {
-      "direct": 132,
+      "direct": 139,
       "delegated": 67,
-      "interactive": 162,
+      "interactive": 158,
       "unsupported": 0
     }
   },
@@ -18066,6 +18066,54 @@
       }
     },
     {
+      "id": "setting.application.input:option:send-during-turn",
+      "capabilityId": "setting.application.input",
+      "itemIds": [
+        "message-sending"
+      ],
+      "kind": "option",
+      "risk": "write",
+      "executionHost": "productHost",
+      "availability": {
+        "desktop": {
+          "available": true
+        },
+        "cli": {
+          "available": true
+        },
+        "peer": {
+          "available": true,
+          "requiredCapabilities": [
+            "product_control_v1"
+          ]
+        },
+        "remoteControl": {
+          "available": true
+        },
+        "detachedDispatch": {
+          "available": true
+        }
+      },
+      "inputSchema": {
+        "type": "string",
+        "enum": [
+          "queue",
+          "immediate"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "valueSource": {
+        "kind": "static"
+      },
+      "presentationTarget": {
+        "kind": "settings",
+        "pageId": "application.voice"
+      }
+    },
+    {
       "id": "setting.application.input:open:local-models",
       "capabilityId": "setting.application.input",
       "itemIds": [
@@ -18155,53 +18203,6 @@
       "presentationTarget": {
         "kind": "settings",
         "pageId": "application.voice"
-      }
-    },
-    {
-      "id": "setting.application.input:open:message-sending",
-      "capabilityId": "setting.application.input",
-      "itemIds": [
-        "message-sending"
-      ],
-      "kind": "open",
-      "risk": "ui",
-      "executionHost": "presentationSurface",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": false,
-          "reason": "This delivery profile has no live presentation surface"
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1",
-            "product_control_presentation_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": false,
-          "reason": "This delivery profile has no live presentation surface"
-        }
-      },
-      "inputSchema": {
-        "type": "object",
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "openReason": "unstructuredInteraction",
-      "presentationTarget": {
-        "kind": "settings",
-        "pageId": "application.voice",
-        "sectionId": "message-sending"
       }
     },
     {
@@ -22189,56 +22190,54 @@
       }
     },
     {
-      "id": "setting.workspace.worktrees:open:workspace-search",
+      "id": "setting.workspace.worktrees:option:git-commit-coauthor",
       "capabilityId": "setting.workspace.worktrees",
       "itemIds": [
-        "workspace-search"
+        "git-commit-coauthor"
       ],
-      "kind": "open",
-      "risk": "ui",
-      "executionHost": "presentationSurface",
+      "kind": "option",
+      "risk": "write",
+      "executionHost": "productHost",
       "availability": {
         "desktop": {
           "available": true
         },
         "cli": {
-          "available": false,
-          "reason": "This delivery profile has no live presentation surface"
+          "available": true
         },
         "peer": {
           "available": true,
           "requiredCapabilities": [
-            "product_control_v1",
-            "product_control_presentation_v1"
+            "product_control_v1"
           ]
         },
         "remoteControl": {
           "available": true
         },
         "detachedDispatch": {
-          "available": false,
-          "reason": "This delivery profile has no live presentation surface"
+          "available": true
         }
       },
       "inputSchema": {
-        "type": "object",
-        "additionalProperties": false
+        "type": "boolean"
       },
       "outputSchema": {
         "type": "object",
         "additionalProperties": true
       },
-      "openReason": "unstructuredInteraction",
+      "valueSource": {
+        "kind": "static"
+      },
       "presentationTarget": {
         "kind": "settings",
         "pageId": "workspace.worktrees"
       }
     },
     {
-      "id": "setting.workspace.worktrees:open:git-commit-coauthor",
+      "id": "setting.workspace.worktrees:open:workspace-search",
       "capabilityId": "setting.workspace.worktrees",
       "itemIds": [
-        "git-commit-coauthor"
+        "workspace-search"
       ],
       "kind": "open",
       "risk": "ui",
@@ -22980,50 +22979,50 @@
       }
     },
     {
-      "id": "setting.tools.execution:open:question-timeout",
+      "id": "setting.tools.execution:option:question-timeout",
       "capabilityId": "setting.tools.execution",
       "itemIds": [
         "question-timeout"
       ],
-      "kind": "open",
-      "risk": "ui",
-      "executionHost": "presentationSurface",
+      "kind": "option",
+      "risk": "write",
+      "executionHost": "productHost",
       "availability": {
         "desktop": {
           "available": true
         },
         "cli": {
-          "available": false,
-          "reason": "This delivery profile has no live presentation surface"
+          "available": true
         },
         "peer": {
           "available": true,
           "requiredCapabilities": [
-            "product_control_v1",
-            "product_control_presentation_v1"
+            "product_control_v1"
           ]
         },
         "remoteControl": {
           "available": true
         },
         "detachedDispatch": {
-          "available": false,
-          "reason": "This delivery profile has no live presentation surface"
+          "available": true
         }
       },
       "inputSchema": {
-        "type": "object",
-        "additionalProperties": false
+        "type": "integer",
+        "nullable": true,
+        "minimum": 0,
+        "maximum": 4294967295
       },
       "outputSchema": {
         "type": "object",
         "additionalProperties": true
       },
-      "openReason": "unstructuredInteraction",
+      "valueSource": {
+        "kind": "static"
+      },
       "presentationTarget": {
         "kind": "settings",
-        "pageId": "tools.execution",
-        "viewId": "advanced"
+        "pageId": "tools.execution"
       }
     },
     {
@@ -23358,7 +23357,10 @@
       "capabilityId": "setting.application.terminal",
       "itemIds": [
         "default-shell",
-        "terminal-position"
+        "terminal-position",
+        "terminal-font-size",
+        "terminal-scrollback",
+        "terminal-cursor-style"
       ],
       "kind": "query",
       "risk": "read",
@@ -23477,6 +23479,147 @@
         "enum": [
           "right",
           "bottom"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "valueSource": {
+        "kind": "static"
+      },
+      "presentationTarget": {
+        "kind": "settings",
+        "pageId": "application.terminal"
+      }
+    },
+    {
+      "id": "setting.application.terminal:option:terminal-font-size",
+      "capabilityId": "setting.application.terminal",
+      "itemIds": [
+        "terminal-font-size"
+      ],
+      "kind": "option",
+      "risk": "write",
+      "executionHost": "productHost",
+      "availability": {
+        "desktop": {
+          "available": true
+        },
+        "cli": {
+          "available": true
+        },
+        "peer": {
+          "available": true,
+          "requiredCapabilities": [
+            "product_control_v1"
+          ]
+        },
+        "remoteControl": {
+          "available": true
+        },
+        "detachedDispatch": {
+          "available": true
+        }
+      },
+      "inputSchema": {
+        "type": "integer",
+        "minimum": 8,
+        "maximum": 72
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "valueSource": {
+        "kind": "static"
+      },
+      "presentationTarget": {
+        "kind": "settings",
+        "pageId": "application.terminal"
+      }
+    },
+    {
+      "id": "setting.application.terminal:option:terminal-scrollback",
+      "capabilityId": "setting.application.terminal",
+      "itemIds": [
+        "terminal-scrollback"
+      ],
+      "kind": "option",
+      "risk": "write",
+      "executionHost": "productHost",
+      "availability": {
+        "desktop": {
+          "available": true
+        },
+        "cli": {
+          "available": true
+        },
+        "peer": {
+          "available": true,
+          "requiredCapabilities": [
+            "product_control_v1"
+          ]
+        },
+        "remoteControl": {
+          "available": true
+        },
+        "detachedDispatch": {
+          "available": true
+        }
+      },
+      "inputSchema": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 100000
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "valueSource": {
+        "kind": "static"
+      },
+      "presentationTarget": {
+        "kind": "settings",
+        "pageId": "application.terminal"
+      }
+    },
+    {
+      "id": "setting.application.terminal:option:terminal-cursor-style",
+      "capabilityId": "setting.application.terminal",
+      "itemIds": [
+        "terminal-cursor-style"
+      ],
+      "kind": "option",
+      "risk": "write",
+      "executionHost": "productHost",
+      "availability": {
+        "desktop": {
+          "available": true
+        },
+        "cli": {
+          "available": true
+        },
+        "peer": {
+          "available": true,
+          "requiredCapabilities": [
+            "product_control_v1"
+          ]
+        },
+        "remoteControl": {
+          "available": true
+        },
+        "detachedDispatch": {
+          "available": true
+        }
+      },
+      "inputSchema": {
+        "type": "string",
+        "enum": [
+          "block",
+          "bar",
+          "underline"
         ]
       },
       "outputSchema": {
@@ -24289,7 +24432,8 @@
       "id": "setting.tools.web-search:operation:get-web-search-status",
       "capabilityId": "setting.tools.web-search",
       "itemIds": [
-        "provider"
+        "provider",
+        "http-endpoint"
       ],
       "kind": "operation",
       "risk": "read",
@@ -24336,7 +24480,8 @@
       "id": "setting.tools.web-search:operation:set-web-search-provider",
       "capabilityId": "setting.tools.web-search",
       "itemIds": [
-        "provider"
+        "provider",
+        "http-endpoint"
       ],
       "kind": "operation",
       "risk": "write",
@@ -24366,13 +24511,21 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
-          "endpoint": {
-            "maxLength": 1024,
+          "authHeaderName": {
+            "maxLength": 128,
             "minLength": 1,
             "type": "string"
           },
-          "protocol": {
-            "maxLength": 64,
+          "authMode": {
+            "enum": [
+              "none",
+              "bearer",
+              "header"
+            ],
+            "type": "string"
+          },
+          "endpoint": {
+            "maxLength": 1024,
             "minLength": 1,
             "type": "string"
           },
@@ -24439,52 +24592,6 @@
         "additionalProperties": true
       },
       "openReason": "secretEntry",
-      "presentationTarget": {
-        "kind": "settings",
-        "pageId": "tools.webSearch"
-      }
-    },
-    {
-      "id": "setting.tools.web-search:open:http-endpoint",
-      "capabilityId": "setting.tools.web-search",
-      "itemIds": [
-        "http-endpoint"
-      ],
-      "kind": "open",
-      "risk": "ui",
-      "executionHost": "presentationSurface",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": false,
-          "reason": "This delivery profile has no live presentation surface"
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1",
-            "product_control_presentation_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": false,
-          "reason": "This delivery profile has no live presentation surface"
-        }
-      },
-      "inputSchema": {
-        "type": "object",
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "openReason": "unstructuredInteraction",
       "presentationTarget": {
         "kind": "settings",
         "pageId": "tools.webSearch"
@@ -40131,10 +40238,13 @@
             "sectionId": "message-sending"
           },
           "control": {
-            "kind": "open",
-            "reasonCode": "unstructuredInteraction",
-            "reasonZh": "“配置智能体执行期间发送消息的默认行为（立即发送纠偏 vs 排队等待）”属于当前设备的交互手感偏好，智能体会直接定位到“输入与交互 → 消息发送”区域供你切换。",
-            "reasonEn": "“Choose whether messages sent during an active turn steer immediately or wait in queue” is an interactive input preference scoped to the active surface; the Agent opens Input & Interaction → Message Sending so you can switch modes."
+            "kind": "direct",
+            "operations": [],
+            "options": [
+              {
+                "id": "send-during-turn"
+              }
+            ]
           }
         },
         {
@@ -40250,6 +40360,20 @@
             "type": "integer",
             "minimum": 10,
             "maximum": 600
+          }
+        },
+        {
+          "id": "send-during-turn",
+          "titleZh": "发送进行中消息的方式",
+          "titleEn": "Messages during a turn",
+          "descriptionZh": "选择立即发送或排队等待当前轮次结束。",
+          "descriptionEn": "Choose immediate steering or queue messages until the turn finishes.",
+          "valueSchema": {
+            "type": "string",
+            "enum": [
+              "queue",
+              "immediate"
+            ]
           }
         }
       ],
@@ -41505,8 +41629,8 @@
           "id": "set-default-models",
           "titleZh": "切换默认主力与快速模型",
           "titleEn": "Set default primary/fast models",
-          "descriptionZh": "更新默认 primary 主力模型与 fast 快速模型 ID（不涉及凭证读写）。",
-          "descriptionEn": "Update default primary and/or fast model IDs without touching credentials.",
+          "descriptionZh": "按目标设备上的配置 ID 或唯一的已启用聊天模型名称修改主力或快速模型。名称有歧义时用 list-catalog 查看 ID。",
+          "descriptionEn": "Set either default using a configured ID or a unique enabled chat model name on the target device. Use list-catalog to distinguish matching names.",
           "risk": "write",
           "inputSchema": {
             "additionalProperties": false,
@@ -42797,10 +42921,13 @@
           "descriptionZh": "默认开启。启用时智能体生成的 Git 提交说明末尾会自动附带 OpenBitFun 联合作者署名；若团队仓库要求纯个人提交信息，随时可在此关闭。",
           "descriptionEn": "Enabled by default. Appends an OpenBitFun `Co-authored-by` trailer when an agent creates a Git commit; turn it off anytime if your repository policy prefers plain commit messages.",
           "control": {
-            "kind": "open",
-            "reasonCode": "unstructuredInteraction",
-            "reasonZh": "“开启或关闭智能体创建 Git 提交时的 Co-authored-by 联合作者署名”可在“工作区与 Git → Git 提交署名”中一键切换并即时保存；智能体会为你直达该开关位置。",
-            "reasonEn": "“Enable or disable OpenBitFun Co-authored-by attribution on agent-created Git commits” toggles immediately under Workspace & Git → Git Commit Attribution; the Agent opens that exact section for you."
+            "kind": "direct",
+            "operations": [],
+            "options": [
+              {
+                "id": "git-commit-coauthor"
+              }
+            ]
           }
         },
         {
@@ -43015,6 +43142,16 @@
             "minimum": 1,
             "maximum": 100
           }
+        },
+        {
+          "id": "git-commit-coauthor",
+          "titleZh": "Git 联合作者署名",
+          "titleEn": "Git co-author attribution",
+          "descriptionZh": "选择是否在智能体创建的 Git 提交中添加 OpenBitFun 联合作者署名。",
+          "descriptionEn": "Choose whether agent-created commits include OpenBitFun as a co-author.",
+          "valueSchema": {
+            "type": "boolean"
+          }
         }
       ],
       "searchTerms": [
@@ -43202,10 +43339,13 @@
             "viewId": "advanced"
           },
           "control": {
-            "kind": "open",
-            "reasonCode": "unstructuredInteraction",
-            "reasonZh": "“设置向用户提问的最长等待响应时间（默认 180 秒）”涉及多项联动表单、实时状态检查或用户确认，无法由单一结构化命令静默替代；智能体会直接打开对应设置位置，方便你在界面中确认调整。",
-            "reasonEn": "“Set how long user questions wait for your reply (180s default)” involves linked form fields, live state checks, or explicit confirmation that no single structured command should silently bypass; the Agent opens the exact settings section so you can review and adjust visibly."
+            "kind": "direct",
+            "operations": [],
+            "options": [
+              {
+                "id": "question-timeout"
+              }
+            ]
           }
         },
         {
@@ -43637,6 +43777,19 @@
           "valueSchema": {
             "type": "boolean"
           }
+        },
+        {
+          "id": "question-timeout",
+          "titleZh": "用户问题等待时间",
+          "titleEn": "Time to wait for an answer",
+          "descriptionZh": "设置提问后等待用户回复的秒数。0 或 null 表示一直等待。",
+          "descriptionEn": "Set the waiting time in seconds. Zero or null waits indefinitely.",
+          "valueSchema": {
+            "type": "integer",
+            "nullable": true,
+            "minimum": 0,
+            "maximum": 4294967295
+          }
         }
       ],
       "searchTerms": [
@@ -43804,6 +43957,54 @@
               }
             ]
           }
+        },
+        {
+          "id": "terminal-font-size",
+          "titleZh": "终端字号",
+          "titleEn": "Terminal font size",
+          "descriptionZh": "设置终端文字的字号。",
+          "descriptionEn": "Set the terminal text size.",
+          "control": {
+            "kind": "direct",
+            "operations": [],
+            "options": [
+              {
+                "id": "terminal-font-size"
+              }
+            ]
+          }
+        },
+        {
+          "id": "terminal-scrollback",
+          "titleZh": "终端回滚行数",
+          "titleEn": "Terminal scrollback",
+          "descriptionZh": "设置终端保留的历史输出行数。",
+          "descriptionEn": "Set how many lines of terminal output to retain.",
+          "control": {
+            "kind": "direct",
+            "operations": [],
+            "options": [
+              {
+                "id": "terminal-scrollback"
+              }
+            ]
+          }
+        },
+        {
+          "id": "terminal-cursor-style",
+          "titleZh": "终端光标形状",
+          "titleEn": "Terminal cursor style",
+          "descriptionZh": "选择方块、竖线或下划线光标。",
+          "descriptionEn": "Choose a block, bar, or underline cursor.",
+          "control": {
+            "kind": "direct",
+            "operations": [],
+            "options": [
+              {
+                "id": "terminal-cursor-style"
+              }
+            ]
+          }
         }
       ],
       "stepsZh": [
@@ -43869,6 +44070,45 @@
               "bottom"
             ]
           }
+        },
+        {
+          "id": "terminal-font-size",
+          "titleZh": "终端字号",
+          "titleEn": "Terminal font size",
+          "descriptionZh": "设置终端文字的字号。",
+          "descriptionEn": "Set the terminal text size.",
+          "valueSchema": {
+            "type": "integer",
+            "minimum": 8,
+            "maximum": 72
+          }
+        },
+        {
+          "id": "terminal-scrollback",
+          "titleZh": "终端回滚行数",
+          "titleEn": "Terminal scrollback",
+          "descriptionZh": "设置终端保留的历史输出行数。",
+          "descriptionEn": "Set how many lines of terminal output to retain.",
+          "valueSchema": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000
+          }
+        },
+        {
+          "id": "terminal-cursor-style",
+          "titleZh": "终端光标形状",
+          "titleEn": "Terminal cursor style",
+          "descriptionZh": "选择方块、竖线或下划线光标。",
+          "descriptionEn": "Choose a block, bar, or underline cursor.",
+          "valueSchema": {
+            "type": "string",
+            "enum": [
+              "block",
+              "bar",
+              "underline"
+            ]
+          }
         }
       ],
       "searchTerms": [
@@ -43899,6 +44139,12 @@
         "Auto-detect or choose your default terminal shell from installed shells",
         "兼容旧版终端面板位置配置项（当前终端停靠已由工作台分栏布局接管）",
         "Maintain legacy terminal-panel position compatibility setting (superseded by workbench split-pane layout)",
+        "终端字号",
+        "Terminal font size",
+        "终端回滚行数",
+        "Terminal scrollback",
+        "终端光标形状",
+        "Terminal cursor style",
         "打开终端设置",
         "把默认终端 Shell 改回自动检测",
         "Open terminal settings",
@@ -44704,10 +44950,12 @@
           "descriptionZh": "支持无需认证、Bearer Token 或自定义请求头（自动拦截覆盖 Host / Content-Length 等危险保留头），确保自建搜索网关接入规范安全。",
           "descriptionEn": "Supports unauthenticated, Bearer token, or custom header auth (automatically blocking unsafe reserved HTTP headers) for custom search gateways.",
           "control": {
-            "kind": "open",
-            "reasonCode": "unstructuredInteraction",
-            "reasonZh": "“为 OpenBitFun Search HTTP Protocol 配置请求端点、鉴权方式与安全受限 Header 名”包含端点 URL、安全限制与鉴权头等关联字段，需要在设置页一起校验并明确保存；智能体会打开对应入口而不猜测端点配置。",
-            "reasonEn": "“Configure the endpoint URL, auth mode, and validated header name for OpenBitFun Search HTTP Protocol” combines endpoint URL, transport restrictions, and authentication fields that must be validated and explicitly saved together in Settings; the Agent opens the entry without guessing."
+            "kind": "direct",
+            "operations": [
+              "get-web-search-status",
+              "set-web-search-provider"
+            ],
+            "options": []
           }
         },
         {
@@ -44780,19 +45028,27 @@
           "id": "set-web-search-provider",
           "titleZh": "切换联网搜索服务商配置",
           "titleEn": "Configure web search provider",
-          "descriptionZh": "设置联网搜索服务商、自定义 HTTP 端点与协议类型。",
-          "descriptionEn": "Configure web search provider, custom HTTP endpoint, and protocol.",
+          "descriptionZh": "设置联网搜索服务商、自建 HTTP 端点、鉴权模式或请求头名称。",
+          "descriptionEn": "Set the web search provider, custom HTTP endpoint, authentication mode, or header name.",
           "risk": "write",
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
-              "endpoint": {
-                "maxLength": 1024,
+              "authHeaderName": {
+                "maxLength": 128,
                 "minLength": 1,
                 "type": "string"
               },
-              "protocol": {
-                "maxLength": 64,
+              "authMode": {
+                "enum": [
+                  "none",
+                  "bearer",
+                  "header"
+                ],
+                "type": "string"
+              },
+              "endpoint": {
+                "maxLength": 1024,
                 "minLength": 1,
                 "type": "string"
               },

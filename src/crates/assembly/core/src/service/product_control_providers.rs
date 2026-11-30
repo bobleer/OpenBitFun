@@ -21,6 +21,12 @@ pub trait LocalCommandDispatcher: Send + Sync {
     async fn invoke(&self, command: &str, args: Value) -> Result<Value, String>;
 }
 
+async fn read_config(dispatcher: &dyn LocalCommandDispatcher, path: &str) -> Result<Value, String> {
+    dispatcher
+        .invoke("get_config", json!({ "request": { "path": path } }))
+        .await
+}
+
 fn insert_optional_str(map: &mut serde_json::Map<String, Value>, key: &str, val: Option<String>) {
     if let Some(v) = val.filter(|s| !s.trim().is_empty()) {
         map.insert(key.to_string(), Value::String(v));
@@ -607,15 +613,16 @@ pub async fn execute_capability_op(
             let routing = dispatcher
                 .invoke("get_model_routing_status", json!({ "request": {} }))
                 .await
-                .unwrap_or(Value::Null);
-            let default_models = dispatcher
-                .invoke("get_config", json!({ "path": "ai.default_models" }))
-                .await
-                .unwrap_or(Value::Null);
-            let task_models = dispatcher
-                .invoke("get_config", json!({ "path": "ai.task_models" }))
-                .await
-                .unwrap_or(Value::Null);
+                .unwrap_or_else(|error| json!({ "unavailable": error }));
+            let default_models = read_config(dispatcher, "ai.default_models").await?;
+            // A default TaskModelsConfig is omitted from the persisted AI section.
+            let task_models = match read_config(dispatcher, "ai.task_models").await {
+                Ok(value) => value,
+                Err(error) if error.ends_with("Config path 'ai.task_models' not found") => {
+                    Value::Null
+                }
+                Err(error) => return Err(error),
+            };
             json!({
                 "catalog": catalog,
                 "defaultModels": default_models,
@@ -663,41 +670,25 @@ pub async fn execute_capability_op(
                 .await?
         }
         ProductCapabilityOpRequest::SetDefaultModels { primary, fast } => {
-            let mut current = dispatcher
-                .invoke("get_config", json!({ "path": "ai.default_models" }))
-                .await
-                .unwrap_or_else(|_| json!({}));
-            if !current.is_object() {
-                current = json!({});
-            }
-            if let Some(obj) = current.as_object_mut() {
-                if let Some(p) = primary.filter(|v| !v.trim().is_empty()) {
-                    obj.insert("primary".into(), Value::String(p));
-                }
-                if let Some(f) = fast.filter(|v| !v.trim().is_empty()) {
-                    obj.insert("fast".into(), Value::String(f));
-                }
-            }
-            dispatcher
+            let mut stored = dispatcher
                 .invoke(
-                    "set_config",
-                    json!({ "path": "ai.default_models", "value": current }),
+                    "set_default_models",
+                    json!({ "request": { "primary": primary, "fast": fast } }),
                 )
                 .await?;
-            let updated = dispatcher
-                .invoke("get_config", json!({ "path": "ai.default_models" }))
-                .await
-                .unwrap_or(Value::Null);
-            json!({ "defaultModels": updated })
+            stored["readBack"] = json!(true);
+            stored["appliesTo"] = json!("subsequentDefaultModelSelections");
+            stored
         }
         ProductCapabilityOpRequest::GetPermissions {} => {
             let permissions = dispatcher
                 .invoke("get_permission_settings", json!({}))
                 .await?;
-            let device_dispatch = dispatcher
-                .invoke("get_config", json!({ "path": "superagent" }))
-                .await
-                .unwrap_or(Value::Null);
+            let device_dispatch = read_config(
+                dispatcher,
+                crate::service::config::settings_mutations::SUPERAGENT_PATH,
+            )
+            .await?;
             json!({
                 "permissions": permissions,
                 "deviceDispatchPolicy": device_dispatch,
@@ -748,14 +739,27 @@ pub async fn execute_capability_op(
                 .await?
         }
         ProductCapabilityOpRequest::GetWebSearchStatus {} => {
-            let config = dispatcher
-                .invoke("get_config", json!({ "path": "ai.web_search" }))
-                .await
-                .unwrap_or(Value::Null);
-            let credential_status = dispatcher
-                .invoke("get_web_search_credential_status", json!({ "request": {} }))
-                .await
-                .unwrap_or(Value::Null);
+            let config = read_config(dispatcher, "ai.web_search").await?;
+            let provider = config["provider"]
+                .as_str()
+                .ok_or("Web search configuration is missing its provider")?;
+            let credential_status = if provider == "exa_mcp_free"
+                || (provider == "openbitfun_search_http"
+                    && config
+                        .pointer("/providers/openbitfun_search_http/auth/mode")
+                        .and_then(Value::as_str)
+                        == Some("none"))
+            {
+                Value::Null
+            } else {
+                dispatcher
+                    .invoke(
+                        "get_web_search_credential_status",
+                        json!({ "request": { "provider": provider } }),
+                    )
+                    .await
+                    .unwrap_or_else(|error| json!({ "unavailable": error }))
+            };
             json!({
                 "config": config,
                 "credentialStatus": credential_status,
@@ -765,11 +769,17 @@ pub async fn execute_capability_op(
             provider,
             endpoint,
             protocol,
+            auth_mode,
+            auth_header_name,
         } => {
             let mut req = serde_json::Map::new();
             insert_optional_str(&mut req, "provider", provider);
             insert_optional_str(&mut req, "endpoint", endpoint);
-            insert_optional_str(&mut req, "protocol", protocol);
+            insert_optional_str(&mut req, "authMode", auth_mode);
+            insert_optional_str(&mut req, "authHeaderName", auth_header_name);
+            if protocol.is_some() {
+                return Err("The web search HTTP protocol is fixed on this host. Omit protocol to change the provider or endpoint.".into());
+            }
             dispatcher
                 .invoke(
                     "set_web_search_provider",
@@ -1295,7 +1305,7 @@ pub async fn execute_capability_op(
         }
         ProductCapabilityOpRequest::RuntimeDiagnosticsInfo {} => {
             let logging = dispatcher
-                .invoke("get_runtime_logging_info", json!({}))
+                .invoke("get_runtime_logging_info", json!({ "request": {} }))
                 .await
                 .unwrap_or(Value::Null);
             let system = dispatcher
@@ -1342,12 +1352,65 @@ mod tests {
     #[async_trait]
     impl LocalCommandDispatcher for RecordingDispatcher {
         async fn invoke(&self, command: &str, args: Value) -> Result<Value, String> {
-            self.calls.lock().unwrap().push((command.to_string(), args));
+            self.calls
+                .lock()
+                .unwrap()
+                .push((command.to_string(), args.clone()));
             match command {
-                "get_config" => Ok(json!({ "primary": "old-p", "fast": "old-f" })),
-                _ => Ok(json!({ "ok": command })),
+                "set_default_models"
+                    if args == json!({"request":{"primary":"model-new","fast":null}}) =>
+                {
+                    Ok(json!({ "defaultModels": {"primary":"model-new","fast":"old-f"} }))
+                }
+                "get_config" if args == json!({"request":{"path":"ai.default_models"}}) => {
+                    Ok(json!({"primary":"model-new","fast":"old-f"}))
+                }
+                "get_config" if args == json!({"request":{"path":"ai.task_models"}}) => {
+                    Err("Config path 'ai.task_models' not found".into())
+                }
+                "get_config" if args == json!({"request":{"path":"ai.web_search"}}) => {
+                    Ok(json!({"provider":"tavily"}))
+                }
+                "get_web_search_credential_status"
+                    if args == json!({"request":{"provider":"tavily"}}) =>
+                {
+                    Ok(json!({"configured":true}))
+                }
+                "set_web_search_provider"
+                    if args
+                        == json!({"request":{"authMode":"header","authHeaderName":"X-Search-Key"}}) =>
+                {
+                    Ok(json!({"provider":"openbitfun_search_http"}))
+                }
+                "open_workspace"
+                | "set_global_skill_disabled"
+                | "get_ai_model_catalog"
+                | "get_model_routing_status" => Ok(json!({})),
+                _ => Err(format!("Unexpected {command} arguments: {args}")),
             }
         }
+    }
+
+    #[tokio::test]
+    async fn web_search_settings_use_the_provider_and_the_typed_owner_request() {
+        let dispatcher = RecordingDispatcher {
+            calls: Mutex::new(Vec::new()),
+        };
+        let current = execute_capability_op(
+            &dispatcher,
+            ProductCapabilityOpRequest::GetWebSearchStatus {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(current["result"]["credentialStatus"]["configured"], true);
+        let change = ProductCapabilityOpRequest::from_provider_operation(
+            AI_POLICY_OPS_PROVIDER,
+            "set-web-search-provider",
+            Some(&json!({"authMode":"header","authHeaderName":"X-Search-Key"})),
+        )
+        .unwrap();
+        let stored = execute_capability_op(&dispatcher, change).await.unwrap();
+        assert_eq!(stored["result"]["provider"], "openbitfun_search_http");
     }
 
     #[tokio::test]
@@ -1379,18 +1442,28 @@ mod tests {
             Some(&json!({ "primary": "model-new" })),
         )
         .unwrap();
-        execute_capability_op(&dispatcher, default_models_req)
+        let written = execute_capability_op(&dispatcher, default_models_req)
             .await
             .unwrap();
+        let catalog =
+            execute_capability_op(&dispatcher, ProductCapabilityOpRequest::ListCatalog {})
+                .await
+                .unwrap();
+        assert_eq!(
+            written["result"]["defaultModels"],
+            json!({"primary":"model-new","fast":"old-f"})
+        );
+        assert_eq!(
+            catalog["result"]["defaultModels"],
+            written["result"]["defaultModels"]
+        );
+        assert!(catalog["result"]["taskModels"].is_null());
 
         let calls = dispatcher.calls.lock().unwrap();
         assert_eq!(calls[0].0, "open_workspace");
         assert_eq!(calls[0].1["request"]["path"], "/repo/app");
         assert_eq!(calls[1].0, "set_global_skill_disabled");
         assert_eq!(calls[1].1["request"]["disabled"], true);
-        assert_eq!(calls[3].0, "set_config");
-        assert_eq!(calls[3].1["path"], "ai.default_models");
-        assert_eq!(calls[3].1["value"]["primary"], "model-new");
-        assert_eq!(calls[3].1["value"]["fast"], "old-f");
+        assert_eq!(calls[2].0, "set_default_models");
     }
 }

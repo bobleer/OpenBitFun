@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "generatedFrom": "src/shared/interactive-capabilities/catalog.json",
-  "catalogDigest": "44e884ff8b51af94a7bb2e95f759213a80fbea41bc877ccf941a719372fd0b13",
-  "count": 162,
+  "catalogDigest": "e5cfe32e982378cea9743f82a6d4e57416c57a89b26d7745dc357aeb9d6ac794",
+  "count": 158,
   "reasonCounts": {
     "externalAuth": 4,
     "secretEntry": 6,
-    "unstructuredInteraction": 128,
+    "unstructuredInteraction": 124,
     "visualSelection": 24
   },
   "entries": [
@@ -1868,24 +1868,6 @@
       ]
     },
     {
-      "capabilityId": "setting.application.input",
-      "itemId": "message-sending",
-      "titleZh": "配置智能体执行期间发送消息的默认行为（立即发送纠偏 vs 排队等待）",
-      "titleEn": "Choose whether messages sent during an active turn steer immediately or wait in queue",
-      "reasonCode": "unstructuredInteraction",
-      "reasonZh": "“配置智能体执行期间发送消息的默认行为（立即发送纠偏 vs 排队等待）”属于当前设备的交互手感偏好，智能体会直接定位到“输入与交互 → 消息发送”区域供你切换。",
-      "reasonEn": "“Choose whether messages sent during an active turn steer immediately or wait in queue” is an interactive input preference scoped to the active surface; the Agent opens Input & Interaction → Message Sending so you can switch modes.",
-      "presentationTarget": {
-        "kind": "settings",
-        "pageId": "application.voice",
-        "sectionId": "message-sending"
-      },
-      "evidence": [
-        "source:src/nsh-ui/src/locales/zh-CN.ts#\"sessions.steer\"",
-        "source:src/crates/assembly/core/src/agentic/session_policy.rs#send_during_turn"
-      ]
-    },
-    {
       "capabilityId": "setting.application.shortcuts",
       "itemId": "shortcut-browser",
       "titleZh": "搜索和查看全局、智能体会话、代码编辑器、终端与 Git 等全部快捷键",
@@ -2198,22 +2180,6 @@
     },
     {
       "capabilityId": "setting.workspace.worktrees",
-      "itemId": "git-commit-coauthor",
-      "titleZh": "开启或关闭智能体创建 Git 提交时的 Co-authored-by 联合作者署名",
-      "titleEn": "Enable or disable OpenBitFun Co-authored-by attribution on agent-created Git commits",
-      "reasonCode": "unstructuredInteraction",
-      "reasonZh": "“开启或关闭智能体创建 Git 提交时的 Co-authored-by 联合作者署名”可在“工作区与 Git → Git 提交署名”中一键切换并即时保存；智能体会为你直达该开关位置。",
-      "reasonEn": "“Enable or disable OpenBitFun Co-authored-by attribution on agent-created Git commits” toggles immediately under Workspace & Git → Git Commit Attribution; the Agent opens that exact section for you.",
-      "presentationTarget": {
-        "kind": "settings",
-        "pageId": "workspace.worktrees"
-      },
-      "evidence": [
-        "source:src/nsh-ui/src/settingsStore.ts#\"app.ai_experience.enable_git_commit_coauthor\""
-      ]
-    },
-    {
-      "capabilityId": "setting.workspace.worktrees",
       "itemId": "isolation",
       "titleZh": "了解会话级隔离 Worktree 机制并配置创建与清理默认策略",
       "titleEn": "Understand per-session isolated worktrees and configure creation and cleanup defaults",
@@ -2244,23 +2210,6 @@
       "evidence": [
         "command:worktree_remove",
         "command:git_remove_worktree"
-      ]
-    },
-    {
-      "capabilityId": "setting.tools.execution",
-      "itemId": "question-timeout",
-      "titleZh": "设置向用户提问的最长等待响应时间（默认 180 秒）",
-      "titleEn": "Set how long user questions wait for your reply (180s default)",
-      "reasonCode": "unstructuredInteraction",
-      "reasonZh": "“设置向用户提问的最长等待响应时间（默认 180 秒）”涉及多项联动表单、实时状态检查或用户确认，无法由单一结构化命令静默替代；智能体会直接打开对应设置位置，方便你在界面中确认调整。",
-      "reasonEn": "“Set how long user questions wait for your reply (180s default)” involves linked form fields, live state checks, or explicit confirmation that no single structured command should silently bypass; the Agent opens the exact settings section so you can review and adjust visibly.",
-      "presentationTarget": {
-        "kind": "settings",
-        "pageId": "tools.execution",
-        "viewId": "advanced"
-      },
-      "evidence": [
-        "source:src/nsh-ui/src/settingsStore.ts#\"ai.user_question_timeout_secs\""
       ]
     },
     {
@@ -2577,24 +2526,6 @@
         "command:get_web_search_credential_status",
         "command:save_web_search_credential",
         "command:clear_web_search_credential"
-      ]
-    },
-    {
-      "capabilityId": "setting.tools.web-search",
-      "itemId": "http-endpoint",
-      "titleZh": "为 OpenBitFun Search HTTP Protocol 配置请求端点、鉴权方式与安全受限 Header 名",
-      "titleEn": "Configure the endpoint URL, auth mode, and validated header name for OpenBitFun Search HTTP Protocol",
-      "reasonCode": "unstructuredInteraction",
-      "reasonZh": "“为 OpenBitFun Search HTTP Protocol 配置请求端点、鉴权方式与安全受限 Header 名”包含端点 URL、安全限制与鉴权头等关联字段，需要在设置页一起校验并明确保存；智能体会打开对应入口而不猜测端点配置。",
-      "reasonEn": "“Configure the endpoint URL, auth mode, and validated header name for OpenBitFun Search HTTP Protocol” combines endpoint URL, transport restrictions, and authentication fields that must be validated and explicitly saved together in Settings; the Agent opens the entry without guessing.",
-      "presentationTarget": {
-        "kind": "settings",
-        "pageId": "tools.webSearch"
-      },
-      "evidence": [
-        "source:src/nsh-ui/src/locales/zh-CN.ts#\"settings.webSearch.endpoint\"",
-        "source:src/nsh-ui/src/webSearchStore.ts#authMode",
-        "source:src/nsh-ui/src/locales/zh-CN.ts#\"settings.webSearch.headerName\""
       ]
     },
     {

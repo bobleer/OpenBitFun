@@ -9253,10 +9253,13 @@
             "sectionId": "message-sending"
           },
           "control": {
-            "kind": "open",
-            "reasonCode": "unstructuredInteraction",
-            "reasonZh": "“配置智能体执行期间发送消息的默认行为（立即发送纠偏 vs 排队等待）”属于当前设备的交互手感偏好，智能体会直接定位到“输入与交互 → 消息发送”区域供你切换。",
-            "reasonEn": "“Choose whether messages sent during an active turn steer immediately or wait in queue” is an interactive input preference scoped to the active surface; the Agent opens Input & Interaction → Message Sending so you can switch modes."
+            "kind": "direct",
+            "operations": [],
+            "options": [
+              {
+                "id": "send-during-turn"
+              }
+            ]
           },
           "evidence": [
             "source:src/nsh-ui/src/locales/zh-CN.ts#\"sessions.steer\"",
@@ -9360,6 +9363,13 @@
           "titleEn": "Maximum recording duration",
           "descriptionZh": "单次语音输入允许录音的最长秒数（10–600 秒，默认 60 秒）。",
           "descriptionEn": "Maximum seconds allowed for a single voice-input recording (10–600 s, default 60 s)."
+        },
+        {
+          "id": "send-during-turn",
+          "titleZh": "发送进行中消息的方式",
+          "titleEn": "Messages during a turn",
+          "descriptionZh": "选择立即发送或排队等待当前轮次结束。",
+          "descriptionEn": "Choose immediate steering or queue messages until the turn finishes."
         }
       ]
     },
@@ -10084,7 +10094,8 @@
           "evidence": [
             "source:src/nsh-ui/src/locales/zh-CN.ts#\"settings.defaultModels.primary\"",
             "source:src/nsh-ui/src/locales/zh-CN.ts#\"settings.defaultModels.economy\"",
-            "source:src/nsh-ui/src/modelSettingsStore.ts#image_generation"
+            "source:src/nsh-ui/src/modelSettingsStore.ts#image_generation",
+            "command:set_default_models"
           ]
         },
         {
@@ -10351,8 +10362,8 @@
           "id": "set-default-models",
           "titleZh": "切换默认主力与快速模型",
           "titleEn": "Set default primary/fast models",
-          "descriptionZh": "更新默认 primary 主力模型与 fast 快速模型 ID（不涉及凭证读写）。",
-          "descriptionEn": "Update default primary and/or fast model IDs without touching credentials."
+          "descriptionZh": "按目标设备上的配置 ID 或唯一的已启用聊天模型名称修改主力或快速模型。名称有歧义时用 list-catalog 查看 ID。",
+          "descriptionEn": "Set either default using a configured ID or a unique enabled chat model name on the target device. Use list-catalog to distinguish matching names."
         }
       ],
       "options": [
@@ -11309,10 +11320,13 @@
           "descriptionZh": "默认开启。启用时智能体生成的 Git 提交说明末尾会自动附带 OpenBitFun 联合作者署名；若团队仓库要求纯个人提交信息，随时可在此关闭。",
           "descriptionEn": "Enabled by default. Appends an OpenBitFun `Co-authored-by` trailer when an agent creates a Git commit; turn it off anytime if your repository policy prefers plain commit messages.",
           "control": {
-            "kind": "open",
-            "reasonCode": "unstructuredInteraction",
-            "reasonZh": "“开启或关闭智能体创建 Git 提交时的 Co-authored-by 联合作者署名”可在“工作区与 Git → Git 提交署名”中一键切换并即时保存；智能体会为你直达该开关位置。",
-            "reasonEn": "“Enable or disable OpenBitFun Co-authored-by attribution on agent-created Git commits” toggles immediately under Workspace & Git → Git Commit Attribution; the Agent opens that exact section for you."
+            "kind": "direct",
+            "operations": [],
+            "options": [
+              {
+                "id": "git-commit-coauthor"
+              }
+            ]
           },
           "evidence": [
             "source:src/nsh-ui/src/settingsStore.ts#\"app.ai_experience.enable_git_commit_coauthor\""
@@ -11537,6 +11551,13 @@
           "titleEn": "Worktree retention limit",
           "descriptionZh": "触发自动清理前最多保留的受管 Worktree 数量（范围 1–100，默认 15）。",
           "descriptionEn": "Maximum number of managed worktrees retained before automatic cleanup runs (1–100, default 15)."
+        },
+        {
+          "id": "git-commit-coauthor",
+          "titleZh": "Git 联合作者署名",
+          "titleEn": "Git co-author attribution",
+          "descriptionZh": "选择是否在智能体创建的 Git 提交中添加 OpenBitFun 联合作者署名。",
+          "descriptionEn": "Choose whether agent-created commits include OpenBitFun as a co-author."
         }
       ]
     },
@@ -11668,10 +11689,13 @@
             "viewId": "advanced"
           },
           "control": {
-            "kind": "open",
-            "reasonCode": "unstructuredInteraction",
-            "reasonZh": "“设置向用户提问的最长等待响应时间（默认 180 秒）”涉及多项联动表单、实时状态检查或用户确认，无法由单一结构化命令静默替代；智能体会直接打开对应设置位置，方便你在界面中确认调整。",
-            "reasonEn": "“Set how long user questions wait for your reply (180s default)” involves linked form fields, live state checks, or explicit confirmation that no single structured command should silently bypass; the Agent opens the exact settings section so you can review and adjust visibly."
+            "kind": "direct",
+            "operations": [],
+            "options": [
+              {
+                "id": "question-timeout"
+              }
+            ]
           },
           "evidence": [
             "source:src/nsh-ui/src/settingsStore.ts#\"ai.user_question_timeout_secs\""
@@ -12106,6 +12130,13 @@
           "titleEn": "Allow agents to choose subagent models",
           "descriptionZh": "控制 Agent 能否在启动或继续执行子 Agent 时指定模型。",
           "descriptionEn": "Control whether agents can override subagent models when launching or continuing work."
+        },
+        {
+          "id": "question-timeout",
+          "titleZh": "用户问题等待时间",
+          "titleEn": "Time to wait for an answer",
+          "descriptionZh": "设置提问后等待用户回复的秒数。0 或 null 表示一直等待。",
+          "descriptionEn": "Set the waiting time in seconds. Zero or null waits indefinitely."
         }
       ]
     },
@@ -12198,6 +12229,63 @@
           "evidence": [
             "source:src/crates/contracts/product-domains/src/product_control_owner_registry.rs#\"terminal.terminal_panel_position\""
           ]
+        },
+        {
+          "id": "terminal-font-size",
+          "titleZh": "终端字号",
+          "titleEn": "Terminal font size",
+          "descriptionZh": "设置终端文字的字号。",
+          "descriptionEn": "Set the terminal text size.",
+          "control": {
+            "kind": "direct",
+            "operations": [],
+            "options": [
+              {
+                "id": "terminal-font-size"
+              }
+            ]
+          },
+          "evidence": [
+            "source:src/nsh-ui/src/settingsStore.ts#terminal-font-size"
+          ]
+        },
+        {
+          "id": "terminal-scrollback",
+          "titleZh": "终端回滚行数",
+          "titleEn": "Terminal scrollback",
+          "descriptionZh": "设置终端保留的历史输出行数。",
+          "descriptionEn": "Set how many lines of terminal output to retain.",
+          "control": {
+            "kind": "direct",
+            "operations": [],
+            "options": [
+              {
+                "id": "terminal-scrollback"
+              }
+            ]
+          },
+          "evidence": [
+            "source:src/nsh-ui/src/settingsStore.ts#terminal-scrollback"
+          ]
+        },
+        {
+          "id": "terminal-cursor-style",
+          "titleZh": "终端光标形状",
+          "titleEn": "Terminal cursor style",
+          "descriptionZh": "选择方块、竖线或下划线光标。",
+          "descriptionEn": "Choose a block, bar, or underline cursor.",
+          "control": {
+            "kind": "direct",
+            "operations": [],
+            "options": [
+              {
+                "id": "terminal-cursor-style"
+              }
+            ]
+          },
+          "evidence": [
+            "source:src/nsh-ui/src/settingsStore.ts#terminal-cursor-style"
+          ]
         }
       ],
       "stepsZh": [
@@ -12253,6 +12341,27 @@
           "titleEn": "Terminal panel position (legacy compatibility)",
           "descriptionZh": "保留用于旧版配置读写的兼容字段（`right` / `bottom`），当前工作台已改为通过分栏与标签自由排布终端。",
           "descriptionEn": "Legacy config compatibility field (`right` / `bottom`); current workbench terminal placement is controlled directly through split panes and tabs."
+        },
+        {
+          "id": "terminal-font-size",
+          "titleZh": "终端字号",
+          "titleEn": "Terminal font size",
+          "descriptionZh": "设置终端文字的字号。",
+          "descriptionEn": "Set the terminal text size."
+        },
+        {
+          "id": "terminal-scrollback",
+          "titleZh": "终端回滚行数",
+          "titleEn": "Terminal scrollback",
+          "descriptionZh": "设置终端保留的历史输出行数。",
+          "descriptionEn": "Set how many lines of terminal output to retain."
+        },
+        {
+          "id": "terminal-cursor-style",
+          "titleZh": "终端光标形状",
+          "titleEn": "Terminal cursor style",
+          "descriptionZh": "选择方块、竖线或下划线光标。",
+          "descriptionEn": "Choose a block, bar, or underline cursor."
         }
       ]
     },
@@ -12959,10 +13068,12 @@
           "descriptionZh": "支持无需认证、Bearer Token 或自定义请求头（自动拦截覆盖 Host / Content-Length 等危险保留头），确保自建搜索网关接入规范安全。",
           "descriptionEn": "Supports unauthenticated, Bearer token, or custom header auth (automatically blocking unsafe reserved HTTP headers) for custom search gateways.",
           "control": {
-            "kind": "open",
-            "reasonCode": "unstructuredInteraction",
-            "reasonZh": "“为 OpenBitFun Search HTTP Protocol 配置请求端点、鉴权方式与安全受限 Header 名”包含端点 URL、安全限制与鉴权头等关联字段，需要在设置页一起校验并明确保存；智能体会打开对应入口而不猜测端点配置。",
-            "reasonEn": "“Configure the endpoint URL, auth mode, and validated header name for OpenBitFun Search HTTP Protocol” combines endpoint URL, transport restrictions, and authentication fields that must be validated and explicitly saved together in Settings; the Agent opens the entry without guessing."
+            "kind": "direct",
+            "operations": [
+              "get-web-search-status",
+              "set-web-search-provider"
+            ],
+            "options": []
           },
           "evidence": [
             "source:src/nsh-ui/src/locales/zh-CN.ts#\"settings.webSearch.endpoint\"",
@@ -13038,8 +13149,8 @@
           "id": "set-web-search-provider",
           "titleZh": "切换联网搜索服务商配置",
           "titleEn": "Configure web search provider",
-          "descriptionZh": "设置联网搜索服务商、自定义 HTTP 端点与协议类型。",
-          "descriptionEn": "Configure web search provider, custom HTTP endpoint, and protocol."
+          "descriptionZh": "设置联网搜索服务商、自建 HTTP 端点、鉴权模式或请求头名称。",
+          "descriptionEn": "Set the web search provider, custom HTTP endpoint, authentication mode, or header name."
         }
       ],
       "options": []
