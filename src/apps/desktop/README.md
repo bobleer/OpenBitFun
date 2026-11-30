@@ -564,6 +564,14 @@ real desktop and asks you to select its dedicated fixture window in the system
 picker. These fixtures require Node.js 22/24, Rust, `python3-gi` and GTK 3; the
 portal fixture also needs the runtime packages listed above.
 
+## macOS packaging
+
+Run `pnpm run desktop:build` to produce `OpenBitFun.app` and
+`OpenBitFun_<version>_<arch>.dmg` together in `target/desktop-nsh/`.
+The disk image uses `aarch64` for Apple Silicon and `x64` for Intel.
+Open it and drag the app onto Applications to install. To repackage existing
+release build outputs, run `pnpm run desktop:build -- --skip-build`.
+
 ## macOS application icon builds
 
 Development uses the committed macOS ICNS fallback and does not require Icon

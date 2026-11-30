@@ -220,7 +220,7 @@ jobs:
               pnpm run desktop:package:linux -- --target aarch64-unknown-linux-gnu
               ;;
             macos-arm64 | macos-x64)
-              pnpm run desktop:package:mac
+              pnpm run desktop:package:mac -- --skip-dmg
               ;;
             windows-x64)
               pnpm run desktop:package:windows -- --target x86_64-pc-windows-msvc

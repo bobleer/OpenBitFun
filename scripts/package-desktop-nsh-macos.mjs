@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Packages the native NSH desktop app for macOS: `target/desktop-nsh/<Name>.app`
-// (`OpenBitFun.app` for the default product).
+// Packages the native NSH desktop app and its drag-to-install disk image in
+// `target/desktop-nsh/` (OpenBitFun.app and OpenBitFun_<version>_<arch>.dmg by default).
 //
 // Layout (mirrors what the backend looks for; see `scripts/desktop-nsh-package-common.mjs`):
 //   Contents/MacOS/<Name>                            the NSH runner (`openbitfun-nsh`)
@@ -15,7 +15,7 @@
 //   Contents/Resources/flashgrep/flashgrep-<triple>  workspace search daemon
 //
 // Usage: node scripts/package-desktop-nsh-macos.mjs [--profile release|release-fast] [--skip-build]
-//          [--updater-archive] [--product-config <product.jsonc>]
+//          [--skip-dmg] [--updater-archive] [--product-config <product.jsonc>]
 // `--updater-archive` also writes `<Name>-nsh_<version>_<arch>.app.tar.gz` (and its
 // minisign `.sig` when TAURI_SIGNING_PRIVATE_KEY is set): the native app's in-app update
 // package, listed in the release manifest as `platforms["darwin-<arch>-nsh"]`
@@ -33,6 +33,7 @@ import {
   copyUiBundle,
   dshProfileResource,
   flashgrepResource,
+  packageTargetTriple,
   parseArgs,
   productIcon,
   requireFiles,
@@ -51,6 +52,11 @@ if (process.platform !== "darwin") {
 }
 
 const options = parseArgs();
+const target = packageTargetTriple(options.target);
+if (!["aarch64-apple-darwin", "x86_64-apple-darwin"].includes(target)) {
+  throw new Error(`Unsupported macOS target: ${target}`);
+}
+const arch = target.split("-")[0];
 const { identity, productEnv } = resolvePackageProduct(options);
 const outDir = join(root, "target/desktop-nsh");
 const nshOut = join(outDir, "nsh-release");
@@ -88,7 +94,7 @@ copyUiBundle(nshOut, join(contents, "Resources/nsh"), identity);
 const webSite = join(webOut, "OpenBitFun");
 if (!existsSync(webSite)) console.warn("no web bundle; browsers and phones will get the build hint page");
 writeWebBundleManifest(webSite, identity);
-const flashgrep = flashgrepResource(options.target);
+const flashgrep = flashgrepResource(target);
 copyResources(
   [
     ...backendResources({ webSite, flashgrep, dshProfile: dshProfileResource() }),
@@ -131,8 +137,15 @@ run("codesign", ["--force", "--deep", "--sign", "-", app]);
 writePackageInfo(app, { ...options, identity, version: pkg.version, executable: `Contents/MacOS/${executable}` });
 console.log(`packaged ${app}`);
 
+if (!process.argv.includes("--skip-dmg")) {
+  const dmgArch = arch === "x86_64" ? "x64" : arch;
+  const dmg = join(outDir, `${identity.fileStem}_${pkg.version}_${dmgArch}.dmg`);
+  const extras = identity.isDefaultProduct ? [join(root, "src/apps/desktop/dmg-extras")] : [];
+  run("bash", [join(root, "scripts/macos/create-dmg.sh"), app, dmg, ...extras]);
+  console.log(`packaged ${dmg}`);
+}
+
 if (options.updaterArchive) {
-  const arch = process.arch === "arm64" ? "aarch64" : "x86_64";
   const archive = join(outDir, `${identity.fileStem}-nsh_${pkg.version}_${arch}.app.tar.gz`);
   rmSync(archive, { force: true });
   run("tar", ["-czf", archive, "-C", outDir, `${appName}.app`], { env: { ...process.env, COPYFILE_DISABLE: "1" } });
