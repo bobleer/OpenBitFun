@@ -435,3 +435,16 @@ fn main_desktop_prompts_use_direct_visual_batches_without_mandatory_delegation()
         ));
     }
 }
+
+#[test]
+fn primary_mode_prompts_reply_briefly_in_plain_text_before_starting_work() {
+    for name in ["standard_mode", "ultimate_mode", "creative_mode"] {
+        let prompt = agent_prompt(name).unwrap();
+        assert!(
+            prompt.contains(
+                "Before starting work on a user request, first reply with one brief plain-text sentence stating what you are about to do, then proceed immediately."
+            ),
+            "{name} should instruct a brief plain-text reply before starting work"
+        );
+    }
+}
