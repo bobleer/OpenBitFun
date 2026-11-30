@@ -21,6 +21,8 @@ import {
 } from "./motion";
 import {
   compactLayout,
+  concentricRadius,
+  controlHeight,
   fontMono,
   layout,
   palette,
@@ -29,6 +31,7 @@ import {
   textLineHeight,
   textSize,
   textStyle,
+  touchSlop,
 } from "../theme";
 import { Icon } from "./icons";
 import { createDiffViewStyles } from "./markdown";
@@ -248,15 +251,15 @@ export function TurnFileChangesCard(props: {
             justifyContent: "space-between",
             gap: space.sm,
             paddingLeft: space.md,
-            paddingRight: space.sm,
-            paddingVertical: space.xs,
-            minHeight: compactLayout() ? layout.touchTarget : 40,
+            paddingRight: space.chip,
+            paddingVertical: space.chip,
           }}
         >
           <View
             role="button"
             accessibilityLabel={`turn-changes-toggle-${props.turnId}`}
             accessibilityState={{ expanded: expanded() }}
+            hitSlop={touchSlop(controlHeight.xs)}
             onPress={() => {
               expanded.update(v => !v);
             }}
@@ -266,7 +269,7 @@ export function TurnFileChangesCard(props: {
               flexDirection: "row",
               alignItems: "center",
               gap: space.sm,
-              minHeight: compactLayout() ? layout.touchTarget : 30,
+              minHeight: controlHeight.xs,
               borderRadius: radii.sm,
               cursor: "pointer",
               userSelect: "none",
@@ -323,14 +326,16 @@ export function TurnFileChangesCard(props: {
           <View
             role="button"
             accessibilityLabel={`turn-changes-review-${props.turnId}`}
+            hitSlop={touchSlop(controlHeight.xs)}
             onPress={() => props.onReview(props.changes[0]?.filePath)}
             style={{
               flexDirection: "row",
               alignItems: "center",
               gap: space.xs,
               paddingHorizontal: space.sm,
-              height: compactLayout() ? layout.touchTarget : 28,
-              borderRadius: radii.sm,
+              paddingVertical: space.hair,
+              minHeight: controlHeight.xs,
+              borderRadius: concentricRadius(radii.lg, space.chip),
               borderCurve: "continuous",
               borderWidth: 1,
               borderColor: palette().border,
