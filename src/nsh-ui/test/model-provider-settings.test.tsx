@@ -1,5 +1,6 @@
 import { expect, open, test } from "nsh/test";
 import { createBackend } from "./support";
+import catalog from "../../shared/ai-provider-catalog/providers.json";
 
 test("provider settings, scoped add and model edit expose only the fields each owns", async () => {
   const backend = createBackend();
@@ -125,4 +126,33 @@ test("a new provider keeps its connection across steps and saves discovered mode
     connection: { name: "Lab", baseUrl: "https://lab.example/v1", apiKey: "fixture-only" },
     models: [{ modelName: "alpha" }, { modelName: "beta" }],
   });
+});
+
+test("provider presets expand, collapse and search the full catalog", async () => {
+  const backend = createBackend({ modelCatalog: { provider_catalog: catalog } });
+  const app = await open("../App.tsx", { width: 1024, height: 860, platform: "macos", host: { handlers: backend.handlers } });
+  await app.press("Settings");
+  await app.press("nav-settings-page-models");
+  await app.press("add-model");
+  await app.waitFor("model-catalog-toggle");
+  expect(app.shows("model-catalog-provider-volcengine")).toBe(true);
+  expect(app.shows("model-catalog-provider-openai")).toBe(false);
+  await app.press("model-catalog-toggle");
+  for (const provider of catalog.providers) expect(app.shows(`model-catalog-provider-${provider.id}`)).toBe(true);
+  await app.press("model-catalog-provider-anthropic");
+  const endpoint = app.value("model-base-url");
+  await app.press("model-catalog-toggle");
+  expect(app.shows("model-catalog-provider-openai")).toBe(false);
+  expect(app.shows("model-catalog-provider-anthropic")).toBe(true);
+  expect(app.value("model-base-url")).toBe(endpoint);
+  await app.type("model-filter", "o");
+  for (const provider of catalog.providers.filter(p => /o/i.test(p.name) || /o/i.test(p.id))) {
+    expect(app.shows(`model-catalog-provider-${provider.id}`)).toBe(true);
+  }
+  expect(app.shows("model-catalog-toggle")).toBe(false);
+  await app.clear("model-filter");
+  await app.press("model-catalog-toggle");
+  await app.press("model-editor-cancel");
+  await app.press("add-model");
+  expect(app.shows("model-catalog-provider-anthropic")).toBe(false);
 });

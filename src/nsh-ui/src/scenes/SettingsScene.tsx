@@ -304,6 +304,7 @@ import {
   type SubscriptionQuotaSummary,
 } from "../modelDiscoveryStore";
 import {
+  canExpandCatalog,
   catalogProviders,
   chooseCatalogProvider,
   closeModelForm,
@@ -328,6 +329,7 @@ import {
   openModelEditor,
   requestModelDelete,
   modelCatalog,
+  modelCatalogExpanded,
   modelCatalogLoaded,
   modelCatalogNotice,
   modelCatalogProvider,
@@ -6487,7 +6489,21 @@ function ModelSection() {
                       />
                     )}
                   </Each>
+                  <If when={canExpandCatalog()}>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      label={tr(modelCatalogExpanded() ? "settings.models.fewerProviders" : "settings.models.moreProviders")}
+                      trailingIcon={modelCatalogExpanded() ? "chevron-up" : "chevron-down"}
+                      testID="model-catalog-toggle"
+                      expanded={modelCatalogExpanded()}
+                      onPress={() => modelCatalogExpanded.update(expanded => !expanded)}
+                    />
+                  </If>
                 </View>
+                <If when={catalogProviders().length === 0}>
+                  <Text style={textStyle("caption")}>{tr("common.noMatchingOptions")}</Text>
+                </If>
                 <If when={modelCatalogNotice() !== ""}>
                   <FloatingNotice tone="info" message={localizeHostError(modelCatalogNotice())} />
                 </If>

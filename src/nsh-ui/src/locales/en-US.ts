@@ -1841,6 +1841,8 @@ export const enUSMessages = {
   "settings.models.reading": "Reading models…",
   "settings.models.empty": "No model configured: add one to run a turn.",
   "settings.models.discoverHint": "Quick setup: pick a provider to fill its endpoint and protocol.",
+  "settings.models.moreProviders": "More providers",
+  "settings.models.fewerProviders": "Show fewer",
   "settings.models.providerFormat": "Provider format",
   "settings.models.baseUrl": "Base URL",
   "settings.models.baseUrlHint": "Append # to the base URL to send it verbatim without appending resource paths.",

@@ -247,6 +247,8 @@ export const modelCatalogLoaded = signal(false);
 export const modelCatalogNotice = signal("");
 export const modelCatalogQuery = signal("");
 export const modelCatalogProvider = signal<string | null>(null);
+export const modelCatalogExpanded = signal(false);
+const COMPACT_PROVIDER_COUNT = 8;
 
 let catalogRequested = false;
 
@@ -297,9 +299,10 @@ export async function loadModelCatalog(): Promise<void> {
   await runStep(async () => {
     try {
       const raw = await invokeCommand<unknown>("get_local_models_dev_catalogs");
-      modelCatalog.set(readCatalog(raw));
+      const providers = readCatalog(raw);
+      modelCatalog.set(providers);
       modelCatalogLoaded.set(true);
-      if (!readCatalog(raw).length) {
+      if (!providers.length) {
         // A host that answers with nothing cached says so instead of drawing an
         // empty picker that looks like a broken search.
         modelCatalogNotice.set("This machine has no model catalog yet");
@@ -312,17 +315,19 @@ export async function loadModelCatalog(): Promise<void> {
   });
 }
 
-/** The providers a query narrows to, so a long catalog is still usable. */
+export function canExpandCatalog(): boolean {
+  return !modelCatalogQuery().trim() && modelCatalog().length > COMPACT_PROVIDER_COUNT;
+}
+
 export function catalogProviders(): ModelCatalogProvider[] {
   const all = modelCatalog();
   const query = modelCatalogQuery().trim().toLowerCase();
-  if (!query) return all.slice(0, 8);
-  return all
-    .filter(
-      provider =>
-        provider.name.toLowerCase().includes(query) || provider.id.toLowerCase().includes(query),
-    )
-    .slice(0, 8);
+  if (query) return all.filter(provider =>
+    provider.name.toLowerCase().includes(query) || provider.id.toLowerCase().includes(query),
+  );
+  if (modelCatalogExpanded()) return all;
+  const selected = modelCatalogProvider();
+  return all.filter((provider, index) => index < COMPACT_PROVIDER_COUNT || provider.id === selected);
 }
 
 export function setCatalogQuery(text: string): void {
@@ -575,6 +580,7 @@ export function closeModelForm(): void {
   modelDraft.set({ ...EMPTY_DRAFT });
   modelCatalogProvider.set(null);
   modelCatalogQuery.set("");
+  modelCatalogExpanded.set(false);
 }
 
 export type ProviderModelInput = Pick<ModelUpsert, "modelName" | "contextWindow" | "maxTokens" | "category" | "capabilities">;
