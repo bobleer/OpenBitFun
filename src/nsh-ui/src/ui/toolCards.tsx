@@ -1633,6 +1633,7 @@ export function ToolCard(props: {
   return <ToolCardFrame
     name={props.call.name} expanded={expanded()} canExpand={expandable()}
     leadingKey={activelyRunning() ? "running" : waiting() ? "waiting" : `settled:${kind()}`}
+    live={props.live}
     muted={muted()} confirmation={state() === "confirmation"} hint={hoverHint() || undefined}
     onToggle={() => toggleCard(props.cardId)}
     actions={<If when={filePath() ?? ""}>
@@ -1651,32 +1652,63 @@ export function ToolCard(props: {
       </If>
     }
     summary={engaged => <>
-      <MorphSlot
-        morphKey={titleLabel}
-        mode="rise"
-        duration={150}
-        style={{ flexShrink: 0, maxWidth: "50%" }}
+      <If
+        when={Boolean(props.live)}
+        else={
+          <>
+            <Text
+              style={{
+                ...textStyle(),
+                flexShrink: 0,
+                maxWidth: "50%",
+                color: muted() || !engaged() ? palette().textMuted : palette().text,
+                fontWeight: toolCardMetrics.titleWeight,
+              }}
+            >
+              {titleLabel()}
+            </Text>
+            <Text
+              style={{
+                ...textStyle(),
+                flex: 1,
+                minWidth: 0,
+                color: engaged() ? palette().text : palette().textMuted,
+                fontFamily: kind() === "exec" ? fontMono() : undefined,
+                textOverflow: filePath() ? "ellipsis-middle" : "ellipsis",
+              }}
+            >
+              {targetLabel()}
+            </Text>
+          </>
+        }
       >
-        <ActiveFlowText
-          active={activelyRunning}
-          text={titleLabel}
-          mutedColor={() => palette().textMuted}
-          brightColor={() => palette().text}
-          staticColor={() => (muted() || !engaged() ? palette().textMuted : palette().text)}
-          style={{ ...textStyle(), fontWeight: toolCardMetrics.titleWeight }}
-        />
-      </MorphSlot>
-      <MorphSlot
-        morphKey={() => (targetLabel() ? "filled" : "empty")}
-        mode="fade"
-        duration={150}
-        style={{ flex: 1, minWidth: 0 }}
-      >
-        <Text style={{ ...textStyle(), width: "100%",
-          color: engaged() ? palette().text : palette().textMuted,
-          fontFamily: kind() === "exec" ? fontMono() : undefined,
-          textOverflow: filePath() ? "ellipsis-middle" : "ellipsis" }}>{targetLabel()}</Text>
-      </MorphSlot>
+        <MorphSlot
+          morphKey={titleLabel}
+          mode="rise"
+          duration={150}
+          style={{ flexShrink: 0, maxWidth: "50%" }}
+        >
+          <ActiveFlowText
+            active={activelyRunning}
+            text={titleLabel}
+            mutedColor={() => palette().textMuted}
+            brightColor={() => palette().text}
+            staticColor={() => (muted() || !engaged() ? palette().textMuted : palette().text)}
+            style={{ ...textStyle(), fontWeight: toolCardMetrics.titleWeight }}
+          />
+        </MorphSlot>
+        <MorphSlot
+          morphKey={() => (targetLabel() ? "filled" : "empty")}
+          mode="fade"
+          duration={150}
+          style={{ flex: 1, minWidth: 0 }}
+        >
+          <Text style={{ ...textStyle(), width: "100%",
+            color: engaged() ? palette().text : palette().textMuted,
+            fontFamily: kind() === "exec" ? fontMono() : undefined,
+            textOverflow: filePath() ? "ellipsis-middle" : "ellipsis" }}>{targetLabel()}</Text>
+        </MorphSlot>
+      </If>
       <If when={kind() === "read" ? readRangeOf(props.call) : ""}>
         {range => <Text style={{ ...textStyle(), flexShrink: 0, color: palette().textMuted,
           fontVariant: ["tabular-nums"] }}>{range()}</Text>}
@@ -1862,129 +1894,67 @@ export function ExploreGroupCard(props: {
     return null;
   });
 
+  const settledSummaryText = computed(() => {
+    const c = counts();
+    const parts: string[] = [];
+    if (c.reads > 0) parts.push(formatPlural(c.reads, "chat.tool.fileOne", "chat.tool.fileOther"));
+    if (c.searches > 0) parts.push(formatPlural(c.searches, "chat.tool.searchOne", "chat.tool.searchOther"));
+    if (c.commands > 0) parts.push(formatPlural(c.commands, "chat.tool.commandOne", "chat.tool.commandOther"));
+    if (c.edits > 0) parts.push(formatPlural(c.edits, "chat.tool.editOne", "chat.tool.editOther"));
+    if (c.otherTools > 0) parts.push(formatPlural(c.otherTools, "chat.tool.stepOne", "chat.tool.stepOther"));
+    if (c.totalTools === 0 && c.thinkings > 0) {
+      parts.push(formatPlural(c.thinkings, "chat.tool.stepOne", "chat.tool.stepOther"));
+    }
+    return parts.join(", ");
+  });
+
+  const useRichInteractiveRow = computed(() => Boolean(props.live) || running() || props.inlineSteps !== false);
+
   return (
-    <SmoothDisclosure
-      open={() => expanded() && props.inlineSteps !== false}
-      contentGap={space.xs}
-      content={() => (
+    <If
+      when={useRichInteractiveRow()}
+      else={
         <View
-          style={{
-            marginLeft: TRANSCRIPT_ROW_RAIL_OFFSET,
-            paddingLeft: space.lg,
-            borderLeftWidth: 1,
-            borderColor: palette().borderSubtle,
-            gap: space.hair,
-          }}
-        >
-          <Each
-            of={resolvedItems()}
-            key={(entry: FoldedProcessItem, index: number) => entry.key || `${entry.kind}-${index}`}
-          >
-            {(entry, index) => (
-              <If
-                when={entry().kind === "thinking"}
-                else={
-                  props.renderTool ? (
-                    props.renderTool(
-                      () => entry() as Extract<FoldedProcessItem, { kind: "tool" }>,
-                      () => foldedStepCardId(props.cardId, entry(), index()),
-                    )
-                  ) : (
-                    <ToolCard
-                      call={(entry() as Extract<FoldedProcessItem, { kind: "tool" }>).call}
-                      status={props.stateOf((entry() as Extract<FoldedProcessItem, { kind: "tool" }>).call)}
-                      cardId={foldedStepCardId(props.cardId, entry(), index())}
-                      live={props.live}
-                    />
-                  )
-                }
-              >
-                {props.renderThinking?.(entry() as Extract<FoldedProcessItem, { kind: "thinking" }>)}
-              </If>
-            )}
-          </Each>
-        </View>
-      )}
-    >
-      <View
-        role="button"
-        accessibilityLabel={`explore-group-${props.cardId}`}
-        onPress={() => toggleCard(props.cardId)}
-        style={transcriptRowStyle(true)}
-        hoverStyle={{ backgroundColor: palette().surfaceSubtle }}
-        activeStyle={tactileActiveStyle(0.985)}
-        focusVisibleStyle={focusRingStyle()}
-      >
-        <MorphSlot
-          morphKey={() => (running() ? "running" : settledIcon())}
-          mode="scale"
-          duration={MOTION_DURATION.fast}
+          role="button"
+          accessibilityLabel={`explore-group-${props.cardId}`}
+          onPress={() => toggleCard(props.cardId)}
+          style={transcriptRowStyle(true)}
+          hoverStyle={{ backgroundColor: palette().surfaceSubtle }}
+          activeStyle={tactileActiveStyle(0.985)}
+          focusVisibleStyle={focusRingStyle()}
         >
           <TranscriptRowIconSlot>
-            <If when={running()} else={<Icon name={settledIcon()} size={14} color={palette().textMuted} />}>
-              <BrandSpinner size={12} color={stateColor("working")} variant="matrix" />
-            </If>
+            <Icon name={settledIcon()} size={14} color={palette().textMuted} />
           </TranscriptRowIconSlot>
-        </MorphSlot>
-        <MorphSlot morphKey={headingLabel} mode="rise" duration={150} style={{ flexShrink: 0 }}>
-          <ActiveFlowText
-            active={running}
-            text={headingLabel}
-            mutedColor={() => palette().textMuted}
-            brightColor={() => palette().text}
-            staticColor={() => palette().text}
+          <Text
             style={{
+              flexShrink: 0,
+              color: palette().text,
               fontSize: textSize(13),
               lineHeight: textLineHeight(13, 18 / 13),
               fontWeight: "500",
             }}
-          />
-        </MorphSlot>
-        <View
-          style={{
-            flex: 1,
-            minWidth: 0,
-            flexDirection: "row",
-            alignItems: "center",
-            overflow: "hidden",
-          }}
-        >
-          <If when={reads() > 0}>
-            <ExploreCountSegment count={reads} one="chat.tool.fileOne" other="chat.tool.fileOther" />
-          </If>
-          <If when={reads() > 0 && searches() > 0}>
-            <ExploreCountComma />
-          </If>
-          <If when={searches() > 0}>
-            <ExploreCountSegment count={searches} one="chat.tool.searchOne" other="chat.tool.searchOther" />
-          </If>
-          <If when={reads() + searches() > 0 && commands() > 0}>
-            <ExploreCountComma />
-          </If>
-          <If when={commands() > 0}>
-            <ExploreCountSegment count={commands} one="chat.tool.commandOne" other="chat.tool.commandOther" />
-          </If>
-          <If when={reads() + searches() + commands() > 0 && edits() > 0}>
-            <ExploreCountComma />
-          </If>
-          <If when={edits() > 0}>
-            <ExploreCountSegment count={edits} one="chat.tool.editOne" other="chat.tool.editOther" />
-          </If>
-          <If when={reads() + searches() + commands() + edits() > 0 && otherTools() > 0}>
-            <ExploreCountComma />
-          </If>
-          <If when={otherTools() > 0}>
-            <ExploreCountSegment count={otherTools} one="chat.tool.stepOne" other="chat.tool.stepOther" />
-          </If>
-          <If when={totalTools() === 0 && thinkings() > 0}>
-            <ExploreCountSegment count={thinkings} one="chat.tool.stepOne" other="chat.tool.stepOther" />
-          </If>
-        </View>
-        <If when={groupStatus()}>
-          {status => (
-            <View style={{ flexShrink: 0, flexDirection: "row", alignItems: "center", gap: space.xs }}>
+          >
+            {headingLabel()}
+          </Text>
+          <Text
+            style={{
+              flex: 1,
+              minWidth: 0,
+              color: palette().textMuted,
+              fontSize: textSize(13),
+              lineHeight: textLineHeight(13, 18 / 13),
+              numberOfLines: 1,
+              textOverflow: "ellipsis",
+            }}
+          >
+            {settledSummaryText()}
+          </Text>
+          <If when={groupStatus()}>
+            {status => (
               <Text
                 style={{
+                  flexShrink: 0,
                   color: status().color,
                   fontSize: textSize(12),
                   lineHeight: textLineHeight(12, 1.35),
@@ -1992,27 +1962,163 @@ export function ExploreGroupCard(props: {
               >
                 {status().label}
               </Text>
-            </View>
-          )}
-        </If>
-        <If when={Boolean(props.live) && running() && Boolean(props.startedAt)}>
-          <ElapsedDurationText
-            startedAt={props.startedAt}
-            active={running}
-            minSeconds={2}
+            )}
+          </If>
+          <TranscriptRowChevron expanded={expanded} />
+        </View>
+      }
+    >
+      <SmoothDisclosure
+        open={() => expanded() && props.inlineSteps !== false}
+        contentGap={space.xs}
+        content={() => (
+          <View
             style={{
-              flexShrink: 0,
-              color: palette().textMuted,
-              opacity: 0.72,
-              fontSize: textSize(12),
-              lineHeight: textLineHeight(12, 1.35),
-              fontVariant: ["tabular-nums"],
+              marginLeft: TRANSCRIPT_ROW_RAIL_OFFSET,
+              paddingLeft: space.lg,
+              borderLeftWidth: 1,
+              borderColor: palette().borderSubtle,
+              gap: space.hair,
             }}
-          />
-        </If>
-        <TranscriptRowChevron expanded={expanded} />
-      </View>
-    </SmoothDisclosure>
+          >
+            <Each
+              of={resolvedItems()}
+              key={(entry: FoldedProcessItem, index: number) => entry.key || `${entry.kind}-${index}`}
+            >
+              {(entry, index) => (
+                <If
+                  when={entry().kind === "thinking"}
+                  else={
+                    props.renderTool ? (
+                      props.renderTool(
+                        () => entry() as Extract<FoldedProcessItem, { kind: "tool" }>,
+                        () => foldedStepCardId(props.cardId, entry(), index()),
+                      )
+                    ) : (
+                      <ToolCard
+                        call={(entry() as Extract<FoldedProcessItem, { kind: "tool" }>).call}
+                        status={props.stateOf((entry() as Extract<FoldedProcessItem, { kind: "tool" }>).call)}
+                        cardId={foldedStepCardId(props.cardId, entry(), index())}
+                        live={props.live}
+                      />
+                    )
+                  }
+                >
+                  {props.renderThinking?.(entry() as Extract<FoldedProcessItem, { kind: "thinking" }>)}
+                </If>
+              )}
+            </Each>
+          </View>
+        )}
+      >
+        <View
+          role="button"
+          accessibilityLabel={`explore-group-${props.cardId}`}
+          onPress={() => toggleCard(props.cardId)}
+          style={transcriptRowStyle(true)}
+          hoverStyle={{ backgroundColor: palette().surfaceSubtle }}
+          activeStyle={tactileActiveStyle(0.985)}
+          focusVisibleStyle={focusRingStyle()}
+        >
+          <MorphSlot
+            morphKey={() => (running() ? "running" : settledIcon())}
+            mode="scale"
+            duration={MOTION_DURATION.fast}
+          >
+            <TranscriptRowIconSlot>
+              <If when={running()} else={<Icon name={settledIcon()} size={14} color={palette().textMuted} />}>
+                <BrandSpinner size={12} color={stateColor("working")} variant="matrix" />
+              </If>
+            </TranscriptRowIconSlot>
+          </MorphSlot>
+          <MorphSlot morphKey={headingLabel} mode="rise" duration={150} style={{ flexShrink: 0 }}>
+            <ActiveFlowText
+              active={running}
+              text={headingLabel}
+              mutedColor={() => palette().textMuted}
+              brightColor={() => palette().text}
+              staticColor={() => palette().text}
+              style={{
+                fontSize: textSize(13),
+                lineHeight: textLineHeight(13, 18 / 13),
+                fontWeight: "500",
+              }}
+            />
+          </MorphSlot>
+          <View
+            style={{
+              flex: 1,
+              minWidth: 0,
+              flexDirection: "row",
+              alignItems: "center",
+              overflow: "hidden",
+            }}
+          >
+            <If when={reads() > 0}>
+              <ExploreCountSegment count={reads} one="chat.tool.fileOne" other="chat.tool.fileOther" />
+            </If>
+            <If when={reads() > 0 && searches() > 0}>
+              <ExploreCountComma />
+            </If>
+            <If when={searches() > 0}>
+              <ExploreCountSegment count={searches} one="chat.tool.searchOne" other="chat.tool.searchOther" />
+            </If>
+            <If when={reads() + searches() > 0 && commands() > 0}>
+              <ExploreCountComma />
+            </If>
+            <If when={commands() > 0}>
+              <ExploreCountSegment count={commands} one="chat.tool.commandOne" other="chat.tool.commandOther" />
+            </If>
+            <If when={reads() + searches() + commands() > 0 && edits() > 0}>
+              <ExploreCountComma />
+            </If>
+            <If when={edits() > 0}>
+              <ExploreCountSegment count={edits} one="chat.tool.editOne" other="chat.tool.editOther" />
+            </If>
+            <If when={reads() + searches() + commands() + edits() > 0 && otherTools() > 0}>
+              <ExploreCountComma />
+            </If>
+            <If when={otherTools() > 0}>
+              <ExploreCountSegment count={otherTools} one="chat.tool.stepOne" other="chat.tool.stepOther" />
+            </If>
+            <If when={totalTools() === 0 && thinkings() > 0}>
+              <ExploreCountSegment count={thinkings} one="chat.tool.stepOne" other="chat.tool.stepOther" />
+            </If>
+          </View>
+          <If when={groupStatus()}>
+            {status => (
+              <View style={{ flexShrink: 0, flexDirection: "row", alignItems: "center", gap: space.xs }}>
+                <Text
+                  style={{
+                    color: status().color,
+                    fontSize: textSize(12),
+                    lineHeight: textLineHeight(12, 1.35),
+                  }}
+                >
+                  {status().label}
+                </Text>
+              </View>
+            )}
+          </If>
+          <If when={Boolean(props.live) && running() && Boolean(props.startedAt)}>
+            <ElapsedDurationText
+              startedAt={props.startedAt}
+              active={running}
+              minSeconds={2}
+              style={{
+                flexShrink: 0,
+                color: palette().textMuted,
+                opacity: 0.72,
+                fontSize: textSize(12),
+                lineHeight: textLineHeight(12, 1.35),
+                fontVariant: ["tabular-nums"],
+              }}
+            />
+          </If>
+          <TranscriptRowChevron expanded={expanded} />
+        </View>
+      </SmoothDisclosure>
+    </If>
   );
 }
 
@@ -2036,6 +2142,8 @@ export function FoldedGroupStep(props: {
   renderThinking?: (item: Extract<FoldedProcessItem, { kind: "thinking" }>) => JSX.Element;
   renderTool?: (item: () => Extract<FoldedProcessItem, { kind: "tool" }>, cardId: () => string) => JSX.Element;
 }) {
+  const thinkingEntry = () => (props.entry.kind === "thinking" ? props.entry : null);
+  const toolEntry = () => (props.entry.kind === "tool" ? props.entry : null);
   return (
     <View
       style={{
@@ -2046,24 +2154,24 @@ export function FoldedGroupStep(props: {
         borderColor: palette().borderSubtle,
       }}
     >
-      <If
-        when={props.entry.kind === "thinking"}
-        else={
+      <If when={thinkingEntry()}>
+        {item => props.renderThinking?.(item())}
+      </If>
+      <If when={toolEntry()}>
+        {item =>
           props.renderTool ? (
             props.renderTool(
-              () => props.entry as Extract<FoldedProcessItem, { kind: "tool" }>,
-              () => foldedStepCardId(props.groupCardId, props.entry, props.index),
+              item,
+              () => foldedStepCardId(props.groupCardId, item(), props.index),
             )
           ) : (
             <ToolCard
-              call={(props.entry as Extract<FoldedProcessItem, { kind: "tool" }>).call}
-              status={props.stateOf((props.entry as Extract<FoldedProcessItem, { kind: "tool" }>).call)}
-              cardId={foldedStepCardId(props.groupCardId, props.entry, props.index)}
+              call={item().call}
+              status={props.stateOf(item().call)}
+              cardId={foldedStepCardId(props.groupCardId, item(), props.index)}
             />
           )
         }
-      >
-        {props.renderThinking?.(props.entry as Extract<FoldedProcessItem, { kind: "thinking" }>)}
       </If>
     </View>
   );

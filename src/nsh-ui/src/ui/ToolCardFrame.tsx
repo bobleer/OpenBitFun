@@ -30,6 +30,7 @@ export function ToolCardFrame(props: {
   headerMinHeight?: number;
   /** Optional state key for in-place leading icon morphs (e.g. spinner → settled icon). */
   leadingKey?: string;
+  live?: boolean;
   onToggle: () => void;
   leading: JSX.Element;
   summary: (engaged: () => boolean) => JSX.Element;
@@ -89,21 +90,39 @@ export function ToolCardFrame(props: {
             }}
             hoverStyle={props.canExpand ? { backgroundColor: palette().surfaceSubtle } : undefined}
             focusVisibleStyle={props.canExpand ? focusRingStyle() : undefined}>
-            <MorphSlot
-              morphKey={() => (inlineAffordance() ? "chevron" : (props.leadingKey ?? "icon"))}
-              mode="scale"
-              duration={MOTION_DURATION.fast}
-              style={{
-                width: metrics.iconSlot, height: metrics.iconSlot, flexShrink: 0,
-                alignItems: "center", justifyContent: "center",
-              }}
-            >
-              <If when={inlineAffordance()} else={props.leading}>
-                <View style={rotatingChevronStyle(expanded())}>
-                  <Icon name="chevron-right" size={metrics.iconSize} color={palette().textSecondary} />
+            <If
+              when={Boolean(props.live)}
+              else={
+                <View
+                  style={{
+                    width: metrics.iconSlot, height: metrics.iconSlot, flexShrink: 0,
+                    alignItems: "center", justifyContent: "center",
+                  }}
+                >
+                  <If when={inlineAffordance()} else={props.leading}>
+                    <View style={rotatingChevronStyle(expanded())}>
+                      <Icon name="chevron-right" size={metrics.iconSize} color={palette().textSecondary} />
+                    </View>
+                  </If>
                 </View>
-              </If>
-            </MorphSlot>
+              }
+            >
+              <MorphSlot
+                morphKey={() => (inlineAffordance() ? "chevron" : (props.leadingKey ?? "icon"))}
+                mode="scale"
+                duration={MOTION_DURATION.fast}
+                style={{
+                  width: metrics.iconSlot, height: metrics.iconSlot, flexShrink: 0,
+                  alignItems: "center", justifyContent: "center",
+                }}
+              >
+                <If when={inlineAffordance()} else={props.leading}>
+                  <View style={rotatingChevronStyle(expanded())}>
+                    <Icon name="chevron-right" size={metrics.iconSize} color={palette().textSecondary} />
+                  </View>
+                </If>
+              </MorphSlot>
+            </If>
             {props.summary(engaged)}
           </View>
           {props.actions}
