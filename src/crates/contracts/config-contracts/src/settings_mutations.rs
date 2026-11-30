@@ -17,9 +17,9 @@ pub use crate::conversion::{preview_request_url, stored_request_url};
 // Terminal profiles keyed by workspace id (wave 4 remote link + terminal profiles).
 pub mod terminal_profiles;
 use crate::types::{
-    AIModelConfig, ModelCapability, ModelCategory, TaskModelSelection, WebSearchConfig,
-    DEFAULT_MODEL_CONTEXT_WINDOW_TOKENS, MAX_CONFIGURED_OUTPUT_TOKENS_RATIO_PERCENT,
-    MIN_MODEL_CONTEXT_WINDOW_TOKENS,
+    AIModelConfig, DefaultModelsConfig, ModelCapability, ModelCategory, TaskModelSelection,
+    WebSearchConfig, DEFAULT_MODEL_CONTEXT_WINDOW_TOKENS,
+    MAX_CONFIGURED_OUTPUT_TOKENS_RATIO_PERCENT, MIN_MODEL_CONTEXT_WINDOW_TOKENS,
 };
 use openbitfun_product_domains::tool_permissions::{
     PermissionApprovalModelKind, PermissionApprovalOnAsk, PermissionApprovalOnError,
@@ -545,8 +545,8 @@ pub fn permission_settings_view(current: &Value) -> Result<Value, String> {
 /// `tool_permissions`, `ai.models` or `ai.default_models` itself.
 ///
 /// `approvalModels` lists the approval model choices in the desktop's order:
-/// the `fast` and `primary` roles (when configured; `available` is false when
-/// the role points at a model that no longer exists), then every configured
+/// the `fast` and `primary` roles (including fast inheriting primary; `available`
+/// is false when the role cannot resolve to an enabled model), then every configured
 /// model by id. `role` is set on the two role rows; clients localize it.
 pub fn permission_page_view(
     permissions: &Value,
@@ -598,21 +598,45 @@ pub fn permission_page_view(
         .zip(labels)
         .map(|((id, ..), label)| (id, label.label, label.detail))
         .collect();
-    let mut options = Vec::new();
-    for role in ["fast", "primary"] {
-        let Some(stored) = default_models
+    let stored_role = |role: &str| {
+        default_models
             .get(role)
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|id| !id.is_empty())
-        else {
-            continue;
+            .map(str::to_owned)
+    };
+    let defaults = DefaultModelsConfig {
+        primary: stored_role("primary"),
+        fast: stored_role("fast"),
+        ..Default::default()
+    };
+    let mut options = Vec::new();
+    for role in ["fast", "primary"] {
+        let stored = match role {
+            "fast" => defaults.fast.as_ref().or(defaults.primary.as_ref()),
+            _ => defaults.primary.as_ref(),
         };
-        let model = configured.iter().find(|(id, ..)| id == stored);
+        let Some(stored) = stored else { continue };
+        let resolved = defaults.resolve_model_selection_with(role, |id| {
+            let mut matches = models.as_array()?.iter().filter(|entry| {
+                entry.get("id").and_then(Value::as_str) == Some(id)
+                    && entry
+                        .get("enabled")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true)
+            });
+            matches.next()?;
+            matches.next().is_none().then(|| id.to_owned())
+        });
+        let effective_id = resolved.as_ref().unwrap_or(stored);
+        let model = resolved
+            .as_ref()
+            .and_then(|id| configured.iter().find(|(key, ..)| key == id));
         options.push(json!({
             "value": role,
             "role": role,
-            "modelId": stored,
+            "modelId": effective_id,
             "modelName": model.map(|(_, name, _)| name.clone()),
             "modelDetail": model.map(|(.., detail)| detail.clone()),
             "available": model.is_some(),
@@ -1097,6 +1121,37 @@ mod superagent_settings_tests {
 #[cfg(test)]
 mod permission_page_view_tests {
     use super::*;
+
+    #[test]
+    fn fast_role_projection_matches_runtime_fallback_without_rewriting_selection() {
+        let models = json!([
+            { "id": "primary-id", "name": "Primary", "enabled": true },
+            { "id": "fast-id", "name": "Fast", "enabled": true },
+            { "id": "disabled-id", "name": "Disabled", "enabled": false }
+        ]);
+        for (fast, primary, expected) in [
+            (Value::Null, "primary-id", Some("primary-id")),
+            (json!(""), "primary-id", Some("primary-id")),
+            (json!("fast-id"), "primary-id", Some("fast-id")),
+            (json!("gone"), "primary-id", Some("primary-id")),
+            (json!("disabled-id"), "primary-id", Some("primary-id")),
+            (Value::Null, "gone", None),
+            (Value::Null, "disabled-id", None),
+        ] {
+            let defaults = json!({ "fast": fast, "primary": primary });
+            let permissions =
+                json!({ "approval": { "strategy": "model", "chat_model_id": "fast" } });
+            let view =
+                permission_page_view(&permissions, &models, &defaults, &Value::Null).unwrap();
+            let option = &view["approvalModels"][0];
+            assert_eq!(option["value"], "fast");
+            assert_eq!(option["available"], expected.is_some(), "{defaults}");
+            if let Some(id) = expected {
+                assert_eq!(option["modelId"], id, "{defaults}");
+            }
+            assert_eq!(view["approval"]["chat_model_id"], "fast");
+        }
+    }
 
     #[test]
     fn page_view_lists_roles_then_models_and_tolerates_legacy_documents() {

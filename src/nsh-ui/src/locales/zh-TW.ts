@@ -1660,8 +1660,8 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "settings.permissions.autoTitle": "自動審核設定",
   "settings.permissions.autoHint": "於上方選擇「智慧審核」後生效，用於設定自動評估方式。",
   "settings.permissions.chatModel": "對話模型",
-  "settings.permissions.decisionModel": "專用決策模型",
-  "settings.permissions.decisionModelHint": "使用託管決策模型而非一般對話模型來評估工具風險。",
+  "settings.permissions.decisionModel": "決策模型",
+  "settings.permissions.decisionModelForApproval": "用於審批的決策模型",
   "settings.permissions.timeout": "審核逾時",
   "settings.permissions.seconds": "秒",
   "settings.permissions.whenUnsure": "無法判斷時",
@@ -2049,8 +2049,9 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "settings.permissions.composerSwitchOn": "輸入框模式切換已開啟",
   "settings.permissions.composerSwitchOff": "輸入框模式切換已關閉",
   "settings.permissions.composerSwitchHint": "於桌面端輸入框工具列中顯示權限模式選擇器。",
+  "settings.permissions.unavailableModel": "模型無法使用（{{model}}）",
   "settings.permissions.noApprovalModels": "未取得模型清單，自動審批將使用預設輕量模型。",
-  "settings.permissions.chatApprovalHint": "當規則未明確決定時，負責評估權限請求的對話模型。",
+  "settings.permissions.chatModelForApproval": "用於審批的對話模型",
   "settings.permissions.decisionModelNamePlaceholder": "模型名稱",
   "settings.permissions.decisionEndpointPlaceholder": "服務位址",
   "settings.permissions.keyConfiguredReplace": "已設定金鑰 · 輸入以取代",
@@ -3044,7 +3045,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
   // end shell (round 4)
   // Work polish (round 5) — settings
   "settings.polish.globalRules": "全域規則",
-  "settings.polish.assessedBy": "評估方式",
+  "settings.permissions.approvalModelType": "審批模型類型",
   "settings.polish.decisionKey": "決策模型金鑰",
   // end work polish (round 5) — settings
   // Studio polish (round 5) — agents/skills

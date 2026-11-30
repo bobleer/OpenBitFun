@@ -2492,6 +2492,29 @@ test("the rule editor and automatic approval write the policy document the deskt
   expect(backend.settingsWrites.filter(write => write.path === "tool_permissions").length).toBe(writesBefore);
 });
 
+test("approval model roles follow the interface language", async () => {
+  const backend = createBackend();
+  const app = await open("./App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await app.press("Settings");
+  await app.press("nav-settings-page-permissions");
+  await app.press("permission-mode-auto");
+  for (const [locale, fast, primary] of [
+    ["zh-CN", "快速模型", "主模型"],
+    ["zh-TW", "快速模型", "主要模型"],
+    ["en-US", "Fast model", "Primary model"],
+  ]) {
+    await app.press("nav-settings-page-general");
+    await app.press("id:app-language-select");
+    await app.press(`label:app-language-${locale}`);
+    await app.press("nav-settings-page-permissions");
+    await app.waitFor(`label:approval-chat-model >> text:${fast}`);
+    await app.press("approval-chat-model");
+    await app.waitFor(`label:approval-model-fast >> text:${fast}`);
+    await app.waitFor(`label:approval-model-primary >> text:${primary}`);
+    await app.press("approval-model-fast");
+  }
+});
+
 test("automatic approval picks a model, its fallbacks, and the decision model key", async () => {
   const backend = createBackend();
   const app = await open("./App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
@@ -2506,14 +2529,26 @@ test("automatic approval picks a model, its fallbacks, and the decision model ke
   await app.press("permission-mode-auto");
 
   // The workspace's primary role and the configured model are both offered.
+  await app.waitFor("approval-chat-model");
+  // No explicit fast slot: the host offers fast resolved through primary.
+  expect(app.shows("Unavailable model (fast)")).toBe(false);
+  expect(app.shows("approval-model-model-1")).toBe(false);
+  await app.press("approval-chat-model");
+  expect(app.enabled("approval-model-fast")).toBe(true);
   await app.press("approval-model-model-1");
+  await app.waitFor("approval-model-model-1", { state: "gone" });
   const byModel = backend.settingsWrites.filter(write => write.path === "tool_permissions").pop();
   expect(byModel?.value).toMatchObject({
     approval: { strategy: "model", model_kind: "chat", chat_model_id: "model-1" },
   });
+  await app.press("approval-chat-model");
   await app.press("approval-model-primary");
   const byRole = backend.settingsWrites.filter(write => write.path === "tool_permissions").pop();
   expect(byRole?.value).toMatchObject({ approval: { chat_model_id: "primary" } });
+  await app.press("approval-chat-model");
+  await app.press("approval-model-fast");
+  const byFast = backend.settingsWrites.filter(write => write.path === "tool_permissions").pop();
+  expect(byFast?.value).toMatchObject({ approval: { chat_model_id: "fast" } });
 
   // Timeouts clamp to what the host accepts, and the fallbacks are stored as enums.
   await app.type("approval-timeout", "600");

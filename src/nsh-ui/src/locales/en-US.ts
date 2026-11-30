@@ -1662,7 +1662,7 @@ export const enUSMessages = {
   "settings.permissions.autoHint": "Choose Auto above to let a model assess tool calls; these settings decide how it does that.",
   "settings.permissions.chatModel": "Chat model",
   "settings.permissions.decisionModel": "Decision model",
-  "settings.permissions.decisionModelHint": "The hosted decision model answers permission checks instead of a chat model.",
+  "settings.permissions.decisionModelForApproval": "Decision model for approval",
   "settings.permissions.timeout": "Approval timeout",
   "settings.permissions.seconds": "seconds",
   "settings.permissions.whenUnsure": "When it is unsure",
@@ -2052,8 +2052,9 @@ export const enUSMessages = {
   "settings.permissions.composerSwitchOn": "Composer switch on",
   "settings.permissions.composerSwitchOff": "Composer switch off",
   "settings.permissions.composerSwitchHint": "Show the permission mode selector in the desktop composer.",
+  "settings.permissions.unavailableModel": "Unavailable model ({{model}})",
   "settings.permissions.noApprovalModels": "This device reports no models, so automatic approval keeps the lightweight default.",
-  "settings.permissions.chatApprovalHint": "The model that answers permission requests when the policy leaves one open.",
+  "settings.permissions.chatModelForApproval": "Chat model for approval",
   "settings.permissions.decisionModelNamePlaceholder": "model name",
   "settings.permissions.decisionEndpointPlaceholder": "endpoint",
   "settings.permissions.keyConfiguredReplace": "key configured · replace",
@@ -3045,7 +3046,7 @@ export const enUSMessages = {
   // end shell (round 4)
   // Work polish (round 5) — settings
   "settings.polish.globalRules": "Global rules",
-  "settings.polish.assessedBy": "Assessed by",
+  "settings.permissions.approvalModelType": "Approval model type",
   "settings.polish.decisionKey": "Decision model key",
   // end work polish (round 5) — settings
   // Studio polish (round 5) — agents/skills

@@ -9,11 +9,12 @@
 // `set_approval_settings` (the host validates and bounds the tuning). Each answers
 // with the updated view, which is what this store publishes.
 
-import { signal } from "nsh";
+import { computed, signal } from "nsh";
 import { getConfig, setConfig } from "./api";
 import { invokeCommand } from "./bridge";
 import { errorText, invokeSettingsMutation } from "./settingsMutations";
 import { runStep } from "./state";
+import { tr } from "./i18n";
 
 export type PermissionMode = "ask" | "auto" | "full_access";
 
@@ -145,7 +146,8 @@ export const pendingFullAccess = signal(false);
 export const approvalSettings = signal<ApprovalSettings | null>(null);
 export const approvalNotice = signal("");
 /** The chat models this host offers for automatic approval, by id and name. */
-export const approvalModels = signal<ApprovalModelOption[]>([]);
+const approvalModelRows = signal<HostApprovalModel[]>([]);
+export const approvalModels = computed(() => approvalOptionsOf(approvalModelRows()));
 /** The decision model's own endpoint record (`ai.decision_model`). */
 export const decisionModel = signal<{ modelName: string; endpoint: string } | null>(null);
 /** `null` when the host has no decision-model credential command at all. */
@@ -266,8 +268,8 @@ function approvalOptionsOf(rows: HostApprovalModel[] | undefined): ApprovalModel
     if (row.role) {
       options.push({
         value: row.value,
-        label: row.role === "fast" ? "Fast model" : "Primary model",
-        hint: row.available ? (detail ? `${name} · ${detail}` : name) : `Unavailable model (${row.modelId ?? row.value})`,
+        label: tr(row.role === "fast" ? "settings.defaultModels.fast" : "settings.defaultModels.primary"),
+        hint: row.available ? (detail ? `${name} · ${detail}` : name) : tr("settings.permissions.unavailableModel", { model: row.modelId ?? row.value }),
         disabled: row.available !== true,
       });
     } else {
@@ -277,7 +279,7 @@ function approvalOptionsOf(rows: HostApprovalModel[] | undefined): ApprovalModel
   }
   const selected = approvalSettings()?.chatModelId ?? "";
   if (selected && !options.some(entry => entry.value === selected)) {
-    options.unshift({ value: selected, label: `Unavailable model (${selected})`, hint: "", disabled: true });
+    options.unshift({ value: selected, label: tr("settings.permissions.unavailableModel", { model: selected }), hint: "", disabled: true });
   }
   return options;
 }
@@ -289,7 +291,7 @@ export async function loadPermissions(): Promise<void> {
       applyView(view);
       permissionsSupported.set(true);
       permissionModeControl.set(view?.showPermissionModeControl === true);
-      approvalModels.set(approvalOptionsOf(view?.approvalModels));
+      approvalModelRows.set(view?.approvalModels ?? []);
       await loadDecisionModel();
     } catch (error) {
       permissionsSupported.set(false);
