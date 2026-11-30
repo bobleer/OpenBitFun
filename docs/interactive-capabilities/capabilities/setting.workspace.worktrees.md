@@ -30,7 +30,7 @@ Configure local accelerated workspace search, AI Git commit co-author attributio
   - Enable or disable accelerated workspace search for local projects
   - 说明：位于本页顶部，开启后利用本地索引显著加快大仓库的文件与代码内容检索；关闭后普通搜索依然可用，连接到远程工作区时该分区会自动隐藏。
   - Why & how: Located at the top of Workspace & Git for local projects to speed up large-repo file and content queries; standard search keeps working when off, and remote workspaces hide this local-only section.
-- **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 开启或关闭智能体创建 Git 提交时的 Co-authored-by 联合作者署名
+- **智能体可直接控制 / Direct Agent control** · 开启或关闭智能体创建 Git 提交时的 Co-authored-by 联合作者署名
   - Enable or disable OpenBitFun Co-authored-by attribution on agent-created Git commits
   - 说明：默认开启。启用时智能体生成的 Git 提交说明末尾会自动附带 OpenBitFun 联合作者署名；若团队仓库要求纯个人提交信息，随时可在此关闭。
   - Why & how: Enabled by default. Appends an OpenBitFun `Co-authored-by` trailer when an agent creates a Git commit; turn it off anytime if your repository policy prefers plain commit messages.
@@ -89,6 +89,7 @@ Configure local accelerated workspace search, AI Git commit co-author attributio
 | 复制未提交本地改动 / Copy uncommitted local changes | `boolean` | 创建隔离 Worktree 时是否把当前工作区未提交的本地修改一并复制过去（默认关闭）。 | Copy current uncommitted workspace edits into newly created isolated worktrees (off by default). |
 | 自动清理受管 Worktree / Automatic worktree cleanup | `boolean` | 超出保留上限时自动清理已完成且干净的旧受管 Worktree（默认开启）。 | Automatically prune older clean managed worktrees once the retention limit is exceeded (on by default). |
 | Worktree 保留上限 / Worktree retention limit | `integer` (1–100) | 触发自动清理前最多保留的受管 Worktree 数量（范围 1–100，默认 15）。 | Maximum number of managed worktrees retained before automatic cleanup runs (1–100, default 15). |
+| Git 联合作者署名 / Git co-author attribution | `boolean` | 选择是否在智能体创建的 Git 提交中添加 OpenBitFun 联合作者署名。 | Choose whether agent-created commits include OpenBitFun as a co-author. |
 
 ## 可以直接对智能体说 / Try saying
 

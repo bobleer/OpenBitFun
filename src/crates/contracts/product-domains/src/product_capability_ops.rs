@@ -340,6 +340,10 @@ pub enum ProductCapabilityOpRequest {
     GetWebSearchStatus {},
     SetWebSearchProvider {
         #[serde(default)]
+        auth_mode: Option<String>,
+        #[serde(default)]
+        auth_header_name: Option<String>,
+        #[serde(default)]
         provider: Option<String>,
         #[serde(default)]
         endpoint: Option<String>,

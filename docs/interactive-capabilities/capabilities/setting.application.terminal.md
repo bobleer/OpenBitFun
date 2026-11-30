@@ -32,6 +32,18 @@ Choose the default shell used by newly opened terminal tabs and local workspace 
   - Maintain legacy terminal-panel position compatibility setting (superseded by workbench split-pane layout)
   - 说明：该底层配置字段（`app.terminal_panel_position`）仅为兼容旧版本配置保留，不在“编程与开发 → 终端”页面展示图形开关；日常调整终端位置请直接在工作台中拖拽标签页或使用分栏布局。
   - Why & how: Retained strictly as an underlying config compatibility field (`app.terminal_panel_position`) and not shown on the Terminal settings page; arrange or dock terminals directly via workbench tabs and split panes.
+- **智能体可直接控制 / Direct Agent control** · 终端字号
+  - Terminal font size
+  - 说明：设置终端文字的字号。
+  - Why & how: Set the terminal text size.
+- **智能体可直接控制 / Direct Agent control** · 终端回滚行数
+  - Terminal scrollback
+  - 说明：设置终端保留的历史输出行数。
+  - Why & how: Set how many lines of terminal output to retain.
+- **智能体可直接控制 / Direct Agent control** · 终端光标形状
+  - Terminal cursor style
+  - 说明：选择方块、竖线或下划线光标。
+  - Why & how: Choose a block, bar, or underline cursor.
 
 ## 怎么用 / How to use it
 
@@ -56,6 +68,9 @@ Choose the default shell used by newly opened terminal tabs and local workspace 
 | --- | --- | --- | --- |
 | 默认终端 Shell / Default terminal shell | `string` | 指定新建终端与本地智能体使用的 Shell 类型或路径；空字符串表示自动检测系统默认 Shell。 | Shell identifier or executable path for new terminals and local Agent runs; an empty string enables automatic detection. |
 | 终端面板位置（旧版兼容字段） / Terminal panel position (legacy compatibility) | `right` / `bottom` | 保留用于旧版配置读写的兼容字段（`right` / `bottom`），当前工作台已改为通过分栏与标签自由排布终端。 | Legacy config compatibility field (`right` / `bottom`); current workbench terminal placement is controlled directly through split panes and tabs. |
+| 终端字号 / Terminal font size | `integer` (8–72) | 设置终端文字的字号。 | Set the terminal text size. |
+| 终端回滚行数 / Terminal scrollback | `integer` (0–100000) | 设置终端保留的历史输出行数。 | Set how many lines of terminal output to retain. |
+| 终端光标形状 / Terminal cursor style | `block` / `bar` / `underline` | 选择方块、竖线或下划线光标。 | Choose a block, bar, or underline cursor. |
 
 ## 可以直接对智能体说 / Try saying
 

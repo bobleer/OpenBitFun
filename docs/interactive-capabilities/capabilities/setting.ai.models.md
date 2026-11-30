@@ -101,7 +101,7 @@ Manage AI providers and subscription accounts in one place, assign Primary, Fast
 | 创建或更新模型池 / Save model pool | 新增或更新模型池及其负载均衡/回退成员配置。 | Create or update a model pool definition. |
 | 删除模型池 / Delete model pool | 按 poolId 删除已配置的模型池。 | Delete a configured model pool by poolId. |
 | 配置子任务专属模型路由 / Set task-specific model | 为指定内部任务（如提交说明、标题、记忆）绑定继承或固定模型。 | Route a specific task (e.g. git_commit, session_title, memory) to inherit or a fixed model. |
-| 切换默认主力与快速模型 / Set default primary/fast models | 更新默认 primary 主力模型与 fast 快速模型 ID（不涉及凭证读写）。 | Update default primary and/or fast model IDs without touching credentials. |
+| 切换默认主力与快速模型 / Set default primary/fast models | 按目标设备上的配置 ID 或唯一的已启用聊天模型名称修改主力或快速模型。名称有歧义时用 list-catalog 查看 ID。 | Set either default using a configured ID or a unique enabled chat model name on the target device. Use list-catalog to distinguish matching names. |
 
 ## 可配置选项 / Configurable options
 

@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
   "generatedFrom": "src/shared/interactive-capabilities/catalog.json",
-  "catalogDigest": "44e884ff8b51af94a7bb2e95f759213a80fbea41bc877ccf941a719372fd0b13",
-  "commandCount": 747,
+  "catalogDigest": "e5cfe32e982378cea9743f82a6d4e57416c57a89b26d7745dc357aeb9d6ac794",
+  "commandCount": 748,
   "coverage": {
-    "commandCount": 747,
-    "documentedCommandCount": 654,
+    "commandCount": 748,
+    "documentedCommandCount": 655,
     "implementationCommandCount": 93,
     "implementationDigest": "6cac33f43a412c239a45eafef50d2c055a2c43d046e13239355da3d8f4f8ac2d"
   },
@@ -9653,6 +9653,22 @@
       "sourceFile": "src/apps/desktop/src/api/config_api.rs",
       "signature": "fn set_config( _state: State<'_, AppState>, app: HostHandle, startup_trace: State<'_, DesktopStartupTrace>, request: SetConfigRequest, ) -> Result<String, String>",
       "remoteWorkspacePolicy": "LegacyUnaudited"
+    },
+    {
+      "id": "set_default_models",
+      "moduleId": "settings_mutation",
+      "capabilityId": "setting.ai.models",
+      "capabilityIds": [
+        "setting.ai.models"
+      ],
+      "documentedItemIds": [
+        "setting.ai.models:default-models"
+      ],
+      "visibility": "documented",
+      "rustPath": "api::settings_mutation_api::set_default_models",
+      "sourceFile": "src/apps/desktop/src/api/settings_mutation_api.rs",
+      "signature": "fn set_default_models( state: State<'_, AppState>, request: SetDefaultModelsRequest, ) -> Result<Value, String>",
+      "remoteWorkspacePolicy": "WorkspaceAgnostic"
     },
     {
       "id": "set_external_mcp_server_decision_command",

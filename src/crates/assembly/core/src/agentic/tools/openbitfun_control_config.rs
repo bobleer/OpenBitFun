@@ -609,10 +609,18 @@ pub async fn read_config_backed_option(
     option: &ProductCapabilityOption,
 ) -> Result<Option<Value>, String> {
     let value = match &option.handler {
-        ProductCapabilityOptionHandler::Config { path } => config_service
-            .get_config(Some(path))
-            .await
-            .map_err(|error| error.to_string())?,
+        ProductCapabilityOptionHandler::Config { path } => {
+            match config_service.get_config(Some(path)).await {
+                Ok(value) => value,
+                // The default send policy is intentionally absent in persisted configs.
+                Err(crate::util::errors::OpenBitFunError::NotFound(_))
+                    if path == "app.flow_chat.send_during_turn" =>
+                {
+                    json!(crate::service::config::ChatInputSendDuringTurn::default())
+                }
+                Err(error) => return Err(error.to_string()),
+            }
+        }
         ProductCapabilityOptionHandler::MergeConfig { path, fields } => {
             let current: Value = config_service
                 .get_config(Some(path))
@@ -671,16 +679,15 @@ pub async fn configure_config_backed_option(
             path.clone()
         }
         ProductCapabilityOptionHandler::MergeConfig { path, fields } => {
-            let mut current: Value = config_service
-                .get_config(Some(path))
-                .await
-                .map_err(|error| error.to_string())?;
-            for field in fields {
-                set_nested_value(&mut current, field, value.clone())?;
-            }
-            validate_config_semantics(path, &current)?;
             config_service
-                .set_config(path, current)
+                .update_config(path, |current: &mut Value| {
+                    for field in fields {
+                        set_nested_value(current, field, value.clone())
+                            .map_err(crate::util::errors::OpenBitFunError::validation)?;
+                    }
+                    validate_config_semantics(path, current)
+                        .map_err(crate::util::errors::OpenBitFunError::validation)
+                })
                 .await
                 .map_err(|error| error.to_string())?;
             path.clone()

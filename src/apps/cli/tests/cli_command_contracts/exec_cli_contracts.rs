@@ -110,7 +110,7 @@ fn cli_agent_controls_its_own_isolated_config_through_openbitfun_control() {
     let mut command = environment.std_command();
     command.args([
         "exec",
-        "用 OpenBitFunControl 搜索工具调用超时，读取、配置为 74，再回读",
+        "用 OpenBitFunControl 将工具调用超时设为 74，主力模型改为 glm-5.4，分别回读",
         "--auto",
         "--no-verify-final-changes",
         "--output-format",
@@ -121,7 +121,7 @@ fn cli_agent_controls_its_own_isolated_config_through_openbitfun_control() {
     let stdout = stdout(&output);
     assert!(output.status.success(), "{}\n{stdout}", stderr(&output));
     assert!(stdout.contains("PRODUCT_CONTROL_SELF_TEST_OK"), "{stdout}");
-    server.assert_chat_completion_requests(5);
+    server.assert_chat_completion_requests(8);
 
     let requests = server.chat_completion_request_bodies();
     let openbitfun_control = requests[0]["tools"]
@@ -138,6 +138,20 @@ fn cli_agent_controls_its_own_isolated_config_through_openbitfun_control() {
 
     let config = environment.app_config();
     assert_eq!(config["ai"]["tool_execution_timeout_secs"], 74);
+    assert_eq!(config["ai"]["default_models"]["primary"], "device-glm");
+    assert_eq!(config["ai"]["default_models"]["fast"], "cli-e2e-model");
+    for (round, call_id) in [(6, "call_set_primary"), (7, "call_read_catalog")] {
+        let reply = requests[round]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|message| message["role"] == "tool" && message["tool_call_id"] == call_id)
+            .expect("agent received the structured tool result");
+        assert!(
+            reply["content"].to_string().contains("device-glm"),
+            "{reply}"
+        );
+    }
 }
 
 #[test]
