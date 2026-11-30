@@ -77,6 +77,7 @@ const DESKTOP_PACKAGE_PREFIXES = [
   'src/apps/desktop/dmg-extras/',
   'src/apps/desktop/icons/',
   'src/apps/desktop/resources/',
+  'src/apps/windows-installer/',
   'src/nsh-ui/',
 ];
 

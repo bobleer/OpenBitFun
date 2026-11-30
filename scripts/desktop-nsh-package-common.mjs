@@ -75,7 +75,7 @@ const PARALLEL_RELEASE_MIN_RAM_BYTES = 24 * 1024 * 1024 * 1024;
 
 /**
  * `--profile <p>`, `--target <triple>`, `--skip-build`, `--updater-archive`,
- * `--product-config <path>`.
+ * `--no-installer`, `--product-config <path>`.
  */
 export function parseArgs(argv = process.argv.slice(2)) {
   const { productConfig, forwardArgs } = extractProductConfigArg(argv.filter(arg => arg !== "--"));
@@ -86,6 +86,7 @@ export function parseArgs(argv = process.argv.slice(2)) {
     target: value("--target"),
     skipBuild: forwardArgs.includes("--skip-build"),
     updaterArchive: forwardArgs.includes("--updater-archive"),
+    noInstaller: forwardArgs.includes("--no-installer"),
     profileDir: profile === "dev" ? "debug" : profile,
     productConfig,
   };
