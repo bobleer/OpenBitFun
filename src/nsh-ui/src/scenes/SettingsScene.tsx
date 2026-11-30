@@ -3944,24 +3944,25 @@ function McpSection() {
               accessibilityLabel="mcp-auth-value"
               onChange={val => setMcpAuthValue(val)}
             />
-            <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }}>
-              <Button
-                label={tr("settings.mcp.saveValue")}
-                variant="secondary"
-                size="sm"
-                accessibilityLabel="mcp-auth-save-value"
-                disabled={mcpOAuthBusy()}
-                onPress={() => void saveMcpRemoteAuth()}
-              />
-              <Button
-                label={tr("settings.mcp.clearAuth")}
-                variant="danger"
-                size="sm"
-                accessibilityLabel="mcp-auth-clear"
-                disabled={mcpOAuthBusy()}
-                onPress={() => void clearMcpRemoteAuth()}
-              />
-              <View style={{ flex: 1 }} />
+            <View style={{ gap: space.sm, width: "100%", minWidth: 0 }}>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }}>
+                <Button
+                  label={tr("settings.mcp.saveValue")}
+                  variant="secondary"
+                  size="sm"
+                  accessibilityLabel="mcp-auth-save-value"
+                  disabled={mcpOAuthBusy()}
+                  onPress={() => void saveMcpRemoteAuth()}
+                />
+                <Button
+                  label={tr("settings.mcp.clearAuth")}
+                  variant="danger"
+                  size="sm"
+                  accessibilityLabel="mcp-auth-clear"
+                  disabled={mcpOAuthBusy()}
+                  onPress={() => void clearMcpRemoteAuth()}
+                />
+              </View>
               <If when={mcpOAuthNotice()}>
                 {notice => <FloatingNotice tone="info" message={localizeHostError(notice())} />}
               </If>
