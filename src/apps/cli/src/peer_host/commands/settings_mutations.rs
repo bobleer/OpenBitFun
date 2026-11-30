@@ -99,6 +99,18 @@ pub(crate) async fn ai_model_delete(args: &Value) -> Result<Value, String> {
     Ok(view)
 }
 
+pub(crate) async fn set_default_models(args: &Value) -> Result<Value, String> {
+    let request = parse(args)?;
+    let config = openbitfun_core::service::config::get_global_config_service()
+        .await
+        .map_err(|e| e.to_string())?;
+    let defaults = config
+        .set_default_models(&request)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(json!({ "defaultModels": defaults }))
+}
+
 pub(crate) async fn set_task_model(args: &Value) -> Result<Value, String> {
     #[derive(serde::Deserialize)]
     struct Request {

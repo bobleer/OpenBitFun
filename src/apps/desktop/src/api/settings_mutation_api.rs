@@ -11,8 +11,8 @@ use crate::openbitfun_control_host::mutate_config_from_gui;
 use openbitfun_core::service::config::settings_mutations::model_providers::{self, ProviderChange};
 use openbitfun_core::service::config::settings_mutations::{
     self, AiModelUpsertRequest, ApprovalSettingsRequest, PermissionRuleInput,
-    PermissionRuleUpsertRequest, SuperagentSettingsRequest, WebSearchProviderRequest,
-    SUPERAGENT_PATH,
+    PermissionRuleUpsertRequest, SetDefaultModelsRequest, SuperagentSettingsRequest,
+    WebSearchProviderRequest, SUPERAGENT_PATH,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -140,6 +140,19 @@ pub async fn resolve_ai_model_request_url(
             &request.model_name,
         ),
     }))
+}
+
+// @backend-command
+pub async fn set_default_models(
+    state: State<'_, AppState>,
+    request: SetDefaultModelsRequest,
+) -> Result<Value, String> {
+    let defaults = state
+        .config_service
+        .set_default_models(&request)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(json!({ "defaultModels": defaults }))
 }
 
 #[derive(Debug, Deserialize)]

@@ -800,6 +800,7 @@ pub(super) const OPERATIONS: &[OperationDefinition] = &[
     op("set_approval_settings",                                      Agnostic,    Proxied,          HANDLED),
     op("set_assistant_identity",                                     Agnostic,    Proxied,          HANDLED),
     op("set_config",                                                 Unaudited,   Proxied,          HANDLED),
+    op("set_default_models",                                         Agnostic,    Proxied,          HANDLED),
     op("set_external_mcp_server_decision_command",                   Unsupported, Proxied,          HANDLED),
     op("set_external_mcp_servers_enabled_command",                   Unsupported, Proxied,          HANDLED),
     op("set_external_source_conflict_choice_command",                Unsupported, Proxied,          HANDLED),

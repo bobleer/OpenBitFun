@@ -271,6 +271,33 @@ impl ConfigService {
         self.set_config_if_changed(path, value).await.map(|_| ())
     }
 
+    pub async fn set_default_models(
+        &self,
+        request: &super::settings_mutations::SetDefaultModelsRequest,
+    ) -> OpenBitFunResult<DefaultModelsConfig> {
+        let mut manager = self.manager.write().await;
+        let config = manager.get_config();
+        let defaults = request
+            .apply(&config.ai)
+            .map_err(OpenBitFunError::validation)?;
+        let primary_changed = defaults.primary != config.ai.default_models.primary;
+        if !primary_changed && defaults.fast == config.ai.default_models.fast {
+            return Ok(defaults);
+        }
+        if primary_changed {
+            let mut next = config.clone();
+            next.ai.default_models = defaults;
+            Self::reset_session_model_selection(&mut next);
+            manager.set("", &next).await?;
+        } else {
+            manager.set("ai.default_models", defaults).await?;
+        }
+        let stored = manager.get_config().ai.default_models.clone();
+        drop(manager);
+        self.after_config_change("ai.default_models").await;
+        Ok(stored)
+    }
+
     /// Compares and persists under the same lock; unchanged preferences do not
     /// trigger validation, disk writes, account sync, or runtime notifications.
     pub async fn set_config_if_changed<T>(&self, path: &str, value: T) -> OpenBitFunResult<bool>
@@ -359,29 +386,26 @@ impl ConfigService {
     pub(crate) async fn reset_session_model_memory_to_primary(&self) {
         let mut manager = self.manager.write().await;
         let mut config = manager.get_config().clone();
-        let mut changed = false;
-        if config.app.flow_chat.last_model_selection.take().is_some() {
-            changed = true;
-        }
-        if let Ok(mut selections) = config.ai.effective_model_selections() {
-            if matches!(
-                &selections.mode,
-                openbitfun_core_types::model_pool::ModelSelection::Model { model_ref }
-                    if model_ref != "primary"
-            ) {
-                selections.mode = openbitfun_core_types::model_pool::ModelSelection::Model {
-                    model_ref: "primary".to_string(),
-                };
-                if config.ai.set_model_selections(selections).is_ok() {
-                    changed = true;
-                }
-            }
-        }
-        if changed {
+        if Self::reset_session_model_selection(&mut config) {
             if let Err(error) = manager.set("", &config).await {
                 warn!("Failed to reset session model memory after primary model update: error={error}");
             }
         }
+    }
+
+    fn reset_session_model_selection(config: &mut GlobalConfig) -> bool {
+        use openbitfun_core_types::model_pool::ModelSelection;
+        let cleared = config.app.flow_chat.last_model_selection.take().is_some();
+        if let Ok(mut selections) = config.ai.effective_model_selections() {
+            if matches!(&selections.mode, ModelSelection::Model { model_ref } if model_ref != "primary")
+            {
+                selections.mode = ModelSelection::Model {
+                    model_ref: "primary".into(),
+                };
+                return config.ai.set_model_selections(selections).is_ok() || cleared;
+            }
+        }
+        cleared
     }
 
     #[cfg(feature = "web-tools")]
@@ -1223,6 +1247,61 @@ mod tests {
         std::fs::remove_file(&config_file).unwrap();
         assert!(!service.reload_if_changed_on_disk().await.unwrap());
         assert!(!config_file.exists());
+    }
+
+    #[tokio::test]
+    async fn set_default_models_resolves_names_and_commits_valid_slots_together() {
+        use super::settings_mutations::SetDefaultModelsRequest;
+        let name = "default-model-control";
+        let (service, dir) = test_service(name).await;
+        let mut primary = runtime_model("device-primary", "fixture");
+        primary.model_name = "glm-5.4".into();
+        service.add_ai_model(primary).await.unwrap();
+        service
+            .add_ai_model(runtime_model("device-fast", "fixture"))
+            .await
+            .unwrap();
+        service
+            .set_config("ai.default_models.economy", "device-fast")
+            .await
+            .unwrap();
+        let request = |primary: Option<&str>, fast: Option<&str>| SetDefaultModelsRequest {
+            primary: primary.map(str::to_owned),
+            fast: fast.map(str::to_owned),
+        };
+        let p = request(Some("GLM-5.4"), None);
+        let f = request(None, Some("device-fast"));
+        let (a, b) = tokio::join!(
+            service.set_default_models(&p),
+            service.set_default_models(&f)
+        );
+        a.unwrap();
+        b.unwrap();
+        let changes = service.subscribe_local_changes();
+        let stored = service.set_default_models(&p).await.unwrap();
+        assert_eq!(stored.primary.as_deref(), Some("device-primary"));
+        assert_eq!(stored.fast.as_deref(), Some("device-fast"));
+        assert_eq!(stored.economy.as_deref(), Some("device-fast"));
+        assert!(!changes.has_changed().unwrap());
+        assert!(service
+            .set_default_models(&request(Some("device-fast"), Some("missing")))
+            .await
+            .is_err());
+        assert!(service
+            .set_default_models(&request(Some("SDK fixture"), None))
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("Multiple"));
+        assert!(!changes.has_changed().unwrap());
+        let restarted = restart_test_service(&dir, name).await;
+        let read: DefaultModelsConfig = restarted
+            .get_config(Some("ai.default_models"))
+            .await
+            .unwrap();
+        assert_eq!(read.primary, stored.primary);
+        assert_eq!(read.fast, stored.fast);
+        assert_eq!(read.economy, stored.economy);
     }
 
     #[tokio::test]

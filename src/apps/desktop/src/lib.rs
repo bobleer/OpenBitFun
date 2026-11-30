@@ -788,6 +788,7 @@ backend_commands![
     api::settings_mutation_api::ai_model_upsert,
     api::settings_mutation_api::ai_model_delete,
     api::settings_mutation_api::resolve_ai_model_request_url,
+    api::settings_mutation_api::set_default_models,
     api::settings_mutation_api::set_task_model,
     api::settings_mutation_api::set_permission_mode,
     api::settings_mutation_api::upsert_permission_rule,

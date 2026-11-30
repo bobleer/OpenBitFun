@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "digest": "fnv1a64:faf293ac75488c1f",
+  "digest": "fnv1a64:b59e2631b413161b",
   "capabilities": {
     "ids": [
       "model_routing_v1",
@@ -7458,6 +7458,17 @@
       }
     },
     {
+      "id": "set_default_models",
+      "surface": "tauri_command",
+      "remoteWorkspace": "WorkspaceAgnostic",
+      "peer": {
+        "kind": "proxied"
+      },
+      "cliPeer": {
+        "kind": "handled"
+      }
+    },
+    {
       "id": "set_external_mcp_server_decision_command",
       "surface": "tauri_command",
       "remoteWorkspace": "RemoteUnsupported",
@@ -10729,6 +10740,12 @@
       }
     },
     {
+      "id": "get_image_generation_providers",
+      "route": {
+        "kind": "by_target"
+      }
+    },
+    {
       "id": "get_instruction_source_catalog",
       "route": {
         "kind": "by_owner",
@@ -13230,6 +13247,12 @@
     },
     {
       "id": "set_config",
+      "route": {
+        "kind": "by_target"
+      }
+    },
+    {
+      "id": "set_default_models",
       "route": {
         "kind": "by_target"
       }
