@@ -4453,24 +4453,11 @@ function UsageSection() {
   return (
     <View style={{ gap: layout.sectionGap }}>
       <If when={usageActivityLoading() || usageActivity() || (!usageUnsupported() && usageActivityNotice())}>
-        <View style={{ minWidth: 0 }}>
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              flexWrap: "wrap",
-              gap: space.sm,
-              minHeight: space.xl,
-              marginBottom: space.sm,
-              paddingHorizontal: space.xs,
-            }}
-          >
-            <Text role="header" style={textStyle("label", { tabular: true, color: palette().textSecondary })}>
-              {tr("settings.usage.activityHeading", {
-                span: activitySpan() || tr("settings.usage.lastSixMonths"),
-              })}
-            </Text>
+        <ConfigSection
+          title={tr("settings.usage.activityHeading", { span: activitySpan() || tr("settings.usage.lastSixMonths") })}
+          bodyPadding={space.lg}
+          bodyStyle={{ gap: space.md }}
+          extra={
             <If when={Boolean(usageActivity())}>
               <Text
                 style={{
@@ -4489,108 +4476,107 @@ function UsageSection() {
                   : tr("settings.usage.hoverToInspect")}
               </Text>
             </If>
-          </View>
-          <View style={[insetGroupStyle(space.lg), { gap: space.md }]}>
-            <If when={usageActivityLoading() && !usageActivity()}><UsageLoadingLine /></If>
-            <If when={usageActivity()}>
-              <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space.sm }}>
-                <View style={{ width: 28, height: HEATMAP_HEIGHT, flexShrink: 0, justifyContent: "space-between" }}>
-                  <Each of={localizedDayAxis()} key="index">
-                    {label => (
-                      <View style={{ flex: 1, justifyContent: "center" }}>
-                        <Text style={textStyle("micro")}>
-                          {label()}
-                        </Text>
-                      </View>
-                    )}
-                  </Each>
-                </View>
-                <Scroll smoothWheel horizontal style={{ flex: 1, minWidth: 0 }}>
-                  <Plot<UsageHeatmapPlotRow>
-                    data={usageHeatmapPlotData().rows}
-                    xScale={{
-                      type: "band",
-                      domain: usageHeatmapPlotData().weeks,
-                      paddingInner: HEATMAP_PADDING_INNER,
-                      paddingOuter: 0,
+          }
+        >
+          <If when={usageActivityLoading() && !usageActivity()}><UsageLoadingLine /></If>
+          <If when={usageActivity()}>
+            <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space.sm }}>
+              <View style={{ width: 28, height: HEATMAP_HEIGHT, flexShrink: 0, justifyContent: "space-between" }}>
+                <Each of={localizedDayAxis()} key="index">
+                  {label => (
+                    <View style={{ flex: 1, justifyContent: "center" }}>
+                      <Text style={textStyle("micro")}>
+                        {label()}
+                      </Text>
+                    </View>
+                  )}
+                </Each>
+              </View>
+              <Scroll smoothWheel horizontal style={{ flex: 1, minWidth: 0 }}>
+                <Plot<UsageHeatmapPlotRow>
+                  data={usageHeatmapPlotData().rows}
+                  xScale={{
+                    type: "band",
+                    domain: usageHeatmapPlotData().weeks,
+                    paddingInner: HEATMAP_PADDING_INNER,
+                    paddingOuter: 0,
+                  }}
+                  yScale={{
+                    type: "band",
+                    domain: [...USAGE_DAY_ROWS],
+                    paddingInner: HEATMAP_PADDING_INNER,
+                    paddingOuter: 0,
+                  }}
+                  colorScale={{
+                    type: "ordinal",
+                    domain: ["0", "1", "2", "3", "4"],
+                    range: usageHeatmapStepColors(),
+                  }}
+                  accessibilityLabel="usage-activity-heatmap"
+                  onHoverChange={event => hoveredUsageActivityIdx.set(event.index)}
+                  style={{
+                    width: heatmapPlotWidth(usageHeatmapPlotData().weeks.length),
+                    height: HEATMAP_HEIGHT,
+                  }}
+                >
+                  <Cell
+                    x="weekKey"
+                    y="dow"
+                    color="levelKey"
+                    cornerRadii={radii.xs}
+                    hoverCellStyle={{
+                      borderWidth: 1.5,
+                      borderColor: palette().text,
+                      borderRadius: radii.xs,
                     }}
-                    yScale={{
-                      type: "band",
-                      domain: [...USAGE_DAY_ROWS],
-                      paddingInner: HEATMAP_PADDING_INNER,
-                      paddingOuter: 0,
-                    }}
-                    colorScale={{
-                      type: "ordinal",
-                      domain: ["0", "1", "2", "3", "4"],
-                      range: usageHeatmapStepColors(),
-                    }}
-                    accessibilityLabel="usage-activity-heatmap"
-                    onHoverChange={event => hoveredUsageActivityIdx.set(event.index)}
-                    style={{
-                      width: heatmapPlotWidth(usageHeatmapPlotData().weeks.length),
-                      height: HEATMAP_HEIGHT,
-                    }}
-                  >
-                    <Cell
-                      x="weekKey"
-                      y="dow"
-                      color="levelKey"
-                      cornerRadii={radii.xs}
-                      hoverCellStyle={{
-                        borderWidth: 1.5,
-                        borderColor: palette().text,
+                  />
+                </Plot>
+              </Scroll>
+            </View>
+          </If>
+          <If when={usageActivity()}>
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: space.sm,
+              }}
+            >
+              <Text style={textStyle("caption")}>
+                {activityTotal()
+                  ? isLightAppearance()
+                    ? tr("settings.usage.heatmapCaptionLightWithTotal", { total: activityTotal() })
+                    : tr("settings.usage.heatmapCaptionDarkWithTotal", { total: activityTotal() })
+                  : isLightAppearance()
+                    ? tr("settings.usage.heatmapCaptionLight")
+                    : tr("settings.usage.heatmapCaptionDark")}
+              </Text>
+              <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 0, gap: space.xs }}>
+                <Text style={textStyle("micro")}>{tr("common.less")}</Text>
+                <Each of={[0, 1, 2, 3, 4]} key={lvl => String(lvl)}>
+                  {lvl => (
+                    <View
+                      style={{
+                        width: 10,
+                        height: 10,
                         borderRadius: radii.xs,
+                        backgroundColor: usageHeatmapStepColors()[lvl()],
                       }}
                     />
-                  </Plot>
-                </Scroll>
+                  )}
+                </Each>
+                <Text style={textStyle("micro")}>{tr("common.more")}</Text>
               </View>
-            </If>
-            <If when={usageActivity()}>
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  flexWrap: "wrap",
-                  gap: space.sm,
-                }}
-              >
-                <Text style={textStyle("caption")}>
-                  {activityTotal()
-                    ? isLightAppearance()
-                      ? tr("settings.usage.heatmapCaptionLightWithTotal", { total: activityTotal() })
-                      : tr("settings.usage.heatmapCaptionDarkWithTotal", { total: activityTotal() })
-                    : isLightAppearance()
-                      ? tr("settings.usage.heatmapCaptionLight")
-                      : tr("settings.usage.heatmapCaptionDark")}
-                </Text>
-                <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 0, gap: space.xs }}>
-                  <Text style={textStyle("micro")}>{tr("common.less")}</Text>
-                  <Each of={[0, 1, 2, 3, 4]} key={lvl => String(lvl)}>
-                    {lvl => (
-                      <View
-                        style={{
-                          width: 10,
-                          height: 10,
-                          borderRadius: radii.xs,
-                          backgroundColor: usageHeatmapStepColors()[lvl()],
-                        }}
-                      />
-                    )}
-                  </Each>
-                  <Text style={textStyle("micro")}>{tr("common.more")}</Text>
-                </View>
-              </View>
-            </If>
-            <If when={usageActivityNotice()}>
-              {notice => (
-                <FloatingNotice tone="info" message={localizeHostError(notice())} />
-              )}
-            </If>
-          </View>
-        </View>
+            </View>
+          </If>
+          <If when={usageActivityNotice()}>
+            {notice => (
+              <FloatingNotice tone="info" message={localizeHostError(notice())} />
+            )}
+          </If>
+        </ConfigSection>
       </If>
 
       <SettingsSection title={tr("settings.usage.overview")} flush
@@ -4771,24 +4757,12 @@ function UsageSection() {
         <View style={{ minWidth: 0, gap: space.lg }}>
           <ConfigSectionHeader title={tr("settings.usage.details")} />
           <If when={trendBars().length > 0}>
-            <View style={{ minWidth: 0 }}>
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  flexWrap: "wrap",
-                  gap: space.sm,
-                  minHeight: space.xl,
-                  marginBottom: space.sm,
-                  paddingHorizontal: space.xs,
-                }}
-              >
-                <Text role="header" style={textStyle("label", { tabular: true, color: palette().textSecondary })}>
-                  {hourly()
-                    ? tr("settings.usage.trendHours", { count: trendBars().length })
-                    : tr("settings.usage.trendDays", { count: trendBars().length })}
-                </Text>
+            <ConfigSection
+              title={hourly()
+                ? tr("settings.usage.trendHours", { count: trendBars().length })
+                : tr("settings.usage.trendDays", { count: trendBars().length })}
+              bodyPadding={space.md}
+              extra={
                 <If
                   when={hoveredTrendRow()}
                   else={
@@ -4834,76 +4808,75 @@ function UsageSection() {
                     </Text>
                   )}
                 </If>
+              }
+            >
+              <View style={{ paddingLeft: 48, paddingRight: space.sm, paddingTop: space.sm, paddingBottom: space.xl }}>
+                <Plot<UsageTrendPlotRow>
+                  data={trendBars()}
+                  xScale={{
+                    type: "band",
+                    paddingInner: 0.38,
+                    paddingOuter: 0.14,
+                    maxBandWidth: 40,
+                  }}
+                  yScale={{
+                    type: "linear",
+                    domain: trendBars().some(b => b.totalTokens > 0) ? undefined : [0, 1],
+                  }}
+                  crossLineStyle={{
+                    backgroundColor: palette().surfaceSubtle,
+                    borderRadius: radii.xs,
+                  }}
+                  accessibilityLabel="usage-trend-chart"
+                  onHoverChange={event => hoveredUsageTrendIdx.set(event.index)}
+                  style={{ width: "100%", height: 140 }}
+                >
+                  <Grid
+                    ticks={4}
+                    style={{
+                      stroke: palette().borderSubtle,
+                      strokeWidth: 1,
+                      strokeDasharray: "3 3",
+                    }}
+                  />
+                  <PlotAxis
+                    placement="left"
+                    ticks={4}
+                    format={value => (value <= 0 ? "0" : formatTokens(value))}
+                    labelStyle={{
+                      ...textStyle("micro", { tabular: true }),
+                      paddingRight: space.sm,
+                    }}
+                  />
+                  <PlotAxis
+                    placement="bottom"
+                    ticks={Math.min(6, Math.max(1, trendBars().length))}
+                    format={value => {
+                      const row = trendBars()[Math.round(value)];
+                      return row ? row.shortLabel : "";
+                    }}
+                    labelStyle={{
+                      ...textStyle("micro", { tabular: true }),
+                      paddingTop: space.sm,
+                    }}
+                  />
+                  <Bar
+                    stack="tokens"
+                    value="inputTokens"
+                    cornerRadii={{ bottomLeft: radii.xs, bottomRight: radii.xs }}
+                    inactiveOpacity={0.42}
+                    style={{ fill: palette().accentBorder }}
+                  />
+                  <Bar
+                    stack="tokens"
+                    value="outputTokens"
+                    cornerRadii={{ topLeft: radii.xs, topRight: radii.xs }}
+                    inactiveOpacity={0.42}
+                    style={{ fill: palette().accent }}
+                  />
+                </Plot>
               </View>
-              <View style={insetGroupStyle(space.md)}>
-                <View style={{ paddingLeft: 48, paddingRight: space.sm, paddingTop: space.sm, paddingBottom: space.xl }}>
-                  <Plot<UsageTrendPlotRow>
-                    data={trendBars()}
-                    xScale={{
-                      type: "band",
-                      paddingInner: 0.38,
-                      paddingOuter: 0.14,
-                      maxBandWidth: 40,
-                    }}
-                    yScale={{
-                      type: "linear",
-                      domain: trendBars().some(b => b.totalTokens > 0) ? undefined : [0, 1],
-                    }}
-                    crossLineStyle={{
-                      backgroundColor: palette().surfaceSubtle,
-                      borderRadius: radii.xs,
-                    }}
-                    accessibilityLabel="usage-trend-chart"
-                    onHoverChange={event => hoveredUsageTrendIdx.set(event.index)}
-                    style={{ width: "100%", height: 140 }}
-                  >
-                    <Grid
-                      ticks={4}
-                      style={{
-                        stroke: palette().borderSubtle,
-                        strokeWidth: 1,
-                        strokeDasharray: "3 3",
-                      }}
-                    />
-                    <PlotAxis
-                      placement="left"
-                      ticks={4}
-                      format={value => (value <= 0 ? "0" : formatTokens(value))}
-                      labelStyle={{
-                        ...textStyle("micro", { tabular: true }),
-                        paddingRight: space.sm,
-                      }}
-                    />
-                    <PlotAxis
-                      placement="bottom"
-                      ticks={Math.min(6, Math.max(1, trendBars().length))}
-                      format={value => {
-                        const row = trendBars()[Math.round(value)];
-                        return row ? row.shortLabel : "";
-                      }}
-                      labelStyle={{
-                        ...textStyle("micro", { tabular: true }),
-                        paddingTop: space.sm,
-                      }}
-                    />
-                    <Bar
-                      stack="tokens"
-                      value="inputTokens"
-                      cornerRadii={{ bottomLeft: radii.xs, bottomRight: radii.xs }}
-                      inactiveOpacity={0.42}
-                      style={{ fill: palette().accentBorder }}
-                    />
-                    <Bar
-                      stack="tokens"
-                      value="outputTokens"
-                      cornerRadii={{ topLeft: radii.xs, topRight: radii.xs }}
-                      inactiveOpacity={0.42}
-                      style={{ fill: palette().accent }}
-                    />
-                  </Plot>
-                </View>
-              </View>
-            </View>
+            </ConfigSection>
           </If>
 
           <If when={usageTotals()}>
@@ -4919,97 +4892,36 @@ function UsageSection() {
           </If>
 
           <If when={usageEndpoints().length > 0}>
-            <View style={{ minWidth: 0 }}>
-              <SectionHeader title={tr("settings.usage.byEndpoint")} />
-              <View style={insetGroupStyle()}>
-                <Each of={usageEndpoints()} key="index">
-                  {(endpoint, index) => (
-                    <View
-                      style={{
-                        ...configInlineRowStyle,
-                        gap: 8,
-                        paddingHorizontal: SETTINGS_ROW_INSET,
-                        paddingVertical: 10,
-                        minHeight: SETTINGS_ROW_MIN,
-                        position: "relative",
-                      }}
-                    >
-                      <If when={index() !== 0}>
-                        <RowSeparator edge="top" />
-                      </If>
-                      <Text
-                        style={{
-                          color: palette().text,
-                          fontSize: textSize(14),
-                          lineHeight: textLineHeight(14, 1.38),
-                          flex: 1,
-                          minWidth: 0,
-                          numberOfLines: 1,
-                          textOverflow: "ellipsis-middle",
-                        }}
-                      >
-                        {`${endpoint().name}${endpoint().providerName ? ` · ${endpoint().providerName}` : ""}`}
-                      </Text>
-                      <Text style={textStyle("caption", { tabular: true })}>
-                        {tr("settings.usage.rowMetrics", {
-                          requests: formatCount(endpoint().requests),
-                          tokens: formatTokens(endpoint().tokens),
-                        })}
-                      </Text>
-                    </View>
-                  )}
-                </Each>
-              </View>
-            </View>
+            <SettingsSection title={tr("settings.usage.byEndpoint")} flush>
+              <Each of={usageEndpoints()} key="index">
+                {(endpoint, index) => (
+                  <SettingsRow first={index() === 0}
+                    label={`${endpoint().name}${endpoint().providerName ? ` · ${endpoint().providerName}` : ""}`}>
+                    <RowValue text={tr("settings.usage.rowMetrics", {
+                      requests: formatCount(endpoint().requests),
+                      tokens: formatTokens(endpoint().tokens),
+                    })} />
+                  </SettingsRow>
+                )}
+              </Each>
+            </SettingsSection>
           </If>
 
           <If when={usageBuckets().length > 0}>
-            <View style={{ minWidth: 0 }}>
-              <SectionHeader title={hourly() ? tr("settings.usage.byHour") : tr("settings.usage.byDay")} />
-              <View style={insetGroupStyle()}>
-                <Each of={usageBuckets().slice(-12)} key={bucket => bucket.bucket}>
-                  {(bucket, index) => (
-                    <View
-                      style={{
-                        ...configInlineRowStyle,
-                        flexWrap: "wrap",
-                        gap: space.md,
-                        paddingHorizontal: SETTINGS_ROW_INSET,
-                        paddingVertical: space.md,
-                        minHeight: SETTINGS_ROW_MIN,
-                        position: "relative",
-                      }}
-                    >
-                      <If when={index() !== 0}>
-                        <RowSeparator edge="top" />
-                      </If>
-                      <Text
-                        style={{
-                          ...textStyle("mono", { color: palette().textMuted, tabular: true }),
-                          minWidth: 112,
-                          flexShrink: 0,
-                        }}
-                      >
-                        {formatBucket(bucket().bucket, hourly())}
-                      </Text>
-                      <Text
-                        style={{
-                          ...textStyle("caption", { color: palette().text, tabular: true }),
-                          flex: 1,
-                          minWidth: 160,
-                        }}
-                      >
-                        {tr("settings.usage.bucketBreakdown", {
-                          input: formatTokens(bucket().inputTokens),
-                          output: formatTokens(bucket().outputTokens),
-                          cached: formatTokens(bucket().cachedTokens),
-                        })}
-                      </Text>
-                    </View>
-                  )}
-                </Each>
-              </View>
-            </View>
+            <SettingsSection title={hourly() ? tr("settings.usage.byHour") : tr("settings.usage.byDay")} flush>
+              <Each of={usageBuckets().slice(-12)} key={bucket => bucket.bucket}>
+                {(bucket, index) => (
+                  <ConfigRow label={formatBucket(bucket().bucket, hourly())} descriptionTabular
+                    topDivider={index() > 0} divider={false}
+                    description={tr("settings.usage.bucketBreakdown", {
+                      input: formatTokens(bucket().inputTokens),
+                      output: formatTokens(bucket().outputTokens),
+                      cached: formatTokens(bucket().cachedTokens),
+                    })}
+                  />
+                )}
+              </Each>
+            </SettingsSection>
           </If>
         </View>
       </If>

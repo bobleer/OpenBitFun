@@ -49,8 +49,8 @@ import { localizeHostError, tr } from "../i18n";
 import { loadObpStatus, obpStatus } from "../obpStore";
 import { superAgentUi } from "../productGates";
 import { compactLayout, layout, palette, space, textStyle } from "../theme";
-import { DeviceGlyph, deviceException, stateColor } from "../ui/fleet";
-import type { IconName } from "../ui/icons";
+import { deviceException, stateColor } from "../ui/fleet";
+import { Icon, type IconName } from "../ui/icons";
 import {
   FloatingNotice,
   ModalDialog,
@@ -59,8 +59,8 @@ import {
   type DropdownMenuItem,
   type SelectDropdownOption,
 } from "../ui/overlays";
-import { Badge, Button, IconButton, InlineBanner, InputBox, ToggleSwitch } from "../ui/primitives";
-import { InsetGroup, InsetRow, MoreMenu, QrCodeView, StudioEmpty, StudioSection } from "../ui/studio";
+import { Badge, Button, ConfigRow, ConfigSection, IconButton, InlineBanner, InputBox, ToggleSwitch } from "../ui/primitives";
+import { MoreMenu, QrCodeView } from "../ui/studio";
 import { ObpPairingCard } from "./ObpPairingCard";
 import { UseOnPhonePanel } from "./UseOnPhonePanel";
 
@@ -222,19 +222,6 @@ function fleetChannelDetail(view: FleetBotChannelView): string {
     default:
       return tr("devices.noBotConnected");
   }
-}
-
-/** A wrapping secondary line under an inset row's label. */
-function RowNote(props: { text: string }) {
-  return (
-    <Text
-      style={{
-        ...textStyle("caption", { color: palette().textMuted }),
-      }}
-    >
-      {props.text}
-    </Text>
-  );
 }
 
 function DisconnectButton() {
@@ -437,7 +424,7 @@ function FleetChannelActions(props: { channel: ChannelId }) {
 }
 
 /** One chat app: its own account-wide state on the second line and the right actions for it. */
-function ChannelRow(props: { first?: boolean; channel: ChannelId; icon: IconName; label: string }) {
+function ChannelRow(props: { first?: boolean; channel: ChannelId; label: string }) {
   const fleetView = () => fleetChannelView(props.channel);
   const legacyActive = () => fleetBots() === null && legacyActiveChannel() === props.channel;
 
@@ -455,18 +442,15 @@ function ChannelRow(props: { first?: boolean; channel: ChannelId; icon: IconName
   };
 
   return (
-    <InsetRow
-      first={props.first}
-      icon={props.icon}
+    <ConfigRow
       label={props.label}
-      detail={detailText()}
+      description={detailText()}
       accessibilityLabel={`channel-row-${props.channel}`}
-      trailing={
-        isBoundInFleet() ? (
-          <FleetChannelActions channel={props.channel} />
-        ) : legacyActive() ? (
-          <DisconnectButton />
-        ) : (
+      divider={false}
+      topDivider={!props.first}
+    >
+      <If when={isBoundInFleet()} else={
+        <If when={legacyActive()} else={
           <Button
             label={tr("devices.channelConnect")}
             variant="secondary"
@@ -474,9 +458,13 @@ function ChannelRow(props: { first?: boolean; channel: ChannelId; icon: IconName
             accessibilityLabel={`channel-toggle-${props.channel}`}
             onPress={() => openChannelModal(props.channel)}
           />
-        )
-      }
-    />
+        }>
+          <DisconnectButton />
+        </If>
+      }>
+        <FleetChannelActions channel={props.channel} />
+      </If>
+    </ConfigRow>
   );
 }
 
@@ -576,42 +564,39 @@ function ChannelsSection() {
   }
 
   return (
-    <StudioSection
-      title={tr("devices.chatAppsTitle")}
-      accessibilityLabel="channels-section"
-      footnote={
-        connectorsSupported() === true
-          ? fleetBots() !== null
-            ? tr("devices.fleetBotsFootnote")
-            : connectorStatus()?.remoteControlAllowed === false
-              ? tr("devices.chatAppsPaused")
-              : tr("devices.channelsSubtitle")
-          : undefined
-      }
-      trailing={
-        <MoreMenu
-          accessibilityLabel="channels-menu"
-          tooltip={tr("common.actions")}
-          minWidth={200}
-          items={channelMenuItems()}
-        />
-      }
-    >
-      <View style={{ gap: space.md, minWidth: 0 }}>
-        <If when={connectorsSupported() === false}>
-          <StudioEmpty
-            icon="wifi"
-            message={tr("devices.connectorsUnavailable")}
-            detail={tr("devices.connectorsUnavailableSubtitle")}
+    <>
+      <ConfigSection flush
+        title={tr("devices.chatAppsTitle")}
+        accessibilityLabel="channels-section"
+        subtitle={
+          connectorsSupported() === true
+            ? fleetBots() !== null
+              ? tr("devices.fleetBotsFootnote")
+              : connectorStatus()?.remoteControlAllowed === false
+                ? tr("devices.chatAppsPaused")
+                : tr("devices.channelsSubtitle")
+            : undefined
+        }
+        extra={
+          <MoreMenu
+            accessibilityLabel="channels-menu"
+            tooltip={tr("common.actions")}
+            minWidth={200}
+            items={channelMenuItems()}
           />
+        }
+        notice={<PageError owner="page" />}
+      >
+        <If when={connectorsSupported() === false}>
+          <ConfigRow label={tr("devices.connectorsUnavailable")}
+            description={tr("devices.connectorsUnavailableSubtitle")} divider={false} />
         </If>
         <If when={connectorsSupported() === true}>
-          <PageError owner="page" />
-          <InsetGroup accessibilityLabel="channels-list">
-            <ChannelRow first channel="telegram" icon="message-circle" label={tr("devices.telegram")} />
-            <ChannelRow channel="feishu" icon="globe" label={tr("devices.feishu")} />
-            <ChannelRow channel="weixin" icon="smartphone" label={tr("devices.wechat")} />
-            {/* Legacy fallback: a bot of a kind this build does not list still shows and can be stopped. */}
+          <View accessibilityLabel="channels-list">
+            <ChannelRow first channel="telegram" label={tr("devices.telegram")} />
+            <ChannelRow channel="feishu" label={tr("devices.feishu")} />
+            <ChannelRow channel="weixin" label={tr("devices.wechat")} />
+            {/* An unlisted legacy bot can still be disconnected. */}
             <If
               when={
                 fleetBots() === null && connectorStatus()?.botConnected && legacyActiveChannel() === null
@@ -620,17 +605,15 @@ function ChannelsSection() {
               }
             >
               {name => (
-                <InsetRow
-                  icon="message-circle"
-                  label={name()}
-                  detail={tr("devices.channelConnected", { bot: legacyConnectedChat() })}
-                  trailing={<DisconnectButton />}
-                />
+                <ConfigRow label={name()} description={tr("devices.channelConnected", { bot: legacyConnectedChat() })}
+                  divider={false} topDivider>
+                  <DisconnectButton />
+                </ConfigRow>
               )}
             </If>
-          </InsetGroup>
+          </View>
         </If>
-      </View>
+      </ConfigSection>
 
       {/* Telegram Modal */}
       <ModalDialog
@@ -1034,7 +1017,7 @@ function ChannelsSection() {
           )}
         </If>
       </ModalDialog>
-    </StudioSection>
+    </>
   );
 }
 
@@ -1086,25 +1069,17 @@ function DeviceStateText(props: { device: FleetDevice }) {
 function AllowControlRow() {
   ensureConnectors();
   return (
-    <InsetRow
-      first
-      icon="shield"
-      label={tr("devices.remoteControlAllowed")}
-      below={<RowNote text={tr("devices.remoteControlAllowedHint")} />}
-      value={
-        connectorStatus()?.remoteControlAllowed === undefined ? tr("devices.remoteControlUnreported") : undefined
-      }
-      trailing={
-        connectorStatus()?.remoteControlAllowed !== undefined ? (
-          <ToggleSwitch
-            value={connectorStatus()?.remoteControlAllowed === true}
-            disabled={remoteControlSaving()}
-            accessibilityLabel="remote-control-allowed"
-            onChange={next => void runPageAction("device", () => setRemoteControlAllowed(next))}
-          />
-        ) : undefined
-      }
-    />
+    <ConfigRow label={tr("devices.remoteControlAllowed")} description={tr("devices.remoteControlAllowedHint")} divider={false}>
+      <If when={connectorStatus()?.remoteControlAllowed !== undefined}
+        else={<Text style={textStyle("label", { color: palette().textSecondary })}>{tr("devices.remoteControlUnreported")}</Text>}>
+        <ToggleSwitch
+          value={connectorStatus()?.remoteControlAllowed === true}
+          disabled={remoteControlSaving()}
+          accessibilityLabel="remote-control-allowed"
+          onChange={next => void runPageAction("device", () => setRemoteControlAllowed(next))}
+        />
+      </If>
+    </ConfigRow>
   );
 }
 
@@ -1115,60 +1090,54 @@ function AccountDevicesSection() {
       : fleetDevices().filter(device => device.hostKind.toLowerCase() !== "cloud");
 
   return (
-    <StudioSection title={tr("settings.devicesPage.devices")} accessibilityLabel="account-devices-section">
-      <View style={{ gap: space.md, minWidth: 0 }}>
-        <If
-          when={visibleDevices().length > 0}
-          else={<Text style={textStyle("caption", { color: palette().textMuted })}>{tr("settings.devicesPage.none")}</Text>}
-        >
-          {/* Informative rows: a device is used from the sidebar, not from here. */}
-          <InsetGroup accessibilityLabel="account-devices-list">
-            <Each of={visibleDevices()} key={device => device.deviceId}>
-              {(device, index) => (
-                <InsetRow
-                  first={index() === 0}
-                  leading={<DeviceGlyph kind={device().hostKind} size={16} />}
-                  label={device().name}
-                  labelTrailing={
-                    device().deviceId && device().hostKind.toLowerCase() !== "cloud" ? (
-                      <IconButton
-                        icon="edit"
-                        size="xs"
-                        iconColor={palette().textMuted}
-                        tooltip={tr("device.menuRename")}
-                        accessibilityLabel={`account-device-rename-${device().deviceId}`}
-                        style={compactLayout() ? { width: layout.touchTarget, height: layout.touchTarget } : undefined}
-                        onPress={() => openRenameDevice(device().deviceId, device().name)}
-                      />
-                    ) : undefined
-                  }
-                  detail={deviceDetail(device())}
-                  trailing={
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-                      <If when={device().isClientDevice}>
-                        <Badge label={tr("devices.thisDevice")} size="xs" />
-                      </If>
-                      <DeviceStateText device={device()} />
-                    </View>
-                  }
-                  accessibilityLabel={`account-device-${device().deviceId}`}
-                />
-              )}
-            </Each>
-          </InsetGroup>
+    <View accessibilityLabel="account-devices-section" style={{ gap: space.md }}>
+      <ConfigSection title={tr("settings.devicesPage.devices")} accessibilityLabel="account-devices-list" flush>
+        <If when={visibleDevices().length > 0}
+          else={<ConfigRow label={tr("settings.devicesPage.none")} divider={false} />}>
+          <Each of={visibleDevices()} key={device => device.deviceId}>
+            {(device, index) => (
+              <ConfigRow
+                accessibilityLabel={`account-device-${device().deviceId}`}
+                label={device().name}
+                description={deviceDetail(device())}
+                wrap={false}
+                divider={false}
+                topDivider={index() > 0}
+                labelTrailing={
+                  device().deviceId && device().hostKind.toLowerCase() !== "cloud" ? (
+                    <IconButton
+                      icon="edit"
+                      size="xs"
+                      iconColor={palette().textMuted}
+                      tooltip={tr("device.menuRename")}
+                      accessibilityLabel={`account-device-rename-${device().deviceId}`}
+                      style={compactLayout() ? { width: layout.touchTarget, height: layout.touchTarget } : undefined}
+                      onPress={() => openRenameDevice(device().deviceId, device().name)}
+                    />
+                  ) : undefined
+                }
+              >
+                <If when={device().isClientDevice}>
+                  <Badge label={tr("devices.thisDevice")} size="xs" />
+                </If>
+                <DeviceStateText device={device()} />
+              </ConfigRow>
+            )}
+          </Each>
         </If>
-        <PageError owner="device" />
-        <InsetGroup accessibilityLabel="account-this-device-group">
-          <AllowControlRow />
-          <InsetRow
-            icon="smartphone"
-            label={tr("settings.devicesPage.phone")}
-            chevron
-            accessibilityLabel="account-open-on-phone"
-            onPress={() => phoneSheetOpen.set(true)}
-          />
-        </InsetGroup>
-      </View>
+      </ConfigSection>
+      <ConfigSection title="" accessibilityLabel="account-this-device-group" flush notice={<PageError owner="device" />}>
+        <AllowControlRow />
+        <ConfigRow
+          label={tr("settings.devicesPage.phone")}
+          accessibilityLabel="account-open-on-phone"
+          divider={false}
+          topDivider
+          onPress={() => phoneSheetOpen.set(true)}
+        >
+          <Icon name="chevron-right" size={12} color={palette().textMuted} />
+        </ConfigRow>
+      </ConfigSection>
       <ModalDialog
         open={phoneSheetOpen()}
         title={tr("settings.devicesPage.phone")}
@@ -1178,7 +1147,7 @@ function AccountDevicesSection() {
       >
         <UseOnPhonePanel />
       </ModalDialog>
-    </StudioSection>
+    </View>
   );
 }
 

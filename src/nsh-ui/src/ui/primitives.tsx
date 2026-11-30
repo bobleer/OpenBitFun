@@ -620,6 +620,7 @@ export const configInlineRowStyle = {
 
 export interface ConfigSectionProps {
   title: string;
+  accessibilityLabel?: string;
   subtitle?: string;
   extra?: JSX.Element;
   notice?: JSX.Element;
@@ -682,7 +683,8 @@ export function ConfigSection(props: ConfigSectionProps) {
   const compact = ConfigFormCompactContext();
   const effectiveInset = () => (props.flush ? 0 : (props.bodyPadding ?? 14));
   return (
-    <View ref={props.anchorRef} style={[{ minWidth: 0, gap: compact() ? space.md : configSectionMetrics.gap }, props.style]}>
+    <View ref={props.anchorRef} accessibilityLabel={props.accessibilityLabel}
+      style={[{ minWidth: 0, gap: compact() ? space.md : configSectionMetrics.gap }, props.style]}>
       <If when={Boolean(props.title || props.subtitle || props.extra)}>
         <ConfigSectionHeader title={props.title} description={props.subtitle} extra={props.extra} />
       </If>
@@ -715,6 +717,11 @@ export type ConfigRowControlAlign = "end" | "stretch";
 export interface ConfigRowProps {
   testID?: string;
   label: string;
+  labelTone?: "danger";
+  /** Inline action beside the name, such as renaming a device. */
+  labelTrailing?: JSX.Element;
+  accessibilityLabel?: string;
+  onPress?: () => void;
   description?: string;
   stacked?: boolean;
   wrap?: boolean;
@@ -754,21 +761,26 @@ export function ConfigRow(props: ConfigRowProps) {
   const hasControl = () => Boolean(props.children);
   const controlFillsRail = () => resolvedControlWidth() !== undefined && isStretch();
   const labelSize = configFieldMetrics.labelSize;
+  const labelText = () => (
+    <Text style={{
+      color: props.labelTone === "danger" ? palette().danger : palette().text,
+      fontSize: textSize(labelSize),
+      fontWeight: configFieldMetrics.labelWeight,
+      lineHeight: textLineHeight(labelSize, configFieldMetrics.labelLeading),
+      flexShrink: 1,
+    }}>{props.label}</Text>
+  );
   const headerText = () => (
-    <View selectable={selectable && Boolean(props.description)}
+    <View selectable={selectable && !props.onPress && Boolean(props.description)}
       style={{ flexGrow: stacked() && !props.headerExtra ? 0 : 1, flexShrink: 1,
       flexBasis: !stacked() && props.wrap !== false && hasControl() ? 150 : undefined,
       minWidth: 0, gap: configSectionMetrics.textGap }}>
-      <Text
-        style={{
-          color: palette().text,
-          fontSize: textSize(labelSize),
-          fontWeight: configFieldMetrics.labelWeight,
-          lineHeight: textLineHeight(labelSize, configFieldMetrics.labelLeading),
-        }}
-      >
-        {props.label}
-      </Text>
+      <If when={Boolean(props.labelTrailing)} else={labelText()}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, minWidth: 0 }}>
+          {labelText()}
+          {props.labelTrailing}
+        </View>
+      </If>
       <If when={props.description ?? ""}>
         {desc => (
           <Text
@@ -789,11 +801,15 @@ export function ConfigRow(props: ConfigRowProps) {
   return (
     <View
       testID={props.testID}
-      role="group"
-      accessibilityLabel={props.label}
+      role={props.onPress ? "button" : "group"}
+      accessibilityLabel={props.accessibilityLabel ?? props.label}
+      onPress={props.onPress}
+      focusVisibleStyle={props.onPress ? { ...focusRingStyle(), outlineOffset: -2 } : undefined}
       style={[
         {
           position: "relative",
+          cursor: props.onPress ? "pointer" : undefined,
+          userSelect: props.onPress ? "none" : undefined,
           marginHorizontal: ConfigSectionInsetContext() > 0 ? -ConfigSectionInsetContext() : 0,
           paddingHorizontal: configRowInset(compact()),
           minHeight: layout.settingsRowMinHeight,
