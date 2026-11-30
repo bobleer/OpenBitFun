@@ -619,7 +619,7 @@ function ConversationHeader() {
 function Thread(props: { height: number }) {
   let scrollRef: ScrollRef | undefined;
   let lastContentHeight = 0;
-  const threadScroll = createTranscriptScrollController();
+  const threadScroll = createTranscriptScrollController({ farThreshold: JUMP_THRESHOLD });
   const offsets = new Map<string, number>();
   let citeTimer: ReturnType<typeof setTimeout> | null = null;
   cleanup(() => {
@@ -654,7 +654,7 @@ function Thread(props: { height: number }) {
           testID="sa-thread"
           style={{ flex: 1, minHeight: 0 }}
           contentStyle={{ alignItems: "center", paddingHorizontal: gutter(), paddingTop: space.xxl, paddingBottom: space.lg }}
-          onLayout={() => threadScroll.notifyContentChanged({ immediate: false })}
+          onLayout={() => threadScroll.notifyContentChanged()}
           onWheel={threadScroll.handleWheel}
           onScrollDragStart={threadScroll.handleScrollDragStart}
           onScrollDragEnd={threadScroll.handleScrollDragEnd}
@@ -669,7 +669,7 @@ function Thread(props: { height: number }) {
               if (lastContentHeight > 0 && nextH > lastContentHeight + 0.5) {
                 threadScroll.handleTailResize(nextH - lastContentHeight);
               } else {
-                threadScroll.notifyContentChanged({ immediate: false });
+                threadScroll.notifyContentChanged();
               }
               lastContentHeight = nextH;
             }}
@@ -734,9 +734,16 @@ function Thread(props: { height: number }) {
             </If>
           </View>
         </Scroll>
-        <If when={!threadScroll.following() || threadScroll.distanceFromEnd() > JUMP_THRESHOLD}>
+        <If when={!threadScroll.following() || threadScroll.farFromEnd()}>
           <View
-            style={{ position: "absolute", left: 0, right: 0, bottom: space.md, alignItems: "center", pointerEvents: "box-none" }}
+            style={{
+              position: "absolute",
+              left: 0,
+              right: compactLayout() ? space.lg : 0,
+              bottom: space.sm,
+              alignItems: compactLayout() ? "flex-end" : "center",
+              pointerEvents: "box-none",
+            }}
           >
             <View
               role="button"
