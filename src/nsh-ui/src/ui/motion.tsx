@@ -846,30 +846,6 @@ export function ElapsedDurationText(props: {
 }
 
 /**
- * Crisp upward settle for a newly sent user bubble lifting out of the composer
- * (`opacity: 0 → 1`, `translateY: 8 → 0`, `scale: 0.985 → 1`, 200ms ease-out).
- */
-export function userBubbleEnterMotion(): Motion {
-  if (reduceMotion()) {
-    return createMotion({
-      enter: {
-        keyframes: { opacity: [0.4, 1] },
-        duration: 100,
-        easing: MOTION_EASE_STANDARD_BEZIER,
-        ignoreReduceMotion: true,
-      },
-    });
-  }
-  return createMotion({
-    enter: {
-      keyframes: { opacity: [0, 1], translateY: [8, 0], scale: [0.985, 1] },
-      duration: MOTION_DURATION.base,
-      easing: MOTION_EASE_STANDARD_BEZIER,
-    },
-  });
-}
-
-/**
  * Cohesive entrance for a newly arriving live conversation block (thinking row,
  * tool card, explore group, answer text segment, waiting row, or turn notice).
  */

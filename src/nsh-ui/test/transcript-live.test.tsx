@@ -519,3 +519,218 @@ test("navigating upward during active streaming detaches auto-follow without fig
   await app.waitFor("Additional streamed paragraph 6 while reader inspects turn 1.");
   await app.waitUntil(() => !app.shows("Latest"));
 });
+
+test("delayed Turn 1 settlement reload never wipes Turn 2 user bubble during AI output", async () => {
+  const turns: unknown[] = [];
+  let releaseDelayedReload: (() => void) | null = null;
+  let holdNextTranscriptRead = false;
+  let submittedTurnId = "";
+
+  const backend = createBackend({
+    sessions: [
+      {
+        sessionId: "session-race-settle",
+        sessionName: "Settle race",
+        lastUpdated: 1763150000000,
+        messageCount: 0,
+        agentType: "Standard",
+      },
+    ],
+  });
+  withTurns(backend, { "session-race-settle": turns });
+  const baseInvoke = backend.handlers["openbitfun.invoke"]!;
+  backend.handlers["openbitfun.invoke"] = (payload: unknown) => {
+    const args = payload as { action?: string; request?: Record<string, unknown> };
+    if (args.action === "get_session_transcript_view" && holdNextTranscriptRead) {
+      holdNextTranscriptRead = false;
+      return new Promise(resolve => {
+        releaseDelayedReload = () => resolve(baseInvoke(payload));
+      });
+    }
+    if (args.action === "submit_user_message") {
+      const req = args.request ?? {};
+      submittedTurnId = String(req.turnId ?? req.turn_id ?? "turn-2-fallback");
+      backend.setRunningTurn("session-race-settle", submittedTurnId);
+      return {
+        ok: true,
+        value: { outcome: "started", turnId: submittedTurnId },
+        transport: "dev",
+      };
+    }
+    return baseInvoke(payload);
+  };
+
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "Settle race");
+
+  const sendEvent = (event: string, payload: Record<string, unknown> = {}) =>
+    app.host.send("openbitfun.event", { event, payload: { sessionId: "session-race-settle", ...payload } });
+
+  // Turn 1 runs and completes, triggering a slow settlement reload that holds in flight.
+  backend.setRunningTurn("session-race-settle", "turn-1");
+  await sendEvent("agentic://dialog-turn-started", { turnId: "turn-1", userInput: "First question" });
+  await sendEvent("agentic://text-chunk", { turnId: "turn-1", roundId: "r1", text: "First answer." });
+  await app.waitFor("First answer.");
+
+  turns.push({
+    turnId: "turn-1",
+    turnIndex: 0,
+    status: "completed",
+    userMessage: { content: "First question", timestamp: 1763150001000 },
+    modelRounds: [{ id: "r1", textItems: [{ id: "t1", content: "First answer." }] }],
+  });
+  holdNextTranscriptRead = true;
+  backend.setRunningTurn("session-race-settle", null);
+  const completePromise = sendEvent("agentic://dialog-turn-completed", { turnId: "turn-1", success: true });
+  await app.waitUntil(() => releaseDelayedReload !== null);
+
+  // User immediately sends Turn 2 while Turn 1's transcript reload is still in flight.
+  await app.type("composer", "Second user prompt must stay visible");
+  await app.press("Send");
+  await app.waitFor("Second user prompt must stay visible");
+  expect(app.shows("First question")).toBe(true);
+  await app.waitUntil(() => Boolean(submittedTurnId));
+
+  // Turn 1's delayed reload now resolves (returning only Turn 1).
+  releaseDelayedReload!();
+  releaseDelayedReload = null;
+  await completePromise;
+  await app.waitFor("label:turn-footer-turn-1");
+
+  // Turn 2's user bubble MUST still be visible while Turn 2 streams AI output.
+  expect(app.shows("First question")).toBe(true);
+  expect(app.shows("Second user prompt must stay visible")).toBe(true);
+  await sendEvent("agentic://text-chunk", {
+    turnId: submittedTurnId,
+    roundId: "r2",
+    text: "Streaming reply for turn two.",
+  });
+  await app.waitFor("Streaming reply for turn two.");
+  expect(app.shows("Second user prompt must stay visible")).toBe(true);
+});
+
+test("out-of-order chunks before dialog-turn-started and mid-turn steering keep user input visible", async () => {
+  const backend = createBackend({
+    sessions: [
+      {
+        sessionId: "session-ooo-steer",
+        sessionName: "Out of order",
+        lastUpdated: 1763150000000,
+        messageCount: 0,
+        agentType: "Standard",
+      },
+    ],
+  });
+  withTurns(backend, { "session-ooo-steer": [] });
+
+  let capturedTurnId = "";
+  const baseInvoke = backend.handlers["openbitfun.invoke"]!;
+  backend.handlers["openbitfun.invoke"] = async (payload: unknown) => {
+    const args = payload as { action?: string; request?: Record<string, unknown> };
+    if (args.action === "submit_user_message") {
+      const req = args.request ?? {};
+      capturedTurnId = String(req.turnId ?? req.turn_id ?? "turn-ooo-1");
+      backend.setRunningTurn("session-ooo-steer", capturedTurnId);
+      return {
+        ok: true,
+        value: { outcome: "started", turnId: capturedTurnId },
+        transport: "dev",
+      };
+    }
+    return baseInvoke(payload);
+  };
+
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "Out of order");
+
+  const sendEvent = (event: string, payload: Record<string, unknown> = {}) =>
+    app.host.send("openbitfun.event", { event, payload: { sessionId: "session-ooo-steer", ...payload } });
+
+  await app.type("composer", "Prompt before out of order chunks");
+  await app.press("Send");
+  await app.waitFor("Prompt before out of order chunks");
+  await app.waitUntil(() => Boolean(capturedTurnId));
+
+  // Round and text chunk arrive BEFORE dialog-turn-started.
+  await sendEvent("agentic://model-round-started", { turnId: capturedTurnId, roundId: "r1", roundIndex: 0 });
+  await sendEvent("agentic://text-chunk", { turnId: capturedTurnId, roundId: "r1", text: "Early streamed output." });
+  await app.waitFor("Early streamed output.");
+  expect(app.shows("Prompt before out of order chunks")).toBe(true);
+
+  // Late dialog-turn-started arrives: must keep both the user prompt and the already-streamed round.
+  await sendEvent("agentic://dialog-turn-started", {
+    turnId: capturedTurnId,
+    userInput: "Prompt before out of order chunks",
+  });
+  expect(app.shows("Prompt before out of order chunks")).toBe(true);
+  expect(app.shows("Early streamed output.")).toBe(true);
+
+  // Mid-turn steering injects a follow-up user message: must appear immediately while running.
+  await sendEvent("agentic://user-steering-injected", {
+    turnId: capturedTurnId,
+    steeringId: "steer-1",
+    displayContent: "Steered follow-up instruction",
+  });
+  await app.waitFor("Steered follow-up instruction");
+  expect(app.shows("Prompt before out of order chunks")).toBe(true);
+  expect(app.shows("Early streamed output.")).toBe(true);
+});
+
+test("switching away right after send before dialog-turn-started restores user bubble on return", async () => {
+  const backend = createBackend({
+    sessions: [
+      {
+        sessionId: "session-park-a",
+        sessionName: "Park A",
+        lastUpdated: 1763150002000,
+        messageCount: 0,
+        agentType: "Standard",
+      },
+      {
+        sessionId: "session-park-b",
+        sessionName: "Park B",
+        lastUpdated: 1763150001000,
+        messageCount: 0,
+        agentType: "Standard",
+      },
+    ],
+  });
+  withTurns(backend, { "session-park-a": [], "session-park-b": [] });
+
+  let submittedTurnId = "";
+  const baseInvoke = backend.handlers["openbitfun.invoke"]!;
+  backend.handlers["openbitfun.invoke"] = async (payload: unknown) => {
+    const args = payload as { action?: string; request?: Record<string, unknown> };
+    if (args.action === "submit_user_message") {
+      const req = args.request ?? {};
+      submittedTurnId = String(req.turnId ?? req.turn_id ?? "turn-park-1");
+      backend.setRunningTurn("session-park-a", submittedTurnId);
+      return {
+        ok: true,
+        value: { outcome: "started", turnId: submittedTurnId },
+        transport: "dev",
+      };
+    }
+    return baseInvoke(payload);
+  };
+
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "Park A");
+
+  await app.type("composer", "Prompt sent right before switching away");
+  await app.press("Send");
+  await app.waitFor("Prompt sent right before switching away");
+  await app.waitUntil(() => Boolean(submittedTurnId));
+
+  // Switch to Park B before dialog-turn-started arrives, then switch back to Park A.
+  await openSession(app, "Park B");
+  await openSession(app, "Park A");
+
+  // Stream AI output into Park A: user prompt must still be shown.
+  await app.host.send("openbitfun.event", {
+    event: "agentic://text-chunk",
+    payload: { sessionId: "session-park-a", turnId: submittedTurnId, roundId: "r1", text: "Answer after return." },
+  });
+  await app.waitFor("Answer after return.");
+  expect(app.shows("Prompt sent right before switching away")).toBe(true);
+});

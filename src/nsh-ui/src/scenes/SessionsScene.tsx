@@ -43,30 +43,46 @@ import {
 import { createMcpPromptCatalog, mcpPromptsFor, mcpPromptSlug, type McpPromptEntry } from "../mcpPromptsStore";
 import { ExternalSlashDialogs } from "../ui/ExternalSlashDialogs";
 import {
-  getLiveRoundText,
   getLiveRoundThinking,
-  getSecondaryLiveRoundText,
   getSecondaryLiveRoundThinking,
   hasLiveContent,
-  hasLiveRoundTailText,
-  hasLiveRoundText,
-  hasLiveRoundThinking,
-  hasLiveText,
-  hasLiveThinking,
-  hasLiveTools,
-  hasSecondaryLiveRoundTailText,
-  hasSecondaryLiveRoundText,
-  hasSecondaryLiveRoundThinking,
+  hasVisibleTextFrom,
   isStreamDraining,
-  liveToolToCallView,
   liveTurn,
   secondaryLiveTurn,
-  secondaryStreamScrollTick,
-  streamScrollTick,
   turnStartedAt,
   type LiveModelRound,
-  hasVisibleTextFrom,
 } from "../agentEvents";
+import {
+  TRANSCRIPT_ESTIMATED_ITEM_SIZE,
+  buildLiveDisplayBlocks,
+  buildTranscriptBlockProjection,
+  figureSourceOf,
+  livePaneText,
+  livePaneThinking,
+  liveWaitingPlacement,
+  plainMarkdownExcerpt,
+  resolveLiveUserPrompt,
+  responsePartsOf,
+  shouldReserveLiveFooterSpace,
+  turnFileChangesOf,
+  turnKeyOf,
+  turnMetadataLabel,
+  turnPartKey,
+  turnReferenceDraft,
+  turnSignature,
+  turnTimestampOf,
+  userImagesOf,
+  userPartsOf,
+  type LiveDisplayBlock,
+  type LivePane,
+  type LiveTextBlock,
+  type ResolvedLiveUserPrompt,
+  type TranscriptBlockProjection,
+  type TranscriptBlockRow,
+  type TurnRow,
+  type UserImage,
+} from "../transcript/projection";
 import { recoverInterruptedDialogTurn, rollbackSessionToTurn, type ExternalCommandSubmission, type TranscriptTurnView, type WorkspaceRecord } from "../api";
 import {
   chooseSessionPermissionMode,
@@ -146,20 +162,15 @@ import {
   lineCountOf,
   markdownPreviewCut,
   markdownPreviewSlice,
-  foldNonTextRuns,
   pathOf,
   todosOf,
   toolCallsOf,
-  turnDurationMs,
-  turnEffectiveModel,
-  turnFailureOf,
   turnItems,
   turnParts,
   type FoldedProcessItem,
   type ToolCallView,
   type TranscriptItem,
   type TurnFailure,
-  type TurnPart,
 } from "../format";
 import { currentLocale, isAuthRequiredError, localizeHostError, tr, type MessageKey } from "../i18n";
 import {
@@ -327,7 +338,6 @@ import {
   loadEarlierTurns,
   loadTurns,
   openInAuxPane,
-  pendingTurn,
   pendingTurnState,
   registerTranscriptAutoBackfillGuard,
   registerTranscriptBeforePrependListener,
@@ -350,8 +360,6 @@ import {
   setSessionSplitRatio,
   splitPaneOpen,
   stopRunningTurn,
-  streamText,
-  thinkingText,
   turnError,
   transcriptNotice,
   turnsLoading,
@@ -419,7 +427,7 @@ import { promptReferenceParts, promptReferencesIn, skillPromptToken } from "../p
 import { TabGroup } from "../ui/TabGroup";
 import { filterModelPickerCatalog, findModelPickerMatches, modelPickerCatalog, modelPickerProviders,
   readModelPickerCatalog, type ModelPickerGroup } from "../ui/modelPickerCatalog";
-import { composerReferenceDisplayText, mergeSessionReferences, sessionReferenceDraft, sessionReferenceKey, type SessionReferenceCandidate,
+import { composerReferenceDisplayText, mergeSessionReferences, sessionReferenceKey, type SessionReferenceCandidate,
   type SessionReferenceDraft } from "../sessionReferences";
 import { openImageLightbox } from "../ui/ImageLightbox";
 import { OpenBitFunLogoMark } from "../ui/studio";
@@ -455,7 +463,6 @@ import {
   rotatingChevronStyle,
   subtleCrossfadeMotion,
   tactileActiveStyle,
-  userBubbleEnterMotion,
 } from "../ui/motion";
 import {
   DropdownMenu,
@@ -595,6 +602,9 @@ const permissionModePlacement = signal<Placement>("top");
 const contextUsagePlacement = signal<Placement>("top");
 const primaryScroll = createTranscriptScrollController({
   onAtBottom: () => syncActiveRailForLatest(),
+  onScrollStart: () => {
+    if (hoveredPrimaryTurnKey()) hoveredPrimaryTurnKey.set("");
+  },
 });
 const followLatest = primaryScroll.following;
 const transcriptScrolled = primaryScroll.scrolled;
@@ -604,7 +614,13 @@ const sessionOverlayWidth = signal(0);
 const sessionsInteractiveWidth = computed(() => Math.max(0, sessionsPaneWidth() - sessionOverlayWidth()));
 const sessionsCompact = computed(() => sessionsPaneWidth() > 0 && sessionsInteractiveWidth() < 600);
 const sessionsPadX = computed(() => (sessionsCompact() || anyRightSplitOpen() ? space.lg : space.xxl));
-function paneTranscriptPadLeft(hasRail: boolean): number {
+const transcriptColumnWidth = computed(() => {
+  const cap = contentWidth();
+  const paneW = sessionsPaneWidth();
+  if (paneW <= 0) return cap;
+  return Math.max(240, Math.min(cap, Math.round(paneW - 2 * sessionsPadX())));
+});
+function paneColumnPadX(hasRail: boolean): number {
   const base = sessionsPadX();
   return !compactLayout() && hasRail ? Math.max(base, 34) : base;
 }
@@ -660,7 +676,6 @@ const activePromptSuggestion = computed<string>(() => {
     !sessionId ||
     composerDisabled() ||
     runningTurnId() ||
-    pendingTurn() ||
     pendingTurnState() ||
     composerText().length > 0 ||
     imageAttachments().length > 0
@@ -870,52 +885,6 @@ function isArchived(session: { status?: string; persistedStatus?: string }): boo
 
 function sessionTitle(session: { sessionName?: string; sessionId: string }): string {
   return session.sessionName || session.sessionId;
-}
-
-function turnKeyOf(turn: unknown): string {
-  if (!turn || typeof turn !== "object") return "";
-  const record = turn as Record<string, unknown>;
-  const id = record.turnId ?? record.turn_id ?? record.id;
-  return typeof id === "string" ? id : "";
-}
-
-function turnTimestampOf(turn: unknown): number | undefined {
-  if (!turn || typeof turn !== "object") return undefined;
-  const candidate = (turn as Partial<TranscriptTurnView>).user?.timestampMs ?? (turn as Partial<TranscriptTurnView>).startTimeMs;
-  return typeof candidate === "number" && Number.isFinite(candidate) && candidate > 0 ? candidate : undefined;
-}
-
-function turnMetadataLabel(turn: unknown): string {
-  const model = turnEffectiveModel(turn) ?? "";
-  const durationMs = turnDurationMs(turn);
-  const duration =
-    durationMs !== null && Number.isFinite(durationMs) && durationMs > 0
-      ? durationMs >= 1000
-        ? `${(durationMs / 1000).toFixed(1)}s`
-        : `${Math.round(durationMs)}ms`
-      : "";
-  return [model, duration].filter(Boolean).join(" · ");
-}
-
-function turnPartKey(turn: unknown, part: { role: string; text: string }): string {
-  return `${turnKeyOf(turn)}|${part.role}|${part.text}`;
-}
-
-function userPartsOf(turn: unknown): TurnPart[] {
-  return turnParts(turn).filter(part => part.role === "user");
-}
-
-function turnReferenceDraft(turn: unknown): SessionReferenceDraft | undefined {
-  const view = turn as (Partial<TranscriptTurnView> & { userMessage?: { metadata?: { composerPresentation?: unknown } } }) | null;
-  return sessionReferenceDraft(view?.user?.composerPresentation ?? view?.userMessage?.metadata?.composerPresentation);
-}
-
-function thinkingPartsOf(turn: unknown): TurnPart[] {
-  return turnParts(turn).filter(part => part.role === "thinking");
-}
-
-function responsePartsOf(turn: unknown): TurnPart[] {
-  return turnParts(turn).filter(part => part.role !== "user" && part.role !== "thinking");
 }
 
 /** A turn's searchable text, lowercased once: answered turns are replaced, never edited. */
@@ -1291,7 +1260,7 @@ const headerState = computed<MarkState | null>(() => {
   const pending = pendingTurnState();
   const openKey = activeSessionKey();
   const pendingMatches =
-    Boolean(pending && (!pending.sessionKey || !openKey || pending.sessionKey === openKey)) || Boolean(pendingTurn());
+    Boolean(pending && (!pending.sessionKey || !openKey || pending.sessionKey === openKey));
   if (pendingMatches && !turnError()) return "working";
   const id = activeSessionId();
   const row = id ? fleetSessionRow(activeSessionDevice(), id) : null;
@@ -2425,26 +2394,6 @@ function CopyChip(props: { partKey: string; text: string; iconOnly?: boolean }) 
 const USER_MESSAGE_CLAMP_LINES = 12;
 const expandedUserMessages = signal<string[]>([]);
 
-interface UserImage {
-  id: string;
-  name: string;
-  dataUrl?: string;
-  imagePath?: string;
-}
-
-/** The images the turn's user message carried, as the host's view reports them. */
-function userImagesOf(turn: unknown): UserImage[] {
-  if (!turn || typeof turn !== "object") return [];
-  const images = (turn as Partial<TranscriptTurnView>).user?.images;
-  if (!Array.isArray(images)) return [];
-  return images.map((image, index) => ({
-    id: `${image.name}-${index}`,
-    name: image.name,
-    ...(image.dataUrl ? { dataUrl: image.dataUrl } : {}),
-    ...(image.imagePath ? { imagePath: image.imagePath } : {}),
-  }));
-}
-
 /** Converts persisted or live `UserImage` items back to `ImageAttachment[]` for retry / edit-and-rerun. */
 function userImagesToAttachments(images: ReadonlyArray<UserImage>): ImageAttachment[] {
   return images.flatMap((image, index) => {
@@ -2581,11 +2530,9 @@ function UserBubble(props: {
   images?: UserImage[];
   referenceDraft?: SessionReferenceDraft;
   pane?: 0 | 1;
-  /** Play crisp upward entrance settle only for a freshly submitted live bubble. */
-  animateEnter?: boolean;
+  isScrolling?: () => boolean;
 }) {
   const hovered = signal(false);
-  const enter = props.animateEnter && !isHeadlessMotionSync() ? userBubbleEnterMotion() : null;
   effect(() => {
     // Reset local hover when a virtualized list cell is recycled for another turn.
     props.partKey;
@@ -2606,23 +2553,17 @@ function UserBubble(props: {
   );
   return (
     <View
-      onMouseEnter={() => hovered.set(true)}
+      onMouseEnter={() => {
+        if (!props.isScrolling?.()) hovered.set(true);
+      }}
       onMouseLeave={() => hovered.set(false)}
-      style={[
-        {
-          alignSelf: "flex-end",
-          // Spec §3 User: min(560, 72 %) of the column actually drawn (a phone's is narrower than `contentWidth()`).
-          maxWidth: Math.min(
-            560,
-            Math.round(
-              Math.min(contentWidth(), sessionsPaneWidth() > 0 ? sessionsPaneWidth() - 2 * sessionsPadX() : contentWidth()) * 0.72,
-            ),
-          ),
-          gap: space.xs,
-          alignItems: "flex-end",
-        },
-        enter?.style,
-      ]}
+      style={{
+        alignSelf: "flex-end",
+        // Spec §3 User: min(560, 72 %) of the column actually drawn (a phone's is narrower than `contentWidth()`).
+        maxWidth: Math.min(560, Math.round(transcriptColumnWidth() * 0.72)),
+        gap: space.xs,
+        alignItems: "flex-end",
+      }}
     >
       <If when={(props.images?.length ?? 0) > 0}>
         <UserImageStrip images={props.images ?? []} />
@@ -3085,43 +3026,58 @@ function ThinkingBlock(props: {
         activeStyle={tactileActiveStyle(0.98)}
         focusVisibleStyle={focusRingStyle(-1)}
       >
-        <MorphSlot
-          morphKey={() => (props.live ? "live" : "settled")}
-          mode="scale"
-          duration={MOTION_DURATION.fast}
+        <If
+          when={Boolean(props.live)}
+          else={
+            <>
+              <TranscriptRowIconSlot>
+                <Icon name="bulb" size={14} color={palette().textMuted} />
+              </TranscriptRowIconSlot>
+              <Text style={textStyle("label", { color: palette().textMuted })}>
+                {labelText()}
+              </Text>
+              <TranscriptRowChevron expanded={expanded} />
+            </>
+          }
         >
-          <TranscriptRowIconSlot>
-            <If when={Boolean(props.live)} else={<Icon name="bulb" size={14} color={palette().textMuted} />}>
-              <BrandSpinner size={12} color={stateColor("working")} variant="matrix" />
-            </If>
-          </TranscriptRowIconSlot>
-        </MorphSlot>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-          <MorphSlot morphKey={labelText} mode="rise" duration={150}>
-            <ActiveFlowText
-              active={() => Boolean(props.live)}
-              text={labelText}
-              mutedColor={() => palette().textMuted}
-              brightColor={() => palette().text}
-              staticColor={() => palette().textMuted}
-              style={textStyle("label")}
-            />
+          <MorphSlot
+            morphKey={() => (props.live ? "live" : "settled")}
+            mode="scale"
+            duration={MOTION_DURATION.fast}
+          >
+            <TranscriptRowIconSlot>
+              <If when={Boolean(props.live)} else={<Icon name="bulb" size={14} color={palette().textMuted} />}>
+                <BrandSpinner size={12} color={stateColor("working")} variant="matrix" />
+              </If>
+            </TranscriptRowIconSlot>
           </MorphSlot>
-          <If when={Boolean(props.live) && Boolean(props.startedAt)}>
-            <ElapsedDurationText
-              startedAt={props.startedAt}
-              active={() => Boolean(props.live)}
-              minSeconds={2}
-              style={{
-                ...textStyle("caption", { color: palette().textMuted, tabular: true }),
-                opacity: 0.72,
-              }}
-            />
-          </If>
-        </View>
-        <View style={chevronEnter?.style}>
-          <TranscriptRowChevron expanded={expanded} />
-        </View>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+            <MorphSlot morphKey={labelText} mode="rise" duration={150}>
+              <ActiveFlowText
+                active={() => Boolean(props.live)}
+                text={labelText}
+                mutedColor={() => palette().textMuted}
+                brightColor={() => palette().text}
+                staticColor={() => palette().textMuted}
+                style={textStyle("label")}
+              />
+            </MorphSlot>
+            <If when={Boolean(props.live) && Boolean(props.startedAt)}>
+              <ElapsedDurationText
+                startedAt={props.startedAt}
+                active={() => Boolean(props.live)}
+                minSeconds={2}
+                style={{
+                  ...textStyle("caption", { color: palette().textMuted, tabular: true }),
+                  opacity: 0.72,
+                }}
+              />
+            </If>
+          </View>
+          <View style={chevronEnter?.style}>
+            <TranscriptRowChevron expanded={expanded} />
+          </View>
+        </If>
       </View>
     </SmoothDisclosure>
   );
@@ -3181,65 +3137,6 @@ function InlineFigure(props: {
   );
 }
 
-/** Sealed figure sources by turn, for `visualize` references inside that turn's reply. */
-const turnFigureSources = new Map<string, Map<string, string>>();
-
-/** The sealed source of figure `path` in turn `turnId`, when the turn carried it. */
-function figureSourceOf(turnId: string | undefined, path: string): string | undefined {
-  return turnId ? turnFigureSources.get(turnId)?.get(path) : undefined;
-}
-
-/** `publishedFigures` as entries: the transcript sends an array; a map (older records) also reads. */
-function publishedFigureEntries(raw: unknown): unknown[] {
-  if (Array.isArray(raw)) return raw;
-  if (raw && typeof raw === "object") {
-    return Object.entries(raw as Record<string, unknown>).map(([uri, value]) =>
-      value && typeof value === "object" ? { uri, ...(value as Record<string, unknown>) } : { uri },
-    );
-  }
-  return [];
-}
-
-/** Reads any backend-projected `publishedFigures` attached to a turn that weren't already emitted inline. */
-function publishedFiguresOf(turn: unknown): InlineFigureDirective[] {
-  if (!turn || typeof turn !== "object") return [];
-  const record = turn as Record<string, unknown>;
-  const raw = publishedFigureEntries(record.publishedFigures ?? record.published_figures);
-  const turnId = typeof record.turnId === "string" ? record.turnId : "";
-  if (turnId) {
-    const sources = new Map<string, string>();
-    for (const entry of raw) {
-      const item = entry as Record<string, unknown> | null;
-      if (item && typeof item.uri === "string" && typeof item.source === "string" && item.source) {
-        sources.set(item.uri.trim(), item.source);
-      }
-    }
-    if (sources.size > 0) turnFigureSources.set(turnId, sources);
-    else turnFigureSources.delete(turnId);
-  }
-  const inlinePaths = new Set<string>();
-  for (const part of turnParts(turn)) {
-    if (part.role === "assistant" && part.text.includes("\uE200")) {
-      for (const fig of extractVisualizeDirectives(part.text).figures) inlinePaths.add(fig.path);
-    }
-  }
-  const figures: InlineFigureDirective[] = [];
-  for (const entry of raw) {
-    if (!entry || typeof entry !== "object") continue;
-    const item = entry as Record<string, unknown>;
-    const path = typeof item.uri === "string" ? item.uri.trim() : typeof item.path === "string" ? item.path.trim() : "";
-    if (!path || inlinePaths.has(path)) continue;
-    const title = typeof item.title === "string" && item.title.trim() ? item.title.trim() : undefined;
-    if (typeof item.uri === "string" && !title && !publishedFigure(turn as TranscriptTurnView, path)) continue;
-    inlinePaths.add(path);
-    const base = path.replace(/\\/g, "/").split("/").filter(Boolean).pop() ?? path;
-    const slug = base.replace(/\.html?$/i, "") || "figure";
-    const source = typeof item.source === "string" && item.source ? item.source : undefined;
-    figures.push({ path, slug, ...(title ? { title } : {}), ...(source ? { source } : {}) });
-  }
-  return figures;
-}
-
 function openFigurePath(path: string) {
   openInAuxPane("files", path);
 }
@@ -3287,25 +3184,28 @@ function fullReplySignal(key: string): Signal<boolean> {
 const SESSION_MARKDOWN_EXTENSIONS = [MARKDOWN_MEDIA_EXTENSION];
 const COMPLETED_MARKDOWN_EXTENSIONS = [...SESSION_MARKDOWN_EXTENSIONS, ...MERMAID_MARKDOWN_EXTENSIONS];
 const MERMAID_FENCE_HINT_RE = /```[ \t]*mermaid\b/i;
+const EMPTY_FIGURES: InlineFigureDirective[] = [];
 
 function MarkdownBody(props: { text: string; live?: boolean; itemKey?: string; turn?: TranscriptTurnView; fullText?: string; pane?: 0 | 1; sessionKey?: string | null }) {
-  const parsed = computed(() => extractVisualizeDirectives(props.text, { streaming: props.live }));
-  const columnWidth = signal<number>(layout.conversationWidth);
+  const parsed = computed(() =>
+    props.text.includes("\uE200")
+      ? extractVisualizeDirectives(props.text, { streaming: props.live })
+      : { text: props.text, figures: EMPTY_FIGURES },
+  );
   const preparedText = computed(() => (props.live ? parsed().text : transformEmbeddedMediaMarkdown(parsed().text)));
   const extensions = computed(() =>
     !props.live && MERMAID_FENCE_HINT_RE.test(preparedText())
       ? COMPLETED_MARKDOWN_EXTENSIONS
       : SESSION_MARKDOWN_EXTENSIONS,
   );
-  const figures = computed(() => props.fullText ? extractVisualizeDirectives(props.fullText).figures : parsed().figures);
+  const figures = computed(() => {
+    if (props.fullText) {
+      return props.fullText.includes("\uE200") ? extractVisualizeDirectives(props.fullText).figures : EMPTY_FIGURES;
+    }
+    return parsed().figures;
+  });
   return (
-    <View
-      onLayout={event => {
-        const nextW = Math.round(event.bounds.size.width);
-        if (nextW > 0 && nextW !== untracked(() => columnWidth())) columnWidth.set(nextW);
-      }}
-      style={{ width: "100%", gap: space.sm }}
-    >
+    <View style={{ width: "100%", gap: space.sm }}>
       <If when={Boolean(preparedText())}>
         <TextView
           markdown={preparedText()}
@@ -3314,10 +3214,10 @@ function MarkdownBody(props: { text: string; live?: boolean; itemKey?: string; t
           onLinkPress={handleMarkdownLink}
           onImagePress={handleMarkdownImagePress}
           extensions={extensions()}
-          renderImage={image => <MarkdownImageView image={image} containerWidth={() => columnWidth()} />}
+          renderImage={image => <MarkdownImageView image={image} containerWidth={() => transcriptColumnWidth()} />}
           renderCustom={node =>
             node.name === "media" ? (
-              <MarkdownMediaEmbed rawJson={node.text ?? ""} containerWidth={() => columnWidth()} />
+              <MarkdownMediaEmbed rawJson={node.text ?? ""} containerWidth={() => transcriptColumnWidth()} />
             ) : (
               renderMarkdownDiagram(node)
             )
@@ -3551,63 +3451,66 @@ function TranscriptItemView(props: {
   awaitingNext?: boolean;
   startedAt?: () => number | undefined;
 }) {
-  const kind = () => props.item.kind;
   const pane = props.pane ?? 0;
   const prefix = () => props.cardPrefix ?? "";
+  const textItem = () => (props.item.kind === "text" ? props.item : null);
+  const thinkingItem = () => (props.item.kind === "thinking" ? props.item : null);
+  const exploreItem = () => (props.item.kind === "explore" ? props.item : null);
   return (
     <View style={{ width: "100%" }}>
-      <If when={kind() === "text"}>
-        <AnswerMarkdown
-          text={(props.item as ItemOf<"text">).text}
-          turn={props.turn}
-          pane={pane}
-          sessionKey={props.sessionKey}
-          live={props.live}
-          itemKey={props.item.key}
-          preserveFullReply={props.preserveFullReply}
-        />
+      <If when={textItem()}>
+        {item => (
+          <AnswerMarkdown
+            text={item().text}
+            turn={props.turn}
+            pane={pane}
+            sessionKey={props.sessionKey}
+            live={props.live}
+            itemKey={item().key}
+            preserveFullReply={props.preserveFullReply}
+          />
+        )}
       </If>
-      <If when={kind() === "thinking"}>
-        {() => {
-          const item = () => props.item as ItemOf<"thinking">;
-          return (
-            <ThinkingBlock
-              partKey={`${prefix()}${item().key}`}
-              text={
-                item().roundId
-                  ? () => (pane === 1 ? getSecondaryLiveRoundThinking(item().roundId!) : getLiveRoundThinking(item().roundId!))
-                  : item().text
-              }
-              kind={item().reasoningKind}
-              live={item().live}
-              startedAt={item().live ? props.startedAt : undefined}
-            />
-          );
-        }}
+      <If when={thinkingItem()}>
+        {item => (
+          <ThinkingBlock
+            partKey={`${prefix()}${item().key}`}
+            text={
+              item().roundId
+                ? () => (pane === 1 ? getSecondaryLiveRoundThinking(item().roundId!) : getLiveRoundThinking(item().roundId!))
+                : item().text
+            }
+            kind={item().reasoningKind}
+            live={item().live}
+            startedAt={item().live ? props.startedAt : undefined}
+          />
+        )}
       </If>
-      <If when={kind() === "explore"}>
-        <ExploreGroupCard
-          items={(props.item as ItemOf<"explore">).items}
-          calls={(props.item as ItemOf<"explore">).calls}
-          cardId={`${prefix()}${props.item.key}`}
-          stateOf={persistedToolState}
-          renderThinking={entry => renderFoldedThinking(entry, pane, prefix(), props.startedAt)}
-          renderTool={(entry, cardId) => (
-            <SessionTranscriptTool
-              call={entry().call}
-              cardId={cardId()}
-              pane={pane}
-              ephemeral={props.ephemeral}
-              sessionKey={props.sessionKey ?? null}
-              turnId={props.turnId ?? ""}
-              live={props.live}
-            />
-          )}
-          live={props.live}
-          awaitingNext={props.awaitingNext}
-          startedAt={props.startedAt}
-          inlineSteps={!props.stepsAsRows}
-        />
+      <If when={exploreItem()}>
+        {item => (
+          <ExploreGroupCard
+            items={item().items}
+            calls={item().calls}
+            cardId={`${prefix()}${item().key}`}
+            stateOf={persistedToolState}
+            renderThinking={entry => renderFoldedThinking(entry, pane, prefix(), props.startedAt)}
+            renderTool={(entry, cardId) => (
+              <SessionTranscriptTool
+                call={entry().call}
+                cardId={cardId()}
+                pane={pane}
+                ephemeral={props.ephemeral}
+                sessionKey={props.sessionKey ?? null}
+                turnId={props.turnId ?? ""}
+                live={props.live}
+              />
+            )}
+            live={props.live}
+            awaitingNext={props.awaitingNext}
+            startedAt={props.startedAt}
+            inlineSteps={!props.stepsAsRows}
+          />
+        )}
       </If>
     </View>
   );
@@ -3633,162 +3536,7 @@ function TranscriptItems(props: { items: TranscriptItem[]; live?: boolean; prese
 }
 
 const liveRounds = computed<LiveModelRound[]>(() => liveTurn()?.rounds ?? []);
-
-/** Ordinary panes use their fine-grained channels; ephemeral panes supply their own rounds. */
-type LivePane = 0 | 1 | (() => LiveModelRound[]);
-function livePaneText(pane: LivePane, roundId: string): string {
-  return typeof pane === "function" ? pane().find(round => round.roundId === roundId)?.text ?? ""
-    : pane === 1 ? getSecondaryLiveRoundText(roundId) : getLiveRoundText(roundId);
-}
-function livePaneThinking(pane: LivePane, roundId: string): string {
-  return typeof pane === "function" ? pane().find(round => round.roundId === roundId)?.thinking ?? ""
-    : pane === 1 ? getSecondaryLiveRoundThinking(roundId) : getLiveRoundThinking(roundId);
-}
-function livePaneHasText(pane: LivePane, round: LiveModelRound): boolean {
-  return typeof pane === "function" ? hasVisibleTextFrom(round.text)
-    : pane === 1 ? hasSecondaryLiveRoundText(round.roundId) : hasLiveRoundText(round.roundId);
-}
-function livePaneHasTailText(pane: LivePane, round: LiveModelRound): boolean {
-  return typeof pane === "function" ? hasVisibleTextFrom(round.text, Math.max(0, ...round.tools.map(tool => tool.textOffset ?? 0)))
-    : pane === 1 ? hasSecondaryLiveRoundTailText(round.roundId) : hasLiveRoundTailText(round.roundId);
-}
-
-type LiveTextBlock = { kind: "liveText"; key: string; roundId: string; start: number; end?: number };
-
-type LiveDisplayBlock =
-  | LiveTextBlock
-  | Extract<FoldedProcessItem, { kind: "thinking" }>
-  | { kind: "explore"; key: string; items: FoldedProcessItem[]; calls: ToolCallView[] };
-
-/**
- * Projects live rounds through the exact same `foldNonTextRuns` rule `turnItems`
- * uses on settle, reading only coarse structural signals (`hasLiveRoundThinking`,
- * `hasLiveRoundText`, `hasLiveRoundTailText`) so steady-state streaming never
- * recomputes the block list. Only plain text renders directly; all thinking and
- * tool calls stay inside collapsed folds with stable keys across live → settle.
- */
-function buildLiveDisplayBlocks(rounds: LiveModelRound[], pane: LivePane = 0): LiveDisplayBlock[] {
-  const singleRound = rounds.length === 1;
-  const raw: Array<LiveTextBlock | FoldedProcessItem> = [];
-  for (const round of rounds) {
-    const hasThinking = typeof pane === "function" ? hasVisibleTextFrom(round.thinking)
-      : pane === 1 ? hasSecondaryLiveRoundThinking(round.roundId) : hasLiveRoundThinking(round.roundId);
-    const hasText = livePaneHasText(pane, round);
-    const hasTailText = livePaneHasTailText(pane, round);
-    if (hasThinking) {
-      raw.push({
-        kind: "thinking",
-        key: round.roundId === "__default__" || singleRound ? "live-thinking" : `live-thinking-${round.roundId}`,
-        text: "",
-        roundId: round.roundId,
-        ...(round.reasoningKind ? { reasoningKind: round.reasoningKind } : {}),
-        live: !round.completed && !round.thinkingEnded && !hasText && round.tools.length === 0,
-      });
-    }
-    let cursor = 0;
-    let segment = 0;
-    for (const tool of round.tools) {
-      const offset = Math.max(cursor, tool.textOffset ?? 0);
-      if (hasText && offset > cursor) {
-        raw.push({
-          kind: "liveText",
-          key: `live-text-${round.roundId}-${segment}`,
-          roundId: round.roundId,
-          start: cursor,
-          end: offset,
-        });
-        segment += 1;
-        cursor = offset;
-      }
-      raw.push({ kind: "tool", key: `tool:${tool.toolId}`, call: liveToolToCallView(tool) });
-    }
-    if ((cursor === 0 && hasText) || (cursor > 0 && hasTailText)) {
-      raw.push({
-        kind: "liveText",
-        key: `live-text-${round.roundId}-${segment}`,
-        roundId: round.roundId,
-        start: cursor,
-      });
-    }
-  }
-  return foldNonTextRuns(raw, (entry): entry is LiveTextBlock => entry.kind === "liveText");
-}
-
 const liveDisplayBlocks = computed<LiveDisplayBlock[]>(() => buildLiveDisplayBlocks(liveRounds(), 0));
-
-/**
- * Reserves the settled `TurnFooter` slot only when the live turn is streaming
- * answer text or settling, not during the tool/thinking loop where the active
- * row alternates cleanly in place at identical height.
- */
-function shouldReserveLiveFooterSpace(
-  settling: boolean,
-  blocks: ReadonlyArray<LiveDisplayBlock>,
-  fallbackCount: number,
-): boolean {
-  if (fallbackCount > 0) return true;
-  if (blocks.length === 0) return false;
-  if (settling) return true;
-  return blocks[blocks.length - 1]?.kind === "liveText";
-}
-
-/**
- * True when live blocks already carry an active visual pulse (live thinking,
- * a running/preparing tool, or actively streaming text in an open round), so
- * the standalone waiting indicator can hand off without duplicating spinners.
- */
-function liveBlocksHaveActiveMotion(
-  blocks: ReadonlyArray<LiveDisplayBlock>,
-  rounds: ReadonlyArray<LiveModelRound>,
-  pane: LivePane,
-): boolean {
-  for (const block of blocks) {
-    if (block.kind === "thinking" && block.live) return true;
-    if (block.kind === "explore") {
-      for (const entry of block.items) {
-        if (entry.kind === "thinking" && entry.live) return true;
-        if (entry.kind === "tool" && persistedToolState(entry.call) === "running") return true;
-      }
-    }
-  }
-  const latestRound = rounds[rounds.length - 1];
-  if (latestRound && !latestRound.completed) {
-    const hasText = livePaneHasText(pane, latestRound);
-    const hasTailText = livePaneHasTailText(pane, latestRound);
-    if (latestRound.tools.length === 0 ? hasText : hasTailText) return true;
-  }
-  return false;
-}
-
-/** True when any folded tool inside the live turn is waiting on user approval. */
-function liveBlocksAwaitApproval(blocks: ReadonlyArray<LiveDisplayBlock>): boolean {
-  for (const block of blocks) {
-    if (block.kind !== "explore") continue;
-    if (block.items.some(entry => entry.kind === "tool" && persistedToolState(entry.call) === "confirmation")) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/**
- * Where a running turn's inter-round waiting indicator belongs:
- * - `"trailing-group"`: absorbed into the trailing folded group row (zero bounce)
- * - `"indicator"`: standalone `TurnWaitingIndicator` (before first block or after text)
- * - `"none"`: not waiting (active motion, awaiting approval, error, or settled)
- */
-function liveWaitingPlacement(
-  working: boolean,
-  blocks: ReadonlyArray<LiveDisplayBlock>,
-  rounds: ReadonlyArray<LiveModelRound>,
-  pane: LivePane,
-): "none" | "trailing-group" | "indicator" {
-  if (!working) return "none";
-  if (liveBlocksAwaitApproval(blocks)) return "none";
-  if (liveBlocksHaveActiveMotion(blocks, rounds, pane)) return "none";
-  if (blocks.length > 0 && blocks[blocks.length - 1]!.kind === "explore") return "trailing-group";
-  return "indicator";
-}
 
 /**
  * Calm, zero-jump waiting row shown immediately after sending a message (before
@@ -3964,17 +3712,6 @@ function LiveTranscriptBlocks(props: {
   );
 }
 
-/** Fallback live items when a legacy host streams flat text without structured rounds. */
-const liveFallbackItems = computed<TranscriptItem[]>(() => {
-  if (liveRounds().length > 0) return [];
-  const fallback: TranscriptItem[] = [];
-  if (thinkingText()) {
-    fallback.push({ kind: "thinking", key: "live-thinking", text: thinkingText(), live: !streamText() });
-  }
-  if (streamText()) fallback.push({ kind: "text", key: "live-text", text: streamText() });
-  return fallback;
-});
-
 /** Cheap O(items) check so TurnFooter never strips/joins markdown on mount. */
 function turnHasAssistantText(turn: unknown): boolean {
   if (!turn || typeof turn !== "object") return false;
@@ -4035,7 +3772,7 @@ function TurnFooter(props: { turn: unknown; visible?: boolean; allowFork?: boole
       style={{
         flexDirection: "row",
         alignItems: "center",
-        height: compactLayout() ? layout.touchTarget : controlHeight.sm,
+        height: controlHeight.xs,
         gap: space.hair,
         marginLeft: -space.xs,
         opacity: revealed() ? 1 : 0,
@@ -4046,10 +3783,10 @@ function TurnFooter(props: { turn: unknown; visible?: boolean; allowFork?: boole
       <If when={hasAnswer()}>
         <IconButton
           icon={copiedBlock() === `answer-${turnId()}` ? "check" : "copy"}
-          size="sm"
+          size="xs"
+          iconSize={14}
           accessibilityLabel={`copy-answer-${turnId()}`}
           tooltip={tr("chat.copyAnswer")}
-          style={compactLayout() ? { width: layout.touchTarget, height: layout.touchTarget } : undefined}
           onPress={() => {
             const text = turnAnswerText(props.turn);
             if (!text) return;
@@ -4069,17 +3806,17 @@ function TurnFooter(props: { turn: unknown; visible?: boolean; allowFork?: boole
         {id => (
           <IconButton
             icon="git-branch"
-            size="sm"
+            size="xs"
+            iconSize={14}
             accessibilityLabel={`fork-turn-${id()}`}
             tooltip={tr("chat.forkFromHere")}
-            style={compactLayout() ? { width: layout.touchTarget, height: layout.touchTarget } : undefined}
             onPress={() => void forkActiveSession(id())}
           />
         )}
       </If>
       <If when={meta()}>
         {text => (
-          <Text style={{ ...textStyle("caption", { tabular: true }), marginLeft: space.chip }}>{text()}</Text>
+          <Text style={{ ...textStyle("caption", { tabular: true }), marginLeft: space.xs }}>{text()}</Text>
         )}
       </If>
     </View>
@@ -4334,8 +4071,8 @@ function LatestPill(props?: { onPress?: () => void; accessibilityLabel?: string 
       style={[
         {
           position: "absolute",
-          bottom: space.md,
-          alignSelf: "center",
+          bottom: space.sm,
+          ...(compactLayout() ? { right: space.lg } : { alignSelf: "center" }),
           width: size(),
           height: size(),
           alignItems: "center",
@@ -4367,52 +4104,45 @@ const isTranscriptEmpty = computed(
     sessionTurns().length === 0 &&
     !turnsLoading() &&
     !transcriptNotice() &&
-    !pendingTurn() &&
     !pendingTurnState() &&
     !runningTurnId() &&
     !hasLiveContent(),
 );
 
 /**
- * The user's line of the turn that is running: the optimistic text this surface
- * sent, else what the host reported when the turn started (a turn restored after
- * switching back to its session, or one another surface started).
+ * Unified user prompt for the active live/pending primary turn: merges
+ * optimistic pending state, live event userText, and any matching unsettled
+ * persisted turn so filtering `liveTurnId` can never hide the user bubble.
  */
-const optimisticUserText = computed(() => {
+const primaryLiveUserPrompt = computed<ResolvedLiveUserPrompt>(() => {
   const pending = pendingTurnState();
   const openKey = activeSessionKey();
-  const pendingMatches = pending && (!pending.sessionKey || !openKey || pending.sessionKey === openKey);
-  const text = pendingMatches ? pending.userText || pendingTurn() : pendingTurn();
-  if (text) return text;
+  const pendingMatches = Boolean(pending && (!pending.sessionKey || !openKey || pending.sessionKey === openKey));
   const live = liveTurn();
-  return live?.turnId && live.sessionId === activeSessionId() && (live.deviceId ?? "") === activeSessionDevice()
-    ? live.userText
-    : "";
+  const liveMatches = Boolean(
+    live?.turnId && live.sessionId === activeSessionId() && (live.deviceId ?? "") === activeSessionDevice(),
+  );
+  return resolveLiveUserPrompt({
+    pending,
+    pendingMatches,
+    live,
+    liveMatches,
+    persistedTurns: sessionTurns(),
+    imageIdPrefix: "pending-img",
+  });
 });
 
-/** The images attached to the in-flight pending turn so the live UserBubble shows them immediately. */
-const pendingTurnImages = computed<UserImage[]>(() => {
-  const pending = pendingTurnState();
-  const openKey = activeSessionKey();
-  const pendingMatches = pending && (!pending.sessionKey || !openKey || pending.sessionKey === openKey);
-  if (!pendingMatches || !pending.images?.length) return [];
-  return pending.images.map((img, idx) => ({
-    id: img.id || `pending-img-${idx}`,
-    name: img.name,
-    ...(img.dataUrl ? { dataUrl: img.dataUrl } : {}),
-    ...(img.imagePath ? { imagePath: img.imagePath } : {}),
-  }));
-});
+const optimisticUserText = computed(() => primaryLiveUserPrompt().text);
 
 const primaryWaitingPlacement = computed<"none" | "trailing-group" | "indicator">(() => {
   if (turnError()) return "none";
   if (activePermissions().length > 0 || activeQuestions().length > 0) return "none";
   const live = liveTurn();
   if (live?.settling) return "none";
-  const hasPending = Boolean(optimisticUserText() || pendingTurnImages().length > 0);
+  const prompt = primaryLiveUserPrompt();
+  const hasPending = Boolean(prompt.text || prompt.images.length > 0 || prompt.referenceDraft?.references.length);
   const hasRunning = Boolean(runningTurnId());
   if (!hasPending && !hasRunning) return "none";
-  if (liveFallbackItems().length > 0) return "none";
   return liveWaitingPlacement(true, liveDisplayBlocks(), liveRounds(), 0);
 });
 
@@ -4421,11 +4151,11 @@ const primaryTrailingGroupAwaitingNext = computed<boolean>(() => primaryWaitingP
 
 const primaryWaitingStartedAt = computed<number | undefined>(() => {
   const sid = activeSessionId();
-  return pendingTurnState()?.createdAt ?? (sid ? turnStartedAt(sid) : undefined);
+  return primaryLiveUserPrompt().createdAt ?? (sid ? turnStartedAt(sid) : undefined);
 });
 
 const primaryReserveFooterSpace = computed<boolean>(() =>
-  shouldReserveLiveFooterSpace(Boolean(liveTurn()?.settling), liveDisplayBlocks(), liveFallbackItems().length),
+  shouldReserveLiveFooterSpace(Boolean(liveTurn()?.settling), liveDisplayBlocks()),
 );
 
 
@@ -4435,62 +4165,9 @@ const primaryReserveFooterSpace = computed<boolean>(() =>
  * row the transcript already drew, so its `turn()` never changes and nothing
  * under it is evaluated again; only new or changed turns re-render, and turns
  * prepended by "Load earlier" never shift the rows below them.
- *
- * Uses an O(items) structural fingerprint instead of `JSON.stringify(turn)` so
- * long sessions never serialize or duplicate the full transcript into memory.
  */
-interface TurnRow {
-  key: string;
-  sessionKey: string | null;
-  turn: unknown;
-}
-
 let turnRowCache = new Map<string, { row: TurnRow; signature: string }>();
 let turnRowSession: string | null = null;
-
-function turnSignature(turn: unknown): string {
-  if (!turn || typeof turn !== "object") return String(turn ?? "");
-  const view = turn as Partial<TranscriptTurnView> & { published_figures?: TranscriptTurnView["publishedFigures"] };
-  const userText = view.user?.text ?? "";
-  const userImages = Array.isArray(view.user?.images) ? view.user.images.length : 0;
-  const items = Array.isArray(view.items) ? view.items : [];
-  const figures = view.publishedFigures ?? view.published_figures;
-  const parts: string[] = [
-    String(view.turnId ?? ""),
-    String(view.turnIndex ?? ""),
-    String(view.status ?? ""),
-    view.settled ? "1" : "0",
-    String(view.assistantTimestampMs ?? ""),
-    String(view.durationMs ?? ""),
-    String(view.effectiveModel ?? ""),
-    String(view.error ?? ""),
-    `${userText.length}:${userText.slice(0, 24)}:${userText.slice(-16)}:${userImages}`,
-    String(view.tokenUsage?.totalTokens ?? ""),
-    `${view.recovery?.status ?? ""}:${view.recovery?.executionGeneration ?? ""}`,
-    Array.isArray(figures) ? figures.map(f => `${f?.uri}:${f?.contentBytes}`).join("|") : "",
-    String(items.length),
-  ];
-  for (let i = 0; i < items.length; i += 1) {
-    const item = items[i];
-    if (!item) continue;
-    if (item.kind === "text" || item.kind === "thinking") {
-      const len = item.text.length;
-      parts.push(`${item.kind[0]}:${item.id ?? i}:${len}:${item.text.slice(-16)}`);
-    } else if (item.kind === "tool") {
-      const tool = item.tool;
-      const resultTag =
-        tool.result === undefined || tool.result === null
-          ? "0"
-          : typeof tool.result === "string"
-            ? `s${tool.result.length}`
-            : "o";
-      parts.push(
-        `T:${tool.id ?? i}:${tool.name}:${tool.status ?? ""}:${tool.success ?? ""}:${tool.durationMs ?? ""}:${tool.error?.length ?? 0}:${tool.subagentItems?.length ?? 0}:${resultTag}`,
-      );
-    }
-  }
-  return parts.join("|");
-}
 
 const stableTurnRows = computed<TurnRow[]>(() => {
   const turns = sessionTurns();
@@ -4559,12 +4236,6 @@ async function showEarlierTurns(): Promise<void> {
   }
 }
 
-function turnFileChangesOf(turn: unknown) {
-  if (!turn || typeof turn !== "object") return [];
-  const changes = (turn as { fileChanges?: TranscriptTurnView["fileChanges"] }).fileChanges;
-  return Array.isArray(changes) ? changes : [];
-}
-
 function openTurnChangesReview(
   turnId: string,
   changes: NonNullable<TranscriptTurnView["fileChanges"]>,
@@ -4583,649 +4254,54 @@ function openTurnChangesReview(
   });
 }
 
-/**
- * Flat virtualized row rendered inside NSH `<List>`. Flattening each turn's
- * user bubble, individual assistant items (text / thinking / tool / explore),
- * the steps of every open folded group, figures, failure notice, file changes,
- * and footer into independent list cells guarantees that even a single
- * 1,200-tool agent turn only ever mounts the ~30–60 cells near the viewport
- * instead of thousands of native NSViews at once. An open group drawn as one
- * cell would defeat that: jumping into it built every step before anything
- * painted.
- */
-type TranscriptBlockRow =
-  | {
-      kind: "user";
-      key: string;
-      turnKey: string;
-      turnId: string;
-      partKey: string;
-      text: string;
-      timestamp?: number;
-      images: UserImage[];
-      referenceDraft?: SessionReferenceDraft;
-      showRerunSlot: boolean;
-      showCopy?: boolean;
-      live?: boolean;
-      topGap: number;
-    }
-  | {
-      kind: "text";
-      key: string;
-      turnKey: string;
-      turnId: string;
-      sessionKey: string | null;
-      transcriptTurn?: TranscriptTurnView;
-      itemKey: string;
-      text?: string;
-      liveSlice?: {
-        pane: 0 | 1;
-        roundId: string;
-        start: number;
-        end?: number;
-      };
-      live: boolean;
-      preserveFullReply: boolean;
-      topGap: number;
-    }
-  | {
-      kind: "item";
-      key: string;
-      turnKey: string;
-      turnId: string;
-      sessionKey: string | null;
-      transcriptTurn?: TranscriptTurnView;
-      item: TranscriptItem;
-      preserveFullReply: boolean;
-      live?: boolean;
-      cardPrefix?: string;
-      awaitingNext?: boolean;
-      startedAt?: () => number | undefined;
-      topGap: number;
-    }
-  | {
-      kind: "groupStep";
-      key: string;
-      turnKey: string;
-      turnId: string;
-      sessionKey: string | null;
-      groupCardId: string;
-      entry: FoldedProcessItem;
-      index: number;
-      first: boolean;
-      live?: boolean;
-      cardPrefix?: string;
-      startedAt?: () => number | undefined;
-      topGap: number;
-    }
-  | {
-      kind: "figures";
-      key: string;
-      turnKey: string;
-      turnId: string;
-      sessionKey: string | null;
-      transcriptTurn?: TranscriptTurnView;
-      figures: InlineFigureDirective[];
-      live?: boolean;
-      topGap: number;
-    }
-  | {
-      kind: "failure";
-      key: string;
-      turnKey: string;
-      turnId: string;
-      turn: unknown;
-      failure: TurnFailure;
-      live?: boolean;
-      topGap: number;
-    }
-  | {
-      kind: "fileChanges";
-      key: string;
-      turnKey: string;
-      turnId: string;
-      changes: NonNullable<TranscriptTurnView["fileChanges"]>;
-      live?: boolean;
-      topGap: number;
-    }
-  | {
-      kind: "footer";
-      key: string;
-      turnKey: string;
-      turnId: string;
-      turn?: unknown;
-      live?: boolean;
-      liveMode?: "waiting" | "reserve";
-      waitingAccessibilityLabel?: string;
-      waitingEnterDelay?: number;
-      waitingStartedAt?: () => number | undefined;
-      topGap: number;
-    };
-
-interface TranscriptBlockProjection {
-  rows: TranscriptBlockRow[];
-  railTurnRows: TurnRow[];
-  firstIndexByTurnKey: Map<string, number>;
-  firstIndexByTurnId: Map<string, number>;
-  /** The mean height the rows are likely to have, for the rows the list has not measured yet. */
-  estimatedRowHeight: number;
-}
-
-interface LiveTurnProjectionInput {
-  pane: 0 | 1;
-  sessionKeyId: string | null;
-  liveTurnId: string;
-  pendingTurnId: string;
-  optimisticUserText: string;
-  pendingImages: UserImage[];
-  pendingCreatedAt?: number;
-  liveDisplayBlocks: ReadonlyArray<LiveDisplayBlock>;
-  fallbackItems: ReadonlyArray<TranscriptItem>;
-  awaitingResponse: boolean;
-  trailingGroupAwaitingNext: boolean;
-  waitingStartedAt: () => number | undefined;
-  reserveFooterSpace: boolean;
-  cardPrefix: string;
-}
-
-/**
- * Gap above every row but the first. The list's own `gap` stays 0 so the steps
- * of an open group can sit closer together, as they do inside the group card.
- */
-const TRANSCRIPT_ROW_GAP = 8;
-
-type CachedTurnBlocks = { turnKey: string; openGroups: string; preserveFullReply: boolean; blocks: TranscriptBlockRow[] };
-const cachedPrimaryTurnBlocks = new WeakMap<object, CachedTurnBlocks>();
-const cachedSecondaryTurnBlocks = new WeakMap<object, CachedTurnBlocks>();
-
-/** Likely height of a row the list has not measured yet, by what it draws. */
-function estimatedRowHeightOf(row: TranscriptBlockRow): number {
-  switch (row.kind) {
-    case "user":
-      return 72 + Math.min(6, Math.floor(row.text.length / 90)) * 22;
-    case "text": {
-      const len = row.text?.length ?? 180;
-      return 48 + Math.min(18, Math.floor(len / 110)) * 22;
-    }
-    case "item":
-      if (row.item.kind === "text") return 48 + Math.min(18, Math.floor(row.item.text.length / 110)) * 22;
-      return controlHeight.sm;
-    case "groupStep":
-      return controlHeight.sm + space.hair;
-    case "figures":
-      return 220;
-    case "failure":
-    case "fileChanges":
-      return 88;
-    default:
-      return controlHeight.sm;
-  }
-}
-
-function blocksForSingleTurn(turnRow: TurnRow, isSecondary: boolean): TranscriptBlockRow[] {
-  const turn = turnRow.turn;
-  const cache = isSecondary ? cachedSecondaryTurnBlocks : cachedPrimaryTurnBlocks;
-  const prefix = isSecondary ? "sec-" : "";
-  const turnId = turnKeyOf(turn);
-  const preserveFullReply = liveStreamedTurnIds.has(turnId);
-  const items = turnItems(turn);
-  // Reading each group's open state here makes the projection follow it: an
-  // open group contributes one row per step, so the list virtualizes them.
-  const openGroups = items
-    .filter(item => item.kind === "explore" && isCardExpanded(item.key))
-    .map(item => item.key)
-    .join("\n");
-  if (turn && typeof turn === "object") {
-    const hit = cache.get(turn);
-    if (
-      hit &&
-      hit.turnKey === turnRow.key &&
-      hit.openGroups === openGroups &&
-      hit.preserveFullReply === preserveFullReply
-    ) {
-      return hit.blocks;
-    }
-  }
-
-  const turnKey = turnRow.key;
-  const transcriptTurn = turn && typeof turn === "object" && Array.isArray((turn as TranscriptTurnView).publishedFigures)
-    ? turn as TranscriptTurnView
-    : undefined;
-  const blocks: TranscriptBlockRow[] = [];
-  const userParts = userPartsOf(turn);
-  const referenceDraft = turnReferenceDraft(turn);
-  const images = userImagesOf(turn);
-  const timestamp = turnTimestampOf(turn);
-
-  userParts.forEach((part, index) => {
-    blocks.push({
-      kind: "user",
-      key: `${turnKey}|u:${index}`,
-      turnKey,
-      turnId,
-      partKey: `${prefix}${turnPartKey(turn, part)}`,
-      text: part.text,
-      timestamp,
-      images,
-      ...(index === 0 && referenceDraft ? { referenceDraft } : {}),
-      showRerunSlot: !isSecondary && index === userParts.length - 1,
-      topGap: 0,
-    });
-  });
-
-  const seenItemKeys = new Set<string>();
-  let textOrdinal = 0;
-  let thinkingOrdinal = 0;
-  items.forEach((item, index) => {
-    const topGap = TRANSCRIPT_ROW_GAP + (index === 0 && userParts.length > 0 ? space.xs : 0);
-    if (item.kind === "text") {
-      const key = `${turnKey}|text:${textOrdinal}`;
-      textOrdinal += 1;
-      blocks.push({
-        kind: "text",
-        key,
-        turnKey,
-        turnId,
-        sessionKey: turnRow.sessionKey,
-        transcriptTurn,
-        itemKey: item.key,
-        text: item.text,
-        live: false,
-        preserveFullReply,
-        topGap,
-      });
-      return;
-    }
-    const rawKey = item.kind === "thinking"
-      ? `${turnKey}|thinking:${thinkingOrdinal++}`
-      : `${turnKey}|${item.key}`;
-    const key = seenItemKeys.has(rawKey) ? `${rawKey}#${index}` : rawKey;
-    seenItemKeys.add(key);
-    blocks.push({
-      kind: "item",
-      key,
-      turnKey,
-      turnId,
-      sessionKey: turnRow.sessionKey,
-      transcriptTurn,
-      item,
-      preserveFullReply,
-      live: false,
-      topGap,
-    });
-    const groupCardId = item.key;
-    if (item.kind === "explore" && isCardExpanded(groupCardId)) {
-      item.items.forEach((entry, stepIndex) => {
-        blocks.push({
-          kind: "groupStep",
-          key: `${key}|step:${entry.key || stepIndex}`,
-          turnKey,
-          turnId,
-          sessionKey: turnRow.sessionKey,
-          groupCardId,
-          entry,
-          index: stepIndex,
-          first: stepIndex === 0,
-          live: false,
-          // The card's own header-to-steps gap; the gap between steps is drawn inside the rail.
-          topGap: stepIndex === 0 ? space.xs : 0,
-        });
-      });
-    }
-  });
-
-  const figures = publishedFiguresOf(turn);
-  if (figures.length > 0) {
-    blocks.push({
-      kind: "figures",
-      key: `${turnKey}|figures`,
-      turnKey,
-      turnId,
-      sessionKey: turnRow.sessionKey,
-      transcriptTurn,
-      figures,
-      topGap: TRANSCRIPT_ROW_GAP,
-    });
-  }
-
-  const failure = turnFailureOf(turn);
-  if (failure) {
-    blocks.push({
-      kind: "failure",
-      key: `${turnKey}|failure`,
-      turnKey,
-      turnId,
-      turn,
-      failure,
-      topGap: TRANSCRIPT_ROW_GAP + space.xs,
-    });
-  }
-
-  const fileChanges = turnFileChangesOf(turn);
-  if (fileChanges.length > 0) {
-    blocks.push({
-      kind: "fileChanges",
-      key: `${turnKey}|fileChanges`,
-      turnKey,
-      turnId,
-      changes: fileChanges,
-      topGap: TRANSCRIPT_ROW_GAP + space.xs,
-    });
-  }
-
-  if (items.length > 0) {
-    blocks.push({
-      kind: "footer",
-      key: `${turnKey}|footer`,
-      turnKey,
-      turnId,
-      turn,
-      live: false,
-      topGap: TRANSCRIPT_ROW_GAP,
-    });
-  }
-
-  if (turn && typeof turn === "object") {
-    cache.set(turn, { turnKey, openGroups, preserveFullReply, blocks });
-  }
-  return blocks;
-}
-
-/**
- * Projects the active live/pending turn into the exact same `TranscriptBlockRow`
- * model and cell keys as `blocksForSingleTurn`, so settling a turn hands off
- * every mounted `<List>` cell (`user`, `text`, `thinking`, `explore`, `footer`)
- * in place with zero unmount, zero `<TextView>` teardown, and zero flash.
- *
- * Reads ONLY coarse structural signals — never per-token streamed text — so
- * steady-state token streaming never triggers projection recomputation.
- */
-function blocksForLiveTurn(
-  input: LiveTurnProjectionInput,
-): { turnRow: TurnRow; blocks: TranscriptBlockRow[] } | null {
-  const hasUser = Boolean(input.optimisticUserText) || input.pendingImages.length > 0;
-  const hasDisplay = input.liveDisplayBlocks.length > 0;
-  const hasFallback = input.fallbackItems.length > 0;
-  if (!hasUser && !hasDisplay && !hasFallback && !input.awaitingResponse && !input.reserveFooterSpace) {
-    return null;
-  }
-
-  const turnId = input.liveTurnId || input.pendingTurnId || "";
-  const sessionKeyId = input.sessionKeyId ?? "";
-  const turnKey = turnId ? `${sessionKeyId}|turn:${turnId}` : `${sessionKeyId}|pending`;
-  const prefix = input.cardPrefix;
-  const blocks: TranscriptBlockRow[] = [];
-
-  if (hasUser) {
-    blocks.push({
-      kind: "user",
-      key: `${turnKey}|u:0`,
-      turnKey,
-      turnId,
-      partKey: `${prefix}pending-${turnId || input.optimisticUserText || input.pendingImages.length}`,
-      text: input.optimisticUserText,
-      timestamp: input.pendingCreatedAt,
-      images: input.pendingImages,
-      showRerunSlot: false,
-      showCopy: false,
-      live: true,
-      topGap: 0,
-    });
-  }
-
-  const seenItemKeys = new Set<string>();
-  let textOrdinal = 0;
-  let thinkingOrdinal = 0;
-  let itemCount = 0;
-
-  if (hasDisplay) {
-    const lastIdx = input.liveDisplayBlocks.length - 1;
-    input.liveDisplayBlocks.forEach((block, index) => {
-      const topGap = TRANSCRIPT_ROW_GAP + (index === 0 && hasUser ? space.xs : 0);
-      itemCount += 1;
-      if (block.kind === "liveText") {
-        const key = `${turnKey}|text:${textOrdinal}`;
-        textOrdinal += 1;
-        blocks.push({
-          kind: "text",
-          key,
-          turnKey,
-          turnId,
-          sessionKey: input.sessionKeyId,
-          itemKey: `${prefix}${block.key}`,
-          liveSlice: {
-            pane: input.pane,
-            roundId: block.roundId,
-            start: block.start,
-            ...(block.end !== undefined ? { end: block.end } : {}),
-          },
-          live: true,
-          preserveFullReply: true,
-          topGap,
-        });
-        return;
-      }
-      if (block.kind === "thinking") {
-        const key = `${turnKey}|thinking:${thinkingOrdinal}`;
-        thinkingOrdinal += 1;
-        blocks.push({
-          kind: "item",
-          key,
-          turnKey,
-          turnId,
-          sessionKey: input.sessionKeyId,
-          item: block,
-          preserveFullReply: true,
-          live: true,
-          cardPrefix: prefix,
-          startedAt: input.waitingStartedAt,
-          topGap,
-        });
-        return;
-      }
-      const rawKey = `${turnKey}|${block.key}`;
-      const key = seenItemKeys.has(rawKey) ? `${rawKey}#${index}` : rawKey;
-      seenItemKeys.add(key);
-      const groupCardId = block.key;
-      blocks.push({
-        kind: "item",
-        key,
-        turnKey,
-        turnId,
-        sessionKey: input.sessionKeyId,
-        item: block,
-        preserveFullReply: true,
-        live: true,
-        awaitingNext: input.trailingGroupAwaitingNext && index === lastIdx,
-        startedAt: input.waitingStartedAt,
-        topGap,
-      });
-      if (isCardExpanded(groupCardId)) {
-        block.items.forEach((entry, stepIndex) => {
-          blocks.push({
-            kind: "groupStep",
-            key: `${key}|step:${entry.key || stepIndex}`,
-            turnKey,
-            turnId,
-            sessionKey: input.sessionKeyId,
-            groupCardId,
-            entry,
-            index: stepIndex,
-            first: stepIndex === 0,
-            live: true,
-            startedAt: input.waitingStartedAt,
-            topGap: stepIndex === 0 ? space.xs : 0,
-          });
-        });
-      }
-    });
-  } else if (hasFallback) {
-    input.fallbackItems.forEach((item, index) => {
-      const topGap = TRANSCRIPT_ROW_GAP + (index === 0 && hasUser ? space.xs : 0);
-      itemCount += 1;
-      if (item.kind === "text") {
-        const key = `${turnKey}|text:${textOrdinal}`;
-        textOrdinal += 1;
-        blocks.push({
-          kind: "text",
-          key,
-          turnKey,
-          turnId,
-          sessionKey: input.sessionKeyId,
-          itemKey: item.key,
-          text: item.text,
-          live: true,
-          preserveFullReply: true,
-          topGap,
-        });
-        return;
-      }
-      const rawKey = item.kind === "thinking"
-        ? `${turnKey}|thinking:${thinkingOrdinal++}`
-        : `${turnKey}|${item.key}`;
-      const key = seenItemKeys.has(rawKey) ? `${rawKey}#${index}` : rawKey;
-      seenItemKeys.add(key);
-      blocks.push({
-        kind: "item",
-        key,
-        turnKey,
-        turnId,
-        sessionKey: input.sessionKeyId,
-        item,
-        preserveFullReply: true,
-        live: true,
-        cardPrefix: prefix,
-        startedAt: input.waitingStartedAt,
-        topGap,
-      });
-    });
-  }
-
-  if (input.awaitingResponse) {
-    blocks.push({
-      kind: "footer",
-      key: `${turnKey}|footer`,
-      turnKey,
-      turnId,
-      live: true,
-      liveMode: "waiting",
-      waitingAccessibilityLabel: `${prefix}turn-waiting-indicator`,
-      waitingEnterDelay: itemCount === 0 ? 45 : 0,
-      waitingStartedAt: input.waitingStartedAt,
-      topGap: TRANSCRIPT_ROW_GAP + (itemCount === 0 && hasUser ? space.xs : 0),
-    });
-  } else if (input.reserveFooterSpace) {
-    blocks.push({
-      kind: "footer",
-      key: `${turnKey}|footer`,
-      turnKey,
-      turnId,
-      live: true,
-      liveMode: "reserve",
-      topGap: TRANSCRIPT_ROW_GAP,
-    });
-  }
-
-  const turnRow: TurnRow = {
-    key: turnKey,
-    sessionKey: input.sessionKeyId,
-    turn: {
-      turnId,
-      user: input.optimisticUserText ? { text: input.optimisticUserText } : undefined,
-      ...(input.pendingCreatedAt ? { timestamp: input.pendingCreatedAt } : {}),
-      items: [],
-    },
-  };
-
-  return { turnRow, blocks };
-}
-
-/**
- * A turn's first row with the space between turns. Kept per block, so every
- * projection hands the list the same object and the list does not take an
- * unchanged turn for a changed one.
- */
-const turnOpeningRows = new WeakMap<TranscriptBlockRow, TranscriptBlockRow>();
-
-function turnOpeningRow(block: TranscriptBlockRow, topGap: number): TranscriptBlockRow {
-  const held = turnOpeningRows.get(block);
-  if (held && held.topGap === topGap) return held;
-  const row = { ...block, topGap };
-  turnOpeningRows.set(block, row);
-  return row;
-}
-
-function buildTranscriptBlockProjection(
-  turnRows: ReadonlyArray<TurnRow>,
-  isSecondary: boolean,
-  liveTurnInput?: LiveTurnProjectionInput | null,
-): TranscriptBlockProjection {
-  const rows: TranscriptBlockRow[] = [];
-  const railTurnRows: TurnRow[] = [...turnRows];
-  const firstIndexByTurnKey = new Map<string, number>();
-  const firstIndexByTurnId = new Map<string, number>();
-  let estimatedTotal = 0;
-
-  const appendTurnBlocks = (turnKey: string, turnBlocks: TranscriptBlockRow[]) => {
-    if (turnBlocks.length === 0) return;
-    const startIdx = rows.length;
-    firstIndexByTurnKey.set(turnKey, startIdx);
-    const tid = turnBlocks[0]!.turnId;
-    if (tid && !firstIndexByTurnId.has(tid)) {
-      firstIndexByTurnId.set(tid, startIdx);
-    }
-    // A turn opens with the row gap plus the space between turns; the very first row has none.
-    const turnGap = rows.length > 0 ? TRANSCRIPT_ROW_GAP + space.sm : 0;
-    for (let i = 0; i < turnBlocks.length; i += 1) {
-      const block = turnBlocks[i]!;
-      const row = i === 0 && turnGap !== block.topGap ? turnOpeningRow(block, turnGap) : block;
-      rows.push(row);
-      estimatedTotal += estimatedRowHeightOf(row) + row.topGap;
-    }
-  };
-
-  for (let t = 0; t < turnRows.length; t += 1) {
-    const turnRow = turnRows[t]!;
-    appendTurnBlocks(turnRow.key, blocksForSingleTurn(turnRow, isSecondary));
-  }
-
-  if (liveTurnInput) {
-    const liveProjected = blocksForLiveTurn(liveTurnInput);
-    if (liveProjected) {
-      if (!firstIndexByTurnKey.has(liveProjected.turnRow.key)) {
-        railTurnRows.push(liveProjected.turnRow);
-      }
-      appendTurnBlocks(liveProjected.turnRow.key, liveProjected.blocks);
-    }
-  }
-
-  // Rounded so a turn more or less does not keep changing the list's estimate.
-  const estimatedRowHeight =
-    rows.length > 0 ? Math.max(controlHeight.sm, Math.round(estimatedTotal / rows.length / 4) * 4) : 44;
-  return { rows, railTurnRows, firstIndexByTurnKey, firstIndexByTurnId, estimatedRowHeight };
-}
-
 const primaryTranscriptBlocks = computed<TranscriptBlockProjection>(() => {
   const live = liveTurn();
   const activeId = activeSessionId();
   const activeDev = activeSessionDevice();
-  const matchingLiveId =
-    live?.turnId && live.sessionId === activeId && (live.deviceId ?? "") === activeDev
-      ? live.turnId
-      : "";
+  const liveMatches = Boolean(
+    live?.turnId && live.sessionId === activeId && (live.deviceId ?? "") === activeDev,
+  );
+  const matchingLiveId = liveMatches ? live!.turnId ?? "" : "";
   const pending = pendingTurnState();
   const openKey = activeSessionKey();
-  const pendingMatches = pending && (!pending.sessionKey || !openKey || pending.sessionKey === openKey);
-  return buildTranscriptBlockProjection(visibleTurnRows(), false, {
+  const pendingMatches = Boolean(pending && (!pending.sessionKey || !openKey || pending.sessionKey === openKey));
+  const pendingIsDistinctNextTurn = Boolean(
+    liveMatches && pendingMatches && matchingLiveId && pending?.turnId && pending.turnId !== matchingLiveId,
+  );
+  const activeUserPrompt = pendingIsDistinctNextTurn
+    ? resolveLiveUserPrompt({
+        pending: null,
+        pendingMatches: false,
+        live,
+        liveMatches: true,
+        persistedTurns: sessionTurns(),
+        imageIdPrefix: "pending-img",
+      })
+    : primaryLiveUserPrompt();
+  const trailingPendingTurn = pendingIsDistinctNextTurn && pending
+    ? {
+        turnId: pending.turnId ?? "",
+        userPrompt: resolveLiveUserPrompt({
+          pending,
+          pendingMatches: true,
+          live: null,
+          liveMatches: false,
+          persistedTurns: sessionTurns(),
+          imageIdPrefix: "pending-next-img",
+        }),
+        awaitingResponse: !turnError(),
+        waitingStartedAt: () => pending.createdAt,
+      }
+    : undefined;
+  return buildTranscriptBlockProjection(visibleTurnRows(), false, liveStreamedTurnIds, {
     pane: 0,
     sessionKeyId: activeSessionKey() ?? activeSessionId(),
     liveTurnId: matchingLiveId,
-    pendingTurnId: pendingMatches ? pending.turnId ?? "" : "",
-    optimisticUserText: optimisticUserText(),
-    pendingImages: pendingTurnImages(),
-    pendingCreatedAt: pendingMatches ? pending.createdAt : undefined,
+    pendingTurnId: pendingIsDistinctNextTurn ? "" : pendingMatches ? pending?.turnId ?? "" : "",
+    userPrompt: activeUserPrompt,
+    ...(trailingPendingTurn ? { trailingPendingTurn } : {}),
+    steeredMessages: liveMatches ? live?.steeredMessages : undefined,
     liveDisplayBlocks: liveDisplayBlocks(),
-    fallbackItems: liveFallbackItems(),
     awaitingResponse: primaryAwaitingResponse(),
     trailingGroupAwaitingNext: primaryTrailingGroupAwaitingNext(),
     waitingStartedAt: primaryWaitingStartedAt,
@@ -5235,6 +4311,7 @@ const primaryTranscriptBlocks = computed<TranscriptBlockProjection>(() => {
 });
 
 const primaryRailTurnRows = computed<TurnRow[]>(() => primaryTranscriptBlocks().railTurnRows);
+const primaryColumnPadX = computed(() => paneColumnPadX(primaryRailTurnRows().length >= 2));
 
 /** Tracks a turnId that just transitioned from live → settled so its new notice/file-changes settle smoothly once. */
 const recentlySettledTurnId = signal<string>("");
@@ -5300,12 +4377,44 @@ function TranscriptBlockCell(props: {
   row: () => TranscriptBlockRow;
   pane?: 0 | 1;
   onTailResize?: (deltaHeight: number) => void;
+  isScrolling?: () => boolean;
 }) {
   const isSecondary = props.pane === 1;
   const hoveredSignal = isSecondary ? hoveredSecondaryTurnKey : hoveredPrimaryTurnKey;
   const turnKey = () => props.row().turnKey;
   const turnId = () => props.row().turnId;
-  const kind = () => props.row().kind;
+  const userRow = () => {
+    const r = props.row();
+    return r.kind === "user" ? r : null;
+  };
+  const textRow = () => {
+    const r = props.row();
+    return r.kind === "text" ? r : null;
+  };
+  const itemRow = () => {
+    const r = props.row();
+    return r.kind === "item" ? r : null;
+  };
+  const groupStepRow = () => {
+    const r = props.row();
+    return r.kind === "groupStep" ? r : null;
+  };
+  const figuresRow = () => {
+    const r = props.row();
+    return r.kind === "figures" ? r : null;
+  };
+  const failureRow = () => {
+    const r = props.row();
+    return r.kind === "failure" ? r : null;
+  };
+  const fileChangesRow = () => {
+    const r = props.row();
+    return r.kind === "fileChanges" ? r : null;
+  };
+  const footerRow = () => {
+    const r = props.row();
+    return r.kind === "footer" ? r : null;
+  };
   const matches = computed(() => !isSecondary && Boolean(turnId()) && matchingSearchTurnIds().has(turnId()));
   const initialRow = untracked(props.row);
   const settleEnter =
@@ -5319,29 +4428,33 @@ function TranscriptBlockCell(props: {
   let lastMeasuredKey = "";
   let lastMeasuredHeight = 0;
 
+  const handleLiveLayout = (event: { bounds: Bounds }) => {
+    const current = untracked(props.row);
+    const nextHeight = event.bounds.size.height;
+    if (!current.live) {
+      lastMeasuredKey = current.key;
+      lastMeasuredHeight = nextHeight;
+      return;
+    }
+    if (lastMeasuredKey === current.key && lastMeasuredHeight > 0) {
+      const delta = nextHeight - lastMeasuredHeight;
+      if (delta > 0.5) {
+        props.onTailResize?.(delta);
+      }
+    }
+    lastMeasuredKey = current.key;
+    lastMeasuredHeight = nextHeight;
+  };
+
   return (
     <View
       style={{ width: "100%", alignItems: "center" }}
-      onLayout={event => {
-        const current = untracked(props.row);
-        const nextHeight = event.bounds.size.height;
-        if (!current.live) {
-          lastMeasuredKey = current.key;
-          lastMeasuredHeight = nextHeight;
-          return;
-        }
-        if (lastMeasuredKey === current.key && lastMeasuredHeight > 0) {
-          const delta = nextHeight - lastMeasuredHeight;
-          if (delta > 0.5) {
-            props.onTailResize?.(delta);
-          }
-        }
-        lastMeasuredKey = current.key;
-        lastMeasuredHeight = nextHeight;
-      }}
+      onLayout={props.row().live ? handleLiveLayout : undefined}
     >
       <View
-        onMouseEnter={() => hoveredSignal.set(turnKey())}
+        onMouseEnter={() => {
+          if (!props.isScrolling?.()) hoveredSignal.set(turnKey());
+        }}
         onMouseLeave={() => {
           if (hoveredSignal() === turnKey()) hoveredSignal.set("");
         }}
@@ -5356,163 +4469,144 @@ function TranscriptBlockCell(props: {
           backgroundColor: matches() ? palette().accentSoft : "transparent",
         }}
       >
-        <If when={kind() === "user"}>
-          <View style={{ gap: space.md }}>
-            <UserBubble
-              partKey={(props.row() as Extract<TranscriptBlockRow, { kind: "user" }>).partKey}
-              text={(props.row() as Extract<TranscriptBlockRow, { kind: "user" }>).text}
-              timestamp={(props.row() as Extract<TranscriptBlockRow, { kind: "user" }>).timestamp}
-              turnId={
-                isSecondary || (props.row() as Extract<TranscriptBlockRow, { kind: "user" }>).live
-                  ? undefined
-                  : turnId()
-              }
-              showCopy={(props.row() as Extract<TranscriptBlockRow, { kind: "user" }>).showCopy}
-              images={(props.row() as Extract<TranscriptBlockRow, { kind: "user" }>).images}
-              referenceDraft={(props.row() as Extract<TranscriptBlockRow, { kind: "user" }>).referenceDraft}
-              pane={props.pane}
-              animateEnter={initialRow.kind === "user" && Boolean(initialRow.live)}
-            />
-            <If
-              when={
-                !isSecondary &&
-                (props.row() as Extract<TranscriptBlockRow, { kind: "user" }>).showRerunSlot &&
-                Boolean(messageActionTarget() && messageActionTarget()!.turnId === turnId())
-              }
-            >
-              <UserMessageActionEditor />
-            </If>
-          </View>
-        </If>
-
-        <If when={kind() === "text"}>
-          <TranscriptTextRow
-            row={() => props.row() as Extract<TranscriptBlockRow, { kind: "text" }>}
-            pane={props.pane ?? 0}
-          />
-        </If>
-
-        <If when={kind() === "item"}>
-          <TranscriptItemView
-            item={(props.row() as Extract<TranscriptBlockRow, { kind: "item" }>).item}
-            turn={(props.row() as Extract<TranscriptBlockRow, { kind: "item" }>).transcriptTurn}
-            sessionKey={(props.row() as Extract<TranscriptBlockRow, { kind: "item" }>).sessionKey}
-            turnId={turnId()}
-            live={(props.row() as Extract<TranscriptBlockRow, { kind: "item" }>).live}
-            cardPrefix={(props.row() as Extract<TranscriptBlockRow, { kind: "item" }>).cardPrefix}
-            awaitingNext={(props.row() as Extract<TranscriptBlockRow, { kind: "item" }>).awaitingNext}
-            startedAt={(props.row() as Extract<TranscriptBlockRow, { kind: "item" }>).startedAt}
-            preserveFullReply={
-              (props.row() as Extract<TranscriptBlockRow, { kind: "item" }>).preserveFullReply ||
-              liveStreamedTurnIds.has(turnId())
-            }
-            pane={props.pane}
-            stepsAsRows={true}
-          />
-        </If>
-
-        <If when={kind() === "groupStep"}>
-          <FoldedGroupStep
-            entry={(props.row() as Extract<TranscriptBlockRow, { kind: "groupStep" }>).entry}
-            groupCardId={(props.row() as Extract<TranscriptBlockRow, { kind: "groupStep" }>).groupCardId}
-            index={(props.row() as Extract<TranscriptBlockRow, { kind: "groupStep" }>).index}
-            first={(props.row() as Extract<TranscriptBlockRow, { kind: "groupStep" }>).first}
-            stateOf={persistedToolState}
-            renderThinking={entry => {
-              const stepRow = props.row() as Extract<TranscriptBlockRow, { kind: "groupStep" }>;
-              return renderFoldedThinking(entry, props.pane ?? 0, stepRow.cardPrefix ?? "", stepRow.startedAt);
-            }}
-            renderTool={(entry, cardId) => (
-              <SessionTranscriptTool
-                call={entry().call}
-                cardId={cardId()}
-                pane={props.pane ?? 0}
-                sessionKey={(props.row() as Extract<TranscriptBlockRow, { kind: "groupStep" }>).sessionKey}
-                turnId={turnId()}
-                live={(props.row() as Extract<TranscriptBlockRow, { kind: "groupStep" }>).live}
+        <If when={userRow()}>
+          {r => (
+            <View style={{ gap: space.md }}>
+              <UserBubble
+                partKey={r().partKey}
+                text={r().text}
+                timestamp={r().timestamp}
+                turnId={isSecondary || r().live ? undefined : r().turnId}
+                showCopy={r().showCopy}
+                images={r().images}
+                referenceDraft={r().referenceDraft}
+                pane={props.pane}
+                isScrolling={props.isScrolling}
               />
-            )}
-          />
+              <If
+                when={
+                  !isSecondary &&
+                  r().showRerunSlot &&
+                  Boolean(messageActionTarget() && messageActionTarget()!.turnId === r().turnId)
+                }
+              >
+                <UserMessageActionEditor />
+              </If>
+            </View>
+          )}
         </If>
 
-        <If when={kind() === "figures"}>
-          <View style={{ gap: space.xs }}>
-            <Each
-              of={(props.row() as Extract<TranscriptBlockRow, { kind: "figures" }>).figures}
-              key={fig => fig.path}
-            >
-              {fig => (
-                <InlineFigure
-                  figure={fig()}
-                  turn={(props.row() as Extract<TranscriptBlockRow, { kind: "figures" }>).transcriptTurn}
-                  turnId={(props.row() as Extract<TranscriptBlockRow, { kind: "figures" }>).turnId}
-                  onOpenPath={openFigurePath}
-                  captureSession={() => captureFigureSession(
-                    props.pane ?? 0, (props.row() as Extract<TranscriptBlockRow, { kind: "figures" }>).sessionKey,
-                  )}
+        <If when={textRow()}>
+          {r => <TranscriptTextRow row={r} pane={props.pane ?? 0} />}
+        </If>
+
+        <If when={itemRow()}>
+          {r => (
+            <TranscriptItemView
+              item={r().item}
+              turn={r().transcriptTurn}
+              sessionKey={r().sessionKey}
+              turnId={r().turnId}
+              live={r().live}
+              cardPrefix={r().cardPrefix}
+              awaitingNext={r().awaitingNext}
+              startedAt={r().startedAt}
+              preserveFullReply={r().preserveFullReply || liveStreamedTurnIds.has(r().turnId)}
+              pane={props.pane}
+              stepsAsRows={true}
+            />
+          )}
+        </If>
+
+        <If when={groupStepRow()}>
+          {r => (
+            <FoldedGroupStep
+              entry={r().entry}
+              groupCardId={r().groupCardId}
+              index={r().index}
+              first={r().first}
+              stateOf={persistedToolState}
+              renderThinking={entry => renderFoldedThinking(entry, props.pane ?? 0, r().cardPrefix ?? "", r().startedAt)}
+              renderTool={(entry, cardId) => (
+                <SessionTranscriptTool
+                  call={entry().call}
+                  cardId={cardId()}
+                  pane={props.pane ?? 0}
+                  sessionKey={r().sessionKey}
+                  turnId={r().turnId}
+                  live={r().live}
                 />
               )}
-            </Each>
-          </View>
-        </If>
-
-        <If when={kind() === "failure"}>
-          <View style={settleEnter?.style}>
-            <TurnFailureNotice
-              turn={(props.row() as Extract<TranscriptBlockRow, { kind: "failure" }>).turn}
-              failure={(props.row() as Extract<TranscriptBlockRow, { kind: "failure" }>).failure}
-              pane={props.pane}
             />
-          </View>
+          )}
         </If>
 
-        <If when={kind() === "fileChanges"}>
-          <View style={settleEnter?.style}>
-            <TurnFileChangesCard
-              turnId={turnId()}
-              changes={(props.row() as Extract<TranscriptBlockRow, { kind: "fileChanges" }>).changes}
-              onReview={filePath =>
-                openTurnChangesReview(
-                  turnId(),
-                  (props.row() as Extract<TranscriptBlockRow, { kind: "fileChanges" }>).changes,
-                  filePath,
-                  isSecondary
-                    ? {
-                        sessionId: secondarySessionId() ?? undefined,
-                        workspaceId: secondaryWorkspaceId() ?? undefined,
-                        workspacePath: secondaryWorkspaceRoot() || undefined,
-                      }
-                    : undefined,
-                )
-              }
-            />
-          </View>
+        <If when={figuresRow()}>
+          {r => (
+            <View style={{ gap: space.xs }}>
+              <Each of={r().figures} key={fig => fig.path}>
+                {fig => (
+                  <InlineFigure
+                    figure={fig()}
+                    turn={r().transcriptTurn}
+                    turnId={r().turnId}
+                    onOpenPath={openFigurePath}
+                    captureSession={() => captureFigureSession(props.pane ?? 0, r().sessionKey)}
+                  />
+                )}
+              </Each>
+            </View>
+          )}
         </If>
 
-        <If when={kind() === "footer"}>
-          <If
-            when={Boolean((props.row() as Extract<TranscriptBlockRow, { kind: "footer" }>).live)}
-            else={
-              <TurnFooter
-                turn={(props.row() as Extract<TranscriptBlockRow, { kind: "footer" }>).turn}
-                visible={hoveredSignal() === turnKey() || compactLayout()}
-              />
-            }
-          >
-            <If
-              when={(props.row() as Extract<TranscriptBlockRow, { kind: "footer" }>).liveMode === "waiting"}
-              else={<View style={{ height: compactLayout() ? layout.touchTarget : controlHeight.sm }} />}
-            >
-              <TurnWaitingIndicator
-                startedAt={(props.row() as Extract<TranscriptBlockRow, { kind: "footer" }>).waitingStartedAt}
-                accessibilityLabel={
-                  (props.row() as Extract<TranscriptBlockRow, { kind: "footer" }>).waitingAccessibilityLabel ??
-                  "turn-waiting-indicator"
+        <If when={failureRow()}>
+          {r => (
+            <View style={settleEnter?.style}>
+              <TurnFailureNotice turn={r().turn} failure={r().failure} pane={props.pane} />
+            </View>
+          )}
+        </If>
+
+        <If when={fileChangesRow()}>
+          {r => (
+            <View style={settleEnter?.style}>
+              <TurnFileChangesCard
+                turnId={r().turnId}
+                changes={r().changes}
+                onReview={filePath =>
+                  openTurnChangesReview(
+                    r().turnId,
+                    r().changes,
+                    filePath,
+                    isSecondary
+                      ? {
+                          sessionId: secondarySessionId() ?? undefined,
+                          workspaceId: secondaryWorkspaceId() ?? undefined,
+                          workspacePath: secondaryWorkspaceRoot() || undefined,
+                        }
+                      : undefined,
+                  )
                 }
-                enterDelay={(props.row() as Extract<TranscriptBlockRow, { kind: "footer" }>).waitingEnterDelay ?? 0}
               />
+            </View>
+          )}
+        </If>
+
+        <If when={footerRow()}>
+          {r => (
+            <If
+              when={Boolean(r().live)}
+              else={<TurnFooter turn={r().turn} visible={hoveredSignal() === r().turnKey || compactLayout()} />}
+            >
+              <If when={r().liveMode === "waiting"} else={<View style={{ height: controlHeight.xs }} />}>
+                <TurnWaitingIndicator
+                  startedAt={r().waitingStartedAt}
+                  accessibilityLabel={r().waitingAccessibilityLabel ?? "turn-waiting-indicator"}
+                  enterDelay={r().waitingEnterDelay ?? 0}
+                />
+              </If>
             </If>
-          </If>
+          )}
         </If>
       </View>
     </View>
@@ -5538,7 +4632,7 @@ function turnReplyExcerpt(turn: unknown): string {
     .map(part => part.text.trim())
     .filter(Boolean)
     .join(" ");
-  return collapsedExcerpt(combined, 220);
+  return plainMarkdownExcerpt(combined, 220);
 }
 
 function turnJumpPreviewFromRow(row: { key: string; turn: unknown } | undefined): TurnJumpPreviewData | null {
@@ -5707,10 +4801,13 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
                 props.scrollController.attach(el);
                 props.onListRef(el);
               }}
+              smoothWheel
+              scrollEventThrottle={16}
+              viewabilityConfig={{ minimumViewTime: 80 }}
               style={{ flex: 1, minHeight: 0 }}
               each={props.blocks().rows}
               keyExtractor={row => row.key}
-              estimatedItemSize={props.blocks().estimatedRowHeight}
+              estimatedItemSize={TRANSCRIPT_ESTIMATED_ITEM_SIZE}
               initialScrollAtEnd={true}
               maintainVisibleContentPosition={{}}
               loadMoreAtStartThreshold={0.5}
@@ -5723,10 +4820,9 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
               onScroll={props.scrollController.handleScroll}
               onViewableItemsChange={info => props.onViewableItemsChange(info.viewableItems)}
               contentStyle={{
-                paddingLeft: paneTranscriptPadLeft(props.railTurnRows().length >= 2),
-                paddingRight: sessionsPadX(),
+                paddingHorizontal: paneColumnPadX(props.railTurnRows().length >= 2),
                 paddingTop: space.xl,
-                paddingBottom: space.x3l,
+                paddingBottom: space.x3l + space.md,
                 gap: 0,
               }}
               header={renderHeader}
@@ -5737,6 +4833,7 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
                   row={row}
                   pane={props.pane}
                   onTailResize={props.scrollController.handleTailResize}
+                  isScrolling={props.scrollController.isScrolling}
                 />
               )}
             </List>
@@ -5782,9 +4879,25 @@ function Transcript() {
     transcriptListRef = undefined;
   });
   let lastSessionKey = activeSessionKey();
-  let lastOptimisticText = optimisticUserText();
-  const transcriptSwapKey = () =>
-    activeSessionKey() ? `${activeSessionKey()}:${turnsLoading() ? "loading" : "ready"}` : "welcome";
+  const promptTriggerKey = () => {
+    const prompt = primaryLiveUserPrompt();
+    const steeredLen = liveTurn()?.steeredMessages?.length ?? 0;
+    const hasPrompt = Boolean(prompt.text || prompt.images.length > 0 || prompt.referenceDraft?.references.length || steeredLen > 0);
+    if (!hasPrompt) return "";
+    return `${prompt.createdAt ?? ""}|${prompt.text}|${prompt.images.length}|${prompt.referenceDraft?.references.length ?? 0}|${steeredLen}`;
+  };
+  let lastPromptKey = promptTriggerKey();
+  const transcriptSwapKey = () => {
+    const key = activeSessionKey();
+    if (!key) return "welcome";
+    const loadingEmptyInitial =
+      turnsLoading() &&
+      sessionTurns().length === 0 &&
+      !pendingTurnState() &&
+      !runningTurnId() &&
+      !liveTurn();
+    return `${key}:${loadingEmptyInitial ? "loading" : "ready"}`;
+  };
 
   effect(() => {
     const id = activeSessionKey();
@@ -5808,21 +4921,21 @@ function Transcript() {
     }
   });
 
-  // Whenever a new prompt starts (from Composer, Quick Action, Home,
-  // Assistants, or Queued "Send now"), re-lock follow mode and snap to bottom.
+  // Whenever a new prompt (text, image, reference, or mid-turn steer) starts,
+  // re-lock follow mode and scroll to the latest tail.
   effect(() => {
-    const pending = optimisticUserText();
-    if (pending && pending !== lastOptimisticText) {
-      lastOptimisticText = pending;
+    const key = promptTriggerKey();
+    if (key && key !== lastPromptKey) {
+      lastPromptKey = key;
       jumpToTranscriptEnd();
-    } else if (!pending) {
-      lastOptimisticText = "";
+    } else if (!key) {
+      lastPromptKey = "";
     }
   });
 
   let lastLiveTurnId = liveTurn()?.turnId ?? "";
-  // Structural transcript changes (new turn, added block row, settle): ensure
-  // bottom-following snaps new rows into view when following is locked.
+  // Structural transcript changes (new turn, added block row, steer, settle):
+  // coalesce bottom-following into one frame when following is locked.
   effect(() => {
     const live = liveTurn();
     const currentLiveId =
@@ -5839,17 +4952,10 @@ function Transcript() {
     activeSessionId();
     primaryTranscriptBlocks().rows.length;
     live?.rounds.length;
+    live?.steeredMessages?.length;
     primaryAwaitingResponse();
     syncActiveRailForLatest();
-    primaryScroll.notifyContentChanged({ immediate: true });
-  });
-
-  // Per-frame streaming ticks: let `onTailResize` smoothly glide wrapped lines
-  // while keeping the safety-net catch-up active so auto-follow never drops.
-  effect(() => {
-    streamScrollTick();
-    isStreamDraining();
-    primaryScroll.notifyContentChanged({ immediate: false });
+    primaryScroll.notifyContentChanged();
   });
 
   return (
@@ -7506,6 +6612,7 @@ function ComposerAttachmentStrip(props: {
 
 /** Positions the shared composer on the same reading column as its transcript. */
 function ComposerDockLayout(props: {
+  padX?: () => number;
   onLayoutWidth?: (width: number) => void;
   onFileDragEnter?: () => void;
   onFileDragLeave?: () => void;
@@ -7528,7 +6635,7 @@ function ComposerDockLayout(props: {
       onFileDragLeave={props.onFileDragLeave}
       onFileDrop={props.onFileDrop}
       style={{
-        paddingHorizontal: sessionsPadX(),
+        paddingHorizontal: props.padX ? props.padX() : sessionsPadX(),
         paddingTop: space.chip,
         paddingBottom: space.lg,
         gap: space.chip,
@@ -7727,6 +6834,7 @@ async function handlePanePaste(
 
 interface SessionComposerProps {
   pane: 0 | 1 | "btw";
+  padX?: () => number;
   sessionId: () => string | null;
   deviceId?: () => string;
   workspaceId?: () => string | null;
@@ -7926,6 +7034,7 @@ function SessionComposer(props: SessionComposerProps) {
   return (
     <View>
       <ComposerDockLayout
+        padX={props.padX}
         onLayoutWidth={w => {
           if (Math.abs(w - paneWidth()) > 1) paneWidth.set(w);
         }}
@@ -8163,7 +7272,7 @@ function SessionComposer(props: SessionComposerProps) {
             </View>
           }
           endActions={
-            <View style={{ flexDirection: "row", alignItems: "center", minWidth: 0, gap: isCompact() ? space.hair : space.xs }}>
+            <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 1, minWidth: 0, maxWidth: "100%", gap: isCompact() ? space.hair : space.xs }}>
               <ModelReasoningCapsule
                 primary={props.pane === 0}
                 modelAnchor={props.pane === 0 ? composerModelAnchor : props.pane === 1 ? secondaryComposerModelAnchor : undefined}
@@ -8439,6 +7548,7 @@ function ComposerDock() {
   return (
     <SessionComposer
       pane={0}
+      padX={primaryColumnPadX}
       sessionId={activeSessionId}
       deviceId={activeSessionDevice}
       workspaceId={activeWorkspaceId}
@@ -8944,7 +8054,7 @@ function ModelReasoningCapsule(props: {
       style={{
         flexShrink: 1,
         minWidth: 0,
-        maxWidth: props.compact() ? 228 : 324,
+        maxWidth: props.compact() ? 196 : 292,
         flexDirection: "row",
         alignItems: "center",
       }}
@@ -8977,7 +8087,7 @@ function ModelReasoningCapsule(props: {
           height: compactLayout() ? 34 : chatComposerMetrics.controlHeight,
           minWidth: 0,
           flexShrink: 1,
-          maxWidth: props.compact() ? 228 : 324,
+          maxWidth: props.compact() ? 196 : 292,
           paddingHorizontal: props.compact() ? space.sm : space.sm,
           borderRadius: radii.pill,
           borderWidth: 1,
@@ -10748,7 +9858,7 @@ function SessionOfflineNotice() {
   return (
     <If when={offlineNoticeText()}>
       {text => (
-        <View style={{ paddingHorizontal: sessionsPadX(), paddingTop: space.sm }}>
+        <View style={{ paddingHorizontal: primaryColumnPadX(), paddingTop: space.sm }}>
           <View
             accessibilityLabel="session-offline-notice"
             style={{ width: "100%", maxWidth: contentWidth(), alignSelf: "center", flexDirection: "row", alignItems: "center", gap: space.sm }}
@@ -10767,7 +9877,7 @@ function SessionReviewNotes() {
   const notes = computed(() => reviewNotesFor(activeSessionKey()).filter(note => note.text.trim()));
   return (
     <If when={notes().length > 0}>
-      <View style={{ paddingHorizontal: sessionsPadX(), paddingTop: space.sm }}>
+      <View style={{ paddingHorizontal: primaryColumnPadX(), paddingTop: space.sm }}>
         <View style={{ width: "100%", maxWidth: contentWidth(), alignSelf: "center" }}>
           <ReviewNotesBar
             count={notes().length}
@@ -10783,11 +9893,11 @@ function SessionReviewNotes() {
   );
 }
 
-function PermissionPrompts(props: { sessionId?: () => string | null } = {}) {
+function PermissionPrompts(props: { sessionId?: () => string | null; padX?: () => number } = {}) {
   const items = () => (props.sessionId ? permissionsForSession(props.sessionId()) : activePermissions());
   return (
     <If when={items().length > 0}>
-      <View style={{ paddingHorizontal: sessionsPadX(), paddingTop: space.sm }}>
+      <View style={{ paddingHorizontal: props.padX ? props.padX() : primaryColumnPadX(), paddingTop: space.sm }}>
         <PermissionCard requests={items} />
       </View>
     </If>
@@ -10795,10 +9905,10 @@ function PermissionPrompts(props: { sessionId?: () => string | null } = {}) {
 }
 
 
-function QuestionPrompts(props: { items: () => QuestionPrompt[]; device: () => AttentionDevice | null }) {
+function QuestionPrompts(props: { items: () => QuestionPrompt[]; device: () => AttentionDevice | null; padX?: () => number }) {
   return (
     <If when={props.items().length > 0}>
-      <View style={{ paddingHorizontal: sessionsPadX(), paddingTop: space.chip }}>
+      <View style={{ paddingHorizontal: props.padX ? props.padX() : primaryColumnPadX(), paddingTop: space.chip }}>
         <View style={{ width: "100%", maxWidth: contentWidth(), alignSelf: "center", gap: space.sm }}>
           <Each of={props.items()} key={prompt => JSON.stringify([questionPromptKey(prompt), prompt.seenAt])}>
             {prompt => <SessionQuestionCard prompt={prompt} device={props.device} />}
@@ -11263,23 +10373,24 @@ const secondaryLiveDisplayBlocks = computed<LiveDisplayBlock[]>(() =>
   buildLiveDisplayBlocks(secondaryLiveRounds(), 1),
 );
 
-const secondaryOptimisticUserText = computed<string>(() => {
+const secondaryLiveUserPrompt = computed<ResolvedLiveUserPrompt>(() => {
   const pending = secondaryPendingTurnState();
   const id = secondarySessionId();
-  if (!pending || !id || pending.sessionId !== id) return "";
-  return pending.userText;
-});
-
-const secondaryPendingImages = computed<UserImage[]>(() => {
-  const pending = secondaryPendingTurnState();
-  const id = secondarySessionId();
-  if (!pending || !id || pending.sessionId !== id || !pending.images?.length) return [];
-  return pending.images.map((img, idx) => ({
-    id: img.id || `sec-pending-img-${idx}`,
-    name: img.name,
-    ...(img.dataUrl ? { dataUrl: img.dataUrl } : {}),
-    ...(img.imagePath ? { imagePath: img.imagePath } : {}),
-  }));
+  const dev = secondarySessionDevice();
+  const openKey = secondarySessionKey();
+  const pendingMatches = Boolean(
+    pending && id && pending.sessionId === id && (!pending.sessionKey || !openKey || pending.sessionKey === openKey),
+  );
+  const live = secondaryLiveTurn();
+  const liveMatches = Boolean(live?.turnId && live.sessionId === id && (live.deviceId ?? "") === dev);
+  return resolveLiveUserPrompt({
+    pending,
+    pendingMatches,
+    live,
+    liveMatches,
+    persistedTurns: secondaryTurns(),
+    imageIdPrefix: "sec-pending-img",
+  });
 });
 
 const secondaryWaitingPlacement = computed<"none" | "trailing-group" | "indicator">(() => {
@@ -11287,7 +10398,8 @@ const secondaryWaitingPlacement = computed<"none" | "trailing-group" | "indicato
   if (secondaryPermissions().length > 0 || secondaryQuestions().length > 0) return "none";
   const live = secondaryLiveTurn();
   if (live?.settling) return "none";
-  const hasPending = Boolean(secondaryOptimisticUserText() || secondaryPendingImages().length > 0);
+  const prompt = secondaryLiveUserPrompt();
+  const hasPending = Boolean(prompt.text || prompt.images.length > 0 || prompt.referenceDraft?.references.length);
   const hasRunning = Boolean(secondaryRunningTurnId());
   if (!hasPending && !hasRunning) return "none";
   return liveWaitingPlacement(true, secondaryLiveDisplayBlocks(), secondaryLiveRounds(), 1);
@@ -11298,11 +10410,11 @@ const secondaryTrailingGroupAwaitingNext = computed<boolean>(() => secondaryWait
 
 const secondaryWaitingStartedAt = computed<number | undefined>(() => {
   const sid = secondarySessionId();
-  return secondaryPendingTurnState()?.createdAt ?? (sid ? turnStartedAt(sid) : undefined);
+  return secondaryLiveUserPrompt().createdAt ?? (sid ? turnStartedAt(sid) : undefined);
 });
 
 const secondaryReserveFooterSpace = computed<boolean>(() =>
-  shouldReserveLiveFooterSpace(Boolean(secondaryLiveTurn()?.settling), secondaryLiveDisplayBlocks(), 0),
+  shouldReserveLiveFooterSpace(Boolean(secondaryLiveTurn()?.settling), secondaryLiveDisplayBlocks()),
 );
 
 const secondaryVisibleTurnRows = computed<TurnRow[]>(() => {
@@ -11552,22 +10664,50 @@ const secondaryTranscriptBlocks = computed<TranscriptBlockProjection>(() => {
   const live = secondaryLiveTurn();
   const secId = secondarySessionId();
   const secDev = secondarySessionDevice();
-  const matchingLiveId =
-    live?.turnId && live.sessionId === secId && (live.deviceId ?? "") === secDev
-      ? live.turnId
-      : "";
+  const liveMatches = Boolean(live?.turnId && live.sessionId === secId && (live.deviceId ?? "") === secDev);
+  const matchingLiveId = liveMatches ? live!.turnId ?? "" : "";
   const pending = secondaryPendingTurnState();
-  const pendingMatches = Boolean(pending && secId && pending.sessionId === secId);
-  return buildTranscriptBlockProjection(secondaryVisibleTurnRows(), true, {
+  const openKey = secondarySessionKey();
+  const pendingMatches = Boolean(
+    pending && secId && pending.sessionId === secId && (!pending.sessionKey || !openKey || pending.sessionKey === openKey),
+  );
+  const pendingIsDistinctNextTurn = Boolean(
+    liveMatches && pendingMatches && matchingLiveId && pending?.turnId && pending.turnId !== matchingLiveId,
+  );
+  const activeUserPrompt = pendingIsDistinctNextTurn
+    ? resolveLiveUserPrompt({
+        pending: null,
+        pendingMatches: false,
+        live,
+        liveMatches: true,
+        persistedTurns: secondaryTurns(),
+        imageIdPrefix: "sec-pending-img",
+      })
+    : secondaryLiveUserPrompt();
+  const trailingPendingTurn = pendingIsDistinctNextTurn && pending
+    ? {
+        turnId: pending.turnId ?? "",
+        userPrompt: resolveLiveUserPrompt({
+          pending,
+          pendingMatches: true,
+          live: null,
+          liveMatches: false,
+          persistedTurns: secondaryTurns(),
+          imageIdPrefix: "sec-pending-next-img",
+        }),
+        awaitingResponse: !secondaryTurnError(),
+        waitingStartedAt: () => pending.createdAt,
+      }
+    : undefined;
+  return buildTranscriptBlockProjection(secondaryVisibleTurnRows(), true, liveStreamedTurnIds, {
     pane: 1,
-    sessionKeyId: secondarySessionKey() ?? secId,
+    sessionKeyId: openKey ?? secId,
     liveTurnId: matchingLiveId,
-    pendingTurnId: pendingMatches ? pending?.turnId ?? "" : "",
-    optimisticUserText: secondaryOptimisticUserText(),
-    pendingImages: secondaryPendingImages(),
-    pendingCreatedAt: pendingMatches ? pending?.createdAt : undefined,
+    pendingTurnId: pendingIsDistinctNextTurn ? "" : pendingMatches ? pending?.turnId ?? "" : "",
+    userPrompt: activeUserPrompt,
+    ...(trailingPendingTurn ? { trailingPendingTurn } : {}),
+    steeredMessages: liveMatches ? live?.steeredMessages : undefined,
     liveDisplayBlocks: secondaryLiveDisplayBlocks(),
-    fallbackItems: [],
     awaitingResponse: secondaryAwaitingResponse(),
     trailingGroupAwaitingNext: secondaryTrailingGroupAwaitingNext(),
     waitingStartedAt: secondaryWaitingStartedAt,
@@ -11577,6 +10717,7 @@ const secondaryTranscriptBlocks = computed<TranscriptBlockProjection>(() => {
 });
 
 const secondaryRailTurnRows = computed<TurnRow[]>(() => secondaryTranscriptBlocks().railTurnRows);
+const secondaryColumnPadX = computed(() => paneColumnPadX(secondaryRailTurnRows().length >= 2));
 
 function SecondaryTranscript() {
   let listRef: ListRef | undefined;
@@ -11600,6 +10741,9 @@ function SecondaryTranscript() {
 
   const secScroll = createTranscriptScrollController({
     onAtBottom: syncSecRailForLatest,
+    onScrollStart: () => {
+      if (hoveredSecondaryTurnKey()) hoveredSecondaryTurnKey.set("");
+    },
   });
 
   const syncSecRailFromViewable = (viewableItems: ReadonlyArray<ViewToken<TranscriptBlockRow>>) => {
@@ -11653,17 +10797,33 @@ function SecondaryTranscript() {
     }
   };
 
-  const secSwapKey = () =>
-    secondarySessionKey() ? `${secondarySessionKey()}:${secondaryTurnsLoading() ? "loading" : "ready"}` : "empty";
+  const secSwapKey = () => {
+    const key = secondarySessionKey();
+    if (!key) return "empty";
+    const loadingEmptyInitial =
+      secondaryTurnsLoading() &&
+      secondaryTurns().length === 0 &&
+      !secondaryPendingTurnState() &&
+      !secondaryRunningTurnId() &&
+      !secondaryLiveTurn();
+    return `${key}:${loadingEmptyInitial ? "loading" : "ready"}`;
+  };
 
-  let lastSecOptimisticText = secondaryOptimisticUserText();
+  const secPromptTriggerKey = () => {
+    const prompt = secondaryLiveUserPrompt();
+    const steeredLen = secondaryLiveTurn()?.steeredMessages?.length ?? 0;
+    const hasPrompt = Boolean(prompt.text || prompt.images.length > 0 || prompt.referenceDraft?.references.length || steeredLen > 0);
+    if (!hasPrompt) return "";
+    return `${prompt.createdAt ?? ""}|${prompt.text}|${prompt.images.length}|${prompt.referenceDraft?.references.length ?? 0}|${steeredLen}`;
+  };
+  let lastSecPromptKey = secPromptTriggerKey();
   effect(() => {
-    const pending = secondaryOptimisticUserText();
-    if (pending && pending !== lastSecOptimisticText) {
-      lastSecOptimisticText = pending;
+    const key = secPromptTriggerKey();
+    if (key && key !== lastSecPromptKey) {
+      lastSecPromptKey = key;
       secScroll.jumpToEnd({ animated: false });
-    } else if (!pending) {
-      lastSecOptimisticText = "";
+    } else if (!key) {
+      lastSecPromptKey = "";
     }
   });
 
@@ -11681,15 +10841,10 @@ function SecondaryTranscript() {
     }
     secondaryTranscriptBlocks().rows.length;
     secondaryLiveRounds().length;
+    live?.steeredMessages?.length;
     secondaryAwaitingResponse();
     syncSecRailForLatest();
-    secScroll.notifyContentChanged({ immediate: true });
-  });
-
-  effect(() => {
-    secondaryStreamScrollTick();
-    isStreamDraining();
-    secScroll.notifyContentChanged({ immediate: false });
+    secScroll.notifyContentChanged();
   });
 
   return (
@@ -11813,6 +10968,7 @@ function SecondaryComposerDock() {
   return (
     <SessionComposer
       pane={1}
+      padX={secondaryColumnPadX}
       sessionId={secondarySessionId}
       deviceId={secondarySessionDevice}
       workspaceId={secondaryWorkspaceId}
@@ -11942,7 +11098,7 @@ function ReviewProgressInPane(props: { pane: 0 | 1 }) {
     return current && sessionKey(current.sessionId, current.deviceId) === scope() ? current : null;
   });
   return <ReviewProgress scope={scope} turns={turns} liveTurnId={() => live()?.turnId}
-    liveTools={() => live()?.reviewTools} padding={sessionsPadX} width={contentWidth} />;
+    liveTools={() => live()?.reviewTools} padding={props.pane === 1 ? secondaryColumnPadX : primaryColumnPadX} width={contentWidth} />;
 }
 
 function SecondarySessionPane() {
@@ -11975,11 +11131,11 @@ function SecondarySessionPane() {
       preComposer={
         <If when={Boolean(secondarySessionId())}>
           <>
-            <PermissionPrompts sessionId={secondarySessionId} />
-            <QuestionPrompts items={secondaryQuestions} device={secondaryDeviceLabel} />
-            <ReviewQueue target={() => reviewParentTarget(1)} padding={sessionsPadX} width={contentWidth} />
+            <PermissionPrompts sessionId={secondarySessionId} padX={secondaryColumnPadX} />
+            <QuestionPrompts items={secondaryQuestions} device={secondaryDeviceLabel} padX={secondaryColumnPadX} />
+            <ReviewQueue target={() => reviewParentTarget(1)} padding={secondaryColumnPadX} width={contentWidth} />
             <ReviewProgressInPane pane={1} />
-            <SessionReviewRecords target={() => reviewParentTarget(1)} padding={sessionsPadX} width={contentWidth} />
+            <SessionReviewRecords target={() => reviewParentTarget(1)} padding={secondaryColumnPadX} width={contentWidth} />
           </>
         </If>
       }
@@ -12181,7 +11337,7 @@ function BtwSessionPane(props?: { compact?: boolean }) {
     current()?.rounds;
     current()?.transcript;
     syncBtwRail(0);
-    btwScroll.notifyContentChanged({ immediate: false });
+    btwScroll.notifyContentChanged();
   });
 
   const btwDropOpts = () => ({
@@ -12226,6 +11382,7 @@ function BtwSessionPane(props?: { compact?: boolean }) {
   };
 
   const isCompact = Boolean(props?.compact);
+  const btwColumnPadX = () => (isCompact ? space.lg : paneColumnPadX(history().length >= 2));
 
   return (
     <SessionPaneShell
@@ -12281,8 +11438,7 @@ function BtwSessionPane(props?: { compact?: boolean }) {
             style={{ flex: 1, minHeight: 0 }}
             contentStyle={{
               flexGrow: 1,
-              paddingLeft: isCompact ? space.lg : paneTranscriptPadLeft(history().length >= 2),
-              paddingRight: isCompact ? space.lg : sessionsPadX(),
+              paddingHorizontal: btwColumnPadX(),
               paddingTop: space.xl,
               paddingBottom: space.x3l,
             }}
@@ -12437,16 +11593,18 @@ function BtwSessionPane(props?: { compact?: boolean }) {
       }
       preComposer={
         <>
-          <PermissionPrompts sessionId={() => sideQuestion()?.childSessionId ?? null} />
+          <PermissionPrompts sessionId={() => sideQuestion()?.childSessionId ?? null} padX={btwColumnPadX} />
           <QuestionPrompts
             items={() => questionsForSession(sideQuestion()?.childSessionId ?? null, sideQuestion()?.deviceId ?? "")}
             device={() => sessionAttentionDevice(sideQuestion()?.deviceId ?? "")}
+            padX={btwColumnPadX}
           />
         </>
       }
       composer={
         <SessionComposer
           pane="btw"
+          padX={btwColumnPadX}
           sessionId={() => currentSideQuestionParent()?.sessionId ?? null}
           deviceId={() => currentSideQuestionParent()?.deviceId ?? ""}
           workspaceId={() => currentSideQuestionParent()?.workspaceId ?? null}
@@ -12605,11 +11763,11 @@ export function SessionsScene(props?: { overlayInset?: () => { side: "left" | "r
             <PermissionPrompts />
             <QuestionPrompts items={activeQuestions} device={sessionDeviceLabel} />
             <SessionReviewNotes />
-            <ReviewQueue target={() => reviewParentTarget(0)} padding={sessionsPadX} width={contentWidth} />
+            <ReviewQueue target={() => reviewParentTarget(0)} padding={primaryColumnPadX} width={contentWidth} />
             <ReviewProgressInPane pane={0} />
-            <SessionReviewRecords target={() => reviewParentTarget(0)} padding={sessionsPadX} width={contentWidth} />
+            <SessionReviewRecords target={() => reviewParentTarget(0)} padding={primaryColumnPadX} width={contentWidth} />
             <ReviewLauncherDialog />
-            <BackgroundCommandsStrip padding={sessionsPadX} width={contentWidth} />
+            <BackgroundCommandsStrip padding={primaryColumnPadX} width={contentWidth} />
           </>
         }
         composer={
