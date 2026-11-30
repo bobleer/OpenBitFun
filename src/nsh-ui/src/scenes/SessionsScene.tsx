@@ -14,7 +14,6 @@ import type {
   JSX,
   ListRef,
   Motion,
-  PasteEvent,
   Placement,
   ScrollEvent,
   ScrollRef,
@@ -404,7 +403,6 @@ import {
   controlHeight,
   elevationShadow,
   fontMono,
-  inputFontSans,
   layout,
   palette,
   radii,
@@ -422,8 +420,8 @@ import { Icon, type IconName } from "../ui/icons";
 import { CHAT_COMPOSER_MAX_LINES, ChatComposer, chatComposerMetrics } from "../ui/ChatComposer";
 import { SessionReferenceChip } from "../ui/SessionReferenceChip";
 import { PromptReferenceText } from "../ui/PromptReferenceText";
-import { PromptReferenceEditor, promptReferenceEditorAvailable, type ComposerInputHandle } from "../ui/PromptReferenceEditor";
-import { promptReferenceParts, promptReferencesIn, skillPromptToken } from "../promptReferences";
+import { PromptReferenceEditor, type ComposerInputHandle, type ComposerPaste } from "../ui/PromptReferenceEditor";
+import { promptReferenceParts, skillPromptToken } from "../promptReferences";
 import { TabGroup } from "../ui/TabGroup";
 import { filterModelPickerCatalog, findModelPickerMatches, modelPickerCatalog, modelPickerProviders,
   readModelPickerCatalog, type ModelPickerGroup } from "../ui/modelPickerCatalog";
@@ -574,7 +572,6 @@ const copiedTranscript = signal(false);
 const quickActionMenuOpen = signal(false);
 const queueCollapsed = signal(false);
 const composerFileDragActive = signal(false);
-const composerComposing = signal(false);
 const composerCaretBounds = signal<Bounds | null>(null);
 const secondaryComposerCaretBounds = signal<Bounds | null>(null);
 const turnChangesReview = signal<TurnChangesReviewState | null>(null);
@@ -1098,23 +1095,6 @@ async function attachRemoteDroppedImage(
   }
 }
 
-/** Computes the post-edit caret index directly from `prev` and `next` text (order-independent of `onSelectionChange`). */
-function estimateCaretAfterEdit(prev: string, next: string): number {
-  let prefix = 0;
-  const minLen = Math.min(prev.length, next.length);
-  while (prefix < minLen && prev.charCodeAt(prefix) === next.charCodeAt(prefix)) {
-    prefix += 1;
-  }
-  let suffix = 0;
-  while (
-    suffix < minLen - prefix &&
-    prev.charCodeAt(prev.length - 1 - suffix) === next.charCodeAt(next.length - 1 - suffix)
-  ) {
-    suffix += 1;
-  }
-  return next.length - suffix;
-}
-
 function primaryPasteOwner() {
   return {
     target: primaryComposerDraft.capture(),
@@ -1183,7 +1163,7 @@ function attachOrReferenceFileUris(uris: string[], mimeTypes: string[], owner = 
   }
 }
 
-async function handleComposerPaste(event: PasteEvent, insertText: (text: string) => void): Promise<void> {
+async function handleComposerPaste(event: ComposerPaste, insertText: (text: string) => void): Promise<void> {
   const owner = primaryPasteOwner();
   const save = async (text: string, fileName?: string) => {
     const entry = await saveLongTextPasteToWorkspace(text, { ...owner, fileName, connection: owner.target.connection });
@@ -2924,32 +2904,24 @@ function UserMessageActionEditor() {
 }
 
 function RerunPromptInput(props: { draft: () => string; onChange: (value: string) => void }) {
-  const rich = signal(false);
-  effect(() => {
-    if (promptReferencesIn(props.draft()).length && promptReferenceEditorAvailable()) rich.set(true);
-  });
   return (
-    <If when={rich()} else={
-      <InputBox value={props.draft()} multiline={true} accessibilityLabel="rerun-input" onChange={props.onChange} />
-    }>
-      <View style={{
-        borderWidth: 1, borderColor: palette().border, borderRadius: radii.md,
-        backgroundColor: palette().panelRaised, padding: space.sm,
-      }}>
-        <PromptReferenceEditor
-          draft={props.draft}
-          inputLabel="rerun-input"
-          labelPrefix="rerun-prompt-reference"
-          placeholder=""
-          disabled={messageActionBusy()}
-          fontSize={textSize(14)}
-          lineHeight={textLineHeight(14, 1.5)}
-          minHeight={controlHeight.md}
-          maxHeight={textLineHeight(14, 1.5) * 5}
-          onChange={props.onChange}
-        />
-      </View>
-    </If>
+    <View style={{
+      borderWidth: 1, borderColor: palette().border, borderRadius: radii.md,
+      backgroundColor: palette().panelRaised, padding: space.sm,
+    }}>
+      <PromptReferenceEditor
+        draft={props.draft}
+        inputLabel="rerun-input"
+        labelPrefix="rerun-prompt-reference"
+        placeholder=""
+        disabled={messageActionBusy()}
+        fontSize={textSize(14)}
+        lineHeight={textLineHeight(14, 1.5)}
+        minHeight={controlHeight.md}
+        maxHeight={textLineHeight(14, 1.5) * 5}
+        onChange={props.onChange}
+      />
+    </View>
   );
 }
 
@@ -5392,8 +5364,8 @@ function createComposerSlash(pane: ComposerSlashPane) {
     if (row.kind === "external") stage(row);
     else if (!scope()) void nativeRow(row).run();
     else {
-      stage(row);
-      void submit();
+      pane.focus();
+      void submit(undefined, nativeRow(row).descriptor);
     }
   }
 
@@ -5417,17 +5389,26 @@ function createComposerSlash(pane: ComposerSlashPane) {
     return false;
   }
 
-  async function submit(policy?: "immediate" | "queue"): Promise<void> {
+  async function submit(policy?: "immediate" | "queue", choice?: NativeSlashItem["descriptor"]): Promise<void> {
     if (insertSelectedMention(pane.index === 0 ? "primary" : "secondary")) return;
     if (!pane.sessionId() || externalSlashDialog()?.current()) return;
     if (externalSlashDialog()) dismissExternalSlashDialog();
-    const draft = pane.draft();
+    if (!choice && visible() && selectedIndex() > 0) {
+      const row = rows()[selectedIndex()];
+      if (row) {
+        select(row);
+        return;
+      }
+    }
+    // Resolve a chosen native row without inserting an intermediate slash command into the undo history.
+    const draft = choice ? "/" + choice.commandName : pane.draft();
     const owner = scope();
     const line = externalSlashInvocation(draft);
     const current = currentDraft();
     if (owner && line) {
       const selected = picked();
-      const pick = selected?.key === owner.key && selected.name === line.name ? selected : undefined;
+      const pick = choice ? { id: choice.candidateId } :
+        selected?.key === owner.key && selected.name === line.name ? selected : undefined;
       const handled = await submitExternalSlash({
         scope: owner, line, pick, current, notice,
         native: async () => {
@@ -5457,6 +5438,10 @@ function createComposerSlash(pane: ComposerSlashPane) {
         await native.run();
         return;
       }
+    }
+    if (choice) {
+      notice(tr("chat.externalSlash.changed"));
+      return;
     }
     if (!pane.references().length && (line || tokenOpen())) {
       await loadNative(pane.sessionId());
@@ -5625,11 +5610,6 @@ function SlashCommandSurface(props: { placement: Placement; slash: ComposerSlash
   const slash = props.slash;
   const prefix = slash.pane.index === 1 ? "secondary-" : "";
   const motion = usePopoverMotion(() => props.placement, "start", () => slash.pane.draft.set(""));
-  // Hardware arrow keys are not delivered by Input.onKeyPress on every NSH target.
-  cleanup(keymap.bind({
-    down: () => slash.handleKey("ArrowDown"),
-    up: () => slash.handleKey("ArrowUp"),
-  }, { when: "always" }));
   return (
     <View
       style={[
@@ -6750,7 +6730,7 @@ function handlePaneUriDrop(
 
 /** Shared paste handler (images, files, URIs, and long-text auto-save) for Secondary Split and BTW composers. */
 async function handlePanePaste(
-  event: PasteEvent,
+  event: ComposerPaste,
   opts: {
     workspaceId?: string;
     workspaceRoot: string;
@@ -6855,7 +6835,7 @@ interface SessionComposerProps {
   onSubmit: () => void;
   onStop: () => void;
   onFocusPane?: () => void;
-  onPaste?: (event: PasteEvent, insertText: (text: string) => void) => void;
+  onPaste?: (event: ComposerPaste, insertText: (text: string) => void) => void;
   dragActive?: Signal<boolean>;
   onFileDrop?: (event: { uris: string[]; mimeTypes: string[] }) => void;
   cardRef?: (el: ViewRef | null) => void;
@@ -6888,7 +6868,6 @@ interface SessionComposerProps {
   onSelectionChange?: (end: number) => void;
   onCaretMove?: (bounds: Bounds) => void;
   onKeyPress?: (key: string) => void;
-  onComposingChange?: (composing: boolean) => void;
   aboveCard?: JSX.Element;
   belowCard?: JSX.Element;
 }
@@ -6901,7 +6880,6 @@ function SessionComposer(props: SessionComposerProps) {
   const paneWidth = signal(0);
   const localDrag = props.dragActive ?? signal(false);
   const localComposing = signal(false);
-  const inputFocused = signal(false);
   const localPlusOpen = props.plusOpen ?? signal(false);
   const localPlusAnchor = props.plusAnchor ?? signal<ViewRef | null>(null);
   const isCompact = () => Boolean(props.compact?.());
@@ -6911,113 +6889,38 @@ function SessionComposer(props: SessionComposerProps) {
   const editorFontSize = () => touch() ? Math.max(16, textSize(chatComposerMetrics.textSize)) : textSize(chatComposerMetrics.textSize);
   const editorLineHeight = () => Math.round(editorFontSize() * 1.5);
   const editorMaxHeight = () => editorLineHeight() * CHAT_COMPOSER_MAX_LINES;
-  const btwMode = props.pane === "btw";
-  let localInputRef: InputRef | undefined;
-  let richInputRef: ComposerInputHandle | undefined;
-  let pendingRichSelection: { start: number; end: number } | undefined;
-  let pendingRichFocus = false;
-  const richDraft = signal(false);
-  let selectionStart: number | null = null;
-  let selectionEnd: number | null = null;
-  let lastTrackedText = props.draft();
-  let lastOwner = "";
-  effect(() => {
-    const owner = JSON.stringify([props.deviceId?.(), props.sessionId(), props.workspaceId?.()]);
-    const text = props.draft();
-    if (owner !== lastOwner || !text) {
-      lastOwner = owner;
-      selectionStart = null;
-      selectionEnd = null;
-      richDraft.set(false);
-    }
-    if (!btwMode && promptReferencesIn(text).length && promptReferenceEditorAvailable()) richDraft.set(true);
-  });
-  const inputHandle: ComposerInputHandle = {
-    focus: () => {
-      if (!richDraft()) localInputRef?.focus();
-      else if (richInputRef) richInputRef.focus();
-      else pendingRichFocus = true;
-    },
-    setSelection: (start, end = start) => {
-      if (!richDraft()) localInputRef?.setSelection(start, end);
-      else if (richInputRef) richInputRef.setSelection(start, end);
-      else pendingRichSelection = { start, end };
-    },
-    selection: () => {
-      if (richDraft()) return richInputRef?.selection();
-      return selectionStart !== null && selectionEnd !== null
-        ? { text: lastTrackedText, start: selectionStart, end: selectionEnd }
-        : undefined;
-    },
-  };
-  props.inputRef?.(inputHandle);
-  cleanup(() => props.inputRef?.(undefined));
-
+  // Text, selections and undo history belong to this pane's draft owner.
+  const editorOwner = computed(() => JSON.stringify([props.deviceId?.(), props.sessionId(), props.workspaceId?.()]));
+  let inputHandle: ComposerInputHandle | undefined;
+  const slash = props.pane === 0 ? primarySlash : props.pane === 1 ? secondarySlash : undefined;
+  const pickerOpen = () => Boolean(slash && (
+    (slash.visible() && slash.rows().length) ||
+    (mentionOpen() && mentionInline() && mentionPane() === (props.pane === 1 ? "secondary" : "primary"))
+  ));
+  const suggestionActive = () => Boolean(props.promptSuggestion?.()) && !isDisabled()
+    && !localComposing() && !props.draft();
   const acceptPromptSuggestion = () => {
-    const suggestion = props.promptSuggestion?.() ?? "";
-    if (!suggestion || isDisabled() || localComposing() || props.draft().length > 0) return;
-    selectionStart = suggestion.length;
-    selectionEnd = suggestion.length;
-    lastTrackedText = suggestion;
-    props.onAcceptPromptSuggestion?.();
-    queueMicrotask(() => {
-      inputHandle.focus();
-      inputHandle.setSelection(suggestion.length, suggestion.length);
-    });
+    if (suggestionActive()) props.onAcceptPromptSuggestion?.();
   };
-
-  if (props.promptSuggestion && props.onAcceptPromptSuggestion) {
-    // NSH `<Input>` `onKeyPress` only delivers printable text, Backspace, Enter, and Escape,
-    // while Tab triggers native focus traversal. Intercept Tab / ArrowRight via `keymap.bind`
-    // only while this composer input is focused with an active empty-draft suggestion.
-    effect(() => {
-      const suggestion = props.promptSuggestion!();
-      const active =
-        Boolean(suggestion) &&
-        inputFocused() &&
-        !localComposing() &&
-        !isDisabled() &&
-        props.draft().length === 0;
-      if (!active) return;
-      try {
-        return keymap.bind(
-          {
-            tab: () => acceptPromptSuggestion(),
-            right: () => acceptPromptSuggestion(),
-          },
-          { when: "always" },
-        );
-      } catch {
-        // Platforms without hardware Tab/Right shortcuts keep the pointer pill.
-        return undefined;
-      }
-    });
-  }
-
   const applyDraftValue = (next: string, caret: number) => {
-    selectionStart = caret;
-    selectionEnd = caret;
-    lastTrackedText = next;
     if (props.onInputChange) props.onInputChange(next, caret);
     else props.draft.set(next);
   };
-
-  // Controlled insertion at the tracked selection range + caret restore via `setSelection`.
-  // Avoids `InputRef.insertText`, which is unimplemented on NSH macOS and GPUI hosts.
   const insertTextAtSelection = (rawText: string) => {
     if (isDisabled()) return;
     const text = rawText.replace(/\r\n?/g, "\n");
     if (!text) return;
     const cur = props.draft();
-    const selection = inputHandle.selection();
+    const input = inputHandle;
+    const selection = input?.selection();
     const start = selection?.text === cur ? selection.start : cur.length;
     const end = selection?.text === cur ? selection.end : cur.length;
     const next = `${cur.slice(0, start)}${text}${cur.slice(end)}`;
     const caret = start + text.length;
     applyDraftValue(next, caret);
     queueMicrotask(() => {
-      inputHandle.focus();
-      inputHandle.setSelection(caret);
+      input?.focus();
+      input?.setSelection(caret);
     });
   };
 
@@ -7068,107 +6971,50 @@ function SessionComposer(props: SessionComposerProps) {
             />
           }
           editor={
-            <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space.sm }}>
-              <If when={richDraft()} else={<Input
-                ref={el => {
-                  localInputRef = el;
-                }}
-                value={props.draft()}
-                placeholder={props.placeholder()}
-                accessibilityLabel={props.inputAccessibilityLabel}
-                multiline={true}
-                autoFocus={props.autoFocus}
-                readonly={isDisabled()}
-                submitBehavior="submit"
-                pasteBehavior={props.onPaste ? "report" : undefined}
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  minHeight: editorLineHeight(),
-                  maxHeight: editorMaxHeight(),
-                  padding: 0,
-                  fontFamily: inputFontSans(),
-                  fontSize: editorFontSize(),
-                  lineHeight: editorLineHeight(),
-                  color: palette().text,
-                  placeholderColor: palette().textMuted,
-                  caretColor: palette().accent,
-                }}
-                onFocus={() => {
-                  inputFocused.set(true);
-                  props.onFocusPane?.();
-                }}
-                onBlur={() => inputFocused.set(false)}
-                onChange={event => {
-                  const prev = props.draft();
-                  const next = event.value;
-                  const caret = next === prev ? (selectionEnd ?? next.length) : estimateCaretAfterEdit(prev, next);
-                  applyDraftValue(next, caret);
-                }}
-                onCompositionChange={event => {
-                  localComposing.set(event.composing);
-                  props.onComposingChange?.(event.composing);
-                }}
-                onSelectionChange={event => {
-                  selectionStart = event.start;
-                  selectionEnd = event.end;
-                  lastTrackedText = props.draft();
-                  props.onSelectionChange?.(event.end);
-                }}
-                onCaretMove={props.onCaretMove ? event => props.onCaretMove!(event.pageBounds) : undefined}
-                onPaste={
-                  props.onPaste
-                    ? event => {
-                        if (!isDisabled()) props.onPaste!(event, insertTextAtSelection);
-                      }
-                    : undefined
-                }
-                onKeyPress={props.onKeyPress ? event => props.onKeyPress!(event.key) : undefined}
-                onSubmit={() => {
-                  if (!localComposing()) props.onSubmit();
-                }}
-              />}>
-                <PromptReferenceEditor
-                  draft={props.draft}
-                  inputLabel={props.inputAccessibilityLabel}
-                  labelPrefix={props.pane === 1 ? "secondary-composer-prompt-reference" : undefined}
-                  placeholder={props.placeholder()}
-                  disabled={isDisabled()}
-                  fontSize={editorFontSize()}
-                  lineHeight={editorLineHeight()}
-                  minHeight={editorLineHeight()}
-                  maxHeight={editorMaxHeight()}
-                  pickerOpen={() => mentionOpen() && mentionInline() &&
-                    mentionPane() === (props.pane === 1 ? "secondary" : "primary")}
-                  onChange={applyDraftValue}
-                  onSelection={selection => {
-                    if (selection.text !== props.draft()) return;
-                    lastTrackedText = selection.text;
-                    selectionStart = selection.start;
-                    selectionEnd = selection.end;
-                    props.onSelectionChange?.(selection.end);
-                  }}
-                  onCaretMove={props.onCaretMove}
-                  onFocus={props.onFocusPane}
-                  onComposition={composing => {
-                    localComposing.set(composing);
-                    props.onComposingChange?.(composing);
-                  }}
-                  onMount={handle => {
-                    richInputRef = handle;
-                    if (!handle) return;
-                    if (pendingRichFocus) handle.focus();
-                    if (pendingRichSelection) handle.setSelection(pendingRichSelection.start, pendingRichSelection.end);
-                    pendingRichFocus = false;
-                    pendingRichSelection = undefined;
-                  }}
-                  onSubmit={props.onSubmit}
-                  onPickerKey={props.onKeyPress}
-                  onPaste={event => {
-                    if (!isDisabled()) props.onPaste?.(event, insertTextAtSelection);
-                  }}
-                />
-              </If>
+            <View
+              testID={props.inputAccessibilityLabel + "-draft"}
+              accessibilityLabel={props.placeholder()}
+              accessibilityState={{ disabled: isDisabled() }}
+              accessibilityValue={{ text: props.draft() }}
+              style={{ flexDirection: "row", alignItems: "flex-start", gap: space.sm }}
+            >
+              <Each of={[editorOwner()]} key={owner => owner}>
+                {() => (
+                  <PromptReferenceEditor
+                    draft={props.draft}
+                    inputLabel={props.inputAccessibilityLabel}
+                    labelPrefix={props.pane === 1 ? "secondary-composer-prompt-reference" : undefined}
+                    placeholder={props.placeholder()}
+                    disabled={isDisabled()}
+                    fontSize={editorFontSize()}
+                    lineHeight={editorLineHeight()}
+                    minHeight={editorLineHeight()}
+                    maxHeight={editorMaxHeight()}
+                    autoFocus={props.autoFocus}
+                    pickerOpen={pickerOpen}
+                    suggestionActive={suggestionActive}
+                    onAcceptSuggestion={acceptPromptSuggestion}
+                    onChange={applyDraftValue}
+                    onSelection={selection => {
+                      if (selection.text !== props.draft()) return;
+                      props.onSelectionChange?.(selection.end);
+                    }}
+                    onCaretMove={props.onCaretMove}
+                    onFocus={props.onFocusPane}
+                    onComposition={localComposing.set}
+                    onMount={handle => {
+                      inputHandle = handle;
+                      if (!handle) localComposing.set(false);
+                      props.inputRef?.(handle);
+                    }}
+                    onSubmit={props.onSubmit}
+                    onPickerKey={props.onKeyPress}
+                    onPaste={event => {
+                      if (!isDisabled()) props.onPaste?.(event, insertTextAtSelection);
+                    }}
+                  />
+                )}
+              </Each>
               <If when={props.promptSuggestion?.() ?? ""}>
                 <View
                   role="button"
@@ -7280,7 +7126,7 @@ function SessionComposer(props: SessionComposerProps) {
                 sessionId={props.sessionId}
                 deviceId={props.deviceId}
                 workspaceId={props.workspaceId}
-                btwMode={btwMode}
+                btwMode={props.pane === "btw"}
                 showReasoning={props.showReasoning}
                 modelAccessibilityLabel={props.modelAccessibilityLabel}
                 onFocusPane={props.onFocusPane}
@@ -7621,7 +7467,6 @@ function ComposerDock() {
         composerCaretPos.set(caret);
         syncInlineMention(next, caret);
       }}
-      onComposingChange={composing => composerComposing.set(composing)}
       onSelectionChange={end => {
         composerCaretPos.set(end);
         syncInlineMention(composerText(), end, true);
@@ -7632,16 +7477,7 @@ function ComposerDock() {
           handleMentionKeyNavigation(key);
           return;
         }
-        if (primarySlash.handleKey(key)) {
-          return;
-        }
-        if (
-          !composerComposing() &&
-          !composerText() &&
-          (key === "Tab" || key === "ArrowRight")
-        ) {
-          acceptActivePromptSuggestion();
-        }
+        primarySlash.handleKey(key);
       }}
       aboveCard={
         <>
@@ -10940,7 +10776,7 @@ function SecondaryComposerDock() {
     };
   };
 
-  const handleSecondaryPaste = async (event: PasteEvent, insertText: (text: string) => void) => {
+  const handleSecondaryPaste = async (event: ComposerPaste, insertText: (text: string) => void) => {
     focusPane(1);
     const target = secondaryComposerDraft.capture();
     const ws = secondaryWorkspaceRecord();
@@ -11347,7 +11183,7 @@ function BtwSessionPane(props?: { compact?: boolean }) {
     onAddFile: addSideQuestionFileAttachment,
   });
 
-  const handleBtwPaste = async (event: PasteEvent, insertText: (text: string) => void) => {
+  const handleBtwPaste = async (event: ComposerPaste, insertText: (text: string) => void) => {
     const parent = currentSideQuestionParent();
     const owner = parent?.workspaceId
       ? fleetWorkspaceByKey({ deviceId: parent.deviceId, workspaceId: parent.workspaceId }) : null;

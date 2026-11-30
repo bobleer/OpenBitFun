@@ -1,6 +1,6 @@
 import { expect, open, test } from "nsh/test";
 import { markdownPreviewCut, markdownPreviewSlice } from "../src/format";
-import { createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession, showAllSessions } from "./support";
+import { clearComposer, composerValue, createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession, showAllSessions } from "./support";
 
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
 
@@ -770,7 +770,7 @@ test("a user message rolls back without resending", async () => {
     workspaceId: "workspace-1",
     requireIdle: true,
   });
-  await app.waitUntil(() => app.value("composer") === "Add the plan and fix the imports.");
+  await app.waitUntil(() => composerValue(app) === "Add the plan and fix the imports.");
   expect(backend.actions()).not.toContain("submit_user_message");
 });
 
@@ -789,7 +789,7 @@ test("a refused user-message rollback keeps the draft and reports the host error
   await app.press("rollback-turn-2");
   await app.press("text:Roll back to here");
   await app.waitFor("Rollback is unsupported for this remote workspace");
-  expect(app.value("composer")).toBe("Keep this draft");
+  expect(composerValue(app)).toBe("Keep this draft");
   expect(app.shows("Add the plan and fix the imports.")).toBe(true);
   expect(backend.actions()).not.toContain("submit_user_message");
 });
@@ -813,7 +813,7 @@ test("user-message rollback through the fleet runs on the session's device", asy
   await openSession(app, "NSH skeleton");
   await app.press("rollback-turn-2");
   await app.press("text:Roll back to here");
-  await app.waitUntil(() => app.value("composer") === "Add the plan and fix the imports.");
+  await app.waitUntil(() => composerValue(app) === "Add the plan and fix the imports.");
   expect(host.fleetCalls.find(call => call.command === "rollback_session_to_turn")).toMatchObject({
     target: "dev-b",
     args: { request: { sessionId: "session-1", targetTurnId: "turn-2", workspaceId: "workspace-1", requireIdle: true } },
@@ -873,7 +873,7 @@ test("slash commands run the host command instead of sending a turn", async () =
     id: "compact",
     workspaceId: "workspace-1",
   });
-  expect(app.value("composer")).toBe("");
+  expect(composerValue(app)).toBe("");
 
   await app.type("composer", "/reload skills");
   await app.submit("composer");
@@ -935,7 +935,7 @@ test("the host decides whether a mid-turn message steers or queues", async () =>
   const queued = backend.calls.find(call => call.action === "submit_user_message")?.request as Record<string, unknown>;
   expect(queued).toMatchObject({ sessionId: "session-1", text: "Then the docs", workspaceId: "workspace-1" });
   expect(queued.sendDuringTurn).toBeUndefined();
-  expect(app.value("composer")).toBe("");
+  expect(composerValue(app)).toBe("");
   // After sending clears the composer, the Stop button returns while the turn is still running.
   expect(app.shows("Stop")).toBe(true);
   // No client-side queue copy and no client steering call.
@@ -1325,7 +1325,7 @@ test("first /model opens above the composer without first pressing the model sel
   expect(Math.abs(picker.x - trigger.x)).toBeLessThan(2);
   expect(picker.y + picker.height).toBeLessThanOrEqual(trigger.y);
   expect(trigger.y - (picker.y + picker.height)).toBeLessThan(16);
-  expect(app.value("composer")).toBe("");
+  expect(composerValue(app)).toBe("");
   expect(backend.actions()).not.toContain("submit_user_message");
 
   await app.keyboard.press("escape");
@@ -1416,16 +1416,16 @@ test("/model switches models locally, bare /goal & /btw open dialogs, and visual
   await app.type("composer", "/model");
   await app.waitFor("slash-command-model");
   await app.submit("composer");
-  expect(app.value("composer")).toBe("");
+  expect(composerValue(app)).toBe("");
   expect(backend.actions()).not.toContain("submit_user_message");
 
   // Bare `/goal` and `/btw` do not fall through as literal prompts.
   await app.type("composer", "/goal");
   await app.submit("composer");
-  expect(app.value("composer")).toBe("");
+  expect(composerValue(app)).toBe("");
   await app.type("composer", "/btw");
   await app.submit("composer");
-  expect(app.value("composer")).toBe("");
+  expect(composerValue(app)).toBe("");
   expect(backend.actions()).not.toContain("submit_user_message");
 });
 
@@ -1994,7 +1994,7 @@ test("composer clears immediately on submit before the host RPC resolves and res
   // Send while backend RPC is still pending: composer text clears synchronously (0ms).
   await app.type("composer", "Instant clear test");
   const pressPromise = app.press("Send");
-  await app.waitUntil(() => app.value("composer") === "");
+  await app.waitUntil(() => composerValue(app) === "");
   expect(app.texts()).toContain("Instant clear test");
 
   // If the RPC fails, the draft is restored so the user never loses what they typed.
@@ -2002,7 +2002,7 @@ test("composer clears immediately on submit before the host RPC resolves and res
   shouldFail = true;
   resolveSend({ ok: false, error: "network timeout" });
   await pressPromise;
-  await app.waitUntil(() => app.value("composer") === "Instant clear test");
+  await app.waitUntil(() => composerValue(app) === "Instant clear test");
   expect(shouldFail).toBe(true);
 });
 
@@ -2104,7 +2104,7 @@ test("image attachments render immediately in live bubbles and persist across re
 
   // Edit the queued message: composer gets both the text AND the image thumbnail back.
   await app.press("label:queued-panel >> label:Edit");
-  await app.waitUntil(() => app.value("composer") === "Queued follow-up with image");
+  await app.waitUntil(() => composerValue(app) === "Queued follow-up with image");
   await app.waitFor("attachment-preview-attachment-drop-2");
 
   // Settle the running turn so we can test live UserBubble image + Edit & Rerun.
@@ -2286,11 +2286,11 @@ test("prompt suggestion hydrates from persisted transcript view after restart, u
   // deleting the accepted text restores the suggestion and Tab button.
   expect(app.shows("label:accept-prompt-suggestion >> text:Tab")).toBe(true);
   await app.press("accept-prompt-suggestion");
-  await app.waitUntil(() => app.value("composer") === "Run the focused unit tests next");
+  await app.waitUntil(() => composerValue(app) === "Run the focused unit tests next");
   expect(app.shows("accept-prompt-suggestion")).toBe(false);
 
-  await app.clear("composer");
-  await app.waitUntil(() => app.value("composer") === "");
+  await clearComposer(app);
+  await app.waitUntil(() => composerValue(app) === "");
   await app.waitFor("accept-prompt-suggestion");
 
   // A stale sourceTurnId does NOT show.
@@ -2318,21 +2318,21 @@ test("prompt suggestion hydrates from persisted transcript view after restart, u
   await app.waitFor("accept-prompt-suggestion");
   await app.type("composer", "Manual draft");
   await app.waitFor("accept-prompt-suggestion", { state: "gone" });
-  await app.clear("composer");
+  await clearComposer(app);
   await app.waitFor("accept-prompt-suggestion");
 
   await app.keyboard.press("tab");
-  await app.waitUntil(() => app.value("composer") === "Summarize the diff for review");
+  await app.waitUntil(() => composerValue(app) === "Summarize the diff for review");
   expect(app.shows("accept-prompt-suggestion")).toBe(false);
 
   // Deleting the Tab-accepted text restores the suggestion and allows accepting via Tab/ArrowRight again.
-  await app.clear("composer");
-  await app.waitUntil(() => app.value("composer") === "");
+  await clearComposer(app);
+  await app.waitUntil(() => composerValue(app) === "");
   await app.waitFor("accept-prompt-suggestion");
   await app.keyboard.press("right");
-  await app.waitUntil(() => app.value("composer") === "Summarize the diff for review");
+  await app.waitUntil(() => composerValue(app) === "Summarize the diff for review");
   expect(app.shows("accept-prompt-suggestion")).toBe(false);
-  await app.clear("composer");
+  await clearComposer(app);
   await app.waitFor("accept-prompt-suggestion");
 
   // 3. Starting a new turn clears any active suggestion immediately.

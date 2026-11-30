@@ -3,7 +3,7 @@
 import { expect, open, test } from "nsh/test";
 import { Evaluator, initialState, parseOpenUi, type GenElement } from "../src/genui/openuiLang";
 import { callBuiltin } from "../src/genui/genuiFunctions";
-import { createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession } from "./support";
+import { composerValue, createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession } from "./support";
 
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
 
@@ -143,7 +143,7 @@ test("a settled GenerativeUI answer is an interactive interface in the transcrip
   expect(sent.text).toContain("Suggest a wine");
   expect(sent.text).toContain('"guests":5');
   expect(sent.attachments).toBeUndefined();
-  expect(app.value("composer")).toBe("Keep this private draft");
+  expect(composerValue(app)).toBe("Keep this private draft");
   expect(app.shows("attachment-preview-attachment-drop-1")).toBe(true);
 });
 
@@ -184,8 +184,8 @@ test("GenUI controls keep their card state and send to their session across a fl
   expect(sent()[0]).toMatchObject({ target: "dev-b", args: {
     request: { sessionId: "s-b1", workspaceId: "ws-b", text: 'Suggest a wine for owner\n\nContext: {"guests":5}' },
   } });
-  expect(app.value("composer")).toBe("Entry draft");
-  expect(app.value("secondary-composer")).toBe("Owner draft");
+  expect(composerValue(app)).toBe("Entry draft");
+  expect(composerValue(app, "secondary-composer")).toBe("Owner draft");
 
   await app.hover("id:split-divider-proximity-left");
   await app.press("split-divider-swap");
