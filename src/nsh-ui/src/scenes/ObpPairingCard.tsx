@@ -6,7 +6,7 @@
 // require explicit confirmation.
 
 import { FloatingNotice } from "../ui/overlays";
-import { Text, View } from "nsh";
+import { View } from "nsh";
 import { formatRelativeTime } from "../format";
 import { localizeHostError, tr } from "../i18n";
 import {
@@ -18,9 +18,8 @@ import {
   revokeObpClient,
   type ObpPairedClient,
 } from "../obpStore";
-import { compactLayout, layout, palette, space, textStyle } from "../theme";
-import { InsetGroup, InsetRow, StudioSection } from "../ui/studio";
-import { Button, InlineBanner, InlineDeleteConfirm } from "../ui/primitives";
+import { compactLayout, layout } from "../theme";
+import { Button, ConfigRow, ConfigSection, InlineBanner, InlineDeleteConfirm } from "../ui/primitives";
 
 function errorText(code: string): string {
   if (code === "obp_update_host") return tr("devices.obp.updateHost");
@@ -39,12 +38,12 @@ function clientDetail(client: ObpPairedClient): string {
 export function ObpPairingCard(props: { autoload?: boolean } = {}) {
   if (props.autoload !== false) void loadObpStatus();
   return (
-    <StudioSection
+    <ConfigSection
       title={tr("devices.obp.title")}
-      footnote={tr("devices.obp.footnote")}
+      subtitle={tr("devices.obp.footnote")}
       accessibilityLabel="obp-pairing-card"
-    >
-      <View style={{ gap: space.sm, minWidth: 0 }}>
+      flush
+      notice={
         <If when={obpError()}>
           {code => (
             <FloatingNotice
@@ -54,64 +53,57 @@ export function ObpPairingCard(props: { autoload?: boolean } = {}) {
             />
           )}
         </If>
-        <If when={!obpError() && obpStatus() === null}>
-          <InsetGroup accessibilityLabel="obp-loading">
-            <InsetRow first label={tr("common.loading")} />
-          </InsetGroup>
-        </If>
-        <If when={!obpError() && obpStatus()?.available === false}>
-          <InlineBanner tone="info" message={tr("devices.obp.unavailable")} accessibilityLabel="obp-unavailable" />
-        </If>
-        <If when={obpStatus()?.available === true ? obpStatus() : null}>
-          {status => (
-            <InsetGroup accessibilityLabel="obp-listener">
-              <InsetRow
-                first
-                icon="monitor"
-                label={tr("devices.obp.browserHere")}
-                detail={
-                  status().webUi
-                    ? (status().loopbackUrl ?? tr("devices.obp.noLoopback"))
-                    : tr("devices.obp.noWebUi")
-                }
-                trailing={
-                  <Button
-                    label={tr("devices.obp.openBrowser")}
-                    variant="secondary"
-                    size={compactLayout() ? "md" : "sm"}
-                    leadingIcon="external-link"
-                    disabled={!status().ownerUrl || !status().webUi || obpBusy()}
-                    accessibilityLabel="obp-open-browser"
-                    style={compactLayout() ? { minHeight: layout.touchTarget } : undefined}
-                    onPress={() => void openOwnerBrowser()}
-                  />
-                }
+      }
+    >
+      <If when={!obpError() && obpStatus() === null}>
+        <ConfigRow label={tr("common.loading")} accessibilityLabel="obp-loading" divider={false} />
+      </If>
+      <If when={!obpError() && obpStatus()?.available === false}>
+        <InlineBanner tone="info" message={tr("devices.obp.unavailable")} accessibilityLabel="obp-unavailable" />
+      </If>
+      <If when={obpStatus()?.available === true ? obpStatus() : null}>
+        {status => (
+          <View accessibilityLabel="obp-listener">
+            <ConfigRow
+              label={tr("devices.obp.browserHere")}
+              description={
+                status().webUi
+                  ? (status().loopbackUrl ?? tr("devices.obp.noLoopback"))
+                  : tr("devices.obp.noWebUi")
+              }
+              divider={false}
+            >
+              <Button
+                label={tr("devices.obp.openBrowser")}
+                variant="secondary"
+                size={compactLayout() ? "md" : "sm"}
+                leadingIcon="external-link"
+                disabled={!status().ownerUrl || !status().webUi || obpBusy()}
+                accessibilityLabel="obp-open-browser"
+                style={compactLayout() ? { minHeight: layout.touchTarget } : undefined}
+                onPress={() => void openOwnerBrowser()}
               />
-              <Each of={status().pairedClients} key={client => client.id}>
-                {client => (
-                  <InsetRow
-                    indent
-                    label={client().name || tr("devices.obp.unnamedClient")}
-                    detail={clientDetail(client())}
-                    trailing={
-                      <InlineDeleteConfirm
-                        label={tr("devices.obp.revoke")}
-                        variant="danger"
-                        size={compactLayout() ? "md" : "sm"}
-                        disabled={obpBusy()}
-                        accessibilityLabel={`obp-revoke-${client().id}`}
-                        confirmAccessibilityLabel="obp-revoke-confirm"
-                        cancelAccessibilityLabel="obp-revoke-cancel"
-                        onConfirm={() => void revokeObpClient(client().id)}
-                      />
-                    }
+            </ConfigRow>
+            <Each of={status().pairedClients} key={client => client.id}>
+              {client => (
+                <ConfigRow label={client().name || tr("devices.obp.unnamedClient")} description={clientDetail(client())}
+                  topDivider divider={false}>
+                  <InlineDeleteConfirm
+                    label={tr("devices.obp.revoke")}
+                    variant="danger"
+                    size={compactLayout() ? "md" : "sm"}
+                    disabled={obpBusy()}
+                    accessibilityLabel={`obp-revoke-${client().id}`}
+                    confirmAccessibilityLabel="obp-revoke-confirm"
+                    cancelAccessibilityLabel="obp-revoke-cancel"
+                    onConfirm={() => void revokeObpClient(client().id)}
                   />
-                )}
-              </Each>
-            </InsetGroup>
-          )}
-        </If>
-      </View>
-    </StudioSection>
+                </ConfigRow>
+              )}
+            </Each>
+          </View>
+        )}
+      </If>
+    </ConfigSection>
   );
 }

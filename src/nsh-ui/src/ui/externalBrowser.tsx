@@ -3,7 +3,7 @@
 // state and what a connect needs next come from the device in Settings'
 // scope (visual spec §3 Settings row, §4.9).
 
-import { Clipboard, effect, Text, View, type JSX } from "nsh";
+import { Clipboard, effect, Text, View } from "nsh";
 import {
   connectExternalBrowser,
   disconnectExternalBrowser,
@@ -23,11 +23,11 @@ import { fleetDeviceById } from "../fleetStore";
 import { formatCount } from "../format";
 import { localizeHostError, tr } from "../i18n";
 import { deviceContext } from "../state";
-import { layout, palette, radii, space, textStyle } from "../theme";
+import { palette, textStyle } from "../theme";
 import { deviceException } from "./fleet";
 import { Spinner } from "./motion";
 import { FloatingNotice, pushToast } from "./overlays";
-import { Button, IconButton, configInlineRowStyle } from "./primitives";
+import { Button, ConfigRow, ConfigSection, IconButton } from "./primitives";
 
 /** The browser's display name, as the host reports its kind. */
 function browserName(kind: string): string {
@@ -75,56 +75,8 @@ function outcomeText(outcome: ExternalBrowserOutcome): string {
   }
 }
 
-/** One 48 row of the group: label and detail on the left, a single control on the right. */
-function Row(props: {
-  label: string;
-  labelTone?: "default" | "danger";
-  detail?: string;
-  detailNode?: JSX.Element;
-  first?: boolean;
-  children?: JSX.Element;
-  accessibilityLabel?: string;
-}) {
-  return (
-    <View
-      accessibilityLabel={props.accessibilityLabel}
-      style={{
-        position: "relative",
-        minHeight: layout.settingsRowMinHeight,
-        paddingHorizontal: space.lg,
-        paddingVertical: props.detail || props.detailNode ? space.sm : space.xs,
-        ...configInlineRowStyle,
-        flexWrap: "wrap",
-        columnGap: space.lg,
-        rowGap: space.sm,
-      }}
-    >
-      <If when={!props.first}>
-        <View
-          style={{
-            position: "absolute",
-            top: 0,
-            left: space.lg,
-            right: 0,
-            height: 1,
-            backgroundColor: palette().borderSubtle,
-          }}
-        />
-      </If>
-      <View style={{ flex: 1, minWidth: 180, gap: space.hair }}>
-        <Text style={textStyle("body", { color: props.labelTone === "danger" ? palette().danger : palette().text })}>
-          {props.label}
-        </Text>
-        <If when={Boolean(props.detailNode)}>{props.detailNode}</If>
-        <If when={!props.detailNode && Boolean(props.detail)}>
-          <Text style={textStyle("caption")}>{props.detail ?? ""}</Text>
-        </If>
-      </View>
-      <If when={Boolean(props.children)}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, flexShrink: 0 }}>{props.children}</View>
-      </If>
-    </View>
-  );
+function setupUrl(outcome: ExternalBrowserOutcome): string | undefined {
+  return outcome.kind === "setup" ? outcome.setupUrl : undefined;
 }
 
 /** The section: status, connect or disconnect, and what the browser asks for next. */
@@ -145,11 +97,8 @@ export function ExternalBrowserSection() {
       () => undefined,
     );
   return (
-    <View accessibilityLabel="external-browser-section" style={{ gap: layout.sectionHeaderGap }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: space.xxl, paddingHorizontal: space.xs }}>
-        <Text role="header" style={{ ...textStyle("label", { color: palette().textSecondary }), fontWeight: "600", flex: 1 }}>
-          {tr("browser.external.title")}
-        </Text>
+    <ConfigSection title={tr("browser.external.title")} flush accessibilityLabel="external-browser-section"
+      extra={
         <IconButton
           icon="refresh"
           size="xs"
@@ -158,185 +107,132 @@ export function ExternalBrowserSection() {
           accessibilityLabel="external-browser-refresh"
           onPress={() => void refreshExternalBrowser()}
         />
-      </View>
-      <View
-        style={{
-          borderRadius: radii.lg,
-          borderCurve: "continuous",
-          borderWidth: 1,
-          borderColor: palette().borderSubtle,
-          backgroundColor: palette().panelRaised,
-          overflow: "hidden",
-        }}
+      }
+    >
+      <If
+        when={!deviceOffline()}
+        else={
+          <View style={{ opacity: 0.45 }} accessibilityLabel="external-browser-offline">
+            <ConfigRow
+              divider={false}
+              label={tr("browser.external.status")}
+              description={tr("settings.offline")}
+            />
+          </View>
+        }
       >
         <If
-          when={!deviceOffline()}
+          when={!externalBrowserUnsupported()}
           else={
-            <View style={{ opacity: 0.45 }} accessibilityLabel="external-browser-offline">
-              <Row
-                first
+            <View style={{ opacity: 0.4 }} accessibilityLabel="external-browser-unsupported">
+              <ConfigRow
+                divider={false}
                 label={tr("browser.external.status")}
-                detail={tr("settings.offline")}
+                description={device() ? tr("settings.unsupported", { device: device() }) : tr("settings.unsupportedHere")}
               />
             </View>
           }
         >
-          <If
-            when={!externalBrowserUnsupported()}
-            else={
-              <View style={{ opacity: 0.4 }} accessibilityLabel="external-browser-unsupported">
-                <Row
-                  first
-                  label={tr("browser.external.status")}
-                  detail={device() ? tr("settings.unsupported", { device: device() }) : tr("settings.unsupportedHere")}
-                />
-              </View>
-            }
+          <ConfigRow
+            label={tr("browser.external.status")}
+            accessibilityLabel="external-browser-status"
+            description={!externalBrowserError() ? detailText() : undefined}
+            divider={false}
           >
-            <Row
-              first
-              label={tr("browser.external.status")}
-              accessibilityLabel="external-browser-status"
-              detailNode={
-                <View style={{ gap: space.xs }}>
-                  <If when={externalBrowserLoading() && !externalBrowserStatus()}>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
-                      <Spinner size={12} color={palette().textMuted} />
-                      <Text style={textStyle("caption")}>{tr("common.loading")}</Text>
-                    </View>
-                  </If>
-                  <If when={externalBrowserError()}>
-                    {err => (
-                      <FloatingNotice tone="danger" message={localizeHostError(err())} />
-                    )}
-                  </If>
-                  <If when={!externalBrowserError() ? externalBrowserStatus() : null}>
-                    {status => (
-                      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space.xs, rowGap: space.hair }}>
-                        <Text
-                          accessibilityLabel="external-browser-state"
-                          style={{ ...textStyle("caption", { color: palette().textSecondary }), fontWeight: "500" }}
-                        >
-                          {externalBrowserStateText(status())}
-                        </Text>
-                        <If when={detailText()}>
-                          {detail => (
-                            <>
-                              <Text style={textStyle("caption")}>·</Text>
-                              <Text style={textStyle("caption")}>{detail()}</Text>
-                            </>
-                          )}
-                        </If>
-                      </View>
-                    )}
-                  </If>
-                </View>
-              }
-            >
-              <If
-                when={Boolean(externalBrowserError()) && !externalBrowserStatus()}
-                else={
-                  <If
-                    when={externalBrowserStatus()?.cdpAvailable === true}
-                    else={
-                      <Button
-                        label={tr("browser.external.connect")}
-                        size="sm"
-                        variant="secondary"
-                        loading={externalBrowserAction() === "connect"}
-                        disabled={busy() || externalBrowserLoading() || !externalBrowserStatus()}
-                        accessibilityLabel="external-browser-connect"
-                        onPress={() => void connectExternalBrowser()}
-                      />
-                    }
-                  >
-                    <Button
-                      label={tr("browser.external.disconnect")}
-                      size="sm"
-                      variant="ghost"
-                      loading={externalBrowserAction() === "disconnect"}
-                      disabled={busy()}
-                      accessibilityLabel="external-browser-disconnect"
-                      onPress={() => void disconnectExternalBrowser()}
-                    />
-                  </If>
-                }
-              >
-                <Button
-                  label={tr("common.tryAgain")}
-                  size="sm"
-                  variant="ghost"
-                  accessibilityLabel="external-browser-retry"
-                  onPress={() => void refreshExternalBrowser()}
-                />
-              </If>
-            </Row>
-            <If when={externalBrowserOutcome()}>
-              {outcome => (
-                <Row
-                  label={outcomeText(outcome())}
-                  labelTone={outcome().kind === "failed" ? "danger" : "default"}
-                  accessibilityLabel={`external-browser-outcome-${outcome().kind}`}
-                  detailNode={
-                    outcome().kind === "setup" && (outcome() as { setupUrl?: string }).setupUrl ? (
-                      <View
-                        style={{
-                          alignSelf: "flex-start",
-                          maxWidth: "100%",
-                          paddingHorizontal: space.chip,
-                          paddingVertical: space.hair,
-                          borderRadius: radii.xs,
-                          backgroundColor: palette().surfaceTertiary,
-                        }}
-                      >
-                        <Text
-                          style={{
-                            ...textStyle("mono", { color: palette().textSecondary }),
-                            userSelect: "text",
-                            numberOfLines: 1,
-                            textOverflow: "ellipsis-middle",
-                          }}
-                        >
-                          {(outcome() as { setupUrl: string }).setupUrl}
-                        </Text>
-                      </View>
-                    ) : undefined
-                  }
-                >
-                  <If when={outcome().kind === "setup" && (outcome() as { setupUrl?: string }).setupUrl ? "url" : ""}>
-                    <Button
-                      label={tr("browser.external.copyAddress")}
-                      size="sm"
-                      variant="ghost"
-                      leadingIcon="copy"
-                      accessibilityLabel="external-browser-copy-setup"
-                      onPress={() => copySetupUrl((outcome() as { setupUrl: string }).setupUrl)}
-                    />
-                  </If>
-                  <If when={outcome().kind === "restart"}>
-                    <Button
-                      label={tr("browser.external.restartAction")}
-                      size="sm"
-                      variant="secondary"
-                      loading={externalBrowserAction() === "restart"}
-                      disabled={busy()}
-                      accessibilityLabel="external-browser-restart"
-                      onPress={() => void restartExternalBrowser()}
-                    />
-                  </If>
-                  <IconButton
-                    icon="close"
-                    size="xs"
-                    tooltip={tr("browser.external.dismiss")}
-                    accessibilityLabel="external-browser-dismiss"
-                    onPress={dismissExternalBrowserOutcome}
-                  />
-                </Row>
+            <If when={externalBrowserLoading() && !externalBrowserStatus()}>
+              <Spinner size={12} color={palette().textMuted} />
+              <Text style={textStyle("caption")}>{tr("common.loading")}</Text>
+            </If>
+            <If when={externalBrowserError()}>
+              {err => <FloatingNotice tone="danger" message={localizeHostError(err())} />}
+            </If>
+            <If when={!externalBrowserError() ? externalBrowserStatus() : null}>
+              {status => (
+                <Text accessibilityLabel="external-browser-state" style={textStyle("label", { color: palette().textSecondary })}>
+                  {externalBrowserStateText(status())}
+                </Text>
               )}
             </If>
+            <If
+              when={Boolean(externalBrowserError()) && !externalBrowserStatus()}
+              else={
+                <If
+                  when={externalBrowserStatus()?.cdpAvailable === true}
+                  else={
+                    <Button
+                      label={tr("browser.external.connect")}
+                      size="sm"
+                      variant="secondary"
+                      loading={externalBrowserAction() === "connect"}
+                      disabled={busy() || externalBrowserLoading() || !externalBrowserStatus()}
+                      accessibilityLabel="external-browser-connect"
+                      onPress={() => void connectExternalBrowser()}
+                    />
+                  }
+                >
+                  <Button
+                    label={tr("browser.external.disconnect")}
+                    size="sm"
+                    variant="ghost"
+                    loading={externalBrowserAction() === "disconnect"}
+                    disabled={busy()}
+                    accessibilityLabel="external-browser-disconnect"
+                    onPress={() => void disconnectExternalBrowser()}
+                  />
+                </If>
+              }
+            >
+              <Button
+                label={tr("common.tryAgain")}
+                size="sm"
+                variant="ghost"
+                accessibilityLabel="external-browser-retry"
+                onPress={() => void refreshExternalBrowser()}
+              />
+            </If>
+          </ConfigRow>
+          <If when={externalBrowserOutcome()}>
+            {outcome => (
+              <ConfigRow
+                label={outcomeText(outcome())}
+                labelTone={outcome().kind === "failed" ? "danger" : undefined}
+                accessibilityLabel={`external-browser-outcome-${outcome().kind}`}
+                description={setupUrl(outcome())}
+                topDivider divider={false}
+              >
+                <If when={setupUrl(outcome())}>
+                  {url => <Button
+                    label={tr("browser.external.copyAddress")}
+                    size="sm"
+                    variant="ghost"
+                    leadingIcon="copy"
+                    accessibilityLabel="external-browser-copy-setup"
+                    onPress={() => copySetupUrl(url())}
+                  />}
+                </If>
+                <If when={outcome().kind === "restart"}>
+                  <Button
+                    label={tr("browser.external.restartAction")}
+                    size="sm"
+                    variant="secondary"
+                    loading={externalBrowserAction() === "restart"}
+                    disabled={busy()}
+                    accessibilityLabel="external-browser-restart"
+                    onPress={() => void restartExternalBrowser()}
+                  />
+                </If>
+                <IconButton
+                  icon="close"
+                  size="xs"
+                  tooltip={tr("browser.external.dismiss")}
+                  accessibilityLabel="external-browser-dismiss"
+                  onPress={dismissExternalBrowserOutcome}
+                />
+              </ConfigRow>
+            )}
           </If>
         </If>
-      </View>
-    </View>
+      </If>
+    </ConfigSection>
   );
 }

@@ -749,6 +749,33 @@ test("Account › Devices places a rename button right next to each device name 
 });
 
 for (const size of [DESKTOP, PHONE]) {
+  test(`device and chat rows share the General page's label inset on ${size.platform}`, async () => {
+    const { app } = await openSettings({
+      onInvoke: action => action === "remote_connect_status"
+        ? { ok: true, value: { remote_control_allowed: true } }
+        : undefined,
+    }, size);
+    const nav = size === PHONE ? "settings-compact-page-" : "nav-settings-page-";
+    if (size === PHONE) await app.press(nav + "general");
+    await app.waitFor("id:app-language-select");
+    const labelX = app.layout("text:Interface language")!.x;
+    const labelStyle = app.spanStyle("text:Interface language");
+
+    if (size === PHONE) await app.press("settings-compact-pages");
+    await app.press(nav + "devices");
+    await app.waitFor("channel-toggle-telegram");
+    for (const text of [
+      "label:account-device-dev-b >> text:linux-box",
+      "text:Allow other devices to control this device",
+      "label:channel-row-telegram >> text:Telegram",
+    ]) {
+      expect(Math.abs(app.layout(text)!.x - labelX)).toBeLessThanOrEqual(1);
+      expect(app.spanStyle(text).fontSize).toBe(labelStyle.fontSize);
+      expect(app.spanStyle(text).fontWeight).toBe(labelStyle.fontWeight);
+    }
+    expect(app.layout("account-open-on-phone")!.height).toBe(48);
+  });
+
   test(`single-line settings center labels and controls on ${size.platform}`, async () => {
     const { app } = await openSettings({}, size);
     const nav = size === PHONE ? "settings-compact-page-" : "nav-settings-page-";
