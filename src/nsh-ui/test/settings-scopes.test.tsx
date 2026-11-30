@@ -124,10 +124,11 @@ test("the device scope chip lists runtime devices, disables an offline one and m
   // Local runtime desktop (isClientDevice: true) and peer runtimes are both selectable.
   await app.waitFor("settings-scope-device-dev-a");
   await app.waitFor("settings-scope-device-dev-b");
-  // The cloud agent is not a device scope; an offline device is listed with its word.
   expect(app.shows("settings-scope-device-cloud-1")).toBe(false);
   expect(app.shows("settings-scope-device-dev-c")).toBe(true);
-  expect(app.shows("text:Offline")).toBe(true);
+  expect(app.enabled("settings-scope-device-dev-c")).toBe(false);
+  expect(app.shows("settings-scope-device-dev-c >> text:Offline")).toBe(false);
+  expect(app.layout("settings-scope-device-dev-c")!.height).toBe(app.layout("settings-scope-device-dev-b")!.height);
 
   await app.press("settings-scope-device-dev-b");
   await app.press("nav-settings-page-mcp");

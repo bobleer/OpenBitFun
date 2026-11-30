@@ -111,7 +111,8 @@ test("the scope chip lists runtime devices, disables offline ones and moves the 
   expect(app.shows("label:library-scope-dev-a")).toBe(true);
   // An offline device is listed but cannot be chosen.
   expect(app.shows("text:win-pc")).toBe(true);
-  expect(app.shows("text:Offline")).toBe(true);
+  expect(app.enabled("library-scope-dev-c")).toBe(false);
+  expect(app.shows("library-scope-dev-c >> text:Offline")).toBe(false);
   await app.press("library-scope-dev-b");
   await app.waitFor("On linux-box");
   // The tab's reads now go to that device.

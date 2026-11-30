@@ -41,26 +41,18 @@ function scopeDevices(): FleetDevice[] {
   return fleetDevices().filter(device => !NON_RUNTIME_HOST_KINDS.has(device.hostKind.toLowerCase()));
 }
 
-function unavailableWord(device: FleetDevice): string | null {
-  if (device.state === "offline" || device.state === "unreachable") return tr("state.offline");
-  return null;
-}
-
 function scopeMenuItems(): DropdownMenuItem[] {
   const current = deviceContext();
-  return scopeDevices().map(device => {
-    const word = unavailableWord(device);
-    return {
-      id: `library-scope-${device.deviceId}`,
-      label: device.name,
-      icon: deviceGlyphIcon(device.hostKind),
-      active: device.deviceId === current,
-      disabled: Boolean(word),
-      trailingHint: word ?? (device.state === "update_required" ? tr("state.updateNeeded") : undefined),
-      accessibilityLabel: `library-scope-${device.deviceId}`,
-      onSelect: () => void selectDeviceContext(device.deviceId),
-    };
-  });
+  return scopeDevices().map(device => ({
+    id: `library-scope-${device.deviceId}`,
+    label: device.name,
+    icon: deviceGlyphIcon(device.hostKind),
+    active: device.deviceId === current,
+    disabled: device.state === "offline" || device.state === "unreachable",
+    trailingHint: device.state === "update_required" ? tr("state.updateNeeded") : undefined,
+    accessibilityLabel: `library-scope-${device.deviceId}`,
+    onSelect: () => void selectDeviceContext(device.deviceId),
+  }));
 }
 
 /**
