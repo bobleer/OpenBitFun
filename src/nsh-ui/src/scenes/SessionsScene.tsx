@@ -130,6 +130,7 @@ import {
   attachmentPreviewSrc,
   fileUrlOfPath,
   attachImagesFromPicker,
+  extractUserMessageFileTags,
   fileAttachments,
   imageAttachments,
   isLocalAttachmentPathAllowed,
@@ -422,7 +423,7 @@ import { CHAT_COMPOSER_MAX_LINES, ChatComposer, chatComposerMetrics } from "../u
 import { SessionReferenceChip } from "../ui/SessionReferenceChip";
 import { PromptReferenceText } from "../ui/PromptReferenceText";
 import { PromptReferenceEditor, type ComposerInputHandle, type ComposerPaste } from "../ui/PromptReferenceEditor";
-import { promptReferenceParts, skillPromptToken } from "../promptReferences";
+import { skillPromptToken } from "../promptReferences";
 import { TabGroup } from "../ui/TabGroup";
 import { filterModelPickerCatalog, findModelPickerMatches, modelPickerCatalog, modelPickerProviders,
   readModelPickerCatalog, type ModelPickerGroup } from "../ui/modelPickerCatalog";
@@ -2395,33 +2396,6 @@ function UserImageStrip(props: { images: UserImage[] }) {
   );
 }
 
-interface ParsedUserFileTag {
-  key: string;
-  kind: "file" | "dir";
-  ref: string;
-  name: string;
-}
-
-function extractUserMessageFileTags(raw: string): { files: ParsedUserFileTag[]; text: string } {
-  const files: ParsedUserFileTag[] = [];
-  const seen = new Set<string>();
-  const stripped = promptReferenceParts(raw).map(part => {
-    if (part.kind !== "text") return part.token;
-    return part.text.replace(/(?:^|\s)#(file|dir):(\S+)/g, (match, kind: "file" | "dir", ref: string) => {
-      const key = `${kind}:${ref}`;
-      if (!seen.has(key)) {
-        seen.add(key);
-        files.push({ key, kind, ref, name: basename(ref) || ref });
-      }
-      return match.startsWith(" ") || match.startsWith("\n") ? " " : "";
-    }).replace(/[ \t]{2,}/g, " ");
-  }).join("");
-  return {
-    files,
-    text: stripped.trim(),
-  };
-}
-
 function fileAttachmentIcon(entry: { isDirectory?: boolean; source?: FileAttachment["source"]; name: string }): IconName {
   if (entry.isDirectory) return "folder";
   if (entry.source === "pasted-text") return "file-text";
@@ -2433,7 +2407,7 @@ function fileAttachmentIcon(entry: { isDirectory?: boolean; source?: FileAttachm
 }
 
 function resolveUserTagPath(ref: string): string {
-  if (ref.startsWith("/") || /^[A-Za-z]:[\\/]/.test(ref)) return ref;
+  if (ref.startsWith("/") || ref.startsWith("\\\\") || /^[A-Za-z]:[\\/]/.test(ref)) return ref;
   const root = activeWorkspaceRoot();
   if (!root) return ref;
   const sep = !isRemoteActiveWorkspace() && /^[A-Za-z]:\\/.test(root) ? "\\" : "/";

@@ -774,3 +774,40 @@ test("dragging AuxPane header from bottom docks to left or right accurately and 
   expect(app.shows("aux-split-handle-left")).toBe(false);
   await app.waitUntil(() => readSide() === "bottom");
 });
+
+test("attached file paths with spaces stay intact as a single user-message chip and open the full path", async () => {
+  const fullPath = "/fixtures/Desktop/Screen Recording 2026-11-30 at 16.14.54.mov";
+  const fileName = "Screen Recording 2026-11-30 at 16.14.54.mov";
+  const fileUri = "file:///fixtures/Desktop/Screen%20Recording%202026-11-30%20at%2016.14.54.mov";
+  const readRequests: Record<string, unknown>[] = [];
+  const backend = createBackend();
+  withCommands(backend, {
+    get_file_metadata: req => ({ size: 128, modifiedMs: 1700000000000, path: req.filePath }),
+    read_file_content: req => {
+      readRequests.push(req);
+      return "";
+    },
+  });
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+
+  await openSession(app, "NSH skeleton");
+  await app.waitFor("Message");
+
+  // Paste/drop a file URI whose path contains spaces, then submit with user prose.
+  await app.paste("composer", { uris: [fileUri] });
+  await app.type("composer", "Check this recording");
+  await app.press("Send");
+
+  const submitted = backend.calls.find(c => c.action === "submit_user_message")?.request as Record<string, unknown>;
+  expect(submitted?.text).toBe(`Check this recording #file:"${fullPath}"`);
+
+  // Transcript renders one chip with the full filename and does not leak trailing words into the bubble text.
+  await app.waitFor(`user-file-ref-${fileName}`);
+  expect(app.shows("user-file-ref-Screen")).toBe(false);
+  expect(app.texts()).not.toContain("Recording 2026-11-30 at 16.14.54.mov");
+
+  // Clicking the chip requests the full path instead of the truncated prefix before the first space.
+  await app.press(`user-file-ref-${fileName}`);
+  await app.waitUntil(() => readRequests.length > 0);
+  expect(readRequests[0]?.filePath).toBe(fullPath);
+});

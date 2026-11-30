@@ -5,7 +5,9 @@ import { backendConnection, entryDeviceId, fleetActive, invokeCommand } from "./
 import { primaryComposerDraft, type ComposerDraftTarget } from "./composerDraftStore";
 import { controllerPort } from "./controller/controllerPort";
 import { fleetDeviceById } from "./fleetStore";
+import { basename } from "./format";
 import { tr } from "./i18n";
+import { promptReferenceParts } from "./promptReferences";
 import { activeSessionDevice, activeWorkspace, activeWorkspaceId, activeWorkspaceRoot, deviceContext } from "./state";
 import { mergeSessionReferences, messageWithSessionReferences, sessionReferenceKey, type SessionReferenceCandidate } from "./sessionReferences";
 import { isRemoteWorkspace } from "./shared/workspaceUtils";
@@ -132,9 +134,53 @@ export function clearFileAttachments(): void {
   fileAttachments.set([]);
 }
 
+export interface ParsedUserFileTag {
+  key: string;
+  kind: "file" | "dir";
+  ref: string;
+  name: string;
+}
+
+const USER_FILE_TAG_PATTERN = /(^|\s)#(file|dir):("(?:[^"\\\r\n]|\\[^\r\n])*"|\S+)/g;
+
 export function formatFileAttachmentTag(entry: Pick<FileAttachment, "path" | "relativePath" | "name" | "isDirectory">): string {
   const ref = (entry.relativePath || entry.path || entry.name).trim();
-  return entry.isDirectory ? `#dir:${ref}` : `#file:${ref}`;
+  const encoded = /[\s"]/.test(ref) ? JSON.stringify(ref) : ref;
+  return entry.isDirectory ? `#dir:${encoded}` : `#file:${encoded}`;
+}
+
+function decodeFileTagRef(rawRef: string): string {
+  if (rawRef.startsWith('"') && rawRef.endsWith('"') && rawRef.length >= 2) {
+    try {
+      const parsed = JSON.parse(rawRef);
+      if (typeof parsed === "string") return parsed;
+    } catch {
+      return rawRef.slice(1, -1);
+    }
+  }
+  return rawRef;
+}
+
+export function extractUserMessageFileTags(raw: string): { files: ParsedUserFileTag[]; text: string } {
+  const files: ParsedUserFileTag[] = [];
+  const seen = new Set<string>();
+  const stripped = promptReferenceParts(raw).map(part => {
+    if (part.kind !== "text") return part.token;
+    return part.text.replace(USER_FILE_TAG_PATTERN, (match, lead: string, kind: "file" | "dir", rawRef: string) => {
+      const ref = decodeFileTagRef(rawRef).trim();
+      if (!ref) return match;
+      const key = `${kind}:${ref}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        files.push({ key, kind, ref, name: basename(ref) || ref });
+      }
+      return lead === "\n" || lead === "\r" ? lead : lead ? " " : "";
+    }).replace(/[ \t]{2,}/g, " ");
+  }).join("");
+  return {
+    files,
+    text: stripped.trim(),
+  };
 }
 
 export function composeMessageWithFileAttachments(
