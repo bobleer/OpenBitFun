@@ -1730,7 +1730,7 @@ test('Desktop recovery selects one platform and cannot publish an incomplete rel
       for (const platform of matrix) {
         assert.ok(platform.os && platform.target && platform.build_command);
       }
-      if (target.startsWith('macos-')) assert.equal(matrix[0].build_command, 'pnpm run desktop:package:mac');
+      if (target.startsWith('macos-')) assert.equal(matrix[0].build_command, 'pnpm run desktop:package:mac -- --skip-dmg');
     }
   }
   for (const [target, relay, runs, success] of [

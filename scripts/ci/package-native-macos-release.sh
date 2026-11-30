@@ -110,15 +110,7 @@ else
 fi
 
 # Manual installer.
-staging="$(mktemp -d)"
-ditto "${app}" "${staging}/OpenBitFun.app"
-ln -s /Applications "${staging}/Applications"
-extras="src/apps/desktop/dmg-extras"
-if [[ -d "${extras}" ]]; then
-  cp "${extras}"/*.txt "${staging}/" 2>/dev/null || true
-fi
-hdiutil create -volname "OpenBitFun" -srcfolder "${staging}" -fs HFS+ -format UDZO -ov "${dmg}"
-rm -rf "${staging}"
+bash "${script_dir}/../macos/create-dmg.sh" "${app}" "${dmg}" src/apps/desktop/dmg-extras
 if [[ "${signing}" == "true" ]]; then
   codesign --force --timestamp --sign "${APPLE_SIGNING_IDENTITY}" "${dmg}"
   codesign --verify --strict --verbose=2 "${dmg}"
