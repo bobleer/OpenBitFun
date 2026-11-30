@@ -49,6 +49,7 @@ import {
 import { StateMark, deviceGlyphIcon, stateColor } from "../ui/fleet";
 import { CaptionDragStrip, SceneCaptionInset } from "../ui/titleBar";
 import { AccountDevicesPage } from "./AccountDevicesPage";
+import { WebSearchProtocol } from "./WebSearchProtocol";
 import { ExternalAppHooks, ExternalAppSkills, type ExternalAppHookBatchState } from "./ExternalAppAssets";
 import { ExternalAppBatchHeader } from "./ExternalAppBatch";
 import { ExternalAppInstructions } from "./ExternalAppInstructions";
@@ -3316,181 +3317,186 @@ function WebSearchSection() {
       : tr("settings.webSearch.noKeyStored");
   };
   return (
-    <SettingsSection
-      flush={true}
-      title={tr("settings.webSearch.title")}
-      subtitle={tr("settings.webSearch.subtitle")}
-      notice={webSearchNotice()}
-      onDismissNotice={() => webSearchNotice.set("")}
-    >
-      <View>
-        <ConfigRow
-          label={tr("settings.webSearch.provider")}
-          description={
-            providerMeta(providerId())
-              ? tr(providerMeta(providerId())!.hintKey)
-              : tr("settings.webSearch.defaultDesc")
-          }
-          divider={false}
-          controlWidth={300}
-          controlAlign="stretch"
-        >
-          <SelectDropdown
-            options={WEB_SEARCH_PROVIDERS.map(entry => ({
-              value: entry.value,
-              label: tr(WEB_SEARCH_PROVIDER_KEYS[entry.value].labelKey),
-              description: tr(WEB_SEARCH_PROVIDER_KEYS[entry.value].hintKey),
-              icon: "globe" as const,
-              accessibilityLabel: `search-provider-${entry.value}`,
-            }))}
-            value={providerId()}
-            placeholder={tr("settings.webSearch.selectProvider")}
-            fullWidth={true}
-            accessibilityLabel="search-provider-select"
-            onChange={value =>
-              void chooseSearchProvider(value as (typeof WEB_SEARCH_PROVIDERS)[number]["value"])
+    <View style={{ gap: layout.sectionGap }}>
+      <SettingsSection
+        flush={true}
+        title={tr("settings.webSearch.title")}
+        subtitle={tr("settings.webSearch.subtitle")}
+        notice={webSearchNotice()}
+        onDismissNotice={() => webSearchNotice.set("")}
+      >
+        <View>
+          <ConfigRow
+            label={tr("settings.webSearch.provider")}
+            description={
+              providerMeta(providerId())
+                ? tr(providerMeta(providerId())!.hintKey)
+                : tr("settings.webSearch.defaultDesc")
             }
-          />
-        </ConfigRow>
-        <If when={keyedProvider()}>
-          <DraftRow
-            id="search-credential-id"
-            label={tr("settings.webSearch.credentialId")}
-            hint={tr("settings.webSearch.credentialIdHint", { id: credentialIdFor(providerId()) })}
-            action={tr("settings.webSearch.saveCredentialId")}
-            placeholder={credentialIdFor(providerId()) || providerId()}
-            monospace
-            onSave={value => void setProviderCredentialId(providerId(), value.trim())}
-          />
-        </If>
-        <If when={isHttp()}>
-          <View>
-            <DraftRow
-              id="search-http-endpoint"
-              label={tr("settings.webSearch.endpoint")}
-              hint={tr("settings.webSearch.endpointHint")}
-              action={tr("settings.webSearch.saveEndpoint")}
-              placeholder={http().endpoint || "https://search.example/v1/query"}
-              monospace
-              onSave={value => void setHttpEndpoint(value.trim())}
-            />
-            <ConfigRow
-              label={tr("settings.webSearch.auth")}
-              topDivider={true}
-              divider={false}
-            >
-              <SegmentedTabs
-                size="sm"
-                value={http().auth.mode}
-                options={WEB_SEARCH_AUTH_MODES.map(mode => ({
-                  value: mode.value,
-                  label: WEB_SEARCH_AUTH_KEYS[mode.value]
-                    ? tr(WEB_SEARCH_AUTH_KEYS[mode.value])
-                    : mode.label,
-                  accessibilityLabel: `search-auth-${mode.value}`,
-                }))}
-                onChange={mode =>
-                  void setHttpAuth({
-                    mode: mode as (typeof WEB_SEARCH_AUTH_MODES)[number]["value"],
-                  })
-                }
-              />
-            </ConfigRow>
-            <If when={http().auth.mode === "header"}>
-              <DraftRow
-                id="search-http-header"
-                label={tr("settings.webSearch.headerName")}
-                hint={tr("settings.webSearch.headerNameHint")}
-                action={tr("settings.webSearch.saveHeader")}
-                placeholder={http().auth.headerName || "X-API-Key"}
-                monospace
-                onSave={value => void setHttpAuth({ headerName: value.trim() })}
-              />
-            </If>
-            <If when={http().auth.mode !== "none"}>
-              <DraftRow
-                id="search-http-credential-id"
-                label={tr("settings.webSearch.credentialId")}
-                hint={tr("settings.webSearch.credentialIdHint", { id: credentialIdFor(providerId()) })}
-                action={tr("settings.webSearch.saveCredentialId")}
-                placeholder={credentialIdFor(providerId()) || "openbitfun_search_http"}
-                monospace
-                onSave={value => void setHttpAuth({ credentialId: value.trim() })}
-              />
-            </If>
-          </View>
-        </If>
-        <If when={providerEntry()?.needsCredential === true || providerEntry()?.credentialOptional === true}>
-          <View
-            style={{
-              position: "relative",
-              minHeight: SETTINGS_ROW_MIN,
-              ...configInlineRowStyle,
-              flexWrap: "wrap",
-              columnGap: space.lg,
-              rowGap: space.sm,
-              paddingHorizontal: SETTINGS_ROW_INSET,
-              paddingVertical: space.md,
-            }}
+            divider={false}
+            controlWidth={300}
+            controlAlign="stretch"
           >
-            <RowSeparator edge="top" />
-            <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 180, minWidth: 0, gap: space.hair }}>
-              <Text style={{ ...textStyle("body"), fontWeight: "500" }}>
-                {tr("settings.models.apiKey")}
-              </Text>
-              <If when={credentialLine()}>
-                {line => (
-                  <Text style={textStyle("caption", { color: palette().textSecondary })}>
-                    {line()}
-                  </Text>
-                )}
+            <SelectDropdown
+              options={WEB_SEARCH_PROVIDERS.map(entry => ({
+                value: entry.value,
+                label: tr(WEB_SEARCH_PROVIDER_KEYS[entry.value].labelKey),
+                description: tr(WEB_SEARCH_PROVIDER_KEYS[entry.value].hintKey),
+                icon: "globe" as const,
+                accessibilityLabel: `search-provider-${entry.value}`,
+              }))}
+              value={providerId()}
+              placeholder={tr("settings.webSearch.selectProvider")}
+              fullWidth={true}
+              accessibilityLabel="search-provider-select"
+              onChange={value =>
+                void chooseSearchProvider(value as (typeof WEB_SEARCH_PROVIDERS)[number]["value"])
+              }
+            />
+          </ConfigRow>
+          <If when={keyedProvider()}>
+            <DraftRow
+              id="search-credential-id"
+              label={tr("settings.webSearch.credentialId")}
+              hint={tr("settings.webSearch.credentialIdHint", { id: credentialIdFor(providerId()) })}
+              action={tr("settings.webSearch.saveCredentialId")}
+              placeholder={credentialIdFor(providerId()) || providerId()}
+              monospace
+              onSave={value => void setProviderCredentialId(providerId(), value.trim())}
+            />
+          </If>
+          <If when={isHttp()}>
+            <View>
+              <DraftRow
+                id="search-http-endpoint"
+                label={tr("settings.webSearch.endpoint")}
+                hint={tr("settings.webSearch.endpointHint")}
+                action={tr("settings.webSearch.saveEndpoint")}
+                placeholder={http().endpoint || "https://search.example/v1/query"}
+                monospace
+                onSave={value => void setHttpEndpoint(value.trim())}
+              />
+              <ConfigRow
+                label={tr("settings.webSearch.auth")}
+                topDivider={true}
+                divider={false}
+              >
+                <SegmentedTabs
+                  size="sm"
+                  value={http().auth.mode}
+                  options={WEB_SEARCH_AUTH_MODES.map(mode => ({
+                    value: mode.value,
+                    label: WEB_SEARCH_AUTH_KEYS[mode.value]
+                      ? tr(WEB_SEARCH_AUTH_KEYS[mode.value])
+                      : mode.label,
+                    accessibilityLabel: `search-auth-${mode.value}`,
+                  }))}
+                  onChange={mode =>
+                    void setHttpAuth({
+                      mode: mode as (typeof WEB_SEARCH_AUTH_MODES)[number]["value"],
+                    })
+                  }
+                />
+              </ConfigRow>
+              <If when={http().auth.mode === "header"}>
+                <DraftRow
+                  id="search-http-header"
+                  label={tr("settings.webSearch.headerName")}
+                  hint={tr("settings.webSearch.headerNameHint")}
+                  action={tr("settings.webSearch.saveHeader")}
+                  placeholder={http().auth.headerName || "X-API-Key"}
+                  monospace
+                  onSave={value => void setHttpAuth({ headerName: value.trim() })}
+                />
               </If>
-              <Text style={textStyle("caption")}>
-                {tr("settings.webSearch.vaultHint")}
-              </Text>
+              <If when={http().auth.mode !== "none"}>
+                <DraftRow
+                  id="search-http-credential-id"
+                  label={tr("settings.webSearch.credentialId")}
+                  hint={tr("settings.webSearch.credentialIdHint", { id: credentialIdFor(providerId()) })}
+                  action={tr("settings.webSearch.saveCredentialId")}
+                  placeholder={credentialIdFor(providerId()) || "openbitfun_search_http"}
+                  monospace
+                  onSave={value => void setHttpAuth({ credentialId: value.trim() })}
+                />
+              </If>
             </View>
+          </If>
+          <If when={providerEntry()?.needsCredential === true || providerEntry()?.credentialOptional === true}>
             <View
               style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: space.sm,
-                flexShrink: 1,
-                marginLeft: "auto",
-                width: settingsCompact() ? "100%" : 300,
-                maxWidth: "100%",
+                position: "relative",
+                minHeight: SETTINGS_ROW_MIN,
+                ...configInlineRowStyle,
+                flexWrap: "wrap",
+                columnGap: space.lg,
+                rowGap: space.sm,
+                paddingHorizontal: SETTINGS_ROW_INSET,
+                paddingVertical: space.md,
               }}
             >
-              <InputBox
-                size="sm"
-                leadingIcon="key"
-                masked
-                value={drafts()["search-secret"] ?? ""}
-                placeholder={tr("settings.webSearch.pasteKey")}
-                accessibilityLabel="search-secret"
-                style={{ flex: 1, minWidth: 0 }}
-                onChange={val => drafts.update(current => ({ ...current, "search-secret": val }))}
-                onSubmit={() => void saveSearchCredential(drafts()["search-secret"] ?? "")}
-              />
-              <Button
-                label={tr("settings.field.saveShort")}
-                variant={(drafts()["search-secret"] ?? "").trim().length > 0 ? "primary" : "secondary"}
-                size="sm"
-                accessibilityLabel="search-save-key"
-                onPress={() => void saveSearchCredential(drafts()["search-secret"] ?? "")}
-              />
-              <IconButton
-                icon="trash"
-                size="sm"
-                tone="danger"
-                tooltip={tr("common.remove")}
-                accessibilityLabel="search-clear-key"
-                onPress={() => void clearSearchCredential()}
-              />
+              <RowSeparator edge="top" />
+              <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 180, minWidth: 0, gap: space.hair }}>
+                <Text style={{ ...textStyle("body"), fontWeight: "500" }}>
+                  {tr("settings.models.apiKey")}
+                </Text>
+                <If when={credentialLine()}>
+                  {line => (
+                    <Text style={textStyle("caption", { color: palette().textSecondary })}>
+                      {line()}
+                    </Text>
+                  )}
+                </If>
+                <Text style={textStyle("caption")}>
+                  {tr("settings.webSearch.vaultHint")}
+                </Text>
+              </View>
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: space.sm,
+                  flexShrink: 1,
+                  marginLeft: "auto",
+                  width: settingsCompact() ? "100%" : 300,
+                  maxWidth: "100%",
+                }}
+              >
+                <InputBox
+                  size="sm"
+                  leadingIcon="key"
+                  masked
+                  value={drafts()["search-secret"] ?? ""}
+                  placeholder={tr("settings.webSearch.pasteKey")}
+                  accessibilityLabel="search-secret"
+                  style={{ flex: 1, minWidth: 0 }}
+                  onChange={val => drafts.update(current => ({ ...current, "search-secret": val }))}
+                  onSubmit={() => void saveSearchCredential(drafts()["search-secret"] ?? "")}
+                />
+                <Button
+                  label={tr("settings.field.saveShort")}
+                  variant={(drafts()["search-secret"] ?? "").trim().length > 0 ? "primary" : "secondary"}
+                  size="sm"
+                  accessibilityLabel="search-save-key"
+                  onPress={() => void saveSearchCredential(drafts()["search-secret"] ?? "")}
+                />
+                <IconButton
+                  icon="trash"
+                  size="sm"
+                  tone="danger"
+                  tooltip={tr("common.remove")}
+                  accessibilityLabel="search-clear-key"
+                  onPress={() => void clearSearchCredential()}
+                />
+              </View>
             </View>
-          </View>
-        </If>
-      </View>
-    </SettingsSection>
+          </If>
+        </View>
+      </SettingsSection>
+      <If when={isHttp()}>
+        <WebSearchProtocol />
+      </If>
+    </View>
   );
 }
 
