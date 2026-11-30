@@ -534,7 +534,7 @@ import {
 import { superAgentUi } from "../productGates"; // wave23-E
 // wave22-p5 session parity: goal, side questions, background commands, MCP prompts and apps.
 import {
-  BackgroundCommandsStrip,
+  BackgroundCommandsButton,
   chooseMcpPrompt,
   GoalStrip,
   goalAvailable,
@@ -1878,6 +1878,7 @@ function ConversationHeader(props: { paneToRight: () => boolean }) {
             }}
             actions={
               <>
+                <BackgroundCommandsButton />
                 <ThreadMenuTrigger />
                 <If when={splitPaneOpen()}>
                   <IconButton
@@ -1963,6 +1964,7 @@ function ConversationHeader(props: { paneToRight: () => boolean }) {
               </View>
             )}
           </If>
+          <BackgroundCommandsButton />
           <ThreadMenuTrigger />
         </View>
       </If>
@@ -11606,7 +11608,6 @@ export function SessionsScene(props?: { overlayInset?: () => { side: "left" | "r
             <ReviewProgressInPane pane={0} />
             <SessionReviewRecords target={() => reviewParentTarget(0)} padding={primaryColumnPadX} width={contentWidth} />
             <ReviewLauncherDialog />
-            <BackgroundCommandsStrip padding={primaryColumnPadX} width={contentWidth} />
           </>
         }
         composer={
