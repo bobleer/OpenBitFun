@@ -1,0 +1,128 @@
+import { expect, open, test } from "nsh/test";
+import { createBackend } from "./support";
+
+test("provider settings, scoped add and model edit expose only the fields each owns", async () => {
+  const backend = createBackend();
+  const base = backend.handlers["openbitfun.invoke"];
+  const model = { id: "alpha", name: "csi", provider: "openai", model_name: "model-alpha", base_url: "https://gateway.example/v1",
+    api_key: "fixture-key", enabled: true, category: "general_chat", capabilities: ["text_chat"] };
+  let models = [model, { ...model, id: "hidden", model_name: "model-hidden", enabled: false }];
+  const requests: Record<string, unknown>[] = [];
+  const view = () => ({ models, providers: [{ sourceId: "alpha", name: models[0].name, modelIds: models.map(m => m.id), enabledCount: 1 }] });
+  const handlers = { ...backend.handlers, "openbitfun.invoke": (data: unknown) => {
+    const { action, request } = data as { action: string; request: Record<string, unknown> };
+    if (action === "get_ai_model_settings") return { ok: true, value: view(), transport: "dev" };
+    if (action === "update_ai_model_provider") {
+      requests.push(request);
+      if (request.kind === "update") {
+        const connection = request.connection as { name: string };
+        models = models.map(m => ({ ...m, name: connection.name }));
+      } else if (request.kind === "addModels") {
+        const [item] = request.models as { modelName: string }[];
+        models.push({ ...models[0], id: "added", model_name: item.modelName });
+      }
+      return { ok: true, value: view(), transport: "dev" };
+    }
+    return base(data);
+  } };
+  const app = await open("../App.tsx", { width: 1440, height: 1000, platform: "macos", host: { handlers } });
+  await app.press("Settings");
+  await app.press("nav-settings-page-models");
+  await app.waitFor("text:Add provider");
+  await app.waitFor("text:csi");
+  await app.press("add-model");
+  await app.waitFor("model-name");
+  expect(app.shows("model-base-url")).toBe(true);
+  expect(app.shows("model-api-key")).toBe(true);
+  expect(app.shows("model-model-name")).toBe(false);
+  await app.type("model-name", "My lab");
+  await app.type("model-base-url", "https://lab.example/v1");
+  await app.press("save-model");
+  await app.waitFor("model-model-name");
+  expect(app.shows("model-api-key")).toBe(false);
+  await app.press("model-provider-back");
+  expect(app.value("model-name")).toBe("My lab");
+  await app.press("save-model");
+  expect(app.shows("text:First model ID")).toBe(true);
+  await app.press("model-editor-cancel");
+
+  await app.press("models-filter-enabled");
+  await app.press("provider-settings-alpha");
+  expect(app.value("model-name")).toBe("csi");
+  expect(app.shows("model-model-name")).toBe(false);
+  await app.clear("model-name");
+  await app.type("model-name", "Team gateway");
+  await app.press("save-model");
+  await app.waitFor("text:Team gateway");
+  expect(requests[0]).toEqual({ kind: "update", sourceId: "alpha", connection: { name: "Team gateway" } });
+
+  await app.press("provider-add-model-alpha");
+  await app.waitFor("model-model-name");
+  expect(app.shows("model-api-key")).toBe(false);
+  expect(app.shows("model-base-url")).toBe(false);
+  expect(app.shows("model-filter")).toBe(false);
+  await app.type("model-model-name", "model-beta");
+  await app.press("save-model");
+  await app.waitFor("model-editor-modal", { state: "gone" });
+  expect(requests[1]).toEqual({ kind: "addModels", sourceId: "alpha", models: [{ modelName: "model-beta", category: "general_chat" }] });
+
+  await app.type("models-filter-search", "Team gateway");
+  await app.waitFor("model-actions-added");
+  await app.press("model-actions-added");
+  await app.press("model-edit-added");
+  await app.waitFor("text:Edit model-beta");
+  expect(app.shows("model-name")).toBe(false);
+  await app.press("model-more-options");
+  expect(app.shows("model-context-window")).toBe(true);
+  expect(app.shows("model-api-key")).toBe(false);
+  expect(app.shows("model-skip-ssl")).toBe(false);
+});
+
+test("a new provider keeps its connection across steps and saves discovered models together", async () => {
+  const backend = createBackend();
+  const base = backend.handlers["openbitfun.invoke"];
+  const writes: Record<string, unknown>[] = [];
+  let rejectFirstSave = true;
+  const handlers = { ...backend.handlers, "openbitfun.invoke": (data: unknown) => {
+    const { action, request } = data as { action: string; request: Record<string, unknown> };
+    if (action === "get_ai_model_settings") return { ok: true, value: { models: [], providers: [] }, transport: "dev" };
+    if (action === "list_ai_models_by_config") {
+      return { ok: true, value: [{ id: "alpha" }, { id: "beta" }], transport: "dev" };
+    }
+    if (action === "update_ai_model_provider") {
+      writes.push(request);
+      if (rejectFirstSave) {
+        rejectFirstSave = false;
+        return { ok: false, error: "Connection is temporarily offline", transport: "dev" };
+      }
+      const models = ["alpha", "beta"].map(id => ({ id, model_name: id, name: "Lab", provider: "openai", base_url: "https://lab.example/v1", enabled: true }));
+      return { ok: true, transport: "dev", value: { models, ids: ["alpha", "beta"],
+        providers: [{ sourceId: "alpha", name: "Lab", modelIds: ["alpha", "beta"], enabledCount: 2 }] } };
+    }
+    return base(data);
+  } };
+  const app = await open("../App.tsx", { width: 1440, height: 1000, platform: "macos", host: { handlers } });
+  await app.press("Settings");
+  await app.press("nav-settings-page-models");
+  await app.press("add-model");
+  await app.type("model-name", "Lab");
+  await app.type("model-base-url", "https://lab.example/v1");
+  await app.type("model-api-key", "fixture-only");
+  await app.press("save-model");
+  expect(writes).toHaveLength(0);
+  await app.press("settings-model-select");
+  await app.press("model-discovery-option-alpha");
+  await app.press("model-discovery-option-beta");
+  await app.press("model-discovery-confirm");
+  await app.waitFor("text:Connection is temporarily offline");
+  await app.press("model-discovery-confirm");
+  await app.waitFor("model-editor-modal", { state: "gone" });
+  await app.waitFor("model-actions-beta");
+  expect(writes).toHaveLength(2);
+  expect(writes[1]).toEqual(writes[0]);
+  expect(writes[1]).toMatchObject({
+    kind: "create",
+    connection: { name: "Lab", baseUrl: "https://lab.example/v1", apiKey: "fixture-only" },
+    models: [{ modelName: "alpha" }, { modelName: "beta" }],
+  });
+});

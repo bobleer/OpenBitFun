@@ -1,5 +1,5 @@
-// The AI model list. Reads come from `ai.models`; every write is one typed intent
-// (`ai_model_upsert`, `ai_model_delete`) the host applies to the list it stores
+// AI provider groups and their model records. Every write is a typed intent
+// the selected device applies to the configuration it stores
 // right now: it mints ids, clamps the output limit, derives the stored request
 // URL, fills capability defaults and repairs default slots, then answers with
 // the stored list. This surface only parses the form text and renders.
@@ -8,7 +8,7 @@ import { signal } from "nsh";
 import { getConfig, getModelCatalog, setConfig } from "./api";
 import { invokeCommand, type InvokeCommandOptions } from "./bridge";
 import { tr } from "./i18n";
-import { errorText, invokeSettingsMutation } from "./settingsMutations";
+import { errorText, invokeSettingsMutation, isMissingCommand } from "./settingsMutations";
 import { deviceContext, runStep } from "./state";
 
 /** The persisted shape `AIModelConfig` stores; fields this surface does not edit are kept. */
@@ -30,6 +30,21 @@ export interface StoredModel {
   recommended_for?: string[];
   [key: string]: unknown;
 }
+
+export interface StoredProviderGroup {
+  sourceId: string;
+  name: string;
+  modelIds: string[];
+  enabledCount: number;
+}
+interface ModelSettingsView {
+  models: StoredModel[];
+  providers: StoredProviderGroup[];
+}
+export const storedProviderGroups = signal<StoredProviderGroup[] | null>(null);
+export const revealModelProvider = signal<string | null>(null);
+export const modelEditorSaving = signal(false);
+export const modelEditorError = signal("");
 
 export const storedModels = signal<StoredModel[]>([]);
 export const modelSettingsLoaded = signal(false);
@@ -98,7 +113,8 @@ export async function refreshModelLabels(): Promise<void> {
   }
 }
 
-function setStoredModels(list: StoredModel[]): void {
+function setStoredModels(list: StoredModel[], providers?: StoredProviderGroup[]): void {
+  if (providers) storedProviderGroups.set(providers);
   modelListTicket += 1;
   storedModels.set(list);
   void refreshModelLabels();
@@ -136,6 +152,10 @@ export function modelOptionText(model: StoredModel): string {
 export interface ModelDraft {
   /** The stored entry this form edits; absent while adding a new one. */
   editingId?: string;
+  action?: "create" | "update" | "addModels" | "editModel";
+  sourceId?: string;
+  device?: string;
+
   name: string;
   provider: string;
   modelName: string;
@@ -191,6 +211,8 @@ const EMPTY_DRAFT: ModelDraft = {
   skipSslVerify: false,
 };
 
+// Compare edits to what the user opened. A background refresh may have rotated the key.
+let initialDraft: ModelDraft | undefined;
 export const modelDraft = signal<ModelDraft>({ ...EMPTY_DRAFT });
 
 export const modelFormOpen = signal(false);
@@ -316,6 +338,7 @@ export function chooseCatalogProvider(id: string): void {
   if (endpoint) {
     modelDraft.update(current => ({
       ...current,
+      ...(current.action === "create" ? { name: provider.name } : {}),
       provider: endpoint.format,
       baseUrl: endpoint.baseUrl,
     }));
@@ -332,13 +355,24 @@ export async function loadModels(): Promise<void> {
     modelSettingsLoaded.set(false);
     modelSettingsNotice.set("");
     storedModels.set([]);
+    storedProviderGroups.set(null);
+    closeModelForm();
     modelLabels.set({});
   }
   await runStep(async () => {
     try {
-      const list = await getConfig("ai.models", false, { target: device || undefined });
-      if (!current()) return;
-      setStoredModels(normalizeModels(list));
+      const route = { target: device || undefined };
+      try {
+        const view = await invokeCommand<ModelSettingsView>("get_ai_model_settings", {}, route);
+        if (!current()) return;
+        setStoredModels(view.models, view.providers);
+      } catch (error) {
+        if (!isMissingCommand(error, "get_ai_model_settings")) throw error;
+        const list = await getConfig("ai.models", false, route);
+        if (!current()) return;
+        storedProviderGroups.set(null);
+        setStoredModels(normalizeModels(list));
+      }
       modelSettingsLoaded.set(true);
     } catch (error) {
       if (!current()) return;
@@ -376,12 +410,14 @@ export interface ModelUpsertResult {
   models: StoredModel[];
   ids: string[];
   clampedIds: string[];
+  providers?: StoredProviderGroup[];
 }
 
 async function saveModelIntents(models: ModelUpsert[], route?: InvokeCommandOptions): Promise<ModelUpsertResult> {
-  const reply = await invokeSettingsMutation<{ models?: unknown; ids?: unknown; clampedIds?: unknown }>("ai_model_upsert", { models }, route);
+  const reply = await invokeSettingsMutation<{ models?: unknown; ids?: unknown; clampedIds?: unknown; providers?: StoredProviderGroup[] }>("ai_model_upsert", { models }, route);
   return {
     models: normalizeModels(reply?.models),
+    providers: reply?.providers,
     ids: Array.isArray(reply?.ids) ? reply.ids.map(String) : [],
     clampedIds: Array.isArray(reply?.clampedIds) ? reply.clampedIds.map(String) : [],
   };
@@ -392,7 +428,7 @@ export async function saveModelContextWindow(deviceId: string, id: string, conte
   const result = await saveModelIntents([{ id, contextWindow }], { target: deviceId || undefined });
   const saved = result.models.find(model => model.id === id)?.context_window;
   if (typeof saved !== "number" || saved <= 0) throw new Error(tr("sessions.modelContextSaveFailed"));
-  if (deviceId === deviceContext()) setStoredModels(result.models);
+  if (deviceId === deviceContext()) setStoredModels(result.models, result.providers);
   return { contextWindow: saved, outputClamped: result.clampedIds.includes(id) };
 }
 
@@ -406,7 +442,7 @@ export async function upsertModels(models: ModelUpsert[], done: (result: ModelUp
   try {
     const result = await saveModelIntents(models, { target: device || undefined });
     if (device !== deviceContext()) return null;
-    setStoredModels(result.models);
+    setStoredModels(result.models, result.providers);
     const clamped = result.clampedIds.length > 0 ? ` ${tr("settings.models.outputClamped")}` : "";
     modelSettingsNotice.set(`${done(result)}${clamped}`);
     return result;
@@ -483,8 +519,11 @@ export function updateDraft(patch: Partial<ModelDraft>): void {
 export function openModelForm(
   initial?: Partial<Pick<ModelDraft, "provider" | "baseUrl">>,
 ): void {
+  initialDraft = undefined;
+  modelEditorError.set("");
   modelDraft.set({
     ...EMPTY_DRAFT,
+    ...(storedProviderGroups() ? { action: "create" as const, device: deviceContext() } : {}),
     ...(initial?.provider ? { provider: normalizeModelFormat(initial.provider) } : {}),
     ...(initial?.baseUrl ? { baseUrl: initial.baseUrl } : {}),
   });
@@ -496,55 +535,138 @@ export function openModelForm(
 }
 
 /**
- * Opens the same form prefilled from a stored entry, as the desktop's editor
- * does; saving patches that entry through `patchModel` instead of appending.
+ * Open the fields owned by the provider or model, seeding connection tests from the saved entry.
  */
-export function openModelEditor(id: string): void {
+export function openModelEditor(id: string, action: "editModel" | "update" | "addModels" = "editModel", providerLabel?: string): void {
   const model = storedModels().find(entry => entry.id === id);
   if (!model) {
     modelSettingsNotice.set(`${id} is not in the stored list; reload`);
     return;
   }
   modelSettingsNotice.set("");
+  const scoped = storedProviderGroups() !== null;
+  const adding = scoped && action === "addModels";
+  modelEditorError.set("");
   modelDraft.set({
-    editingId: id,
-    name: String(model.name ?? ""),
+    ...(scoped ? { action, sourceId: id, device: deviceContext() } : {}),
+    editingId: adding || action === "update" ? undefined : id,
+    name: providerLabel ?? String(model.name ?? ""),
     provider: normalizeModelFormat(model.provider),
-    modelName: String(model.model_name ?? ""),
+    modelName: adding ? "" : String(model.model_name ?? ""),
     baseUrl: String(model.base_url ?? ""),
     apiKey: String(model.api_key ?? ""),
-    contextWindow: model.context_window ? String(model.context_window) : "",
-    maxTokens: model.max_tokens ? String(model.max_tokens) : "",
-    category: MODEL_CATEGORIES.includes(model.category as (typeof MODEL_CATEGORIES)[number])
+    contextWindow: !adding && model.context_window ? String(model.context_window) : "",
+    maxTokens: !adding && model.max_tokens ? String(model.max_tokens) : "",
+    category: !adding && MODEL_CATEGORIES.includes(model.category as (typeof MODEL_CATEGORIES)[number])
       ? model.category
       : "general_chat",
     customHeaders: headerLines(model.custom_headers),
     customHeadersMode: model.custom_headers_mode === "replace" ? "replace" : "merge",
     skipSslVerify: model.skip_ssl_verify === true,
   });
+  initialDraft = modelDraft();
   modelFormOpen.set(true);
 }
 
 export function closeModelForm(): void {
+  initialDraft = undefined;
+  modelEditorError.set("");
   modelFormOpen.set(false);
   modelDraft.set({ ...EMPTY_DRAFT });
   modelCatalogProvider.set(null);
   modelCatalogQuery.set("");
 }
 
+export type ProviderModelInput = Pick<ModelUpsert, "modelName" | "contextWindow" | "maxTokens" | "category" | "capabilities">;
+
+function connectionPatch(draft: ModelDraft, headers: Record<string, string>): Omit<ModelUpsert, "id"> {
+  const source = draft.action === "update" ? initialDraft : undefined;
+  const patch: ModelUpsert = {};
+  if (!source || draft.name !== source.name) patch.name = draft.name.trim();
+  if (!source || draft.provider !== source.provider) patch.provider = draft.provider;
+  if (!source || draft.baseUrl !== source.baseUrl) patch.baseUrl = draft.baseUrl.trim();
+  if (!source || draft.apiKey !== source.apiKey) patch.apiKey = draft.apiKey.trim();
+  if (!source || draft.customHeaders !== source.customHeaders) {
+    patch.customHeaders = Object.keys(headers).length ? headers : null;
+  }
+  if (!source || patch.customHeaders !== undefined || draft.customHeadersMode !== source.customHeadersMode) {
+    patch.customHeadersMode = Object.keys(headers).length ? draft.customHeadersMode : null;
+  }
+  if (!source || draft.skipSslVerify !== source.skipSslVerify) patch.skipSslVerify = draft.skipSslVerify;
+  return patch;
+}
+
+export async function saveProviderModels(draft: ModelDraft, models: ProviderModelInput[]): Promise<boolean> {
+  if (modelEditorSaving() || draft.device !== deviceContext()) return false;
+  let request: Record<string, unknown>;
+  if (draft.action === "addModels") {
+    request = { kind: "addModels", sourceId: draft.sourceId, models };
+  } else {
+    const headers = parseHeaderLines(draft.customHeaders);
+    if (typeof headers === "string") {
+      modelEditorError.set(tr("settings.models.invalidHeader", { header: headers }));
+      return false;
+    }
+    const connection = connectionPatch(draft, headers);
+    request = draft.action === "create" ? { kind: "create", connection, models }
+      : { kind: "update", sourceId: draft.sourceId, connection };
+  }
+  modelEditorSaving.set(true);
+  modelEditorError.set("");
+  try {
+    const view = await invokeSettingsMutation<ModelSettingsView & { ids: string[]; clampedIds?: string[] }>("update_ai_model_provider", request, { target: draft.device || undefined });
+    if (draft.device !== deviceContext()) return false;
+    setStoredModels(view.models, view.providers);
+    if (view.clampedIds?.length) modelSettingsNotice.set(tr("settings.models.outputClamped"));
+    if (draft.action !== "update") {
+      const sourceId = draft.sourceId ?? view.ids[0];
+      if (sourceId) revealModelProvider.set(sourceId);
+    }
+    return true;
+  } catch (error) {
+    if (draft.device === deviceContext()) modelEditorError.set(errorText(error));
+    return false;
+  } finally {
+    modelEditorSaving.set(false);
+  }
+}
+
 /**
- * Saves the form as one `ai_model_upsert` intent: a new model when the form adds
- * one, the edited entry otherwise. The form only parses its text; the host
+ * Submit a provider change or an individual model patch. The form parses text; the host
  * validates the fields, normalizes the format, derives the request URL, keeps
  * the stored capabilities unless the category changed, and clamps the output
  * limit to what the context window allows.
  */
 export async function saveModelDraft(): Promise<void> {
   const draft = modelDraft();
+  if (draft.action && (draft.device !== deviceContext() || modelEditorSaving())) return;
+  if (draft.action === "update") {
+    if (await saveProviderModels(draft, [])) closeModelForm();
+    return;
+  }
   const contextWindow = positiveInteger(draft.contextWindow);
   const maxTokens = positiveInteger(draft.maxTokens);
   if (contextWindow === null || maxTokens === null) {
-    modelSettingsNotice.set("A limit is a positive whole number of tokens, or empty");
+    if (draft.action) modelEditorError.set(tr("settings.models.invalidLimit"));
+    else modelSettingsNotice.set("A limit is a positive whole number of tokens, or empty");
+    return;
+  }
+  if (draft.action) {
+    const model = { modelName: draft.modelName.trim(), category: draft.category, contextWindow, maxTokens };
+    if (draft.action === "editModel") {
+      modelEditorSaving.set(true);
+      try {
+        const patch: ModelUpsert = { id: draft.editingId };
+        if (draft.modelName !== initialDraft?.modelName) patch.modelName = model.modelName;
+        if (draft.category !== initialDraft?.category) patch.category = draft.category;
+        if (draft.contextWindow !== initialDraft?.contextWindow) patch.contextWindow = contextWindow ?? null;
+        if (draft.maxTokens !== initialDraft?.maxTokens) patch.maxTokens = maxTokens ?? null;
+        if (await upsertModels([patch], () => "")) closeModelForm();
+        else if (draft.device === deviceContext()) modelEditorError.set(modelSettingsNotice());
+      } finally {
+        modelEditorSaving.set(false);
+      }
+    } else if (await saveProviderModels(draft, [model])) closeModelForm();
     return;
   }
   const headers = parseHeaderLines(draft.customHeaders);
@@ -593,9 +715,9 @@ export async function deleteModel(id: string): Promise<void> {
   await runStep(async () => {
     try {
       const target = storedModels().find(entry => entry.id === id);
-      const raw = await invokeSettingsMutation<{ models?: unknown; defaultModels?: unknown }>("ai_model_delete", { id }, { target: device || undefined });
+      const raw = await invokeSettingsMutation<{ models?: unknown; defaultModels?: unknown; providers?: StoredProviderGroup[] }>("ai_model_delete", { id }, { target: device || undefined });
       if (device !== deviceContext()) return;
-      setStoredModels(normalizeModels(raw?.models));
+      setStoredModels(normalizeModels(raw?.models), raw.providers);
       if (raw && raw.defaultModels !== undefined) defaultModels.set(readDefaultModels(raw.defaultModels));
       modelSettingsNotice.set(`Removed ${target?.name ?? id}`);
     } catch (error) {

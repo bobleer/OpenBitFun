@@ -228,6 +228,7 @@ pub const NATIVE_COMMANDS: &[(&str, NativeCommandSupport)] = &[
     ("get_agent_profile_config", NativeCommandSupport::Native),
     ("get_agent_profile_configs", NativeCommandSupport::Native),
     ("get_ai_model_catalog", NativeCommandSupport::Native),
+    ("get_ai_model_settings", NativeCommandSupport::Native),
     ("get_all_modified_files", NativeCommandSupport::Native),
     ("get_all_tools_info", NativeCommandSupport::Native),
     ("get_app_state", NativeCommandSupport::Native),
@@ -739,6 +740,7 @@ pub const NATIVE_COMMANDS: &[(&str, NativeCommandSupport)] = &[
     ("ui_bundle_manifest", NativeCommandSupport::Native),
     ("unarchive_session", NativeCommandSupport::Native),
     ("update_active_turn_permission_mode", NativeCommandSupport::Native),
+    ("update_ai_model_provider", NativeCommandSupport::Native),
     ("update_app_status", NativeCommandSupport::Native),
     ("update_cron_job", NativeCommandSupport::Native),
     ("update_custom_agent", NativeCommandSupport::Native),
@@ -985,6 +987,7 @@ pub(super) fn dispatch<'a>(
         "get_agent_profile_config" => command_get_agent_profile_config(host, args),
         "get_agent_profile_configs" => command_get_agent_profile_configs(host, args),
         "get_ai_model_catalog" => command_get_ai_model_catalog(host, args),
+        "get_ai_model_settings" => command_get_ai_model_settings(host, args),
         "get_all_modified_files" => command_get_all_modified_files(host, args),
         "get_all_tools_info" => command_get_all_tools_info(host, args),
         "get_app_state" => command_get_app_state(host, args),
@@ -1496,6 +1499,7 @@ pub(super) fn dispatch<'a>(
         "ui_bundle_manifest" => command_ui_bundle_manifest(host, args),
         "unarchive_session" => command_unarchive_session(host, args),
         "update_active_turn_permission_mode" => command_update_active_turn_permission_mode(host, args),
+        "update_ai_model_provider" => command_update_ai_model_provider(host, args),
         "update_app_status" => command_update_app_status(host, args),
         "update_cron_job" => command_update_cron_job(host, args),
         "update_custom_agent" => command_update_custom_agent(host, args),
@@ -3575,6 +3579,17 @@ fn command_get_agent_profile_configs(host: &Arc<NativeHost>, args: Value) -> Dis
 fn command_get_ai_model_catalog(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
     Box::pin(async move {
         let result = crate::get_ai_model_catalog().await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
+fn command_get_ai_model_settings(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::api::settings_mutation_api::get_ai_model_settings(
+            host.command_state("get_ai_model_settings")?,
+            arg(&args, "request", "get_ai_model_settings")?,
+        ).await;
         CommandResponse(result).finish()
     })
 }
@@ -8919,6 +8934,17 @@ fn command_update_active_turn_permission_mode(host: &Arc<NativeHost>, args: Valu
             host.command_state("update_active_turn_permission_mode")?,
             host.command_state("update_active_turn_permission_mode")?,
             arg(&args, "request", "update_active_turn_permission_mode")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
+fn command_update_ai_model_provider(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::api::settings_mutation_api::update_ai_model_provider(
+            HostHandle::new(Arc::clone(host)),
+            arg(&args, "request", "update_ai_model_provider")?,
         ).await;
         CommandResponse(result).finish()
     })

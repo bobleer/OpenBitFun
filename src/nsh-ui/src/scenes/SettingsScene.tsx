@@ -334,6 +334,11 @@ import {
   modelCatalogQuery,
   modelDraft,
   modelFormOpen,
+  modelEditorSaving,
+  modelEditorError,
+  revealModelProvider,
+  storedProviderGroups,
+  type StoredModel,
   modelLimitsDraft,
   modelSettingsLoaded,
   modelSettingsNotice,
@@ -5084,7 +5089,7 @@ function TaskModelsSection() {
   );
 }
 
-function ModelRow(props: { model: () => ReturnType<typeof storedModels>[number]; index: () => number }) {
+function ModelRow(props: { providerLabel?: string; lastInProvider?: boolean; model: () => ReturnType<typeof storedModels>[number]; index: () => number }) {
   const compact = ConfigFormCompactContext();
   const compactMeta = (): string => {
     const m = props.model();
@@ -5145,7 +5150,7 @@ function ModelRow(props: { model: () => ReturnType<typeof storedModels>[number];
             >
               {modelOptionLabel(props.model())}
             </Text>
-            <If when={modelOptionDetail(props.model())}>
+            <If when={modelOptionDetail(props.model()) && modelOptionDetail(props.model()) !== props.providerLabel}>
               <Text style={textStyle("caption")}>
                 {modelOptionDetail(props.model())}
               </Text>
@@ -5210,7 +5215,7 @@ function ModelRow(props: { model: () => ReturnType<typeof storedModels>[number];
               onSelect: () => {
                 rowMenuId.set(null);
                 resetRemoteDiscovery();
-                openModelEditor(props.model().id);
+                openModelEditor(props.model().id, "editModel", props.providerLabel);
               },
             },
             {
@@ -5226,6 +5231,7 @@ function ModelRow(props: { model: () => ReturnType<typeof storedModels>[number];
             {
               id: "remove",
               label: tr("settings.models.removeModel"),
+              hint: props.lastInProvider ? tr("settings.models.lastModelHint") : undefined,
               icon: "trash",
               danger: true,
               confirmDelete: true,
@@ -5902,6 +5908,8 @@ interface ModelProviderGroup {
   host: string;
   format: string;
   baseUrl: string;
+  sourceId?: string;
+  total?: number;
   models: ReturnType<typeof storedModels>;
   enabledCount: number;
   hasPrimary: boolean;
@@ -5947,7 +5955,7 @@ function providerLabelFor(format: string, host: string): string {
     const known = KNOWN_PROVIDER_HOST_LABELS[host];
     if (known) return known;
     if (host.startsWith("localhost") || host.startsWith("127.0.0.1")) return `Local (${host})`;
-    const catalogMatch = catalogProviders().find(provider =>
+    const catalogMatch = modelCatalog().find(provider =>
       provider.endpoints.some(ep => endpointHostOf(ep.baseUrl) === host),
     );
     if (catalogMatch?.name) return catalogMatch.name;
@@ -5989,28 +5997,48 @@ function groupModelsByProvider(
     if (model.enabled !== false) group.enabledCount += 1;
     if (primaryId && model.id === primaryId) group.hasPrimary = true;
   }
-  return order
-    .map(key => byKey.get(key)!)
-    .sort((a, b) => {
-      if (a.hasPrimary !== b.hasPrimary) return a.hasPrimary ? -1 : 1;
-      if ((a.enabledCount > 0) !== (b.enabledCount > 0)) return a.enabledCount > 0 ? -1 : 1;
-      return 0;
-    });
+  return order.map(key => byKey.get(key)!).sort(compareProviderGroups);
+}
+
+function compareProviderGroups(a: ModelProviderGroup, b: ModelProviderGroup): number {
+  if (a.hasPrimary !== b.hasPrimary) return a.hasPrimary ? -1 : 1;
+  return Number(b.enabledCount > 0) - Number(a.enabledCount > 0);
 }
 
 function ModelSection() {
   void loadModels();
+  const firstModelStep = signal(false);
+  effect(() => {
+    if (!modelFormOpen()) {
+      firstModelStep.set(false);
+      closeDiscoveryPicker();
+      resetRemoteDiscovery();
+    }
+  });
+  effect(() => {
+    const id = revealModelProvider();
+    if (id) {
+      providerGroupExpanded.update(previous => ({ ...previous, [id]: true }));
+      revealModelProvider.set(null);
+    }
+  });
   // Each time the form opens, the folded part starts open only when the entry uses it.
   effect(() => {
     if (!modelFormOpen()) return;
     untracked(() => {
       const draft = modelDraft();
-      modelAdvancedOpen.set(draft.customHeaders.trim() !== "" || draft.skipSslVerify);
+      modelAdvancedOpen.set(!draft.action && (draft.customHeaders.trim() !== "" || draft.skipSslVerify));
     });
   });
   const limitsModalOpen = usePresenceFlag(() => modelLimitsDraft() !== null);
   const limitsTargetModel = () =>
     storedModels().find(model => model.id === modelLimitsDraft()?.id) ?? null;
+  const configuredModelNames = computed(() => {
+    const draft = modelDraft();
+    const group = draft.action === "addModels" && storedProviderGroups()?.find(item => item.sourceId === draft.sourceId);
+    const members = new Set(group ? group.modelIds : []);
+    return new Set(storedModels().filter(model => members.has(model.id)).map(model => model.model_name));
+  });
   const discoveredMatches = () => {
     const query = discoverySearchQuery().trim().toLowerCase();
     const all = mergedDiscoveredOptions(modelDraft());
@@ -6032,7 +6060,8 @@ function ModelSection() {
       urlPreview.set("");
       return;
     }
-    const { baseUrl, provider, modelName } = modelDraft();
+    const { baseUrl, provider, modelName, action } = modelDraft();
+    if (action === "addModels" || action === "editModel") return;
     const next = previewRequestUrl(baseUrl, provider, modelName);
     // Keep the line visible until the host settles the current input.
     if (next !== undefined) urlPreview.set(next);
@@ -6041,6 +6070,50 @@ function ModelSection() {
   const previewTypography = designTokens.typography.caption;
   const testStatus = () => draftTestOutcome();
 
+  const providerUI = () => storedProviderGroups() !== null;
+  const action = () => modelDraft().action;
+  const newConnection = () => action() === "create" && !firstModelStep();
+  const connectionFields = () => !action() || newConnection() || action() === "update";
+  const modelFields = () => action() !== "update" && !newConnection();
+  const adding = () => action() === "create" || action() === "addModels";
+  const canSubmit = () => !modelEditorSaving() && (!action() || (
+    (!modelFields() || Boolean(modelDraft().modelName.trim())) &&
+    (!connectionFields() || Boolean(modelDraft().name.trim() && modelDraft().baseUrl.trim()))
+  ));
+  const submit = () => {
+    if (!canSubmit()) return;
+    if (newConnection()) {
+      firstModelStep.set(true);
+      modelAdvancedOpen.set(false);
+      modelEditorError.set("");
+    } else void saveModelDraft();
+  };
+  const submitLabel = () => {
+    if (newConnection()) return tr("settings.models.nextModel");
+    if (action() === "create") return tr("settings.models.addProvider");
+    if (action() === "update" || modelDraft().editingId) return tr("common.save");
+    return tr("settings.models.addModel");
+  };
+  const closeEditor = () => { if (!modelEditorSaving()) { resetRemoteDiscovery(); closeDiscoveryPicker(); closeModelForm(); } };
+  const editorTitle = () => {
+    const draft = modelDraft();
+    if (newConnection()) return tr("settings.models.addProvider");
+    if (draft.action === "update") return tr("settings.models.providerSettings");
+    if (adding()) return tr("settings.models.addInProvider", { provider: draft.name });
+    if (draft.action === "editModel") return tr("settings.models.editModalTitle", { name: storedModels().find(m => m.id === draft.editingId)?.model_name ?? "" });
+    return draft.editingId ? tr("settings.models.editModalTitle", { name: draft.name || draft.modelName }) : tr("settings.models.addModalTitle");
+  };
+  const editorSubtitle = () => {
+    const draft = modelDraft();
+    if (newConnection()) return tr("settings.models.firstModelHint");
+    if (draft.action === "update") return tr("settings.models.sharedConnectionHint");
+    if (draft.action) {
+      const pieces = [endpointHostOf(draft.baseUrl), FORMAT_DISPLAY_LABELS[draft.provider] ?? draft.provider];
+      if (draft.action === "editModel") pieces.unshift(draft.name);
+      return pieces.filter(Boolean).join(" · ");
+    }
+    return tr(draft.editingId ? "settings.models.editModalSubtitle" : "settings.models.addModalSubtitle");
+  };
   const filteredModels = () => {
     const query = modelSearchQuery().trim().toLowerCase();
     const status = modelStatusFilter();
@@ -6052,6 +6125,7 @@ function ModelSection() {
       const label = modelOptionLabel(model).toLowerCase();
       return (
         label.includes(query) ||
+        model.id.toLowerCase().includes(query) ||
         (model.name ?? "").toLowerCase().includes(query) ||
         (model.model_name ?? "").toLowerCase().includes(query) ||
         format.includes(query) ||
@@ -6061,7 +6135,31 @@ function ModelSection() {
     });
   };
 
-  const groups = () => groupModelsByProvider(filteredModels(), defaultModels().primary);
+  const groups = computed((): ModelProviderGroup[] => {
+    const providers = storedProviderGroups();
+    if (!providers) return groupModelsByProvider(filteredModels(), defaultModels().primary);
+    const byId = new Map(storedModels().map(model => [model.id, model]));
+    const query = modelSearchQuery().trim().toLowerCase();
+    const visible: ModelProviderGroup[] = [];
+    for (const provider of providers) {
+      const source = byId.get(provider.sourceId);
+      if (!source) continue;
+      const host = endpointHostOf(source.base_url);
+      const format = normalizeModelFormat(source.provider);
+      const label = provider.name || providerLabelFor(format, host);
+      const showGroup = [label, host, format].some(value => value.toLowerCase().includes(query));
+      const models = provider.modelIds.map(id => byId.get(id)).filter((model): model is StoredModel =>
+        Boolean(model && (modelStatusFilter() !== "enabled" || model.enabled !== false) &&
+          (showGroup || [model.id, model.model_name, modelOptionLabel(model)].some(value => value.toLowerCase().includes(query)))),
+      );
+      if (models.length) visible.push({
+        key: provider.sourceId, sourceId: provider.sourceId, label, host, format, baseUrl: source.base_url,
+        models, enabledCount: provider.enabledCount, total: provider.modelIds.length,
+        hasPrimary: provider.modelIds.includes(defaultModels().primary ?? ""),
+      });
+    }
+    return visible.sort(compareProviderGroups);
+  });
   const hasActiveSearch = () => modelSearchQuery().trim().length > 0;
 
   const isGroupExpanded = (key: string): boolean => hasActiveSearch() || providerGroupExpanded()[key] === true;
@@ -6084,7 +6182,7 @@ function ModelSection() {
     <SettingsSection
       flush={true}
       title={tr("settings.models.title")}
-      subtitle={tr("settings.models.subtitle")}
+      subtitle={tr(providerUI() ? "settings.models.providersSubtitle" : "settings.models.subtitle")}
       notice={modelSettingsNotice()}
       onDismissNotice={() => modelSettingsNotice.set("")}
       extra={
@@ -6098,10 +6196,11 @@ function ModelSection() {
             </Text>
           </If>
           <Button
-            label={tr("settings.models.addModel")}
+            label={tr(providerUI() ? "settings.models.addProvider" : "settings.models.addModel")}
             leadingIcon="plus"
             variant="primary"
             size="sm"
+            disabled={!modelSettingsLoaded()}
             accessibilityLabel="add-model"
             onPress={() => {
               resetRemoteDiscovery();
@@ -6128,7 +6227,7 @@ function ModelSection() {
             }}
           >
             <Icon name="cpu" size={16} color={palette().textMuted} />
-            <Text style={textStyle("caption")}>{tr("settings.models.empty")}</Text>
+            <Text style={textStyle("caption")}>{tr(providerUI() ? "settings.models.providersEmpty" : "settings.models.empty")}</Text>
           </View>
         </If>
 
@@ -6182,6 +6281,12 @@ function ModelSection() {
         <Each of={groups()} key={group => group.key}>
           {(group, groupIndex) => {
             const expanded = () => isGroupExpanded(group().key);
+            const openGroupEditor = (action: "update" | "addModels") => {
+              const { sourceId, label, format, baseUrl } = group();
+              resetRemoteDiscovery();
+              if (sourceId) openModelEditor(sourceId, action, label);
+              else openModelForm({ provider: format, baseUrl });
+            };
             return (
               <View style={{ position: "relative" }}>
                 <If when={groupIndex() !== 0}>
@@ -6234,7 +6339,7 @@ function ModelSection() {
                     >
                       {group().label}
                     </Text>
-                    <If when={Boolean(group().host) && group().host !== group().label}>
+                    <If when={Boolean(group().host) && (Boolean(group().sourceId) || group().host !== group().label)}>
                       <Text
                         style={{
                           ...textStyle("caption", { color: palette().textMuted }),
@@ -6244,32 +6349,32 @@ function ModelSection() {
                           textOverflow: "ellipsis",
                         }}
                       >
-                        {group().host}
+                        {group().sourceId ? [group().host !== group().label ? group().host : "", FORMAT_DISPLAY_LABELS[group().format] ?? group().format].filter(Boolean).join(" · ") : group().host}
                       </Text>
                     </If>
                   </View>
                   <Text style={textStyle("caption", { color: palette().textMuted, tabular: true })}>
-                    {`${group().enabledCount}/${group().models.length}`}
+                    {`${group().enabledCount}/${group().total ?? group().models.length}`}
                   </Text>
-                  <IconButton
-                    icon="plus"
-                    size="xs"
-                    tooltip={tr("settings.models.addInProvider", { provider: group().label })}
-                    accessibilityLabel={`provider-add-model-${group().key}`}
-                    onPress={() => {
-                      resetRemoteDiscovery();
-                      openModelForm({
-                        provider: group().format,
-                        baseUrl: group().baseUrl,
-                      });
-                    }}
-                  />
+                  <If when={group().sourceId}>
+                    <Button label={tr("settings.models.providerSettings")} variant="ghost" size="xs"
+                      accessibilityLabel={`provider-settings-${group().key}`}
+                      onPress={() => openGroupEditor("update")} />
+                  </If>
+                  <If when={group().sourceId && !settingsCompact()} else={
+                    <IconButton icon="plus" size="sm" tooltip={tr("settings.models.addInProvider", { provider: group().label })}
+                      accessibilityLabel={`provider-add-model-${group().key}`} onPress={() => openGroupEditor("addModels")} />
+                  }>
+                    <Button label={tr("settings.models.addModel")} leadingIcon="plus" variant="ghost" size="xs"
+                      tooltip={tr("settings.models.addInProvider", { provider: group().label })}
+                      accessibilityLabel={`provider-add-model-${group().key}`} onPress={() => openGroupEditor("addModels")} />
+                  </If>
                 </View>
                 <If when={expanded()}>
                   <View style={{ position: "relative" }}>
                     <RowSeparator edge="top" />
                     <Each of={group().models} key={model => model.id}>
-                      {(model, index) => <ModelRow model={model} index={index} />}
+                      {(model, index) => <ModelRow model={model} index={index} lastInProvider={group().total === 1} providerLabel={group().sourceId ? group().label : undefined} />}
                     </Each>
                   </View>
                 </If>
@@ -6281,21 +6386,12 @@ function ModelSection() {
         {/* Add Model Modal */}
         <ModalDialog
           open={modelFormOpen()}
-          title={
-            modelDraft().editingId
-              ? tr("settings.models.editModalTitle", { name: modelDraft().name || modelDraft().modelName })
-              : tr("settings.models.addModalTitle")
-          }
-          subtitle={
-            modelDraft().editingId ? tr("settings.models.editModalSubtitle") : tr("settings.models.addModalSubtitle")
-          }
-          size="lg"
-          height={designTokens.metrics.dialog.panelBlockSize}
+          title={editorTitle()}
+          subtitle={editorSubtitle()}
+          size={connectionFields() ? "lg" : "md"}
+          height={!action() || newConnection() ? designTokens.metrics.dialog.panelBlockSize : undefined}
           accessibilityLabel="model-editor-modal"
-          onClose={() => {
-            resetRemoteDiscovery();
-            closeModelForm();
-          }}
+          onClose={closeEditor}
           footer={
             <View
               style={{
@@ -6308,14 +6404,21 @@ function ModelSection() {
               }}
             >
               <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, flex: 1, minWidth: 140 }}>
-                <Button
-                  label={testStatus().status === "testing" ? tr("common.testing") : tr("common.test")}
-                  variant="secondary"
-                  size="md"
-                  loading={testStatus().status === "testing"}
-                  accessibilityLabel="model-draft-test"
-                  onPress={() => void testDraftConnection(modelDraft())}
-                />
+                <If when={action() === "create" && firstModelStep()}>
+                  <Button label={tr("common.back")} variant="ghost" size="md" disabled={modelEditorSaving()}
+                    accessibilityLabel="model-provider-back" onPress={() => { firstModelStep.set(false); modelEditorError.set(""); }} />
+                </If>
+                <If when={modelFields()}>
+                  <Button
+                    label={testStatus().status === "testing" ? tr("common.testing") : tr("common.test")}
+                    variant="secondary"
+                    size="md"
+                    disabled={Boolean(action()) && !modelDraft().modelName.trim()}
+                    loading={testStatus().status === "testing"}
+                    accessibilityLabel="model-draft-test"
+                    onPress={() => void testDraftConnection(modelDraft())}
+                  />
+                </If>
                 <If when={testStatus().status === "success"}>
                   <Text style={textStyle("caption", { color: palette().textSecondary })}>
                     {testStatus().message || tr("common.connected")}
@@ -6333,17 +6436,17 @@ function ModelSection() {
                   variant="ghost"
                   size="md"
                   accessibilityLabel="model-editor-cancel"
-                  onPress={() => {
-                    resetRemoteDiscovery();
-                    closeModelForm();
-                  }}
+                  disabled={modelEditorSaving()}
+                  onPress={closeEditor}
                 />
                 <Button
-                  label={modelDraft().editingId ? tr("common.save") : tr("settings.models.addModel")}
+                  label={submitLabel()}
                   variant="primary"
                   size="md"
                   accessibilityLabel="save-model"
-                  onPress={() => void saveModelDraft()}
+                  disabled={!canSubmit()}
+                  loading={modelEditorSaving()}
+                  onPress={submit}
                 />
               </View>
             </View>
@@ -6353,8 +6456,9 @@ function ModelSection() {
             <If when={testStatus().status === "error" && testStatus().errorDetails ? testStatus().errorDetails! : ""}>
               {err => <FloatingNotice tone="danger" message={localizeHostError(err())} />}
             </If>
+            <If when={modelEditorError()}>{message => <FloatingNotice tone="danger" message={localizeHostError(message())} />}</If>
             {/* Presets: a provider fills the endpoint and protocol; models are typed or discovered remotely. */}
-            <If when={!modelDraft().editingId && modelCatalogLoaded() && modelCatalog().length > 0}>
+            <If when={(!action() || newConnection()) && !modelDraft().editingId && modelCatalogLoaded() && modelCatalog().length > 0}>
               <View style={{ gap: space.sm }}>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }}>
                   <Text style={{ ...textStyle("caption"), flex: 1, minWidth: 200 }}>{tr("settings.models.discoverHint")}</Text>
@@ -6387,103 +6491,118 @@ function ModelSection() {
                 </If>
               </View>
             </If>
-            {/* Protocol stays in view only while nothing chose it yet (no preset, not an edit). */}
-            <If when={!modelProtocolDecided()}>
-              <ModelProtocolField />
+            <If when={action() && connectionFields()}>
+              <ModelFormField label={tr("settings.models.providerName")} value={modelDraft().name}
+                accessibilityLabel="model-name" placeholder={tr("settings.models.providerNamePlaceholder")}
+                onChange={name => updateDraft({ name })} />
             </If>
-            <View style={{ gap: space.xs }}>
-              <ModelFormField
-                label={tr("settings.models.baseUrl")}
-                value={modelDraft().baseUrl}
-                placeholder="https://api.openai.com/v1"
-                monospace
-                accessibilityLabel="model-base-url"
-                onChange={value => {
-                  resetRemoteDiscovery();
-                  updateDraft({ baseUrl: value });
-                }}
-              />
-              {/* Keep the fields below the preview in place while the host resolves it. */}
-              <View style={{ height: previewLines * textLineHeight(previewTypography.size, previewTypography.lineHeight) }}>
-                <If when={urlPreview()}>
-                  {preview => (
-                    <Text
-                      accessibilityLabel="model-request-url-preview"
-                      style={{
-                        ...textStyle("caption", { color: palette().textMuted }),
-                        fontFamily: fontMono(),
-                        minWidth: 0,
-                        numberOfLines: previewLines,
-                        textOverflow: "ellipsis-middle",
-                        userSelect: "text",
-                      }}
-                    >
-                      {tr("settings.models.requestUrl", { url: preview() })}
-                    </Text>
+            <If when={connectionFields()}>
+              {/* Protocol stays in view only while nothing chose it yet (no preset, not an edit). */}
+              <If when={Boolean(action()) || !modelProtocolDecided()}>
+                <ModelProtocolField />
+              </If>
+              <View style={{ gap: space.xs }}>
+                <ModelFormField
+                  label={tr("settings.models.baseUrl")}
+                  value={modelDraft().baseUrl}
+                  placeholder="https://api.openai.com/v1"
+                  monospace
+                  accessibilityLabel="model-base-url"
+                  onChange={value => {
+                    resetRemoteDiscovery();
+                    updateDraft({ baseUrl: value });
+                  }}
+                />
+                {/* Keep the fields below the preview in place while the host resolves it. */}
+                <View style={{ height: previewLines * textLineHeight(previewTypography.size, previewTypography.lineHeight) }}>
+                  <If when={urlPreview()}>
+                    {preview => (
+                      <Text
+                        accessibilityLabel="model-request-url-preview"
+                        style={{
+                          ...textStyle("caption", { color: palette().textMuted }),
+                          fontFamily: fontMono(),
+                          minWidth: 0,
+                          numberOfLines: previewLines,
+                          textOverflow: "ellipsis-middle",
+                          userSelect: "text",
+                        }}
+                      >
+                        {tr("settings.models.requestUrl", { url: preview() })}
+                      </Text>
+                    )}
+                  </If>
+                </View>
+              </View>
+              <If when={!modelDraft().sourceId || ((storedModels().find(m => m.id === modelDraft().sourceId)?.auth as { type?: string } | undefined)?.type ?? "api_key") === "api_key"}>
+                <ModelFormField
+                  label={tr("settings.models.apiKey")}
+                  value={modelDraft().apiKey}
+                  placeholder={tr("settings.models.apiKeyPlaceholder")}
+                  secret
+                  accessibilityLabel="model-api-key"
+                  onChange={value => {
+                    resetRemoteDiscovery();
+                    updateDraft({ apiKey: value });
+                  }}
+                />
+              </If>
+            </If>
+            <If when={modelFields()}>
+              <View style={{ gap: space.xs }}>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "flex-end", gap: space.sm }}>
+                  <View style={{ flex: 1, minWidth: 200 }}>
+                    <ModelFormField
+                      label={tr(action() === "create" ? "settings.models.firstModel" : "settings.models.modelName")}
+                      value={modelDraft().modelName}
+                      placeholder="gpt-4.1-mini"
+                      monospace
+                      accessibilityLabel="model-model-name"
+                      onChange={value => updateDraft({ modelName: value })}
+                    />
+                  </View>
+                  <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 0, gap: space.sm }}>
+                    <If when={!action()}>
+                      <Button
+                        label={
+                          remoteDiscoveryLoading()
+                            ? tr("settings.models.detecting")
+                            : tr("settings.models.detectModels")
+                        }
+                        variant="secondary"
+                        size="md"
+                        loading={remoteDiscoveryLoading()}
+                        disabled={remoteDiscoveryLoading()}
+                        accessibilityLabel="model-detect-btn"
+                        onPress={() => void detectModelsForConfig(modelDraft(), true)}
+                      />
+                    </If>
+                    <If when={!action() || adding()}>
+                      <Button
+                        label={`${tr(action() ? "settings.models.chooseModels" : "settings.models.quickAddModels")}${remoteDiscoveredModels().length > 0 ? ` (${remoteDiscoveredModels().length})` : ""}`}
+                        variant="secondary"
+                        size="md"
+                        accessibilityLabel="settings-model-select"
+                        onPress={() => openDiscoveryPicker(modelDraft())}
+                      />
+                    </If>
+                  </View>
+                </View>
+                <If when={remoteDiscoveryLoading()}>
+                  <Text style={textStyle("caption")}>{tr("settings.models.queryingRemote")}</Text>
+                </If>
+                <If when={!remoteDiscoveryLoading() && remoteDiscoveredModels().length > 0}>
+                  <Text style={textStyle("caption", { color: palette().textSecondary, tabular: true })}>
+                    {tr("settings.models.detectedSummary", { count: remoteDiscoveredModels().length })}
+                  </Text>
+                </If>
+                <If when={remoteDiscoveryError()}>
+                  {err => (
+                    <FloatingNotice tone="danger" message={localizeHostError(err())} />
                   )}
                 </If>
               </View>
-            </View>
-            <ModelFormField
-              label={tr("settings.models.apiKey")}
-              value={modelDraft().apiKey}
-              placeholder={tr("settings.models.apiKeyPlaceholder")}
-              secret
-              accessibilityLabel="model-api-key"
-              onChange={value => {
-                resetRemoteDiscovery();
-                updateDraft({ apiKey: value });
-              }}
-            />
-            <View style={{ gap: space.xs }}>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "flex-end", gap: space.sm }}>
-                <View style={{ flex: 1, minWidth: 200 }}>
-                  <ModelFormField
-                    label={tr("settings.models.modelName")}
-                    value={modelDraft().modelName}
-                    placeholder="gpt-4.1-mini"
-                    monospace
-                    accessibilityLabel="model-model-name"
-                    onChange={value => updateDraft({ modelName: value })}
-                  />
-                </View>
-                <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 0, gap: space.sm }}>
-                  <Button
-                    label={
-                      remoteDiscoveryLoading()
-                        ? tr("settings.models.detecting")
-                        : tr("settings.models.detectModels")
-                    }
-                    variant="secondary"
-                    size="md"
-                    loading={remoteDiscoveryLoading()}
-                    disabled={remoteDiscoveryLoading()}
-                    accessibilityLabel="model-detect-btn"
-                    onPress={() => void detectModelsForConfig(modelDraft(), true)}
-                  />
-                  <Button
-                    label={`${tr("settings.models.quickAddModels")}${remoteDiscoveredModels().length > 0 ? ` (${remoteDiscoveredModels().length})` : ""}`}
-                    variant="secondary"
-                    size="md"
-                    accessibilityLabel="settings-model-select"
-                    onPress={() => openDiscoveryPicker(modelDraft())}
-                  />
-                </View>
-              </View>
-              <If when={remoteDiscoveryLoading()}>
-                <Text style={textStyle("caption")}>{tr("settings.models.queryingRemote")}</Text>
-              </If>
-              <If when={!remoteDiscoveryLoading() && remoteDiscoveredModels().length > 0}>
-                <Text style={textStyle("caption", { color: palette().textSecondary, tabular: true })}>
-                  {tr("settings.models.detectedSummary", { count: remoteDiscoveredModels().length })}
-                </Text>
-              </If>
-              <If when={remoteDiscoveryError()}>
-                {err => (
-                  <FloatingNotice tone="danger" message={localizeHostError(err())} />
-                )}
-              </If>
-            </View>
+            </If>
             {/* Everything set once or rarely: folded, open when the entry already uses it. */}
             <View style={{ position: "relative", gap: space.md }}>
               <RowSeparator edge="top" />
@@ -6515,87 +6634,93 @@ function ModelSection() {
               </View>
               <If when={modelAdvancedOpen()}>
                 <View style={{ gap: space.md }}>
-                  <ModelFormField
-                    label={tr("common.name")}
-                    value={modelDraft().name}
-                    placeholder={modelDraft().modelName.trim() || tr("settings.models.namePlaceholder")}
-                    accessibilityLabel="model-name"
-                    onChange={value => updateDraft({ name: value })}
-                  />
-                  <If when={modelProtocolDecided()}>
-                    <ModelProtocolField />
+                  <If when={!action()}>
+                    <ModelFormField
+                      label={tr("common.name")}
+                      value={modelDraft().name}
+                      placeholder={modelDraft().modelName.trim() || tr("settings.models.namePlaceholder")}
+                      accessibilityLabel="model-name"
+                      onChange={value => updateDraft({ name: value })}
+                    />
+                    <If when={modelProtocolDecided()}>
+                      <ModelProtocolField />
+                    </If>
                   </If>
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.md }}>
-                    <View style={{ flex: 1, minWidth: 160 }}>
-                      <ModelFormField
-                        label={tr("settings.models.contextWindow")}
-                        value={modelDraft().contextWindow}
-                        placeholder="200000"
-                        accessibilityLabel="model-context-window"
-                        onChange={value => updateDraft({ contextWindow: value })}
-                      />
+                  <If when={modelFields()}>
+                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.md }}>
+                      <View style={{ flex: 1, minWidth: 160 }}>
+                        <ModelFormField
+                          label={tr("settings.models.contextWindow")}
+                          value={modelDraft().contextWindow}
+                          placeholder="200000"
+                          accessibilityLabel="model-context-window"
+                          onChange={value => updateDraft({ contextWindow: value })}
+                        />
+                      </View>
+                      <View style={{ flex: 1, minWidth: 160 }}>
+                        <ModelFormField
+                          label={tr("settings.models.maxOutput")}
+                          value={modelDraft().maxTokens}
+                          placeholder="8000"
+                          accessibilityLabel="model-max-output"
+                          onChange={value => updateDraft({ maxTokens: value })}
+                        />
+                      </View>
                     </View>
-                    <View style={{ flex: 1, minWidth: 160 }}>
-                      <ModelFormField
-                        label={tr("settings.models.maxOutput")}
-                        value={modelDraft().maxTokens}
-                        placeholder="8000"
-                        accessibilityLabel="model-max-output"
-                        onChange={value => updateDraft({ maxTokens: value })}
-                      />
+                    <View style={{ gap: space.chip }}>
+                      <Text style={textStyle("label", { color: palette().textSecondary })}>
+                        {tr("settings.models.category")}
+                      </Text>
+                      <Scroll smoothWheel horizontal style={{ maxWidth: "100%" }}>
+                        <SegmentedTabs
+                          size="sm"
+                          value={modelDraft().category}
+                          options={MODEL_CATEGORIES.map(category => ({
+                            value: category,
+                            label: tr(MODEL_CATEGORY_KEYS[category]),
+                            accessibilityLabel: `model-category-${category}`,
+                          }))}
+                          onChange={category => updateDraft({ category })}
+                        />
+                      </Scroll>
                     </View>
-                  </View>
-                  <View style={{ gap: space.chip }}>
-                    <Text style={textStyle("label", { color: palette().textSecondary })}>
-                      {tr("settings.models.category")}
-                    </Text>
-                    <Scroll smoothWheel horizontal style={{ maxWidth: "100%" }}>
+                  </If>
+                  <If when={connectionFields()}>
+                    <InputBox
+                      label={tr("settings.models.customHeaders")}
+                      hint={tr("settings.models.customHeadersHint")}
+                      size="md"
+                      multiline={true}
+                      minHeight={64}
+                      monospace={true}
+                      value={modelDraft().customHeaders}
+                      placeholder="X-Team: research"
+                      accessibilityLabel="model-custom-headers"
+                      onChange={value => updateDraft({ customHeaders: value })}
+                    />
+                    <If when={modelDraft().customHeaders.trim() !== ""}>
                       <SegmentedTabs
                         size="sm"
-                        value={modelDraft().category}
-                        options={MODEL_CATEGORIES.map(category => ({
-                          value: category,
-                          label: tr(MODEL_CATEGORY_KEYS[category]),
-                          accessibilityLabel: `model-category-${category}`,
-                        }))}
-                        onChange={category => updateDraft({ category })}
+                        value={modelDraft().customHeadersMode}
+                        options={[
+                          { value: "merge", label: tr("settings.models.headersMerge"), accessibilityLabel: "model-headers-merge" },
+                          { value: "replace", label: tr("settings.models.headersReplace"), accessibilityLabel: "model-headers-replace" },
+                        ]}
+                        onChange={mode => updateDraft({ customHeadersMode: mode as "merge" | "replace" })}
                       />
-                    </Scroll>
-                  </View>
-                  <InputBox
-                    label={tr("settings.models.customHeaders")}
-                    hint={tr("settings.models.customHeadersHint")}
-                    size="md"
-                    multiline={true}
-                    minHeight={64}
-                    monospace={true}
-                    value={modelDraft().customHeaders}
-                    placeholder="X-Team: research"
-                    accessibilityLabel="model-custom-headers"
-                    onChange={value => updateDraft({ customHeaders: value })}
-                  />
-                  <If when={modelDraft().customHeaders.trim() !== ""}>
-                    <SegmentedTabs
-                      size="sm"
-                      value={modelDraft().customHeadersMode}
-                      options={[
-                        { value: "merge", label: tr("settings.models.headersMerge"), accessibilityLabel: "model-headers-merge" },
-                        { value: "replace", label: tr("settings.models.headersReplace"), accessibilityLabel: "model-headers-replace" },
-                      ]}
-                      onChange={mode => updateDraft({ customHeadersMode: mode as "merge" | "replace" })}
-                    />
-                  </If>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
-                    <View style={{ flex: 1, minWidth: 0, gap: space.hair }}>
-                      <Text style={textStyle("label")}>{tr("settings.models.skipSsl")}</Text>
-                      <Text style={textStyle("caption")}>{tr("settings.models.skipSslHint")}</Text>
+                    </If>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
+                      <View style={{ flex: 1, minWidth: 0, gap: space.hair }}>
+                        <Text style={textStyle("label")}>{tr("settings.models.skipSsl")}</Text>
+                        <Text style={textStyle("caption")}>{tr("settings.models.skipSslHint")}</Text>
+                      </View>
+                      <ToggleSwitch
+                        value={modelDraft().skipSslVerify}
+                        accessibilityLabel="model-skip-ssl"
+                        onChange={next => updateDraft({ skipSslVerify: next })}
+                      />
                     </View>
-                    <ToggleSwitch
-                      value={modelDraft().skipSslVerify}
-                      accessibilityLabel="model-skip-ssl"
-                      onChange={next => updateDraft({ skipSslVerify: next })}
-                    />
-                  </View>
+                  </If>
                 </View>
               </If>
             </View>
@@ -6640,7 +6765,7 @@ function ModelSection() {
                   }
                   variant="primary"
                   size="md"
-                  disabled={selectedDiscoveredIds().length === 0}
+                  disabled={modelEditorSaving() || selectedDiscoveredIds().length === 0}
                   accessibilityLabel="model-discovery-confirm"
                   onPress={() =>
                     void addAllSelectedDiscoveredModels(modelDraft()).then(savedBatch => {
@@ -6688,12 +6813,14 @@ function ModelSection() {
               <View style={{ gap: space.sm }}>
                 <Each of={discoveredMatches()} key={item => item.id}>
                   {item => {
+                    const configured = () => configuredModelNames().has(item().id);
                     const selected = () => isDiscoveredSelected(item().id);
                     return (
                       <View
                         role="button"
                         accessibilityLabel={`model-discovery-option-${item().id}`}
-                        accessibilityState={{ selected: selected() }}
+                        disabled={configured()}
+                        accessibilityState={{ selected: selected(), disabled: configured() }}
                         onPress={() => toggleDiscoveredModel(item().id)}
                         style={{
                           flexDirection: "row",
@@ -6716,7 +6843,7 @@ function ModelSection() {
                         focusVisibleStyle={focusRingStyle()}
                       >
                         <ListRowContent
-                          icon={selected() ? "check" : "plus"}
+                          icon={configured() || selected() ? "check" : "plus"}
                           iconColor={selected() ? palette().textSecondary : palette().textMuted}
                           title={item().label}
                           titleWeight={selected() ? "500" : "400"}
@@ -6724,7 +6851,7 @@ function ModelSection() {
                           trailing={
                             <Badge
                               label={
-                                item().source === "remote"
+                                configured() ? tr("settings.models.alreadyAdded") : item().source === "remote"
                                   ? tr("common.remote")
                                   : tr("settings.models.catalog")
                               }

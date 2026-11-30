@@ -8,6 +8,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 
 use openbitfun_core::agentic::tools::openbitfun_control_config::global_shared_product_control_executor;
+use openbitfun_core::service::config::settings_mutations::model_providers::{self, ProviderChange};
 use openbitfun_core::service::config::settings_mutations::{
     self, AiModelUpsertRequest, ApprovalSettingsRequest, PermissionRuleInput,
     PermissionRuleUpsertRequest, SuperagentSettingsRequest, WebSearchProviderRequest,
@@ -36,6 +37,29 @@ fn mint_model_id() -> String {
     format!("model_{}", &id[..12])
 }
 
+pub(crate) async fn get_ai_model_settings() -> Result<Value, String> {
+    let models = openbitfun_core::service::config::get_global_config_service()
+        .await
+        .map_err(|e| e.to_string())?
+        .get_config::<Value>(Some("ai.models"))
+        .await
+        .map_err(|e| e.to_string())?;
+    model_providers::settings_view(&models)
+}
+
+pub(crate) async fn update_ai_model_provider(args: &Value) -> Result<Value, String> {
+    let request: ProviderChange = parse(args)?;
+    let mut written = None;
+    let models = mutate("ai.models", |current| {
+        let outcome = model_providers::update_provider(current, &request, &mut mint_model_id)?;
+        written = Some((outcome.ids, outcome.clamped_ids));
+        Ok(outcome.models)
+    })
+    .await?;
+    let (ids, clamped_ids) = written.unwrap_or_default();
+    model_providers::saved_view(&models, ids, clamped_ids)
+}
+
 pub(crate) async fn ai_model_upsert(args: &Value) -> Result<Value, String> {
     #[derive(serde::Deserialize)]
     struct Request {
@@ -51,7 +75,7 @@ pub(crate) async fn ai_model_upsert(args: &Value) -> Result<Value, String> {
     })
     .await?;
     let (ids, clamped_ids) = written.unwrap_or_default();
-    Ok(json!({ "models": models, "ids": ids, "clampedIds": clamped_ids }))
+    model_providers::saved_view(&models, ids, clamped_ids)
 }
 
 pub(crate) async fn ai_model_delete(args: &Value) -> Result<Value, String> {
@@ -70,7 +94,9 @@ pub(crate) async fn ai_model_delete(args: &Value) -> Result<Value, String> {
         .get_config::<Value>(Some("ai.default_models"))
         .await
         .unwrap_or(Value::Null);
-    Ok(json!({ "models": models, "defaultModels": default_models }))
+    let mut view = model_providers::settings_view(&models)?;
+    view["defaultModels"] = default_models;
+    Ok(view)
 }
 
 pub(crate) async fn set_task_model(args: &Value) -> Result<Value, String> {

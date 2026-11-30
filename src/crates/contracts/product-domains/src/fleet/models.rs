@@ -105,6 +105,21 @@ pub struct ModelLabel {
     pub detail: String,
 }
 
+/// The provider name stored by current and legacy model editors.
+pub fn configured_provider_name<'a>(config_name: &'a str, model_name: &str) -> &'a str {
+    let name = config_name.trim();
+    let model = model_name.trim();
+    if model.is_empty() {
+        name
+    } else {
+        name.strip_suffix(model)
+            .and_then(|rest| rest.strip_suffix(" - ").or_else(|| rest.strip_suffix('/')))
+            .map(str::trim)
+            .filter(|rest| !rest.is_empty())
+            .unwrap_or(name)
+    }
+}
+
 /// The label of one configured model (`AIModelConfig`: `name`,
 /// `model_name`, `provider`, `id`). A configuration's name is the provider
 /// the user set the model up under (the model editor and the provider
@@ -118,15 +133,7 @@ pub fn configured_model_label(
 ) -> ModelLabel {
     let model = model_name.trim();
     let name = config_name.trim();
-    let provider_name = if model.is_empty() {
-        name
-    } else {
-        name.strip_suffix(model)
-            .and_then(|rest| rest.strip_suffix(" - ").or_else(|| rest.strip_suffix('/')))
-            .map(str::trim)
-            .filter(|rest| !rest.is_empty())
-            .unwrap_or(name)
-    };
+    let provider_name = configured_provider_name(name, model);
     let label = [model, name, model_id.trim()]
         .into_iter()
         .find(|value| !value.is_empty())
