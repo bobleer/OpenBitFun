@@ -47,7 +47,6 @@ import {
   getSecondaryLiveRoundThinking,
   hasLiveContent,
   hasVisibleTextFrom,
-  isStreamDraining,
   liveTurn,
   secondaryLiveTurn,
   turnStartedAt,
@@ -187,7 +186,7 @@ import { activeConversationId } from "../superagentStore";
 import { AskUser } from "../ui/AskUser";
 import { QuestionOutcomeCard } from "../ui/QuestionOutcomeCard";
 import { PromptAttention, ReviewNotesBar, type AttentionDevice } from "../ui/attention";
-import { DeviceBadge, StateMark, deviceException, stateColor, type MarkState } from "../ui/fleet";
+import { DeviceBadge, deviceException, stateColor } from "../ui/fleet";
 import {
   loadQuestionMailbox,
   pauseQuestionCountdown,
@@ -1393,22 +1392,6 @@ function handleComposerFileDrop(event: { uris: string[]; mimeTypes: string[] }):
 const activePermissions = computed(() => permissionsForSession(activeSessionId()));
 const activeQuestions = computed(() => questionsForSession(activeSessionId(), activeSessionDevice()));
 
-/** The session's one header state: shown only when it is not idle (spec §4.5). */
-const headerState = computed<MarkState | null>(() => {
-  if (runningTurnId() || isStreamDraining()) return "working";
-  if (activePermissions().length > 0 || activeQuestions().length > 0) return "needs_you";
-  const pending = pendingTurnState();
-  const openKey = activeSessionKey();
-  const pendingMatches =
-    Boolean(pending && (!pending.sessionKey || !openKey || pending.sessionKey === openKey));
-  if (pendingMatches && !turnError()) return "working";
-  const id = activeSessionId();
-  const row = id ? fleetSessionRow(activeSessionDevice(), id) : null;
-  if (row?.status === "waiting" || (row?.needsAttention && !row?.failed && row?.status !== "error")) return "needs_you";
-  if (row?.status === "running") return "working";
-  return null;
-});
-
 /** The device the open session runs on, as a badge (fleet only; a single-device backend draws none). */
 function sessionAttentionDevice(deviceId: string): AttentionDevice | null {
   const device = fleetDeviceById(deviceId);
@@ -1581,8 +1564,6 @@ function SessionHeaderBar(props: {
   leadingIconColor?: () => string;
   breadcrumb?: JSX.Element;
   deviation?: JSX.Element;
-  statusState?: () => MarkState | null;
-  statusLabelPrefix?: string;
   focusAccessibilityLabel?: string | (() => string | undefined);
   focusIndicatorTestID?: string;
   onFocus?: () => void;
@@ -1702,21 +1683,6 @@ function SessionHeaderBar(props: {
           {props.deviation}
         </View>
         <CaptionActionStrip inset={captionInset()} gap={space.xs}>
-          <If when={props.statusState?.() ?? null}>
-            {state => {
-              const badgeEnter = isHeadlessMotionSync() ? null : inlineStateEnterMotion();
-              return (
-                <View
-                  accessibilityLabel={`${props.statusLabelPrefix ?? "session-status-"}${state()}`}
-                  style={[{ marginRight: space.xs }, badgeEnter?.style]}
-                >
-                  <MorphSlot morphKey={state} mode="scale" duration={150}>
-                    <StateMark state={state()} withWord={true} />
-                  </MorphSlot>
-                </View>
-              );
-            }}
-          </If>
           {props.actions}
         </CaptionActionStrip>
       </View>
@@ -1764,7 +1730,7 @@ function ThreadMenuTrigger() {
 /**
  * The session header (spec §3, §4.5). Desktop: 44 (64 with the origin line),
  * padding 0 24; title 16/600, the device › workspace breadcrumb, then on the
- * right the state word (only when not idle), the pane controls and ⋯.
+ * right the pane controls and ⋯.
  * Phone: 48, ‹ back, the title 15/600 over the device badge, ⋯.
  */
 function ConversationHeader(props: { paneToRight: () => boolean }) {
@@ -1806,8 +1772,6 @@ function ConversationHeader(props: { paneToRight: () => boolean }) {
                 accessibilityLabel="session-permission-deviation"
               />
             }
-            statusState={headerState}
-            statusLabelPrefix="session-status-"
             actions={
               <>
                 <BackgroundCommandsButton />
@@ -1912,13 +1876,6 @@ function ConversationHeader(props: { paneToRight: () => boolean }) {
               )}
             </If>
           </View>
-          <If when={headerState()}>
-            {state => (
-              <View accessibilityLabel={`session-status-${state()}`}>
-                <StateMark state={state()} />
-              </View>
-            )}
-          </If>
           <BackgroundCommandsButton />
           <ThreadMenuTrigger />
         </View>
@@ -10112,18 +10069,6 @@ function followSearchRevealRequests(): void {
 const secondaryPermissions = computed(() => permissionsForSession(secondarySessionId()));
 const secondaryQuestions = computed(() => questionsForSession(secondarySessionId(), secondarySessionDevice()));
 
-const secondaryHeaderState = computed<MarkState | null>(() => {
-  if (secondaryRunningTurnId()) return "working";
-  if (secondaryPermissions().length > 0 || secondaryQuestions().length > 0) return "needs_you";
-  const pending = secondaryPendingTurnState();
-  const id = secondarySessionId();
-  if (pending && id && pending.sessionId === id && !secondaryTurnError()) return "working";
-  const row = id ? fleetSessionRow(secondarySessionDevice(), id) : null;
-  if (row?.status === "waiting" || (row?.needsAttention && !row?.failed && row?.status !== "error")) return "needs_you";
-  if (row?.status === "running") return "working";
-  return null;
-});
-
 const secondaryLiveRounds = computed<LiveModelRound[]>(() => secondaryLiveTurn()?.rounds ?? []);
 const secondaryLiveDisplayBlocks = computed<LiveDisplayBlock[]>(() =>
   buildLiveDisplayBlocks(secondaryLiveRounds(), 1),
@@ -10252,8 +10197,6 @@ function SecondaryHeader() {
           accessibilityLabel="secondary-session-permission-deviation"
         />
       }
-      statusState={secondaryHeaderState}
-      statusLabelPrefix="secondary-session-status-"
       actions={
         <>
           <If when={menuItems().length > 0}>
