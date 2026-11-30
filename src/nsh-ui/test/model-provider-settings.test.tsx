@@ -6,13 +6,16 @@ test("provider settings, scoped add and model edit expose only the fields each o
   const backend = createBackend();
   const base = backend.handlers["openbitfun.invoke"];
   const model = { id: "alpha", name: "csi", provider: "openai", model_name: "model-alpha", base_url: "https://gateway.example/v1",
-    api_key: "fixture-key", enabled: true, category: "general_chat", capabilities: ["text_chat"] };
+    api_key: "fixture-key", enabled: true, context_window: 128000, max_tokens: 4096, category: "general_chat", capabilities: ["text_chat"] };
   let models = [model, { ...model, id: "hidden", model_name: "model-hidden", enabled: false }];
   const requests: Record<string, unknown>[] = [];
   const view = () => ({ models, providers: [{ sourceId: "alpha", name: models[0].name, modelIds: models.map(m => m.id), enabledCount: 1 }] });
   const handlers = { ...backend.handlers, "openbitfun.invoke": (data: unknown) => {
     const { action, request } = data as { action: string; request: Record<string, unknown> };
     if (action === "get_ai_model_settings") return { ok: true, value: view(), transport: "dev" };
+    if (action === "list_ai_models_by_config") return { ok: true, value: [
+      { id: "model-beta", context_window: 128000, max_tokens: 64000 },
+    ], transport: "dev" };
     if (action === "update_ai_model_provider") {
       requests.push(request);
       if (request.kind === "update") {
@@ -62,19 +65,28 @@ test("provider settings, scoped add and model edit expose only the fields each o
   expect(app.shows("model-api-key")).toBe(false);
   expect(app.shows("model-base-url")).toBe(false);
   expect(app.shows("model-filter")).toBe(false);
-  await app.type("model-model-name", "model-beta");
+  await app.press("settings-model-select");
+  await app.press("model-discovery-option-model-beta");
+  await app.press("model-discovery-confirm");
+  await app.press("model-more-options");
+  expect(app.value("model-model-name")).toBe("model-beta");
+  expect(app.value("model-context-window")).toBe("300000");
+  expect(app.value("model-max-output")).toBe("");
   await app.press("save-model");
   await app.waitFor("model-editor-modal", { state: "gone" });
-  expect(requests[1]).toEqual({ kind: "addModels", sourceId: "alpha", models: [{ modelName: "model-beta", category: "general_chat" }] });
+  expect(requests[1]).toEqual({ kind: "addModels", sourceId: "alpha", models: [
+    { modelName: "model-beta", category: "multimodal", contextWindow: 300000, maxTokens: null },
+  ] });
 
   await app.type("models-filter-search", "Team gateway");
   await app.waitFor("model-actions-added");
-  await app.press("model-actions-added");
-  await app.press("model-edit-added");
-  await app.waitFor("text:Edit model-beta");
+  await app.press("model-actions-alpha");
+  await app.press("model-edit-alpha");
+  await app.waitFor("text:Edit model-alpha");
   expect(app.shows("model-name")).toBe(false);
   await app.press("model-more-options");
-  expect(app.shows("model-context-window")).toBe(true);
+  expect(app.value("model-context-window")).toBe("128000");
+  expect(app.value("model-max-output")).toBe("4096");
   expect(app.shows("model-api-key")).toBe(false);
   expect(app.shows("model-skip-ssl")).toBe(false);
 });
@@ -88,7 +100,7 @@ test("a new provider keeps its connection across steps and saves discovered mode
     const { action, request } = data as { action: string; request: Record<string, unknown> };
     if (action === "get_ai_model_settings") return { ok: true, value: { models: [], providers: [] }, transport: "dev" };
     if (action === "list_ai_models_by_config") {
-      return { ok: true, value: [{ id: "alpha" }, { id: "beta" }], transport: "dev" };
+      return { ok: true, value: [{ id: "alpha", max_tokens: 64000 }, { id: "beta", context_window: 128000 }], transport: "dev" };
     }
     if (action === "update_ai_model_provider") {
       writes.push(request);
@@ -111,6 +123,13 @@ test("a new provider keeps its connection across steps and saves discovered mode
   await app.type("model-api-key", "fixture-only");
   await app.press("save-model");
   expect(writes).toHaveLength(0);
+  await app.press("model-more-options");
+  expect(app.value("model-context-window")).toBe("300000");
+  expect(app.value("model-max-output")).toBe("");
+  await app.clear("model-context-window");
+  await app.type("model-context-window", "200000");
+  await app.type("model-max-output", "8192");
+  await app.press("model-category-general_chat");
   await app.press("settings-model-select");
   await app.press("model-discovery-option-alpha");
   await app.press("model-discovery-option-beta");
@@ -124,7 +143,7 @@ test("a new provider keeps its connection across steps and saves discovered mode
   expect(writes[1]).toMatchObject({
     kind: "create",
     connection: { name: "Lab", baseUrl: "https://lab.example/v1", apiKey: "fixture-only" },
-    models: [{ modelName: "alpha" }, { modelName: "beta" }],
+    models: ["alpha", "beta"].map(modelName => ({ modelName, category: "general_chat", contextWindow: 200000, maxTokens: 8192 })),
   });
 });
 

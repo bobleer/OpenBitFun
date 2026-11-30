@@ -2042,7 +2042,7 @@ export const enUSMessages = {
   "settings.models.detectModels": "Detect Models",
   "settings.models.detecting": "Detecting…",
   "settings.models.quickAddModels": "Quick Add Models",
-  "settings.models.detectedSummary": "{{count}} models detected — open Quick Add Models to pick one or batch-import.",
+  "settings.models.detectedSummary": "{{count}} models found. Select one or add several at once.",
   "settings.models.selectedCount": "{{count}} selected",
   "settings.models.addCountModels": "Add {{count}} models",
   "settings.models.useSelectedModel": "Use selected model",

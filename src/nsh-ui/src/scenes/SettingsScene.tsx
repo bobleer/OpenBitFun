@@ -6670,7 +6670,7 @@ function ModelSection() {
                         <ModelFormField
                           label={tr("settings.models.contextWindow")}
                           value={modelDraft().contextWindow}
-                          placeholder="200000"
+                          placeholder={tr("common.optional")}
                           accessibilityLabel="model-context-window"
                           onChange={value => updateDraft({ contextWindow: value })}
                         />
@@ -6679,7 +6679,7 @@ function ModelSection() {
                         <ModelFormField
                           label={tr("settings.models.maxOutput")}
                           value={modelDraft().maxTokens}
-                          placeholder="8000"
+                          placeholder={tr("common.optional")}
                           accessibilityLabel="model-max-output"
                           onChange={value => updateDraft({ maxTokens: value })}
                         />

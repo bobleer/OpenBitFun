@@ -1668,9 +1668,11 @@ test("settings scene lists the configured models and appends one", async () => {
       request_url: "https://api.anthropic.com/v1/messages",
       api_key: "sk-ant-test",
       enabled: true,
-      category: "general_chat",
+      context_window: 300000,
+      max_tokens: null,
+      category: "multimodal",
       // The host's defaults for the category, not a copy kept by this surface.
-      capabilities: ["text_chat"],
+      capabilities: ["text_chat", "image_understanding"],
     },
   ]);
   // One typed intent, not a whole list this page read earlier.
@@ -1881,8 +1883,7 @@ test("a host without a model catalog still takes a model by hand", async () => {
   const write = backend.settingsWrites.filter(entry => entry.path === "ai.models").pop()?.value as Array<
     Record<string, unknown>
   >;
-  // No limits typed means no limits stored, not zeroes the host would reject.
-  expect(write[1]).toMatchObject({ name: "Hand written", context_window: null, max_tokens: null });
+  expect(write[1]).toMatchObject({ name: "Hand written", context_window: 300000, max_tokens: null });
 });
 
 test("the search field answers with sessions, messages and files, and runs what it lists", async () => {

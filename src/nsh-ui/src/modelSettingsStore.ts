@@ -5,6 +5,7 @@
 // the stored list. This surface only parses the form text and renders.
 
 import { signal } from "nsh";
+import newModelDefaults from "../../shared/ai-provider-catalog/new-model-defaults.json";
 import { getConfig, getModelCatalog, setConfig } from "./api";
 import { invokeCommand, type InvokeCommandOptions } from "./bridge";
 import { tr } from "./i18n";
@@ -197,15 +198,19 @@ function headerLines(headers: unknown): string {
     .join("\n");
 }
 
+const newModelFields = {
+  contextWindow: String(newModelDefaults.contextWindow),
+  maxTokens: String(newModelDefaults.maxTokens ?? ""),
+  category: newModelDefaults.category,
+};
+
 const EMPTY_DRAFT: ModelDraft = {
   name: "",
   provider: "openai",
   modelName: "",
   baseUrl: "",
   apiKey: "",
-  contextWindow: "",
-  maxTokens: "",
-  category: "general_chat",
+  ...newModelFields,
   customHeaders: "",
   customHeadersMode: "merge",
   skipSslVerify: false,
@@ -560,11 +565,11 @@ export function openModelEditor(id: string, action: "editModel" | "update" | "ad
     modelName: adding ? "" : String(model.model_name ?? ""),
     baseUrl: String(model.base_url ?? ""),
     apiKey: String(model.api_key ?? ""),
-    contextWindow: !adding && model.context_window ? String(model.context_window) : "",
-    maxTokens: !adding && model.max_tokens ? String(model.max_tokens) : "",
-    category: !adding && MODEL_CATEGORIES.includes(model.category as (typeof MODEL_CATEGORIES)[number])
-      ? model.category
-      : "general_chat",
+    ...(adding ? newModelFields : {
+      contextWindow: model.context_window ? String(model.context_window) : "",
+      maxTokens: model.max_tokens ? String(model.max_tokens) : "",
+      category: model.category || "general_chat",
+    }),
     customHeaders: headerLines(model.custom_headers),
     customHeadersMode: model.custom_headers_mode === "replace" ? "replace" : "merge",
     skipSslVerify: model.skip_ssl_verify === true,
@@ -584,6 +589,13 @@ export function closeModelForm(): void {
 }
 
 export type ProviderModelInput = Pick<ModelUpsert, "modelName" | "contextWindow" | "maxTokens" | "category" | "capabilities">;
+
+export function parseDraftModelOptions(draft: ModelDraft) {
+  const contextWindow = positiveInteger(draft.contextWindow);
+  const maxTokens = positiveInteger(draft.maxTokens);
+  if (contextWindow === null || maxTokens === null) return null;
+  return { contextWindow: contextWindow ?? null, maxTokens: maxTokens ?? null, category: draft.category };
+}
 
 function connectionPatch(draft: ModelDraft, headers: Record<string, string>): Omit<ModelUpsert, "id"> {
   const source = draft.action === "update" ? initialDraft : undefined;
@@ -650,23 +662,22 @@ export async function saveModelDraft(): Promise<void> {
     if (await saveProviderModels(draft, [])) closeModelForm();
     return;
   }
-  const contextWindow = positiveInteger(draft.contextWindow);
-  const maxTokens = positiveInteger(draft.maxTokens);
-  if (contextWindow === null || maxTokens === null) {
+  const options = parseDraftModelOptions(draft);
+  if (!options) {
     if (draft.action) modelEditorError.set(tr("settings.models.invalidLimit"));
-    else modelSettingsNotice.set("A limit is a positive whole number of tokens, or empty");
+    else modelSettingsNotice.set(tr("settings.models.invalidLimit"));
     return;
   }
   if (draft.action) {
-    const model = { modelName: draft.modelName.trim(), category: draft.category, contextWindow, maxTokens };
+    const model = { modelName: draft.modelName.trim(), ...options };
     if (draft.action === "editModel") {
       modelEditorSaving.set(true);
       try {
         const patch: ModelUpsert = { id: draft.editingId };
         if (draft.modelName !== initialDraft?.modelName) patch.modelName = model.modelName;
         if (draft.category !== initialDraft?.category) patch.category = draft.category;
-        if (draft.contextWindow !== initialDraft?.contextWindow) patch.contextWindow = contextWindow ?? null;
-        if (draft.maxTokens !== initialDraft?.maxTokens) patch.maxTokens = maxTokens ?? null;
+        if (draft.contextWindow !== initialDraft?.contextWindow) patch.contextWindow = options.contextWindow;
+        if (draft.maxTokens !== initialDraft?.maxTokens) patch.maxTokens = options.maxTokens;
         if (await upsertModels([patch], () => "")) closeModelForm();
         else if (draft.device === deviceContext()) modelEditorError.set(modelSettingsNotice());
       } finally {
@@ -690,9 +701,7 @@ export async function saveModelDraft(): Promise<void> {
     modelName: draft.modelName,
     baseUrl: draft.baseUrl,
     apiKey: draft.apiKey,
-    contextWindow: contextWindow ?? null,
-    maxTokens: maxTokens ?? null,
-    category: draft.category,
+    ...options,
     customHeaders: hasHeaders ? headers : null,
     customHeadersMode: hasHeaders ? draft.customHeadersMode : null,
     skipSslVerify: draft.skipSslVerify,

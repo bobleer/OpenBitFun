@@ -48,18 +48,18 @@ test('source fingerprint tracks UI, atlas and locale changes and ignores test fi
     const afterAtlasEdit = computeDesktopWebSourceFingerprint({ rootDir: repo, nshVersion: '0.6.1' });
     assert.notEqual(afterAtlasEdit, withAtlas);
 
-    const contractDir = path.join(repo, 'src', 'shared', 'i18n', 'contract');
-    mkdirSync(contractDir, { recursive: true });
-    const contract = path.join(contractDir, 'locales.json');
-    writeFileSync(contract, '{"version":1}');
-    const withContract = computeDesktopWebSourceFingerprint({ rootDir: repo, nshVersion: '0.6.1' });
-    writeFileSync(contract, '{"version":2}');
-    const afterContractEdit = computeDesktopWebSourceFingerprint({ rootDir: repo, nshVersion: '0.6.1' });
-    assert.notEqual(afterContractEdit, withContract);
+    for (const file of ['i18n/contract/locales.json', 'ai-provider-catalog/new-model-defaults.json']) {
+      const contract = path.join(repo, 'src', 'shared', file);
+      mkdirSync(path.dirname(contract), { recursive: true });
+      writeFileSync(contract, '{"version":1}');
+      const before = computeDesktopWebSourceFingerprint({ rootDir: repo, nshVersion: '0.6.1' });
+      writeFileSync(contract, '{"version":2}');
+      assert.notEqual(computeDesktopWebSourceFingerprint({ rootDir: repo, nshVersion: '0.6.1' }), before);
+    }
 
     // Changing NSH toolchain version invalidates the web bundle.
     const afterNshBump = computeDesktopWebSourceFingerprint({ rootDir: repo, nshVersion: '0.6.2' });
-    assert.notEqual(afterNshBump, afterContractEdit);
+    assert.notEqual(afterNshBump, computeDesktopWebSourceFingerprint({ rootDir: repo, nshVersion: '0.6.1' }));
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }

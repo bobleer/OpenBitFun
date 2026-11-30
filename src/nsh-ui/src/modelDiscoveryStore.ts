@@ -9,6 +9,7 @@ import { tr } from "./i18n";
 import {
   modelCatalog,
   storedModels,
+  parseDraftModelOptions,
   parseHeaderLines,
   saveProviderModels,
   modelEditorError,
@@ -35,7 +36,6 @@ export interface RemoteModelOption {
   owned_by?: string;
   context_window?: number;
   max_tokens?: number;
-  capabilities?: string[];
   routing?: RemoteModelRouting;
 }
 
@@ -44,9 +44,6 @@ export interface MergedDiscoveredModel {
   label: string;
   description?: string;
   source: "remote" | "catalog";
-  context_window?: number;
-  max_tokens?: number;
-  capabilities?: string[];
 }
 
 export interface ConnectionTestResult {
@@ -408,7 +405,7 @@ export async function detectModelsForConfig(
   }
 }
 
-/** A provider's advertised output limit; the host clamps it to the window on save. */
+/** Only show a positive advertised output limit in the discovery list. */
 function advertisedMaxTokens(rawOutput?: number): number | undefined {
   return rawOutput && rawOutput > 0 ? rawOutput : undefined;
 }
@@ -475,9 +472,6 @@ export function mergedDiscoveredOptions(draft: ModelDraft): MergedDiscoveredMode
       label,
       description: parts.length > 0 ? parts.join(" · ") : remote.id,
       source: "remote",
-      context_window: ctx,
-      max_tokens: out,
-      capabilities: remote.capabilities,
     });
   }
 
@@ -514,16 +508,6 @@ export function toggleDiscoveredModel(modelId: string): void {
   });
 }
 
-export function applySelectedDiscoveryToDraft(option: MergedDiscoveredModel): void {
-  modelDraft.update(current => ({
-    ...current,
-    modelName: option.id,
-    name: current.action ? current.name : current.name.trim() || option.label,
-    contextWindow: option.context_window ? String(option.context_window) : current.contextWindow,
-    maxTokens: option.max_tokens ? String(option.max_tokens) : current.maxTokens,
-  }));
-}
-
 export async function addAllSelectedDiscoveredModels(draft: ModelDraft): Promise<boolean> {
   const chosenIds = selectedDiscoveredIds();
   if (chosenIds.length === 0) return false;
@@ -531,24 +515,22 @@ export async function addAllSelectedDiscoveredModels(draft: ModelDraft): Promise
 
   if (chosenIds.length === 1) {
     const match = options.find(opt => opt.id === chosenIds[0]);
-    if (match) {
-      applySelectedDiscoveryToDraft(match);
-    } else {
-      modelDraft.update(current => ({
-        ...current,
-        modelName: chosenIds[0],
-        name: current.action ? current.name : current.name.trim() || chosenIds[0],
-      }));
-    }
+    modelDraft.update(current => ({
+      ...current,
+      modelName: chosenIds[0],
+      name: current.action ? current.name : current.name.trim() || match?.label || chosenIds[0],
+    }));
     closeDiscoveryPicker();
     return false;
   }
 
+  const modelOptions = parseDraftModelOptions(draft);
+  if (!modelOptions) {
+    remoteDiscoveryError.set(tr("settings.models.invalidLimit"));
+    return false;
+  }
   if (draft.action === "create" || draft.action === "addModels") {
-    const models = chosenIds.map(modelName => {
-      const option = options.find(item => item.id === modelName);
-      return { modelName, contextWindow: option?.context_window, maxTokens: option?.max_tokens, capabilities: option?.capabilities };
-    });
+    const models = chosenIds.map(modelName => ({ modelName, ...modelOptions }));
     const saved = await saveProviderModels(draft, models);
     if (saved) closeDiscoveryPicker();
     else remoteDiscoveryError.set(modelEditorError());
@@ -571,10 +553,7 @@ export async function addAllSelectedDiscoveredModels(draft: ModelDraft): Promise
       modelName: id,
       baseUrl,
       apiKey: draft.apiKey.trim(),
-      contextWindow: match?.context_window ?? null,
-      maxTokens: match?.max_tokens ?? null,
-      category: "general_chat",
-      ...(match?.capabilities?.length ? { capabilities: match.capabilities } : {}),
+      ...modelOptions,
     };
   });
 
