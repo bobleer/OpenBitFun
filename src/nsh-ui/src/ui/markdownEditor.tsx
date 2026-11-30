@@ -59,6 +59,14 @@ import {
 import { windowShellId } from "../bridge";
 import { currentLocale, localizeHostError, tr } from "../i18n";
 import {
+  dispatchRichEditorKey,
+  effectiveKeystrokeById,
+  markdownVisualFocused,
+  nshKeystrokeToProseMirror,
+  richEditorForwardKeys,
+  shortcutRecording,
+} from "../shortcutsStore";
+import {
   cjkTypography,
   fontMono,
   fontSans,
@@ -1141,6 +1149,10 @@ export interface MarkdownDocumentEditorProps {
   renderImage?: (image: TextViewImage) => JSX.Element;
   /** Link opener for links clicked in the visual editor's link bubble. */
   onLinkPress?: (url: string) => void;
+  /** Optional save callback fired on `file.save` (`Mod-s`) even on targets where RichEditor precedes keymap. */
+  onSave?: () => void;
+  /** Optional find callback fired on `search.inView` (`Mod-f`). */
+  onFind?: () => void;
 }
 
 function imageAttributes(node: RichNodeViewProps) {
@@ -1545,6 +1557,26 @@ function VisualEditorBody(props: { owner: MarkdownDocumentEditorProps }) {
     return outer > 0 ? Math.max(1, outer - padding * 2) : 0;
   };
   const searchHighlight = new RichEditorPlugin(FILE_SEARCH_HIGHLIGHT);
+  // Forward non-formatting app shortcuts (`Mod-s`, `Mod-f`, `Mod-k`, `Mod-j`, `Mod-,`, `Ctrl-\``, ...)
+  // through RichEditor so NSH's catch-all `ctrl+`/`cmd+` binding table never swallows Ctrl+S / Cmd+S
+  // (critical on Windows, macOS, Linux, and Web where `keymap.js` drops `overFocused`).
+  const docShortcutKeys = new RichEditorPlugin("doc-shortcuts").captureKeys(
+    richEditorForwardKeys({ preserveMarkdownFormatting: true }),
+    key => {
+      if (shortcutRecording()) return;
+      const saveKey = nshKeystrokeToProseMirror(effectiveKeystrokeById("file.save", "mod+s"));
+      if (saveKey && key === saveKey && owner.onSave) {
+        owner.onSave();
+        return;
+      }
+      const findKey = nshKeystrokeToProseMirror(effectiveKeystrokeById("search.inView", "mod+f"));
+      if (findKey && key === findKey && owner.onFind) {
+        owner.onFind();
+        return;
+      }
+      dispatchRichEditorKey(key, { preserveMarkdownFormatting: true });
+    },
+  );
   const session = createMarkdownSession(baselineSplit.body, undefined, node => <View style={{ gap: space.xs, maxWidth: "100%" }}>
     <If when={owner.imageWorkspace} else={owner.renderImage?.(imageAttributes(node)) ?? (
       <MarkdownImageView image={imageAttributes(node)} documentPath={owner.documentPath ?? key}
@@ -1555,7 +1587,16 @@ function VisualEditorBody(props: { owner: MarkdownDocumentEditorProps }) {
     </If>
     <IconButton icon="edit" size="xs" tooltip={tr("doc.editImage")} accessibilityLabel="doc-edit-image"
       onPress={() => editingImage.set(node)} />
-  </View>, [searchHighlight]);
+  </View>, [searchHighlight, docShortcutKeys]);
+  effect(() => {
+    docShortcutKeys.capturing = !shortcutRecording();
+  });
+  cleanup(session.on("focus", () => {
+    if (mounted) markdownVisualFocused.set(true);
+  }));
+  cleanup(session.on("blur", () => {
+    markdownVisualFocused.set(false);
+  }));
   let normalizedInitialBody = normalizeMarkdown(session.getMarkdown());
   let quietRevision = session.revision;
   let highlightTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1639,6 +1680,7 @@ function VisualEditorBody(props: { owner: MarkdownDocumentEditorProps }) {
   }
   cleanup(() => {
     mounted = false;
+    markdownVisualFocused.set(false);
     if (aiPositionFrame !== undefined) cancelAnimationFrame(aiPositionFrame);
     clearTimeout(highlightTimer);
     if (aiKey && openMountedAi.get(aiKey) === openAi) {
@@ -1648,6 +1690,7 @@ function VisualEditorBody(props: { owner: MarkdownDocumentEditorProps }) {
     }
     session.dispose();
     searchHighlight.dispose();
+    docShortcutKeys.dispose();
   });
 
   const syncSelectionState = (empty: boolean) => {

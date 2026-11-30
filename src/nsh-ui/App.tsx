@@ -199,13 +199,28 @@ import { loadContentWidth, syncContentWidthFromHost } from "./src/contentWidthSt
 import { initAccountSync } from "./src/accountSyncStore";
 // wave24-replica: account records (agents, skills, routines, cards, pets, ...).
 import { initAccountRecords } from "./src/accountRecordsStore";
-import { keybindingOverrides, keystrokeReservedHere, loadKeybindings } from "./src/shortcutsStore"; // wave22-p5
+import {
+  codeEditorFocused,
+  dispatchShortcutAction,
+  effectiveKeystroke,
+  keybindingOverrides,
+  keystrokeReservedHere,
+  loadKeybindings,
+  markdownVisualFocused,
+  registerShortcutAction,
+  shortcutDefinition,
+  shortcutLabelFor,
+  shortcutNeedsOverFocused,
+  shortcutRecording,
+  terminalFocused,
+} from "./src/shortcutsStore"; // wave22-p5
 import { closeSpacePage, installSpaceAgentSurface } from "./src/spaceViewStore"; // wave22-p4
 import { ensureSendPolicy } from "./src/sendPolicyStore";
 import { ensureQuickActions } from "./src/quickActionStore";
 import { statusOfSession } from "./src/sessionStatusStore";
 
-import { openFileAt } from "./src/fileStore";
+import { openFile, openFileAt, requestCloseTab } from "./src/fileStore";
+import { closeTerminalTab, terminalId } from "./src/terminalStore";
 import {
   listSessions,
   type SessionSummary,
@@ -311,16 +326,6 @@ installServedBackend();
 openHostEventChannel();
 subscribeAgentEvents();
 installBackendResync();
-
-function shortcutLabel(chord: string, fallback: string): string {
-  // A key the browser keeps never reaches the page: no hint promises it.
-  if (keystrokeReservedHere(chord)) return "";
-  try {
-    return keymap.label(chord) || fallback;
-  } catch {
-    return fallback;
-  }
-}
 
 interface SceneMeta {
   labelKey: MessageKey;
@@ -738,7 +743,7 @@ function NavBar() {
           size="sm"
           surface="chrome"
           accessibilityLabel="toggle-drawer"
-          tooltip={<TooltipBubble text={tr("nav.toggleSidebar")} shortcut={shortcutLabel("mod+b", "⌘B")} />}
+          tooltip={<TooltipBubble text={tr("nav.toggleSidebar")} shortcut={shortcutLabelFor("panel.toggleLeft")} />}
           onPress={toggleDrawer}
         />
         <IconButton
@@ -840,7 +845,7 @@ function accountMenuItems(): DropdownMenuItem[] {
       id: "account-settings",
       label: tr("nav.settings"),
       icon: "settings",
-      shortcut: shortcutLabel("mod+,", "⌘,"),
+      shortcut: shortcutLabelFor("scene.openSettings"),
       accessibilityLabel: "account-menu-settings",
       onSelect: () => navigateScene("settings"),
     },
@@ -950,7 +955,7 @@ function AccountRow() {
         active={activeScene() === "settings"}
         iconColor={activeScene() === "settings" ? palette().chromeAccent : undefined}
         accessibilityLabel={tr("nav.settings")}
-        tooltip={<TooltipBubble text={tr("nav.settings")} shortcut={shortcutLabel("mod+,", "⌘,")} />}
+        tooltip={<TooltipBubble text={tr("nav.settings")} shortcut={shortcutLabelFor("scene.openSettings")} />}
         style={{
           width: layout.navItemHeight,
           height: layout.navItemHeight,
@@ -1039,7 +1044,7 @@ function DeviceNavPanel(props: { onNavigate?: () => void }) {
             props.onNavigate?.();
             openGlobalSearch();
           }}
-          trailing={<KbdHint keys={shortcutLabel("mod+k", "⌘K")} surface="chrome" />}
+          trailing={<KbdHint keys={shortcutLabelFor("search.global")} surface="chrome" />}
         />
         <SidebarRow
           label={tr("nav.library")}
@@ -1100,7 +1105,7 @@ function SuperAgentNavPanel(props: { onNavigate?: () => void }) {
               size="xs"
               surface="chrome"
               accessibilityLabel="nav-new-conversation"
-              tooltip={<TooltipBubble text={tr("sa.newConversation")} shortcut={shortcutLabel("mod+n", "⌘N")} />}
+              tooltip={<TooltipBubble text={tr("sa.newConversation")} shortcut={shortcutLabelFor("chat.newSession")} />}
               onPress={() => {
                 startNewConversation();
                 props.onNavigate?.();
@@ -1117,7 +1122,7 @@ function SuperAgentNavPanel(props: { onNavigate?: () => void }) {
             props.onNavigate?.();
             openGlobalSearch();
           }}
-          trailing={<KbdHint keys={shortcutLabel("mod+k", "⌘K")} surface="chrome" />}
+          trailing={<KbdHint keys={shortcutLabelFor("search.global")} surface="chrome" />}
         />
       </View>
       <Scroll
@@ -1919,7 +1924,7 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
             icon="close"
             size="xs"
             accessibilityLabel="aux-close"
-            tooltip={tr("nav.closeAuxPane")}
+            tooltip={<TooltipBubble text={tr("nav.closeAuxPane")} shortcut={shortcutLabelFor("panel.toggleRight")} />}
             onPress={toggleAuxPane}
           />
         </View>
@@ -2131,6 +2136,38 @@ function searchItemIcon(item: SearchItem, fallback: IconName): IconName {
   return COMMAND_ICONS[item.target] ?? fallback;
 }
 
+function toggleTerminalPanel(): void {
+  if (auxPaneOpen() && auxPaneTab() === "terminal") {
+    toggleAuxPane();
+    return;
+  }
+  if (activeScene() === "terminal") {
+    if (canGoBack()) goBackScene();
+    else navigateScene("sessions");
+    return;
+  }
+  openInAuxPane("terminal");
+}
+
+function closeActiveTab(): void {
+  const active = activeScene();
+  const auxFiles = auxPaneOpen() && auxPaneTab() === "files";
+  const auxTerminal = auxPaneOpen() && auxPaneTab() === "terminal";
+  const filePath = openFile()?.path ?? null;
+  const activeTermId = terminalId();
+  if ((active === "files" || (auxFiles && (codeEditorFocused() || markdownVisualFocused() || active !== "terminal"))) && filePath) {
+    requestCloseTab(filePath);
+    return;
+  }
+  if ((active === "terminal" || auxTerminal) && activeTermId) {
+    void closeTerminalTab(activeTermId);
+    return;
+  }
+  if (auxFiles && filePath) {
+    requestCloseTab(filePath);
+  }
+}
+
 /**
  * The shell's shortcuts. Ids follow the desktop's shortcut registry so a user
  * override stored in `app.keybindings` (`{ __version__: 1, overrides: { id: { key,
@@ -2142,15 +2179,18 @@ const SHELL_SHORTCUTS: ReadonlyArray<{ id: string; keystroke: string; run: () =>
   { id: "search.global", keystroke: "mod+k", run: () => openGlobalSearch() },
   { id: "panel.toggleLeft", keystroke: "mod+b", run: () => toggleDrawer() },
   { id: "panel.toggleRight", keystroke: "mod+j", run: () => toggleAuxPane() },
+  { id: "panel.toggleTerminal", keystroke: "ctrl+`", run: () => toggleTerminalPanel() },
+  { id: "tab.close", keystroke: "mod+w", run: () => closeActiveTab() },
   { id: "scene.openSettings", keystroke: "mod+,", run: () => navigateScene("settings") },
   // A new conversation with OpenBitFun; a direct session starts from All sessions (New session here).
   { id: "chat.newSession", keystroke: "mod+n", run: () => startNewConversation() },
 ];
 
-function bindShortcut(keystroke: string, run: () => void): (() => void) | null {
+function bindShortcut(id: string, keystroke: string, run: () => void): (() => void) | null {
   if (keystrokeReservedHere(keystroke)) return null;
+  const overFocused = shortcutNeedsOverFocused(id, keystroke);
   try {
-    return keymap.bind(keystroke, () => run());
+    return keymap.bind(keystroke, () => run(), { when: "always", overFocused });
   } catch (error) {
     console.warn(`Shortcut ${keystroke} cannot be bound here`, error);
     return null;
@@ -2162,32 +2202,35 @@ function runShellShortcut(id: string): void {
 }
 
 function bindShellShortcuts(): void {
-  const unbinders = new Map<string, () => void>();
+  // Register every shell shortcut on the action stack so focused RichEditors
+  // (PromptReferenceEditor, MarkdownDocumentEditor) can forward them on desktop and web.
+  for (const shortcut of SHELL_SHORTCUTS) {
+    cleanup(registerShortcutAction(shortcut.id, () => {
+      shortcut.run();
+      return true;
+    }));
+  }
   // A native application menu carries some of these keys itself; binding them
   // again would run the action twice.
   const menuOwned = shellMenuShortcutIds();
+  // wave22-p5 shortcut remapping: overrides live in `shortcutsStore.ts`, and any
+  // edit in Settings › Shortcuts rebinds live without a restart. All bindings
+  // suspend while `shortcutRecording()` is active so `ShortcutRecorder` can capture
+  // keys that are already bound.
   for (const shortcut of SHELL_SHORTCUTS) {
     if (menuOwned.has(shortcut.id)) continue;
-    const stop = bindShortcut(shortcut.keystroke, shortcut.run);
-    if (stop) unbinders.set(shortcut.id, stop);
+    effect(() => {
+      if (shortcutRecording()) return;
+      // Track overrides and focus context so `overFocused` adapts cleanly for Terminal & Markdown.
+      keybindingOverrides();
+      terminalFocused();
+      codeEditorFocused();
+      markdownVisualFocused();
+      const def = shortcutDefinition(shortcut.id);
+      const keystroke = def ? effectiveKeystroke(def) : shortcut.keystroke;
+      return bindShortcut(shortcut.id, keystroke, shortcut.run) ?? undefined;
+    });
   }
-  cleanup(() => unbinders.forEach(stop => stop()));
-  // wave22-p5 shortcut remapping: the overrides live in `shortcutsStore.ts`, and
-  // a change Settings › Shortcuts writes rebinds here without a restart.
-  const bound = new Map<string, string>(SHELL_SHORTCUTS.map(shortcut => [shortcut.id, shortcut.keystroke]));
-  effect(() => {
-    const overrides = keybindingOverrides();
-    for (const shortcut of SHELL_SHORTCUTS) {
-      if (menuOwned.has(shortcut.id)) continue;
-      const keystroke = overrides[shortcut.id] ?? shortcut.keystroke;
-      if (bound.get(shortcut.id) === keystroke) continue;
-      const stop = bindShortcut(keystroke, shortcut.run);
-      if (!stop) continue;
-      unbinders.get(shortcut.id)?.();
-      unbinders.set(shortcut.id, stop);
-      bound.set(shortcut.id, keystroke);
-    }
-  });
   void loadKeybindings();
 }
 
@@ -2369,7 +2412,7 @@ function SceneTopBar() {
             icon="panel-left"
             size="sm"
             accessibilityLabel="toggle-drawer"
-            tooltip={<TooltipBubble text={tr("nav.toggleSidebar")} shortcut={shortcutLabel("mod+b", "⌘B")} />}
+            tooltip={<TooltipBubble text={tr("nav.toggleSidebar")} shortcut={shortcutLabelFor("panel.toggleLeft")} />}
             onPress={toggleDrawer}
           />
           <IconButton
@@ -2966,8 +3009,12 @@ function StudioApp() {
     newSession: () => runShellShortcut("chat.newSession"),
     openFolder: () => void pickAndOpenWorkspaceFolder(),
     newWorkspace: () => void openNewWorkspaceModal({ step: "project" }),
+    save: () => { dispatchShortcutAction("file.save"); },
+    closeTab: () => runShellShortcut("tab.close"),
     openSettings: () => runShellShortcut("scene.openSettings"),
     toggleSidebar: () => runShellShortcut("panel.toggleLeft"),
+    toggleSidePane: () => runShellShortcut("panel.toggleRight"),
+    toggleTerminal: () => runShellShortcut("panel.toggleTerminal"),
     about: () => openAboutDialog(),
     markAllRead: () => markAllNotificationsRead(),
     openSession: target => {
@@ -3261,7 +3308,7 @@ function StudioApp() {
       </If>
       <If when={searchOpen()}>
         <GlobalSearchPanel commands={localizedCommandItems} settings={settingsSearchItems} capabilities={searchCapabilities}
-          activate={runShellSearchItem} icon={searchItemIcon} shortcut={shortcutLabel("mod+k", "⌘K")} />
+          activate={runShellSearchItem} icon={searchItemIcon} shortcut={shortcutLabelFor("search.global")} />
       </If>
       <SshWorkspaceModals />
       <AccountAuthModal />

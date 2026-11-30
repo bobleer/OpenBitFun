@@ -1,6 +1,7 @@
 import { cleanup, computed, effect, openUrl, Overlay, Scroll, signal, Text, untracked, View, type ViewRef } from "nsh";
 import { Input } from "nsh/base";
 import { revealPath } from "../fileStore";
+import { bindShortcutById } from "../shortcutsStore";
 import { isRemoteWorkspace, resolveWorkspaceMarkdownLink } from "../shared/workspaceUtils";
 import { activeWorkspace, navigateScene } from "../state";
 import {
@@ -1706,6 +1707,15 @@ function NewAssistantModal() {
 export function AssistantsScene(props: { embedded?: boolean }) {
   assistantsEmbedded.set(Boolean(props.embedded));
   cleanup(() => assistantsEmbedded.set(false));
+  bindShortcutById(
+    "file.save",
+    () => {
+      if (studioTab() === "sessions" || !selectedAssistant()) return false;
+      if (personaDirty() && !personaSaving()) void savePersonaFile();
+      return true;
+    },
+    { active: () => studioTab() !== "sessions" && Boolean(selectedAssistant()) },
+  );
   // Each visit lands on the list in the compact layout, on the Persona tab in visual mode.
   openAssistantGallery();
   studioTab.set("persona");

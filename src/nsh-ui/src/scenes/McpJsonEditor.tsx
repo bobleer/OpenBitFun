@@ -1,14 +1,20 @@
+import { FloatingNotice } from "../ui/overlays";
 import { Text, View } from "nsh";
 import { localizeHostError, tr } from "../i18n";
 import {
   canSaveMcpJson, mcpBusy, mcpDocumentLoaded, mcpJsonConflict, mcpJsonDirty, mcpJsonNotice,
   mcpJsonText, mcpJsonValidation, mcpJsonWritable, updateMcpJson,
 } from "../mcpStore";
+import { bindShortcutById } from "../shortcutsStore";
 import { space, textStyle } from "../theme";
-import { Button, InlineBanner, InputBox } from "../ui/primitives";
+import { Button, InputBox } from "../ui/primitives";
 
 export function McpJsonEditor(props: { onClose: () => void; onReload: () => void; onSave: () => void }) {
   const saving = () => mcpBusy() === "mcp-json";
+  bindShortcutById("file.save", () => {
+    if (canSaveMcpJson() && !saving()) props.onSave();
+    return true;
+  });
   const validationMessage = () => {
     const issue = mcpJsonValidation();
     if (!issue || !mcpJsonWritable()) return undefined;

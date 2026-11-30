@@ -4,6 +4,7 @@ import { Terminal, type TerminalRef } from "nsh/base";
 import { fleetDeviceById } from "../fleetStore";
 import { formatCount } from "../format";
 import { localizeHostError, tr } from "../i18n";
+import { terminalFocused } from "../shortcutsStore";
 import { activeWorkspace, activeWorkspaceId, activeWorkspaceRoot, deviceContext } from "../state";
 import { settingsValues } from "../settingsStore";
 import { isRemoteWorkspace } from "../shared/workspaceUtils";
@@ -452,6 +453,7 @@ function TerminalViewport(props: { scrollback: number }) {
   let attachFrame: number | undefined;
   let projectOutput: ReturnType<typeof createLightTerminalOutput> | undefined;
   let light = isLightAppearance();
+  terminalFocused.set(true);
   const renderer = {
     write(data: string) {
       const output = projectOutput ? projectOutput(data) : data;
@@ -479,6 +481,7 @@ function TerminalViewport(props: { scrollback: number }) {
   cleanup(() => {
     if (attachFrame !== undefined) cancelAnimationFrame(attachFrame);
     mountedTerminals.delete(renderer);
+    terminalFocused.set(mountedTerminals.size > 0);
   });
 
   return (

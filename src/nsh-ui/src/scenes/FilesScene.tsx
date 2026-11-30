@@ -2472,16 +2472,23 @@ function EditorLocationControl(props: { compact?: boolean }) {
     editorRef();
     close();
   });
-  effect(() => {
-    if (editorFocused()) cleanup(keymap.bind("mod+g", open, { when: "always", overFocused: true }));
-  });
+  bindShortcutById(
+    "editor.goToLine",
+    () => {
+      if (!editorFocused()) return false;
+      open();
+      return true;
+    },
+    { active: editorFocused, overFocused: true },
+  );
 
   return <>
     <View ref={node => anchor.set(node)} style={{ flexShrink: 0 }}>
       <Button label={cursor().selectedLines > 1
         ? tr("files.cursorWithLines", { line: cursor().line, column: cursor().column, lines: cursor().selectedLines })
         : tr("files.cursor", { line: cursor().line, column: cursor().column })}
-        size={props.compact ? "sm" : "xs"} variant="ghost" tooltip={tr("files.goToLine")}
+        size={props.compact ? "sm" : "xs"} variant="ghost"
+        tooltip={<TooltipBubble text={tr("files.goToLine")} shortcut={shortcutLabelFor("editor.goToLine")} />}
         accessibilityLabel="file-go-to-line" onPress={open} />
     </View>
     <If when={opened()}>
@@ -2869,7 +2876,11 @@ function PreviewBody(props: { compact?: boolean }) {
     editorCursor.set(null);
     contextPosition.set(null);
   });
-  cleanup(() => editorSelection.set(null));
+  cleanup(() => {
+    editorSelection.set(null);
+    editorFocused.set(false);
+    codeEditorFocused.set(false);
+  });
   function SourceEditorPane(props: { file: OpenFile; compact?: boolean; showNotice?: boolean }) {
     const renderSource = () =>   <View style={{ flex: 1, minHeight: 0, minWidth: 0, overflow: "hidden" }}>
     <If when={props.file.kind === "code" && extensionOf(props.file.path) === "tex"}>
@@ -2880,17 +2891,26 @@ function PreviewBody(props: { compact?: boolean }) {
     <If when={props.showNotice ? markdownBlock() : null}>
       {block => <VisualEditNotice block={block()} />}
     </If>
-    <If when={findOpen() && !props.compact}>
+    <If when={findOpen()}>
       <EditorFindBar />
     </If>
     <Editor
       ref={ref => {
         editorSelection.set(null);
         editorRef.set(ref);
-        if (!ref) editorFocused.set(false);
+        if (!ref) {
+          editorFocused.set(false);
+          codeEditorFocused.set(false);
+        }
       }}
-      onFocus={() => editorFocused.set(true)}
-      onBlur={() => editorFocused.set(false)}
+      onFocus={() => {
+        editorFocused.set(true);
+        codeEditorFocused.set(true);
+      }}
+      onBlur={() => {
+        editorFocused.set(false);
+        codeEditorFocused.set(false);
+      }}
       value={editingContent() ?? props.file.content}
       language={sourceEditorLanguage()}
       tabSize={sourceEditorIndentation()?.tabSize ?? null}
@@ -3728,14 +3748,14 @@ export function FilesScene(props: { compact?: boolean } = {}) {
   });
   cleanup(holdFilesStatusWatch());
 
-  const unbindSave = keymap.bind("mod+s", () => {
+  bindShortcutById("file.save", () => {
     if (hasUnsavedEdit()) void saveEditedFile();
     void saveOpenPdfReviews();
+    return true;
   });
-  const unbindFind = !props.compact ? keymap.bind("mod+f", () => openFind()) : null;
-  cleanup(() => {
-    unbindSave();
-    unbindFind?.();
+  bindShortcutById("search.inView", () => {
+    if (props.compact && !editorFocused() && !markdownVisualFocused()) return false;
+    return openFind();
   });
 
   // Search starts at the rendered document, then reveals in the editor that

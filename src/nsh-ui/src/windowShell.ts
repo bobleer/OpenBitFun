@@ -37,8 +37,12 @@ export interface ShellActions {
   newSession(): void;
   openFolder(): void;
   newWorkspace(): void;
+  save?(): void;
+  closeTab?(): void;
   openSettings(): void;
   toggleSidebar(): void;
+  toggleSidePane?(): void;
+  toggleTerminal?(): void;
   about(): void;
   markAllRead(): void;
   /** Opens a specific session or conversation from a companion pet bubble. */

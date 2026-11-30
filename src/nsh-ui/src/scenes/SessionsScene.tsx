@@ -26,6 +26,7 @@ import type {
 import { DiffView, Input, TextView } from "nsh/base";
 import { CaptionActionStrip, SceneAtWindowTop, SceneCaptionInset } from "../ui/titleBar";
 import { fleetActive, invokeCommand } from "../bridge";
+import { bindShortcutById } from "../shortcutsStore";
 import { primaryComposerDraft, secondaryComposerDraft, stageComposerChange, type ComposerDraftTarget } from "../composerDraftStore";
 import {
   dismissExternalSlashDialog,
@@ -911,6 +912,159 @@ function turnMatchesSearch(turn: unknown, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return false;
   return turnSearchText(turn).includes(needle);
+}
+
+const transcriptSearchInputRef = signal<InputRef | null>(null);
+
+function closeTranscriptSearch(): void {
+  transcriptSearchOpen.set(false);
+  setTranscriptSearch("");
+  composerInputRef?.focus();
+}
+
+function openTranscriptSearch(): void {
+  if (!activeSessionId()) return;
+  if (transcriptSearchOpen()) {
+    const input = transcriptSearchInputRef();
+    input?.focus();
+    const len = transcriptSearchQuery().length;
+    if (len > 0) input?.setSelection(0, len);
+    return;
+  }
+  transcriptSearchOpen.set(true);
+}
+
+function TranscriptSearchBar() {
+  const focused = signal(false);
+  const composing = signal(false);
+  let searchRevealTimer: ReturnType<typeof setTimeout> | null = null;
+  cleanup(() => {
+    focused.set(false);
+    composing.set(false);
+    transcriptSearchInputRef.set(null);
+    if (searchRevealTimer) {
+      clearTimeout(searchRevealTimer);
+      searchRevealTimer = null;
+    }
+  });
+  cleanup(registerEscapeDismiss(closeTranscriptSearch));
+  effect(() => {
+    if (!focused() || composing()) return;
+    try {
+      return keymap.bind("shift+enter", () => stepSearchMatch(-1), { when: "always", overFocused: true });
+    } catch {
+      return undefined;
+    }
+  });
+  return (
+    <View
+      style={{
+        paddingHorizontal: sessionsPadX(),
+        paddingVertical: space.sm,
+        borderBottomWidth: 1,
+        borderColor: palette().borderSubtle,
+        backgroundColor: palette().canvasSubtle,
+      }}
+    >
+      <View
+        style={{
+          width: "100%",
+          maxWidth: contentWidth(),
+          alignSelf: "center",
+          flexDirection: "row",
+          alignItems: "center",
+          gap: space.sm,
+        }}
+      >
+        <InputBox
+          value={transcriptSearchQuery()}
+          placeholder={tr("sessions.findInConversation")}
+          leadingIcon="search"
+          size="sm"
+          autoFocus={true}
+          inputRef={node => transcriptSearchInputRef.set(node ?? null)}
+          accessibilityLabel="transcript-search-input"
+          style={{ flex: 1, minWidth: 0 }}
+          onFocus={() => focused.set(true)}
+          onBlur={() => {
+            focused.set(false);
+            composing.set(false);
+          }}
+          onCompositionChange={active => composing.set(active)}
+          onChange={value => {
+            setTranscriptSearch(value);
+            searchMatchIndex.set(0);
+            if (searchRevealTimer) clearTimeout(searchRevealTimer);
+            searchRevealTimer = setTimeout(() => {
+              searchRevealTimer = null;
+              revealSearchMatch();
+            }, 0);
+          }}
+          onKeyPress={event => {
+            if (event.key === "Escape" && !composing()) closeTranscriptSearch();
+          }}
+          onSubmit={() => {
+            if (!composing()) stepSearchMatch(1);
+          }}
+          trailing={
+            appliedTranscriptSearch().trim().length > 0 ? (
+              <Text
+                style={{
+                  flexShrink: 0,
+                  color: transcriptMatchCount() > 0 ? palette().accent : palette().textMuted,
+                  fontSize: textSize(11),
+                  lineHeight: textLineHeight(11, 1.25),
+                  fontWeight: "500",
+                  fontVariant: ["tabular-nums"],
+                }}
+              >
+                {formatPlural(transcriptMatchCount(), "format.matchOne", "format.matchOther")}
+              </Text>
+            ) : undefined
+          }
+        />
+        <If when={transcriptMatchCount() > 0}>
+          <Text
+            style={{
+              flexShrink: 0,
+              color: palette().textMuted,
+              fontSize: textSize(11),
+              lineHeight: textLineHeight(11, 1.25),
+              fontVariant: ["tabular-nums"],
+            }}
+          >
+            {`${Math.min(searchMatchIndex(), transcriptMatchCount() - 1) + 1}/${transcriptMatchCount()}`}
+          </Text>
+        </If>
+        <IconButton
+          icon="chevron-up"
+          size="sm"
+          disabled={transcriptMatchCount() === 0}
+          accessibilityLabel="search-prev"
+          tooltip={tr("chat.searchPrevious")}
+          style={compactLayout() ? { width: layout.touchTarget, height: layout.touchTarget } : undefined}
+          onPress={() => stepSearchMatch(-1)}
+        />
+        <IconButton
+          icon="chevron-down"
+          size="sm"
+          disabled={transcriptMatchCount() === 0}
+          accessibilityLabel="search-next"
+          tooltip={tr("chat.searchNext")}
+          style={compactLayout() ? { width: layout.touchTarget, height: layout.touchTarget } : undefined}
+          onPress={() => stepSearchMatch(1)}
+        />
+        <IconButton
+          icon="close"
+          size="sm"
+          accessibilityLabel="close-transcript-search"
+          tooltip={tr("sessions.closeSearch")}
+          style={compactLayout() ? { width: layout.touchTarget, height: layout.touchTarget } : undefined}
+          onPress={closeTranscriptSearch}
+        />
+      </View>
+    </View>
+  );
 }
 
 /** The query the matches are computed for: typing settles first, clearing applies at once. */
@@ -1921,104 +2075,7 @@ function ConversationHeader(props: { paneToRight: () => boolean }) {
 
       {/* Inline Transcript Search Bar */}
       <If when={transcriptSearchOpen()}>
-        <View
-          style={{
-            paddingHorizontal: sessionsPadX(),
-            paddingVertical: space.sm,
-            borderBottomWidth: 1,
-            borderColor: palette().borderSubtle,
-            backgroundColor: palette().canvasSubtle,
-          }}
-        >
-          <View
-            style={{
-              width: "100%",
-              maxWidth: contentWidth(),
-              alignSelf: "center",
-              flexDirection: "row",
-              alignItems: "center",
-              gap: space.sm,
-            }}
-          >
-            <InputBox
-              value={transcriptSearchQuery()}
-              placeholder={tr("sessions.findInConversation")}
-              leadingIcon="search"
-              size="sm"
-              autoFocus={true}
-              accessibilityLabel="transcript-search-input"
-              style={{ flex: 1, minWidth: 0 }}
-              onChange={value => {
-                setTranscriptSearch(value);
-                searchMatchIndex.set(0);
-                if (searchRevealTimer) clearTimeout(searchRevealTimer);
-                searchRevealTimer = setTimeout(() => {
-                  searchRevealTimer = null;
-                  revealSearchMatch();
-                }, 0);
-              }}
-              onSubmit={() => stepSearchMatch(1)}
-              trailing={
-                appliedTranscriptSearch().trim().length > 0 ? (
-                  <Text
-                    style={{
-                      flexShrink: 0,
-                      color: transcriptMatchCount() > 0 ? palette().accent : palette().textMuted,
-                      fontSize: textSize(11),
-                      lineHeight: textLineHeight(11, 1.25),
-                      fontWeight: "500",
-                      fontVariant: ["tabular-nums"],
-                    }}
-                  >
-                    {formatPlural(transcriptMatchCount(), "format.matchOne", "format.matchOther")}
-                  </Text>
-                ) : undefined
-              }
-            />
-            <If when={transcriptMatchCount() > 0}>
-              <Text
-                style={{
-                  flexShrink: 0,
-                  color: palette().textMuted,
-                  fontSize: textSize(11),
-                  lineHeight: textLineHeight(11, 1.25),
-                  fontVariant: ["tabular-nums"],
-                }}
-              >
-                {`${Math.min(searchMatchIndex(), transcriptMatchCount() - 1) + 1}/${transcriptMatchCount()}`}
-              </Text>
-            </If>
-            <IconButton
-              icon="chevron-up"
-              size="sm"
-              disabled={transcriptMatchCount() === 0}
-              accessibilityLabel="search-prev"
-              tooltip={tr("chat.searchPrevious")}
-              style={compactLayout() ? { width: layout.touchTarget, height: layout.touchTarget } : undefined}
-              onPress={() => stepSearchMatch(-1)}
-            />
-            <IconButton
-              icon="chevron-down"
-              size="sm"
-              disabled={transcriptMatchCount() === 0}
-              accessibilityLabel="search-next"
-              tooltip={tr("chat.searchNext")}
-              style={compactLayout() ? { width: layout.touchTarget, height: layout.touchTarget } : undefined}
-              onPress={() => stepSearchMatch(1)}
-            />
-            <IconButton
-              icon="close"
-              size="sm"
-              accessibilityLabel="close-transcript-search"
-              tooltip={tr("sessions.closeSearch")}
-              style={compactLayout() ? { width: layout.touchTarget, height: layout.touchTarget } : undefined}
-              onPress={() => {
-                transcriptSearchOpen.set(false);
-                setTranscriptSearch("");
-              }}
-            />
-          </View>
-        </View>
+        <TranscriptSearchBar />
       </If>
     </View>
   );
@@ -11687,6 +11744,15 @@ function BtwSessionPane(props?: { compact?: boolean }) {
 export function SessionsScene(props?: { overlayInset?: () => { side: "left" | "right"; width: number } | null }) {
   followSearchRevealRequests();
   useSessionExtras(); // wave22-p5
+  bindShortcutById(
+    "search.inView",
+    () => {
+      if (!activeSessionId()) return false;
+      openTranscriptSearch();
+      return true;
+    },
+    { active: () => Boolean(activeSessionId()) },
+  );
   effect(() => {
     if (sideQuestionOpen() && splitPaneOpen()) {
       closeSplitPane(1);

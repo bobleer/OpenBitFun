@@ -15,7 +15,11 @@ import { createSceneWidth } from "./workbenchLayout";
 
 type BuildInput = NonNullable<LatexTabView["lastAttempt"]>;
 
-export function LatexDocumentLayout(props: { path: string; renderSource: () => JSX.Element }) {
+export function LatexDocumentLayout(props: {
+  path: string;
+  renderSource: () => JSX.Element;
+  onHideSource?: () => void;
+}) {
   const retained = untracked(() => activeFileEditorOptions()?.latex);
   const engine = signal<LatexEngine>(retained?.engine ?? "pdflatex");
   const auto = signal(retained?.auto ?? false);
@@ -52,6 +56,13 @@ export function LatexDocumentLayout(props: { path: string; renderSource: () => J
   const showSource = () => mode() !== "preview";
   const showPreview = () => mode() === "preview" || canSplit();
   const sourceWidth = () => Math.max(240, Math.min(scene.width() - 340, scene.width() * divider()));
+
+  // When the source pane is hidden via `display: "none"`, blur the mounted Editor so
+  // its view-level keymap (arrows, Backspace, Delete, Enter) cannot stay active off-screen.
+  effect(() => {
+    if (!showSource()) props.onHideSource?.();
+  });
+  cleanup(() => props.onHideSource?.());
 
   effect(() => {
     if (!ownsSource()) return;

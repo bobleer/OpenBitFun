@@ -568,6 +568,49 @@ test("Account › Devices places a rename button right next to each device name 
   await app.waitFor("text:gpu-box");
 });
 
+for (const size of [DESKTOP, PHONE]) {
+  test(`single-line settings center labels and controls on ${size.platform}`, async () => {
+    const { app } = await openSettings({}, size);
+    const nav = size === PHONE ? "settings-compact-page-" : "nav-settings-page-";
+    if (size === PHONE) await app.press(nav + "general");
+    await app.waitFor("id:app-language-select");
+    const language = app.layout("id:app-language-select")!;
+    const title = app.layout("text:Interface language")!;
+    expect(language.width).toBeGreaterThan(40);
+    expect(Math.abs(language.y + language.height / 2 - title.y - title.height / 2)).toBeLessThanOrEqual(1);
+
+    if (size === PHONE) await app.press("settings-compact-pages");
+    await app.press(nav + "shortcuts");
+    await app.waitFor("shortcut-change-panel.toggleLeft");
+    const row = app.layout("label:Show or hide the sidebar")!;
+    const center = row.y + row.height / 2;
+    expect(row.height).toBe(48);
+    for (const selector of ["text:Show or hide the sidebar", "shortcut-keys-panel.toggleLeft", "shortcut-change-panel.toggleLeft"]) {
+      const box = app.layout(selector)!;
+      expect(Math.abs(box.y + box.height / 2 - center)).toBeLessThanOrEqual(1);
+    }
+  });
+
+  test(`quick action switches align with adjacent settings on ${size.platform}`, async () => {
+    const { app } = await openSettings({}, size);
+    await app.press(size === PHONE ? "settings-compact-page-execution" : "nav-settings-page-execution");
+    await app.waitFor("quick-action-toggle-commit");
+
+    const repair = app.layout("id:tool-json-repair")!;
+    const hooks = app.layout("id:hooks-enabled")!;
+    for (const id of ["commit", "create_pr"]) {
+      const toggle = app.layout(`quick-action-toggle-${id}`)!;
+      const menu = app.layout(`quick-action-actions-${id}`)!;
+      expect(menu.x + menu.width).toBeLessThan(toggle.x);
+      expect(toggle.x + toggle.width).toBe(repair.x + repair.width);
+      expect(toggle.x + toggle.width).toBe(hooks.x + hooks.width);
+    }
+
+    await app.press("quick-action-actions-create_pr");
+    await app.waitFor("quick-action-edit-create_pr");
+  });
+}
+
 test("the phone lists the scopes first, hides desktop-only Pet, and pushes one page with a pages switcher", async () => {
   const { app } = await openSettings({}, PHONE);
   await app.waitFor("settings-compact-page-general");

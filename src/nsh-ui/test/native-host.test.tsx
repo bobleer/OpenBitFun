@@ -313,6 +313,9 @@ test("local HTTP task control issues a scoped token, revokes it, and opens its s
     const { action, request } = data as { action: string; request: { operation: string; enabled?: boolean } };
     if (action !== "desktop_external_control") return base(data);
     requests.push(request);
+    if (request.operation === "status" && requests.length === 1) {
+      return { ok: false, error: "Could not read the listener status" };
+    }
     if (request.operation === "setEnabled") enabled = request.enabled === true;
     if (request.operation === "issue") grants = [grant];
     if (request.operation === "revoke") grants = [];
@@ -327,9 +330,24 @@ test("local HTTP task control issues a scoped token, revokes it, and opens its s
   await app.waitFor("Settings");
   await app.press("Settings");
   await app.press("nav-settings-page-desktop-control");
+  await app.waitFor("Could not read the listener status");
+  expect(app.texts().filter(text => text === "Retry")).toHaveLength(1);
+  await app.press("Retry");
   await app.waitFor("external-control-port");
+  for (const [label, control] of [
+    ["Enable local HTTP access", "external-control-enabled"],
+    ["Listening port", "external-control-port"],
+  ]) {
+    const row = app.layout(`label:${label}`)!;
+    expect(row.height).toBe(48);
+    for (const selector of [`text:${label}`, control]) {
+      const box = app.layout(selector)!;
+      expect(Math.abs(box.y + box.height / 2 - row.y - row.height / 2)).toBeLessThanOrEqual(1);
+    }
+  }
   await app.press("external-control-enabled");
   await app.waitFor("external-control-name");
+  expect(app.texts().filter(text => text === "Create token")).toHaveLength(1);
   await app.type("external-control-name", "Task board");
   await app.press("external-control-workspaces");
   await app.press("label:Test project");
