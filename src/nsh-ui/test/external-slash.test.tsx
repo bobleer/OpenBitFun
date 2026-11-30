@@ -210,8 +210,7 @@ test("the split composer offers the same sources and sends only to its own sessi
   await openSession(app, "NSH skeleton");
   await app.waitFor("Port the session list.");
   await app.type("composer", "Keep this draft");
-  await app.press("thread-actions-trigger");
-  await app.press("session-split-open");
+  await app.press("id:session-split-toggle");
   await app.waitFor("Port the terminal.");
   await app.type("secondary-composer", "/compact");
   await app.waitFor("secondary-slash-command-compact");
@@ -237,8 +236,7 @@ test("both slash menus follow keyboard focus and keep their drafts independent",
   const app = await open("../App.tsx", { ...desktop, host: { handlers: backend.handlers } });
   await openSession(app, "NSH skeleton");
   await app.waitFor("Port the session list.");
-  await app.press("thread-actions-trigger");
-  await app.press("session-split-open");
+  await app.press("id:session-split-toggle");
   await app.waitFor("Port the terminal.");
   await app.type("composer", "/rel");
   await app.waitFor("slash-command-reload");
@@ -271,8 +269,7 @@ test("a split browser controller expands and sends on the right pane's device", 
   const app = await open("./fixtures/obpApp.tsx", { ...desktop, platform: "web", host: { handlers: host.handlers } });
   await app.press("id:sidebar-session-s-a1");
   await app.type("composer", "Entry draft");
-  await app.press("thread-actions-trigger");
-  await app.press("session-split-open");
+  await app.press("id:session-split-toggle");
   await app.waitFor("id:secondary-session-pane");
   await app.press("id:sidebar-session-s-b1");
   await app.type("secondary-composer", "/inspect fleet");
@@ -296,8 +293,7 @@ test("a fresh external Agent starts a right-pane turn without clearing the other
   await openSession(app, "NSH skeleton");
   await app.waitFor("Port the session list.");
   await app.type("composer", "Other draft");
-  await app.press("thread-actions-trigger");
-  await app.press("session-split-open");
+  await app.press("id:session-split-toggle");
   await app.waitFor("Port the terminal.");
   await app.type("secondary-composer", "/specialist split");
   await app.submit("secondary-composer");

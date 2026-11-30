@@ -65,16 +65,28 @@ test("sessions open side by side in split view without hidden background tabs", 
   await openSessionRow(app, "NSH skeleton >> nth=0");
   await app.waitFor("Port the session list.");
 
-  // Thread menu omits retired "Open tabs" clutter and offers "Split view".
+  // The header owns the split toggle in both single and split views.
   await app.press("thread-actions-trigger");
   expect(app.texts()).not.toContain("Open tabs");
-  await app.press("session-split-open");
+  await app.waitFor("session-delete-trigger");
+  expect(app.texts()).not.toContain("Split view");
+  await app.keyboard.press("escape");
+  await app.press("id:session-split-toggle");
 
   // Both sessions render simultaneously side by side with independent transcripts.
   await app.waitFor("id:secondary-session-pane");
   await app.waitFor("Port the terminal.");
   expect(app.texts()).toContain("Port the session list.");
   expect(app.texts()).toContain("Port the terminal.");
+
+  await app.press("thread-actions-trigger");
+  await app.waitFor("session-delete-trigger");
+  expect(app.texts()).not.toContain("Close split");
+  await app.keyboard.press("escape");
+  await app.press("secondary-thread-actions-trigger");
+  await app.waitFor("secondary-swap-panes");
+  expect(app.texts()).not.toContain("Close split");
+  await app.keyboard.press("escape");
 
   // Closing the secondary pane returns cleanly to single-pane mode and releases its transcript.
   await app.press("session-pane-close-1");

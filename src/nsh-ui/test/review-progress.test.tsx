@@ -128,8 +128,7 @@ test("a split review resumes its original checkpoint on the owning device", asyn
   const host = fixture();
   const app = await open("./fixtures/obpApp.tsx", { ...DISPLAY, host: { handlers: host.handlers } });
   await openSession(app, "NSH skeleton", { deviceId: "entry" });
-  await app.press("thread-actions-trigger");
-  await app.press("session-split-open");
+  await app.press("id:session-split-toggle");
   await openSession(app, "Strict Review", { deviceId: OWNER });
   const pane = "id:secondary-session-pane";
   await app.waitFor(pane + " >> text:Review interrupted");
@@ -152,8 +151,7 @@ test("a split review's provider guidance copies diagnostics and opens the owner'
   });
   const app = await open("./fixtures/obpApp.tsx", { ...DISPLAY, host: { handlers: host.handlers } });
   await openSession(app, "NSH skeleton", { deviceId: "entry" });
-  await app.press("thread-actions-trigger");
-  await app.press("session-split-open");
+  await app.press("id:session-split-toggle");
   await openSession(app, "Strict Review", { deviceId: OWNER });
   const pane = "id:secondary-session-pane";
   await app.waitFor(pane + " >> label:review-recovery-model-settings");

@@ -146,8 +146,7 @@ test("session panel layout keeps overlay geometry separate from docking and the 
   await app.drag("aux-overlay-split-handle-right", { x: -70 });
   await app.waitUntil(() => Number(app.storage()["openbitfun:sessionOverlayWidth"]) > 400);
   expect(app.layout(primary)!.width).toBe(fullWidth);
-  await app.press("thread-actions-trigger");
-  await app.press("session-split-open");
+  await app.press("id:session-split-toggle");
   await app.waitFor("id:secondary-session-pane");
   const secondary = app.layout("id:secondary-session-pane")!;
   expect(secondary.x + secondary.width).toBeLessThanOrEqual(app.layout(overlay)!.x + 1);
@@ -426,8 +425,7 @@ test("split view keeps TurnJumpRail in both Primary and Secondary panes with uni
   await app.waitFor("turn-jump-rail");
 
   // Open dual-session split: BOTH Primary and Secondary panes keep TurnJumpRail and share unified controls.
-  await app.press("thread-actions-trigger");
-  await app.press("session-split-open");
+  await app.press("id:session-split-toggle");
   await app.waitFor("id:secondary-session-pane");
   await app.waitFor("secondary-turn-jump-rail");
   expect(app.shows("turn-jump-rail")).toBe(true);
@@ -535,14 +533,12 @@ test("/btw opens unified right-side ephemeral split pane with workspace context,
   await app.waitFor("btw-turn-jump-rail");
 
   // A split session replaces the side pane only after confirmation.
-  await app.press("thread-actions-trigger");
-  await app.press("session-split-open");
+  await app.press("id:session-split-toggle");
   await app.waitFor("Replace side conversation?");
   await app.press("side-question-close-cancel");
   await app.waitFor("btw-turn-jump-rail");
   expect(app.shows("id:secondary-session-pane")).toBe(false);
-  await app.press("thread-actions-trigger");
-  await app.press("session-split-open");
+  await app.press("id:session-split-toggle");
   await app.press("side-question-close-confirm");
   await app.waitFor("id:side-question-pane", { state: "gone" });
   await app.waitFor("id:secondary-session-pane");
@@ -612,8 +608,7 @@ test("split pane focus switches on clicking anywhere in either pane, and bottom-
   await app.waitFor("Port the session list.");
 
   // Open split view: Pane 1 starts focused with its active indicator dot.
-  await app.press("thread-actions-trigger");
-  await app.press("session-split-open");
+  await app.press("id:session-split-toggle");
   await app.waitFor("id:secondary-session-pane");
   await app.waitFor("id:secondary-pane-active-indicator");
   expect(app.shows("id:primary-pane-active-indicator")).toBe(false);
@@ -662,8 +657,7 @@ test("centered split divider swap button exchanges left and right sessions and z
   await app.waitFor("Port the session list.");
 
   // Open split pane: divider swap button stays hidden until the pointer moves near the divider.
-  await app.press("thread-actions-trigger");
-  await app.press("session-split-open");
+  await app.press("id:session-split-toggle");
   await app.waitFor("id:secondary-session-pane");
   await app.waitFor("Port the terminal.");
   expect(app.shows("split-divider-swap")).toBe(false);
@@ -704,8 +698,7 @@ test("primary, split, and BTW composers paste text via controlled selection inse
   await app.waitUntil(() => composerValue(app) === "line1\nline2");
 
   // Secondary split composer: type + consecutive pastes.
-  await app.press("thread-actions-trigger");
-  await app.press("session-split-open");
+  await app.press("id:session-split-toggle");
   await app.waitFor("id:secondary-session-pane");
   await app.type("secondary-composer", "sec: ");
   await app.paste("secondary-composer", { text: "alpha" });

@@ -249,8 +249,7 @@ test("/review in a split composer uses that session and opens its child in the s
   const backend = withReviewLaunchFixtures(createBackend());
   const app = await openSession(backend);
   await app.type("composer", "Primary draft");
-  await app.press("thread-actions-trigger");
-  await app.press("session-split-open");
+  await app.press("id:session-split-toggle");
   await app.waitFor("Port the terminal.");
   await app.type("secondary-composer", "/review strict split changes");
   await app.submit("secondary-composer");

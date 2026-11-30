@@ -64,8 +64,7 @@ test("session references replace inline queries, queue with their locator and st
   await app.waitFor("session-reference-Archive review");
   expect(composerValue(app)).toBe("Compare");
 
-  await app.press("thread-actions-trigger");
-  await app.press("session-split-open");
+  await app.press("id:session-split-toggle");
   await app.waitFor("secondary-composer-plus");
   await app.press("secondary-composer-plus");
   await app.press("secondary-reference");
@@ -314,8 +313,7 @@ test("the composer references an available skill and finds an MCP server by its 
   await app.waitFor('user-prompt-reference-mcp-Team "Docs"');
   await app.waitFor("user-prompt-reference-skill-release-notes");
 
-  await app.press("thread-actions-trigger");
-  await app.press("session-split-open");
+  await app.press("id:session-split-toggle");
   await app.waitFor("secondary-composer-plus");
   await app.press("secondary-composer-plus");
   await app.press("secondary-reference");
