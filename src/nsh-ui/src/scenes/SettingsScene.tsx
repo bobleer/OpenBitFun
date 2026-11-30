@@ -601,6 +601,8 @@ import {
   ConfigRow,
   ConfigSection,
   ConfigSectionHeader,
+  configInlineRowStyle,
+  configRowInset,
   InlineFieldSaveGroup,
   InputBox,
   SearchInput,
@@ -1537,7 +1539,7 @@ function signedInAccountDisplay(): string {
 // --- Settings layout ---
 
 const SETTINGS_CONTENT_MAX = layout.settingsWidth;
-const SETTINGS_ROW_MIN = 48;
+const SETTINGS_ROW_MIN = layout.settingsRowMinHeight;
 const SETTINGS_ROW_INSET = space.lg;
 const SETTINGS_LIST_WIDTH = layout.navMediumWidth;
 // ConfigPageLayout uses the content panel, not the application window, as its container.
@@ -2649,9 +2651,8 @@ function ChoiceRow(props: {
         position: "relative",
         minHeight: SETTINGS_ROW_MIN,
         paddingHorizontal: SETTINGS_ROW_INSET,
-        paddingVertical: space.md,
-        flexDirection: "row",
-        alignItems: "center",
+        paddingVertical: props.detail ? space.md : space.xs,
+        ...configInlineRowStyle,
         gap: space.md,
         cursor: props.disabled ? undefined : "pointer",
         userSelect: "none",
@@ -2750,9 +2751,8 @@ function PermissionsSection() {
             <View
               style={{
                 position: "relative",
-                flexDirection: "row",
+                ...configInlineRowStyle,
                 flexWrap: "wrap",
-                alignItems: "center",
                 gap: space.md,
                 paddingHorizontal: SETTINGS_ROW_INSET,
                 paddingVertical: space.md,
@@ -3425,9 +3425,8 @@ function WebSearchSection() {
             style={{
               position: "relative",
               minHeight: SETTINGS_ROW_MIN,
-              flexDirection: "row",
+              ...configInlineRowStyle,
               flexWrap: "wrap",
-              alignItems: "center",
               columnGap: space.lg,
               rowGap: space.sm,
               paddingHorizontal: SETTINGS_ROW_INSET,
@@ -3525,11 +3524,12 @@ function QuickActionsSection() {
           {(action, index) => (
             <View
               style={{
-                flexDirection: "row",
-                alignItems: "center",
+                ...configInlineRowStyle,
                 gap: space.md,
-                paddingHorizontal: SETTINGS_ROW_INSET,
-                paddingVertical: space.md,
+                paddingLeft: SETTINGS_ROW_INSET,
+                paddingRight: configRowInset(compact()),
+                minHeight: SETTINGS_ROW_MIN,
+                paddingVertical: action().prompt ? space.md : space.xs,
                 position: "relative",
                 opacity: action().enabled ? 1 : 0.65,
                 ...paintTransition(MOTION_DURATION.fast),
@@ -4139,9 +4139,8 @@ function AcpSection() {
             {(client, index) => (
               <View
                 style={{
-                  flexDirection: "row",
+                  ...configInlineRowStyle,
                   flexWrap: "wrap",
-                  alignItems: "center",
                   gap: space.md,
                   paddingHorizontal: SETTINGS_ROW_INSET,
                   paddingVertical: space.md,
@@ -4906,8 +4905,7 @@ function UsageSection() {
                   {(endpoint, index) => (
                     <View
                       style={{
-                        flexDirection: "row",
-                        alignItems: "center",
+                        ...configInlineRowStyle,
                         gap: 8,
                         paddingHorizontal: SETTINGS_ROW_INSET,
                         paddingVertical: 10,
@@ -4952,9 +4950,8 @@ function UsageSection() {
                   {(bucket, index) => (
                     <View
                       style={{
-                        flexDirection: "row",
+                        ...configInlineRowStyle,
                         flexWrap: "wrap",
-                        alignItems: "center",
                         gap: space.md,
                         paddingHorizontal: SETTINGS_ROW_INSET,
                         paddingVertical: space.md,
@@ -5106,8 +5103,9 @@ function ModelRow(props: { model: () => ReturnType<typeof storedModels>[number];
     <View
       style={{
         gap: space.sm,
-        paddingHorizontal: SETTINGS_ROW_INSET,
-        paddingVertical: space.md,
+        paddingLeft: SETTINGS_ROW_INSET,
+        paddingRight: configRowInset(compact()),
+        paddingVertical: compactMeta() || outcome().errorDetails ? space.md : space.xs,
         minHeight: SETTINGS_ROW_MIN,
         justifyContent: "center",
         position: "relative",
@@ -5345,8 +5343,7 @@ function LogFilesSection() {
               {/* The folder of this run: one selectable path and the action that opens it. */}
               <View
                 style={{
-                  flexDirection: "row",
-                  alignItems: "center",
+                  ...configInlineRowStyle,
                   gap: space.md,
                   minHeight: SETTINGS_ROW_MIN,
                   paddingHorizontal: SETTINGS_ROW_INSET,
@@ -6185,12 +6182,11 @@ function ModelSection() {
                 </If>
                 <View
                   style={{
-                    flexDirection: "row",
-                    alignItems: "center",
+                    ...configInlineRowStyle,
                     gap: space.sm,
                     paddingHorizontal: SETTINGS_ROW_INSET,
                     paddingVertical: space.sm,
-                    minHeight: 42,
+                    minHeight: SETTINGS_ROW_MIN,
                     backgroundColor: palette().surfaceTertiary,
                   }}
                 >
@@ -7579,13 +7575,12 @@ function DefaultModelsSection() {
           accessibilityState={{ expanded: defaultModelMoreSlotsOpen() }}
           onPress={() => defaultModelMoreSlotsOpen.update(v => !v)}
           style={{
-            flexDirection: "row",
-            alignItems: "center",
+            ...configInlineRowStyle,
             justifyContent: "space-between",
             gap: space.sm,
             paddingHorizontal: SETTINGS_ROW_INSET,
             paddingVertical: space.sm,
-            minHeight: 38,
+            minHeight: SETTINGS_ROW_MIN,
             cursor: "pointer",
             userSelect: "none",
             ...pressTransition(MOTION_DURATION.fast),
@@ -8302,8 +8297,7 @@ function InsightsReportRow(props: { index: number; path: string; title: string; 
         minHeight: SETTINGS_ROW_MIN,
         paddingHorizontal: SETTINGS_ROW_INSET,
         paddingVertical: space.sm,
-        flexDirection: "row",
-        alignItems: "center",
+        ...configInlineRowStyle,
         gap: space.md,
         cursor: "pointer",
         userSelect: "none",
@@ -8354,9 +8348,8 @@ function InsightsSection() {
             minHeight: SETTINGS_ROW_MIN,
             paddingHorizontal: SETTINGS_ROW_INSET,
             paddingVertical: space.sm,
-            flexDirection: "row",
+            ...configInlineRowStyle,
             flexWrap: "wrap",
-            alignItems: "center",
             gap: space.sm,
           }}
         >
@@ -9006,12 +8999,12 @@ function ExternalSourceRowView(props: { row: () => ExternalSourceRow; first: () 
       accessibilityLabel={`external-source-${props.row().stableKey}`}
       style={{
         position: "relative",
-        flexDirection: "row",
+        ...configInlineRowStyle,
         flexWrap: "wrap",
-        alignItems: "center",
         gap: space.md,
         minHeight: SETTINGS_ROW_MIN,
-        paddingHorizontal: SETTINGS_ROW_INSET,
+        paddingLeft: SETTINGS_ROW_INSET,
+        paddingRight: configRowInset(compact()),
         paddingVertical: space.md,
       }}
     >
@@ -9257,8 +9250,7 @@ function RemovedExternalSessionsGroup(props: { ecosystemId?: string }) {
               accessibilityLabel={`external-removed-${row().sessionId}`}
               style={{
                 position: "relative",
-                flexDirection: "row",
-                alignItems: "center",
+                ...configInlineRowStyle,
                 gap: space.md,
                 minHeight: SETTINGS_ROW_MIN,
                 paddingHorizontal: SETTINGS_ROW_INSET,
@@ -10636,11 +10628,11 @@ function ExternalControlSection() {
           <SettingsRow stacked label={tr("externalControl.origin")} description={tr("externalControl.originHint")}>
             <TextField value={origin()} onChange={value => origin.set(value)} accessibilityLabel="external-control-origin" />
           </SettingsRow>
-          <SettingsRow label={tr("externalControl.issue")}>
+          <View style={{ alignItems: "flex-end", paddingHorizontal: configRowInset(compact()), paddingBottom: space.md }}>
             <Button label={tr("externalControl.issue")} accessibilityLabel="external-control-issue"
               disabled={busy() || !name().trim() || selected().length === 0}
               onPress={() => void run({ operation: "issue", name: name().trim(), workspaceIds: selected(), origin: origin().trim() || undefined })} />
-          </SettingsRow>
+          </View>
           <If when={settings()?.token}>
             {token => <SettingsRow stacked label={tr("externalControl.token")} description={tr("externalControl.tokenHint")}>
               <Text accessibilityLabel="external-control-token" style={textStyle("body")}>{token()}</Text>

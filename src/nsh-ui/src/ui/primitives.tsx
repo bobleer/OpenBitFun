@@ -603,6 +603,17 @@ export const ConfigFormCompactContext = context<() => boolean>(compactLayout);
 const configFieldMetrics = designTokens.metrics.fieldGroup;
 const configSectionMetrics = designTokens.metrics.formSection;
 
+export function configRowInset(compact: boolean): number {
+  return compact ? space.lg : configFieldMetrics.rowPaddingHorizontal;
+}
+
+/** Wrapping flex rows need both properties to center a single line inside their minimum height. */
+export const configInlineRowStyle = {
+  flexDirection: "row",
+  alignItems: "center",
+  alignContent: "center",
+} as const;
+
 export interface ConfigSectionProps {
   title: string;
   subtitle?: string;
@@ -773,23 +784,26 @@ export function ConfigRow(props: ConfigRowProps) {
       accessibilityLabel={props.label}
       style={[
         {
+          position: "relative",
           marginHorizontal: ConfigSectionInsetContext() > 0 ? -ConfigSectionInsetContext() : 0,
-          paddingHorizontal: compact() ? space.lg : configFieldMetrics.rowPaddingHorizontal,
-          paddingVertical: configFieldMetrics.rowPaddingVertical,
-          flexDirection: stacked() ? "column" : "row",
+          paddingHorizontal: configRowInset(compact()),
+          minHeight: layout.settingsRowMinHeight,
+          paddingVertical: props.description || stacked() ? configFieldMetrics.rowPaddingVertical : space.xs,
+          ...(stacked() ? { flexDirection: "column", alignItems: "stretch" } as const : configInlineRowStyle),
           flexWrap: !stacked() && props.wrap !== false ? "wrap" : undefined,
-          alignItems: stacked() ? "stretch" : "flex-start",
-          columnGap: stacked() ? 0 : space.x4l,
+          columnGap: compact() ? space.md : configFieldMetrics.rowGap,
           rowGap: space.sm,
-          borderTopWidth: props.topDivider ? 1 : 0,
-          borderBottomWidth: props.divider === false ? 0 : 1,
-          borderColor: palette().borderSubtle,
           ...paintTransition(MOTION_DURATION.fast),
         },
         props.style,
       ]}
       hoverStyle={{ backgroundColor: designControlColors()?.configRowHover ?? palette().surfaceSubtle }}
     >
+      <If when={props.topDivider || props.divider !== false}>
+        <View style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0, pointerEvents: "none",
+          borderTopWidth: props.topDivider ? 1 : 0, borderBottomWidth: props.divider === false ? 0 : 1,
+          borderColor: palette().borderSubtle }} />
+      </If>
       <If when={Boolean(stacked() && props.headerExtra)} else={headerText()}>
         <View
           style={{

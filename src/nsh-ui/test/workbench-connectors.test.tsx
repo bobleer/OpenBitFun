@@ -1247,7 +1247,29 @@ test("add model dialog stays in place while typing, clearing and resolving the r
 
 test("settings scene resolves model URL preview, tests connections, discovers remote models, and caps batch max_tokens", async () => {
   const backend = createWorkbenchBackend();
+  const invoke = backend.handlers["openbitfun.invoke"];
+  let finishTest!: () => void;
+  let testStarted!: () => void;
+  backend.handlers["openbitfun.invoke"] = data => {
+    if ((data as { action: string }).action !== "test_ai_config_connection") return invoke(data);
+    return new Promise(resolve => {
+      finishTest = () => resolve(invoke(data));
+      testStarted();
+    });
+  };
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+
+  async function checkTestButton(button: string) {
+    const started = new Promise<void>(resolve => { testStarted = resolve; });
+    const press = app.press(button);
+    await Promise.race([started, press]);
+    const labels = app.texts().filter(text => text === "Testing…");
+    const busy = !app.enabled(button);
+    finishTest();
+    await press;
+    expect(labels).toHaveLength(1);
+    expect(busy).toBe(true);
+  }
 
   await app.press("Settings");
   await app.press("nav-settings-page-models");
@@ -1255,7 +1277,7 @@ test("settings scene resolves model URL preview, tests connections, discovers re
 
   // Test an existing saved model row directly.
   await app.press("provider-group-toggle-openai-api.openai.com");
-  await app.press("model-test-model-1");
+  await checkTestButton("model-test-model-1");
   await app.waitFor("Connected · 142 ms");
   expect(backend.connectionTestCalls).toHaveLength(1);
 

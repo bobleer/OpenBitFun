@@ -116,6 +116,7 @@ import {
   SearchInput,
   SegmentedTabs,
   ToggleSwitch,
+  configRowInset,
   TooltipBubble,
   type SegmentedTabOption,
 } from "../ui/primitives";
@@ -396,7 +397,7 @@ function RoutineRow(props: {
           gap: space.md,
           minHeight: compactLayout() ? layout.touchTarget : STUDIO_TOUCH_MIN,
           paddingLeft: space.lg,
-          paddingRight: space.md,
+          paddingRight: configRowInset(compactLayout()),
           paddingVertical: space.sm,
           minWidth: 0,
         }}
