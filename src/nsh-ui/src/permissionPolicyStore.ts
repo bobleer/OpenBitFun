@@ -540,7 +540,9 @@ export async function setPermissionModeControl(visible: boolean): Promise<void> 
     try {
       await setConfig("app.flow_chat.show_permission_mode_control", visible);
       permissionModeControl.set(visible);
-      permissionsNotice.set("Saved the composer switch");
+      permissionsNotice.set(tr(visible
+        ? "settings.permissions.composerSwitchEnabledNotice"
+        : "settings.permissions.composerSwitchDisabledNotice"));
     } catch (error) {
       permissionsNotice.set(error instanceof Error ? error.message : String(error));
     }

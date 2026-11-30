@@ -94,7 +94,7 @@ import {
   permissionModeSupported,
   subscribeContextUsage,
 } from "../composerStatusStore";
-import { permissionMode } from "../permissionPolicyStore";
+import { permissionMode, permissionModeControl } from "../permissionPolicyStore";
 import { newSessionHere } from "../deviceTree";
 import { transcriptPlanArtifact } from "../planToolArtifact";
 import { TurnJumpRail, type TurnJumpPreviewData } from "../ui/TurnJumpRail";
@@ -5732,7 +5732,7 @@ function ComposerPermissionShield(props: {
     permissionModePickerOpen() &&
     (props.pane === 1 ? permissionModeTarget()?.sessionId === props.sessionId() : !permissionModeTarget());
   return (
-    <If when={permissionModeSupported() !== false && Boolean(props.sessionId())}>
+    <If when={permissionModeControl() === true && permissionModeSupported() !== false && Boolean(props.sessionId())}>
       <View
         ref={el => {
           triggerRef = el;
@@ -7108,6 +7108,13 @@ function ComposerSlashOverlay(props: { slash: ComposerSlash }) {
 }
 
 function ComposerOverlays() {
+  effect(() => {
+    if (permissionModeControl() !== true) {
+      permissionModePickerOpen.set(false);
+      permissionModeTarget.set(null);
+      permissionModePlacement.set("top");
+    }
+  });
   effect(() => {
     if (mentionOpen() && !mentionOwnerCurrent()) closeMentionPopover();
   });

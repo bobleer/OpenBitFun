@@ -2108,6 +2108,8 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "settings.permissions.composerSwitchOn": "輸入框模式切換已開啟",
   "settings.permissions.composerSwitchOff": "輸入框模式切換已關閉",
   "settings.permissions.composerSwitchHint": "於桌面端輸入框工具列中顯示權限模式選擇器。",
+  "settings.permissions.composerSwitchEnabledNotice": "已開啟輸入框權限模式切換",
+  "settings.permissions.composerSwitchDisabledNotice": "已關閉輸入框權限模式切換",
   "settings.permissions.unavailableModel": "模型無法使用（{{model}}）",
   "settings.permissions.noApprovalModels": "未取得模型清單，自動審批將使用預設輕量模型。",
   "settings.permissions.chatModelForApproval": "用於審批的對話模型",
