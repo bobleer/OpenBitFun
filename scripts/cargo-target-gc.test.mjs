@@ -319,8 +319,10 @@ extra = []
     await buildWithCargoInventory([...build, '--features', 'extra'], options);
     const previous = readCargoInventory(profileDir);
     await buildWithCargoInventory(build, options);
+    const inventoryBeforeFreshBuild = readCargoInventory(profileDir);
     await buildWithCargoInventory(build, options); // Every compiler-artifact is now fresh.
     const current = readCargoInventory(profileDir);
+    assert.notEqual(current.source, inventoryBeforeFreshBuild.source);
     const retired = [...previous.hashes].filter(hash => !current.hashes.has(hash));
     assert.ok(retired.length > 0);
     const gc = runCargoTargetGc({ targetDir: env.CARGO_TARGET_DIR, fingerprintMinAgeHours: 0 });
@@ -442,4 +444,60 @@ test('tauri build argv helpers resolve profile and target', () => {
   assert.equal(profileFromTauriBuildArgs([]), 'release');
   assert.equal(targetFromTauriBuildArgs(['--target', 'aarch64-apple-darwin']), 'aarch64-apple-darwin');
   assert.equal(targetFromTauriBuildArgs([]), null);
+});
+
+test('macOS desktop GC retains archive and Mach-O debug generations and removes expired loose objects', {
+  skip: process.platform !== 'darwin',
+}, () => {
+  const { root, cleanup } = fixtureRoot();
+  const profile = 'desktop-dev';
+  const profileDir = join(root, profile);
+  const deps = join(profileDir, 'deps');
+  const examples = join(profileDir, 'examples');
+  const old = new Date(Date.now() - 48 * 3600_000);
+  function run(cmd, args) {
+    const result = spawnSync(cmd, args, { cwd: root, encoding: 'utf8', windowsHide: true });
+    assert.equal(result.status, 0, result.stderr);
+  }
+  const obj = name => join(deps, `sample.${name}.rcgu.o`);
+  try {
+    mkdirSync(deps, { recursive: true });
+    mkdirSync(examples);
+    writeInventory(profileDir);
+    writeFileSync(join(root, 'sample.c'), 'int main(void) { return 0; }');
+    // The previous executable still needs its loose object for source lines.
+    const linked = obj('first.linked');
+    run('cc', ['-g', '-c', 'sample.c', '-o', linked]);
+    run('cc', ['-g', linked, '-o', join(examples, 'previous')]);
+    const archived = obj('second.archived');
+    run('cc', ['-g', '-c', 'sample.c', '-o', archived]);
+    run('ar', ['rcs', join(deps, 'libsample.rlib'), archived]);
+    for (const name of ['third.retired', 'fourth.linked', 'fifth.archived', 'sixth.recent']) {
+      touchFile(obj(name), name.endsWith('.recent') ? Date.now() : old.getTime());
+    }
+    for (const file of [linked, archived]) utimesSync(file, old, old);
+    const orphan = join(deps, 'other.cgu.unknown.rcgu.o');
+    touchFile(orphan, old.getTime());
+    const unsupported = join(deps, 'libbroken.a');
+    writeFileSync(unsupported, 'invalid archive');
+    assert.deepEqual(collectGcPlan(profileDir).deps, []);
+    rmSync(unsupported);
+    assert.deepEqual(collectGcPlan(profileDir, { triple: 'x86_64-unknown-linux-gnu' }).deps, []);
+    const result = runCargoTargetGc({ targetDir: root, profile, skipIfBusy: false });
+    assert.deepEqual(result.removed, [obj('third.retired')]);
+    assert.equal(existsSync(obj('third.retired')), false);
+    // When the saved image goes away, the generation it referenced expires.
+    rmSync(join(examples, 'previous'));
+    assert.deepEqual(new Set(collectGcPlan(profileDir).deps), new Set([linked, obj('fourth.linked')]));
+
+    // A missing Cargo fingerprint does not invalidate a retained archive's
+    // reference to a loose debug object.
+    const hashed = join(deps, 'sample-cccccccccccccccc.unit.oldhash.rcgu.o');
+    writeFileSync(hashed, readFileSync(archived));
+    utimesSync(hashed, old, old);
+    run('ar', ['rcs', join(deps, 'libsaved.a'), hashed]);
+    assert.ok(!collectGcPlan(profileDir).deps.includes(hashed));
+  } finally {
+    cleanup();
+  }
 });

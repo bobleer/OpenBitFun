@@ -73,10 +73,13 @@ export async function buildWithCargoInventory(args, { cwd, env, profileDir, root
 
   // An unsupported output layout invalidates the inventory for this build.
   // Publishing null also prevents GC from mistaking an older build for it.
+  // A relink can change loose debug objects while Cargo reports identical
+  // unit hashes. Let a concurrent GC detect every successful publication.
+  const buildId = randomUUID();
   const inventory = complete && finished && hashes.size && crates.size
-    ? { hashes: [...hashes], crates: [...crates], rootPackage } : null;
+    ? { hashes: [...hashes], crates: [...crates], rootPackage, buildId } : null;
   const dest = join(profileDir, inventoryName);
-  const temp = `${dest}.${randomUUID()}.tmp`;
+  const temp = `${dest}.${buildId}.tmp`;
   try {
     writeFileSync(temp, JSON.stringify(inventory));
     renameSync(temp, dest);
