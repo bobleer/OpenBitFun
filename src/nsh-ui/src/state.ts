@@ -803,9 +803,20 @@ export interface SecondaryPaneBridge {
   clearIfMatches: (predicate: { sessionId?: string; workspaceId?: string; deviceId?: string }) => void;
   getTurns: () => TranscriptTurnView[];
   getPendingTurn: () => PendingTurnState | null;
-  setPendingTurn: (sessionId: string, userText: string, turnId?: string, images?: ImageAttachment[]) => void;
-  bindPendingTurnId: (sessionId: string, turnId: string, userText?: string, images?: ImageAttachment[]) => void;
-  clearPendingTurn: (sessionId?: string, key?: string) => void;
+  setPendingTurn: (
+    sessionId: string,
+    userText: string,
+    turnId?: string,
+    images?: ImageAttachment[],
+    referenceDraft?: SessionReferenceDraft,
+  ) => void;
+  bindPendingTurnId: (
+    sessionId: string,
+    turnId: string,
+    userText?: string,
+    images?: ImageAttachment[],
+  ) => void;
+  clearPendingTurn: (sessionId?: string, key?: string, expectedTurnId?: string) => void;
   setTurnError: (message: string) => void;
 }
 
@@ -1625,6 +1636,21 @@ export async function loadTurns(
   return loaded;
 }
 
+let clientTurnSeq = 0;
+
+/**
+ * Mints a turn ID upfront for idle sends so the pending user bubble, the host's
+ * `dialog-turn-started` event, and the settled transcript record share one
+ * unchanging row identity with zero mid-flight key swap or remount.
+ */
+export function createClientTurnId(): string {
+  const randomUuid =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${(++clientTurnSeq).toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  return `turn_${randomUuid}`;
+}
+
 export interface PendingTurnState {
   sessionId: string;
   /** Device-scoped session key (`"<deviceId>/<sessionId>"`) to prevent cross-device collisions. */
@@ -1633,23 +1659,14 @@ export interface PendingTurnState {
   userText: string;
   /** Image attachments sent with this turn so the live bubble renders them before history settles. */
   images?: ImageAttachment[];
+  /** Session reference chips attached to this turn so they render immediately while live. */
+  referenceDraft?: SessionReferenceDraft;
   createdAt: number;
-  baselineTurnCount: number;
 }
 
-/** Structured optimistic turn kept alive from send until persisted turns replace it. */
+/** Structured optimistic turn kept alive from send until persisted turns settle. */
 export const pendingTurnState = signal<PendingTurnState | null>(null);
-/** The user's in-flight turn text, shown under the transcript while it streams. */
-export const pendingTurn = signal<string>("");
 export const turnError = signal<string>("");
-/** Assistant text streamed by the running turn, cleared once persisted turns settle. */
-export const streamText = signal<string>("");
-/**
- * The reasoning a model streams before its answer. The host sends it on the same
- * `agentic://text-chunk` event with `contentType: "thinking"`, so it is kept apart
- * here: drawing it as the reply would put the model's notes where its answer goes.
- */
-export const thinkingText = signal<string>("");
 
 function matchesPendingSession(pending: PendingTurnState, sessionId: string, key?: string): boolean {
   const targetKey = key ?? sessionKey(sessionId);
@@ -1662,9 +1679,12 @@ export function setPendingTurn(
   userText: string,
   turnId?: string,
   images?: ImageAttachment[],
+  referenceDraft?: SessionReferenceDraft,
 ): void {
   const trimmed = userText.trim();
-  if (!sessionId || (!trimmed && !(images && images.length > 0))) return;
+  if (!sessionId || (!trimmed && !(images && images.length > 0) && !(referenceDraft && referenceDraft.references.length > 0))) {
+    return;
+  }
   const key = activeSessionId() === sessionId && activeSessionKey() ? activeSessionKey()! : sessionKey(sessionId);
   pendingTurnState.set({
     sessionId,
@@ -1672,12 +1692,9 @@ export function setPendingTurn(
     ...(turnId ? { turnId } : {}),
     userText: trimmed,
     ...(images && images.length > 0 ? { images: [...images] } : {}),
+    ...(referenceDraft && referenceDraft.references.length > 0 ? { referenceDraft } : {}),
     createdAt: Date.now(),
-    baselineTurnCount: sessionTurns().length,
   });
-  if (activeSessionKey() === key) {
-    pendingTurn.set(trimmed);
-  }
 }
 
 export function bindPendingTurnId(
@@ -1688,6 +1705,7 @@ export function bindPendingTurnId(
 ): void {
   const current = pendingTurnState();
   const key = activeSessionId() === sessionId && activeSessionKey() ? activeSessionKey()! : sessionKey(sessionId);
+  const trimmedIncoming = userText?.trim() ?? "";
   if (current && matchesPendingSession(current, sessionId, key)) {
     const mergedImages =
       current.images && current.images.length > 0
@@ -1695,60 +1713,55 @@ export function bindPendingTurnId(
         : images && images.length > 0
           ? [...images]
           : undefined;
+    // Never overwrite a non-empty optimistic user prompt with an empty value,
+    // and prefer explicit text from `dialog-turn-started` when starting a fresh turn.
+    const sameOrUnbound = !current.turnId || current.turnId === turnId;
+    const nextUserText = sameOrUnbound
+      ? current.userText || trimmedIncoming
+      : trimmedIncoming || current.userText;
     pendingTurnState.set({
       ...current,
       sessionKey: current.sessionKey ?? key,
       turnId,
-      ...(userText && !current.userText ? { userText } : {}),
+      userText: nextUserText,
       ...(mergedImages ? { images: mergedImages } : {}),
     });
-    if (activeSessionKey() === key && pendingTurn() !== (current.userText || userText || "")) {
-      pendingTurn.set(current.userText || userText || "");
-    }
     return;
   }
-  if (userText && userText.trim()) {
-    setPendingTurn(sessionId, userText, turnId, images);
+  if (trimmedIncoming || (images && images.length > 0)) {
+    setPendingTurn(sessionId, trimmedIncoming, turnId, images);
   }
 }
 
-export function clearPendingTurn(sessionId?: string, key?: string): void {
+/**
+ * Clears `pendingTurnState`. When `expectedTurnId` is given, only clears if the
+ * current pending state actually belongs to that turn ID — preventing an earlier
+ * turn's settlement or a failed stale request from wiping a newer turn's bubble.
+ */
+export function clearPendingTurn(sessionId?: string, key?: string, expectedTurnId?: string): void {
   const current = pendingTurnState();
-  if (sessionId && current && !matchesPendingSession(current, sessionId, key)) return;
-  pendingTurnState.set(null);
-  if (!sessionId || activeSessionKey() === (key ?? sessionKey(sessionId))) {
-    pendingTurn.set("");
+  if (!current) return;
+  if (sessionId && !matchesPendingSession(current, sessionId, key)) return;
+  if (expectedTurnId !== undefined) {
+    if (!current.turnId || current.turnId !== expectedTurnId) return;
   }
+  pendingTurnState.set(null);
 }
 
 function reconcilePendingTurnWithPersisted(sessionId: string, turns: TranscriptTurnView[], key?: string): void {
   const pending = pendingTurnState();
   if (!pending || !matchesPendingSession(pending, sessionId, key)) return;
-  if (pending.turnId) {
-    const matched = turns.find(turn => turn.turnId === pending.turnId);
-    // Keep pending state alive while the host still reports this turn as unsettled
-    // so the optimistic user bubble never flickers before liveTurn hands off.
-    if (matched && matched.settled !== false) {
-      clearPendingTurn(sessionId, key);
-    }
-    return;
-  }
-  // When `turnId` was not yet received (e.g. hosts that don't emit
-  // `dialog-turn-started` before persisting), clear once a new turn with the
-  // matching user prompt lands settled on disk.
-  if (turns.length > pending.baselineTurnCount) {
-    const latest = turns[turns.length - 1];
-    const content = (latest?.user?.text ?? "").trim();
-    if (latest?.settled !== false && (!content || content === pending.userText)) {
-      clearPendingTurn(sessionId, key);
-    }
+  // Only clear once the host reports THIS exact turn settled on disk. Never guess
+  // by turn count, or an in-flight initial load / earlier turn can wipe a new prompt.
+  if (!pending.turnId) return;
+  const matched = turns.find(turn => turn.turnId === pending.turnId);
+  if (matched && matched.settled !== false) {
+    clearPendingTurn(sessionId, key, pending.turnId);
   }
 }
 
 /** Forgets what the running turn streamed; the persisted turns are the record after it. */
 export function clearStreamedText(): void {
-  streamText.set("");
-  thinkingText.set("");
   for (const handler of [...streamClearedHandlers]) {
     try {
       handler();
@@ -1844,6 +1857,10 @@ export async function sendTurn(
     sendNotice.set(tr("chat.externalSlash.freshContext"));
     return null;
   }
+  const clientTurnId = !running && !external?.execution ? (options?.turnId || createClientTurnId()) : options?.turnId;
+  const pendingRefDraft = message.userMessageMetadata && references.length
+    ? { text: displayBody, references }
+    : undefined;
   let restoreDraft = () => {};
   // Clear the text and attachments as one revision, even if the view switches
   // panes before the runtime accepts or refuses it.
@@ -1858,10 +1875,10 @@ export async function sendTurn(
     });
     if (!usesExplicitAttachments) attachmentNotice.set("");
     if (!running) {
-      // Optimistic: the pending bubble (with its images) stays across TTFT until
-      // persisted turns settle (no flash back to the empty Welcome Studio on send).
-      clearStreamedText();
-      setPendingTurn(sessionId, message.displayText, undefined, outgoingImages);
+      // Optimistic: the pending bubble (with its images & pre-minted turnId) stays
+      // seamlessly across TTFT, `dialog-turn-started`, and settlement with zero key change,
+      // and never wipes an earlier settling turn that has not committed from disk yet.
+      setPendingTurn(sessionId, message.displayText, clientTurnId, outgoingImages, pendingRefDraft);
     }
   });
   let outcome: SubmitUserMessageResult["outcome"] | null = null;
@@ -1884,7 +1901,7 @@ export async function sendTurn(
         sessionId,
         ...(workspaceId ? { workspaceId } : {}),
         text: message.text,
-        ...(options?.turnId ? { turnId: options.turnId } : {}),
+        ...(clientTurnId ? { turnId: clientTurnId } : {}),
         ...(external || message.userMessageMetadata ? { displayText: message.displayText } : {}),
         ...(message.userMessageMetadata ? { userMessageMetadata: message.userMessageMetadata } : {}),
         agentType,
@@ -1897,9 +1914,12 @@ export async function sendTurn(
       if (result.outcome === "started") {
         bindPendingTurnId(sessionId, result.turnId, message.displayText, outgoingImages);
       } else {
-        // Steered into the running turn or waiting in the host queue: either way
-        // no new turn starts from this message now.
-        if (!running) clearPendingTurn(sessionId);
+        // Steered into the running turn or waiting in the host queue: only drop
+        // the optimistic pending bubble if it is still OUR pre-minted turn and
+        // has not already been promoted to running by `dialog-turn-started`.
+        if (!running && runningTurnId() !== result.turnId) {
+          clearPendingTurn(sessionId, origin, clientTurnId);
+        }
         if (result.outcome === "queued" && result.turnId) {
           options?.onQueued?.({
             sessionId,
@@ -1907,13 +1927,13 @@ export async function sendTurn(
             content: message.displayText,
             attachmentCount: attachments.length,
             attachments: outgoingImages,
-            ...(message.userMessageMetadata ? { referenceDraft: { text: displayBody, references } } : {}),
+            ...(pendingRefDraft ? { referenceDraft: pendingRefDraft } : {}),
           });
         }
-        if (result.outcome === "steered") await loadTurns(sessionId);
+        if (result.outcome === "steered") await loadTurns(sessionId, { silent: true });
       }
     } catch (error) {
-      if (!running) clearPendingTurn(sessionId, origin);
+      if (!running) clearPendingTurn(sessionId, origin, clientTurnId);
       restoreDraft();
       if (target.isVisible()) {
         turnError.set(error instanceof Error ? error.message : String(error));
@@ -1947,12 +1967,9 @@ export async function stopRunningTurn(): Promise<void> {
     });
     await loadTurns(sessionId, { silent: true });
     const currentRunning = runningTurnId();
-    const pending = pendingTurnState();
     if (!currentRunning || currentRunning === turnId) {
       clearStreamedText();
-      if (!pending?.turnId || pending.turnId === turnId) {
-        clearPendingTurn(sessionId, key);
-      }
+      clearPendingTurn(sessionId, key, turnId);
     }
   });
 }

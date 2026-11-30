@@ -1,25 +1,17 @@
-// Follows a running dialog turn and real-time session lifecycle events.
+// Real-time session lifecycle and live streaming engine shared identically by
+// Primary (Pane 0) and Secondary Split (Pane 1) panes via one `LivePaneSlot`
+// abstraction.
 //
-// The transcript does not poll: the host reports streaming chunks, tool events,
-// model rounds, turn lifecycle, durable history persistence fences, and title
-// generation. Chunks belonging to another session are ignored for the active
-// transcript view while per-session running status is tracked for every row.
-//
-// Streaming performance architecture:
-// - Structural turn/round/tool state (`liveTurn`) NEVER clones or notifies on
-//   steady-state text/thinking chunks.
-// - Each round owns decoupled fine-grained reactive text & thinking channels
-//   (`roundTextSignal`, `roundThinkingSignal`, `hasLiveRoundText`,
-//   `hasLiveRoundThinking`), and `LiveModelRound.text` / `.thinking` are
-//   enumerable reactive getters backed by those channels for seamless
-//   compatibility.
-// - In live browser / Tauri webview sessions (`platform.os === "web"`), bursty
-//   token arrivals drain smoothly on `requestAnimationFrame` with backlog-aware
-//   adaptive pacing and grapheme/fence-safe boundaries inside a single `batch()`
-//   per display frame. Headless tests flush synchronously for 100% determinism.
-// - Lifecycle boundaries (round/turn completion, cancellation, interruption,
-//   failure, tool events, attempt superseding) flush or clear buffered text
-//   immediately with zero data loss.
+// Core invariants:
+// 1. Structural turn/round/tool state (`liveTurn`) NEVER mutates on steady-state
+//    text/thinking chunks — each round owns decoupled reactive text/thinking
+//    signals drained on a single vsync-aligned `requestAnimationFrame` loop.
+// 2. Settlement is strictly turn-ID fenced: an earlier turn's `loadTurns` or
+//    `session-history-changed` can NEVER wipe a newer submitting or running
+//    turn's `pendingTurnState`, `liveTurn`, or `roundStreams`.
+// 3. User input is preserved across every transition (optimistic send ->
+//    `dialog-turn-started` -> out-of-order chunks -> session switch/park ->
+//    running-turn journal hydration -> live steering -> atomic settlement).
 
 import {
   batch,
@@ -28,6 +20,7 @@ import {
   platform,
   reduceMotion,
   signal,
+  untracked,
   type Accessor,
   type Signal,
 } from "nsh";
@@ -44,7 +37,8 @@ import {
   stepStreamPacer,
   type StreamPacerState,
 } from "./streamPacer";
-import type { RunningTurnSnapshot } from "./api";
+import type { RunningTurnSnapshot, TranscriptTurnView } from "./api";
+import type { ImageAttachment } from "./attachmentStore";
 import { backendConnection, listenEvent, windowShellId } from "./bridge";
 import { forgetComposerDraft } from "./composerDraftStore";
 import type { ToolCallView } from "./format";
@@ -62,6 +56,7 @@ import {
   markQueuedTurnStarted,
   queueForSession,
 } from "./queueStore";
+import type { SessionReferenceDraft } from "./sessionReferences";
 import { markSessionFailed, markSessionSeen } from "./sessionStatusStore";
 import { clearPermissionsForSession } from "./permissionStore";
 import { clearPromptSuggestion, setPromptSuggestion } from "./promptSuggestionStore";
@@ -71,10 +66,9 @@ import {
   activeSessionId,
   activeWorkspaceId,
   bindPendingTurnId,
+  clearPendingTurn,
   deviceContext,
   deviceIdOfKey,
-  clearPendingTurn,
-  clearStreamedText,
   getSecondaryPaneBridge,
   loadTurns,
   onRunningTurnSnapshot,
@@ -95,10 +89,9 @@ import {
   sessionTurns,
   setPendingTurn,
   splitPaneOpen,
-  streamText,
-  thinkingText,
   turnError,
   upsertSessionFromEvent,
+  type PendingTurnState,
 } from "./state";
 
 export interface LiveModelRound {
@@ -116,12 +109,20 @@ export interface LiveModelRound {
   durationMs?: number;
 }
 
+export interface LiveSteeredMessage {
+  id: string;
+  text: string;
+  createdAt?: number;
+}
+
 export interface LiveTurnState {
   sessionId: string;
   /** The device the session runs on (`""` without the fleet layer). */
   deviceId?: string;
   turnId: string | null;
   userText: string;
+  /** Mid-turn steered user messages injected into this running turn. */
+  steeredMessages?: readonly LiveSteeredMessage[];
   rounds: LiveModelRound[];
   /** Already-projected review calls. Kept by reference across unrelated stream updates. */
   reviewTools?: readonly ToolCallView[];
@@ -134,17 +135,17 @@ interface RoundStreamChannel {
   target: string;
   /** UTF-16 offset currently revealed into `displayed`. */
   revealed: number;
-  /** Plain mirror of `displayed()` for O(1) untracked reads inside `agentEvents`. */
+  /** Plain mirror of `displayed()` for O(1) untracked reads. */
   displayedText: string;
-  /** Visual-unit smooth pacing state for this channel. */
+  /** Visual-unit smooth pacing state. */
   pacer: StreamPacerState;
-  /** UTF-16 offset of the latest tool boundary in this round, for coarse trailing-text checks. */
+  /** UTF-16 offset of the latest tool boundary in this round. */
   tailOffset: number;
   /** Reactive displayed text signal bound by UI views. */
   displayed: Signal<string>;
   /** Coarse boolean guard so `<If>` mounts once instead of re-evaluating per frame. */
   hasAny: Signal<boolean>;
-  /** Coarse boolean guard for whether non-whitespace text has arrived after `tailOffset`. */
+  /** Coarse boolean guard for whether non-whitespace text arrived after `tailOffset`. */
   hasTail: Signal<boolean>;
 }
 
@@ -154,90 +155,182 @@ interface RoundStreamEntry {
   readonly thinking: RoundStreamChannel;
 }
 
-/** Smooth-drain scheduler timing constants. */
+interface ParkedRound {
+  meta: LiveRoundMeta;
+  text: string;
+  thinking: string;
+}
+
+interface ParkedTurn {
+  sessionId: string;
+  turnId: string | null;
+  userText: string;
+  images?: ImageAttachment[];
+  referenceDraft?: SessionReferenceDraft;
+  steeredMessages?: LiveSteeredMessage[];
+  rounds: ParkedRound[];
+}
+
+interface LivePaneSlot {
+  readonly pane: 0 | 1;
+  readonly liveTurn: Signal<LiveTurnState | null>;
+  readonly hasText: Signal<boolean>;
+  readonly hasThinking: Signal<boolean>;
+  readonly roundStreams: Map<string, RoundStreamEntry>;
+  isActive(sessionId: string, origin: string): boolean;
+  stillViewing(sessionId: string, origin: string): boolean;
+  getSessionId(): string | null;
+  getDeviceId(): string;
+  getWorkspaceId(): string | null;
+  getTurns(): TranscriptTurnView[];
+  getPendingTurn(): PendingTurnState | null;
+  setPendingTurn(
+    sessionId: string,
+    userText: string,
+    turnId?: string,
+    images?: ImageAttachment[],
+    referenceDraft?: SessionReferenceDraft,
+  ): void;
+  bindPendingTurnId(
+    sessionId: string,
+    turnId: string,
+    userText?: string,
+    images?: ImageAttachment[],
+  ): void;
+  clearPendingTurn(sessionId?: string, key?: string, expectedTurnId?: string): void;
+  loadTurns(
+    sessionId: string,
+    options?: { silent?: boolean; onCommit?: (loaded: TranscriptTurnView[]) => void },
+  ): Promise<TranscriptTurnView[] | null>;
+  setTurnError(message: string): void;
+  setRunningTurnId?(turnId: string | null): void;
+  getRunningTurnId(key: string): string | null;
+}
+
 const FRAME_BUDGET_MS = 16.67;
-const MAX_FRAME_DT_MS = 32;
+const MAX_FRAME_DT_MS = 28;
 const DRAIN_SAFETY_FALLBACK_MS = 48;
-/** Minimum gap (ms) since last reveal commit before an incoming chunk steps immediately on its arrival frame. */
-const IMMEDIATE_STEP_MIN_GAP_MS = 10;
-/** Backlog ceiling (UTF-16 chars) that glides out smoothly at round/turn completion instead of snapping. */
+const IMMEDIATE_STEP_MIN_GAP_MS = 14;
 const SMOOTH_FINISH_MAX_BACKLOG = 360;
 
-/** Structured live rounds & tools for the active session's in-flight/settling turn. */
-export const liveTurn = signal<LiveTurnState | null>(null);
-/** Structured live rounds & tools for the secondary split pane's in-flight/settling turn. */
-export const secondaryLiveTurn = signal<LiveTurnState | null>(null);
-
 /**
- * The device the event being handled comes from (`EventMeta.origin`; `""`
- * without the fleet layer). Per-session state here is keyed by
- * `"<device>/<session>"`, so two devices' sessions never share a stream, a
- * parked turn or a running mark.
+ * Whether `text` holds anything other than whitespace from `from` on, without
+ * allocating a trimmed copy on every streaming frame.
  */
-let eventOrigin = "";
-
-function keyOf(sessionId: string, origin: string = eventOrigin): string {
-  return `${origin}/${sessionId}`;
+export function hasVisibleTextFrom(text: string, from = 0): boolean {
+  for (let i = Math.max(0, from); i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    if (
+      c > 0x20 &&
+      c !== 0xa0 &&
+      c !== 0xfeff &&
+      c !== 0x1680 &&
+      !(c >= 0x2000 && c <= 0x200a) &&
+      c !== 0x2028 &&
+      c !== 0x2029 &&
+      c !== 0x202f &&
+      c !== 0x205f &&
+      c !== 0x3000
+    ) {
+      return true;
+    }
+    if (c <= 0x20 && c !== 0x20 && (c < 0x09 || c > 0x0d)) return true;
+  }
+  return false;
 }
 
-/** True when the event being handled names the open session on its device. */
-function isActive(sessionId: string): boolean {
-  return Boolean(sessionId) && sessionId === activeSessionId() && eventOrigin === activeSessionDevice();
+function createSlot(config: Omit<LivePaneSlot, "liveTurn" | "hasText" | "hasThinking" | "roundStreams">): LivePaneSlot {
+  return {
+    ...config,
+    liveTurn: signal<LiveTurnState | null>(null),
+    hasText: signal<boolean>(false),
+    hasThinking: signal<boolean>(false),
+    roundStreams: new Map<string, RoundStreamEntry>(),
+  };
 }
 
-/** True when the event being handled names the secondary split pane's session. */
-function isSecondary(sessionId: string): boolean {
-  return (
+const primarySlot = createSlot({
+  pane: 0,
+  isActive: (sessionId, origin) =>
+    Boolean(sessionId) && sessionId === activeSessionId() && origin === activeSessionDevice(),
+  stillViewing: (sessionId, origin) =>
+    activeSessionId() === sessionId && activeSessionDevice() === origin,
+  getSessionId: () => activeSessionId(),
+  getDeviceId: () => activeSessionDevice(),
+  getWorkspaceId: () => activeWorkspaceId(),
+  getTurns: () => untracked(sessionTurns),
+  getPendingTurn: () => untracked(pendingTurnState),
+  setPendingTurn: (sessionId, userText, turnId, images, refDraft) =>
+    setPendingTurn(sessionId, userText, turnId, images, refDraft),
+  bindPendingTurnId: (sessionId, turnId, userText, images) =>
+    bindPendingTurnId(sessionId, turnId, userText, images),
+  clearPendingTurn: (sessionId, key, expectedTurnId) =>
+    clearPendingTurn(sessionId, key, expectedTurnId),
+  loadTurns: (sessionId, options) => loadTurns(sessionId, options),
+  setTurnError: message => turnError.set(message),
+  setRunningTurnId: turnId => runningTurnId.set(turnId),
+  getRunningTurnId: key => runningTurnId() ?? runningTurns()[key] ?? null,
+});
+
+const secondarySlot = createSlot({
+  pane: 1,
+  isActive: (sessionId, origin) =>
     splitPaneOpen() &&
     Boolean(sessionId) &&
     sessionId === secondarySessionId() &&
-    eventOrigin === secondarySessionDevice()
-  );
-}
+    origin === secondarySessionDevice(),
+  stillViewing: (sessionId, origin) =>
+    splitPaneOpen() && secondarySessionId() === sessionId && secondarySessionDevice() === origin,
+  getSessionId: () => secondarySessionId(),
+  getDeviceId: () => secondarySessionDevice(),
+  getWorkspaceId: () => secondaryWorkspaceId(),
+  getTurns: () => getSecondaryPaneBridge()?.getTurns() ?? [],
+  getPendingTurn: () => getSecondaryPaneBridge()?.getPendingTurn() ?? null,
+  setPendingTurn: (sessionId, userText, turnId, images, refDraft) =>
+    getSecondaryPaneBridge()?.setPendingTurn(sessionId, userText, turnId, images, refDraft),
+  bindPendingTurnId: (sessionId, turnId, userText, images) =>
+    getSecondaryPaneBridge()?.bindPendingTurnId(sessionId, turnId, userText, images),
+  clearPendingTurn: (sessionId, key, expectedTurnId) =>
+    getSecondaryPaneBridge()?.clearPendingTurn(sessionId, key, expectedTurnId),
+  loadTurns: (sessionId, options) =>
+    getSecondaryPaneBridge()?.loadTurns(sessionId, options) ?? Promise.resolve(null),
+  setTurnError: message => getSecondaryPaneBridge()?.setTurnError(message),
+  getRunningTurnId: key => runningTurns()[key] ?? null,
+});
 
-/**
- * Monotonic tick incremented at most once per painted streaming frame (and on
- * structural live-turn / tool / round transitions). Scenes should track this
- * signal in their auto-scroll effect rather than subscribing to `liveTurn()`,
- * `streamText()`, and `thinkingText()` separately.
- */
-export const streamScrollTick = signal<number>(0);
-/** Monotonic auto-scroll tick for the secondary split pane. */
-export const secondaryStreamScrollTick = signal<number>(0);
+const ALL_SLOTS: readonly LivePaneSlot[] = [primarySlot, secondarySlot];
 
+/** Structured live rounds & tools for the active session's in-flight/settling turn. */
+export const liveTurn = primarySlot.liveTurn;
+/** Structured live rounds & tools for the secondary split pane's in-flight/settling turn. */
+export const secondaryLiveTurn = secondarySlot.liveTurn;
 /** True while any buffered live text or thinking is still smoothly draining. */
 export const isStreamDraining = signal<boolean>(false);
 
-/** Coarse boolean guards updated in O(1) so scene `<If>` checks don't re-evaluate on every token. */
-const hasAnyRoundText = signal<boolean>(false);
-const hasAnyRoundThinking = signal<boolean>(false);
-export const hasLiveText = computed<boolean>(() => hasAnyRoundText() || streamText().length > 0);
-export const hasLiveThinking = computed<boolean>(() => hasAnyRoundThinking() || thinkingText().length > 0);
+export const hasLiveText = computed<boolean>(() => primarySlot.hasText());
+export const hasLiveThinking = computed<boolean>(() => primarySlot.hasThinking());
 export const hasLiveTools = computed<boolean>(() => {
-  const live = liveTurn();
+  const live = primarySlot.liveTurn();
   return Boolean(live?.rounds.some(round => round.tools.length > 0));
 });
 export const hasLiveContent = computed<boolean>(
   () => hasLiveText() || hasLiveThinking() || hasLiveTools(),
 );
 export const liveTools = computed<LiveToolItem[]>(() => {
-  const live = liveTurn();
+  const live = primarySlot.liveTurn();
   return live ? live.rounds.flatMap(round => round.tools) : [];
 });
 
-/** Decoupled per-round reactive text/thinking channels keyed by `roundId`. */
-const roundStreams = new Map<string, RoundStreamEntry>();
-/** Ordered round IDs matching `liveTurn().rounds` for O(1)/allocation-free flat sync. */
-let roundOrder: string[] = [];
-/** Decoupled per-round reactive text/thinking channels for the secondary split pane. */
-const secondaryRoundStreams = new Map<string, RoundStreamEntry>();
-let secondaryRoundOrder: string[] = [];
-
+let eventOrigin = "";
 let drainRafId: number | null = null;
 let drainFallbackTimerId: ReturnType<typeof setTimeout> | null = null;
 let lastDrainFrameMs: number | null = null;
 let lastDrainCommitMs = 0;
 let smoothingOverride: boolean | null = null;
+
+function keyOf(sessionId: string, origin: string = eventOrigin): string {
+  return `${origin}/${sessionId}`;
+}
 
 function nowTimestampMs(): number {
   return typeof performance !== "undefined" && typeof performance.now === "function"
@@ -256,9 +349,6 @@ function isHeadlessTestHost(): boolean {
 function shouldCoalesceToFrame(): boolean {
   if (typeof requestAnimationFrame !== "function") return false;
   if (smoothingOverride !== null) return smoothingOverride;
-  // Enable frame-paced coalescing on web, native desktop (`nsh-desktop` /
-  // `native`), and mobile (`mesh`), while keeping headless `nsh test`
-  // (`host-page` shell + `host-page` connection on simulated OS) synchronous.
   return !isHeadlessTestHost();
 }
 
@@ -270,10 +360,6 @@ function shouldSmoothStream(): boolean {
   return true;
 }
 
-/**
- * Overrides automatic smooth-drain detection (pass `null` to restore default
- * runtime detection). Primarily useful for tests or diagnostics.
- */
 export function setStreamingSmoothingEnabled(enabled: boolean | null): void {
   smoothingOverride = enabled;
 }
@@ -291,33 +377,12 @@ function createChannel(): RoundStreamChannel {
   };
 }
 
-/**
- * Whether `text` holds anything but whitespace from `from` on, as `trim()` would
- * judge it, without copying it: this runs every streaming frame over the whole
- * reply, and the answer is almost always found at the first character.
- */
-export function hasVisibleTextFrom(text: string, from = 0): boolean {
-  for (let i = Math.max(0, from); i < text.length; i += 1) {
-    const c = text.charCodeAt(i);
-    if (c > 0x20 && c !== 0xa0 && c !== 0xfeff && c !== 0x1680 && !(c >= 0x2000 && c <= 0x200a)
-      && c !== 0x2028 && c !== 0x2029 && c !== 0x202f && c !== 0x205f && c !== 0x3000) {
-      return true;
-    }
-    if (c <= 0x20 && c !== 0x20 && (c < 0x09 || c > 0x0d)) return true;
-  }
-  return false;
-}
-
 function syncChannelFlags(channel: RoundStreamChannel): void {
   const text = channel.displayedText;
   const nonEmpty = hasVisibleTextFrom(text);
-  if (channel.hasAny() !== nonEmpty) {
-    channel.hasAny.set(nonEmpty);
-  }
+  if (channel.hasAny() !== nonEmpty) channel.hasAny.set(nonEmpty);
   const tailNonEmpty = text.length > channel.tailOffset && hasVisibleTextFrom(text, channel.tailOffset);
-  if (channel.hasTail() !== tailNonEmpty) {
-    channel.hasTail.set(tailNonEmpty);
-  }
+  if (channel.hasTail() !== tailNonEmpty) channel.hasTail.set(tailNonEmpty);
 }
 
 function setChannelTailOffset(channel: RoundStreamChannel, offset: number): void {
@@ -335,28 +400,11 @@ function maxToolTextOffset(tools: readonly LiveToolItem[]): number {
   return max;
 }
 
-function ensureRoundStream(roundId: string): RoundStreamEntry {
-  let entry = roundStreams.get(roundId);
+function ensureSlotRoundStream(slot: LivePaneSlot, roundId: string): RoundStreamEntry {
+  let entry = slot.roundStreams.get(roundId);
   if (!entry) {
-    entry = {
-      roundId,
-      text: createChannel(),
-      thinking: createChannel(),
-    };
-    roundStreams.set(roundId, entry);
-  }
-  return entry;
-}
-
-function ensureSecondaryRoundStream(roundId: string): RoundStreamEntry {
-  let entry = secondaryRoundStreams.get(roundId);
-  if (!entry) {
-    entry = {
-      roundId,
-      text: createChannel(),
-      thinking: createChannel(),
-    };
-    secondaryRoundStreams.set(roundId, entry);
+    entry = { roundId, text: createChannel(), thinking: createChannel() };
+    slot.roundStreams.set(roundId, entry);
   }
   return entry;
 }
@@ -382,9 +430,7 @@ function resetChannel(channel: RoundStreamChannel): void {
 function commitChannelImmediate(channel: RoundStreamChannel): boolean {
   const target = channel.target;
   notePacerSyncedToTarget(channel.pacer, target);
-  if (channel.revealed === target.length && channel.displayedText === target) {
-    return false;
-  }
+  if (channel.revealed === target.length && channel.displayedText === target) return false;
   channel.revealed = target.length;
   channel.displayedText = target;
   channel.displayed.set(target);
@@ -420,9 +466,7 @@ function advanceChannel(
     return false;
   }
 
-  if (!smooth) {
-    return commitChannelImmediate(channel);
-  }
+  if (!smooth) return commitChannelImmediate(channel);
 
   const outcome = stepStreamPacer(
     channel.pacer,
@@ -442,37 +486,16 @@ function advanceChannel(
   return true;
 }
 
-/**
- * Transitions active streaming channels into a swift smooth finishing glide on
- * round/turn completion when smooth streaming is active and backlog is small,
- * avoiding a harsh final clump dump while flushing immediately in headless mode.
- */
-function finishStreamsSmoothlyOrFlush(streams: Map<string, RoundStreamEntry>, isSecondaryPane: boolean): void {
-  if (!shouldSmoothStream()) {
-    if (isSecondaryPane) flushSecondaryStreamingBuffers();
-    else flushStreamingBuffers();
-    return;
+function syncSlotContentFlags(slot: LivePaneSlot): void {
+  let anyText = false;
+  let anyThinking = false;
+  for (const entry of slot.roundStreams.values()) {
+    if (!anyText && entry.text.displayedText.length > 0) anyText = true;
+    if (!anyThinking && entry.thinking.displayedText.length > 0) anyThinking = true;
+    if (anyText && anyThinking) break;
   }
-  let totalBacklog = 0;
-  for (const entry of streams.values()) {
-    totalBacklog += Math.max(0, entry.text.target.length - entry.text.revealed);
-    totalBacklog += Math.max(0, entry.thinking.target.length - entry.thinking.revealed);
-  }
-  if (totalBacklog === 0) return;
-  if (totalBacklog > SMOOTH_FINISH_MAX_BACKLOG) {
-    if (isSecondaryPane) flushSecondaryStreamingBuffers();
-    else flushStreamingBuffers();
-    return;
-  }
-  for (const entry of streams.values()) {
-    if (entry.text.revealed < entry.text.target.length) {
-      entry.text.pacer.finishing = true;
-    }
-    if (entry.thinking.revealed < entry.thinking.target.length) {
-      entry.thinking.pacer.finishing = true;
-    }
-  }
-  scheduleDrainFrame();
+  if (slot.hasText() !== anyText) slot.hasText.set(anyText);
+  if (slot.hasThinking() !== anyThinking) slot.hasThinking.set(anyThinking);
 }
 
 function clearDrainSchedule(): void {
@@ -480,100 +503,36 @@ function clearDrainSchedule(): void {
     cancelAnimationFrame(drainRafId);
   }
   drainRafId = null;
-  if (drainFallbackTimerId !== null) {
-    clearTimeout(drainFallbackTimerId);
-  }
+  if (drainFallbackTimerId !== null) clearTimeout(drainFallbackTimerId);
   drainFallbackTimerId = null;
 }
 
 function hasAnyPendingBacklog(): boolean {
-  for (const entry of roundStreams.values()) {
-    if (
-      entry.text.revealed < entry.text.target.length ||
-      entry.thinking.revealed < entry.thinking.target.length
-    ) {
-      return true;
-    }
-  }
-  for (const entry of secondaryRoundStreams.values()) {
-    if (
-      entry.text.revealed < entry.text.target.length ||
-      entry.thinking.revealed < entry.thinking.target.length
-    ) {
-      return true;
+  for (const slot of ALL_SLOTS) {
+    for (const entry of slot.roundStreams.values()) {
+      if (
+        entry.text.revealed < entry.text.target.length ||
+        entry.thinking.revealed < entry.thinking.target.length
+      ) {
+        return true;
+      }
     }
   }
   return false;
 }
 
-function bumpScrollTick(): void {
-  streamScrollTick.update(n => n + 1);
-}
-
-function bumpSecondaryScrollTick(): void {
-  secondaryStreamScrollTick.update(n => n + 1);
-}
-
-function syncFlatStreamSignals(updateText = true, updateThinking = true): void {
-  const count = roundOrder.length;
-  if (count === 0) {
-    if (updateText) {
-      if (hasAnyRoundText()) hasAnyRoundText.set(false);
-      if (streamText() !== "") streamText.set("");
-    }
-    if (updateThinking) {
-      if (hasAnyRoundThinking()) hasAnyRoundThinking.set(false);
-      if (thinkingText() !== "") thinkingText.set("");
-    }
-    return;
-  }
-
-  // O(1) allocation-free fast path for the common single-round turn.
-  if (count === 1) {
-    const only = roundStreams.get(roundOrder[0]);
-    if (updateText) {
-      const nextText = only ? only.text.displayedText : "";
-      const nonEmpty = nextText.length > 0;
-      if (hasAnyRoundText() !== nonEmpty) hasAnyRoundText.set(nonEmpty);
-      if (streamText() !== nextText) streamText.set(nextText);
-    }
-    if (updateThinking) {
-      const nextThinking = only ? only.thinking.displayedText : "";
-      const nonEmpty = nextThinking.length > 0;
-      if (hasAnyRoundThinking() !== nonEmpty) hasAnyRoundThinking.set(nonEmpty);
-      if (thinkingText() !== nextThinking) thinkingText.set(nextThinking);
-    }
-    return;
-  }
-
-  // Multi-round turns render from per-round channels directly (`liveTurn().rounds`),
-  // so avoid O(total turn text) concatenation every frame and only update coarse booleans.
-  if (updateText) {
-    let any = false;
-    for (let i = 0; i < count; i += 1) {
-      if (roundStreams.get(roundOrder[i])?.text.displayedText) {
-        any = true;
-        break;
-      }
-    }
-    if (hasAnyRoundText() !== any) hasAnyRoundText.set(any);
-  }
-
-  if (updateThinking) {
-    let any = false;
-    for (let i = 0; i < count; i += 1) {
-      if (roundStreams.get(roundOrder[i])?.thinking.displayedText) {
-        any = true;
-        break;
-      }
-    }
-    if (hasAnyRoundThinking() !== any) hasAnyRoundThinking.set(any);
+function stopDrainIfIdle(): void {
+  if (!hasAnyPendingBacklog()) {
+    clearDrainSchedule();
+    lastDrainFrameMs = null;
+    if (isStreamDraining()) isStreamDraining.set(false);
   }
 }
 
-function drainFrame(nowMs: number, forceAll = false): void {
+function drainFrame(frameTimestamp: number, forceAll = false): void {
   clearDrainSchedule();
 
+  const nowMs = Number.isFinite(frameTimestamp) && frameTimestamp > 0 ? frameTimestamp : nowTimestampMs();
   const smooth = !forceAll && shouldSmoothStream();
   const prevMs = lastDrainFrameMs;
   lastDrainFrameMs = nowMs;
@@ -582,57 +541,24 @@ function drainFrame(nowMs: number, forceAll = false): void {
       ? FRAME_BUDGET_MS
       : Math.min(MAX_FRAME_DT_MS, Math.max(4, nowMs - prevMs));
 
-  let anyTextChanged = false;
-  let anyThinkingChanged = false;
-  let anySecondaryChanged = false;
   let remaining = false;
 
   batch(() => {
-    for (const entry of roundStreams.values()) {
-      if (advanceChannel(entry.thinking, nowMs, dtMs, smooth, true)) {
-        anyThinkingChanged = true;
-      }
-      if (entry.thinking.revealed < entry.thinking.target.length) {
-        remaining = true;
-      }
+    for (const slot of ALL_SLOTS) {
+      let slotChanged = false;
+      for (const entry of slot.roundStreams.values()) {
+        if (advanceChannel(entry.thinking, nowMs, dtMs, smooth, true)) slotChanged = true;
+        if (entry.thinking.revealed < entry.thinking.target.length) remaining = true;
 
-      if (advanceChannel(entry.text, nowMs, dtMs, smooth, false)) {
-        anyTextChanged = true;
+        if (advanceChannel(entry.text, nowMs, dtMs, smooth, false)) slotChanged = true;
+        if (entry.text.revealed < entry.text.target.length) remaining = true;
       }
-      if (entry.text.revealed < entry.text.target.length) {
-        remaining = true;
+      if (slotChanged) {
+        lastDrainCommitMs = nowMs;
+        syncSlotContentFlags(slot);
       }
     }
-
-    for (const entry of secondaryRoundStreams.values()) {
-      if (advanceChannel(entry.thinking, nowMs, dtMs, smooth, true)) {
-        anySecondaryChanged = true;
-      }
-      if (entry.thinking.revealed < entry.thinking.target.length) {
-        remaining = true;
-      }
-
-      if (advanceChannel(entry.text, nowMs, dtMs, smooth, false)) {
-        anySecondaryChanged = true;
-      }
-      if (entry.text.revealed < entry.text.target.length) {
-        remaining = true;
-      }
-    }
-
-    if (anyTextChanged || anyThinkingChanged) {
-      lastDrainCommitMs = nowMs;
-      syncFlatStreamSignals(anyTextChanged, anyThinkingChanged);
-      bumpScrollTick();
-    }
-    if (anySecondaryChanged) {
-      lastDrainCommitMs = nowMs;
-      bumpSecondaryScrollTick();
-    }
-
-    if (isStreamDraining() !== remaining) {
-      isStreamDraining.set(remaining);
-    }
+    if (isStreamDraining() !== remaining) isStreamDraining.set(remaining);
   });
 
   if (remaining) {
@@ -644,165 +570,118 @@ function drainFrame(nowMs: number, forceAll = false): void {
 
 function scheduleDrainFrame(): void {
   if (drainRafId !== null || drainFallbackTimerId !== null) return;
-  if (!isStreamDraining()) {
-    isStreamDraining.set(true);
-  }
+  if (!isStreamDraining()) isStreamDraining.set(true);
   if (typeof requestAnimationFrame === "function") {
-    drainRafId = requestAnimationFrame(() => {
+    drainRafId = requestAnimationFrame(ts => {
       drainRafId = null;
-      drainFrame(nowTimestampMs(), false);
+      drainFrame(ts, false);
     });
   }
-  // Safety fallback if the WebView throttles rAF while occluded or unfocused.
+  // Safety fallback if the window throttles rAF while occluded or unfocused.
   drainFallbackTimerId = setTimeout(() => {
     drainFallbackTimerId = null;
     drainFrame(nowTimestampMs(), false);
   }, DRAIN_SAFETY_FALLBACK_MS);
 }
 
-/**
- * Immediately drains all pending buffered streaming text and thinking into
- * reactive signals and cancels any scheduled drain frame. Guaranteed zero data
- * loss on round/turn completion, tool transitions, cancellation, or tests.
- */
-export function flushStreamingBuffers(): void {
-  clearDrainSchedule();
-  lastDrainFrameMs = null;
-  if (roundStreams.size === 0 && secondaryRoundStreams.size === 0) {
-    if (isStreamDraining()) isStreamDraining.set(false);
-    return;
-  }
-  let anyTextChanged = false;
-  let anyThinkingChanged = false;
-  let anySecondaryChanged = false;
-  batch(() => {
-    for (const entry of roundStreams.values()) {
-      if (commitChannelImmediate(entry.thinking)) anyThinkingChanged = true;
-      if (commitChannelImmediate(entry.text)) anyTextChanged = true;
-    }
-    for (const entry of secondaryRoundStreams.values()) {
-      if (commitChannelImmediate(entry.thinking)) anySecondaryChanged = true;
-      if (commitChannelImmediate(entry.text)) anySecondaryChanged = true;
-    }
-    if (anyTextChanged || anyThinkingChanged) {
-      syncFlatStreamSignals(anyTextChanged, anyThinkingChanged);
-      bumpScrollTick();
-    }
-    if (anySecondaryChanged) {
-      bumpSecondaryScrollTick();
-    }
-    if (isStreamDraining()) {
-      isStreamDraining.set(false);
-    }
-  });
-}
-
-function flushSecondaryStreamingBuffers(): void {
-  if (secondaryRoundStreams.size === 0) return;
+function flushSlotStreams(slot: LivePaneSlot): void {
+  if (slot.roundStreams.size === 0) return;
   let changed = false;
   batch(() => {
-    for (const entry of secondaryRoundStreams.values()) {
+    for (const entry of slot.roundStreams.values()) {
       if (commitChannelImmediate(entry.thinking)) changed = true;
       if (commitChannelImmediate(entry.text)) changed = true;
     }
-    if (changed) bumpSecondaryScrollTick();
-    if (!hasAnyPendingBacklog()) {
-      clearDrainSchedule();
-      lastDrainFrameMs = null;
-      if (isStreamDraining()) isStreamDraining.set(false);
+    if (changed) {
+      syncSlotContentFlags(slot);
     }
+    stopDrainIfIdle();
   });
 }
 
-function flushRoundChannelImmediate(roundId: string, kind: "text" | "thinking"): void {
-  const entry = roundStreams.get(roundId);
-  if (!entry) return;
-  const channel = kind === "thinking" ? entry.thinking : entry.text;
-  if (channel.revealed >= channel.target.length && channel.displayedText === channel.target) {
+function finishSlotStreamsSmoothlyOrFlush(slot: LivePaneSlot): void {
+  if (!shouldSmoothStream()) {
+    flushSlotStreams(slot);
     return;
   }
+  let totalBacklog = 0;
+  for (const entry of slot.roundStreams.values()) {
+    totalBacklog += Math.max(0, entry.text.target.length - entry.text.revealed);
+    totalBacklog += Math.max(0, entry.thinking.target.length - entry.thinking.revealed);
+  }
+  if (totalBacklog === 0) return;
+  if (totalBacklog > SMOOTH_FINISH_MAX_BACKLOG) {
+    flushSlotStreams(slot);
+    return;
+  }
+  for (const entry of slot.roundStreams.values()) {
+    if (entry.text.revealed < entry.text.target.length) entry.text.pacer.finishing = true;
+    if (entry.thinking.revealed < entry.thinking.target.length) entry.thinking.pacer.finishing = true;
+  }
+  scheduleDrainFrame();
+}
+
+function clearSlotStreams(slot: LivePaneSlot): void {
+  for (const entry of slot.roundStreams.values()) {
+    resetChannel(entry.text);
+    resetChannel(entry.thinking);
+  }
+  slot.roundStreams.clear();
+  if (slot.hasText()) slot.hasText.set(false);
+  if (slot.hasThinking()) slot.hasThinking.set(false);
+  stopDrainIfIdle();
+}
+
+/** Immediately drains all pending streaming text across all panes with zero loss. */
+export function flushStreamingBuffers(): void {
+  clearDrainSchedule();
+  lastDrainFrameMs = null;
   batch(() => {
-    if (commitChannelImmediate(channel)) {
-      syncFlatStreamSignals(kind === "text", kind === "thinking");
-      bumpScrollTick();
-    }
-    if (!hasAnyPendingBacklog()) {
-      clearDrainSchedule();
-      lastDrainFrameMs = null;
-      if (isStreamDraining()) isStreamDraining.set(false);
-    }
+    for (const slot of ALL_SLOTS) flushSlotStreams(slot);
+    if (isStreamDraining()) isStreamDraining.set(false);
   });
 }
 
-/** Returns the fine-grained reactive displayed-text accessor for a live round. */
+// ── Fine-grained per-round reactive readers ──────────────────────────────────
+
 export function roundTextSignal(roundId: string): Accessor<string> {
-  return ensureRoundStream(roundId).text.displayed;
+  return ensureSlotRoundStream(primarySlot, roundId).text.displayed;
 }
-
-/** Returns the fine-grained reactive displayed-thinking accessor for a live round. */
 export function roundThinkingSignal(roundId: string): Accessor<string> {
-  return ensureRoundStream(roundId).thinking.displayed;
+  return ensureSlotRoundStream(primarySlot, roundId).thinking.displayed;
 }
-
-/** Reactive reader for a live round's displayed text (tracks only that round). */
 export function getLiveRoundText(roundId: string): string {
-  const entry = roundStreams.get(roundId);
-  return entry ? entry.text.displayed() : "";
+  return primarySlot.roundStreams.get(roundId)?.text.displayed() ?? "";
 }
-
-/** Reactive reader for a live round's displayed thinking (tracks only that round). */
 export function getLiveRoundThinking(roundId: string): string {
-  const entry = roundStreams.get(roundId);
-  return entry ? entry.thinking.displayed() : "";
+  return primarySlot.roundStreams.get(roundId)?.thinking.displayed() ?? "";
 }
-
-/** Coarse boolean reactive guard for whether a live round has any displayed text. */
 export function hasLiveRoundText(roundId: string): boolean {
-  const entry = roundStreams.get(roundId);
-  return entry ? entry.text.hasAny() : false;
+  return primarySlot.roundStreams.get(roundId)?.text.hasAny() ?? false;
 }
-
-/** Coarse boolean reactive guard for whether a live round has text after its latest tool boundary. */
 export function hasLiveRoundTailText(roundId: string): boolean {
-  const entry = roundStreams.get(roundId);
-  return entry ? entry.text.hasTail() : false;
+  return primarySlot.roundStreams.get(roundId)?.text.hasTail() ?? false;
 }
-
-/** Coarse boolean reactive guard for whether a live round has any displayed thinking. */
 export function hasLiveRoundThinking(roundId: string): boolean {
-  const entry = roundStreams.get(roundId);
-  return entry ? entry.thinking.hasAny() : false;
+  return primarySlot.roundStreams.get(roundId)?.thinking.hasAny() ?? false;
 }
-
-/** Reactive reader for a secondary split-pane live round's displayed text. */
 export function getSecondaryLiveRoundText(roundId: string): string {
-  const entry = secondaryRoundStreams.get(roundId);
-  return entry ? entry.text.displayed() : "";
+  return secondarySlot.roundStreams.get(roundId)?.text.displayed() ?? "";
 }
-
-/** Reactive reader for a secondary split-pane live round's displayed thinking. */
 export function getSecondaryLiveRoundThinking(roundId: string): string {
-  const entry = secondaryRoundStreams.get(roundId);
-  return entry ? entry.thinking.displayed() : "";
+  return secondarySlot.roundStreams.get(roundId)?.thinking.displayed() ?? "";
 }
-
-/** Coarse boolean reactive guard for whether a secondary live round has text. */
 export function hasSecondaryLiveRoundText(roundId: string): boolean {
-  const entry = secondaryRoundStreams.get(roundId);
-  return entry ? entry.text.hasAny() : false;
+  return secondarySlot.roundStreams.get(roundId)?.text.hasAny() ?? false;
 }
-
-/** Coarse boolean reactive guard for whether a secondary live round has text after its latest tool boundary. */
 export function hasSecondaryLiveRoundTailText(roundId: string): boolean {
-  const entry = secondaryRoundStreams.get(roundId);
-  return entry ? entry.text.hasTail() : false;
+  return secondarySlot.roundStreams.get(roundId)?.text.hasTail() ?? false;
+}
+export function hasSecondaryLiveRoundThinking(roundId: string): boolean {
+  return secondarySlot.roundStreams.get(roundId)?.thinking.hasAny() ?? false;
 }
 
-/** Coarse boolean reactive guard for whether a secondary live round has thinking. */
-export function hasSecondaryLiveRoundThinking(roundId: string): boolean {
-  const entry = secondaryRoundStreams.get(roundId);
-  return entry ? entry.thinking.hasAny() : false;
-}
+// ── Round / Turn object construction ─────────────────────────────────────────
 
 function makeLiveRound(meta: LiveRoundMeta, entry: RoundStreamEntry): LiveModelRound {
   const round: Record<string, unknown> = {
@@ -818,8 +697,6 @@ function makeLiveRound(meta: LiveRoundMeta, entry: RoundStreamEntry): LiveModelR
   if (meta.thinkingEnded !== undefined) round.thinkingEnded = meta.thinkingEnded;
   if (meta.durationMs !== undefined) round.durationMs = meta.durationMs;
 
-  // Enumerable reactive getters keep existing `round().text` / `round().thinking`
-  // bindings decoupled from `liveTurn` structural updates!
   Object.defineProperties(round, {
     text: {
       enumerable: true,
@@ -844,9 +721,7 @@ function extractRoundMeta(round: LiveModelRound): LiveRoundMeta {
     roundId: round.roundId,
     roundIndex: round.roundIndex,
     ...(round.attemptId !== undefined ? { attemptId: round.attemptId } : {}),
-    ...(round.effectiveModelName !== undefined
-      ? { effectiveModelName: round.effectiveModelName }
-      : {}),
+    ...(round.effectiveModelName !== undefined ? { effectiveModelName: round.effectiveModelName } : {}),
     ...(round.reasoningKind !== undefined ? { reasoningKind: round.reasoningKind } : {}),
     ...(round.thinkingEnded !== undefined ? { thinkingEnded: round.thinkingEnded } : {}),
     tools: round.tools,
@@ -857,17 +732,107 @@ function extractRoundMeta(round: LiveModelRound): LiveRoundMeta {
 }
 
 function reviewToolsInRounds(rounds: readonly LiveModelRound[]): readonly ToolCallView[] | undefined {
-  const calls = rounds.flatMap(round => round.reviewTools ? [...round.reviewTools.values()] : []);
+  const calls = rounds.flatMap(round => (round.reviewTools ? [...round.reviewTools.values()] : []));
   return calls.length ? calls : undefined;
 }
 
 function withLiveRound(state: LiveTurnState, index: number, round: LiveModelRound): LiveTurnState {
   const rounds = [...state.rounds];
   rounds[index < 0 ? rounds.length : index] = round;
-  const reviewTools = state.rounds[index]?.reviewTools === round.reviewTools
-    ? state.reviewTools : reviewToolsInRounds(rounds);
+  const reviewTools =
+    state.rounds[index]?.reviewTools === round.reviewTools
+      ? state.reviewTools
+      : reviewToolsInRounds(rounds);
   return { ...state, rounds, reviewTools };
 }
+
+function persistedUserTextForTurn(slot: LivePaneSlot, turnId: string | null): string {
+  if (!turnId) return "";
+  const match = slot.getTurns().find(turn => turn.turnId === turnId);
+  return match?.user?.text?.trim() ?? "";
+}
+
+function resolveUserTextForSlot(
+  slot: LivePaneSlot,
+  sessionId: string,
+  turnId: string | null,
+  explicit?: string,
+): string {
+  const incoming = explicit?.trim() ?? "";
+  if (incoming) return incoming;
+  const current = slot.liveTurn();
+  if (
+    current &&
+    current.sessionId === sessionId &&
+    (!turnId || !current.turnId || current.turnId === turnId) &&
+    current.userText.trim()
+  ) {
+    return current.userText;
+  }
+  const pending = slot.getPendingTurn();
+  if (
+    pending &&
+    pending.sessionId === sessionId &&
+    (!turnId || !pending.turnId || pending.turnId === turnId) &&
+    pending.userText.trim()
+  ) {
+    return pending.userText;
+  }
+  return persistedUserTextForTurn(slot, turnId);
+}
+
+function ensureSlotTurn(slot: LivePaneSlot, sessionId: string, turnId: string | null): LiveTurnState {
+  const current = slot.liveTurn();
+  if (
+    current &&
+    current.sessionId === sessionId &&
+    (current.deviceId ?? "") === eventOrigin &&
+    (!turnId || !current.turnId || current.turnId === turnId)
+  ) {
+    const resolvedUser = current.userText || resolveUserTextForSlot(slot, sessionId, turnId ?? current.turnId);
+    if ((turnId && !current.turnId) || (resolvedUser && resolvedUser !== current.userText)) {
+      return { ...current, turnId: turnId ?? current.turnId, userText: resolvedUser };
+    }
+    return current;
+  }
+  if (slot.roundStreams.size > 0) clearSlotStreams(slot);
+  return {
+    sessionId,
+    deviceId: eventOrigin,
+    turnId,
+    userText: resolveUserTextForSlot(slot, sessionId, turnId),
+    rounds: [],
+    settling: false,
+  };
+}
+
+function upsertSlotRoundMeta(
+  slot: LivePaneSlot,
+  state: LiveTurnState,
+  roundId: string,
+  updater: (meta: LiveRoundMeta) => LiveRoundMeta,
+  defaults?: { roundIndex?: number; effectiveModelName?: string; attemptId?: string },
+): LiveTurnState {
+  const entry = ensureSlotRoundStream(slot, roundId);
+  const index = state.rounds.findIndex(item => item.roundId === roundId);
+  if (index >= 0) {
+    const prevMeta = extractRoundMeta(state.rounds[index]!);
+    const updatedMeta = updater(prevMeta);
+    if (updatedMeta === prevMeta) return state;
+    return withLiveRound(state, index, makeLiveRound(updatedMeta, entry));
+  }
+  const createdMeta = updater({
+    roundId,
+    roundIndex: defaults?.roundIndex ?? state.rounds.length,
+    ...(defaults?.attemptId ? { attemptId: defaults.attemptId } : {}),
+    ...(defaults?.effectiveModelName ? { effectiveModelName: defaults.effectiveModelName } : {}),
+    tools: [],
+    completed: false,
+  });
+  return withLiveRound(state, index, makeLiveRound(createdMeta, entry));
+}
+
+// ── Event payload shapes & extractors ────────────────────────────────────────
 
 interface TextChunkPayload {
   sessionId?: string;
@@ -882,7 +847,6 @@ interface TextChunkPayload {
   delta?: string;
   content?: string;
   chunk?: string;
-  /** `thinking` for a reasoning model's notes, which the host sends here too. */
   contentType?: string;
   reasoningKind?: "reasoning" | "summary";
   isThinkingEnd?: boolean;
@@ -900,6 +864,18 @@ interface TurnEventPayload {
   message?: string;
   error?: string;
   success?: boolean;
+}
+
+interface SteeringEventPayload {
+  sessionId?: string;
+  session_id?: string;
+  turnId?: string;
+  turn_id?: string;
+  steeringId?: string;
+  steering_id?: string;
+  content?: string;
+  displayContent?: string;
+  display_content?: string;
 }
 
 interface ModelRoundEventPayload {
@@ -967,51 +943,39 @@ function roundOf(payload: { roundId?: string; round_id?: string } | null | undef
   return typeof id === "string" && id ? id : "__default__";
 }
 
-function attemptOf(
-  payload: { attemptId?: string; attempt_id?: string } | null | undefined,
-): string | undefined {
+function attemptOf(payload: { attemptId?: string; attempt_id?: string } | null | undefined): string | undefined {
   const id = payload?.attemptId ?? payload?.attempt_id;
   return typeof id === "string" && id ? id : undefined;
 }
 
-/** Attempt IDs superseded by provider retries; late chunks with these IDs are ignored. */
+function slotForSession(sessionId: string, origin: string = eventOrigin): LivePaneSlot | null {
+  if (secondarySlot.isActive(sessionId, origin)) return secondarySlot;
+  if (primarySlot.isActive(sessionId, origin)) return primarySlot;
+  return null;
+}
+
+// ── Cross-session parked turns, turn timing & replay state ───────────────────
+
 const supersededAttempts = new Set<string>();
-/** Sessions whose ended turn waits for the host's view to report it settled. */
 const settlingTurns = new Map<string, { turnId: string | null }>();
-
-/**
- * A running turn of a session that is not on screen. Its events keep landing here
- * as plain data (no signals), so opening the session again restores exactly what
- * streamed while it was away instead of an empty transcript that only fills in
- * after the turn ends.
- */
-interface ParkedRound {
-  meta: LiveRoundMeta;
-  text: string;
-  thinking: string;
-}
-
-interface ParkedTurn {
-  sessionId: string;
-  turnId: string | null;
-  userText: string;
-  rounds: ParkedRound[];
-}
-
 const parkedTurns = new Map<string, ParkedTurn>();
-
-/** When each running turn started, from `dialog-turn-started` (or first seen). */
 const turnStarts = new Map<string, number>();
 
-/** When the turn running in a session started, for the composer's elapsed clock. */
 export function turnStartedAt(sessionId: string): number | undefined {
   return turnStarts.get(sessionKey(sessionId));
 }
 
-/** True when an event names a session other than the open one (or the open one's id on another device). */
-function isOtherSession(payload: { sessionId?: string; session_id?: string } | null | undefined): boolean {
-  const id = sessionOf(payload);
-  return Boolean(id) && !isActive(id);
+export function resetParkedTurns(): void {
+  parkedTurns.clear();
+}
+
+export function resetLiveTurn(): void {
+  batch(() => {
+    clearSlotStreams(primarySlot);
+    primarySlot.liveTurn.set(null);
+  });
+  supersededAttempts.clear();
+  settlingTurns.clear();
 }
 
 function parkedTurnFor(sessionId: string, turnId: string | null): ParkedTurn {
@@ -1050,68 +1014,100 @@ function parkedRoundFor(
   return round;
 }
 
-/** Snapshots the open session's running turn before another session replaces it on screen. */
-function parkActiveTurn(sessionId: string | null, key: string | null): void {
+/** Snapshots the slot's running OR submitting turn before another session replaces it. */
+function parkSlotTurn(slot: LivePaneSlot, sessionId: string | null, key: string | null, clearAfter: boolean): void {
   if (!sessionId || !key) return;
-  const live = liveTurn();
-  if (!live || live.sessionId !== sessionId || keyOf(sessionId, live.deviceId ?? "") !== key || live.settling) return;
-  if (!runningTurns()[key] && !runningTurnId()) return;
-  flushStreamingBuffers();
-  const pending = pendingTurnState();
-  parkedTurns.set(key, {
-    sessionId,
-    turnId: live.turnId,
-    userText: live.userText || (pending && pending.sessionId === sessionId ? pending.userText : ""),
-    rounds: live.rounds.map(round => {
-      const entry = roundStreams.get(round.roundId);
-      return {
-        meta: extractRoundMeta(round),
-        text: entry?.text.target ?? "",
-        thinking: entry?.thinking.target ?? "",
-      };
-    }),
-  });
+  const live = slot.liveTurn();
+  const pending = slot.getPendingTurn();
+  const pendingMatches = Boolean(
+    pending && pending.sessionId === sessionId && (!pending.sessionKey || pending.sessionKey === key),
+  );
+  const liveMatches = Boolean(
+    live && live.sessionId === sessionId && keyOf(sessionId, live.deviceId ?? "") === key && !live.settling,
+  );
+  const isRunning = Boolean(runningTurns()[key] || (slot.pane === 0 && runningTurnId()));
+
+  if ((liveMatches && isRunning) || pendingMatches) {
+    flushSlotStreams(slot);
+    parkedTurns.set(key, {
+      sessionId,
+      turnId: (liveMatches ? live!.turnId : null) ?? (pendingMatches ? pending!.turnId ?? null : null),
+      userText: (liveMatches ? live!.userText : "") || (pendingMatches ? pending!.userText : ""),
+      ...(pendingMatches && pending!.images?.length ? { images: [...pending!.images] } : {}),
+      ...(pendingMatches && pending!.referenceDraft ? { referenceDraft: pending!.referenceDraft } : {}),
+      ...(liveMatches && live!.steeredMessages?.length ? { steeredMessages: [...live!.steeredMessages] } : {}),
+      rounds: liveMatches
+        ? live!.rounds.map(round => {
+            const entry = slot.roundStreams.get(round.roundId);
+            return {
+              meta: extractRoundMeta(round),
+              text: entry?.text.target ?? "",
+              thinking: entry?.thinking.target ?? "",
+            };
+          })
+        : [],
+    });
+  }
+
+  if (clearAfter) {
+    batch(() => {
+      clearSlotStreams(slot);
+      slot.liveTurn.set(null);
+    });
+  }
 }
 
-/** Puts a parked turn back on screen when its session is opened again. */
-function restoreParkedTurn(sessionId: string | null, key: string | null): void {
+/** Restores a parked running or submitting turn back onto a slot when its session opens again. */
+function restoreSlotTurn(slot: LivePaneSlot, sessionId: string | null, key: string | null): void {
   if (!sessionId || !key) return;
   const parked = parkedTurns.get(key);
   if (!parked) return;
   parkedTurns.delete(key);
-  if (!runningTurns()[key]) return;
+  const hasRunning = Boolean(runningTurns()[key]);
+  const hasUser = Boolean(parked.userText || parked.images?.length || parked.referenceDraft);
+  if (!hasRunning && !hasUser) return;
+
   batch(() => {
-    clearAllRoundStreams();
-    const rounds: LiveModelRound[] = [];
-    for (const round of parked.rounds) {
-      const entry = ensureRoundStream(round.meta.roundId);
-      setChannelTailOffset(entry.text, maxToolTextOffset(round.meta.tools));
-      entry.text.target = round.text;
-      entry.thinking.target = round.thinking;
-      commitChannelImmediate(entry.text);
-      commitChannelImmediate(entry.thinking);
-      roundOrder.push(round.meta.roundId);
-      rounds.push(makeLiveRound(round.meta, entry));
+    clearSlotStreams(slot);
+    if (hasRunning || parked.rounds.length > 0) {
+      const rounds: LiveModelRound[] = [];
+      for (const round of parked.rounds) {
+        const entry = ensureSlotRoundStream(slot, round.meta.roundId);
+        setChannelTailOffset(entry.text, maxToolTextOffset(round.meta.tools));
+        entry.text.target = round.text;
+        entry.thinking.target = round.thinking;
+        commitChannelImmediate(entry.text);
+        commitChannelImmediate(entry.thinking);
+        rounds.push(makeLiveRound(round.meta, entry));
+      }
+      slot.liveTurn.set({
+        sessionId,
+        deviceId: deviceIdOfKey(key),
+        turnId: parked.turnId,
+        userText: parked.userText,
+        ...(parked.steeredMessages?.length ? { steeredMessages: parked.steeredMessages } : {}),
+        rounds,
+        reviewTools: reviewToolsInRounds(rounds),
+        settling: false,
+      });
+      syncSlotContentFlags(slot);
     }
-    liveTurn.set({
-      sessionId,
-      deviceId: deviceIdOfKey(key),
-      turnId: parked.turnId,
-      userText: parked.userText,
-      rounds,
-      reviewTools: reviewToolsInRounds(rounds),
-      settling: false,
-    });
-    if (parked.userText) {
-      setPendingTurn(sessionId, parked.userText, parked.turnId ?? undefined);
+    if (hasUser) {
+      slot.setPendingTurn(
+        sessionId,
+        parked.userText,
+        parked.turnId ?? undefined,
+        parked.images,
+        parked.referenceDraft,
+      );
     }
-    syncFlatStreamSignals(true, true);
-    bumpScrollTick();
   });
 }
 
-/** Routes one event of a session that is not on screen into its parked turn. */
-function parkEvent(kind: "chunk" | "roundStarted" | "roundCompleted" | "superseded" | "tool", payload: Record<string, unknown>): void {
+function parkEvent(
+  kind: "chunk" | "roundStarted" | "roundCompleted" | "superseded" | "tool" | "steering",
+  payload: Record<string, unknown>,
+): void {
   const sessionId = sessionOf(payload as { sessionId?: string });
   if (!sessionId) return;
   const turnId = turnOf(payload as { turnId?: string }) ?? runningTurns()[keyOf(sessionId)] ?? null;
@@ -1122,8 +1118,7 @@ function parkEvent(kind: "chunk" | "roundStarted" | "roundCompleted" | "supersed
       const chunkPayload = payload as TextChunkPayload;
       const chunk = chunkPayload.text ?? chunkPayload.delta ?? chunkPayload.content ?? chunkPayload.chunk ?? "";
       if (!chunk) return;
-      const attemptId = attemptOf(chunkPayload);
-      const round = parkedRoundFor(turn, roundId, { attemptId });
+      const round = parkedRoundFor(turn, roundId, { attemptId: attemptOf(chunkPayload) });
       if (chunkPayload.contentType === "thinking") {
         round.thinking += chunk;
         if (chunkPayload.reasoningKind || chunkPayload.isThinkingEnd === true) {
@@ -1178,266 +1173,32 @@ function parkEvent(kind: "chunk" | "roundStarted" | "roundCompleted" | "supersed
       round.meta = applyToolEvent(round.meta, rawTool, round.text.length);
       return;
     }
-  }
-}
-
-/** Forgets every parked turn, which is right only when the machine being read changes. */
-export function resetParkedTurns(): void {
-  parkedTurns.clear();
-}
-
-function clearAllRoundStreams(): void {
-  if (secondaryRoundStreams.size === 0) {
-    clearDrainSchedule();
-    lastDrainFrameMs = null;
-  }
-  for (const entry of roundStreams.values()) {
-    resetChannel(entry.text);
-    resetChannel(entry.thinking);
-  }
-  roundStreams.clear();
-  roundOrder = [];
-  if (hasAnyRoundText()) hasAnyRoundText.set(false);
-  if (hasAnyRoundThinking()) hasAnyRoundThinking.set(false);
-  if (!hasAnyPendingBacklog()) {
-    clearDrainSchedule();
-    lastDrainFrameMs = null;
-    if (isStreamDraining()) isStreamDraining.set(false);
-  }
-}
-
-function clearSecondaryRoundStreams(): void {
-  for (const entry of secondaryRoundStreams.values()) {
-    resetChannel(entry.text);
-    resetChannel(entry.thinking);
-  }
-  secondaryRoundStreams.clear();
-  secondaryRoundOrder = [];
-  if (!hasAnyPendingBacklog()) {
-    clearDrainSchedule();
-    lastDrainFrameMs = null;
-    if (isStreamDraining()) isStreamDraining.set(false);
-  }
-}
-
-function ensureSecondaryLiveTurn(sessionId: string, turnId: string | null): LiveTurnState {
-  const current = secondaryLiveTurn();
-  if (
-    current &&
-    current.sessionId === sessionId &&
-    (current.deviceId ?? "") === eventOrigin &&
-    (!turnId || !current.turnId || current.turnId === turnId)
-  ) {
-    if (turnId && !current.turnId) return { ...current, turnId };
-    return current;
-  }
-  if (secondaryRoundStreams.size > 0) {
-    clearSecondaryRoundStreams();
-  }
-  const pending = getSecondaryPaneBridge()?.getPendingTurn() ?? null;
-  return {
-    sessionId,
-    deviceId: eventOrigin,
-    turnId,
-    userText: pending && pending.sessionId === sessionId ? pending.userText : "",
-    rounds: [],
-    settling: false,
-  };
-}
-
-function upsertSecondaryRoundMeta(
-  state: LiveTurnState,
-  roundId: string,
-  updater: (meta: LiveRoundMeta) => LiveRoundMeta,
-  defaults?: { roundIndex?: number; effectiveModelName?: string; attemptId?: string },
-): LiveTurnState {
-  const entry = ensureSecondaryRoundStream(roundId);
-  const index = state.rounds.findIndex(item => item.roundId === roundId);
-  if (index >= 0) {
-    const prevMeta = extractRoundMeta(state.rounds[index]);
-    const updatedMeta = updater(prevMeta);
-    if (updatedMeta === prevMeta) return state;
-    return withLiveRound(state, index, makeLiveRound(updatedMeta, entry));
-  }
-  const createdMeta = updater({
-    roundId,
-    roundIndex: defaults?.roundIndex ?? state.rounds.length,
-    ...(defaults?.attemptId ? { attemptId: defaults.attemptId } : {}),
-    ...(defaults?.effectiveModelName ? { effectiveModelName: defaults.effectiveModelName } : {}),
-    tools: [],
-    completed: false,
-  });
-  if (!secondaryRoundOrder.includes(roundId)) {
-    secondaryRoundOrder.push(roundId);
-  }
-  return withLiveRound(state, index, makeLiveRound(createdMeta, entry));
-}
-
-function parkSecondaryTurn(sessionId: string | null, key: string | null): void {
-  if (!sessionId || !key) return;
-  const live = secondaryLiveTurn();
-  if (!live || live.sessionId !== sessionId || keyOf(sessionId, live.deviceId ?? "") !== key || live.settling) {
-    clearSecondaryRoundStreams();
-    secondaryLiveTurn.set(null);
-    return;
-  }
-  if (!runningTurns()[key]) {
-    clearSecondaryRoundStreams();
-    secondaryLiveTurn.set(null);
-    return;
-  }
-  flushSecondaryStreamingBuffers();
-  const pending = getSecondaryPaneBridge()?.getPendingTurn() ?? null;
-  parkedTurns.set(key, {
-    sessionId,
-    turnId: live.turnId,
-    userText: live.userText || (pending && pending.sessionId === sessionId ? pending.userText : ""),
-    rounds: live.rounds.map(round => {
-      const entry = secondaryRoundStreams.get(round.roundId);
-      return {
-        meta: extractRoundMeta(round),
-        text: entry?.text.target ?? "",
-        thinking: entry?.thinking.target ?? "",
-      };
-    }),
-  });
-  batch(() => {
-    clearSecondaryRoundStreams();
-    secondaryLiveTurn.set(null);
-  });
-}
-
-function restoreParkedSecondaryTurn(sessionId: string | null, key: string | null): void {
-  if (!sessionId || !key) return;
-  const parked = parkedTurns.get(key);
-  if (!parked) return;
-  parkedTurns.delete(key);
-  if (!runningTurns()[key]) return;
-  batch(() => {
-    clearSecondaryRoundStreams();
-    const rounds: LiveModelRound[] = [];
-    for (const round of parked.rounds) {
-      const entry = ensureSecondaryRoundStream(round.meta.roundId);
-      setChannelTailOffset(entry.text, maxToolTextOffset(round.meta.tools));
-      entry.text.target = round.text;
-      entry.thinking.target = round.thinking;
-      commitChannelImmediate(entry.text);
-      commitChannelImmediate(entry.thinking);
-      secondaryRoundOrder.push(round.meta.roundId);
-      rounds.push(makeLiveRound(round.meta, entry));
+    case "steering": {
+      const steer = payload as SteeringEventPayload;
+      const text = (steer.displayContent ?? steer.display_content ?? steer.content ?? "").trim();
+      const id = String(steer.steeringId ?? steer.steering_id ?? `steer-${Date.now()}`);
+      if (!text) return;
+      turn.steeredMessages = turn.steeredMessages ?? [];
+      if (!turn.steeredMessages.some(item => item.id === id)) {
+        turn.steeredMessages.push({ id, text, createdAt: Date.now() });
+      }
+      return;
     }
-    secondaryLiveTurn.set({
-      sessionId,
-      deviceId: deviceIdOfKey(key),
-      turnId: parked.turnId,
-      userText: parked.userText,
-      rounds,
-      reviewTools: reviewToolsInRounds(rounds),
-      settling: false,
-    });
-    if (parked.userText) {
-      getSecondaryPaneBridge()?.setPendingTurn(sessionId, parked.userText, parked.turnId ?? undefined);
-    }
-    bumpSecondaryScrollTick();
-  });
+  }
 }
 
-export function resetLiveTurn(): void {
-  batch(() => {
-    clearAllRoundStreams();
-    liveTurn.set(null);
-  });
-  supersededAttempts.clear();
-  settlingTurns.clear();
-}
+// ── Ownership guards & settlement ────────────────────────────────────────────
 
-function ensureLiveTurn(sessionId: string, turnId: string | null): LiveTurnState {
-  const current = liveTurn();
-  if (
-    current &&
-    current.sessionId === sessionId &&
-    (current.deviceId ?? "") === eventOrigin &&
-    (!turnId || !current.turnId || current.turnId === turnId)
-  ) {
-    if (turnId && !current.turnId) {
-      return { ...current, turnId };
-    }
-    return current;
-  }
-  // Starting a brand-new turn replaces any leftover per-round buffers.
-  if (roundStreams.size > 0) {
-    clearAllRoundStreams();
-  }
-  const pending = pendingTurnState();
-  return {
-    sessionId,
-    deviceId: eventOrigin,
-    turnId,
-    userText: pending && pending.sessionId === sessionId ? pending.userText : "",
-    rounds: [],
-    settling: false,
-  };
-}
-
-function upsertRoundMeta(
-  state: LiveTurnState,
-  roundId: string,
-  updater: (meta: LiveRoundMeta) => LiveRoundMeta,
-  defaults?: { roundIndex?: number; effectiveModelName?: string; attemptId?: string },
-): LiveTurnState {
-  const entry = ensureRoundStream(roundId);
-  const index = state.rounds.findIndex(item => item.roundId === roundId);
-  if (index >= 0) {
-    const prevMeta = extractRoundMeta(state.rounds[index]);
-    const updatedMeta = updater(prevMeta);
-    if (updatedMeta === prevMeta) return state;
-    return withLiveRound(state, index, makeLiveRound(updatedMeta, entry));
-  }
-  const createdMeta = updater({
-    roundId,
-    roundIndex: defaults?.roundIndex ?? state.rounds.length,
-    ...(defaults?.attemptId ? { attemptId: defaults.attemptId } : {}),
-    ...(defaults?.effectiveModelName ? { effectiveModelName: defaults.effectiveModelName } : {}),
-    tools: [],
-    completed: false,
-  });
-  if (!roundOrder.includes(roundId)) {
-    roundOrder.push(roundId);
-  }
-  return withLiveRound(state, index, makeLiveRound(createdMeta, entry));
-}
-
-/**
- * The turn currently owning a session's live state (running, streaming, or parked).
- * Every turn-scoped lifecycle and stream event is checked against this owner so
- * cancelling a queued turn (e.g. Edit/Delete in queue) or receiving a late event
- * from a previous turn can never clobber the active running turn.
- */
 function activeTurnIdOf(sessionId: string, key = keyOf(sessionId)): string | null {
   const running = runningTurns()[key];
   if (running) return running;
-  if (isActive(sessionId)) {
-    const live = liveTurn();
+  const slot = slotForSession(sessionId, eventOrigin);
+  if (slot) {
+    const live = slot.liveTurn();
     if (live && live.sessionId === sessionId && (live.deviceId ?? "") === eventOrigin && live.turnId) {
       return live.turnId;
     }
-    const pending = pendingTurnState();
-    if (
-      pending &&
-      pending.sessionId === sessionId &&
-      (!pending.sessionKey || pending.sessionKey === key) &&
-      pending.turnId
-    ) {
-      return pending.turnId;
-    }
-    return null;
-  }
-  if (isSecondary(sessionId)) {
-    const live = secondaryLiveTurn();
-    if (live && live.sessionId === sessionId && (live.deviceId ?? "") === eventOrigin && live.turnId) {
-      return live.turnId;
-    }
-    const pending = getSecondaryPaneBridge()?.getPendingTurn() ?? null;
+    const pending = slot.getPendingTurn();
     if (
       pending &&
       pending.sessionId === sessionId &&
@@ -1451,11 +1212,6 @@ function activeTurnIdOf(sessionId: string, key = keyOf(sessionId)): string | nul
   return parkedTurns.get(key)?.turnId ?? null;
 }
 
-/**
- * Whether an event carrying `eventTurnId` applies to the session's active turn.
- * Legacy hosts omitting `turnId` still match; an explicit `turnId` naming a
- * different turn (such as a cancelled queued turn or a superseded turn) does not.
- */
 function matchesSessionActiveTurn(sessionId: string, eventTurnId: string | null, key = keyOf(sessionId)): boolean {
   if (!eventTurnId || !sessionId) return true;
   const current = activeTurnIdOf(sessionId, key);
@@ -1463,14 +1219,12 @@ function matchesSessionActiveTurn(sessionId: string, eventTurnId: string | null,
   return current === eventTurnId;
 }
 
-/** Whether a stream event carries an explicit turnId belonging to another (stale) turn. */
 function isStaleTurnStreamEvent(sessionId: string, eventTurnId: string | null): boolean {
   if (!eventTurnId || !sessionId) return false;
   const active = activeTurnIdOf(sessionId);
   return Boolean(active && active !== eventTurnId);
 }
 
-/** Clears the running mark of whichever session the event names, only if its turn matches. */
 function endTurn(payload: TurnEventPayload | null): void {
   const sessionId = sessionOf(payload);
   if (!sessionId) return;
@@ -1489,119 +1243,55 @@ function endTurn(payload: TurnEventPayload | null): void {
 }
 
 /**
- * Swaps the live stream for the persisted record once the host says the turn is
- * final. The host's transcript view marks a turn `settled` when it persisted a
- * terminal status; until then the streamed output stays on screen. Nothing here
- * counts items or retries on a timer:
- * - `dialog-turn-completed` is emitted before the host persists the turn, so its
- *   read may find the turn still running; the durable fence
- *   (`agentic://session-history-changed` with `settledTurnId`) reads again.
- * - cancelled, interrupted and failed turns are persisted before their event
- *   (`afterPersist`), so their read is final: a turn the host never recorded
- *   (cancelled before it existed) has nothing left to wait for.
+ * Atomically hands off a completed live turn to its persisted transcript record.
+ * Strictly turn-ID fenced so an earlier turn's delayed `loadTurns` can NEVER
+ * clear a newer submitting or running turn's user bubble or stream.
  */
-async function settleCompletedTurn(sessionId: string, turnId: string | null, afterPersist: boolean): Promise<void> {
-  if (!sessionId || !isActive(sessionId)) return;
-  const origin = eventOrigin;
-  const key = keyOf(sessionId);
-  const stillActive = () => activeSessionId() === sessionId && activeSessionDevice() === origin;
-  const effectiveTurnId = turnId ?? settlingTurns.get(key)?.turnId ?? liveTurn()?.turnId ?? null;
-
-  let settled = false;
-  const loaded = await loadTurns(sessionId, {
-    silent: true,
-    onCommit: list => {
-      if (!stillActive()) return;
-      // Guard against a newer turn having started while `loadTurns` was in flight:
-      // never wipe `liveTurn`, `roundStreams`, or `pendingTurn` belonging to another turn.
-      const currentLive = liveTurn();
-      const currentRunning = runningTurnId();
-      if (
-        effectiveTurnId &&
-        ((currentLive?.turnId && currentLive.turnId !== effectiveTurnId) ||
-          (currentRunning && currentRunning !== effectiveTurnId))
-      ) {
-        return;
-      }
-
-      const matched = effectiveTurnId
-        ? list.find(turn => turn.turnId === effectiveTurnId)
-        : list[list.length - 1];
-      const ready = matched ? matched.settled : afterPersist;
-      if (!ready) return;
-
-      if (settlingTurns.get(key)?.turnId === effectiveTurnId || !effectiveTurnId) {
-        settlingTurns.delete(key);
-      }
-      // Commit persisted turns, drop liveTurn, and clear pendingTurn in the same
-      // atomic `batch()` so unified list cells hand off in place with zero flash.
-      clearAllRoundStreams();
-      liveTurn.set(null);
-      clearStreamedText();
-      const pending = pendingTurnState();
-      if (!effectiveTurnId || !pending?.turnId || pending.turnId === effectiveTurnId) {
-        clearPendingTurn(sessionId);
-      }
-      settled = true;
-    },
-  });
-  if (!stillActive() || loaded === null || !settled) return;
-
-  markSessionSeen(sessionId, Date.now(), origin, activeWorkspaceId() ?? undefined);
-  void refreshSessionsSilently();
-}
-
-/**
- * After a re-read outside the turn lifecycle (re-hydration after dropped
- * events), gives way to the persisted record when the view reports the live
- * turn settled: its terminal events may be among the ones that were lost.
- */
-export function settleLiveTurnFromView(sessionId: string): void {
-  const live = liveTurn();
-  if (!live?.turnId || live.sessionId !== sessionId || activeSessionId() !== sessionId) return;
-  if ((live.deviceId ?? "") !== activeSessionDevice()) return;
-  const matched = sessionTurns().find(turn => turn.turnId === live.turnId);
-  if (!matched?.settled) return;
-  const key = keyOf(sessionId, activeSessionDevice());
-  settlingTurns.delete(key);
-  batch(() => {
-    clearReviewQueue(key, live.turnId ?? undefined);
-    if (runningTurnId() === live.turnId) runningTurnId.set(null);
-    clearAllRoundStreams();
-    liveTurn.set(null);
-    clearStreamedText();
-    clearPendingTurn(sessionId);
-  });
-  markSessionSeen(sessionId, Date.now(), activeSessionDevice(), activeWorkspaceId() ?? undefined);
-}
-
-async function settleSecondaryCompletedTurn(
+async function settleSlotCompletedTurn(
+  slot: LivePaneSlot,
   sessionId: string,
   turnId: string | null,
   afterPersist: boolean,
 ): Promise<void> {
-  if (!sessionId || !isSecondary(sessionId)) return;
-  const bridge = getSecondaryPaneBridge();
-  if (!bridge) return;
+  if (!sessionId || !slot.isActive(sessionId, eventOrigin)) return;
   const origin = eventOrigin;
   const key = keyOf(sessionId, origin);
-  const stillSecondary = () =>
-    splitPaneOpen() && secondarySessionId() === sessionId && secondarySessionDevice() === origin;
-  const effectiveTurnId = turnId ?? settlingTurns.get(key)?.turnId ?? secondaryLiveTurn()?.turnId ?? null;
+  const effectiveTurnId = turnId ?? settlingTurns.get(key)?.turnId ?? slot.liveTurn()?.turnId ?? null;
 
   let settled = false;
-  const loaded = await bridge.loadTurns(sessionId, {
+  const loaded = await slot.loadTurns(sessionId, {
     silent: true,
     onCommit: list => {
-      if (!stillSecondary()) return;
-      const currentLive = secondaryLiveTurn();
-      const currentRunning = runningTurns()[key] ?? null;
-      if (
-        effectiveTurnId &&
-        ((currentLive?.turnId && currentLive.turnId !== effectiveTurnId) ||
-          (currentRunning && currentRunning !== effectiveTurnId))
-      ) {
-        return;
+      if (!slot.stillViewing(sessionId, origin)) return;
+      const currentLive = slot.liveTurn();
+      const currentRunning = slot.getRunningTurnId(key);
+      const currentPending = slot.getPendingTurn();
+      const pendingMatchesSession = Boolean(
+        currentPending &&
+          currentPending.sessionId === sessionId &&
+          (!currentPending.sessionKey || currentPending.sessionKey === key),
+      );
+
+      // Guard: never wipe a newer live/running turn. Note that if `currentPending`
+      // is already for a NEWER turn while `currentLive` is still displaying the
+      // settling `effectiveTurnId`, we still hand `effectiveTurnId` off to
+      // `visibleTurnRows` by clearing `liveTurn`, while leaving the newer
+      // `pendingTurnState` untouched via the turn-ID fence below.
+      if (effectiveTurnId) {
+        const liveIsDifferent = Boolean(currentLive?.turnId && currentLive.turnId !== effectiveTurnId);
+        const runningIsDifferent = Boolean(currentRunning && currentRunning !== effectiveTurnId);
+        if (liveIsDifferent || runningIsDifferent) {
+          if (settlingTurns.get(key)?.turnId === effectiveTurnId) settlingTurns.delete(key);
+          return;
+        }
+      } else {
+        if (
+          currentRunning ||
+          (currentLive && !currentLive.settling) ||
+          (pendingMatchesSession && (!currentLive || currentPending!.turnId !== currentLive.turnId))
+        ) {
+          return;
+        }
       }
 
       const matched = effectiveTurnId
@@ -1613,88 +1303,59 @@ async function settleSecondaryCompletedTurn(
       if (settlingTurns.get(key)?.turnId === effectiveTurnId || !effectiveTurnId) {
         settlingTurns.delete(key);
       }
-      clearSecondaryRoundStreams();
-      secondaryLiveTurn.set(null);
-      const pending = bridge.getPendingTurn();
-      if (!effectiveTurnId || !pending?.turnId || pending.turnId === effectiveTurnId) {
-        bridge.clearPendingTurn(sessionId, key);
+      if (!effectiveTurnId || !currentLive || currentLive.turnId === effectiveTurnId) {
+        clearSlotStreams(slot);
+        slot.liveTurn.set(null);
+      }
+      if (effectiveTurnId) {
+        slot.clearPendingTurn(sessionId, key, effectiveTurnId);
+      } else if (!pendingMatchesSession || !currentPending?.turnId) {
+        slot.clearPendingTurn(sessionId, key);
       }
       settled = true;
     },
   });
-  if (!stillSecondary() || loaded === null || !settled) return;
 
-  markSessionSeen(sessionId, Date.now(), origin, secondaryWorkspaceId() ?? undefined);
+  if (!slot.stillViewing(sessionId, origin) || loaded === null || !settled) return;
+  markSessionSeen(sessionId, Date.now(), origin, slot.getWorkspaceId() ?? undefined);
   void refreshSessionsSilently();
 }
 
-export function settleSecondaryLiveTurnFromView(sessionId: string): void {
-  const live = secondaryLiveTurn();
-  const bridge = getSecondaryPaneBridge();
-  if (!bridge || !splitPaneOpen() || !live?.turnId || live.sessionId !== sessionId || secondarySessionId() !== sessionId) {
-    return;
-  }
-  if ((live.deviceId ?? "") !== secondarySessionDevice()) return;
-  const matched = bridge.getTurns().find(turn => turn.turnId === live.turnId);
+function settleSlotFromView(slot: LivePaneSlot, sessionId: string): void {
+  const live = slot.liveTurn();
+  const device = slot.getDeviceId();
+  if (!live?.turnId || live.sessionId !== sessionId || !slot.stillViewing(sessionId, device)) return;
+  if ((live.deviceId ?? "") !== device) return;
+  const matched = slot.getTurns().find(turn => turn.turnId === live.turnId);
   if (!matched?.settled) return;
-  const key = keyOf(sessionId, secondarySessionDevice());
+  const key = keyOf(sessionId, device);
   settlingTurns.delete(key);
   batch(() => {
     clearReviewQueue(key, live.turnId ?? undefined);
-    clearSecondaryRoundStreams();
-    secondaryLiveTurn.set(null);
-    bridge.clearPendingTurn(sessionId, key);
+    if (slot.pane === 0 && runningTurnId() === live.turnId) runningTurnId.set(null);
+    clearSlotStreams(slot);
+    slot.liveTurn.set(null);
+    slot.clearPendingTurn(sessionId, key, live.turnId ?? undefined);
   });
-  markSessionSeen(sessionId, Date.now(), secondarySessionDevice(), secondaryWorkspaceId() ?? undefined);
+  markSessionSeen(sessionId, Date.now(), device, slot.getWorkspaceId() ?? undefined);
 }
 
-/**
- * A turn of a session that is not on screen ended: its parked stream is dropped
- * (the persisted turn is what opening it shows now) and, when asked, its queue is
- * read again so a locally held message still starts. Returns whether the event
- * belonged to another session.
- */
-function finishOtherSessionTurn(payload: TurnEventPayload | null, drain: boolean): boolean {
-  if (!payload || !isOtherSession(payload)) return false;
-  const sessionId = sessionOf(payload);
-  const key = keyOf(sessionId);
-  const eventTurnId = turnOf(payload);
-  if (matchesSessionActiveTurn(sessionId, eventTurnId, key)) {
-    const parked = parkedTurns.get(key);
-    if (!eventTurnId || !parked?.turnId || parked.turnId === eventTurnId) {
-      parkedTurns.delete(key);
-    }
-  }
-  // The host drains its own queue; the rows follow.
-  if (drain) void loadQueueForSession(sessionId, true);
-  return true;
+export function settleLiveTurnFromView(sessionId: string): void {
+  settleSlotFromView(primarySlot, sessionId);
 }
 
-// --- Running-turn hydration ------------------------------------------------
-//
-// A surface that opens a session while a turn runs (it connected late, reopened
-// the session, or lost events) did not see that turn start. The transcript view
-// then carries `runningTurn`: the host runtime journal's projection of the turn
-// as the same `agentic://*` events the live wire delivers, plus the delivery
-// cursor they reached. Those events are replayed through the very handlers the
-// live wire uses, and live events the snapshot already covered (cursor at or
-// below it, same stream) are dropped, so the turn continues without gaps or
-// repeats. The `agentic://*` events stay the live channel: they are what the
-// per-frame text merge and the smooth reveal are built on.
+export function settleSecondaryLiveTurnFromView(sessionId: string): void {
+  settleSlotFromView(secondarySlot, sessionId);
+}
+
+// ── Running-turn journal hydration & replay ──────────────────────────────────
 
 type AgentEventHandler = (payload: never) => void;
 const agentEventHandlers = new Map<string, AgentEventHandler>();
-/** Per session (`"<device>/<session>"`), the delivery position a replayed snapshot already covered. */
 const replayFloors = new Map<string, { streamId: string; cursor: number }>();
-/** Turns this surface followed live from their `dialog-turn-started`. */
 const followedTurns = new Set<string>();
 let replayingSnapshot = false;
 
-/**
- * Whether a live event is new to this surface: anything without a cursor, from
- * another stream, or past the replay floor is; a text chunk merged across the
- * floor keeps only the text after it.
- */
 function admitLiveEvent(event: string, payload: unknown): unknown {
   const session = payload && typeof payload === "object" ? sessionOf(payload as { sessionId?: string }) : "";
   return admitRuntimeEvent(event, payload, replayFloors.get(keyOf(session)));
@@ -1715,21 +1376,19 @@ function onAgentEvent<T>(event: string, handler: (payload: T) => void): void {
   });
 }
 
-/** Forgets which turns were followed from their start: events may have been lost. */
 export function forgetFollowedTurns(): void {
   followedTurns.clear();
 }
 
-/**
- * Puts the open session's running turn on screen from a transcript read's
- * snapshot, unless this surface has been following that very turn since it
- * started.
- */
-export function hydrateRunningTurn(sessionId: string, snapshot: RunningTurnSnapshot): void {
+function hydrateSlotSnapshot(
+  slot: LivePaneSlot,
+  sessionId: string,
+  device: string,
+  snapshot: RunningTurnSnapshot,
+): void {
   const turnId = snapshot.activeTurnId;
-  if (!turnId || activeSessionId() !== sessionId) return;
-  const device = activeSessionDevice();
-  const live = liveTurn();
+  if (!turnId || !slot.stillViewing(sessionId, device)) return;
+  const live = slot.liveTurn();
   if (
     followedTurns.has(turnId) &&
     live?.sessionId === sessionId &&
@@ -1738,14 +1397,23 @@ export function hydrateRunningTurn(sessionId: string, snapshot: RunningTurnSnaps
   ) {
     return;
   }
-  // The snapshot is the open session's, on its own device.
+
+  // Preserve any known user prompt/attachments in case the journal snapshot omitted DialogTurnStarted.
+  const preservedPending = slot.getPendingTurn();
+  const preservedUserText =
+    (preservedPending && preservedPending.sessionId === sessionId && (!preservedPending.turnId || preservedPending.turnId === turnId)
+      ? preservedPending.userText
+      : "") || persistedUserTextForTurn(slot, turnId);
+  const preservedImages =
+    preservedPending && preservedPending.sessionId === sessionId ? preservedPending.images : undefined;
+
   const previousOrigin = eventOrigin;
   eventOrigin = device;
   replayingSnapshot = true;
   try {
     batch(() => {
-      clearAllRoundStreams();
-      liveTurn.set(null);
+      clearSlotStreams(slot);
+      slot.liveTurn.set(null);
       clearReviewQueue(keyOf(sessionId));
     });
     parkedTurns.delete(keyOf(sessionId));
@@ -1753,14 +1421,25 @@ export function hydrateRunningTurn(sessionId: string, snapshot: RunningTurnSnaps
       const handler = agentEventHandlers.get(event.eventName);
       if (handler) (handler as (payload: unknown) => void)(event.payload);
     }
-    flushStreamingBuffers();
+    // Guarantee userText survives even if snapshot omitted DialogTurnStarted.
+    const hydrated = slot.liveTurn();
+    if (hydrated && !hydrated.userText && preservedUserText) {
+      batch(() => {
+        slot.liveTurn.set({ ...hydrated, userText: preservedUserText });
+        slot.bindPendingTurnId(sessionId, turnId, preservedUserText, preservedImages);
+      });
+    }
+    flushSlotStreams(slot);
   } finally {
     replayingSnapshot = false;
     eventOrigin = previousOrigin;
   }
   replayFloors.set(keyOf(sessionId, device), { streamId: snapshot.streamId, cursor: snapshot.cursor });
-  // The snapshot carries the turn's start, so it counts as followed from now on.
   followedTurns.add(turnId);
+}
+
+export function hydrateRunningTurn(sessionId: string, snapshot: RunningTurnSnapshot): void {
+  hydrateSlotSnapshot(primarySlot, sessionId, activeSessionDevice(), snapshot);
 }
 
 export function hydrateSecondaryRunningTurn(
@@ -1768,41 +1447,298 @@ export function hydrateSecondaryRunningTurn(
   device: string,
   snapshot: RunningTurnSnapshot,
 ): void {
-  const turnId = snapshot.activeTurnId;
-  if (!turnId || !splitPaneOpen() || secondarySessionId() !== sessionId || secondarySessionDevice() !== device) {
-    return;
-  }
-  const live = secondaryLiveTurn();
-  if (
-    followedTurns.has(turnId) &&
-    live?.sessionId === sessionId &&
-    (live.deviceId ?? "") === device &&
-    live.turnId === turnId
-  ) {
-    return;
-  }
-  const previousOrigin = eventOrigin;
-  eventOrigin = device;
-  replayingSnapshot = true;
-  try {
-    batch(() => {
-      clearSecondaryRoundStreams();
-      secondaryLiveTurn.set(null);
-      clearReviewQueue(keyOf(sessionId));
-    });
-    parkedTurns.delete(keyOf(sessionId));
-    for (const event of snapshot.events ?? []) {
-      const handler = agentEventHandlers.get(event.eventName);
-      if (handler) (handler as (payload: unknown) => void)(event.payload);
-    }
-    flushSecondaryStreamingBuffers();
-  } finally {
-    replayingSnapshot = false;
-    eventOrigin = previousOrigin;
-  }
-  replayFloors.set(keyOf(sessionId, device), { streamId: snapshot.streamId, cursor: snapshot.cursor });
-  followedTurns.add(turnId);
+  hydrateSlotSnapshot(secondarySlot, sessionId, device, snapshot);
 }
+
+// ── Slot event reducers (one shared implementation for Primary & Secondary) ──
+
+function applyTextChunkToSlot(slot: LivePaneSlot, sessionId: string, payload: TextChunkPayload): void {
+  const attemptId = attemptOf(payload);
+  const isThinking = payload.contentType === "thinking";
+  const roundId = roundOf(payload);
+  const chunk = payload.text ?? payload.delta ?? payload.content ?? payload.chunk ?? "";
+
+  if (!chunk) {
+    if (isThinking && payload.isThinkingEnd === true) {
+      batch(() => {
+        const entry = slot.roundStreams.get(roundId);
+        if (entry && commitChannelImmediate(entry.thinking)) {
+          syncSlotContentFlags(slot);
+        }
+        stopDrainIfIdle();
+        const current = slot.liveTurn();
+        if (current && current.sessionId === sessionId) {
+          const updated = upsertSlotRoundMeta(slot, current, roundId, meta =>
+            meta.thinkingEnded ? meta : { ...meta, thinkingEnded: true },
+          );
+          if (updated !== current) slot.liveTurn.set(updated);
+        }
+      });
+    }
+    return;
+  }
+
+  const key = keyOf(sessionId);
+  const turnId = turnOf(payload) ?? slot.getRunningTurnId(key);
+  const current = slot.liveTurn();
+  const sameLiveTurn =
+    current !== null &&
+    current.sessionId === sessionId &&
+    (current.deviceId ?? "") === eventOrigin &&
+    (!turnId || !current.turnId || current.turnId === turnId);
+  const existingRound = sameLiveTurn
+    ? current.rounds.find(item => item.roundId === roundId)
+    : undefined;
+
+  const needsStructuralUpdate =
+    !sameLiveTurn ||
+    (Boolean(turnId) && current.turnId !== turnId) ||
+    !existingRound ||
+    (Boolean(attemptId) && existingRound.attemptId !== attemptId) ||
+    (isThinking && Boolean(payload.reasoningKind) && existingRound.reasoningKind !== payload.reasoningKind) ||
+    (isThinking && payload.isThinkingEnd === true && !existingRound.thinkingEnded);
+
+  batch(() => {
+    if (needsStructuralUpdate) {
+      const base = ensureSlotTurn(slot, sessionId, turnId);
+      const updated = upsertSlotRoundMeta(
+        slot,
+        base,
+        roundId,
+        meta => ({
+          ...meta,
+          ...(attemptId ? { attemptId } : {}),
+          ...(isThinking && payload.reasoningKind ? { reasoningKind: payload.reasoningKind } : {}),
+          ...(isThinking && payload.isThinkingEnd === true ? { thinkingEnded: true } : {}),
+        }),
+        { attemptId },
+      );
+      slot.liveTurn.set(updated);
+    }
+
+    const entry = ensureSlotRoundStream(slot, roundId);
+    if (isThinking) {
+      appendToChannel(entry.thinking, chunk);
+      if (payload.isThinkingEnd === true) {
+        if (commitChannelImmediate(entry.thinking)) {
+          syncSlotContentFlags(slot);
+        }
+        stopDrainIfIdle();
+        return;
+      }
+    } else {
+      if (entry.thinking.revealed < entry.thinking.target.length) {
+        commitChannelImmediate(entry.thinking);
+      }
+      appendToChannel(entry.text, chunk);
+    }
+
+    const channel = isThinking ? entry.thinking : entry.text;
+    if (!shouldCoalesceToFrame()) {
+      if (commitChannelImmediate(channel)) {
+        syncSlotContentFlags(slot);
+      }
+      return;
+    }
+
+    // Step once immediately when waking from idle (typically inside the wire coalescer's rAF)
+    // so the very first chunk paints on this frame with zero extra frame latency.
+    const nowMs = nowTimestampMs();
+    if (drainRafId === null && nowMs - lastDrainCommitMs >= IMMEDIATE_STEP_MIN_GAP_MS) {
+      const dtMs =
+        lastDrainFrameMs === null
+          ? FRAME_BUDGET_MS
+          : Math.min(MAX_FRAME_DT_MS, Math.max(4, nowMs - lastDrainFrameMs));
+      lastDrainFrameMs = nowMs;
+      if (advanceChannel(channel, nowMs, dtMs, shouldSmoothStream(), isThinking)) {
+        lastDrainCommitMs = nowMs;
+        syncSlotContentFlags(slot);
+      }
+      if (hasAnyPendingBacklog()) {
+        scheduleDrainFrame();
+      } else {
+        lastDrainFrameMs = null;
+        if (isStreamDraining()) isStreamDraining.set(false);
+      }
+      return;
+    }
+
+    scheduleDrainFrame();
+  });
+}
+
+function applyRoundStartedToSlot(slot: LivePaneSlot, sessionId: string, payload: ModelRoundEventPayload): void {
+  flushSlotStreams(slot);
+  const turnId = turnOf(payload) ?? slot.getRunningTurnId(keyOf(sessionId));
+  const roundId = roundOf(payload);
+  batch(() => {
+    const base = ensureSlotTurn(slot, sessionId, turnId);
+    const updated = upsertSlotRoundMeta(
+      slot,
+      base,
+      roundId,
+      meta => ({
+        ...meta,
+        ...(typeof payload.roundIndex === "number" ? { roundIndex: payload.roundIndex } : {}),
+        ...(typeof payload.effectiveModelName === "string" && payload.effectiveModelName
+          ? { effectiveModelName: payload.effectiveModelName }
+          : {}),
+        completed: false,
+      }),
+      { roundIndex: payload.roundIndex, effectiveModelName: payload.effectiveModelName },
+    );
+    slot.liveTurn.set(updated);
+  });
+  if (sessionId && hasPendingSteeringForSession(sessionId)) {
+    void loadQueueForSession(sessionId, true);
+  }
+}
+
+function applyRoundCompletedToSlot(slot: LivePaneSlot, payload: ModelRoundEventPayload): void {
+  finishSlotStreamsSmoothlyOrFlush(slot);
+  const current = slot.liveTurn();
+  if (!current) return;
+  const roundId = roundOf(payload);
+  batch(() => {
+    const updated = upsertSlotRoundMeta(slot, current, roundId, meta => ({
+      ...meta,
+      completed: true,
+      ...(typeof payload.effectiveModelName === "string" && payload.effectiveModelName
+        ? { effectiveModelName: payload.effectiveModelName }
+        : {}),
+      ...(typeof payload.durationMs === "number" ? { durationMs: payload.durationMs } : {}),
+    }));
+    slot.liveTurn.set(updated);
+  });
+}
+
+function applyAttemptSupersededToSlot(slot: LivePaneSlot, payload: ModelRoundEventPayload): void {
+  const current = slot.liveTurn();
+  if (!current) return;
+  const roundId = roundOf(payload);
+  batch(() => {
+    const entry = slot.roundStreams.get(roundId);
+    if (entry) {
+      resetChannel(entry.thinking);
+      resetChannel(entry.text);
+    }
+    const updated = upsertSlotRoundMeta(slot, current, roundId, meta => ({
+      ...meta,
+      tools: [],
+      reviewTools: undefined,
+      attemptId: undefined,
+      thinkingEnded: undefined,
+    }));
+    slot.liveTurn.set(updated);
+    syncSlotContentFlags(slot);
+    stopDrainIfIdle();
+  });
+}
+
+function applyToolEventToSlot(slot: LivePaneSlot, sessionId: string, payload: ToolEventEnvelope): void {
+  const rawTool = payload.toolEvent ?? payload.tool_event;
+  if (!rawTool || typeof rawTool !== "object") return;
+  const toolRec = rawTool as Record<string, unknown>;
+  const rawEventType = String(toolRec.event_type ?? toolRec.eventType ?? "").toLowerCase();
+  const rawToolId = String(toolRec.tool_id ?? toolRec.toolId ?? "");
+  if (
+    rawToolId &&
+    (rawEventType === "completed" ||
+      rawEventType === "failed" ||
+      rawEventType === "error" ||
+      rawEventType === "cancelled" ||
+      rawEventType === "canceled" ||
+      rawEventType === "timedout" ||
+      rawEventType === "timed_out")
+  ) {
+    dropQuestionByToolId(rawToolId, eventOrigin);
+  }
+  flushSlotStreams(slot);
+  const turnId = turnOf(payload) ?? slot.getRunningTurnId(keyOf(sessionId));
+  const roundId = roundOf(payload);
+  const attemptId = attemptOf(payload);
+  batch(() => {
+    const base = ensureSlotTurn(slot, sessionId, turnId);
+    const stream = ensureSlotRoundStream(slot, roundId);
+    const updated = upsertSlotRoundMeta(
+      slot,
+      base,
+      roundId,
+      meta => {
+        const nextMeta = applyToolEvent(meta, rawTool, stream.text.target.length);
+        setChannelTailOffset(stream.text, maxToolTextOffset(nextMeta.tools));
+        return nextMeta;
+      },
+      { attemptId },
+    );
+    if (updated !== base || slot.liveTurn() !== base) {
+      slot.liveTurn.set(updated);
+    }
+  });
+}
+
+function applySteeringToSlot(slot: LivePaneSlot, sessionId: string, payload: SteeringEventPayload): void {
+  const text = (payload.displayContent ?? payload.display_content ?? payload.content ?? "").trim();
+  if (!text) return;
+  const turnId = turnOf(payload) ?? slot.getRunningTurnId(keyOf(sessionId));
+  const steeringId = String(payload.steeringId ?? payload.steering_id ?? `steer-${Date.now()}`);
+  batch(() => {
+    const base = ensureSlotTurn(slot, sessionId, turnId);
+    const existing = base.steeredMessages ?? [];
+    if (existing.some(item => item.id === steeringId)) return;
+    slot.liveTurn.set({
+      ...base,
+      steeredMessages: [...existing, { id: steeringId, text, createdAt: Date.now() }],
+    });
+  });
+}
+
+function applyTurnStartedToSlot(
+  slot: LivePaneSlot,
+  targetSession: string,
+  running: string | null,
+  userInput: string | undefined,
+  dequeuedImages: ImageAttachment[],
+): void {
+  settlingTurns.delete(keyOf(targetSession));
+  batch(() => {
+    if (targetSession && running) {
+      slot.bindPendingTurnId(targetSession, running, userInput, dequeuedImages);
+    }
+    slot.setRunningTurnId?.(running);
+    const existing = slot.liveTurn();
+    const sameAlreadyStreaming = Boolean(
+      existing &&
+        running &&
+        existing.sessionId === targetSession &&
+        (existing.deviceId ?? "") === eventOrigin &&
+        existing.turnId === running &&
+        existing.rounds.length > 0,
+    );
+    const resolvedUserText = resolveUserTextForSlot(slot, targetSession, running, userInput);
+    if (sameAlreadyStreaming && existing) {
+      // Out-of-order round/chunk events arrived before `dialog-turn-started`:
+      // preserve rounds and stream buffers while attaching userText.
+      slot.liveTurn.set({
+        ...existing,
+        userText: resolvedUserText || existing.userText,
+        settling: false,
+      });
+    } else {
+      clearSlotStreams(slot);
+      slot.liveTurn.set({
+        sessionId: targetSession,
+        deviceId: eventOrigin,
+        turnId: running,
+        userText: resolvedUserText,
+        rounds: [],
+        settling: false,
+      });
+    }
+  });
+}
+
+// ── Global event subscription ────────────────────────────────────────────────
 
 let subscribed = false;
 
@@ -1815,8 +1751,8 @@ export function subscribeAgentEvents(): void {
   });
 
   onSessionSwitch((phase, sessionId, key) => {
-    if (phase === "leave") parkActiveTurn(sessionId, key);
-    else if (phase === "enter") restoreParkedTurn(sessionId, key);
+    if (phase === "leave") parkSlotTurn(primarySlot, sessionId, key, false);
+    else if (phase === "enter") restoreSlotTurn(primarySlot, sessionId, key);
     else {
       clearReviewQueueOrigins(null);
       resetParkedTurns();
@@ -1824,8 +1760,8 @@ export function subscribeAgentEvents(): void {
   });
 
   onSecondarySessionSwitch((phase, sessionId, key) => {
-    if (phase === "leave" || phase === "close") parkSecondaryTurn(sessionId, key);
-    else if (phase === "enter") restoreParkedSecondaryTurn(sessionId, key);
+    if (phase === "leave" || phase === "close") parkSlotTurn(secondarySlot, sessionId, key, true);
+    else if (phase === "enter") restoreSlotTurn(secondarySlot, sessionId, key);
   });
 
   onRunningTurnSnapshot(hydrateRunningTurn);
@@ -1835,403 +1771,62 @@ export function subscribeAgentEvents(): void {
     if (!payload) return;
     const attemptId = attemptOf(payload);
     if (attemptId && supersededAttempts.has(attemptId)) return;
-    const rawSession = sessionOf(payload) || activeSessionId() || "";
+    const explicitSession = sessionOf(payload);
+    const rawSession = explicitSession || activeSessionId() || "";
     if (isStaleTurnStreamEvent(rawSession, turnOf(payload))) return;
 
-    if (isSecondary(rawSession)) {
-      const isThinking = payload.contentType === "thinking";
-      const roundId = roundOf(payload);
-      const chunk = payload.text ?? payload.delta ?? payload.content ?? payload.chunk ?? "";
-      if (!chunk) {
-        if (isThinking && payload.isThinkingEnd === true) {
-          batch(() => {
-            const entry = secondaryRoundStreams.get(roundId);
-            if (entry && commitChannelImmediate(entry.thinking)) bumpSecondaryScrollTick();
-            const current = secondaryLiveTurn();
-            if (current && current.sessionId === rawSession) {
-              const updated = upsertSecondaryRoundMeta(current, roundId, meta =>
-                meta.thinkingEnded ? meta : { ...meta, thinkingEnded: true },
-              );
-              if (updated !== current) secondaryLiveTurn.set(updated);
-            }
-          });
-        }
-        return;
-      }
-      const turnId = turnOf(payload) ?? runningTurns()[keyOf(rawSession)] ?? null;
-      const current = secondaryLiveTurn();
-      const sameLiveTurn =
-        current !== null &&
-        current.sessionId === rawSession &&
-        (!turnId || !current.turnId || current.turnId === turnId);
-      const existingRound = sameLiveTurn
-        ? current.rounds.find(item => item.roundId === roundId)
-        : undefined;
-      const needsStructuralUpdate =
-        !sameLiveTurn ||
-        (Boolean(turnId) && current.turnId !== turnId) ||
-        !existingRound ||
-        (Boolean(attemptId) && existingRound.attemptId !== attemptId) ||
-        (isThinking &&
-          Boolean(payload.reasoningKind) &&
-          existingRound.reasoningKind !== payload.reasoningKind) ||
-        (isThinking && payload.isThinkingEnd === true && !existingRound.thinkingEnded);
-      batch(() => {
-        if (needsStructuralUpdate) {
-          const base = ensureSecondaryLiveTurn(rawSession, turnId);
-          const updated = upsertSecondaryRoundMeta(
-            base,
-            roundId,
-            meta => ({
-              ...meta,
-              ...(attemptId ? { attemptId } : {}),
-              ...(isThinking && payload.reasoningKind
-                ? { reasoningKind: payload.reasoningKind }
-                : {}),
-              ...(isThinking && payload.isThinkingEnd === true ? { thinkingEnded: true } : {}),
-            }),
-            { attemptId },
-          );
-          secondaryLiveTurn.set(updated);
-        }
-        const entry = ensureSecondaryRoundStream(roundId);
-        if (isThinking) {
-          appendToChannel(entry.thinking, chunk);
-          if (payload.isThinkingEnd === true) {
-            if (commitChannelImmediate(entry.thinking)) bumpSecondaryScrollTick();
-            return;
-          }
-        } else {
-          if (entry.thinking.revealed < entry.thinking.target.length) {
-            commitChannelImmediate(entry.thinking);
-          }
-          appendToChannel(entry.text, chunk);
-        }
-        const channel = isThinking ? entry.thinking : entry.text;
-        if (!shouldCoalesceToFrame()) {
-          if (commitChannelImmediate(channel)) bumpSecondaryScrollTick();
-          return;
-        }
-        // Step immediately on a fresh frame to avoid a double-rAF stall after the wire coalescer.
-        const nowMs = nowTimestampMs();
-        if (drainRafId === null && nowMs - lastDrainCommitMs >= IMMEDIATE_STEP_MIN_GAP_MS) {
-          const dtMs = lastDrainFrameMs === null ? FRAME_BUDGET_MS : Math.min(MAX_FRAME_DT_MS, Math.max(4, nowMs - lastDrainFrameMs));
-          lastDrainFrameMs = nowMs;
-          if (advanceChannel(channel, nowMs, dtMs, shouldSmoothStream(), isThinking)) {
-            lastDrainCommitMs = nowMs;
-            bumpSecondaryScrollTick();
-          }
-          if (hasAnyPendingBacklog()) {
-            scheduleDrainFrame();
-          } else {
-            lastDrainFrameMs = null;
-            if (isStreamDraining()) isStreamDraining.set(false);
-          }
-          return;
-        }
-        scheduleDrainFrame();
-      });
+    const slot = explicitSession ? slotForSession(explicitSession) : primarySlot;
+    if (slot) {
+      applyTextChunkToSlot(slot, rawSession, payload);
       return;
     }
-
-    if (isOtherSession(payload)) {
-      parkEvent("chunk", payload as Record<string, unknown>);
-      return;
-    }
-
-    const isThinking = payload.contentType === "thinking";
-    const roundId = roundOf(payload);
-    const chunk = payload.text ?? payload.delta ?? payload.content ?? payload.chunk ?? "";
-    if (!chunk) {
-      if (isThinking && payload.isThinkingEnd === true) {
-        batch(() => {
-          flushRoundChannelImmediate(roundId, "thinking");
-          const current = liveTurn();
-          const sessionId = sessionOf(payload) || activeSessionId() || "";
-          if (current && current.sessionId === sessionId) {
-            const updated = upsertRoundMeta(current, roundId, meta =>
-              meta.thinkingEnded ? meta : { ...meta, thinkingEnded: true },
-            );
-            if (updated !== current) liveTurn.set(updated);
-          }
-        });
-      }
-      return;
-    }
-
-    const sessionId = sessionOf(payload) || activeSessionId() || "";
-    const turnId = turnOf(payload) ?? runningTurnId();
-    const current = liveTurn();
-    const sameLiveTurn =
-      current !== null &&
-      current.sessionId === sessionId &&
-      (!turnId || !current.turnId || current.turnId === turnId);
-    const existingRound = sameLiveTurn
-      ? current.rounds.find(item => item.roundId === roundId)
-      : undefined;
-
-    // Only touch structural `liveTurn` when turn/round/metadata actually changes —
-    // NEVER on steady-state streaming chunks!
-    const needsStructuralUpdate =
-      !sameLiveTurn ||
-      (Boolean(turnId) && current.turnId !== turnId) ||
-      !existingRound ||
-      (Boolean(attemptId) && existingRound.attemptId !== attemptId) ||
-      (isThinking &&
-        Boolean(payload.reasoningKind) &&
-        existingRound.reasoningKind !== payload.reasoningKind) ||
-      (isThinking && payload.isThinkingEnd === true && !existingRound.thinkingEnded);
-
-    const applyChunk = () => {
-      if (needsStructuralUpdate) {
-        const base = ensureLiveTurn(sessionId, turnId);
-        const updated = upsertRoundMeta(
-          base,
-          roundId,
-          meta => ({
-            ...meta,
-            ...(attemptId ? { attemptId } : {}),
-            ...(isThinking && payload.reasoningKind
-              ? { reasoningKind: payload.reasoningKind }
-              : {}),
-            ...(isThinking && payload.isThinkingEnd === true ? { thinkingEnded: true } : {}),
-          }),
-          { attemptId },
-        );
-        liveTurn.set(updated);
-      }
-
-      const entry = ensureRoundStream(roundId);
-      if (isThinking) {
-        appendToChannel(entry.thinking, chunk);
-        if (payload.isThinkingEnd === true) {
-          if (commitChannelImmediate(entry.thinking)) {
-            syncFlatStreamSignals(false, true);
-            bumpScrollTick();
-          }
-          return;
-        }
-      } else {
-        // When answer text starts arriving, crisply finish any buffered thinking.
-        if (entry.thinking.revealed < entry.thinking.target.length) {
-          if (commitChannelImmediate(entry.thinking)) {
-            syncFlatStreamSignals(false, true);
-          }
-        }
-        appendToChannel(entry.text, chunk);
-      }
-
-      const channel = isThinking ? entry.thinking : entry.text;
-      if (!shouldCoalesceToFrame()) {
-        // Headless test runtime: reveal immediately inside this batch for 100% determinism.
-        if (commitChannelImmediate(channel)) {
-          syncFlatStreamSignals(!isThinking, isThinking);
-          bumpScrollTick();
-        }
-        return;
-      }
-
-      // Step immediately on a fresh frame to avoid a double-rAF stall after the wire coalescer.
-      const nowMs = nowTimestampMs();
-      if (drainRafId === null && nowMs - lastDrainCommitMs >= IMMEDIATE_STEP_MIN_GAP_MS) {
-        const dtMs = lastDrainFrameMs === null ? FRAME_BUDGET_MS : Math.min(MAX_FRAME_DT_MS, Math.max(4, nowMs - lastDrainFrameMs));
-        lastDrainFrameMs = nowMs;
-        if (advanceChannel(channel, nowMs, dtMs, shouldSmoothStream(), isThinking)) {
-          lastDrainCommitMs = nowMs;
-          syncFlatStreamSignals(!isThinking, isThinking);
-          bumpScrollTick();
-        }
-        if (hasAnyPendingBacklog()) {
-          scheduleDrainFrame();
-        } else {
-          lastDrainFrameMs = null;
-          if (isStreamDraining()) isStreamDraining.set(false);
-        }
-        return;
-      }
-
-      scheduleDrainFrame();
-    };
-
-    batch(applyChunk);
+    if (explicitSession) parkEvent("chunk", payload as Record<string, unknown>);
   });
 
   onAgentEvent<ModelRoundEventPayload>("agentic://model-round-started", payload => {
     if (!payload) return;
-    const rawSession = sessionOf(payload) || activeSessionId() || "";
+    const explicitSession = sessionOf(payload);
+    const rawSession = explicitSession || activeSessionId() || "";
     if (isStaleTurnStreamEvent(rawSession, turnOf(payload))) return;
-    if (isSecondary(rawSession)) {
-      flushSecondaryStreamingBuffers();
-      const turnId = turnOf(payload) ?? runningTurns()[keyOf(rawSession)] ?? null;
-      const roundId = roundOf(payload);
-      batch(() => {
-        const base = ensureSecondaryLiveTurn(rawSession, turnId);
-        const updated = upsertSecondaryRoundMeta(
-          base,
-          roundId,
-          meta => ({
-            ...meta,
-            ...(typeof payload.roundIndex === "number" ? { roundIndex: payload.roundIndex } : {}),
-            ...(typeof payload.effectiveModelName === "string" && payload.effectiveModelName
-              ? { effectiveModelName: payload.effectiveModelName }
-              : {}),
-            completed: false,
-          }),
-          {
-            roundIndex: payload.roundIndex,
-            effectiveModelName: payload.effectiveModelName,
-          },
-        );
-        secondaryLiveTurn.set(updated);
-        bumpSecondaryScrollTick();
-      });
-      if (hasPendingSteeringForSession(rawSession)) void loadQueueForSession(rawSession, true);
+
+    const slot = explicitSession ? slotForSession(explicitSession) : primarySlot;
+    if (slot) {
+      applyRoundStartedToSlot(slot, rawSession, payload);
       return;
     }
-    if (isOtherSession(payload)) {
-      parkEvent("roundStarted", payload as Record<string, unknown>);
-      return;
-    }
-    flushStreamingBuffers();
-    const sessionId = sessionOf(payload) || activeSessionId() || "";
-    const turnId = turnOf(payload) ?? runningTurnId();
-    const roundId = roundOf(payload);
-    batch(() => {
-      const base = ensureLiveTurn(sessionId, turnId);
-      const updated = upsertRoundMeta(
-        base,
-        roundId,
-        meta => ({
-          ...meta,
-          ...(typeof payload.roundIndex === "number" ? { roundIndex: payload.roundIndex } : {}),
-          ...(typeof payload.effectiveModelName === "string" && payload.effectiveModelName
-            ? { effectiveModelName: payload.effectiveModelName }
-            : {}),
-          completed: false,
-        }),
-        {
-          roundIndex: payload.roundIndex,
-          effectiveModelName: payload.effectiveModelName,
-        },
-      );
-      liveTurn.set(updated);
-      bumpScrollTick();
-    });
-    if (sessionId && hasPendingSteeringForSession(sessionId)) {
-      void loadQueueForSession(sessionId, true);
-    }
+    if (explicitSession) parkEvent("roundStarted", payload as Record<string, unknown>);
   });
 
   onAgentEvent<ModelRoundEventPayload>("agentic://model-round-completed", payload => {
     if (!payload) return;
-    const rawSession = sessionOf(payload) || activeSessionId() || "";
+    const explicitSession = sessionOf(payload);
+    const rawSession = explicitSession || activeSessionId() || "";
     if (isStaleTurnStreamEvent(rawSession, turnOf(payload))) return;
-    if (isSecondary(rawSession)) {
-      finishStreamsSmoothlyOrFlush(secondaryRoundStreams, true);
-      const current = secondaryLiveTurn();
-      if (!current) return;
-      const roundId = roundOf(payload);
-      batch(() => {
-        const updated = upsertSecondaryRoundMeta(current, roundId, meta => ({
-          ...meta,
-          completed: true,
-          ...(typeof payload.effectiveModelName === "string" && payload.effectiveModelName
-            ? { effectiveModelName: payload.effectiveModelName }
-            : {}),
-          ...(typeof payload.durationMs === "number" ? { durationMs: payload.durationMs } : {}),
-        }));
-        secondaryLiveTurn.set(updated);
-        bumpSecondaryScrollTick();
-      });
+
+    const slot = explicitSession ? slotForSession(explicitSession) : primarySlot;
+    if (slot) {
+      applyRoundCompletedToSlot(slot, payload);
       return;
     }
-    if (isOtherSession(payload)) {
-      parkEvent("roundCompleted", payload as Record<string, unknown>);
-      return;
-    }
-    finishStreamsSmoothlyOrFlush(roundStreams, false);
-    const current = liveTurn();
-    if (!current) return;
-    const roundId = roundOf(payload);
-    batch(() => {
-      const updated = upsertRoundMeta(current, roundId, meta => ({
-        ...meta,
-        completed: true,
-        ...(typeof payload.effectiveModelName === "string" && payload.effectiveModelName
-          ? { effectiveModelName: payload.effectiveModelName }
-          : {}),
-        ...(typeof payload.durationMs === "number" ? { durationMs: payload.durationMs } : {}),
-      }));
-      liveTurn.set(updated);
-      bumpScrollTick();
-    });
+    if (explicitSession) parkEvent("roundCompleted", payload as Record<string, unknown>);
   });
 
   onAgentEvent<ModelRoundEventPayload>("agentic://model-round-attempt-superseded", payload => {
     if (!payload) return;
     const failedAttempt = payload.diagnostic?.attemptId ?? payload.diagnostic?.attempt_id;
-    if (typeof failedAttempt === "string" && failedAttempt) {
-      supersededAttempts.add(failedAttempt);
-    }
-    const rawSession = sessionOf(payload);
-    if (isSecondary(rawSession)) {
-      const current = secondaryLiveTurn();
-      if (!current) return;
-      const roundId = roundOf(payload);
-      batch(() => {
-        const entry = secondaryRoundStreams.get(roundId);
-        if (entry) {
-          resetChannel(entry.thinking);
-          resetChannel(entry.text);
-        }
-        const updated = upsertSecondaryRoundMeta(current, roundId, meta => ({
-          ...meta,
-          tools: [],
-          reviewTools: undefined,
-          attemptId: undefined,
-          thinkingEnded: undefined,
-        }));
-        secondaryLiveTurn.set(updated);
-        if (!hasAnyPendingBacklog()) {
-          clearDrainSchedule();
-          lastDrainFrameMs = null;
-          if (isStreamDraining()) isStreamDraining.set(false);
-        }
-      });
+    if (typeof failedAttempt === "string" && failedAttempt) supersededAttempts.add(failedAttempt);
+    const explicitSession = sessionOf(payload);
+    const slot = explicitSession ? slotForSession(explicitSession) : primarySlot;
+    if (slot) {
+      applyAttemptSupersededToSlot(slot, payload);
       return;
     }
-    if (isOtherSession(payload)) {
-      parkEvent("superseded", payload as Record<string, unknown>);
-      return;
-    }
-    const current = liveTurn();
-    if (!current) return;
-    const roundId = roundOf(payload);
-    batch(() => {
-      const entry = roundStreams.get(roundId);
-      if (entry) {
-        resetChannel(entry.thinking);
-        resetChannel(entry.text);
-      }
-      const updated = upsertRoundMeta(current, roundId, meta => ({
-        ...meta,
-        tools: [],
-        reviewTools: undefined,
-        attemptId: undefined,
-        thinkingEnded: undefined,
-      }));
-      liveTurn.set(updated);
-      syncFlatStreamSignals(true, true);
-      if (!hasAnyPendingBacklog()) {
-        clearDrainSchedule();
-        lastDrainFrameMs = null;
-        if (isStreamDraining()) isStreamDraining.set(false);
-      }
-    });
+    if (explicitSession) parkEvent("superseded", payload as Record<string, unknown>);
   });
 
   onAgentEvent<{ sessionId?: string; turnId?: string; queueState?: ReviewQueueSample }>(
-    "agentic://deep-review-queue-state-changed", payload => {
+    "agentic://deep-review-queue-state-changed",
+    payload => {
       const sessionId = sessionOf(payload);
       const turnId = turnOf(payload);
       if (!sessionId || !turnId || !payload?.queueState || activeTurnIdOf(sessionId) !== turnId) return;
@@ -2243,104 +1838,42 @@ export function subscribeAgentEvents(): void {
     if (!payload) return;
     const attemptId = attemptOf(payload);
     if (attemptId && supersededAttempts.has(attemptId)) return;
-    const rawSession = sessionOf(payload) || activeSessionId() || "";
+    const explicitSession = sessionOf(payload);
+    const rawSession = explicitSession || activeSessionId() || "";
     const reviewTurn = turnOf(payload);
     if (isStaleTurnStreamEvent(rawSession, reviewTurn)) return;
+
     const reviewTool = (payload.toolEvent ?? payload.tool_event) as Record<string, unknown> | undefined;
     const reviewToolId = reviewTool?.tool_id ?? reviewTool?.toolId;
     const reviewToolEvent = String(reviewTool?.event_type ?? reviewTool?.eventType ?? "").toLowerCase();
-    if (reviewTurn && typeof reviewToolId === "string"
-      && /^(completed|failed|error|cancelled|canceled|rejected|timed_?out)$/.test(reviewToolEvent)) {
+    if (
+      reviewTurn &&
+      typeof reviewToolId === "string" &&
+      /^(completed|failed|error|cancelled|canceled|rejected|timed_?out)$/.test(reviewToolEvent)
+    ) {
       removeReviewWait(keyOf(rawSession), reviewTurn, reviewToolId);
     }
-    if (isSecondary(rawSession)) {
-      const rawTool = payload.toolEvent ?? payload.tool_event;
-      if (!rawTool || typeof rawTool !== "object") return;
-      const toolRec = rawTool as Record<string, unknown>;
-      const rawEventType = String(toolRec.event_type ?? toolRec.eventType ?? "").toLowerCase();
-      const rawToolId = String(toolRec.tool_id ?? toolRec.toolId ?? "");
-      if (
-        rawToolId &&
-        (rawEventType === "completed" ||
-          rawEventType === "failed" ||
-          rawEventType === "error" ||
-          rawEventType === "cancelled" ||
-          rawEventType === "canceled" ||
-          rawEventType === "timedout" ||
-          rawEventType === "timed_out")
-      ) {
-        dropQuestionByToolId(rawToolId, eventOrigin);
-      }
-      flushSecondaryStreamingBuffers();
-      const turnId = turnOf(payload) ?? runningTurns()[keyOf(rawSession)] ?? null;
-      const roundId = roundOf(payload);
-      batch(() => {
-        const base = ensureSecondaryLiveTurn(rawSession, turnId);
-        const stream = ensureSecondaryRoundStream(roundId);
-        const updated = upsertSecondaryRoundMeta(
-          base,
-          roundId,
-          meta => {
-            const nextMeta = applyToolEvent(meta, rawTool, stream.text.target.length);
-            setChannelTailOffset(stream.text, maxToolTextOffset(nextMeta.tools));
-            return nextMeta;
-          },
-          { attemptId },
-        );
-        if (updated !== base || secondaryLiveTurn() !== base) {
-          secondaryLiveTurn.set(updated);
-          bumpSecondaryScrollTick();
-        }
-      });
+
+    const slot = explicitSession ? slotForSession(explicitSession) : primarySlot;
+    if (slot) {
+      applyToolEventToSlot(slot, rawSession, payload);
       return;
     }
-    if (isOtherSession(payload)) {
-      parkEvent("tool", payload as Record<string, unknown>);
+    if (explicitSession) parkEvent("tool", payload as Record<string, unknown>);
+  });
+
+  onAgentEvent<SteeringEventPayload>("agentic://user-steering-injected", payload => {
+    if (!payload) return;
+    const explicitSession = sessionOf(payload);
+    const rawSession = explicitSession || activeSessionId() || "";
+    if (!rawSession || isStaleTurnStreamEvent(rawSession, turnOf(payload))) return;
+
+    const slot = explicitSession ? slotForSession(explicitSession) : primarySlot;
+    if (slot) {
+      applySteeringToSlot(slot, rawSession, payload);
       return;
     }
-    const rawTool = payload.toolEvent ?? payload.tool_event;
-    if (!rawTool || typeof rawTool !== "object") return;
-    // Drop any pending AskUserQuestion card the instant its tool call terminates
-    // (answered, timed out, failed, or cancelled) — even before the turn ends.
-    const toolRec = rawTool as Record<string, unknown>;
-    const rawEventType = String(toolRec.event_type ?? toolRec.eventType ?? "").toLowerCase();
-    const rawToolId = String(toolRec.tool_id ?? toolRec.toolId ?? "");
-    if (
-      rawToolId &&
-      (rawEventType === "completed" ||
-        rawEventType === "failed" ||
-        rawEventType === "error" ||
-        rawEventType === "cancelled" ||
-        rawEventType === "canceled" ||
-        rawEventType === "timedout" ||
-        rawEventType === "timed_out")
-    ) {
-      dropQuestionByToolId(rawToolId, eventOrigin);
-    }
-    // Preserve strict causal ordering: text emitted before a tool call must
-    // finish revealing before the tool card appears beneath it.
-    flushStreamingBuffers();
-    const sessionId = sessionOf(payload) || activeSessionId() || "";
-    const turnId = turnOf(payload) ?? runningTurnId();
-    const roundId = roundOf(payload);
-    batch(() => {
-      const base = ensureLiveTurn(sessionId, turnId);
-      const stream = ensureRoundStream(roundId);
-      const updated = upsertRoundMeta(
-        base,
-        roundId,
-        meta => {
-          const nextMeta = applyToolEvent(meta, rawTool, stream.text.target.length);
-          setChannelTailOffset(stream.text, maxToolTextOffset(nextMeta.tools));
-          return nextMeta;
-        },
-        { attemptId },
-      );
-      if (updated !== base || liveTurn() !== base) {
-        liveTurn.set(updated);
-        bumpScrollTick();
-      }
-    });
+    if (explicitSession) parkEvent("steering", payload as Record<string, unknown>);
   });
 
   onAgentEvent<TurnEventPayload>("agentic://dialog-turn-started", payload => {
@@ -2348,13 +1881,15 @@ export function subscribeAgentEvents(): void {
     const sessionId = sessionOf(payload);
     if (sessionId && running) recordPlanBuildTurn(keyOf(sessionId), running, "building");
     if (sessionId) clearPromptSuggestion(sessionId, eventOrigin);
+
     const queueSession = sessionId || activeSessionId() || "";
-    let dequeuedImages: ReturnType<typeof markQueuedTurnStarted> = [];
+    let dequeuedImages: ImageAttachment[] = [];
     if (queueSession && running) {
       const hadQueued = queueForSession(queueSession).length > 0;
       dequeuedImages = markQueuedTurnStarted(queueSession, running);
       if (hadQueued) void loadQueueForSession(queueSession, true);
     }
+
     if (running && !replayingSnapshot) {
       if (followedTurns.size >= 256) {
         const oldest = followedTurns.values().next().value;
@@ -2362,9 +1897,10 @@ export function subscribeAgentEvents(): void {
       }
       followedTurns.add(running);
     }
+
     const key = keyOf(sessionId);
-    if (sessionId) turnStarts.set(key, Date.now());
     if (sessionId) {
+      turnStarts.set(key, Date.now());
       clearReviewQueue(key);
       runningTurns.update(current => {
         const next = { ...current };
@@ -2373,64 +1909,40 @@ export function subscribeAgentEvents(): void {
         return next;
       });
     }
+
     const userInput =
-      typeof payload?.originalUserInput === "string" && payload.originalUserInput
+      typeof payload?.originalUserInput === "string" && payload.originalUserInput.trim()
         ? payload.originalUserInput
-        : typeof payload?.userInput === "string" && payload.userInput
+        : typeof payload?.userInput === "string" && payload.userInput.trim()
           ? payload.userInput
-          : typeof payload?.user_input === "string" && payload.user_input
+          : typeof payload?.user_input === "string" && payload.user_input.trim()
             ? payload.user_input
             : undefined;
-    if (sessionId && isSecondary(sessionId)) {
-      settlingTurns.delete(key);
-      const bridge = getSecondaryPaneBridge();
-      batch(() => {
-        clearSecondaryRoundStreams();
-        if (running) bridge?.bindPendingTurnId(sessionId, running, userInput, dequeuedImages);
-        secondaryLiveTurn.set({
-          sessionId,
-          deviceId: eventOrigin,
-          turnId: running,
-          userText: userInput ?? bridge?.getPendingTurn()?.userText ?? "",
-          rounds: [],
-          settling: false,
-        });
-        bumpSecondaryScrollTick();
-      });
+
+    const slot = sessionId ? slotForSession(sessionId) : primarySlot;
+    if (slot) {
+      const targetSession = sessionId || slot.getSessionId() || "";
+      applyTurnStartedToSlot(slot, targetSession, running, userInput, dequeuedImages);
       return;
     }
-    if (sessionId && !isActive(sessionId)) {
-      parkedTurns.set(key, { sessionId, turnId: running, userText: userInput ?? "", rounds: [] });
-      return;
-    }
-    const targetSession = sessionId || activeSessionId() || "";
-    settlingTurns.delete(keyOf(targetSession));
-    batch(() => {
-      clearStreamedText();
-      if (targetSession && running) {
-        bindPendingTurnId(targetSession, running, userInput, dequeuedImages);
-      }
-      runningTurnId.set(running);
-      liveTurn.set({
-        sessionId: targetSession,
-        deviceId: eventOrigin,
+
+    if (sessionId) {
+      const existingParked = parkedTurns.get(key);
+      parkedTurns.set(key, {
+        sessionId,
         turnId: running,
-        userText: userInput ?? pendingTurnState()?.userText ?? "",
+        userText: userInput ?? existingParked?.userText ?? "",
+        ...(dequeuedImages.length
+          ? { images: dequeuedImages }
+          : existingParked?.images
+            ? { images: existingParked.images }
+            : {}),
+        ...(existingParked?.referenceDraft ? { referenceDraft: existingParked.referenceDraft } : {}),
         rounds: [],
-        settling: false,
       });
-      bumpScrollTick();
-    });
+    }
   });
 
-  /**
-   * Unified terminal-turn reducer (`completed`, `cancelled`, `interrupted`, `failed`).
-   * Enforces the `(sessionKey, turnId)` ownership invariant: if a terminal event
-   * names a turn other than the session's active running/live turn (for example,
-   * cancelling a queued message via Edit/Delete, or a late terminal event for a
-   * previous turn), it never disturbs the active turn's bubble, stream, or running
-   * state and only refreshes the host queue.
-   */
   const handleTerminalTurnEvent = (
     kind: "completed" | "cancelled" | "interrupted" | "failed",
     payload: TurnEventPayload | null,
@@ -2439,12 +1951,16 @@ export function subscribeAgentEvents(): void {
     const sessionId = rawSession || activeSessionId() || "";
     const eventTurnId = turnOf(payload);
     const drainQueue = kind !== "interrupted";
+
     if (rawSession && eventTurnId) {
-      recordPlanBuildTurn(keyOf(rawSession), eventTurnId, kind === "completed" && payload?.success !== false ? "built" : "failed");
+      recordPlanBuildTurn(
+        keyOf(rawSession),
+        eventTurnId,
+        kind === "completed" && payload?.success !== false ? "built" : "failed",
+      );
     }
 
     if (sessionId && !matchesSessionActiveTurn(sessionId, eventTurnId)) {
-      // Non-active turn (e.g. cancelled queued message): never touch the active turn!
       if (drainQueue) void loadQueueForSession(sessionId, true);
       return;
     }
@@ -2454,74 +1970,64 @@ export function subscribeAgentEvents(): void {
       clearQuestionsForSession(sessionId, eventOrigin);
       clearPermissionsForSession(sessionId, eventOrigin);
     }
-    if (kind === "failed" && rawSession && !isActive(rawSession) && !isSecondary(rawSession)) {
-      markSessionFailed(rawSession, eventOrigin);
-    }
-    if (sessionId && isSecondary(sessionId)) {
-      if (kind === "completed") {
-        finishStreamsSmoothlyOrFlush(secondaryRoundStreams, true);
-      } else {
-        flushSecondaryStreamingBuffers();
+
+    const slot = rawSession ? slotForSession(rawSession) : primarySlot;
+    if (!slot) {
+      if (kind === "failed" && rawSession) markSessionFailed(rawSession, eventOrigin);
+      if (rawSession) {
+        const key = keyOf(rawSession);
+        const parked = parkedTurns.get(key);
+        if (!eventTurnId || !parked?.turnId || parked.turnId === eventTurnId) {
+          parkedTurns.delete(key);
+        }
+        if (drainQueue) void loadQueueForSession(rawSession, true);
       }
-      const effectiveTurnId = eventTurnId ?? secondaryLiveTurn()?.turnId ?? null;
-      const message = kind === "failed" ? payload?.error ?? payload?.message ?? payload?.reason : undefined;
-      const bridge = getSecondaryPaneBridge();
-      batch(() => {
-        if (kind === "completed") {
-          const currentLive = secondaryLiveTurn();
-          if (currentLive && (!effectiveTurnId || !currentLive.turnId || currentLive.turnId === effectiveTurnId)) {
-            secondaryLiveTurn.set({ ...currentLive, settling: true });
-          }
-        }
-        if (typeof message === "string" && message.trim()) {
-          bridge?.setTurnError(message.trim());
-        }
-        if (kind === "failed") bumpSecondaryScrollTick();
-      });
-      settlingTurns.set(keyOf(sessionId), { turnId: effectiveTurnId });
-      void settleSecondaryCompletedTurn(sessionId, effectiveTurnId, kind !== "completed");
-      if (drainQueue) void loadQueueForSession(sessionId, true);
       return;
     }
-    if (finishOtherSessionTurn(payload, drainQueue)) return;
 
-    if (kind === "completed") {
-      finishStreamsSmoothlyOrFlush(roundStreams, false);
-    } else {
-      flushStreamingBuffers();
-    }
-    const effectiveTurnId = eventTurnId ?? runningTurnId();
+    if (kind === "completed") finishSlotStreamsSmoothlyOrFlush(slot);
+    else flushSlotStreams(slot);
+
+    const effectiveTurnId = eventTurnId ?? slot.liveTurn()?.turnId ?? (slot.pane === 0 ? runningTurnId() : null);
     const message = kind === "failed" ? payload?.error ?? payload?.message ?? payload?.reason : undefined;
 
     batch(() => {
-      runningTurnId.set(null);
+      slot.setRunningTurnId?.(null);
       if (kind === "completed") {
-        // Keep live content on screen while `coordinator.rs` finishes disk
-        // persistence and `loadTurns()` / `session-history-changed` confirms it.
-        const currentLive = liveTurn();
+        const currentLive = slot.liveTurn();
         if (currentLive && (!effectiveTurnId || !currentLive.turnId || currentLive.turnId === effectiveTurnId)) {
-          liveTurn.set({ ...currentLive, settling: true });
+          slot.liveTurn.set({ ...currentLive, settling: true });
         }
       }
       if (typeof message === "string" && message.trim()) {
-        turnError.set(message.trim());
+        slot.setTurnError(message.trim());
       }
-      if (kind === "failed") bumpScrollTick();
     });
 
     if (sessionId) {
       settlingTurns.set(keyOf(sessionId), { turnId: effectiveTurnId });
-      void settleCompletedTurn(sessionId, effectiveTurnId, kind !== "completed");
-      // The host drains its own queue; the rows follow.
+      void settleSlotCompletedTurn(slot, sessionId, effectiveTurnId, kind !== "completed");
       if (drainQueue) void loadQueueForSession(sessionId, true);
     } else {
-      clearStreamedText();
-      if (kind === "failed") clearPendingTurn();
+      batch(() => {
+        clearSlotStreams(slot);
+        slot.liveTurn.set(null);
+        if (kind === "failed") slot.clearPendingTurn();
+      });
     }
   };
 
   onAgentEvent<TurnEventPayload>("agentic://dialog-turn-completed", payload => {
     handleTerminalTurnEvent("completed", payload);
+  });
+  onAgentEvent<TurnEventPayload>("agentic://dialog-turn-cancelled", payload => {
+    handleTerminalTurnEvent("cancelled", payload);
+  });
+  onAgentEvent<TurnEventPayload>("agentic://dialog-turn-interrupted", payload => {
+    handleTerminalTurnEvent("interrupted", payload);
+  });
+  onAgentEvent<TurnEventPayload>("agentic://dialog-turn-failed", payload => {
+    handleTerminalTurnEvent("failed", payload);
   });
 
   onAgentEvent<SessionHistoryChangedPayload>("agentic://session-history-changed", payload => {
@@ -2533,46 +2039,22 @@ export function subscribeAgentEvents(): void {
           ? payload.settled_turn_id
           : null;
     if (!sessionId) return;
-    if (isActive(sessionId)) {
-      const origin = eventOrigin;
-      if (settlingTurns.has(keyOf(sessionId)) || liveTurn()?.settling) {
-        void settleCompletedTurn(sessionId, settledTurnId, true);
-      } else if (!runningTurnId()) {
-        // External or detached update landed on the active session.
-        void loadTurns(sessionId, { silent: true }).then(loaded => {
-          if (loaded !== null && settledTurnId && activeSessionId() === sessionId && activeSessionDevice() === origin) {
-            markSessionSeen(sessionId, Date.now(), origin, activeWorkspaceId() ?? undefined);
-          }
-        });
-      }
-    } else if (isSecondary(sessionId)) {
+
+    const slot = slotForSession(sessionId);
+    if (slot) {
       const origin = eventOrigin;
       const key = keyOf(sessionId);
-      if (settlingTurns.has(key) || secondaryLiveTurn()?.settling) {
-        void settleSecondaryCompletedTurn(sessionId, settledTurnId, true);
-      } else if (!runningTurns()[key]) {
-        void getSecondaryPaneBridge()?.loadTurns(sessionId, { silent: true }).then(loaded => {
-          if (
-            loaded !== null &&
-            settledTurnId &&
-            splitPaneOpen() &&
-            secondarySessionId() === sessionId &&
-            secondarySessionDevice() === origin
-          ) {
-            markSessionSeen(sessionId, Date.now(), origin, secondaryWorkspaceId() ?? undefined);
+      if (settlingTurns.has(key) || slot.liveTurn()?.settling) {
+        void settleSlotCompletedTurn(slot, sessionId, settledTurnId, true);
+      } else if (!slot.getRunningTurnId(key)) {
+        void slot.loadTurns(sessionId, { silent: true }).then(loaded => {
+          if (loaded !== null && settledTurnId && slot.stillViewing(sessionId, origin)) {
+            markSessionSeen(sessionId, Date.now(), origin, slot.getWorkspaceId() ?? undefined);
           }
         });
       }
     }
     void refreshSessionsSilently();
-  });
-
-  onAgentEvent<TurnEventPayload>("agentic://dialog-turn-cancelled", payload => {
-    handleTerminalTurnEvent("cancelled", payload);
-  });
-
-  onAgentEvent<TurnEventPayload>("agentic://dialog-turn-interrupted", payload => {
-    handleTerminalTurnEvent("interrupted", payload);
   });
 
   onAgentEvent<TurnEventPayload>("agentic://dialog-turn-recovered", payload => {
@@ -2583,15 +2065,10 @@ export function subscribeAgentEvents(): void {
       runningTurns.update(current => ({ ...current, [key]: turnId }));
       if (!turnStarts.has(key)) turnStarts.set(key, Date.now());
     }
-    if (sessionId && !isActive(sessionId)) return;
+    if (sessionId && !primarySlot.isActive(sessionId, eventOrigin)) return;
     if (turnId) runningTurnId.set(turnId);
   });
 
-  onAgentEvent<TurnEventPayload>("agentic://dialog-turn-failed", payload => {
-    handleTerminalTurnEvent("failed", payload);
-  });
-
-  // Real Rust emits `"session_title_generated"` (without the `agentic://` prefix).
   onAgentEvent<SessionTitleGeneratedPayload>("session_title_generated", payload => {
     const sessionId = sessionOf(payload);
     const title = typeof payload?.title === "string" ? payload.title.trim() : "";
@@ -2618,7 +2095,6 @@ export function subscribeAgentEvents(): void {
 
   onAgentEvent<SessionCreatedPayload>("agentic://session-created", payload => {
     const sessionId = sessionOf(payload);
-    // The lists show the device context's sessions; another device's arrive with its index.
     if (!sessionId || eventOrigin !== deviceContext()) return;
     const wsId = payload?.workspaceId ?? payload?.workspace_id;
     const activeWs = activeWorkspaceId();

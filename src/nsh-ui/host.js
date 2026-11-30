@@ -229,6 +229,8 @@ const DEV_SESSION_TURNS = {
     {
       id: "turn-4",
       turnId: "turn-4",
+      turnIndex: 0,
+      sessionId: "dev-session-3",
       timestamp: 1762980000000,
       userMessage: {
         id: "user-4",
@@ -238,19 +240,35 @@ const DEV_SESSION_TURNS = {
       modelRounds: [
         {
           id: "round-4",
-          assistantMessage: {
-            id: "assistant-4",
-            content:
-              "### Coastal Weekend Plan\n\n- **Saturday morning**: Coastal trail walk, bakery coffee stop, and tide-pool overlook before noon.\n- **Saturday afternoon**: Waterfront bookshop browse and early dinner near the harbor.\n- **Sunday**: Slow breakfast, botanical garden loop, and an unhurried drive back by 4 PM.",
-          },
+          turnId: "turn-4",
+          roundIndex: 0,
+          timestamp: 1762980001000,
+          effectiveModelName: "Studio Primary",
+          durationMs: 920,
+          thinkingItems: [],
+          toolItems: [],
+          textItems: [
+            {
+              id: "text-4",
+              content:
+                "### Coastal Weekend Plan\n\n- **Saturday morning**: Coastal trail walk, bakery coffee stop, and tide-pool overlook before noon.\n- **Saturday afternoon**: Waterfront bookshop browse and early dinner near the harbor.\n- **Sunday**: Slow breakfast, botanical garden loop, and an unhurried drive back by 4 PM.",
+              isStreaming: false,
+              isMarkdown: true,
+              orderIndex: 0,
+              timestamp: 1762980002000,
+            },
+          ],
         },
       ],
+      status: "completed",
     },
   ],
   "dev-session-4": [
     {
       id: "turn-5",
       turnId: "turn-5",
+      turnIndex: 0,
+      sessionId: "dev-session-4",
       timestamp: 1762940000000,
       userMessage: {
         id: "user-5",
@@ -260,19 +278,35 @@ const DEV_SESSION_TURNS = {
       modelRounds: [
         {
           id: "round-5",
-          assistantMessage: {
-            id: "assistant-5",
-            content:
-              "Dependencies flow strictly downward from `interfaces` -> `assembly` -> `adapters` -> `services` -> `execution` -> `contracts`. UI scenes in `src/nsh-ui` remain transport-agnostic through `src/bridge.ts` and `host.js`.",
-          },
+          turnId: "turn-5",
+          roundIndex: 0,
+          timestamp: 1762940001000,
+          effectiveModelName: "Studio Primary",
+          durationMs: 840,
+          thinkingItems: [],
+          toolItems: [],
+          textItems: [
+            {
+              id: "text-5",
+              content:
+                "Dependencies flow strictly downward from `interfaces` -> `assembly` -> `adapters` -> `services` -> `execution` -> `contracts`. UI scenes in `src/nsh-ui` remain transport-agnostic through `src/bridge.ts` and `host.js`.",
+              isStreaming: false,
+              isMarkdown: true,
+              orderIndex: 0,
+              timestamp: 1762940002000,
+            },
+          ],
         },
       ],
+      status: "completed",
     },
   ],
   "dev-session-notes-1": [
     {
       id: "turn-notes-1",
       turnId: "turn-notes-1",
+      turnIndex: 0,
+      sessionId: "dev-session-notes-1",
       timestamp: 1763015000000,
       userMessage: {
         id: "user-notes-1",
@@ -282,13 +316,27 @@ const DEV_SESSION_TURNS = {
       modelRounds: [
         {
           id: "round-notes-1",
-          assistantMessage: {
-            id: "assistant-notes-1",
-            content:
-              "Key takeaways saved to `journal.md`:\n\n- Calm ambient interfaces keep attention on one conversation at a time.\n- Progressive disclosure lets technical depth stay one click away without crowding the canvas.",
-          },
+          turnId: "turn-notes-1",
+          roundIndex: 0,
+          timestamp: 1763015001000,
+          effectiveModelName: "Studio Primary",
+          durationMs: 690,
+          thinkingItems: [],
+          toolItems: [],
+          textItems: [
+            {
+              id: "text-notes-1",
+              content:
+                "Key takeaways saved to `journal.md`:\n\n- Calm ambient interfaces keep attention on one conversation at a time.\n- Progressive disclosure lets technical depth stay one click away without crowding the canvas.",
+              isStreaming: false,
+              isMarkdown: true,
+              orderIndex: 0,
+              timestamp: 1763015002000,
+            },
+          ],
         },
       ],
+      status: "completed",
     },
   ],
 };
@@ -5737,10 +5785,11 @@ export async function createHost(player) {
     if (!sessionId || !userInput) {
       return fail("start_dialog_turn requires sessionId and userInput");
     }
-    const turnId = String(req.turnId || `dev-turn-${++devTurnSeq}`);
-    const roundId = `dev-round-${devTurnSeq}`;
+    const seq = ++devTurnSeq;
+    const turnId = String(req.turnId || `dev-turn-${seq}`);
+    const roundId = `dev-round-${seq}`;
     const attemptId = `${roundId}:attempt:1`;
-    const toolId = `dev-tool-${devTurnSeq}`;
+    const toolId = `dev-tool-${seq}`;
     const timerKey = `${sessionId}:${turnId}`;
     cancelDevTurnTimers(timerKey, sessionId);
 

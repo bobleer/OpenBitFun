@@ -31,7 +31,7 @@ import { reconcilePlanBuildTurns } from "./planBuildStore";
 import { clearPermissionsForSession } from "./permissionStore";
 import { clearPromptSuggestion, hydratePromptSuggestionFromTranscript } from "./promptSuggestionStore";
 import { markSessionSeen } from "./sessionStatusStore";
-import { mergeSessionReferences, sessionReferenceKey, type SessionReferenceCandidate } from "./sessionReferences";
+import { mergeSessionReferences, sessionReferenceKey, type SessionReferenceCandidate, type SessionReferenceDraft } from "./sessionReferences";
 import { ensureRemoteConnected } from "./sshRemoteStore";
 import {
   activeSessionDevice,
@@ -42,6 +42,7 @@ import {
   activeWorkspaceRoot,
   agentTypeOf,
   chosenAgentType,
+  createClientTurnId,
   deviceContext,
   deviceOfSession,
   focusPane,
@@ -210,9 +211,12 @@ export function setSecondaryPendingTurn(
   userText: string,
   turnId?: string,
   images?: ImageAttachment[],
+  referenceDraft?: SessionReferenceDraft,
 ): void {
   const trimmed = userText.trim();
-  if (!sessionId || !trimmed) return;
+  if (!sessionId || (!trimmed && !(images && images.length > 0) && !(referenceDraft && referenceDraft.references.length > 0))) {
+    return;
+  }
   const key = secondarySessionKey() ?? sessionKey(sessionId, secondarySessionDevice());
   secondaryPendingTurnState.set({
     sessionId,
@@ -220,8 +224,8 @@ export function setSecondaryPendingTurn(
     ...(turnId ? { turnId } : {}),
     userText: trimmed,
     ...(images && images.length > 0 ? { images: [...images] } : {}),
+    ...(referenceDraft && referenceDraft.references.length > 0 ? { referenceDraft } : {}),
     createdAt: Date.now(),
-    baselineTurnCount: secondaryTurns().length,
   });
 }
 
@@ -233,6 +237,7 @@ export function bindSecondaryPendingTurnId(
 ): void {
   const current = secondaryPendingTurnState();
   const key = secondarySessionKey() ?? sessionKey(sessionId, secondarySessionDevice());
+  const trimmedIncoming = userText?.trim() ?? "";
   if (current && matchesSecondaryPending(current, sessionId, key)) {
     const mergedImages =
       current.images && current.images.length > 0
@@ -240,23 +245,31 @@ export function bindSecondaryPendingTurnId(
         : images && images.length > 0
           ? [...images]
           : undefined;
+    const sameOrUnbound = !current.turnId || current.turnId === turnId;
+    const nextUserText = sameOrUnbound
+      ? current.userText || trimmedIncoming
+      : trimmedIncoming || current.userText;
     secondaryPendingTurnState.set({
       ...current,
       sessionKey: current.sessionKey ?? key,
       turnId,
-      ...(userText && !current.userText ? { userText } : {}),
+      userText: nextUserText,
       ...(mergedImages ? { images: mergedImages } : {}),
     });
     return;
   }
-  if (userText && userText.trim()) {
-    setSecondaryPendingTurn(sessionId, userText, turnId, images);
+  if (trimmedIncoming || (images && images.length > 0)) {
+    setSecondaryPendingTurn(sessionId, trimmedIncoming, turnId, images);
   }
 }
 
-export function clearSecondaryPendingTurn(sessionId?: string, key?: string): void {
+export function clearSecondaryPendingTurn(sessionId?: string, key?: string, expectedTurnId?: string): void {
   const current = secondaryPendingTurnState();
-  if (sessionId && current && !matchesSecondaryPending(current, sessionId, key)) return;
+  if (!current) return;
+  if (sessionId && !matchesSecondaryPending(current, sessionId, key)) return;
+  if (expectedTurnId !== undefined) {
+    if (!current.turnId || current.turnId !== expectedTurnId) return;
+  }
   secondaryPendingTurnState.set(null);
 }
 
@@ -266,20 +279,10 @@ function reconcileSecondaryPendingWithPersisted(
   key: string,
 ): void {
   const pending = secondaryPendingTurnState();
-  if (!pending || !matchesSecondaryPending(pending, sessionId, key)) return;
-  if (pending.turnId) {
-    const matched = turns.find(turn => turn.turnId === pending.turnId);
-    if (matched && matched.settled !== false) {
-      clearSecondaryPendingTurn(sessionId, key);
-    }
-    return;
-  }
-  if (turns.length > pending.baselineTurnCount) {
-    const latest = turns[turns.length - 1];
-    const content = (latest?.user?.text ?? "").trim();
-    if (latest?.settled !== false && (!content || content === pending.userText)) {
-      clearSecondaryPendingTurn(sessionId, key);
-    }
+  if (!pending || !matchesSecondaryPending(pending, sessionId, key) || !pending.turnId) return;
+  const matched = turns.find(turn => turn.turnId === pending.turnId);
+  if (matched && matched.settled !== false) {
+    clearSecondaryPendingTurn(sessionId, key, pending.turnId);
   }
 }
 
@@ -718,7 +721,7 @@ export async function sendSecondaryTurn(
   const fromComposer = !retry && draft.text === (external?.invocation ?? text);
   if (external && !fromComposer) return null;
   const references = options?.references ?? (fromComposer ? draft.references : []);
-  const { message } = composerMessage(text, outgoingFiles, references, external?.invocation);
+  const { message, displayBody } = composerMessage(text, outgoingFiles, references, external?.invocation);
   if (!message.text && outgoingImages.length === 0) return null;
 
   const device = secondarySessionDevice();
@@ -736,6 +739,10 @@ export async function sendSecondaryTurn(
     return null;
   }
 
+  const clientTurnId = !running && !external?.execution ? (options?.turnId || createClientTurnId()) : options?.turnId;
+  const pendingRefDraft = message.userMessageMetadata && references.length
+    ? { text: displayBody, references }
+    : undefined;
   let restoreDraft = () => {};
   batch(() => {
     secondaryTurnError.set("");
@@ -747,7 +754,7 @@ export async function sendSecondaryTurn(
       ...(!retry && draft.files.length ? { files: [] } : {}),
     });
     if (!running) {
-      setSecondaryPendingTurn(sessionId, message.displayText, undefined, outgoingImages);
+      setSecondaryPendingTurn(sessionId, message.displayText, clientTurnId, outgoingImages, pendingRefDraft);
     }
   });
 
@@ -772,7 +779,7 @@ export async function sendSecondaryTurn(
           sessionId,
           ...(workspaceId ? { workspaceId } : {}),
           text: message.text,
-          ...(options?.turnId ? { turnId: options.turnId } : {}),
+          ...(clientTurnId ? { turnId: clientTurnId } : {}),
           ...(external || message.userMessageMetadata ? { displayText: message.displayText } : {}),
           ...(message.userMessageMetadata ? { userMessageMetadata: message.userMessageMetadata } : {}),
           agentType,
@@ -786,14 +793,16 @@ export async function sendSecondaryTurn(
       if (result.outcome === "started") {
         bindSecondaryPendingTurnId(sessionId, result.turnId, message.displayText, outgoingImages);
       } else {
-        if (!running) clearSecondaryPendingTurn(sessionId);
+        if (!running && secondaryRunningTurnId() !== result.turnId) {
+          clearSecondaryPendingTurn(sessionId, origin, clientTurnId);
+        }
         if (result.outcome === "queued" && references.length && secondarySessionKey() === origin) {
           secondarySendNotice.set(tr("sessions.sessionReferenceQueues"));
         }
         if (result.outcome === "steered") await loadSecondaryTurns(sessionId, { silent: true });
       }
     } catch (error) {
-      if (!running) clearSecondaryPendingTurn(sessionId, origin);
+      if (!running) clearSecondaryPendingTurn(sessionId, origin, clientTurnId);
       restoreDraft();
       if (target.isVisible()) {
         secondaryTurnError.set(error instanceof Error ? error.message : String(error));
@@ -825,10 +834,7 @@ export async function stopSecondaryTurn(): Promise<void> {
       return next;
     });
     await loadSecondaryTurns(sessionId, { silent: true });
-    const pending = secondaryPendingTurnState();
-    if (!pending?.turnId || pending.turnId === turnId) {
-      clearSecondaryPendingTurn(sessionId, key);
-    }
+    clearSecondaryPendingTurn(sessionId, key, turnId);
   });
 }
 
