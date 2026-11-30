@@ -1,6 +1,7 @@
 // Verifies intent-aware transcript auto-follow: immediate upward wheel/drag/scroll
-// detach with zero fight, macOS overscroll bounce & reflow immunity, smooth
-// vertical glide on line wraps, and guaranteed safety-net bottom-following.
+// detach with zero fight, macOS overscroll bounce & reflow immunity, single-rAF
+// coalesced bottom-following (no JS scrollToOffset chase loop), coarse threshold
+// signals, and active-scroll hover suppression.
 
 import { expect, test } from "nsh/test";
 import type { ScrollEvent, WheelEvent } from "nsh";
@@ -25,7 +26,7 @@ function wheelEvent(dy: number, dx = 0, control = false): WheelEvent {
   };
 }
 
-function createHarness() {
+function createHarness(farThreshold = 0) {
   let clockMs = 10_000;
   let nextFrameId = 1;
   let nextTimerId = 1;
@@ -43,12 +44,15 @@ function createHarness() {
   };
 
   let atBottomCount = 0;
+  let scrollStartCount = 0;
   const ctrl = createTranscriptScrollController({
+    farThreshold,
     now: () => clockMs,
-    perfNow: () => clockMs,
-    canSmoothGlide: () => true,
     onAtBottom: () => {
       atBottomCount += 1;
+    },
+    onScrollStart: () => {
+      scrollStartCount += 1;
     },
     requestFrame: cb => {
       const id = nextFrameId++;
@@ -88,6 +92,9 @@ function createHarness() {
     get atBottomCount() {
       return atBottomCount;
     },
+    get scrollStartCount() {
+      return scrollStartCount;
+    },
     advanceClock(ms: number) {
       clockMs += ms;
     },
@@ -114,7 +121,7 @@ test("upward wheel immediately detaches auto-follow even inside the bottom band 
   // Streaming keeps arriving: controller must NOT issue scrollToEnd / scrollToOffset.
   h.calls.length = 0;
   h.ctrl.handleTailResize(24);
-  h.ctrl.notifyContentChanged({ immediate: false });
+  h.ctrl.notifyContentChanged();
   h.flushFrame();
   h.flushTimers();
   expect(h.calls.length).toBe(0);
@@ -165,9 +172,10 @@ test("drag gestures pause chasing and never fight the user", () => {
   h.ctrl.handleScroll(scrollEvent(600, 1200, 600));
 
   h.ctrl.handleScrollDragStart({ offset: { x: 0, y: 600 } });
+  expect(h.ctrl.isScrolling()).toBe(true);
   h.calls.length = 0;
   h.ctrl.handleTailResize(24);
-  h.ctrl.notifyContentChanged({ immediate: true });
+  h.ctrl.notifyContentChanged();
   h.flushFrame();
   expect(h.calls.length).toBe(0);
 
@@ -177,59 +185,54 @@ test("drag gestures pause chasing and never fight the user", () => {
   expect(h.ctrl.following()).toBe(false);
 });
 
-test("streaming line-wrap growth glides smoothly over multiple frames and cancels immediately on upward wheel", () => {
+test("tail growth coalesces into a single rAF scrollToEnd and cancels immediately on upward wheel", () => {
   const h = createHarness();
   h.ctrl.handleScroll(scrollEvent(600, 1200, 600));
   h.calls.length = 0;
 
-  // One wrapped line adds +24px.
-  h.ctrl.handleTailResize(24);
-  h.flushFrame(16.67);
-  expect(h.calls.length).toBe(1);
-  expect(h.calls[0]!.kind).toBe("offset");
-  // Glides smoothly instead of jumping all +24px in one frame.
-  expect(h.calls[0]!.offset!).toBeGreaterThan(600);
-  expect(h.calls[0]!.offset!).toBeLessThan(620);
-
-  // Feed native onScroll feedback for that frame, then glide to completion.
-  let guard = 0;
-  while (h.pendingFrameCount() > 0 && guard < 20) {
-    const last = h.calls[h.calls.length - 1]!;
-    if (last.kind === "offset" && last.offset !== undefined) {
-      h.ctrl.handleScroll(scrollEvent(last.offset, 1224, 600));
-    }
-    h.flushFrame(16.67);
-    guard += 1;
-  }
-  expect(h.calls[h.calls.length - 1]!.kind).toBe("end");
-  expect(h.ctrl.following()).toBe(true);
-
-  // Now start another glide and interrupt it mid-flight with upward wheel.
-  h.ctrl.handleScroll(scrollEvent(624, 1224, 600));
-  h.calls.length = 0;
-  h.ctrl.handleTailResize(24);
-  h.flushFrame(16.67);
+  // Multiple line wraps and structural updates within the same frame coalesce to 1 rAF.
+  h.ctrl.handleTailResize(22);
+  h.ctrl.handleTailResize(22);
+  h.ctrl.notifyContentChanged();
   expect(h.pendingFrameCount()).toBe(1);
+  expect(h.calls.length).toBe(0);
 
+  h.flushFrame();
+  expect(h.calls.length).toBe(1);
+  expect(h.calls[0]).toEqual({ kind: "end", animated: false });
+  expect(h.pendingFrameCount()).toBe(0);
+
+  // Interrupting a queued follow rAF with upward wheel cancels it cleanly.
+  h.calls.length = 0;
+  h.ctrl.handleTailResize(22);
+  expect(h.pendingFrameCount()).toBe(1);
   h.ctrl.handleWheel(wheelEvent(-8));
   expect(h.ctrl.following()).toBe(false);
   expect(h.pendingFrameCount()).toBe(0);
+  h.flushFrame();
+  expect(h.calls.length).toBe(0);
 });
 
-test("safety-net catch-up fires after streaming content change when no tail resize occurred", () => {
-  const h = createHarness();
-  h.ctrl.handleScroll(scrollEvent(600, 1200, 600));
-  h.calls.length = 0;
+test("farFromEnd updates coarsely at threshold and isScrolling settles after scroll activity", () => {
+  const h = createHarness(400);
+  h.ctrl.handleScroll(scrollEvent(1000, 1600, 600));
+  expect(h.ctrl.farFromEnd()).toBe(false);
+  expect(h.ctrl.isScrolling()).toBe(false);
 
-  h.ctrl.notifyContentChanged({ immediate: false });
-  // No synchronous snap on same-line tick.
-  expect(h.calls.length).toBe(0);
+  // Scrolling 300px from end stays below farThreshold=400 and fires onScrollStart once.
+  h.ctrl.handleScroll(scrollEvent(700, 1600, 600));
+  expect(h.ctrl.farFromEnd()).toBe(false);
+  expect(h.ctrl.isScrolling()).toBe(true);
+  expect(h.scrollStartCount).toBe(1);
 
-  // Once the safety-net delay fires, schedules a frame snap so follow never drops.
+  // Scrolling 450px from end crosses farThreshold=400 without re-firing onScrollStart mid-scroll.
+  h.ctrl.handleScroll(scrollEvent(550, 1600, 600));
+  expect(h.ctrl.farFromEnd()).toBe(true);
+  expect(h.scrollStartCount).toBe(1);
+
+  // After settle timeout, isScrolling returns to false so hover resumes.
   h.flushTimers();
-  h.flushFrame();
-  expect(h.calls.length).toBe(1);
-  expect(h.calls[0]!.kind).toBe("end");
+  expect(h.ctrl.isScrolling()).toBe(false);
 });
 
 test("detachForNavigation suppresses bottom re-lock until expired and jumpToEnd re-engages", () => {
