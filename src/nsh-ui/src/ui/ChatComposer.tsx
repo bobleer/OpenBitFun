@@ -51,10 +51,10 @@ export function ChatComposer(props: {
         gap: metrics.expandedGap,
         minWidth: 0,
       }}>
-        <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center" }}>
+        <View style={{ flexShrink: 0, flexDirection: "row", alignItems: "center" }}>
           {props.startActions}
         </View>
-        <View style={{ flexShrink: 0, flexDirection: "row", alignItems: "center" }}>
+        <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", justifyContent: "flex-end" }}>
           {props.endActions}
         </View>
       </View>
