@@ -405,8 +405,8 @@ fn provider_error(message: String, category: ErrorCategory, code: &str) -> anyho
 }
 
 /// The relay request of one round: system messages become `system`, tool
-/// calls and results keep their ids, and images stay on this device (the
-/// owner sees a note instead).
+/// calls and results keep their ids. User messages carry their multimodal
+/// content. Tool image attachments stay on this device and are noted in text.
 pub fn relay_start_request(
     request_id: &str,
     model_id: &str,
