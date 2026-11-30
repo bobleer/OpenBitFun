@@ -698,6 +698,44 @@ test("a turn footer forks from that turn and opens the fork", async () => {
   );
 });
 
+test("a browser composer honors the runtime's saved permission selector setting", async () => {
+  const backend = createBackend();
+  backend.handlers["openbitfun.invoke"]({
+    action: "set_config",
+    request: { path: "app.flow_chat.show_permission_mode_control", value: false },
+  });
+  const host = fleetObpHost(backend, {
+    fleet: { protocol: 1, cursorState: {}, deviceId: "dev-a" },
+    navigator: { revision: 1, full: true, removedDeviceIds: [], devices: [
+      fleetDeviceRow("dev-a", "Runtime", [{ workspaceId: "workspace-1", name: "Project", rootPath: "/repo",
+        sessions: [fleetSessionRow("dev-a", "workspace-1", "session-1", "NSH skeleton")] }], { isClientDevice: true }),
+    ] },
+  });
+  const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, platform: "web", host: { handlers: host.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.waitFor("composer");
+  await app.waitUntil(() => host.fleetCalls.some(call => call.command === "get_permission_settings"));
+  expect(app.shows("permission-mode-pill")).toBe(false);
+  expect(app.shows("permission-mode-warning")).toBe(false);
+
+  await app.press("Settings");
+  await app.press("nav-settings-page-permissions");
+  await app.waitFor("Composer switch off");
+  await app.press("permission-mode-control");
+  await app.waitFor("Composer switch on");
+  await app.waitFor("text:Permission mode selector enabled in the composer.");
+  await openSession(app, "NSH skeleton");
+  await app.waitFor("permission-mode-pill");
+  await app.press("Settings");
+  await app.press("nav-settings-page-permissions");
+  await app.waitFor("Composer switch on");
+  expect(app.shows("text:Permission mode selector enabled in the composer.")).toBe(false);
+  expect(host.fleetCalls).toContainEqual({ target: "dev-a", command: "set_config", args: {
+    request: { path: "app.flow_chat.show_permission_mode_control", value: true },
+  } });
+  expect(host.pageHostCalls).toEqual([]);
+});
+
 test("the permission pill writes the session's mode", async () => {
   const backend = createBackend();
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });

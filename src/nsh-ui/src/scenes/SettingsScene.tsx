@@ -1689,6 +1689,11 @@ function SectionFootnote(props: { text: string }) {
 }
 
 function SectionNoticeBanner(props: { notice: string; onDismiss?: () => void }) {
+  // Leaving a section consumes its displayed notification as dismissal does.
+  // Removing only the toast leaves the store text to replay on the next visit.
+  cleanup(() => untracked(() => {
+    if (props.notice) props.onDismiss?.();
+  }));
   return <FloatingNotice tone={noticeTone(props.notice)} message={props.notice ? localizeHostError(props.notice) : ""} onDismiss={props.onDismiss} />;
 }
 
