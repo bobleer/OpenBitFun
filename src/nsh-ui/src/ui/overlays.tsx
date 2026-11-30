@@ -1846,16 +1846,18 @@ function ToastCard(props: { entry: InternalToastEntry }) {
         />
       </View>
       <View style={{ flex: 1, minWidth: 0, gap: space.xs, pointerEvents: "box-none" }}>
-        <If when={props.entry.notice?.title}>
-          {title => <Text style={{ ...textStyle("label"), fontWeight: "600" }}>{title()}</Text>}
-        </If>
-        <Text style={{
-          color: palette().text, fontSize: textSize(13), fontWeight: "500",
-          lineHeight: textLineHeight(13, 1.4), numberOfLines: props.entry.notice ? undefined : 3,
-          textOverflow: "ellipsis", pointerEvents: "none",
-        }}>
-          {props.entry.message}
-        </Text>
+        <View selectable style={{ minWidth: 0, gap: space.xs, userSelect: "text" }}>
+          <If when={props.entry.notice?.title}>
+            {title => <Text style={{ ...textStyle("label"), fontWeight: "600" }}>{title()}</Text>}
+          </If>
+          <Text style={{
+            color: palette().text, fontSize: textSize(13), fontWeight: "500",
+            lineHeight: textLineHeight(13, 1.4), numberOfLines: props.entry.notice ? undefined : 3,
+            textOverflow: "ellipsis",
+          }}>
+            {props.entry.message}
+          </Text>
+        </View>
         {props.entry.notice?.action}
         <If when={props.entry.notice?.onAction && props.entry.notice?.actionLabel}>
           {label => <Button label={label()} size="xs" variant="secondary" style={{ alignSelf: "flex-start" }}
