@@ -88,3 +88,55 @@ test("unmounting a focused editor releases editing keys to an ordinary input", a
   await app.keyboard.press("enter");
   await app.waitFor("Submitted ordinary input");
 });
+
+test("pasting inserts at the caret and replaces selections across session switches", async () => {
+  const app = await open("./fixtures/composerApp.tsx", { width: 1440, height: 900, platform: "macos" });
+  await openSession(app, "NSH skeleton");
+
+  // Paste into the middle of ASCII text, then keep typing to verify caret stays after the pasted text.
+  await app.type("composer", "abcdef");
+  for (let i = 0; i < 3; i += 1) await app.keyboard.press("left");
+  await app.paste("composer", { text: "XYZ" });
+  expect(composerValue(app)).toBe("abcXYZdef");
+  await app.keyboard.press("x");
+  expect(composerValue(app)).toBe("abcXYZxdef");
+
+  // Switch to another session: the previous editor's unmount must not clear the new editor's handle.
+  await openSession(app, "Terminal migration");
+  await app.type("composer", "你好世界");
+  await app.keyboard.press("left");
+  await app.keyboard.press("left");
+  await app.paste("composer", { text: "美丽" });
+  expect(composerValue(app)).toBe("你好美丽世界");
+  await app.paste("composer", { text: "的" });
+  expect(composerValue(app)).toBe("你好美丽的世界");
+  await app.keyboard.press("x");
+  expect(composerValue(app)).toBe("你好美丽的x世界");
+
+  // Undo only reverts the latest typing / paste steps cleanly.
+  await app.keyboard.press("mod+z");
+  expect(composerValue(app)).toBe("你好美丽的世界");
+  await app.keyboard.press("mod+z");
+  expect(composerValue(app)).toBe("你好美丽世界");
+
+  // Selection replacement + multi-line paste in the middle after switching back.
+  await openSession(app, "NSH skeleton");
+  await clearComposer(app);
+  await app.type("composer", "start middle end");
+  for (let i = 0; i < 4; i += 1) await app.keyboard.press("left");
+  for (let i = 0; i < 6; i += 1) await app.keyboard.press("shift+left");
+  await app.paste("composer", { text: "A\r\nB" });
+  expect(composerValue(app)).toBe("start A\nB end");
+  await app.keyboard.press("x");
+  expect(composerValue(app)).toBe("start A\nBx end");
+
+  // Pasting in the middle after an inline skill capsule keeps the reference and caret aligned.
+  await clearComposer(app);
+  await app.type("composer", "[$probe] abcdef");
+  await app.waitFor("composer-prompt-reference-skill-probe");
+  for (let i = 0; i < 3; i += 1) await app.keyboard.press("left");
+  await app.paste("composer", { text: "MID" });
+  expect(composerValue(app)).toBe("[$probe] abcMIDdef");
+  await app.keyboard.press("x");
+  expect(composerValue(app)).toBe("[$probe] abcMIDxdef");
+});

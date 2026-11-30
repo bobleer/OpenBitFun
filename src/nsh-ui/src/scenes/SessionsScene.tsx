@@ -6781,18 +6781,14 @@ function SessionComposer(props: SessionComposerProps) {
     if (isDisabled()) return;
     const text = rawText.replace(/\r\n?/g, "\n");
     if (!text) return;
-    const cur = props.draft();
     const input = inputHandle;
-    const selection = input?.selection();
-    const start = selection?.text === cur ? selection.start : cur.length;
-    const end = selection?.text === cur ? selection.end : cur.length;
-    const next = `${cur.slice(0, start)}${text}${cur.slice(end)}`;
-    const caret = start + text.length;
-    applyDraftValue(next, caret);
-    queueMicrotask(() => {
-      input?.focus();
-      input?.setSelection(caret);
-    });
+    if (input) {
+      input.insertText(text);
+      return;
+    }
+    const cur = props.draft();
+    const next = `${cur}${text}`;
+    applyDraftValue(next, next.length);
   };
 
   const closePlus = () => localPlusOpen.set(false);
@@ -6850,52 +6846,65 @@ function SessionComposer(props: SessionComposerProps) {
               style={{ flexDirection: "row", alignItems: "flex-start", gap: space.sm }}
             >
               <Each of={[editorOwner()]} key={owner => owner}>
-                {() => (
-                  <PromptReferenceEditor
-                    draft={props.draft}
-                    inputLabel={props.inputAccessibilityLabel}
-                    labelPrefix={props.pane === 1 ? "secondary-composer-prompt-reference" : undefined}
-                    placeholder={props.placeholder()}
-                    disabled={isDisabled()}
-                    fontSize={editorFontSize()}
-                    lineHeight={editorLineHeight()}
-                    minHeight={editorLineHeight()}
-                    maxHeight={editorMaxHeight()}
-                    autoFocus={props.autoFocus}
-                    pickerOpen={pickerOpen}
-                    suggestionActive={suggestionActive}
-                    onAcceptSuggestion={acceptPromptSuggestion}
-                    onChange={applyDraftValue}
-                    onSelection={selection => {
-                      if (selection.text !== props.draft()) return;
-                      props.onSelectionChange?.(selection.end);
-                    }}
-                    onCaretMove={props.onCaretMove}
-                    onFocus={() => {
-                      props.onFocusPane?.();
-                      props.onFocusChange?.(true);
-                    }}
-                    onBlur={() => {
-                      localComposing.set(false);
-                      props.onComposingChange?.(false);
-                      props.onFocusChange?.(false);
-                    }}
-                    onComposition={composing => {
-                      localComposing.set(composing);
-                      props.onComposingChange?.(composing);
-                    }}
-                    onMount={handle => {
-                      inputHandle = handle;
-                      if (!handle) localComposing.set(false);
-                      props.inputRef?.(handle);
-                    }}
-                    onSubmit={props.onSubmit}
-                    onPickerKey={props.onKeyPress}
-                    onPaste={event => {
-                      if (!isDisabled()) props.onPaste?.(event, insertTextAtSelection);
-                    }}
-                  />
-                )}
+                {() => {
+                  let mountedHandle: ComposerInputHandle | undefined;
+                  const isActiveInstance = () => !mountedHandle || inputHandle === mountedHandle;
+                  return (
+                    <PromptReferenceEditor
+                      draft={props.draft}
+                      inputLabel={props.inputAccessibilityLabel}
+                      labelPrefix={props.pane === 1 ? "secondary-composer-prompt-reference" : undefined}
+                      placeholder={props.placeholder()}
+                      disabled={isDisabled()}
+                      fontSize={editorFontSize()}
+                      lineHeight={editorLineHeight()}
+                      minHeight={editorLineHeight()}
+                      maxHeight={editorMaxHeight()}
+                      autoFocus={props.autoFocus}
+                      pickerOpen={pickerOpen}
+                      suggestionActive={suggestionActive}
+                      onAcceptSuggestion={acceptPromptSuggestion}
+                      onChange={applyDraftValue}
+                      onSelection={selection => {
+                        if (selection.text !== props.draft()) return;
+                        props.onSelectionChange?.(selection.end);
+                      }}
+                      onCaretMove={props.onCaretMove}
+                      onFocus={() => {
+                        props.onFocusPane?.();
+                        props.onFocusChange?.(true);
+                      }}
+                      onBlur={() => {
+                        if (!isActiveInstance()) return;
+                        localComposing.set(false);
+                        props.onComposingChange?.(false);
+                        props.onFocusChange?.(false);
+                      }}
+                      onComposition={composing => {
+                        if (!isActiveInstance()) return;
+                        localComposing.set(composing);
+                        props.onComposingChange?.(composing);
+                      }}
+                      onMount={handle => {
+                        if (handle) {
+                          mountedHandle = handle;
+                          inputHandle = handle;
+                          props.inputRef?.(handle);
+                        } else if (mountedHandle && inputHandle === mountedHandle) {
+                          mountedHandle = undefined;
+                          inputHandle = undefined;
+                          localComposing.set(false);
+                          props.inputRef?.(undefined);
+                        }
+                      }}
+                      onSubmit={props.onSubmit}
+                      onPickerKey={props.onKeyPress}
+                      onPaste={event => {
+                        if (!isDisabled()) props.onPaste?.(event, insertTextAtSelection);
+                      }}
+                    />
+                  );
+                }}
               </Each>
               <If when={props.promptSuggestion?.() ?? ""}>
                 <View

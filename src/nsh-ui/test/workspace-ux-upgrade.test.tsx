@@ -697,23 +697,25 @@ test("primary, split, and BTW composers paste text via controlled selection inse
   await app.paste("composer", { text: "line1\r\nline2" });
   await app.waitUntil(() => composerValue(app) === "line1\nline2");
 
-  // Secondary split composer: type + consecutive pastes.
+  // Secondary split composer: type + mid-caret paste + consecutive paste.
   await app.press("id:session-split-toggle");
   await app.waitFor("id:secondary-session-pane");
-  await app.type("secondary-composer", "sec: ");
-  await app.paste("secondary-composer", { text: "alpha" });
-  await app.waitUntil(() => composerValue(app, "secondary-composer") === "sec: alpha");
-  await app.paste("secondary-composer", { text: " beta" });
+  await app.type("secondary-composer", "sec: beta");
+  for (let i = 0; i < 4; i += 1) await app.keyboard.press("left");
+  await app.paste("secondary-composer", { text: "alpha " });
   await app.waitUntil(() => composerValue(app, "secondary-composer") === "sec: alpha beta");
+  await app.paste("secondary-composer", { text: "mid " });
+  await app.waitUntil(() => composerValue(app, "secondary-composer") === "sec: alpha mid beta");
 
-  // BTW composer: open via /btw and paste text.
+  // BTW composer: open via /btw and paste text at the caret.
   await clearComposer(app);
   await app.type("composer", "/btw");
   await app.press("Send");
   await app.waitFor("side-question-sheet");
-  await app.type("side-question-input", "btw: ");
-  await app.paste("side-question-input", { text: "note" });
-  await app.waitUntil(() => composerValue(app, "side-question-input") === "btw: note");
+  await app.type("side-question-input", "btw: tail");
+  for (let i = 0; i < 4; i += 1) await app.keyboard.press("left");
+  await app.paste("side-question-input", { text: "note " });
+  await app.waitUntil(() => composerValue(app, "side-question-input") === "btw: note tail");
 });
 
 test("dragging AuxPane header from bottom docks to left or right accurately and preserves bottom zone on diagonal drags", async () => {
