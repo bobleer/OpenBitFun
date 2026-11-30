@@ -245,6 +245,41 @@ test("desktop control lists the device's own permissions and asks for one there;
   expect(app.shows("computer-use-accessibility")).toBe(false);
 });
 
+test("custom HTTP search shows and copies the full protocol while configuring a fleet device", async () => {
+  const { app, host } = await openFleetSettings();
+  await app.press("nav-settings-page-web-search");
+  expect(app.shows("search-copy-protocol")).toBe(false);
+  await app.press("settings-scope-chip");
+  await app.press("settings-scope-device-dev-b");
+  await app.press("search-provider-select");
+  await app.press("search-provider-openbitfun_search_http");
+  await app.waitFor("search-copy-protocol");
+  expect(app.texts()).toContain("OpenBitFun Search HTTP Protocol v1");
+  expect(app.texts()).toContain("Success response");
+  expect(app.texts()).toContain("Error response");
+  expect(host.fleetCalls.some(call => call.target === "dev-b" && call.command === "set_web_search_provider")).toBe(true);
+  await app.press("search-copy-protocol");
+  await app.waitUntil(() => (app.clipboard() ?? "").includes("retryAfterSeconds"));
+  const protocol = app.clipboard() ?? "";
+  for (const content of [
+    "OpenBitFun Search HTTP Protocol v1", "POST <configured endpoint>",
+    "Content-Type: application/json", "application/vnd.openbitfun.web-search.v1+json",
+    '"maxResults": 10', '"results": [', '"publishedAt":', '"author":',
+    '"error": {', '"retryAfterSeconds": 30', "authentication_failed", "invalid_response",
+    "1 to 20", "2xx", "60 seconds", "1 MiB", "redirects", "deduplicates",
+  ]) expect(protocol).toContain(content);
+
+  // The same protocol remains available on a narrow controller, including its copy action.
+  await app.setViewport(375, 812);
+  await app.scroll("settings-page-scroll", 10000);
+  await app.scroll("settings-page-scroll", -10000);
+  await app.press("search-copy-protocol");
+  expect(app.clipboard()).toBe(protocol);
+  await app.press("search-provider-select");
+  await app.press("search-provider-tavily");
+  expect(app.shows("search-copy-protocol")).toBe(false);
+});
+
 test("settings export copies the device's document and import sends a picked file to it", async () => {
   const { app, sent, imported } = await openFleetSettings();
   await app.press("nav-settings-page-diagnostics");
