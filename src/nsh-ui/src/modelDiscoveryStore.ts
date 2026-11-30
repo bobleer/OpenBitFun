@@ -8,6 +8,10 @@ import { invokeCommand, invokeRawCommand } from "./bridge";
 import { tr } from "./i18n";
 import {
   modelCatalog,
+  storedModels,
+  parseHeaderLines,
+  saveProviderModels,
+  modelEditorError,
   modelDraft,
   modelSettingsNotice,
   upsertModels,
@@ -16,7 +20,7 @@ import {
 } from "./modelSettingsStore";
 import { isMissingCommand } from "./settingsMutations";
 import { errorMessageOf } from "./shared/errorUtils";
-import { runStep } from "./state";
+import { deviceContext, runStep } from "./state";
 
 export interface RemoteModelRouting {
   format: string;
@@ -296,6 +300,9 @@ export function buildTransientModelConfig(
   draft: ModelDraft,
   modelNameOverride?: string,
 ): StoredModel | null {
+  if (draft.action && draft.device !== deviceContext()) return null;
+  const source = draft.sourceId ? storedModels().find(model => model.id === draft.sourceId) : undefined;
+  if (draft.sourceId && !source) return null;
   const provider = draft.provider.trim() || "openai";
   const baseUrl = draft.baseUrl.trim();
   if (!baseUrl) return null;
@@ -303,8 +310,19 @@ export function buildTransientModelConfig(
   const name = draft.name.trim() || modelName;
   const parsedContext = Number(draft.contextWindow.trim());
   const parsedMaxTokens = Number(draft.maxTokens.trim());
-  // No `request_url`: the host derives it from the base URL and format.
+  const headers = parseHeaderLines(draft.customHeaders);
+  if (typeof headers === "string") return null;
+  // A saved provider can override the derived URL. A new connection uses the host default.
   return {
+    ...(draft.action === "editModel" ? source : {}),
+    metadata: source?.metadata,
+    custom_request_body: source?.custom_request_body,
+    custom_request_body_mode: source?.custom_request_body_mode,
+    responses_defaults: source?.responses_defaults,
+    request_url: source?.request_url,
+    custom_headers: headers,
+    custom_headers_mode: draft.customHeadersMode,
+    skip_ssl_verify: draft.skipSslVerify,
     id: `draft_${Date.now().toString(36)}`,
     name,
     provider,
@@ -317,7 +335,7 @@ export function buildTransientModelConfig(
     category: "general_chat",
     capabilities: ["text_chat"],
     recommended_for: [],
-    auth: { type: "api_key" },
+    auth: source?.auth ?? { type: "api_key" },
   };
 }
 
@@ -339,7 +357,7 @@ export async function detectModelsForConfig(
     remoteDiscoveryFetched.set(true);
     return;
   }
-  if (!draft.apiKey.trim()) {
+  if (!draft.apiKey.trim() && !draft.action) {
     remoteDiscoveredModels.set([]);
     remoteDiscoveryError.set("Enter an API key before fetching models from the endpoint.");
     remoteDiscoveryFetched.set(true);
@@ -473,7 +491,7 @@ export function openDiscoveryPicker(draft: ModelDraft): void {
   );
   discoveryPickerOpen.set(true);
   if (
-    draft.apiKey.trim() &&
+    (draft.action || draft.apiKey.trim()) &&
     draft.baseUrl.trim() &&
     !remoteDiscoveryFetched() &&
     !remoteDiscoveryLoading()
@@ -500,7 +518,7 @@ export function applySelectedDiscoveryToDraft(option: MergedDiscoveredModel): vo
   modelDraft.update(current => ({
     ...current,
     modelName: option.id,
-    name: current.name.trim() || option.label,
+    name: current.action ? current.name : current.name.trim() || option.label,
     contextWindow: option.context_window ? String(option.context_window) : current.contextWindow,
     maxTokens: option.max_tokens ? String(option.max_tokens) : current.maxTokens,
   }));
@@ -519,13 +537,23 @@ export async function addAllSelectedDiscoveredModels(draft: ModelDraft): Promise
       modelDraft.update(current => ({
         ...current,
         modelName: chosenIds[0],
-        name: current.name.trim() || chosenIds[0],
+        name: current.action ? current.name : current.name.trim() || chosenIds[0],
       }));
     }
     closeDiscoveryPicker();
     return false;
   }
 
+  if (draft.action === "create" || draft.action === "addModels") {
+    const models = chosenIds.map(modelName => {
+      const option = options.find(item => item.id === modelName);
+      return { modelName, contextWindow: option?.context_window, maxTokens: option?.max_tokens, capabilities: option?.capabilities };
+    });
+    const saved = await saveProviderModels(draft, models);
+    if (saved) closeDiscoveryPicker();
+    else remoteDiscoveryError.set(modelEditorError());
+    return saved;
+  }
   const baseUrl = draft.baseUrl.trim();
   const provider = draft.provider.trim() || "openai";
   if (!baseUrl) {

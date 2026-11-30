@@ -125,6 +125,8 @@ pub(crate) fn dispatch<'a>(
         "set_agent_profile_config" => Box::pin(agents::set_agent_profile_config(args)),
         "reset_agent_profile_config" => Box::pin(agents::reset_agent_profile_config(args)),
         // Typed settings mutations (wave 3 config).
+        "get_ai_model_settings" => Box::pin(settings_mutations::get_ai_model_settings()),
+        "update_ai_model_provider" => Box::pin(settings_mutations::update_ai_model_provider(args)),
         "ai_model_upsert" => Box::pin(settings_mutations::ai_model_upsert(args)),
         "ai_model_delete" => Box::pin(settings_mutations::ai_model_delete(args)),
         "set_task_model" => Box::pin(settings_mutations::set_task_model(args)),
@@ -760,6 +762,8 @@ pub(crate) const HANDLED_COMMANDS: &[&str] = &[
     "save_decision_model_credential",
     "search_session_content",
     "set_config",
+    "get_ai_model_settings",
+    "update_ai_model_provider",
     "ai_model_upsert",
     "ai_model_delete",
     "set_task_model",

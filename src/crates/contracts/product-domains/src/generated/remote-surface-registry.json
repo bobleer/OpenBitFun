@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "digest": "fnv1a64:ab122626f134e451",
+  "digest": "fnv1a64:faf293ac75488c1f",
   "capabilities": {
     "ids": [
       "model_routing_v1",
@@ -2804,6 +2804,17 @@
     },
     {
       "id": "get_ai_model_catalog",
+      "surface": "tauri_command",
+      "remoteWorkspace": "WorkspaceAgnostic",
+      "peer": {
+        "kind": "proxied"
+      },
+      "cliPeer": {
+        "kind": "handled"
+      }
+    },
+    {
+      "id": "get_ai_model_settings",
       "surface": "tauri_command",
       "remoteWorkspace": "WorkspaceAgnostic",
       "peer": {
@@ -8852,6 +8863,17 @@
       }
     },
     {
+      "id": "update_ai_model_provider",
+      "surface": "tauri_command",
+      "remoteWorkspace": "WorkspaceAgnostic",
+      "peer": {
+        "kind": "proxied"
+      },
+      "cliPeer": {
+        "kind": "handled"
+      }
+    },
+    {
       "id": "update_app_status",
       "surface": "tauri_command",
       "remoteWorkspace": "WorkspaceAgnostic",
@@ -10448,6 +10470,12 @@
     },
     {
       "id": "get_ai_model_catalog",
+      "route": {
+        "kind": "by_target"
+      }
+    },
+    {
+      "id": "get_ai_model_settings",
       "route": {
         "kind": "by_target"
       }
@@ -14004,6 +14032,12 @@
         "kind": "by_owner",
         "entity": "session",
         "path": "request.sessionId"
+      }
+    },
+    {
+      "id": "update_ai_model_provider",
+      "route": {
+        "kind": "by_target"
       }
     },
     {

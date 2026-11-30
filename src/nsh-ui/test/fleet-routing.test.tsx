@@ -18,6 +18,7 @@ import {
   type EventMeta,
 } from "../src/bridge";
 import { fleetNavigator, refreshFleetNavigator, resetFleetStore } from "../src/fleetStore";
+import { loadModels as loadSettingsModels, modelDraft, openModelEditor, saveProviderModels, closeModelForm } from "../src/modelSettingsStore";
 import { loadCompanionSettings, setCompanionEnabled } from "../src/companionStore";
 import { keybindingOverrides, loadKeybindings, setShortcut } from "../src/shortcutsStore";
 import type { FleetHelloAnswer, FleetNavigator } from "../src/fleetTypes";
@@ -173,6 +174,39 @@ test("on a fleet entry the target comes from the device context, the owner, or t
   });
   // Per-device keys keep the two `ws-1` sessions apart.
   expect(sessionKey("s-b1", "dev-b")).toBe("dev-b/s-b1");
+  activeWorkspaceKey.set(null);
+});
+
+test("adding a provider model targets its device and a stale draft cannot write to another device", async () => {
+  const connection = fakeConnection(ENTRY);
+  const invoke = connection.invoke.bind(connection);
+  const view = {
+    models: [{ id: "source", name: "Work", provider: "openai", model_name: "alpha", base_url: "https://example.test/v1", api_key: "fixture-only" }],
+    providers: [{ sourceId: "source", name: "Work", modelIds: ["source"], enabledCount: 1 }],
+  };
+  connection.invoke = async (command, args) => {
+    const reply = await invoke(command, args);
+    const routed = (args?.request as { command?: string })?.command;
+    if (routed === "get_ai_model_settings" || routed === "update_ai_model_provider") return view;
+    return reply;
+  };
+  installBackendConnection(connection);
+  await refreshFleetNavigator({ full: true });
+  await settle();
+  activeWorkspaceKey.set({ deviceId: "dev-b", workspaceId: "ws-1" });
+  await loadSettingsModels();
+  openModelEditor("source", "addModels", "Work");
+  const draft = modelDraft();
+  expect(await saveProviderModels(draft, [{ modelName: "beta" }])).toBe(true);
+  expect(lastCall(connection, "update_ai_model_provider").args).toEqual({
+    request: { target: "dev-b", command: "update_ai_model_provider", args: { request: {
+      kind: "addModels", sourceId: "source", models: [{ modelName: "beta" }],
+    } } },
+  });
+  activeWorkspaceKey.set({ deviceId: "dev-a", workspaceId: "ws-1" });
+  expect(await saveProviderModels(draft, [{ modelName: "gamma" }])).toBe(false);
+  expect(lastCall(connection, "update_ai_model_provider").args).toMatchObject({ request: { target: "dev-b" } });
+  closeModelForm();
   activeWorkspaceKey.set(null);
 });
 

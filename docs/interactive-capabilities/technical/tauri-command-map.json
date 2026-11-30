@@ -2,10 +2,10 @@
   "schemaVersion": 2,
   "generatedFrom": "src/shared/interactive-capabilities/catalog.json",
   "catalogDigest": "44e884ff8b51af94a7bb2e95f759213a80fbea41bc877ccf941a719372fd0b13",
-  "commandCount": 745,
+  "commandCount": 747,
   "coverage": {
-    "commandCount": 745,
-    "documentedCommandCount": 652,
+    "commandCount": 747,
+    "documentedCommandCount": 654,
     "implementationCommandCount": 93,
     "implementationDigest": "6cac33f43a412c239a45eafef50d2c055a2c43d046e13239355da3d8f4f8ac2d"
   },
@@ -3215,6 +3215,22 @@
       "rustPath": "get_ai_model_catalog",
       "sourceFile": "src/apps/desktop/src/api/commands.rs",
       "signature": "fn get_ai_model_catalog() -> Result<openbitfun_core::AIModelCatalog, String>",
+      "remoteWorkspacePolicy": "WorkspaceAgnostic"
+    },
+    {
+      "id": "get_ai_model_settings",
+      "moduleId": "settings_mutation",
+      "capabilityId": "setting.ai.models",
+      "capabilityIds": [
+        "setting.ai.models"
+      ],
+      "documentedItemIds": [
+        "setting.ai.models:providers"
+      ],
+      "visibility": "documented",
+      "rustPath": "api::settings_mutation_api::get_ai_model_settings",
+      "sourceFile": "src/apps/desktop/src/api/settings_mutation_api.rs",
+      "signature": "fn get_ai_model_settings( state: State<'_, AppState>, request: GetAiModelSettingsRequest, ) -> Result<Value, String>",
       "remoteWorkspacePolicy": "WorkspaceAgnostic"
     },
     {
@@ -11361,6 +11377,22 @@
       "sourceFile": "src/apps/desktop/src/api/agentic_api.rs",
       "signature": "fn update_active_turn_permission_mode( runtime: State<'_, DesktopRuntimeContext>, coordinator: State<'_, Arc<ConversationCoordinator>>, request: UpdateActiveTurnPermissionModeRequest, ) -> Result<SessionPermissionModeResponse, String>",
       "remoteWorkspacePolicy": "RemoteRouted"
+    },
+    {
+      "id": "update_ai_model_provider",
+      "moduleId": "settings_mutation",
+      "capabilityId": "setting.ai.models",
+      "capabilityIds": [
+        "setting.ai.models"
+      ],
+      "documentedItemIds": [
+        "setting.ai.models:providers"
+      ],
+      "visibility": "documented",
+      "rustPath": "api::settings_mutation_api::update_ai_model_provider",
+      "sourceFile": "src/apps/desktop/src/api/settings_mutation_api.rs",
+      "signature": "fn update_ai_model_provider( app: HostHandle, request: ProviderChange, ) -> Result<Value, String>",
+      "remoteWorkspacePolicy": "WorkspaceAgnostic"
     },
     {
       "id": "update_app_status",

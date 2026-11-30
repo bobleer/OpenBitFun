@@ -8,6 +8,7 @@
 use crate::api::app_state::AppState;
 use crate::host::{HostHandle, State};
 use crate::openbitfun_control_host::mutate_config_from_gui;
+use openbitfun_core::service::config::settings_mutations::model_providers::{self, ProviderChange};
 use openbitfun_core::service::config::settings_mutations::{
     self, AiModelUpsertRequest, ApprovalSettingsRequest, PermissionRuleInput,
     PermissionRuleUpsertRequest, SuperagentSettingsRequest, WebSearchProviderRequest,
@@ -32,6 +33,39 @@ pub struct AiModelUpsertCommandRequest {
     pub models: Vec<AiModelUpsertRequest>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct GetAiModelSettingsRequest {}
+
+// @backend-command
+pub async fn get_ai_model_settings(
+    state: State<'_, AppState>,
+    request: GetAiModelSettingsRequest,
+) -> Result<Value, String> {
+    let _ = request;
+    let models = state
+        .config_service
+        .get_config::<Value>(Some(MODELS_PATH))
+        .await
+        .map_err(|e| e.to_string())?;
+    model_providers::settings_view(&models)
+}
+
+// @backend-command
+pub async fn update_ai_model_provider(
+    app: HostHandle,
+    request: ProviderChange,
+) -> Result<Value, String> {
+    let mut written = None;
+    let models = mutate_config_from_gui(&app, MODELS_PATH, |current| {
+        let outcome = model_providers::update_provider(current, &request, &mut mint_model_id)?;
+        written = Some((outcome.ids, outcome.clamped_ids));
+        Ok(outcome.models)
+    })
+    .await?;
+    let (ids, clamped_ids) = written.unwrap_or_default();
+    model_providers::saved_view(&models, ids, clamped_ids)
+}
+
 /// Creates or edits models. The host mints ids, normalizes the request
 /// format, clamps the output limit, derives the stored request URL and fills
 /// capability defaults; the response is the stored list after the write.
@@ -49,7 +83,7 @@ pub async fn ai_model_upsert(
     })
     .await?;
     let (ids, clamped_ids) = written.unwrap_or_default();
-    Ok(json!({ "models": models, "ids": ids, "clampedIds": clamped_ids }))
+    model_providers::saved_view(&models, ids, clamped_ids)
 }
 
 #[derive(Debug, Deserialize)]
@@ -75,7 +109,9 @@ pub async fn ai_model_delete(
         .get_config::<Value>(Some("ai.default_models"))
         .await
         .unwrap_or(Value::Null);
-    Ok(json!({ "models": models, "defaultModels": default_models }))
+    let mut view = model_providers::settings_view(&models)?;
+    view["defaultModels"] = default_models;
+    Ok(view)
 }
 
 #[derive(Debug, Deserialize)]

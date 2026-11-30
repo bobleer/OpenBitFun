@@ -783,6 +783,8 @@ backend_commands![
     computer_use_open_system_settings,
     set_config,
     // Typed settings mutations (wave 3 config).
+    api::settings_mutation_api::get_ai_model_settings,
+    api::settings_mutation_api::update_ai_model_provider,
     api::settings_mutation_api::ai_model_upsert,
     api::settings_mutation_api::ai_model_delete,
     api::settings_mutation_api::resolve_ai_model_request_url,
