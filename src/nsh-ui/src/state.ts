@@ -2184,7 +2184,7 @@ function persistedTurnIdOf(turn: TranscriptTurnView | undefined): string {
 
 /**
  * Forks the active session at one turn (the last loaded one when no turn is
- * named, which is what the thread menu offers) and opens the fork the host made.
+ * named) and opens the fork the host made.
  */
 export async function forkActiveSession(atTurnId?: string): Promise<void> {
   const workspaceId = activeWorkspaceId();

@@ -2102,14 +2102,6 @@ function ThreadActionsSurface(props: {
             </If>
             <ThreadMenuAction
               icon="git-branch"
-              label={tr("sessions.fork")}
-              onPress={() => {
-                closeThreadMenu();
-                void forkActiveSession();
-              }}
-            />
-            <ThreadMenuAction
-              icon="copy"
               label={tr("sessions.duplicate")}
               onPress={() => {
                 closeThreadMenu();
