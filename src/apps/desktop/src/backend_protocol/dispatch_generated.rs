@@ -633,6 +633,7 @@ pub const NATIVE_COMMANDS: &[(&str, NativeCommandSupport)] = &[
     ("set_approval_settings", NativeCommandSupport::Native),
     ("set_assistant_identity", NativeCommandSupport::Native),
     ("set_config", NativeCommandSupport::Native),
+    ("set_default_models", NativeCommandSupport::Native),
     ("set_external_mcp_server_decision_command", NativeCommandSupport::Native),
     ("set_external_mcp_servers_enabled_command", NativeCommandSupport::Native),
     ("set_external_source_conflict_choice_command", NativeCommandSupport::Native),
@@ -1392,6 +1393,7 @@ pub(super) fn dispatch<'a>(
         "set_approval_settings" => command_set_approval_settings(host, args),
         "set_assistant_identity" => command_set_assistant_identity(host, args),
         "set_config" => command_set_config(host, args),
+        "set_default_models" => command_set_default_models(host, args),
         "set_external_mcp_server_decision_command" => command_set_external_mcp_server_decision_command(host, args),
         "set_external_mcp_servers_enabled_command" => command_set_external_mcp_servers_enabled_command(host, args),
         "set_external_source_conflict_choice_command" => command_set_external_source_conflict_choice_command(host, args),
@@ -7796,6 +7798,17 @@ fn command_set_config(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_>
             HostHandle::new(Arc::clone(host)),
             host.command_state("set_config")?,
             arg(&args, "request", "set_config")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
+fn command_set_default_models(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::api::settings_mutation_api::set_default_models(
+            host.command_state("set_default_models")?,
+            arg(&args, "request", "set_default_models")?,
         ).await;
         CommandResponse(result).finish()
     })

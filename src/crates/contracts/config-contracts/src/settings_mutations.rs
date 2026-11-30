@@ -18,8 +18,8 @@ pub mod model_providers;
 // Terminal profiles keyed by workspace id (wave 4 remote link + terminal profiles).
 pub mod terminal_profiles;
 use crate::types::{
-    AIModelConfig, DefaultModelsConfig, ModelCapability, ModelCategory, TaskModelSelection,
-    WebSearchConfig, DEFAULT_MODEL_CONTEXT_WINDOW_TOKENS,
+    AIConfig, AIModelConfig, DefaultModelsConfig, ModelCapability, ModelCategory,
+    TaskModelSelection, WebSearchConfig, DEFAULT_MODEL_CONTEXT_WINDOW_TOKENS,
     MAX_CONFIGURED_OUTPUT_TOKENS_RATIO_PERCENT, MIN_MODEL_CONTEXT_WINDOW_TOKENS,
 };
 use openbitfun_product_domains::tool_permissions::{
@@ -42,6 +42,57 @@ where
 // ---------------------------------------------------------------------------
 // AI models (`ai.models`)
 // ---------------------------------------------------------------------------
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SetDefaultModelsRequest {
+    pub primary: Option<String>,
+    pub fast: Option<String>,
+}
+
+impl SetDefaultModelsRequest {
+    /// Resolve both slots against the same device catalog before changing either.
+    pub fn apply(&self, ai: &AIConfig) -> Result<DefaultModelsConfig, String> {
+        if self.primary.is_none() && self.fast.is_none() {
+            return Err("Specify a primary or fast model".into());
+        }
+        let mut defaults = ai.default_models.clone();
+        for (slot, requested, target) in [
+            ("primary", &self.primary, &mut defaults.primary),
+            ("fast", &self.fast, &mut defaults.fast),
+        ] {
+            let Some(requested) = requested else { continue };
+            let name = requested.trim();
+            if name.is_empty() {
+                return Err(format!("The {slot} model is empty"));
+            }
+            let eligible = |m: &AIModelConfig| m.enabled && m.supports_text_generation();
+            let model = if let Some(exact) = ai.models.iter().find(|m| m.id == name) {
+                if !eligible(exact) {
+                    return Err(format!(
+                        "Model '{name}' must be enabled and support text chat to serve as {slot}"
+                    ));
+                }
+                exact
+            } else {
+                let mut matches = ai.models.iter().filter(|m| {
+                    eligible(m)
+                        && (m.name.eq_ignore_ascii_case(name)
+                            || m.model_name.eq_ignore_ascii_case(name))
+                });
+                let first = matches.next().ok_or_else(|| format!(
+                    "No enabled chat model matches '{name}'. Use list-catalog to find a configured model ID."
+                ))?;
+                if matches.next().is_some() {
+                    return Err(format!("Multiple enabled chat models match '{name}'. Use list-catalog and choose a configured model ID."));
+                }
+                first
+            };
+            *target = Some(model.id.clone());
+        }
+        Ok(defaults)
+    }
+}
 
 /// One model create-or-edit intent. Absent fields keep the stored value; an
 /// explicit `null` clears an optional one. A request without `id` creates a
