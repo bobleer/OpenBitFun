@@ -4638,7 +4638,7 @@ export const enUSMessages = {
   "cards.emptyTitle": "No cards yet",
   "cards.emptyBody": "Ask an agent for a countdown, a checklist or a live number, and it shows here.",
   "cards.settingsEnabled": "Desktop cards",
-  "cards.settingsEnabledBody": "Small live cards agents leave on your desktop. Turned off, they hide and agents stop making them; saved cards stay.",
+  "cards.settingsEnabledBody": "Small live cards agents leave on your desktop. Turned off, they hide; saved cards stay.",
   "pet.hide": "Hide desktop avatar",
   "pet.settings": "Desktop avatar settings…",
   "pet.delete": "Delete",
@@ -4649,7 +4649,6 @@ export const enUSMessages = {
   "pet.character": "Character",
   "pet.characterBody": "Built-in characters and packs imported from petdex.dev.",
   "pet.import": "Import .zip…",
-  "pet.bubble.openSession": "Open session",
   "pet.bubble.markRead": "Mark as read",
   "pet.bubble.markAllRead": "Mark all as read",
   // end wave22-p3 desktop presence
