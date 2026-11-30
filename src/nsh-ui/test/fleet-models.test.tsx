@@ -7,6 +7,7 @@
 // the command keeps the local list exactly as before.
 
 import { expect, open, test } from "nsh/test";
+import { space } from "../src/theme";
 import { createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession, type BackendOptions } from "./support";
 
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
@@ -287,8 +288,8 @@ test("rows show the host's label and provider, and two models that read the same
             labelled("m2", "gpt-5", "OpenAI #2", "m2"),
             labelled("m3", "gemini-2.5-pro", "Google Gemini", "m3"),
           ] },
-        { deviceId: "dev-b", name: "linux-box", hostKind: "cli", state: "online", online: true, isThisDevice: false,
-          models: [labelled("big", "glm-4.6", "OpenBitFun", "fleet:dev-b/big", true)] },
+        { deviceId: "dev-b", name: "Build\r\n   WORKSTATION123456789", hostKind: "cli", state: "online", online: true, isThisDevice: false,
+          models: [labelled("big", "gemini-4-neon", "OpenBitFun", "fleet:dev-b/big", true)] },
       ],
     },
   };
@@ -306,8 +307,16 @@ test("rows show the host's label and provider, and two models that read the same
   expect(app.shows("label:model-option-m1 >> text:OpenAI")).toBe(false);
   await app.press("label:model-option-fleet:dev-b/big");
   await app.waitUntil(() => host.fleetCalls.some(call => call.command === "update_session_model"));
-  // The chip names the model and its device.
-  await app.waitFor("label:bot-capsule-trigger >> text:glm-4.6 · linux-box");
+  // Model and device share one line in the composer even if the device name contains a line break.
+  const name = "label:bot-capsule-trigger >> text:gemini-4-neon · Build WORKSTATION123456789";
+  await app.waitFor(name);
+  const label = app.layout(name)!;
+  const meta = app.layout("label:bot-capsule-trigger >> text:High · 300K")!;
+  expect(meta.x - (label.x + label.width)).toBe(space.chip);
+  await app.press("label:model-option-m1");
+  const shortName = "label:bot-capsule-trigger >> text:gpt-5";
+  await app.waitFor(shortName);
+  expect(app.layout(shortName)!.width).toBeLessThan(label.width);
 });
 
 test("model picker supports search, hover/click reasoning (default high) & context length presets + custom", async () => {
