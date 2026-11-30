@@ -95,6 +95,8 @@ impl GenerateImageTool {
             watermark: params.watermark,
             prompt_extend: params.prompt_extend,
             seed: params.seed,
+            aspect_ratio: params.aspect_ratio.clone(),
+            resolution: params.resolution.clone(),
         })
     }
 

@@ -28,8 +28,8 @@ Manage AI providers and subscription accounts in one place, assign Primary, Fast
 
 - **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 添加内置或自定义供应商、探测 Magpie 网关与配置独立生图服务
   - Add built-in or custom providers, probe Magpie gateways, and set up standalone image services
-  - 说明：除主流厂商与兼容端点外，还支持一键探测 Magpie 网关批量导入模型，以及按 OpenAI Images 或阿里云百炼（DashScope Native）方言配置独立生图服务（含分辨率、质量、透明背景、水印与提示词扩展）。
-  - Why & how: Supports built-in vendors, custom compatible endpoints, one-click Magpie gateway discovery, and standalone image services using OpenAI Images or DashScope Native dialects (with resolution, quality, background, watermark, and prompt extension controls).
+  - 说明：除主流厂商与兼容端点外，还支持一键探测 Magpie 网关批量导入模型，以及选择独立生图厂商，填写该厂商支持的尺寸、宽高比等参数，并设置默认服务。
+  - Why & how: Supports built-in vendors, custom compatible endpoints, one-click Magpie gateway discovery, and standalone image generation with provider presets, model-specific settings, and a default service.
 - **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 配置 API Key、Base URL、请求格式（含实时派生 URL 预览）与备用通道
   - Configure API keys, base URLs, API formats with live derived URL preview, and fallback channels
   - 说明：切换 chat/completions、responses、Anthropic messages、Gemini generateContent 或 Gemini Code Assist 时可实时查看最终请求路径，一键拉取远端模型清单，并为单模型绑定备用通道路由。

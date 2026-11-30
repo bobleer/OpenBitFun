@@ -421,6 +421,7 @@ pub(super) const OPERATIONS: &[OperationDefinition] = &[
     op("get_global_config_status",                                   Unaudited,   Proxied,          HANDLED),
     op("get_global_skill_settings",                                  Agnostic,    Proxied,          HANDLED),
     op("get_health_status",                                          Agnostic,    Proxied,          HANDLED),
+    op("get_image_generation_providers",                             Agnostic,    Proxied,          HANDLED),
     op("get_instruction_source_catalog",                             Unsupported, Proxied,          HANDLED),
     op("get_latest_insights",                                        LocalOnly,   ControllerLocal,  REFUSED),
     // This machine's own models.dev projections for the Model Settings surface a
@@ -915,7 +916,7 @@ pub(super) const OPERATIONS: &[OperationDefinition] = &[
     op("terminal_write",                                             Routed,      Proxied,          HANDLED),
     op("test_ai_config_connection",                                  Unaudited,   Proxied,          HANDLED),
     op("test_ai_connection",                                         Unaudited,   Proxied,          HANDLED),
-    op("test_image_generation_service",                              Agnostic,    Proxied,          CLI_NOT_IMPLEMENTED),
+    op("test_image_generation_service",                              Agnostic,    Proxied,          HANDLED),
     op("toggle_main_window_fullscreen",                              LocalOnly,   ControllerLocal,  REFUSED),
     op("touch_session_activity",                                     Unaudited,   Proxied,          HANDLED),
     // The web UI bundle a browser loads from the device it controls: a read of

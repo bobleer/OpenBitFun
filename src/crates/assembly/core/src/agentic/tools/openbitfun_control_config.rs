@@ -243,8 +243,20 @@ impl SharedProductControlExecutor {
     }
 
     pub async fn configure_legacy_path(&self, path: &str, value: Value) -> Result<Value, String> {
+        self.configure_legacy_path_with_snapshot(path, value, None)
+            .await
+    }
+
+    pub async fn configure_legacy_path_with_snapshot(
+        &self,
+        path: &str,
+        value: Value,
+        expected: Option<Value>,
+    ) -> Result<Value, String> {
         let _mutation = self.mutation_lock.lock().await;
-        let applied = apply_legacy_config_mutation(&self.config_service, path, value).await?;
+        let applied =
+            apply_legacy_config_mutation_with_snapshot(&self.config_service, path, value, expected)
+                .await?;
         let revision = if applied.changed {
             self.revision.fetch_add(1, Ordering::AcqRel) + 1
         } else {
@@ -500,13 +512,13 @@ pub async fn apply_legacy_config_mutation(
     path: &str,
     value: Value,
 ) -> Result<AppliedLegacyProductConfig, String> {
-    apply_legacy_config_mutation_with_model_snapshot(config_service, path, value, None).await
+    apply_legacy_config_mutation_with_snapshot(config_service, path, value, None).await
 }
 
 // JavaScript's JSON round trip encodes 1.0 as 1. Accept that wire-equivalent
 // representation without collapsing distinct large integer revisions/metadata
 // through a lossy f64 comparison.
-fn model_snapshot_matches(current: &Value, expected: &Value) -> bool {
+fn snapshot_matches(current: &Value, expected: &Value) -> bool {
     if current == expected {
         return true;
     }
@@ -519,45 +531,51 @@ fn model_snapshot_matches(current: &Value, expected: &Value) -> bool {
             float.abs() <= 9_007_199_254_740_991.0 && integer.as_f64() == Some(float)
         }
         (Value::Array(a), Value::Array(b)) => {
-            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| model_snapshot_matches(a, b))
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| snapshot_matches(a, b))
         }
         (Value::Object(a), Value::Object(b)) => {
             a.len() == b.len()
                 && a.iter().all(|(key, value)| {
                     b.get(key)
-                        .is_some_and(|expected| model_snapshot_matches(value, expected))
+                        .is_some_and(|expected| snapshot_matches(value, expected))
                 })
         }
         _ => false,
     }
 }
 
-/// Model editors on negotiated hosts submit the exact host snapshot they read.
-/// Compare it inside the configuration owner's mutation lock, including when a
-/// pool becomes a fixed binding (which no longer carries a policy revision).
-pub async fn apply_legacy_config_mutation_with_model_snapshot(
+/// Compare an editor snapshot inside the configuration owner's mutation lock.
+pub async fn apply_legacy_config_mutation_with_snapshot(
     config_service: &ConfigService,
     path: &str,
     value: Value,
-    expected_models: Option<Value>,
+    expected: Option<Value>,
 ) -> Result<AppliedLegacyProductConfig, String> {
     let controlled_bindings = validate_legacy_config_mutation(path, &value)?;
     validate_config_semantics(path, &value)?;
     validate_leaf_semantics(config_service, path, &value).await?;
-    let changed = if let Some(expected) = expected_models {
-        if path != "ai.models" || !expected.is_array() {
-            return Err("A model snapshot requires the ai.models array path".into());
-        }
-        config_service.update_config::<Value, bool>(path, |current| {
-            if !model_snapshot_matches(current, &expected) {
-                return Err(crate::util::errors::OpenBitFunError::config(
-                    "SUBSCRIPTION_ACCOUNT_POOL_CONFLICT: Model configuration changed while it was being edited",
-                ));
+    let changed = if let Some(expected) = expected {
+        let conflict = match path {
+            "ai.models" if expected.is_array() => {
+                "SUBSCRIPTION_ACCOUNT_POOL_CONFLICT: Model configuration changed while it was being edited"
             }
-            let changed = *current != value;
-            *current = value;
-            Ok(changed)
-        }).await.map_err(|error| error.to_string())?
+            "ai.models" => return Err("A model snapshot requires the ai.models array path".into()),
+            "media" if expected.is_object() => {
+                "IMAGE_SERVICE_CONFIG_CONFLICT: Image services changed while they were being edited"
+            }
+            _ => return Err("Invalid configuration snapshot".into()),
+        };
+        config_service
+            .update_config::<Value, bool>(path, |current| {
+                if !snapshot_matches(current, &expected) {
+                    return Err(crate::util::errors::OpenBitFunError::config(conflict));
+                }
+                let changed = *current != value;
+                *current = value;
+                Ok(changed)
+            })
+            .await
+            .map_err(|error| error.to_string())?
     } else {
         config_service
             .set_config_if_changed(path, value)
@@ -970,6 +988,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn media_snapshot_preserves_concurrent_changes() {
+        let (service, _dir) = test_service("media-cas").await;
+        let before: Value = service.get_config(Some("media")).await.unwrap();
+        let first = json!({
+            "image_services": [{ "id": "first" }],
+            "default_image_service": null
+        });
+        let stale = json!({ "image_services": [{ "id": "stale" }] });
+        apply_legacy_config_mutation_with_snapshot(&service, "media", first, Some(before.clone()))
+            .await
+            .unwrap();
+
+        let error =
+            apply_legacy_config_mutation_with_snapshot(&service, "media", stale, Some(before))
+                .await
+                .unwrap_err();
+        assert!(error.contains("IMAGE_SERVICE_CONFIG_CONFLICT"));
+        let stored: Value = service.get_config(Some("media")).await.unwrap();
+        assert_eq!(stored["image_services"][0]["id"], "first");
+    }
+
+    #[tokio::test]
     async fn model_snapshot_rejects_concurrent_same_epoch_and_pool_to_fixed_overwrites() {
         use crate::service::config::types::{AIModelConfig, AuthConfig, SubscriptionProvider};
         let (service, dir) = test_service("account-model-cas").await;
@@ -993,7 +1033,7 @@ mod tests {
         let mut second = snapshot.clone();
         second[0]["auth"]["accounts"] = serde_json::json!(["codex"]);
         second[0]["auth"]["revision"] = Value::from(6);
-        apply_legacy_config_mutation_with_model_snapshot(
+        apply_legacy_config_mutation_with_snapshot(
             &service,
             "ai.models",
             first,
@@ -1012,7 +1052,7 @@ mod tests {
             fixed[0]["auth"] = serde_json::json!({"type":"subscription", "provider":"codex"});
             fixed
         }] {
-            let error = apply_legacy_config_mutation_with_model_snapshot(
+            let error = apply_legacy_config_mutation_with_snapshot(
                 &service,
                 "ai.models",
                 replacement,
@@ -1036,37 +1076,32 @@ mod tests {
         }
         let mut fixed = committed.clone();
         fixed[0]["auth"] = serde_json::json!({"type":"subscription", "provider":"codex"});
-        apply_legacy_config_mutation_with_model_snapshot(
-            &service,
-            "ai.models",
-            fixed,
-            Some(committed),
-        )
-        .await
-        .unwrap();
+        apply_legacy_config_mutation_with_snapshot(&service, "ai.models", fixed, Some(committed))
+            .await
+            .unwrap();
         let current: Value = service.get_config(Some("ai.models")).await.unwrap();
         assert_eq!(current[0]["auth"]["type"], "subscription");
     }
 
     #[test]
     fn model_snapshot_comparison_preserves_large_epochs_and_opaque_metadata() {
-        assert!(model_snapshot_matches(
+        assert!(snapshot_matches(
             &serde_json::json!([{"temperature":1.0}]),
             &serde_json::json!([{"temperature":1}])
         ));
-        assert!(!model_snapshot_matches(
+        assert!(!snapshot_matches(
             &Value::from(9_007_199_254_740_993_u64),
             &Value::from(9_007_199_254_740_992_f64)
         ));
-        assert!(!model_snapshot_matches(
+        assert!(!snapshot_matches(
             &serde_json::json!({"epoch":9_007_199_254_740_993_u64}),
             &serde_json::json!({"epoch":9_007_199_254_740_992_u64})
         ));
-        assert!(!model_snapshot_matches(
+        assert!(!snapshot_matches(
             &serde_json::json!({"future":true}),
             &serde_json::json!({})
         ));
-        assert!(!model_snapshot_matches(
+        assert!(!snapshot_matches(
             &serde_json::json!(["a", "b"]),
             &serde_json::json!(["b", "a"])
         ));
