@@ -1111,6 +1111,28 @@ pub struct ImageGenerationParams {
     pub prompt_extend: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seed: Option<i64>,
+    /// SiliconFlow inference step count.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub num_inference_steps: Option<u32>,
+    /// SiliconFlow prompt guidance scale.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub guidance_scale: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aspect_ratio: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolution: Option<String>,
+}
+
+/// Explicit provider binding. Keep it separate from legacy URLs so an older
+/// runtime cannot accidentally send these credentials using another protocol.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ImageProviderBinding {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
 }
 
 /// One independently configured image generation service.
@@ -1125,6 +1147,8 @@ pub struct ImageServiceConfig {
     pub id: String,
     pub name: String,
     pub dialect: ImageDialect,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<ImageProviderBinding>,
     /// Service root without the dialect's endpoint path.
     pub base_url: String,
     /// Full request URL override. When set it replaces `base_url` + dialect path.
@@ -5388,6 +5412,54 @@ mod media_config_tests {
         assert_eq!(
             parsed.image_services[0].dialect,
             ImageDialect::DashScopeNative
+        );
+    }
+
+    #[test]
+    fn siliconflow_params_round_trip_and_legacy_services_keep_their_shape() {
+        let mut service = service("siliconflow", true);
+        service.dialect = ImageDialect::OpenAiImages;
+        service.base_url = "https://api.siliconflow.cn/v1".to_string();
+        service.model_name = "OpenMOSS-Team/MOSS-Image".to_string();
+        let legacy = serde_json::to_value(&service).unwrap();
+        assert!(legacy["params"].get("num_inference_steps").is_none());
+        assert!(legacy["params"].get("guidance_scale").is_none());
+        assert_eq!(
+            serde_json::from_value::<ImageServiceConfig>(legacy).unwrap(),
+            service
+        );
+
+        service.params.num_inference_steps = Some(20);
+        service.params.guidance_scale = Some(7.5);
+        let saved = serde_json::to_value(&service).unwrap();
+        assert_eq!(saved["params"]["num_inference_steps"], 20);
+        assert_eq!(saved["params"]["guidance_scale"], 7.5);
+        assert_eq!(
+            serde_json::from_value::<ImageServiceConfig>(saved).unwrap(),
+            service
+        );
+    }
+
+    #[test]
+    fn named_image_provider_round_trips_without_setting_the_legacy_endpoint() {
+        let config = serde_json::json!({
+            "image_services": [{
+                "id": "named-image",
+                "enabled": true,
+                "provider": { "id": "azure", "endpoint": "https://example.test" },
+                "model_name": "deployment",
+                "api_key": "fixture-key"
+            }],
+            "default_image_service": "named-image"
+        });
+        let media: MediaConfig = serde_json::from_value(config).unwrap();
+        let image = media.effective_image_service().unwrap();
+        assert_eq!(image.provider.as_ref().unwrap().id, "azure");
+        assert!(image.base_url.is_empty());
+        assert!(image.request_url.is_none());
+        assert_eq!(
+            serde_json::from_value::<MediaConfig>(serde_json::to_value(&media).unwrap()).unwrap(),
+            media
         );
     }
 

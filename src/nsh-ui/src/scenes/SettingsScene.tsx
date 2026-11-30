@@ -40,6 +40,7 @@ import { isCommandUnavailable } from "../hostCommands";
 import { isRemotePeerContext } from "../shared/deviceScope";
 import { isRemoteWorkspace } from "../shared/workspaceUtils";
 import { errorMessageOf } from "../shared/errorUtils";
+import { ImageGenerationSettings } from "./ImageGenerationSettings";
 import {
   fetchUsageActivity,
   UsageActivityUnavailable,
@@ -9537,6 +9538,9 @@ function ModelsPage() {
             <View style={[{ gap: layout.sectionGap }, motion?.style]}>
               <If when={tab() === "models"}>
                 <DefaultModelsSection />
+                <Each of={[deviceContext()]} key={device => device}>
+                  {device => <ImageGenerationSettings device={device()} />}
+                </Each>
                 <Anchor id="models">
                   <ModelSection />
                 </Anchor>

@@ -3120,8 +3120,12 @@ test('direct Reqwest clients reject extra decoded dependency and package feature
   assert.match(runnerMessages, /openbitfun-desktop-nsh-native.*missing a reviewed owner profile/);
 });
 
-test('AI adapters Reqwest profile owns the supported SOCKS transport', () => {
+test('AI adapters Reqwest profile owns SOCKS and scopes image formats to image generation', () => {
   const baseFeatures = ['http2', 'json', 'stream'];
+  const packageFeatures = {
+    'subscription-auth': ['reqwest/form'],
+    'image-generation': ['reqwest/form', 'reqwest/multipart'],
+  };
   const valid = {
     ...packageAt('openbitfun-ai-adapters', 'src/crates/adapters/ai-adapters/Cargo.toml', [
       {
@@ -3138,7 +3142,7 @@ test('AI adapters Reqwest profile owns the supported SOCKS transport', () => {
         features: ['tls-provider'],
       },
     ]),
-    features: { 'subscription-auth': ['reqwest/form'] },
+    features: packageFeatures,
   };
   const missingSocks = {
     ...packageAt(
@@ -3160,7 +3164,7 @@ test('AI adapters Reqwest profile owns the supported SOCKS transport', () => {
       },
     ],
     ),
-    features: { 'subscription-auth': ['reqwest/form'] },
+    features: packageFeatures,
   };
 
   assert.deepEqual(findReqwestDependencyFeatureViolations([valid]), []);
@@ -3168,6 +3172,16 @@ test('AI adapters Reqwest profile owns the supported SOCKS transport', () => {
     .map((violation) => violation.message)
     .join('\n');
   assert.match(messages, /openbitfun-ai-adapters.*missing features: socks/);
+
+  const misplacedMultipart = findReqwestDependencyFeatureViolations([{
+    ...valid,
+    features: {
+      'subscription-auth': ['reqwest/form', 'reqwest/multipart'],
+      'image-generation': ['reqwest/form'],
+    },
+  }]).map((violation) => violation.message).join('\n');
+  assert.match(misplacedMultipart, /subscription-auth.*unreviewed Reqwest feature reference reqwest\/multipart/);
+  assert.match(misplacedMultipart, /image-generation.*missing Reqwest feature reference reqwest\/multipart/);
 });
 
 test('Reqwest metadata policy covers URL-only and future dependency owners', () => {

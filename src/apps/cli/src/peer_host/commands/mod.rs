@@ -99,6 +99,8 @@ pub(crate) fn dispatch<'a>(
         "reload_config" => Box::pin(workspace::reload_config()),
         "get_config" => Box::pin(config::get_config(args)),
         "get_configs" => Box::pin(config::get_configs(args)),
+        "get_image_generation_providers" => Box::pin(config::get_image_generation_providers()),
+        "test_image_generation_service" => Box::pin(config::test_image_generation_service(args)),
         "set_config" => Box::pin(config::set_config(state, args)),
         "export_config" => Box::pin(config::export_config()),
         "import_config" => Box::pin(config::import_config(args)),

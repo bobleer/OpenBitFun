@@ -377,6 +377,68 @@ export const getConfig = (path: string, optional = false, route?: InvokeCommandO
 export const setConfig = (path: string, value: unknown, route?: InvokeCommandOptions) =>
   invokeCommand<unknown>("set_config", { path, value }, route);
 
+export interface ImageProviderPreset {
+  id: string;
+  label: string;
+  endpoint_required: boolean;
+  model_required: boolean;
+  model_example: string;
+  client_id_required: boolean;
+  access_token_required: boolean;
+  fields: string[];
+  available: boolean;
+}
+
+export const getImageGenerationProviders = (route?: InvokeCommandOptions) =>
+  invokeCommand<ImageProviderPreset[]>("get_image_generation_providers", {}, route);
+
+export interface ImageServiceConfig {
+  id: string;
+  name: string;
+  enabled: boolean;
+  dialect: "openai_images" | "dashscope_native" | "chatgpt_codex";
+  base_url: string;
+  request_url?: string;
+  provider?: { id: string; endpoint?: string; client_id?: string };
+  model_name: string;
+  api_key: string;
+  auth?: { type: string; provider?: string; account_id?: string };
+  params?: {
+    size?: string;
+    n?: number;
+    negative_prompt?: string;
+    quality?: string;
+    background?: string;
+    output_format?: string;
+    watermark?: boolean;
+    prompt_extend?: boolean;
+    seed?: number;
+    num_inference_steps?: number;
+    guidance_scale?: number;
+    aspect_ratio?: string;
+    resolution?: string;
+  };
+  custom_headers?: Record<string, string>;
+  custom_headers_mode?: string;
+  skip_ssl_verify?: boolean;
+}
+
+export interface MediaConfig {
+  image_services: ImageServiceConfig[];
+  default_image_service?: string | null;
+}
+
+export const setImageGenerationConfig = (value: MediaConfig, expectedMedia: MediaConfig, route?: InvokeCommandOptions) =>
+  invokeCommand<unknown>("set_config", { path: "media", value, expectedMedia }, route);
+
+export const testImageGenerationService = (service: ImageServiceConfig, route?: InvokeCommandOptions) =>
+  invokeCommand<{
+    success: boolean;
+    message?: string | null;
+    mime?: string | null;
+    image_base64?: string | null;
+  }>("test_image_generation_service", { service }, route);
+
 async function withEntryConfig(readOrWrite: (route?: InvokeCommandOptions) => Promise<unknown>): Promise<unknown> {
   const connection = backendConnection();
   await settleFleetHandshake();

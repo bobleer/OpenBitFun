@@ -636,7 +636,8 @@ impl ConfigProvider for MediaConfigProvider {
                     "media.image_services[{index}]: model name is empty"
                 ));
             }
-            if service.base_url.trim().is_empty()
+            if service.provider.is_none()
+                && service.base_url.trim().is_empty()
                 && service.request_url.is_none()
                 && !matches!(service.auth, AuthConfig::Subscription { .. })
             {

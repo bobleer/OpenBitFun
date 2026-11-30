@@ -88,6 +88,18 @@ pub(crate) async fn get_configs(args: &Value) -> Result<Value, String> {
     Ok(json!(configs))
 }
 
+pub(crate) async fn get_image_generation_providers() -> Result<Value, String> {
+    serde_json::to_value(openbitfun_core::agentic::image_generation::image_provider_presets())
+        .map_err(|error| error.to_string())
+}
+
+pub(crate) async fn test_image_generation_service(args: &Value) -> Result<Value, String> {
+    let request = serde_json::from_value(request_value(args).clone())
+        .map_err(|error| format!("Invalid image service test: {error}"))?;
+    let result = openbitfun_core::agentic::image_generation::test_service_request(request).await;
+    serde_json::to_value(result).map_err(|error| error.to_string())
+}
+
 pub(crate) async fn set_config(state: &PeerHostState, args: &Value) -> Result<Value, String> {
     let request = request_value(args);
     let path = request
@@ -101,9 +113,16 @@ pub(crate) async fn set_config(state: &PeerHostState, args: &Value) -> Result<Va
         .cloned()
         .ok_or_else(|| "Missing 'value' field".to_string())?;
 
+    let expected_media = request
+        .get("expectedMedia")
+        .filter(|value| !value.is_null())
+        .cloned();
+    if expected_media.is_some() && path != "media" {
+        return Err("An image service snapshot requires the media path".into());
+    }
     let outcome = global_shared_product_control_executor()
         .await?
-        .configure_legacy_path(&path, value)
+        .configure_legacy_path_with_snapshot(&path, value, expected_media)
         .await
         .map_err(|error| {
             tracing::error!(

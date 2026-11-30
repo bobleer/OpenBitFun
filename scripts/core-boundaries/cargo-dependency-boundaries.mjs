@@ -343,9 +343,10 @@ const REQWEST_PACKAGE_PROFILES = new Map([
   ['openbitfun-ai-adapters', {
     dependencyFeatures: ['http2', 'json', 'rustls-no-provider', 'socks', 'stream'],
     optional: false,
-    allowedPackageFeatureRefs: new Set(['reqwest/form']),
     requiredPackageFeatureRefs: new Map([
       ['subscription-auth', new Set(['reqwest/form'])],
+      // Firefly exchanges OAuth credentials as a form. Stable Image requires multipart form data.
+      ['image-generation', new Set(['reqwest/form', 'reqwest/multipart'])],
     ]),
     tlsProviderDependency: 'openbitfun-services-core',
   }],
@@ -465,10 +466,11 @@ function findReqwestPackageProfileViolations(pkg, profile) {
     violations.push(...findServicesIntegrationsReqwestFeatureViolations(pkg));
   } else {
     for (const [featureName, references] of Object.entries(pkg.features ?? {})) {
+      const reviewedReferences = profile.requiredPackageFeatureRefs?.get(featureName);
       for (const reference of reqwestDependencyFeatureReferences(references)) {
         if (
           (reference.startsWith('reqwest/') || reference.startsWith('reqwest?/'))
-          && !profile.allowedPackageFeatureRefs?.has(reference)
+          && !reviewedReferences?.has(reference)
         ) {
           violations.push({
             path: pkg.manifest_path,

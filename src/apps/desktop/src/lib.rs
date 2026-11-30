@@ -683,6 +683,7 @@ backend_commands![
     get_statistics,
     test_ai_connection,
     test_ai_config_connection,
+    get_image_generation_providers,
     test_image_generation_service,
     list_ai_models_by_config,
     probe_magpie_gateway,

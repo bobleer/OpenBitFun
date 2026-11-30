@@ -531,12 +531,7 @@ pub struct ListAIModelsByConfigRequest {
 }
 
 #[derive(Debug, Deserialize)]
-pub struct TestImageGenerationServiceRequest {
-    /// Draft service, not necessarily saved yet.
-    pub service: openbitfun_core::service::config::types::ImageServiceConfig,
-    /// Optional subject override for the check prompt.
-    pub prompt: Option<String>,
-}
+pub struct ImageGenerationProvidersRequest {}
 
 #[derive(Debug, Deserialize)]
 pub struct UpdateAppStatusRequest {
@@ -1270,33 +1265,20 @@ pub async fn test_ai_config_connection(
     }
 }
 
-/// Runs one real generation against an image service draft so the settings page
-/// can confirm the dialect, credentials and endpoint actually work together.
+// @backend-command
+pub async fn get_image_generation_providers(
+    request: ImageGenerationProvidersRequest,
+) -> Result<Vec<&'static openbitfun_core::agentic::image_generation::ImageProviderPreset>, String> {
+    let ImageGenerationProvidersRequest {} = request;
+    Ok(openbitfun_core::agentic::image_generation::image_provider_presets())
+}
+
+/// Runs one real generation against an unsaved or saved service draft.
 // @backend-command
 pub async fn test_image_generation_service(
-    request: TestImageGenerationServiceRequest,
+    request: openbitfun_core::agentic::image_generation::TestImageGenerationServiceRequest,
 ) -> Result<openbitfun_core::agentic::image_generation::ImageServiceTestOutcome, String> {
-    const DEFAULT_PROMPT: &str =
-        "A cute minimalist mascot icon with a rounded-rectangle body, two small friendly oval eyes, and a short top antenna ending in a round joystick knob. Use a playful, harmonious color palette selected randomly for each generation, with no fixed colors. Centered composition, clean uncluttered background, polished product illustration.";
-
-    let prompt = request
-        .prompt
-        .as_deref()
-        .map(str::trim)
-        .filter(|prompt| !prompt.is_empty())
-        .unwrap_or(DEFAULT_PROMPT);
-    let dialect = request.service.dialect;
-    let service_id = request.service.id.clone();
-
-    let outcome =
-        openbitfun_core::agentic::image_generation::test_service(&request.service, prompt).await;
-
-    info!(
-        "Image generation service test completed: service={}, dialect={:?}, success={}, elapsed={}ms",
-        service_id, dialect, outcome.success, outcome.elapsed_ms
-    );
-
-    Ok(outcome)
+    Ok(openbitfun_core::agentic::image_generation::test_service_request(request).await)
 }
 
 // @backend-command

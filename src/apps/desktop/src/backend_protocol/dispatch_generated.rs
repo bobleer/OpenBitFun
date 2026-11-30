@@ -263,6 +263,7 @@ pub const NATIVE_COMMANDS: &[(&str, NativeCommandSupport)] = &[
     ("get_global_config_status", NativeCommandSupport::Native),
     ("get_global_skill_settings", NativeCommandSupport::Native),
     ("get_health_status", NativeCommandSupport::Native),
+    ("get_image_generation_providers", NativeCommandSupport::Native),
     ("get_instruction_source_catalog", NativeCommandSupport::Native),
     ("get_latest_insights", NativeCommandSupport::Native),
     ("get_local_models_dev_catalogs", NativeCommandSupport::Native),
@@ -1019,6 +1020,7 @@ pub(super) fn dispatch<'a>(
         "get_global_config_status" => command_get_global_config_status(host, args),
         "get_global_skill_settings" => command_get_global_skill_settings(host, args),
         "get_health_status" => command_get_health_status(host, args),
+        "get_image_generation_providers" => command_get_image_generation_providers(host, args),
         "get_instruction_source_catalog" => command_get_instruction_source_catalog(host, args),
         "get_latest_insights" => command_get_latest_insights(host, args),
         "get_local_models_dev_catalogs" => command_get_local_models_dev_catalogs(host, args),
@@ -3911,6 +3913,16 @@ fn command_get_health_status(host: &Arc<NativeHost>, args: Value) -> DispatchFut
     Box::pin(async move {
         let result = crate::get_health_status(
             host.command_state("get_health_status")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
+fn command_get_image_generation_providers(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::get_image_generation_providers(
+            arg(&args, "request", "get_image_generation_providers")?,
         ).await;
         CommandResponse(result).finish()
     })

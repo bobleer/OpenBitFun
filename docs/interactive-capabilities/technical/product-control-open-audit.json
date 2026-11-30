@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "generatedFrom": "src/shared/interactive-capabilities/catalog.json",
-  "catalogDigest": "db79a5349807241489dbe0f61e43221c7edd08ea096f32a50f32e5ffa1a4377c",
+  "catalogDigest": "44e884ff8b51af94a7bb2e95f759213a80fbea41bc877ccf941a719372fd0b13",
   "count": 162,
   "reasonCounts": {
     "externalAuth": 4,
@@ -1934,6 +1934,7 @@
       },
       "evidence": [
         "command:get_model_configs",
+        "command:get_image_generation_providers",
         "command:refresh_model_client"
       ]
     },

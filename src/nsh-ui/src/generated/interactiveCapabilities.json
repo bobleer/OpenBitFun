@@ -1,5 +1,5 @@
 {
-  "digest": "db79a5349807241489dbe0f61e43221c7edd08ea096f32a50f32e5ffa1a4377c",
+  "digest": "44e884ff8b51af94a7bb2e95f759213a80fbea41bc877ccf941a719372fd0b13",
   "capabilities": [
     {
       "id": "feature.home-search",
@@ -3609,12 +3609,12 @@
         "接入内置厂商、自定义兼容端点、多号订阅池与 Magpie 网关一键发现",
         "为主模型、快速模型、经济模型及视觉、生图、语音分配默认槽位",
         "按需配置智能模式路由（主模型 + 经济模型 + 路由分类模型）或多成员模型池",
-        "支持 OpenAI Images 与阿里云百炼（DashScope Native）两种独立图像生成服务",
+        "使用厂商预设或 OpenAI Images 兼容端点配置独立图像生成服务",
         "切换请求格式时实时预览派生 URL，并在“更多设置”中分别保存代理、首次响应超时与响应间隔超时（默认均 600 秒）",
         "Connect built-in providers, custom compatible endpoints, multi-account subscription pools, and Magpie gateways",
         "Assign Primary, Fast, and Economy defaults plus vision, image-generation, and speech slots",
         "Configure Smart Mode routing (Primary + Economy + router classifier) or multi-member model pools",
-        "Set up standalone image generation with OpenAI Images or DashScope Native dialects",
+        "Set up standalone image generation with provider presets or an OpenAI Images compatible endpoint",
         "Preview derived request URLs live per API format and save proxy, First response timeout, and Response idle timeout (600s default) under More settings",
         "添加内置或自定义供应商、探测 Magpie 网关与配置独立生图服务",
         "Add built-in or custom providers, probe Magpie gateways, and set up standalone image services",

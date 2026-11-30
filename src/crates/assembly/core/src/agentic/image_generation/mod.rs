@@ -13,7 +13,10 @@ use crate::service::config::types::{
 use crate::util::errors::{OpenBitFunError, OpenBitFunResult};
 use openbitfun_ai_adapters::client::image_generation::{
     generate, GeneratedImage, ImageGenerationError, ImageGenerationErrorKind,
-    ImageGenerationRequest, ImageGenerationTarget,
+    ImageGenerationRequest, ImageGenerationTarget, ImageProviderTarget,
+};
+pub use openbitfun_ai_adapters::client::image_generation::{
+    image_provider_presets, ImageProviderPreset,
 };
 use openbitfun_core_types::{AIConfig, ImageDialect, ProxyConfig};
 use std::collections::HashMap;
@@ -69,6 +72,11 @@ fn no_service_error() -> OpenBitFunError {
 pub async fn resolve_credentials(
     service: &ImageServiceConfig,
 ) -> OpenBitFunResult<ImageServiceCredentials> {
+    if service.provider.is_some() && !matches!(service.auth, AuthConfig::ApiKey) {
+        return Err(OpenBitFunError::tool(
+            "Named image providers require their own credentials",
+        ));
+    }
     if matches!(service.auth, AuthConfig::SubscriptionPool { .. }) {
         return Err(OpenBitFunError::tool(
             "Image generation does not support subscription account pools; select a single account",
@@ -269,6 +277,16 @@ pub fn target_for_credentials<'a>(
         custom_headers: credentials.custom_headers.as_ref(),
         custom_headers_mode: credentials.custom_headers_mode.as_deref(),
         skip_ssl_verify: service.skip_ssl_verify,
+        num_inference_steps: service.params.num_inference_steps,
+        guidance_scale: service.params.guidance_scale,
+        provider: service
+            .provider
+            .as_ref()
+            .map(|provider| ImageProviderTarget {
+                id: &provider.id,
+                endpoint: provider.endpoint.as_deref(),
+                client_id: provider.client_id.as_deref(),
+            }),
         proxy,
     }
 }
@@ -290,7 +308,29 @@ pub fn request_with_defaults(service: &ImageServiceConfig, prompt: &str) -> Imag
         watermark: params.watermark,
         prompt_extend: params.prompt_extend,
         seed: params.seed,
+        aspect_ratio: params.aspect_ratio.clone(),
+        resolution: params.resolution.clone(),
     }
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct TestImageGenerationServiceRequest {
+    pub service: ImageServiceConfig,
+    pub prompt: Option<String>,
+}
+
+pub async fn test_service_request(
+    request: TestImageGenerationServiceRequest,
+) -> ImageServiceTestOutcome {
+    const DEFAULT_PROMPT: &str =
+        "A cute minimalist mascot icon with a rounded-rectangle body, two small friendly oval eyes, and a short top antenna ending in a round joystick knob. Use a playful, harmonious color palette selected randomly for each generation, with no fixed colors. Centered composition, clean uncluttered background, polished product illustration.";
+    let prompt = request
+        .prompt
+        .as_deref()
+        .map(str::trim)
+        .filter(|prompt| !prompt.is_empty())
+        .unwrap_or(DEFAULT_PROMPT);
+    test_service(&request.service, prompt).await
 }
 
 /// Outcome of one settings-page connectivity check.
