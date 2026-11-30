@@ -35,7 +35,7 @@ import {
 import { Icon, type IconName } from "./icons";
 import { MOTION_DURATION, paintTransition, pressTransition, tactileActiveStyle } from "./motion";
 import { DropdownMenu, type DropdownMenuItem } from "./overlays";
-import { EmptyStateCard, IconButton, focusRingStyle } from "./primitives";
+import { EmptyStateCard, IconButton, SettingsTextSelectionContext, focusRingStyle } from "./primitives";
 import { encodeQr, type QrMatrix } from "./qr";
 
 /** The studio content column (design spec: 720). */
@@ -313,6 +313,7 @@ function insetRowLabelLineHeight(): number {
 
 /** One row of an inset grouped list: min height 44, 0x16 padding, inset hairline. */
 export function InsetRow(props: InsetRowProps) {
+  const selectable = SettingsTextSelectionContext();
   const pressable = () => Boolean(props.onPress) && !props.disabled;
   const labelLineMinHeight = () =>
     props.labelTrailing
@@ -392,7 +393,8 @@ export function InsetRow(props: InsetRowProps) {
             {props.leading}
           </View>
         </If>
-        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <View selectable={selectable && !props.onPress && Boolean(props.detail || props.below)}
+          style={{ flex: 1, minWidth: 0, gap: 2 }}>
           <If
             when={Boolean(props.labelTrailing)}
             else={<Text style={labelTextStyle()}>{props.label}</Text>}
