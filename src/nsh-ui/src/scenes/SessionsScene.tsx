@@ -1936,11 +1936,7 @@ function ConversationHeader(props: { paneToRight: () => boolean }) {
           onPressOutside={closeThreadMenu}
           onCancel={closeThreadMenu}
         >
-          <ThreadActionsSurface
-            placement={threadMenuPlacement()}
-            splitOpen={splitPaneOpen()}
-            onToggleSplit={compactLayout() ? undefined : toggleSplit}
-          />
+          <ThreadActionsSurface placement={threadMenuPlacement()} />
         </Overlay>
       </If>
 
@@ -2020,11 +2016,7 @@ function ThreadMenuDivider() {
   return <PopoverSeparator />;
 }
 
-function ThreadActionsSurface(props: {
-  placement: Placement;
-  onToggleSplit?: () => void;
-  splitOpen?: boolean;
-}) {
+function ThreadActionsSurface(props: { placement: Placement }) {
   const motion = usePopoverMotion(() => props.placement, "end", closeThreadMenu);
   const confirmingDelete = signal(false);
   return (
@@ -2054,17 +2046,6 @@ function ThreadActionsSurface(props: {
                 renaming.set(true);
               }}
             />
-            <If when={Boolean(props.onToggleSplit)}>
-              <ThreadMenuAction
-                icon="columns"
-                label={props.splitOpen ? tr("sessions.splitClose") : tr("sessions.splitOpen")}
-                accessibilityLabel={props.splitOpen ? "session-split-close" : "session-split-open"}
-                onPress={() => {
-                  closeThreadMenu();
-                  props.onToggleSplit?.();
-                }}
-              />
-            </If>
             <ThreadMenuAction
               icon={isArchived(session()) ? "undo" : "layers"}
               label={isArchived(session()) ? tr("sessions.restore") : tr("sessions.archive")}
@@ -10232,13 +10213,6 @@ function SecondaryHeader() {
         onSelect: () => swapSplitPanes(),
       });
     }
-    items.push({
-      id: "secondary-close-split",
-      label: tr("sessions.splitClose"),
-      icon: "close",
-      accessibilityLabel: "secondary-close-split",
-      onSelect: () => closeSplitPane(1),
-    });
     if (id) {
       const target = {
         sessionId: id,
@@ -10282,29 +10256,31 @@ function SecondaryHeader() {
       statusLabelPrefix="secondary-session-status-"
       actions={
         <>
-          <View ref={el => menuAnchor.set(el)} style={{ flexShrink: 0 }}>
-            <IconButton
-              icon="more"
-              size="sm"
-              active={menuOpen()}
-              accessibilityLabel="secondary-thread-actions-trigger"
-              tooltip={tr("nav.threadActions")}
-              onPress={() => {
-                focusPane(1);
-                menuOpen.update(v => !v);
-              }}
-            />
-            <If when={menuOpen()}>
-              <DropdownMenu
-                open={true}
-                anchor={menuAnchor()}
-                align="end"
-                minWidth={210}
-                items={menuItems()}
-                onClose={() => menuOpen.set(false)}
+          <If when={menuItems().length > 0}>
+            <View ref={el => menuAnchor.set(el)} style={{ flexShrink: 0 }}>
+              <IconButton
+                icon="more"
+                size="sm"
+                active={menuOpen()}
+                accessibilityLabel="secondary-thread-actions-trigger"
+                tooltip={tr("nav.threadActions")}
+                onPress={() => {
+                  focusPane(1);
+                  menuOpen.update(v => !v);
+                }}
               />
-            </If>
-          </View>
+              <If when={menuOpen()}>
+                <DropdownMenu
+                  open={true}
+                  anchor={menuAnchor()}
+                  align="end"
+                  minWidth={210}
+                  items={menuItems()}
+                  onClose={() => menuOpen.set(false)}
+                />
+              </If>
+            </View>
+          </If>
           <IconButton
             icon="close"
             size="sm"

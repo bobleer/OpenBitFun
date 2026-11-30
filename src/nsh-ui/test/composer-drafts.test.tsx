@@ -11,8 +11,7 @@ test("composer drafts move with text and attachments through swap, close and reo
   await app.paste("composer", { uris: ["file:///tmp/first.png", "file:///tmp/first.txt"] });
   await app.waitFor("file-attachment-first.txt");
   await app.waitFor("attachment-preview-attachment-drop-1");
-  await app.press("thread-actions-trigger");
-  await app.press("session-split-open");
+  await app.press("id:session-split-toggle");
   await app.waitFor("secondary-composer");
   expect(composerValue(app, "secondary-composer")).toBe("");
   await app.type("secondary-composer", "Second session draft");
@@ -28,8 +27,7 @@ test("composer drafts move with text and attachments through swap, close and reo
   await app.waitFor("secondary-attachment-preview-attachment-drop-1");
   expect(app.shows("secondary-file-attachment-second.txt")).toBe(false);
 
-  await app.press("thread-actions-trigger");
-  await app.press("session-split-close");
+  await app.press("id:session-split-toggle");
   expect(app.shows("secondary-composer")).toBe(false);
   await openSession(app, "NSH skeleton");
   expect(composerValue(app)).toBe("First session draft");
@@ -106,8 +104,7 @@ test("a delayed long paste stays with its fleet device and workspace when split 
   const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, platform: "web", host: { handlers: host.handlers } });
   await app.press("label:Entry session");
   await app.type("composer", "Entry draft");
-  await app.press("thread-actions-trigger");
-  await app.press("session-split-open");
+  await app.press("id:session-split-toggle");
   await app.waitFor("id:secondary-session-pane");
   await app.press("label:Owner session");
   await app.type("secondary-composer", "Owner draft");

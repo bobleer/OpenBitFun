@@ -319,8 +319,7 @@ test("a side question launched from the split keeps that parent across follow-up
   await openSession(app, "NSH skeleton");
   await app.waitFor("Port the session list.");
   await app.type("composer", "Primary draft");
-  await app.press("thread-actions-trigger");
-  await app.press("session-split-open");
+  await app.press("id:session-split-toggle");
   await app.waitFor("Port the terminal.");
   await app.type("secondary-composer", "/btw Inspect the terminal");
   await app.submit("secondary-composer");
@@ -355,8 +354,7 @@ test("an MCP prompt form fills the composer it was opened from", async () => {
   await openSession(app, "NSH skeleton");
   await app.waitFor("Port the session list.");
   await app.type("composer", "Main draft");
-  await app.press("thread-actions-trigger");
-  await app.press("session-split-open");
+  await app.press("id:session-split-toggle");
   await app.waitFor("Port the terminal.");
   await app.type("secondary-composer", "/explain");
   await app.press("secondary-mcp-prompt-fs-server-explain");

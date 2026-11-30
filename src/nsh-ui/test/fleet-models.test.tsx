@@ -230,8 +230,7 @@ test("model search combines device and model terms, filters providers and select
 test("the split composer searches the catalog relative to its own device", async () => {
   const { app, host } = await openFleet(CATALOG);
   await openSession(app, "Fix flaky test");
-  await app.press("thread-actions-trigger");
-  await app.press("session-split-open");
+  await app.press("id:session-split-toggle");
   await openSession(app, "Build release");
   if (!app.shows("secondary-bot-capsule-trigger")) await app.press("secondary-composer-plus");
   await app.press("secondary-bot-capsule-trigger");
@@ -454,8 +453,7 @@ test("split-pane new session routes create_session to its workspace device and r
   await app.waitFor("nav-library");
 
   await openSession(app, "Fix flaky test");
-  await app.press("thread-actions-trigger");
-  await app.press("session-split-open");
+  await app.press("id:session-split-toggle");
   await openSession(app, "Build release");
   await app.waitFor("secondary-composer-plus");
 

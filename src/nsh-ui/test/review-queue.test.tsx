@@ -103,8 +103,7 @@ test("a queue in the split pane controls only the split session", async () => {
   const { backend, changes } = fixture([]);
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
   await openSession(app, "NSH skeleton");
-  await app.press("thread-actions-trigger");
-  await app.press("session-split-open");
+  await app.press("id:session-split-toggle");
   await app.waitFor("Port the terminal.");
   const sessionId = "session-2";
   const turnId = "split-review-turn";

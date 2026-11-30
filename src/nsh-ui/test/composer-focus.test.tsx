@@ -45,8 +45,7 @@ test("switching sessions isolates undo and closing a split releases the editor k
   await openSession(app, "NSH skeleton");
   expect(composerValue(app)).toBe("private draft");
 
-  await app.press("thread-actions-trigger");
-  await app.press("session-split-open");
+  await app.press("id:session-split-toggle");
   await app.type("secondary-composer", "/probe");
   await app.waitFor("secondary-slash-skill-probe");
   await app.keyboard.press("enter");

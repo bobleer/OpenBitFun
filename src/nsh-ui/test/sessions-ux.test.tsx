@@ -264,10 +264,10 @@ test("conversation sub-header search, copy transcript, thread actions overlay, d
   expect(copied).toContain("Port the session list.");
   expect(copied).toContain("Ready to fork.");
 
-  // Simplified thread actions overlay omits retired "Open tabs" / "+ New session" clutter,
-  // offers "Split view", and duplicates the session without a redundant Fork action.
+  // The header owns the split toggle. The thread menu keeps Duplicate as its copy action.
   await app.press("thread-actions-trigger");
-  await app.waitFor("Split view");
+  await app.waitFor("Duplicate");
+  expect(app.texts()).not.toContain("Split view");
   expect(app.texts()).not.toContain("Open tabs");
   expect(app.texts()).not.toContain("Fork");
   expect(app.texts().filter(text => text === "×")).toHaveLength(0);
@@ -410,8 +410,7 @@ test("AskUser question drafts stay on their source device across a split and swa
   });
   const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, platform: "web", host: { handlers: host.handlers } });
   await app.press("id:sidebar-session-s-a1");
-  await app.press("thread-actions-trigger");
-  await app.press("session-split-open");
+  await app.press("id:session-split-toggle");
   await app.waitFor("id:secondary-session-pane");
   await app.press("id:sidebar-session-s-b1");
   const prompt = (deviceId: string, sessionId: string, name: string) => JSON.stringify({

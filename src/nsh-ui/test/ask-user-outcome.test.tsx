@@ -133,8 +133,7 @@ test("a timed-out split question retains its draft on failure and sends from the
   await app.press(`${primary} >> label:explore-group-explore:tool:shared-question`);
   await app.waitFor(`${primary} >> id:question-result-shared-question`);
   await app.type("composer", "Entry composer draft");
-  await app.press("thread-actions-trigger");
-  await app.press("session-split-open");
+  await app.press("id:session-split-toggle");
   await app.waitFor(secondary);
   await app.press("id:sidebar-session-s-b1");
   await app.waitFor(`${secondary} >> id:question-result-shared-question`);

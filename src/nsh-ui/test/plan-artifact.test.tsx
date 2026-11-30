@@ -105,8 +105,7 @@ test("a split pane builds its own plan without moving the primary session or sen
   await openSession(app, "NSH skeleton");
   await app.waitFor("Port the session list.");
   await app.type("composer", "Keep this primary draft");
-  await app.press("thread-actions-trigger");
-  await app.press("session-split-open");
+  await app.press("id:session-split-toggle");
   await app.waitFor("id:secondary-session-pane");
   await app.press("id:secondary-session-pane >> label:explore-group-explore:tool:plan-call");
   await app.waitFor("Verify the rollout notes");
