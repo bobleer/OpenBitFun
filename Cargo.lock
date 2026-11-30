@@ -6782,17 +6782,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "openbitfun-windows-installer"
-version = "2.0.0"
-dependencies = [
- "serde",
- "serde_json",
- "tempfile",
- "windows 0.61.3",
- "zip 4.6.1",
-]
-
-[[package]]
 name = "openbitfun-zcode-adapter"
 version = "2.0.0"
 dependencies = [
