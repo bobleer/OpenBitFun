@@ -125,6 +125,36 @@ function workspaceIcon(workspace: TreeWorkspace, open: boolean): IconName {
   return workspaceGlyphIcon(workspace.iconGlyph, defaultWorkspaceIcon(workspace, open));
 }
 
+// The folder is the 16 px reference. Give narrow or open glyphs more room
+// and the full, square server less, inside the same centered TreeRow slot.
+const workspaceGlyphSizes: Partial<Record<IconName, number>> = {
+  bot: 18,
+  code: 18,
+  bulb: 18,
+  search: 18,
+  flame: 18,
+  hash: 18,
+  play: 18,
+  sun: 18,
+  waveform: 18,
+  "bar-chart": 18,
+  smartphone: 17,
+  star: 17,
+  activity: 17,
+  server: 15,
+};
+
+function WorkspaceRowIcon(props: { name: IconName; workspaceId: string }) {
+  return (
+    <Icon
+      testID={`sidebar-workspace-icon-${props.workspaceId}-${props.name}`}
+      name={props.name}
+      size={workspaceGlyphSizes[props.name] ?? space.lg}
+      color={palette().chromeTextMuted}
+    />
+  );
+}
+
 // ── Building blocks ──────────────────────────────────────────────────────────
 
 /** A chrome row: 30 high (a touch target on a phone), radius 8, hover and selection tints, keyboard focus ring. */
@@ -385,11 +415,9 @@ function WorkspaceBranch(props: { node: DeviceTreeNode; workspace: TreeWorkspace
           <If
             when={hovered()}
             else={
-              <Icon
-                testID={`sidebar-workspace-icon-${props.workspace.workspaceId}-${workspaceIcon(props.workspace, open())}`}
+              <WorkspaceRowIcon
+                workspaceId={props.workspace.workspaceId}
                 name={workspaceIcon(props.workspace, open())}
-                size={16}
-                color={palette().chromeTextMuted}
               />
             }
           >
@@ -765,10 +793,9 @@ function RecentlyClosed(props: { node: DeviceTreeNode; indent: number }) {
                   onHover={value => hovered.set(value)}
                   onPress={() => void openRecentWorkspace(record())}
                   leading={
-                    <Icon
+                    <WorkspaceRowIcon
+                      workspaceId={record().id}
                       name={workspaceGlyphIcon(record().iconGlyph, defaultWorkspaceIcon(record(), false))}
-                      size={14}
-                      color={palette().chromeTextMuted}
                     />
                   }
                   trailing={
