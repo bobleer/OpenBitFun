@@ -107,6 +107,10 @@ pub struct ProductControlRequest {
     pub source: ProductControlSource,
 }
 
+/// A committed setting changed on the emitting runtime. Controllers re-read
+/// their projections from that runtime. Only the local presenter handles ACKs.
+pub const PRODUCT_CONTROL_APPLIED_EVENT: &str = "agentic://openbitfun-control-applied";
+
 pub type ProductControlFuture<'a> =
     Pin<Box<dyn Future<Output = Result<Value, String>> + Send + 'a>>;
 

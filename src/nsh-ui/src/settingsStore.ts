@@ -1322,10 +1322,20 @@ function readNestedPath(rootDoc: unknown, segments: readonly string[]): unknown 
 /** Deduplicates concurrent `loadSettingsValues` calls targeting the same device. */
 const settingsLoadInFlight = new Map<string, Promise<void>>();
 
-export function loadSettingsValues(): Promise<void> {
+export function refreshLoadedSettingsValues(): Promise<void> {
+  if (!settingsLoaded() && !settingsLoadInFlight.has(currentDeviceScopeKey())) return Promise.resolve();
+  return loadSettingsValues(true);
+}
+
+export function loadSettingsValues(afterCommit = false): Promise<void> {
   const deviceKey = currentDeviceScopeKey();
   const existing = settingsLoadInFlight.get(deviceKey);
-  if (existing) return existing;
+  if (existing) {
+    if (!afterCommit) return existing;
+    return existing.then(() => {
+      if (currentDeviceScopeKey() === deviceKey) return loadSettingsValues();
+    });
+  }
 
   const flight = runLoadSettingsValues(deviceKey).finally(() => {
     if (settingsLoadInFlight.get(deviceKey) === flight) {
@@ -1590,6 +1600,7 @@ export type GeneralControlOption = "launch-at-login" | "prevent-sleep" | "auto-u
 export const generalControlValues = signal<Record<string, unknown> | false | null>(null);
 export const generalControlSaving = signal<GeneralControlOption | null>(null);
 let generalControlLoading = false;
+let generalControlTicket = 0;
 
 export function generalControlValue(option: GeneralControlOption): boolean | undefined {
   const values = generalControlValues();
@@ -1598,22 +1609,30 @@ export function generalControlValue(option: GeneralControlOption): boolean | und
   return typeof value === "boolean" ? value : undefined;
 }
 
+export function refreshLoadedGeneralControl(): Promise<void> {
+  return generalControlLoading || generalControlValues() !== null ? loadGeneralControl(true) : Promise.resolve();
+}
+
 export async function loadGeneralControl(force = false): Promise<void> {
-  if (generalControlLoading || (!force && generalControlValues() !== null)) return;
+  if (!force && (generalControlLoading || generalControlValues() !== null)) return;
+  const device = currentDeviceScopeKey();
+  const ticket = ++generalControlTicket;
+  const current = () => device === currentDeviceScopeKey() && ticket === generalControlTicket;
   generalControlLoading = true;
   try {
     const result = await invokeCommand<{ currentOptionValues?: Record<string, unknown> }>("product_control_invoke", {
       action: "get",
       capabilityId: "setting.application.general",
     });
+    if (!current()) return;
     const values = result?.currentOptionValues;
     generalControlValues.set(values && typeof values === "object" ? values : false);
   } catch {
     // An older host, a peer without the command, or the dev fixtures: the page
     // falls back to the config leaves and says what it cannot set.
-    generalControlValues.set(false);
+    if (current()) generalControlValues.set(false);
   } finally {
-    generalControlLoading = false;
+    if (ticket === generalControlTicket) generalControlLoading = false;
   }
 }
 

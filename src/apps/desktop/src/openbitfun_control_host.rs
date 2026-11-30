@@ -39,7 +39,9 @@ use crate::api::commands::{
 };
 
 const OPENBITFUN_CONTROL_REQUEST_EVENT: &str = "agentic://openbitfun-control-request";
-const OPENBITFUN_CONTROL_APPLIED_EVENT: &str = "agentic://openbitfun-control-applied";
+use openbitfun_product_domains::product_control::{
+    ProductCapabilityKind, PRODUCT_CONTROL_APPLIED_EVENT,
+};
 const OPENBITFUN_CONTROL_EFFECT_EVENT: &str = "agentic://openbitfun-control-effect";
 const OPENBITFUN_CONTROL_RESPONSE_TIMEOUT: Duration = Duration::from_secs(120);
 const OPENBITFUN_CONTROL_EFFECT_TIMEOUT: Duration = Duration::from_secs(20);
@@ -257,14 +259,8 @@ async fn emit_applied(
     changed_paths: &[&str],
     value: Option<&Value>,
 ) -> Value {
-    if !SURFACE_READY.load(Ordering::Acquire) {
-        return json!({
-            "status": "notAttached",
-            "reason": "The persistent product state changed before a presentation surface attached",
-        });
-    }
     match emit_global_event(BackendEvent::Custom {
-        event_name: OPENBITFUN_CONTROL_APPLIED_EVENT.to_string(),
+        event_name: PRODUCT_CONTROL_APPLIED_EVENT.to_string(),
         payload: json!({
             "capabilityId": capability_id,
             "operationId": operation_id,
@@ -431,7 +427,7 @@ async fn configure_option_transaction(
     let state = app.state::<AppState>();
     let previous_value = current_option_value(app, &state, option).await?;
 
-    let (changed_path, effective_value, notify_settings) = if let Some(applied) =
+    let (changed_path, effective_value) = if let Some(applied) =
         configure_config_backed_option(&state.config_service, option, value).await?
     {
         if let Err(error) = apply_backend_config_effects(
@@ -452,7 +448,7 @@ async fn configure_option_transaction(
             )
             .await);
         }
-        (applied.changed_path, applied.effective_value, true)
+        (applied.changed_path, applied.effective_value)
     } else if let ProductCapabilityOptionHandler::Provider {
         provider_id,
         option_id,
@@ -486,11 +482,10 @@ async fn configure_option_transaction(
                 .await);
             }
         };
-        (provider.changed_path().to_string(), effective_value, false)
+        (provider.changed_path().to_string(), effective_value)
     } else {
         return Err("Product-control option has no executable handler".to_string());
     };
-    if notify_settings {}
 
     let presentation_sync = if option_requires_presentation_commit(option) {
         match synchronize_required_effect(
@@ -502,7 +497,17 @@ async fn configure_option_transaction(
         )
         .await
         {
-            Ok(result) => result,
+            Ok(result) => {
+                emit_applied(
+                    capability_id,
+                    None,
+                    Some(option_id),
+                    &[&changed_path],
+                    Some(&effective_value),
+                )
+                .await;
+                result
+            }
             Err(effect_error) => {
                 return Err(failed_option_transaction(
                     app,
@@ -1264,6 +1269,16 @@ async fn execute_desktop(
         },
     }?;
     if let Some(object) = result.as_object_mut() {
+        if capability.kind == ProductCapabilityKind::Setting
+            && operation.risk != ProductControlRisk::Read
+            && matches!(&operation.handler, ProductCapabilityOperationHandler::Provider { provider_id, .. }
+                if openbitfun_product_domains::product_capability_ops::is_capability_op_provider(provider_id))
+        {
+            object.insert(
+                "presentationSync".into(),
+                emit_applied(capability_id, Some(operation_id), None, &[], None).await,
+            );
+        }
         object.insert(
             "catalogDigest".to_string(),
             Value::String(

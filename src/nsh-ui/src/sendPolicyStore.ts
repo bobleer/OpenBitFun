@@ -10,7 +10,7 @@
 
 import { signal } from "nsh";
 import { getConfig, setConfig } from "./api";
-import { runStep } from "./state";
+import { deviceContext, runStep } from "./state";
 
 export type MidTurnSendPolicy = "immediate" | "queue";
 
@@ -29,6 +29,7 @@ export const midTurnSendPolicy = signal<MidTurnSendPolicy>("queue");
 export const sendPolicyNotice = signal("");
 
 let requested = false;
+let readTicket = 0;
 
 /** Reads the policy once; repeated calls are free. */
 export function ensureSendPolicy(): void {
@@ -39,13 +40,17 @@ export function ensureSendPolicy(): void {
 
 export async function loadSendPolicy(): Promise<void> {
   requested = true;
+  const device = deviceContext();
+  const ticket = ++readTicket;
+  const current = () => ticket === readTicket && device === deviceContext();
   await runStep(async () => {
     try {
       const stored = await getConfig(CONFIG_PATH, true);
+      if (!current()) return;
       midTurnSendPolicy.set(stored === "immediate" ? "immediate" : "queue");
     } catch {
       // A host that does not store the field applies its own default.
-      midTurnSendPolicy.set("queue");
+      if (current()) midTurnSendPolicy.set("queue");
     }
   });
 }

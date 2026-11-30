@@ -19,13 +19,25 @@
 // the live UI and acknowledged; non-transactional changes
 // (`openbitfun-control-applied`) re-read the settings values.
 
-import { invokeCommand, listenEvent, windowShellId } from "./bridge";
-import { syncLocaleFromHost } from "./i18n";
+import { entryDeviceId, fleetDeviceContext, invokeCommand, listenEvent, windowShellId } from "./bridge";
+import { loadAppLocale, syncLocaleFromHost } from "./i18n";
 import { servedBackendParams } from "./servedBackend";
-import { loadSettingsValues, type SettingsPageId } from "./settingsStore";
+import { refreshLoadedGeneralControl, loadSettingsValues, refreshLoadedSettingsValues, type SettingsPageId } from "./settingsStore";
+import { loadDefaultModels } from "./modelSettingsStore";
+import { loadModels } from "./modelStore";
+import { loadTaskModels } from "./taskModelStore";
+import { loadPools } from "./poolStore";
+import { loadWebSearch } from "./webSearchStore";
+import { loadPermissions } from "./permissionPolicyStore";
+import { loadPromptSuggestionSetting } from "./promptSuggestionStore";
+import { loadSendPolicy } from "./sendPolicyStore";
+import { loadTerminalPreferences } from "./terminalStore";
+import { refreshLoadedMcpConfig } from "./mcpStore";
+import { loadAcpClients } from "./acpStore";
+import { loadRuntimeLogging } from "./diagnosticsStore";
 import { navigateScene, type SceneId } from "./state";
 import { APPEARANCE_PRESETS, selectAppearancePreset, type AppearanceId } from "./theme";
-import { applyLocalAppearance } from "./themeStore";
+import { applyLocalAppearance, syncAppearanceFromHost } from "./themeStore";
 import { controllerPort } from "./controller/controllerPort";
 
 const REQUEST_EVENT = "agentic://openbitfun-control-request";
@@ -313,30 +325,86 @@ export async function applyControlEffect(effect: ControlEffect): Promise<void> {
 
 let installed: (() => void) | null = null;
 
+interface AppliedSetting {
+  capabilityId?: string;
+  operationId?: string;
+  optionId?: string;
+}
+
+async function refreshAppliedSetting(change: AppliedSetting, origin: string): Promise<void> {
+  // Appearance follows the entry host even when the settings page is scoped to a peer.
+  if (change.capabilityId === "setting.application.appearance" && (!origin || origin === entryDeviceId())) {
+    if (change.optionId === "theme") await syncAppearanceFromHost();
+    if (change.optionId === "language") await loadAppLocale({ forceHost: true });
+  }
+  if (origin && origin !== fleetDeviceContext()) return;
+  const reads = [refreshLoadedSettingsValues()];
+  switch (change.capabilityId) {
+    case "setting.ai.models":
+      if (change.operationId === "set-default-models") reads.push(loadDefaultModels(), loadModels());
+      if (change.operationId === "set-task-model") reads.push(loadTaskModels());
+      if (change.operationId === "save-model-pool" || change.operationId === "delete-model-pool") reads.push(loadPools());
+      break;
+    case "setting.ai.permissions":
+      reads.push(loadPermissions());
+      break;
+    case "setting.application.general":
+      reads.push(refreshLoadedGeneralControl());
+      break;
+    case "setting.application.input":
+      if (change.optionId === "send-during-turn") reads.push(loadSendPolicy());
+      break;
+    case "setting.application.terminal":
+      reads.push(loadTerminalPreferences(true));
+      break;
+    case "setting.workspace.session":
+      if (change.optionId === "prompt-suggestion") reads.push(loadPromptSuggestionSetting());
+      break;
+    case "setting.tools.execution":
+      if (change.optionId === "show-permission-mode-control") reads.push(loadPermissions());
+      break;
+    case "setting.tools.web-search":
+      reads.push(loadWebSearch());
+      break;
+    case "setting.tools.mcp":
+      refreshLoadedMcpConfig();
+      break;
+    case "setting.tools.acp":
+      reads.push(loadAcpClients());
+      break;
+    case "setting.data.diagnostics":
+      reads.push(loadRuntimeLogging());
+      break;
+  }
+  await Promise.all(reads);
+}
+
 /**
  * Declares this surface the presenter and follows the three control events.
- * Returns the stopper; a served page (phone, browser) installs nothing.
+ * Controllers observe committed settings. Only the local window presents and acknowledges requests.
  */
 export function installControlPresenter(actions: ControlPresenterActions): () => void {
   if (installed) return installed;
   // Only the host's own window presents control requests: a browser served by
   // the host, or a phone or browser driving a device as a controller, is not it.
-  if (servedBackendParams() !== null || controllerPort() !== null) return () => {};
-  const stops = [
-    listenEvent<ControlRequest>(REQUEST_EVENT, request => void handleControlRequest(request, actions)),
-    listenEvent<ControlEffect>(EFFECT_EVENT, effect => void applyControlEffect(effect)),
-    listenEvent<unknown>(APPLIED_EVENT, () => {
-      void loadSettingsValues().catch(() => undefined);
-    }),
-  ];
-  // No `creationApiVersion`: this UI does not run the creation bridge, and the
-  // host reads its absence as "no creation support" instead of waiting on it.
-  void invokeCommand("mark_openbitfun_control_surface_ready", {}).catch(error => {
-    console.warn(`The host did not accept this window as the presentation surface: ${errorText(error)}`);
-  });
+  const presenter = servedBackendParams() === null && controllerPort() === null;
+  const stops = [listenEvent<AppliedSetting>(APPLIED_EVENT, (change, meta) => {
+    void refreshAppliedSetting(change ?? {}, meta.origin).catch(error => console.warn(`Failed to refresh applied settings: ${errorText(error)}`));
+  })];
+  if (presenter) {
+    stops.push(listenEvent<ControlRequest>(REQUEST_EVENT, (request, meta) => {
+      if (!meta.origin || meta.origin === entryDeviceId()) void handleControlRequest(request, actions);
+    }), listenEvent<ControlEffect>(EFFECT_EVENT, (effect, meta) => {
+      if (!meta.origin || meta.origin === entryDeviceId()) void applyControlEffect(effect);
+    }));
+    // Omit creationApiVersion because this window does not run the creation bridge.
+    void invokeCommand("mark_openbitfun_control_surface_ready", {}).catch(error => {
+      console.warn(`The host did not accept this window as the presentation surface: ${errorText(error)}`);
+    });
+  }
   installed = () => {
     for (const stop of stops) stop();
-    void invokeCommand("mark_openbitfun_control_surface_unready").catch(() => undefined);
+    if (presenter) void invokeCommand("mark_openbitfun_control_surface_unready").catch(() => undefined);
     installed = null;
   };
   return installed;

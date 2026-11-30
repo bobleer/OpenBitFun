@@ -24,6 +24,7 @@ export const promptSuggestions = signal<Record<string, PromptSuggestionEntry>>({
 export const promptSuggestionsEnabled = signal<boolean>(true);
 
 let configHydrated = false;
+let configRead = 0;
 
 function suggestionKey(sessionId: string, deviceId?: string): string {
   const scope = deviceId ?? deviceContext();
@@ -33,16 +34,21 @@ function suggestionKey(sessionId: string, deviceId?: string): string {
 /** Reads `app.ai_experience.enable_prompt_suggestion` once on startup so disabled hosts hide suggestions immediately. */
 export function ensurePromptSuggestionSettingLoaded(): void {
   if (configHydrated) return;
+  void loadPromptSuggestionSetting();
+}
+
+export async function loadPromptSuggestionSetting(): Promise<void> {
   configHydrated = true;
-  void getConfig(PROMPT_SUGGESTION_CONFIG_PATH, true)
-    .then(raw => {
-      if (typeof raw === "boolean") {
-        setPromptSuggestionsEnabled(raw);
-      }
-    })
-    .catch(() => {
-      // Hosts without this config path default to enabled, matching Rust `.unwrap_or(true)`.
-    });
+  const device = deviceContext();
+  const ticket = ++configRead;
+  try {
+    const value = await getConfig(PROMPT_SUGGESTION_CONFIG_PATH, true);
+    if (ticket === configRead && device === deviceContext() && typeof value === "boolean") {
+      setPromptSuggestionsEnabled(value);
+    }
+  } catch {
+    // Older hosts can omit this preference.
+  }
 }
 
 /** Updates enablement live (e.g. when Settings toggles `app.ai_experience.enable_prompt_suggestion`). */

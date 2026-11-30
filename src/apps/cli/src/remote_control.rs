@@ -258,6 +258,22 @@ fn targets_remote_device(target: Option<&str>) -> bool {
         })
 }
 
+pub(crate) fn notify_setting_applied(request: &ProductControlRequest, outcome: &mut Value) {
+    // Re-read on the executing device. Operation arguments and results can carry
+    // private configuration, so never copy them to the controller event stream.
+    let published = crate::obp_host::publish_event(
+        openbitfun_product_domains::product_control::PRODUCT_CONTROL_APPLIED_EVENT,
+        &json!({
+            "capabilityId": request.capability_id,
+            "optionId": request.option_id,
+            "operationId": request.operation_id,
+            "changedPaths": outcome.get("changedPaths").and_then(Value::as_array).cloned().unwrap_or_default(),
+        }),
+    );
+    outcome["presentationSync"] =
+        json!({ "status": if published { "notified" } else { "notAttached" } });
+}
+
 impl ProductControlPort for CliProductControlPort {
     fn invoke<'a>(&'a self, request: ProductControlRequest) -> ProductControlFuture<'a> {
         Box::pin(async move {
@@ -406,10 +422,12 @@ impl ProductControlPort for CliProductControlPort {
                     Ok(result)
                 }
                 ProductControlAction::Configure => {
-                    global_shared_product_control_executor()
+                    let mut outcome = global_shared_product_control_executor()
                         .await?
                         .configure(&request)
-                        .await
+                        .await?;
+                    notify_setting_applied(&request, &mut outcome);
+                    Ok(outcome)
                 }
                 ProductControlAction::Open => Err(
                     "product_control_presentation_unavailable: CLI has no presentation surface"
@@ -481,11 +499,16 @@ impl ProductControlPort for CliProductControlPort {
                         crate::peer_host::ensure_peer_host_ready(runtime.as_ref())
                             .await
                             .map_err(|error| format!("CLI host state is unavailable: {error:#}"))?;
-                        return openbitfun_core::service::product_control_providers::execute_capability_op(
+                        let notify = capability.kind == openbitfun_product_domains::product_control::ProductCapabilityKind::Setting && !command.is_readonly();
+                        let mut result = openbitfun_core::service::product_control_providers::execute_capability_op(
                             &CliCommandDispatcher,
                             command,
                         )
-                        .await;
+                        .await?;
+                        if notify {
+                            notify_setting_applied(&request, &mut result);
+                        }
+                        return Ok(result);
                     }
                     if provider_id != REMOTE_CONTROL_PROVIDER {
                         return Err("product_control_native_operation_unavailable: CLI has no provider for this operation".into());

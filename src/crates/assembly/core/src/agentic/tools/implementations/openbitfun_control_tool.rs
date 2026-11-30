@@ -329,7 +329,7 @@ impl Tool for OpenBitFunControlTool {
 
     async fn description(&self) -> OpenBitFunResult<String> {
         Ok(
-            "Control OpenBitFun features, settings, and same-account Fleet devices (`target`), including direct remote file, terminal, and Git operations, workspaces, Skills/MCP/ACP, models, agents, and Detached Dispatch. Prefer direct `feature.fleet` file/terminal/Git ops over spawning remote sessions, and prefer this over ComputerUse. Use the two-step flow: `list` or `search`, then `get` and follow its schema to `configure`, `execute`, or `open`. Never guess IDs or values."
+            "Control OpenBitFun features, settings, and same-account Fleet devices (`target`), including direct remote file, terminal, and Git operations, workspaces, Skills/MCP/ACP, models, agents, and Detached Dispatch. Prefer direct `feature.fleet` file/terminal/Git ops over spawning remote sessions, and prefer this over ComputerUse. Use the two-step flow: `list` or `search`, then `get` and follow its schema to `configure`, `execute`, or `open`. Use the returned effective value and presentation status when reporting a change. Never guess IDs or values."
                 .to_string(),
         )
     }
