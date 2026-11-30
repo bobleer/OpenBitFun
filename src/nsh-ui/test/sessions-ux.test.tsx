@@ -209,7 +209,7 @@ test("tauri transcript progressively discloses thinking, compact tool strips, ch
   await app.waitFor("Streaming response…", { state: "gone" });
 });
 
-test("conversation sub-header search, copy transcript, thread actions overlay, fork, and tab close glyph invariants", async () => {
+test("conversation sub-header search, copy transcript, thread actions overlay, duplicate, and tab close glyph invariants", async () => {
   const backend = createBackend();
   withCustomTurns(backend, {
     "session-1": [
@@ -265,18 +265,20 @@ test("conversation sub-header search, copy transcript, thread actions overlay, f
   expect(copied).toContain("Ready to fork.");
 
   // Simplified thread actions overlay omits retired "Open tabs" / "+ New session" clutter,
-  // offers "Split view", and preserves Fork.
+  // offers "Split view", and duplicates the session without a redundant Fork action.
   await app.press("thread-actions-trigger");
   await app.waitFor("Split view");
   expect(app.texts()).not.toContain("Open tabs");
+  expect(app.texts()).not.toContain("Fork");
   expect(app.texts().filter(text => text === "×")).toHaveLength(0);
 
-  await app.press("Fork");
-  expect(backend.calls.find(call => call.action === "fork_session")?.request).toMatchObject({
+  await app.press("Duplicate");
+  expect(backend.calls.find(call => call.action === "copy_session")?.request).toMatchObject({
     source_session_id: "session-1",
-    source_turn_id: "turn-2",
     workspace_id: "workspace-1",
   });
+  expect(backend.calls.some(call => call.action === "fork_session")).toBe(false);
+  await app.waitFor("NSH skeleton (copy)");
 });
 
 test("layered 3-band chat input dock supports attachments, agent selector, unified model/reasoning capsule, and quick actions", async () => {
