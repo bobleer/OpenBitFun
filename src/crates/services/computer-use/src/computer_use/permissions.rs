@@ -4,12 +4,27 @@ use openbitfun_agent_tools::computer_use_permissions::{
     ComputerPermissionState as State, ComputerPermissions,
 };
 
-const KINDS: [Kind; 4] = [
+/// Kinds this platform's provider actually depends on. The contract keeps the
+/// other kinds so older peers can still send them, but they are neither
+/// reported nor requested here.
+///
+/// macOS: posting events to another process is covered by the Accessibility
+/// grant (System Settings lists both under Accessibility), and the provider only
+/// installs per-process listen-only taps for focus events, which do not need
+/// Input Monitoring. Windows: no consent prompts exist for input. Linux: portal
+/// seat input is a separate, per-session consent.
+#[cfg(target_os = "linux")]
+const KINDS: &[Kind] = &[
     Kind::Accessibility,
     Kind::ScreenRecording,
     Kind::InputPosting,
-    Kind::InputMonitoring,
 ];
+#[cfg(not(target_os = "linux"))]
+const KINDS: &[Kind] = &[Kind::Accessibility, Kind::ScreenRecording];
+
+fn platform_uses(kind: Kind) -> bool {
+    KINDS.contains(&kind)
+}
 
 pub async fn status() -> ComputerPermissions {
     let permissions = platform_status().await;
@@ -25,6 +40,12 @@ pub async fn status() -> ComputerPermissions {
 }
 
 pub async fn request(kind: Kind) -> Result<ComputerPermissionReceipt, String> {
+    if !platform_uses(kind) {
+        return Err(format!(
+            "[PERMISSION_NOT_APPLICABLE] Computer Use does not use the {kind:?} permission on {}",
+            std::env::consts::OS
+        ));
+    }
     let before = status().await;
     let already_granted = before.usable(kind);
     #[cfg(target_os = "macos")]
@@ -66,16 +87,15 @@ pub async fn request(kind: Kind) -> Result<ComputerPermissionReceipt, String> {
 
 #[cfg(target_os = "macos")]
 async fn platform_status() -> Vec<ComputerPermission> {
-    KINDS.into_iter().map(|kind| ComputerPermission {
+    KINDS.iter().map(|&kind| ComputerPermission {
         kind,
         state: if macos::granted(kind) { State::Granted } else { State::Required },
         requestable: true,
         settings_url: Some(macos::settings_url(kind).into()),
         detail: match kind {
-            Kind::Accessibility => "Required for application accessibility and semantic controls.",
+            Kind::Accessibility => "Required for application accessibility, semantic controls and directed keyboard and mouse input.",
             Kind::ScreenRecording => "Required for the selected application's window capture.",
-            Kind::InputPosting => "Required for directed input; does not authorize foreground input.",
-            Kind::InputMonitoring => "Optional diagnostic capability; normal sharing does not request global input monitoring.",
+            Kind::InputPosting | Kind::InputMonitoring => "",
         }.into(),
     }).collect()
 }
@@ -84,13 +104,11 @@ async fn platform_status() -> Vec<ComputerPermission> {
 async fn platform_status() -> Vec<ComputerPermission> {
     let capture =
         windows::Graphics::Capture::GraphicsCaptureSession::IsSupported().unwrap_or(false);
-    KINDS.into_iter().map(|kind| ComputerPermission {
+    KINDS.iter().map(|&kind| ComputerPermission {
         kind, requestable: false, settings_url: None,
         state: if kind == Kind::ScreenRecording && !capture { State::Unavailable } else { State::NotRequired },
         detail: if kind == Kind::ScreenRecording {
             "Windows Graphics Capture availability is a capability probe. A protected window or desktop can still refuse capture."
-        } else if kind == Kind::InputMonitoring {
-            "Global input monitoring is not required."
         } else {
             "Windows has no consent prompt for this route. UIPI, the target's integrity level and session isolation are checked per operation."
         }.into(),
@@ -107,7 +125,7 @@ async fn platform_status() -> Vec<ComputerPermission> {
     };
     let portal_active = super::linux_control::session_is_active();
     let portal_input = super::linux_control::session_has_input_consent();
-    KINDS.into_iter().map(|kind| ComputerPermission {
+    KINDS.iter().map(|&kind| ComputerPermission {
         kind, requestable: false, settings_url: None,
         state: match kind {
             Kind::Accessibility if accessible => State::Granted,
@@ -130,8 +148,8 @@ async fn platform_status() -> Vec<ComputerPermission> {
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 async fn platform_status() -> Vec<ComputerPermission> {
     KINDS
-        .into_iter()
-        .map(|kind| ComputerPermission {
+        .iter()
+        .map(|&kind| ComputerPermission {
             kind,
             state: State::Unavailable,
             requestable: false,
@@ -153,18 +171,14 @@ pub(crate) mod macos {
         fn AXIsProcessTrustedWithOptions(options: *const std::ffi::c_void) -> bool;
         fn CGPreflightScreenCaptureAccess() -> bool;
         fn CGRequestScreenCaptureAccess() -> bool;
-        fn CGPreflightPostEventAccess() -> bool;
-        fn CGRequestPostEventAccess() -> bool;
-        fn CGPreflightListenEventAccess() -> bool;
-        fn CGRequestListenEventAccess() -> bool;
     }
     pub(crate) fn granted(kind: Kind) -> bool {
         unsafe {
             match kind {
                 Kind::Accessibility => AXIsProcessTrusted(),
                 Kind::ScreenRecording => CGPreflightScreenCaptureAccess(),
-                Kind::InputPosting => CGPreflightPostEventAccess(),
-                Kind::InputMonitoring => CGPreflightListenEventAccess(),
+                // Not reported on macOS; see KINDS.
+                Kind::InputPosting | Kind::InputMonitoring => false,
             }
         }
     }
@@ -182,22 +196,33 @@ pub(crate) mod macos {
                     AXIsProcessTrustedWithOptions(options.as_concrete_TypeRef() as *const _)
                 }
                 Kind::ScreenRecording => CGRequestScreenCaptureAccess(),
-                Kind::InputPosting => CGRequestPostEventAccess(),
-                Kind::InputMonitoring => CGRequestListenEventAccess(),
+                Kind::InputPosting | Kind::InputMonitoring => false,
             }
         }
     }
     pub(crate) const fn settings_url(kind: Kind) -> &'static str {
         match kind {
-            Kind::Accessibility | Kind::InputPosting => {
-                "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
-            }
             Kind::ScreenRecording => {
                 "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
             }
-            Kind::InputMonitoring => {
-                "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"
+            Kind::Accessibility | Kind::InputPosting | Kind::InputMonitoring => {
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn unused_kinds_are_neither_reported_nor_requested() {
+        let status = status().await;
+        assert!(status.permissions.iter().all(|p| platform_uses(p.kind)));
+        assert!(!platform_uses(Kind::InputMonitoring));
+        // Must refuse before any OS request API can prompt.
+        let error = request(Kind::InputMonitoring).await.unwrap_err();
+        assert!(error.starts_with("[PERMISSION_NOT_APPLICABLE]"));
     }
 }
