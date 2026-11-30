@@ -1,131 +1,116 @@
 #!/usr/bin/env node
-// Assembles a self-extracting Windows installer `.exe` by concatenating:
-//   [stub.exe][payload.zip][metadata JSON][u64 payload_offset][u64 payload_len][u64 meta_len][magic "OBFINST1"]
-//
-// Matching reader: `src/apps/windows-installer/src/payload.rs`.
+// Builds the Windows Inno Setup 6 installer (`ISCC.exe`) wrapping the packaged
+// desktop directory (`target/desktop-nsh/windows/<Name>/`).
 
-import {
-  createReadStream,
-  createWriteStream,
-  existsSync,
-  mkdirSync,
-  renameSync,
-  rmSync,
-  statSync,
-} from "node:fs";
-import { dirname, join } from "node:path";
-import { pipeline } from "node:stream/promises";
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
-export const INSTALLER_FOOTER_MAGIC = Buffer.from("OBFINST1", "ascii");
-export const INSTALLER_FOOTER_SIZE = 32;
-export const INSTALLER_STUB_BINARY = "openbitfun-windows-installer.exe";
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+export const INNO_SCRIPT_PATH = join(root, "src/apps/desktop/installer/windows.iss");
+
+export function windowsInstallerBaseName({ appName, version, arch }) {
+  return `${appName}-nsh_${version}_${arch}-windows-installer`;
+}
 
 export function windowsInstallerFilename({ appName, version, arch }) {
-  return `${appName}-nsh_${version}_${arch}-windows-installer.exe`;
+  return `${windowsInstallerBaseName({ appName, version, arch })}.exe`;
 }
 
-export function buildInstallerFooter({ payloadOffset, payloadLen, metaLen }) {
-  const footer = Buffer.alloc(INSTALLER_FOOTER_SIZE);
-  footer.writeBigUInt64LE(BigInt(payloadOffset), 0);
-  footer.writeBigUInt64LE(BigInt(payloadLen), 8);
-  footer.writeBigUInt64LE(BigInt(metaLen), 16);
-  INSTALLER_FOOTER_MAGIC.copy(footer, 24);
-  return footer;
+/**
+ * Locates Inno Setup 6 `ISCC.exe` via `ISCC_PATH`, `PATH`, or standard install
+ * directories. Returns `null` if Inno Setup is not installed.
+ */
+export function findIscc({ env = process.env, exists = existsSync, probePath = true } = {}) {
+  const candidates = [
+    env.ISCC_PATH,
+    env["ProgramFiles(x86)"] ? join(env["ProgramFiles(x86)"], "Inno Setup 6", "ISCC.exe") : null,
+    env.ProgramFiles ? join(env.ProgramFiles, "Inno Setup 6", "ISCC.exe") : null,
+    env.LOCALAPPDATA ? join(env.LOCALAPPDATA, "Programs", "Inno Setup 6", "ISCC.exe") : null,
+  ].filter(Boolean);
+
+  for (const candidate of candidates) {
+    if (exists(candidate)) return candidate;
+  }
+
+  if (probePath && process.platform === "win32") {
+    const res = spawnSync("where.exe", ["ISCC.exe"], { encoding: "utf8", windowsHide: true });
+    if (res.status === 0) {
+      const first = String(res.stdout ?? "")
+        .split(/\r?\n/)
+        .map(line => line.trim())
+        .find(Boolean);
+      if (first && exists(first)) return first;
+    }
+  }
+  return null;
 }
 
-export function buildInstallerMetadata({
+export function buildIsccArgs({
+  sourceDir,
+  outputDir,
   identity,
   version,
+  arch,
   executable,
-  stripTopDir,
+  iconPath,
+  scriptPath = INNO_SCRIPT_PATH,
 }) {
   const displayName = identity?.displayName || "OpenBitFun";
   const publisher = identity?.publisher || `${displayName} Team`;
   const bundleId = identity?.bundleId || "com.openbitfun.desktop";
   const installDirName = identity?.fileStem || displayName;
-  return {
-    displayName,
-    version,
-    publisher,
-    bundleId,
-    executable,
-    installDirName,
-    iconRelativePath: "nsh\\icon.ico",
-    stripTopDir: stripTopDir ?? installDirName,
-  };
-}
+  const baseName = windowsInstallerBaseName({ appName: installDirName, version, arch });
+  const isArm64 = arch === "arm64";
+  const archToken = isArm64 ? "arm64" : "x64compatible";
 
-export function installerStubCargoArgs({ profile = "release", target } = {}) {
-  const targetArgs = target ? ["--target", target] : [];
-  const profileArgs = profile && profile !== "dev" ? ["--profile", profile] : [];
-  return [
-    "build",
-    "-p",
-    "openbitfun-windows-installer",
-    "--bin",
-    "openbitfun-windows-installer",
-    ...profileArgs,
-    ...targetArgs,
+  const defines = [
+    `AppName=${displayName}`,
+    `AppVersion=${version}`,
+    `AppPublisher=${publisher}`,
+    `AppId=${bundleId}`,
+    `AppExeName=${executable}`,
+    `InstallDirName=${installDirName}`,
+    `OutputBaseFilename=${baseName}`,
+    `SourceDir=${resolve(sourceDir)}`,
+    `OutputDir=${resolve(outputDir)}`,
+    `ArchAllowed=${archToken}`,
+    `ArchInstallIn64BitMode=${archToken}`,
   ];
+  if (iconPath && existsSync(iconPath)) {
+    defines.push(`AppIcon=${resolve(iconPath)}`);
+  }
+
+  return [...defines.map(d => `/D${d}`), resolve(scriptPath)];
 }
 
-export function installerStubPath(cargoOutDir) {
-  return join(cargoOutDir, INSTALLER_STUB_BINARY);
-}
-
-/**
- * Streams `[stub][archive][metadata][footer]` into `outputPath` atomically so
- * large desktop zip archives (~150 MiB) do not double-buffer in JS memory.
- */
-export async function assembleWindowsInstaller({
-  stubPath,
-  archivePath,
-  outputPath,
-  metadata,
+export function buildWindowsInstaller({
+  sourceDir,
+  outputDir,
+  identity,
+  version,
+  arch,
+  executable,
+  iconPath,
+  isccPath = findIscc(),
+  run,
 }) {
-  if (!existsSync(stubPath)) {
-    throw new Error(`Windows installer stub not found: ${stubPath}`);
+  if (!isccPath) {
+    return { built: false, outputPath: null, reason: "iscc-not-found" };
   }
-  if (!existsSync(archivePath)) {
-    throw new Error(`Windows payload archive not found: ${archivePath}`);
-  }
-
-  const stubStat = statSync(stubPath);
-  const archiveStat = statSync(archivePath);
-  const metaBuf = Buffer.from(JSON.stringify(metadata), "utf8");
-  const footer = buildInstallerFooter({
-    payloadOffset: stubStat.size,
-    payloadLen: archiveStat.size,
-    metaLen: metaBuf.length,
+  const appName = identity?.fileStem || identity?.displayName || "OpenBitFun";
+  const outputPath = join(outputDir, windowsInstallerFilename({ appName, version, arch }));
+  const args = buildIsccArgs({
+    sourceDir,
+    outputDir,
+    identity,
+    version,
+    arch,
+    executable,
+    iconPath,
   });
-
-  mkdirSync(dirname(outputPath), { recursive: true });
-  const tmpPath = `${outputPath}.tmp-${process.pid}-${Date.now()}`;
-  const out = createWriteStream(tmpPath);
-
-  try {
-    await pipeline(createReadStream(stubPath), out, { end: false });
-    await pipeline(createReadStream(archivePath), out, { end: false });
-    await new Promise((resolve, reject) => {
-      out.once("error", reject);
-      out.write(metaBuf, (err) => {
-        if (err) return reject(err);
-        out.end(footer, (endErr) => (endErr ? reject(endErr) : resolve()));
-      });
-    });
-    rmSync(outputPath, { force: true });
-    renameSync(tmpPath, outputPath);
-  } catch (error) {
-    out.destroy();
-    rmSync(tmpPath, { force: true });
-    throw error;
-  }
-
-  return {
-    outputPath,
-    stubBytes: stubStat.size,
-    payloadBytes: archiveStat.size,
-    metadataBytes: metaBuf.length,
-    totalBytes: stubStat.size + archiveStat.size + metaBuf.length + footer.length,
-  };
+  run(isccPath, args);
+  return { built: true, outputPath, reason: "ok" };
 }
