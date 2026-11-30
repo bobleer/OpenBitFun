@@ -1,7 +1,9 @@
 #!/usr/bin/env node
-// Packages the native NSH desktop app for Windows: `target/desktop-nsh/windows/<Name>/`
-// and `target/desktop-nsh/<Name>-nsh_<version>_<arch>-windows.zip` (`OpenBitFun` for
-// the default product).
+// Packages the native NSH desktop app for Windows:
+//   - `target/desktop-nsh/windows/<Name>/`
+//   - `target/desktop-nsh/<Name>-nsh_<version>_<arch>-windows.zip`
+//   - `target/desktop-nsh/<Name>-nsh_<version>_<arch>-windows-installer.exe`
+// (`OpenBitFun` for the default product).
 //
 // Layout (what `nsh-windows-app` and the backend look for; see
 // `scripts/desktop-nsh-package-common.mjs`):
@@ -18,7 +20,8 @@
 // product it was built for.
 //
 // Usage: node scripts/package-desktop-nsh-windows.mjs [--profile release|release-fast]
-//          [--target x86_64-pc-windows-msvc] [--skip-build] [--product-config <product.jsonc>]
+//          [--target x86_64-pc-windows-msvc] [--skip-build] [--no-installer]
+//          [--product-config <product.jsonc>]
 // Requires Rust 1.97 or newer for the NSH crates and
 // the WebView2 runtime on the machine that runs the app. In-place updates of this
 // layout are a later step: the native updater refuses to install on Windows and
@@ -44,6 +47,13 @@ import {
   writePackageInfo,
   writeWebBundleManifest,
 } from "./desktop-nsh-package-common.mjs";
+import {
+  assembleWindowsInstaller,
+  buildInstallerMetadata,
+  installerStubCargoArgs,
+  installerStubPath,
+  windowsInstallerFilename,
+} from "./windows-installer.mjs";
 
 const options = parseArgs();
 const { identity, productEnv } = resolvePackageProduct(options);
@@ -97,7 +107,35 @@ if (process.platform === "win32") {
 } else {
   run("zip", ["-qr", archive, appName], { cwd: join(outDir, "windows") });
 }
-console.log(`packaged ${app}\narchive ${archive}`);
+
+let installer = null;
+if (!options.noInstaller) {
+  const stubEnv = existsSync(icon)
+    ? { ...process.env, OPENBITFUN_INSTALLER_ICON: icon }
+    : process.env;
+  const stub = installerStubPath(cargoOutDir(options));
+  if (!options.skipBuild || !existsSync(stub)) {
+    run("cargo", installerStubCargoArgs(options), { env: stubEnv });
+  }
+  installer = join(outDir, windowsInstallerFilename({ appName, version: pkg.version, arch }));
+  await assembleWindowsInstaller({
+    stubPath: stub,
+    archivePath: archive,
+    outputPath: installer,
+    metadata: buildInstallerMetadata({
+      identity,
+      version: pkg.version,
+      executable,
+      stripTopDir: appName,
+    }),
+  });
+}
+
+console.log(
+  installer
+    ? `packaged ${app}\narchive ${archive}\ninstaller ${installer}`
+    : `packaged ${app}\narchive ${archive}`,
+);
 if (!options.skipBuild) {
   runDesktopTargetGc({ profile: options.profileDir, target: options.target, productEnv });
 }
