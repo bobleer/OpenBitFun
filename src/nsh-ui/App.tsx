@@ -1811,7 +1811,7 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
         testID="aux-pane-header"
         style={{
           height: compactShell() ? layout.touchTarget : layout.topBarHeight,
-          paddingLeft: space.md,
+          paddingLeft: space.sm,
           paddingRight: (props.captionInset?.() ?? 0) + space.md,
           flexDirection: "row",
           alignItems: "stretch",
@@ -1822,6 +1822,48 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
           borderColor: palette().borderSubtle,
         }}
       >
+        {/*
+          Pane controls lead the header on every OS (close first, like a macOS
+          title bar) so the trailing edge never competes with the Windows/Linux
+          caption buttons when the pane reaches the window's top-right corner.
+        */}
+        <View
+          testID="aux-pane-controls"
+          style={{ flexDirection: "row", alignItems: "center", gap: space.hair, flexShrink: 0 }}
+        >
+          <IconButton
+            icon="close"
+            size="xs"
+            accessibilityLabel="aux-close"
+            tooltip={<TooltipBubble text={tr("nav.closeAuxPane")} shortcut={shortcutLabelFor("panel.toggleRight")} />}
+            onPress={toggleAuxPane}
+          />
+          <IconButton
+            icon="maximize"
+            size="xs"
+            accessibilityLabel="aux-expand"
+            tooltip={tr("shell.openFullWidth")}
+            onPress={expand}
+          />
+          <If when={!compactShell()}>
+            <IconButton
+              icon={auxPaneSide() === "bottom" ? "panel-right" : "panel-bottom"}
+              size="xs"
+              accessibilityLabel="aux-dock-toggle"
+              tooltip={auxPaneSide() === "bottom" ? tr("nav.dockRight") : tr("nav.dockBottom")}
+              onPress={toggleAuxDockBottom}
+            />
+          </If>
+        </View>
+        <View
+          style={{
+            width: 1,
+            height: 16,
+            alignSelf: "center",
+            flexShrink: 0,
+            backgroundColor: palette().borderSubtle,
+          }}
+        />
         <CaptionActionStrip role="tablist" inset={props.captionInset?.() ?? 0} gap={space.md}>
           <Each of={AUX_TABS} key={tab => tab.id}>
             {tab => {
@@ -1901,31 +1943,6 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
               opacity: draggingHeader() ? 1 : 0.7,
               ...paintTransition(MOTION_DURATION.fast),
             }}
-          />
-        </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.hair, flexShrink: 0 }}>
-          <If when={!compactShell()}>
-            <IconButton
-              icon={auxPaneSide() === "bottom" ? "panel-right" : "panel-bottom"}
-              size="xs"
-              accessibilityLabel="aux-dock-toggle"
-              tooltip={auxPaneSide() === "bottom" ? tr("nav.dockRight") : tr("nav.dockBottom")}
-              onPress={toggleAuxDockBottom}
-            />
-          </If>
-          <IconButton
-            icon="maximize"
-            size="xs"
-            accessibilityLabel="aux-expand"
-            tooltip={tr("shell.openFullWidth")}
-            onPress={expand}
-          />
-          <IconButton
-            icon="close"
-            size="xs"
-            accessibilityLabel="aux-close"
-            tooltip={<TooltipBubble text={tr("nav.closeAuxPane")} shortcut={shortcutLabelFor("panel.toggleRight")} />}
-            onPress={toggleAuxPane}
           />
         </View>
       </View>
