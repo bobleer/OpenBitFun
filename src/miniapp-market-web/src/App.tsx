@@ -142,6 +142,7 @@ function MarketApp() {
     void refreshIdentity();
   }, [refreshIdentity]);
 
+  const accountKey = me?.user.accountId || me?.user.login || "";
   const content = (() => {
     if (route.path === '/submit') {
       return (
@@ -159,6 +160,7 @@ function MarketApp() {
     if (route.path === '/submissions') {
       return (
         <SubmissionsPage
+          key={accountKey}
           webSubmissionsEnabled={config?.webSubmissionsEnabled === true}
           me={me}
           authResolved={authResolved}
@@ -167,7 +169,7 @@ function MarketApp() {
       );
     }
     if (route.path === '/admin') {
-      return <AdminPage me={me} authResolved={authResolved} locale={locale} t={t} />;
+      return <AdminPage key={accountKey} me={me} authResolved={authResolved} locale={locale} t={t} />;
     }
     if (route.path === '/auth/desktop-complete') {
       return <DesktopComplete t={t} />;
@@ -176,6 +178,7 @@ function MarketApp() {
     if (detailMatch) {
       return (
         <DetailPage
+          key={JSON.stringify([detailMatch[1], accountKey])}
           slug={detailMatch[1]}
           webSubmissionsEnabled={config?.webSubmissionsEnabled === true}
           me={me}
@@ -442,8 +445,10 @@ function CatalogPage({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>();
 
+  const requestId = useRef(0);
   const load = useCallback(
     async (next?: string, append = false) => {
+      const request = ++requestId.current;
       setLoading(true);
       setError(undefined);
       const params = new URLSearchParams({ sort, limit: '20' });
@@ -452,21 +457,29 @@ function CatalogPage({
       if (next) params.set('cursor', next);
       try {
         const page = await marketApi.list(params);
+        if (request !== requestId.current) return;
         setItems((previous) => (append ? [...previous, ...page.items] : page.items));
         setCursor(page.nextCursor);
       } catch (caught) {
+        if (request !== requestId.current) return;
         setError(caught);
         if (!append) setItems([]);
       } finally {
-        setLoading(false);
+        if (request === requestId.current) setLoading(false);
       }
     },
     [category, query, sort],
   );
 
   useEffect(() => {
+    setError(undefined);
+    setCursor(undefined);
+    setLoading(true);
     const timer = window.setTimeout(() => void load(), 220);
-    return () => window.clearTimeout(timer);
+    return () => {
+      requestId.current++;
+      window.clearTimeout(timer);
+    };
   }, [load, me]);
 
   return (
@@ -585,7 +598,7 @@ function CatalogPage({
             ))}
         </div>
         {cursor && (
-          <Button labelBehavior="static" type="button" className="button button-secondary load-more" onClick={() => void load(cursor, true)}>
+          <Button labelBehavior="static" type="button" className="button button-secondary load-more" disabled={loading} onClick={() => void load(cursor, true)}>
             {t('loadMore')}
             <ArrowRight size={18} aria-hidden="true" />
           </Button>
@@ -1151,6 +1164,7 @@ function SubmissionsPage({
   const [error, setError] = useState<unknown>();
   useEffect(() => {
     if (!me) return;
+    setError(undefined);
     void marketApi
       .submissions()
       .then((page) => setItems(page.items))
@@ -1182,6 +1196,7 @@ function SubmissionsPage({
                   className="text-action danger-action"
                   onClick={async () => {
                     try {
+                      setError(undefined);
                       await marketApi.withdrawSubmission(item.submissionId);
                       setItems((current) =>
                         current.map((submission) =>
@@ -1260,6 +1275,7 @@ function AdminPage({
   t: (key: MessageKey) => string;
 }) {
   const [items, setItems] = useState<AdminSubmission[]>([]);
+  const detailRequest = useRef(0);
   const [selected, setSelected] = useState<AdminSubmissionDetail>();
   const [sourceName, setSourceName] = useState('meta.json');
   const [sourceMode, setSourceMode] = useState<'current' | 'diff'>('current');
@@ -1267,6 +1283,7 @@ function AdminPage({
   const [error, setError] = useState<unknown>();
 
   const load = useCallback(async () => {
+    setError(undefined);
     try {
       setItems((await marketApi.adminSubmissions()).items);
     } catch (caught) {
@@ -1303,13 +1320,16 @@ function AdminPage({
               key={item.submissionId}
               className={selected?.submission.submissionId === item.submissionId ? 'selected' : ''}
               onClick={async () => {
+                const request = ++detailRequest.current;
+                setError(undefined);
                 try {
                   const detail = await marketApi.adminDetail(item.submissionId);
+                  if (request !== detailRequest.current) return;
                   setSelected(detail);
                   setSourceName(Object.keys(detail.sourceFiles)[0] || 'meta.json');
                   setSourceMode('current');
                 } catch (caught) {
-                  setError(caught);
+                  if (request === detailRequest.current) setError(caught);
                 }
               }}
             >
