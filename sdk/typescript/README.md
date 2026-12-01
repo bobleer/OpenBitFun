@@ -219,4 +219,6 @@ bindings, while only JSON-RPC envelope and cross-field semantic checks remain
 hand-written. The generated sources are deliberately not the public API and
 are not checked in.
 
+If the Host cannot persist the result of a journaled native tool call, the Query fails with `error.code === "action_required"`, `error.outcomeCertainty === "unknown"` and `error.retryable === false`. After restoring storage access, reopen the session and reconcile the external result before resuming the turn. The [cross-SDK parity test](../rust/README.md#check-compatibility-with-the-product-sdk-host) exercises this path and cancellation during approval.
+
 Run `pnpm --dir sdk/typescript smoke:recovery` to exercise native process exits with the staged Host. The approved-before-dispatch fixture holds the journal write back until the original Host exits. The read fixture uses file access timestamps on an atime-enabled temporary volume.

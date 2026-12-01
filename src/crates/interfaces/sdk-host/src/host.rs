@@ -3483,7 +3483,7 @@ fn terminal_fact(
                 query_id,
                 error,
                 error_category.as_ref(),
-                error_detail.as_ref().and_then(|detail| detail.retryable),
+                error_detail.as_ref(),
             )),
         )),
         _ => None,
@@ -3494,8 +3494,13 @@ fn query_error_from_failure(
     correlation_id: &str,
     message: &str,
     category: Option<&ErrorCategory>,
-    explicit_retryable: Option<bool>,
+    detail: Option<&openbitfun_core_types::AiErrorDetail>,
 ) -> QueryResultError {
+    if detail.and_then(|d| d.recovery_constraint.as_deref())
+        == Some(openbitfun_core_types::errors::OUTCOME_UNKNOWN_CONSTRAINT)
+    {
+        return unknown_query_outcome(correlation_id, message);
+    }
     let (code, default_retryable, recovery) = match category {
         Some(ErrorCategory::Network | ErrorCategory::ProviderUnavailable) => (
             ErrorCode::ProviderUnavailable,
@@ -3519,11 +3524,20 @@ fn query_error_from_failure(
     };
     QueryResultError::new(
         code,
-        explicit_retryable.unwrap_or(default_retryable),
+        detail
+            .and_then(|d| d.retryable)
+            .unwrap_or(default_retryable),
         recovery,
         correlation_id,
         message,
     )
+}
+
+fn unknown_query_outcome(query_id: &str, message: impl Into<String>) -> QueryResultError {
+    let mut error =
+        QueryResultError::new(ErrorCode::ActionRequired, false, None, query_id, message);
+    error.data.outcome_certainty = OutcomeCertainty::Unknown;
+    error
 }
 
 fn query_error_from_runtime(
@@ -3531,6 +3545,9 @@ fn query_error_from_runtime(
     error: RuntimeError,
     context: &str,
 ) -> QueryResultError {
+    if matches!(&error, RuntimeError::Port(port) if port.kind == PortErrorKind::OutcomeUnknown) {
+        return unknown_query_outcome(query_id, format!("{context}: {}", error.into_message()));
+    }
     let (code, retryable, recovery) = runtime_error_facts(&error);
     QueryResultError::new(
         code,
