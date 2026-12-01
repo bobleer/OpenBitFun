@@ -2197,6 +2197,7 @@ export async function forkActiveSession(atTurnId?: string): Promise<void> {
   const workspaceId = activeWorkspaceId();
   const sessionId = activeSessionId();
   if (!workspaceId || !sessionId) return;
+  const device = fleetActive() ? deviceContext() : "";
   const turns = sessionTurns();
   const turnId = atTurnId || persistedTurnIdOf(turns[turns.length - 1]);
   if (!turnId) {
@@ -2205,8 +2206,12 @@ export async function forkActiveSession(atTurnId?: string): Promise<void> {
   }
   await runStep(async () => {
     const forked = await forkSession(sessionId, turnId, workspaceId);
-    await loadSessions({ autoSelect: false });
     const forkedId = lineageSessionIdOf(forked);
+    if (fleetActive() && forkedId && fleetSessionRow(device, forkedId)) {
+      applyFleetWorkspaceRows();
+    } else {
+      await loadSessions({ autoSelect: false });
+    }
     if (forkedId) selectSession(forkedId);
   });
 }
@@ -2216,10 +2221,15 @@ export async function copyActiveSession(): Promise<void> {
   const workspaceId = activeWorkspaceId();
   const sessionId = activeSessionId();
   if (!workspaceId || !sessionId) return;
+  const device = fleetActive() ? deviceContext() : "";
   await runStep(async () => {
     const copied = await copySession(sessionId, workspaceId);
-    await loadSessions({ autoSelect: false });
     const copiedId = lineageSessionIdOf(copied);
+    if (fleetActive() && copiedId && fleetSessionRow(device, copiedId)) {
+      applyFleetWorkspaceRows();
+    } else {
+      await loadSessions({ autoSelect: false });
+    }
     if (copiedId) selectSession(copiedId);
   });
 }

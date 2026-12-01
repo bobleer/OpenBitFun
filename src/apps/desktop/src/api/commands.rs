@@ -2008,6 +2008,7 @@ pub async fn reset_assistant_workspace(
         workspace_info.root_path.display()
     );
 
+    crate::fleet::refresh_local_now().await;
     Ok(WorkspaceInfoDto::from_workspace_info(&updated_workspace))
 }
 
@@ -2242,7 +2243,9 @@ pub async fn remove_recent_workspace(
         .workspace_service
         .remove_workspace_from_recent(&request.workspace_id)
         .await
-        .map_err(|e| format!("Failed to remove workspace from recent: {}", e))
+        .map_err(|e| format!("Failed to remove workspace from recent: {}", e))?;
+    crate::fleet::refresh_local_now().await;
+    Ok(())
 }
 
 // @backend-command
@@ -2403,6 +2406,9 @@ async fn cleanup_invalid_workspaces_impl(
                 "Invalid workspaces cleaned up: removed_count={}",
                 removed_count
             );
+            if removed_count > 0 {
+                crate::fleet::refresh_local_now().await;
+            }
             if let Some(command_name) = command_name {
                 startup_trace.record_command_elapsed(command_name, None, command_started);
             }

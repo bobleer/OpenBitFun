@@ -681,7 +681,9 @@ pub async fn delete_persisted_session(
                 "Failed to delete persisted session: {}",
                 desktop_session_error(error)
             )
-        })
+        })?;
+    crate::fleet::refresh_local_now().await;
+    Ok(())
 }
 
 // @backend-command
