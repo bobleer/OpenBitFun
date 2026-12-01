@@ -8,7 +8,7 @@
 // 7. `@` immediate workspace files & folders browsing (`explorer_get_children`), folder drill-down, live search, and styled chips
 
 import { expect, open, test } from "nsh/test";
-import { clearComposer, composerValue, createBackend, openSession } from "./support";
+import { clearComposer, composerValue, createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession } from "./support";
 
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
 
@@ -318,7 +318,7 @@ test("slash menu includes /goal, /btw, /review, /usage and searchable Skills ins
       { key: "disabled-skill", name: "disabled-skill", description: "Hidden when disabled", enabled: false },
     ],
     get_session_usage_report: () => ({
-      summary: { total_input_tokens: 1200, total_output_tokens: 450, total_tokens: 1650 },
+      tokens: { source: "token_usage_records", inputTokens: 1200, outputTokens: 450, totalTokens: 1650 },
     }),
   });
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
@@ -354,6 +354,94 @@ test("slash menu includes /goal, /btw, /review, /usage and searchable Skills ins
     workspace_id: "workspace-1",
     workspace_path: "/repo",
   });
+  await app.waitFor("Session usage: 1,650 tokens (in 1,200 · out 450)");
+  expect(backend.actions()).not.toContain("submit_user_message");
+});
+
+test("/usage keeps zero, unreported counts, older summaries and host failures distinct", async () => {
+  const backend = createBackend();
+  let answer: unknown;
+  const sent = withCommands(backend, {
+    get_session_usage_report: () => {
+      if (answer instanceof Error) throw answer;
+      return answer;
+    },
+  });
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  async function check(report: unknown, expected: string) {
+    answer = report;
+    await app.type("composer", "/usage");
+    await app.submit("composer");
+    await app.waitFor(expected);
+    await app.keyboard.press("escape");
+    await app.waitFor("session-usage-dialog", { state: "gone" });
+  }
+  await check({ tokens: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } }, "Session usage: 0 tokens (in 0 · out 0)");
+  await check({ tokens: { source: "unavailable", inputTokens: null, outputTokens: null, totalTokens: null } },
+    "No token usage has been recorded for this session.");
+  await check({ tokens: { inputTokens: null, outputTokens: 12, totalTokens: 109 } },
+    "Session usage: 109 tokens (in Unavailable · out 12)");
+  await check({ summary: { total_input_tokens: 16, total_output_tokens: 4 } }, "Session usage: 20 tokens (in 16 · out 4)");
+  await check({}, "This device returned an unreadable session usage report.");
+  await check(new Error("Unknown command: get_session_usage_report"), "Session usage report is unavailable on this host.");
+  await check(new Error("Session not found on storage volume"), "Session not found on storage volume");
+  expect(sent.get_session_usage_report).toHaveLength(7);
+  expect(backend.actions()).not.toContain("submit_user_message");
+});
+
+test("/usage in a split pane shows that session's report in Traditional Chinese and keeps the primary draft", async () => {
+  const backend = createBackend({ configs: { app: { language: "zh-TW" } } });
+  const sent = withCommands(backend, {
+    get_session_usage_report: () => ({ sessionId: "session-2", tokens: { totalTokens: 97, inputTokens: 90, outputTokens: 7 } }),
+  });
+  const app = await open("../App.tsx", { ...DESKTOP, storage: { "openbitfun.nsh.locale.v1": "zh-TW" },
+    host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.type("composer", "Keep my draft");
+  await app.press("id:session-split-toggle");
+  await app.waitFor("Port the terminal.");
+  await app.type("secondary-composer", "/usage");
+  await app.submit("secondary-composer");
+  await app.waitFor("會話用量：97 tokens（輸入 90 · 輸出 7）");
+  expect(sent.get_session_usage_report).toEqual([{ session_id: "session-2", workspace_id: "workspace-1", workspace_path: "/repo" }]);
+  expect(composerValue(app)).toBe("Keep my draft");
+  expect(backend.actions()).not.toContain("submit_user_message");
+});
+
+test("/usage reads the SSH workspace on the session's owning fleet device from a browser controller", async () => {
+  const backend = createBackend({ configs: { app: { language: "zh-CN" } } });
+  withCommands(backend, {
+    get_session_usage_report: () => ({
+      sessionId: "s-b", tokens: { source: "token_usage_records", inputTokens: 1200, outputTokens: 450, totalTokens: 1651,
+        cachedTokens: 300, cacheHitRate: 0.25, cacheCoverage: "partial" },
+      models: [{ modelId: "usage-model", callCount: 2, totalTokens: 1651 }],
+    }),
+  });
+  const host = fleetObpHost(backend, {
+    fleet: { protocol: 1, cursorState: {}, deviceId: "dev-a" },
+    navigator: { revision: 1, full: true, removedDeviceIds: [], totals: { running: 0, waiting: 0, unread: 0 }, devices: [
+      fleetDeviceRow("dev-a", "Entry", [], { isClientDevice: true }),
+      fleetDeviceRow("dev-b", "Owner", [{ workspaceId: "ws-b", name: "Remote", rootPath: "/srv/b",
+        kind: "remote_ssh", connectionId: "ssh-b", sshHost: "build-b",
+        sessions: [fleetSessionRow("dev-b", "ws-b", "s-b", "Remote session")] }]),
+    ] },
+  });
+  const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, platform: "web",
+    storage: { "openbitfun.nsh.locale.v1": "zh-CN" }, host: { handlers: host.handlers } });
+  await app.press("id:sidebar-session-s-b");
+  await app.type("composer", "/us");
+  await app.press("slash-command-usage");
+  await app.waitFor("会话用量：1,651 tokens（输入 1,200 · 输出 450）");
+  await app.waitFor("usage-model");
+  expect(app.shows("25.0%")).toBe(true);
+  expect(app.shows("缓存 Token（部分请求已上报）")).toBe(true);
+  expect(host.fleetCalls.filter(call => call.command === "get_session_usage_report")).toEqual([
+    { target: "dev-b", command: "get_session_usage_report", args: { request: {
+      session_id: "s-b", workspace_id: "ws-b", workspace_path: "/srv/b", remote_connection_id: "ssh-b", remote_ssh_host: "build-b",
+    } } },
+  ]);
+  expect(host.pageHostCalls).toHaveLength(0);
   expect(backend.actions()).not.toContain("submit_user_message");
 });
 

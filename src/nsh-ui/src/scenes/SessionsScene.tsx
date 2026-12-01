@@ -185,6 +185,7 @@ import {
   type TranscriptItem,
   type TurnFailure,
 } from "../format";
+import { openSessionUsage, SessionUsageDialog } from "../ui/SessionUsageDialog";
 import { isAuthRequiredError, localizeHostError, tr, type MessageKey } from "../i18n";
 import {
   answerPermission,
@@ -5021,41 +5022,24 @@ function composerSlashScope(pane: ComposerSlashPane): ExternalSlashScope | null 
     route: fleet && device ? { target: device } : undefined };
 }
 
-async function runUsageSlashCommand(sessionId: string, pane: ComposerSlashPane): Promise<void> {
+function showUsageForPane(sessionId: string, pane: ComposerSlashPane): Promise<void> {
+  const key = pane.sessionKey();
   const workspaceId = pane.workspaceId();
-  const device = pane.deviceId();
-  try {
-    const report = await invokeCommand<Record<string, unknown>>("get_session_usage_report", {
-      session_id: sessionId,
-      ...(workspaceId ? { workspace_id: workspaceId } : {}),
-      workspace_path: pane.workspace()?.rootPath ?? "",
-    }, fleetActive() && device ? { target: device } : undefined);
-    const summary = (report?.summary ?? report?.totals ?? report) as Record<string, unknown> | undefined;
-    const input = Number(
-      summary?.total_input_tokens ?? summary?.totalInputTokens ?? summary?.input_tokens ?? summary?.inputTokens ?? 0,
-    );
-    const output = Number(
-      summary?.total_output_tokens ?? summary?.totalOutputTokens ?? summary?.output_tokens ?? summary?.outputTokens ?? 0,
-    );
-    const total = Number(
-      summary?.total_tokens ?? summary?.totalTokens ?? input + output,
-    );
-    pushToast(
-      tr("sessions.usageSummary", {
-        total: formatTokens(total),
-        input: formatTokens(input),
-        output: formatTokens(output),
-      }),
-      "info",
-    );
-  } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
-    if (/not found|unknown command/i.test(msg)) {
-      pushToast(tr("sessions.usageUnavailable"), "warning");
-      return;
-    }
-    pushToast(localizeHostError(msg), "error");
-  }
+  const deviceId = pane.deviceId();
+  const fleet = fleetActive();
+  const owner = fleet && workspaceId ? fleetWorkspaceByKey({ deviceId, workspaceId }) : null;
+  const record = pane.workspace();
+  const workspace = owner ?? (record && (record.id === workspaceId || (!fleet && !workspaceId)) ? record : null);
+  const remote = owner ? owner.kind === "remote_ssh" : isRemoteWorkspace(record);
+  const request = {
+    session_id: sessionId,
+    ...(workspaceId ? { workspace_id: workspaceId } : {}),
+    workspace_path: workspace?.rootPath ?? "",
+    ...(remote && workspace?.connectionId ? { remote_connection_id: workspace.connectionId } : {}),
+    ...(remote && workspace?.sshHost ? { remote_ssh_host: workspace.sshHost } : {}),
+  };
+  return openSessionUsage(request, fleet && deviceId ? { target: deviceId } : undefined,
+    () => pane.sessionKey() === key && pane.workspaceId() === workspaceId);
 }
 
 /** Resolves `/model [query]`: opens the model picker or switches directly to a unique match. */
@@ -5248,7 +5232,7 @@ function createComposerSlash(pane: ComposerSlashPane) {
       }
       if (command.id === "usage") {
         pane.draft.set("");
-        await runUsageSlashCommand(sessionId, pane);
+        await showUsageForPane(sessionId, pane);
         return;
       }
     }
@@ -11787,6 +11771,7 @@ export function SessionsScene(props?: { overlayInset?: () => { side: "left" | "r
 
       <ComposerOverlays />
       <SessionExtrasDialogs />
+      <SessionUsageDialog />
       <ExternalSlashDialogs />
       <TurnChangesDiffModal
         review={turnChangesReview}
