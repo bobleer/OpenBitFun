@@ -10,6 +10,7 @@
 //   `open_remote_workspace`, `open_workspace`, etc.) use `invokeCommand`.
 // - Remote SSH/Docker/WSL workspaces NEVER call local `open_workspace`.
 
+import { isCommandUnavailable } from "./hostCommands";
 import { computed, signal } from "nsh";
 import { getRecentWorkspaces, type WorkspaceRecord } from "./api";
 import { fleetActive, invokeCommand, invokeRawCommand, listenEvent, pickLocalDirectory } from "./bridge";
@@ -498,11 +499,7 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function isMissingCommandError(error: unknown): boolean {
-  return /command not found|no fixture|no answer|unknown command|not implemented/i.test(
-    errorMessage(error),
-  );
-}
+const legacyMissingCommand = /command not found|no fixture|no answer|unknown command|not implemented/i;
 
 function isRemoteWorkspaceConnectionConflictError(error: unknown): boolean {
   return errorMessage(error).includes("remote_workspace_connection_conflict:");
@@ -1057,7 +1054,7 @@ export async function loadSavedConnections(): Promise<SavedConnection[]> {
   } catch (error) {
     if (
       ticket === savedLoadTicket &&
-      !isMissingCommandError(error)
+      !isCommandUnavailable(error, "ssh_list_saved_connections", legacyMissingCommand)
     ) {
       sshError.set(errorMessage(error));
     }
@@ -2022,7 +2019,7 @@ export async function openRemoteWorkspace(
         });
         return false;
       }
-      if (!isMissingCommandError(error)) {
+      if (!isCommandUnavailable(error, "open_remote_workspace", legacyMissingCommand)) {
         throw error;
       }
     }
@@ -2036,7 +2033,7 @@ export async function openRemoteWorkspace(
       // A CLI peer implements `open_remote_workspace` (`HANDLED`) without
       // `remote_open_workspace` (`CLI_NOT_IMPLEMENTED`); only fall through when
       // `open_remote_workspace` already registered the record.
-      if (!openedRecord || !isMissingCommandError(remoteErr)) {
+      if (!openedRecord || !isCommandUnavailable(remoteErr, "remote_open_workspace", legacyMissingCommand)) {
         throw remoteErr;
       }
     }

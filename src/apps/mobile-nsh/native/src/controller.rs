@@ -1404,7 +1404,7 @@ impl DeviceLink {
         let connection = self.current().await?;
         match connection.call(&command, args).await {
             Ok(value) => Ok(value.to_string()),
-            Err(error) => Err(error.message),
+            Err(error) => Err(error.into_native_error()),
         }
     }
 

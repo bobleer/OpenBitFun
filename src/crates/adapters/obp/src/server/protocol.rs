@@ -215,15 +215,18 @@ pub(crate) struct HelloResult {
     pub fleet: Option<Value>,
 }
 
-#[derive(Debug, Serialize)]
-pub(crate) struct RpcError {
-    pub code: i64,
-    pub message: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub data: Option<Value>,
-}
+pub use crate::client::MeshCallError as RpcError;
 
 impl RpcError {
+    pub(crate) fn with_unknown_command(mut self, command: &str) -> Self {
+        let data = self.data.get_or_insert_with(|| serde_json::json!({}));
+        data["reason"] = "unknown_command".into();
+        if data["command"].as_str() != Some(command) {
+            data["unknownCommand"] = command.into();
+        }
+        self
+    }
+
     pub(crate) fn new(code: i64, message: impl Into<String>) -> Self {
         Self {
             code,

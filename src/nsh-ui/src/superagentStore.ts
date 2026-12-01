@@ -16,6 +16,7 @@
 // Sending is idempotent: one `clientMessageId` per message, reused when the
 // same text is sent again after a failure, so a retry never asks twice.
 
+import { isCommandUnavailable } from "./hostCommands";
 import { batch, effect, signal, untracked } from "nsh";
 import { errorMessageOf } from "./backendConnection";
 import { fleetActive, invokeCommand, listenEvent } from "./bridge";
@@ -315,7 +316,7 @@ function unavailableReasonOf(error: unknown): SuperagentUnavailableReason {
   if (fleetErrorKind(error) === FLEET_DEVICE_OFFLINE) return "unreachable";
   if (message.startsWith("superagent_not_provisioned")) return "not_provisioned";
   if (message.startsWith("no_holder")) return "no_holder";
-  if (/unknown command|no fixture|unsupported|not served/i.test(message)) return "update_required";
+  if (isCommandUnavailable(error, undefined, /unknown command|no fixture|unsupported|not served/i)) return "update_required";
   return "other";
 }
 

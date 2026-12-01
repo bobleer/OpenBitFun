@@ -373,10 +373,11 @@ impl MeshObpEvent {
 
 /// A failed remote call: the JSON-RPC error of the remote backend, or a
 /// transport failure (`code` 0).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct MeshCallError {
     pub code: i64,
     pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub data: Option<Value>,
 }
 
@@ -387,6 +388,14 @@ impl std::fmt::Display for MeshCallError {
 }
 
 impl MeshCallError {
+    /// Preserve JSON-RPC error metadata across a native module's text-only rejection channel.
+    pub fn into_native_error(self) -> String {
+        if self.data.is_none() {
+            return self.message;
+        }
+        format!("obp_error_v1:{}", serde_json::json!(self))
+    }
+
     fn transport(message: impl Into<String>) -> Self {
         Self {
             code: 0,

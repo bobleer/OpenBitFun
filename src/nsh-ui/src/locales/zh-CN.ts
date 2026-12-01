@@ -1194,6 +1194,7 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "error.rateLimited": "请求过于频繁，请稍后再试。",
   "error.serviceUnavailable": "服务暂时不可用，请稍后重试。",
   "error.unsupported": "当前设备暂不支持此操作。",
+  "error.hostFeatureNeedsUpdate": "目标设备暂不支持此功能。请更新该设备上的 OpenBitFun。",
   "error.withDetail": "{{summary}}（{{detail}}）",
   "error.connectorTelegramTokenRequired": "请先输入 Telegram Bot Token",
   "error.connectorTelegramConnected": "Telegram 已配置并连接",

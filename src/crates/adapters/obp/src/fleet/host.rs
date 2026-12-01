@@ -165,17 +165,7 @@ pub async fn dispatch_as_account_device(
         device_id: device_id.to_string(),
     };
     let host_verb = |name: &str| backend.is_account_device_host_verb(name);
-    if let Err(refusal) = crate::server::check_command(&scope, &command, &host_verb) {
-        return Err(FleetCallError {
-            code: -32003,
-            message: refusal,
-            data: Some(json!({
-                "kind": "forbidden",
-                "command": command,
-                "scope": "account-device",
-            })),
-        });
-    }
+    crate::server::check_command_rpc(&scope, &command, &host_verb).map_err(FleetCallError::from)?;
     let args = if args.is_null() {
         Value::Object(Default::default())
     } else {
@@ -185,16 +175,8 @@ pub async fn dispatch_as_account_device(
         .dispatch(command.clone(), args)
         .await
         .map_err(|message| {
-            let kind = if backend.is_unsupported_error(&message) {
-                "unsupported"
-            } else {
-                "command"
-            };
-            FleetCallError {
-                code: -32000,
-                message,
-                data: Some(json!({ "kind": kind, "command": command })),
-            }
+            let unsupported = backend.is_unsupported_error(&message);
+            crate::server::command_error(&command, message, unsupported).into()
         })
 }
 
@@ -1162,8 +1144,6 @@ impl FleetHost {
             config,
         );
         sync.start();
-        sync.local_changed();
-        sync.presence_changed();
         let mux = FleetMux::new(authority, Arc::clone(&hub), Arc::clone(&links));
         let views = FleetViews::new(Arc::clone(&index), Arc::clone(&attention));
         let host = Arc::new(Self {
@@ -1317,6 +1297,15 @@ impl FleetHost {
             .clone()
     }
 
+    /// Call through this entry, retaining the owner's typed error.
+    pub async fn dispatch_fleet_call(&self, args: Value) -> Result<Value, FleetCallError> {
+        let args = match self.replica_sync() {
+            Some(sync) => super::superagent_archive::augment_fleet_call(&sync, args).await,
+            None => args,
+        };
+        self.router.fleet_call(request_of(&args)?).await
+    }
+
     /// Answers a fleet verb; `None` for any other command. `instance_id` is
     /// this host's OBP server instance (the replay key). `fleet_subscribe`
     /// and `fleet_events` serve the in-process client (the native desktop UI);
@@ -1341,14 +1330,13 @@ impl FleetHost {
                 )),
             });
         }
-        // A frontend's Super Agent history call leaves with what this
-        // device's replica holds (`superagent_archive`).
-        let args = match (command, self.replica_sync()) {
-            ("fleet_call", Some(sync)) => {
-                super::superagent_archive::augment_fleet_call(&sync, args).await
-            }
-            _ => args,
-        };
+        if command == "fleet_call" {
+            return Some(
+                self.dispatch_fleet_call(args)
+                    .await
+                    .map_err(FleetCallError::into_message),
+            );
+        }
         if let Some(result) = self.attention.handle(command, &args).await {
             return Some(result);
         }

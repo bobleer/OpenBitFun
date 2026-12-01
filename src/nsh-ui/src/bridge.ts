@@ -25,6 +25,7 @@ import {
 } from "./fleetTypes";
 import type { FleetOwnerEntity } from "./generated/peerSurface";
 import { createHostPageConnection } from "./hostPageConnection";
+import { commandUnknownToHostVersion, HostCommandUnavailableError } from "./hostCommands";
 import { fleetRouteFor } from "./peerRouting";
 import { createTextChunkCoalescer, TEXT_CHUNK_EVENT, type TextChunkCoalescer } from "./textChunkCoalescer";
 import {
@@ -234,13 +235,20 @@ async function invokeOn(
   command: string,
   args: Record<string, unknown> | undefined,
   positional: boolean,
-  failure: string,
+  action: string,
 ): Promise<unknown> {
   try {
     return await connection.invoke(command, args, { positional });
   } catch (error) {
+    const missing = commandUnknownToHostVersion(error);
+    const inner = command === "fleet_call" ? (args?.request as { command?: unknown } | undefined)?.command : undefined;
+    if (missing && (missing === command || missing === inner)) {
+      // The locale runtime itself uses the bridge to load the host's preferences.
+      const { tr } = await import("./i18n");
+      throw new HostCommandUnavailableError(missing, tr("error.hostFeatureNeedsUpdate"), error);
+    }
     if (errorMessageOf(error)) throw error;
-    throw new Error(failure);
+    throw new Error(`${action} failed`);
   }
 }
 
@@ -258,10 +266,9 @@ async function runCommand<T>(
       ownerOf: resolveOwner,
       deviceContext: fleetDeviceContext,
     });
-    if (route) return (await invokeOn(connection, route.command, route.args, false, `${action} failed`)) as T;
-    return (await invokeOn(connection, action, args, positional, `${action} failed`)) as T;
+    if (route) return (await invokeOn(connection, route.command, route.args, false, action)) as T;
   }
-  return (await invokeOn(connection, action, args, positional, `${action} failed`)) as T;
+  return (await invokeOn(connection, action, args, positional, action)) as T;
 }
 
 /**

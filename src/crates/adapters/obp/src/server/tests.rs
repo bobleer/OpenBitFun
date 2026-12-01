@@ -205,6 +205,7 @@ async fn hello_call_events_and_structured_errors() {
     .await;
     let unsupported = response(&mut socket, 4, &mut events).await;
     assert_eq!(unsupported["error"]["data"]["kind"], "unsupported");
+    assert_eq!(unsupported["error"]["data"]["reason"], "unknown_command");
     assert_eq!(
         unsupported["error"]["message"],
         "unsupported_in_native_host: nope"

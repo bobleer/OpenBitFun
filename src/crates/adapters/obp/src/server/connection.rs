@@ -25,7 +25,7 @@ use super::protocol::{
     HELLO_REQUIRED, INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND,
     OBP_PROTOCOL_VERSION, PARSE_ERROR, PROTOCOL_MISMATCH, SERVER_CAPABILITIES,
 };
-use super::scope::{check_cloud_agent_call, check_command, event_visible, Scope};
+use super::scope::{check_cloud_agent_call, check_command_rpc, event_visible, Scope};
 use super::ObpBackend;
 use crate::events::{BackendEvent, EventHub, EVENTS_DROPPED_EVENT};
 
@@ -1026,17 +1026,12 @@ async fn handle_message(
             }
             let backend = Arc::clone(&context.backend);
             let host_verb = |command: &str| backend.is_account_device_host_verb(command);
-            if let Err(refusal) = check_command(&context.scope, &params.command, &host_verb) {
+            if let Err(error) = check_command_rpc(&context.scope, &params.command, &host_verb) {
                 log::info!(
                     "OBP call refused for scope: scope={}, command={}",
                     context.scope.wire_name(),
                     params.command
                 );
-                let error = RpcError::new(FORBIDDEN, refusal).with_data(serde_json::json!({
-                    "kind": "forbidden",
-                    "command": params.command,
-                    "scope": context.scope.wire_name(),
-                }));
                 send_text(outbox, error_frame(&id, &error)).await;
                 return;
             }
@@ -1074,13 +1069,14 @@ async fn handle_message(
                     params.args
                 };
                 // A panicking command fails its own task, not the connection.
-                let outcome = tokio::spawn(backend.dispatch(command.clone(), args)).await;
+                let called = command.clone();
+                let outcome = tokio::spawn(async move {
+                    super::dispatch_rpc(backend.as_ref(), called, args).await
+                })
+                .await;
                 let frame = match outcome {
                     Ok(Ok(value)) => result_frame(&id, &value),
-                    Ok(Err(message)) => {
-                        let unsupported = backend.is_unsupported_error(&message);
-                        error_frame(&id, &command_error(&command, message, unsupported))
-                    }
+                    Ok(Err(error)) => error_frame(&id, &error),
                     Err(error) => {
                         log::error!(
                             "OBP command task failed: command={}, error={}",

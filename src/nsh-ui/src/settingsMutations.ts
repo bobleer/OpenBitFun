@@ -8,14 +8,10 @@
 // write the command replaced.
 
 import { invokeCommand, type InvokeCommandOptions } from "./bridge";
+import { isCommandUnavailable as isMissingCommand } from "./hostCommands";
 import { tr } from "./i18n";
 
-/** Whether `error` says the host has no `command` at all (an older build or peer). */
-export function isMissingCommand(error: unknown, command: string): boolean {
-  const message = error instanceof Error ? error.message : String(error ?? "");
-  if (!message.includes(command)) return false;
-  return /not found|unsupported|no handler|no answer|unknown command|not available/i.test(message);
-}
+export { isMissingCommand };
 
 /** Runs one typed settings command; a missing command becomes the "update the host" sentence. */
 export async function invokeSettingsMutation<T>(command: string, request: Record<string, unknown>, route?: InvokeCommandOptions): Promise<T> {

@@ -379,6 +379,14 @@ impl ObpBackend for CliObpBackend {
         Box::pin(async move { crate::peer_host::handle_obp_call(&command, args).await })
     }
 
+    fn dispatch_fleet_call(
+        &self,
+        args: Value,
+    ) -> openbitfun_obp::fleet::FleetFuture<'_, Result<Value, openbitfun_obp::fleet::FleetCallError>>
+    {
+        Box::pin(crate::fleet_host::dispatch_fleet_call(args))
+    }
+
     fn events(&self) -> Arc<EventHub> {
         Arc::clone(&self.hub)
     }

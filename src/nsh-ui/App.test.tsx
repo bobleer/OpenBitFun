@@ -3377,7 +3377,7 @@ test("the reference picker says when nothing matches and when the host cannot se
   await other.press("composer-plus");
   await other.press("Reference");
   await other.type("mention-query", "main");
-  await other.waitFor("This host cannot search its files: Command not found: search_files");
+  await other.waitFor("This host cannot search its files: The target device does not support this feature. Update OpenBitFun on that device to use it.");
   // The composer keeps working: the reference is an addition, not a requirement.
   await other.type("composer", "No reference this time");
   await other.press("Send");

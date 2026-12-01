@@ -103,6 +103,16 @@ impl ObpBackend for HostBackend {
         })
     }
 
+    fn dispatch_fleet_call(&self, args: Value) -> FleetFuture<'_, Result<Value, FleetCallError>> {
+        Box::pin(async move {
+            self.fleet
+                .get()
+                .ok_or_else(|| fleet_unavailable("fleet_call"))?
+                .dispatch_fleet_call(args)
+                .await
+        })
+    }
+
     fn events(&self) -> Arc<EventHub> {
         Arc::clone(&self.hub)
     }
@@ -542,6 +552,35 @@ async fn fleet_navigator_and_forwarded_call_over_two_hosts() {
         refused.message.starts_with("forbidden_for_scope:"),
         "{refused}"
     );
+    assert!(refused.data.unwrap().get("reason").is_none());
+    let unknown = "newer_device_command";
+    let direct = client.call(unknown, json!({})).await.unwrap_err();
+    assert_eq!(direct.code, -32003);
+    assert_eq!(
+        direct.data.unwrap(),
+        json!({
+            "kind": "forbidden", "command": unknown, "scope": "account-device", "reason": "unknown_command"
+        })
+    );
+    for target in ["fh-a", "fh-b"] {
+        let routed = client
+            .call(
+                "fleet_call",
+                json!({
+                    "request": { "target": target, "command": unknown, "args": {} }
+                }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(routed.message, direct.message);
+        assert_eq!(routed.code, -32000);
+        assert_eq!(
+            routed.data.unwrap(),
+            json!({
+                "kind": "command", "command": "fleet_call", "reason": "unknown_command", "unknownCommand": unknown
+            })
+        );
+    }
     let nested = client
         .call(
             "fleet_call",

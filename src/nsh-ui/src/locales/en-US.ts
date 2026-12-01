@@ -1195,6 +1195,7 @@ export const enUSMessages = {
   "error.rateLimited": "Too many requests. Please wait a moment and try again.",
   "error.serviceUnavailable": "Service temporarily unavailable. Please try again shortly.",
   "error.unsupported": "This action is not available on this device.",
+  "error.hostFeatureNeedsUpdate": "The target device does not support this feature. Update OpenBitFun on that device to use it.",
   "error.withDetail": "{{summary}} ({{detail}})",
   "error.connectorTelegramTokenRequired": "Enter a Telegram token first",
   "error.connectorTelegramConnected": "Telegram connected",

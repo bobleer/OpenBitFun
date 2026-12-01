@@ -111,6 +111,11 @@ overrides the preferred loopback port (47610, ephemeral when taken).
   required, `-32005` protocol mismatch, `-32603` command panic); `ack {seq}` notification; server `event`
   notifications `{seq, event, payload}`. A cursor from another backend process (`instanceId` mismatch) or from the
   future gets `backend://events-dropped {reason: "backend_restarted"}`.
+- **Unknown commands across builds.** A host that does not recognize a command adds
+  `data.reason = "unknown_command"` to its existing JSON-RPC error. A Fleet entry preserves its
+  outer `code`, `message` and `data.command = "fleet_call"` and names the missing operation in
+  `data.unknownCommand`. The shared UI matches that name to the current call before displaying
+  an update hint for the target. It recognizes older hosts by their command-specific refusal text.
 - **Scopes.** `owner`: loopback, `Host` must be a loopback name (DNS rebinding), `Origin` must be the listener's
   own, and the per-launch token (`<data>/obp/owner-token`, 0600, removed at shutdown) presented as
   `Authorization: Bearer` or as the HttpOnly cookie the `/?token=` launch link sets. `paired-client`: mesh

@@ -16,6 +16,7 @@ export { EXTERNAL_SESSION_NAMES } from "./externalSessionHistory";
 // desktop's ExternalSourcesAPI uses, and the older read is tried before giving up.
 
 import { computed, signal } from "nsh";
+import { isCommandUnavailable } from "./hostCommands";
 import { fleetDeviceContext, invokeCommand } from "./bridge";
 import { currentDeviceScopeKey, isDesktopLocalShell, isDeviceOnThisMachine } from "./shared/deviceScope";
 import { isRemoteWorkspace } from "./shared/workspaceUtils";
@@ -242,14 +243,12 @@ export function parseOperationError(error: unknown): { code: string; detail: str
  * implemented it. Mirrors the desktop's `incompatible_version` mapping.
  */
 export function isCommandMissing(command: string, error: unknown): boolean {
-  const raw = errorText(error);
   const parsed = parseOperationError(error);
   if (parsed?.code === "host_capability_unavailable" && parsed.detail === "Unknown Server Host operation") {
     return true;
   }
   if (parsed?.code === "incompatible_version") return true;
-  if (!raw.includes(command)) return false;
-  return /unknown command|not found|not registered|not supported on cli peer host|no fixture|no answer/i.test(raw);
+  return isCommandUnavailable(error, command);
 }
 
 /**

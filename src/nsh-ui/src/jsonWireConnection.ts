@@ -6,6 +6,7 @@
 import { signal } from "nsh";
 import {
   errorMessageOf,
+  ObpCallError,
   type BackendConnection,
   type BackendEvent,
   type BackendInfo,
@@ -231,7 +232,7 @@ export function createJsonWireConnection(
       try {
         text = await backend.invoke(command, JSON.stringify(args ?? {}));
       } catch (reason) {
-        throw new Error(errorMessageOf(reason));
+        throw ObpCallError.fromNative(reason);
       }
       return parseJson(text);
     },

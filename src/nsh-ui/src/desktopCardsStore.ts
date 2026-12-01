@@ -10,6 +10,7 @@
 // inline in Library › Spaces and on the OpenBitFun page. Every action is the
 // backend command, addressed to the card's device.
 
+import { isCommandUnavailable } from "./hostCommands";
 import { signal } from "nsh";
 import { errorMessageOf } from "./backendConnection";
 import { entryDeviceId, fleetActive, fleetDeviceContext, invokeCommand, listenEvent } from "./bridge";
@@ -67,17 +68,6 @@ function targetOf(deviceId: string): { target?: string } | undefined {
   return fleetActive() && deviceId ? { target: deviceId } : undefined;
 }
 
-function isUnsupported(error: unknown): boolean {
-  const message = errorMessageOf(error).toLowerCase();
-  return (
-    message.includes("unsupported") ||
-    message.includes("unknown command") ||
-    message.includes("unknown_command") ||
-    message.includes("no fixture") ||
-    message.includes("not found: desktop_card")
-  );
-}
-
 function readList(answer: unknown): DeviceCards {
   const record = (answer ?? {}) as Record<string, unknown>;
   return {
@@ -105,7 +95,8 @@ export async function loadDeviceCards(deviceId: string): Promise<void> {
     delete next[deviceId];
     deviceCards.set(next);
     setProblem(deviceId, {
-      kind: isUnsupported(error) ? "unsupported" : "failed",
+      kind: isCommandUnavailable(error, "desktop_card_list", /unsupported|unknown[ _]command|no fixture|not found: desktop_card/i)
+        ? "unsupported" : "failed",
       message: errorMessageOf(error),
     });
   }

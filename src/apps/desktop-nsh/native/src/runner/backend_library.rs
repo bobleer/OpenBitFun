@@ -102,7 +102,8 @@ impl BackendLibrary {
             }
             let bound = Self {
                 start: bind::<StartFn>(library, b"obf_backend_start\0")?,
-                invoke: bind::<InvokeFn>(library, b"obf_backend_invoke\0")?,
+                invoke: bind::<InvokeFn>(library, b"obf_backend_invoke_rpc\0")
+                    .or_else(|_| bind::<InvokeFn>(library, b"obf_backend_invoke\0"))?,
                 events_after: bind::<EventsAfterFn>(library, b"obf_backend_events_after\0")?,
                 log: bind::<LogFn>(library, b"obf_backend_log\0")?,
                 shutdown: bind::<ShutdownFn>(library, b"obf_backend_shutdown\0")?,

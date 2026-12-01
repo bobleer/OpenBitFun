@@ -7,6 +7,7 @@
 import { expect, open, test } from "nsh/test";
 import { endpointUrl, missingServedBackendReason, servedBackendParams } from "../src/servedBackend";
 import { createWebSocketConnection, type ObpSocket } from "../src/webSocketConnection";
+import { commandUnknownToHostVersion } from "../src/hostCommands";
 import type { BackendEvent } from "../src/backendConnection";
 import { showAllSessions, openSession, createBackend, createDeviceBackend } from "./support";
 
@@ -113,6 +114,13 @@ test("handshake, calls with the backend's own errors, and events in order with a
   let message = "";
   await failing.catch(error => (message = (error as Error).message));
   expect(message).toBe("session is running");
+
+  const missing = connection.invoke("new_feature", {}).catch(error => error);
+  await tick();
+  socket.push({ id: socket.sent[3].id, error: {
+    code: -32003, message: "device diagnostic", data: { reason: "unknown_command", command: "new_feature" },
+  } });
+  expect(commandUnknownToHostVersion(await missing)).toBe("new_feature");
 
   // Events after the hello cursor arrive once each, then are acknowledged.
   socket.push(eventFrame(5, "agentic://tool-event", { n: 5 }));

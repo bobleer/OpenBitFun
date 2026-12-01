@@ -52,13 +52,7 @@ pub(crate) struct Resume {
     pub(crate) fleet: Option<Value>,
 }
 
-/// A failed call: the device backend's own error, or a transport failure.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct CallError {
-    pub(crate) code: i64,
-    pub(crate) message: String,
-    pub(crate) transport: bool,
-}
+pub(crate) use openbitfun_obp::client::MeshCallError as CallError;
 
 /// One event of the device's stream.
 #[derive(Debug, Clone, PartialEq)]
@@ -117,14 +111,7 @@ impl Connection {
 
     /// Runs `command` on the device backend.
     pub(crate) async fn call(&self, command: &str, args: Value) -> Result<Value, CallError> {
-        self.inner
-            .call(command, args)
-            .await
-            .map_err(|error| CallError {
-                transport: error.is_transport(),
-                code: error.code,
-                message: error.message,
-            })
+        self.inner.call(command, args).await
     }
 
     /// Waits for at least one event and takes up to 512 (acknowledging
@@ -292,6 +279,12 @@ pub(crate) mod tests {
                                     "echo" => {
                                         json!({"jsonrpc": "2.0", "id": id, "result": frame["params"]["args"]})
                                     }
+                                    "new_feature" => json!({
+                                        "jsonrpc": "2.0", "id": id, "error": {
+                                            "code": -32003, "message": "diagnostic from the host",
+                                            "data": { "kind": "forbidden", "command": "new_feature", "reason": "unknown_command" }
+                                        }
+                                    }),
                                     "bye" => break,
                                     _ => {
                                         json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": "unsupported_in_native_host: fail"}})
@@ -554,11 +547,22 @@ pub(crate) mod tests {
         );
         let refused = connection.call("fail", json!({})).await.unwrap_err();
         assert_eq!(refused.code, -32000);
-        assert!(!refused.transport);
+        assert!(!refused.is_transport());
         assert!(refused.message.starts_with("unsupported_in_native_host"));
 
+        let missing = connection
+            .call("new_feature", json!({}))
+            .await
+            .unwrap_err()
+            .into_native_error();
+        let frame: Value =
+            serde_json::from_str(missing.strip_prefix("obp_error_v1:").unwrap()).unwrap();
+        assert_eq!(frame["data"]["reason"], "unknown_command");
+        assert_eq!(frame["data"]["command"], "new_feature");
+        assert_eq!(frame["message"], "diagnostic from the host");
+
         let gone = connection.call("bye", json!({})).await.unwrap_err();
-        assert!(gone.transport);
+        assert!(gone.is_transport());
         assert!(connection.next_events().await.is_err());
         assert!(connection.closed().is_some());
     }
