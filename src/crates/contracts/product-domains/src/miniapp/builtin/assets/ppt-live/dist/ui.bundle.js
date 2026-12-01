@@ -6669,6 +6669,10 @@ var STRINGS = {
     bubbleHintTitle: "Start with the PPT Live button",
     bubbleHintBody: "Click the button at the bottom-right, describe the deck you need, and keep every revision in the same conversation.",
     bubbleHintPointer: "Open PPT Live",
+    bubbleHintBodyV2: "Click below to open the floating chat and describe the deck you need, or open PPT Live beside your session.",
+    bubbleHintPointerV2: "Open floating chat",
+    bubbleHintBodySidebar: "PPT Live is open beside your session. Describe or refine your deck directly in the conversation on the left.",
+    bubbleHintPointerSidebar: "Focus chat",
     bubblePlaceholder: 'Describe your deck, e.g. "Build a 10-page AI product strategy deck for executives" \u2014 or an edit like "Turn page 3 into a data comparison page".',
     bubbleComposerHint: "Create and refine this deck with PPT Live",
     bubbleWelcomeTitle: "What do you want to present?",
@@ -7080,6 +7084,10 @@ var STRINGS = {
     bubbleHintTitle: "\u4ECE PPT Live \u6309\u94AE\u5F00\u59CB",
     bubbleHintBody: "\u70B9\u51FB\u53F3\u4E0B\u89D2\u6309\u94AE\uFF0C\u63CF\u8FF0\u4F60\u8981\u7684\u6F14\u793A\u7A3F\uFF1B\u751F\u6210\u8FDB\u5EA6\u548C\u540E\u7EED\u4FEE\u6539\u90FD\u4F1A\u7559\u5728\u540C\u4E00\u4F1A\u8BDD\u4E2D\u3002",
     bubbleHintPointer: "\u6253\u5F00 PPT Live",
+    bubbleHintBodyV2: "\u70B9\u51FB\u4E0B\u65B9\u6309\u94AE\u5524\u8D77\u60AC\u6D6E\u4F1A\u8BDD\uFF0C\u63CF\u8FF0\u4F60\u8981\u7684\u6F14\u793A\u7A3F\uFF1B\u4E5F\u53EF\u5728\u4F1A\u8BDD\u53F3\u4FA7\u8FB9\u680F\u4E0E\u4E3B\u52A9\u7406\u534F\u540C\u4FEE\u6539\u3002",
+    bubbleHintPointerV2: "\u5524\u8D77\u60AC\u6D6E\u4F1A\u8BDD",
+    bubbleHintBodySidebar: "\u5F53\u524D\u5DF2\u5728\u4F1A\u8BDD\u53F3\u4FA7\u6253\u5F00\uFF0C\u76F4\u63A5\u5728\u5DE6\u4FA7\u4F1A\u8BDD\u63CF\u8FF0\u4F60\u8981\u7684\u6F14\u793A\u7A3F\u5373\u53EF\u5B9E\u65F6\u66F4\u65B0\u753B\u5E03\u3002",
+    bubbleHintPointerSidebar: "\u805A\u7126\u5DE6\u4FA7\u4F1A\u8BDD",
     bubblePlaceholder: '\u63CF\u8FF0\u4F60\u7684 PPT \u9700\u6C42\uFF0C\u4F8B\u5982"\u4E3A\u9AD8\u7BA1\u505A\u4E00\u4EFD 10 \u9875\u7684 AI \u4EA7\u54C1\u6218\u7565\u6C47\u62A5"\uFF0C\u6216"\u628A\u7B2C 3 \u9875\u6539\u6210\u6570\u636E\u5BF9\u6BD4\u9875"\u3002',
     bubbleComposerHint: "\u5728\u8FD9\u4E2A\u4E3B\u9898\u4E2D\u6301\u7EED\u751F\u6210\u548C\u4FEE\u6539\u6F14\u793A\u7A3F",
     bubbleWelcomeTitle: "\u4ECA\u5929\u60F3\u505A\u4E00\u4EFD\u4EC0\u4E48\u6837\u7684 PPT\uFF1F",
@@ -37348,6 +37356,10 @@ function buildAgentPrompt(input) {
 ${prompt}`;
   if (styleLine) prompt += `
 \u6837\u5F0F\u504F\u597D\uFF1A${styleLine}\u3002`;
+  const deckDir = String(input?.deckDir || "").trim().replace(/\/+$/, "");
+  const deckPathRules = deckDir ? `- \u672C\u6B21 deck \u6839\u76EE\u5F55\u4E3A \`${deckDir}\`\uFF08\u4F4D\u4E8E\u52A9\u7406\u5DE5\u4F5C\u533A \`miniapp/\` \u76EE\u5F55\u4E0B\uFF09\uFF1B\u8BF7\u628A\u6240\u6709\u6587\u4EF6\u76F4\u63A5\u5199\u5230\u8BE5\u76EE\u5F55\u4E2D\u3002
+- \u5148\u5199 \`${deckDir}/project.json\`\uFF0C\u518D\u5199 \`${deckDir}/slides/slide-NN.html\`\u3002` : `- \u5F53\u524D agent \u5DE5\u4F5C\u533A\u6839\u76EE\u5F55\u5C31\u662F deck \u6839\u76EE\u5F55\uFF1B\u6240\u6709\u8DEF\u5F84\u5747\u76F8\u5BF9\u8BE5\u5DE5\u4F5C\u533A\u6839\u76EE\u5F55\u3002
+- \u5148\u5199\u5DE5\u4F5C\u533A\u6839\u76EE\u5F55\u4E0B\u7684 \`project.json\`\uFF0C\u518D\u5199\u5DE5\u4F5C\u533A\u6839\u76EE\u5F55\u4E0B\u7684 \`slides/slide-NN.html\`\u3002`;
   prompt += `
 
 ## \u8282\u594F\uFF08\u5FC5\u987B\uFF0C\u5F71\u54CD\u7528\u6237\u7B49\u5F85\u65F6\u95F4\uFF09
@@ -37363,15 +37375,14 @@ ${prompt}`;
 
 ## \u751F\u6210\u6587\u4EF6\u534F\u8BAE
 
-- \u5F53\u524D agent \u5DE5\u4F5C\u533A\u6839\u76EE\u5F55\u5C31\u662F deck \u6839\u76EE\u5F55\uFF1B\u6240\u6709\u8DEF\u5F84\u5747\u76F8\u5BF9\u8BE5\u5DE5\u4F5C\u533A\u6839\u76EE\u5F55\u3002
-- \u5148\u5199\u5DE5\u4F5C\u533A\u6839\u76EE\u5F55\u4E0B\u7684 \`project.json\`\uFF0C\u518D\u5199\u5DE5\u4F5C\u533A\u6839\u76EE\u5F55\u4E0B\u7684 \`slides/slide-NN.html\`\u3002
+${deckPathRules}
 - \u53EA\u6709\u5728 \`slide_order\` \u5F15\u7528\u7684\u6BCF\u4E00\u9875\u90FD\u5DF2\u6709\u5B8C\u6574 HTML \u540E\uFF0C\u624D\u5C06 \`project.json\` \u7684 \`status\` \u8BBE\u4E3A \`"complete"\`\u3002
 - \u5B8C\u6210\u68C0\u67E5\u53EA\u5728\u6700\u540E\u4E00\u8F6E\u5DE5\u5177\u6279\u5185\u5B8C\u6210\uFF08\u5199\u5B8C\u6700\u540E\u4E00\u9875\u7684\u540C\u65F6\u6539 status\uFF09\uFF1B\u7F3A\u4EC0\u4E48\u53EA\u8865\u4EC0\u4E48\uFF0C\u7136\u540E\u7ACB\u5373\u7ED3\u675F\u3002
 
 ## \u7EA6\u675F
 
 - \u7528\u6237\u4ECE OpenBitFun \u4F1A\u8BDD\u6C14\u6CE1\u53D1\u8D77\u8BF7\u6C42\u3001\u5728 PPT Live \u753B\u5E03\u4E0A\u770B\u7ED3\u679C\uFF0C\u751F\u6210\u8FC7\u7A0B\u4E2D\u4E0D\u4F1A\u56DE\u7B54\u63D0\u95EE\u3002\u5982\u6709\u6B67\u4E49\u81EA\u884C\u5224\u65AD\u6700\u4F18\u65B9\u6848\u5E76\u8BB0\u5F55\u5047\u8BBE\u3002
-- \u4E0D\u8981\u8C03\u7528 AskUserQuestion\u3001ControlHub\u3001GenerativeUI\u3001ComputerUse \u7B49\u4EA4\u4E92\u5DE5\u5177\u3002
+- \u4E0D\u8981\u8C03\u7528 AskUserQuestion\u3001ControlHub\u3001ComputerUse \u7B49\u4EA4\u4E92\u5DE5\u5177\u3002
 
 ## Authoring subset\uFF08\u751F\u6210\u89C4\u5219\uFF09
 
@@ -37441,10 +37452,11 @@ function emitEvent(event) {
 }
 function installAgentBackend(app) {
   let agentEventsHooked = false;
+  const usesNormalSessionChat = () => typeof app.chat?.open === "function" && typeof app.chat?.sendMessage === "function";
   const ensureAgentEvents = () => {
     if (agentEventsHooked) return;
     agentEventsHooked = true;
-    app.agent.onEvent((event) => {
+    app.agent?.onEvent?.((event) => {
       if (!event || typeof event !== "object") return;
       emitEvent(event);
     });
@@ -37452,7 +37464,13 @@ function installAgentBackend(app) {
   app.backend = {
     protocol: "files",
     async ensureSession(options = {}) {
-      if (!app.agent.ensureSession) {
+      if (usesNormalSessionChat()) {
+        return {
+          sessionId: options.sessionId || "normal-session",
+          workspacePath: options.deckDir || ""
+        };
+      }
+      if (!app.agent?.ensureSession) {
         throw new Error("PPT Live session initialization is unavailable");
       }
       return app.agent.ensureSession({
@@ -37466,7 +37484,12 @@ function installAgentBackend(app) {
         throw new Error(`Unsupported PPT Live action: ${action}`);
       }
       ensureAgentEvents();
-      const result = await app.agent.run(buildAgentPrompt(input), {
+      const promptInput = usesNormalSessionChat() && options.deckDir ? { ...input, deckDir: options.deckDir } : input;
+      const result = usesNormalSessionChat() ? await app.chat.sendMessage({
+        text: buildAgentPrompt(promptInput),
+        displayText: options.displayText || input.instruction,
+        imageContexts: options.imageContexts
+      }) : await app.agent.run(buildAgentPrompt(promptInput), {
         runId: options.idempotencyKey,
         sessionName: "PPT Live",
         displayText: options.displayText || input.instruction,
@@ -37490,20 +37513,25 @@ function installAgentBackend(app) {
       EVENT_LISTENERS.delete(listener);
     },
     async cancel(sessionId, turnId) {
-      await app.agent.cancel(sessionId, turnId);
+      if (usesNormalSessionChat()) return;
+      await app.agent?.cancel?.(sessionId, turnId);
     },
     async turnText(sessionId, turnId) {
-      const result = await app.agent.turnText(sessionId, turnId);
+      if (usesNormalSessionChat()) return { text: "" };
+      const result = await app.agent?.turnText?.(sessionId, turnId);
       return { text: result?.text || "" };
     },
     async cancelStaleRuns() {
-      await app.agent.cancelStaleRuns();
+      if (usesNormalSessionChat()) return;
+      await app.agent?.cancelStaleRuns?.();
     }
   };
 }
 function installOpenBitFunBackendAdapter(app = window.app) {
   if (!app || app.backend?.call) return;
-  if (app.agent?.run) installAgentBackend(app);
+  if (app.agent?.run || typeof app.chat?.open === "function" && typeof app.chat?.sendMessage === "function") {
+    installAgentBackend(app);
+  }
 }
 
 // src/crates/contracts/product-domains/src/miniapp/builtin/assets/ppt-live/src/deck-project-contract.js
@@ -39001,6 +39029,7 @@ async function executeBackendTurn(requestInput, hooks = {}, options = {}) {
       idempotencyKey: `ppt-live-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       sessionId: options.sessionId || void 0,
       appDataWorkspace: options.appDataWorkspace || void 0,
+      deckDir: options.deckDir || void 0,
       displayText: options.displayText || requestInput.instruction,
       imageContexts: options.imageContexts
     });
@@ -39481,6 +39510,7 @@ async function runCoworkDeckGeneration(operation, instruction, options = {}) {
         }, {
           sessionId: retrySession?.id || void 0,
           appDataWorkspace: retrySession?.project?.workspaceSubdir,
+          deckDir: retrySession?.project?.dir || project?.dir || void 0,
           resultKind: project ? "text" : void 0,
           // Keep the same references during recovery; the Runtime persists
           // them by content so a retry cannot lose or duplicate stored files.
@@ -40409,19 +40439,12 @@ async function executeExport(format) {
 }
 var exportInFlight = false;
 var handlers = {
-  // Welcome-screen example: hand it to the bubble composer for the user to
+  // Welcome-screen example: hand it to the host composer for the user to
   // edit and send. PPT Live never submits on their behalf here.
   useWelcomePrompt(text2) {
     const prompt = String(text2 || "").trim();
     if (!prompt) return;
-    const setDraft = runtime().chat?.setComposerDraft;
-    if (!setDraft) {
-      setStatus(translate("bubbleUnavailable"));
-      return;
-    }
-    void setDraft(prompt)?.catch?.((error2) => {
-      runtime().log?.warn?.("PPT Live could not prefill the bubble composer", { error: String(error2) });
-    });
+    openChatSurface(prompt);
   },
   updateOutline(index, value) {
     state.outline[index] = value;
@@ -40643,6 +40666,7 @@ function bindEvents() {
     if (drawer) drawer.hidden = true;
   });
   $("newDeck")?.addEventListener("click", () => void newDeck());
+  $("openChatBubbleBtn")?.addEventListener("click", () => openChatSurface());
   $("cancelGeneration")?.addEventListener("click", () => void stopBackendRun(false));
   $("addOutlineItem")?.addEventListener("click", () => {
     state.outline.push(translate("newSlideTitle"));
@@ -41131,9 +41155,54 @@ function renderStylePresetOptions() {
   if (stylePresetSelect.selectedIndex < 0) stylePresetSelect.value = DEFAULT_STYLE_PRESET;
   refreshFlatSelect(stylePresetSelect);
 }
+function isNormalSessionChatHost() {
+  const chat = runtime().chat;
+  return typeof chat?.open === "function" && typeof chat?.sendMessage === "function";
+}
+var chatHostMode = "standalone";
+function syncChatHostModeUi(nextMode) {
+  if (nextMode === "standalone" || nextMode === "sidebar") {
+    chatHostMode = nextMode;
+  }
+  const isV2 = isNormalSessionChatHost();
+  const root = document.querySelector(".ppt-live");
+  if (root) {
+    root.dataset.chatV2 = isV2 ? "true" : "false";
+    root.dataset.chatHostMode = chatHostMode;
+  }
+  const bodyEl = $("bubbleHintBody");
+  const labelEl = $("openChatBubbleLabel");
+  if (isV2) {
+    const isSidebar = chatHostMode === "sidebar";
+    if (bodyEl) bodyEl.textContent = translate(isSidebar ? "bubbleHintBodySidebar" : "bubbleHintBodyV2");
+    if (labelEl) labelEl.textContent = translate(isSidebar ? "bubbleHintPointerSidebar" : "bubbleHintPointerV2");
+  } else {
+    if (bodyEl) bodyEl.textContent = translate("bubbleHintBody");
+    if (labelEl) labelEl.textContent = translate("bubbleHintPointer");
+  }
+}
+function openChatSurface(draft) {
+  const chat = runtime().chat;
+  const text2 = typeof draft === "string" ? draft.trim() : "";
+  if (typeof chat?.open === "function") {
+    void chat.open(text2 ? { draft: text2 } : {})?.catch?.((error2) => {
+      runtime().log?.warn?.("PPT Live could not open host chat", { error: String(error2) });
+      setStatus(translate("bubbleUnavailable"));
+    });
+    return;
+  }
+  if (typeof chat?.setComposerDraft === "function") {
+    void chat.setComposerDraft(text2)?.catch?.((error2) => {
+      runtime().log?.warn?.("PPT Live could not prefill the bubble composer", { error: String(error2) });
+    });
+    return;
+  }
+  setStatus(translate("bubbleUnavailable"));
+}
 function syncLocale() {
   state.generation = normalizeGeneration(state.generation);
   applyI18n();
+  syncChatHostModeUi(runtime().chat?.getHostMode?.());
   renderStylePresetOptions();
   syncComposerClaim();
   rerender();
@@ -41178,11 +41247,13 @@ async function init() {
 bindEvents();
 observeThumbPreviews();
 runtime().onLocaleChange?.(() => syncLocale());
+runtime().chat?.onHostModeChange?.((mode) => syncChatHostModeUi(mode));
 runtime().chat?.onUserMessage?.((payload) => {
   const text2 = String(payload?.text || "").trim();
   if (!text2) return;
   const displayText = String(payload?.displayText || "").trim() || text2;
-  if (topicChangeInFlight || payload?.sessionId && payload.sessionId !== state.agentSession?.id) {
+  const isV2Chat = typeof runtime().chat?.open === "function" && typeof runtime().chat?.sendMessage === "function";
+  if (topicChangeInFlight || !isV2Chat && payload?.sessionId && payload.sessionId !== state.agentSession?.id) {
     throw new Error(translate("topicSessionChanged"));
   }
   return submitInstruction(text2, displayText, payload?.imageContexts);
