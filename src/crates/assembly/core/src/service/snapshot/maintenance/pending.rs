@@ -159,6 +159,12 @@ fn missing(path: &Path) -> SnapshotResult<bool> {
     }
 }
 
+fn check_session_store(projects: &Path, scope: &Scope) -> SnapshotResult<()> {
+    checked_path(projects, &scope.context.snapshots_dir)?;
+    checked_path(projects, &scope.context.locks_dir)?;
+    checked_path(projects, &scope.sessions)
+}
+
 pub(crate) async fn prepare_session_deletion(
     paths: &PathManager,
     workspace_id: Option<&str>,
@@ -166,27 +172,64 @@ pub(crate) async fn prepare_session_deletion(
     session_id: &str,
 ) -> SnapshotResult<Option<PendingDeletion>> {
     openbitfun_core_types::validate_session_id(session_id).map_err(invalid)?;
-    if crate::service::workspace::get_global_workspace_service().is_none() {
-        return Ok(None);
-    }
-    let scopes = known_scopes(paths).await?;
-    let actual = dunce::canonicalize(sessions)?;
-    let mut matches = scopes.into_values().flatten().filter(|s| {
-        workspace_id.is_none_or(|id| s.id == id)
-            && dunce::canonicalize(&s.sessions).is_ok_and(|p| p == actual)
-    });
-    let Some(scope) = matches.next() else {
+    let Some(service) = crate::service::workspace::get_global_workspace_service() else {
         return Ok(None);
     };
-    if matches.next().is_some() {
-        return Ok(None);
-    }
+    let actual = dunce::canonicalize(sessions)?;
     let root = paths.projects_root();
+    let scope = if let Some(id) = workspace_id {
+        let Some(record) = service.get_workspace(id).await else {
+            return Ok(None);
+        };
+        let Some(scope) = resolve_snapshot_scope(paths, record).await else {
+            return Ok(None);
+        };
+        if dunce::canonicalize(&scope.sessions).ok().as_ref() != Some(&actual) {
+            return Ok(None);
+        }
+        // A session without snapshot history needs no deletion intent. Only a
+        // potential cleanup has to prove no other workspace shares the store.
+        let history = history_path(&scope, session_id);
+        let projects = root.clone();
+        let (scope, absent) = tokio::task::spawn_blocking(move || {
+            let absent = check_session_store(&projects, &scope)
+                .and_then(|()| checked_path(&scope.context.snapshots_dir, &history))
+                .and_then(|()| missing(&history));
+            (scope, absent)
+        })
+        .await
+        .map_err(invalid)?;
+        if matches!(absent, Ok(true)) {
+            return Ok(None);
+        }
+        for other in service.list_workspace_infos().await {
+            if other.id != id
+                && resolve_snapshot_scope(paths, other)
+                    .await
+                    .is_some_and(|other| other.context.snapshots_dir == scope.context.snapshots_dir)
+            {
+                return Ok(None);
+            }
+        }
+        absent?;
+        scope
+    } else {
+        let scopes = known_scopes(paths).await?;
+        let mut matches = scopes
+            .into_values()
+            .flatten()
+            .filter(|scope| dunce::canonicalize(&scope.sessions).is_ok_and(|path| path == actual));
+        let Some(scope) = matches.next() else {
+            return Ok(None);
+        };
+        if matches.next().is_some() {
+            return Ok(None);
+        }
+        scope
+    };
     let id = session_id.to_owned();
     tokio::task::spawn_blocking(move || {
-        checked_path(&root, &scope.context.snapshots_dir)?;
-        checked_path(&root, &scope.context.locks_dir)?;
-        checked_path(&root, &scope.sessions)?;
+        check_session_store(&root, &scope)?;
         PendingDeletion::prepare(&root, &scope, &id)
     })
     .await
