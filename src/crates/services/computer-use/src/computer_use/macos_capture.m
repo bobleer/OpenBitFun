@@ -984,11 +984,7 @@ static NSArray *obfPointerWindows;
 static CGRect obfPointerTargetBounds;
 
 static void obf_pointer_advance(NSTimeInterval now) {
-    if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
-        obf_pointer_motion_snap(&obfPointerMotion, obfPointerOffset.x, obfPointerOffset.y);
-    } else {
-        obf_pointer_motion_advance(&obfPointerMotion, now - obfPointerMotionTime);
-    }
+    obf_pointer_motion_advance(&obfPointerMotion, now - obfPointerMotionTime);
     obfPointerMotionTime = now;
 }
 
@@ -1103,8 +1099,7 @@ void obf_pointer_show(uint32_t targetWindow, double x, double y, bool click) {
         }
         if (CGRectIsEmpty(target)) { obf_pointer_reset(); return; }
         NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
-        BOOL animate = sameTarget && obfPointerPanel.visible &&
-            !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+        BOOL animate = sameTarget && obfPointerPanel.visible;
         if (animate) obf_pointer_advance(now);
         obfPointerTarget = targetWindow;
         CGPoint offset = CGPointMake(x - target.origin.x, y - target.origin.y);

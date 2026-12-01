@@ -2,8 +2,7 @@
    registered as lengths so the browser can animate a shape change instead of a class swap, and the
    surfaces inside it cross-fade while the box travels. Registering the three properties is what makes
    the difference: without them a length cannot be transitioned, and the frame would jump.
-   The durations and easings are the motion tokens, so the reduced-motion token block collapses the
-   whole morph to nothing on its own. */
+   Durations and easings use the shared motion tokens. */
 @property --_morph-w { syntax: "<length>"; inherits: false; initial-value: 1120px; }
 @property --_morph-h { syntax: "<length>"; inherits: false; initial-value: 560px; }
 @property --_morph-r { syntax: "<length>"; inherits: false; initial-value: 12px; }

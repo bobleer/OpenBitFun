@@ -60,22 +60,8 @@ export function OverviewPage({ onNavigate, colorScheme, contrast, density, token
      comes out, hold, then incubate again. Off-screen and hidden-tab cases are handled inside the
      brand component's own motion hook, which suspends animation work it cannot show. */
   const [hatch, setHatch] = useState<SubagentHatchPhase>("incubating");
-  const [hatchPlaying, setHatchPlaying] = useState(true);
 
   useEffect(() => {
-    const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const sync = () => setHatchPlaying(!preference.matches);
-    sync();
-    preference.addEventListener("change", sync);
-    return () => preference.removeEventListener("change", sync);
-  }, []);
-
-  useEffect(() => {
-    if (!hatchPlaying) {
-      // Reduced motion settles on the character rather than freezing an unopened egg.
-      setHatch("ready");
-      return;
-    }
     let timer = 0;
     let incubating = true;
     setHatch("incubating");
@@ -86,7 +72,7 @@ export function OverviewPage({ onNavigate, colorScheme, contrast, density, token
     };
     timer = window.setTimeout(step, 1800);
     return () => window.clearTimeout(timer);
-  }, [hatchPlaying]);
+  }, []);
 
   const previewSessions: readonly PreviewSessionRow[] = [
     { id: "claw", icon: "user", name: "Claw" },
@@ -105,7 +91,7 @@ export function OverviewPage({ onNavigate, colorScheme, contrast, density, token
     <main className="lab-page lab-page--overview design-home" id="overview">
       <section className="design-home-hero" aria-labelledby="design-home-title">
         <div className="design-home-emblem" aria-hidden="true">
-          <SubagentHatch className="design-home-character" phase={hatch} active={hatchPlaying}>
+          <SubagentHatch className="design-home-character" phase={hatch} active>
             <img className="design-home-character-avatar" src={heroCharacter.src} alt="" draggable={false} />
           </SubagentHatch>
         </div>

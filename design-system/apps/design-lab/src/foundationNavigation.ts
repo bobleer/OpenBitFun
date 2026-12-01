@@ -41,7 +41,7 @@ export function focusFoundationSection(id: FoundationSectionId, behavior?: Scrol
   const element = document.getElementById(`foundation-${id}`);
   element?.querySelector<HTMLElement>("h2")?.focus({ preventScroll: true });
   element?.scrollIntoView({
-    behavior: behavior ?? (window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"),
+    behavior: behavior ?? "smooth",
     block: "start",
   });
 }

@@ -1565,13 +1565,6 @@ body,
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-
-  .component-card {
-    transition: none;
-  }
-}
-
 /* Reference-led Design Lab convergence */
 
 .page-heading p {

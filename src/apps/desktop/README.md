@@ -658,15 +658,15 @@ gently flowing wave along the rising surface.
 Hover for the percentage, or select it to reopen the progress card.
 Hover subtly enlarges and brightens the circle itself, and pressing gently
 compresses it. The surrounding hit area stays transparent, while keyboard focus
-retains the design-system focus ring. Reduced motion keeps this feedback stationary.
+retains the design-system focus ring.
 The progress card retains the version and introduction, with only a progress
 bar along the bottom and no status sentence or percentage text.
 Until the total size is known, a shallow wave flows continuously along the bottom
 of the same circle, with a steady fill level and a tooltip showing the downloading
 status. As soon as the total arrives, the same wave continues flowing while its
 level follows real byte progress. No dot-grid spinner or fabricated percentage
-is shown; reduced motion disables the wave animation and fill transitions.
-Keyboard activation and reduced motion use an immediate handoff; hidden
+is shown.
+Keyboard activation uses an immediate handoff; hidden
 navigation keeps progress in the card.
 
 When the download finishes, the navigation circle changes to a solid success

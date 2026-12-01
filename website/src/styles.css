@@ -1990,7 +1990,3 @@ body.modal-open { overflow: hidden; }
 @media (max-width: 340px) {
   .brand-text { display: none; }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  * { scroll-behavior: auto !important; transition: none !important; animation: none !important; }
-}

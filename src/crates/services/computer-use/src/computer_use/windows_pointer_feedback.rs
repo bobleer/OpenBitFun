@@ -70,7 +70,6 @@ unsafe extern "system" {
     fn GetForegroundWindow() -> Handle;
     fn WindowFromPoint(point: Point) -> Handle;
     fn GetAncestor(window: Handle, flags: u32) -> Handle;
-    fn SystemParametersInfoW(action: u32, param: u32, value: *mut c_void, flags: u32) -> i32;
 }
 #[repr(C)]
 struct Size {
@@ -505,11 +504,6 @@ fn run_pointer(mailbox: &FeedbackMailbox) {
             let now = Instant::now();
             motion.advance(now.duration_since(last_frame).as_secs_f64());
             last_frame = now;
-            let mut animations_enabled: i32 = 1;
-            let reduced =
-                SystemParametersInfoW(0x1042, 0, (&mut animations_enabled as *mut i32).cast(), 0)
-                    != 0
-                    && animations_enabled == 0; // SPI_GETCLIENTAREAANIMATION
             if changed {
                 let same_target = current
                     .zip(next)
@@ -536,7 +530,7 @@ fn run_pointer(mailbox: &FeedbackMailbox) {
                             pending_click = false;
                             click_until = now;
                         }
-                        if same_target && was_visible && !reduced {
+                        if same_target && was_visible {
                             motion.target_x = x;
                             motion.target_y = y;
                         } else {
@@ -564,9 +558,6 @@ fn run_pointer(mailbox: &FeedbackMailbox) {
                 was_visible = false;
                 drawn = false;
                 continue;
-            }
-            if reduced {
-                motion.snap(motion.target_x, motion.target_y);
             }
             let px = f64::from(bounds.left) + motion.x;
             let py = f64::from(bounds.top) + motion.y;

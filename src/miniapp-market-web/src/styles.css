@@ -2536,20 +2536,6 @@ footer a:hover {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  html {
-    scroll-behavior: auto;
-  }
-
-  *,
-  *::before,
-  *::after {
-    transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-  }
-}
-
 
 /* The identity window is a focused task surface, independent of the market grid. */
 .account-auth-page { min-height: 100dvh; display: grid; place-items: center; padding: 32px 20px; background: var(--openbitfun-color-surface-canvas); }

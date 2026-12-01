@@ -3,7 +3,7 @@ import { SUBAGENT_AVATAR_CATALOG } from "../assets/subagentAvatars";
 import { VoiceParticlePreview } from "../components/VoiceCallPreview";
 
 export function BrandPreview({ name, state = "playing", active = true }: { name: string; state?: string; active?: boolean }) {
-  const playing = active && state !== "paused" && state !== "reduced-motion";
+  const playing = active && state !== "paused";
   switch (name) {
     case "OpenBitFunSolidMark":
       return <div className="lab-brand-solid-stage"><OpenBitFunSolidMark size={160} /></div>;
@@ -12,7 +12,7 @@ export function BrandPreview({ name, state = "playing", active = true }: { name:
     case "OpenBitFunMark":
       return <OpenBitFunMark motion={state === "static" ? "none" : "breathe"} active={playing} size={120} />;
     case "OpenBitFunBrandMotion":
-      if (["construction", "counter-rotate", "paused", "reduced-motion"].includes(state)) {
+      if (["construction", "counter-rotate", "paused"].includes(state)) {
         return <div style={{ display: "flex", alignItems: "center", gap: "var(--openbitfun-space-4)" }}>
           {[10, 12, 14, 16, 24, 32].map(size => (
             <OpenBitFunBrandMotion key={size} variant={state === "counter-rotate" ? "counter-rotate" : "construction"} active={playing} size={size} />

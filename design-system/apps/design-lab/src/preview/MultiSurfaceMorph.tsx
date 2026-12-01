@@ -20,10 +20,7 @@ import "./MultiSurfaceMorph.css";
    - The other three surfaces are assembled from the system's own mobile parts (MobilePageHeader,
      MobileMessage, MobileComposer, MobileTabBar, MobileIconButton), so the phone/watch/glasses faces
      cannot drift from the parts a product would actually use.
-   - Durations and easings come from the motion tokens, so a reduced-motion environment collapses the
-     morph to nothing without any per-sheet media query, and the loop itself stops for readers who ask
-     for reduced motion (the loop prefers a settled desktop window), for the tab being hidden, and for
-     the frame being off-screen. */
+   - The morph pauses while the tab is hidden or the frame is off-screen. */
 export type ProductSurface = "web" | "phone" | "watch" | "glasses";
 
 /** The order the surfaces are shown in: the desktop window, then the smaller and stranger devices. */
@@ -46,7 +43,6 @@ export function MultiSurfaceMorph({ children, className }: MultiSurfaceMorphProp
   const stageRef = useRef<HTMLDivElement>(null);
   const [stage, setStage] = useState({ width: 1120, height: 560 });
   const [index, setIndex] = useState(0);
-  const [motionAllowed, setMotionAllowed] = useState(false);
   const [onScreen, setOnScreen] = useState(true);
   const [tabVisible, setTabVisible] = useState(true);
 
@@ -67,14 +63,6 @@ export function MultiSurfaceMorph({ children, className }: MultiSurfaceMorphProp
   }, []);
 
   useEffect(() => {
-    const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const sync = () => setMotionAllowed(!preference.matches);
-    sync();
-    preference.addEventListener("change", sync);
-    return () => preference.removeEventListener("change", sync);
-  }, []);
-
-  useEffect(() => {
     const element = stageRef.current;
     if (!element || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(entries => setOnScreen(entries.some(entry => entry.isIntersecting)));
@@ -89,7 +77,7 @@ export function MultiSurfaceMorph({ children, className }: MultiSurfaceMorphProp
     return () => document.removeEventListener("visibilitychange", sync);
   }, []);
 
-  const cycling = motionAllowed && onScreen && tabVisible;
+  const cycling = onScreen && tabVisible;
   const surface = SURFACES[index] ?? "web";
 
   useEffect(() => {

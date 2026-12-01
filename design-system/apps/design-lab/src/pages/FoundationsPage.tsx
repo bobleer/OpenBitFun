@@ -114,7 +114,7 @@ export function FoundationsPage({ density, mode, onDensityChange, onModeChange, 
       navigationFrame = window.requestAnimationFrame(() => {
         const id = window.location.hash.slice("#foundations/".length).toLowerCase();
         const section = sections.find(item => item.id === id);
-        const behavior = initial || window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth";
+        const behavior = initial ? "instant" : "smooth";
         if (section) {
           focusFoundationSection(section.id, behavior);
           setActiveFoundationSection(section.id);
@@ -212,7 +212,6 @@ export function FoundationsPage({ density, mode, onDensityChange, onModeChange, 
             {durationTokens.map(token => <MotionDurationSample key={token.name} name={token.name} value={tokenValue(token.name)} replayVersion={motionReplay} />)}
           </div>
           <p className="foundation-specimen-note">{t("foundations.motion.compareHint")}</p>
-          <p className="foundation-motion-reduced" role="status">{t("foundations.reducedMotion")}</p>
         </Chapter>
 
         <Chapter id="accessibility">

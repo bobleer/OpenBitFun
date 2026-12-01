@@ -170,12 +170,6 @@
     opacity: var(--openbitfun-opacity-disabled);
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    .surface {
-      transition: none;
-    }
-  }
-
   @media (prefers-reduced-transparency: reduce) {
     .root[data-has-context="true"] {
       background: var(--openbitfun-color-surface-panel);
