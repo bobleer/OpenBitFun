@@ -46,7 +46,11 @@ export function SessionReviewRecords(props: {
           <InlineBanner tone="warning" message={tr("review.recordsLoadFailed")}
             actionLabel={tr("common.retry")} onAction={records.reload} />
         </If>
-        <Scroll style={{ maxHeight: expanded() ? 260 : undefined, minHeight: 0, flexShrink: 1 }}>
+        <Scroll
+          scrollable={expanded()}
+          scrollbar={expanded()}
+          style={{ maxHeight: expanded() ? 260 : undefined, minHeight: 0, flexShrink: 1 }}
+        >
           <View style={{ gap: space.xs }}>
             <Each of={visible()} key={record => record.sessionId}>
               {record => <ActionCard icon="history" label={reviewTargetLabel(record())} compact multilineDetail

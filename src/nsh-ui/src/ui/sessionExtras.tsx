@@ -473,6 +473,8 @@ function BackgroundCommandsDialog(): JSX.Element {
       open={backgroundListOpen()}
       title={viewing() ? tr("background.outputTitle") : tr("background.title")}
       size="lg"
+      height={viewing() ? 520 : undefined}
+      scrollable={!viewing()}
       accessibilityLabel="background-commands-dialog"
       onClose={() => {
         closeBackgroundOutput();
@@ -524,8 +526,8 @@ function BackgroundCommandsDialog(): JSX.Element {
         }
       >
         {command => (
-          <View style={{ gap: space.md }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+          <View style={{ flex: 1, minHeight: 0, gap: space.md }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, flexShrink: 0 }}>
               <Text
                 style={{
                   ...textStyle("mono", { color: palette().text }),
@@ -543,7 +545,7 @@ function BackgroundCommandsDialog(): JSX.Element {
             <Scroll
               smoothWheel
               style={{
-                height: 320,
+                flex: 1,
                 minHeight: 0,
                 borderRadius: radii.md,
                 backgroundColor: palette().surfaceTertiary,
@@ -735,10 +737,16 @@ function McpAppPanel(): JSX.Element {
       title={tr("mcpApp.title")}
       subtitle={mcpAppOpen()?.toolName}
       size="lg"
+      height={
+        mcpAppDocument()
+          ? Math.min(Math.max(mcpAppDocument()!.height ?? 420, 160), compactLayout() ? 420 : 540) + 116
+          : undefined
+      }
+      scrollable={!mcpAppDocument()}
       accessibilityLabel="mcp-app-panel"
       onClose={() => closeMcpApp()}
     >
-      <View style={{ gap: space.sm }}>
+      <View style={{ flex: mcpAppDocument() ? 1 : undefined, minHeight: 0, gap: space.sm }}>
         <If when={mcpAppLoading()}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingVertical: space.xs }}>
             <BrandSpinner variant="matrix" size={12} color={palette().accent} />
@@ -784,7 +792,8 @@ function McpAppPanel(): JSX.Element {
               }
               onError={event => mcpAppError.set(event.message || "error")}
               style={{
-                height: Math.min(Math.max(document().height ?? 420, 160), compactLayout() ? 420 : 540),
+                flex: 1,
+                minHeight: 0,
                 alignSelf: "stretch",
                 borderRadius: radii.md,
                 overflow: "hidden",

@@ -1,6 +1,6 @@
 // Layer-4 overlay primitives: ModalDialog (Dialog), anchored DropdownMenu,
 // SelectDropdown, ContextMenuOverlay, and Sonner-grade ToastHost.
-// Built with origin-aware popover transitions, single-layer clean backdrops,
+// Built with origin-aware popover transitions, transparent outside-press targets,
 // flex-bounded scrolling, pause-on-hover toasts, and Break-UI overflow guards.
 
 import {
@@ -318,22 +318,43 @@ export interface ModalBodyProps {
   children?: JSX.Element;
   style?: StyleProp<ViewStyle>;
   hasHeader?: boolean;
+  /** Whether the modal body itself scrolls (default true). Set false for self-scrolling viewports (DiffView, WebView, split panes). */
+  scrollable?: boolean;
 }
 
 export function ModalBody(props: ModalBodyProps) {
+  const paddingStyle = (): ViewStyle => ({
+    paddingHorizontal: compactLayout() ? space.lg : dialog.contentPadding,
+    paddingTop: props.hasHeader ? 0 : compactLayout() ? space.lg : dialog.contentPadding,
+    paddingBottom: compactLayout() ? space.lg : dialog.contentPadding,
+    gap: space.lg,
+  });
   return (
-    <Scroll
-      smoothWheel
-      style={[{ flexShrink: 1, minHeight: 0 }, props.style]}
-      contentStyle={{
-        paddingHorizontal: compactLayout() ? space.lg : dialog.contentPadding,
-        paddingTop: props.hasHeader ? 0 : compactLayout() ? space.lg : dialog.contentPadding,
-        paddingBottom: compactLayout() ? space.lg : dialog.contentPadding,
-        gap: space.lg,
-      }}
+    <If
+      when={props.scrollable !== false}
+      else={
+        <View
+          style={[
+            {
+              flexShrink: 1,
+              minHeight: 0,
+              ...paddingStyle(),
+            },
+            props.style,
+          ]}
+        >
+          {props.children}
+        </View>
+      }
     >
-      {props.children}
-    </Scroll>
+      <Scroll
+        smoothWheel
+        style={[{ flexShrink: 1, minHeight: 0 }, props.style]}
+        contentStyle={paddingStyle()}
+      >
+        {props.children}
+      </Scroll>
+    </If>
   );
 }
 
@@ -374,6 +395,8 @@ export interface ModalDialogProps {
   size?: ModalSize;
   /** Keep the card at this height, capped by the viewport, while its body scrolls. */
   height?: number;
+  /** Whether the modal body itself scrolls (default true). Set false when children own scrolling (DiffView, WebView, inner Scroll). */
+  scrollable?: boolean;
   footer?: JSX.Element;
   closeOnBackdropPress?: boolean;
   closeOnEscape?: boolean;
@@ -457,7 +480,11 @@ function ModalCard(props: ModalDialogProps & {
           />
         )}
       </If>
-      <ModalBody hasHeader={Boolean(props.title)} style={props.height === undefined ? undefined : { flexGrow: 1 }}>
+      <ModalBody
+        hasHeader={Boolean(props.title)}
+        scrollable={props.scrollable}
+        style={props.height === undefined ? undefined : { flexGrow: 1 }}
+      >
         {props.children}
       </ModalBody>
       <If when={props.escapeArmed()}>
@@ -556,8 +583,7 @@ export function ModalDialog(props: ModalDialogProps) {
         open={props.open}
         animation="none"
         accessibilityLabel={props.accessibilityLabel ?? props.title ?? "Dialog"}
-        // The backdrop is drawn below as a view of its own, so a click on it is told
-        // apart from Escape: the dialog's own cancel then only hears Escape, back and swipe.
+        // A transparent view handles outside presses separately from Escape, back and swipe.
         closeOnBackdropPress={false}
         // Escape, back and swipe arrive as cancel attempts and are decided here, in one
         // place: the dialog never closes itself, so `open` and what shows cannot drift.
@@ -588,8 +614,6 @@ export function ModalDialog(props: ModalDialogProps) {
             top: 0,
             right: 0,
             bottom: 0,
-            backgroundColor: palette().scrimBg,
-            backdropFilter: dialog.backdropBlur,
           }}
         />
         {/* Bottom sheets reserve their measured footer so notices cannot cover actions. */}

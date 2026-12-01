@@ -435,6 +435,8 @@ export function TurnChangesDiffModal(props: {
       title={tr("sessions.turnFilesReviewTitle")}
       subtitle={selectedEntry()?.filePath}
       size="xl"
+      height={640}
+      scrollable={false}
       accessibilityLabel="turn-changes-review-modal"
       onClose={props.onClose}
       footer={
@@ -460,10 +462,11 @@ export function TurnChangesDiffModal(props: {
     >
       <If when={props.review()}>
         {state => (
-          <View style={{ gap: space.sm, height: 520, minHeight: 0 }}>
+          <View style={{ flex: 1, gap: space.sm, minHeight: 0 }}>
             <Scroll
               smoothWheel
               horizontal
+              scrollable={state().changes.length > 1}
               scrollbar={false}
               style={{ flexShrink: 0 }}
               contentStyle={{ flexDirection: "row", alignItems: "center", gap: space.xs }}

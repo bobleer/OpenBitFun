@@ -235,6 +235,8 @@ export function InlineFigureCard(props: {
         )}
       />
       <ModalDialog open={state().kind !== "closed"} title={title()} size="xl"
+        height={document() ? (compactLayout() ? 560 : 640) : undefined}
+        scrollable={!document()}
         accessibilityLabel="inline-figure-preview" onClose={close}>
         <If when={imageLoader()}>
           {loader => (
@@ -371,7 +373,7 @@ export function InlineFigureCard(props: {
                   state.set({ kind: "failed" });
                 }
               }}
-              style={{ alignSelf: "stretch", height: compactLayout() ? 400 : 520, borderRadius: radii.md, overflow: "hidden" }}
+              style={{ flex: 1, minHeight: 0, alignSelf: "stretch", borderRadius: radii.md, overflow: "hidden" }}
             />
           )}
         </If>

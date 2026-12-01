@@ -151,8 +151,7 @@ export function GlobalSearchPanel(props: {
   return (
     <Overlay onCancel={dismiss} style={{ left: 0, top: 0, right: 0, bottom: 0, alignItems: "center",
       justifyContent: "center", padding: compactLayout() ? space.md : metrics.viewportGutter }}>
-      <View focusable={false} onPress={closeGlobalSearch} style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0,
-        backgroundColor: palette().scrimBg }} />
+      <View focusable={false} onPress={closeGlobalSearch} style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }} />
       <View role="dialog" accessibilityLabel="global-search-dialog" style={{
         width: "100%", maxWidth: metrics.width, height: metrics.height, maxHeight: "100%",
         minHeight: 0, flexShrink: 1, borderWidth: 1, borderColor: palette().borderSubtle,
