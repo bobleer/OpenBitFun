@@ -275,22 +275,38 @@ test("an archived session is deleted from Settings only after a confirmation", a
 });
 
 test("recently closed workspaces reopen from the session tree and can be removed from the list", async () => {
+  const missing = { id: "workspace-missing", name: "Missing project", rootPath: "/work/missing", directoryUnavailable: true };
   const backend = createBackend({
     recentOnlyWorkspaces: [
       { id: "workspace-old", name: "legacy-app", rootPath: "/work/legacy-app", workspaceKind: "local" },
       { id: "workspace-gone", name: "scratch", rootPath: "/tmp/scratch", workspaceKind: "local" },
+      missing,
     ],
   });
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
   await showDevices(app);
   await app.press("sidebar-recently-closed");
   await app.waitFor("recent-workspace-workspace-gone");
+  const missingRow = "id:recent-workspace-workspace-missing";
+  const missingAction = "recent-workspace-reopen-workspace-missing";
+  expect(app.accessibility(missingAction)?.disabled).toBe(true);
+  expect(app.shows(`${missingRow} >> text:Folder unavailable`)).toBe(false);
+  missing.directoryUnavailable = false;
+  await app.host.send("openbitfun.event", { event: "workspace-catalog-changed", payload: { revision: 2 } });
+  await app.waitUntil(() => app.accessibility(missingAction)?.disabled !== true);
+  missing.directoryUnavailable = true;
+  await app.host.send("openbitfun.event", { event: "workspace-catalog-changed", payload: { revision: 3 } });
+  await app.waitUntil(() => app.accessibility(missingAction)?.disabled === true);
+  await app.press("recent-workspace-actions-workspace-missing");
+  await app.press("recent-workspace-remove-workspace-missing");
+  await app.waitFor(missingRow, { state: "gone" });
+  expect(callsOf(backend, "remove_recent_workspace")[0]?.request).toMatchObject({ workspaceId: "workspace-missing" });
 
   await app.hover("id:recent-workspace-workspace-gone");
   await app.press("recent-workspace-actions-workspace-gone");
   await app.press("recent-workspace-remove-workspace-gone");
-  await app.waitUntil(() => callsOf(backend, "remove_recent_workspace").length === 1);
-  expect(callsOf(backend, "remove_recent_workspace")[0]?.request).toMatchObject({ workspaceId: "workspace-gone" });
+  await app.waitUntil(() => callsOf(backend, "remove_recent_workspace").length === 2);
+  expect(callsOf(backend, "remove_recent_workspace")[1]?.request).toMatchObject({ workspaceId: "workspace-gone" });
   await app.waitFor("recent-workspace-workspace-gone", { state: "gone" });
 
   await app.press("recent-workspace-reopen-workspace-old");

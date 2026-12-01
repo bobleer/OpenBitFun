@@ -1968,9 +1968,12 @@ fn init_services(app_handle: HostHandle, default_log_level: log::LevelFilter) {
     tokio::spawn(async move {
         let transport = Arc::new(HostTransportAdapter::new(app_handle.clone()));
         let emitter = create_event_emitter(transport);
-        let workspace_identity_watch_service = {
+        let (workspace_identity_watch_service, workspace_service) = {
             let app_state: crate::host::State<'_, api::app_state::AppState> = app_handle.state();
-            app_state.workspace_identity_watch_service.clone()
+            (
+                app_state.workspace_identity_watch_service.clone(),
+                app_state.workspace_service.clone(),
+            )
         };
 
         service::snapshot::initialize_snapshot_event_emitter(emitter.clone());
@@ -1993,7 +1996,7 @@ fn init_services(app_handle: HostHandle, default_log_level: log::LevelFilter) {
         // Workspaces opened by remote controllers, IM bots, or Peer Mode
         // controllers change the host catalog without a webview command;
         // the webview re-reads its opened/recent lists on this hint.
-        service::workspace::start_workspace_catalog_publication(emitter.clone());
+        service::workspace::start_workspace_catalog_publication(workspace_service, emitter.clone());
 
         let event_system = infrastructure::events::get_global_event_system();
         event_system.set_emitter(emitter).await;

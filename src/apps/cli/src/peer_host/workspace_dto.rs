@@ -78,6 +78,9 @@ pub(crate) fn workspace_info_to_json(info: &WorkspaceInfo) -> Value {
     {
         obj["iconGlyph"] = json!(glyph);
     }
+    if openbitfun_core::service::workspace::service::workspace_directory_unavailable(info) {
+        obj["directoryUnavailable"] = json!(true);
+    }
 
     obj
 }

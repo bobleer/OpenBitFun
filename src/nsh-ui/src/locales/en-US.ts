@@ -4468,6 +4468,7 @@ export const enUSMessages = {
   "session.archivedToast": "Archived “{{title}}”",
   "session.restoredToast": "Restored “{{title}}”",
   "workspace.actions": "Workspace actions",
+  "workspace.directoryUnavailable": "Folder unavailable",
   "workspace.newSession": "New session here",
   "workspace.reveal": "Show in file manager",
   "workspace.revealOnlyHere": "Only for folders on this device",

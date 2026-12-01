@@ -64,6 +64,7 @@ pub async fn get_workspace_navigator(
         current_id.as_deref(),
         request.selected_id.as_deref(),
         |item: &WorkspaceInfoDto| item.id.as_str(),
+        |item| !item.directory_unavailable,
     ))
 }
 

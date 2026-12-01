@@ -987,6 +987,7 @@ export async function loadWorkspaces(options?: { autoOpenRecent?: boolean }): Pr
       const recent = Array.isArray(view?.recent) ? view.recent : [];
       workspaces.set(opened);
       recentWorkspaces.set(recent);
+      clearUnavailableSecondaryWorkspace();
       const selectedId = view?.selectedId ?? null;
       switch (view?.selection) {
         case "kept":
@@ -1050,6 +1051,7 @@ export function insertWorkspaceRecord(current: WorkspaceRecord[], record: Worksp
  * it, so the selection follows without a separate `set_active_workspace`.
  */
 export async function openRecentWorkspace(record: WorkspaceRecord): Promise<void> {
+  if (record.directoryUnavailable) return;
   await runStep(async () => {
     const opened = await openWorkspaceById(record);
     await loadWorkspaces();
@@ -1084,11 +1086,28 @@ export async function renameWorkspace(workspaceId: string, name: string): Promis
   });
 }
 
+/** The directory status reported by the device that owns the workspace. */
+export function workspaceDirectoryUnavailable(workspaceId: string, deviceId = deviceContext()): boolean {
+  const record = fleetActive()
+    ? fleetWorkspaceByKey({ deviceId, workspaceId })
+    : workspaces().find(item => item.id === workspaceId);
+  return record?.directoryUnavailable === true;
+}
+
+function clearUnavailableSecondaryWorkspace(): void {
+  const workspaceId = secondaryWorkspaceId();
+  const deviceId = secondarySessionDevice();
+  if (workspaceId && workspaceDirectoryUnavailable(workspaceId, deviceId || deviceContext())) {
+    secondaryPaneBridge?.clearIfMatches({ workspaceId, deviceId });
+  }
+}
+
 export function selectWorkspace(
   workspaceId: string,
   options?: { syncHost?: boolean; deviceId?: string; loadSessions?: boolean },
 ): void {
   const device = fleetActive() ? (options?.deviceId ?? deviceContext()) : "";
+  if (workspaceDirectoryUnavailable(workspaceId, device)) return;
   const current = activeWorkspaceKey();
   if (current && current.workspaceId === workspaceId && current.deviceId === device) return;
   // A recent workspace is not open on the host: reopen it instead of pretending.
@@ -1161,7 +1180,7 @@ export async function closeWorkspace(workspaceId: string): Promise<void> {
       recentWorkspaces.update(current => [closed, ...current]);
     }
     if (activeWorkspaceId() === workspaceId) {
-      const next = remaining[0] ?? null;
+      const next = remaining.find(item => !item.directoryUnavailable);
       setActiveWorkspaceKey(null);
       setActiveSession(null);
       sessionTurns.set([]);
@@ -1327,6 +1346,8 @@ export function selectSession(
   // workspace, so it is selected first when the session lives elsewhere.
   const owner = workspaceId || (fleetActive() ? fleetSessionRow(device, sessionId)?.workspaceId : undefined);
   const current = activeWorkspaceKey();
+  const sessionWorkspace = owner || (current?.deviceId === device ? current.workspaceId : undefined);
+  if (sessionWorkspace && workspaceDirectoryUnavailable(sessionWorkspace, device)) return;
   const key = `${device}/${sessionId}`;
   const freshlyCreated = options?.freshlyCreated === true;
 
@@ -2454,6 +2475,7 @@ function workspaceRecordOf(row: FleetWorkspace): WorkspaceRecord {
     name: row.name,
     rootPath: row.rootPath,
     workspaceKind: row.kind === "remote_ssh" ? "remote" : row.kind,
+    directoryUnavailable: row.directoryUnavailable,
     ...(row.sshHost ? { sshHost: row.sshHost } : {}),
     ...(row.connectionId ? { connectionId: row.connectionId } : {}),
     ...(row.connectionName ? { connectionName: row.connectionName } : {}),
@@ -2493,7 +2515,7 @@ function applyFleetWorkspaceRows(): void {
   workspaceNavigatorOutdated.set(false);
   const key = activeWorkspaceKey();
   const row = key ? fleetWorkspaceByKey(key) : null;
-  if (!row) {
+  if (!row || row.directoryUnavailable) {
     reconcileVisibleFleetReadState();
     return;
   }
@@ -2512,6 +2534,11 @@ function applyFleetWorkspaceRows(): void {
 
 let followingFleetRows = false;
 
+function preferredFleetWorkspace(deviceId: string): FleetWorkspace | undefined {
+  const available = fleetDeviceById(deviceId)?.workspaces.filter(row => !row.directoryUnavailable);
+  return available?.find(row => row.isHostCurrent) ?? available?.[0];
+}
+
 function followFleetRows(): void {
   if (followingFleetRows) return;
   followingFleetRows = true;
@@ -2519,7 +2546,19 @@ function followFleetRows(): void {
     const view = fleetNavigator();
     // A caller that awaited the read already filled the lists from this view.
     untracked(() => {
-      if (view !== appliedFleetNavigator) applyFleetWorkspaceRows();
+      if (view === appliedFleetNavigator) return;
+      const previous = workspaces();
+      const hadOnlyUnavailableWorkspaces = previous.length > 0 && previous.every(row => row.directoryUnavailable);
+      applyFleetWorkspaceRows();
+      clearUnavailableSecondaryWorkspace();
+      const key = activeWorkspaceKey();
+      const selectionInvalidated = key && workspaceDirectoryUnavailable(key.workspaceId, key.deviceId);
+      // The initial workspace selection belongs to `loadFleetWorkspaces`.
+      if (!selectionInvalidated && (key || !hadOnlyUnavailableWorkspaces)) return;
+      const deviceId = key?.deviceId ?? deviceContext();
+      const next = preferredFleetWorkspace(deviceId);
+      if (next) selectWorkspace(next.workspaceId, { deviceId });
+      else if (key) clearWorkspaceSelection();
     });
   });
 }
@@ -2536,10 +2575,11 @@ async function loadFleetWorkspaces(): Promise<void> {
       await refreshFleetNavigator();
       applyFleetWorkspaceRows();
       const key = activeWorkspaceKey();
-      if (key && fleetWorkspaceByKey(key)) return;
-      const device = fleetDeviceById(deviceContext());
-      const next = device?.workspaces.find(item => item.isHostCurrent) ?? device?.workspaces[0] ?? null;
-      if (next) selectWorkspace(next.workspaceId, { deviceId: next.deviceId || device!.deviceId });
+      const selected = key ? fleetWorkspaceByKey(key) : null;
+      if (selected && !selected.directoryUnavailable) return;
+      const deviceId = deviceContext();
+      const next = preferredFleetWorkspace(deviceId);
+      if (next) selectWorkspace(next.workspaceId, { deviceId });
       else if (key) clearWorkspaceSelection();
     } finally {
       workspacesLoaded.set(true);
@@ -2557,8 +2597,7 @@ export async function selectDeviceContext(deviceId: string): Promise<void> {
   if (!fleetActive() || !deviceId) return;
   selectedDevice.set(deviceId);
   if (activeWorkspaceKey()?.deviceId === deviceId) return;
-  const device = fleetDeviceById(deviceId);
-  const next = device?.workspaces.find(item => item.isHostCurrent) ?? device?.workspaces[0] ?? null;
+  const next = preferredFleetWorkspace(deviceId);
   if (next) {
     selectWorkspace(next.workspaceId, { deviceId });
   } else {

@@ -627,6 +627,9 @@ pub fn workspace_summary_with_primary(
         connection_id,
         connection_name,
         link_state: None,
+        directory_unavailable: crate::service::workspace::service::workspace_directory_unavailable(
+            info,
+        ),
         is_host_current: current_id == Some(info.id.as_str()),
         is_primary_assistant: info.workspace_kind == WorkspaceKind::Assistant
             && primary_assistant_id == Some(info.id.as_str()),

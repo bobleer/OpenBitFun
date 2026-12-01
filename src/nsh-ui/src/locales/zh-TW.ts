@@ -4467,6 +4467,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "session.archivedToast": "已封存「{{title}}」",
   "session.restoredToast": "已還原「{{title}}」",
   "workspace.actions": "工作區操作",
+  "workspace.directoryUnavailable": "資料夾無法使用",
   "workspace.newSession": "在此新增會話",
   "workspace.reveal": "在檔案管理器中顯示",
   "workspace.revealOnlyHere": "僅適用於本機上的資料夾",

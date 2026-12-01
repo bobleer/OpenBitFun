@@ -4467,6 +4467,7 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "session.archivedToast": "已归档“{{title}}”",
   "session.restoredToast": "已恢复“{{title}}”",
   "workspace.actions": "工作区操作",
+  "workspace.directoryUnavailable": "目录不可用",
   "workspace.newSession": "在此新建会话",
   "workspace.reveal": "在文件管理器中显示",
   "workspace.revealOnlyHere": "仅适用于本机上的文件夹",
