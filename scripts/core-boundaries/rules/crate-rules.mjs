@@ -108,18 +108,6 @@ export const forbiddenManifestDependencyRules = [
       'agent-runtime-ipc may only be consumed by the CLI Shared TUI adapter; SDK Host, GUI, remote, and other products require separate review',
   },
   {
-    dependencyNames: ['sherpa-onnx'],
-    scanRoots: ['src/apps', 'src/crates'],
-    forbidWorkspaceAliases: false,
-    allowManifestPaths: [
-      'src/crates/services/services-integrations/Cargo.toml',
-    ],
-    reason:
-      'speech recognition engines are concrete integration service dependencies',
-    message:
-      'sherpa-onnx must stay in services-integrations and be injected by a product composition root',
-  },
-  {
     dependencyNames: ['openbitfun-opencode-adapter'],
     scanRoots: ['src/apps', 'src/crates'],
     workspaceManifestPath: 'Cargo.toml',

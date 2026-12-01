@@ -15,7 +15,7 @@ use openbitfun_core::service::remote_ssh::{
 };
 use openbitfun_core::service::{config, filesystem, mcp, search, token_usage, workspace};
 use openbitfun_core::util::errors::*;
-use openbitfun_services_integrations::speech::{SpeechService, SpeechStoragePaths};
+use openbitfun_services_integrations::speech::SpeechService;
 
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -185,11 +185,7 @@ impl AppState {
                 std::path::PathBuf::from("worker_host.js")
             }
         };
-        let speech_service = Arc::new(SpeechService::new(SpeechStoragePaths::new(
-            path_manager.speech_models_dir(),
-            path_manager.speech_model_downloads_dir(),
-            path_manager.speech_input_temp_dir(),
-        )));
+        let speech_service = Arc::new(SpeechService::new());
         let js_worker_pool = JsWorkerPool::new(path_manager, worker_host_path)
             .ok()
             .map(Arc::new);

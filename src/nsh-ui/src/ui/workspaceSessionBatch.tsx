@@ -14,7 +14,8 @@ import {
 import { layout, palette, radii, space, textStyle } from "../theme";
 import { Icon } from "./icons";
 import { FloatingNotice, ModalDialog, pushToast } from "./overlays";
-import { Button, focusRingStyle, InlineDeleteConfirm, SkeletonBlock } from "./primitives";
+import { Badge, Button, focusRingStyle, InlineDeleteConfirm, SkeletonBlock } from "./primitives";
+import { externalSessionSourceLabel } from "../externalSession";
 import type { WorkspaceActionTarget } from "./workspaceActions";
 
 const target = signal<WorkspaceActionTarget | null>(null);
@@ -168,9 +169,15 @@ function SessionRow(props: { row: SessionSummary }): JSX.Element {
       }}>
         <If when={checked()}><Icon name="check" size={12} color={palette().text} /></If>
       </View>
-      <Text style={{ ...textStyle("body", { color: palette().text }), flex: 1, minWidth: 0, numberOfLines: 1 }}>
-        {props.row.sessionName || tr("allSessions.untitled")}
-      </Text>
+      <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.xs }}>
+        <Text style={{ ...textStyle("body", { color: palette().text }), flex: 1, minWidth: 0, numberOfLines: 1 }}>
+          {props.row.sessionName || tr("allSessions.untitled")}
+        </Text>
+        <If when={Boolean(props.row.importedSource)}>
+          <Badge label={externalSessionSourceLabel(props.row.importedSource!)} size="xs"
+            accessibilityLabel={tr("session.importedSource", { source: externalSessionSourceLabel(props.row.importedSource!) })} />
+        </If>
+      </View>
       <Text style={textStyle("caption", { color: palette().textMuted })}>
         {formatRelativeTime(props.row.lastActiveAt ?? props.row.lastUpdated)}
       </Text>

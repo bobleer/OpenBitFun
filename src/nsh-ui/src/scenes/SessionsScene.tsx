@@ -447,6 +447,7 @@ import { composerReferenceDisplayText, mergeSessionReferences, sessionReferenceK
 import { openImageLightbox } from "../ui/ImageLightbox";
 import { OpenBitFunLogoMark } from "../ui/studio";
 import { MERMAID_MARKDOWN_EXTENSIONS, renderMarkdownDiagram, documentWebViewsAvailable } from "../ui/markdownEditor";
+import { externalSessionSourceLabel } from "../externalSession";
 import {
   STATIC_MARKDOWN_OPTIONS,
   STREAMING_MARKDOWN_OPTIONS,
@@ -1455,6 +1456,12 @@ const sessionOrigin = computed<SessionOrigin | null>(() => {
   };
 });
 
+/** Source label for an imported history view, including fleet-only session rows. */
+const sessionImportedSource = computed(() => {
+  const row = activeSessionId() ? fleetSessionRow(activeSessionDevice(), activeSessionId()!) : null;
+  return activeSession()?.importedSource ?? row?.importedSource ?? "";
+});
+
 function openOrigin(origin: SessionOrigin): void {
   if (origin.conversationId) activeConversationId.set(origin.conversationId);
   navigateScene("openbitfun");
@@ -1784,7 +1791,7 @@ function ConversationHeader(props: { paneToRight: () => boolean }) {
             title={headerTitle}
             focused={() => splitPaneOpen() && focusedPane() === 0}
             bordered={() => anyRightSplitOpen() || transcriptScrolled()}
-            tall={() => Boolean(sessionOrigin())}
+            tall={() => Boolean(sessionOrigin() || sessionImportedSource())}
             focusAccessibilityLabel={() => (splitPaneOpen() ? "primary-pane-focus" : undefined)}
             focusIndicatorTestID="primary-pane-active-indicator"
             onFocus={() => {
@@ -1845,29 +1852,35 @@ function ConversationHeader(props: { paneToRight: () => boolean }) {
               </>
             }
             subline={
-              <If when={sessionOrigin()}>
-                {origin => (
-                  <View
-                    role="button"
-                    accessibilityLabel="session-origin"
-                    onPress={() => openOrigin(origin())}
-                    style={{
-                      alignSelf: "flex-start",
-                      borderRadius: radii.xs,
-                      cursor: "pointer",
-                      userSelect: "none",
-                      ...pressTransition(MOTION_DURATION.fast),
-                    }}
-                    hoverStyle={{ backgroundColor: palette().panelHover }}
-                    activeStyle={tactileActiveStyle(0.98)}
-                    focusVisibleStyle={focusRingStyle()}
-                  >
-                    <Text style={textStyle("caption")}>
-                      {`${origin().title ? tr("session.origin", { title: origin().title }) : tr("session.originPlain")} ›`}
-                    </Text>
-                  </View>
-                )}
-              </If>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
+                <If when={Boolean(sessionImportedSource())}>
+                  <Badge label={externalSessionSourceLabel(sessionImportedSource())} size="xs"
+                    accessibilityLabel={tr("session.importedSource", { source: externalSessionSourceLabel(sessionImportedSource()) })} />
+                </If>
+                <If when={sessionOrigin()}>
+                  {origin => (
+                    <View
+                      role="button"
+                      accessibilityLabel="session-origin"
+                      onPress={() => openOrigin(origin())}
+                      style={{
+                        alignSelf: "flex-start",
+                        borderRadius: radii.xs,
+                        cursor: "pointer",
+                        userSelect: "none",
+                        ...pressTransition(MOTION_DURATION.fast),
+                      }}
+                      hoverStyle={{ backgroundColor: palette().panelHover }}
+                      activeStyle={tactileActiveStyle(0.98)}
+                      focusVisibleStyle={focusRingStyle()}
+                    >
+                      <Text style={textStyle("caption")}>
+                        {`${origin().title ? tr("session.origin", { title: origin().title }) : tr("session.originPlain")} ›`}
+                      </Text>
+                    </View>
+                  )}
+                </If>
+              </View>
             }
           />
         }
@@ -1904,11 +1917,17 @@ function ConversationHeader(props: { paneToRight: () => boolean }) {
             >
               {headerTitle()}
             </Text>
-            <If when={sessionDeviceLabel()}>
-              {device => (
-                <DeviceBadge name={device().name} kind={device().kind} exception={device().exception} />
-              )}
-            </If>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
+              <If when={sessionDeviceLabel()}>
+                {device => (
+                  <DeviceBadge name={device().name} kind={device().kind} exception={device().exception} />
+                )}
+              </If>
+              <If when={Boolean(sessionImportedSource())}>
+                <Badge label={externalSessionSourceLabel(sessionImportedSource())} size="xs"
+                  accessibilityLabel={tr("session.importedSource", { source: externalSessionSourceLabel(sessionImportedSource()) })} />
+              </If>
+            </View>
           </View>
           <BackgroundCommandsButton />
           <If when={activeSession()}>
@@ -3118,7 +3137,6 @@ function fullReplySignal(key: string): Signal<boolean> {
 
 const SESSION_MARKDOWN_EXTENSIONS = [MARKDOWN_MEDIA_EXTENSION];
 const COMPLETED_MARKDOWN_EXTENSIONS = [...SESSION_MARKDOWN_EXTENSIONS, ...MERMAID_MARKDOWN_EXTENSIONS];
-const MERMAID_FENCE_HINT_RE = /```[ \t]*mermaid\b/i;
 const EMPTY_FIGURES: InlineFigureDirective[] = [];
 // The packaged NSH TextView supports this additional prop; SDK declarations
 // still describe the stock release used by the standalone development CLI.
@@ -3132,11 +3150,9 @@ function MarkdownBody(props: { text: string; live?: boolean; itemKey?: string; t
       : { text: props.text, figures: EMPTY_FIGURES },
   );
   const preparedText = computed(() => (props.live ? parsed().text : transformEmbeddedMediaMarkdown(parsed().text)));
-  const extensions = computed(() =>
-    !props.live && MERMAID_FENCE_HINT_RE.test(preparedText())
-      ? COMPLETED_MARKDOWN_EXTENSIONS
-      : SESSION_MARKDOWN_EXTENSIONS,
-  );
+  // Keep Mermaid enabled for every settled reply. Fences may be indented,
+  // use tildes, or carry extra info-string tokens.
+  const extensions = computed(() => !props.live ? COMPLETED_MARKDOWN_EXTENSIONS : SESSION_MARKDOWN_EXTENSIONS);
   // With a find-in-conversation hit, the reply is shown as its parsed document
   // with native highlights; every other reply keeps the Markdown path.
   const searchDocument = computed(() => {

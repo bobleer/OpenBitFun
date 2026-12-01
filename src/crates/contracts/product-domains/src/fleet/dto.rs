@@ -302,6 +302,9 @@ pub struct FleetSession {
     pub last_activity_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<FleetSessionOrigin>,
+    /// Ecosystem that supplied this read-only session history, when imported.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub imported_source: Option<String>,
 }
 
 impl FleetSession {
@@ -858,6 +861,7 @@ mod tests {
                         needs_attention: true,
                         last_activity_ms: 5,
                         origin: Some(FleetSessionOrigin::Dispatch),
+                        imported_source: None,
                     }],
                     session_total: 1,
                     has_more: false,

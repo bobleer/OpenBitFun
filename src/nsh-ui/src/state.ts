@@ -2410,6 +2410,7 @@ function sessionSummaryOf(row: FleetSession): SessionSummary {
     unread: row.unread,
     failed: Boolean(row.failed || row.status === "error"),
     deviceId: row.deviceId,
+    ...(row.importedSource ? { importedSource: row.importedSource } : {}),
   };
 }
 

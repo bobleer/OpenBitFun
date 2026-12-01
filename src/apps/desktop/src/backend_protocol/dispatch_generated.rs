@@ -666,24 +666,15 @@ pub const NATIVE_COMMANDS: &[(&str, NativeCommandSupport)] = &[
     ("set_workspace_icon", NativeCommandSupport::Native),
     ("show_agent_companion_desktop_pet", NativeCommandSupport::Adapter),
     ("show_main_window", NativeCommandSupport::Adapter),
-    ("speech_append_audio_chunk", NativeCommandSupport::Native),
     ("speech_append_realtime_audio", NativeCommandSupport::Native),
-    ("speech_cancel_input_session", NativeCommandSupport::Native),
-    ("speech_cancel_model_download", NativeCommandSupport::Native),
     ("speech_cancel_realtime_response", NativeCommandSupport::Native),
     ("speech_close_realtime_session", NativeCommandSupport::Native),
     ("speech_commit_realtime_audio", NativeCommandSupport::Native),
-    ("speech_delete_model", NativeCommandSupport::Native),
-    ("speech_download_model", NativeCommandSupport::Native),
-    ("speech_finish_input_session", NativeCommandSupport::Native),
     ("speech_get_realtime_config", NativeCommandSupport::Native),
-    ("speech_list_models", NativeCommandSupport::Native),
     ("speech_save_realtime_config", NativeCommandSupport::Native),
     ("speech_send_realtime_tool_result", NativeCommandSupport::Native),
     ("speech_speak_realtime_text", NativeCommandSupport::Native),
-    ("speech_start_input_session", NativeCommandSupport::Native),
     ("speech_start_realtime_session", NativeCommandSupport::Native),
-    ("speech_verify_model", NativeCommandSupport::Native),
     ("ssh_connect", NativeCommandSupport::Native),
     ("ssh_delete_connection", NativeCommandSupport::Native),
     ("ssh_disconnect", NativeCommandSupport::Native),
@@ -1430,24 +1421,15 @@ pub(super) fn dispatch<'a>(
         "set_workspace_icon" => command_set_workspace_icon(host, args),
         "show_agent_companion_desktop_pet" => super::native_commands::show_agent_companion_desktop_pet(host, args),
         "show_main_window" => super::native_commands::show_main_window(host, args),
-        "speech_append_audio_chunk" => command_speech_append_audio_chunk(host, args),
         "speech_append_realtime_audio" => command_speech_append_realtime_audio(host, args),
-        "speech_cancel_input_session" => command_speech_cancel_input_session(host, args),
-        "speech_cancel_model_download" => command_speech_cancel_model_download(host, args),
         "speech_cancel_realtime_response" => command_speech_cancel_realtime_response(host, args),
         "speech_close_realtime_session" => command_speech_close_realtime_session(host, args),
         "speech_commit_realtime_audio" => command_speech_commit_realtime_audio(host, args),
-        "speech_delete_model" => command_speech_delete_model(host, args),
-        "speech_download_model" => command_speech_download_model(host, args),
-        "speech_finish_input_session" => command_speech_finish_input_session(host, args),
         "speech_get_realtime_config" => command_speech_get_realtime_config(host, args),
-        "speech_list_models" => command_speech_list_models(host, args),
         "speech_save_realtime_config" => command_speech_save_realtime_config(host, args),
         "speech_send_realtime_tool_result" => command_speech_send_realtime_tool_result(host, args),
         "speech_speak_realtime_text" => command_speech_speak_realtime_text(host, args),
-        "speech_start_input_session" => command_speech_start_input_session(host, args),
         "speech_start_realtime_session" => command_speech_start_realtime_session(host, args),
-        "speech_verify_model" => command_speech_verify_model(host, args),
         "ssh_connect" => command_ssh_connect(host, args),
         "ssh_delete_connection" => command_ssh_delete_connection(host, args),
         "ssh_disconnect" => command_ssh_disconnect(host, args),
@@ -8136,45 +8118,11 @@ fn command_set_workspace_icon(host: &Arc<NativeHost>, args: Value) -> DispatchFu
 }
 
 #[inline(never)]
-fn command_speech_append_audio_chunk(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
-    Box::pin(async move {
-        let result = crate::speech_append_audio_chunk(
-            host.command_state("speech_append_audio_chunk")?,
-            arg(&args, "request", "speech_append_audio_chunk")?,
-        ).await;
-        CommandResponse(result).finish()
-    })
-}
-
-#[inline(never)]
 fn command_speech_append_realtime_audio(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
     Box::pin(async move {
         let result = crate::speech_append_realtime_audio(
             host.command_state("speech_append_realtime_audio")?,
             arg(&args, "request", "speech_append_realtime_audio")?,
-        ).await;
-        CommandResponse(result).finish()
-    })
-}
-
-#[inline(never)]
-fn command_speech_cancel_input_session(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
-    Box::pin(async move {
-        let result = crate::speech_cancel_input_session(
-            host.command_state("speech_cancel_input_session")?,
-            arg(&args, "request", "speech_cancel_input_session")?,
-        ).await;
-        CommandResponse(result).finish()
-    })
-}
-
-#[inline(never)]
-fn command_speech_cancel_model_download(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
-    Box::pin(async move {
-        let result = crate::speech_cancel_model_download(
-            host.command_state("speech_cancel_model_download")?,
-            HostHandle::new(Arc::clone(host)),
-            arg(&args, "request", "speech_cancel_model_download")?,
         ).await;
         CommandResponse(result).finish()
     })
@@ -8214,56 +8162,11 @@ fn command_speech_commit_realtime_audio(host: &Arc<NativeHost>, args: Value) -> 
 }
 
 #[inline(never)]
-fn command_speech_delete_model(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
-    Box::pin(async move {
-        let result = crate::speech_delete_model(
-            host.command_state("speech_delete_model")?,
-            HostHandle::new(Arc::clone(host)),
-            arg(&args, "request", "speech_delete_model")?,
-        ).await;
-        CommandResponse(result).finish()
-    })
-}
-
-#[inline(never)]
-fn command_speech_download_model(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
-    Box::pin(async move {
-        let result = crate::speech_download_model(
-            host.command_state("speech_download_model")?,
-            HostHandle::new(Arc::clone(host)),
-            arg(&args, "request", "speech_download_model")?,
-        ).await;
-        CommandResponse(result).finish()
-    })
-}
-
-#[inline(never)]
-fn command_speech_finish_input_session(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
-    Box::pin(async move {
-        let result = crate::speech_finish_input_session(
-            host.command_state("speech_finish_input_session")?,
-            arg(&args, "request", "speech_finish_input_session")?,
-        ).await;
-        CommandResponse(result).finish()
-    })
-}
-
-#[inline(never)]
 fn command_speech_get_realtime_config(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
     Box::pin(async move {
         let result = crate::speech_get_realtime_config(
             host.command_state("speech_get_realtime_config")?,
             arg(&args, "request", "speech_get_realtime_config")?,
-        ).await;
-        CommandResponse(result).finish()
-    })
-}
-
-#[inline(never)]
-fn command_speech_list_models(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
-    Box::pin(async move {
-        let result = crate::speech_list_models(
-            host.command_state("speech_list_models")?,
         ).await;
         CommandResponse(result).finish()
     })
@@ -8303,35 +8206,12 @@ fn command_speech_speak_realtime_text(host: &Arc<NativeHost>, args: Value) -> Di
 }
 
 #[inline(never)]
-fn command_speech_start_input_session(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
-    Box::pin(async move {
-        let result = crate::speech_start_input_session(
-            host.command_state("speech_start_input_session")?,
-            arg(&args, "request", "speech_start_input_session")?,
-        ).await;
-        CommandResponse(result).finish()
-    })
-}
-
-#[inline(never)]
 fn command_speech_start_realtime_session(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
     Box::pin(async move {
         let result = crate::speech_start_realtime_session(
             host.command_state("speech_start_realtime_session")?,
             HostHandle::new(Arc::clone(host)),
             arg(&args, "request", "speech_start_realtime_session")?,
-        ).await;
-        CommandResponse(result).finish()
-    })
-}
-
-#[inline(never)]
-fn command_speech_verify_model(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
-    Box::pin(async move {
-        let result = crate::speech_verify_model(
-            host.command_state("speech_verify_model")?,
-            HostHandle::new(Arc::clone(host)),
-            arg(&args, "request", "speech_verify_model")?,
         ).await;
         CommandResponse(result).finish()
     })

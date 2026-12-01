@@ -11,7 +11,6 @@
     feature = "models-dev",
     feature = "remote-connect",
     feature = "review-platform",
-    feature = "speech",
     feature = "skillhub",
     feature = "web-tools",
 ))]
