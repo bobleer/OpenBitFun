@@ -4,6 +4,10 @@
 export interface ControllerModule {
   /** The account this phone is signed in to (JSON `{ accountId, identity, deviceId }`, `identity` the shared projection `{ provider, accountId, displayName, initial }`), or `null`. */
   restore(): Promise<string>;
+  /** Starts GitHub authorization. The transaction secret stays on this phone. */
+  startGithub(): Promise<string>;
+  /** Checks GitHub authorization and registers this phone when approved. */
+  pollGithub(transactionId: string): Promise<string>;
   /** Emails a sign-in code to `email` in `locale`'s language. Resolves with the challenge (JSON `{ challengeId, email, codeLength, retryAfterSeconds, expiresAt }`). */
   requestCode(email: string, locale?: string | null): Promise<string>;
   /** Checks the emailed code of `challengeId`, registers this phone with the account and joins the account's device network. Resolves with the account (JSON, as `restore()`). */

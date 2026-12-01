@@ -4896,6 +4896,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "devices.chatAppDisconnect": "中斷連線",
   // wave23-a: in-app email sign-in and the account identity projection.
   "signin.github": "使用 GitHub 登入",
+  "signin.githubExpired": "這次 GitHub 登入已過期。請重新開始，取得新的授權連結。",
   "signin.githubBody": "請在瀏覽器中授權 OpenBitFun 存取 GitHub，然後回到這裡。",
   "signin.errUnsupported": "暫時無法使用電子郵件登入，請改用 GitHub 登入。",
   // wave23-b: a device whose network is off, and the settings number rows.

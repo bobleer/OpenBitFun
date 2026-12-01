@@ -1,5 +1,5 @@
 //! The phone's controller: its identity (device id and key, account tokens
-//! in the platform keystore), the email-code sign-in, the account's Link
+//! in the platform keystore), GitHub and email sign-in, the account's Link
 //! network joined as a controller node, the device list with route status,
 //! and OBP connections to devices that resume after a drop.
 //!
@@ -113,7 +113,20 @@ impl Config {
     }
 }
 
-struct PendingSignIn {
+enum PendingSignIn {
+    Email(EmailSignIn),
+    GitHub(PendingGitHub),
+}
+
+struct PendingGitHub {
+    device_secret: [u8; 32],
+    request_id: String,
+    start: LoginStart,
+    // Polling the authority consumes the token pair. Keep it until registration succeeds.
+    tokens: Option<TokenPair>,
+}
+
+struct EmailSignIn {
     start: LoginStart,
     ticket: String,
     email: String,
@@ -179,6 +192,39 @@ impl AccountSession for LinkSession {
 impl Controller {
     /// Loads the record and starts Link (call inside the controller runtime).
     pub(crate) fn start(config: Config, store: Box<dyn SecretStore>) -> Result<Arc<Self>, String> {
+        let controller = Self::load(config, store)?;
+        if openbitfun_link::session::disabled_by_environment() {
+            log::info!("Link is turned off for this process (OPENBITFUN_MESH=off)");
+        } else {
+            let mut options = LinkOptions::from_environment(
+                controller.config.data_dir.join("mesh"),
+                env!("CARGO_PKG_VERSION"),
+            );
+            options.role = NodeRole::Controller;
+            options.display_name = Some(controller.device_name.clone());
+            // Diagnostics on Android, where an app gets no environment:
+            // `adb shell setprop debug.openbitfun.mesh_disable_p2p 1` is
+            // `OPENBITFUN_MESH_DISABLE_P2P=1` (relay only).
+            #[cfg(target_os = "android")]
+            if crate::device::android_property("debug.openbitfun.mesh_disable_p2p").as_deref()
+                == Some("1")
+            {
+                options.disable_p2p = true;
+            }
+            log::info!(
+                "Starting Link as a controller node: name={}, tls_roots={:?}, p2p={}",
+                controller.device_name,
+                options.tls_roots,
+                if options.disable_p2p { "off" } else { "on" }
+            );
+            let link = Link::start(options, Arc::new(LinkSession(Arc::downgrade(&controller))));
+            track_joins(&link, Arc::clone(&controller.joined_at));
+            *lock(&controller.link) = Some(link);
+        }
+        Ok(controller)
+    }
+
+    fn load(config: Config, store: Box<dyn SecretStore>) -> Result<Arc<Self>, String> {
         let http = account::http_client()?;
         let (record, unreadable) = match store.load() {
             Ok(Some(bytes)) => match serde_json::from_slice::<Record>(&bytes) {
@@ -222,7 +268,7 @@ impl Controller {
                 )
             }
         };
-        let controller = Arc::new(Self {
+        Ok(Arc::new(Self {
             auth: AuthApi::new(&config.auth_url, http.clone()),
             directory: Directory::new(&config.directory_url, http),
             config,
@@ -237,36 +283,7 @@ impl Controller {
             infos: Mutex::new(HashMap::new()),
             device_name: crate::device::display_name(),
             joined_at: Arc::new(Mutex::new(None)),
-        });
-        if openbitfun_link::session::disabled_by_environment() {
-            log::info!("Link is turned off for this process (OPENBITFUN_MESH=off)");
-        } else {
-            let mut options = LinkOptions::from_environment(
-                controller.config.data_dir.join("mesh"),
-                env!("CARGO_PKG_VERSION"),
-            );
-            options.role = NodeRole::Controller;
-            options.display_name = Some(controller.device_name.clone());
-            // Diagnostics on Android, where an app gets no environment:
-            // `adb shell setprop debug.openbitfun.mesh_disable_p2p 1` is
-            // `OPENBITFUN_MESH_DISABLE_P2P=1` (relay only).
-            #[cfg(target_os = "android")]
-            if crate::device::android_property("debug.openbitfun.mesh_disable_p2p").as_deref()
-                == Some("1")
-            {
-                options.disable_p2p = true;
-            }
-            log::info!(
-                "Starting Link as a controller node: name={}, tls_roots={:?}, p2p={}",
-                controller.device_name,
-                options.tls_roots,
-                if options.disable_p2p { "off" } else { "on" }
-            );
-            let link = Link::start(options, Arc::new(LinkSession(Arc::downgrade(&controller))));
-            track_joins(&link, Arc::clone(&controller.joined_at));
-            *lock(&controller.link) = Some(link);
-        }
-        Ok(controller)
+        }))
     }
 
     fn link(&self) -> Option<Arc<Link>> {
@@ -315,10 +332,14 @@ impl Controller {
             locale
         };
         let mut pending = self.pending.lock().await;
-        let reusable = pending
-            .as_ref()
-            .filter(|sign_in| sign_in.start.expires_at > account::now_secs() + 60)
-            .map(|sign_in| (sign_in.start.clone(), sign_in.ticket.clone()));
+        let reusable = match pending.as_ref() {
+            Some(PendingSignIn::Email(flow))
+                if flow.start.expires_at > account::now_secs() + 60 =>
+            {
+                Some((flow.start.clone(), flow.ticket.clone()))
+            }
+            _ => None,
+        };
         let fresh_start = reusable.is_none();
         let (mut start, mut ticket) = match reusable {
             Some(found) => found,
@@ -341,13 +362,68 @@ impl Controller {
             "retryAfterSeconds": sent.retry_after_seconds,
             "expiresAt": (start.expires_at > 0).then_some(start.expires_at.saturating_mul(1000)),
         });
-        *pending = Some(PendingSignIn {
+        *pending = Some(PendingSignIn::Email(EmailSignIn {
             start,
             ticket,
             email,
             challenge_id: sent.challenge_id,
-        });
+        }));
         Ok(challenge)
+    }
+
+    pub(crate) async fn start_github(&self) -> Result<Value, String> {
+        let mut pending = self.pending.lock().await;
+        let start = self.auth.start_github().await?;
+        let challenge = start
+            .github_challenge(start.transaction_id.clone())
+            .ok_or_else(|| {
+                "unsupported: the account service did not offer GitHub authorization".to_string()
+            })?;
+        *pending = Some(PendingSignIn::GitHub(PendingGitHub {
+            start,
+            device_secret: crypto::generate_secret(),
+            request_id: crypto::new_device_id(),
+            tokens: None,
+        }));
+        Ok(json!(challenge))
+    }
+
+    pub(crate) async fn poll_github(&self, id: &str) -> Result<Value, String> {
+        let mut pending = self.pending.lock().await;
+        let Some(PendingSignIn::GitHub(flow)) = pending.as_mut() else {
+            return Ok(json!({"status": "expired"}));
+        };
+        if flow.start.transaction_id != id {
+            return Ok(json!({"status": "expired"}));
+        }
+        if flow.start.expires_at <= account::now_secs() {
+            *pending = None;
+            return Ok(json!({"status": "expired"}));
+        }
+        if flow.tokens.is_none() {
+            match self.auth.poll(&flow.start).await {
+                Ok(None) => return Ok(json!({"status": "pending"})),
+                Ok(Some(tokens)) => flow.tokens = Some(tokens),
+                Err(error) if error.starts_with("invalid_code:") => {
+                    *pending = None;
+                    return Ok(json!({"status": "expired"}));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        let account = self
+            .finish_sign_in(
+                flow.tokens
+                    .as_ref()
+                    .expect("authorized transaction")
+                    .clone(),
+                None,
+                &flow.device_secret,
+                &flow.request_id,
+            )
+            .await?;
+        *pending = None;
+        Ok(json!({"status": "authorized", "account": account}))
     }
 
     async fn start_sign_in(&self) -> Result<(LoginStart, String), String> {
@@ -367,13 +443,15 @@ impl Controller {
     ) -> Result<Value, String> {
         let code: String = code.chars().filter(|c| !c.is_whitespace()).collect();
         let mut pending_guard = self.pending.lock().await;
-        let pending = pending_guard
-            .as_ref()
-            .filter(|pending| pending.challenge_id == challenge_id)
-            .ok_or_else(|| {
-                "invalid_code: this code request is no longer active; request a new code"
-                    .to_string()
-            })?;
+        let pending = match pending_guard.as_ref() {
+            Some(PendingSignIn::Email(flow)) if flow.challenge_id == challenge_id => flow,
+            _ => {
+                return Err(
+                    "invalid_code: this code request is no longer active; request a new code"
+                        .into(),
+                )
+            }
+        };
         // The keystore must take the account before the code is spent.
         {
             let record = self.record.lock().await;
@@ -394,16 +472,30 @@ impl Controller {
             .ok_or_else(|| "unavailable: the sign-in did not complete; try again".to_string())?;
         let email = pending.email.clone();
         *pending_guard = None;
-        drop(pending_guard);
+        self.finish_sign_in(
+            tokens,
+            Some(email),
+            &crypto::generate_secret(),
+            &crypto::new_device_id(),
+        )
+        .await
+    }
 
+    async fn finish_sign_in(
+        &self,
+        tokens: TokenPair,
+        email: Option<String>,
+        secret: &[u8; 32],
+        request_id: &str,
+    ) -> Result<Value, String> {
         let me = match self.auth.me(&tokens.access_token).await {
             Ok(me) => me,
+            Err(error) if email.is_none() => return Err(error),
             Err(error) => {
                 log::warn!("The account profile could not be read: {}", error);
                 account::Me::default()
             }
         };
-        let secret = crypto::generate_secret();
         let device_id = self.record.lock().await.device_id.clone();
         let login = self
             .directory
@@ -411,16 +503,17 @@ impl Controller {
                 &tokens.access_token,
                 &device_id,
                 &self.device_name,
-                &crypto::public_key_base64(&secret),
+                &crypto::public_key_base64(secret),
+                request_id,
             )
             .await?;
         let mut record = self.record.lock().await;
         let previous = record.account.take();
         record.account = Some(AccountRecord {
             user_id: login.user_id,
-            email: me.email.or(Some(email)),
+            email: me.email.or(email),
             login: Some(me.user.login).filter(|login| !login.is_empty()),
-            device_secret: crypto::encode_secret(&secret),
+            device_secret: crypto::encode_secret(secret),
             tokens,
             directory_token: login.token,
         });
@@ -515,6 +608,7 @@ impl Controller {
                         &device_id,
                         &self.device_name,
                         &crypto::public_key_base64(&secret),
+                        &crypto::new_device_id(),
                     )
                     .await?;
                 if login.user_id != account.user_id {
@@ -1458,6 +1552,9 @@ fn fresh_events(
     }
     (fresh, plain_reset)
 }
+
+#[cfg(test)]
+mod github_tests;
 
 #[cfg(test)]
 mod tests {

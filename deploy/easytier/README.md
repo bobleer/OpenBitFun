@@ -119,16 +119,18 @@ Link cannot join through this node (they send no join token).
 
 Browsers do not run Link. A phone or computer browser opens
 `https://<domain>/` (the web controller: the same NSH UI, built with
-`pnpm run web-controller:build`), signs in with the email verification code,
+`pnpm run web-controller:build`), signs in with GitHub or an email verification code,
 and then operates every device of the account through the best-ranked one
 (the fleet entry), through the browser gateway
 (`openbitfun-link-gateway`, from `src/apps/relay-server/link-gateway`):
 
 | Route (nginx `/obp/` to `127.0.0.1:19730`) | What |
 |---|---|
-| `GET /obp/api/v1/session` | Whether this browser is signed in |
+| `GET /obp/api/v1/session` | The browser’s sign-in state and the gateway’s supported sign-in methods |
 | `POST /obp/api/v1/auth/code` `{email, locale}` | Starts a sign-in at the identity authority and sends the code; the authority's transaction stays on the gateway |
 | `POST /obp/api/v1/auth/verify` `{challengeId, code, device}` | Checks the code, registers the browser's own X25519 device key in the account directory (`openbitfun-directory`, kind `mobile`: a controller, never listed as a host), sets the session cookie, and asks the cloud agent to create the account's node (`/agent/api/v1/ensure`, best effort) |
+| `POST /obp/api/v1/auth/github/start` `{deviceId, publicKey}` | Starts GitHub authorization for this browser and returns the URL, poll handle and interval |
+| `POST /obp/api/v1/auth/github/poll` `{transactionId}` | Reports pending or expired authorization. On approval, registers the browser key and sets its session cookies |
 | `POST /obp/api/v1/auth/sign-out` | Revokes the browser's directory credential and clears the cookie |
 | `GET /obp/api/v1/devices`, `/devices/{id}/key` | The account's devices with whether each can be connected and why not, `entryCandidates` (the fleet entry ranking: each device's `fleet_v1` and `fleetLoad` probed from its own `/obp/mesh/info` at most every 30 s, the account's cloud node always last, reached at `cloudNode.path` = `/agent/obp`); a device's public key for the handshake |
 | `GET /obp/{deviceId}` (WebSocket) | A byte pipe to the device's OBP port in the account's Link network |

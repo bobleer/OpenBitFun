@@ -2,7 +2,8 @@
 //! uses:
 //!
 //! - the identity service (`https://auth.openbitfun.com/api/v1`): a device
-//!   sign-in transaction (`/auth/desktop/start?methods=all`) whose ticket
+//!   GitHub authorization at `/auth/desktop/start` or an email transaction
+//!   (`/auth/desktop/start?methods=all`) whose ticket
 //!   takes the email code (`/auth/email/send`, `/auth/email/verify`), then
 //!   `/auth/desktop/poll` hands this device its token pair; `/auth/refresh`,
 //!   `/me`, `/auth/logout`.
@@ -56,16 +57,7 @@ impl TokenPair {
     }
 }
 
-/// A started device sign-in.
-#[derive(Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct LoginStart {
-    pub(crate) transaction_id: String,
-    pub(crate) transaction_secret: String,
-    pub(crate) authorization_url: String,
-    #[serde(default)]
-    pub(crate) expires_at: i64,
-}
+pub(crate) use openbitfun_product_domains::account::DeviceAuthTransaction as LoginStart;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -245,6 +237,11 @@ impl AuthApi {
             .await
     }
 
+    pub(crate) async fn start_github(&self) -> Result<LoginStart, String> {
+        self.json(self.http.post(self.url("/auth/desktop/start")))
+            .await
+    }
+
     pub(crate) async fn send_code(
         &self,
         ticket: &str,
@@ -377,6 +374,7 @@ impl Directory {
         device_id: &str,
         device_name: &str,
         public_key: &str,
+        request_id: &str,
     ) -> Result<DirectoryLogin, String> {
         self.json(
             self.http
@@ -387,7 +385,7 @@ impl Directory {
                     "device_name": device_name,
                     "device_kind": DEVICE_KIND_MOBILE,
                     "public_key": public_key,
-                    "request_id": crate::crypto::new_device_id(),
+                    "request_id": request_id,
                     "clientVersion": env!("CARGO_PKG_VERSION"),
                     "clientProtocol": CLIENT_PROTOCOL_VERSION,
                 })),

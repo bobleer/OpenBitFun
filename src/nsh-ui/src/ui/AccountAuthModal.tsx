@@ -304,7 +304,7 @@ export function AccountAuthModal() {
       open={modalVisible()}
       size="sm"
       title={signedInView() ? tr("signin.accountTitle") : signInStepTitle({ step: hostStep() })}
-      subtitle={signedInView() ? undefined : signInStepBody({ step: hostStep(), codeEmail: emailChallenge()?.email })}
+      subtitle={signedInView() ? undefined : signInStepBody({ step: hostStep(), codeEmail: emailChallenge()?.email, browserExpired: githubAuthFlow()?.status === "expired" })}
       accessibilityLabel="account-auth-modal"
       keepOpenOnBackdrop={!signedInView() && signInInProgress()}
       keepsInputOnClose={true}

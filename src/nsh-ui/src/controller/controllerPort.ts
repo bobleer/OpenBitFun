@@ -32,6 +32,39 @@ export interface ControllerAccount {
   deviceId: string;
 }
 
+export interface ControllerGitHubChallenge {
+  transactionId: string;
+  authorizationUrl: string;
+  pollIntervalSeconds: number;
+}
+
+export type ControllerGitHubPoll = { status: "pending" | "expired" } | { status: "authorized"; account: ControllerAccount };
+
+export interface ControllerGitHubSignIn {
+  start(): Promise<ControllerGitHubChallenge>;
+  poll(transactionId: string): Promise<ControllerGitHubPoll>;
+}
+
+export function readGitHubChallenge(value: unknown): ControllerGitHubChallenge {
+  const item = value as Partial<ControllerGitHubChallenge> | null;
+  if (typeof item?.transactionId !== "string" || !item.transactionId || typeof item.authorizationUrl !== "string" ||
+      !item.authorizationUrl.startsWith("https://github.com/login/oauth/authorize?") ||
+      typeof item.pollIntervalSeconds !== "number" || item.pollIntervalSeconds <= 0) {
+    throw new ControllerError("unavailable", "The account service returned an invalid GitHub authorization.");
+  }
+  return { transactionId: item.transactionId, authorizationUrl: item.authorizationUrl, pollIntervalSeconds: item.pollIntervalSeconds };
+}
+
+export function readGitHubPoll(value: unknown, readAccount: (value: unknown) => ControllerAccount | null): ControllerGitHubPoll {
+  const item = value as { status?: string; account?: unknown } | null;
+  if (item?.status === "pending" || item?.status === "expired") return { status: item.status };
+  if (item?.status === "authorized") {
+    const account = readAccount(item.account);
+    if (account?.accountId && account.deviceId) return { status: "authorized", account };
+  }
+  throw new ControllerError("unavailable", "The account service returned an invalid GitHub sign-in status.");
+}
+
 /** A verification code the server sent. Hand it back to `verifyCode` unchanged. */
 export interface ControllerCodeChallenge {
   /** Opaque handle of the pending sign-in (the port's, not a secret to show). */
@@ -199,6 +232,7 @@ export interface ControllerLaunchState {
 
 export interface ControllerPort {
   readonly kind: ControllerKind;
+  readonly github?: ControllerGitHubSignIn;
   /** The account this controller is still signed in to, or `null`. */
   restore(): Promise<ControllerAccount | null>;
   /** Sends a sign-in code to `email`. `locale` is the email's language (`en-US`, `zh-CN`, ...). */

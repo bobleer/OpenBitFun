@@ -431,6 +431,43 @@ pub struct GitHubUser {
     pub avatar_url: String,
 }
 
+/// Private response from the identity service for a device authorization.
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceAuthTransaction {
+    pub transaction_id: String,
+    pub transaction_secret: String,
+    pub authorization_url: String,
+    #[serde(default)]
+    pub expires_at: i64,
+    #[serde(default)]
+    pub poll_interval_seconds: u32,
+}
+
+impl DeviceAuthTransaction {
+    /// Only the authorization URL and an adapter-owned poll handle leave the host.
+    pub fn github_challenge(&self, handle: String) -> Option<GitHubAuthStart> {
+        if !self
+            .authorization_url
+            .starts_with("https://github.com/login/oauth/authorize?")
+            || self.transaction_id.is_empty()
+            || self.transaction_secret.is_empty()
+        {
+            return None;
+        }
+        Some(GitHubAuthStart {
+            transaction_id: handle,
+            authorization_url: self.authorization_url.clone(),
+            expires_at: self.expires_at,
+            poll_interval_seconds: if self.poll_interval_seconds == 0 {
+                5
+            } else {
+                self.poll_interval_seconds
+            },
+        })
+    }
+}
+
 /// Public authorization progress. The transaction secret stays in its host.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -566,6 +603,25 @@ mod identity_view_tests {
         assert_eq!(wire["provider"], "email");
         assert_eq!(wire["displayName"], "alice@example.com");
         assert!(!wire.to_string().contains("user-87b5"));
+    }
+
+    #[test]
+    fn github_challenge_exposes_only_public_fields_and_accepts_older_intervals() {
+        let mut transaction: DeviceAuthTransaction = serde_json::from_value(serde_json::json!({
+            "transactionId": "private-id", "transactionSecret": "secret", "expiresAt": 100,
+            "authorizationUrl": "https://github.com/login/oauth/authorize?state=state"
+        }))
+        .unwrap();
+        let public = transaction.github_challenge("handle".into()).unwrap();
+        assert_eq!(
+            serde_json::to_value(public).unwrap(),
+            serde_json::json!({
+                "transactionId": "handle", "authorizationUrl": transaction.authorization_url,
+                "expiresAt": 100, "pollIntervalSeconds": 5
+            })
+        );
+        transaction.authorization_url = "https://example.com/sign-in#ticket=abc".into();
+        assert!(transaction.github_challenge("handle".into()).is_none());
     }
 
     #[test]

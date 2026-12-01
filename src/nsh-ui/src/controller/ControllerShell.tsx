@@ -1,12 +1,12 @@
 // The controller shell (visual spec §4.13): what a browser on the OpenBitFun
 // domain (or the phone app) shows before it drives a device. Sign in with the
-// email code (the shared sign-in column), then "Opening OpenBitFun…", then the
+// email code or GitHub (the shared sign-in column), then "Opening OpenBitFun…", then the
 // UI itself — no device list, no device bar. Only when nothing can open does a
 // quiet list of the account's devices show, under the reason and Try again.
 // It draws the port's answers only: which devices exist, whether each can be
 // connected and why not are the server's.
 
-import { Scroll, effect, safeArea, signal, Text, untracked, View, type JSX } from "nsh";
+import { Scroll, cleanup, effect, safeArea, signal, Text, untracked, View, type JSX } from "nsh";
 import { connectionState } from "../bridge";
 import { fleetDevices } from "../fleetStore";
 import { formatRelativeTime } from "../format";
@@ -17,7 +17,7 @@ import { BrandSpinner, pressTransition, tactileActiveStyle } from "../ui/motion"
 import { DeviceGlyph, EmptyStateCard, focusRingStyle } from "../ui/primitives";
 import { RemoteDisclaimerModal } from "../ui/RemoteDisclaimerModal";
 import { SignInView } from "../ui/SignInView";
-import type { ControllerDevice } from "./controllerPort";
+import { controllerPort, type ControllerDevice } from "./controllerPort";
 import {
   checkControllerUiUpdate,
   connectControllerDevice,
@@ -27,6 +27,11 @@ import {
   controllerConnecting,
   controllerDevices,
   controllerFailure,
+  controllerGitHub,
+  controllerGitHubExpired,
+  openControllerGitHubPage,
+  pollControllerGitHub,
+  startControllerGitHub,
   controllerPhase,
   requestControllerCode,
   restartControllerSignIn,
@@ -84,10 +89,26 @@ function phone(): boolean {
 }
 
 function SignInStep() {
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const stop = () => clearInterval(timer);
+  effect(() => {
+    stop();
+    const flow = controllerGitHub();
+    if (flow && !controllerGitHubExpired() && !controllerFailure()) {
+      timer = setInterval(() => void pollControllerGitHub(), flow.pollIntervalSeconds * 1000);
+    }
+  });
+  cleanup(stop);
   return (
     <SignInView
       idPrefix="controller"
-      step={controllerPhase() === "code" ? "code" : "email"}
+      step={controllerPhase() === "github" ? "browser" : controllerPhase() === "code" ? "code" : "email"}
+      onGitHub={controllerPort()?.github ? startControllerGitHub : undefined}
+      browserExpired={controllerGitHubExpired()}
+      onOpenPage={openControllerGitHubPage}
+      onCheck={pollControllerGitHub}
+      onRestart={startControllerGitHub}
+      onCancel={restartControllerSignIn}
       busy={controllerBusy()}
       error={controllerFailure() ? failureText(controllerFailure()!) : ""}
       emailCode
@@ -280,7 +301,7 @@ function Footer() {
 }
 
 function Launcher() {
-  const signingIn = () => controllerPhase() === "email" || controllerPhase() === "code";
+  const signingIn = () => controllerPhase() === "email" || controllerPhase() === "code" || controllerPhase() === "github";
   const topShare = () => (signingIn() || controllerPhase() === "devices" ? SIGN_IN_TOP_SHARE : OPENING_TOP_SHARE);
   return (
     <Scroll

@@ -1,4 +1,4 @@
-//! What the gateway asks other services: the identity authority (email
+//! What the gateway asks other services: the identity authority (GitHub and email
 //! sign-in), the account device directory (the relay: registration, device
 //! list, keys, sign-out), and the account networks (Link streams).
 //!
@@ -54,6 +54,7 @@ pub(crate) struct PendingSignIn {
 /// The browser's device as the directory registers it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DeviceRegistration {
+    pub(crate) request_id: String,
     pub(crate) device_id: String,
     /// X25519 public key, standard base64 (32 bytes).
     pub(crate) public_key: String,
@@ -105,8 +106,21 @@ impl DirectoryDevice {
     }
 }
 
+pub(crate) enum TokenPoll {
+    Pending,
+    Expired,
+    Authorized(String),
+}
+
 /// The identity authority and the device directory.
 pub(crate) trait Accounts: Send + Sync + 'static {
+    fn start_github(&self) -> BoxFuture<'_, Result<DesktopStart, UpstreamError>>;
+    fn poll_github<'a>(
+        &'a self,
+        transaction: &'a DesktopStart,
+    ) -> BoxFuture<'a, Result<TokenPoll, UpstreamError>>;
+    fn github_login<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<String, UpstreamError>>;
+
     /// Starts an email sign-in and sends the code.
     fn send_code<'a>(
         &'a self,
@@ -325,19 +339,37 @@ impl HttpAccounts {
         Err(error)
     }
 
+    async fn poll_token(&self, id: &str, secret: &str) -> Result<TokenPoll, UpstreamError> {
+        let answer = self
+            .auth_post(
+                "/auth/desktop/poll",
+                serde_json::json!({
+                    "transactionId": id, "transactionSecret": secret,
+                }),
+            )
+            .await?;
+        match answer["status"].as_str() {
+            Some("pending") => Ok(TokenPoll::Pending),
+            Some("expired" | "consumed" | "denied") => Ok(TokenPoll::Expired),
+            Some("authorized") => answer["tokens"]["accessToken"]
+                .as_str()
+                .filter(|token| !token.is_empty())
+                .map(|token| TokenPoll::Authorized(token.to_owned()))
+                .ok_or_else(|| {
+                    UpstreamError::unavailable("The account service did not return a token.")
+                }),
+            _ => Err(UpstreamError::unavailable(
+                "The account service returned an unknown sign-in status.",
+            )),
+        }
+    }
+
     fn directory(&self, path: &str) -> String {
         format!("{}{path}", self.directory_url)
     }
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct DesktopStart {
-    transaction_id: String,
-    transaction_secret: String,
-    authorization_url: String,
-    expires_at: i64,
-}
+pub(crate) use openbitfun_product_domains::account::DeviceAuthTransaction as DesktopStart;
 
 /// The sign-in ticket in the authority's authorization URL (`…#ticket=<t>`).
 pub(crate) fn ticket_of(authorization_url: &str) -> Option<String> {
@@ -346,6 +378,49 @@ pub(crate) fn ticket_of(authorization_url: &str) -> Option<String> {
 }
 
 impl Accounts for HttpAccounts {
+    fn start_github(&self) -> BoxFuture<'_, Result<DesktopStart, UpstreamError>> {
+        Box::pin(async {
+            serde_json::from_value(
+                self.auth_post("/auth/desktop/start", serde_json::json!({}))
+                    .await?,
+            )
+            .map_err(|_| UpstreamError::unavailable("The account service answered unexpectedly."))
+        })
+    }
+
+    fn poll_github<'a>(
+        &'a self,
+        transaction: &'a DesktopStart,
+    ) -> BoxFuture<'a, Result<TokenPoll, UpstreamError>> {
+        Box::pin(self.poll_token(&transaction.transaction_id, &transaction.transaction_secret))
+    }
+
+    fn github_login<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<String, UpstreamError>> {
+        Box::pin(async move {
+            let response = self
+                .client
+                .get(format!("{}/me", self.auth_url))
+                .bearer_auth(token)
+                .send()
+                .await
+                .and_then(|r| r.error_for_status())
+                .map_err(|_| {
+                    UpstreamError::unavailable("The signed-in profile could not be read.")
+                })?;
+            let profile: serde_json::Value = response
+                .json()
+                .await
+                .map_err(|_| UpstreamError::unavailable("The signed-in profile is unreadable."))?;
+            profile["user"]["login"]
+                .as_str()
+                .filter(|login| !login.is_empty())
+                .map(str::to_owned)
+                .ok_or_else(|| {
+                    UpstreamError::unavailable("The account service did not return a GitHub login.")
+                })
+        })
+    }
+
     fn send_code<'a>(
         &'a self,
         email: &'a str,
@@ -407,29 +482,13 @@ impl Accounts for HttpAccounts {
             .await?;
             // The transaction is authorized now; a few polls absorb a lagging replica.
             for _ in 0..5 {
-                let polled = self
-                    .auth_post(
-                        "/auth/desktop/poll",
-                        serde_json::json!({
-                            "transactionId": pending.transaction_id,
-                            "transactionSecret": pending.transaction_secret,
-                        }),
-                    )
-                    .await?;
-                match polled["status"].as_str() {
-                    Some("authorized") => {
-                        return polled["tokens"]["accessToken"]
-                            .as_str()
-                            .filter(|token| !token.is_empty())
-                            .map(str::to_string)
-                            .ok_or_else(|| {
-                                UpstreamError::unavailable(
-                                    "The account service answered unexpectedly.",
-                                )
-                            })
-                    }
-                    Some("pending") => tokio::time::sleep(Duration::from_millis(400)).await,
-                    _ => {
+                match self
+                    .poll_token(&pending.transaction_id, &pending.transaction_secret)
+                    .await?
+                {
+                    TokenPoll::Authorized(token) => return Ok(token),
+                    TokenPoll::Pending => tokio::time::sleep(Duration::from_millis(400)).await,
+                    TokenPoll::Expired => {
                         return Err(UpstreamError::new(
                             "invalid_code",
                             "This sign-in is no longer active; request a new code.",
@@ -461,7 +520,7 @@ impl Accounts for HttpAccounts {
                     // A controller: the directory never lists it as a host.
                     "device_kind": "mobile",
                     "public_key": device.public_key,
-                    "request_id": uuid::Uuid::new_v4().to_string(),
+                    "request_id": device.request_id,
                     "clientVersion": self.client_version,
                 }))
                 .send()

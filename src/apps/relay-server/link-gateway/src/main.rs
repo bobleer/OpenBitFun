@@ -1,6 +1,6 @@
 //! OpenBitFun browser gateway.
 //!
-//! Browsers do not run Link. This process signs a browser in with the email
+//! Browsers do not run Link. This process signs a browser in with GitHub or an email
 //! verification code (through the identity authority), registers the
 //! browser's own device key in the account's device directory, lists the
 //! account's devices, and pipes bytes between the browser's WebSocket and a

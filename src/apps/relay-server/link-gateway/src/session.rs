@@ -41,6 +41,8 @@ pub(crate) struct Session {
     pub(crate) directory_token: String,
     #[serde(rename = "m", default, skip_serializing_if = "Option::is_none")]
     pub(crate) email: Option<String>,
+    #[serde(rename = "l", default, skip_serializing_if = "Option::is_none")]
+    pub(crate) login: Option<String>,
     #[serde(rename = "i")]
     pub(crate) issued_at: i64,
     #[serde(rename = "x")]
@@ -149,6 +151,7 @@ mod tests {
             device_id: "web-1".into(),
             directory_token: "relay-token".into(),
             email: Some("a@example.com".into()),
+            login: None,
             issued_at: 1,
             expires_at,
         }

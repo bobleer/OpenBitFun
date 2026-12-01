@@ -120,6 +120,27 @@ impl Controller {
         run(async move { Ok(inner.restore().await.to_string()) }).await
     }
 
+    /// Starts GitHub authorization. The transaction secret stays on this phone.
+    pub async fn start_github() -> Result<String, String> {
+        let inner = controller().map_err(port_error)?;
+        run(async move { inner.start_github().await.map(|value| value.to_string()) })
+            .await
+            .map_err(port_error)
+    }
+
+    /// Checks GitHub authorization and registers this phone when approved.
+    pub async fn poll_github(transaction_id: String) -> Result<String, String> {
+        let inner = controller().map_err(port_error)?;
+        run(async move {
+            inner
+                .poll_github(&transaction_id)
+                .await
+                .map(|value| value.to_string())
+        })
+        .await
+        .map_err(port_error)
+    }
+
     /// Emails a sign-in code to `email` in `locale`'s language. Resolves with the challenge (JSON `{ challengeId, email, codeLength, retryAfterSeconds, expiresAt }`).
     pub async fn request_code(email: String, locale: Option<String>) -> Result<String, String> {
         let inner = controller().map_err(port_error)?;

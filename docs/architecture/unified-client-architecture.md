@@ -190,7 +190,7 @@ binaries as a sidecar; wave 7 replaced them.
 - **Browsers: the web controller and the gateway (wave 8).** Browsers do not run Link (no WASM, no
   `easytier-js`). `https://super.openbitfun.com/` serves the NSH web bundle with `#nsh-params` `{controller: {api,
   gateway}}` (`pnpm run web-controller:build`); the page installs the web `ControllerPort`
-  (`src/nsh-ui/src/controller/`) and shows the controller shell: email, code, the account's devices, connect.
+  (`src/nsh-ui/src/controller/`) and shows the controller shell for account sign-in and access to the account's devices.
   The browser gateway (`openbitfun-link-gateway`, `src/apps/relay-server/link-gateway`, on loopback behind
   nginx `/obp/`, deployed as in `deploy/easytier/README.md`) signs the browser in through the identity
   authority, registers the browser's own X25519 device key in the account directory (a controller row,
@@ -449,7 +449,7 @@ OpenBitFun 1.x device) gets an explicit refusal, never a silent fallback.
 - **Phones and browsers.** Phones join Link in the OpenBitFun app (native data plane through FFI, signed in
   with the account, `src/apps/mobile-nsh`); browsers reach devices through the gateway (above). Both run the
   same controller shell over the `ControllerPort` interface (`src/nsh-ui/src/controller/controllerPort.ts`:
-  `requestCode`, `verifyCode`, `signOut`, `listDevices`, `connect`), web and native implementations. The
+  `requestCode`, `verifyCode`, optional `github.start` and `github.poll`, `signOut`, `listDevices`, `connect`), web and native implementations. The
   wave-4 path through the official EasyTier app is retired with `mesh_phone_join_info` (network credentials are
   never shown); Devices › "Use on phone or in a browser" shows the web controller's address and its QR only. The mesh listener keeps serving the UI bundle and the `paired-client` routes to requests
   without the device handshake (own cookie, the one pairing store and revocation) for clients on Link.
@@ -457,8 +457,8 @@ OpenBitFun 1.x device) gets an explicit refusal, never a silent fallback.
 
 | Client | Same network or anywhere |
 |---|---|
-| Phone (Android, iOS) | The NSH phone app (`src/apps/mobile-nsh`) joins Link as a controller with the email-code sign-in and enters the fleet through the best-ranked runtime host; the OpenBitFun-Mobile apps are 1.x clients and do not reach 2.0 hosts |
-| A browser anywhere (phone or computer) | `https://super.openbitfun.com/`: email sign-in, then the device's own web UI over the gateway with the end-to-end channel, entering the fleet through the best-ranked runtime host; on this computer, the loopback owner link |
+| Phone (Android, iOS) | The NSH phone app (`src/apps/mobile-nsh`) joins Link as a controller after GitHub or email-code sign-in and enters the fleet through the best-ranked runtime host; the OpenBitFun-Mobile apps are 1.x clients and do not reach 2.0 hosts |
+| A browser anywhere (phone or computer) | `https://super.openbitfun.com/`: GitHub or email sign-in, then the device's own web UI over the gateway with the end-to-end channel, entering the fleet through the best-ranked runtime host; on this computer, the loopback owner link |
 | The native desktop | Its own backend is its fleet entry; every other device of the account appears in the same surface (legacy Peer Device Mode only toward a backend without the fleet layer) |
 | A CLI host (`openbitfun`, the daemon) | A runtime node: joins Link while it serves this machine's device identity, OBP on its port like a desktop, fleet owner and entry (below) |
 | OpenBitFun 1.x host or client | Not supported by 2.0: 1.x clients keep using the 1.x relay against 1.x hosts only |
@@ -500,7 +500,7 @@ The phone app (`src/apps/mobile-nsh`, iOS, Android and HarmonyOS) is the same NS
 (`src/nsh-ui/src/controller/controllerPort.ts`, shared with the browser controller) is implemented natively
 (`src/apps/mobile-nsh/src/nativeController.ts`), and the chosen device's backend becomes the UI's connection.
 
-- **Sign-in.** The email code goes through the account APIs every device uses: a device sign-in transaction of
+- **Sign-in.** GitHub opens the authorization URL from `/auth/desktop/start` in the system browser. The email code goes through the account APIs every device uses: a device sign-in transaction of
   the identity service (`/auth/desktop/start?methods=all`) whose ticket takes the code (`/auth/email/send`,
   `/auth/email/verify`), then `/auth/desktop/poll` returns this phone's token pair. The phone registers its own
   X25519 public key in the account directory (`/directory/api/auth/login`, kind `mobile`); desktops derive the pair
@@ -529,6 +529,12 @@ The phone app (`src/apps/mobile-nsh`, iOS, Android and HarmonyOS) is the same NS
   `RTAX_MAX` to macOS, which breaks EasyTier's `netdev` on iOS).
 
 ### Browsers load the web UI from the device
+
+The launcher's session response advertises the gateway's sign-in methods. For GitHub,
+the browser submits its device public key to `/auth/github/start` and opens the returned
+authorization URL in a separate tab. It checks `/auth/github/poll` with a gateway-issued
+handle. The gateway holds the identity transaction secret and registers the starting
+device key when authorized. Both login methods issue the same sealed session cookies.
 
 A browser runs the exact web UI bundle of the device it controls, never a server-picked version: the launcher
 (`https://super.openbitfun.com/`) signs in, gets the device's manifest over the end-to-end channel, and a Service Worker

@@ -1,5 +1,5 @@
 // The controller port of the NSH phone app, over its native module
-// (`openbitfun/mobile`, `src/apps/mobile-nsh/native`): email-code sign-in
+// (`openbitfun/mobile`, `src/apps/mobile-nsh/native`): GitHub and email sign-in
 // through the account APIs every OpenBitFun device uses, the device key in the
 // platform keystore, OpenBitFun Link joined as a controller node, and OBP to a
 // device over a Link stream with the account-device handshake.
@@ -19,6 +19,8 @@ import { createMobileShell } from "./mobileShell";
 import {
   ControllerError,
   installControllerPort,
+  readGitHubChallenge,
+  readGitHubPoll,
   type ControllerAccount,
   type ControllerCodeChallenge,
   type ControllerConnectOptions,
@@ -178,6 +180,10 @@ async function connect(deviceId: string, options?: ControllerConnectOptions): Pr
 export const nativeController: ControllerPort = {
   kind: "native",
   restore: () => portCall(() => Controller.restore(), readAccount),
+  github: typeof Controller.startGithub === "function" && typeof Controller.pollGithub === "function" ? {
+    start: () => portCall(() => Controller.startGithub(), readGitHubChallenge),
+    poll: id => portCall(() => Controller.pollGithub(id), value => readGitHubPoll(value, readAccount)),
+  } : undefined,
   requestCode: (email, options) => portCall(() => Controller.requestCode(email, options?.locale ?? null), readChallenge),
   verifyCode: (challenge, code) =>
     portCall(

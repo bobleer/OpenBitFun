@@ -6,6 +6,7 @@
 //! - `POST /obp/api/v1/auth/verify` `{challengeId, code, device}`: completes
 //!   the sign-in, registers the browser's device key in the account
 //!   directory, and sets the session cookie.
+//! - `POST /obp/api/v1/auth/github/start` and `/auth/github/poll`: authorize a browser device through GitHub.
 //! - `POST /obp/api/v1/auth/sign-out`: revokes the browser's credential.
 //! - `GET  /obp/api/v1/devices`: the account's devices, with whether each can
 //!   be connected and why not (the gateway decides; the page only draws it),
@@ -57,6 +58,8 @@ use crate::upstream::{
     StreamError, UpstreamError,
 };
 
+mod github;
+
 /// Gateway tunables.
 #[derive(Debug, Clone)]
 pub(crate) struct GatewayOptions {
@@ -93,6 +96,7 @@ impl Default for GatewayOptions {
     }
 }
 
+const SIGN_IN_METHODS: [&str; 2] = ["email", "github"];
 const PENDING_LIMIT: usize = 10_000;
 const MAX_VERIFY_ATTEMPTS: u8 = 5;
 const RATE_WINDOW_MAX_KEYS: usize = 100_000;
@@ -221,6 +225,7 @@ pub(crate) struct Gateway {
     sealer: SessionSealer,
     options: GatewayOptions,
     pending: Mutex<HashMap<String, PendingEntry>>,
+    github: Mutex<HashMap<String, github::Pending>>,
     codes: Mutex<RateWindow>,
     verifies: Mutex<RateWindow>,
     directory: Mutex<HashMap<String, (Instant, Vec<DirectoryDevice>)>>,
@@ -382,6 +387,7 @@ impl Gateway {
             sealer,
             options,
             pending: Mutex::new(HashMap::new()),
+            github: Mutex::new(HashMap::new()),
             codes: Mutex::new(RateWindow::new()),
             verifies: Mutex::new(RateWindow::new()),
             directory: Mutex::new(HashMap::new()),
@@ -396,6 +402,8 @@ impl Gateway {
     pub(crate) fn router(self: &Arc<Self>) -> Router {
         Router::new()
             .route("/obp/api/v1/session", get(session_route))
+            .route("/obp/api/v1/auth/github/start", post(github::start))
+            .route("/obp/api/v1/auth/github/poll", post(github::poll))
             .route("/obp/api/v1/auth/code", post(code_route))
             .route("/obp/api/v1/auth/verify", post(verify_route))
             .route("/obp/api/v1/auth/sign-out", post(sign_out_route))
@@ -425,6 +433,41 @@ impl Gateway {
     fn session(&self, headers: &HeaderMap) -> Option<Session> {
         let header = headers.get(header::COOKIE)?.to_str().ok()?;
         self.sealer.open(session::cookie_value(header)?, now_secs())
+    }
+
+    fn check_sign_in_origin(&self, headers: &HeaderMap) -> Result<(), Response> {
+        if self.origin_allowed(headers) {
+            Ok(())
+        } else {
+            Err(api_error(
+                StatusCode::FORBIDDEN,
+                "bad_origin",
+                "This page may not sign in here.",
+                None,
+            ))
+        }
+    }
+
+    fn admit_sign_in(&self, headers: &HeaderMap, ip: &str, verify: bool) -> Result<(), Response> {
+        self.check_sign_in_origin(headers)?;
+        let (window, limit) = if verify {
+            (&self.verifies, self.options.verify_requests_per_minute)
+        } else {
+            (&self.codes, self.options.code_requests_per_minute)
+        };
+        if !window
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .allow(ip, limit)
+        {
+            return Err(api_error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "rate_limited",
+                "Too many sign-in requests from this network; wait a minute.",
+                Some(60),
+            ));
+        }
+        Ok(())
     }
 
     fn begin_verify(&self, id: &str) -> Option<PendingSignIn> {
@@ -500,9 +543,7 @@ impl Gateway {
 }
 
 /// The signed-in account as the web controller reads it: the identity
-/// projection every surface shows, built by the shared contract. A browser
-/// signs in only with the email code, so the name it knows is that email
-/// whatever shape the account id has.
+/// projection every surface shows, built from verified account details.
 fn account_json(session: &Session) -> serde_json::Value {
     let email = session.email.as_deref();
     serde_json::json!({
@@ -510,7 +551,7 @@ fn account_json(session: &Session) -> serde_json::Value {
         "identity": openbitfun_product_domains::account::AccountIdentityView::from_parts(
             &session.account_id,
             email,
-            email,
+            session.login.as_deref().or(email),
             None,
         ),
         "deviceId": session.device_id,
@@ -548,6 +589,7 @@ async fn session_route(
                 .to_string();
             let mut body = serde_json::json!({
                 "signedIn": true,
+                "signInMethods": SIGN_IN_METHODS,
                 "account": account_json(&session),
             });
             if query.includes_devices() {
@@ -563,7 +605,7 @@ async fn session_route(
                     }
                     Err(error) if error.code == "signed_out" => {
                         let response =
-                            Json(serde_json::json!({ "signedIn": false })).into_response();
+                            Json(serde_json::json!({ "signedIn": false, "signInMethods": SIGN_IN_METHODS })).into_response();
                         return no_store(with_cookies(
                             response,
                             session::clear_cookies(gateway.options.secure_cookies),
@@ -587,7 +629,10 @@ async fn session_route(
                 ),
             ))
         }
-        None => no_store(Json(serde_json::json!({ "signedIn": false })).into_response()),
+        None => no_store(
+            Json(serde_json::json!({ "signedIn": false, "signInMethods": SIGN_IN_METHODS }))
+                .into_response(),
+        ),
     }
 }
 
@@ -604,13 +649,9 @@ async fn code_route(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
-    if !gateway.origin_allowed(&headers) {
-        return api_error(
-            StatusCode::FORBIDDEN,
-            "bad_origin",
-            "This page may not sign in here.",
-            None,
-        );
+    let ip = client_ip(&headers, connect.map(|axum::Extension(info)| info.0));
+    if let Err(response) = gateway.admit_sign_in(&headers, &ip, false) {
+        return response;
     }
     let Ok(request) = serde_json::from_slice::<CodeRequest>(&body) else {
         return api_error(
@@ -627,21 +668,6 @@ async fn code_route(
             "invalid_email",
             "Enter a valid email address.",
             None,
-        );
-    }
-    let ip = client_ip(&headers, connect.map(|axum::Extension(info)| info.0));
-    let limit = gateway.options.code_requests_per_minute;
-    if !gateway
-        .codes
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .allow(&ip, limit)
-    {
-        return api_error(
-            StatusCode::TOO_MANY_REQUESTS,
-            "rate_limited",
-            "Too many code requests from this network; wait a minute.",
-            Some(60),
         );
     }
     let locale = request
@@ -711,13 +737,9 @@ async fn verify_route(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
-    if !gateway.origin_allowed(&headers) {
-        return api_error(
-            StatusCode::FORBIDDEN,
-            "bad_origin",
-            "This page may not sign in here.",
-            None,
-        );
+    let ip = client_ip(&headers, connect.map(|axum::Extension(info)| info.0));
+    if let Err(response) = gateway.admit_sign_in(&headers, &ip, true) {
+        return response;
     }
     let Ok(request) = serde_json::from_slice::<VerifyRequest>(&body) else {
         return api_error(
@@ -727,21 +749,6 @@ async fn verify_route(
             None,
         );
     };
-    let ip = client_ip(&headers, connect.map(|axum::Extension(info)| info.0));
-    let limit = gateway.options.verify_requests_per_minute;
-    if !gateway
-        .verifies
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .allow(&ip, limit)
-    {
-        return api_error(
-            StatusCode::TOO_MANY_REQUESTS,
-            "rate_limited",
-            "Too many attempts from this network; wait a minute.",
-            Some(60),
-        );
-    }
     let code: String = request
         .code
         .chars()
@@ -755,17 +762,14 @@ async fn verify_route(
             None,
         );
     }
-    let public_key_ok = base64::engine::general_purpose::STANDARD
-        .decode(request.device.public_key.trim())
-        .is_ok_and(|key| key.len() == 32 && key.iter().any(|b| *b != 0));
-    if !valid_device_id(&request.device.device_id) || !public_key_ok {
+    let Some(registration) = request.device.registration(&headers) else {
         return api_error(
             StatusCode::BAD_REQUEST,
             "invalid_code",
             "This browser's device key is invalid.",
             None,
         );
-    }
+    };
     let Some(sign_in) = gateway.begin_verify(&request.challenge_id) else {
         return api_error(
             StatusCode::BAD_REQUEST,
@@ -786,25 +790,56 @@ async fn verify_route(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .remove(&request.challenge_id);
-    let registration = DeviceRegistration {
-        device_id: request.device.device_id.clone(),
-        public_key: request.device.public_key.trim().to_string(),
-        name: browser_device_name(&headers),
-    };
-    let registered = match gateway
+    complete_sign_in(
+        &gateway,
+        access_token,
+        &registration,
+        &ip,
+        Some(sign_in.email),
+        None,
+    )
+    .await
+    .unwrap_or_else(upstream_error)
+}
+
+impl VerifyDevice {
+    fn registration(&self, headers: &HeaderMap) -> Option<DeviceRegistration> {
+        let key = self.public_key.trim();
+        if !valid_device_id(&self.device_id)
+            || !base64::engine::general_purpose::STANDARD
+                .decode(key)
+                .is_ok_and(|key| key.len() == 32 && key.iter().any(|b| *b != 0))
+        {
+            return None;
+        }
+        Some(DeviceRegistration {
+            request_id: uuid::Uuid::new_v4().to_string(),
+            device_id: self.device_id.clone(),
+            public_key: key.to_owned(),
+            name: browser_device_name(headers),
+        })
+    }
+}
+
+async fn complete_sign_in(
+    gateway: &Gateway,
+    access_token: String,
+    registration: &DeviceRegistration,
+    ip: &str,
+    email: Option<String>,
+    login: Option<String>,
+) -> Result<Response, UpstreamError> {
+    let registered = gateway
         .accounts
-        .register(&access_token, &registration, &ip)
-        .await
-    {
-        Ok(registered) => registered,
-        Err(error) => return upstream_error(error),
-    };
+        .register(&access_token, registration, ip)
+        .await?;
     let now = now_secs();
     let session = Session {
         account_id: registered.account_id,
-        device_id: registration.device_id,
+        device_id: registration.device_id.clone(),
         directory_token: registered.directory_token,
-        email: Some(sign_in.email),
+        email,
+        login,
         issued_at: now,
         expires_at: now + session::SESSION_SECONDS,
     };
@@ -819,15 +854,17 @@ async fn verify_route(
         let accounts = Arc::clone(&gateway.accounts);
         tokio::spawn(async move { accounts.ensure_cloud_node(&access_token).await });
     }
-    let response = Json(serde_json::json!({ "account": account_json(&session) })).into_response();
-    no_store(with_cookies(
+    let response =
+        Json(serde_json::json!({ "status": "authorized", "account": account_json(&session) }))
+            .into_response();
+    Ok(no_store(with_cookies(
         response,
         session::set_cookies(
             &gateway.sealer.seal(&session),
             session::SESSION_SECONDS,
             gateway.options.secure_cookies,
         ),
-    ))
+    )))
 }
 
 async fn sign_out_route(State(gateway): State<Arc<Gateway>>, headers: HeaderMap) -> Response {
