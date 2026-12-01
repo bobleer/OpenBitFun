@@ -44,6 +44,7 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "common.resetFilter": "重置筛选",
   "common.copy": "复制",
   "common.copyCode": "复制代码",
+  "common.copyFailed": "无法复制到剪贴板。",
   "common.copied": "已复制",
   "common.paste": "粘贴",
   "common.dismiss": "关闭",

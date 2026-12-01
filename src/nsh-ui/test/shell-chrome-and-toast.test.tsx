@@ -104,6 +104,48 @@ test("ToastHost stays anchored at the bottom-left on compact viewports too", asy
   expect(pos!.y).toBeGreaterThan(PHONE.height / 2);
 });
 
+test("Windows toast shows its copy button on hover and copies the full error", async () => {
+  const app = await open("./fixtures/toastFixture.tsx", { ...DESKTOP, platform: "windows" });
+  const message = `Failed to open folder: ${"long-directory/".repeat(24)}missing-folder`;
+  const toast = `label:${message}`;
+  const copy = `${toast} >> id:toast-copy`;
+
+  await app.press("push-long-error");
+  await app.waitFor(toast);
+  expect(app.viewStyle(copy)?.effectiveOpacity ?? 0).toBe(0);
+  const before = app.layout(toast);
+  const body = toast + " >> id:toast-message";
+  const restingWidth = app.layout(body)!.width;
+
+  await app.hover(body);
+  expect(app.viewStyle(copy)?.effectiveOpacity).toBe(1);
+  expect(app.layout(toast)).toEqual(before);
+  expect(restingWidth - app.layout(body)!.width).toBeGreaterThanOrEqual(app.layout(copy)!.width);
+  await app.hover("push-long-error");
+  expect(app.viewStyle(copy)?.effectiveOpacity ?? 0).toBe(0);
+  expect(app.layout(body)!.width).toBe(restingWidth);
+  await app.hover(body);
+  // Crossing the gap between the message and the button keeps the action visible.
+  await app.hover(`${toast} >> id:toast-copy-gap`);
+  expect(app.viewStyle(copy)?.effectiveOpacity).toBe(1);
+  await app.hover(copy);
+  expect(app.viewStyle(copy)?.effectiveOpacity).toBe(1);
+  await app.press(copy);
+  await app.waitUntil(() => app.clipboard() === message);
+  await app.waitFor("label:Copied");
+
+  await app.press(`${toast} >> id:toast-dismiss`);
+  await app.waitFor(toast, { state: "gone" });
+  await app.press("push-success");
+  const shortClose = "label:Saved settings >> id:toast-dismiss";
+  await app.waitFor(shortClose);
+  const closePosition = app.layout(shortClose);
+  await app.hover(shortClose);
+  expect(app.layout(shortClose)).toEqual(closePosition);
+  await app.press(shortClose);
+  await app.waitFor("label:Saved settings", { state: "gone" });
+});
+
 for (const size of [DESKTOP, PHONE]) {
   test(`notifications float and leave the content bounds unchanged at width ${size.width}`, async () => {
     const app = await open("./fixtures/toastFixture.tsx", { ...size, clock: {} });
@@ -120,7 +162,7 @@ for (const size of [DESKTOP, PHONE]) {
     expect(scoped.y + scoped.height).toBeLessThanOrEqual(toast.y);
     expect(Math.abs(size.height - toast.y - toast.height)).toBeLessThan(32);
     expect(content()).toEqual(before);
-    await app.press("label:Saved settings >> role:button");
+    await app.press("label:Saved settings >> id:toast-dismiss");
     await app.waitUntil(() => !app.shows("text:Saved settings"));
     expect(content()).toEqual(before);
     await app.press("Resolve");
