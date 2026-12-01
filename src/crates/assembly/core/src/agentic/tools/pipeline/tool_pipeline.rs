@@ -3969,6 +3969,10 @@ impl ToolPipeline {
         Ok(())
     }
 
+    pub fn state_manager(&self) -> Arc<ToolStateManager> {
+        self.state_manager.clone()
+    }
+
     #[cfg(test)]
     pub(crate) async fn insert_tool_task_for_test(&self, task: ToolTask) {
         self.state_manager.create_task(task).await;

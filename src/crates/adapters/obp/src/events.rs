@@ -11,6 +11,12 @@ use tokio::sync::watch;
 /// Default number of events kept for replay.
 pub const DEFAULT_EVENT_REPLAY_CAPACITY: usize = 2_000;
 
+/// Default approximate byte budget for the replay ring.
+/// Matches `PeerLinks` (16 MiB) so large tool outputs / diffs cannot pin
+/// hundreds of megabytes even when fewer than `DEFAULT_EVENT_REPLAY_CAPACITY`
+/// events have been published.
+pub const DEFAULT_EVENT_REPLAY_MAX_BYTES: usize = 16 * 1024 * 1024;
+
 /// Synthetic event delivered to a subscriber whose cursor fell out of the
 /// replay ring. Its payload names the first sequence number that is still
 /// available; the client must re-hydrate the state it derives from events.
@@ -36,11 +42,37 @@ pub struct EventBatch {
     pub closed: bool,
 }
 
+struct RingEntry {
+    event: Arc<BackendEvent>,
+    approx_bytes: usize,
+}
+
 struct HubInner {
-    ring: VecDeque<Arc<BackendEvent>>,
+    ring: VecDeque<RingEntry>,
+    ring_bytes: usize,
     last_seq: u64,
     capacity: usize,
+    max_bytes: usize,
     closed: bool,
+}
+
+fn estimate_json_value_bytes(value: &Value) -> usize {
+    match value {
+        Value::Null | Value::Bool(_) => 8,
+        Value::Number(_) => 16,
+        Value::String(s) => 24 + s.len(),
+        Value::Array(items) => 24 + items.iter().map(estimate_json_value_bytes).sum::<usize>(),
+        Value::Object(map) => {
+            48 + map
+                .iter()
+                .map(|(k, v)| 24 + k.len() + estimate_json_value_bytes(v))
+                .sum::<usize>()
+        }
+    }
+}
+
+fn estimate_event_bytes(event: &str, payload: &Value) -> usize {
+    64 + event.len() + estimate_json_value_bytes(payload)
 }
 
 /// The ordered event stream of one backend.
@@ -51,12 +83,18 @@ pub struct EventHub {
 
 impl EventHub {
     pub fn new(capacity: usize) -> Arc<Self> {
+        Self::with_limits(capacity, DEFAULT_EVENT_REPLAY_MAX_BYTES)
+    }
+
+    pub fn with_limits(capacity: usize, max_bytes: usize) -> Arc<Self> {
         let (latest, _) = watch::channel(0);
         Arc::new(Self {
             inner: Mutex::new(HubInner {
                 ring: VecDeque::with_capacity(capacity.min(4_096)),
+                ring_bytes: 0,
                 last_seq: 0,
                 capacity: capacity.max(1),
+                max_bytes: max_bytes.max(1),
                 closed: false,
             }),
             latest,
@@ -73,6 +111,7 @@ impl EventHub {
     /// Appends one event and wakes every subscriber. Returns its sequence
     /// number (the first event is 1).
     pub fn publish(&self, event: &str, payload: Value) -> u64 {
+        let approx_bytes = estimate_event_bytes(event, &payload);
         let seq = {
             let mut inner = self.lock();
             if inner.closed {
@@ -80,14 +119,24 @@ impl EventHub {
             }
             inner.last_seq += 1;
             let seq = inner.last_seq;
-            if inner.ring.len() == inner.capacity {
-                inner.ring.pop_front();
+            inner.ring_bytes = inner.ring_bytes.saturating_add(approx_bytes);
+            inner.ring.push_back(RingEntry {
+                event: Arc::new(BackendEvent {
+                    seq,
+                    event: event.to_owned(),
+                    payload,
+                }),
+                approx_bytes,
+            });
+            while inner.ring.len() > inner.capacity
+                || (inner.ring.len() > 1 && inner.ring_bytes > inner.max_bytes)
+            {
+                if let Some(evicted) = inner.ring.pop_front() {
+                    inner.ring_bytes = inner.ring_bytes.saturating_sub(evicted.approx_bytes);
+                } else {
+                    break;
+                }
             }
-            inner.ring.push_back(Arc::new(BackendEvent {
-                seq,
-                event: event.to_owned(),
-                payload,
-            }));
             seq
         };
         self.latest.send_replace(seq);
@@ -128,7 +177,7 @@ impl EventHub {
             return batch;
         }
         let max = max.max(1);
-        let oldest = inner.ring.front().map(|event| event.seq).unwrap_or(1);
+        let oldest = inner.ring.front().map(|entry| entry.event.seq).unwrap_or(1);
         if after + 1 < oldest {
             batch.events.push(Arc::new(BackendEvent {
                 seq: oldest - 1,
@@ -141,12 +190,12 @@ impl EventHub {
         }
         let start = (after + 1).max(oldest);
         let skip = (start - oldest) as usize;
-        for event in inner.ring.iter().skip(skip) {
+        for entry in inner.ring.iter().skip(skip) {
             if batch.events.len() >= max {
                 break;
             }
-            batch.last_seq = event.seq;
-            batch.events.push(Arc::clone(event));
+            batch.last_seq = entry.event.seq;
+            batch.events.push(Arc::clone(&entry.event));
         }
         if batch.last_seq == after {
             batch.last_seq = oldest - 1;
@@ -269,5 +318,33 @@ mod tests {
         let batch = waiter.await.expect("waiter");
         assert!(batch.closed);
         assert!(batch.events.is_empty());
+    }
+
+    #[test]
+    fn byte_budget_evicts_old_events_and_reports_dropped() {
+        let hub = EventHub::with_limits(100, 1_400);
+        for index in 0..5 {
+            hub.publish(
+                "chunk",
+                serde_json::json!({ "index": index, "body": "x".repeat(400) }),
+            );
+        }
+        let batch = hub.events_after(0, 10);
+        assert_eq!(batch.events[0].event, EVENTS_DROPPED_EVENT);
+        let kept_seqs: Vec<_> = batch.events[1..].iter().map(|e| e.seq).collect();
+        assert_eq!(kept_seqs, [4, 5]);
+        assert_eq!(batch.last_seq, 5);
+    }
+
+    #[test]
+    fn single_oversized_event_is_still_retained_as_latest() {
+        let hub = EventHub::with_limits(10, 256);
+        hub.publish("small", Value::from("a"));
+        hub.publish("huge", Value::from("y".repeat(2_048)));
+        let batch = hub.events_after(0, 10);
+        assert_eq!(batch.events[0].event, EVENTS_DROPPED_EVENT);
+        assert_eq!(batch.events.len(), 2);
+        assert_eq!(batch.events[1].seq, 2);
+        assert_eq!(batch.events[1].event, "huge");
     }
 }

@@ -530,6 +530,8 @@ pub struct SessionManager {
     review_read_receipt_store: Arc<ReviewReadReceiptStore>,
     evidence_ledger: Arc<SessionEvidenceLedger>,
     evidence_ledger_operation_locks: Arc<KeyedAsyncLock>,
+    tool_state_manager:
+        Arc<std::sync::OnceLock<Arc<crate::agentic::tools::pipeline::ToolStateManager>>>,
     persistence_manager: Arc<PersistenceManager>,
     memory_database: Arc<MemoryDatabase>,
 
@@ -568,6 +570,22 @@ fn clear_session_runtime_stores(
     skill_agent_baseline_override_snapshot_store.remove(session_id);
     review_read_receipt_store.delete_session(session_id);
     evidence_ledger.delete_session(session_id);
+}
+
+fn cleanup_evicted_or_deleted_session_external_state(
+    session_id: &str,
+    tool_state_manager: &std::sync::OnceLock<
+        Arc<crate::agentic::tools::pipeline::ToolStateManager>,
+    >,
+) {
+    if let Some(tool_state_manager) = tool_state_manager.get() {
+        tool_state_manager.clear_session(session_id);
+    }
+    #[cfg(feature = "remote-connect")]
+    if let Some(dispatcher) = crate::service::remote_connect::remote_server::get_global_dispatcher()
+    {
+        dispatcher.remove_tracker(session_id);
+    }
 }
 
 #[derive(Clone)]
@@ -631,6 +649,11 @@ impl SessionUnloadEffects for SessionManager {
             self.skill_agent_baseline_override_snapshot_store.as_ref(),
             self.review_read_receipt_store.as_ref(),
             self.evidence_ledger.as_ref(),
+        );
+        self.edit_constraints_store.remove(session_id);
+        cleanup_evicted_or_deleted_session_external_state(
+            session_id,
+            self.tool_state_manager.as_ref(),
         );
     }
 }
@@ -2043,6 +2066,7 @@ impl SessionManager {
             review_read_receipt_store: Arc::new(ReviewReadReceiptStore::new()),
             evidence_ledger: Arc::new(SessionEvidenceLedger::new()),
             evidence_ledger_operation_locks: Arc::new(KeyedAsyncLock::default()),
+            tool_state_manager: Arc::new(std::sync::OnceLock::new()),
             persistence_manager,
             memory_database,
             config,
@@ -2060,6 +2084,13 @@ impl SessionManager {
 
     pub(crate) fn persistence_manager(&self) -> Arc<PersistenceManager> {
         self.persistence_manager.clone()
+    }
+
+    pub fn attach_tool_state_manager(
+        &self,
+        tool_state_manager: Arc<crate::agentic::tools::pipeline::ToolStateManager>,
+    ) {
+        let _ = self.tool_state_manager.set(tool_state_manager);
     }
 
     pub(crate) fn record_turn_settlement_result(
@@ -2533,6 +2564,7 @@ impl SessionManager {
         let edit_constraints_store = self.edit_constraints_store.clone();
         let review_read_receipt_store = self.review_read_receipt_store.clone();
         let evidence_ledger = self.evidence_ledger.clone();
+        let tool_state_manager = self.tool_state_manager.clone();
         let evidence_ledger_operation_locks = self.evidence_ledger_operation_locks.clone();
         let persistence_manager = self.persistence_manager.clone();
         let memory_database = self.memory_database.clone();
@@ -2570,6 +2602,7 @@ impl SessionManager {
                 review_read_receipt_store,
                 evidence_ledger,
                 evidence_ledger_operation_locks,
+                tool_state_manager,
                 persistence_manager,
                 memory_database,
                 config: manager_config,
@@ -5588,6 +5621,11 @@ impl SessionManager {
             self.skill_agent_baseline_override_snapshot_store.as_ref(),
             self.review_read_receipt_store.as_ref(),
             self.evidence_ledger.as_ref(),
+        );
+        self.edit_constraints_store.remove(session_id);
+        cleanup_evicted_or_deleted_session_external_state(
+            session_id,
+            self.tool_state_manager.as_ref(),
         );
 
         if let Some(cron) = crate::service::cron::get_global_cron_service() {
@@ -10730,6 +10768,7 @@ impl SessionManager {
         let edit_constraints_store = self.edit_constraints_store.clone();
         let review_read_receipt_store = self.review_read_receipt_store.clone();
         let evidence_ledger = self.evidence_ledger.clone();
+        let tool_state_manager = self.tool_state_manager.clone();
 
         tokio::spawn(async move {
             let mut ticker = time::interval(Duration::from_secs(60));
@@ -10830,6 +10869,10 @@ impl SessionManager {
                             evidence_ledger.as_ref(),
                         );
                         edit_constraints_store.remove(&candidate.session_id);
+                        cleanup_evicted_or_deleted_session_external_state(
+                            &candidate.session_id,
+                            tool_state_manager.as_ref(),
+                        );
                     }
                 }
             }
