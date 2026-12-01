@@ -64,6 +64,47 @@ test("welcome empty state also renders when no sessions exist yet", async () => 
   expect(app.shows("starter-card-plan-feature")).toBe(false);
 });
 
+test("switching to a blank session keeps the welcome area visible while its transcript loads", async () => {
+  const backend = createBackend({
+    sessions: [
+      { sessionId: "session-1", sessionName: "History", messageCount: 2, workspaceId: "workspace-1" },
+      { sessionId: "session-empty", sessionName: "Empty session", messageCount: 0, workspaceId: "workspace-1" },
+    ],
+  });
+  const invoke = backend.handlers["openbitfun.invoke"];
+  const load = { release: null as (() => void) | null };
+  let holdTranscript = false;
+  backend.handlers["openbitfun.invoke"] = data => {
+    const call = data as { action?: string; request?: { session_id?: string } };
+    if (!holdTranscript || call.action !== "get_session_transcript_view" || call.request?.session_id !== "session-empty") {
+      return invoke(data);
+    }
+    return new Promise(resolve => {
+      load.release = () => resolve(invoke(data));
+    });
+  };
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "History");
+  await app.waitFor("Port the session list.");
+
+  holdTranscript = true;
+  const switchSession = app.press("id:sidebar-session-session-empty >> nth=0");
+  let welcomeBounds;
+  try {
+    await app.waitUntil(() => load.release !== null);
+    await app.waitFor("text:Loading…");
+    welcomeBounds = app.layout("id:session-welcome");
+    expect(welcomeBounds).not.toBeNull();
+    expect(app.shows("Port the session list.")).toBe(false);
+  } finally {
+    holdTranscript = false;
+    load.release?.();
+  }
+  await switchSession;
+  await app.waitFor("How can I help today?");
+  expect(app.layout("id:session-welcome")).toEqual(welcomeBounds);
+});
+
 test("tauri transcript progressively discloses thinking, compact tool strips, checklist, diff, aux file open, and live ambient status", async () => {
   const backend = createBackend({
     sessions: [

@@ -3961,10 +3961,10 @@ function jumpToTranscriptEnd(): void {
   primaryScroll.jumpToEnd({ animated: false });
 }
 
-function WelcomeStudio() {
-  const heroMotion = isHeadlessMotionSync() ? subtleCrossfadeMotion() : liveBlockEnterMotion({ travel: 6, duration: 200 });
+function WelcomeStudio(props: { loading: boolean }) {
   return (
     <View
+      testID="session-welcome"
       style={{
         flexGrow: 1,
         justifyContent: "center",
@@ -3975,11 +3975,11 @@ function WelcomeStudio() {
         alignSelf: "center",
       }}
     >
-      <View style={[{ alignItems: "center", gap: space.lg }, heroMotion.style]}>
+      <View style={{ alignItems: "center", gap: space.lg }}>
         <OpenBitFunLogoMark size={64} color={palette().text} />
         <Text
           style={{
-            color: palette().text,
+            color: props.loading ? palette().textMuted : palette().text,
             fontSize: textSize(22),
             lineHeight: textLineHeight(22, 1.28),
             fontWeight: "600",
@@ -3987,7 +3987,7 @@ function WelcomeStudio() {
             textAlign: "center",
           }}
         >
-          {tr("sessions.welcomeTitle")}
+          {tr(props.loading ? "common.loading" : "sessions.welcomeTitle")}
         </Text>
       </View>
     </View>
@@ -4035,15 +4035,15 @@ function LatestPill(props?: { onPress?: () => void; accessibilityLabel?: string 
   );
 }
 
-const isTranscriptEmpty = computed(
+const showTranscriptWelcome = computed(
   () =>
     sessionTurns().length === 0 &&
-    !turnsLoading() &&
     !transcriptNotice() &&
     !pendingTurnState() &&
     !runningTurnId() &&
     !hasLiveContent(),
 );
+const isTranscriptEmpty = computed(() => showTranscriptWelcome() && !turnsLoading());
 
 /**
  * Unified user prompt for the active live/pending primary turn: merges
@@ -4913,7 +4913,7 @@ function Transcript() {
       railAccessibilityLabel="turn-jump-rail"
       railTickPrefix="turn-jump-"
       onJumpLatest={jumpToTranscriptEnd}
-      empty={isTranscriptEmpty}
+      empty={showTranscriptWelcome}
       emptyView={
         <Scroll
           smoothWheel
@@ -4927,7 +4927,7 @@ function Transcript() {
             paddingBottom: space.x3l,
           }}
         >
-          <WelcomeStudio />
+          <WelcomeStudio loading={turnsLoading()} />
         </Scroll>
       }
       notice={transcriptNotice}
