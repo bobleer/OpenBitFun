@@ -107,6 +107,75 @@ pub(crate) fn ensure_rustls_crypto_provider() {
     openbitfun_core::service::remote_connect::ensure_rustls_crypto_provider();
 }
 
+/// Periodically asks the platform allocator to return empty/freed pages back
+/// to the OS so transient spikes (e.g. restoring many historical sessions or
+/// large JSON projections) do not leave 100+ MiB of fragmented empty magazines
+/// pinned in physical footprint.
+fn spawn_allocator_reclaim_task() {
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "windows",
+        all(target_os = "linux", target_env = "gnu")
+    ))]
+    {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static STARTED: AtomicBool = AtomicBool::new(false);
+        if STARTED.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(Duration::from_secs(30));
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            // Skip the immediate startup tick.
+            ticker.tick().await;
+            loop {
+                ticker.tick().await;
+                let _ = tokio::task::spawn_blocking(reclaim_os_allocator_pages).await;
+            }
+        });
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn reclaim_os_allocator_pages() {
+    unsafe extern "C" {
+        fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+    }
+    // SAFETY: Passing NULL requests pressure relief across all malloc zones
+    // (standard macOS `<malloc/malloc.h>` API).
+    unsafe {
+        malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
+    }
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn reclaim_os_allocator_pages() {
+    unsafe extern "C" {
+        fn malloc_trim(pad: usize) -> std::ffi::c_int;
+    }
+    // SAFETY: Standard glibc `malloc_trim(0)` returns free heap pages to the OS.
+    unsafe {
+        malloc_trim(0);
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn reclaim_os_allocator_pages() {
+    unsafe extern "system" {
+        fn GetProcessHeap() -> *mut std::ffi::c_void;
+        fn HeapCompact(heap: *mut std::ffi::c_void, flags: u32) -> usize;
+    }
+    // SAFETY: `GetProcessHeap` / `HeapCompact` are standard kernel32 APIs;
+    // compacting the default process heap coalesces and decommits free pages
+    // without touching active allocations.
+    unsafe {
+        let heap = GetProcessHeap();
+        if !heap.is_null() {
+            let _ = HeapCompact(heap, 0);
+        }
+    }
+}
+
 const CRON_DESKTOP_START_FALLBACK_DELAY: Duration = Duration::from_secs(120);
 const BROWSER_WEBVIEW_PAGE_LOAD_EVENT: &str = "browser-webview-page-load";
 
@@ -1531,6 +1600,7 @@ async fn init_agentic_system() -> anyhow::Result<(
     }
 
     log::info!("Cron service initialized and waiting for desktop host readiness");
+    spawn_allocator_reclaim_task();
     log::info!("Agentic system initialized");
     Ok((
         coordinator,

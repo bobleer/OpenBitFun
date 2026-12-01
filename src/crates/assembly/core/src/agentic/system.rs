@@ -276,6 +276,8 @@ pub async fn assemble_agent_execution(
     models: Arc<dyn execution::model_requests::ModelRequests>,
     token_usage_service: Arc<TokenUsageService>,
 ) -> Arc<coordination::ConversationCoordinator> {
+    session_manager.attach_tool_state_manager(tool_pipeline.state_manager());
+
     let stream_processor = Arc::new(execution::StreamProcessor::new(event_queue.clone()));
     let round_executor = Arc::new(execution::RoundExecutor::with_providers(
         stream_processor,
