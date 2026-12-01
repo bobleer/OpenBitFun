@@ -49,10 +49,24 @@ function run(tool, args, cwd, env = process.env) {
   execFileSync(tool, args, { cwd, env, windowsHide: true, stdio: 'inherit' });
 }
 
-function applyPatch(stage, patch) {
-  run('git', ['apply', '--no-index', '--whitespace=nowarn', patch], stage, {
-    ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(stage),
-  });
+export function applyPatch(stage, patch) {
+  // Normalize CRLF so Windows checkouts materialized before `.gitattributes`
+  // pinned LF still apply cleanly onto LF crate tarballs and runtime files.
+  const input = readFileSync(patch, 'utf8').replace(/\r\n/g, '\n');
+  try {
+    execFileSync('git', ['apply', '--no-index', '--whitespace=nowarn', '-'], {
+      cwd: stage,
+      env: { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(stage) },
+      input,
+      windowsHide: true,
+      stdio: ['pipe', 'inherit', 'inherit'],
+    });
+  } catch (error) {
+    throw new Error(
+      `Failed to apply patch ${patch}: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
 }
 
 const textViewPatches = ['streaming-table.patch', 'history-list.patch'].map(file => path.join(patches, file));
