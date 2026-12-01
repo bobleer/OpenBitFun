@@ -539,6 +539,17 @@ deliver.
 - A missing baseline worktree or rejected fast-forward leaves both Git histories
   intact and returns a visible synchronization error.
 
+### Verifying an interrupted worker on Unix
+
+Run `python3 src/apps/cli/tests/dispatch_worker_crash.py /path/to/openbitfun`
+on the target. The fixture uses a temporary workspace and configuration, a
+loopback model, and a separate CLI process for each controller operation.
+It kills the identified worker while a read awaits approval and after a command
+has written a ticket and returned its tool result. A fresh status request must
+report the original job as failed and clear its pending approvals. Submitting
+the same intent again must preserve the session and turn IDs and the ticket
+count. Reconcile external effects before starting more work in that session.
+
 ### Target-owned file previews
 
 Detached transcript file links and file-operation cards read through `dispatch query` with
