@@ -437,6 +437,10 @@ impl AgentDialogTurnPort for ConfiguredPluginDialogTurnPort {
         self.inner.steer_dialog_turn(request).await
     }
 
+    fn supports_native_tool_batch_recovery(&self) -> bool {
+        self.inner.supports_native_tool_batch_recovery()
+    }
+
     async fn native_tool_recovery(
         &self,
         session_id: &str,
@@ -1948,6 +1952,10 @@ impl AgentDialogTurnPort for RejectBusyAgentDialogTurnPort {
         self.0
             .submit_agent_dialog_turn_reject_if_busy(request)
             .await
+    }
+
+    fn supports_native_tool_batch_recovery(&self) -> bool {
+        self.0.supports_native_tool_batch_recovery()
     }
 
     async fn native_tool_recovery(

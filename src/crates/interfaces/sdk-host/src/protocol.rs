@@ -12,6 +12,7 @@ pub const METHOD_INITIALIZE: &str = "initialize";
 pub const METHOD_SESSION_CREATE: &str = "session/create";
 pub const METHOD_SESSION_RESUME: &str = "session/resume";
 pub const METHOD_QUERY_RECOVER: &str = "query/recover";
+pub const METHOD_RECOVERY_CAPABILITIES: &str = "capabilities/recovery";
 pub const METHOD_TOOL_RECOVERY: &str = "session/toolRecovery";
 pub const METHOD_QUERY_START: &str = "query/start";
 pub const METHOD_QUERY_CANCEL: &str = "query/cancel";
@@ -302,6 +303,17 @@ impl HostCapabilities {
             prestarted_transport: false,
         }
     }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecoveryCapabilitiesParams {}
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct RecoveryCapabilities {
+    pub native_tool_batch_recovery: bool,
 }
 
 /// Persistence boundary of a Session visible through the internal Host candidate.

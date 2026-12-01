@@ -4,6 +4,42 @@ Use `openbitfun-agent` with the `in-process` feature to embed a text-model agent
 
 Earlier source checkouts used `LocalAgent` and `LocalSession`. Change the Cargo feature from `local` to `in-process` and update Rust imports to `Agent` and `Session`. Existing sessions reopen with the same workspace, data directory, and session ID.
 
+## Crate and feature boundaries for the first release
+
+| Consumer | Entry point | Compatibility scope |
+| --- | --- | --- |
+| Embedded application | `openbitfun-agent` with `in-process` | The crate-root exports for building agents, supplying models and tools, driving sessions, handling permissions, and inspecting turn outcomes and recovery. The independent consumer exercises this surface by package version. |
+| Custom runtime host | `openbitfun-agent-runtime` with `agent-runtime`, via `sdk` | Preview port-backed facade. Host authors supply the session, execution and service implementations. Pin the version while this facade evolves. |
+| Product assembly | `records`, `permissions`, `recovery`, the `permissions` and `recovery-records` features, and lower-level crate modules | Shared implementation and persistence helpers. Product and SDK releases must continue to read supported session data even when these Rust helpers change. |
+
+The runtime feature currently brings in the native Hook engine, including Tokio
+process support on supported hosts. Its builder and preview facade expose the
+hook registry. Embedding a model or tool does not register product hooks. Keep
+this dependency explicit for the first release. A future process-free profile
+would need to separate the registry contracts from command execution and build
+both the embedded consumer and a hook-enabled host independently.
+
+Application tools use `Tool::new` and `ToolContext`. Product-specific command
+permission rules, deferred catalog presentation and tool-path guidance belong
+to product assembly and its supporting crates. Packaging those crates as
+transitive dependencies grants no API stability commitment to their policies.
+
+### Turn control and structured results
+
+Use `run_turn` and a cancellation token for the current embedded API. Session
+events and the Agent permission mailbox have separate lifetimes. A per-turn
+control handle can be added once it can expose the turn ID before the first
+event, route approvals correctly across concurrent sessions, and preserve
+durable settlement when the caller drops it. Those are the acceptance cases
+for adding that handle.
+
+Rust typed tool arguments and return values are available today. Typed
+**model output** requires a schema in the model request and validation before
+the Turn is persisted as completed. The embedded `ModelProvider::stream`
+currently accepts messages and tools. Keep model output text-based until the
+provider contract and the stored result cover both valid output and schema
+failure. The product TypeScript Host already accepts `outputSchema`.
+
 ## Build the independent consumer
 
 From the OpenBitFun checkout, run the following with Rust/Cargo, Node.js and Python 3.11+ (or Python 3.9+ with `tomli`). The temporary volume must record file access times so that the smoke test can distinguish a real read from a denied read.

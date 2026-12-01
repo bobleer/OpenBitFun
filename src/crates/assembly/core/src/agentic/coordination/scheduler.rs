@@ -3265,6 +3265,10 @@ impl AgentDialogTurnPort for DialogScheduler {
         .await
     }
 
+    fn supports_native_tool_batch_recovery(&self) -> bool {
+        true
+    }
+
     async fn native_tool_recovery(
         &self,
         session_id: &str,
