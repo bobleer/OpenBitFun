@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import App from './App';
 
-const mocks = vi.hoisted(() => ({ config: vi.fn(), me: vi.fn() }));
+const mocks = vi.hoisted(() => ({ config: vi.fn(), me: vi.fn(), list: vi.fn() }));
 vi.mock('./api', async (original) => ({
   ...await original<typeof import('./api')>(),
   marketApi: mocks,
@@ -60,4 +60,25 @@ it('keeps web submissions unavailable when the server disables them', async () =
   await act(async () => root.render(<App />));
   expect(container.querySelector('form')).toBeNull();
   expect(container.querySelector('input[type="file"]')).toBeNull();
+});
+
+it('ignores a failed catalog request after the category changes', async () => {
+  vi.useFakeTimers();
+  try {
+    window.history.replaceState({}, '', '/miniapp/');
+    let failFirst!: (reason: Error) => void;
+    mocks.list.mockImplementationOnce(() => new Promise((_resolve, reject) => { failFirst = reject; }))
+      .mockResolvedValue({ items: [] });
+    await act(async () => root.render(<App />));
+    await act(async () => { await vi.advanceTimersByTimeAsync(220); });
+    const category = container.querySelectorAll<HTMLButtonElement>('.category-tabs button')[1];
+    act(() => category.click());
+    await act(async () => { await vi.advanceTimersByTimeAsync(220); });
+    expect(mocks.list).toHaveBeenCalledTimes(2);
+    await act(async () => failFirst(new Error('Expired category request')));
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.querySelector('.empty-state')).not.toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });
