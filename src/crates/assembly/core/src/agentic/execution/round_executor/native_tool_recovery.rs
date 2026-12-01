@@ -27,7 +27,7 @@ impl RoundExecutor {
             return Ok(None);
         }
         let path = manager.native_journal_path(&context.session_id).await?;
-        if !matches!(calls, [call] if matches!(call.tool_name.as_str(), "Read" | "ExecCommand")) {
+        if !SessionManager::supports_native_tool_batch(calls) {
             // The next model response has advanced past the settled journal.
             match tokio::fs::remove_file(path).await {
                 Ok(()) => (),
@@ -46,6 +46,52 @@ impl RoundExecutor {
                 None,
             ),
         ))))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn execute_tool_round(
+        &self,
+        context: &RoundContext,
+        round_id: &str,
+        attempt: u32,
+        calls: &[ToolCall],
+        client: &Arc<AIClient>,
+        messages: &[AIMessage],
+        config: &GlobalConfig,
+        native: Option<NativeToolCall>,
+    ) -> OpenBitFunResult<Vec<Message>> {
+        let Some(native) = native else {
+            return self
+                .execute_product_tools(
+                    context, round_id, attempt, calls, client, messages, config, None,
+                )
+                .await;
+        };
+        let mut results = native
+            .journal
+            .begin()
+            .await
+            .map_err(|e| OpenBitFunError::OutcomeUnknown(e.to_string()))?;
+        for call in &calls[results.len()..] {
+            if context.cancellation_token.is_cancelled() {
+                return Err(OpenBitFunError::Cancelled("Tool batch cancelled".into()));
+            }
+            // The durable prefix advances before the next permission or dispatch.
+            let next = self
+                .execute_product_tools(
+                    context,
+                    round_id,
+                    attempt,
+                    std::slice::from_ref(call),
+                    client,
+                    messages,
+                    config,
+                    Some(native.clone()),
+                )
+                .await?;
+            results.extend(next);
+        }
+        Ok(results)
     }
 
     pub(super) async fn resume_native_tool_round(
@@ -79,11 +125,10 @@ impl RoundExecutor {
             ));
         }
         let history = manager.get_context_messages(&context.session_id).await?;
-        if record
+        let checkpointed = record
             .checkpointed_results(&history)
-            .map_err(|e| OpenBitFunError::OutcomeUnknown(e.to_string()))?
-            != 0
-        {
+            .map_err(|e| OpenBitFunError::OutcomeUnknown(e.to_string()))?;
+        if checkpointed == record.calls.len() {
             return Ok(None);
         }
         let assistant = history
@@ -100,32 +145,27 @@ impl RoundExecutor {
         let calls = record.calls.clone();
         let id = record.round_id.clone();
         let journal = Arc::new(BatchJournal::new(path, record));
-        let mut results = journal
-            .begin()
-            .await
-            .map_err(|e| OpenBitFunError::OutcomeUnknown(e.to_string()))?;
-        if results.is_empty() {
-            results = self
-                .execute_product_tools(
-                    context,
-                    &id,
-                    1,
-                    &calls,
-                    ai_client,
-                    ai_messages,
-                    global_config,
-                    Some(NativeToolCall {
-                        journal,
-                        require_fresh_approval: true,
-                    }),
-                )
-                .await?;
-        }
+        let results = self
+            .execute_tool_round(
+                context,
+                &id,
+                1,
+                &calls,
+                ai_client,
+                ai_messages,
+                global_config,
+                Some(NativeToolCall {
+                    journal,
+                    require_fresh_approval: true,
+                    batch_len: calls.len(),
+                }),
+            )
+            .await?;
         Ok(Some(RoundResult {
             assistant_message: assistant,
             assistant_message_committed: true,
             tool_calls: calls,
-            tool_result_messages: results,
+            tool_result_messages: results.into_iter().skip(checkpointed).collect(),
             has_more_rounds: true,
             finish_reason: openbitfun_agent_runtime::events::FinishReason::ToolCalls,
             usage: None,

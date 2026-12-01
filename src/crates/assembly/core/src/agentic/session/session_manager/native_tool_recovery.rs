@@ -3,6 +3,13 @@ use openbitfun_agent::recovery::RoundRecord;
 use openbitfun_runtime_ports::{NativeToolRecovery, ToolReconciliation};
 
 impl SessionManager {
+    pub(crate) fn supports_native_tool_batch(calls: &[crate::agentic::core::ToolCall]) -> bool {
+        !calls.is_empty()
+            && calls
+                .iter()
+                .all(|call| matches!(call.tool_name.as_str(), "Read" | "ExecCommand"))
+    }
+
     pub(crate) async fn native_journal_path(&self, session_id: &str) -> OpenBitFunResult<PathBuf> {
         let root = self.require_session_storage_path(session_id).await?;
         Ok(self
@@ -69,7 +76,7 @@ impl SessionManager {
             .ok_or_else(|| OpenBitFunError::Validation("Missing interrupted turn".into()))?;
         if record.session_id != session_id
             || record.turn_id != turn.turn_id
-            || !matches!(record.calls.as_slice(), [call] if matches!(call.tool_name.as_str(), "Read" | "ExecCommand"))
+            || !Self::supports_native_tool_batch(&record.calls)
             || turn
                 .user_message
                 .metadata

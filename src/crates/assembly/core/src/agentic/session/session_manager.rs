@@ -9520,6 +9520,7 @@ impl SessionManager {
         if let Some(record) = &native {
             if record.session_id != session_id
                 || record.turn_id != turn_id
+                || !Self::supports_native_tool_batch(&record.calls)
                 || record.status().reconciliation_required.is_some()
             {
                 return Err(OpenBitFunError::OutcomeUnknown(

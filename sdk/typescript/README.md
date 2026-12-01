@@ -42,7 +42,7 @@ existing `agent-runtime::sdk` API.
 
 ## Recover a native tool turn after Host exit
 
-A durable local Session can resume a plain-text Turn whose interrupted model round requested one native `Read` or `ExecCommand`. Recreate the client with the original workspace and model, resume the Session, then inspect its recorded state.
+A durable local Session can resume a plain-text Turn whose interrupted model round requested only native `Read` and/or `ExecCommand` calls. Recreate the client with the original workspace and model, resume the Session, then inspect its recorded state.
 
 ```ts
 const session = await client.sessions.resume(sessionId);
@@ -65,9 +65,9 @@ if (state) {
 }
 ```
 
-Unstarted calls require a fresh permission reply. Once dispatch begins, the application verifies the outcome using the session, turn, round and call IDs before supplying the result. A saved result goes directly back into the original turn. A second Host exit invalidates an older recovery generation. Query and operation IDs belong to the new connection. A live terminal process or PTY handle may also have been lost with the Host.
+The Host checkpoints each result in call order before admitting the next tool. After reopening, it reuses the saved prefix and requires fresh permission for each unstarted call. Once dispatch begins, the application verifies the outcome using the session, turn, round and call IDs before supplying the result. A saved result goes directly back into the original turn. A second Host exit invalidates an older recovery generation. Query and operation IDs belong to the new connection. A live terminal process or PTY handle may also have been lost with the Host.
 
-`toolRecovery()` returns `null` for a settled or new Session. Inconsistent evidence or an unfinished legacy Turn with no dispatch record raises an error. Inspect external effects before proceeding. Mixed-tool rounds, subagents, structured output and remote workspaces use their existing host recovery behavior. An older Host reports an unsupported method when asked for native tool recovery.
+`toolRecovery()` returns `null` for a settled or new Session. Inconsistent evidence or an unfinished legacy Turn with no dispatch record raises an error. Inspect external effects before proceeding. Rounds containing other tools, subagents, structured output and remote workspaces use their existing host recovery behavior. An older Host reports an unsupported method when asked for native tool recovery.
 
 ## Repository usage
 

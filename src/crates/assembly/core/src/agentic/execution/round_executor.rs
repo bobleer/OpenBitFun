@@ -1853,7 +1853,7 @@ impl RoundExecutor {
             || OpenBitFunError::Cancelled("Execution cancelled".to_string()),
             async {
                 if let Some(manager) = session_manager {
-                    if let Some(journal) = &journal {
+                    if journal.is_some() {
                         manager
                             .persist_native_tool_instruction(
                                 &context.session_id,
@@ -1861,10 +1861,6 @@ impl RoundExecutor {
                                 assistant_message.clone(),
                             )
                             .await?;
-                        journal
-                            .begin()
-                            .await
-                            .map_err(|e| OpenBitFunError::OutcomeUnknown(e.to_string()))?;
                     } else {
                         manager
                             .add_message(&context.session_id, assistant_message.clone())
@@ -1875,7 +1871,7 @@ impl RoundExecutor {
                     Ok(false)
                 }
             },
-            self.execute_product_tools(
+            self.execute_tool_round(
                 &context,
                 &round_id,
                 lifecycle.attempts_started(),
@@ -1888,6 +1884,7 @@ impl RoundExecutor {
                     .map(|journal| crate::agentic::tools::pipeline::NativeToolCall {
                         journal,
                         require_fresh_approval: false,
+                        batch_len: tool_calls.len(),
                     }),
             ),
         )
@@ -2341,8 +2338,12 @@ impl RoundExecutor {
                     execution_result.result
                 })
                 .collect();
-            tool_result_storage::apply_round_tool_result_budget(tool_results, &storage_context)
-                .await
+            tool_result_storage::apply_round_tool_result_budget(
+                tool_results,
+                &storage_context,
+                native_call.as_ref().map_or(1, |call| call.batch_len),
+            )
+            .await
         } else {
             vec![]
         };

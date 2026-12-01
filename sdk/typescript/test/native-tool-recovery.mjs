@@ -11,9 +11,10 @@ import { resolveHostPath } from "../dist/sdk/typescript/src/internal/host-path.j
 import { createAgentClient } from "../dist/sdk/typescript/src/internal/client.js";
 
 const executable = process.argv[2] ? resolve(process.argv[2]) : resolveHostPath();
-for (const cut of ["awaiting", "approved", "after-effect", "saved", "twice", "legacy", "mismatch"]) await exercise(cut);
+for (const cut of ["awaiting", "approved", "after-effect", "saved", "prefix", "prefix-effect", "twice", "legacy", "mismatch"]) await exercise(cut);
 
 async function exercise(cut) {
+  const ambiguous = cut === "after-effect" || cut === "prefix-effect";
   const root = await mkdtemp(join(tmpdir(), "native-recovery-"));
   const workspace = join(root, "workspace");
   const proof = join(workspace, "proof.txt");
@@ -52,10 +53,19 @@ async function exercise(cut) {
         if (result) {
           results++;
           if (cut === "saved" && results === 1) { stopAtCheckpoint(); return; }
-          assert.match(JSON.stringify(result.content), /unique proof|confirmed ticket/);
+          if (cut === "prefix") {
+            const tools = body.messages.filter(m => m.role === "tool");
+            assert.deepEqual(tools.map(m => m.tool_call_id), ["native-call", "read-proof"]);
+            assert.match(JSON.stringify(tools[1].content), /unique proof/);
+          } else if (cut === "prefix-effect") {
+            const tools = body.messages.filter(m => m.role === "tool");
+            assert.deepEqual(tools.map(m => m.tool_call_id), ["read-first", "native-call"]);
+            assert.match(JSON.stringify(tools[0].content), /unique proof/);
+            assert.match(JSON.stringify(tools[1].content), /confirmed ticket/);
+          } else assert.match(JSON.stringify(result.content), /unique proof|confirmed ticket/);
         } else {
           assert.equal(requests, 1, "model regenerated a recorded invocation");
-          const effect = cut === "after-effect";
+          const effect = ambiguous;
           delta = { role: "assistant", tool_calls: [{
             index: 0, id: "native-call", type: "function", function: {
               name: effect ? "ExecCommand" : "Read",
@@ -64,6 +74,17 @@ async function exercise(cut) {
                 : { file_path: "proof.txt" }),
             },
           }] };
+          if (cut === "prefix") {
+            delta.tool_calls[0].function = { name: "ExecCommand",
+              arguments: JSON.stringify({ cmd: "node -e \"require('node:fs').appendFileSync('tickets', 'ticket')\"" }) };
+            delta.tool_calls.push({ index: 1, id: "read-proof", type: "function",
+              function: { name: "Read", arguments: JSON.stringify({file_path: "proof.txt"}) } });
+          }
+          if (cut === "prefix-effect") {
+            delta.tool_calls[0].index = 1;
+            delta.tool_calls.unshift({ index: 0, id: "read-first", type: "function",
+              function: { name: "Read", arguments: JSON.stringify({file_path: "proof.txt"}) } });
+          }
           finish = "tool_calls";
         }
       }
@@ -109,6 +130,10 @@ async function exercise(cut) {
         if (done) return;
         if (item.type !== "permission_request") continue;
         approvals++;
+        if (cut === "prefix" && item.toolCallId === "read-proof" && interrupt) {
+          stopAtCheckpoint();
+          return;
+        }
         if (interrupt && ["awaiting","twice","legacy","mismatch"].includes(cut)) { stopAtCheckpoint(); return; }
         if (interrupt && cut === "approved") {
           journal = await journalPath(original.id);
@@ -122,7 +147,7 @@ async function exercise(cut) {
     };
     const finished = query.result().catch(() => undefined);
     const draining = consume(query, true).catch(() => undefined);
-    if (cut === "after-effect") {
+    if (ambiguous) {
       while (!(await stat(tickets).catch(() => undefined))?.size) await delay(10);
     } else await checkpoint;
     child.kill("SIGKILL");
@@ -141,7 +166,7 @@ async function exercise(cut) {
     }
     const interruptedApprovals = approvals;
     if (["awaiting","approved","twice","legacy","mismatch"].includes(cut)) assert.equal((await stat(proof)).atimeMs, before);
-    if (cut === "saved") {
+    if (cut === "saved" || cut === "prefix-effect") {
       assert.notEqual((await stat(proof)).atimeMs, before);
       await utimes(proof, new Date(2000, 0), new Date());
     }
@@ -163,6 +188,12 @@ async function exercise(cut) {
       return;
     }
     let status = await session.toolRecovery();
+    if (cut === "prefix") {
+      assert.equal(await readFile(tickets, "utf8"), "ticket");
+      assert.equal((await stat(proof)).atimeMs, before);
+      assert.deepEqual(status.awaitingApproval.map(call => call.toolCallId), ["read-proof"]);
+      assert.equal(status.reconciliationRequired, null);
+    }
     await assert.rejects(session.startTurn({ prompt: "Do not replace the unfinished turn" }), /requires recovery/);
     if (cut === "twice") {
       const old = status;
@@ -186,7 +217,7 @@ async function exercise(cut) {
     }
     await assert.rejects(session.recoverToolTurn({ ...status, roundId: "stale" }), /stale/i);
     assert.equal(status.turnId, query.turn.id);
-    if (cut === "after-effect") {
+    if (ambiguous) {
       assert.equal((await readFile(tickets, "utf8")).trim(), "ticket");
       assert.equal(status.reconciliationRequired.toolCallId, "native-call");
       await assert.rejects(session.recoverToolTurn(status), /reconcil/i);
@@ -202,10 +233,12 @@ async function exercise(cut) {
     assert.equal(result.status, "completed");
     assert.equal(result.turnId, query.turn.id);
     assert.equal(requests, previousRequests + 1);
-    assert.equal(approvals - interruptedApprovals, cut === "twice" ? 2 : ["awaiting","approved"].includes(cut) ? 1 : 0);
-    if (cut === "after-effect") assert.equal((await readFile(tickets, "utf8")).trim(), "ticket");
+    assert.equal(approvals - interruptedApprovals, cut === "twice" ? 2 : ["awaiting","approved","prefix"].includes(cut) ? 1 : 0);
+    if (ambiguous) assert.equal((await readFile(tickets, "utf8")).trim(), "ticket");
     else if (cut === "saved") assert.equal((await stat(proof)).atimeMs, before);
     else assert.notEqual((await stat(proof)).atimeMs, before);
+    if (cut === "prefix-effect") assert.equal((await stat(proof)).atimeMs, before);
+    if (cut === "prefix") assert.equal(await readFile(tickets, "utf8"), "ticket");
     assert.equal(await session.toolRecovery(), null);
     await client.close();
     if (fault) throw fault;
