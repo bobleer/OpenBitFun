@@ -1179,6 +1179,7 @@ async function executeBackendTurn(requestInput, hooks = {}, options = {}) {
       idempotencyKey: `ppt-live-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       sessionId: options.sessionId || undefined,
       appDataWorkspace: options.appDataWorkspace || undefined,
+      deckDir: options.deckDir || undefined,
       displayText: options.displayText || requestInput.instruction,
       imageContexts: options.imageContexts,
     });
@@ -1746,6 +1747,7 @@ async function runCoworkDeckGeneration(operation, instruction, options = {}) {
         }, {
           sessionId: retrySession?.id || undefined,
           appDataWorkspace: retrySession?.project?.workspaceSubdir,
+          deckDir: retrySession?.project?.dir || project?.dir || undefined,
           resultKind: project ? 'text' : undefined,
           // Keep the same references during recovery; the Runtime persists
           // them by content so a retry cannot lose or duplicate stored files.
@@ -3003,19 +3005,12 @@ async function executeExport(format) {
 let exportInFlight = false;
 
 const handlers = {
-  // Welcome-screen example: hand it to the bubble composer for the user to
+  // Welcome-screen example: hand it to the host composer for the user to
   // edit and send. PPT Live never submits on their behalf here.
   useWelcomePrompt(text) {
     const prompt = String(text || '').trim();
     if (!prompt) return;
-    const setDraft = runtime().chat?.setComposerDraft;
-    if (!setDraft) {
-      setStatus(t('bubbleUnavailable'));
-      return;
-    }
-    void setDraft(prompt)?.catch?.((error) => {
-      runtime().log?.warn?.('PPT Live could not prefill the bubble composer', { error: String(error) });
-    });
+    openChatSurface(prompt);
   },
   updateOutline(index, value) {
     state.outline[index] = value;
@@ -3248,6 +3243,7 @@ function bindEvents() {
     if (drawer) drawer.hidden = true;
   });
   $('newDeck')?.addEventListener('click', () => void newDeck());
+  $('openChatBubbleBtn')?.addEventListener('click', () => openChatSurface());
   $('cancelGeneration')?.addEventListener('click', () => void stopBackendRun(false));
   $('addOutlineItem')?.addEventListener('click', () => {
     state.outline.push(t('newSlideTitle'));
@@ -3776,9 +3772,58 @@ function renderStylePresetOptions() {
   refreshFlatSelect(stylePresetSelect);
 }
 
+function isNormalSessionChatHost() {
+  const chat = runtime().chat;
+  return typeof chat?.open === 'function' && typeof chat?.sendMessage === 'function';
+}
+
+let chatHostMode = 'standalone';
+
+function syncChatHostModeUi(nextMode) {
+  if (nextMode === 'standalone' || nextMode === 'sidebar') {
+    chatHostMode = nextMode;
+  }
+  const isV2 = isNormalSessionChatHost();
+  const root = document.querySelector('.ppt-live');
+  if (root) {
+    root.dataset.chatV2 = isV2 ? 'true' : 'false';
+    root.dataset.chatHostMode = chatHostMode;
+  }
+  const bodyEl = $('bubbleHintBody');
+  const labelEl = $('openChatBubbleLabel');
+  if (isV2) {
+    const isSidebar = chatHostMode === 'sidebar';
+    if (bodyEl) bodyEl.textContent = t(isSidebar ? 'bubbleHintBodySidebar' : 'bubbleHintBodyV2');
+    if (labelEl) labelEl.textContent = t(isSidebar ? 'bubbleHintPointerSidebar' : 'bubbleHintPointerV2');
+  } else {
+    if (bodyEl) bodyEl.textContent = t('bubbleHintBody');
+    if (labelEl) labelEl.textContent = t('bubbleHintPointer');
+  }
+}
+
+function openChatSurface(draft) {
+  const chat = runtime().chat;
+  const text = typeof draft === 'string' ? draft.trim() : '';
+  if (typeof chat?.open === 'function') {
+    void chat.open(text ? { draft: text } : {})?.catch?.((error) => {
+      runtime().log?.warn?.('PPT Live could not open host chat', { error: String(error) });
+      setStatus(t('bubbleUnavailable'));
+    });
+    return;
+  }
+  if (typeof chat?.setComposerDraft === 'function') {
+    void chat.setComposerDraft(text)?.catch?.((error) => {
+      runtime().log?.warn?.('PPT Live could not prefill the bubble composer', { error: String(error) });
+    });
+    return;
+  }
+  setStatus(t('bubbleUnavailable'));
+}
+
 function syncLocale() {
   state.generation = normalizeGeneration(state.generation);
   applyI18n();
+  syncChatHostModeUi(runtime().chat?.getHostMode?.());
   renderStylePresetOptions();
   syncComposerClaim();
   rerender();
@@ -3831,13 +3876,15 @@ async function init() {
 bindEvents();
 observeThumbPreviews();
 runtime().onLocaleChange?.(() => syncLocale());
-// Requests arrive from the floating session bubble: the host routes composer
-// input here while PPT Live's claim is active (see syncComposerClaim).
+runtime().chat?.onHostModeChange?.((mode) => syncChatHostModeUi(mode));
+// Requests arrive from the host session surface (2.0 normal session or 1.0 floating bubble):
+// the host routes composer input here while PPT Live's claim is active (see syncComposerClaim).
 runtime().chat?.onUserMessage?.((payload) => {
   const text = String(payload?.text || '').trim();
   if (!text) return;
   const displayText = String(payload?.displayText || '').trim() || text;
-  if (topicChangeInFlight || (payload?.sessionId && payload.sessionId !== state.agentSession?.id)) {
+  const isV2Chat = typeof runtime().chat?.open === 'function' && typeof runtime().chat?.sendMessage === 'function';
+  if (topicChangeInFlight || (!isV2Chat && payload?.sessionId && payload.sessionId !== state.agentSession?.id)) {
     throw new Error(t('topicSessionChanged'));
   }
   // The returned Promise is part of the host completion contract used by
