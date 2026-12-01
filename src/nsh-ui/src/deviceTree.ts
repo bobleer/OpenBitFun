@@ -8,6 +8,7 @@
 import { batch, computed, signal, type Signal } from "nsh";
 import { getSessionModeCatalog, listSessions, type SessionPage, type SessionSummary } from "./api";
 import { backendConnection, fleetActive } from "./bridge";
+import { sessionsWithUnsavedBoards } from "./sessionWhiteboard";
 import { sessionsWithDrafts } from "./composerDraftStore";
 import { localDeviceId } from "./devicePrefsStore";
 import { fleetDevices } from "./fleetStore";
@@ -461,7 +462,7 @@ export async function newSessionHere(
   // pane, out of the host's candidates. Only send IDs belonging to this device.
   const preference = () => {
     if (!options?.reuseBlank) return undefined;
-    const excluded = new Set(sessionsWithDrafts(device));
+    const excluded = new Set([...sessionsWithDrafts(device), ...sessionsWithUnsavedBoards(device, workspaceId)]);
     const otherId = secondary ? activeSessionId() : secondarySessionId();
     const otherDevice = secondary ? activeSessionDevice() : secondarySessionDevice();
     if (splitPaneOpen() && otherId && otherDevice === device) excluded.add(otherId);

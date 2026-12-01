@@ -862,7 +862,7 @@ impl PersistenceManager {
         self.session_layout(workspace_path).index_path()
     }
 
-    pub(super) fn session_layout(&self, workspace_path: &Path) -> SessionStorageLayout {
+    pub(crate) fn session_layout(&self, workspace_path: &Path) -> SessionStorageLayout {
         SessionStorageLayout::new(self.project_sessions_dir(workspace_path))
     }
 

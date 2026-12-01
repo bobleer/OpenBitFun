@@ -234,6 +234,7 @@ impl CompressionJob {
             self.attach_images,
             false,
             &self.reminders.ordered_reminders(),
+            None,
         )
         .await?;
         // The summary request is a fresh one-shot call; signed thinking from

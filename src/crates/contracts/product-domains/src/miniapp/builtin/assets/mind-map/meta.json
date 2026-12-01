@@ -1,0 +1,62 @@
+{
+  "id": "builtin-mind-map",
+  "name": "思维导图白板",
+  "description": "把个人笔记整理成思维导图，和 AI 一起扩展、重组分支。",
+  "icon": "PanelsTopLeft",
+  "category": "productivity",
+  "tags": [
+    "白板",
+    "思维导图",
+    "笔记",
+    "AI"
+  ],
+  "version": 5,
+  "created_at": 0,
+  "updated_at": 0,
+  "permissions": {
+    "node": {
+      "enabled": false
+    },
+    "agent": { "enabled": true },
+    "ai": {
+      "enabled": true,
+      "allowed_models": [
+        "primary"
+      ]
+    }
+  },
+  "i18n": {
+    "locales": {
+      "zh-CN": {
+        "name": "思维导图白板",
+        "description": "把个人笔记整理成思维导图，和 AI 一起扩展、重组分支。",
+        "tags": [
+          "白板",
+          "思维导图",
+          "笔记",
+          "AI"
+        ]
+      },
+      "zh-TW": {
+        "name": "心智圖白板",
+        "description": "將個人筆記整理成心智圖，和 AI 一起擴展、重組分支。",
+        "tags": [
+          "白板",
+          "心智圖",
+          "筆記",
+          "AI"
+        ]
+      },
+      "en-US": {
+        "name": "Mind Map",
+        "description": "Map your notes and use AI to expand or reorganize a branch.",
+        "tags": [
+          "whiteboard",
+          "mind map",
+          "notes",
+          "AI"
+        ]
+      }
+    }
+  }
+}

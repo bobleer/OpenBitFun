@@ -75,6 +75,7 @@ export function MiniAppFrame(props: { session: SpaceFrameSession }) {
           html={boot().html}
           incognito
           injectedJavaScriptBeforeContentLoaded={SPACE_FRAME_SHIM}
+          onDownload={props.session.appId === "builtin-mind-map" ? event => props.session.sendEvent("whiteboard:download", { state: event.state, filename: event.filename }) : undefined}
           onMessage={event => void props.session.receive(event.data)}
           onLoad={() => void props.session.pageLoaded()}
           onError={event => {

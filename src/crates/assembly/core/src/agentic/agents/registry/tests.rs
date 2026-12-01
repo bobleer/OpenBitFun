@@ -2275,6 +2275,34 @@ fn external_primary_route_follows_the_session_execution_worktree() {
 }
 
 #[test]
+fn personal_whiteboard_uses_its_own_hidden_profile_and_prompt() {
+    let registry = AgentRegistry::new();
+    assert!(registry
+        .resolve_primary_agent_for_turn("PersonalWhiteboard", None, false, None)
+        .is_none());
+    let binding = registry
+        .resolve_local_agent_for_subagent_turn("PersonalWhiteboard", None, None)
+        .unwrap();
+    let board = registry
+        .get_agent(&binding.runtime_agent_key, None)
+        .unwrap();
+    assert_eq!(board.id(), "PersonalWhiteboard");
+    assert_eq!(board.prompt_template_name(None), "personal_whiteboard");
+    assert_eq!(
+        board.default_tools(),
+        ["Read", "Grep", "ProposeWhiteboardChanges"]
+    );
+    let standard = registry.get_agent("Standard", None).unwrap();
+    assert_ne!(
+        standard.prompt_template_name(None),
+        board.prompt_template_name(None)
+    );
+    assert!(standard
+        .default_tools()
+        .contains(&"edit_scene_content".to_owned()));
+}
+
+#[test]
 fn hidden_control_agent_resolves_as_a_session_primary() {
     let registry = AgentRegistry::new();
     let binding = registry

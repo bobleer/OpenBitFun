@@ -58,6 +58,10 @@ const CATALOG_PROMPT_SOURCES: &[(&str, &[u8])] = &[
         include_bytes!("../prompts/agents/paper_writing_agent.md"),
     ),
     (
+        "personal_whiteboard",
+        include_bytes!("../prompts/agents/personal_whiteboard.md"),
+    ),
+    (
         "phase1_system",
         include_bytes!("../prompts/memories/phase1_system.md"),
     ),
@@ -80,6 +84,14 @@ const CATALOG_PROMPT_SOURCES: &[(&str, &[u8])] = &[
     (
         "review_worker_agent",
         include_bytes!("../prompts/agents/review_worker_agent.md"),
+    ),
+    (
+        "session_whiteboard",
+        include_bytes!("../prompts/shared/session_whiteboard.md"),
+    ),
+    (
+        "session_whiteboard_target",
+        include_bytes!("../prompts/shared/session_whiteboard_target.md"),
     ),
     (
         "standard_mode",

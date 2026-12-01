@@ -20,6 +20,7 @@ import {
 import {
   buildAttachmentContexts,
   composerMessage,
+  boardTurnMetadata,
   type FileAttachment,
   type ImageAttachment,
 } from "./attachmentStore";
@@ -461,11 +462,8 @@ export function closeSplitPane(paneToClose: 0 | 1 = 1): void {
     secondarySessionDevice.set("");
     secondaryWorkspaceId.set(null);
     resetSecondaryRuntimeState();
+    if (paneToClose === 0 && secId) selectSession(secId, secDev, secWs || undefined);
   });
-
-  if (paneToClose === 0 && secId) {
-    selectSession(secId, secDev, secWs || undefined);
-  }
 }
 
 /** Swaps the sessions displayed in Pane 0 and Pane 1. */
@@ -788,6 +786,7 @@ export async function sendSecondaryTurn(
         outcome = "started";
         return;
       }
+      const metadata = await boardTurnMetadata()?.(1, origin, message.userMessageMetadata) ?? message.userMessageMetadata;
       const result = await submitUserMessage(
         {
           sessionId,
@@ -796,7 +795,7 @@ export async function sendSecondaryTurn(
           text: message.text,
           ...(clientTurnId ? { turnId: clientTurnId } : {}),
           ...(external || message.userMessageMetadata ? { displayText: message.displayText } : {}),
-          ...(message.userMessageMetadata ? { userMessageMetadata: message.userMessageMetadata } : {}),
+          ...(metadata ? { userMessageMetadata: metadata } : {}),
           agentType,
           ...(attachments.length ? { attachments } : {}),
           ...(references.length ? { sendDuringTurn: "queue" } : sendDuringTurn ? { sendDuringTurn } : {}),

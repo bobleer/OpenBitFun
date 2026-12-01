@@ -38,15 +38,16 @@ export const optionalDependencyFeatureOwnerRules = [
   {
     crateName: 'services-core',
     // Offline recovery composes only existing storage/identity contracts.
-    reviewedAggregateFeatures: ['workspace-persistence', 'session-recovery'],
+    reviewedAggregateFeatures: ['workspace-persistence', 'session-recovery', 'offline-renderer'],
     reason:
       'services-core optional implementation dependencies must stay behind their exact owner capability',
     dependencies: [
+      { depName: 'tempfile', ownerFeatures: ['offline-renderer'] },
       { depName: 'image', ownerFeatures: ['pet-packages', 'workspace-icons'] },
       { depName: 'zip', ownerFeatures: ['pet-packages'] },
-      { depName: 'uuid', ownerFeatures: ['pet-packages', 'resource-capacity', 'workspace-icons'] },
+      { depName: 'uuid', ownerFeatures: ['offline-renderer', 'pet-packages', 'resource-capacity', 'workspace-icons'] },
       { depName: 'aes-gcm', ownerFeatures: ['credential-vault'] },
-      { depName: 'anyhow', ownerFeatures: ['credential-vault', 'dispatch-workspace', 'workspace-runtime', 'workspace-transfer', 'session-recovery'] },
+      { depName: 'anyhow', ownerFeatures: ['offline-renderer', 'credential-vault', 'dispatch-workspace', 'workspace-runtime', 'workspace-transfer', 'session-recovery'] },
       { depName: 'async-trait', ownerFeatures: ['permission', 'workspace-runtime'] },
       { depName: 'base64', ownerFeatures: ['pet-packages', 'credential-vault', 'filesystem', 'workspace-icons'] },
       {
@@ -1464,6 +1465,7 @@ export const coreClosedFeatureProfileRules = [
     manifestPath: 'src/crates/assembly/core/Cargo.toml',
     featureName: 'tools-agent-control',
     requiredFeatureRefs: [
+      'openbitfun-services-core/offline-renderer',
       'openbitfun-tool-packs/agent-control',
       'scheduled-jobs',
       'dep:openbitfun-native-ui',

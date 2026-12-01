@@ -70,6 +70,7 @@ const PRODUCT_TOOL_REGISTRATION_ORDER: &[&str] = &[
     "FinalizeMiniApp",
     "PublishMiniApp",
     "MiniAppBrowser",
+    "ProposeWhiteboardChanges",
     "FrontendWorkbench",
     "PageManage",
     "ControlHub",
@@ -174,6 +175,14 @@ impl StaticToolProviderFactory<dyn Tool> for ProductConcreteToolFactory {
             "PublishMiniApp" => Some(Arc::new(PublishMiniAppTool::new())),
             #[cfg(feature = "tools-miniapp")]
             "MiniAppBrowser" => Some(Arc::new(MiniAppBrowserTool::new())),
+            #[cfg(feature = "tools-agent-control")]
+            name if openbitfun_tool_packs::WHITEBOARD_SCENE_TOOLS.contains(&name) => {
+                openbitfun_tool_packs::WHITEBOARD_SCENE_TOOLS
+                    .iter()
+                    .find(|&&tool| tool == name)
+                    .map(|&tool| Arc::new(WhiteboardSceneTool(tool)) as Arc<dyn Tool>)
+            }
+            "ProposeWhiteboardChanges" => Some(Arc::new(WhiteboardProposalTool)),
             #[cfg(feature = "tools-creation")]
             "FrontendWorkbench" => Some(Arc::new(FrontendWorkbenchTool::new())),
             #[cfg(feature = "tools-pages")]
@@ -223,7 +232,10 @@ pub(in crate::agentic::tools) fn create_product_tool_registry_from_plan(
     }
 
     let mut entries = Vec::new();
-    for tool_name in PRODUCT_TOOL_REGISTRATION_ORDER {
+    for tool_name in PRODUCT_TOOL_REGISTRATION_ORDER
+        .iter()
+        .chain(openbitfun_tool_packs::WHITEBOARD_SCENE_TOOLS)
+    {
         if let Some(provider_id) = selected_tools.remove(tool_name) {
             entries.push((provider_id, vec![*tool_name]));
         }

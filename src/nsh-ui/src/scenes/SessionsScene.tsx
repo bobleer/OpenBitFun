@@ -446,6 +446,7 @@ import { composerReferenceDisplayText, mergeSessionReferences, sessionReferenceK
   type SessionReferenceDraft } from "../sessionReferences";
 import { openImageLightbox } from "../ui/ImageLightbox";
 import { OpenBitFunLogoMark } from "../ui/studio";
+import { boardOwnerForPane, requestedBoardReview, openSessionDiagram, openSessionReview, openSessionWhiteboard, chatBoardReview } from "../sessionWhiteboard";
 import { MERMAID_MARKDOWN_EXTENSIONS, renderMarkdownDiagram, documentWebViewsAvailable } from "../ui/markdownEditor";
 import { externalSessionSourceLabel } from "../externalSession";
 import {
@@ -3186,7 +3187,11 @@ function MarkdownBody(props: { text: string; live?: boolean; itemKey?: string; t
             node.name === "media" ? (
               <MarkdownMediaEmbed rawJson={node.text ?? ""} containerWidth={() => transcriptColumnWidth()} />
             ) : (
-              renderMarkdownDiagram(node)
+              node.name === "mermaid" && !props.live && props.sessionKey ? <View style={{gap:space.xs}}>
+                {renderMarkdownDiagram(node)}
+                <Button size="sm" variant="ghost" label={tr("board.addDiagram")} leadingIcon="shapes"
+                  onPress={() => openSessionDiagram(node.text ?? "", props.sessionKey ?? null)}/>
+              </View> : renderMarkdownDiagram(node)
             )
           }
           options={props.live ? STREAMING_MARKDOWN_OPTIONS : STATIC_MARKDOWN_OPTIONS}
@@ -3715,6 +3720,46 @@ function turnTokenLabel(turn: unknown): string {
   if (typeof input === "number") parts.push(tr("chat.tokensIn", { count: formatTokens(input) }));
   if (typeof output === "number") parts.push(tr("chat.tokensOut", { count: formatTokens(output) }));
   return parts.join(" · ");
+}
+
+function WhiteboardTurnReview(props: { turnId: () => string; sessionKey: () => string; attached: () => boolean; pane: 0 | 1 }) {
+  const receipt = signal<Awaited<ReturnType<typeof chatBoardReview>>>(null);
+  const unavailable = signal(false);
+  let ticket = 0;
+  cleanup(() => { ticket++; });
+  effect(() => {
+    const current = ++ticket;
+    const owner = boardOwnerForPane(props.pane);
+    receipt.set(null);
+    unavailable.set(false);
+    const turnId = props.turnId();
+    const attached = props.attached();
+    if (owner && owner.key === props.sessionKey()) void chatBoardReview(owner, props.pane, turnId, attached).then(review => {
+      if (current === ticket) receipt.set(review);
+    }).catch(() => {
+      if (attached && current === ticket) unavailable.set(true);
+    });
+  });
+  const open = (action: "view" | "preview" | "apply") => {
+    const review = receipt();
+    if (review) openSessionReview(props.turnId(), props.sessionKey(), review.id, action);
+  };
+  return <If when={receipt()} else={<If when={unavailable()}><Text style={textStyle("caption")}>{tr("board.unavailable")}</Text></If>}>
+    {review => <View style={{gap:space.xs,alignItems:"flex-start",paddingVertical:space.xs}}>
+      <Text style={textStyle("body")}>{review().summary}</Text>
+      <View style={{flexDirection:"row",flexWrap:"wrap",gap:space.xs,alignItems:"center"}}>
+        <If when={review().applied} else={<>
+          <Button size="sm" variant="secondary" label={tr("board.preview")} disabled={Boolean(requestedBoardReview())}
+            onPress={() => open("preview")} />
+          <Button size="sm" variant="primary" label={tr("board.apply")} disabled={Boolean(requestedBoardReview())}
+            onPress={() => open("apply")} />
+        </>}>
+          <Text style={textStyle("caption")}>{tr("board.applied")}</Text>
+          <Button size="sm" variant="ghost" label={tr("board.openReview")} onPress={() => open("view")} />
+        </If>
+      </View>
+    </View>}
+  </If>;
 }
 
 /** One footer per settled turn: copy the answer, fork from here, and what it cost. */
@@ -4561,7 +4606,14 @@ function TranscriptBlockCell(props: {
           {r => (
             <If
               when={Boolean(r().live)}
-              else={<TurnFooter turn={r().turn} visible={hoveredSignal() === r().turnKey || compactLayout()} />}
+              else={
+                <>
+                  <If when={r().whiteboardSessionKey}>
+                    {key => <WhiteboardTurnReview turnId={() => r().turnId} sessionKey={key} attached={() => Boolean(r().attachedWhiteboard)} pane={isSecondary ? 1 : 0} />}
+                  </If>
+                  <TurnFooter turn={r().turn} visible={hoveredSignal() === r().turnKey || compactLayout()} />
+                </>
+              }
             >
               <If when={r().liveMode === "waiting"} else={<View style={{ height: controlHeight.xs }} />}>
                 <TurnWaitingIndicator
@@ -6207,6 +6259,10 @@ function composerPlusItems(compact: boolean): DropdownMenuItem[] {
     open();
   };
   const items: DropdownMenuItem[] = [
+    {
+      id: "whiteboard", icon: "shapes", label: tr("tools.whiteboard"), accessibilityLabel: "composer-open-whiteboard",
+      onSelect: fromPlus(() => { focusPane(0); openSessionWhiteboard(boardOwnerForPane(0)); }),
+    },
     {
       id: "pick-images",
       icon: "image",
@@ -10905,6 +10961,10 @@ function SecondaryComposerDock() {
           action();
         };
         const items: DropdownMenuItem[] = [
+          {
+            id: "secondary-whiteboard", icon: "shapes", label: tr("tools.whiteboard"), accessibilityLabel: "secondary-composer-open-whiteboard",
+            onSelect: fromPlus(() => { focusPane(1); openSessionWhiteboard(boardOwnerForPane(1)); }),
+          },
           {
             id: "secondary-reference",
             icon: "at",

@@ -1,0 +1,437 @@
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import { createServer } from 'node:http';
+import { existsSync, readFileSync } from 'node:fs';
+import { chromium } from 'playwright-core';
+
+let server, browser, url;
+const channel = 'session-whiteboard';
+before(async () => {
+  const script = readFileSync(new URL('../../../src/nsh-ui/assets/vendor/session-whiteboard.js', import.meta.url));
+  const html = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; font-src data: blob:; img-src data: blob:; connect-src data: blob:">
+    <style>html,body,#root{height:100%;margin:0}</style><div id="root"></div><script src="/board.js"></script>`;
+  server = createServer((req, res) => {
+    const js = req.url === '/board.js';
+    res.writeHead(200, {'content-type':js ? 'application/javascript' : 'text/html; charset=utf-8'});
+    res.end(js ? script : html);
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  url = 'http://127.0.0.1:' + server.address().port;
+  const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+  browser = await chromium.launch({executablePath:process.env.WHITEBOARD_CHROME || (existsSync(chrome) ? chrome : undefined)});
+});
+after(async () => { await browser?.close(); server?.close(); });
+
+async function send(page, type, fields = {}) {
+  await page.evaluate(message => window.postMessage(JSON.stringify(message), '*'), {channel,type,...fields});
+}
+async function next(page,type) {
+  const item = await page.waitForFunction(type => window.receipts.find(r => r.type === type || r.type === 'error'), type, {timeout:10000});
+  const receipt = await item.jsonValue();
+  assert.equal(receipt.type,type);
+  await page.evaluate(type => window.receipts.splice(window.receipts.findIndex(r => r.type === type), 1), type);
+  return receipt;
+}
+async function board(t, scene, {width = 840, height = 700, dark = false, libraryHost} = {}) {
+  const page = await browser.newPage({viewport:{width,height}});
+  const errors = [];
+  page.on('pageerror',err => errors.push(err.message));
+  t.after(async () => { await page.close(); assert.deepEqual(errors,[]); });
+  if (libraryHost) await page.exposeFunction('libraryHost',libraryHost);
+  await page.addInitScript(() => {
+    window.receipts = [];
+    window.nsh = {postMessage:raw => {
+      const message = JSON.parse(raw);
+      window.receipts.push(message);
+      if (message.type === 'library' && window.libraryHost) {
+        window.libraryHost(message).then(result => window.postMessage(JSON.stringify({
+          channel:message.channel,type:'libraryResult',id:message.id,...result,
+        }),'*'));
+      }
+    }};
+  });
+  await page.goto(url);
+  await next(page,'ready');
+  await send(page,'init',{scene,lang:'zh-CN',dark,libraryIO:!!libraryHost,noteStyle:{paper:'wheat',border:'orange'}});
+  await next(page,'mounted');
+  await page.locator('canvas').first().waitFor();
+  return page;
+}
+test('the whiteboard menu keeps drawing actions and omits Excalidraw social links', async t => {
+  const page = await board(t, null);
+  await page.getByTestId('main-menu-trigger').click();
+  const menu = page.getByTestId('dropdown-menu');
+  await menu.getByTestId('clear-canvas-button').waitFor();
+  assert.equal(await menu.getByText('Excalidraw links', {exact:true}).count(), 0);
+  assert.equal(await menu.locator('a[href*="github.com/excalidraw"], a[href*="x.com/excalidraw"], a[href*="discord.gg"]').count(), 0);
+  assert.equal(await page.locator('.help-icon').isVisible(), false);
+  await menu.getByTestId('help-menu-item').click();
+  await page.locator('.HelpDialog').waitFor();
+});
+
+test('browse, collect, import and reuse library items in another session', async t => {
+  let stored = null, picked = null, revision = '', browsed = 0, saves = 0;
+  const libraryHost = async ({action,content,revision:expected}) => {
+    if (action === 'browse') { browsed++; return {}; }
+    if (action === 'pick') return {content:picked};
+    if (action === 'load') return {content:stored,revision};
+    assert.equal(action,'save');
+    assert.equal(expected,revision);
+    stored = content;
+    revision = String(++saves);
+    return {};
+  };
+  const first = await board(t,null,{libraryHost});
+  const toggle = first.locator('.default-sidebar-trigger');
+  await toggle.click();
+  await first.locator('.library-menu-browse-button').click();
+  assert.equal(browsed,1);
+  await toggle.click();
+  await send(first,'note');
+  await next(first,'change');
+  await toggle.click();
+  await first.locator('.library-unit__dragger.library-unit__pulse').click();
+  await first.waitForFunction(() => window.receipts.some(r => r.action === 'save'));
+  const library = JSON.parse(stored);
+  assert.equal(library.libraryItems.length,1);
+  assert.equal(library.libraryItems[0].elements[0].type,'rectangle');
+
+  const second = await board(t,null,{libraryHost});
+  await second.locator('.default-sidebar-trigger').click();
+  await second.locator('.library-unit__dragger[draggable="true"]').first().click();
+  const inserted = JSON.parse((await next(second,'change')).scene);
+  assert.equal(inserted.elements[0].type,'rectangle');
+  assert.notEqual(inserted.elements[0].id,library.libraryItems[0].elements[0].id);
+
+  const item = structuredClone(library.libraryItems[0]);
+  item.id = 'fixture-library-item';
+  item.elements[0].id = 'fixture-ellipse';
+  item.elements[0].type = 'ellipse';
+  picked = JSON.stringify({...library,libraryItems:[item]});
+  if (!await second.locator('.layer-ui__library').isVisible()) await second.locator('.default-sidebar-trigger').click();
+  await second.locator('.library-menu-dropdown-container .dropdown-menu-button').first().click();
+  await second.getByTestId('lib-dropdown--load').click();
+  await second.waitForFunction(() => window.receipts.some(r => r.action === 'save' && JSON.parse(r.content).libraryItems.length === 2));
+  assert.ok(JSON.parse(stored).libraryItems.some(i => i.elements[0].type === 'ellipse'));
+});
+
+// Sample the composited output. Reading the underlying canvas would miss the
+// very CSS inversion which used to turn a saved white background black.
+async function visibleColor(page, x, y) {
+  const pixel = await page.screenshot({clip:{x,y,width:1,height:1}});
+  return page.evaluate(async base64 => {
+    const img = new Image();
+    img.src = 'data:image/png;base64,' + base64;
+    await img.decode();
+    const ctx = document.createElement('canvas').getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    return Array.from(ctx.getImageData(0,0,1,1).data.slice(0,3));
+  }, pixel.toString('base64'));
+}
+
+test('changing the host appearance recolors the open editor without changing the drawing', async t => {
+  const page = await board(t,JSON.stringify({type:'excalidraw',version:2,elements:[],files:{},appState:{viewBackgroundColor:'#bcdcf8'}}),{dark:true});
+  await send(page,'note');
+  await next(page,'change');
+  await send(page,'attach',{scope:'selection'});
+  const selection = (await next(page,'attachment')).scene;
+  await page.locator('.default-sidebar-trigger').click();
+  const surfaces = ['.App-toolbar-container .App-toolbar','.default-sidebar-trigger','.zoom-actions','.sidebar'];
+  const colors = () => Promise.all(surfaces.map(selector =>
+    page.locator(selector).evaluate(el => getComputedStyle(el).backgroundColor)));
+  const dark = await colors();
+  for (const isDark of [false,true]) {
+    await send(page,'appearance',{dark:isDark});
+    await page.waitForFunction(expected => document.documentElement.dataset.whiteboardChrome === expected,
+      isDark ? 'dark' : 'light', {timeout:3000});
+    const actual = await colors();
+    actual.forEach((color,i) => {
+      if (isDark) assert.equal(color,dark[i],surfaces[i]);
+      else assert.ok(Number(color.match(/\d+/)[0]) > 200 && color !== dark[i],surfaces[i] + ' ' + color);
+    });
+    assert.deepEqual(await visibleColor(page,420,550),[188,220,248]);
+    await send(page,'attach',{scope:'selection'});
+    assert.equal((await next(page,'attachment')).scene,selection);
+    assert.deepEqual(await page.evaluate(() => window.receipts.filter(r => r.type === 'change' || r.type === 'mounted')),[]);
+  }
+});
+
+test('paper and swatches use scene colors in a dark host and survive reopening', async t => {
+  const page = await board(t,null,{dark:true});
+  const paper = () => visibleColor(page,640,530);
+  assert.deepEqual(await paper(),[255,255,255]);
+  const trigger = page.getByTestId('main-menu-trigger');
+  await trigger.click();
+  const colors = ['#ffffff','#ffdfad','#bfe8ce','#bcdcf8','#29364a'];
+  const picks = page.getByTestId('dropdown-menu').locator('.color-picker__top-picks button');
+  assert.deepEqual(await picks.evaluateAll(buttons => buttons.map(button => button.title)),colors);
+  // Cycle back to white last so that each click changes the previous background.
+  for (const color of [...colors.slice(1),colors[0]]) {
+    const pick = page.getByTestId('color-top-pick-' + color);
+    const swatch = await pick.boundingBox();
+    const rgb = [...Buffer.from(color.slice(1),'hex')];
+    assert.deepEqual(await visibleColor(page,Math.floor(swatch.x+8),Math.floor(swatch.y+8)),rgb);
+    await pick.click();
+    assert.equal(JSON.parse((await next(page,'change')).scene).appState.viewBackgroundColor,color);
+    assert.deepEqual(await paper(),rgb);
+  }
+  await page.getByRole('button',{name:'画布背景',exact:true}).click();
+  await page.locator('.color-picker-input').fill('19324a');
+  const custom = (await next(page,'change')).scene;
+  assert.equal(JSON.parse(custom).appState.viewBackgroundColor,'#19324a');
+  assert.deepEqual(await paper(),[25,50,74]);
+  const restored = await board(t,custom,{dark:false});
+  assert.deepEqual(await visibleColor(restored,640,530),[25,50,74]);
+  const toolbar = '.App-toolbar-container .App-toolbar';
+  const surface = el => getComputedStyle(el).backgroundColor;
+  assert.notEqual(await page.locator(toolbar).evaluate(surface),await restored.locator(toolbar).evaluate(surface));
+});
+
+for (const [width,height] of [[1100,700],[812,700],[734,700],[375,390],[320,700]]) {
+  test(`whiteboard controls and their panels stay clear at ${width}×${height}`,async t => {
+    const page = await board(t,null,{width,height,dark:true});
+    const menu = page.getByTestId('main-menu-trigger');
+    const tools = page.locator('.App-toolbar-container .App-toolbar');
+    const library = page.locator('.default-sidebar-trigger');
+    const [left,center,right] = await Promise.all([menu,tools,library].map(el => el.boundingBox()));
+    const bottom = box => box.y + box.height;
+    const inView = box => {
+      assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= width + 1 && bottom(box) <= height + 1,JSON.stringify(box));
+    };
+    [left,center,right].forEach(inView);
+    const compact = await page.locator('.excalidraw--mobile').count() > 0;
+    if (!compact) {
+      assert.equal(left.y,center.y);
+      assert.equal(right.y,center.y);
+      assert.equal(bottom(left),bottom(center));
+      assert.equal(bottom(right),bottom(center));
+      assert.ok(left.x + left.width < center.x && center.x + center.width < right.x);
+    }
+    async function panelBounds(locator) {
+      await locator.waitFor();
+      const box = await locator.boundingBox();
+      inView(box);
+      assert.ok(box.y >= bottom(center) + 4,JSON.stringify(box));
+      if (compact) assert.ok(bottom(box) < left.y,JSON.stringify(box));
+      return box;
+    }
+    await menu.click();
+    await panelBounds(page.getByTestId('dropdown-menu'));
+    await page.getByRole('button',{name:'画布背景',exact:true}).click();
+    await panelBounds(page.locator('.focus-visible-none:has(.color-picker-content) > .Island'));
+    await page.mouse.click(5,Math.round(height * 0.72));
+    if (await page.getByTestId('dropdown-menu').isVisible()) await menu.click();
+    const more = page.locator('.App-toolbar__extra-tools-trigger');
+    await more.click();
+    await panelBounds(page.locator('.App-toolbar__extra-tools-dropdown'));
+    await more.click();
+    await library.click();
+    await panelBounds(page.locator('.sidebar'));
+  });
+}
+
+test('main conversation board accepts an empty working file, handwriting and a selected region', async t => {
+  const page = await board(t,null);
+  await send(page,'attach',{scope:'selection'});
+  await next(page,'empty');
+  await send(page,'attach',{scope:'board'});
+  const blank = await next(page,'attachment');
+  assert.equal(blank.png,'');
+  assert.deepEqual(JSON.parse(blank.scene).elements,[]);
+  const canvas = page.locator('canvas.excalidraw__canvas.interactive');
+  await canvas.click({position:{x:340,y:285}});
+  await page.keyboard.press('p');
+  await page.mouse.move(350,300);
+  await page.mouse.down();
+  await page.mouse.move(420,340,{steps:8});
+  await page.mouse.up();
+  await next(page,'change');
+  await send(page,'attach',{scope:'board'});
+  const drawing = await next(page,'attachment');
+  assert.match(drawing.png,/^data:image\/png;base64,iVBOR/);
+  const pen = JSON.parse(drawing.scene).elements.find(el => el.type === 'freedraw');
+  assert.ok(pen?.points.length > 1);
+  await page.mouse.move(520,420);
+  await page.mouse.down();
+  await page.mouse.move(600,460,{steps:8});
+  await page.mouse.up();
+  await send(page,'attach',{scope:'board'});
+  assert.equal(JSON.parse((await next(page,'attachment')).scene).elements.length,2);
+  await page.keyboard.press('v');
+  await page.mouse.click(384,319);
+  await send(page,'attach',{scope:'selection'});
+  const selection = await next(page,'attachment');
+  assert.deepEqual(JSON.parse(selection.scene).elements.map(el => el.id),[pen.id]);
+});
+test('Mermaid becomes connected editable objects and survives a restored conversation', async t => {
+  const page = await board(t,null);
+  await send(page,'mermaid',{id:'proposal',source:'flowchart LR\n  A[Research] --> B[Design]'});
+  assert.equal((await next(page,'inserted')).id,'proposal');
+  await next(page,'change');
+  await send(page,'attach',{scope:'board'});
+  const first = await next(page,'attachment');
+  const objects = JSON.parse(first.scene).elements;
+  const arrow = objects.find(el => el.type === 'arrow');
+  assert.ok(arrow?.startBinding?.elementId && arrow.endBinding?.elementId);
+  assert.ok(objects.some(el => el.text === 'Research'));
+  assert.match(first.png,/^data:image\/png;base64,iVBOR/);
+  const restored = await board(t,first.scene);
+  await send(restored,'attach',{scope:'board'});
+  const copy = JSON.parse((await next(restored,'attachment')).scene);
+  assert.deepEqual(copy.elements.map(el => el.id),objects.map(el => el.id));
+  await send(restored,'attach',{scope:'selection'});
+  await next(restored,'empty');
+});
+
+test('a sticky note keeps its editable bound text in a selection', async t => {
+  const page = await board(t,null);
+  await send(page,'note');
+  await next(page,'change');
+  assert.equal(await page.locator('.Toast').isVisible(),false);
+  await page.locator('canvas.excalidraw__canvas.interactive').dblclick();
+  const caption = page.locator('textarea.excalidraw-wysiwyg');
+  await caption.fill('Clarify the launch criteria');
+  await caption.press('Escape');
+  await send(page,'attach',{scope:'selection'});
+  const scene = JSON.parse((await next(page,'attachment')).scene);
+  const paper = scene.elements.find(el => el.type === 'rectangle');
+  const text = scene.elements.find(el => el.type === 'text');
+  assert.equal(text.containerId,paper.id);
+  assert.equal(text.originalText,'Clarify the launch criteria');
+});
+
+test('confirmed proposals preserve labels and reverse bindings, support undo and reject stale and repeated requests', async t => {
+  const page = await board(t,null);
+  await send(page,'mermaid',{id:'initial',source:'flowchart LR\n A[Start] --> B[Design]\n C[Other]'});
+  await next(page,'inserted');
+  await send(page,'attach',{scope:'board'});
+  const original = JSON.parse((await next(page,'attachment')).scene).elements;
+  const module = label => original.find(el => el.originalText === label).containerId;
+  const arrow = original.find(el => el.type === 'arrow');
+  const review = {id:'review-one',revisions:original.map(el => [el.id,el.version,el.versionNonce]),proposal:{
+    summary:'Rename design and reconnect',drawingEdits:[{id:module('Design'),text:'Review',shape:'ellipse'},
+      {id:arrow.id,from:module('Start'),to:module('Other')}] }};
+  await page.evaluate(() => { window.receipts = []; });
+  await send(page,'previewProposal',{review,label:'Preview on whiteboard'});
+  await next(page,'previewed');
+  const image = page.getByRole('img',{name:'Preview on whiteboard'});
+  assert.ok(await image.isVisible());
+  const svg = await image.evaluate(async img => (await fetch(img.src)).text());
+  assert.match(svg,/Review/);
+  await image.click();
+  assert.ok(await page.locator('dialog.drawing-scale').isVisible());
+  await page.keyboard.press('Escape');
+  await next(page,'previewClosed');
+  assert.equal(await page.locator('dialog').count(),0);
+  assert.equal(await page.evaluate(() => window.receipts.some(r => r.type === 'change' || r.type === 'applied')),false);
+  await send(page,'attach',{scope:'board'});
+  assert.deepEqual(JSON.parse((await next(page,'attachment')).scene).elements,original);
+  await send(page,'previewProposal',{review,label:'Preview on whiteboard'});
+  await next(page,'previewed');
+  await send(page,'applyProposal',{review});
+  const applied = JSON.parse((await next(page,'applied')).scene);
+  assert.deepEqual(applied.openbitfunAppliedProposals,['review-one']);
+  assert.equal(applied.elements.find(el => el.id === module('Design')).type,'ellipse');
+  assert.equal(applied.elements.find(el => el.originalText === 'Review').containerId,module('Design'));
+  assert.equal(applied.elements.find(el => el.id === arrow.id).endBinding.elementId,module('Other'));
+  assert.ok(applied.elements.find(el => el.id === module('Other')).boundElements.some(ref => ref.id === arrow.id));
+  assert.ok(!applied.elements.find(el => el.id === module('Design')).boundElements.some(ref => ref.id === arrow.id));
+  await send(page,'applyProposal',{review:{...review,id:'another'}});
+  await next(page,'stale');
+  await page.locator('.excalidraw').focus();
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
+  await send(page,'attach',{scope:'board'});
+  const undone = JSON.parse((await next(page,'attachment')).scene);
+  assert.ok(undone.elements.some(el => el.originalText === 'Design'));
+  const restored = await board(t,JSON.stringify(applied));
+  await send(restored,'applyProposal',{review});
+  await next(restored,'stale');
+});
+
+test('creates editable notes and bound arrows on an empty board in one proposal',async t => {
+  const page = await board(t,null);
+  await send(page,'applyProposal',{review:{id:'create',revisions:[],proposal:{summary:'Ideas',boardCreates:{
+    notes:[{ref:'a',text:'First'},{ref:'b',text:'Next'}],arrows:[{from:'a',to:'b',label:'then'}]}}}});
+  const scene = JSON.parse((await next(page,'applied')).scene);
+  assert.equal(scene.elements.filter(el => el.type === 'rectangle').length,2);
+  const arrow = scene.elements.find(el => el.type === 'arrow');
+  const label = scene.elements.find(el => el.originalText === 'then');
+  assert.equal(label.containerId,arrow.id);
+  assert.ok(scene.elements.find(el => el.id === arrow.startBinding.elementId).boundElements.some(ref => ref.id === arrow.id));
+});
+
+async function sceneWorker(t) {
+  const {gunzipSync}=await import('node:zlib');
+  const loader=readFileSync(new URL('../../../src/crates/contracts/product-domains/src/miniapp/builtin/assets/mind-map/dist/ui.bundle.js',import.meta.url),'utf8');
+  const [css,script]=[...loader.matchAll(/await unpack\("([^"]+)"\)/g)].map(m=>gunzipSync(Buffer.from(m[1],'base64')).toString());
+  const page=await browser.newPage();
+  t.after(()=>page.close());
+  return async function run(name,input,scene) {
+    const request=Buffer.from(JSON.stringify({name,input,scene,sceneId:'fixture'})).toString('base64');
+    await page.goto('about:blank');
+    await page.setContent('<div hidden id="offline-scene-request">'+request+'</div>');
+    await page.addStyleTag({content:css});
+    await page.addScriptTag({content:script});
+    const value=await page.locator('#scene-result').textContent({timeout:12000});
+    const result=JSON.parse(Buffer.from(value,'base64').toString());
+    if(result.error) throw Error(result.error);
+    return result;
+  };
+}
+
+test('local scene tools share editable IDs, render their draft and apply once in the live editor',async t=>{
+  const run=await sceneWorker(t), page=await board(t,null);
+  const original={elements:[],files:{}};
+  const edit=await run('edit_scene_content',{add:[
+    {tempId:'a',type:'rectangle',x:0,y:0,label:{text:'Auth Flow'}},
+    {tempId:'b',type:'ellipse',x:320,y:0,label:{text:'Client'}},
+    {type:'arrow',x:0,y:0,startBinding:{elementId:'a'},endBinding:{elementId:'b'}}
+  ]},original);
+  const [box,client,arrow]=edit.data.added;
+  assert.equal(edit.scene.elements.find(e=>e.id===box.labelId).text,'Auth Flow');
+  const change=await run('edit_scene_content',{update:[
+    {id:box.id,label:{text:'Login'}},{id:arrow.id,startBinding:{elementId:client.id},endBinding:{elementId:box.id}}
+  ]},edit.scene);
+  assert.equal(change.scene.elements.find(el=>el.id===box.labelId).text,'Login');
+  assert.equal(change.scene.elements.find(el=>el.id===arrow.id).startBinding.elementId,client.id);
+  const result=await run('create_mermaid_diagram',{mermaid:'flowchart LR\n A[Client] --> B[Host]'},change.scene);
+  assert.ok(result.data.diagramId);
+  const screenshot=await run('take_screenshot',{elementIds:result.data.elementIds},result.scene);
+  assert.equal(Buffer.from(screenshot.image,'base64').readUInt32BE(0),0x89504e47);
+  await assert.rejects(run('edit_scene_content',{sceneVersion:-1,delete:[box.id]},result.scene),/conflict/);
+  const review={id:'native-scene-patch',revisions:[],proposal:{summary:'Draw authentication',scenePatch:{
+    upsert:result.scene.elements,fields:{},delete:[],order:result.scene.elements.map(e=>e.id),files:{}}}};
+  await send(page,'applyProposal',{review}); const saved=JSON.parse((await next(page,'applied')).scene);
+  assert.deepEqual(saved.elements.map(e=>e.id),result.scene.elements.map(e=>e.id));
+  assert.ok(saved.elements.find(e=>e.id===box.id).boundElements.some(ref=>ref.id===arrow.id));
+  assert.ok((await run('get_diagram',{diagramId:result.data.diagramId},saved)).data.mermaid.includes('Host'));
+  await send(page,'applyProposal',{review});await next(page,'stale');
+});
+
+test('local generator tools create, transform, inspect and remove real editable content',async t=>{
+  const run=await sceneWorker(t);
+  let scene={elements:[],files:{}};
+  async function use(name,input){const r=await run(name,input,scene);scene=r.scene ?? scene;return r.data;}
+  const {frameId}=await use('create_slide',{name:'Research'});
+  const notes=await use('create_sticky_notes',{frameId,clusters:[{title:'Ideas',notes:['Explore','Review'],color:'green'}]});
+  assert.equal(notes.added.filter(e=>e.type==='stickynote').length,2);
+  const {tableId}=await use('create_table',{columns:['A','B'],rows:[['a','b']]});
+  await use('transform_elements',{tableId,operations:[{type:'move',dx:120,dy:50}]});
+  const {chartId}=await use('create_chart',{type:'column',categories:['First','Second'],series:[{values:[-1,3]}]});
+  await use('create_chart',{replaceChartId:chartId,type:'line',categories:['First','Second'],series:[{values:[2,4]}]});
+  const mindmap=await use('create_mermaid_diagram',{mermaid:'mindmap\n  root((Ideas))\n    First\n      Details\n    Second'});
+  const tree=scene.elements.filter(e=>mindmap.elementIds.includes(e.id));
+  assert.equal(tree.filter(e=>e.type==='arrow' && e.startBinding && e.endBinding).length,3);
+  assert.equal(tree.filter(e=>e.type==='text' && e.containerId).length,4);
+  const semantic=await use('create_diagram',{nodes:[{id:'a',label:'Start'},{id:'b',kind:'decision',label:'Ready?'}],edges:[{from:'a',to:'b'}]});
+  assert.equal((await use('get_diagram',{diagramId:semantic.diagramId})).nodes.length,2);
+  const img=await use('add_image',{url:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVQIHWP4DwQACfsD/QBj26cAAAAASUVORK5CYII='});
+  assert.equal(scene.files[img.fileId].mimeType,'image/png');
+  await use('set_slide_animations',{frameId,steps:[{elementIds:[notes.added[1].id],effect:'fade'}]});
+  const copy=await use('duplicate_slide',{frameId});
+  await use('update_slide',{frameId:copy.frameId,name:'Copy'});
+  assert.equal((await use('list_slides',{})).slides.length,2);
+  await use('delete_slide',{frameId:copy.frameId});
+  assert.equal((await use('compose_slides',{slides:[{title:'A',bullets:['one']},{title:'B',body:'two'}]})).slides.length,2);
+  assert.ok(Array.isArray((await use('check_scene_layout',{frameId})).layoutIssues));
+});

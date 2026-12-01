@@ -66,25 +66,33 @@ function draftEntry(connection: BackendConnection, key: string | symbol): DraftE
   return entry;
 }
 
+function captureDraft(session: string | symbol, visible: () => boolean): ComposerDraftTarget {
+  const connection = backendConnection();
+  const entry = draftEntry(connection, session);
+  return {
+    connection,
+    read: entry.value,
+    update: change => untracked(() => {
+      const current = entry.value();
+      if (entry.retired) return current;
+      const next = change(current);
+      entry.value.set(next);
+      return next;
+    }),
+    isVisible: () => !entry.retired && backendConnection() === connection && visible(),
+  };
+}
+
+export function captureSessionDraft(session: string): ComposerDraftTarget {
+  return captureDraft(session, () => activeSessionKey() === session || secondarySessionKey() === session);
+}
+
 function composerFor(readSession: () => string | null) {
   const unbound = Symbol();
   const key = () => readSession() ?? unbound;
-  const capture = (): ComposerDraftTarget => {
-    const connection = backendConnection();
+  const capture = () => {
     const session = key();
-    const entry = draftEntry(connection, session);
-    return {
-      connection,
-      read: entry.value,
-      update: change => untracked(() => {
-        const current = entry.value();
-        if (entry.retired) return current;
-        const next = change(current);
-        entry.value.set(next);
-        return next;
-      }),
-      isVisible: () => !entry.retired && backendConnection() === connection && key() === session,
-    };
+    return captureDraft(session, () => key() === session);
   };
   function field<K extends keyof ComposerDraft>(name: K): Signal<ComposerDraft[K]> {
     const read = computed(() => draftEntry(backendConnection(), key()).value()[name]);

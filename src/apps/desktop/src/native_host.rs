@@ -134,6 +134,7 @@ pub async fn start_native_backend(host: Arc<NativeHost>) -> Result<BackendServic
     crate::openbitfun_control_host::install(handle.clone());
     // Agent browser tools drive the UI's web views through the shell channel.
     crate::native_browser::install(Arc::clone(&host));
+    openbitfun_core::agentic::tools::whiteboard_host::set_whiteboard_scene_renderer(host.clone());
     // Desktop cards: the store, refresh timers and the DesktopCard tool host;
     // the shell draws the windows (wave 22, P3).
     if let Err(error) = crate::desktop_cards::install(&handle) {
@@ -212,4 +213,16 @@ pub async fn shutdown_native_backend(service: &BackendService, reason: &'static 
     crate::perform_process_exit_cleanup().await;
     crash_diagnostics::mark_clean_shutdown(reason);
     service.events().close();
+}
+
+#[async_trait::async_trait]
+impl openbitfun_core::agentic::tools::whiteboard_host::WhiteboardSceneRenderer for NativeHost {
+    async fn render_scene(&self, request: serde_json::Value) -> Result<serde_json::Value, String> {
+        self.shell_request(
+            "whiteboard.renderScene.v1",
+            request,
+            std::time::Duration::from_secs(65),
+        )
+        .await
+    }
 }

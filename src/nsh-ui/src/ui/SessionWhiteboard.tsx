@@ -1,0 +1,428 @@
+import {
+  cleanup,
+  effect,
+  openUrl,
+  Picker,
+  platform,
+  signal,
+  Text,
+  untracked,
+  View,
+  WebView,
+  type WebViewRef,
+} from "nsh";
+import { rendererAssets } from "../documentRenderers";
+import { listenEvent } from "../bridge";
+import { runningTurnOf } from "../state";
+import { currentLocale, tr } from "../i18n";
+import {
+  attachBoardSnapshot,
+  boardDocument,
+  invalidateBoardReceipts,
+  pendingBoardDiagram,
+  requestedBoardReview,
+  type BoardReviewRequest,
+  inspectorBoardOwner,
+  type BoardOwner,
+} from "../sessionWhiteboard";
+import { palette, resolvedScheme, space, textStyle } from "../theme";
+import { readRendererAsset, resolveBrowserAsset } from "./documentRendererAssets";
+import { Button, IconButton } from "./primitives";
+import { pushToast } from "./overlays";
+
+function boardHtml(url?: string) {
+  const src = url?.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+  const scriptOrigin = url ? new URL(url).origin : "'none'";
+  const csp = `default-src 'none'; script-src ${scriptOrigin}; style-src 'unsafe-inline'; font-src data: blob:; img-src data: blob:; connect-src data: blob:`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="${csp}"><style>html,body,#root{height:100%;margin:0;overflow:hidden}</style>
+    </head><body><div id="root"></div>${src ? `<script src="${src}"></script>` : ""}</body></html>`;
+}
+
+function boardAppearance() {
+  return {
+    dark: resolvedScheme() === "dark",
+    noteStyle: {
+      paper: palette().warningSoft,
+      border: palette().warningBorder,
+    },
+  };
+}
+
+export function SessionWhiteboard() {
+  const owner = inspectorBoardOwner;
+  return (
+    <If when={owner()} else={<Text style={textStyle("body")}>{tr("board.needSession")}</Text>}>
+      <Each of={owner() ? [owner()!.connection] : []} key={(connection) => connection}>
+        {() => (
+          <Each
+            of={owner() ? [owner()!] : []}
+            key={(item) => JSON.stringify([item.key, item.workspaceId, item.root])}
+          >
+            {(item) => <BoardPane owner={item()} />}
+          </Each>
+        )}
+      </Each>
+    </If>
+  );
+}
+
+function BoardPane(props: { owner: BoardOwner }) {
+  const { doc, release } = boardDocument(props.owner);
+  const html = signal(""),
+    mounted = signal(false),
+    notice = signal(""),
+    failed = signal(false),
+    busy = signal(false);
+  const previewId = signal("");
+  let inFlight: BoardReviewRequest | null = null;
+  function ownRequest() {
+    const r = requestedBoardReview();
+    return r?.owner.key === props.owner.key && r.owner.connection === props.owner.connection ? r : null;
+  }
+  function finishRequest(request: BoardReviewRequest | null) {
+    if (request && requestedBoardReview() === request) requestedBoardReview.set(null);
+    if (inFlight === request) inFlight = null;
+  }
+  const isWeb = platform.os === "web";
+  let frame: WebViewRef | null = null,
+    script = "",
+    disposed = false,
+    inserting = "",
+    opening = 0;
+  let deadline: ReturnType<typeof setTimeout>;
+  function send(type: string, fields: Record<string, unknown> = {}) {
+    frame?.postMessage(JSON.stringify({ channel: "session-whiteboard", type, ...fields }));
+  }
+  function error(message: string) {
+    if (!disposed) {
+      notice.set(message);
+      busy.set(false);
+    }
+  }
+  async function open(readDisk = true) {
+    const ticket = ++opening;
+    if (inFlight) finishRequest(inFlight);
+    html.set("");
+    mounted.set(false);
+    busy.set(false);
+    failed.set(false);
+    notice.set("");
+    inserting = "";
+    previewId.set("");
+    clearTimeout(deadline);
+    try {
+      const asset = rendererAssets()?.whiteboardScript;
+      if (!asset || !(await WebView.available())) throw new Error(tr("board.unavailable"));
+      const [renderer] = await Promise.all([
+        isWeb ? resolveBrowserAsset(asset) : readRendererAsset(asset),
+        readDisk && !doc.dirty ? doc.load() : Promise.resolve(),
+      ]);
+      if (disposed || ticket !== opening) return;
+      script = isWeb ? "" : renderer;
+      html.set(boardHtml(isWeb ? renderer : undefined));
+      deadline = setTimeout(() => {
+        if (!disposed && !mounted()) {
+          failed.set(true);
+          finishRequest(ownRequest());
+          error(tr("board.unavailable"));
+        }
+      }, 45000);
+    } catch (e) {
+      if (!disposed && ticket === opening) {
+        failed.set(true);
+        finishRequest(ownRequest());
+        error(String(e));
+      }
+    }
+  }
+  async function reload() {
+    if (doc.dirty) {
+      if (doc.state() === "conflict") await doc.recover();
+      else await doc.save();
+    }
+    await open();
+    invalidateBoardReceipts(props.owner);
+  }
+  const stop = listenEvent<{ sessionId?: string; session_id?: string }>(
+    "agentic://dialog-turn-completed",
+    async (event, meta) => {
+      if (
+        !mounted() ||
+        (event.sessionId ?? event.session_id) !== props.owner.sessionId ||
+        (meta.origin && meta.origin !== props.owner.device)
+      )
+        return;
+      if (busy() || doc.dirty) return;
+      busy.set(true);
+      try {
+        if ((await doc.load()) && !disposed) await open(false);
+      } catch (e) {
+        error(String(e));
+      } finally {
+        if (!disposed) busy.set(false);
+      }
+    },
+  );
+  cleanup(() => {
+    disposed = true;
+    finishRequest(ownRequest());
+    stop();
+    clearTimeout(deadline);
+    release();
+  });
+  void open();
+  effect(() => {
+    if (mounted()) send("appearance", boardAppearance());
+  });
+  effect(() => {
+    const request = pendingBoardDiagram();
+    if (
+      !mounted() ||
+      !request ||
+      request.owner.key !== props.owner.key ||
+      request.owner.connection !== props.owner.connection ||
+      request.id === inserting
+    )
+      return;
+    inserting = request.id;
+    untracked(() => send("mermaid", { id: request.id, source: request.source }));
+  });
+  effect(() => {
+    const request = ownRequest();
+    if (!request) return;
+    if (failed()) {
+      untracked(() => finishRequest(request));
+      return;
+    }
+    if (inFlight === request || !mounted() || busy()) return;
+    inFlight = request;
+    untracked(() => void dispatchReview(request));
+  });
+  async function dispatchReview(request: BoardReviewRequest) {
+    busy.set(true);
+    notice.set("");
+    try {
+      if (request.action === "view") {
+        send("closePreview");
+        finishRequest(request);
+        busy.set(false);
+        return;
+      }
+      if (previewId() && previewId() !== request.reviewId) send("closePreview");
+      if (doc.state() === "conflict") throw new Error(tr("board.conflict"));
+      const latest = await doc.reviewForTurn(request.turnId);
+      if (disposed || requestedBoardReview() !== request) return;
+      if (latest?.id !== request.reviewId || runningTurnOf(props.owner.sessionId, props.owner.device) === request.turnId)
+        throw new Error(tr("board.stale"));
+      if (doc.scene && JSON.parse(doc.scene).openbitfunAppliedProposals?.includes(latest.id)) {
+        await doc.save();
+        invalidateBoardReceipts(props.owner);
+        finishRequest(request);
+        busy.set(false);
+        return;
+      }
+      send(request.action === "apply" ? "applyProposal" : "previewProposal", { review: latest, label: tr("board.preview") });
+    } catch (e) {
+      finishRequest(request);
+      error(String(e));
+    }
+  }
+  function attach(scope: string) {
+    busy.set(true);
+    notice.set("");
+    send("attach", { scope });
+  }
+  async function receive(raw: string) {
+    if (disposed) return;
+    let m;
+    try {
+      m = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (m?.channel !== "session-whiteboard") return;
+    if (m.type === "ready")
+      send("init", {
+        scene: doc.scene,
+        libraryIO: true,
+        lang: currentLocale(),
+        ...boardAppearance(),
+      });
+    if (m.type === "libraryLoadFailed") error(tr("board.libraryFailed"));
+    if (m.type === "library" && typeof m.id === "string") {
+      const ticket = opening;
+      let result: { content?: string | null; revision?: string } = {};
+      try {
+        switch (m.action) {
+          case "browse":
+            await openUrl("https://libraries.excalidraw.com/");
+            if (!disposed) pushToast(tr("board.libraryDownloadHint"), "info");
+            break;
+          case "pick": {
+            const [picked] = await Picker.pickFiles({
+              filters: [{ name: "Excalidraw", extensions: ["excalidrawlib", "json"] }],
+            });
+            if (picked && !picked.file) throw new Error(tr("board.libraryFailed"));
+            result.content = picked?.file ? await picked.file.text() : null;
+            break;
+          }
+          case "load":
+            result = await doc.readLibrary();
+            break;
+          case "save":
+            if (typeof m.content !== "string" || typeof m.revision !== "string") throw new Error(tr("board.libraryFailed"));
+            await doc.writeLibrary(m.content, m.revision);
+            break;
+          default: return;
+        }
+        if (!disposed && opening === ticket) send("libraryResult", { id: m.id, ...result });
+      } catch (cause) {
+        if (!disposed && opening === ticket) {
+          const message = tr("board.libraryFailed") + " · " + String(cause);
+          send("libraryResult", { id: m.id, error: message });
+          error(message);
+        }
+      }
+      return;
+    }
+    if (m.type === "mounted") {
+      clearTimeout(deadline);
+      mounted.set(true);
+    }
+    if (m.type === "change" && mounted() && typeof m.scene === "string") doc.change(m.scene);
+    if (m.type === "previewed" && inFlight?.reviewId === m.id) {
+      previewId.set(m.id);
+      finishRequest(inFlight);
+      busy.set(false);
+    }
+    if (m.type === "previewClosed" && m.id === previewId()) previewId.set("");
+    if (m.type === "stale") {
+      finishRequest(inFlight);
+      error(tr("board.stale"));
+    }
+    if (m.type === "applied" && typeof m.scene === "string") {
+      doc.change(m.scene);
+      try {
+        await doc.save();
+        invalidateBoardReceipts(props.owner);
+        if (!disposed) pushToast(tr("board.applied"), "info");
+      } catch (e) {
+        error(String(e));
+      } finally {
+        finishRequest(inFlight);
+        if (!disposed) busy.set(false);
+      }
+    }
+    if (m.type === "empty") error(tr("board.empty"));
+    if (m.type === "error") {
+      if (m.id && inFlight?.reviewId === m.id) finishRequest(inFlight);
+      error(tr("board.operationFailed"));
+      if (!mounted()) failed.set(true);
+    }
+    if (
+      (m.type === "inserted" || m.type === "error") &&
+      m.id &&
+      m.id === inserting &&
+      pendingBoardDiagram()?.id === m.id
+    )
+      pendingBoardDiagram.set(null);
+    if (
+      m.type === "attachment" &&
+      busy() &&
+      (m.scope === "selection" || m.scope === "board") &&
+      typeof m.png === "string" &&
+      typeof m.scene === "string"
+    ) {
+      try {
+        await attachBoardSnapshot(doc, m.scope, m.scene, m.png);
+        if (!disposed) pushToast(tr("board.attached", { session: props.owner.title }), "info");
+      } catch (e) {
+        error(String(e));
+      } finally {
+        if (!disposed) busy.set(false);
+      }
+    }
+  }
+  return (
+    <View testID="session-whiteboard-pane" style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+      <View
+        testID={"whiteboard-actions-" + props.owner.sessionId}
+        style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.sm, paddingVertical: space.hair }}
+      >
+        <If when={Boolean(previewId())} else={<>
+          <Button
+            size="sm"
+            variant="ghost"
+            leadingIcon="plus"
+            style={{ paddingHorizontal: space.chip }}
+            label={tr("board.note")}
+            disabled={!mounted() || busy()}
+            onPress={() => send("note")}
+          />
+          <View style={{ flex: 1 }} />
+          <Button
+            size="sm"
+            variant="ghost"
+            style={{ paddingHorizontal: space.chip }}
+            label={tr("board.attachSelection")}
+            disabled={!mounted() || busy()}
+            onPress={() => attach("selection")}
+          />
+          <Button
+            size="sm"
+            variant="ghost"
+            style={{ paddingHorizontal: space.chip }}
+            label={tr("board.attachWhole")}
+            disabled={!mounted() || busy()}
+            onPress={() => attach("board")}
+          />
+        </>}>
+          <Button size="sm" variant="secondary" label={tr("board.closePreview")} onPress={() => send("closePreview")} />
+        </If>
+        <IconButton
+          disabled={busy()}
+          icon="refresh"
+          size="xs"
+          testID="whiteboard-reload"
+          accessibilityLabel={tr("board.reload")}
+          tooltip={tr("board.reload")}
+          onPress={() => void reload().catch((e) => error(String(e)))}
+        />
+      </View>
+      <If when={Boolean(notice()) || doc.state() === "error" || doc.state() === "conflict"}>
+        <Text style={textStyle("caption")}>
+          {notice() || tr(doc.state() === "conflict" ? "board.conflict" : "board.saveFailed")}
+        </Text>
+      </If>
+      <If when={!mounted() && !failed()}>
+        <Text style={textStyle("caption")}>{tr("common.loading")}</Text>
+      </If>
+      <If when={Boolean(html()) && !failed()}>
+        <WebView
+          ref={(node) => {
+            frame = node;
+          }}
+          html={html()}
+          incognito
+          accessibilityLabel="session-whiteboard-editor"
+          onLoad={(event) => {
+            if (
+              script &&
+              (!event.url ||
+                ["about:blank", "about:srcdoc"].includes(event.url) ||
+                event.url.startsWith("data:text/html"))
+            )
+              frame?.injectJavaScript(script);
+          }}
+          onMessage={(event) => void receive(event.data)}
+          onError={() => {
+            failed.set(true);
+            error(tr("board.unavailable"));
+          }}
+          style={{ flex: 1, minWidth: 0, minHeight: 0, backgroundColor: palette().canvas }}
+        />
+      </If>
+    </View>
+  );
+}

@@ -1,0 +1,31 @@
+{
+  "name": "@openbitfun/personal-whiteboard",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test/whiteboard.test.mjs test/session-board.test.mjs"
+  },
+  "dependencies": {
+    "@excalidraw/excalidraw": "0.18.1",
+    "@excalidraw/mermaid-to-excalidraw": "2.2.2",
+    "@openbitfun/design-tokens": "workspace:*",
+    "@openbitfun/theme-openbitfun": "workspace:*",
+    "@openbitfun/ui": "workspace:*",
+    "diff": "^8.0.3",
+    "lucide-react": "^0.560.0",
+    "mermaid": "11.17.2",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "yjs": "^13.6.33"
+  },
+  "devDependencies": {
+    "@types/diff": "^7.0.2",
+    "@types/react": "^18.3.0",
+    "@types/react-dom": "^18.3.0",
+    "esbuild": "0.27.2",
+    "playwright-core": "1.56.1",
+    "sass": "1.97.3",
+    "typescript": "~5.8.3"
+  }
+}

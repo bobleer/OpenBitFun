@@ -27,6 +27,7 @@ export interface DocumentRendererAssets {
   browserBootstrap?: string;
   /** The PDF.js engine, local worker and PDF reader, compiled into one script. */
   pdfScript?: string;
+  whiteboardScript?: string;
   /** ECharts and the declarative figure viewer, compiled as one script. */
   figureScript?: string;
   /** Trusted CORS image reader, used outside the figure preview. */

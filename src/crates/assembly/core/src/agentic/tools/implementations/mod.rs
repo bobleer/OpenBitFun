@@ -131,6 +131,7 @@ pub use mcp_tools::{
 };
 #[cfg(feature = "tools-miniapp")]
 pub use miniapp_browser::MiniAppBrowserTool;
+mod whiteboard_proposal;
 #[cfg(feature = "tools-miniapp")]
 pub use miniapp_finalize_tool::FinalizeMiniAppTool;
 #[cfg(feature = "tools-miniapp")]
@@ -164,5 +165,10 @@ pub use todo_write_tool::TodoWriteTool;
 pub use view_image_tool::ViewImageTool;
 #[cfg(feature = "tools-browser-web")]
 pub use web::{WebFetchTool, WebSearchTool};
+#[cfg(feature = "tools-agent-control")]
+mod whiteboard_scene;
+pub use whiteboard_proposal::WhiteboardProposalTool;
+#[cfg(feature = "tools-agent-control")]
+pub use whiteboard_scene::WhiteboardSceneTool;
 #[cfg(feature = "tools-git")]
 pub use worktree_tool::WorktreeTool;

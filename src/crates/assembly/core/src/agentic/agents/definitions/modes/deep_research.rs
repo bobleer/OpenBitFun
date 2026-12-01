@@ -19,37 +19,45 @@ impl DeepResearchMode {
         tool_exposure_overrides.insert("WebSearch".to_string(), ToolExposure::Direct);
         tool_exposure_overrides.insert("WebFetch".to_string(), ToolExposure::Direct);
         Self {
-            default_tools: vec![
-                "AgentSpawn".to_string(),
-                "AgentFork".to_string(),
-                "AgentSendInput".to_string(),
-                "AgentControl".to_string(),
-                "AgentList".to_string(),
-                "ListModels".to_string(),
-                "AgentWait".to_string(),
-                "WebSearch".to_string(),
-                "WebFetch".to_string(),
-                "get_goal".to_string(),
-                "create_goal".to_string(),
-                "update_goal".to_string(),
-                "Read".to_string(),
-                "view_image".to_string(),
-                "analyze_image".to_string(),
-                "generate_image".to_string(),
-                "Grep".to_string(),
-                "Glob".to_string(),
-                "Write".to_string(),
-                "Edit".to_string(),
-                "ExecCommand".to_string(),
-                "WriteStdin".to_string(),
-                "ExecControl".to_string(),
-                "ControlHub".to_string(),
+            default_tools: [
+                "AgentSpawn",
+                "AgentFork",
+                "AgentSendInput",
+                "AgentControl",
+                "AgentList",
+                "ListModels",
+                "AgentWait",
+                "WebSearch",
+                "WebFetch",
+                "get_goal",
+                "create_goal",
+                "update_goal",
+                "Read",
+                "view_image",
+                "analyze_image",
+                "generate_image",
+                "Grep",
+                "Glob",
+                "Write",
+                "Edit",
+                "ExecCommand",
+                "WriteStdin",
+                "ExecControl",
+                "ControlHub",
                 // Standing research ("re-check these sources every morning")
                 // belongs on a schedule, and ControlHub's `wait` points here
                 // rather than at an hour-long turn.
-                "Cron".to_string(),
-                "AskUserQuestion".to_string(),
-            ],
+                "Cron",
+                "AskUserQuestion",
+            ]
+            .into_iter()
+            .chain(
+                openbitfun_tool_packs::WHITEBOARD_SCENE_TOOLS
+                    .iter()
+                    .copied(),
+            )
+            .map(str::to_string)
+            .collect(),
             tool_exposure_overrides,
         }
     }

@@ -366,6 +366,7 @@ struct CompressionRuntimeScaffold {
 
 #[derive(Debug, Clone)]
 struct TurnPromptScaffold {
+    current_turn_hint: Option<&'static str>,
     system_prompt_message: Message,
     prepended_prompt_reminders: PrependedPromptReminders,
 }
@@ -595,6 +596,7 @@ struct FinalizeRoundInput<'a> {
     context_window: usize,
     tool_definitions: Option<Vec<ToolDefinition>>,
     reminder_text: &'a str,
+    current_turn_hint: Option<&'a str>,
     messages: &'a [Message],
     prepended_reminders: &'a [&'a str],
     primary_model_facts: &'a PrimaryModelFacts,
@@ -1799,7 +1801,7 @@ impl ExecutionEngine {
                 prompt_context.as_ref(),
             )
             .await;
-        let system_prompt = self
+        let mut system_prompt = self
             .resolve_cached_system_prompt(
                 &input.context.session_id,
                 input.current_agent,
@@ -1808,6 +1810,23 @@ impl ExecutionEngine {
             )
             .await?;
 
+        if input.runtime_context_needs.whiteboard {
+            if let Some(guidance) = get_embedded_prompt("session_whiteboard") {
+                system_prompt.push_str("\n\n");
+                system_prompt.push_str(guidance);
+                if input
+                    .context
+                    .context
+                    .get("whiteboardContext")
+                    .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+                    .is_some_and(|board| board["visible"] == true)
+                {
+                    system_prompt.push_str(
+                        "\nThe user has this conversation's whiteboard open in the side panel.",
+                    );
+                }
+            }
+        }
         Self::log_turn_prompt_scaffold(
             &input.context.session_id,
             &input.context.dialog_turn_id,
@@ -1817,6 +1836,11 @@ impl ExecutionEngine {
         );
 
         Ok(TurnPromptScaffold {
+            current_turn_hint: if input.runtime_context_needs.whiteboard {
+                get_embedded_prompt("session_whiteboard_target")
+            } else {
+                None
+            },
             system_prompt_message: Message::system(system_prompt),
             prepended_prompt_reminders,
         })
@@ -2208,6 +2232,7 @@ impl ExecutionEngine {
             input.primary_model_facts.supports_image_inputs,
             true,
             input.prepended_reminders,
+            input.current_turn_hint,
         )
         .await?;
 
@@ -2289,6 +2314,7 @@ impl ExecutionEngine {
             attach_images,
             false,
             prepended_reminders,
+            None,
         )
         .await
     }
@@ -2302,6 +2328,7 @@ impl ExecutionEngine {
         attach_images: bool,
         view_image_unavailable: bool,
         prepended_reminders: &[&str],
+        mut current_turn_hint: Option<&str>,
     ) -> OpenBitFunResult<Vec<AIMessage>> {
         let limits = ImageLimits::for_provider(provider);
 
@@ -2331,6 +2358,16 @@ impl ExecutionEngine {
                 || Self::is_stale_interrupted_continue(msg, current_turn_id)
             {
                 continue;
+            }
+
+            // Keep host context next to the new human input even after a long tool history.
+            // This projection leaves the user's transcript and earlier turns untouched.
+            if msg.metadata.turn_id.as_deref() == Some(current_turn_id)
+                && msg.is_actual_user_message()
+            {
+                if let Some(hint) = current_turn_hint.take() {
+                    result.push(AIMessage::user(render_system_reminder(hint.trim())));
+                }
             }
 
             match &msg.content {
@@ -4867,6 +4904,7 @@ impl ExecutionEngine {
                     primary_supports_image_understanding,
                     view_image_unavailable,
                     &send_prepended_reminders,
+                    turn_prompt_scaffold.current_turn_hint,
                 )
                 .await?;
 
@@ -5516,6 +5554,7 @@ impl ExecutionEngine {
                                 prepended_reminders: &finalize_prepended_reminders,
                                 messages: &finalize_messages,
                                 reminder_text: finalize_reminder,
+                                current_turn_hint: turn_prompt_scaffold.current_turn_hint,
                                 tool_definitions: tool_definitions.clone(),
                                 context_window,
                             })
@@ -5684,6 +5723,7 @@ impl ExecutionEngine {
                 self.event_queue.clone(),
                 self.session_manager.clone(),
                 PromptSuggestionRequest {
+                    current_turn_hint: turn_prompt_scaffold.current_turn_hint,
                     session_id: context.session_id.clone(),
                     turn_id: context.dialog_turn_id.clone(),
                     messages: messages.clone(),
@@ -6491,6 +6531,7 @@ mod tests {
             true,
             false,
             &[],
+            None,
         )
         .await
         .unwrap();
@@ -6507,6 +6548,7 @@ mod tests {
             true,
             false,
             &[],
+            None,
         )
         .await
         .unwrap();
@@ -6518,6 +6560,51 @@ mod tests {
         let text = outgoing[0].content.as_deref().unwrap();
         assert!(text.contains("Workspace screenshot"));
         assert!(!text.contains("may have changed"));
+    }
+
+    #[tokio::test]
+    async fn whiteboard_target_stays_with_the_followup_after_external_tool_history() {
+        let history = vec![
+            Message::user("Draw the architecture on the board".into()).with_turn_id("old".into()),
+            Message::assistant("I prepared the diagram. Next I can upload it to Feishu.".into())
+                .with_turn_id("old".into()),
+            Message::user("在白板把这张架构图上传上去".into()).with_turn_id("now".into()),
+            Message::assistant("Checking the existing diagram".into()).with_turn_id("now".into()),
+        ];
+        let hint = "The destination is this conversation's OpenBitFun whiteboard";
+        for target in [None, Some(hint)] {
+            let outgoing = ExecutionEngine::build_ai_message_prefix_for_send(
+                &history,
+                "openai",
+                ToolUseContext::for_tool_listing(None, None),
+                "now",
+                Message::image_turn_start(&history, "now"),
+                false,
+                false,
+                &[],
+                target,
+            )
+            .await
+            .unwrap();
+            let followup = 2;
+            assert_eq!(
+                outgoing.len(),
+                history.len() + usize::from(target.is_some())
+            );
+            if target.is_some() {
+                assert!(outgoing[followup]
+                    .content
+                    .as_deref()
+                    .unwrap()
+                    .contains(hint));
+            }
+            assert_eq!(
+                outgoing[followup + usize::from(target.is_some())]
+                    .content
+                    .as_deref(),
+                Some("在白板把这张架构图上传上去")
+            );
+        }
     }
 
     #[tokio::test]
@@ -6543,6 +6630,7 @@ mod tests {
                 true,
                 true,
                 &[],
+                None,
             )
             .await
             .unwrap();
@@ -8056,6 +8144,7 @@ mod tests {
     #[test]
     fn refreshed_turn_prompt_scaffold_replaces_existing_system_message() {
         let scaffold = TurnPromptScaffold {
+            current_turn_hint: None,
             system_prompt_message: Message::system("new system prompt".to_string()),
             prepended_prompt_reminders: PrependedPromptReminders::default(),
         };
@@ -8075,6 +8164,7 @@ mod tests {
     #[test]
     fn refreshed_turn_prompt_scaffold_inserts_system_message_when_missing() {
         let scaffold = TurnPromptScaffold {
+            current_turn_hint: None,
             system_prompt_message: Message::system("new system prompt".to_string()),
             prepended_prompt_reminders: PrependedPromptReminders::default(),
         };

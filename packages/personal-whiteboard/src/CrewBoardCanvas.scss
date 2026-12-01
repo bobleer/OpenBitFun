@@ -1,0 +1,160 @@
+.crew-board-canvas {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+
+  &__stage {
+    position: relative;
+    min-width: 0;
+    min-height: 0;
+    flex: 1;
+    overflow: hidden;
+    background: var(--openbitfun-color-surface-workbench);
+  }
+
+  // The drawing tools sit one SDK spacing unit inside their floating toolbar.
+  // Offset the side controls, leaving the expanding properties panel out of alignment calculations.
+  .excalidraw .App-menu_top {
+    container: crew-board-toolbar / inline-size;
+    grid-template-columns: minmax(var(--openbitfun-control-height-md), 1fr) auto minmax(max-content, 1fr);
+    column-gap: var(--openbitfun-space-2);
+  }
+
+  .excalidraw .App-menu_top .main-menu-trigger,
+  .excalidraw .layer-ui__wrapper__top-right {
+    margin-block-start: var(--openbitfun-space-1);
+  }
+  .excalidraw .layer-ui__wrapper__top-right {
+    align-items: center;
+    gap: var(--openbitfun-space-2);
+    min-block-size: var(--openbitfun-control-height-md);
+  }
+  .excalidraw [data-board-tool='note'] {
+    align-self: center;
+  }
+  @container crew-board-toolbar (max-width: 48rem) {
+    .default-sidebar-trigger .sidebar-trigger__label { display: none; }
+  }
+
+  // Keep native help beside zoom and leave the lower-right corner for Crew chat.
+  .excalidraw .layer-ui__wrapper__footer-left {
+    margin-inline-end: auto;
+  }
+  .excalidraw .layer-ui__wrapper__footer-right:not(.transition-right) {
+    order: -1;
+    margin-inline-end: var(--openbitfun-space-2);
+  }
+
+  // Note editing and private proposals sit above the SDK canvas, below its menus.
+  &__notes {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  &__embed {
+    display: grid;
+    place-items: center;
+    height: 100%;
+    background: var(--openbitfun-color-surface-panel);
+    color: var(--openbitfun-color-content-secondary);
+  }
+  &__note, &__preview {
+    position: absolute;
+    top: 0;
+    left: 0;
+    box-sizing: border-box;
+    transform-origin: top left;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    color: var(--openbitfun-color-content-primary);
+  }
+  &__note textarea, &__preview {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 13px 15px;
+    gap: 6px;
+    font: inherit;
+    text-align: start;
+    white-space: pre-wrap;
+  }
+  &__note textarea {
+    width: 100%;
+    height: 100%;
+    box-sizing: border-box;
+    background: var(--openbitfun-color-status-warning-surface);
+    color: inherit;
+    border: 0;
+    outline-offset: -2px;
+    overflow: auto;
+  }
+  &__note textarea { resize: none; pointer-events: auto; }
+  &__preview small { color: var(--openbitfun-color-content-secondary); }
+  &__preview {
+    pointer-events: none;
+    background: var(--openbitfun-color-surface-panel);
+    border: 2px dashed var(--openbitfun-color-accent-default);
+  }
+  &__preview-drawing {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: top left;
+    pointer-events: none;
+    opacity: 0.6;
+    outline: 2px dashed var(--openbitfun-color-accent-default);
+    outline-offset: 8px;
+
+    svg { display: block; width: 100%; height: 100%; }
+  }
+
+  // The SDK anchors its desktop menu to the trigger and its mobile menu to the bottom bar.
+  .excalidraw .main-menu-trigger + .dropdown-menu:not(.dropdown-menu--mobile) {
+    margin-block-start: var(--openbitfun-space-4);
+    inline-size: max-content;
+    min-inline-size: 15rem;
+
+    .dropdown-menu-item {
+      display: grid;
+      grid-template-columns: 1rem minmax(0, 1fr) auto;
+      align-items: center;
+      column-gap: var(--openbitfun-space-2);
+    }
+
+    .dropdown-menu-item__shortcut {
+      margin-inline-start: var(--openbitfun-space-2);
+      color: var(--openbitfun-color-content-secondary);
+      font-size: var(--openbitfun-type-meta-font-size);
+      line-height: var(--openbitfun-type-meta-line-height);
+      white-space: nowrap;
+      opacity: 1;
+    }
+  }
+}
+
+// The SDK mounts the shortcuts dialog in a portal outside the board stage.
+.excalidraw .HelpDialog {
+  // The read-only list receives focus so keyboard users can scroll it immediately.
+  .HelpDialog__islands-container:focus {
+    outline: none;
+  }
+
+  .Dialog__title {
+    border-block-end: 0;
+    padding-block-end: 0;
+    margin-block-end: var(--openbitfun-space-4);
+  }
+
+  .HelpDialog__island-title {
+    font-size: var(--openbitfun-type-heading-section-font-size);
+    margin: 0 0 var(--openbitfun-space-2);
+  }
+}

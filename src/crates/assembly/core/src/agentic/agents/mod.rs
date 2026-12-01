@@ -14,7 +14,9 @@ use async_trait::async_trait;
 pub use definitions::custom::{CustomMode, CustomSubagent, CustomSubagentKind};
 #[cfg(feature = "external-sources")]
 pub(crate) use definitions::external::ExternalProvidedAgent;
-pub use definitions::hidden::{CodeReviewAgent, DeepReviewAgent, OpenBitFunAgent};
+pub use definitions::hidden::{
+    CodeReviewAgent, DeepReviewAgent, OpenBitFunAgent, PersonalWhiteboardAgent,
+};
 use definitions::modes::PaperWritingAgent;
 pub use definitions::modes::{
     ClawMode, CreativeHarness, DeepResearchMode, MinimalHarness, StandardHarness, UltimateHarness,
@@ -134,6 +136,13 @@ pub fn standard_harness_tools() -> Vec<String> {
         // NSH 0.7.1 draws a second embedded engine in one process in the wrong
         // place (`src/apps/desktop-nsh/native/src/runner/genui_card.rs`).
     ]
+    .into_iter()
+    .chain(
+        openbitfun_tool_packs::WHITEBOARD_SCENE_TOOLS
+            .iter()
+            .map(|name| (*name).to_owned()),
+    )
+    .collect()
 }
 
 /// Agent trait defining the interface for all agents

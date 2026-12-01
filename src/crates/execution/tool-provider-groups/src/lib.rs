@@ -99,6 +99,35 @@ pub fn enabled_feature_groups() -> Vec<ToolPackFeatureGroup> {
     .collect()
 }
 
+pub const WHITEBOARD_SCENE_TOOLS: &[&str] = &[
+    "list_scenes",
+    "get_scene",
+    "search_scene_content",
+    "get_scene_content",
+    "edit_scene_content",
+    "read_freeform_format",
+    "read_diagram_format",
+    "read_presentation_format",
+    "create_mermaid_diagram",
+    "create_diagram",
+    "get_diagram",
+    "create_sticky_notes",
+    "transform_elements",
+    "create_chart",
+    "create_table",
+    "add_image",
+    "check_scene_layout",
+    "take_screenshot",
+    "list_slides",
+    "create_slide",
+    "compose_slide",
+    "compose_slides",
+    "update_slide",
+    "duplicate_slide",
+    "delete_slide",
+    "set_slide_animations",
+];
+
 pub fn tool_feature_group(tool_name: &str) -> Option<ToolPackFeatureGroup> {
     match tool_name {
         "LS" | "Read" | "Glob" | "Grep" | "Write" | "Edit" | "Delete" | "ExecCommand"
@@ -117,12 +146,33 @@ pub fn tool_feature_group(tool_name: &str) -> Option<ToolPackFeatureGroup> {
         }
         "PageManage" => Some(ToolPackFeatureGroup::Pages),
         "FrontendWorkbench" => Some(ToolPackFeatureGroup::Creation),
-        "AgentSpawn" | "AgentFork" | "AgentSendInput" | "AgentControl" | "AgentList"
-        | "AgentWait" | "LaunchReviewAgent" | "FindSkill" | "Skill" | "AskUserQuestion"
-        | "get_goal" | "create_goal" | "update_goal" | "submit_code_review" | "GetToolSpec"
-        | "CallDeferredTool" | "ListWorkspaces" | "SessionControl" | "SessionMessage"
-        | "SessionHistory" | "Cron" | "PortForward" | "DesktopCard" | "NativeUI"
+        "AgentSpawn"
+        | "AgentFork"
+        | "AgentSendInput"
+        | "AgentControl"
+        | "AgentList"
+        | "AgentWait"
+        | "LaunchReviewAgent"
+        | "FindSkill"
+        | "Skill"
+        | "AskUserQuestion"
+        | "get_goal"
+        | "create_goal"
+        | "update_goal"
+        | "submit_code_review"
+        | "GetToolSpec"
+        | "CallDeferredTool"
+        | "ListWorkspaces"
+        | "SessionControl"
+        | "SessionMessage"
+        | "SessionHistory"
+        | "Cron"
+        | "PortForward"
+        | "DesktopCard"
+        | "NativeUI"
+        | "ProposeWhiteboardChanges"
         | "OpenBitFunControl" => Some(ToolPackFeatureGroup::AgentControl),
+        name if WHITEBOARD_SCENE_TOOLS.contains(&name) => Some(ToolPackFeatureGroup::AgentControl),
         _ => None,
     }
 }
@@ -227,6 +277,33 @@ const PRODUCT_TOOL_PROVIDER_GROUP_PLAN: &[ToolProviderGroupPlan] = &[
             "SessionControl",
             "SessionMessage",
             "SessionHistory",
+            "list_scenes",
+            "get_scene",
+            "search_scene_content",
+            "get_scene_content",
+            "edit_scene_content",
+            "read_freeform_format",
+            "read_diagram_format",
+            "read_presentation_format",
+            "create_mermaid_diagram",
+            "create_diagram",
+            "get_diagram",
+            "create_sticky_notes",
+            "transform_elements",
+            "create_chart",
+            "create_table",
+            "add_image",
+            "check_scene_layout",
+            "take_screenshot",
+            "list_slides",
+            "create_slide",
+            "compose_slide",
+            "compose_slides",
+            "update_slide",
+            "duplicate_slide",
+            "delete_slide",
+            "set_slide_animations",
+            "ProposeWhiteboardChanges",
             "Cron",
             "PortForward",
             "DesktopCard",
@@ -580,6 +657,33 @@ mod tests {
                 "SessionControl",
                 "SessionMessage",
                 "SessionHistory",
+                "list_scenes",
+                "get_scene",
+                "search_scene_content",
+                "get_scene_content",
+                "edit_scene_content",
+                "read_freeform_format",
+                "read_diagram_format",
+                "read_presentation_format",
+                "create_mermaid_diagram",
+                "create_diagram",
+                "get_diagram",
+                "create_sticky_notes",
+                "transform_elements",
+                "create_chart",
+                "create_table",
+                "add_image",
+                "check_scene_layout",
+                "take_screenshot",
+                "list_slides",
+                "create_slide",
+                "compose_slide",
+                "compose_slides",
+                "update_slide",
+                "duplicate_slide",
+                "delete_slide",
+                "set_slide_animations",
+                "ProposeWhiteboardChanges",
                 "Cron",
                 "PortForward",
                 "DesktopCard",

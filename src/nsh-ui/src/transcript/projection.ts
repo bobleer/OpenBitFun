@@ -188,6 +188,8 @@ export type TranscriptBlockRow =
       turnKey: string;
       turnId: string;
       turn?: unknown;
+      whiteboardSessionKey?: string;
+      attachedWhiteboard?: boolean;
       live?: boolean;
       liveMode?: "waiting" | "reserve";
       waitingAccessibilityLabel?: string;
@@ -778,12 +780,17 @@ export function blocksForSingleTurn(
   }
 
   if (items.length > 0) {
+    const attachedWhiteboard = userParts.some(part => /\.openbitfun\/whiteboards\/[a-f0-9]{64}-snapshot-/.test(part.text));
+    const ranTools = items.some(item => item.kind === "explore" && item.calls.length > 0);
     blocks.push({
       kind: "footer",
       key: `${turnKey}|footer`,
       turnKey,
       turnId,
       turn,
+      ...(turnRow.sessionKey && (attachedWhiteboard || ranTools)
+        ? { whiteboardSessionKey: turnRow.sessionKey, attachedWhiteboard }
+        : {}),
       live: false,
       topGap: TRANSCRIPT_ROW_GAP,
     });

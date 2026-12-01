@@ -209,6 +209,33 @@ test("a Mermaid reply keeps its source while streaming and uses the shared block
   await app.waitFor("doc-mermaid-source");
   await app.press("doc-mermaid-copy-source");
   expect(app.clipboard()?.trim()).toBe(source);
+  await app.press("Add to whiteboard");
+  await app.waitFor("Attach selection");
+});
+
+test("a whiteboard proposal appears in its conversation and opens its drawing inspector", async () => {
+  const backend = createBackend();
+  const turnId = "board-review-turn";
+  const proposal = { sessionId: "session-1", turnId, id: "a".repeat(64), revisions: [],
+    proposal: { summary: "Reconnect the approval step" } };
+  withTurns(backend, { "session-1": [{
+    turnId, userMessage: { id: "board-user", content: "Please update #file:.openbitfun/whiteboards/" +
+      "1".repeat(64) + "-snapshot-" + "2".repeat(64) + ".excalidraw" },
+    modelRounds: [{ textItems: [{ id: "board-reply", content: "Ready for your review." }] }],
+  }] });
+  const invoke = backend.handlers["openbitfun.invoke"];
+  backend.handlers["openbitfun.invoke"] = (data: unknown) => {
+    const {action, request} = data as {action: string; request?: {path?: string; filePath?: string}};
+    if (action === "check_path_exists") return {ok:true, value: Boolean(request?.path?.includes("-review-")), transport:"dev"};
+    if (action === "read_file_content" && request?.filePath?.includes("-review-")) return {ok:true, value:JSON.stringify(proposal), transport:"dev"};
+    return invoke(data);
+  };
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.waitFor(proposal.proposal.summary);
+  await app.waitFor("Preview on whiteboard");
+  await app.press("Apply preview");
+  await app.waitFor("Attach selection");
 });
 
 test("streaming ParamsPartial chunks resolve semantic targets without leaking raw JSON fragments", async () => {

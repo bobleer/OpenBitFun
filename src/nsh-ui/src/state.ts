@@ -9,6 +9,7 @@ import { onAccountSettingsApplied } from "./accountSyncStore";
 import {
   buildAttachmentContexts,
   composerMessage,
+  boardTurnMetadata,
   attachmentNotice,
   type FileAttachment,
   type ImageAttachment,
@@ -126,7 +127,7 @@ export type SceneId =
   | "devices"
   | "settings";
 
-export type AuxPaneTab = "files" | "git" | "terminal" | "browser";
+export type AuxPaneTab = "files" | "git" | "terminal" | "browser" | "whiteboard";
 export type AuxPaneSide = "right" | "left" | "bottom";
 export type SessionGrouping = "grouped" | "flat";
 
@@ -2004,6 +2005,7 @@ export async function sendTurn(
         outcome = "started";
         return;
       }
+      const metadata = await boardTurnMetadata()?.(0, origin, message.userMessageMetadata) ?? message.userMessageMetadata;
       const result = await submitUserMessage({
         sessionId,
         ...((workspaceId || (source && fallbackWorkspaceId)) ? { workspaceId: workspaceId ?? fallbackWorkspaceId } : {}),
@@ -2011,7 +2013,7 @@ export async function sendTurn(
         text: message.text,
         ...(clientTurnId ? { turnId: clientTurnId } : {}),
         ...(external || message.userMessageMetadata ? { displayText: message.displayText } : {}),
-        ...(message.userMessageMetadata ? { userMessageMetadata: message.userMessageMetadata } : {}),
+        ...(metadata ? { userMessageMetadata: metadata } : {}),
         agentType,
         ...(attachments.length ? { attachments } : {}),
         // The host materializes session transcripts at the start of a turn.

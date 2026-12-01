@@ -170,6 +170,14 @@
       }
     },
     {
+      "id": "miniapp-mind-map",
+      "label": "Mind Map MiniApp",
+      "kind": "miniapp",
+      "owner": "MiniApp public appearance contract",
+      "root": "src/crates/contracts/product-domains/src/miniapp/builtin/assets/mind-map",
+      "audit": { "engine": "miniapp", "excludePaths": ["dist"] }
+    },
+    {
       "id": "miniapp-ppt-live",
       "label": "PPT Live MiniApp",
       "kind": "miniapp",

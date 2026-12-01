@@ -1735,6 +1735,10 @@ pub(crate) async fn deliver_projected_event(
     transport: &HostTransportAdapter,
     projected: openbitfun_events::AgenticFrontendEvent,
 ) {
+    api::miniapp_agent_api::observe_miniapp_agent_terminal_event(
+        &projected.event_name,
+        &projected.payload,
+    );
     if let Err(e) = transport
         .emit_generic(&projected.event_name, projected.payload)
         .await

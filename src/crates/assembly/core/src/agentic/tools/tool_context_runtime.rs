@@ -431,6 +431,9 @@ fn core_tool_runtime_handles(
 
 fn build_tool_context_custom_data(context: &ToolExecutionContext) -> HashMap<String, Value> {
     let mut extension_custom_data = HashMap::new();
+    if let Some(board) = context.context_vars.get("whiteboardContext") {
+        extension_custom_data.insert("whiteboardContext".into(), Value::String(board.clone()));
+    }
     // Blocking interactions retain their exact Runtime owner so a Surface
     // re-attaching after an event gap can reconstruct the request in the
     // correct model round.
