@@ -3,6 +3,10 @@
 use super::*;
 use crate::service::snapshot::{snapshot_core::sanitize_id, storage::write_atomic};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use tokio::sync::Notify;
 
 #[derive(Deserialize, Serialize)]
 pub(crate) struct PendingDeletion {
@@ -64,24 +68,79 @@ impl PendingDeletion {
         write_atomic(&path, &serde_json::to_vec(&intent)?)?;
         Ok(Some(intent))
     }
+}
 
-    pub(crate) async fn finish(self, paths: &PathManager) -> SnapshotResult<()> {
-        let scope = registered_scope(paths, &self.workspace_id).await?;
-        let projects = paths.projects_root();
-        if store_key(&projects, &scope)? != self.store_key {
-            return Err(invalid(
-                "Snapshot store identity changed after session deletion",
-            ));
+struct PendingCleanupWorker {
+    running: AtomicBool,
+    dirty: AtomicBool,
+    idle_notify: Notify,
+}
+
+impl PendingCleanupWorker {
+    fn new() -> Self {
+        Self {
+            running: AtomicBool::new(false),
+            dirty: AtomicBool::new(false),
+            idle_notify: Notify::new(),
         }
-        let result = clean_scope(scope, Cleanup::Pending(vec![self.session_id]), projects).await?;
-        if result.errors.is_empty() && result.skipped_sessions == 0 {
-            Ok(())
-        } else {
-            Err(invalid(format!(
-                "Snapshot cleanup deferred: {} skipped, {:?}",
-                result.skipped_sessions, result.errors
-            )))
+    }
+}
+
+fn cleanup_worker_for(projects_root: &Path) -> Arc<PendingCleanupWorker> {
+    static WORKERS: OnceLock<Mutex<HashMap<PathBuf, Arc<PendingCleanupWorker>>>> = OnceLock::new();
+    let map = WORKERS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    Arc::clone(
+        guard
+            .entry(projects_root.to_path_buf())
+            .or_insert_with(|| Arc::new(PendingCleanupWorker::new())),
+    )
+}
+
+/// Schedules durable pending snapshot deletion cleanup off the interactive
+/// session-delete path, coalescing bursts (such as batch deletes) per store root.
+pub(crate) fn schedule_pending_deletion_cleanup(paths: Arc<PathManager>) {
+    let worker = cleanup_worker_for(&paths.projects_root());
+    worker.dirty.store(true, Ordering::SeqCst);
+    if worker
+        .running
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    tokio::spawn(async move {
+        loop {
+            worker.dirty.store(false, Ordering::SeqCst);
+            if let Err(error) = retry_pending_deletions(&paths).await {
+                log::warn!("Background snapshot cleanup deferred: {error}");
+            }
+            if !worker.dirty.load(Ordering::SeqCst) {
+                worker.running.store(false, Ordering::SeqCst);
+                if worker.dirty.load(Ordering::SeqCst)
+                    && worker
+                        .running
+                        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                        .is_ok()
+                {
+                    continue;
+                }
+                worker.idle_notify.notify_waiters();
+                break;
+            }
         }
+    });
+}
+
+#[cfg(test)]
+pub(crate) async fn wait_for_pending_deletion_cleanup(paths: &PathManager) {
+    let worker = cleanup_worker_for(&paths.projects_root());
+    loop {
+        let notified = worker.idle_notify.notified();
+        if !worker.running.load(Ordering::SeqCst) {
+            return;
+        }
+        notified.await;
     }
 }
 

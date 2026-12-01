@@ -5699,10 +5699,10 @@ impl SessionManager {
         self.session_storage_path_index.remove(session_id);
         self.release_session_write_lock(session_id);
         drop(temporary_write_lock);
-        if let Some(intent) = pending_snapshot_deletion {
-            if let Err(e) = intent.finish(self.persistence_manager.path_manager()).await {
-                warn!("Snapshot cleanup deferred after session deletion: session_id={session_id}, error={e}");
-            }
+        if pending_snapshot_deletion.is_some() {
+            crate::service::snapshot::maintenance::schedule_pending_deletion_cleanup(Arc::clone(
+                self.persistence_manager.path_manager(),
+            ));
         }
 
         info!(
