@@ -291,6 +291,10 @@ import {
 } from "./src/notificationStore";
 import { OpenBitFunScene } from "./src/scenes/OpenBitFunScene";
 import { SessionsScene, SideQuestionCloseDialog } from "./src/scenes/SessionsScene";
+import { MiniAppAuxPane } from "./src/ui/miniAppFrame";
+import { expandAuxSpaceToPage, openSpace } from "./src/spaceViewStore";
+import { COMPACT_CHAT_WIDTH, CompactChatWebOverlay } from "./src/compactChatWindow";
+import { closeCompactChat, compactChatNativeAvailable, compactChatOpen, openCompactChat } from "./src/miniAppChatBridge";
 import { SessionListScene } from "./src/scenes/SessionListScene";
 import { DeviceActionDialogs } from "./src/deviceActions";
 import { LibraryScene, LibraryScopeChip } from "./src/scenes/LibraryScene";
@@ -379,6 +383,7 @@ const AUX_TABS: ReadonlyArray<{ id: AuxPaneTab; labelKey: MessageKey; scene?: Sc
   { id: "terminal", labelKey: "tools.terminal", scene: "terminal" },
   { id: "browser", labelKey: "tools.browser", scene: "browser" },
   { id: "whiteboard", labelKey: "tools.whiteboard" },
+  { id: "space", labelKey: "nav.spaces", scene: "spaces" },
 ];
 
 interface SearchCommandDef {
@@ -705,7 +710,39 @@ function sceneElementForGroup(group: string) {
     case "browser":
       return <BrowserScene />;
     default:
-      return <SessionsScene overlayInset={sessionPanelOverlayInset} />;
+      return (
+        <If
+          when={!compactChatOpen()}
+          else={
+            <View
+              testID="compact-chat-main-placeholder"
+              style={{
+                flex: 1,
+                minHeight: 0,
+                alignItems: "center",
+                justifyContent: "center",
+                gap: space.md,
+                padding: space.xxl,
+                paddingRight: !compactChatNativeAvailable() ? COMPACT_CHAT_WIDTH + space.xxl : space.xxl,
+                backgroundColor: palette().canvas,
+              }}
+            >
+              <Text style={{ ...textStyle("body", { color: palette().textSecondary }), textAlign: "center" }}>
+                {tr("shell.compactModeActiveNotice")}
+              </Text>
+              <Button
+                label={tr("shell.compactModeReturn")}
+                variant="secondary"
+                size="sm"
+                accessibilityLabel="compact-chat-return-main"
+                onPress={() => closeCompactChat({ restoreMain: true })}
+              />
+            </View>
+          }
+        >
+          <SessionsScene overlayInset={sessionPanelOverlayInset} />
+        </If>
+      );
   }
 }
 
@@ -718,6 +755,8 @@ function auxElementForTab(tab: string) {
       return <TerminalScene compact />;
     case "browser":
       return <BrowserScene compact />;
+    case "space":
+      return <MiniAppAuxPane />;
     default:
       return <FilesScene compact />;
   }
@@ -847,6 +886,13 @@ const accountMenuAnchor = signal<ViewRef | null>(null);
 
 function accountMenuItems(): DropdownMenuItem[] {
   const items: DropdownMenuItem[] = [
+    {
+      id: "account-compact-mode",
+      label: tr("shell.compactMode"),
+      icon: "minimize",
+      accessibilityLabel: "account-menu-compact-mode",
+      onSelect: () => void openCompactChat("compact", { preferPrimaryAssistant: false }),
+    },
     {
       id: "account-settings",
       label: tr("nav.settings"),
@@ -1768,6 +1814,10 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
     lastDragPos = null;
   });
   const expand = () => {
+    if (auxPaneTab() === "space" && openSpace()) {
+      expandAuxSpaceToPage();
+      return;
+    }
     const tab = AUX_TABS.find(item => item.id === auxPaneTab());
     if (tab?.id === "whiteboard") { setAuxPaneMaximized(); return; }
     toggleAuxPane();
@@ -3371,6 +3421,7 @@ function StudioApp() {
       <AboutDialog updateAction={inAppUpdatesAvailable() ? updateMenuItem() : undefined} />
       <CloseAskDialog />
       <ImageLightboxHost />
+      <CompactChatWebOverlay />
       <BackendConnectionBanner />
       <FleetUpdateNotice />
       <WebUiUpdateNotice />

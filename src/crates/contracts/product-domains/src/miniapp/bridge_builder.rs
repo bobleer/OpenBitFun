@@ -122,6 +122,9 @@ pub fn build_bridge_script(
   // Default to en-US until the host pushes the real locale via 'openbitfun:event'.
   // The script below proactively requests it on startup.
   let _locale = 'en-US';
+  // Host presentation mode for 2.0 chat integration: 'standalone' (full-screen
+  // or independent window) or 'sidebar' (docked beside a normal session).
+  let _chatHostMode = 'standalone';
 
   // Agent bridge handlers registered through app.agent.expose(). Null means this
   // MiniApp declared no semantic state or actions, so the Agent only gets the
@@ -371,17 +374,27 @@ pub fn build_bridge_script(
     // it cannot replace or resize ChatInput or inject arbitrary host markup.
     // Requires manifest permissions.agent.enabled = true; enforced host-side.
     chat: {{
-      claimComposer:   (opts) => _rpc('chat.claimComposer', opts || {{}}),
-      releaseComposer: () => _rpc('chat.releaseComposer', {{}}),
-      clearSession:    () => _rpc('chat.clearSession', {{}}),
-      focusSession:    (sessionId) => _rpc('chat.focusSession', {{ sessionId }}),
+      claimComposer:    (opts) => _rpc('chat.claimComposer', opts || {{}}),
+      releaseComposer:  () => _rpc('chat.releaseComposer', {{}}),
+      clearSession:     () => _rpc('chat.clearSession', {{}}),
+      focusSession:     (sessionId) => _rpc('chat.focusSession', {{ sessionId }}),
       // Opens the bubble and prefills its composer without sending, so the
       // MiniApp can offer example prompts the user still edits and submits.
       setComposerDraft: (text) => _rpc('chat.setComposerDraft', {{ text }}),
+      // 2.0 normal-session chat bridge: opens/toggles the narrow floating
+      // compact session (standalone) or focuses the adjacent normal session
+      // (sidebar), and submits turns into the active normal session.
+      open:             (opts) => _rpc('chat.open', opts || {{}}),
+      toggle:           (opts) => _rpc('chat.toggle', opts || {{}}),
+      close:            () => _rpc('chat.close', {{}}),
+      sendMessage:      (opts) => _rpc('chat.sendMessage', opts || {{}}),
+      getHostMode:      () => _chatHostMode,
+      onHostModeChange: (fn) => app.on('chat:hostModeChange', fn),
+      offHostModeChange:(fn) => app.off('chat:hostModeChange', fn),
       // Returning a Promise from the callback keeps realtime voice attached
       // until MiniApp post-processing and any Agent retries have completed.
-      onUserMessage:   (fn) => app.on('chat:userMessage', fn),
-      offUserMessage:  (fn) => app.off('chat:userMessage', fn),
+      onUserMessage:    (fn) => app.on('chat:userMessage', fn),
+      offUserMessage:   (fn) => app.off('chat:userMessage', fn),
     }},
 
     // Per-app titlebar actions are delivered only to this content view.
@@ -473,6 +486,15 @@ pub fn build_bridge_script(
           (app._eventHandlers[evtKey] || []).forEach(f => f(payload.data));
           (app._eventHandlers['worker:*'] || []).forEach(f => f(payload.event, payload.data));
         }}
+      }} else if (event === 'chat:hostModeChange') {{
+        const nextMode = payload && typeof payload === 'object' && typeof payload.mode === 'string'
+          ? payload.mode
+          : (typeof payload === 'string' ? payload : '');
+        if (nextMode === 'standalone' || nextMode === 'sidebar') {{
+          _chatHostMode = nextMode;
+          document.documentElement.setAttribute('data-openbitfun-chat-host-mode', _chatHostMode);
+        }}
+        (app._eventHandlers[event] || []).forEach(f => f(_chatHostMode));
       }} else if (event === 'chat:userMessage') {{
         const handlers = app._eventHandlers[event] || [];
         const requestId = payload && typeof payload.requestId === 'string'
@@ -595,6 +617,7 @@ pub fn build_bridge_script(
   _announceAgentBridge();
   window.parent.postMessage({{ method: 'openbitfun/request-appearance' }}, '*');
   window.parent.postMessage({{ method: 'openbitfun/request-locale' }}, '*');
+  window.parent.postMessage({{ method: 'openbitfun/request-chat-host-mode' }}, '*');
 }})();
 "#,
         app_id_esc = app_id_esc,

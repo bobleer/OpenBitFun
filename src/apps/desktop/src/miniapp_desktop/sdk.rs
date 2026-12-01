@@ -9,6 +9,83 @@ fn encode(value: impl Serialize) -> Result<Value, String> {
     serde_json::to_value(value).map_err(|e| e.to_string())
 }
 
+const MAX_CHAT_CONTEXT_FILES: usize = 16;
+const MAX_CHAT_CONTEXT_TOTAL_BYTES: usize = 8 * 1024 * 1024;
+
+fn validate_chat_context_filename(name: &str) -> Result<String, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 128
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+        || trimmed.chars().any(|ch| ch.is_control())
+    {
+        return Err(format!("Invalid MiniApp context filename: {name}"));
+    }
+    Ok(trimmed.to_string())
+}
+
+async fn write_chat_context_files(
+    state: &AppState,
+    app_id: &str,
+    files: &[Value],
+) -> Result<Vec<Value>, String> {
+    if files.len() > MAX_CHAT_CONTEXT_FILES {
+        return Err(format!(
+            "Too many MiniApp context files (max {MAX_CHAT_CONTEXT_FILES})"
+        ));
+    }
+    let mut prepared: Vec<(String, String)> = Vec::with_capacity(files.len());
+    let mut total_bytes: usize = 0;
+    for entry in files {
+        let Some(obj) = entry.as_object() else {
+            return Err("MiniApp context file entry must be an object".into());
+        };
+        let raw_name = obj
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "MiniApp context file requires a string name".to_string())?;
+        let name = validate_chat_context_filename(raw_name)?;
+        let content_val = obj
+            .get("content")
+            .ok_or_else(|| format!("MiniApp context file '{name}' requires content"))?;
+        let content = match content_val {
+            Value::String(text) => text.clone(),
+            other => serde_json::to_string_pretty(other).map_err(|e| e.to_string())?,
+        };
+        total_bytes = total_bytes.saturating_add(content.len());
+        if total_bytes > MAX_CHAT_CONTEXT_TOTAL_BYTES {
+            return Err(format!(
+                "MiniApp context files exceed size limit ({MAX_CHAT_CONTEXT_TOTAL_BYTES} bytes)"
+            ));
+        }
+        prepared.push((name, content));
+    }
+
+    let data_dir = crate::api::miniapp_api::resolve_miniapp_data_dir(state, app_id).await;
+    let context_dir = data_dir.join("context").join("latest");
+    tokio::task::spawn_blocking(move || -> Result<Vec<Value>, String> {
+        std::fs::create_dir_all(&context_dir)
+            .map_err(|e| format!("Failed to create MiniApp context directory: {e}"))?;
+        let mut written = Vec::with_capacity(prepared.len());
+        for (name, content) in prepared {
+            let target = context_dir.join(&name);
+            std::fs::write(&target, content.as_bytes())
+                .map_err(|e| format!("Failed to write MiniApp context file '{name}': {e}"))?;
+            written.push(json!({
+                "name": name,
+                "path": target.to_string_lossy().to_string(),
+            }));
+        }
+        Ok(written)
+    })
+    .await
+    .map_err(|e| format!("MiniApp context file task failed: {e}"))?
+}
+
 pub(crate) async fn call(
     app: &HostHandle,
     instance: &MiniAppInstance,
@@ -192,7 +269,12 @@ pub(crate) async fn call(
                     .notifications
                     .as_ref()
                     .is_some_and(|p| p.system),
-                "chat.claimComposer" | "chat.focusSession" => {
+                "chat.open" | "chat.toggle" | "chat.close" => true,
+                "chat.sendMessage" | "chat.claimComposer" => {
+                    miniapp.permissions.agent.as_ref().is_some_and(|p| p.enabled)
+                        || super::chat::chat_allowed(&miniapp.permissions, strict)
+                }
+                "chat.focusSession" => {
                     super::chat::chat_allowed(&miniapp.permissions, strict)
                 }
                 _ => false,
@@ -203,6 +285,19 @@ pub(crate) async fn call(
             }
             if !granted {
                 return Err(format!("MiniApp lacks permission for {action}"));
+            }
+            if action == "chat.sendMessage" {
+                if let Some(files) = params.get("contextFiles").and_then(Value::as_array) {
+                    if !files.is_empty() {
+                        let written = write_chat_context_files(
+                            state.inner(),
+                            &instance.app_id,
+                            files,
+                        )
+                        .await?;
+                        return Ok(json!({ "contextFiles": written }));
+                    }
+                }
             }
             Ok(Value::Null)
         }

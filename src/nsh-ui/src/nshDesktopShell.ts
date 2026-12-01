@@ -8,6 +8,7 @@ import { computed, effect, Notifications, platform, signal, type ImageAsset } fr
 import { Application, isAvailable, Menu, Tray, Window, type MenuItem, type WindowRef } from "nsh/desktop";
 import { startDesktopPresence } from "./desktopPresence";
 import { startMiniAppWindows } from "./miniAppWindows";
+import { startCompactChatWindow } from "./compactChatWindow";
 import { tr } from "./i18n";
 import { effectiveKeystroke, keystrokeReservedHere, SHORTCUT_DEFINITIONS } from "./shortcutsStore";
 import type { FileDialogOptions, ShellActions, WindowChromeSink, WindowShell } from "./windowShell";
@@ -274,6 +275,11 @@ export function createNshDesktopShell(deps: NshDesktopShellDeps = {}): WindowShe
         pickFileDialog: deps.pickFileDialog,
         showNotification: (title, body) => showSystemNotification(title, body),
       });
+      const stopCompactChat = startCompactChatWindow({
+        showMain: () => showMainWindow(),
+        hideMain: () => mainWindow()?.hide(),
+        mainWindowBounds: () => mainWindow()?.state()?.bounds ?? null,
+      });
       effect(() => Menu.setApplicationMenu(buildApplicationMenu(actions)));
       const windowVisible = computed(() => mainWindow()?.state()?.visible ?? false);
       effect(() => {
@@ -288,6 +294,7 @@ export function createNshDesktopShell(deps: NshDesktopShellDeps = {}): WindowShe
         });
       });
       return () => {
+        stopCompactChat();
         stopMiniAppWindows();
         stopPresence();
         stopNotificationPress?.();

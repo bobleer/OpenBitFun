@@ -592,6 +592,12 @@ fn miniapp_bridge_exposes_topic_session_lifecycle() {
     assert!(bridge.contains("createSession:"));
     assert!(bridge.contains("chat.focusSession"));
     assert!(bridge.contains("chat.clearSession"));
+    assert!(bridge.contains("chat.open"));
+    assert!(bridge.contains("chat.toggle"));
+    assert!(bridge.contains("chat.close"));
+    assert!(bridge.contains("chat.sendMessage"));
+    assert!(bridge.contains("getHostMode:"));
+    assert!(bridge.contains("onHostModeChange:"));
     assert!(bridge.contains("_chatUserMessagePending"));
     assert!(bridge.contains("chat.completeUserMessage"));
 }

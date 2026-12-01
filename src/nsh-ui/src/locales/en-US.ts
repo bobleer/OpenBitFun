@@ -5025,6 +5025,21 @@ export const enUSMessages = {
   "devices.botResumedToast": "Resumed {{channel}}",
   "devices.botUnboundToast": "Unbound {{channel}}",
   "devices.botPairingCodeNotice": "Listener started. Send pairing code {{code}} to your bot to finish linking.",
+  "shell.compactMode": "Compact mode",
+  "shell.compactModeExpand": "Expand to full window",
+  "shell.compactModePin": "Keep on top",
+  "shell.compactModeUnpin": "Unpin from top",
+  "shell.compactModeSessions": "Sessions",
+  "shell.compactModeActiveNotice": "Conversation is open in the floating compact window.",
+  "shell.compactModeReturn": "Return to main window",
+  "spaces.aux.dockToSidebar": "Open beside session",
+  "spaces.aux.emptyTitle": "Open a Space beside this session",
+  "spaces.aux.emptySubtitle": "Pick an installed Space to work alongside the conversation.",
+  "spaces.aux.switchSpace": "Switch Space",
+  "spaces.aux.openLibrary": "Browse Spaces",
+  "spaces.chat.linked": "Linked: {{name}}",
+  "spaces.chat.detach": "Chat without {{name}}",
+  "spaces.chat.reattach": "Link {{name}}",
 } as const;
 
 export type MessageKey = keyof typeof enUSMessages;

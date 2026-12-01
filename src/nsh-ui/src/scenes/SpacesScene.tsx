@@ -130,7 +130,9 @@ import {
   openInstalledSpace,
   loadAccountCatalog,
   openSpace,
+  openSpaceInAuxPane,
   openSpacePage,
+  spaceHostMode,
   spaceOpenBlockedReason,
   spacesElsewhere,
 } from "../spaceViewStore"; // wave22-p4
@@ -282,6 +284,16 @@ function spaceMenuItems(space: SpaceMeta, running: boolean, onManage?: () => voi
       accessibilityLabel: `space-menu-open-inline-${space.id}`,
       onSelect: () => openInstalledSpace({ id: space.id, name: localizedSpace(space).name }, owner),
     },
+    ...(!compactLayout()
+      ? [{
+          id: "open-sidebar",
+          label: tr("spaces.aux.dockToSidebar"),
+          icon: "panel-right" as const,
+          disabled: Boolean(spaceOpenBlockedReason()),
+          accessibilityLabel: `space-menu-open-sidebar-${space.id}`,
+          onSelect: () => openSpaceInAuxPane({ appId: space.id, name: localizedSpace(space).name, deviceId: owner }),
+        }]
+      : []),
     {
       id: "open-window",
       label: tr("spaces.openWindow"),
@@ -957,8 +969,9 @@ export function SpacesScene(props: { embedded?: boolean }) {
     if (!detail || (detail.from === "market" ? !detailedMarket() : spacesView() !== "library")) return;
     return spaceInCurrentCatalog(detail.appId);
   };
-  const marketCovered = () => Boolean(openSpace() || (installedDetail()?.from === "market" && detailedSpace()));
-  const installedCovered = () => Boolean(openSpace() || marketFromInstalled());
+  const spacePageOpen = () => Boolean(openSpace()) && spaceHostMode() === "page";
+  const marketCovered = () => Boolean(spacePageOpen() || (installedDetail()?.from === "market" && detailedSpace()));
+  const installedCovered = () => Boolean(spacePageOpen() || marketFromInstalled());
   let manageButton: ViewRef | null = null;
   let listingButton: ViewRef | null = null;
   let catalogOffset = 0;
@@ -1055,7 +1068,7 @@ export function SpacesScene(props: { embedded?: boolean }) {
     </Scroll>
   );
   effect(() => {
-    spaceDetailHeaderHidden.set(Boolean(openSpace() || detailedSpace() || detailedMarket()));
+    spaceDetailHeaderHidden.set(Boolean(spacePageOpen() || detailedSpace() || detailedMarket()));
   });
   effect(() => {
     // The device the Library looks at (fleet) or the driven peer (older backends).
@@ -1110,7 +1123,7 @@ export function SpacesScene(props: { embedded?: boolean }) {
       onLayout={trackStudioWidth}
       style={{ flex: 1, minWidth: 0, minHeight: 0, flexDirection: "column", backgroundColor: palette().canvas }}
     >
-      <If when={openSpace()}>
+      <If when={spacePageOpen()}>
         <SpacePage permissionLabel={localizePermission} />
       </If>
       <If when={detailedSpace()}>
@@ -1156,7 +1169,7 @@ export function SpacesScene(props: { embedded?: boolean }) {
           />
         </View>
       </If>
-      <If when={!openSpace() && !detailedSpace() && !detailedMarket()}>
+      <If when={!spacePageOpen() && !detailedSpace() && !detailedMarket()}>
         <Scroll
           testID="spaces-catalog-scroll"
           smoothWheel

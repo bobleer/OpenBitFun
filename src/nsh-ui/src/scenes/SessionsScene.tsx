@@ -99,6 +99,14 @@ import {
 } from "../composerStatusStore";
 import { permissionMode, permissionModeControl } from "../permissionPolicyStore";
 import { newSessionHere } from "../deviceTree";
+import {
+  activeMiniAppChat,
+  compactChatMode,
+  compactChatOpen,
+  detachMiniAppChat,
+  miniAppChatDetached,
+  reattachMiniAppChat,
+} from "../miniAppChatBridge";
 import { transcriptPlanArtifact } from "../planToolArtifact";
 import { TurnJumpRail, type TurnJumpPreviewData } from "../ui/TurnJumpRail";
 import { PlanArtifactCard, type PlanArtifactOwner } from "../ui/PlanArtifactCard";
@@ -332,7 +340,9 @@ import {
   activeWorkspaceRoot,
   auxPaneOpen,
   auxPaneSide,
+  auxPaneTab,
   canGoBack,
+  composerFocusRequest,
   goBackScene,
   navigateScene,
   openSessionList,
@@ -7507,6 +7517,12 @@ function ComposerDock() {
     void ensureReasoningLoaded();
   });
   effect(() => {
+    const seq = composerFocusRequest();
+    if (seq > 0) {
+      queueMicrotask(() => composerInputRef?.focus());
+    }
+  });
+  effect(() => {
     mentionQuery();
     mentionSource();
     mentionBrowseDir();
@@ -7514,6 +7530,15 @@ function ComposerDock() {
     mentionSelectedIndex.set(0);
     mentionSelectedPath.set(null);
   });
+
+  const relevantMiniAppClaim = () => {
+    const claim = activeMiniAppChat();
+    if (!claim) return null;
+    const inSidebar = claim.hostMode() === "sidebar" && auxPaneOpen() && auxPaneTab() === "space";
+    const inCompact = compactChatOpen() && compactChatMode() === "miniapp";
+    return inSidebar || inCompact ? claim : null;
+  };
+  const attachedMiniAppClaim = () => (miniAppChatDetached() ? null : relevantMiniAppClaim());
 
   const followed = () => primaryExternalHistory.history()?.kind === "source";
   const creating = () => Boolean(activeSessionKey() && primaryExternalHistory.creating() === activeSessionKey());
@@ -7539,7 +7564,9 @@ function ComposerDock() {
             ? midTurnSendPolicy() === "queue" || sessionReferenceAttachments().length > 0
               ? tr("sessions.composerQueuePlaceholder")
               : tr("session.placeholderRunning")
-            : followed() ? tr("sessions.externalHistoryComposer") : activePromptSuggestion() || tr("session.placeholder")
+            : followed()
+              ? tr("sessions.externalHistoryComposer")
+              : attachedMiniAppClaim()?.placeholder || activePromptSuggestion() || tr("session.placeholder")
       }
       disabled={() => composerDisabled() || creating()}
       running={() => Boolean(runningTurnId())}
@@ -7617,6 +7644,67 @@ function ComposerDock() {
       }}
       aboveCard={
         <>
+          <If when={relevantMiniAppClaim()}>
+            {claim => (
+              <View style={{ flexDirection: "row", alignItems: "center", paddingBottom: space.xs }}>
+                <If
+                  when={!miniAppChatDetached()}
+                  else={
+                    <View
+                      role="button"
+                      accessibilityLabel="miniapp-chat-reattach"
+                      onPress={() => reattachMiniAppChat()}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: space.chip,
+                        paddingHorizontal: space.sm,
+                        paddingVertical: space.xs,
+                        borderRadius: radii.pill,
+                        borderWidth: 1,
+                        borderColor: palette().borderSubtle,
+                        backgroundColor: palette().canvasSubtle,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <Icon name="layout-grid" size={12} color={palette().textMuted} />
+                      <Text style={textStyle("caption", { color: palette().textSecondary })}>
+                        {tr("spaces.chat.reattach", { name: claim().title || claim().appName })}
+                      </Text>
+                    </View>
+                  }
+                >
+                  <View
+                    testID="miniapp-chat-link-chip"
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: space.chip,
+                      paddingLeft: space.sm,
+                      paddingRight: space.xs,
+                      paddingVertical: space.hair,
+                      borderRadius: radii.pill,
+                      borderWidth: 1,
+                      borderColor: palette().border,
+                      backgroundColor: palette().canvasSubtle,
+                    }}
+                  >
+                    <Icon name="layout-grid" size={12} color={palette().accent} />
+                    <Text style={textStyle("caption", { color: palette().text })}>
+                      {tr("spaces.chat.linked", { name: claim().title || claim().appName })}
+                    </Text>
+                    <IconButton
+                      icon="close"
+                      size="xs"
+                      accessibilityLabel="miniapp-chat-detach"
+                      tooltip={<TooltipBubble text={tr("spaces.chat.detach", { name: claim().title || claim().appName })} />}
+                      onPress={() => detachMiniAppChat()}
+                    />
+                  </View>
+                </If>
+              </View>
+            )}
+          </If>
           <If when={primaryExternalHistory.history()}>
             {history => <ExternalHistoryBanner history={history()} sessionKey={activeSessionKey()} sessionId={activeSessionId()}
               deviceId={activeSessionDevice()} workspaceId={activeWorkspaceId()} creating={creating()}
