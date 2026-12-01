@@ -764,6 +764,14 @@ reason to say the keyboard never arrives.
   `Terminal` draws cells in the view's foreground and paints nothing, so a fixed dark
   panel around it made the prompt invisible in the light scheme; the scene uses
   `palette().canvas`. Check any new widget in both schemes.
+- `Terminal`'s 16 ANSI colors are one fixed palette in both schemes. The view rewrites
+  them per scheme in `ui/terminalColors.ts` (the PTY history keeps the original
+  bytes; a scheme change replays them). A shell has one size while several views can
+  show it (the full-width tool and the inspector, a scene transition, a remount for
+  new font metrics): `registerTerminalViewport` in `terminalStore.ts` gives it the
+  size of the view mounted last or focused since, and drops resizes from views that
+  are gone. Sending every view's resize let a background view's size win, and the
+  visible view's lines wrapped over the next row.
 - Synthesized `Return`, `Backspace` and arrow keys do not reach `Terminal.onData` in
   this webview, so "press Return to run what I typed" cannot be verified by
   automation. The bytes path is verifiable another way — a terminal profile's startup

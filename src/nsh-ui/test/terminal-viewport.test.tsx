@@ -1,5 +1,5 @@
 import { expect, open, test } from "nsh/test";
-import { createLightTerminalOutput } from "../src/ui/terminalLightColors";
+import { createTerminalColorOutput, TERMINAL_PALETTES } from "../src/ui/terminalColors";
 import { createBackend, openSession, openSessionToolTab, openToolScene } from "./support";
 
 test("the right terminal header leaves room for Windows caption controls", async () => {
@@ -24,23 +24,43 @@ test("the right terminal header leaves room for Windows caption controls", async
   expect(rightEdge()).toBeLessThanOrEqual(1440 - 160);
 });
 
+const rgb = (prefix: 38 | 48, [r, g, b]: readonly number[]) => `${prefix};2;${r};${g};${b}`;
+const light = TERMINAL_PALETTES.light;
+const dark = TERMINAL_PALETTES.dark;
+
 test("light terminals darken PowerShell foregrounds across output chunks", () => {
-  const project = createLightTerminalOutput();
+  const project = createTerminalColorOutput("light");
   expect(project("PS> \x1b[9")).toBe("PS> ");
-  expect(project("3mWrite-Output")).toBe("\x1b[93m\x1b[38;5;94mWrite-Output");
-  expect(project("\x1b[97m42\x1b[0m")).toBe("\x1b[97m\x1b[38;5;236m42\x1b[0m");
-  expect(project("\x1b[38;5;7marg")).toBe("\x1b[38;5;7m\x1b[38;5;240marg");
-  expect(project("\x1b[44mstatus")).toBe("\x1b[44m\x1b[38;5;7mstatus");
-  expect(project("\x1b[49mplain")).toBe("\x1b[49m\x1b[38;5;240mplain");
+  expect(project("3mWrite-Output")).toBe(`\x1b[${rgb(38, light.foreground[11])}mWrite-Output`);
+  expect(project("\x1b[97m42\x1b[0m")).toBe(`\x1b[${rgb(38, light.foreground[15])}m42\x1b[0m`);
+  expect(project("\x1b[38;5;7marg")).toBe(`\x1b[${rgb(38, light.foreground[7])}marg`);
+  // A background takes over: the foreground in effect switches to its on-color shade.
+  expect(project("\x1b[44mstatus")).toBe(`\x1b[${rgb(48, light.background[4])};${rgb(38, light.foregroundOnColor[7])}mstatus`);
+  expect(project("\x1b[49mplain")).toBe(`\x1b[49;${rgb(38, light.foreground[7])}mplain`);
+  expect(project("\x1b[97;41mERR")).toBe(`\x1b[${rgb(38, light.foregroundOnColor[15])};${rgb(48, light.background[1])}mERR`);
+});
+
+test("dark terminals map the 16 ANSI colors and leave the rest to the program", () => {
+  const project = createTerminalColorOutput("dark");
+  // `ls --color`: bold blue directories, bold red archives.
+  expect(project("\x1b[01;34mdocs\x1b[0m")).toBe(`\x1b[01;${rgb(38, dark.foreground[4])}mdocs\x1b[0m`);
+  expect(project("\x1b[1;31ma.tar.gz\x1b[m")).toBe(`\x1b[1;${rgb(38, dark.foreground[1])}ma.tar.gz\x1b[m`);
+  // Black stays black over a colored background (`ls` other-writable dirs).
+  expect(project("\x1b[30;42mtmp")).toBe(`\x1b[${rgb(38, dark.foregroundOnColor[0])};${rgb(48, dark.background[2])}mtmp`);
+  expect(project("\x1b[0m\x1b[38;5;208m\x1b[48;5;236mx")).toBe("\x1b[0m\x1b[38;5;208m\x1b[48;5;236mx");
+  expect(project("\x1b[38:5:12mx")).toBe(`\x1b[${rgb(38, dark.foreground[12])}mx`);
+  expect(project("\x1b[4:3;38;2;1;2;3mx")).toBe("\x1b[4:3;38;2;1;2;3mx");
 });
 
 test("terminal color projection preserves explicit RGB, inverse and control strings", () => {
-  const project = createLightTerminalOutput();
+  const project = createTerminalColorOutput("light");
   expect(project("\x1b]2;A\x1b[93m title\x1b")).toBe("\x1b]2;A\x1b[93m title");
   expect(project("\\\x1b[38;2;93;97;37mRGB")).toBe("\x1b\\\x1b[38;2;93;97;37mRGB");
-  expect(project("\x1b[7;97mSelected")).toBe("\x1b[7;97mSelected");
-  expect(project("\x1b[27mPlain")).toBe("\x1b[27m\x1b[38;5;236mPlain");
+  // Inverse with no background: the foreground becomes the cell, so keep it dark.
+  expect(project("\x1b[7;97mSelected")).toBe(`\x1b[7;${rgb(38, light.foreground[15])}mSelected`);
+  expect(project("\x1b[27mPlain")).toBe("\x1b[27mPlain");
   expect(project("\x1b[39m\x1b[2K\x1b[2;1H")).toBe("\x1b[39m\x1b[2K\x1b[2;1H");
+  expect(project("\x1b[>4;2m")).toBe("\x1b[>4;2m");
 });
 
 test("a new terminal keeps the whole first prompt visible", async () => {
@@ -100,4 +120,29 @@ test("a font change in a fixed pane updates the PTY size and the cursor's wrap c
     const input = call.request as { sessionId?: string; data?: string } | null;
     return call.action === "terminal_write" && input?.sessionId === "terminal-1" && input.data === "\x1b[2;2R";
   }));
+});
+
+test("the shell keeps the size of the terminal view the user works in", async () => {
+  const backend = createBackend();
+  const app = await open("../App.tsx", {
+    platform: "windows", width: 1440, height: 900, host: { handlers: backend.handlers },
+  });
+  const lastSize = () => backend.calls.findLast(call => call.action === "terminal_resize")?.request as
+    { cols: number; rows: number } | undefined;
+  // The inspector's terminal beside a session, then the full-width tool over it.
+  await openSession(app, "NSH skeleton");
+  await openSessionToolTab(app, "terminal");
+  await app.waitFor("terminal-1 %");
+  await app.waitUntil(() => !!lastSize());
+  const inspector = lastSize()!;
+  await openToolScene(app, "terminal");
+  await app.waitUntil(() => (lastSize()?.cols ?? 0) > inspector.cols);
+  const fullWidth = lastSize()!;
+  // Narrowing the inspector widens the tool beside it: both views measure new
+  // cells, and the shell takes the size of the view opened last, not of the one
+  // whose resize happened to land last.
+  await app.drag("aux-split-handle-right", { x: 160 });
+  // Past the widget's 80 ms resize settle.
+  await app.wait(200);
+  expect(lastSize()!.cols).toBeGreaterThan(fullWidth.cols);
 });

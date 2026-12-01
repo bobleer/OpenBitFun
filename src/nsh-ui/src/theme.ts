@@ -951,6 +951,21 @@ export function fontMono(): string {
   return `'Fira Code', 'Cascadia Mono', 'Cascadia Code', Consolas, 'Liberation Mono', SFMono-Regular, 'SF Mono', Menlo, Monaco, 'Courier New', ${fontSans()}, monospace`;
 }
 
+/**
+ * The terminal's font. The widget measures one cell from a `0` of the first family
+ * that resolves and places every row on that grid, so a missing family must fall
+ * to a monospaced face, never to the proportional UI font: Latin text would then
+ * run past its cells and wrap over the next row. `monospace` therefore comes before
+ * the UI fonts, which only fill the glyphs (CJK) the monospaced faces lack. A
+ * configured family that already names `monospace` is kept as written.
+ */
+export function terminalFontFamily(configured?: string | null): string {
+  const family = configured?.trim() ?? "";
+  if (/(?:^|,)\s*monospace\s*(?:,|$)/i.test(family)) return family;
+  const mono = "'Fira Code', 'Cascadia Mono', 'Cascadia Code', Consolas, 'Liberation Mono', SFMono-Regular, 'SF Mono', Menlo, Monaco, 'DejaVu Sans Mono', 'Noto Sans Mono', 'Courier New', monospace";
+  return `${family ? `${family}, ` : ""}${mono}, ${fontSans()}`;
+}
+
 /** The scheme the user chose in this surface: follow the host, or force one. */
 export const appearanceMode = signal<"system" | "light" | "dark">("system");
 
