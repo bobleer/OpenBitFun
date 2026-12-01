@@ -3,6 +3,7 @@
 // live streaming -> persisted settle handoff.
 
 import type { TranscriptTurnView } from "../api";
+import { BoundedLruCache } from "../boundedCache";
 import {
   getLiveRoundText,
   getLiveRoundThinking,
@@ -326,8 +327,19 @@ export function turnFileChangesOf(turn: unknown): NonNullable<TranscriptTurnView
   return Array.isArray(changes) ? changes : [];
 }
 
+const MAX_TURN_FIGURE_SOURCE_TURNS = 32;
+const MAX_TURN_FIGURE_SOURCE_BYTES = 16 * 1024 * 1024;
+
 /** Sealed figure sources by turn, for `visualize` references inside that turn's reply. */
-const turnFigureSources = new Map<string, Map<string, string>>();
+const turnFigureSources = new BoundedLruCache<string, Map<string, string>>({
+  maxEntries: MAX_TURN_FIGURE_SOURCE_TURNS,
+  maxBytes: MAX_TURN_FIGURE_SOURCE_BYTES,
+  sizeOf: sources => {
+    let bytes = 0;
+    for (const [uri, html] of sources) bytes += uri.length + html.length;
+    return bytes;
+  },
+});
 
 /** The sealed source of figure `path` in turn `turnId`, when the turn carried it. */
 export function figureSourceOf(turnId: string | undefined, path: string): string | undefined {

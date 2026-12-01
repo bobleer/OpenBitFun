@@ -23,6 +23,7 @@
 import { effect, Image, openUrl, signal, Text, untracked, Video, View } from "nsh";
 import type { TextViewImage } from "nsh/base";
 import { readFileContent } from "../api";
+import { BoundedLruCache } from "../boundedCache";
 import { invokeCommand } from "../bridge";
 import { extensionOf, formatBytes } from "../format";
 import { tr } from "../i18n";
@@ -48,6 +49,9 @@ export const MARKDOWN_MEDIA_EXTENSION = {
 
 /** Above this, embedded local media is not read into a base64 data URL. */
 const EMBEDDED_MEDIA_LIMIT_BYTES = 32 * 1024 * 1024;
+const MAX_MEDIA_CACHE_ENTRIES = 64;
+const MAX_MEDIA_CACHE_BYTES = 48 * 1024 * 1024;
+const MAX_REMOTE_IMAGE_SIZE_ENTRIES = 512;
 
 const MEDIA_MIME_BY_EXT: Readonly<Record<string, string>> = {
   png: "image/png",
@@ -470,8 +474,26 @@ type WorkspaceMediaEntry =
   | { status: "error"; resolvedPath: string };
 
 const mediaCache = signal<Record<string, WorkspaceMediaEntry>>({});
+const mediaCacheLru = new BoundedLruCache<string, WorkspaceMediaEntry>({
+  maxEntries: MAX_MEDIA_CACHE_ENTRIES,
+  maxBytes: MAX_MEDIA_CACHE_BYTES,
+  sizeOf: entry => (entry.status === "ready" ? entry.dataUrl.length : 128),
+});
 const mediaPending = new Set<string>();
-const remoteImageSizeCache = new Map<string, MediaDimensions>();
+const remoteImageSizeCache = new BoundedLruCache<string, MediaDimensions>({
+  maxEntries: MAX_REMOTE_IMAGE_SIZE_ENTRIES,
+});
+
+function setMediaCacheEntry(key: string, entry: WorkspaceMediaEntry): void {
+  const evicted = mediaCacheLru.set(key, entry);
+  mediaCache.update(current => {
+    const next: Record<string, WorkspaceMediaEntry> = { ...current, [key]: entry };
+    for (const evictedKey of evicted) {
+      delete next[evictedKey];
+    }
+    return next;
+  });
+}
 
 function mediaCacheKey(workspaceId: string, candidatePaths: readonly string[]): string {
   return `${deviceContext()}|${workspaceId}|${candidatePaths.join("\0")}`;
@@ -480,6 +502,7 @@ function mediaCacheKey(workspaceId: string, candidatePaths: readonly string[]): 
 /** Clears cached workspace media (e.g. after a file reloads or changes on disk). */
 export function invalidateMarkdownMediaCache(path?: string): void {
   if (!path) {
+    mediaCacheLru.clear();
     mediaCache.set({});
     return;
   }
@@ -488,6 +511,7 @@ export function invalidateMarkdownMediaCache(path?: string): void {
     const next: Record<string, WorkspaceMediaEntry> = {};
     for (const [key, entry] of Object.entries(current)) {
       if (entry.resolvedPath === path || key.includes(path)) {
+        mediaCacheLru.delete(key);
         changed = true;
         continue;
       }
@@ -507,16 +531,14 @@ async function readWorkspaceMediaCandidate(
   path: string,
   kind: "image" | "video" | "audio",
 ): Promise<WorkspaceMediaEntry | null> {
-  if (kind !== "image") {
-    try {
-      const meta = await invokeCommand<Record<string, unknown> | null>("get_file_metadata", { workspaceId, path });
-      const size = Number(meta?.size ?? Number.NaN);
-      if (Number.isFinite(size) && size > EMBEDDED_MEDIA_LIMIT_BYTES) {
-        return { status: "too_large", sizeBytes: size, resolvedPath: path };
-      }
-    } catch {
-      // Metadata check is best-effort; proceed to read_file_content.
+  try {
+    const meta = await invokeCommand<Record<string, unknown> | null>("get_file_metadata", { workspaceId, path });
+    const size = Number(meta?.size ?? Number.NaN);
+    if (Number.isFinite(size) && size > EMBEDDED_MEDIA_LIMIT_BYTES) {
+      return { status: "too_large", sizeBytes: size, resolvedPath: path };
     }
+  } catch {
+    // Metadata check is best-effort; proceed to read_file_content.
   }
   try {
     const encoded = await readFileContent(workspaceId, path, "base64");
@@ -549,14 +571,11 @@ function ensureWorkspaceMediaLoaded(
       for (const candidate of paths) {
         const result = await readWorkspaceMediaCandidate(workspaceId, candidate, kind);
         if (result) {
-          mediaCache.update(current => ({ ...current, [key]: result }));
+          setMediaCacheEntry(key, result);
           return;
         }
       }
-      mediaCache.update(current => ({
-        ...current,
-        [key]: { status: "error", resolvedPath: paths[0] ?? "" },
-      }));
+      setMediaCacheEntry(key, { status: "error", resolvedPath: paths[0] ?? "" });
     } finally {
       mediaPending.delete(key);
     }
@@ -580,7 +599,7 @@ export async function loadWorkspaceImageDataUrl(
   for (const candidate of target.paths) {
     const result = await readWorkspaceMediaCandidate(workspaceId, candidate, "image");
     if (result?.status === "ready") {
-      mediaCache.update(current => ({ ...current, [key]: result }));
+      setMediaCacheEntry(key, result);
       return result.dataUrl;
     }
   }
