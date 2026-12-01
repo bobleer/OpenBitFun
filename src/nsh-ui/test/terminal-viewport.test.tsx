@@ -2,6 +2,48 @@ import { expect, open, test } from "nsh/test";
 import { createTerminalColorOutput, TERMINAL_PALETTES } from "../src/ui/terminalColors";
 import { createBackend, openSession, openSessionToolTab, openToolScene } from "./support";
 
+test("a full terminal history remains available after a small PTY delta and a tab replay", async () => {
+  const { backendConnection, installBackendConnection } = await import("../src/bridge");
+  const { getTerminalScrollback, resyncTerminal, selectTerminal, terminalTabs, terminalId } = await import("../src/terminalStore");
+  const previous = backendConnection();
+  const tabs = terminalTabs();
+  const selected = terminalId();
+  const id = "buffer-limit";
+  const full = "x".repeat(199999) + "!";
+  let data = full;
+  let nextOffset = 0;
+  installBackendConnection({ ...previous, async invoke(command) {
+    if (command !== "terminal_get_history") return null;
+    nextOffset += new TextEncoder().encode(data).length;
+    return { data, nextOffset };
+  } });
+  try {
+    terminalTabs.set([{ id, title: "shell", status: "running", buffer: "", named: false }]);
+    await resyncTerminal(id, "");
+    expect(getTerminalScrollback(id, "").length).toBe(full.length);
+    data = "y";
+    await resyncTerminal(id, "");
+    selectTerminal(id);
+    const history = getTerminalScrollback(id, "");
+    expect(history.length).toBe(200000);
+    expect(history.endsWith("!y")).toBe(true);
+    data = "😀" + "z".repeat(199998);
+    await resyncTerminal(id, "");
+    selectTerminal(id);
+    data = "x";
+    await resyncTerminal(id, "");
+    selectTerminal(id);
+    const tail = getTerminalScrollback(id, "");
+    expect(tail.length).toBe(199999);
+    expect(tail.startsWith("z")).toBe(true);
+    expect(tail.endsWith("x")).toBe(true);
+  } finally {
+    terminalTabs.set(tabs);
+    terminalId.set(selected);
+    installBackendConnection(previous);
+  }
+});
+
 test("the right terminal header leaves room for Windows caption controls", async () => {
   const backend = createBackend();
   const app = await open("./fixtures/windowsCaptionApp.tsx", {

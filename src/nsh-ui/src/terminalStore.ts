@@ -65,8 +65,12 @@ export interface TerminalTab {
 /** Upper bound on in-memory scrollback per terminal tab (prevents unbounded growth). */
 const MAX_BUFFER_CHARS = 200_000;
 
+// Coalesce short PTY writes so dropping an old block never shifts thousands of strings.
+const SCROLLBACK_BLOCK_CHARS = 4096;
+
 interface ScrollbackRing {
   chunks: string[];
+  headOffset: number;
   totalChars: number;
 }
 
@@ -80,36 +84,49 @@ function terminalTabKey(deviceId: string | undefined, id: string): string {
   return `${deviceId ?? ""}/${id}`;
 }
 
+function isLowSurrogate(text: string, offset: number): boolean {
+  const code = text.charCodeAt(offset);
+  return code >= 0xdc00 && code <= 0xdfff;
+}
+
 function trimBuffer(text: string): string {
   if (text.length <= MAX_BUFFER_CHARS) return text;
   const sliced = text.slice(text.length - MAX_BUFFER_CHARS);
-  const newline = sliced.indexOf("\n");
-  return newline >= 0 && newline < 4096 ? sliced.slice(newline + 1) : sliced;
+  const newline = sliced.slice(0, 4096).indexOf("\n");
+  if (newline >= 0) return sliced.slice(newline + 1);
+  return isLowSurrogate(sliced, 0) ? sliced.slice(1) : sliced;
 }
 
 function appendScrollback(key: string, chunk: string): void {
   if (!chunk) return;
-  let ring = scrollbackRings.get(key);
-  if (!ring) {
-    ring = { chunks: [], totalChars: 0 };
-    scrollbackRings.set(key, ring);
-  }
   if (chunk.length >= MAX_BUFFER_CHARS) {
-    const trimmed = trimBuffer(chunk);
-    ring.chunks = trimmed ? [trimmed] : [];
-    ring.totalChars = trimmed.length;
+    setScrollback(key, chunk);
     return;
   }
-  ring.chunks.push(chunk);
-  ring.totalChars += chunk.length;
-  while (ring.totalChars > MAX_BUFFER_CHARS && ring.chunks.length > 1) {
-    const dropped = ring.chunks.shift()!;
-    ring.totalChars -= dropped.length;
+  let ring = scrollbackRings.get(key);
+  if (!ring) {
+    ring = { chunks: [], headOffset: 0, totalChars: 0 };
+    scrollbackRings.set(key, ring);
   }
-  if (ring.totalChars > MAX_BUFFER_CHARS && ring.chunks.length === 1) {
-    const trimmed = trimBuffer(ring.chunks[0]!);
-    ring.chunks[0] = trimmed;
-    ring.totalChars = trimmed.length;
+  const last = ring.chunks.length - 1;
+  if (last >= 0 && ring.chunks[last]!.length + chunk.length <= SCROLLBACK_BLOCK_CHARS) {
+    ring.chunks[last] += chunk;
+  } else {
+    ring.chunks.push(chunk);
+  }
+  ring.totalChars += chunk.length;
+  let excess = ring.totalChars - MAX_BUFFER_CHARS;
+  while (excess > 0) {
+    const available = ring.chunks[0]!.length - ring.headOffset;
+    const discarded = Math.min(available, excess);
+    ring.headOffset += discarded;
+    ring.totalChars -= discarded;
+    excess -= discarded;
+    if (discarded === available) {
+      ring.chunks.shift();
+      ring.headOffset = 0;
+    }
+    if (excess === 0 && isLowSurrogate(ring.chunks[0]!, ring.headOffset)) excess = 1;
   }
 }
 
@@ -119,13 +136,17 @@ function setScrollback(key: string, text: string): void {
     return;
   }
   const trimmed = trimBuffer(text);
-  scrollbackRings.set(key, { chunks: trimmed ? [trimmed] : [], totalChars: trimmed.length });
+  scrollbackRings.set(key, { chunks: trimmed ? [trimmed] : [], headOffset: 0, totalChars: trimmed.length });
 }
 
 /** Returns the buffered scrollback text for one terminal tab on demand. */
 export function getTerminalScrollback(id: string, deviceId: string = deviceContext()): string {
   const ring = scrollbackRings.get(terminalTabKey(deviceId, id));
   if (!ring || ring.chunks.length === 0) return "";
+  if (ring.headOffset) {
+    ring.chunks[0] = ring.chunks[0]!.slice(ring.headOffset);
+    ring.headOffset = 0;
+  }
   if (ring.chunks.length === 1) return ring.chunks[0]!;
   const joined = ring.chunks.join("");
   ring.chunks = [joined];
@@ -425,7 +446,7 @@ export function applyTerminalTitle(id: string, title: string, deviceId?: string)
 async function replayHistory(sessionId: string, deviceId: string = deviceContext()): Promise<void> {
   const key = terminalTabKey(deviceId, sessionId);
   try {
-    const history = await getTerminalHistory(sessionId);
+    const history = await getTerminalHistory(sessionId, undefined, { target: deviceId });
     if (typeof history?.nextOffset === "number") updateTab(sessionId, { nextOffset: history.nextOffset }, deviceId);
     if (!history?.data) return;
     flushPendingPtyData();
@@ -756,7 +777,7 @@ async function runResyncTerminalOnce(sessionId: string, deviceId: string): Promi
     return;
   }
   try {
-    const page = await getTerminalHistory(sessionId, tab.nextOffset);
+    const page = await getTerminalHistory(sessionId, tab.nextOffset, { target: deviceId });
     if (!page) return;
     const key = terminalTabKey(deviceId, sessionId);
     if (page.truncated) {
