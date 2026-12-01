@@ -1581,7 +1581,7 @@ export const enUSMessages = {
   "settings.field.userQuestionTimeout": "Waiting for an answer (s)",
   "settings.field.userQuestionTimeoutDesc": "Time limit while waiting for your reply",
   "settings.field.toolPresentationMode": "Tool presentation",
-  "settings.field.toolPresentationModeHint": "A session keeps the mode it was created with",
+  "settings.field.toolPresentationModeHint": "A session keeps the mode selected when its first message is sent. PTC prefers Node.js or Python on the machine running the OpenBitFun backend.",
   "settings.opt.nativeCalls": "Native calls",
   "settings.opt.ptcTs": "Program (TypeScript)",
   "settings.opt.ptcPy": "Program (Python)",
