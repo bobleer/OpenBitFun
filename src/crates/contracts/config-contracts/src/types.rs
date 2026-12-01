@@ -1471,7 +1471,7 @@ pub struct AIConfig {
     /// All configured models.
     pub models: Vec<AIModelConfig>,
 
-    /// Tool presentation used by sessions created after this setting changes.
+    /// Default tool presentation bound when an ordinary session accepts its first message.
     /// Existing sessions retain their persisted presentation mode.
     #[serde(default = "default_ai_tool_presentation_mode")]
     pub tool_presentation_mode: ToolPresentationMode,

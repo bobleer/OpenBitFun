@@ -126,18 +126,10 @@ impl ExecutionEngine {
             ),
             ("turn_index".to_string(), inputs.turn_index.to_string()),
         ]);
-        if session.config.tool_presentation_mode.is_ptc() {
-            vars.insert("tool_presentation_mode".into(), "ptc".into());
-            vars.insert(
-                "ptc_language".into(),
-                session
-                    .config
-                    .tool_presentation_mode
-                    .language()
-                    .as_str()
-                    .into(),
-            );
-        }
+        let mode =
+            SessionManager::resolve_tool_presentation_mode(session.config.tool_presentation_mode)
+                .await;
+        tool_context_runtime::set_tool_presentation_context(&mut vars, mode);
 
         let tool_context = tool_context_runtime::build_tool_description_context(
             &session.agent_type,

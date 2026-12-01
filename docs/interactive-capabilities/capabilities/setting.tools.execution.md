@@ -48,8 +48,8 @@ Tune tool call and user-question timeouts, subagent default models and concurren
   - Why & how: Control regular subagent concurrency (1–20) and Swarm worker concurrency (1–32) independently; choose between maximizing parallel runs (UI default) and running only non-mutating read-only tasks in parallel (with serial execution also available via Agent or config).
 - **智能体可直接控制 / Direct Agent control** · 选择模型使用原生工具调用、PTC TypeScript 或 PTC Python 模式
   - Choose native tool calling, PTC TypeScript, or PTC Python mode for the model
-  - 说明：原生模式由模型逐次发起标准工具调用；PTC（Programmatic Tool Calling）允许强编码模型用受控脚本编排多步工具调用以减少往返轮次，切换后对新建会话生效。
-  - Why & how: Native tools issue standard per-step calls, while PTC lets capable coding models orchestrate multi-step tool calls through TypeScript or Python—changes apply to newly created sessions.
+  - 说明：原生模式由模型逐次发起标准工具调用；PTC（Programmatic Tool Calling）允许强编码模型用受控脚本编排多步工具调用以减少往返轮次，会话在发送第一条消息时锁定工具模式。
+  - Why & how: Native tools issue standard per-step calls, while PTC lets capable coding models orchestrate multi-step tool calls through TypeScript or Python—sessions bind the mode on first submission.
 - **智能体可直接控制 / Direct Agent control** · 控制是否在安全边界内自动修复模型生成的轻微格式错误 JSON
   - Choose whether minor malformed tool-argument JSON from models is safely auto-repaired
   - 说明：部分开源或中转模型偶尔在工具参数末尾多写逗号或漏闭合引号，开启后可在不猜测业务语义的前提下自动修复，减少无谓重试。
@@ -101,8 +101,8 @@ Tune tool call and user-question timeouts, subagent default models and concurren
    Under Tool execution, adjust the per-tool timeout and user-question timeout (180s default; set 0 for no timeout)
 3. 在“子智能体”区块选择“子智能体默认模型”，并调整普通子智能体、Swarm 的并发上限与任务并行方式（“尽量并行”或“安全并行”）
    Under Subagents, pick the subagent default model and tune regular subagent concurrency, Swarm concurrency, and batch policy
-4. 按需开启“按需加载工具”、切换“工具呈现模式”（对新会话生效）、调整 Deep Review 容量
-   Toggle Load tools as needed, tool presentation mode (applies to new sessions), Deep Review capacity
+4. 按需开启“按需加载工具”、切换“工具呈现模式”（首条消息发送时锁定）、调整 Deep Review 容量
+   Toggle Load tools as needed, tool presentation mode (bound on first submission), Deep Review capacity
 
 入口 / Entry: 设置 (⌘, / Ctrl+,) → 模型与智能体 → 执行与协作 / Settings (⌘, / Ctrl+,) → Models & Agents → Execution & Collaboration (`⌘, / Ctrl+,`)
 
@@ -118,7 +118,7 @@ Tune tool call and user-question timeouts, subagent default models and concurren
 | --- | --- | --- | --- |
 | 显示权限模式选择器 / Show permission-mode selector | `boolean` | 在聊天输入框下方显示或隐藏权限模式快捷切换器（界面位于“模型与智能体 → 权限规则”）。 | Show or hide the quick permission-mode switcher below the chat input (configured in Models & Agents → Permission Rules). |
 | 按需加载工具 / Load tools as needed | `boolean` | 按需向模型提供大型或低频工具详情，显著减少每轮对话的初始上下文占用。 | Provide large or infrequent tool details to the model on demand to keep initial turn context compact. |
-| 工具呈现模式 / Tool presentation mode | `native` / `ptc` / `ptc_python` | 选择标准原生工具调用，或允许模型通过 PTC TypeScript / Python 脚本编排多步工具调用（对新会话生效）。 | Choose standard native tool calls or let capable models orchestrate multi-step tool pipelines via PTC TypeScript or Python (applies to new sessions). |
+| 工具呈现模式 / Tool presentation mode | `native` / `ptc` / `ptc_python` | 选择标准原生工具调用，或允许模型通过 PTC TypeScript / Python 脚本编排多步工具调用（首条消息发送时锁定）。 | Choose standard native tool calls or let capable models orchestrate multi-step tool pipelines via PTC TypeScript or Python (bound on first submission). |
 | 子智能体任务并行方式 / Subagent batch policy | `safe_only` / `force_parallel` / `serial` | 在尽量并行（界面默认）、安全并行（仅并发执行不会修改内容的任务）或串行执行之间选择。 | Choose maximizing parallel execution (UI default), safe-only parallelism for read-only tasks, or serial execution. |
 | 子智能体最大并发 / Maximum subagent concurrency | `integer` (1–32) | 限制同一时刻并行运行的普通子智能体任务数（范围 1–20）。 | Maximum number of regular subagents allowed to run concurrently (1–20). |
 | Swarm 工作并发上限 / Maximum Swarm concurrency | `integer` (1–64) | 限制 Swarm 协作中同时运行的工作与审核智能体上限（范围 1–32）。 | Maximum concurrent worker and reviewer agents inside a Swarm (1–32). |
@@ -144,8 +144,8 @@ Tune tool call and user-question timeouts, subagent default models and concurren
   - Settings formerly grouped under Execution & Permissions now live in three focused places: runtime and concurrency here in Execution & Collaboration, approval policy in Models & Agents → Permission Rules, and Browser/Computer Use in Tools & Integrations → Browser & Desktop Control.
 - 多个子智能体同时改写同一目录文件容易产生冲突；如果任务包含写文件，把任务并行方式切到“安全并行”可确保只有只读探索任务并发执行，写操作稳妥排队。
   - If subagents will edit files in the same repository, switch the batch policy to safe-only parallelism so read-only exploration runs concurrently while file writes queue safely.
-- 修改“工具呈现模式”（原生工具 / PTC）只对切换之后新建的会话生效。
-  - Changing Tool presentation (Native vs PTC) applies only to newly created sessions.
+- 空白会话使用发送第一条消息时的工具呈现模式，后续消息沿用该模式。
+  - Blank sessions use the tool presentation selected when the first message is sent and keep it for later messages.
 
 关联条目 / Related: `setting.ai.permissions`, `feature.agents`, `setting.tools.browser-control`, `setting.tools.desktop-control`, `feature.generative-ui`
 
