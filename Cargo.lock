@@ -5534,12 +5534,16 @@ name = "openbitfun-agent"
 version = "2.0.0"
 dependencies = [
  "anyhow",
+ "async-trait",
+ "futures",
  "openbitfun-agent-runtime",
  "openbitfun-agent-stream",
  "openbitfun-ai-adapters",
  "openbitfun-core-types",
  "openbitfun-runtime-ports",
  "openbitfun-services-core",
+ "schemars 1.2.2",
+ "serde",
  "serde_json",
  "tokio",
  "tokio-util",

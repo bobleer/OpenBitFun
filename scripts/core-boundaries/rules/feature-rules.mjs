@@ -432,7 +432,7 @@ export const capabilityContractDependencyRules = [
       'workspace-ports': ['dep:anyhow', 'dep:tokio-util', 'dep:tokio', 'tokio/io-util'],
     },
     consumers: new Map([
-      ['openbitfun-agent', capabilityConsumer([capabilityEdge(['permission'], { optional: true })], [], ['permissions', 'local'])],
+      ['openbitfun-agent', capabilityConsumer([capabilityEdge(['permission'], { optional: true })], [], ['permissions', 'in-process'])],
       ['openbitfun-agent-runtime', capabilityConsumer([
         capabilityEdge([
           'agent-api',
