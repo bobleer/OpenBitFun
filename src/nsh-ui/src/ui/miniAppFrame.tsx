@@ -6,11 +6,11 @@
 // that use device capabilities), Stop and Close; the agent's "operate this
 // Space" requests show as one quiet line above the frame.
 
-import { cleanup, Clipboard, effect, platform, signal, Text, View, WebView, type WebViewRef } from "nsh";
+import { cleanup, Clipboard, effect, platform, Scroll, signal, Text, View, WebView, type WebViewRef } from "nsh";
 import { localizeHostError, tr } from "../i18n";
 import { fleetActive } from "../bridge";
 import { fleetDeviceById } from "../fleetStore";
-import { deviceContext, showDevice } from "../state";
+import { deviceContext, openLibrary, showDevice } from "../state";
 import {
   compactLayout,
   concentricRadius,
@@ -27,9 +27,11 @@ import {
   attachMessageFrame,
   closeSpacePage,
   discardSpaceDraft,
+  dockOpenSpaceInAuxPane,
   grantSpaceWorkspace,
   moveSpaceTo,
   openSpace,
+  openSpaceInAuxPane,
   openSpaceSheet,
   reopenSpace,
   reviewSpaceDraft,
@@ -37,6 +39,7 @@ import {
   spaceAgentRequests,
   spaceDraft,
   spaceDraftDiff,
+  spaceHostMode,
   spaceSession,
   spaceSheet,
   spaceSheetBusy,
@@ -45,7 +48,17 @@ import {
   spaceWindowAvailable,
   startSpaceDraft,
 } from "../spaceViewStore";
-import { openSpaceWindow, spaceOpening, spacePermissionBadges, spaces, spacesCatalogDevice, stopSpaceWorker } from "../spacesStore";
+import {
+  loadSpaces,
+  localizedSpace,
+  openSpaceWindow,
+  spaceOpening,
+  spacePermissionBadges,
+  spaces,
+  spacesBusy,
+  spacesCatalogDevice,
+  stopSpaceWorker,
+} from "../spacesStore";
 import { pinnedSpaceIds, setSpacePinned, spacePinsReady } from "../spaceNavigationStore";
 import { SPACE_FRAME_SHIM, type SpaceFrameSession } from "../spaceFrame";
 import { DeviceBadge, StateMark, deviceException } from "./fleet";
@@ -704,6 +717,15 @@ function pageMenuItems(): DropdownMenuItem[] {
   const current = openSpace();
   if (!current) return [];
   const items: DropdownMenuItem[] = [];
+  if (spaceHostMode() !== "aux" && !compactLayout()) {
+    items.push({
+      id: "dock-aux",
+      label: tr("spaces.aux.dockToSidebar"),
+      icon: "panel-right",
+      accessibilityLabel: "space-page-dock-aux",
+      onSelect: () => dockOpenSpaceInAuxPane(),
+    });
+  }
   if (spaceWindowAvailable()) {
     items.push({
       id: "window",
@@ -784,7 +806,9 @@ function pageMenuItems(): DropdownMenuItem[] {
 export function SpacePage(props: { permissionLabel: (id: string) => string }) {
   const agentOpen = signal(false);
   cleanup(() => {
-    closeSpacePage();
+    if (spaceHostMode() === "page") {
+      closeSpacePage();
+    }
   });
   return (
     <If when={openSpace()}>
@@ -844,6 +868,15 @@ export function SpacePage(props: { permissionLabel: (id: string) => string }) {
               }}
             </If>
             <View style={{ flex: 1 }} />
+            <If when={!compactLayout()}>
+              <IconButton
+                icon="panel-right"
+                size="sm"
+                tooltip={tr("spaces.aux.dockToSidebar")}
+                accessibilityLabel="space-page-dock-sidebar"
+                onPress={() => dockOpenSpaceInAuxPane()}
+              />
+            </If>
             <MoreMenu
               accessibilityLabel="space-page-more"
               tooltip={tr("spaces.spaceActions")}
@@ -893,6 +926,203 @@ export function SpacePage(props: { permissionLabel: (id: string) => string }) {
         </View>
       )}
     </If>
+  );
+}
+
+/**
+ * Right-sidebar (`auxPane`) presentation for any Space (MiniApp): renders the
+ * active Space beside the normal session, or a quick picker of installed Spaces
+ * when none is open yet.
+ */
+export function MiniAppAuxPane() {
+  const agentOpen = signal(false);
+  if (spaces().length === 0 && !spacesBusy()) {
+    void loadSpaces();
+  }
+  const switcherItems = (): DropdownMenuItem[] =>
+    spaces().map(item => {
+      const copy = localizedSpace(item);
+      return {
+        id: `aux-space-${item.id}`,
+        label: copy.name,
+        icon: "layout-grid",
+        accessibilityLabel: `aux-space-pick-${item.id}`,
+        onSelect: () => openSpaceInAuxPane({ appId: item.id, name: copy.name, deviceId: deviceContext() }),
+      };
+    });
+
+  return (
+    <View
+      testID="miniapp-aux-pane"
+      accessibilityLabel="miniapp-aux-pane"
+      style={{ flex: 1, minWidth: 0, minHeight: 0, flexDirection: "column", backgroundColor: palette().canvas }}
+    >
+      <If
+        when={openSpace() && spaceSession() && spaceHostMode() === "aux" ? { current: openSpace()!, session: spaceSession()! } : null}
+        else={
+          <Scroll style={{ flex: 1, minHeight: 0 }}>
+            <View style={{ padding: space.lg, gap: space.md }}>
+              <View style={{ gap: space.xs }}>
+                <Text style={{ ...textStyle("sectionTitle", { color: palette().text }) }}>
+                  {tr("spaces.aux.emptyTitle")}
+                </Text>
+                <Text style={textStyle("caption", { color: palette().textSecondary })}>
+                  {tr("spaces.aux.emptySubtitle")}
+                </Text>
+              </View>
+              <If when={spacesBusy() && spaces().length === 0}>
+                <View style={{ paddingVertical: space.lg, alignItems: "center" }}>
+                  <Spinner size={16} />
+                </View>
+              </If>
+              <If when={spaces().length > 0}>
+                <InsetGroup accessibilityLabel="aux-space-list">
+                  <Each of={spaces()} key={item => item.id}>
+                    {(item, index) => {
+                      const copy = () => localizedSpace(item());
+                      return (
+                        <View
+                          role="button"
+                          accessibilityLabel={`aux-space-open-${item().id}`}
+                          onPress={() => openSpaceInAuxPane({ appId: item().id, name: copy().name, deviceId: deviceContext() })}
+                          style={{
+                            position: "relative",
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: space.md,
+                            minHeight: 48,
+                            paddingHorizontal: space.md,
+                            paddingVertical: space.sm,
+                            cursor: "pointer",
+                            userSelect: "none",
+                            ...pressTransition(),
+                          }}
+                          hoverStyle={{ backgroundColor: palette().panelHover }}
+                          activeStyle={tactileActiveStyle(0.99)}
+                          focusVisibleStyle={{ ...focusRingStyle(), outlineOffset: -2 }}
+                        >
+                          <If when={index() > 0}>
+                            <LibraryInsetDivider inset={36} />
+                          </If>
+                          <Icon name="layout-grid" size={16} color={palette().textSecondary} />
+                          <View style={{ flex: 1, minWidth: 0, gap: space.hair }}>
+                            <Text
+                              style={{
+                                ...textStyle("body", { color: palette().text }),
+                                fontWeight: "500",
+                                numberOfLines: 1,
+                                textOverflow: "ellipsis",
+                              }}
+                            >
+                              {copy().name}
+                            </Text>
+                            <Text
+                              style={{
+                                ...textStyle("caption", { color: palette().textMuted }),
+                                numberOfLines: 1,
+                                textOverflow: "ellipsis",
+                              }}
+                            >
+                              {copy().description || tr("common.noDescription")}
+                            </Text>
+                          </View>
+                          <Icon name="chevron-right" size={12} color={palette().textMuted} />
+                        </View>
+                      );
+                    }}
+                  </Each>
+                </InsetGroup>
+              </If>
+              <View style={{ flexDirection: "row", justifyContent: "flex-start" }}>
+                <Button
+                  label={tr("spaces.aux.openLibrary")}
+                  variant="secondary"
+                  size="sm"
+                  accessibilityLabel="aux-space-browse-library"
+                  onPress={() => openLibrary("spaces")}
+                />
+              </View>
+            </View>
+          </Scroll>
+        }
+      >
+        {pair => (
+          <View style={{ flex: 1, minHeight: 0, flexDirection: "column" }}>
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: space.sm,
+                paddingHorizontal: space.md,
+                paddingVertical: space.xs,
+                borderBottomWidth: 1,
+                borderColor: palette().borderSubtle,
+              }}
+            >
+              <Icon name="layout-grid" size={14} color={palette().textSecondary} />
+              <Text
+                style={{
+                  ...textStyle("label", { color: palette().text }),
+                  fontWeight: "600",
+                  flex: 1,
+                  minWidth: 0,
+                  numberOfLines: 1,
+                  textOverflow: "ellipsis",
+                }}
+              >
+                {pair().current.name}
+              </Text>
+              <If when={switcherItems().length > 1}>
+                <MoreMenu
+                  accessibilityLabel="aux-space-switcher"
+                  tooltip={tr("spaces.aux.switchSpace")}
+                  items={switcherItems()}
+                />
+              </If>
+              <IconButton
+                icon="close"
+                size="xs"
+                tooltip={tr("spaces.p4.close")}
+                accessibilityLabel="aux-space-close-active"
+                onPress={() => closeSpacePage()}
+              />
+            </View>
+            <View style={{ flex: 1, minHeight: 0, padding: space.xs, gap: space.xs }}>
+              <AgentLine session={pair().session} appId={pair().current.appId} onOpen={() => agentOpen.set(true)} />
+              <View
+                style={{
+                  flex: 1,
+                  minHeight: 0,
+                  position: "relative",
+                  borderRadius: radii.md,
+                  borderWidth: 1,
+                  borderColor: palette().borderSubtle,
+                  overflow: "hidden",
+                }}
+              >
+                <If when={pair().session.status() !== "released" && pair().session.status() !== "replaced"}>
+                  <MiniAppFrame session={pair().session} />
+                </If>
+                <FrameState
+                  session={pair().session}
+                  name={pair().current.name}
+                  device={deviceLabel(pair().current.deviceId)}
+                />
+              </View>
+            </View>
+            <AgentSheet
+              open={agentOpen()}
+              session={pair().session}
+              appId={pair().current.appId}
+              onClose={() => agentOpen.set(false)}
+            />
+            <VersionsSheet />
+            <CustomizeSheet />
+            <PermissionsSheet permissionLabel={id => id} />
+          </View>
+        )}
+      </If>
+    </View>
   );
 }
 

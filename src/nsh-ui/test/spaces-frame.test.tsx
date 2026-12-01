@@ -572,3 +572,107 @@ test("Space filters, details and delayed catalog and worker receipts stay with t
   expect(app.shows("label:space-detail-stop")).toBe(true);
   expect(host.fleetCalls.filter(call => call.command === "miniapp_worker_stop").map(call => call.target)).toEqual(["desk"]);
 });
+
+test("frame bridge: 2.0 tab-mode Space supports chat.open, chat.sendMessage, and chat host mode queries", async () => {
+  const delivered: unknown[] = [];
+  const openedCalls: Array<Record<string, unknown>> = [];
+  const sentMessages: Array<Record<string, unknown>> = [];
+  let hostMode: "standalone" | "sidebar" = "standalone";
+
+  const session = new SpaceFrameSession("builtin-ppt-live", null, {
+    invoke: async (method, params) => {
+      if (method === "open") {
+        return {
+          instance: { instanceId: "inst-ppt" },
+          view: { viewId: "view-ppt", kind: "tab" },
+          app: { compiled_html: "<main>PPT</main>", name: "PPT Live" },
+          locale: "zh-CN",
+          appearanceMode: "dark",
+        };
+      }
+      if (method === "poll") {
+        await new Promise(resolve => setTimeout(resolve, 25));
+        return { events: [], cursor: 0 };
+      }
+      if (method === "rpc" && params.method === "authorizeLocal") return null;
+      return null;
+    },
+    deliver: message => delivered.push(message),
+    chat: {
+      claim: () => undefined,
+      focusSession: async () => undefined,
+      release: () => undefined,
+      clearSession: () => undefined,
+      setDraft: () => undefined,
+      complete: () => null,
+      open: async params => {
+        openedCalls.push(params);
+        return { mode: "miniapp", sessionId: "normal-1" };
+      },
+      sendMessage: async params => {
+        sentMessages.push(params);
+        return { sessionId: "normal-1", turnId: "turn-1", outcome: "started" };
+      },
+      getHostMode: () => hostMode,
+    },
+    pollWaitMs: 0,
+  });
+
+  await session.open("dark");
+  await session.pageLoaded();
+  expect(delivered).toContainEqual({
+    type: "openbitfun:event",
+    event: "chat:hostModeChange",
+    payload: { mode: "standalone" },
+  });
+
+  hostMode = "sidebar";
+  await session.receive(JSON.stringify({ jsonrpc: "2.0", id: "mode-1", method: "openbitfun/request-chat-host-mode" }));
+  expect(delivered).toContainEqual({ jsonrpc: "2.0", id: "mode-1", result: { mode: "sidebar" } });
+
+  await session.receive(JSON.stringify({ jsonrpc: "2.0", id: "open-1", method: "chat.open", params: { draft: "Q4 summary" } }));
+  expect(openedCalls).toEqual([{ draft: "Q4 summary" }]);
+  expect(delivered).toContainEqual({ jsonrpc: "2.0", id: "open-1", result: { mode: "miniapp", sessionId: "normal-1" } });
+
+  await session.receive(JSON.stringify({
+    jsonrpc: "2.0",
+    id: "send-1",
+    method: "chat.sendMessage",
+    params: { text: "Full PPT prompt", displayText: "Build Q4 deck" },
+  }));
+  expect(sentMessages).toEqual([{ text: "Full PPT prompt", displayText: "Build Q4 deck" }]);
+  expect(delivered).toContainEqual({
+    jsonrpc: "2.0",
+    id: "send-1",
+    result: { sessionId: "normal-1", turnId: "turn-1", outcome: "started" },
+  });
+
+  await session.close();
+});
+
+test("spaces: a Space docks into the session right sidebar and expands back, and Compact mode opens from the account menu", async () => {
+  const state: SpacesState = { inline: [], draftSynced: false };
+  const backend = withSpaces(createBackend(), state);
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSpaces(app);
+  await app.press("label:space-open-space-board");
+  await app.waitFor("label:space-page");
+  await app.waitFor("label:space-page-dock-sidebar");
+
+  // Dock full-screen Space into the right sidebar beside the normal session.
+  await app.press("label:space-page-dock-sidebar");
+  await app.waitFor("label:miniapp-aux-pane");
+  expect(app.shows("label:aux-tab-space")).toBe(true);
+
+  // Expand back from auxPane to full-screen SpacePage.
+  await app.press("label:aux-expand");
+  await app.waitFor("label:space-page");
+
+  // Open Compact mode from the bottom-left account menu and close it cleanly.
+  await app.press("label:account-row");
+  await app.waitFor("label:account-menu-compact-mode");
+  await app.press("label:account-menu-compact-mode");
+  await app.waitFor("label:compact-chat-web-overlay");
+  await app.press("label:compact-chat-close");
+  await app.waitFor("label:compact-chat-web-overlay", { state: "gone" });
+});

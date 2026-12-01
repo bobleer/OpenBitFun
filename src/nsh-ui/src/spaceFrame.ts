@@ -85,6 +85,8 @@ export interface SpaceAgentEntry {
   outcome: "pending" | "answered" | "refused";
 }
 
+export type SpaceChatHostMode = "standalone" | "sidebar";
+
 export interface SpaceWindowChatHooks {
   claim(params: Record<string, unknown>): void;
   focusSession(sessionId: string): Promise<void>;
@@ -92,6 +94,11 @@ export interface SpaceWindowChatHooks {
   clearSession(): void;
   setDraft(text: string): void;
   complete(params: Record<string, unknown>): unknown;
+  open?(params: Record<string, unknown>): Promise<unknown> | unknown;
+  toggle?(params: Record<string, unknown>): Promise<unknown> | unknown;
+  close?(): void;
+  sendMessage?(params: Record<string, unknown>): Promise<unknown>;
+  getHostMode?(): SpaceChatHostMode;
   acceptedRun?(result: unknown, requestId: string | null): void;
   getRequestId?(): string | null;
 }
@@ -128,8 +135,9 @@ const WINDOW_SHELL_CAPABILITIES = [
 const LOCAL_METHODS = new Set(["system.openExternal", "clipboard.writeText"]);
 /** Private host adapter RPCs that untrusted page content must never invoke directly. */
 const PRIVATE_HOST_RPCS = new Set(["authorizeLocal", "grantSelectedPath"]);
-/** Methods that need the desktop Shell's own UI (dialogs, its chat composer). */
-const SHELL_ONLY = /^(dialog\.|chat\.|clipboard\.readText$|system\.revealInFolder$|notifications\.system$)/;
+/** Methods that need the desktop Shell's own UI (native file/message dialogs, clipboard read, notifications). */
+const SHELL_ONLY = /^(dialog\.|clipboard\.readText$|system\.revealInFolder$|notifications\.system$)/;
+const CHAT_METHOD = /^chat\./;
 const AGENT_LOG_LIMIT = 20;
 const AGENT_ANSWER_TIMEOUT_MS = 15_000;
 
@@ -316,6 +324,7 @@ export class SpaceFrameSession {
       await this.call("ready");
       this.status.set("ready");
       this.event("activate", {});
+      this.event("chat:hostModeChange", { mode: this.deps.chat?.getHostMode?.() ?? "standalone" });
     } catch (error) {
       this.fail(error);
     }
@@ -474,6 +483,12 @@ export class SpaceFrameSession {
         this.event("appearanceChange", { mode: boot?.appearanceMode ?? "dark", vars: {} });
         return;
       }
+      if (method === "openbitfun/request-chat-host-mode") {
+        const mode = this.deps.chat?.getHostMode?.() ?? "standalone";
+        reply({ mode });
+        this.event("chat:hostModeChange", { mode });
+        return;
+      }
       if (method === "openbitfun/sandbox-wheel") return;
       if (PRIVATE_HOST_RPCS.has(method)) {
         throw new Error("Private MiniApp host operation");
@@ -492,6 +507,101 @@ export class SpaceFrameSession {
         }
         reply(null);
         return;
+      }
+      if (CHAT_METHOD.test(method)) {
+        if (!this.deps.chat) {
+          throw new Error(`${method} is unavailable in this host view`);
+        }
+        const assertCurrent = () => {
+          if (generation !== this.generation) throw new Error("MiniApp content view changed");
+        };
+        if (method === "chat.claimComposer") {
+          const claim = ++this.composerGeneration;
+          await this.call("rpc", { method: "authorizeLocal", params: { action: method } });
+          assertCurrent();
+          if (claim !== this.composerGeneration) throw new Error("MiniApp composer claim changed");
+          this.deps.chat.claim(params);
+          reply(null);
+          return;
+        }
+        if (method === "chat.focusSession") {
+          const binding = ++this.bindingGeneration;
+          await this.call("rpc", {
+            method: "authorizeLocal",
+            params: { action: method, sessionId: params.sessionId },
+          });
+          assertCurrent();
+          if (binding !== this.bindingGeneration) throw new Error("MiniApp chat binding changed");
+          await this.deps.chat.focusSession(text(params.sessionId));
+          assertCurrent();
+          reply(null);
+          return;
+        }
+        if (method === "chat.releaseComposer") {
+          this.composerGeneration += 1;
+          this.bindingGeneration += 1;
+          this.deps.chat.release();
+          reply(null);
+          return;
+        }
+        if (method === "chat.clearSession") {
+          this.bindingGeneration += 1;
+          this.deps.chat.clearSession();
+          reply(null);
+          return;
+        }
+        if (method === "chat.setComposerDraft") {
+          this.deps.chat.setDraft(text(params.text));
+          reply(null);
+          return;
+        }
+        if (method === "chat.completeUserMessage") {
+          reply(this.deps.chat.complete(params) ?? null);
+          return;
+        }
+        if (method === "chat.open") {
+          await this.call("rpc", { method: "authorizeLocal", params: { action: method } });
+          assertCurrent();
+          const result = await this.deps.chat.open?.(params);
+          assertCurrent();
+          reply(result ?? null);
+          return;
+        }
+        if (method === "chat.toggle") {
+          await this.call("rpc", { method: "authorizeLocal", params: { action: method } });
+          assertCurrent();
+          const result = await this.deps.chat.toggle?.(params);
+          assertCurrent();
+          reply(result ?? null);
+          return;
+        }
+        if (method === "chat.close") {
+          this.deps.chat.close?.();
+          reply(null);
+          return;
+        }
+        if (method === "chat.sendMessage") {
+          const auth = await this.call("rpc", {
+            method: "authorizeLocal",
+            params: {
+              action: method,
+              ...(Array.isArray(params.contextFiles) ? { contextFiles: params.contextFiles } : {}),
+            },
+          });
+          assertCurrent();
+          if (!this.deps.chat.sendMessage) throw new Error("chat.sendMessage is unavailable in this host");
+          const writtenContextFiles =
+            auth && typeof auth === "object" && Array.isArray((auth as Record<string, unknown>).contextFiles)
+              ? (auth as Record<string, unknown>).contextFiles
+              : undefined;
+          const result = await this.deps.chat.sendMessage(
+            writtenContextFiles ? { ...params, writtenContextFiles } : params,
+          );
+          assertCurrent();
+          reply(result ?? null);
+          return;
+        }
+        throw new Error(`Unsupported MiniApp chat operation: ${method}`);
       }
       if (SHELL_ONLY.test(method)) {
         if (!this.isWindowMode()) {
@@ -557,50 +667,6 @@ export class SpaceFrameSession {
         }
         if (method === "system.revealInFolder") {
           reply(await this.call("rpc", { method, params }));
-          return;
-        }
-        if (method === "chat.claimComposer") {
-          const claim = ++this.composerGeneration;
-          await this.call("rpc", { method: "authorizeLocal", params: { action: method } });
-          assertCurrent();
-          if (claim !== this.composerGeneration) throw new Error("MiniApp composer claim changed");
-          this.deps.chat?.claim(params);
-          reply(null);
-          return;
-        }
-        if (method === "chat.focusSession") {
-          const binding = ++this.bindingGeneration;
-          await this.call("rpc", {
-            method: "authorizeLocal",
-            params: { action: method, sessionId: params.sessionId },
-          });
-          assertCurrent();
-          if (binding !== this.bindingGeneration) throw new Error("MiniApp chat binding changed");
-          await this.deps.chat?.focusSession(text(params.sessionId));
-          assertCurrent();
-          reply(null);
-          return;
-        }
-        if (method === "chat.releaseComposer") {
-          this.composerGeneration += 1;
-          this.bindingGeneration += 1;
-          this.deps.chat?.release();
-          reply(null);
-          return;
-        }
-        if (method === "chat.clearSession") {
-          this.bindingGeneration += 1;
-          this.deps.chat?.clearSession();
-          reply(null);
-          return;
-        }
-        if (method === "chat.setComposerDraft") {
-          this.deps.chat?.setDraft(text(params.text));
-          reply(null);
-          return;
-        }
-        if (method === "chat.completeUserMessage") {
-          reply(this.deps.chat?.complete(params) ?? null);
           return;
         }
       }
@@ -687,6 +753,7 @@ export class SpaceFrameSession {
   async close(): Promise<void> {
     const wasOpen = this.bootstrap() !== null && this.status() !== "released" && this.status() !== "replaced";
     this.stop();
+    this.deps.chat?.release();
     this.status.set("closed");
     if (wasOpen) await this.call("close").catch(() => undefined);
   }

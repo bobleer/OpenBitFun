@@ -39,6 +39,7 @@ import {
   type SpacePermissionRequest,
 } from "./spaceFrame";
 import { openSpacePage } from "./spaceViewStore";
+import { createNormalSessionChatHooks } from "./miniAppChatBridge";
 import { openLibrary } from "./state";
 import { spacesView } from "./miniAppMarketStore";
 import { Icon, type IconName } from "./ui/icons";
@@ -319,6 +320,14 @@ function MiniAppWindowView(props: {
     }
   }
 
+  const normalChat = createNormalSessionChatHooks({
+    appId: props.request.appId,
+    appName: () => props.request.name,
+    deviceId: () => "",
+    hostMode: () => "standalone",
+    getSession: () => session,
+  });
+
   const session = new SpaceFrameSession(props.request.appId, props.request.workspacePath, {
     kind: "window",
     invoke: (method, params) => invokeCommand<unknown>("miniapp_inline", { method, params }),
@@ -336,6 +345,7 @@ function MiniAppWindowView(props: {
       }),
     chat: {
       claim(params) {
+        normalChat.claim(params);
         const composer = params.composer && typeof params.composer === "object" ? (params.composer as Record<string, unknown>) : {};
         const welcome = params.welcome && typeof params.welcome === "object" ? (params.welcome as Record<string, unknown>) : {};
         const suggestions = Array.isArray(welcome.suggestions)
@@ -352,6 +362,7 @@ function MiniAppWindowView(props: {
         }));
       },
       async focusSession(sessionId) {
+        await normalChat.focusSession(sessionId);
         chatState.update(prev => ({ ...prev, sessionId, open: true }));
         if (!sessionId) return;
         const snapshot = await session.loadChatSnapshot(sessionId).catch(() => null);
@@ -360,15 +371,27 @@ function MiniAppWindowView(props: {
         }
       },
       release() {
+        normalChat.release();
         chatState.set(initialChatState());
       },
       clearSession() {
+        normalChat.clearSession();
         chatState.update(prev => ({ ...prev, sessionId: null, activeTurnId: null, activeRequestId: null, turns: [] }));
       },
       setDraft(text) {
+        normalChat.setDraft(text);
         chatState.update(prev => ({ ...prev, draft: text }));
       },
+      open: params => normalChat.open?.(params),
+      toggle: params => normalChat.toggle?.(params),
+      close: () => normalChat.close?.(),
+      sendMessage: params => {
+        if (!normalChat.sendMessage) return Promise.reject(new Error("chat.sendMessage is unavailable"));
+        return normalChat.sendMessage(params);
+      },
+      getHostMode: () => "standalone",
       complete(params) {
+        normalChat.complete(params);
         const ok = params.ok !== false;
         const err = typeof params.error === "string" ? params.error : undefined;
         chatState.update(prev => ({
