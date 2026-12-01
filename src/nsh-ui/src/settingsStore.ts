@@ -26,6 +26,7 @@ import {
 } from "./i18n";
 import { errorText, invokeSettingsMutation } from "./settingsMutations";
 import { setPromptSuggestionsEnabled } from "./promptSuggestionStore";
+import { TASK_MODEL_ROWS } from "./taskModelStore";
 import { currentDeviceScopeKey, isDeviceOnThisMachine } from "./shared/deviceScope";
 import { runStep } from "./state";
 import { superAgentUi } from "./productGates"; // wave23-E
@@ -1320,7 +1321,13 @@ function readNestedPath(rootDoc: unknown, segments: readonly string[]): unknown 
 }
 
 /** Deduplicates concurrent `loadSettingsValues` calls targeting the same device. */
-const settingsLoadInFlight = new Map<string, Promise<void>>();
+const settingsLoadInFlight = new Map<string, { done: Promise<void>; committed: Record<string, unknown> }>();
+
+function publishSavedFields(fields: Record<string, unknown>): void {
+  const read = settingsLoadInFlight.get(currentDeviceScopeKey());
+  if (read) Object.assign(read.committed, fields);
+  settingsValues.update(current => ({ ...current, ...fields }));
+}
 
 export function refreshLoadedSettingsValues(): Promise<void> {
   if (!settingsLoaded() && !settingsLoadInFlight.has(currentDeviceScopeKey())) return Promise.resolve();
@@ -1331,22 +1338,23 @@ export function loadSettingsValues(afterCommit = false): Promise<void> {
   const deviceKey = currentDeviceScopeKey();
   const existing = settingsLoadInFlight.get(deviceKey);
   if (existing) {
-    if (!afterCommit) return existing;
-    return existing.then(() => {
+    if (!afterCommit) return existing.done;
+    return existing.done.then(() => {
       if (currentDeviceScopeKey() === deviceKey) return loadSettingsValues();
     });
   }
 
-  const flight = runLoadSettingsValues(deviceKey).finally(() => {
-    if (settingsLoadInFlight.get(deviceKey) === flight) {
+  const committed = {};
+  const done = runLoadSettingsValues(deviceKey, committed).finally(() => {
+    if (settingsLoadInFlight.get(deviceKey)?.done === done) {
       settingsLoadInFlight.delete(deviceKey);
     }
   });
-  settingsLoadInFlight.set(deviceKey, flight);
-  return flight;
+  settingsLoadInFlight.set(deviceKey, { done, committed });
+  return done;
 }
 
-async function runLoadSettingsValues(deviceKey: string): Promise<void> {
+async function runLoadSettingsValues(deviceKey: string, committed: Record<string, unknown>): Promise<void> {
   // Collect all leaf paths and their top-level parent sections (`app`, `ai`,
   // `memories`, `editor`, `terminal`, `superagent`). Reading the 6 parent
   // documents once resolves all nested leaves on real hosts (instead of 63
@@ -1416,10 +1424,10 @@ async function runLoadSettingsValues(deviceKey: string): Promise<void> {
     // Drop stale results if the user switched device scope while this read was in flight.
     if (currentDeviceScopeKey() !== deviceKey) return;
     batch(() => {
-      settingsValues.set(entries);
+      settingsValues.set({ ...entries, ...committed });
       settingsValuesDevice.set(deviceKey);
     });
-    await loadSettingsDescriptor([...leafPaths], deviceKey);
+    await loadSettingsDescriptor([...leafPaths, ...TASK_MODEL_ROWS.map(task => `ai.task_models.${task.id}.kind`)], deviceKey);
     if (currentDeviceScopeKey() !== deviceKey) return;
     settingsLoaded.set(true);
   });
@@ -1445,6 +1453,12 @@ export const settingsDescriptor = signal<Record<string, SettingsFieldDescriptor>
 
 /** Per-device schema overrides so `SETTINGS_SECTIONS` is never mutated in place. */
 const deviceDescriptors = signal<Record<string, Record<string, SettingsFieldDescriptor>>>({});
+
+export function taskModelOffersInherit(task: string): boolean {
+  const kinds = deviceDescriptors()[currentDeviceScopeKey()]?.[`ai.task_models.${task}.kind`]?.enum;
+  // Earlier hosts support inheriting the active session for title generation only.
+  return kinds ? kinds.includes("inherit") : task === "session_title";
+}
 
 function descriptorForField(spec: FieldSpec): SettingsFieldDescriptor | undefined {
   const byDevice = deviceDescriptors()[currentDeviceScopeKey()];
@@ -1555,17 +1569,21 @@ export async function writeField(spec: FieldSpec, value: unknown): Promise<boole
     await runStep(async () => {
       try {
         if (spec.mutation) {
-          // The device applies its own rule and stores the section; the row shows what was asked.
-          await invokeSettingsMutation(spec.mutation.command, {
+          const section = await invokeSettingsMutation<Record<string, unknown>>(spec.mutation.command, {
             ...spec.mutation.request,
             [spec.mutation.requestKey]: value,
           }, route);
+          storedValue = section?.[spec.mutation.requestKey] ?? await getConfig(path, false, route);
         } else {
           await setConfig(path, storedValue, route);
         }
-        ok = true;
+        ok = !spec.mutation || storedValue === value;
         if (currentDeviceScopeKey() !== device) return;
-        settingsValues.update(values => ({ ...values, [path]: storedValue, ...(spec.linkedBooleanPath ? { [spec.linkedBooleanPath]: storedValue } : {}) }));
+        publishSavedFields({ [path]: storedValue, ...(spec.linkedBooleanPath ? { [spec.linkedBooleanPath]: storedValue } : {}) });
+        if (!ok) {
+          noticeFor(spec, tr("settings.notice.changeNotApplied"));
+          return;
+        }
         if (path === "app.ai_experience.enable_prompt_suggestion" && typeof value === "boolean") {
           setPromptSuggestionsEnabled(value);
         }
@@ -1637,19 +1655,27 @@ export async function loadGeneralControl(force = false): Promise<void> {
 }
 
 export async function setGeneralControl(option: GeneralControlOption, value: boolean): Promise<void> {
+  const device = currentDeviceScopeKey();
   generalControlSaving.set(option);
   try {
-    await invokeCommand("product_control_invoke", {
+    const result = await invokeCommand<{ effectiveValue?: unknown }>("product_control_invoke", {
       action: "configure",
       capabilityId: "setting.application.general",
       optionId: option,
       value,
     });
-    generalControlValues.update(current => (current ? { ...current, [option]: value } : current));
-    setSectionNotice("general", "");
-    flashFieldSaved(option);
+    if (currentDeviceScopeKey() !== device) return;
+    if (typeof result?.effectiveValue === "boolean" && !generalControlLoading) {
+      generalControlValues.update(current => (current ? { ...current, [option]: result.effectiveValue } : current));
+    } else {
+      await loadGeneralControl(true);
+    }
+    if (currentDeviceScopeKey() !== device) return;
+    const applied = generalControlValue(option) === value;
+    setSectionNotice("general", applied ? "" : tr("settings.notice.changeNotApplied"));
+    if (applied) flashFieldSaved(option);
   } catch (error) {
-    setSectionNotice("general", error instanceof Error ? error.message : String(error));
+    if (currentDeviceScopeKey() === device) setSectionNotice("general", errorText(error));
   } finally {
     generalControlSaving.set(null);
   }
@@ -1699,7 +1725,7 @@ async function reloadMemoryConfig(op: NonNullable<ReturnType<typeof memoryOperat
   const document = await getConfig("memories", false, op.route);
   if (!op.current()) return;
   const leaves = memoryConfigPaths.map(path => [path, readNestedPath(document, path.split(".").slice(1))]);
-  settingsValues.update(values => ({ ...values, ...Object.fromEntries(leaves) }));
+  publishSavedFields(Object.fromEntries(leaves));
 }
 
 /** The host persists both switches together and acknowledges their effective value. */
@@ -1714,11 +1740,14 @@ export async function setMemoryEnabled(value: boolean): Promise<void> {
     if (!op.current()) return;
     const effective = result?.effectiveValue;
     if (typeof effective === "boolean") {
-      settingsValues.update(values => ({ ...values, [MEMORY_ENABLE_PATHS[0]]: effective, [MEMORY_ENABLE_PATHS[1]]: effective }));
+      publishSavedFields({ [MEMORY_ENABLE_PATHS[0]]: effective, [MEMORY_ENABLE_PATHS[1]]: effective });
     } else {
       await reloadMemoryConfig(op);
     }
-    if (op.current()) flashFieldSaved("memory-enabled");
+    if (op.current()) {
+      if (memoryEnabledValue() === value) flashFieldSaved("memory-enabled");
+      else setSectionNotice("memory", tr("settings.notice.changeNotApplied"));
+    }
   } catch (error) {
     op.fail(error);
   } finally {

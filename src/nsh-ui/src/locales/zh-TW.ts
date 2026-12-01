@@ -1994,6 +1994,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
 
   // 設定：狀態提示
   "settings.notice.savedField": "已儲存「{{label}}」",
+  "settings.notice.changeNotApplied": "裝置未套用這項變更。",
   "settings.notice.needsNumber": "「{{label}}」必須輸入有效數字",
   "settings.notice.memoryWindowRefusal": "記憶擷取視窗不能大於保留天數，請先調大過期天數",
   "settings.notice.languageSaved": "介面語言已切換為 {{label}}",

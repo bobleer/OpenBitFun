@@ -134,6 +134,27 @@ impl Default for DecisionModelConfig {
 }
 
 impl GlobalConfig {
+    /// Values exposed by settings reads. The persisted representation omits
+    /// some concrete preferences when they equal their defaults. Optional
+    /// selections still stay absent until configured.
+    pub fn settings_value(&self) -> serde_json::Result<serde_json::Value> {
+        use serde_json::to_value;
+
+        let mut value = to_value(self)?;
+        let flow_chat = &mut value["app"]["flow_chat"];
+        flow_chat["show_permission_mode_control"] =
+            self.app.flow_chat.show_permission_mode_control.into();
+        flow_chat["send_during_turn"] = to_value(self.app.flow_chat.send_during_turn)?;
+        let ai = &mut value["ai"];
+        ai["enable_context_compression_prefetch"] =
+            self.ai.enable_context_compression_prefetch.into();
+        ai["enable_edit_constraint_guard"] = self.ai.enable_edit_constraint_guard.into();
+        ai["task_models"]["session_title"] = to_value(&self.ai.task_models.session_title)?;
+        ai["task_models"]["git_commit"] = to_value(&self.ai.task_models.git_commit)?;
+        value["tool_permissions"]["approval"] = to_value(&self.tool_permissions.approval)?;
+        Ok(value)
+    }
+
     pub fn has_configured_plugins(&self) -> bool {
         self.plugin
             .iter()

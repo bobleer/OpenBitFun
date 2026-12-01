@@ -5,7 +5,7 @@
 //! [`ConfigService`]. Keeping their read/write behavior here lets Desktop,
 //! CLI, and other headless product hosts execute the same catalog handlers.
 
-use crate::service::config::types::{GlobalConfig, MemoriesConfig};
+use crate::service::config::types::MemoriesConfig;
 use crate::service::config::ConfigService;
 use openbitfun_product_domains::product_control::{
     catalog as product_control_catalog, inspect_contract, validate_option_value, ProductCapability,
@@ -582,9 +582,8 @@ pub async fn apply_legacy_config_mutation_with_snapshot(
             .await
             .map_err(|error| error.to_string())?
     };
-    // Some fields omit their default (or `None`) when serialized so legacy
-    // files stay unchanged, so a write that restores it leaves no leaf to read
-    // back. Report that as null, matching an optional read of the path. Only a
+    // Clearing an optional field leaves no leaf to read back. Report that
+    // as null, matching an optional read of the path. Only a
     // write that changed the config qualifies: serde drops unknown fields
     // without changing anything, and those writes must keep failing loudly.
     let effective_value = match config_service.get_config(Some(path)).await {
@@ -609,18 +608,10 @@ pub async fn read_config_backed_option(
     option: &ProductCapabilityOption,
 ) -> Result<Option<Value>, String> {
     let value = match &option.handler {
-        ProductCapabilityOptionHandler::Config { path } => {
-            match config_service.get_config(Some(path)).await {
-                Ok(value) => value,
-                // The default send policy is intentionally absent in persisted configs.
-                Err(crate::util::errors::OpenBitFunError::NotFound(_))
-                    if path == "app.flow_chat.send_during_turn" =>
-                {
-                    json!(crate::service::config::ChatInputSendDuringTurn::default())
-                }
-                Err(error) => return Err(error.to_string()),
-            }
-        }
+        ProductCapabilityOptionHandler::Config { path } => config_service
+            .get_config(Some(path))
+            .await
+            .map_err(|error| error.to_string())?,
         ProductCapabilityOptionHandler::MergeConfig { path, fields } => {
             let current: Value = config_service
                 .get_config(Some(path))
@@ -648,13 +639,10 @@ pub async fn read_config_backed_option(
             .get_config(Some("app.language"))
             .await
             .map_err(|error| error.to_string())?,
-        ProductCapabilityOptionHandler::FlowChatPermissionModeControl => {
-            let config: GlobalConfig = config_service
-                .get_config(None)
-                .await
-                .map_err(|error| error.to_string())?;
-            Value::Bool(config.app.flow_chat.show_permission_mode_control)
-        }
+        ProductCapabilityOptionHandler::FlowChatPermissionModeControl => config_service
+            .get_config(Some("app.flow_chat.show_permission_mode_control"))
+            .await
+            .map_err(|error| error.to_string())?,
         ProductCapabilityOptionHandler::Provider { .. } => return Ok(None),
     };
     Ok(Some(value))
@@ -829,7 +817,7 @@ mod tests {
             .await
             .expect("writing the omitted default must not fail its read-back");
         assert!(queued.changed);
-        assert_eq!(queued.effective_value, Value::Null);
+        assert_eq!(queued.effective_value, json!("queue"));
         let config: GlobalConfig = service.get_config(None).await.unwrap();
         assert_eq!(
             serde_json::to_value(config.app.flow_chat.send_during_turn).unwrap(),
@@ -1137,6 +1125,51 @@ mod tests {
                 "{} unexpectedly requires a host",
                 option.id
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn every_config_backed_switch_reads_back_both_states_on_its_settings_paths() {
+        let (service, _dir) = test_service("switch-readback").await;
+        for capability in &catalog().unwrap().capabilities {
+            for option in &capability.options {
+                let Some(path) = config_handler_path(option) else {
+                    continue;
+                };
+                if !matches!(
+                    option.value_schema.value_type,
+                    ProductControlValueType::Boolean
+                ) {
+                    continue;
+                }
+                let initial = read_config_backed_option(&service, option)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let initial = initial.as_bool().expect("default switch state");
+                for enabled in [!initial, initial] {
+                    let value = Value::Bool(enabled);
+                    let applied = configure_config_backed_option(&service, option, &value)
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(applied.effective_value, value, "{path}");
+                    let section: Value = service.get_config(Some(path)).await.unwrap();
+                    if let ProductCapabilityOptionHandler::MergeConfig { fields, .. } =
+                        &option.handler
+                    {
+                        for field in fields {
+                            assert_eq!(
+                                read_nested_value(&section, field),
+                                Some(&value),
+                                "{path}.{field}"
+                            );
+                        }
+                    } else {
+                        assert_eq!(section, value, "{path}");
+                    }
+                }
+            }
         }
     }
 

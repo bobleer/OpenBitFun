@@ -295,23 +295,11 @@ pub async fn get_settings_schema(
 /// control, read and projected by the backend in one call.
 // @backend-command
 pub async fn get_permission_settings(state: State<'_, AppState>) -> Result<Value, String> {
-    let config = &state.config_service;
-    let read = |path: &'static str| async move {
-        config
-            .get_config::<Value>(Some(path))
-            .await
-            .unwrap_or(Value::Null)
-    };
-    let permissions = read(PERMISSIONS_PATH).await;
-    let models = read(MODELS_PATH).await;
-    let default_models = read("ai.default_models").await;
-    let show_mode_control = read("app.flow_chat.show_permission_mode_control").await;
-    settings_mutations::permission_page_view(
-        &permissions,
-        &models,
-        &default_models,
-        &show_mode_control,
-    )
+    state
+        .config_service
+        .permission_settings()
+        .await
+        .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]

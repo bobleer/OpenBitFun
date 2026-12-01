@@ -48,7 +48,9 @@ impl ConfigLocalSettings {
     /// `apply` is the host's typed mutation; `None` writes through the config
     /// service (`set_config`, which validates and persists).
     pub fn new(config: Arc<ConfigService>, apply: Option<ApplyFn>) -> Self {
-        let defaults = serde_json::to_value(GlobalConfig::default()).unwrap_or(Value::Null);
+        let defaults = GlobalConfig::default()
+            .settings_value()
+            .unwrap_or(Value::Null);
         Self {
             config,
             apply,
@@ -192,10 +194,12 @@ mod tests {
         assert!(local.enabled().await, "sync is on by default");
         for setting in SYNCED_SETTINGS {
             // Every key is a real path: reading it never fails.
-            local
-                .read(setting.key)
-                .await
-                .unwrap_or_else(|error| panic!("{}: {error:#}", setting.key));
+            assert_eq!(
+                local.read(setting.key).await.unwrap(),
+                local.default_value(setting.key).await,
+                "{}",
+                setting.key
+            );
         }
         // A fresh config's values are the defaults the first sync compares.
         assert_eq!(

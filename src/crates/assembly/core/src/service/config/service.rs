@@ -183,15 +183,20 @@ impl ConfigService {
     where
         T: serde::de::DeserializeOwned,
     {
-        let manager = self.manager.read().await;
+        self.manager.read().await.get(path.unwrap_or_default())
+    }
 
-        if let Some(path) = path {
-            manager.get(path)
-        } else {
-            let config = manager.get_config();
-            serde_json::from_value(serde_json::to_value(config)?)
-                .map_err(|e| OpenBitFunError::config(format!("Failed to serialize config: {}", e)))
-        }
+    /// Project the permissions page from one committed device configuration.
+    pub async fn permission_settings(&self) -> OpenBitFunResult<serde_json::Value> {
+        let manager = self.manager.read().await;
+        let config = manager.get_config();
+        super::settings_mutations::permission_page_view(
+            &serde_json::to_value(&config.tool_permissions)?,
+            &serde_json::to_value(&config.ai.models)?,
+            &serde_json::to_value(&config.ai.default_models)?,
+            &config.app.flow_chat.show_permission_mode_control.into(),
+        )
+        .map_err(OpenBitFunError::config)
     }
 
     pub async fn model_pool_store(&self) -> super::model_pool_store::ModelPoolStore<'_> {
@@ -1203,6 +1208,79 @@ mod tests {
             .subagents
             .builtin
             .contains_key("ResearchSpecialist"));
+    }
+
+    #[tokio::test]
+    async fn settings_read_back_after_restoring_omitted_defaults() {
+        use serde_json::{json, Value};
+
+        let (service, _dir) = test_service("settings-readback").await;
+        let cases = [
+            (
+                "app.flow_chat.show_permission_mode_control",
+                json!(false),
+                json!(true),
+            ),
+            (
+                "app.flow_chat.send_during_turn",
+                json!("immediate"),
+                json!("queue"),
+            ),
+            (
+                "ai.enable_context_compression_prefetch",
+                json!(false),
+                json!(true),
+            ),
+            ("ai.enable_edit_constraint_guard", json!(true), json!(false)),
+            (
+                "ai.task_models.session_title",
+                json!({"kind":"inherit"}),
+                json!({"kind":"fixed","model_id":"fast"}),
+            ),
+            (
+                "ai.task_models.git_commit",
+                json!({"kind":"fixed","model_id":"primary"}),
+                json!({"kind":"fixed","model_id":"fast"}),
+            ),
+            (
+                "tool_permissions.approval.timeout_ms",
+                json!(15000),
+                json!(30000),
+            ),
+        ];
+        for (path, changed, default) in &cases {
+            for value in [changed, default] {
+                assert!(
+                    service.set_config_if_changed(path, value).await.unwrap(),
+                    "{path}"
+                );
+                assert_eq!(
+                    &service.get_config::<Value>(Some(path)).await.unwrap(),
+                    value,
+                    "{path}"
+                );
+                assert!(
+                    !service.set_config_if_changed(path, value).await.unwrap(),
+                    "{path}"
+                );
+            }
+        }
+
+        service.reload().await.unwrap();
+        let root: Value = service.get_config(None).await.unwrap();
+        assert_eq!(
+            service.permission_settings().await.unwrap()["showPermissionModeControl"],
+            true
+        );
+        for (path, _, default) in cases {
+            assert_eq!(
+                service.get_config::<Value>(Some(path)).await.unwrap(),
+                default,
+                "{path}"
+            );
+            let pointer = format!("/{}", path.replace('.', "/"));
+            assert_eq!(root.pointer(&pointer), Some(&default), "{path}");
+        }
     }
 
     #[tokio::test]

@@ -1997,6 +1997,7 @@ export const enUSMessages = {
 
   // Settings: Store Notices
   "settings.notice.savedField": "Saved {{label}}",
+  "settings.notice.changeNotApplied": "The device did not apply this change.",
   "settings.notice.needsNumber": "{{label}} needs a number",
   "settings.notice.memoryWindowRefusal": "The extraction window cannot be longer than the retention window: raise the retention first",
   "settings.notice.languageSaved": "Language updated to {{label}}",

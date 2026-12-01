@@ -371,7 +371,6 @@ import {
   decisionModel,
   discardRuleDraft,
   ensurePermissions,
-  loadDecisionModel,
   loadPermissions,
   movePermissionRule,
   patchPermissionRule,
@@ -473,6 +472,7 @@ import {
   settingsValues,
   settingsValuesCurrent,
   supportsExecutionCapability,
+  taskModelOffersInherit,
   writeAppLanguage,
   writeField,
   type AgentModelTarget,
@@ -2517,6 +2517,7 @@ function settingsNoticeTone(notice: string): "danger" | "warning" | "success" | 
     return "success";
   }
   if (
+    notice === tr("settings.notice.changeNotApplied") ||
     notice === tr("settings.notice.memoryWindowRefusal") ||
     notice === tr("settings.appearance.fontSaveFailed") ||
     notice === tr("settings.notice.hostUpdateRequired") ||
@@ -2732,7 +2733,6 @@ function settingsRowLabelLineHeight(): number {
 function PermissionsSection() {
   useDeviceScopedLoad("permissions", ensurePermissions, () => {
     void loadPermissions();
-    void loadDecisionModel();
   });
   const rulesModalOpen = usePresenceFlag(() => ruleDraft() !== null);
   const modeLabel = (mode: PermissionMode): string => tr(PERMISSION_MODE_META[mode].labelKey);
@@ -4937,12 +4937,15 @@ function TaskModelsSection() {
     return choice.kind === "inherit" ? "inherit" : choice.modelId;
   };
   const optionsFor = (task: string) => {
-    const rows: Array<{ value: string; label: string; description?: string; accessibilityLabel: string }> = [
-      {
+    const current = valueOf(task);
+    const canInherit = taskModelOffersInherit(task);
+    const rows: Array<{ value: string; label: string; disabled?: boolean; accessibilityLabel: string }> = [
+      ...(canInherit || current === "inherit" ? [{
         value: "inherit",
         label: tr("settings.taskModels.inheritsSession"),
+        disabled: !canInherit,
         accessibilityLabel: `task-model-inherit-${task}`,
-      },
+      }] : []),
       { value: "primary", label: tr("settings.field.primaryRole"), accessibilityLabel: `task-model-choice-${task}-primary` },
       { value: "fast", label: tr("settings.field.fastRole"), accessibilityLabel: `task-model-choice-${task}-fast` },
       ...selectableChatModels().map(model => ({
@@ -4951,11 +4954,11 @@ function TaskModelsSection() {
         accessibilityLabel: `task-model-choice-${task}-${model.id}`,
       })),
     ];
-    const current = valueOf(task);
     if (current && !rows.some(row => row.value === current)) {
       rows.push({
         value: current,
         label: tr("settings.field.notConfiguredSuffix", { name: current }),
+        disabled: true,
         accessibilityLabel: `task-model-choice-${task}-${current}`,
       });
     }

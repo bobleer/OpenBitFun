@@ -1155,6 +1155,8 @@ function buildVirtualFs(
 // host, as generated from the product-control catalog and `GlobalConfig`'s
 // defaults for the paths the settings page draws.
 const SETTINGS_DESCRIPTOR: Record<string, Record<string, unknown>> = {
+  "ai.task_models.session_title.kind": { constrained: true, default: "fixed", type: "string", enum: ["fixed", "inherit"] },
+  "ai.task_models.git_commit.kind": { constrained: true, default: "fixed", type: "string", enum: ["fixed"] },
   "ai.browser_control_auto_connect_on_startup": {"constrained": true, "default": false, "type": "boolean"},
   "ai.browser_control_preferred_browser": {"constrained": false, "default": ""},
   "ai.computer_use_enabled": {"constrained": true, "default": true, "type": "boolean"},
@@ -1930,7 +1932,7 @@ export function createBackend(options: BackendOptions = {}): Backend {
         return {
           ...view,
           approvalModels,
-          showPermissionModeControl: readLive("app.flow_chat.show_permission_mode_control") === true,
+          showPermissionModeControl: readLive("app.flow_chat.show_permission_mode_control") !== false,
         };
       }
       case "get_settings_schema": {

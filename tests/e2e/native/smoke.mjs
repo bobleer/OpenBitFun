@@ -603,6 +603,18 @@ async function main() {
       return `${Object.keys(config).length} top-level keys: ${Object.keys(config).slice(0, 6).join(', ')}`;
     });
 
+    await step('permissions page reads back both composer switch states', async () => {
+      const path = 'app.flow_chat.show_permission_mode_control';
+      const initial = await session.call('get_permission_settings');
+      assert(initial.showPermissionModeControl === true, 'the composer switch starts visible in a fresh profile');
+      for (const value of [false, true]) {
+        await session.call('set_config', { request: { path, value } });
+        const view = await session.call('get_permission_settings');
+        assert(view.showPermissionModeControl === value, `permissions page shows the saved switch state ${value}`);
+        assert(await session.call('get_config', { request: { path } }) === value, 'config and permissions page agree');
+      }
+    });
+
     let opened;
     await step('call open_workspace (temporary local folder)', async () => {
       opened = await session.call('open_workspace', { request: { createLocal: true, path: dirs.workspace } });
