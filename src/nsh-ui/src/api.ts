@@ -643,10 +643,11 @@ export interface TerminalHistory {
 }
 
 /** Replays what a shell already printed, so a reattached view starts in context. */
-export const getTerminalHistory = (sessionId: string, afterOffset?: number) =>
+export const getTerminalHistory = (sessionId: string, afterOffset?: number, route?: InvokeCommandOptions) =>
   invokeRawCommand<TerminalHistory>(
     "terminal_get_history",
     afterOffset !== undefined ? { sessionId, afterOffset } : { sessionId },
+    route,
   );
 
 /** A model the host has configured, as the catalog reports it. */
