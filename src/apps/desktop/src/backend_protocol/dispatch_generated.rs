@@ -502,6 +502,7 @@ pub const NATIVE_COMMANDS: &[(&str, NativeCommandSupport)] = &[
     ("predownload_acp_client_adapter", NativeCommandSupport::Native),
     ("preview_commit_message", NativeCommandSupport::Native),
     ("preview_cron_occurrences", NativeCommandSupport::Native),
+    ("preview_document", NativeCommandSupport::Native),
     ("probe_acp_client_requirements", NativeCommandSupport::Native),
     ("probe_magpie_gateway", NativeCommandSupport::Native),
     ("product_control_invoke", NativeCommandSupport::Native),
@@ -604,6 +605,7 @@ pub const NATIVE_COMMANDS: &[(&str, NativeCommandSupport)] = &[
     ("save_acp_json_config", NativeCommandSupport::Native),
     ("save_cloud_speech_config", NativeCommandSupport::Native),
     ("save_decision_model_credential", NativeCommandSupport::Native),
+    ("save_file_to_downloads", NativeCommandSupport::Native),
     ("save_git_repo_history", NativeCommandSupport::Native),
     ("save_mcp_json_config", NativeCommandSupport::Native),
     ("save_merged_diff_content", NativeCommandSupport::Native),
@@ -1262,6 +1264,7 @@ pub(super) fn dispatch<'a>(
         "predownload_acp_client_adapter" => command_predownload_acp_client_adapter(host, args),
         "preview_commit_message" => command_preview_commit_message(host, args),
         "preview_cron_occurrences" => command_preview_cron_occurrences(host, args),
+        "preview_document" => command_preview_document(host, args),
         "probe_acp_client_requirements" => command_probe_acp_client_requirements(host, args),
         "probe_magpie_gateway" => command_probe_magpie_gateway(host, args),
         "product_control_invoke" => command_product_control_invoke(host, args),
@@ -1364,6 +1367,7 @@ pub(super) fn dispatch<'a>(
         "save_acp_json_config" => command_save_acp_json_config(host, args),
         "save_cloud_speech_config" => command_save_cloud_speech_config(host, args),
         "save_decision_model_credential" => command_save_decision_model_credential(host, args),
+        "save_file_to_downloads" => command_save_file_to_downloads(host, args),
         "save_git_repo_history" => command_save_git_repo_history(host, args),
         "save_mcp_json_config" => command_save_mcp_json_config(host, args),
         "save_merged_diff_content" => command_save_merged_diff_content(host, args),
@@ -6412,6 +6416,17 @@ fn command_preview_cron_occurrences(host: &Arc<NativeHost>, args: Value) -> Disp
 }
 
 #[inline(never)]
+fn command_preview_document(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::api::document_preview_api::preview_document(
+            host.command_state("preview_document")?,
+            arg(&args, "request", "preview_document")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
 fn command_probe_acp_client_requirements(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
     Box::pin(async move {
         let result = crate::probe_acp_client_requirements(
@@ -7485,6 +7500,18 @@ fn command_save_decision_model_credential(host: &Arc<NativeHost>, args: Value) -
         let result = crate::save_decision_model_credential(
             host.command_state("save_decision_model_credential")?,
             arg(&args, "request", "save_decision_model_credential")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
+fn command_save_file_to_downloads(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::api::downloads_api::save_file_to_downloads(
+            HostHandle::new(Arc::clone(host)),
+            host.command_state("save_file_to_downloads")?,
+            arg(&args, "request", "save_file_to_downloads")?,
         ).await;
         CommandResponse(result).finish()
     })

@@ -443,31 +443,31 @@ pub async fn remote_rename(
 
 /// Bytes read or written per transfer step. Matches the chunk the remote file
 /// service uses, so one progress step is one protocol round trip.
-const TRANSFER_CHUNK_BYTES: usize = 256 * 1024;
+pub(crate) const TRANSFER_CHUNK_BYTES: usize = 256 * 1024;
 
 /// Progress events are throttled to one per interval, plus the terminal event.
 const TRANSFER_PROGRESS_INTERVAL_MS: u128 = 100;
 
 /// Cancellation and cooperative abort share one message so a user-initiated
 /// stop is recognizable on every transfer path.
-const TRANSFER_CANCELLED: &str = "Transfer cancelled";
+pub(crate) const TRANSFER_CANCELLED: &str = "Transfer cancelled";
 
 /// Cancellation registry shared with the `cancel_transfer` command.
-type TransferRegistry = Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>;
+pub(crate) type TransferRegistry = Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>;
 
 /// One in-flight transfer's cancellation slot.
 ///
 /// The entry is removed on every exit path — including `?` early returns and
 /// panics — so a failed or rejected transfer cannot leave a stale flag behind
 /// that would abort a later transfer reusing the same id.
-struct ActiveTransfer {
+pub(crate) struct ActiveTransfer {
     registry: TransferRegistry,
     transfer_id: String,
     cancel_flag: Arc<AtomicBool>,
 }
 
 impl ActiveTransfer {
-    fn register(registry: &TransferRegistry, transfer_id: &str) -> Result<Self, String> {
+    pub(crate) fn register(registry: &TransferRegistry, transfer_id: &str) -> Result<Self, String> {
         let cancel_flag = Arc::new(AtomicBool::new(false));
         registry
             .lock()
@@ -480,7 +480,7 @@ impl ActiveTransfer {
         })
     }
 
-    fn is_cancelled(&self) -> bool {
+    pub(crate) fn is_cancelled(&self) -> bool {
         self.cancel_flag.load(Ordering::Relaxed)
     }
 }
@@ -517,7 +517,7 @@ fn emit_transfer_progress(
     let _ = app_handle.emit(event, payload);
 }
 
-fn emit_download_progress(
+pub(crate) fn emit_download_progress(
     app_handle: &HostHandle,
     transfer_id: &str,
     downloaded: u64,
@@ -542,8 +542,8 @@ fn emit_download_progress(
 ///
 /// Bytes land in a private temporary file beside the destination and replace it
 /// only after the transfer completed, so a cancelled or failed download never
-/// truncates an existing local file. This mirrors the controller-local peer
-/// sink in [`crate::api::local_file_download`].
+/// truncates an existing local file. The explorer's "Download"
+/// ([`crate::api::downloads_api`]) stages the same way.
 struct LocalDownloadStaging {
     file: tokio::fs::File,
     temp_path: tempfile::TempPath,
@@ -668,7 +668,7 @@ async fn download_remote_file_to_local(
 
 /// Remote file size used only to keep the reported percentage sane; the actual
 /// byte count always comes from the stream.
-async fn remote_declared_size(
+pub(crate) async fn remote_declared_size(
     remote_fs: &openbitfun_core::service::remote_ssh::RemoteFileService,
     connection_id: &str,
     remote_path: &str,

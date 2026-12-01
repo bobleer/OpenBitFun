@@ -70,6 +70,14 @@ Browse and edit code right beside your chat, review or roll back AI changes by f
   - Reveal any local file or folder directly in Finder or your OS file manager
   - 说明：仅对本机桌面项目启用；当浏览远程服务器或对端设备项目时，按钮会明确置灰说明原因，绝不会误打开本机同名路径。
   - Why & how: Available for local Desktop projects; disabled with a clear explanation on SSH or Peer workspaces so remote paths never leak into local file managers.
+- **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 从文件树右键把工作区文件直接下载到本设备的下载文件夹
+  - Download a workspace file from the file tree straight into this device's Downloads folder
+  - 说明：桌面端由后端直接复制本机或 SSH 工作区文件，不经界面内存；浏览器走浏览器下载，手机端交给系统分享面板；驱动对端设备时先从对端读取再保存到本机。
+  - Why & how: On Desktop the backend copies local or SSH workspace files without passing bytes through the UI; browsers use their own download, phones hand the file to the share sheet, and peer-device files are read from the peer before being saved locally.
+- **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 在文件管理中直接预览 Word、PowerPoint、Excel 等办公文档
+  - Preview Word, PowerPoint, Excel and other office documents right in Files
+  - 说明：文档在工作区所在设备上转换为可读内容（标题、列表、表格、每页幻灯片与每个工作表），本机、SSH 和对端设备的工作区都可预览；PDF 仍使用页面阅读器。
+  - Why & how: Documents are converted on the device that owns the workspace into readable content (headings, lists, tables, each slide and sheet), so local, SSH and peer-device workspaces all preview; PDFs keep their page viewer.
 
 ## 怎么用 / How to use it
 

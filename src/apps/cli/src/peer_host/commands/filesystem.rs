@@ -320,6 +320,20 @@ async fn read_file_content_with(
         .map(Value::String)
 }
 
+/// A readable Markdown preview of an Office (or other) document in a workspace.
+pub(crate) async fn preview_document(state: &PeerHostState, args: &Value) -> Result<Value, String> {
+    let request = request_value(args);
+    let path = get_string(request, "path")?;
+    let hint = directory_connection(&state.workspace_service, request, &path).await?;
+    let bytes =
+        path_operations::read_bytes(&state.filesystem_service, &path, hint.as_deref()).await?;
+    let preview = openbitfun_core::service::filesystem::document_preview::render_document_preview(
+        bytes, &path,
+    )
+    .await?;
+    serde_json::to_value(preview).map_err(|error| error.to_string())
+}
+
 pub(crate) async fn write_file_content(
     state: &PeerHostState,
     args: &Value,

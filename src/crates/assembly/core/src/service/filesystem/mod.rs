@@ -2,6 +2,8 @@
 //!
 //! Integrates file operations, file tree building, search, and related functionality.
 
+#[cfg(all(feature = "agent-runtime", feature = "document-read"))]
+pub mod document_preview;
 pub mod factory;
 #[cfg(feature = "remote-connect")]
 pub mod html_preview;

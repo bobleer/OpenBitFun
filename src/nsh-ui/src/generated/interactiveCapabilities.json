@@ -1,5 +1,5 @@
 {
-  "digest": "ed850072c618548612db3ab25d8de48b783b0813a85a3ad540ba2b3eacbe1cf0",
+  "digest": "51736a698b1be7493fda575001f83ce5cf8e9290e91813b4f90f3b786196c6b2",
   "capabilities": [
     {
       "id": "feature.home-search",
@@ -735,6 +735,10 @@
         "Let the agent inspect and analyze UI screenshots, error captures, diagrams, and workspace images",
         "在 Finder 或系统资源管理器中一键定位当前本机文件或文件夹",
         "Reveal any local file or folder directly in Finder or your OS file manager",
+        "从文件树右键把工作区文件直接下载到本设备的下载文件夹",
+        "Download a workspace file from the file tree straight into this device's Downloads folder",
+        "在文件管理中直接预览 Word、PowerPoint、Excel 等办公文档",
+        "Preview Word, PowerPoint, Excel and other office documents right in Files",
         "打开当前项目的文件面板",
         "帮我看看这轮会话一共改了哪些文件，把核心逻辑的 Diff 总结一下",
         "对照这张报错截图排查对应的前端组件样式问题",
@@ -832,6 +836,16 @@
           "id": "reveal-in-system",
           "titleZh": "在 Finder 或系统资源管理器中一键定位当前本机文件或文件夹",
           "titleEn": "Reveal any local file or folder directly in Finder or your OS file manager"
+        },
+        {
+          "id": "download-to-device",
+          "titleZh": "从文件树右键把工作区文件直接下载到本设备的下载文件夹",
+          "titleEn": "Download a workspace file from the file tree straight into this device's Downloads folder"
+        },
+        {
+          "id": "office-document-preview",
+          "titleZh": "在文件管理中直接预览 Word、PowerPoint、Excel 等办公文档",
+          "titleEn": "Preview Word, PowerPoint, Excel and other office documents right in Files"
         }
       ]
     },

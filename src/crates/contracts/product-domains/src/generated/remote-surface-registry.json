@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "digest": "fnv1a64:b59e2631b413161b",
+  "digest": "fnv1a64:ce7c0afe9fc53f94",
   "capabilities": {
     "ids": [
       "model_routing_v1",
@@ -5952,6 +5952,17 @@
       }
     },
     {
+      "id": "preview_document",
+      "surface": "tauri_command",
+      "remoteWorkspace": "RemoteRouted",
+      "peer": {
+        "kind": "proxied"
+      },
+      "cliPeer": {
+        "kind": "handled"
+      }
+    },
+    {
       "id": "probe_acp_client_requirements",
       "surface": "tauri_command",
       "remoteWorkspace": "LegacyUnaudited",
@@ -7130,6 +7141,18 @@
       },
       "cliPeer": {
         "kind": "handled"
+      }
+    },
+    {
+      "id": "save_file_to_downloads",
+      "surface": "tauri_command",
+      "remoteWorkspace": "RemoteRouted",
+      "peer": {
+        "kind": "controller_local"
+      },
+      "cliPeer": {
+        "kind": "unsupported",
+        "reason": "the controller keeps this command; peer hosts refuse it before dispatch"
       }
     },
     {
@@ -12362,6 +12385,14 @@
       }
     },
     {
+      "id": "preview_document",
+      "route": {
+        "kind": "by_owner",
+        "entity": "workspace",
+        "path": "request.workspaceId"
+      }
+    },
+    {
       "id": "probe_acp_client_requirements",
       "route": {
         "kind": "by_target"
@@ -13043,6 +13074,12 @@
       "id": "save_decision_model_credential",
       "route": {
         "kind": "by_target"
+      }
+    },
+    {
+      "id": "save_file_to_downloads",
+      "route": {
+        "kind": "entry_local"
       }
     },
     {

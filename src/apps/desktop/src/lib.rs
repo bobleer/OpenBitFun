@@ -1250,6 +1250,8 @@ backend_commands![
     api::ssh_api::remote_create_dir,
     api::ssh_api::remote_remove,
     api::ssh_api::remote_rename,
+    api::downloads_api::save_file_to_downloads,
+    api::document_preview_api::preview_document,
     api::ssh_api::remote_download_to_local_path,
     api::ssh_api::remote_upload_from_local_path,
     api::ssh_api::cancel_transfer,

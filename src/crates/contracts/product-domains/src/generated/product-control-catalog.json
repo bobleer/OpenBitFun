@@ -4,7 +4,7 @@
   "title": "OpenBitFun Playbook",
   "origin": "https://playbook.openbitfun.com",
   "source": "src/shared/interactive-capabilities/catalog.json",
-  "digest": "ed850072c618548612db3ab25d8de48b783b0813a85a3ad540ba2b3eacbe1cf0",
+  "digest": "51736a698b1be7493fda575001f83ce5cf8e9290e91813b4f90f3b786196c6b2",
   "ownerDigest": "9f05cf1003feb5292bffb31dba5a28f4f7eaefa6cadb0b1b57d7659f872a05dd",
   "searchAcceptance": [
     {
@@ -178,11 +178,11 @@
     "features": 24,
     "settings": 24,
     "userFacing": 48,
-    "documentedItems": 364,
+    "documentedItems": 366,
     "controlCoverage": {
       "direct": 139,
       "delegated": 67,
-      "interactive": 158,
+      "interactive": 160,
       "unsupported": 0
     }
   },
@@ -3417,7 +3417,9 @@
         "search-index-management",
         "attachments",
         "image-analysis",
-        "reveal-in-system"
+        "reveal-in-system",
+        "download-to-device",
+        "office-document-preview"
       ],
       "kind": "query",
       "risk": "read",
@@ -4058,6 +4060,98 @@
       "capabilityId": "feature.files-editor",
       "itemIds": [
         "reveal-in-system"
+      ],
+      "kind": "open",
+      "risk": "ui",
+      "executionHost": "presentationSurface",
+      "availability": {
+        "desktop": {
+          "available": true
+        },
+        "cli": {
+          "available": false,
+          "reason": "This delivery profile has no live presentation surface"
+        },
+        "peer": {
+          "available": true,
+          "requiredCapabilities": [
+            "product_control_v1",
+            "product_control_presentation_v1"
+          ]
+        },
+        "remoteControl": {
+          "available": true
+        },
+        "detachedDispatch": {
+          "available": false,
+          "reason": "This delivery profile has no live presentation surface"
+        }
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "openReason": "visualSelection",
+      "presentationTarget": {
+        "kind": "action",
+        "actionId": "surface.files.open"
+      }
+    },
+    {
+      "id": "feature.files-editor:open:download-to-device",
+      "capabilityId": "feature.files-editor",
+      "itemIds": [
+        "download-to-device"
+      ],
+      "kind": "open",
+      "risk": "ui",
+      "executionHost": "presentationSurface",
+      "availability": {
+        "desktop": {
+          "available": true
+        },
+        "cli": {
+          "available": false,
+          "reason": "This delivery profile has no live presentation surface"
+        },
+        "peer": {
+          "available": true,
+          "requiredCapabilities": [
+            "product_control_v1",
+            "product_control_presentation_v1"
+          ]
+        },
+        "remoteControl": {
+          "available": true
+        },
+        "detachedDispatch": {
+          "available": false,
+          "reason": "This delivery profile has no live presentation surface"
+        }
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "openReason": "visualSelection",
+      "presentationTarget": {
+        "kind": "action",
+        "actionId": "surface.files.open"
+      }
+    },
+    {
+      "id": "feature.files-editor:open:office-document-preview",
+      "capabilityId": "feature.files-editor",
+      "itemIds": [
+        "office-document-preview"
       ],
       "kind": "open",
       "risk": "ui",
@@ -29552,6 +29646,28 @@
             "reasonZh": "这是控制器本机的界面动作，且远程工作区路径不能回退到本机打开；智能体会打开文件入口，不会把目标机路径静默交给控制器系统。",
             "reasonEn": "This is a controller-local UI action, and remote-workspace paths must never fall back to the local file manager; the Agent opens the file surface without silently reusing a target-host path locally."
           }
+        },
+        {
+          "id": "download-to-device",
+          "titleZh": "从文件树右键把工作区文件直接下载到本设备的下载文件夹",
+          "titleEn": "Download a workspace file from the file tree straight into this device's Downloads folder",
+          "control": {
+            "kind": "open",
+            "reasonCode": "visualSelection",
+            "reasonZh": "下载目标是显示界面的这台设备的下载文件夹，属于控制器本机的界面动作；智能体会打开文件入口，不会替用户把文件写入控制器本机。",
+            "reasonEn": "The destination is the Downloads folder of the device showing the UI, a controller-local UI action; the Agent opens the file surface instead of writing files onto the controller on the user's behalf."
+          }
+        },
+        {
+          "id": "office-document-preview",
+          "titleZh": "在文件管理中直接预览 Word、PowerPoint、Excel 等办公文档",
+          "titleEn": "Preview Word, PowerPoint, Excel and other office documents right in Files",
+          "control": {
+            "kind": "open",
+            "reasonCode": "visualSelection",
+            "reasonZh": "预览是文件界面的显示动作；智能体读取文档内容应使用文件读取工具，而不是驱动预览界面。",
+            "reasonEn": "Previewing is a display action of the Files surface; the Agent reads document content with its file Read tool rather than driving the preview."
+          }
         }
       ],
       "stepsZh": [
@@ -29770,6 +29886,10 @@
         "Let the agent inspect and analyze UI screenshots, error captures, diagrams, and workspace images",
         "在 Finder 或系统资源管理器中一键定位当前本机文件或文件夹",
         "Reveal any local file or folder directly in Finder or your OS file manager",
+        "从文件树右键把工作区文件直接下载到本设备的下载文件夹",
+        "Download a workspace file from the file tree straight into this device's Downloads folder",
+        "在文件管理中直接预览 Word、PowerPoint、Excel 等办公文档",
+        "Preview Word, PowerPoint, Excel and other office documents right in Files",
         "打开当前项目的文件面板",
         "帮我看看这轮会话一共改了哪些文件，把核心逻辑的 Diff 总结一下",
         "对照这张报错截图排查对应的前端组件样式问题",

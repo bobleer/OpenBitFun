@@ -15,3 +15,8 @@ export function errorMessageOf(error: unknown, fallback = ""): string {
     return fallback;
   }
 }
+
+/** The terminal cancellation result shared by the host's file transfer commands. */
+export function isTransferCancelled(error: unknown): boolean {
+  return errorMessageOf(error) === "Transfer cancelled";
+}
