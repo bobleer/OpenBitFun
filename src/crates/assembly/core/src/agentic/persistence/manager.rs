@@ -1423,6 +1423,18 @@ impl PersistenceManager {
         limit: usize,
         query: Option<&openbitfun_services_core::session::page::SessionCatalogQuery>,
     ) -> OpenBitFunResult<SessionMetadataPage> {
+        self.list_session_catalog_with_source_visibility(workspace_path, cursor, limit, query, None)
+            .await
+    }
+
+    pub(crate) async fn list_session_catalog_with_source_visibility(
+        &self,
+        workspace_path: &Path,
+        cursor: Option<&str>,
+        limit: usize,
+        query: Option<&openbitfun_services_core::session::page::SessionCatalogQuery>,
+        enabled_sources: Option<&[String]>,
+    ) -> OpenBitFunResult<SessionMetadataPage> {
         use openbitfun_services_core::session::page::build_session_metadata_page_with_query;
         if !workspace_path.exists() {
             return Ok(build_session_metadata_page_with_query(
@@ -1444,12 +1456,24 @@ impl PersistenceManager {
 
         if let Some(query) = query {
             return self
-                .list_cached_session_catalog_page(workspace_path, cursor, limit, query)
+                .list_cached_session_catalog_page(
+                    workspace_path,
+                    cursor,
+                    limit,
+                    query,
+                    enabled_sources,
+                )
                 .await;
         }
 
-        self.list_uncached_session_metadata_page(workspace_path, cursor, limit, None)
-            .await
+        self.list_uncached_session_metadata_page(
+            workspace_path,
+            cursor,
+            limit,
+            None,
+            enabled_sources,
+        )
+        .await
     }
 
     async fn list_uncached_session_metadata_page(
@@ -1458,6 +1482,7 @@ impl PersistenceManager {
         cursor: Option<&str>,
         limit: usize,
         query: Option<&openbitfun_services_core::session::page::SessionCatalogQuery>,
+        _enabled_sources: Option<&[String]>,
     ) -> OpenBitFunResult<SessionMetadataPage> {
         use openbitfun_services_core::session::page::build_session_metadata_page_with_query;
 
@@ -1478,8 +1503,12 @@ impl PersistenceManager {
                     page.discovery_warnings.push("External session index could not be read; existing native sessions remain available".into());
                     return Ok(page);
                 }
-                let metadata =
+                let mut metadata =
                     crate::external_session_import::deferred::merge_metadata(&root, native).await?;
+                crate::external_session_import::deferred::tracking::retain_enabled_sources(
+                    &mut metadata,
+                    _enabled_sources,
+                );
                 return Ok(build_session_metadata_page_with_query(
                     metadata, cursor, limit, query,
                 ));

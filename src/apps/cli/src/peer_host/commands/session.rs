@@ -340,6 +340,9 @@ pub(crate) async fn list_persisted_sessions_page(
         )
         .await
         .map_err(|e| format!("Failed to list persisted session page: {e}"))?;
+    if page.discovery_refreshed && page.discovery_sources.is_some() {
+        crate::fleet_host::refresh_local_now().await;
+    }
     serde_json::to_value(page).map_err(|e| format!("serialize session page: {e}"))
 }
 
@@ -537,13 +540,23 @@ pub(crate) async fn get_session_transcript_view(
     if figure_source.is_some() && (limit != Some(1) || before_turn_index.is_none()) {
         return Err("Published figure source requires a single-turn before page".to_string());
     }
+    let cursor = optional_string(request, "cursor");
+    let refresh = optional_bool(request, "refresh_external_history")
+        .or_else(|| optional_bool(request, "refreshExternalHistory"))
+        .unwrap_or(false);
+    if refresh && cursor.is_none() && before_turn_index.is_none() {
+        state
+            .compatibility
+            .refresh_external_session_history(&workspace_path, &session_id)
+            .await
+            .map_err(|error| format!("Failed to refresh external history: {error}"))?;
+    }
     let page = state
         .compatibility
         .load_persisted_session_turns_page(&workspace_path, &session_id, before_turn_index, limit)
         .await
         .map_err(|e| format!("Failed to load session transcript: {e}"))?;
     let is_before_page = before_turn_index.is_some();
-    let cursor = optional_string(request, "cursor");
     let mut view = if is_before_page {
         openbitfun_core::session_transcript_view_before_from_turns(
             &session_id,
@@ -646,6 +659,14 @@ pub(crate) async fn get_session_transcript_view(
                 }
             }
         }
+    }
+    if !is_before_page {
+        view.external_history = metadata.as_ref().and_then(|metadata| {
+            openbitfun_core::ExternalTranscriptHistory::from_metadata(
+                metadata,
+                page.turns.last().map(|turn| turn.turn_id.as_str()),
+            )
+        });
     }
     if !is_before_page && openbitfun_core::is_prompt_suggestion_enabled().await {
         view.prompt_suggestion =

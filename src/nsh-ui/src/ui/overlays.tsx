@@ -349,6 +349,15 @@ export function ModalBody(props: ModalBodyProps) {
     >
       <Scroll
         smoothWheel
+        scrollbar={{
+          mode: "always",
+          minThumbLength: 40,
+          vertical: {
+            accessibilityLabel: tr("common.verticalScrollbar"),
+            style: { position: "absolute", top: 0, bottom: 0, right: 0, width: 12, paddingHorizontal: 3, paddingVertical: 4 },
+            thumbStyle: { borderRadius: radii.pill, backgroundColor: palette().scrollbarThumbHover },
+          },
+        }}
         style={[{ flexShrink: 1, minHeight: 0 }, props.style]}
         contentStyle={paddingStyle()}
       >
@@ -392,6 +401,8 @@ export interface ModalDialogProps {
   title?: string;
   subtitle?: string;
   leading?: JSX.Element;
+  headerActions?: JSX.Element;
+  hideCloseButton?: boolean;
   size?: ModalSize;
   /** Keep the card at this height, capped by the viewport, while its body scrolls. */
   height?: number;
@@ -476,7 +487,8 @@ function ModalCard(props: ModalDialogProps & {
             title={titleText()}
             subtitle={props.subtitle}
             leading={props.leading}
-            onClose={props.onClose}
+            right={props.headerActions}
+            onClose={props.hideCloseButton ? undefined : props.onClose}
           />
         )}
       </If>

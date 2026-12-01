@@ -16,8 +16,9 @@ import { space } from "../theme";
 import { ModalDialog, SelectDropdown } from "../ui/overlays";
 import { Badge, Button, ConfigRow, ConfigSection, InlineBanner } from "../ui/primitives";
 import { ReviewDetails } from "./ExternalRuntimeReview";
+import { matchesExternalResource } from "./ExternalResourceOverview";
+import { ExternalResourceTable, ExternalResourceTableRow, ExternalResourceToolbar } from "./ExternalResourceTable";
 
-const kinds = ["tool", "subagent", "mcp"] as const;
 const sectionLabels: Record<ManagedRuntimeKind, MessageKey> = {
   tool: "settings.externalImports.runtimeInventory.tools",
   subagent: "settings.externalImports.runtimeInventory.subagents",
@@ -51,17 +52,16 @@ const modelMethods: Readonly<Record<string, MessageKey>> = {
 };
 
 type RuntimeInspection =
-  | { type: "item"; snapshot: ExternalSourceControlState; item: RuntimeItem }
+  | { type: "item"; snapshot: ExternalSourceControlState | null; item: RuntimeItem }
   | { type: "batch"; snapshot: ExternalSourceControlState; decision: Extract<RuntimeManagementDecision, { kind: "batch" }>; items: RuntimeApproval[] };
 
 function mappedLabel(labels: Readonly<Record<string, MessageKey>>, value: string): string {
   return tr(Object.hasOwn(labels, value) ? labels[value]! : "common.unknown");
 }
 
-function runtimeItemDescription(item: RuntimeItem): string {
-  return item.details.filter(row => row.kind === "source" || row.kind === "model" || row.kind === "description"
-    || (item.state === "discovered" && row.kind === "location"))
-    .map(row => row.values.join(" · ")).join(" · ");
+function runtimeFact(item: RuntimeItem, kind: RuntimeDetail["kind"]): string | undefined {
+  const values = item.details.filter(row => row.kind === kind).flatMap(row => row.values);
+  return values.length ? values.join(" · ") : undefined;
 }
 
 function targetDescription(target: RuntimeModelTarget): string {
@@ -75,7 +75,7 @@ function bindingLabel(binding: RuntimeModelBinding): string {
     ? "settings.externalImports.runtimeInventory.inherited" : "settings.externalImports.runtimeInventory.sourceModel");
 }
 
-export function ExternalRuntimeInventory(props: { ecosystemId: string }) {
+export function ExternalRuntimeInventory(props: { ecosystemId: string; kind: ManagedRuntimeKind; query: string }) {
   const control = () => externalSourceControl();
   const catalog = () => control()?.runtimeReviews;
   const busy = () => Boolean(externalSourceControlBusy());
@@ -92,12 +92,13 @@ export function ExternalRuntimeInventory(props: { ecosystemId: string }) {
   });
   const canEnableInspected = () => {
     const item = inspectedItem();
-    return item ? canEnableRuntimeItem(item) : false;
+    return Boolean(inspection()?.snapshot && item && canEnableRuntimeItem(item));
   };
   const canDisableInspected = () => {
     const item = inspectedItem();
-    return item ? canDisableRuntimeItem(item) : false;
+    return Boolean(inspection()?.snapshot && item && canDisableRuntimeItem(item));
   };
+  const hasActions = () => Boolean(inspectedBatch() || canEnableInspected() || canDisableInspected());
   let lastScope = "";
   effect(() => {
     const scope = JSON.stringify([skillsCatalogContextKey(), props.ecosystemId]);
@@ -108,37 +109,39 @@ export function ExternalRuntimeInventory(props: { ecosystemId: string }) {
 
   const sections = computed(() => {
     const snapshot = catalog();
-    return kinds.flatMap(kind => {
-      const rows = (snapshot?.items ?? []).filter(item => item.kind === kind && item.ecosystemIds.includes(props.ecosystemId));
+    const kind = props.kind;
+    const rows = (snapshot?.items ?? []).filter(item => item.kind === kind && item.ecosystemIds.includes(props.ecosystemId));
+    if (kind !== "mcp") {
       const seen = new Set(rows.map(item => item.key));
-      if (kind !== "mcp") {
-        for (const discovered of externalSnapshot()?.items ?? []) {
-          if (discovered.kind !== kind || seen.has(discovered.id) || !discovered.ecosystemIds.includes(props.ecosystemId)) continue;
-          const details: RuntimeDetail[] = [
-            { kind: "description", values: discovered.description ? [discovered.description] : [] },
-            { kind: "location", values: discovered.sources.map(source => source.location).filter(Boolean) },
-          ];
-          rows.push({
-            kind, key: discovered.id, name: discovered.name, ecosystemIds: discovered.ecosystemIds,
-            state: "discovered", approval: null,
-            details: details.filter(row => row.values.length > 0),
-          });
-        }
+      for (const discovered of externalSnapshot()?.items ?? []) {
+        if (discovered.kind !== kind || seen.has(discovered.id) || !discovered.ecosystemIds.includes(props.ecosystemId)) continue;
+        const details: RuntimeDetail[] = [
+          { kind: "description", values: discovered.description ? [discovered.description] : [] },
+          { kind: "source", values: discovered.sources.map(source => source.displayName).filter(Boolean) },
+          { kind: "location", values: discovered.sources.map(source => source.location).filter(Boolean) },
+        ];
+        rows.push({
+          kind, key: discovered.id, name: discovered.name, ecosystemIds: discovered.ecosystemIds,
+          state: "discovered", approval: null,
+          details: details.filter(row => row.values.length > 0),
+        });
       }
-      if (!rows.length) return [];
-      return [{ kind, rows,
-        pending: snapshot ? runtimeBatchItems(snapshot, kind, props.ecosystemId, true).length : 0,
-        disable: snapshot ? runtimeBatchItems(snapshot, kind, props.ecosystemId, false).length : 0 }];
-    });
+    }
+    const visible = rows.filter(item => matchesExternalResource(props.query, item.name, ...item.details.flatMap(row => row.values)));
+    if (!visible.length) return [];
+    return [{ kind, rows: visible,
+      pending: snapshot ? runtimeBatchItems(snapshot, kind, props.ecosystemId, true).length : 0,
+      disable: snapshot ? runtimeBatchItems(snapshot, kind, props.ecosystemId, false).length : 0 }];
   });
-  const modelBindings = computed(() => (catalog()?.modelBindings ?? []).filter(binding =>
-    binding.ecosystemIds.includes(props.ecosystemId)));
+  const modelBindings = computed(() => props.kind !== "subagent" ? []
+    : (catalog()?.modelBindings ?? []).filter(binding => binding.ecosystemIds.includes(props.ecosystemId) &&
+      matchesExternalResource(props.query, bindingLabel(binding), binding.profile, binding.effective)));
 
-  const stale = () => Boolean(inspection() && inspection()?.snapshot !== control());
+  const stale = () => Boolean(inspection()?.snapshot && inspection()?.snapshot !== control());
   const close = () => { if (!busy()) inspection.set(null); };
   function openItem(item: RuntimeItem) {
     const snapshot = control();
-    if (snapshot && !locked()) inspection.set({ type: "item", snapshot, item });
+    if (!locked()) inspection.set({ type: "item", snapshot, item });
   }
   function openBatch(assetKind: ManagedRuntimeKind, enabled: boolean) {
     const snapshot = control();
@@ -155,12 +158,12 @@ export function ExternalRuntimeInventory(props: { ecosystemId: string }) {
     review.type === "batch" ? review.decision : itemDecision(review.item, approved);
   function canSubmit(approved: boolean): boolean {
     const review = inspection();
-    return Boolean(review && editable() && !stale()
+    return Boolean(review?.snapshot && editable() && !stale()
       && runtimeManagementCommand(review.snapshot.runtimeReviews, inspectDecision(review, approved)));
   }
   async function submit(approved: boolean) {
     const review = inspection();
-    if (!review || !canSubmit(approved)) return;
+    if (!review?.snapshot || !canSubmit(approved)) return;
     if (await submitExternalRuntimeManagement(review.snapshot, inspectDecision(review, approved)) && inspection() === review) {
       inspection.set(null);
     }
@@ -194,10 +197,14 @@ export function ExternalRuntimeInventory(props: { ecosystemId: string }) {
   }
 
   return <>
+    <If when={props.kind !== "mcp" && sections().length === 0 && modelBindings().length === 0}>
+      <ConfigRow label={tr(props.query ? "common.noMatchingOptions" : "settings.externalImports.catalog.empty")} divider={false} />
+    </If>
     <Each of={sections()} key={section => section.kind}>
-      {section => <ConfigSection title={tr(sectionLabels[section().kind])} flush>
+      {section => <ConfigSection title={tr(sectionLabels[section().kind])} inline>
+        <View style={{ gap: space.sm }}>
         <If when={section().pending > 0 || section().disable > 0}>
-          <ConfigRow label={tr("settings.externalImports.runtimeInventory.batch")} divider={false} wrap>
+          <ExternalResourceToolbar actions={<>
             <If when={section().pending > 0}>
               <Button label={tr("settings.externalImports.runtimeInventory.enablePending", { count: formatCount(section().pending) })}
                 size="sm" variant="secondary" accessibilityLabel={`external-runtime-bulk-enable-${section().kind}`}
@@ -210,23 +217,23 @@ export function ExternalRuntimeInventory(props: { ecosystemId: string }) {
                 disabled={!editable() || catalog()?.generation[section().kind] == null}
                 onPress={() => openBatch(section().kind, false)} />
             </If>
-          </ConfigRow>
+          </>} />
         </If>
-        <Each of={section().rows} key={item => item.key}>
-          {(item, index) => <ConfigRow label={item().name} description={runtimeItemDescription(item())}
-            divider={false} topDivider={index() > 0 || section().pending > 0 || section().disable > 0} wrap>
-            <Badge label={mappedLabel(states, item().state)} />
-            <If when={item().details.length > 0 && control()}>
-              <Button label={tr("common.details")} variant="secondary" size="sm"
+        <ExternalResourceTable>
+          <Each of={section().rows} key={item => item.key}>{item => <ExternalResourceTableRow title={item().name}
+            description={runtimeFact(item(), "description") ?? runtimeFact(item(), "model")}
+            source={runtimeFact(item(), "source")} location={runtimeFact(item(), "location")}
+            status={<Badge label={mappedLabel(states, item().state)} />} actions={<If when={item().details.length > 0}>
+              <Button label={tr("settings.externalImports.catalog.view")} variant="ghost" size="sm"
                 accessibilityLabel={`external-runtime-details-${item().kind}-${item().key}`}
                 disabled={locked()} onPress={() => openItem(item())} />
-            </If>
-          </ConfigRow>}
-        </Each>
+            </If>} />}</Each>
+        </ExternalResourceTable>
+        </View>
       </ConfigSection>}
     </Each>
     <If when={modelBindings().length > 0}>
-      <ConfigSection title={tr("settings.externalImports.runtimeInventory.modelBindings")} flush>
+      <ConfigSection title={tr("settings.externalImports.runtimeInventory.modelBindings")} inline>
         <Each of={modelBindings()} key={group => group.key}>
           {(group, index) => <ConfigRow label={bindingLabel(group())}
             description={[group().profile, mappedLabel(modelMethods, group().method),
@@ -245,8 +252,8 @@ export function ExternalRuntimeInventory(props: { ecosystemId: string }) {
       title={inspectedItem()?.name ?? tr(inspectedBatch()?.decision.enabled
         ? "settings.externalImports.runtimeInventory.reviewEnable" : "settings.externalImports.runtimeInventory.reviewDisable")}
       accessibilityLabel="external-runtime-inventory-dialog" onClose={close}
-      closeOnEscape={!busy()} closeOnBackdropPress={!busy()}
-      footer={<>
+      closeOnEscape={!busy()} closeOnBackdropPress={!busy()} hideCloseButton={busy()}
+      footer={hasActions() ? <>
         <Button label={tr("common.cancel")} variant="secondary" disabled={busy()} onPress={close} />
         <If when={canDisableInspected()}>
           <Button label={tr("common.disable")} variant="secondary" disabled={!canSubmit(false)}
@@ -257,9 +264,9 @@ export function ExternalRuntimeInventory(props: { ecosystemId: string }) {
             ? "common.disable" : "common.allow")} variant="primary" disabled={!canSubmit(true)} loading={busy()}
             accessibilityLabel="external-runtime-inventory-confirm" onPress={() => void submit(true)} />
         </If>
-      </>}>
+      </> : undefined}>
       <View style={{ gap: space.md }}>
-        <If when={stale() || !canChangeExternalRuntime(current().snapshot)}>
+        <If when={hasActions() && (stale() || !canChangeExternalRuntime(current().snapshot))}>
           <InlineBanner tone="warning" message={tr(stale() ? "settings.externalImports.runtimeReview.changed"
             : "settings.externalImports.runtimeReview.readOnly")} />
         </If>

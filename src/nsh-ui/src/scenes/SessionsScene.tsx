@@ -41,6 +41,8 @@ import {
   type NativeSlashItem,
 } from "../externalSlashCommands";
 import { createMcpPromptCatalog, mcpPromptsFor, mcpPromptSlug, type McpPromptEntry } from "../mcpPromptsStore";
+import { primaryExternalHistory, secondaryExternalHistory } from "../externalSessionHistory";
+import { ExternalHistoryBanner } from "../ui/ExternalHistoryBanner";
 import { ExternalSlashDialogs } from "../ui/ExternalSlashDialogs";
 import {
   getLiveRoundThinking,
@@ -359,6 +361,7 @@ import {
   secondarySessionKey,
   secondaryWorkspaceId,
   selectSession,
+  refreshSessionsSilently,
   selectWorkspace,
   sendNotice,
   sendTurn,
@@ -2130,7 +2133,7 @@ function ThreadActionsSurface(props: { placement: Placement }) {
               else={
                 <ThreadMenuAction
                   icon="trash"
-                  label={tr("common.delete")}
+                  label={tr(primaryExternalHistory.history()?.kind === "source" ? "sessions.externalHistoryRemove" : "common.delete")}
                   danger={true}
                   accessibilityLabel="session-delete-trigger"
                   onPress={() => confirmingDelete.set(true)}
@@ -2642,7 +2645,9 @@ function UserBubble(props: {
             </Text>
           )}
         </If>
-        <If when={props.turnId && !runningTurnId() ? props.turnId : ""}>
+        <If when={props.turnId && !runningTurnId() &&
+          (props.pane === 1 ? secondaryExternalHistory.history() : primaryExternalHistory.history())?.kind !== "source"
+          ? props.turnId : ""}>
           {turnId => (
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
               <IconButton
@@ -6864,6 +6869,7 @@ interface SessionComposerProps {
   plusItems: (compact: boolean, anchor: () => ViewRef | null, close: () => void) => DropdownMenuItem[];
   showAgentPicker?: boolean;
   agentLocked?: () => boolean;
+  showModelPicker?: boolean;
   showReasoning?: boolean;
   showPermissionShield?: boolean;
   onOpenPermissionPicker?: (anchor: ViewRef | null) => void;
@@ -7147,18 +7153,20 @@ function SessionComposer(props: SessionComposerProps) {
           }
           endActions={
             <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 1, minWidth: 0, maxWidth: "100%", gap: space.hair }}>
-              <ModelReasoningCapsule
-                primary={props.pane === 0}
-                modelAnchor={props.pane === 0 ? composerModelAnchor : props.pane === 1 ? secondaryComposerModelAnchor : undefined}
-                compact={collapseInline}
-                sessionId={props.sessionId}
-                deviceId={props.deviceId}
-                workspaceId={props.workspaceId}
-                btwMode={props.pane === "btw"}
-                showReasoning={props.showReasoning}
-                modelAccessibilityLabel={props.modelAccessibilityLabel}
-                onFocusPane={props.onFocusPane}
-              />
+              <If when={props.showModelPicker !== false}>
+                <ModelReasoningCapsule
+                  primary={props.pane === 0}
+                  modelAnchor={props.pane === 0 ? composerModelAnchor : props.pane === 1 ? secondaryComposerModelAnchor : undefined}
+                  compact={collapseInline}
+                  sessionId={props.sessionId}
+                  deviceId={props.deviceId}
+                  workspaceId={props.workspaceId}
+                  btwMode={props.pane === "btw"}
+                  showReasoning={props.showReasoning}
+                  modelAccessibilityLabel={props.modelAccessibilityLabel}
+                  onFocusPane={props.onFocusPane}
+                />
+              </If>
               <If when={Boolean(props.showPermissionShield)}>
                 <ComposerPermissionShield
                   pane={props.pane}
@@ -7424,9 +7432,14 @@ function ComposerDock() {
     mentionSelectedIndex.set(0);
   });
 
-  const hasPayload = () =>
-    composerText().trim().length > 0 || imageAttachments().length > 0 || fileAttachments().length > 0 ||
-    sessionReferenceAttachments().length > 0;
+  const followed = () => primaryExternalHistory.history()?.kind === "source";
+  const creating = () => Boolean(activeSessionKey() && primaryExternalHistory.creating() === activeSessionKey());
+  const hasPayload = () => {
+    const history = primaryExternalHistory.history();
+    if (history?.kind === "source" && (!history.viewedTurnId || creating())) return false;
+    return composerText().trim().length > 0 || imageAttachments().length > 0 || fileAttachments().length > 0 ||
+      sessionReferenceAttachments().length > 0;
+  };
 
   return (
     <SessionComposer
@@ -7443,9 +7456,9 @@ function ComposerDock() {
             ? midTurnSendPolicy() === "queue" || sessionReferenceAttachments().length > 0
               ? tr("sessions.composerQueuePlaceholder")
               : tr("session.placeholderRunning")
-            : activePromptSuggestion() || tr("session.placeholder")
+            : followed() ? tr("sessions.externalHistoryComposer") : activePromptSuggestion() || tr("session.placeholder")
       }
-      disabled={composerDisabled}
+      disabled={() => composerDisabled() || creating()}
       running={() => Boolean(runningTurnId())}
       canSend={hasPayload}
       compact={sessionsCompact}
@@ -7456,7 +7469,7 @@ function ComposerDock() {
       attachmentNotice={attachmentNotice}
       onRemoveImage={id => removeAttachment(id)}
       onRemoveFile={id => removeFileAttachment(id)}
-      onSubmit={() => void primarySlash.submit()}
+      onSubmit={() => void (followed() ? sendComposerTurn(composerText()) : primarySlash.submit())}
       onStop={() => void stopRunningTurn()}
       onFocusPane={() => {
         if (splitPaneOpen()) focusPane(0);
@@ -7484,10 +7497,11 @@ function ComposerDock() {
       onPlusAnchorEl={el => {
         quickActionsAnchor.set(el);
       }}
-      plusItems={compact => composerPlusItems(compact)}
-      showAgentPicker={true}
-      showReasoning={true}
-      showPermissionShield={true}
+      plusItems={compact => composerPlusItems(compact && !followed()).filter(item => !followed() || item.id !== "actions")}
+      showAgentPicker={!followed()}
+      showModelPicker={!followed()}
+      showReasoning={!followed()}
+      showPermissionShield={!followed()}
       onOpenPermissionPicker={anchor => {
         permissionModeTarget.set(null);
         permissionPillAnchor.set(anchor);
@@ -7496,8 +7510,8 @@ function ComposerDock() {
         closePickers();
         permissionModePickerOpen.set(next);
       }}
-      showContextRing={true}
-      promptSuggestion={activePromptSuggestion}
+      showContextRing={!followed()}
+      promptSuggestion={() => followed() ? "" : activePromptSuggestion()}
       onAcceptPromptSuggestion={acceptActivePromptSuggestion}
       onInputChange={(next, caret) => {
         composerText.set(next);
@@ -7516,10 +7530,15 @@ function ComposerDock() {
           handleMentionKeyNavigation(key);
           return;
         }
-        primarySlash.handleKey(key);
+        if (!followed()) primarySlash.handleKey(key);
       }}
       aboveCard={
         <>
+          <If when={primaryExternalHistory.history()}>
+            {history => <ExternalHistoryBanner history={history()} sessionKey={activeSessionKey()} sessionId={activeSessionId()}
+              deviceId={activeSessionDevice()} workspaceId={activeWorkspaceId()} creating={creating()}
+              onOpen={(id, device, workspace) => { selectSession(id, device, workspace); void refreshSessionsSilently(); }} />}
+          </If>
           <If when={pendingAgentSession()}>
             {mode => (
               <InlineBanner
@@ -10301,6 +10320,7 @@ function SecondaryHeader() {
         deviceId: secondarySessionDevice(),
         workspaceId: secondaryWorkspaceId() ?? "",
         title: secondarySessionTitle(),
+        followsSource: secondaryExternalHistory.history()?.kind === "source",
       };
       items.push(...sessionMenuItems(target, { omit: ["split"] }));
     }
@@ -10806,14 +10826,17 @@ function SecondaryComposerDock() {
     });
   };
 
-  const canSend = computed(
-    () =>
-      Boolean(secondarySessionId()) &&
+  const followed = () => secondaryExternalHistory.history()?.kind === "source";
+  const creating = () => Boolean(secondarySessionKey() && secondaryExternalHistory.creating() === secondarySessionKey());
+  const canSend = computed(() => {
+    const history = secondaryExternalHistory.history();
+    if (history?.kind === "source" && (!history.viewedTurnId || creating())) return false;
+    return Boolean(secondarySessionId()) &&
       (secondaryComposerText().trim().length > 0 ||
         secondaryImageAttachments().length > 0 ||
         secondaryFileAttachments().length > 0 ||
-        secondarySessionReferences().length > 0),
-  );
+        secondarySessionReferences().length > 0);
+  });
 
   return (
     <SessionComposer
@@ -10826,8 +10849,9 @@ function SecondaryComposerDock() {
       placeholder={() =>
         secondaryRunningTurnId()
           ? tr("session.placeholderRunning")
-          : tr("session.placeholder")
+          : tr(followed() ? "sessions.externalHistoryComposer" : "session.placeholder")
       }
+      disabled={creating}
       running={() => Boolean(secondaryRunningTurnId())}
       canSend={canSend}
       images={secondaryImageAttachments}
@@ -10837,7 +10861,7 @@ function SecondaryComposerDock() {
       attachmentIdPrefix="secondary-"
       onRemoveImage={id => removeSecondaryImageAttachment(id)}
       onRemoveFile={id => removeSecondaryFileAttachment(id)}
-      onSubmit={() => void secondarySlash.submit()}
+      onSubmit={() => void (followed() ? sendSecondaryTurn(secondaryComposerText()) : secondarySlash.submit())}
       onStop={() => void stopSecondaryTurn()}
       onFocusPane={() => focusPane(1)}
       onPaste={(event, insertText) => void handleSecondaryPaste(event, insertText)}
@@ -10859,7 +10883,7 @@ function SecondaryComposerDock() {
       onCaretMove={bounds => secondaryComposerCaretBounds.set(bounds)}
       onKeyPress={key => {
         if (mentionOpen() && mentionInline() && mentionPane() === "secondary") handleMentionKeyNavigation(key);
-        else secondarySlash.handleKey(key);
+        else if (!followed()) secondarySlash.handleKey(key);
       }}
       inputAccessibilityLabel="secondary-composer"
       sendAccessibilityLabel="secondary-send-turn"
@@ -10871,12 +10895,20 @@ function SecondaryComposerDock() {
       permissionAccessibilityLabel="secondary-permission-mode-pill"
       permissionWarningAccessibilityLabel="secondary-permission-mode-warning"
       contextAccessibilityLabel="secondary-context-usage"
-      showAgentPicker={true}
+      showAgentPicker={!followed()}
+      showModelPicker={!followed()}
       agentLocked={() => true}
-      showReasoning={true}
-      showPermissionShield={true}
+      showReasoning={!followed()}
+      showPermissionShield={!followed()}
       onOpenPermissionPicker={anchor => openSecondaryPermissionPicker(anchor, "end")}
-      showContextRing={true}
+      showContextRing={!followed()}
+      aboveCard={
+        <If when={secondaryExternalHistory.history()}>
+          {history => <ExternalHistoryBanner history={history()} sessionKey={secondarySessionKey()} sessionId={secondarySessionId()}
+            deviceId={secondarySessionDevice()} workspaceId={secondaryWorkspaceId()} creating={creating()}
+            onOpen={selectSecondarySession} />}
+        </If>
+      }
       plusItems={(compact, anchor, close) => {
         const fromPlus = (action: () => void) => () => {
           close();

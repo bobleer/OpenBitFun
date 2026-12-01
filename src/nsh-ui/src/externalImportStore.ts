@@ -1,3 +1,5 @@
+import { EXTERNAL_SESSION_NAMES, notifyExternalSessionPreferencesChanged } from "./externalSessionHistory";
+export { EXTERNAL_SESSION_NAMES } from "./externalSessionHistory";
 // External import: what other AI applications installed on the host expose
 // (their config sources, commands, tools, subagents and MCP servers), the one
 // switch that lets the host scan for them, the MCP servers that can be copied
@@ -13,7 +15,7 @@
 // as an older host (`incompatible`) rather than as a failure, the same mapping the
 // desktop's ExternalSourcesAPI uses, and the older read is tried before giving up.
 
-import { signal } from "nsh";
+import { computed, signal } from "nsh";
 import { fleetDeviceContext, invokeCommand } from "./bridge";
 import { currentDeviceScopeKey, isDesktopLocalShell, isDeviceOnThisMachine } from "./shared/deviceScope";
 import { isRemoteWorkspace } from "./shared/workspaceUtils";
@@ -82,6 +84,14 @@ export interface ExternalCatalogItem {
   mcpDetails?: { endpoint: string; environmentKeys: string[]; headerNames: string[] };
 }
 
+type ResourceApplication = {
+  id: string;
+  displayName: string;
+  catalogCapabilities?: string[];
+  /** Independent resource readers reported by the host for an app without runtime policy. */
+  resourceTabs?: Array<"skills" | "hooks">;
+};
+
 export interface ExternalImportSnapshot {
   /** `null` when the host predates the discovery snapshot (read-only switch). */
   discovery: ExternalDiscoveryState | null;
@@ -91,8 +101,8 @@ export interface ExternalImportSnapshot {
   sources: ExternalSourceRow[];
   items: ExternalCatalogItem[];
   counts: { commands: number; tools: number; subagents: number; mcpServers: number };
-  /** Ecosystems the host has an adapter for, in the host's order. */
-  ecosystems: Array<{ id: string; displayName: string }>;
+  /** Ecosystems backed by a runtime adapter or by an independent resource reader. */
+  ecosystems: ResourceApplication[];
 }
 
 export type McpImportDisposition = "eligible" | "automatic_rename" | "already_imported" | "unavailable";
@@ -169,21 +179,18 @@ export const removedSessionsState = signal<RemovedSessionsState>("idle");
 export const removedRestoreBusy = signal<string | null>(null);
 export const removedRestoreFailed = signal<string | null>(null);
 export const supportedSessionSources = signal<ReadonlySet<string>>(new Set());
+export const externalImportApplications = computed(() => {
+  const assetApps = externalSnapshot()?.ecosystems ?? [];
+  const registered = new Set(assetApps.map(app => app.id));
+  const sessionOnlyApps = Object.entries(EXTERNAL_SESSION_NAMES)
+    .filter(([id]) => supportedSessionSources().has(id) && !registered.has(id))
+    .map(([id, displayName]) => ({ id, displayName, catalogCapabilities: undefined, resourceTabs: undefined, sessionOnly: true }));
+  return [...assetApps.map(app => ({ ...app, sessionOnly: false })), ...sessionOnlyApps];
+});
 export const sessionDiscoveryConfig = signal<Record<string, unknown> | null>(null);
 export const sessionDiscoveryLoad = signal<"idle" | "loading" | "ready" | "unsupported" | "error">("idle");
 export const sessionDiscoveryBusy = signal<string | null>(null);
 export const sessionDiscoveryError = signal("");
-
-/** The session ecosystems the host can import from, as the desktop names them. */
-export const EXTERNAL_SESSION_NAMES: Readonly<Record<string, string>> = {
-  codex: "Codex",
-  cursor: "Cursor",
-  zcode: "Zcode",
-  "claude-code": "Claude Code",
-  opencode: "OpenCode",
-  pi: "Pi",
-  "deepseek-harness": "DeepSeek Harness",
-};
 
 let loadTicket = 0;
 let planTicket = 0;
@@ -318,7 +325,7 @@ function mapSourceRow(item: unknown): ExternalSourceRow {
   };
 }
 
-function mapCatalog(raw: unknown, discovery: ExternalDiscoveryState | null): ExternalImportSnapshot {
+function mapCatalog(raw: unknown, discovery: ExternalDiscoveryState | null, discoverable: unknown): ExternalImportSnapshot {
   const catalog = asRecord(raw);
   const capabilities = asRecord(catalog.hostCapabilities);
   const sourceByKey = new Map<string, ExternalSourceRow>();
@@ -365,19 +372,31 @@ function mapCatalog(raw: unknown, discovery: ExternalDiscoveryState | null): Ext
     });
   }
   const policy = asRecord(catalog.integrationPolicy);
-  const ecosystems: Array<{ id: string; displayName: string }> = [];
+  const discoveryCapabilities = asRecord(discoverable);
+  const ecosystems: ResourceApplication[] = [];
   const seen = new Set<string>();
   for (const item of asArray(policy.registeredEcosystems)) {
     const record = asRecord(item);
     const id = str(record.ecosystemId);
     if (!id || seen.has(id)) continue;
     seen.add(id);
-    ecosystems.push({ id, displayName: str(record.displayName) || id });
+    ecosystems.push({ id, displayName: str(record.displayName) || id, catalogCapabilities: [
+      ...asArray(record.capabilities).map(capability => str(asRecord(capability).capabilityId)).filter(Boolean),
+      ...asArray(discoveryCapabilities[id]).map(str).filter(Boolean),
+    ] });
   }
   for (const source of sources) {
     if (!source.ecosystemId || seen.has(source.ecosystemId)) continue;
     seen.add(source.ecosystemId);
     ecosystems.push({ id: source.ecosystemId, displayName: source.displayName || source.ecosystemId });
+  }
+  for (const [id, value] of Object.entries(discoveryCapabilities)) {
+    if (!id || seen.has(id)) continue;
+    const kinds = asArray(value);
+    const resourceTabs: NonNullable<ResourceApplication["resourceTabs"]> = [];
+    if (kinds.includes("skill")) resourceTabs.push("skills");
+    if (kinds.includes("hook")) resourceTabs.push("hooks");
+    if (resourceTabs.length) ecosystems.push({ id, displayName: EXTERNAL_SESSION_NAMES[id] ?? id, resourceTabs });
   }
   return {
     discovery,
@@ -407,7 +426,7 @@ function mapDiscoverySnapshot(raw: unknown): ExternalImportSnapshot {
     canChange: value.canChangeAutomaticDiscovery === true,
     hasScanned: value.hasScanned === true,
     preferenceRevision: typeof value.preferenceRevision === "number" ? value.preferenceRevision : 0,
-  });
+  }, value.discoverableCapabilities);
 }
 
 /** Reads the host's external-source discovery snapshot. */
@@ -504,9 +523,7 @@ export async function loadExternalImport(forceRefresh: boolean): Promise<void> {
     externalError.set(parseOperationError(error)?.detail || errorText(error));
     externalLoadState.set("error");
   } finally {
-    // Removed sessions do not depend on the snapshot, so they are read whatever it
-    // answered (an older host gets its own sentence); the snapshot only narrows
-    // which ecosystems are asked.
+    // Session import has its own capabilities, independent of the asset catalog.
     if (ticket === loadTicket) void loadRemovedSessions();
   }
   await sourceControlRefresh;
@@ -898,14 +915,6 @@ export async function applyMcpUndo(review: McpUndoReview, candidateIds: readonly
   }
 }
 
-/** The ecosystems whose removed sessions are listed: the host's, limited to the ones with session import. */
-export function sessionEcosystems(): string[] {
-  const snapshot = externalSnapshot();
-  const ids = snapshot ? snapshot.ecosystems.map(item => item.id) : [];
-  const known = ids.filter(id => id in EXTERNAL_SESSION_NAMES);
-  return known.length > 0 ? known : Object.keys(EXTERNAL_SESSION_NAMES);
-}
-
 const SESSION_DISCOVERY_PATH = "app.external_session_discovery";
 
 export async function loadExternalSessionDiscovery(): Promise<void> {
@@ -946,7 +955,9 @@ export async function setSessionDiscovery(ecosystemId: string, enabled: boolean)
   sessionDiscoveryBusy.set(ecosystemId);
   sessionDiscoveryError.set("");
   try {
-    await setConfig(`${SESSION_DISCOVERY_PATH}.${ecosystemId}`, enabled);
+    const deviceId = fleetDeviceContext();
+    await setConfig(`${SESSION_DISCOVERY_PATH}.${ecosystemId}`, enabled, deviceId ? { target: deviceId } : undefined);
+    notifyExternalSessionPreferencesChanged(deviceId);
     if (current()) sessionDiscoveryConfig.update(config => config && { ...config, [ecosystemId]: enabled });
   } catch (error) {
     if (current()) sessionDiscoveryError.set(errorText(error));
@@ -961,16 +972,19 @@ export async function setSessionDiscovery(ecosystemId: string, enabled: boolean)
  */
 export async function loadRemovedSessions(): Promise<void> {
   const ticket = ++removedTicket;
+  const scope = scopeKey();
+  const current = () => ticket === removedTicket && scope === scopeKey();
+  const deviceId = fleetDeviceContext();
+  const route = deviceId ? { target: deviceId } : undefined;
   removedRestoreFailed.set(null);
   removedSessionsState.set("loading");
   const rows: RemovedExternalSessionRow[] = [];
   const supported = new Set<string>();
   let missing = 0;
-  const ecosystems = sessionEcosystems();
-  for (const ecosystemId of ecosystems) {
+  for (const ecosystemId of Object.keys(EXTERNAL_SESSION_NAMES)) {
     try {
-      const list = await invokeCommand<unknown>("list_removed_external_sessions", { ecosystemId });
-      if (ticket !== removedTicket) return;
+      const list = await invokeCommand<unknown>("list_removed_external_sessions", { ecosystemId }, route);
+      if (!current()) return;
       supported.add(ecosystemId);
       for (const item of asArray(list)) {
         const record = asRecord(item);
@@ -983,7 +997,7 @@ export async function loadRemovedSessions(): Promise<void> {
         });
       }
     } catch (error) {
-      if (ticket !== removedTicket) return;
+      if (!current()) return;
       if (isCommandMissing("list_removed_external_sessions", error)) {
         missing += 1;
         break;
@@ -996,7 +1010,7 @@ export async function loadRemovedSessions(): Promise<void> {
       return;
     }
   }
-  if (ticket !== removedTicket) return;
+  if (!current()) return;
   supportedSessionSources.set(supported);
   if (missing > 0) {
     removedSessions.set([]);
@@ -1015,6 +1029,9 @@ export function removedSessionKey(row: RemovedExternalSessionRow): string {
 export async function restoreRemovedSession(row: RemovedExternalSessionRow): Promise<void> {
   if (removedRestoreBusy()) return;
   const key = removedSessionKey(row);
+  const deviceId = fleetDeviceContext();
+  const scope = scopeKey();
+  const stillCurrent = () => scope === scopeKey();
   removedRestoreBusy.set(key);
   removedRestoreFailed.set(null);
   try {
@@ -1022,12 +1039,13 @@ export async function restoreRemovedSession(row: RemovedExternalSessionRow): Pro
       ecosystemId: row.ecosystemId,
       targetWorkspaceId: row.workspaceId,
       sessionId: row.sessionId,
-    });
-    removedSessions.update(current => current.filter(item => removedSessionKey(item) !== key));
+    }, deviceId ? { target: deviceId } : undefined);
+    if (stillCurrent()) removedSessions.update(current => current.filter(item => removedSessionKey(item) !== key));
+    notifyExternalSessionPreferencesChanged(deviceId);
   } catch {
     // The host keeps the removal record; the row stays so the user can retry.
-    removedRestoreFailed.set(key);
+    if (stillCurrent()) removedRestoreFailed.set(key);
   } finally {
-    removedRestoreBusy.set(null);
+    if (stillCurrent()) removedRestoreBusy.set(null);
   }
 }

@@ -114,29 +114,7 @@ where
     if active.is_some() || target.is_busy(&session_id) {
         let turn_id = request.turn_id.clone().unwrap_or_default();
         let snapshot = target.enqueue(request).await?;
-        let started = snapshot
-            .receipt
-            .as_ref()
-            .filter(|receipt| receipt.turn_id == turn_id)
-            .is_some_and(|receipt| {
-                !matches!(
-                    receipt.status,
-                    DialogQueueStatus::Queued
-                        | DialogQueueStatus::Blocked
-                        | DialogQueueStatus::SteeringPending
-                )
-            });
-        return Ok(if started {
-            UserMessageSubmitOutcome::Started {
-                session_id,
-                turn_id,
-            }
-        } else {
-            UserMessageSubmitOutcome::Queued {
-                session_id,
-                turn_id,
-            }
-        });
+        return Ok(admitted_user_message(session_id, turn_id, snapshot));
     }
 
     Ok(match target.submit(request).await? {
@@ -169,7 +147,49 @@ pub async fn configured_send_during_turn() -> ChatInputSendDuringTurn {
         .unwrap_or_default()
 }
 
+fn admitted_user_message(
+    session_id: String,
+    turn_id: String,
+    snapshot: DialogQueueSnapshot,
+) -> UserMessageSubmitOutcome {
+    let started = snapshot
+        .receipt
+        .as_ref()
+        .filter(|receipt| receipt.turn_id == turn_id)
+        .is_some_and(|receipt| {
+            !matches!(
+                receipt.status,
+                DialogQueueStatus::Queued
+                    | DialogQueueStatus::Blocked
+                    | DialogQueueStatus::SteeringPending
+            )
+        });
+    if started {
+        UserMessageSubmitOutcome::Started {
+            session_id,
+            turn_id,
+        }
+    } else {
+        UserMessageSubmitOutcome::Queued {
+            session_id,
+            turn_id,
+        }
+    }
+}
+
 impl DialogScheduler {
+    /// Use a stable host receipt for a submission that must never turn into
+    /// steering when an RPC is replayed after the message started.
+    pub(crate) async fn submit_external_continuation_message(
+        &self,
+        request: AgentDialogTurnRequest,
+    ) -> PortResult<UserMessageSubmitOutcome> {
+        let session_id = request.session_id.clone();
+        let turn_id = request.turn_id.clone().unwrap_or_default();
+        let snapshot = self.admit_user_message(request).await?;
+        Ok(admitted_user_message(session_id, turn_id, snapshot))
+    }
+
     /// The turn the session is running right now, as steering would see it.
     pub fn active_dialog_turn_id(&self, session_id: &str) -> Option<String> {
         match self

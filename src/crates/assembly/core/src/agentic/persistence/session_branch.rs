@@ -40,7 +40,8 @@ impl PersistenceManager {
         workspace_path: &Path,
         request: &SessionBranchRequest,
     ) -> OpenBitFunResult<SessionBranchResult> {
-        Box::pin(self.branch_session_with_transient_source(workspace_path, request, None)).await
+        Box::pin(self.branch_session_with_transient_source(workspace_path, request, None, None))
+            .await
     }
 
     pub(crate) async fn branch_transient_session(
@@ -51,8 +52,30 @@ impl PersistenceManager {
     ) -> OpenBitFunResult<SessionBranchResult> {
         // Both native and external history forks copy complete persisted state.
         // Do not embed that future into each nested runtime facade.
-        Box::pin(self.branch_session_with_transient_source(workspace_path, request, Some(source)))
-            .await
+        Box::pin(self.branch_session_with_transient_source(
+            workspace_path,
+            request,
+            Some(source),
+            None,
+        ))
+        .await
+    }
+
+    #[cfg(feature = "external-sources")]
+    pub(crate) async fn branch_external_continuation(
+        &self,
+        workspace_path: &Path,
+        request: &SessionBranchRequest,
+        source: TransientSessionBranchSource,
+        submission_id: &str,
+    ) -> OpenBitFunResult<SessionBranchResult> {
+        Box::pin(self.branch_session_with_transient_source(
+            workspace_path,
+            request,
+            Some(source),
+            Some(submission_id),
+        ))
+        .await
     }
 
     async fn branch_session_with_transient_source(
@@ -60,6 +83,7 @@ impl PersistenceManager {
         workspace_path: &Path,
         request: &SessionBranchRequest,
         transient_source: Option<TransientSessionBranchSource>,
+        continuation_id: Option<&str>,
     ) -> OpenBitFunResult<SessionBranchResult> {
         openbitfun_core_types::validate_session_id(&request.source_session_id)
             .map_err(OpenBitFunError::Validation)?;
@@ -102,6 +126,28 @@ impl PersistenceManager {
         let metadata_list = self
             .list_session_metadata_including_internal(workspace_path)
             .await?;
+        let continuation = continuation_id.map(|id| {
+            serde_json::json!({
+                "submissionId": id,
+                "sourceSessionId": request.source_session_id,
+                "sourceTurnId": request.source_turn_id,
+            })
+        });
+        if let Some(marker) = continuation.as_ref() {
+            if let Some(existing) = metadata_list.iter().find(|metadata| {
+                metadata
+                    .custom_metadata
+                    .as_ref()
+                    .and_then(|custom| custom.get("externalContinuation"))
+                    == Some(marker)
+            }) {
+                return Ok(SessionBranchResult {
+                    session_id: existing.session_id.clone(),
+                    session_name: existing.session_name.clone(),
+                    agent_type: existing.agent_type.clone(),
+                });
+            }
+        }
         let branch_lineage = resolve_branch_session_lineage(
             &source_metadata,
             &source_session.session_name,
@@ -363,6 +409,20 @@ impl PersistenceManager {
                 &mut branched_metadata,
             );
 
+            // A later manual fork must not inherit the first-send receipt of its parent.
+            if let Some(custom) = branched_metadata
+                .custom_metadata
+                .as_mut()
+                .and_then(serde_json::Value::as_object_mut)
+            {
+                custom.remove("externalContinuation");
+            }
+            if let Some(continuation) = continuation {
+                branched_metadata
+                    .custom_metadata
+                    .get_or_insert_with(|| serde_json::json!({}))["externalContinuation"] =
+                    continuation;
+            }
             self.save_session_metadata(workspace_path, &branched_metadata)
                 .await?;
 

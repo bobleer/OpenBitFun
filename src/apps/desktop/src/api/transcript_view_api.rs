@@ -63,6 +63,8 @@ pub struct GetSessionTranscriptViewRequest {
     /// The `cursor` the previous read returned.
     #[serde(default)]
     pub cursor: Option<String>,
+    #[serde(default, alias = "refreshExternalHistory")]
+    pub refresh_external_history: bool,
     /// Exclusive upper bound on storage `turn_index` for backward pagination.
     /// When set, returns up to `limit` visible turns strictly older than this
     /// index (`mode: "before"`) without re-reading newer turns.
@@ -100,7 +102,15 @@ pub async fn get_session_transcript_view(
     );
     let page = runtime
         .session_application()
-        .load_session_turns_page(scope.clone(), &session_id, before_turn_index, limit)
+        .load_session_turns_page(
+            scope.clone(),
+            &session_id,
+            before_turn_index,
+            limit,
+            request.refresh_external_history
+                && request.cursor.is_none()
+                && before_turn_index.is_none(),
+        )
         .await
         .map_err(|error| format!("Failed to load session transcript: {error}"))?;
     let is_before_page = before_turn_index.is_some();
@@ -123,7 +133,7 @@ pub async fn get_session_transcript_view(
         {
             runtime
                 .session_application()
-                .load_session_turns_page(scope, &session_id, Some(before), Some(1))
+                .load_session_turns_page(scope, &session_id, Some(before), Some(1), false)
                 .await
                 .map_err(|error| format!("Failed to load figure refresh turn: {error}"))?
                 .turns
@@ -167,8 +177,8 @@ pub async fn get_session_transcript_view(
         .filter(|turn| turn.settled)
         .map(|turn| turn.turn_index)
         .collect();
-    let need_metadata = need_prompt_suggestion
-        || (explicit_workspace_id.is_none() && !settled_turn_indices.is_empty());
+    let need_metadata =
+        !is_before_page || (explicit_workspace_id.is_none() && !settled_turn_indices.is_empty());
     let metadata = if need_metadata {
         runtime
             .session_application()
@@ -214,6 +224,14 @@ pub async fn get_session_transcript_view(
                 }
             }
         }
+    }
+    if !is_before_page {
+        view.external_history = metadata.as_ref().and_then(|metadata| {
+            openbitfun_core::ExternalTranscriptHistory::from_metadata(
+                metadata,
+                page.turns.last().map(|turn| turn.turn_id.as_str()),
+            )
+        });
     }
     if need_prompt_suggestion && is_prompt_suggestion_enabled().await {
         view.prompt_suggestion =

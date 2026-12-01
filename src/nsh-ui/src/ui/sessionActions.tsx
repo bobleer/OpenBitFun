@@ -31,6 +31,7 @@ import {
 import { openSplitPane } from "../splitSessionStore";
 import { palette, space, textStyle } from "../theme";
 import { FloatingNotice, ModalDialog, pushToast, type DropdownMenuItem } from "./overlays";
+import { notifyExternalSessionPreferencesChanged } from "../externalSessionHistory";
 import { Button, TextField } from "./primitives";
 
 /** A session anywhere on the account. `deviceId` is `""` on a backend without the fleet layer. */
@@ -40,6 +41,7 @@ export interface SessionActionTarget {
   workspaceId: string;
   title: string;
   archived?: boolean;
+  followsSource?: boolean;
 }
 
 const renameTarget = signal<SessionActionTarget | null>(null);
@@ -138,6 +140,7 @@ export async function deleteSessionTarget(target: SessionActionTarget): Promise<
       );
       forgetComposerDraft(sessionKey(target.sessionId, target.deviceId), connection);
       afterRemoteChange();
+      if (target.followsSource) notifyExternalSessionPreferencesChanged(target.deviceId);
     }
   } catch (error) {
     pushToast(errorText(error), "error");
@@ -262,7 +265,7 @@ export function sessionMenuItems(
   if (!omit.has("delete")) {
     items.push({
       id: `session-delete-${key}`,
-      label: tr("session.delete"),
+      label: tr(target.followsSource ? "sessions.externalHistoryRemove" : "session.delete"),
       icon: "trash",
       danger: true,
       separator: true,
