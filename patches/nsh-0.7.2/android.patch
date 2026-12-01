@@ -1,0 +1,310 @@
+--- a/java/com/longbridge/nsh/NshView.java
++++ b/java/com/longbridge/nsh/NshView.java
+@@ -967,9 +967,7 @@
+         Native.environment(handle, new float[] {
+             top / density, right / density, bottom / density, left / density, reported / density, (float) keyboardDuration, fontScale,
+             android.text.TextUtils.getLayoutDirectionFromLocale(java.util.Locale.getDefault()) == LAYOUT_DIRECTION_RTL ? 1 : 0,
+-            // "Remove animations" sets the animator scale to 0.
+-            android.provider.Settings.Global.getFloat(getContext().getContentResolver(),
+-                    android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0 ? 1 : 0,
++            0, // Environment.reduce_motion
+             density,
+             accessibility().isTouchExplorationEnabled() ? 1 : 0,
+             Build.VERSION.SDK_INT,
+--- a/java/com/longbridge/nsh/NavTransition.java
++++ b/java/com/longbridge/nsh/NavTransition.java
+@@ -45,8 +45,7 @@
+      * animation, which the system's animator scale makes at once).
+      */
+     static boolean wanted(Mounter mounter, int page) {
+-        return mounter.navShaders.get(page) && Pictures.supported()
+-                && android.animation.ValueAnimator.areAnimatorsEnabled();
++        return mounter.navShaders.get(page) && Pictures.supported();
+     }
+ 
+     /**
+--- a/java/com/longbridge/nsh/Mounter.java
++++ b/java/com/longbridge/nsh/Mounter.java
+@@ -1094,7 +1094,7 @@
+             detach(v);
+             return;
+         }
+-        ValueAnimator a = ValueAnimator.ofFloat(0, 1);
++        ValueAnimator a = FrameAnimator.ofFloat(0, 1);
+         a.setDuration(t.duration);
+         a.setStartDelay(t.delay);
+         a.setInterpolator(interpolator(t));
+@@ -1143,7 +1143,7 @@
+             } else {
+                 v.setAlpha(0);
+             }
+-            ValueAnimator a = ValueAnimator.ofFloat(0, 1);
++            ValueAnimator a = FrameAnimator.ofFloat(0, 1);
+             a.setDuration(t.duration);
+             a.setStartDelay(t.delay);
+             a.setInterpolator(interpolator(t));
+@@ -1258,7 +1258,7 @@
+         Animator running = layoutAnimators.get(id);
+         if (running != null && !moves) running.cancel();
+         if (moves) {
+-            ValueAnimator a = ValueAnimator.ofFloat(0, 1);
++            ValueAnimator a = FrameAnimator.ofFloat(0, 1);
+             a.setDuration(t.duration);
+             a.setStartDelay(t.delay);
+             a.setInterpolator(interpolator(t));
+@@ -1462,7 +1462,7 @@
+         final boolean clip = (props & 32) != 0 && clipTo != null && from.clipPath != null
+                 && !java.util.Arrays.equals(clipTo, from.clipPath);
+         final float[] clipNow = clip ? from.clipPath.clone() : null;
+-        ValueAnimator a = ValueAnimator.ofFloat(0, 1);
++        ValueAnimator a = FrameAnimator.ofFloat(0, 1);
+         a.setDuration((long) fx.transitionDuration);
+         a.setStartDelay((long) fx.transitionDelay);
+         a.setInterpolator(fx.transitionInterpolator());
+@@ -1571,7 +1571,7 @@
+         }
+         Effects.Motion motion = new Effects.Motion();
+         motions.put(id, motion);
+-        ValueAnimator a = ValueAnimator.ofFloat(0, 1);
++        ValueAnimator a = FrameAnimator.ofFloat(0, 1);
+         a.setDuration((long) fx.animationDuration);
+         a.setStartDelay((long) fx.animationDelay);
+         a.setInterpolator(new android.view.animation.LinearInterpolator());
+@@ -3280,7 +3280,7 @@
+         ScrollBox scroll = scrollAround(focused);
+         if (scroll != null) {
+             // With the keyboard: along its curve, from when it started.
+-            ValueAnimator a = ValueAnimator.ofFloat(0, 1);
++            ValueAnimator a = FrameAnimator.ofFloat(0, 1);
+             a.setDuration(keyboardDuration);
+             a.setInterpolator(keyboardInterpolator);
+             if (scroll.reveal(focused, margin, a)) {
+--- a/java/com/longbridge/nsh/TextBox.java
++++ b/java/com/longbridge/nsh/TextBox.java
+@@ -659,8 +659,6 @@
+         uniformColor = to;
+         boolean covered = fx != null && (fx.transitionProps & 1) != 0
+                 && fx.transitionDuration + fx.transitionDelay > 0
+-                // Reduced motion (no animator duration scale): at once.
+-                && android.animation.ValueAnimator.areAnimatorsEnabled()
+                 && isAttachedToWindow();
+         if (!covered || !one || !wasOne) {
+             stopColorTransition();
+@@ -674,7 +672,7 @@
+         final int start = transitioning ? transitionColor : from;
+         final int end = to;
+         android.animation.ValueAnimator running = colorTransition;
+-        android.animation.ValueAnimator a = android.animation.ValueAnimator.ofFloat(0, 1);
++        android.animation.ValueAnimator a = FrameAnimator.ofFloat(0, 1);
+         a.setDuration((long) fx.transitionDuration);
+         a.setStartDelay((long) fx.transitionDelay);
+         a.setInterpolator(fx.transitionInterpolator());
+--- a/java/com/longbridge/nsh/ScrollBox.java
++++ b/java/com/longbridge/nsh/ScrollBox.java
+@@ -1281,7 +1281,7 @@
+                 return;
+             }
+             float from = scale;
+-            zoomAnimation = android.animation.ValueAnimator.ofFloat(0, 1);
++            zoomAnimation = FrameAnimator.ofFloat(0, 1);
+             zoomAnimation.setDuration(300);
+             zoomAnimation.setInterpolator(new android.view.animation.DecelerateInterpolator(1.5f));
+             zoomAnimation.addUpdateListener(a -> {
+@@ -1461,7 +1461,7 @@
+             float from = scale, fx = lastX, fy = lastY;
+             float px = (getScrollX() + fx - getPaddingLeft() - offsetX(scale)) / scale;
+             float py = (getScrollY() + fy - getPaddingTop() - offsetY(scale)) / scale;
+-            zoomAnimation = android.animation.ValueAnimator.ofFloat(0, 1);
++            zoomAnimation = FrameAnimator.ofFloat(0, 1);
+             zoomAnimation.setDuration(250);
+             zoomAnimation.setInterpolator(new android.view.animation.DecelerateInterpolator());
+             zoomAnimation.addUpdateListener(a -> {
+@@ -1713,7 +1713,7 @@
+     }
+ 
+     private void animatePull(float to, Runnable end) {
+-        android.animation.ValueAnimator a = android.animation.ValueAnimator.ofFloat(pull, to);
++        android.animation.ValueAnimator a = FrameAnimator.ofFloat(pull, to);
+         a.setDuration(250);
+         a.addUpdateListener(v -> setPull((float) v.getAnimatedValue()));
+         if (end != null) {
+--- a/java/com/longbridge/nsh/StackBox.java
++++ b/java/com/longbridge/nsh/StackBox.java
+@@ -265,7 +265,7 @@
+         // and text) takes the RenderThread longer than a frame.
+         lower.setLayerType(LAYER_TYPE_HARDWARE, null);
+         upper.setLayerType(LAYER_TYPE_HARDWARE, null);
+-        android.animation.ValueAnimator a = android.animation.ValueAnimator.ofFloat(push ? 1 : progress, push ? 0 : 1);
++        android.animation.ValueAnimator a = FrameAnimator.ofFloat(push ? 1 : progress, push ? 0 : 1);
+         a.setDuration(push ? 300 : Math.round(300 * (1 - progress)));
+         a.setInterpolator(new DecelerateInterpolator(1.5f));
+         a.addUpdateListener(x -> place(lower, upper, (float) x.getAnimatedValue(), w, fade));
+@@ -422,7 +422,7 @@
+         backProgress = -1;
+         List<ScreenBox> none = new ArrayList<>();
+         ScreenBox lower = shown.get(shown.size() - 2), upper = top();
+-        android.animation.ValueAnimator a = android.animation.ValueAnimator.ofFloat(upper.getTranslationX() / Math.max(1, getWidth()), 0);
++        android.animation.ValueAnimator a = FrameAnimator.ofFloat(upper.getTranslationX() / Math.max(1, getWidth()), 0);
+         a.setDuration(200);
+         a.addUpdateListener(x -> place(lower, upper, (float) x.getAnimatedValue(), getWidth(), false));
+         a.addListener(new AnimatorListenerAdapter() {
+--- a/java/com/longbridge/nsh/ModalHost.java
++++ b/java/com/longbridge/nsh/ModalHost.java
+@@ -29,6 +29,7 @@
+     /** This dialog window's shortcuts, raw keys, capture rules and Tab traversal. */
+     private final KeyDispatch keys;
+     private Dialog dialog;
++    private FrameAnimator panelMotion;
+     int animation; // 0 slide, 1 fade, 2 none
+     /** `closeOnEscape`: the back button (Android's Escape) closes it here, then tells JS. */
+     boolean closeOnEscape = true;
+@@ -116,15 +117,8 @@
+                 return;
+             }
+             if (animation == 0) container.setTranslationY(container.getHeight());
+-            container.animate().alpha(1).translationY(0).setDuration(300)
+-                    .setInterpolator(new DecelerateInterpolator(1.5f))
+-                    .setListener(new AnimatorListenerAdapter() {
+-                        @Override
+-                        public void onAnimationEnd(Animator a) {
+-                            container.animate().setListener(null);
+-                            mounter.event(id, Native.SHOW);
+-                        }
+-                    }).start();
++            animatePanel(1, 0, 300, new DecelerateInterpolator(1.5f),
++                    () -> mounter.event(id, Native.SHOW));
+         };
+         if (shaderIn(dialog, animateIn)) return;
+         container.setAlpha(animation == 1 ? 0 : 1);
+@@ -203,7 +197,7 @@
+         if (dialog == null) return;
+         finishChange();
+         // Ends its own animation where it is going: `onShow` goes out, or the dismissed dialog goes.
+-        container.animate().cancel();
++        if (panelMotion != null) panelMotion.cancel();
+         if (dialog == null || closing) return;
+         container.setAlpha(1);
+         container.setTranslationY(0);
+@@ -420,17 +414,30 @@
+             done.run();
+             return;
+         }
+-        container.animate()
+-                .alpha(animation == 1 ? 0 : 1)
+-                .translationY(animation == 0 ? container.getHeight() : 0)
+-                .setDuration(250)
+-                .setListener(new AnimatorListenerAdapter() {
+-                    @Override
+-                    public void onAnimationEnd(Animator a) {
+-                        container.animate().setListener(null);
+-                        done.run();
+-                    }
+-                }).start();
++        animatePanel(animation == 1 ? 0 : 1, animation == 0 ? container.getHeight() : 0, 250,
++                null, done);
++    }
++
++    private void animatePanel(float alpha, float y, long duration,
++            android.animation.TimeInterpolator easing, Runnable done) {
++        if (panelMotion != null) panelMotion.cancel();
++        float fromAlpha = container.getAlpha(), fromY = container.getTranslationY();
++        FrameAnimator motion = FrameAnimator.ofFloat(0, 1);
++        panelMotion = motion;
++        motion.setDuration(duration);
++        if (easing != null) motion.setInterpolator(easing);
++        motion.addUpdateListener(a -> {
++            float f = (float) a.getAnimatedValue();
++            container.setAlpha(fromAlpha + (alpha - fromAlpha) * f);
++            container.setTranslationY(fromY + (y - fromY) * f);
++        });
++        motion.addListener(new AnimatorListenerAdapter() {
++            @Override public void onAnimationEnd(Animator a) {
++                if (panelMotion == a) panelMotion = null;
++                done.run();
++            }
++        });
++        motion.start();
+     }
+ 
+     /** Reports the window's size and insets: the content is laid out at them. */
+--- a/java/com/longbridge/nsh/TabBarComponent.java
++++ b/java/com/longbridge/nsh/TabBarComponent.java
+@@ -58,6 +58,7 @@
+     private int inset;
+     private final BottomBarVisibility visibility = new BottomBarVisibility();
+     private boolean appliedHidden;
++    private FrameAnimator barMotion;
+ 
+     TabBarComponent(Context context, NshComponentContext events, BooleanSupplier night) {
+         this.context = context;
+@@ -114,47 +115,34 @@
+         boolean next = visibility.hidden();
+         if (next == appliedHidden) return;
+         appliedHidden = next;
+-        bar.animate().setListener(null);
+-        bar.animate().cancel();
++        if (barMotion != null) {
++            barMotion.removeAllListeners();
++            barMotion.cancel();
++            barMotion = null;
++        }
+         if (!animated || bar.getHeight() == 0) {
+             bar.setTranslationY(0);
+             bar.setVisibility(next ? View.GONE : View.VISIBLE);
+             return;
+         }
+-        if (next) {
+-            bar.animate()
+-                    .translationY(bar.getHeight())
+-                    .setDuration(250)
+-                    .setInterpolator(new DecelerateInterpolator(1.5f))
+-                    .setListener(new AnimatorListenerAdapter() {
+-                        private boolean cancelled;
+-
+-                        @Override
+-                        public void onAnimationCancel(Animator animation) {
+-                            cancelled = true;
+-                        }
+-
+-                        @Override
+-                        public void onAnimationEnd(Animator animation) {
+-                            if (!cancelled && appliedHidden) {
+-                                bar.setVisibility(View.GONE);
+-                                bar.setTranslationY(0);
+-                            }
+-                        }
+-                    })
+-                    .start();
+-        } else {
+-            if (bar.getVisibility() != View.VISIBLE) {
+-                bar.setTranslationY(bar.getHeight());
+-                bar.setVisibility(View.VISIBLE);
+-            }
+-            bar.animate()
+-                    .translationY(0)
+-                    .setDuration(250)
+-                    .setInterpolator(new DecelerateInterpolator(1.5f))
+-                    .setListener(null)
+-                    .start();
+-        }
++        if (!next && bar.getVisibility() != View.VISIBLE) {
++            bar.setTranslationY(bar.getHeight());
++            bar.setVisibility(View.VISIBLE);
++        }
++        barMotion = FrameAnimator.ofFloat(bar.getTranslationY(), next ? bar.getHeight() : 0);
++        barMotion.setDuration(250);
++        barMotion.setInterpolator(new DecelerateInterpolator(1.5f));
++        barMotion.addUpdateListener(a -> bar.setTranslationY((float) a.getAnimatedValue()));
++        barMotion.addListener(new AnimatorListenerAdapter() {
++            @Override public void onAnimationEnd(Animator a) {
++                barMotion = null;
++                if (appliedHidden) {
++                    bar.setVisibility(View.GONE);
++                    bar.setTranslationY(0);
++                }
++            }
++        });
++        barMotion.start();
+     }
+ 
+     /** The theme's {@code primary} (null: none, the system's colors; transparent is a color). */

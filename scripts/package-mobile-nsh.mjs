@@ -13,6 +13,7 @@
 //                  a JDK and the aarch64-unknown-linux-ohos Rust target
 // Output: target/mobile-nsh/<target>/, or `-o <dir>`. NSH needs Rust 1.97 or newer.
 import { spawnSync } from 'node:child_process';
+import { runtimeEnv } from './nsh-motion-runtime.mjs';
 import { syncVendorAssets } from './sync-nsh-vendor-assets.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -51,7 +52,7 @@ function main(args) {
   console.log(`[mobile-nsh] nsh ${nshArgs.join(' ')}`);
   const result = spawnSync(command, nshArgs, {
     cwd: ROOT,
-    env,
+    env: runtimeEnv(args[0], env),
     stdio: 'inherit',
     shell: process.platform === 'win32',
     windowsHide: true,

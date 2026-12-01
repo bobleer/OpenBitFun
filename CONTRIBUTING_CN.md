@@ -74,7 +74,7 @@ pnpm run e2e:ui                     # 无界面 NSH UI 测试（cd src/nsh-ui &&
 pnpm run e2e:smoke                  # 在临时配置下启动已构建的应用，并通过 OBP 驱动
 ```
 
-> `pnpm install` 会自动准备锁定版本的 NSH CLI（`v0.7.2`）。`desktop:dev` 每次启动前都会重新构建。只迭代界面时可用 `pnpm exec nsh run src/nsh-ui --target web` 获得热更新。详见 [`docs/architecture/nsh-frontend.md`](docs/architecture/nsh-frontend.md)。
+> `pnpm install` 会自动准备锁定版本的 NSH CLI（`v0.7.2`）。`desktop:dev` 每次启动前都会重新构建。只迭代界面时可用 `pnpm run nsh-ui:dev` 获得热更新。详见 [`docs/architecture/nsh-frontend.md`](docs/architecture/nsh-frontend.md)。
 
 两种启动器默认使用安装版的日常数据，包括已有模型设置、工作区和会话。
 需要独立测试数据时，显式添加 `--isolated-data`，数据保存在当前仓库的
@@ -86,7 +86,7 @@ pnpm run e2e:smoke                  # 在临时配置下启动已构建的应用
 ### 桌面端调试工具
 
 桌面端是原生 NSH 应用，没有 WebView DevTools。调试界面可用
-`nsh run src/nsh-ui --target web`（web target 下使用浏览器开发者工具）和无头测试
+`pnpm run nsh-ui:dev`（web target 下使用浏览器开发者工具）和无头测试
 （`cd src/nsh-ui && nsh test .`）；后端日志位于会话日志目录（设置 → 日志）。
 
 ## 代码规范与架构约束

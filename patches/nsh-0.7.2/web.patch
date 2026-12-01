@@ -1,0 +1,93 @@
+--- a/nsh.js
++++ b/nsh.js
+@@ -243,7 +243,6 @@
+ @keyframes nsh-spinner { to { transform: rotate(360deg); } }
+ /* Reduced motion: style transitions and keyframes do not run, as on the
+    native backends. */
+-.nsh-reduce .nsh-v { transition: none !important; animation: none !important; }
+ /* Touches pan only scroll views (the page neither scrolls, zooms nor
+    refreshes under the app, and pans and presses get no pointercancel);
+    overflow is clipped, never hidden, so that the browser cannot scroll a
+@@ -2266,8 +2265,6 @@
+   /** Follows what the page's environment depends on. */
+   installEnvironment() {
+     const changed = () => this.environmentChanged();
+-    this.reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+-    this.reducedMotion.addEventListener("change", changed);
+     // The pixel ratio changes with the page's zoom and the screen: a query
+     // for the current one says when it no longer holds.
+     const resolution = () => {
+@@ -2365,7 +2362,7 @@
+       languages: [...new Set([locale, ...languages.filter(Boolean)])],
+       regional: regional(locale),
+       rtl: dir === "rtl" || dir === "ltr" ? dir === "rtl" : rightToLeft(locale),
+-      reduceMotion: this.reducedMotion.matches,
++      reduceMotion: false,
+       fontScale: Math.round(fontSize / 16 * 100) / 100,
+       pixelRatio: devicePixelRatio || 1,
+       safeArea: this.safeArea(),
+@@ -3524,11 +3521,10 @@
+   // Layout animations (`LayoutAnimation`): frames move, new views appear
+   // and removed ones disappear with Web Animations, which run over the
+   // views' own (inline and class) styles without replacing them, as the
+-  // Linux backend does (`transition.rs`). Not for navigation's views, nor
+-  // with reduced motion.
++  // Linux backend does (`transition.rs`). Navigation's views have their own transitions.
+ 
+   op_la([, create, update, del]) {
+-    this.layoutAnimation = this.reduceMotion() ? null : { create, update, delete: del };
++    this.layoutAnimation = { create, update, delete: del };
+   }
+ 
+   /** Views whose frames, appearing and disappearing belong to navigation. */
+@@ -3961,14 +3957,11 @@
+    * alone its `sample_from`, and `nsh.progress` how much of the upper side
+    * shows: 0 to 1, or 1 to 0 when `reverse`. The views are where they end
+    * at once under it. Calls `done` when it ends; false where it cannot run
+-   * (`shaderDraws`, or a first frame the browser refuses) and when the
+-   * user asks for less motion: the page's or the dialog's own motion runs
+-   * then. One that still runs over `host` ends first (its `done` runs), so
++   * (`shaderDraws`, or a first frame the browser refuses) so the page's or the dialog's own motion runs then. One that still runs over `host` ends first (its `done` runs), so
+    * the new one starts from where it ends.
+    */
+   shaderNav(host, upper, nav, reverse, done) {
+     this.endNavShader(host);
+-    if (this.reduceMotion()) return false;
+     const r = host.getBoundingClientRect();
+     if (!r.width || !r.height || !this.shaderDraws(nav.layer)) return false;
+     const o = document.createElement("div");
+@@ -6218,7 +6211,7 @@
+   screenMotion(screen) {
+     const animation = screen?._screen?.animation ?? "default";
+     if (animation === "none") return null;
+-    if (animation === "fade" || this.reduceMotion()) return { duration: FADE_MS, fade: true };
++    if (animation === "fade") return { duration: FADE_MS, fade: true };
+     return { duration: SLIDE_MS, fade: false };
+   }
+ 
+@@ -6920,10 +6913,9 @@
+   }
+ 
+   /** The motion modal `el` comes and goes with: `"slide"`, `"fade"` or
+-   * `"none"` (slides fade when the user asked for less motion). */
++   * `"none"`. */
+   modalMotion(el) {
+-    const animation = el._modal?.animation ?? "slide";
+-    return animation === "slide" && this.reducedMotion?.matches ? "fade" : animation;
++    return el._modal?.animation ?? "slide";
+   }
+ 
+   /** Modal `el` out of sight, as it starts and ends: below the root's
+@@ -9032,12 +9024,6 @@
+   updateRootClasses() {
+     this.root.classList.toggle("nsh-dark", this.shownDark);
+     this.root.classList.toggle("nsh-desktop", this.desktopUI);
+-    this.root.classList.toggle("nsh-reduce", this.reduceMotion());
+-  }
+-
+-  /** The user asked for less motion (`Environment::reduce_motion`). */
+-  reduceMotion() {
+-    return !!this.reducedMotion?.matches;
+   }
+ 
+   /** Registered native components are the native apps' own: the web has none, so the box stays empty (said once per name). */
