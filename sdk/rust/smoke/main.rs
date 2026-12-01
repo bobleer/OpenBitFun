@@ -112,16 +112,21 @@ async fn main() -> Result<()> {
             .is_err());
         return Ok(());
     }
+    let crash_after_effect = request["cut"] == "after-effect";
     let agent = if mode.starts_with("custom-") {
         let tool = Tool::new(
             "record_ticket",
             "Record a ticket",
-            |args: TicketArgs, ctx| async move {
+            move |args: TicketArgs, ctx| async move {
                 let mut log = std::fs::OpenOptions::new()
                     .create(true)
                     .append(true)
                     .open(ctx.workspace.join("ticket-log"))?;
                 writeln!(log, "{} {}", ctx.tool_call_id, args.ticket)?;
+                log.sync_all()?;
+                if crash_after_effect {
+                    std::process::exit(86);
+                }
                 Ok(format!("recorded {}", args.ticket))
             },
         )?;
@@ -151,10 +156,81 @@ async fn main() -> Result<()> {
         Some(id) => agent.restore_session(id).await?,
         None => agent.create_session("export smoke").await?,
     };
+    if request["cut"].is_string() {
+        std::fs::write(workspace.join("crash-session"), session.id())?;
+    }
+    let cut = request["cut"].as_str();
     let cancel = CancellationToken::new();
     let mut permissions = agent.subscribe_permissions();
     let mut events = session.subscribe_events();
-    let run = session.run_turn(mode, cancel.clone());
+    let recovery = session.tool_recovery().await?;
+    if mode == "custom-recover" {
+        let status = recovery.as_ref().context("missing interrupted batch")?;
+        ensure!(status.session_id == session.id());
+        ensure!(matches!(
+            session.run_turn("new turn", cancel.clone()).await.outcome,
+            TurnOutcome::Failed(_)
+        ));
+        ensure!(matches!(
+            session
+                .recover_tool_turn("stale-turn", cancel.clone())
+                .await
+                .outcome,
+            TurnOutcome::Failed(_)
+        ));
+        if request["interruption"] == "after-effect" {
+            let call = status
+                .reconciliation_required
+                .as_ref()
+                .context("missing uncertain call")?;
+            ensure!(
+                call.tool_call_id == expected_call && call.arguments["ticket"] == request["ticket"]
+            );
+            ensure!(status.awaiting_approval.is_empty());
+            ensure!(matches!(
+                session
+                    .recover_tool_turn(&status.turn_id, cancel.clone())
+                    .await
+                    .outcome,
+                TurnOutcome::OutcomeUnknown(_)
+            ));
+            let ticket = field("ticket")?;
+            ensure!(
+                std::fs::read_to_string(workspace.join("ticket-log"))?
+                    == format!("{expected_call} {ticket}\n")
+            );
+            let confirmed = serde_json::json!(format!("recorded {ticket}"));
+            let mut wrong = call.clone();
+            wrong.round_id.push_str("-stale");
+            ensure!(session
+                .reconcile_tool_result(&wrong, confirmed.clone(), false)
+                .await
+                .is_err());
+            session
+                .reconcile_tool_result(call, confirmed.clone(), false)
+                .await?;
+            session
+                .reconcile_tool_result(call, confirmed, false)
+                .await?;
+        } else {
+            ensure!(status.reconciliation_required.is_none());
+            ensure!(
+                status.awaiting_approval.len() == usize::from(request["interruption"] != "saved")
+            );
+        }
+    } else {
+        ensure!(recovery.is_none());
+    }
+    let run = async {
+        match &recovery {
+            Some(status) => {
+                session
+                    .recover_tool_turn(&status.turn_id, cancel.clone())
+                    .await
+            }
+            None => session.run_turn(mode, cancel.clone()).await,
+        }
+    };
     tokio::pin!(run);
     let request_ticket = &request["ticket"];
     let mut asked = 0;
@@ -165,7 +241,7 @@ async fn main() -> Result<()> {
                 event = permissions.recv() => {
                     if let PermissionRequestEvent::Asked { request } = event? {
                         ensure!(
-                            request.session_id == session.id() && request.tool_call_id.as_deref() == Some(expected_call),
+                            request.session_id == session.id() && (request.tool_call_id.as_deref() == Some(expected_call) || (cut == Some("prefix") && request.tool_call_id.as_deref() == Some("second-ticket"))),
                             "incorrect approval correlation"
                         );
                         if mode.starts_with("custom-") {
@@ -173,6 +249,7 @@ async fn main() -> Result<()> {
                             ensure!(&request.display_metadata["arguments"]["ticket"] == request_ticket);
                         }
                         asked += 1;
+                        if cut == Some("awaiting") || (cut == Some("prefix") && asked == 2) { std::process::exit(86); }
                         if mode.ends_with("cancel") {
                             cancel.cancel();
                         } else {
@@ -182,6 +259,7 @@ async fn main() -> Result<()> {
                                 PermissionReply::Once
                             };
                             agent.reply(&request.request_id, reply).await?;
+                            if cut == Some("approved") { std::process::exit(86); }
                         }
                     }
                 }
@@ -189,6 +267,9 @@ async fn main() -> Result<()> {
         }
     }).await??;
     ensure!(answer.session_id == session.id() && !answer.turn_id.is_empty());
+    if let Some(status) = &recovery {
+        ensure!(status.turn_id == answer.turn_id && session.tool_recovery().await?.is_none());
+    }
     let text = match answer.outcome {
         TurnOutcome::Completed(text) => text,
         TurnOutcome::Cancelled if mode.ends_with("cancel") => String::new(),

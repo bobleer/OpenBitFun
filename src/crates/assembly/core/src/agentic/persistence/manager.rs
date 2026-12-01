@@ -703,8 +703,10 @@ impl PersistenceManager {
         session_id: &str,
     ) -> OpenBitFunResult<SessionWriteLock> {
         let sessions_dir = self.project_sessions_dir(workspace_path);
-        SessionWriteLock::try_acquire(&sessions_dir, session_id)
-            .map_err(|error| Self::session_write_lock_error(session_id, error))
+        let lock = SessionWriteLock::try_acquire(&sessions_dir, session_id)
+            .map_err(|error| Self::session_write_lock_error(session_id, error))?;
+        Self::check_embedded_tool_recovery(&sessions_dir, session_id)?;
+        Ok(lock)
     }
 
     pub(super) fn lock_session_write_operation(
@@ -713,8 +715,22 @@ impl PersistenceManager {
         session_id: &str,
     ) -> OpenBitFunResult<SessionWriteLock> {
         let sessions_dir = self.project_sessions_dir(workspace_path);
-        SessionWriteLock::try_acquire_for_operation(&sessions_dir, session_id)
-            .map_err(|error| Self::session_write_lock_error(session_id, error))
+        let lock = SessionWriteLock::try_acquire_for_operation(&sessions_dir, session_id)
+            .map_err(|error| Self::session_write_lock_error(session_id, error))?;
+        Self::check_embedded_tool_recovery(&sessions_dir, session_id)?;
+        Ok(lock)
+    }
+
+    fn check_embedded_tool_recovery(root: &Path, session_id: &str) -> OpenBitFunResult<()> {
+        if SessionStorageLayout::new(root)
+            .embedded_tool_journal(session_id)
+            .try_exists()?
+        {
+            return Err(OpenBitFunError::OutcomeUnknown(format!(
+                "Session {session_id} requires tool recovery in the originating embedded application"
+            )));
+        }
+        Ok(())
     }
 
     fn session_write_lock_error(session_id: &str, error: SessionWriteLockError) -> OpenBitFunError {
