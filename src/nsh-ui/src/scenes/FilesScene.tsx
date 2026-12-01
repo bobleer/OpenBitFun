@@ -1,3 +1,4 @@
+import { PopupOverlay, PopupPresence } from "../ui/popupPresence";
 import { ToolPaneHeader } from "../ui/toolPane";
 import {
   cleanup,
@@ -6,7 +7,6 @@ import {
   effect,
   keymap,
   openUrl,
-  Overlay,
   untracked,
   Scroll,
   signal,
@@ -198,7 +198,7 @@ import { LatexSourceTools } from "../ui/LatexSourceTools";
 import { rendererAssets } from "../documentRenderers";
 import { defaultEditorIndentation, editorLanguages, resolveEditorLanguage } from "../ui/editorLanguages";
 import { guessEditorIndentation } from "../ui/editorIndentation";
-import { FloatingNotice, ContextMenuOverlay, DropdownMenu, menuSurfaceStyle, pushToast, registerEscapeDismiss, type DropdownMenuItem } from "../ui/overlays";
+import { FloatingNotice, ContextMenuOverlay, DropdownMenu, menuSurfaceStyle, popoverWidth, pushToast, registerEscapeDismiss, type DropdownMenuItem } from "../ui/overlays";
 import { bindShortcutById, codeEditorFocused, markdownVisualFocused, shortcutLabelFor } from "../shortcutsStore";
 import { TabGroup } from "../ui/TabGroup";
 import { buildOpenPlan, currentPlanBuild, planBuildBlocked } from "../planBuildActions";
@@ -1916,7 +1916,6 @@ function FileTree(props: {
         open={fileActionsMenuOpen()}
         anchor={fileActionsAnchor()}
         align="end"
-        minWidth={176}
         items={fileMenuItems()}
         onClose={() => fileActionsMenuOpen.set(false)}
       />
@@ -2669,6 +2668,7 @@ function lineEndingOf(text: string): "LF" | "CRLF" {
 function EditorLocationControl(props: { compact?: boolean }) {
   const anchor = signal<ViewRef | null>(null);
   const opened = signal(false);
+  let field: InputRef | undefined;
   const query = signal("");
   const invalid = signal(false);
   const cursor = () => editorCursor() ?? { line: 1, column: 1, selectedLines: 0 };
@@ -2680,6 +2680,10 @@ function EditorLocationControl(props: { compact?: boolean }) {
     query.set(`${line}:${column}`);
     invalid.set(false);
     opened.set(true);
+    if (field) {
+      field.focus();
+      field.setSelection(0, query().length);
+    }
   }
 
   function returnToEditor(afterDismiss?: (editor: EditorRef) => void) {
@@ -2737,13 +2741,13 @@ function EditorLocationControl(props: { compact?: boolean }) {
         tooltip={<TooltipBubble text={tr("files.goToLine")} shortcut={shortcutLabelFor("editor.goToLine")} />}
         accessibilityLabel="file-go-to-line" onPress={open} />
     </View>
-    <If when={opened()}>
-      <Overlay anchor={anchor()} placement="top" align="end" offset={space.xs} margin={space.sm}
+    <PopupPresence when={opened()} onExitComplete={() => { field = undefined; }}>
+      <PopupOverlay anchor={anchor()} placement="top" align="end" offset={space.xs} margin={space.sm}
         onPressOutside={close} onCancel={() => returnToEditor()}>
-        <View style={{ ...menuSurfaceStyle(), width: 248, maxWidth: "90%", padding: space.sm, gap: space.sm }}>
+        <View style={{ ...menuSurfaceStyle(), ...popoverWidth(248), padding: space.sm, gap: space.sm }}>
           <InputBox label={tr("files.goToLine")} hint={tr("files.goToLineHint")}
             accessibilityLabel="file-go-to-line-input" size="sm" autoFocus={true}
-            inputRef={input => queueMicrotask(() => input.setSelection(0, query().length))}
+            inputRef={input => { field = input; queueMicrotask(() => { if (opened()) input.setSelection(0, query().length); }); }}
             value={query()} error={invalid() ? tr("files.goToLineInvalid") : undefined}
             onChange={value => { query.set(value); invalid.set(false); }} onSubmit={jump} />
           <View style={{ alignItems: "flex-end" }}>
@@ -2751,8 +2755,8 @@ function EditorLocationControl(props: { compact?: boolean }) {
               accessibilityLabel="file-go-to-line-confirm" onPress={jump} />
           </View>
         </View>
-      </Overlay>
-    </If>
+      </PopupOverlay>
+    </PopupPresence>
   </>;
 }
 
@@ -2764,7 +2768,7 @@ function EditorStatusMenu(props: {
   return <View ref={node => anchor.set(node)} style={{ flexShrink: 0 }}>
     <Button label={props.label} tooltip={props.title} accessibilityLabel={props.id} disabled={props.disabled}
       size={props.compact ? "sm" : "xs"} variant="ghost" onPress={() => open.set(!open())} />
-    <DropdownMenu open={open()} anchor={anchor()} placement="top" align="end" minWidth={196}
+    <DropdownMenu open={open()} anchor={anchor()} placement="top" align="end"
       maxHeight={320} items={props.items} onClose={() => open.set(false)} />
   </View>;
 }
@@ -3848,7 +3852,6 @@ function Preview(props: { compact?: boolean; stacked?: boolean; onBack?: () => v
                       open={docMenuOpen()}
                       anchor={docMenuAnchor()}
                       align="end"
-                      minWidth={200}
                       items={docMenuItems(narrow())}
                       onClose={() => docMenuOpen.set(false)}
                     />

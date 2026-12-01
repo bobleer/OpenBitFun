@@ -15,7 +15,8 @@
 //
 // Inline AI asks the document's device through `editorAiStore.ts`.
 
-import { cleanup, Clipboard, computed, effect, keymap, openUrl, Overlay, platform, Scroll, signal, Text, untracked, View, WebView, type JSX, type Point, type ViewRef, type WebViewRef } from "nsh";
+import { PopupOverlay, PopupPresence, usePopupOpen } from "./popupPresence";
+import { cleanup, Clipboard, computed, effect, keymap, openUrl, platform, Scroll, signal, Text, untracked, View, WebView, type JSX, type Point, type ViewRef, type WebViewRef } from "nsh";
 import {
   chain,
   createRichEditor,
@@ -100,7 +101,7 @@ import {
   resolveWorkspaceMarkdownLink,
   STATIC_MARKDOWN_OPTIONS,
 } from "./markdown";
-import { MOTION_DURATION, paintTransition, popoverEnterMotion, pressTransition, rotatingChevronStyle, Spinner, tactileActiveStyle } from "./motion";
+import { MOTION_DURATION, paintTransition, createPopupFade, pressTransition, rotatingChevronStyle, Spinner, tactileActiveStyle } from "./motion";
 import { menuSurfaceStyle, ModalDialog, pushToast, registerEscapeDismiss } from "./overlays";
 import { Button, focusRingStyle, IconButton, InputBox, SegmentedTabs, type SegmentedTabOption } from "./primitives";
 import { Toolbar } from "./Toolbar";
@@ -1850,6 +1851,10 @@ function VisualEditorBody(props: { owner: MarkdownDocumentEditorProps }) {
   };
 
   const showBubble = () => hasSelection() || Boolean(activeLinkHref());
+  const bubbleFade = createPopupFade(showBubble, MOTION_DURATION.popover);
+  const bubbleContent = computed<{ selection: boolean; link: boolean; ask: boolean }>(previous => showBubble()
+    ? { selection: hasSelection(), link: Boolean(activeLinkHref()), ask: Boolean(aiKey && hasSelection() && !aiOpen()) }
+    : previous ?? { selection: false, link: false, ask: false });
 
   return (
     <View onLayout={event => width.set(event.bounds.size.width)} style={{ flex: 1, minHeight: 0, minWidth: 0, flexDirection: "column" }}>
@@ -1971,10 +1976,12 @@ function VisualEditorBody(props: { owner: MarkdownDocumentEditorProps }) {
         onTableScroll={aiKey ? scheduleAiPosition : undefined}
         onSelectionChange={event => syncSelectionState(event.selection.empty)}
         bubbleMenu={
-          showBubble() ? (
+          bubbleFade.present() ? (
             <View
-              {...popoverEnterMotion("top")}
+              accessibilityElementsHidden={!showBubble()}
               style={{
+                opacity: bubbleFade.opacity,
+                pointerEvents: showBubble() ? "auto" : "none",
                 flexDirection: "row",
                 alignItems: "center",
                 gap: 2,
@@ -1986,7 +1993,7 @@ function VisualEditorBody(props: { owner: MarkdownDocumentEditorProps }) {
                 boxShadow: palette().shadowOverlay,
               }}
             >
-              <If when={hasSelection()}>
+              <If when={bubbleContent().selection}>
                 <BubbleFormatButton
                   label="B"
                   bold
@@ -2016,8 +2023,8 @@ function VisualEditorBody(props: { owner: MarkdownDocumentEditorProps }) {
                   onPress={() => toggleMark("code")}
                 />
               </If>
-              <If when={Boolean(activeLinkHref())}>
-                <If when={hasSelection()}>
+              <If when={bubbleContent().link}>
+                <If when={bubbleContent().selection}>
                   <View style={{ width: 1, height: 14, backgroundColor: palette().borderSubtle, marginHorizontal: 2 }} />
                 </If>
                 <Button
@@ -2029,7 +2036,7 @@ function VisualEditorBody(props: { owner: MarkdownDocumentEditorProps }) {
                   onPress={openActiveLink}
                 />
               </If>
-              <If when={aiKey && hasSelection() && !aiOpen()}>
+              <If when={bubbleContent().ask}>
                 <View style={{ width: 1, height: 14, backgroundColor: palette().borderSubtle, marginHorizontal: 2 }} />
                 <Button
                   label={tr("doc.askAi")}
@@ -2043,19 +2050,19 @@ function VisualEditorBody(props: { owner: MarkdownDocumentEditorProps }) {
             </View>
           ) : undefined
         }
-        contentLayer={aiOpen() && aiPosition() ? (
+        contentLayer={aiPosition() ? (
           <View ref={aiAnchorView.set}
             style={{ position: "absolute", top: aiPosition()?.y, left: aiPosition()?.x, width: 1, height: 1, pointerEvents: "none" }} />
         ) : undefined}
       />
-      <If when={aiOpen()}>
+      <PopupPresence when={aiOpen()} onExitComplete={() => aiPosition.set(null)}>
         {activeKey => <>
           <View ref={aiFallbackView.set} style={{
             position: "absolute", top: space.lg, left: (width() - (contentWidth() || width())) / 2,
             width: 1, height: 1, pointerEvents: "none",
           }} />
           <If when={aiAnchorView() ?? aiFallbackView()}>
-            <Overlay anchor={aiAnchorView() ?? aiFallbackView()} placement="bottom" align="start"
+            <PopupOverlay anchor={aiAnchorView() ?? aiFallbackView()} placement="bottom" align="start"
               offset={space.sm} margin={space.sm} onCancel={dismissAi}
               onPosition={event => aiPanelHeight.set(Math.min(INLINE_AI_MAX_HEIGHT, Math.max(100, event.available.height)))}>
               <InlineAiPanel
@@ -2067,10 +2074,10 @@ function VisualEditorBody(props: { owner: MarkdownDocumentEditorProps }) {
                 onInsert={insertAnswer}
                 onDismiss={dismissAi}
               />
-            </Overlay>
+            </PopupOverlay>
           </If>
         </>}
-      </If>
+      </PopupPresence>
     </View>
   );
 }
@@ -2090,7 +2097,8 @@ function InlineAiPanel(props: {
     return current && current.documentKey === props.documentKey ? current : null;
   };
   const replacing = () => Boolean(inlineAiComposer()?.selection.trim());
-  cleanup(registerEscapeDismiss(() => props.onDismiss()));
+  const open = usePopupOpen();
+  effect(() => open() ? registerEscapeDismiss(props.onDismiss) : undefined);
   const submitAsk = (raw?: string, intent: InlineAiIntent = "ask") => {
     const query = (raw ?? instruction()).trim();
     if ((intent === "ask" && !query) || answer()?.status === "streaming") return;

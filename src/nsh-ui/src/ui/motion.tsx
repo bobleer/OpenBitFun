@@ -3,7 +3,7 @@
 // Follows Emil Kowalski & Apple Fluid Interfaces craft discipline:
 // - GPU-composited transitions (`transform`, `opacity`) and color-only paint fades (never `box-shadow`).
 // - Strong custom ease-out curves (`cubic-bezier(0.23, 1, 0.32, 1)`) — never `ease-in` on UI.
-// - Subtle tactile press feedback (`scale(0.97)` gated off under `reduceMotion()`).
+// - Subtle tactile press feedback (`scale(0.97)`).
 // - Origin-aware popover entrances and non-uniform sub-300ms stagger waves.
 // - Instant primary scene switching (100+/day navigation never blocks behind ShaderTransition).
 
@@ -22,7 +22,6 @@ import {
   effect,
   lifecycle,
   platform,
-  reduceMotion,
   shadersAvailable,
   signal,
   untracked,
@@ -122,8 +121,7 @@ export type PaintTransitionStyle = Pick<
 
 /**
  * Paint-only transition style for sweeping rows, inputs, and non-scaling surfaces.
- * Intentionally excludes `box-shadow` (avoids per-frame shadow repaints) and keeps
- * a calm short color/opacity settle under `reduceMotion()`.
+ * Intentionally excludes `box-shadow` (avoids per-frame shadow repaints).
  */
 export function paintTransition(
   ms: number = MOTION_DURATION.fast,
@@ -131,7 +129,7 @@ export function paintTransition(
 ): PaintTransitionStyle {
   return {
     transitionProperty: "background-color, border-color, color, opacity",
-    transitionDuration: ms <= 0 ? 0 : reduceMotion() ? Math.min(ms, 100) : ms,
+    transitionDuration: Math.max(0, ms),
     transitionTimingFunction: easing,
   };
 }
@@ -139,30 +137,23 @@ export function paintTransition(
 /**
  * GPU-friendly transition style for discrete pressable controls (`Button`,
  * `IconButton`, `PillChip`, `SegmentedTabs`, etc.) pairing color/opacity fades
- * with tactile `transform` press response (dropping `transform` under `reduceMotion()`).
+ * with tactile `transform` press response.
  */
 export function pressTransition(
   ms: number = MOTION_DURATION.fast,
   easing: ViewStyle["transitionTimingFunction"] = MOTION_EASE_STANDARD,
 ): PaintTransitionStyle {
-  const reduced = reduceMotion();
   return {
-    transitionProperty: reduced
-      ? "background-color, border-color, color, opacity"
-      : "transform, background-color, border-color, color, opacity",
-    transitionDuration: ms <= 0 ? 0 : reduced ? Math.min(ms, 100) : ms,
+    transitionProperty: "transform, background-color, border-color, color, opacity",
+    transitionDuration: Math.max(0, ms),
     transitionTimingFunction: easing,
   };
 }
 
 /**
- * Tactile `:active` press style (`scale(0.97)` by default) that gracefully
- * degrades to a subtle opacity shift under `reduceMotion()`.
+ * Tactile `:active` press style (`scale(0.97)` by default).
  */
 export function tactileActiveStyle(scale = 0.97, extra?: ViewStyle): ViewStyle {
-  if (reduceMotion()) {
-    return { opacity: 0.88, ...extra };
-  }
   return { transform: [{ scale }], ...extra };
 }
 
@@ -182,15 +173,11 @@ const LAYOUT_SPRING_CONFIG: LayoutAnimationConfig = {
   delete: { type: "easeOut", property: "opacity", duration: 120 },
 };
 
-/** Runs a snappy native layout transition for the next tree commit unless reduced-motion is set. */
+/** Runs a snappy native layout transition for the next tree commit. */
 export function animateLayout(
   onEnd?: () => void,
   preset: LayoutPresetName = "easeInEaseOut",
 ): void {
-  if (reduceMotion()) {
-    onEnd?.();
-    return;
-  }
   const config =
     preset === "spring"
       ? LAYOUT_SPRING_CONFIG
@@ -211,15 +198,6 @@ function buildEnterSpec(
   delay: number,
   easing: EasingType = MOTION_EASE_STANDARD_BEZIER,
 ): MotionSpec {
-  if (reduceMotion()) {
-    return {
-      keyframes: { opacity: [0, 1] },
-      duration: duration <= 0 ? 0 : Math.min(duration, 110),
-      delay: 0,
-      easing: "ease",
-      ignoreReduceMotion: true,
-    };
-  }
   switch (kind) {
     case "zoomIn":
       return {
@@ -276,8 +254,7 @@ function buildEnterSpec(
 
 /**
  * Creates a crisp Emil-tuned entrance motion handle (`scale: 0.96→1`, `4–6px`
- * nudge, strong `cubic-bezier(0.23, 1, 0.32, 1)` ease-out), degrading cleanly
- * to an opacity-only cross-fade under `reduceMotion()`.
+ * nudge, strong `cubic-bezier(0.23, 1, 0.32, 1)` ease-out).
  */
 export function enterMotion(
   kind: EnterMotionKind = "fadeIn",
@@ -289,48 +266,44 @@ export function enterMotion(
   });
 }
 
-/**
- * A modal's entrance (visual spec §2.6): fade and scale .98 → 1 on the snappy
- * spring (420, 41); opacity only under `reduceMotion()`.
- */
-export function modalEnterMotion(): Motion {
-  if (reduceMotion()) {
-    return createMotion({
-      enter: {
-        keyframes: { opacity: [0, 1] },
-        duration: 110,
-        easing: MOTION_EASE_STANDARD_BEZIER,
-        ignoreReduceMotion: true,
-      },
+/** Keeps an in-tree popup mounted until its native opacity animation finishes. */
+export function createPopupFade(isOpen: () => boolean, enterDuration: number = MOTION_DURATION.base) {
+  const present = signal(false);
+  // Closed row menus should not allocate a native animation node until first use.
+  let opacity: ReturnType<typeof createAnimatedValue> | undefined;
+  const fadeValue = () => opacity ??= createAnimatedValue(0);
+  effect(() => {
+    const opening = isOpen();
+    if (opening) present.set(true);
+    else if (!untracked(present)) return;
+    const fade = Animated.timing(fadeValue(), {
+      toValue: opening ? 1 : 0,
+      duration: opening ? enterDuration : MOTION_DURATION.fast,
+      easing: MOTION_EASE_STANDARD_BEZIER,
     });
-  }
+    void fade.start(({ finished }) => {
+      if (finished && !opening && !isOpen()) present.set(false);
+    });
+    return () => fade.stop();
+  });
+  return { present, get opacity() { return fadeValue(); } };
+}
+
+/** The card settles into place while the native dialog layer fades. */
+export function modalEnterMotion(): Motion {
   return createMotion({
-    enter: { keyframes: { opacity: [0, 1], scale: [0.98, 1] }, spring: MOTION_SPRING_SNAPPY },
+    enter: { keyframes: { scale: [0.98, 1] }, spring: MOTION_SPRING_SNAPPY },
   });
 }
 
-/**
- * Drawer / bottom-sheet slide entrance (`220ms` in, `180ms` out on the drawer
- * deceleration curve), degrading cleanly to an opacity-only fade under
- * `reduceMotion()`.
- */
+/** Translation of a drawer or bottom sheet inside its fading dialog layer. */
 export function drawerEnterMotion(edge: "left" | "right" | "bottom" = "left"): Motion {
-  if (reduceMotion()) {
-    return createMotion({
-      enter: {
-        keyframes: { opacity: [0, 1] },
-        duration: 110,
-        easing: "ease",
-        ignoreReduceMotion: true,
-      },
-    });
-  }
   const keyframes: MotionSpec["keyframes"] =
     edge === "bottom"
-      ? { opacity: [0, 1], translateY: [24, 0] }
+      ? { translateY: [24, 0] }
       : edge === "right"
-        ? { opacity: [0, 1], translateX: [24, 0] }
-        : { opacity: [0, 1], translateX: [-24, 0] };
+        ? { translateX: [24, 0] }
+        : { translateX: [-24, 0] };
   return createMotion({
     enter: {
       keyframes,
@@ -369,7 +342,7 @@ export function popoverOrigin(
 }
 
 /**
- * Origin-aware popover/menu entrance (`scale: 0.96→1`, `opacity: 0→1`, subtle
+ * Origin-aware popover/menu transform (`scale: 0.96→1`, subtle
  * 4px directional nudge emerging from the trigger along `placement`).
  */
 export function popoverEnterMotion(
@@ -377,24 +350,14 @@ export function popoverEnterMotion(
   _align: Align = "start",
   duration: number = MOTION_DURATION.popover,
 ): Motion {
-  if (reduceMotion()) {
-    return createMotion({
-      enter: {
-        keyframes: { opacity: [0, 1] },
-        duration: duration <= 0 ? 0 : Math.min(duration, 100),
-        easing: "ease",
-        ignoreReduceMotion: true,
-      },
-    });
-  }
   const keyframes: MotionSpec["keyframes"] =
     placement === "top"
-      ? { opacity: [0, 1], scale: [0.96, 1], translateY: [4, 0] }
+      ? { scale: [0.96, 1], translateY: [4, 0] }
       : placement === "left"
-        ? { opacity: [0, 1], scale: [0.96, 1], translateX: [4, 0] }
+        ? { scale: [0.96, 1], translateX: [4, 0] }
         : placement === "right"
-          ? { opacity: [0, 1], scale: [0.96, 1], translateX: [-4, 0] }
-          : { opacity: [0, 1], scale: [0.96, 1], translateY: [-4, 0] };
+          ? { scale: [0.96, 1], translateX: [-4, 0] }
+          : { scale: [0.96, 1], translateY: [-4, 0] };
 
   return createMotion({
     enter: {
@@ -419,15 +382,14 @@ function computeNonUniformDelay(index: number, maxIndex: number, stepMs: number)
 /**
  * Non-uniform staggered entrance for rare / first-run welcome moments (e.g.
  * `WelcomeStudio`). Shrinking delay gaps (`0, 34, 62, 84, 100ms`) with 180ms
- * duration keep total group entrance under 280ms and collapse to a single gentle
- * fade under `reduceMotion()`.
+ * duration keep total group entrance under 280ms.
  */
 export function nonUniformStaggerMotion(
   index: number,
   maxIndex = 4,
   kind: EnterMotionKind = "fadeInUp",
 ): Motion {
-  const delay = reduceMotion() ? 0 : computeNonUniformDelay(index, maxIndex, 34);
+  const delay = computeNonUniformDelay(index, maxIndex, 34);
   return createMotion({
     enter: buildEnterSpec(kind, 180, delay),
   });
@@ -443,7 +405,7 @@ export function staggerEnterMotion(
   kind: EnterMotionKind = "fadeInUp",
   stepMs = 34,
 ): Motion {
-  const delay = reduceMotion() ? 0 : computeNonUniformDelay(index, maxIndex, stepMs);
+  const delay = computeNonUniformDelay(index, maxIndex, stepMs);
   return createMotion({
     enter: buildEnterSpec(kind, 180, delay),
   });
@@ -466,7 +428,7 @@ export interface SceneTransitionProps {
 export function SceneTransition(props: SceneTransitionProps) {
   return (
     <If
-      when={Boolean(props.animated) && shadersAvailable() && !reduceMotion()}
+      when={Boolean(props.animated) && shadersAvailable()}
       else={
         <View style={[{ flex: 1, minWidth: 0, minHeight: 0 }, props.style]}>
           {props.children}
@@ -500,7 +462,7 @@ export function Spinner(props: SpinnerProps) {
         flexShrink: 0,
         alignItems: "center",
         justifyContent: "center",
-        animationName: reduceMotion() ? "none" : "spin",
+        animationName: "spin",
         animationDuration: MOTION_DURATION.loop,
         animationTimingFunction: "linear",
         animationIterationCount: "infinite",
@@ -591,14 +553,14 @@ const MATRIX_WAVE_TABLES = MATRIX_CELL_RING_STEP.map(matrixCellWaveRanges);
 /**
  * OpenBitFun brand loading indicator (`bars` 3-bar equalizer pulse or `matrix` 3×3
  * fluid clockwise orbital light wave). Runs natively on the UI thread with one
- * shared `AnimatedValue`, automatically pausing when hidden or under `reduceMotion()`.
+ * shared `AnimatedValue`, automatically pausing when hidden.
  */
 export function BrandSpinner(props: BrandSpinnerProps) {
   const isMatrix = () => (props.variant ?? "bars") === "matrix";
   const phase = createAnimatedValue(0);
   let activeLoop: CompositeAnimation | null = null;
   const shouldRunMatrix = computed(
-    () => isMatrix() && !reduceMotion() && lifecycle() !== "background" && !isHeadlessMotionSync(),
+    () => isMatrix() && lifecycle() !== "background" && !isHeadlessMotionSync(),
   );
 
   effect(() => {
@@ -655,9 +617,9 @@ export function BrandSpinner(props: BrandSpinnerProps) {
                       : Math.max(5, Math.round((props.size ?? 14) * 0.56)),
                   borderRadius: radii.pill,
                   backgroundColor: props.color ?? palette().accent,
-                  animationName: reduceMotion() || lifecycle() === "background" ? "none" : "pulse",
+                  animationName: lifecycle() === "background" ? "none" : "pulse",
                   animationDuration: MOTION_DURATION.loop,
-                  animationDelay: reduceMotion() ? 0 : idx() * 140,
+                  animationDelay: idx() * 140,
                   animationTimingFunction: "ease-in-out",
                   animationIterationCount: "infinite",
                 }}
@@ -706,7 +668,7 @@ export function BrandSpinner(props: BrandSpinnerProps) {
  * Native UI-thread luminous flow for active streaming status labels ("Thinking…",
  * "Running", "Delegating", "Exploring"). Smoothly breathes text luminance between
  * `mutedColor` and `brightColor` while `active` is true, and settles cleanly to a
- * static palette color when inactive, hidden, or under `reduceMotion()`.
+ * static palette color when inactive or hidden.
  */
 export function ActiveFlowText(props: {
   active: boolean | (() => boolean);
@@ -720,7 +682,7 @@ export function ActiveFlowText(props: {
   let activeLoop: CompositeAnimation | null = null;
   const isActive = computed(() => (typeof props.active === "function" ? props.active() : props.active));
   const animated = computed(
-    () => isActive() && !reduceMotion() && lifecycle() !== "background" && !isHeadlessMotionSync(),
+    () => isActive() && lifecycle() !== "background" && !isHeadlessMotionSync(),
   );
 
   effect(() => {
@@ -857,17 +819,6 @@ export function liveBlockEnterMotion(opts?: {
   const duration = opts?.duration ?? 185;
   const delay = opts?.delay ?? 0;
   const travel = opts?.travel ?? 5;
-  if (reduceMotion()) {
-    return createMotion({
-      enter: {
-        keyframes: { opacity: [0.45, 1] },
-        duration: Math.min(duration, 90),
-        delay: 0,
-        easing: MOTION_EASE_STANDARD_BEZIER,
-        ignoreReduceMotion: true,
-      },
-    });
-  }
   return createMotion({
     enter: {
       keyframes: { opacity: [0, 1], translateY: [travel, 0] },
@@ -880,17 +831,6 @@ export function liveBlockEnterMotion(opts?: {
 
 /** Gentle scale + opacity entrance for compact inline status badges & affordances. */
 export function inlineStateEnterMotion(delay = 0): Motion {
-  if (reduceMotion()) {
-    return createMotion({
-      enter: {
-        keyframes: { opacity: [0.5, 1] },
-        duration: 80,
-        delay: 0,
-        easing: MOTION_EASE_STANDARD_BEZIER,
-        ignoreReduceMotion: true,
-      },
-    });
-  }
   return createMotion({
     enter: {
       keyframes: { opacity: [0, 1], scale: [0.94, 1] },
@@ -925,15 +865,6 @@ export function MorphSlot(props: {
     previous = next;
     if (isHeadlessMotionSync()) return;
     const duration = props.duration ?? 150;
-    if (reduceMotion()) {
-      void motion.play({
-        keyframes: { opacity: [0.45, 1] },
-        duration: Math.min(duration, 90),
-        easing: MOTION_EASE_STANDARD_BEZIER,
-        ignoreReduceMotion: true,
-      });
-      return;
-    }
     const mode = props.mode ?? "rise";
     const keyframes =
       mode === "scale"
@@ -982,21 +913,12 @@ export function SmoothDisclosure(props: {
       wasOpen = isOpen;
       if (!isHeadlessMotionSync()) {
         if (isOpen) {
-          if (reduceMotion()) {
-            void contentMotion.play({
-              keyframes: { opacity: [0.5, 1] },
-              duration: 90,
-              easing: MOTION_EASE_STANDARD_BEZIER,
-              ignoreReduceMotion: true,
-            });
-          } else {
-            void contentMotion.play({
-              keyframes: { opacity: [0, 1], translateY: [-3, 0] },
-              duration: 170,
-              easing: MOTION_EASE_STANDARD_BEZIER,
-            });
-          }
-        } else if (!reduceMotion()) {
+          void contentMotion.play({
+            keyframes: { opacity: [0, 1], translateY: [-3, 0] },
+            duration: 170,
+            easing: MOTION_EASE_STANDARD_BEZIER,
+          });
+        } else {
           // Dissolve inner content & rail slightly faster than the height spring
           // settles so no stray vertical border peeks out at the end of collapse.
           void contentMotion.play({
@@ -1009,7 +931,7 @@ export function SmoothDisclosure(props: {
     }
   });
 
-  const shouldReveal = () => !reduceMotion() && !isHeadlessMotionSync();
+  const shouldReveal = () => !isHeadlessMotionSync();
 
   return (
     <Collapsible
@@ -1043,9 +965,6 @@ export function SmoothDisclosure(props: {
  * Replaces abrupt `chevron-right` / `chevron-down` icon swaps on collapsible rows.
  */
 export function rotatingChevronStyle(expanded: boolean): ViewStyle {
-  if (reduceMotion()) {
-    return { transform: [{ rotate: expanded ? "90deg" : "0deg" }] };
-  }
   return {
     transform: [{ rotate: expanded ? "90deg" : "0deg" }],
     transitionProperty: "transform",
@@ -1060,13 +979,11 @@ export function rotatingChevronStyle(expanded: boolean): ViewStyle {
  * hard-cuts without introducing sluggish travel or layout shift.
  */
 export function subtleCrossfadeMotion(): Motion {
-  const reduced = reduceMotion();
   return createMotion({
     enter: {
-      keyframes: { opacity: [reduced ? 0.94 : 0.86, 1] },
-      duration: reduced ? 60 : 110,
+      keyframes: { opacity: [0.86, 1] },
+      duration: 110,
       easing: MOTION_EASE_STANDARD_BEZIER,
-      ...(reduced ? { ignoreReduceMotion: true } : {}),
     },
   });
 }
@@ -1103,7 +1020,7 @@ function RollingDigit(props: {
   style?: StyleProp<TextStyle>;
 }) {
   const motion =
-    props.animate && !reduceMotion()
+    props.animate
       ? createMotion({
           enter: {
             keyframes: {

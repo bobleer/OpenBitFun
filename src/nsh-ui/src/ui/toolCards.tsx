@@ -58,7 +58,7 @@ import {
   rotatingChevronStyle,
   tactileActiveStyle,
 } from "./motion";
-import { Button, IconButton, InlineBanner, InputBox, StatusDot, focusRingStyle } from "./primitives";
+import { resolveTooltip, Button, IconButton, InlineBanner, InputBox, StatusDot, focusRingStyle } from "./primitives";
 
 export type ToolRunState = "completed" | "running" | "failed" | "cancelled" | "confirmation";
 
@@ -818,7 +818,7 @@ function DiffBody(props: { call: ToolCallView; kind: ToolKind }) {
                 <View
                   role="button"
                   accessibilityLabel={tr("reviewNotes.add")}
-                  tooltip={tr("reviewNotes.add")}
+                  tooltip={resolveTooltip(tr("reviewNotes.add"))}
                   onPress={() => {
                     const key = activeSessionKey();
                     if (!key) return;

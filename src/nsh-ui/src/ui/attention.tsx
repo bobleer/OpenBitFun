@@ -12,7 +12,7 @@
 // Display only: titles, reasons and answerability come from the backend; the
 // only enum mapping here is a permission action to its verb.
 
-import { Text, View, cleanup, reduceMotion, signal, type JSX } from "nsh";
+import { Text, View, cleanup, signal, type JSX } from "nsh";
 import {
   ANSWERED_HOLD_MS,
   answerPrompt,
@@ -122,7 +122,7 @@ function MonoWell(props: { text: string; muted?: boolean }) {
           fontVariant: ["tabular-nums"],
           userSelect: "text",
           transitionProperty: "color",
-          transitionDuration: reduceMotion() ? 0 : MOTION_DURATION.popover,
+          transitionDuration: MOTION_DURATION.popover,
           transitionTimingFunction: MOTION_EASE_STANDARD,
         }}
       >
@@ -244,7 +244,7 @@ export function AttentionItem(props: AttentionItemProps) {
                 textOverflow: "ellipsis",
                 userSelect: "text",
                 transitionProperty: "color",
-                transitionDuration: reduceMotion() ? 0 : MOTION_DURATION.popover,
+                transitionDuration: MOTION_DURATION.popover,
                 transitionTimingFunction: MOTION_EASE_STANDARD,
               }}
             >

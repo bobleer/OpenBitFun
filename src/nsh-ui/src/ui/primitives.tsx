@@ -9,7 +9,6 @@ import {
   cleanup,
   computed,
   context,
-  reduceMotion,
   signal,
   type Align,
   type InputRef,
@@ -55,8 +54,8 @@ import {
   MOTION_DURATION,
   MOTION_EASE_STANDARD,
   Spinner,
+  createPopupFade,
   paintTransition,
-  popoverOrigin,
   pressTransition,
   tactileActiveStyle,
 } from "./motion";
@@ -66,48 +65,21 @@ import {
 // Shared warm-window state: once a toolbar tooltip has opened, hovering an
 // adjacent tooltip within 380ms opens it immediately with zero entrance delay.
 const tooltipWarm = signal(false);
-let tooltipWarmTimer: ReturnType<typeof setTimeout> | null = null;
 let tooltipCoolTimer: ReturnType<typeof setTimeout> | null = null;
 
 function markTooltipOpened(): void {
-  if (tooltipCoolTimer) {
-    clearTimeout(tooltipCoolTimer);
-    tooltipCoolTimer = null;
-  }
-  if (tooltipWarm()) return;
-  if (tooltipWarmTimer) clearTimeout(tooltipWarmTimer);
-  // Defer warming past the first tooltip's 125ms entrance so it completes smoothly.
-  tooltipWarmTimer = setTimeout(() => {
-    tooltipWarmTimer = null;
-    tooltipWarm.set(true);
-  }, 140);
+  if (tooltipCoolTimer) clearTimeout(tooltipCoolTimer);
+  tooltipCoolTimer = null;
+  tooltipWarm.set(true);
 }
 
 function markTooltipClosed(): void {
-  if (tooltipWarmTimer) {
-    clearTimeout(tooltipWarmTimer);
-    tooltipWarmTimer = null;
-  }
   tooltipWarm.set(true);
   if (tooltipCoolTimer) clearTimeout(tooltipCoolTimer);
   tooltipCoolTimer = setTimeout(() => {
     tooltipCoolTimer = null;
     tooltipWarm.set(false);
   }, 380);
-}
-
-function tooltipStartingStyle(placement: Placement, instant: boolean): ViewStyle {
-  if (instant || reduceMotion()) return { opacity: 0 };
-  if (placement === "bottom") {
-    return { opacity: 0, transform: [{ translateY: -3 }, { scale: 0.97 }] };
-  }
-  if (placement === "left") {
-    return { opacity: 0, transform: [{ translateX: 3 }, { scale: 0.97 }] };
-  }
-  if (placement === "right") {
-    return { opacity: 0, transform: [{ translateX: -3 }, { scale: 0.97 }] };
-  }
-  return { opacity: 0, transform: [{ translateY: 3 }, { scale: 0.97 }] };
 }
 
 export interface TooltipBubbleProps {
@@ -121,83 +93,83 @@ export interface TooltipBubbleProps {
 }
 
 /**
- * Styled floating micro-tooltip backed by `nsh/base` `<Tooltip>`, with
- * trigger-aligned transform origin, warm-window instant subsequent hovers,
- * whisper-quiet hairline framing, compact shadow, and reduced-motion fade.
+ * NSH owns hover, keyboard focus and dismissal. Start the visible surface
+ * fade when NSH opens it, after any hover delay.
  * Off while `compactLayout()` is set: on a phone a tap leaves the pointer
  * where it was, so a hover tooltip would stay up after the tap.
  */
 export function TooltipBubble(props: TooltipBubbleProps) {
+  const open = signal(false);
+  const fade = createPopupFade(open, 120);
   return (
     <Tooltip
       placement={props.placement ?? "top"}
       align={props.align ?? "center"}
       offset={props.offset ?? 5}
       delay={props.delay !== undefined ? props.delay : tooltipWarm() ? 0 : 420}
+      onOpenChange={event => open.set(event.open)}
       onOpen={markTooltipOpened}
       onClose={markTooltipClosed}
       disabled={compactLayout()}
-      startingStyle={tooltipStartingStyle(props.placement ?? "top", tooltipWarm())}
-      endingStyle={{
-        opacity: 0,
-      }}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: space.xs,
-        paddingHorizontal: space.sm,
-        paddingVertical: space.xs,
-        borderRadius: radii.sm,
-        borderCurve: "continuous",
-        borderWidth: 1,
-        borderColor: palette().border,
-        backgroundColor: palette().popoverBg,
-        boxShadow: palette().shadowTooltip,
-        maxWidth: 260,
-        transformOrigin: popoverOrigin(props.placement ?? "top", props.align ?? "center"),
-        transitionProperty: reduceMotion() || tooltipWarm() ? "opacity" : "opacity, transform",
-        transitionDuration: tooltipWarm() ? 0 : reduceMotion() ? 90 : 120,
-        transitionTimingFunction: MOTION_EASE_STANDARD,
-      }}
+      endingStyle={{ opacity: 0 }}
+      style={{ transitionProperty: "opacity", transitionDuration: MOTION_DURATION.fast, transitionTimingFunction: MOTION_EASE_STANDARD }}
     >
-      <If
-        when={Boolean(props.children)}
-        else={
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, minWidth: 0, flexShrink: 1 }}>
-            <Text
-              style={{
-                flexShrink: 1,
-                minWidth: 0,
-                color: palette().text,
-                fontSize: textSize(12),
-                fontWeight: "400",
-                lineHeight: textLineHeight(12, 16 / 12),
-              }}
-            >
-              {props.text ?? ""}
-            </Text>
-            <If when={props.shortcut ?? ""}>
-              {keys => (
-                <Text
-                  style={{
-                    flexShrink: 0,
-                    color: palette().textElevatedMuted,
-                    fontFamily: fontMono(),
-                    fontSize: textSize(11),
-                    fontWeight: "500",
-                    fontVariant: ["tabular-nums"],
-                    lineHeight: textLineHeight(11, 14 / 11),
-                  }}
-                >
-                  {keys()}
-                </Text>
-              )}
-            </If>
-          </View>
-        }
+      <View
+        style={{
+          opacity: fade.present() ? fade.opacity : 0,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: space.xs,
+          paddingHorizontal: space.sm,
+          paddingVertical: space.xs,
+          borderRadius: radii.sm,
+          borderCurve: "continuous",
+          borderWidth: 1,
+          borderColor: palette().border,
+          backgroundColor: palette().popoverBg,
+          boxShadow: palette().shadowTooltip,
+          maxWidth: 260,
+        }}
       >
-        {props.children}
-      </If>
+        <If
+          when={Boolean(props.children)}
+          else={
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, minWidth: 0, flexShrink: 1 }}>
+              <Text
+                style={{
+                  flexShrink: 1,
+                  minWidth: 0,
+                  color: palette().text,
+                  fontSize: textSize(12),
+                  fontWeight: "400",
+                  lineHeight: textLineHeight(12, 16 / 12),
+                }}
+              >
+                {props.text ?? ""}
+              </Text>
+              <If when={props.shortcut ?? ""}>
+                {keys => (
+                  <Text
+                    style={{
+                      flexShrink: 0,
+                      color: palette().textElevatedMuted,
+                      fontFamily: fontMono(),
+                      fontSize: textSize(11),
+                      fontWeight: "500",
+                      fontVariant: ["tabular-nums"],
+                      lineHeight: textLineHeight(11, 14 / 11),
+                    }}
+                  >
+                    {keys()}
+                  </Text>
+                )}
+              </If>
+            </View>
+          }
+        >
+          {props.children}
+        </If>
+      </View>
     </Tooltip>
   );
 }
@@ -207,7 +179,7 @@ export function TooltipBubble(props: TooltipBubbleProps) {
  * When `redundantLabel` is supplied (e.g. `Button`'s visible label), a plain string
  * tooltip that merely repeats that label is suppressed to avoid noisy echo tooltips.
  */
-function resolveTooltip(
+export function resolveTooltip(
   tip?: string | JSX.Element,
   redundantLabel?: string,
 ): JSX.Element | undefined {
@@ -1259,11 +1231,9 @@ export function SplitHandle(props: SplitHandleProps) {
           height: isHorizontal() ? 3 : 44,
           borderRadius: radii.pill,
           opacity: dragging() || hovered() ? 1 : 0,
-          transform: reduceMotion()
-            ? undefined
-            : isHorizontal()
-              ? [{ scaleX: dragging() ? 1.1 : hovered() ? 0.84 : 0.62 }]
-              : [{ scaleY: dragging() ? 1.1 : hovered() ? 0.84 : 0.62 }],
+          transform: isHorizontal()
+            ? [{ scaleX: dragging() ? 1.1 : hovered() ? 0.84 : 0.62 }]
+            : [{ scaleY: dragging() ? 1.1 : hovered() ? 0.84 : 0.62 }],
           backgroundColor: dragging()
             ? props.surface === "chrome"
               ? palette().chromeAccent
@@ -1271,10 +1241,8 @@ export function SplitHandle(props: SplitHandleProps) {
             : props.surface === "chrome"
               ? palette().chromeBorder
               : palette().borderStrong,
-          transitionProperty: reduceMotion()
-            ? "opacity, background-color"
-            : "opacity, transform, background-color",
-          transitionDuration: reduceMotion() ? 100 : MOTION_DURATION.fast,
+          transitionProperty: "opacity, transform, background-color",
+          transitionDuration: MOTION_DURATION.fast,
           transitionTimingFunction: MOTION_EASE_STANDARD,
         }}
       />
@@ -1518,8 +1486,8 @@ export function SegmentedTabs<T extends string>(props: SegmentedTabsProps<T>) {
   const frame = () => props.wrap ? null : frames()[props.value] ?? null;
   const select = (value: T) => {
     if (props.disabled || value === props.value) return;
-    // The thumb's frame moves in this turn: glide it there (at once under reduced motion).
-    if (!reduceMotion() && frame()) thumb()?.animateLayout(SEGMENT_THUMB_SPRING);
+    // The thumb's frame moves in this turn: glide it there.
+    if (frame()) thumb()?.animateLayout(SEGMENT_THUMB_SPRING);
     props.onChange(value);
   };
   const thumbStyle = (): ViewStyle => ({
@@ -1881,8 +1849,8 @@ export function ToggleSwitch(props: ToggleSwitchProps) {
             borderRadius: radii.pill,
             backgroundColor: thumbColor(),
             transform: [{ translateX: isChecked() ? metrics.thumbTravel : 0 }],
-            transitionProperty: reduceMotion() ? "background-color" : "transform",
-            transitionDuration: reduceMotion() ? 0 : MOTION_DURATION.fast,
+            transitionProperty: "transform",
+            transitionDuration: MOTION_DURATION.fast,
             transitionTimingFunction: MOTION_EASE_STANDARD,
           }}
         />
@@ -1975,7 +1943,7 @@ export type StatusDotVariant = "solid" | "ring" | "half";
 export interface StatusDotProps {
   kind?: StatusDotKind;
   size?: number;
-  /** The working pulse: the dot itself breathes (`pulse`, 1600 ms); frozen at full opacity under reduced motion. */
+  /** The working pulse: the dot itself breathes (`pulse`, 1600 ms). */
   pulse?: boolean;
   variant?: StatusDotVariant;
   surface?: ControlSurface;
@@ -2003,7 +1971,7 @@ export function StatusDot(props: StatusDotProps) {
   const size = () => props.size ?? 6;
   const color = () => dotColor(props.kind ?? "accent", props.surface ?? SurfaceContext());
   const variant = () => props.variant ?? "solid";
-  const pulsing = () => Boolean(props.pulse) && !reduceMotion();
+  const pulsing = () => Boolean(props.pulse);
   return (
     <View
       testID={props.testID}

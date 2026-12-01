@@ -158,7 +158,6 @@ test("motion springs are NSH spring strings and the pulse replaces ping", () => 
   expect(springs.snappy).toBe("spring(420, 41)");
   expect(springs.toggle).toBe("spring(520, 36)");
   expect(motionTiming.pulse).toBe(1600);
-  expect(motionTiming.reducedMax).toBeLessThanOrEqual(120);
 });
 
 test("default appearances use the shared surface, action and focus colors", () => {

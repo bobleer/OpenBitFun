@@ -367,7 +367,6 @@ function FleetChannelActions(props: { channel: ChannelId }) {
             <MoreMenu
               accessibilityLabel={`channel-menu-${props.channel}`}
               tooltip={tr("common.actions")}
-              minWidth={196}
               items={menuItems()}
             />
           </If>
@@ -581,7 +580,6 @@ function ChannelsSection() {
           <MoreMenu
             accessibilityLabel="channels-menu"
             tooltip={tr("common.actions")}
-            minWidth={200}
             items={channelMenuItems()}
           />
         }

@@ -25,7 +25,7 @@ import { ChoiceIndicator } from "../ui/ChoiceIndicator";
 import { LUCIDE_PATHS } from "../ui/lucideIcons";
 import { createMarkdownStyles } from "../ui/markdown";
 import { DisplayMath } from "../ui/markdownEditor";
-import { MOTION_DURATION, paintTransition, pressTransition, tactileActiveStyle } from "../ui/motion";
+import { createPopupFade, MOTION_DURATION, paintTransition, pressTransition, tactileActiveStyle } from "../ui/motion";
 import { SelectDropdown, pushToast } from "../ui/overlays";
 import { Button, IconButton, SegmentedTabs, focusRingStyle, type ButtonVariant } from "../ui/primitives";
 import type { ToolRunState } from "../ui/toolCards";
@@ -759,6 +759,7 @@ function GenGrid(props: { node: GenElement; ctx: GenContext }) {
 
 function GenPopover(props: { node: GenElement; ctx: GenContext }) {
   const open = signal(false);
+  const fade = createPopupFade(open, MOTION_DURATION.popover);
   return (
     <View style={{ gap: themeSpace.chip, alignSelf: "flex-start" }}>
       <View
@@ -780,9 +781,12 @@ function GenPopover(props: { node: GenElement; ctx: GenContext }) {
       >
         <Children value={props.node.props.trigger} parentKey={`${props.node.key}/trigger`} ctx={props.ctx} inline />
       </View>
-      <If when={open()}>
+      <If when={fade.present()}>
         <View
+          accessibilityElementsHidden={!open()}
           style={{
+            opacity: fade.opacity,
+            pointerEvents: open() ? "auto" : "none",
             padding: themeSpace.md,
             borderRadius: radii.md,
             borderCurve: "continuous",

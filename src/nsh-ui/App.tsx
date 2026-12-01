@@ -7,9 +7,7 @@ import {
   keymap,
   lifecycle,
   mount,
-  Overlay,
   PanResponder,
-  reduceMotion,
   safeArea,
   Scroll,
   signal,
@@ -22,6 +20,7 @@ import {
   type ViewRef,
   untracked,
 } from "nsh";
+import { Dialog, TitleBar } from "nsh/base";
 import {
   backendConnection,
   closeWindow,
@@ -246,6 +245,7 @@ import { ImageLightboxHost } from "./src/ui/ImageLightbox";
 import {
   MOTION_DURATION,
   SmoothSwap,
+  createPopupFade,
   drawerEnterMotion,
   paintTransition,
   pressTransition,
@@ -979,7 +979,6 @@ function AccountRow() {
         anchor={accountMenuAnchor()}
         placement="top"
         align="start"
-        minWidth={220}
         items={accountMenuItems()}
         onClose={() => accountMenuOpen.set(false)}
       />
@@ -2660,7 +2659,9 @@ function CompactDrawer() {
   const motion = drawerEnterMotion("left");
   cleanup(registerEscapeDismiss(() => drawerOpen.set(false)));
   return (
-    <Overlay
+    <Dialog
+      animation="fade"
+      accessibilityLabel={tr("nav.history")}
       onCancel={() => drawerOpen.set(false)}
       style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, flexDirection: "row" }}
     >
@@ -2682,7 +2683,7 @@ function CompactDrawer() {
               backgroundColor: palette().chromeBg,
               boxShadow: elevationShadow(3),
             },
-            motion.style,
+            { transform: motion.transform },
           ]}
         >
           <View
@@ -2736,7 +2737,8 @@ function CompactDrawer() {
         onPress={() => drawerOpen.set(false)}
         style={{ flex: 1, height: "100%" }}
       />
-    </Overlay>
+      <ToastHost inOverlay />
+    </Dialog>
   );
 }
 
@@ -2745,7 +2747,9 @@ function OverlaySidebarDrawer() {
   const motion = drawerEnterMotion("left");
   cleanup(registerEscapeDismiss(() => drawerOpen.set(false)));
   return (
-    <Overlay
+    <Dialog
+      animation="fade"
+      accessibilityLabel={tr("tree.workspaces")}
       onCancel={() => drawerOpen.set(false)}
       style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, flexDirection: "row" }}
     >
@@ -2764,7 +2768,7 @@ function OverlaySidebarDrawer() {
               backgroundColor: palette().chromeBg,
               boxShadow: elevationShadow(3),
             },
-            motion.style,
+            { transform: motion.transform },
           ]}
         >
           <NavBar />
@@ -2777,16 +2781,17 @@ function OverlaySidebarDrawer() {
         onPress={() => drawerOpen.set(false)}
         style={{ flex: 1, height: "100%" }}
       />
-    </Overlay>
+      <ToastHost inOverlay />
+    </Dialog>
   );
 }
 
 /** Medium-width resizable inspector sheet (keeps the primary canvas >= 560 px wide). */
 function AuxPaneSheet() {
   const onLeft = () => auxPaneSide() === "left";
-  const motion = drawerEnterMotion(onLeft() ? "left" : "right");
+  const fade = createPopupFade(auxPaneOpen);
   let dragWidth: number | null = null;
-  cleanup(registerEscapeDismiss(() => toggleAuxPane()));
+  effect(() => auxPaneOpen() ? registerEscapeDismiss(() => toggleAuxPane()) : undefined);
   const handleDragState = (dragging: boolean) => {
     dragWidth = dragging ? sheetAuxWidth() : null;
   };
@@ -2804,33 +2809,36 @@ function AuxPaneSheet() {
     // Mounted in-tree (not inside `<Overlay>`) so `<BrowserPageLayer />` can
     // sit directly above it and display native WebViews inside the sheet's
     // Browser tab, while global overlays (⌘K, modals, dropdowns) stay on top.
-    <View
-      style={{
-        position: "absolute",
-        left: 0,
-        top: 0,
-        right: 0,
-        bottom: 0,
-        flexDirection: onLeft() ? "row" : "row-reverse",
-      }}
-    >
+    <If when={fade.present()}>
       <View
-        role="button"
-        accessibilityLabel="aux-pane-sheet-scrim"
-        onPress={() => toggleAuxPane()}
+        accessibilityElementsHidden={!auxPaneOpen()}
         style={{
+          opacity: fade.opacity,
+          pointerEvents: auxPaneOpen() ? "auto" : "none",
           position: "absolute",
           left: 0,
           top: 0,
           right: 0,
           bottom: 0,
+          flexDirection: onLeft() ? "row" : "row-reverse",
         }}
-      />
-      <View
-        role="dialog"
-        accessibilityLabel="aux-pane-sheet"
-        style={[
-          {
+      >
+        <View
+          role="button"
+          accessibilityLabel="aux-pane-sheet-scrim"
+          onPress={() => toggleAuxPane()}
+          style={{
+            position: "absolute",
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+          }}
+        />
+        <View
+          role="dialog"
+          accessibilityLabel="aux-pane-sheet"
+          style={{
             width: sheetAuxWidth(),
             height: "100%",
             minHeight: 0,
@@ -2840,21 +2848,20 @@ function AuxPaneSheet() {
             borderRightWidth: onLeft() ? 1 : 0,
             borderColor: palette().border,
             boxShadow: elevationShadow(3),
-          },
-          motion.style,
-        ]}
-      >
-        <AuxPane captionInset={() => onLeft() ? 0 : windowControlsRightInsetPx()} />
+          }}
+        >
+          <AuxPane captionInset={() => onLeft() ? 0 : windowControlsRightInsetPx()} />
+        </View>
+        <SplitHandle
+          surface="canvas"
+          seam={false}
+          accessibilityLabel={onLeft() ? "aux-sheet-split-handle-left" : "aux-sheet-split-handle-right"}
+          onDragStateChange={handleDragState}
+          onDelta={handleDelta}
+          onReset={handleReset}
+        />
       </View>
-      <SplitHandle
-        surface="canvas"
-        seam={false}
-        accessibilityLabel={onLeft() ? "aux-sheet-split-handle-left" : "aux-sheet-split-handle-right"}
-        onDragStateChange={handleDragState}
-        onDelta={handleDelta}
-        onReset={handleReset}
-      />
-    </View>
+    </If>
   );
 }
 
@@ -3293,7 +3300,7 @@ function StudioApp() {
         </If>
       </View>
 
-      <If when={auxPaneOpen() && auxAsSheet()}>
+      <If when={auxAsSheet()}>
         <AuxPaneSheet />
       </If>
       {/* Embedded browser pages sit at shell root above both the canvas and AuxPaneSheet,

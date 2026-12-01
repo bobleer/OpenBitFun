@@ -1348,15 +1348,9 @@ export const motionTiming = {
   citationFade: 600,
   /** `SceneTransition` fade. */
   scene: 160,
-  /** Under `reduceMotion()` only opacity crossfades this short remain. */
-  reducedMax: 120,
 } as const;
 
-/**
- * What never animates (visual spec §2.6). Under `reduceMotion()` only opacity
- * crossfades of `motionTiming.reducedMax` or less remain, and the pulse and
- * the matrix ring freeze at full opacity.
- */
+/** What never animates (visual spec §2.6). */
 export const NEVER_ANIMATE: ReadonlyArray<string> = [
   "scrolling, or anything driven by scroll",
   "streamed text reflow (no per-token fade, no caret)",

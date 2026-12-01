@@ -531,16 +531,14 @@ function ImageLightboxView(props: { image: LightboxImage }) {
     <View
       role="dialog"
       accessibilityLabel="image-lightbox-dialog"
-      style={[
-        {
-          flex: 1,
-          width: "100%",
-          height: "100%",
-          flexDirection: "column",
-          backgroundColor: props.image.fileName ? palette().canvas : undefined,
-        },
-        motion.style,
-      ]}
+      style={{
+        flex: 1,
+        width: "100%",
+        height: "100%",
+        flexDirection: "column",
+        backgroundColor: props.image.fileName ? palette().canvas : undefined,
+        transform: motion.transform,
+      }}
     >
       <ImageViewerSurface
         src={() => props.image.src}
@@ -561,7 +559,7 @@ export function ImageLightboxHost() {
       {image => (
         <Dialog
           open={true}
-          animation="none"
+          animation="fade"
           accessibilityLabel="image-lightbox-modal"
           closeOnBackdropPress={true}
           closeOnEscape={true}

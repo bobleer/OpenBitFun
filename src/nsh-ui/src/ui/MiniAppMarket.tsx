@@ -101,7 +101,7 @@ import { Icon } from "./icons";
 import { SpaceIcon } from "./SpaceIcon";
 import { pressTransition, Spinner, tactileActiveStyle } from "./motion";
 import { FloatingNotice, ModalDialog, pushToast, SelectDropdown, type SelectDropdownOption } from "./overlays";
-import { Badge, Button, focusRingStyle, InlineBanner, InlineConfirmBar, InlineDeleteConfirm, InputBox, SearchInput } from "./primitives";
+import { resolveTooltip, Badge, Button, focusRingStyle, InlineBanner, InlineConfirmBar, InlineDeleteConfirm, InputBox, SearchInput } from "./primitives";
 import {
   GalleryGrid,
   GallerySkeleton,
@@ -466,7 +466,7 @@ function RatingRow() {
           <View
             role="button"
             accessibilityLabel={`market-rate-${value()}`}
-            tooltip={compactLayout() ? undefined : tr("market.rateTooltip", { value: value() })}
+            tooltip={resolveTooltip(tr("market.rateTooltip", { value: value() }))}
             hitSlop={touchSlop(28)}
             disabled={marketActionBusy()}
             onPress={() => void rateMarketListing(value())}
@@ -640,7 +640,7 @@ function MarketListingActions(props: Pick<MarketManageActions, "manageButtonRef"
           role="button"
           accessibilityLabel="market-favorite"
           accessibilityState={{ selected: marketDetail()?.isFavorited === true, disabled: marketActionBusy() }}
-          tooltip={compactLayout() ? undefined : marketDetail()?.isFavorited ? tr("market.unfavorite") : tr("market.favorite")}
+          tooltip={resolveTooltip(marketDetail()?.isFavorited ? tr("market.unfavorite") : tr("market.favorite"))}
           hitSlop={touchSlop(32)}
           disabled={marketActionBusy()}
           onPress={() => void toggleMarketFavorite()}

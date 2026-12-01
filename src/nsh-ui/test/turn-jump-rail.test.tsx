@@ -127,7 +127,7 @@ test("TurnJumpRail stays 1:1 up to 20 turns and folds into click-to-pin grouped 
   expect(app.shows("turn-jump-item-3")).toBe(true);
   await app.press("turn-jump-item-3");
   await app.waitFor("text:jumped=turn-3 active=turn-3 total=25");
-  expect(app.shows("turn-jump-group-popover")).toBe(false);
+  await app.waitFor("turn-jump-group-popover", { state: "gone" });
 
   // 100 turns: [1–20] group exposes filter input; filtering by #14 jumps straight to turn 14.
   await app.press("Count 100");
@@ -142,7 +142,7 @@ test("TurnJumpRail stays 1:1 up to 20 turns and folds into click-to-pin grouped 
   expect(app.shows("turn-jump-item-1")).toBe(false);
   await app.press("turn-jump-item-14");
   await app.waitFor("text:jumped=turn-14 active=turn-14 total=100");
-  expect(app.shows("turn-jump-group-popover")).toBe(false);
+  await app.waitFor("turn-jump-group-popover", { state: "gone" });
 
   // 1,000 turns: full multi-tier ladder (500 / 100 / 20 / 5 / 1), sub-range chips, and Escape dismiss.
   await app.press("Count 1000");
