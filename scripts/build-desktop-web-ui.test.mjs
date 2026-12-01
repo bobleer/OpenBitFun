@@ -10,6 +10,7 @@ import {
   swapBundleDirectory,
 } from './build-desktop-web-ui.mjs';
 import { writeUiBundleManifest } from './write-ui-bundle-manifest.mjs';
+import { NSH_VERSION } from './ci/install-nsh.mjs';
 
 function makeFixtureRepo() {
   const dir = mkdtempSync(path.join(tmpdir(), 'openbitfun-desktop-web-'));
@@ -55,6 +56,16 @@ test('source fingerprint tracks UI, atlas and locale changes and ignores test fi
       const before = computeDesktopWebSourceFingerprint({ rootDir: repo, nshVersion: '0.6.1' });
       writeFileSync(contract, '{"version":2}');
       assert.notEqual(computeDesktopWebSourceFingerprint({ rootDir: repo, nshVersion: '0.6.1' }), before);
+    }
+
+    // A changed native renderer needs to replace the browser Wasm in cached bundles.
+    for (const file of ['streaming-table.patch', 'history-list.patch']) {
+      const patch = path.join(repo, 'patches', 'nsh-' + NSH_VERSION.slice(1), file);
+      mkdirSync(path.dirname(patch), { recursive: true });
+      writeFileSync(patch, 'renderer v1');
+      const withPatch = computeDesktopWebSourceFingerprint({ rootDir: repo });
+      writeFileSync(patch, 'renderer v2');
+      assert.notEqual(computeDesktopWebSourceFingerprint({ rootDir: repo }), withPatch);
     }
 
     // Changing NSH toolchain version invalidates the web bundle.

@@ -23,6 +23,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, w
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { webRuntimeEnv } from './nsh-motion-runtime.mjs';
+import { NSH_VERSION } from './ci/install-nsh.mjs';
 import { MANIFEST_FILE, readUiBundleManifest, writeUiBundleManifest } from './write-ui-bundle-manifest.mjs';
 import { prepareFigureMapAssets, prepareFigureRendererAsset, preparePdfRendererAsset } from './sync-nsh-vendor-assets.mjs';
 
@@ -104,6 +106,10 @@ export function computeDesktopWebSourceFingerprint({
     hash.update('\0');
   }
 
+  const runtimePatches = ['web.patch', 'streaming-table.patch', 'history-list.patch'];
+  for (const file of ['scripts/nsh-motion-runtime.mjs', ...runtimePatches.map(name => `patches/nsh-${NSH_VERSION.slice(1)}/${name}`)]) {
+    if (existsSync(path.join(rootDir, file))) hash.update(readFileSync(path.join(rootDir, file)));
+  }
   const uiDir = path.join(rootDir, 'src', 'nsh-ui');
   for (const entry of collectSourceFiles(uiDir)) {
     hash.update(`file:src/nsh-ui/${entry.relative}\0`);
@@ -242,7 +248,7 @@ export function buildDesktopWebUi({
     const built = spawnSync('nsh', ['package', 'src/nsh-ui/WebApp.tsx', '--target', 'web', '-o', stagingDir], {
       cwd: rootDir,
       stdio: 'inherit',
-      env: nshEnv,
+      env: webRuntimeEnv(nshEnv),
       windowsHide: true,
       shell: process.platform === 'win32',
     });
@@ -289,7 +295,7 @@ export async function buildDesktopWebUiAsync({
       const child = spawn('nsh', ['package', 'src/nsh-ui/WebApp.tsx', '--target', 'web', '-o', stagingDir], {
         cwd: rootDir,
         stdio: 'inherit',
-        env: nshEnv,
+        env: webRuntimeEnv(nshEnv),
         windowsHide: true,
         shell: process.platform === 'win32',
       });

@@ -1,0 +1,37 @@
+--- a/src/system.rs
++++ b/src/system.rs
+@@ -123,7 +123,7 @@
+             Shell::{SetCurrentProcessExplicitAppUserModelID, ShellExecuteW},
+             WindowsAndMessaging::{
+                 GA_ROOT, GetAncestor, GetForegroundWindow, GetWindowThreadProcessId, IsIconic,
+-                IsWindowVisible, PostMessageW, SPI_GETCLIENTAREAANIMATION, SPI_GETSCREENREADER,
++                IsWindowVisible, PostMessageW, SPI_GETSCREENREADER,
+                 SW_SHOWNORMAL, SYSTEM_PARAMETERS_INFO_ACTION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+                 SystemParametersInfoW, WM_CLOSE,
+             },
+@@ -176,7 +176,6 @@
+ struct Settings {
+     dark: bool,
+     font_scale: f32,
+-    reduce_motion: bool,
+     rtl: bool,
+     screen_reader: bool,
+     locale: Locale,
+@@ -288,8 +287,6 @@
+             w!("Software\\Microsoft\\Accessibility"),
+             w!("TextScaleFactor"),
+         )),
+-        // Animation effects off is Windows' reduce motion.
+-        reduce_motion: spi_bool(SPI_GETCLIENTAREAANIMATION) == Some(false),
+         rtl: ui_language_rtl(),
+         screen_reader: spi_bool(SPI_GETSCREENREADER) == Some(true),
+         locale,
+@@ -463,7 +460,7 @@
+     env.locale_settings = settings.locale_settings;
+     env.locale_settings.time_zone = time_zone();
+     env.font_scale = settings.font_scale;
+-    env.reduce_motion = settings.reduce_motion;
++    env.reduce_motion = false;
+     env.rtl = settings.rtl;
+     env.screen_reader = settings.screen_reader;
+     if !surface.hwnd().is_invalid() {

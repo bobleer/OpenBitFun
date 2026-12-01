@@ -1,0 +1,42 @@
+--- a/src/surface.rs
++++ b/src/surface.rs
+@@ -477,7 +477,7 @@
+             // The body text style is 17pt at the default size.
+             font_scale: (body / 17.0) as f32,
+             rtl: preferred_language_rtl(),
+-            reduce_motion: objc2_ui_kit::UIAccessibilityIsReduceMotionEnabled(),
++            reduce_motion: false,
+             pixel_ratio: scale as f32,
+             screen_reader: objc2_ui_kit::UIAccessibilityIsVoiceOverRunning(),
+             os: nsh_engine::Os::Ios,
+@@ -749,7 +749,6 @@
+         // SAFETY: immutable UIKit constants.
+         let settings_names = unsafe {
+             [
+-                objc2_ui_kit::UIAccessibilityReduceMotionStatusDidChangeNotification,
+                 objc2_ui_kit::UIAccessibilityVoiceOverStatusDidChangeNotification,
+             ]
+         };
+--- a/src/interaction.rs
++++ b/src/interaction.rs
+@@ -262,8 +262,7 @@
+         style: &ViewStyle,
+     ) {
+         let recolor = if style.transition.is_some() && view.window().is_some() {
+-            let reduce_motion = objc2_ui_kit::UIAccessibilityIsReduceMotionEnabled();
+-            transition::recolor(old, text, style, reduce_motion)
++            transition::recolor(old, text, style, false)
+         } else {
+             transition::Recolor::default()
+         };
+--- a/src/mount.rs
++++ b/src/mount.rs
+@@ -6831,7 +6831,7 @@
+ }
+ 
+ pub(crate) fn reduce_motion() -> bool {
+-    objc2_ui_kit::UIAccessibilityIsReduceMotionEnabled()
++    false
+ }
+ 
+ #[cfg(test)]

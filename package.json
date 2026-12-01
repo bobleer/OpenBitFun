@@ -78,6 +78,7 @@
     "desktop-nsh:generate-dispatch": "node scripts/generate-desktop-native-dispatch.mjs",
     "desktop-nsh:check-dispatch": "node scripts/generate-desktop-native-dispatch.mjs --check",
     "desktop-nsh:bundle": "node scripts/desktop-nsh-dev.mjs --bundle-only",
+    "nsh-ui:dev": "node scripts/nsh-motion-runtime.mjs run src/nsh-ui --target web",
     "desktop-nsh:web": "node scripts/build-desktop-web-ui.mjs",
     "web-controller:build": "node scripts/build-web-controller.mjs",
     "web-controller:test": "node --test src/nsh-ui/web/ui-loader.test.mjs src/nsh-ui/web/handoff.test.mjs src/nsh-ui/web/launcher.test.mjs",

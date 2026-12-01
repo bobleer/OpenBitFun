@@ -77,7 +77,7 @@ pnpm run e2e:ui                     # headless NSH UI suites (cd src/nsh-ui && n
 pnpm run e2e:smoke                  # launches the built app on a scratch profile and drives it over OBP
 ```
 
-> `pnpm install` provisions the pinned NSH CLI (`v0.7.2`) for local builds. `desktop:dev` rebuilds before every launch. For UI-only hot reload, use `pnpm exec nsh run src/nsh-ui --target web`. See [`docs/architecture/nsh-frontend.md`](docs/architecture/nsh-frontend.md).
+> `pnpm install` provisions the pinned NSH CLI (`v0.7.2`) for local builds. `desktop:dev` rebuilds before every launch. For UI-only hot reload, use `pnpm run nsh-ui:dev`. See [`docs/architecture/nsh-frontend.md`](docs/architecture/nsh-frontend.md).
 
 Both launchers use the installed app's data by default, including existing model
 settings, workspaces, and sessions. Use `--isolated-data` for persistent test data
@@ -90,7 +90,7 @@ compatible way to request the default mode.
 ### Desktop debugging tools
 
 The desktop app is a native NSH app with no WebView DevTools. Debug the UI with
-`nsh run src/nsh-ui --target web` (browser devtools on the web target) and the
+`pnpm run nsh-ui:dev` (browser devtools on the web target) and the
 headless suites (`cd src/nsh-ui && nsh test .`); backend logs are in the session
 log directory (Settings → Logs).
 

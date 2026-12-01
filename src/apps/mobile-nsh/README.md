@@ -103,7 +103,7 @@ pnpm run mobile-nsh:package:harmonyos     # needs DevEco Studio, its signing con
 Output goes to `target/mobile-nsh/<target>/` (or `-o <dir>`). Android needs
 `ANDROID_HOME` (with `platforms/android-35`), `ANDROID_NDK_HOME` (r27c is
 known to work) and `JAVA_HOME`; the APK holds arm64-v8a and armeabi-v7a
-unless `--abi` says otherwise. Development: `nsh run
+unless `--abi` says otherwise. For development, run `node scripts/nsh-motion-runtime.mjs run
 src/apps/mobile-nsh/App.tsx --target ios` (or `--target android`).
 
 The app icon goes through `actool`, which needs a simulator runtime that

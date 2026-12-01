@@ -1,0 +1,66 @@
+--- a/arkts/src/main/ets/NshHost.ets
++++ b/arkts/src/main/ets/NshHost.ets
+@@ -577,7 +577,6 @@
+   private envCallbackId?: number;
+   private lifecycleCallbackId?: number;
+   private screenReaderHandler?: (enabled: boolean) => void;
+-  private reduceMotionHandler?: (enabled: boolean) => void;
+ 
+   private readonly onWindowStageEvent = (event: window.WindowStageEventType): void => {
+     if (this.closed) {
+@@ -683,13 +682,6 @@
+     try {
+       screenReader = accessibility.isScreenReaderOpenSync();
+     } catch {}
+-
+-    let reduceMotion: boolean | undefined = undefined;
+-    if (deviceInfo.sdkApiVersion >= 23) {
+-      try {
+-        reduceMotion = accessibility.isAnimationReduceEnabledSync();
+-      } catch {}
+-    }
+ 
+     const config = abilityContext.config;
+     const language = config?.language || i18n.System.getSystemLanguage();
+@@ -733,7 +725,7 @@
+         maxRefreshRate: maximumRefreshRate(mainWindow),
+         lifecycle,
+         screenReader,
+-        reduceMotion,
++        reduceMotion: false,
+       },
+       windowId,
+       abilityContext.resourceManager,
+@@ -1006,12 +998,6 @@
+       } catch {}
+       this.screenReaderHandler = undefined;
+     }
+-    if (deviceInfo.sdkApiVersion >= 23 && this.reduceMotionHandler !== undefined) {
+-      try {
+-        accessibility.offAnimationReduceStateChange(this.reduceMotionHandler);
+-      } catch {}
+-      this.reduceMotionHandler = undefined;
+-    }
+ 
+     try {
+       this.plugin.dispose(this.runtimeContext);
+@@ -1069,19 +1055,6 @@
+       this.screenReaderHandler = srHandler;
+     } catch {}
+ 
+-    if (deviceInfo.sdkApiVersion >= 23) {
+-      const rmHandler = (enabled: boolean): void => {
+-        if (!this.closed) {
+-          try {
+-            this.mod.nshUpdateAccessibility(this.sessionId, undefined, enabled);
+-          } catch {}
+-        }
+-      };
+-      try {
+-        accessibility.onAnimationReduceStateChange(rmHandler);
+-        this.reduceMotionHandler = rmHandler;
+-      } catch {}
+-    }
+   }
+ 
+   private syncWindowMetrics(): void {

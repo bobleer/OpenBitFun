@@ -656,8 +656,8 @@ nsh check                                 # type check (generated .nsh/types)
 nsh test App.test.tsx                     # core headless regression suite (104 tests)
 nsh test .                                # all headless suites (App.test.tsx + test/*.test.tsx)
 nsh test test/sessions-ux.test.tsx        # or a single scene suite under test/
-nsh run . --target web                    # dev server on http://127.0.0.1:8790
-nsh package . --target web                # static site in .nsh/out/OpenBitFun
+pnpm -w run nsh-ui:dev                     # dev server on http://127.0.0.1:8790
+pnpm -w run desktop-nsh:web                # static site in target/desktop-nsh/web/OpenBitFun
 ```
 
 The desktop app with this frontend on a real backend:

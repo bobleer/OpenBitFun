@@ -51,6 +51,7 @@ import {
   readNshVersion,
   resolveNshEnvironment,
 } from "./build-desktop-web-ui.mjs";
+import { baseSource, platformSource } from "./nsh-motion-runtime.mjs";
 import { buildWithCargoInventory } from "./cargo-build-inventory.mjs";
 import { runGcBestEffort } from "./cargo-target-gc.mjs";
 import { ensureFlashgrepBinary, flashgrepBinaryName } from "./prepare-flashgrep-resource.mjs";
@@ -424,6 +425,11 @@ export function buildDesktopCargo({ runner = false, profile, target, env = proce
   const profileDir = profile === "dev" ? "debug" : profile;
   const outEnv = runner ? { ...env, CARGO_TARGET_DIR: runnerTargetDir(env) } : env;
   const args = runner ? runnerCargoArgs({ profile, target, env }) : backendCargoArgs({ profile, target });
+  if (runner) {
+    const os = target || process.platform;
+    const platform = os.includes("darwin") ? "macos" : os.includes("win") ? "windows" : "linux";
+    args.push("--config", `paths = ${JSON.stringify([baseSource(env), platformSource(platform, env)])}`);
+  }
   return buildWithCargoInventory(args, {
     cwd: root, env, profileDir: cargoOutDir({ profileDir, target }, outEnv),
     rootPackage: runner ? "openbitfun-nsh-native" : "openbitfun-desktop",
