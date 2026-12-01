@@ -3151,6 +3151,7 @@ export const enUSMessages = {
   "search.frequentActions": "Frequent actions",
   "search.typeForContent": "Enter at least two characters to search content.",
   "search.groupBack": "Back to overview",
+  "search.showAll": "Show all {{count}}",
   "search.actionOpenProject": "Open project",
   "search.actionOpenProjectDetail": "Open an existing workspace folder",
   "search.actionNewProject": "New project",

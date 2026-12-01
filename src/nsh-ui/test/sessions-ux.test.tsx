@@ -968,6 +968,11 @@ test("slash commands run the host command instead of sending a turn", async () =
   await app.submit("composer");
   const reload = backend.calls.filter(call => call.action === "execute_session_command").at(-1);
   expect(reload?.request).toMatchObject({ sessionId: "session-1", id: "reload", arg: "skills" });
+  await app.type("composer", "/init");
+  await app.submit("composer");
+  await app.waitFor("Writing AGENTS.md");
+  expect(backend.calls.filter(call => call.action === "execute_session_command").at(-1)?.request)
+    .toMatchObject({ sessionId: "session-1", id: "init", workspaceId: "workspace-1" });
   expect(backend.actions()).not.toContain("submit_user_message");
   // The per-command host calls the composer used to choose itself are gone.
   expect(backend.actions()).not.toContain("compact_session");

@@ -6,7 +6,7 @@
 // - PromptReferenceEditor shell shortcut forwarding & Settings › Shortcuts
 
 import { expect, open, test } from "nsh/test";
-import { createBackend, openToolScene } from "./support";
+import { composerValue, createBackend, openToolScene } from "./support";
 
 const WINDOWS = { width: 1280, height: 820, platform: "windows" as const };
 const MACOS = { width: 1280, height: 820, platform: "macos" as const };
@@ -137,9 +137,11 @@ test("Slash popover does not hijack arrow keys after focus moves to Global Searc
   // Open Global Search while `/` is still in composer; arrow navigation must move Global Search.
   await app.keyboard.press("mod+k");
   await app.waitFor("global-search-dialog");
+  expect(app.shows("id:slash-command-list")).toBe(false);
   await app.keyboard.press("down");
   await app.keyboard.press("escape");
   await app.waitFor("global-search-dialog", { state: "gone" });
+  expect(composerValue(app)).toBe("/");
 
   // Inline @ mention completes via Tab on desktop.
   await app.clear("composer");

@@ -291,6 +291,7 @@ import {
   createSlashCommandCatalog,
   mentionBrowseDir,
   mentionHits,
+  mentionSelectedPath,
   mentionInline,
   mentionLoading,
   mentionNotice,
@@ -428,7 +429,7 @@ import {
   textTracking,
   touchSlop,
 } from "../theme";
-import { searchRevealTurn } from "../globalSearchStore";
+import { searchOpen, searchRevealTurn } from "../globalSearchStore";
 import { openAccountAuthModal } from "../ui/AccountAuthModal";
 import { RemoteWorkspaceStatusBanner } from "../ui/SshWorkspaceModals";
 import { agentModeIcon, Icon, type IconName } from "../ui/icons";
@@ -603,6 +604,10 @@ const composerCaretBounds = signal<Bounds | null>(null);
 const secondaryComposerCaretBounds = signal<Bounds | null>(null);
 const turnChangesReview = signal<TurnChangesReviewState | null>(null);
 const mentionSelectedIndex = signal(0);
+const mentionHitIndex = computed(() => {
+  const path = mentionSelectedPath();
+  return path ? Math.max(0, mentionHits().findIndex(hit => hit.path === path)) : 0;
+});
 
 const threadMenuAnchor = signal<ViewRef | null>(null);
 const composerCardAnchor = signal<ViewRef | null>(null);
@@ -5158,7 +5163,7 @@ function createComposerSlash(pane: ComposerSlashPane) {
     });
   });
   const rows = computed(() => sections().flatMap(section => section.rows));
-  const visible = () => Boolean(pane.sessionKey()) && focusedPane() === pane.index
+  const visible = () => Boolean(pane.sessionKey()) && focusedPane() === pane.index && !searchOpen()
     && (tokenOpen() || Boolean(inlineToken())) && !mentionOpen() && dismissedDraft() !== pane.draft();
   const dismiss = () => {
     const draft = pane.draft();
@@ -5792,7 +5797,7 @@ function insertSelectedMention(pane: "primary" | "secondary"): boolean {
 function insertHighlightedMention(): boolean {
   const hits = mentionHits();
   if (hits.length === 0) return false;
-  const idx = Math.max(0, Math.min(mentionSelectedIndex(), hits.length - 1));
+  const idx = Math.max(0, Math.min(mentionHitIndex(), hits.length - 1));
   const chosen = hits[idx] ?? hits[0];
   if (!chosen) return false;
   mentionSelectedIndex.set(0);
@@ -5815,12 +5820,13 @@ function handleMentionKeyNavigation(key: string): void {
     return;
   }
   if (count <= 0) return;
-  if (key === "ArrowDown") {
-    mentionSelectedIndex.update(idx => (idx + 1) % count);
-  } else if (key === "ArrowUp") {
-    mentionSelectedIndex.update(idx => (idx - 1 + count) % count);
+  if (key === "ArrowDown" || key === "ArrowUp") {
+    const index = sourceList ? mentionSelectedIndex() : mentionHitIndex();
+    const next = (index + (key === "ArrowDown" ? 1 : -1) + count) % count;
+    if (sourceList) mentionSelectedIndex.set(next);
+    else mentionSelectedPath.set(hits[next]!.path);
   } else if (key === "ArrowRight" && !sourceList) {
-    const chosen = hits[Math.max(0, Math.min(mentionSelectedIndex(), count - 1))];
+    const chosen = hits[Math.max(0, Math.min(mentionHitIndex(), count - 1))];
     if (chosen?.directory) browseMentionDir(chosen.path);
   }
 }
@@ -7450,6 +7456,7 @@ function ComposerDock() {
     mentionBrowseDir();
     mentionOpen();
     mentionSelectedIndex.set(0);
+    mentionSelectedPath.set(null);
   });
 
   const followed = () => primaryExternalHistory.history()?.kind === "source";
@@ -8272,7 +8279,7 @@ function MentionPopoverSurface(props: { placement: Placement }) {
                     gap: space.hair,
                     borderRadius: radii.xs,
                     borderCurve: "continuous",
-                    backgroundColor: idx() === mentionSelectedIndex() ? listRowHoverBg() : "transparent",
+                    backgroundColor: idx() === mentionHitIndex() ? listRowHoverBg() : "transparent",
                     ...paintTransition(MOTION_DURATION.fast),
                   }}
                   hoverStyle={{ backgroundColor: listRowHoverBg() }}

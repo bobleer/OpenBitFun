@@ -1,5 +1,5 @@
-import { cleanup, computed, effect, keymap, Overlay, Scroll, signal, Text, untracked, View, type InputRef, type ScrollRef, type ViewRef } from "nsh";
-import { Input } from "nsh/base";
+import { cleanup, computed, effect, keymap, Scroll, signal, Text, untracked, View, type InputRef, type ScrollRef, type ViewRef } from "nsh";
+import { Dialog, Input } from "nsh/base";
 import { formatPlural } from "../format";
 import { designTokens } from "../generated/designTokens";
 import {
@@ -9,12 +9,11 @@ import {
 } from "../globalSearchStore";
 import { localizeHostError, tr, type MessageKey } from "../i18n";
 import { activeWorkspaceId, deviceContext } from "../state";
-import { compactLayout, controlHeight, designControlColors, palette, space, textSize, textStyle } from "../theme";
-import { ActionCard } from "./ActionCard";
+import { compactLayout, controlHeight, designControlColors, palette, radii, space, textSize, textStyle } from "../theme";
 import { Icon, type IconName } from "./icons";
-import { Spinner } from "./motion";
-import { FloatingNotice, registerEscapeDismiss } from "./overlays";
-import { Button, IconButton, KbdHint } from "./primitives";
+import { pressTransition, Spinner } from "./motion";
+import { FloatingNotice, registerEscapeDismiss, ToastHost } from "./overlays";
+import { Button, focusRingStyle, IconButton, KbdHint } from "./primitives";
 import { TabGroup } from "./TabGroup";
 import { Toolbar } from "./Toolbar";
 
@@ -30,17 +29,68 @@ const groups = [
   { kind: "assistant", title: "search.assistants", icon: "bot" },
 ] as const satisfies ReadonlyArray<{ kind: SearchItem["kind"]; title: MessageKey; icon: IconName }>;
 const scopes = [["all", "search.scopeAll"], ["actions", "search.scopeActions"], ["content", "search.scopeContent"]] as const;
-const frequentCommands = {
-  "command:new-session": "searchNewSession",
-  "command:browser": "searchOpenBrowser",
-  "command:terminal": "searchOpenTerminal",
-  "command:open-project": "searchOpenProject",
-  "command:new-project": "searchNewProject",
-  "command:files": "searchOpenFiles",
-} as const;
+const frequentCommands = [
+  "command:new-session", "command:browser", "command:terminal",
+  "command:open-project", "command:new-project", "command:files",
+] as const;
 type EntityKind = "workspace" | "assistant";
+/** How many workspaces or assistants the overview lists before "show all". */
+const PREVIEW_ROWS = 3;
+/** Rows keep their own inner padding, so the list sits this far in to line icons up with the field's. */
+const ROW_PAD = space.md;
 
 const summary = (count: number) => formatPlural(count, "format.resultOne", "format.resultOther");
+
+/**
+ * One result: a quiet icon, the label, and its detail on the same line (or
+ * under it, for message excerpts). Selection and hover only tint the row.
+ */
+function SearchRow(props: {
+  item: SearchItem;
+  icon: IconName;
+  selected: boolean;
+  stacked?: boolean;
+  hideDetail?: boolean;
+  testID: string;
+  onPress: () => void;
+  onHover: () => void;
+  viewRef: (node: ViewRef | null) => void;
+}) {
+  const selection = () => designControlColors()?.rowSelection ?? palette().panelHover;
+  const detail = () => (props.hideDetail ? "" : props.item.detail ?? "");
+  return (
+    <View ref={props.viewRef} role="option" testID={props.testID} accessibilityLabel={props.item.label}
+      accessibilityDescription={detail() || undefined} accessibilityState={{ selected: props.selected }}
+      onPress={props.onPress} onMouseEnter={props.onHover}
+      style={{
+        flexDirection: "row", alignItems: props.stacked && detail() ? "flex-start" : "center", gap: space.md,
+        minWidth: 0, minHeight: controlHeight.md, paddingHorizontal: ROW_PAD, paddingVertical: space.sm,
+        borderRadius: radii.md, borderCurve: "continuous",
+        backgroundColor: props.selected ? selection() : "transparent", cursor: "pointer", ...pressTransition(),
+      }}
+      hoverStyle={{ backgroundColor: selection() }} focusVisibleStyle={focusRingStyle()}>
+      <View style={{ width: 16, height: textSize(20), flexShrink: 0, alignItems: "center", justifyContent: "center" }}>
+        <Icon name={props.icon} size={15} color={props.selected ? palette().text : palette().textMuted} />
+      </View>
+      <If when={props.stacked && detail()} else={
+        <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "baseline", gap: space.sm }}>
+          <Text style={{ ...textStyle("body"), flexShrink: 0, maxWidth: detail() ? "62%" : "100%",
+            numberOfLines: 1, textOverflow: "ellipsis" }}>{props.item.label}</Text>
+          <If when={detail()}>
+            {text => <Text style={{ ...textStyle("caption", { color: palette().textMuted }), flex: 1, minWidth: 0,
+              numberOfLines: 1, textOverflow: "ellipsis" }}>{text()}</Text>}
+          </If>
+        </View>
+      }>
+        <View style={{ flex: 1, minWidth: 0, gap: space.hair }}>
+          <Text style={{ ...textStyle("body"), numberOfLines: 1, textOverflow: "ellipsis" }}>{props.item.label}</Text>
+          <Text style={{ ...textStyle("caption", { color: palette().textMuted }), numberOfLines: 2,
+            textOverflow: "ellipsis" }}>{detail()}</Text>
+        </View>
+      </If>
+    </View>
+  );
+}
 
 export function GlobalSearchPanel(props: {
   commands: (query: string) => SearchItem[];
@@ -55,7 +105,7 @@ export function GlobalSearchPanel(props: {
   const detail = signal<EntityKind | null>(null);
   const inputFocused = signal(false);
   const composing = signal(false);
-  const width = signal<number>(metrics.width - 2 * metrics.padding);
+  const width = signal<number>(metrics.width - 2 * (metrics.padding - ROW_PAD));
   const itemRefs = new Map<string, ViewRef>();
   let input: InputRef | null = null;
   let scroll: ScrollRef | null = null;
@@ -68,7 +118,7 @@ export function GlobalSearchPanel(props: {
     const overview = scope === "all" && !query;
     const commands = scope === "content" ? [] : props.commands(query);
     const items = [
-      ...(overview ? Object.keys(frequentCommands).flatMap(id => commands.filter(item => item.id === id)) : commands),
+      ...(overview ? frequentCommands.flatMap(id => commands.filter(item => item.id === id)) : commands),
       ...(scope === "content" ? [] : props.capabilities(query)),
       ...(scope === "all" && !searchActionPrefix() ? [...props.settings(query), ...searchWorkspaceItems(query)] : []),
       ...(scope === "actions" ? [] : searchItems()),
@@ -79,8 +129,9 @@ export function GlobalSearchPanel(props: {
       if (!rows.length) return [];
       const entity = group.kind === "workspace" || group.kind === "assistant";
       const preview = entity && overview && !detail();
-      return [{ ...group, rows: preview ? rows.slice(0, 1) : rows, total: rows.length,
-        preview, grid: group.kind === "command" || group.kind === "capability" || group.kind === "setting" || (entity && !preview) }];
+      // Only the overview's frequent actions sit in a grid; every other group is a list.
+      return [{ ...group, rows: preview ? rows.slice(0, PREVIEW_ROWS) : rows, total: rows.length,
+        preview, grid: overview && group.kind === "command" }];
     });
   });
   const results = computed(() => views().flatMap(group => group.rows));
@@ -147,10 +198,19 @@ export function GlobalSearchPanel(props: {
   const emptyLabel = () => effectiveSearchScope() === "content" && searchText().length < 2
     ? tr("search.typeForContent") : tr("search.noMatches");
   const horizontalInset = () => compactLayout() ? space.md : metrics.padding;
+  // Rows pad themselves, so the list's own inset is what lines their icons up with the field's.
+  const listInset = () => Math.max(0, horizontalInset() - ROW_PAD);
 
   return (
-    <Overlay onCancel={dismiss} style={{ left: 0, top: 0, right: 0, bottom: 0, alignItems: "center",
-      justifyContent: "center", padding: compactLayout() ? space.md : metrics.viewportGutter }}>
+    <Dialog
+      animation="fade"
+      accessibilityLabel={tr("nav.search")}
+      closeOnEscape={false}
+      closeOnSwipe={false}
+      onCancel={dismiss}
+      style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, alignItems: "center",
+        justifyContent: "center", padding: compactLayout() ? space.md : metrics.viewportGutter }}
+    >
       <View focusable={false} onPress={closeGlobalSearch} style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }} />
       <View role="dialog" accessibilityLabel="global-search-dialog" style={{
         width: "100%", maxWidth: metrics.width, height: metrics.height, maxHeight: "100%",
@@ -183,21 +243,14 @@ export function GlobalSearchPanel(props: {
           trailing={<IconButton icon="close" size="sm" accessibilityLabel="global-search-close"
             tooltip={tr("common.closeEsc")} onPress={closeGlobalSearch} />} />
         <Scroll smoothWheel horizontal scrollbar={false} style={{ flexShrink: 0 }} contentStyle={{
-          paddingHorizontal: horizontalInset(), paddingTop: compactLayout() ? space.sm : metrics.scopeGap,
-          paddingBottom: space.xs,
+          paddingHorizontal: horizontalInset(), paddingTop: space.sm, paddingBottom: space.sm,
         }}>
           <TabGroup size="sm" value={effectiveSearchScope()} onChange={chooseScope}
             items={scopes.map(([value, label]) => ({ value, label: tr(label),
               disabled: searchActionPrefix() && value !== "actions", testID: `global-search-scope-${value}` }))} />
         </Scroll>
-        <Scroll smoothWheel ref={node => { scroll = node; }} role="listbox" scrollbar={true} style={{ flex: 1, minHeight: 0,
-          marginTop: compactLayout() ? space.sm : metrics.resultsGap }} contentStyle={{
-          paddingHorizontal: horizontalInset(), paddingBottom: space.md, gap: space.lg,
-        }}>
-          <If when={detail()}>
-            <Button variant="ghost" size="xs" label={tr("search.groupBack")} leadingIcon="chevron-left"
-              onPress={() => { reset(); input?.focus(); }} />
-          </If>
+        <Scroll smoothWheel ref={node => { scroll = node; }} role="listbox" scrollbar={true} style={{ flex: 1, minHeight: 0 }}
+          contentStyle={{ paddingHorizontal: listInset(), paddingTop: space.xs, paddingBottom: space.md, gap: space.md }}>
           <If when={searchNotice()}>
             {notice => <FloatingNotice tone="warning" message={localizeHostError(notice())} />}
           </If>
@@ -205,29 +258,43 @@ export function GlobalSearchPanel(props: {
             <Text style={{ ...textStyle("caption"), textAlign: "center", padding: space.lg }}>{emptyLabel()}</Text>
           </If>
           <View onLayout={event => { if (event.bounds.size.width > 0) width.set(event.bounds.size.width); }}
-            style={{ flexDirection: "column", gap: space.lg }}>
+            style={{ flexDirection: "column", gap: space.md }}>
             <Each of={views()} key={group => group.kind}>
               {group => {
                 const count = () => group().grid ? columns() : 1;
-                const itemWidth = () => (width() - (count() - 1) * space.sm) / count();
-                return <View style={{ gap: space.sm }}>
+                const itemWidth = () => (width() - (count() - 1) * space.xs) / count();
+                const title = () => tr(group().kind === "command" && !searchText()
+                  && effectiveSearchScope() === "all" ? "search.frequentActions" : group().title);
+                return <View style={{ gap: space.xs }}>
+                  {/* A group heading is a quiet label; the drilled-in page puts its way back in front of it. */}
                   <View style={{ flexDirection: "row", minHeight: controlHeight.xs, alignItems: "center",
-                    justifyContent: "space-between", gap: space.sm }}>
-                    <Text style={textStyle("label")}>{tr(group().kind === "command" && !searchText()
-                      && effectiveSearchScope() === "all" ? "search.frequentActions" : group().title)}</Text>
-                    <If when={group().preview && group().total > 1}>
+                    gap: space.xs, paddingLeft: detail() ? 0 : ROW_PAD }}>
+                    <If when={detail()}>
+                      <IconButton icon="chevron-left" size="sm" tooltip={tr("search.groupBack")}
+                        accessibilityLabel="global-search-group-back" onPress={() => { reset(); input?.focus(); }} />
+                    </If>
+                    <Text style={{ ...textStyle("caption", { color: palette().textMuted }), fontWeight: "600", flex: 1 }}>
+                      {title()}
+                    </Text>
+                    <If when={detail()}>
+                      <Text style={{ ...textStyle("caption", { color: palette().textMuted, tabular: true }), paddingRight: ROW_PAD }}>
+                        {summary(group().total)}
+                      </Text>
+                    </If>
+                    <If when={group().preview && group().total > group().rows.length}>
                       <Button variant="ghost" size="xs" style={{ flexShrink: 0 }} trailingIcon="chevron-right"
-                        label={summary(group().total)} onPress={() => { reset(group().kind as EntityKind); input?.focus(); }} />
+                        label={tr("search.showAll", { count: group().total })}
+                        accessibilityLabel={`global-search-show-all-${group().kind}`}
+                        onPress={() => { reset(group().kind as EntityKind); input?.focus(); }} />
                     </If>
                   </View>
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: group().grid ? space.xs : 0 }}>
                     <Each of={group().rows} key={item => item.id}>
                       {item => <View style={{ width: itemWidth(), minWidth: 0 }}>
-                        <ActionCard label={item().label} detail={group().kind === "command" && !searchText() ? undefined : item().detail}
-                          icon={props.icon(item(), group().icon)} compact={group().kind === "command"}
-                          iconColor={designControlColors()?.[frequentCommands[item().id as keyof typeof frequentCommands]]}
+                        <SearchRow item={item()} icon={props.icon(item(), group().icon)}
+                          hideDetail={group().grid}
+                          stacked={group().kind === "message" || Boolean(item().controlDestination)}
                           selected={selected() === item().id}
-                          multilineDetail={group().kind === "message" || Boolean(item().controlDestination)}
                           testID={`global-search-item-${item().id}`} onHover={() => highlight(item())} onPress={() => props.activate(item())}
                           viewRef={node => {
                             if (node) itemRefs.set(item().id, node);
@@ -254,6 +321,7 @@ export function GlobalSearchPanel(props: {
           </View>
         </If>
       </View>
-    </Overlay>
+      <ToastHost inOverlay />
+    </Dialog>
   );
 }

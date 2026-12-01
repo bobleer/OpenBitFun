@@ -3150,6 +3150,7 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "search.frequentActions": "常用操作",
   "search.typeForContent": "输入至少两个字符以搜索内容。",
   "search.groupBack": "返回概览",
+  "search.showAll": "查看全部（{{count}}）",
   "search.actionOpenProject": "打开项目",
   "search.actionOpenProjectDetail": "打开已有的工作区文件夹",
   "search.actionNewProject": "新建项目",

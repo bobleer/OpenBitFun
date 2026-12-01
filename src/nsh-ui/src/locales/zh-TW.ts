@@ -3150,6 +3150,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "search.frequentActions": "常用操作",
   "search.typeForContent": "輸入至少兩個字元以搜尋內容。",
   "search.groupBack": "返回概覽",
+  "search.showAll": "查看全部（{{count}}）",
   "search.actionOpenProject": "開啟專案",
   "search.actionOpenProjectDetail": "開啟現有的工作區資料夾",
   "search.actionNewProject": "新增專案",

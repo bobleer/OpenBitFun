@@ -216,6 +216,47 @@ function promptReferenceBackend() {
 
 const docsToken = 'MCP "Team \\"Docs\\"" (server: "docs")';
 
+test("a highlighted reference file stays selectable when a delayed source fills the result limit", async () => {
+  const { backendConnection, installBackendConnection } = await import("../src/bridge");
+  const { closeMention, mentionHits, mentionLoading, mentionSelectedPath, openMention, setMentionQuery } = await import("../src/mentionStore");
+  const { activeWorkspaceKey } = await import("../src/state");
+  const { effect } = await import("nsh");
+  const previous = backendConnection();
+  const workspace = activeWorkspaceKey();
+  let release!: () => void;
+  const slow = new Promise<(typeof archive)[]>(resolve => { release = () => resolve([archive]); });
+  const files = Array.from({ length: 24 }, (_, i) => ({ path: "/repo/build-" + String(i).padStart(2, "0") }));
+  let requested = false;
+  installBackendConnection({ ...previous, async invoke(command) {
+    if (command === "search_referenceable_sessions") { requested = true; return slow; }
+    if (command === "search_files") return files;
+    return [];
+  } });
+  try {
+    activeWorkspaceKey.set({ workspaceId: "ws", deviceId: "" });
+    openMention();
+    setMentionQuery("build");
+    await new Promise<void>(resolve => effect(() => {
+      if (mentionHits().length === files.length) resolve();
+    }));
+    expect(requested).toBe(true);
+    expect(mentionLoading()).toBe(true);
+    const chosen = mentionHits().at(-1)!.path;
+    mentionSelectedPath.set(chosen);
+    release();
+    await new Promise<void>(resolve => effect(() => { if (!mentionLoading()) resolve(); }));
+    expect(mentionHits()).toHaveLength(24);
+    expect(mentionHits().some(hit => hit.session?.sessionId === archive.sessionId)).toBe(true);
+    expect(mentionHits().some(hit => hit.path === chosen)).toBe(true);
+  } finally {
+    mentionSelectedPath.set(null);
+    closeMention();
+    release();
+    activeWorkspaceKey.set(workspace);
+    installBackendConnection(previous);
+  }
+});
+
 test("the plus-menu reference picker browses sources and searches all four together", async () => {
   const { backend } = promptReferenceBackend();
   const base = backend.handlers["openbitfun.invoke"];

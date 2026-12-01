@@ -20,6 +20,7 @@ test("the query can be cleared while a previous content search is still outstand
   await app.press("id:global-search-scope-content");
   await app.type("global-search-input", "old query");
   await app.waitFor("Search request pending");
+  expect(app.shows("id:global-search-item-session:matching")).toBe(true);
   await app.press("global-search-clear");
   await app.waitFor("Enter at least two characters to search content.");
   await app.waitFor("Search request settled");

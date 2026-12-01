@@ -104,6 +104,7 @@ let explicitSource = false;
 export const mentionQuery = signal("");
 export const mentionBrowseDir = signal("");
 export const mentionHits = signal<MentionHit[]>([]);
+export const mentionSelectedPath = signal<string | null>(null);
 export const mentionSearched = signal(false);
 export const mentionLoading = signal(false);
 export const mentionNotice = signal("");
@@ -386,7 +387,8 @@ export function setMentionQuery(query: string): void {
     mentionHits.set([]);
     mentionTruncated.set(false);
     mentionLoading.set(true);
-    if (!trimmed) {
+    // Catalogues are shared per picker scope and filtered locally.
+    if (source !== "sessions" || !trimmed) {
       void search();
       return;
     }
@@ -407,70 +409,112 @@ export function setMentionQuery(query: string): void {
   mentionHits.set([]);
   mentionTruncated.set(false);
   mentionLoading.set(true);
-  debounceTimer = setTimeout(() => {
-    debounceTimer = null;
-    void searchMentions(trimmed);
-  }, SEARCH_DEBOUNCE_MS);
+  searchMentions(trimmed);
 }
 
-async function searchMentions(query: string): Promise<void> {
+const resultOrder = ["files", "workspaces", "devices", "models", "acp", "sessions", "skills", "mcp"] as const;
+type ResultSource = typeof resultOrder[number];
+
+function searchMentions(query: string): void {
   const workspaceId = owner.workspaceId();
   if (!mentionOpen() || !mentionOwnerCurrent()) return;
   const all = mentionResultSource() === "all";
   const scope = mentionCatalogScope();
-  const includeSessions = all && canSearchSessionReferences();
-  const seq = ++mentionReqSeq;
-  mentionLoading.set(true);
-  const [files, sessionMatches, workspaceMatches, deviceMatches, modelMatches, acpMatches, skills, mcp] = await Promise.allSettled([
-    workspaceId ? searchWorkspaceFiles(workspaceId, query, {
-      searchContent: false,
-      maxResults: RESULT_LIMIT + 6,
-    }, mentionRoute()) : Promise.resolve([]),
-    includeSessions ? fetchSessionMentions(query) : Promise.resolve([]),
-    all ? readMentionCatalog("workspaces").then(catalog => matchCatalog(catalog, query)) : Promise.resolve([]),
-    all ? readMentionCatalog("devices").then(catalog => matchCatalog(catalog, query)) : Promise.resolve([]),
-    all ? readMentionCatalog("models").then(catalog => matchCatalog(catalog, query)) : Promise.resolve([]),
-    all ? readMentionCatalog("acp").then(catalog => matchCatalog(catalog, query)) : Promise.resolve([]),
-    all ? readMentionCatalog("skills").then(catalog => matchCatalog(catalog, query)) : Promise.resolve([]),
-    all && !owner.remoteWorkspace()
-      ? readMentionCatalog("mcp").then(catalog => matchCatalog(catalog, query)) : Promise.resolve([]),
-  ]);
-  if (seq !== mentionReqSeq || !mentionOpen() || !mentionOwnerCurrent() || owner.workspaceId() !== workspaceId) return;
-  const rows = files.status === "fulfilled" ? rowsOf(files.value) : [];
-  const fileHits = hitsOf(rows, query);
-  const sessionHits = sessionMatches.status === "fulfilled" ? sessionMatches.value : [];
-  const currentScope = mentionCatalogScope() === scope;
-  const workspaceHits = currentScope && workspaceMatches.status === "fulfilled" ? workspaceMatches.value : [];
-  const deviceHits = currentScope && deviceMatches.status === "fulfilled" ? deviceMatches.value : [];
-  const modelHits = currentScope && modelMatches.status === "fulfilled" ? modelMatches.value : [];
-  const acpHits = currentScope && acpMatches.status === "fulfilled" ? acpMatches.value : [];
-  const skillHits = currentScope && skills.status === "fulfilled" ? skills.value : [];
-  const mcpHits = currentScope && mcp.status === "fulfilled" ? mcp.value : [];
-  const sources = [fileHits, workspaceHits, deviceHits, modelHits, acpHits, sessionHits, skillHits, mcpHits];
-  const counts = sources.map(() => 0);
-  let remaining = RESULT_LIMIT;
-  for (let row = 0; row < RESULT_LIMIT && remaining > 0; row++) {
-    for (const [index, hits] of sources.entries()) {
-      if (row >= hits.length || remaining === 0) continue;
-      counts[index]++;
-      remaining--;
+  const seq = mentionReqSeq;
+  const current = () => seq === mentionReqSeq && mentionOpen() && mentionOwnerCurrent() && mentionCatalogScope() === scope;
+  const groups: Partial<Record<ResultSource, MentionHit[]>> = {};
+  let fileCount = 0;
+  function publish() {
+    const sources = resultOrder.map(key => groups[key] ?? []);
+    const counts = sources.map(() => 0);
+    let remaining = RESULT_LIMIT;
+    for (let row = 0; row < RESULT_LIMIT && remaining > 0; row++) {
+      for (const [index, hits] of sources.entries()) {
+        if (row >= hits.length || remaining === 0) continue;
+        counts[index]++;
+        remaining--;
+      }
+    }
+    const selected = mentionSelectedPath();
+    const combined = sources.flatMap((hits, index) => {
+      const visible = hits.slice(0, counts[index]);
+      if (selected && visible.length && hits.length > visible.length) {
+        // A late source can shrink this group's quota while a user is selecting a row.
+        const selectedIndex = hits.findIndex(hit => hit.path === selected);
+        if (selectedIndex >= visible.length) visible[visible.length - 1] = hits[selectedIndex]!;
+      }
+      return visible;
+    });
+    mentionHits.set(combined);
+    const total = sources.reduce((sum, hits) => sum + hits.length, 0);
+    mentionTruncated.set(total > combined.length || fileCount > (groups.files?.length ?? 0));
+    mentionSearched.set(true);
+  }
+  if (all) {
+    groups.workspaces = matchCatalog(readWorkspacesMentionCatalog(scope), query);
+    groups.devices = matchCatalog(readDevicesMentionCatalog(scope), query);
+    if (groups.workspaces.length || groups.devices.length) publish();
+  }
+
+  let publishQueued = false;
+  let fileFailed = false;
+  async function collect(source: ResultSource, read: Promise<MentionHit[]>) {
+    try {
+      const hits = await read;
+      if (!current() || !hits.length) return;
+      groups[source] = hits;
+      // Sources answered in the same microtask batch share one list update.
+      if (publishQueued) return;
+      publishQueued = true;
+      await Promise.resolve();
+      publishQueued = false;
+      if (current()) publish();
+    } catch (error) {
+      if (!current()) return;
+      if (source === "files") {
+        fileFailed = true;
+        mentionNotice.set(`This host cannot search its files: ${error instanceof Error ? error.message : String(error)}`);
+      } else if (source === "sessions" && !fileFailed && !isMissingCommand(error, "search_referenceable_sessions")) {
+        mentionNotice.set(tr("sessions.mentionSessionSearchFailed"));
+      }
     }
   }
-  const combined = sources.flatMap((hits, index) => hits.slice(0, counts[index]));
-  mentionHits.set(combined);
-  const totalMatches = rows.length + workspaceHits.length + deviceHits.length + modelHits.length + acpHits.length
-    + sessionHits.length + skillHits.length + mcpHits.length;
-  mentionTruncated.set(totalMatches > combined.length);
-  mentionSearched.set(true);
-  if (files.status === "rejected") {
-    const error = files.reason;
-    mentionNotice.set(
-      `This host cannot search its files: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  } else if (sessionMatches.status === "rejected" && !isMissingCommand(sessionMatches.reason, "search_referenceable_sessions")) {
-    mentionNotice.set(tr("sessions.mentionSessionSearchFailed"));
+
+  function finish() {
+    if (seq !== mentionReqSeq || !mentionOpen()) return;
+    if (!current()) {
+      mentionHits.set([]);
+      mentionTruncated.set(false);
+    }
+    mentionSearched.set(true);
+    mentionLoading.set(false);
   }
-  mentionLoading.set(false);
+
+  debounceTimer = setTimeout(() => {
+    debounceTimer = null;
+    if (!current()) {
+      finish();
+      return;
+    }
+    const reads: Promise<void>[] = [];
+    if (workspaceId) {
+      reads.push(collect("files", searchWorkspaceFiles(workspaceId, query, {
+        searchContent: false, maxResults: RESULT_LIMIT + 6,
+      }, mentionRoute()).then(answer => {
+        const rows = rowsOf(answer);
+        fileCount = rows.length;
+        return hitsOf(rows, query);
+      })));
+    }
+    if (all) {
+      if (canSearchSessionReferences()) reads.push(collect("sessions", fetchSessionMentions(query)));
+      for (const source of ["models", "acp", "skills", "mcp"] as const) {
+        if (source === "mcp" && owner.remoteWorkspace()) continue;
+        reads.push(collect(source, readMentionCatalog(source).then(catalog => matchCatalog(catalog, query))));
+      }
+    }
+    void Promise.all(reads).then(finish);
+  }, SEARCH_DEBOUNCE_MS);
 }
 
 export function mentionResultSource(): MentionSource {
