@@ -15,7 +15,7 @@ import {
   updateSessionMode,
   type SessionModeCatalogEntry,
 } from "./api";
-import { tr } from "./i18n";
+import { currentLocale, tr } from "./i18n";
 import {
   DEFAULT_AGENT_TYPE,
   activeSessionId,
@@ -82,12 +82,34 @@ export function agentIdsMatch(left: string, right: string): boolean {
   return left.trim().toLowerCase() === right.trim().toLowerCase();
 }
 
-/** What to show for an agent, falling back to its id when the host does not list it. */
-export function agentLabel(agentType: string): string {
-  const id = (agentType ?? "").trim();
-  if (!id) return DEFAULT_AGENT_TYPE;
-  const listed = agentChoices().find(choice => agentIdsMatch(choice.id, id));
-  return listed ? listed.label : id;
+// Older hosts can still report these profile aliases on a persisted session.
+function builtinMode(id: string) {
+  switch (id.trim().toLowerCase()) {
+    case "minimal": return "Minimal";
+    case "agentic":
+    case "balanced":
+    case "standard": return "Standard";
+    case "ultra":
+    case "ultimate": return "Ultimate";
+    case "creative": return "Creative";
+    case "deepresearch": return "DeepResearch";
+    case "paperwriting": return "PaperWriting";
+  }
+}
+
+export function agentLabel(agentType: string, hostLabel?: string): string {
+  const id = (agentType ?? "").trim() || DEFAULT_AGENT_TYPE;
+  const mode = builtinMode(id);
+  if (mode && currentLocale() !== "en-US") return tr(`agents.mode${mode}`);
+  return hostLabel || agentChoices().find(choice => agentIdsMatch(choice.id, id))?.label ||
+    (mode ? tr(`agents.mode${mode}`) : id);
+}
+
+export function agentDescription(choice: AgentChoice): string {
+  const mode = builtinMode(choice.id);
+  return mode && (currentLocale() !== "en-US" || !choice.description)
+    ? tr(`agents.mode${mode}Desc`)
+    : choice.description;
 }
 
 function choiceOf(entry: SessionModeCatalogEntry): AgentChoice {
@@ -309,7 +331,7 @@ export async function startSessionAs(modeId: string): Promise<void> {
   if (!id) return;
   chosenAgentType.set(id);
   pendingModeRecord = id;
-  await createSessionInWorkspace(`${agentLabel(id)} session`, id);
+  await createSessionInWorkspace(tr("sessions.namedAgentSession", { agent: agentLabel(id) }), id);
 }
 
 // A session created from an explicit pick binds that agent through the host,
