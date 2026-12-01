@@ -1277,7 +1277,6 @@ test("settings scene resolves model URL preview, tests connections, discovers re
   await app.waitFor("AI models");
 
   // Test an existing saved model row directly.
-  await app.press("provider-group-toggle-openai-api.openai.com");
   await checkTestButton("model-test-model-1");
   await app.waitFor("Connected · 142 ms");
   expect(backend.connectionTestCalls).toHaveLength(1);
@@ -1307,9 +1306,11 @@ test("settings scene resolves model URL preview, tests connections, discovers re
   await app.waitFor("Connected · 142 ms");
   expect(backend.connectionTestCalls).toHaveLength(2);
 
-  // Detect models from remote /models endpoint.
-  await app.press("model-detect-btn");
-  await app.waitFor("2 models found. Select one or add several at once.");
+  // Detect models from remote /models endpoint into the list inside the form.
+  await app.press("model-discovery-refresh");
+  await app.waitFor("GPT-4.1");
+  await app.waitFor("o3-mini");
+  expect(app.shows("model-discovery-modal")).toBe(false);
   expect(backend.modelDiscoveryCalls).toHaveLength(1);
   expect(backend.modelDiscoveryCalls[0]).toMatchObject({
     provider: "openai",
@@ -1319,15 +1320,10 @@ test("settings scene resolves model URL preview, tests connections, discovers re
   // The host derives the request URL from the base URL and format.
   expect(backend.modelDiscoveryCalls[0].request_url).toBeUndefined();
 
-  // Open Quick Add Models discovery modal and batch-add 2 models.
-  await app.press("settings-model-select");
-  await app.waitFor("Discover & add models");
-  await app.waitFor("GPT-4.1");
-  await app.waitFor("o3-mini");
-
+  // The typed model and a picked one are added together in one batch.
   await app.press("model-discovery-option-o3-mini");
   await app.waitFor("2 selected");
-  await app.press("model-discovery-confirm");
+  await app.press("save-model");
   await app.waitFor("Added 2 models");
 
   // Both records use the form settings even when discovery advertised different limits.

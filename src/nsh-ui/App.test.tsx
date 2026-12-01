@@ -1674,8 +1674,8 @@ test("settings scene lists the configured models and appends one", async () => {
   await app.press("nav-settings-page-models");
   await app.waitFor("AI models");
   await app.waitFor("provider-group-toggle-openai-api.openai.com");
-  expect(app.shows("model-actions-model-1")).toBe(false);
-  await app.press("provider-group-toggle-openai-api.openai.com");
+  // A short list shows its models without unfolding each provider.
+  expect(app.shows("model-actions-model-1")).toBe(true);
 
   await app.press("add-model");
   // The name is a folded, optional field (it defaults to the model id).
@@ -1771,7 +1771,6 @@ test("an existing model opens in the form, prefilled, and saves in place", async
 
   await app.press("Settings");
   await app.press("nav-settings-page-models");
-  await app.press("provider-group-toggle-openai-api.openai.com");
   await app.press("model-actions-model-1");
   await app.press("model-edit-model-1");
   await app.waitFor("Edit Configured model");
@@ -1819,7 +1818,6 @@ test("a configured model takes its enabled flag and its limits from this page", 
 
   await app.press("Settings");
   await app.press("nav-settings-page-models");
-  await app.press("provider-group-toggle-openai-api.openai.com");
   await app.waitFor("model-enabled-model-1");
 
   // Disabling is a write of the whole list with that one entry changed, so the
@@ -1832,14 +1830,19 @@ test("a configured model takes its enabled flag and its limits from this page", 
   expect(disabled[0]).toMatchObject({ id: "model-1", enabled: false });
   expect(disabled[0].api_key).toBe("sk-configured");
 
+  // Limits are edited in the model's own form; the menu has no second dialog for them.
   await app.press("model-actions-model-1");
-  await app.press("model-limits-model-1");
-  await app.type("model-context-model-1", "200000");
-  await app.type("model-max-tokens-model-1", "90000");
-  await app.press("model-limits-save-model-1");
+  expect(app.shows("model-limits-model-1")).toBe(false);
+  await app.press("model-edit-model-1");
+  await app.press("model-more-options");
+  await app.clear("model-context-window");
+  await app.type("model-context-window", "200000");
+  await app.clear("model-max-output");
+  await app.type("model-max-output", "90000");
+  await app.press("save-model");
   // The host owns the ceiling: it lowers an output limit above the share of the
   // window it accepts and says so; this page keeps no copy of the rule.
-  await app.waitFor("Saved the limits of Configured model The output limit was lowered to what the context window allows.");
+  await app.waitFor("Saved Configured model The output limit was lowered to what the context window allows.");
   const clamped = backend.settingsWrites.filter(entry => entry.path === "ai.models").pop()?.value as Array<
     Record<string, unknown>
   >;
@@ -1847,18 +1850,19 @@ test("a configured model takes its enabled flag and its limits from this page", 
 
   // The form reopens on the stored limits; a value inside the ceiling is kept.
   await app.press("model-actions-model-1");
-  await app.press("model-limits-model-1");
-  expect(app.value("model-max-tokens-model-1")).toBe("80000");
-  await app.clear("model-max-tokens-model-1");
-  await app.type("model-max-tokens-model-1", "32000");
-  await app.press("model-limits-save-model-1");
-  await app.waitFor("Saved the limits of Configured model");  const limited = backend.settingsWrites.filter(entry => entry.path === "ai.models").pop()?.value as Array<
+  await app.press("model-edit-model-1");
+  await app.press("model-more-options");
+  expect(app.value("model-max-output")).toBe("80000");
+  await app.clear("model-max-output");
+  await app.type("model-max-output", "32000");
+  await app.press("save-model");
+  await app.waitFor("text:Saved Configured model");  const limited = backend.settingsWrites.filter(entry => entry.path === "ai.models").pop()?.value as Array<
     Record<string, unknown>
   >;
   expect(limited[0]).toMatchObject({ context_window: 200000, max_tokens: 32000, enabled: false });
 });
 
-test("the model form fills endpoint and protocol from a provider preset without preset model chips", async () => {
+test("the model form fills endpoint and protocol from a provider preset and lists its catalog models to pick", async () => {
   const backend = createBackend();
   const app = await open("./App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
 
@@ -1874,19 +1878,20 @@ test("the model form fills endpoint and protocol from a provider preset without 
   await app.type("model-filter", "anthro");
   await app.press("model-catalog-provider-anthropic");
 
-  // Selecting a preset provider fills its endpoint and protocol, without showing preset model chips.
+  // Selecting a preset provider fills its endpoint and protocol; its catalog models
+  // are offered in the list to pick, so an endpoint without `/models` needs no typing.
   expect(app.shows("model-catalog-model-claude-sonnet-4")).toBe(false);
-  expect(app.shows("text:Claude Sonnet 4")).toBe(false);
   expect(app.value("model-base-url")).toBe("https://api.anthropic.com/v1");
+  await app.waitFor("model-discovery-option-claude-sonnet-4");
 
-  await app.type("model-model-name", "claude-sonnet-4");
+  await app.press("model-discovery-option-claude-sonnet-4");
   await app.press("save-model");
-  await app.waitFor("Added claude-sonnet-4");
+  await app.waitFor("Added Claude Sonnet 4");
   const write = backend.settingsWrites.filter(entry => entry.path === "ai.models").pop()?.value as Array<
     Record<string, unknown>
   >;
   expect(write[1]).toMatchObject({
-    name: "claude-sonnet-4",
+    name: "Claude Sonnet 4",
     provider: "anthropic",
     model_name: "claude-sonnet-4",
     base_url: "https://api.anthropic.com/v1",
