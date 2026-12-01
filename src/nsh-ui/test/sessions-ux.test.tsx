@@ -330,7 +330,9 @@ test("conversation sub-header search, copy transcript, thread actions overlay, d
 });
 
 test("layered 3-band chat input dock supports attachments, agent selector, unified model/reasoning capsule, and quick actions", async () => {
-  const backend = createBackend();
+  const backend = createBackend({
+    sessions: [{ sessionId: "fresh", sessionName: "Fresh session", messageCount: 0 }],
+  });
   const app = await open("../App.tsx", {
     ...DESKTOP,
     host: { handlers: backend.handlers },
@@ -344,7 +346,7 @@ test("layered 3-band chat input dock supports attachments, agent selector, unifi
     },
   });
 
-  await openSession(app, "NSH skeleton");
+  await openSession(app, "Fresh session");
   await app.waitFor("Message");
 
   // Clipboard paperclip button is retired; images attach via paste/drop/picker as compact
@@ -1267,9 +1269,11 @@ test("a 200-turn transcript with tool output renders, and a 2,000-chunk stream c
 }, 120_000);
 
 test("a narrow chat runs full width with the composer controls in its + menu", async () => {
-  const backend = createBackend();
+  const backend = createBackend({
+    sessions: [{ sessionId: "fresh", sessionName: "Fresh session", messageCount: 0 }],
+  });
   const app = await open("../App.tsx", { ...DESKTOP, width: 1440, host: { handlers: backend.handlers } });
-  await openSession(app, "NSH skeleton");
+  await openSession(app, "Fresh session");
   await app.waitFor("agent-picker");
   expect(app.shows("Attach")).toBe(false);
   expect(app.shows("agent-picker")).toBe(true);
@@ -1293,7 +1297,17 @@ test("a narrow chat runs full width with the composer controls in its + menu", a
   expect(app.shows("composer-plus-new-session")).toBe(true);
   expect(app.texts()).not.toContain("Permission mode for this session");
   await app.press("agent-picker");
-  await app.waitFor("Profiles");
+  await app.waitFor("agent-option-Standard");
+
+  // A first turn started by another client arrives while the picker is open.
+  await app.host.send("openbitfun.event", {
+    event: "agentic://dialog-turn-started",
+    payload: { sessionId: "fresh", turnId: "first-turn", userInput: "Hello" },
+  });
+  await app.waitFor("agent-option-Standard", { state: "gone" });
+  await app.press("composer-plus");
+  await app.waitFor("agent-picker");
+  expect(app.enabled("agent-picker")).toBe(false);
 
   // Back to a wide window, the row shows its controls again.
   await app.setViewport(1440, 900);
@@ -1587,7 +1601,7 @@ test("assistant workspace exposes only Claw, locks composer switcher, and does n
   // Composer calmly displays Claw as a non-interactive locked badge (not a mode switcher).
   await app.waitFor("label:agent-picker >> text:Claw");
   expect(app.shows("label:agent-picker >> text:Claw")).toBe(true);
-  await expect(app.press("agent-picker")).rejects.toThrow(/no pressable/i);
+  expect(app.enabled("agent-picker")).toBe(false);
   expect(app.shows("agent-option-Standard")).toBe(false);
   expect(app.shows("agent-option-Ultimate")).toBe(false);
   expect(app.shows("agent-option-Creative")).toBe(false);
@@ -1661,7 +1675,7 @@ test("creating a session from the sidebar assistant `+` clears stale project mod
   );
   expect(created?.request).toMatchObject({ workspaceId: "asst-1", agentType: "Claw" });
   await app.waitFor("label:agent-picker >> text:Claw");
-  await expect(app.press("agent-picker")).rejects.toThrow(/no pressable/i);
+  expect(app.enabled("agent-picker")).toBe(false);
   expect(app.shows("agent-option-Standard")).toBe(false);
   expect(app.shows("agent-option-Creative")).toBe(false);
 });

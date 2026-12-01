@@ -10,10 +10,13 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "nsh";
-import { isLightAppearance, palette, radii } from "../theme";
+import { canonicalHarnessId, isHarnessId, type HarnessId } from "../../../shared/agent-harness/contract.generated";
+import { designTokens } from "../generated/designTokens";
+import { isLightAppearance, palette, radii, resolvedScheme } from "../theme";
 import { LUCIDE_PATHS } from "./lucideIcons";
 
 export type IconName =
+  | HarnessId
   | "chat"
   | "search"
   | "sparkles"
@@ -536,13 +539,18 @@ export interface IconProps {
   style?: StyleProp<ViewStyle>;
 }
 
-const lucidePathCache = new Map<string, Path2D>();
+/** v1.0.12 used a person mark for every non-profile agent in the mode picker. */
+export function agentModeIcon(id: string): HarnessId | "user" {
+  return canonicalHarnessId(id) ?? "user";
+}
 
-function lucidePath(d: string): Path2D {
-  let path = lucidePathCache.get(d);
+const svgPathCache = new Map<string, Path2D>();
+
+function cachedSvgPath(d: string): Path2D {
+  let path = svgPathCache.get(d);
   if (!path) {
     path = new Path2D(d);
-    lucidePathCache.set(d, path);
+    svgPathCache.set(d, path);
   }
   return path;
 }
@@ -574,11 +582,15 @@ export function Icon(props: IconProps) {
         cx.lineWidth = props.strokeWidth ?? opticalStroke;
         cx.lineCap = "round";
         cx.lineJoin = "round";
-        const lucide = LUCIDE_PATHS[props.name];
+        const name = props.name;
+        const lucide = LUCIDE_PATHS[name];
         if (lucide) {
-          for (const d of lucide) cx.stroke(lucidePath(d));
+          for (const d of lucide) cx.stroke(cachedSvgPath(d));
+        } else if (isHarnessId(name)) {
+          cx.fillStyle = designTokens[resolvedScheme()].harness[name];
+          cx.fill(cachedSvgPath(designTokens.harnessArtwork.modePaths[name]));
         } else {
-          drawIconGlyph(cx, props.name);
+          drawIconGlyph(cx, name);
         }
         cx.restore();
       }}

@@ -258,7 +258,6 @@ function botMenuItems(item: AgentCatalogItem): DropdownMenuItem[] {
 
 /** Unified LibraryCard for both primary agents and subagents. */
 function BotCard(props: { item: AgentCatalogItem }) {
-  const unavailable = () => props.item.kind === "subagent" && !props.item.effectiveEnabled;
   const description = () => plainDescriptionText(props.item.description) || tr("common.noDescription");
   return (
     <LibraryCard
@@ -294,25 +293,18 @@ function BotCard(props: { item: AgentCatalogItem }) {
           <Icon name={props.item.kind === "subagent" ? "sparkles" : "bot"} size={16} color={palette().textSecondary} />
         </View>
         <View style={{ flex: 1, minWidth: 0, gap: space.hair }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minWidth: 0 }}>
-            <Text
-              style={{
-                flexShrink: 1,
-                minWidth: 0,
-                color: palette().text,
-                fontSize: textSize(14),
-                fontWeight: "600",
-                lineHeight: textLineHeight(14, 1.35),
-                numberOfLines: 1,
-                textOverflow: "ellipsis",
-              }}
-            >
-              {props.item.name}
-            </Text>
-            <If when={unavailable()}>
-              <Text style={textStyle("caption", { color: palette().textMuted })}>{tr("common.disabled")}</Text>
-            </If>
-          </View>
+          <Text
+            style={{
+              color: palette().text,
+              fontSize: textSize(14),
+              fontWeight: "600",
+              lineHeight: textLineHeight(14, 1.35),
+              numberOfLines: 1,
+              textOverflow: "ellipsis",
+            }}
+          >
+            {props.item.name}
+          </Text>
           <Text style={{ ...textStyle("caption"), numberOfLines: 1, textOverflow: "ellipsis" }}>
             {cardMetaLine(props.item)}
           </Text>
