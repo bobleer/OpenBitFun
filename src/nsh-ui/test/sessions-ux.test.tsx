@@ -250,12 +250,19 @@ test("conversation sub-header search, copy transcript, thread actions overlay, d
   await app.press("thread-actions-trigger");
   await app.press("transcript-search-toggle");
   await app.type("transcript-search-input", "fork");
-  await app.waitFor("1 match");
+  // Every occurrence counts, not every turn: turn 2's message and its answer both say it,
+  // and next/previous step through them one by one.
+  await app.waitFor("2 matches");
+  await app.waitFor("1/2");
+  await app.press("search-next");
+  await app.waitFor("2/2");
+  await app.press("search-next");
+  await app.waitFor("1/2");
   // Typing more narrows it once the input settles; an emptied box drops the count at once.
   await app.type("transcript-search-input", "zzz-no-such-text");
   await app.waitFor("0 matches");
   await app.clear("transcript-search-input");
-  await app.waitUntil(() => !app.shows("0 matches") && !app.shows("1 match"));
+  await app.waitUntil(() => !app.shows("0 matches") && !app.shows("2 matches"));
   await app.press("close-transcript-search");
 
   // Copy transcript writes full user + assistant dialogue.

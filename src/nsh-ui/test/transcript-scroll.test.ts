@@ -29,9 +29,7 @@ function wheelEvent(dy: number, dx = 0, control = false): WheelEvent {
 function createHarness(farThreshold = 0) {
   let clockMs = 10_000;
   let nextFrameId = 1;
-  let nextTimerId = 1;
   const frames = new Map<number, (ts: number) => void>();
-  const timers = new Map<number, () => void>();
   const calls: Array<{ kind: "end" | "offset"; offset?: number; animated?: boolean }> = [];
 
   const target: ScrollContainerTarget = {
@@ -62,14 +60,6 @@ function createHarness(farThreshold = 0) {
     cancelFrame: id => {
       frames.delete(id);
     },
-    setTimeoutFn: cb => {
-      const id = nextTimerId++;
-      timers.set(id, cb);
-      return id as unknown as ReturnType<typeof setTimeout>;
-    },
-    clearTimeoutFn: id => {
-      timers.delete(id as unknown as number);
-    },
   });
   ctrl.attach(target);
 
@@ -78,12 +68,6 @@ function createHarness(farThreshold = 0) {
     const pending = [...frames.entries()];
     frames.clear();
     for (const [, cb] of pending) cb(clockMs);
-  };
-
-  const flushTimers = () => {
-    const pending = [...timers.entries()];
-    timers.clear();
-    for (const [, cb] of pending) cb();
   };
 
   return {
@@ -99,7 +83,6 @@ function createHarness(farThreshold = 0) {
       clockMs += ms;
     },
     flushFrame,
-    flushTimers,
     pendingFrameCount: () => frames.size,
   };
 }
@@ -123,7 +106,6 @@ test("upward wheel immediately detaches auto-follow even inside the bottom band 
   h.ctrl.handleTailResize(24);
   h.ctrl.notifyContentChanged();
   h.flushFrame();
-  h.flushTimers();
   expect(h.calls.length).toBe(0);
 
   // Reversing direction downward back to bottom re-engages immediately.
@@ -230,9 +212,33 @@ test("farFromEnd updates coarsely at threshold and isScrolling settles after scr
   expect(h.ctrl.farFromEnd()).toBe(true);
   expect(h.scrollStartCount).toBe(1);
 
-  // After settle timeout, isScrolling returns to false so hover resumes.
-  h.flushTimers();
+  // Once the scroll has been quiet for the settle window, isScrolling returns to
+  // false so hover resumes; no timer is armed per scroll event to get there.
+  h.advanceClock(100);
+  expect(h.ctrl.isScrolling()).toBe(true);
+  h.advanceClock(60);
   expect(h.ctrl.isScrolling()).toBe(false);
+
+  // The next scroll after a quiet period starts a new gesture.
+  h.ctrl.handleScroll(scrollEvent(500, 1600, 600));
+  expect(h.scrollStartCount).toBe(2);
+});
+
+test("resting at the tail reports onAtBottom on transitions, not on every scroll frame", () => {
+  const h = createHarness();
+  h.ctrl.handleScroll(scrollEvent(600, 1200, 600));
+  const base = h.atBottomCount;
+  for (let i = 0; i < 30; i += 1) h.ctrl.handleScroll(scrollEvent(600, 1200, 600));
+  expect(h.atBottomCount).toBe(base);
+
+  // Leaving and coming back re-engages follow and reports it once.
+  h.ctrl.handleWheel(wheelEvent(-40));
+  h.ctrl.handleScroll(scrollEvent(560, 1200, 600));
+  h.advanceClock(400);
+  h.ctrl.handleWheel(wheelEvent(40));
+  h.ctrl.handleScroll(scrollEvent(600, 1200, 600));
+  expect(h.ctrl.following()).toBe(true);
+  expect(h.atBottomCount).toBe(base + 1);
 });
 
 test("detachForNavigation suppresses bottom re-lock until expired and jumpToEnd re-engages", () => {

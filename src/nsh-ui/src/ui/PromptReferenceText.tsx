@@ -3,6 +3,7 @@ import { codeSnippetLocation, type CodeSnippetContext } from "../codeSnippetRefe
 import type { MermaidContext } from "../mermaidReference";
 import { tr } from "../i18n";
 import { promptReferenceParts, type PromptReference } from "../promptReferences";
+import { parseSearchKey, searchHitColor, searchRegExp, splitSearchHits, type SearchSegment } from "../transcriptSearch";
 import type { PullRequestContext } from "../pullRequestReference";
 import { palette, radii, space, textStyle } from "../theme";
 import { Icon, type IconName } from "./icons";
@@ -83,17 +84,51 @@ function hasPotentialPromptReference(text: string): boolean {
   return text.includes("[$") || text.includes('"');
 }
 
+/** Plain prose, with find-in-conversation hits (`searchKey`, `formatSearchKey`) marked in place. */
+function SearchHitText(props: { text: string; segments: SearchSegment[] | null; active: number }) {
+  return (
+    <If when={props.segments} else={props.text}>
+      {segments => (
+        <Each of={segments()} key="index">
+          {segment => (
+            <If when={segment().hit !== null} else={segment().text}>
+              <Text style={{ backgroundColor: searchHitColor(segment().hit === props.active) }}>{segment().text}</Text>
+            </If>
+          )}
+        </Each>
+      )}
+    </If>
+  );
+}
+
 /** Keep the surrounding prose in one native paragraph while drawing prompt objects inline. */
-export function PromptReferenceText(props: { text: string; labelPrefix: string; style?: TextProps["style"] }) {
+export function PromptReferenceText(props: { text: string; labelPrefix: string; style?: TextProps["style"]; searchKey?: string }) {
   const parts = computed(() => (hasPotentialPromptReference(props.text) ? promptReferenceParts(props.text) : null));
   const hasReferences = computed(() => {
     const list = parts();
     if (!list) return false;
     return list.length > 1 || (list.length === 1 && list[0]!.kind !== "text");
   });
+  const search = computed(() => parseSearchKey(props.searchKey));
+  /** Each text part's hits, numbered across the whole message; null without a search. */
+  const segmentsOf = computed(() => {
+    const hit = search();
+    if (!hit) return null;
+    const matcher = searchRegExp(hit.needle);
+    const byStart = new Map<number, SearchSegment[]>();
+    let ordinal = 0;
+    for (const part of parts() ?? [{ kind: "text" as const, text: props.text, start: 0 }]) {
+      if (part.kind !== "text") continue;
+      const segments = splitSearchHits(part.text, matcher, ordinal);
+      for (const segment of segments) if (segment.hit !== null) ordinal = segment.hit + 1;
+      byStart.set(part.start, segments);
+    }
+    return byStart;
+  });
+  const activeHit = () => search()?.active ?? -1;
   return (
     <Text style={props.style}>
-      <If when={hasReferences()} else={props.text}>
+      <If when={hasReferences()} else={<SearchHitText text={props.text} segments={segmentsOf()?.get(0) ?? null} active={activeHit()} />}>
         <Each of={parts() ?? []} key={part => `${part.kind}:${part.start}`}>
           {part => {
             const reference = () => {
@@ -104,7 +139,8 @@ export function PromptReferenceText(props: { text: string; labelPrefix: string; 
               const value = part();
               return value.kind === "text" ? value.text : "";
             };
-            return <If when={reference()} else={text()}>
+            const textView = <SearchHitText text={text()} segments={segmentsOf()?.get(part().start) ?? null} active={activeHit()} />;
+            return <If when={reference()} else={textView}>
               {item => <PromptReferenceCapsule reference={item()} labelPrefix={props.labelPrefix} />}
             </If>;
           }}
