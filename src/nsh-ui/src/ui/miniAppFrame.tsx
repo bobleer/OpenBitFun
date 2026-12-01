@@ -6,7 +6,7 @@
 // that use device capabilities), Stop and Close; the agent's "operate this
 // Space" requests show as one quiet line above the frame.
 
-import { cleanup, Clipboard, signal, Text, View, WebView, type WebViewRef } from "nsh";
+import { cleanup, Clipboard, effect, platform, signal, Text, View, WebView, type WebViewRef } from "nsh";
 import { localizeHostError, tr } from "../i18n";
 import { fleetActive } from "../bridge";
 import { fleetDeviceById } from "../fleetStore";
@@ -24,6 +24,7 @@ import {
 import {
   applySpaceDraft,
   attachFrame,
+  attachMessageFrame,
   closeSpacePage,
   discardSpaceDraft,
   grantSpaceWorkspace,
@@ -60,36 +61,185 @@ function deviceLabel(deviceId: string): string {
   return fleetDeviceById(deviceId)?.name || deviceId;
 }
 
+let nextWebFrameChannelId = 0;
+
+interface BrowserMessageEvent {
+  data?: unknown;
+}
+
+interface BrowserHostWindow {
+  parent?: BrowserHostWindow;
+  location?: { protocol?: string; origin?: string; pathname?: string };
+  addEventListener?: (type: string, listener: (event: BrowserMessageEvent) => void) => void;
+  removeEventListener?: (type: string, listener: (event: BrowserMessageEvent) => void) => void;
+}
+
+function webHostContext(): { win: BrowserHostWindow; origin: string } | null {
+  if (platform.os !== "web") return null;
+  const win = (globalThis as { window?: BrowserHostWindow }).window;
+  if (!win) return null;
+  try {
+    const host = win.parent && win.parent !== win ? win.parent : win;
+    const origin = (host.location?.origin ?? "").replace(/\/+$/, "");
+    if (
+      typeof host.addEventListener === "function"
+      && /^https?:\/\/[^/\s]+$/i.test(origin)
+      && !(host.location?.pathname ?? "").startsWith("/app/")
+    ) {
+      return { win: host, origin };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Web-target Space host: mounts the OBP server's `/obp/miniapp-frame.html`
+ * sandboxed iframe so MiniApp scripts execute under the frame's own CSP
+ * without weakening the main shell's strict CSP or calling `eval`.
+ */
+function WebHostedMiniAppFrame(props: {
+  session: SpaceFrameSession;
+  html: () => string;
+  hostWin: BrowserHostWindow;
+  hostOrigin: string;
+}) {
+  const channelId = `obf-space-${++nextWebFrameChannelId}-${Math.random().toString(36).slice(2, 8)}`;
+  let frame: WebViewRef | null = null;
+  let hostReady = false;
+  let lastRenderedHtml: string | null = null;
+  let detachDeliver: (() => void) | null = null;
+  const pendingOutbound: unknown[] = [];
+
+  const postToHost = (payload: Record<string, unknown>) => {
+    if (!frame) return;
+    frame.postMessage(JSON.stringify({ __obfSpaceHost: channelId, ...payload }));
+  };
+
+  const flushOutbound = () => {
+    if (!frame || !hostReady) return;
+    while (pendingOutbound.length > 0) {
+      postToHost({ type: "deliver", message: pendingOutbound.shift() });
+    }
+  };
+
+  const sendRender = (html: string) => {
+    if (!frame || !hostReady || !html || html === lastRenderedHtml) return;
+    lastRenderedHtml = html;
+    postToHost({ type: "render", html, shim: SPACE_FRAME_SHIM });
+    flushOutbound();
+  };
+
+  const onHostMessage = (event: BrowserMessageEvent) => {
+    const raw = event.data;
+    if (!raw || typeof raw !== "object") return;
+    const msg = raw as Record<string, unknown>;
+    if (msg.__obfSpaceHost !== channelId) return;
+    if (msg.type === "ready") {
+      hostReady = true;
+      sendRender(props.html());
+    } else if (msg.type === "loaded") {
+      void props.session.pageLoaded();
+    } else if (msg.type === "message" && typeof msg.data === "string") {
+      void props.session.receive(msg.data);
+    }
+  };
+
+  props.hostWin.addEventListener?.("message", onHostMessage);
+  detachDeliver = attachMessageFrame(message => {
+    if (frame && hostReady && lastRenderedHtml !== null) {
+      postToHost({ type: "deliver", message });
+    } else if (pendingOutbound.length < 128) {
+      pendingOutbound.push(message);
+    }
+  });
+
+  effect(() => {
+    const html = props.html();
+    sendRender(html);
+  });
+
+  cleanup(() => {
+    props.hostWin.removeEventListener?.("message", onHostMessage);
+    detachDeliver?.();
+    detachDeliver = null;
+    frame = null;
+  });
+
+  return (
+    <WebView
+      ref={node => {
+        frame = node;
+        if (node && hostReady) sendRender(props.html());
+      }}
+      accessibilityLabel="space-frame"
+      src={`${props.hostOrigin}/obp/miniapp-frame.html#${encodeURIComponent(channelId)}`}
+      incognito
+      onLoad={() => {
+        hostReady = true;
+        sendRender(props.html());
+      }}
+      onError={event => {
+        props.session.status.set("failed");
+        props.session.error.set(event.message || "error");
+      }}
+      style={{
+        flex: 1,
+        minHeight: 0,
+        alignSelf: "stretch",
+        borderRadius: concentricRadius(radii.lg, 1),
+        overflow: "hidden",
+      }}
+    />
+  );
+}
+
 /** The app's document and its bridge to the device. */
 export function MiniAppFrame(props: { session: SpaceFrameSession }) {
+  const host = webHostContext();
   let frame: WebViewRef | null = null;
   return (
     <If when={props.session.bootstrap()}>
       {boot => (
-        <WebView
-          ref={node => {
-            frame = node;
-            attachFrame(node ? script => frame?.injectJavaScript(script) : null);
-          }}
-          accessibilityLabel="space-frame"
-          html={boot().html}
-          incognito
-          injectedJavaScriptBeforeContentLoaded={SPACE_FRAME_SHIM}
-          onDownload={props.session.appId === "builtin-mind-map" ? event => props.session.sendEvent("whiteboard:download", { state: event.state, filename: event.filename }) : undefined}
-          onMessage={event => void props.session.receive(event.data)}
-          onLoad={() => void props.session.pageLoaded()}
-          onError={event => {
-            props.session.status.set("failed");
-            props.session.error.set(event.message || "error");
-          }}
-          style={{
-            flex: 1,
-            minHeight: 0,
-            alignSelf: "stretch",
-            borderRadius: concentricRadius(radii.lg, 1),
-            overflow: "hidden",
-          }}
-        />
+        <If
+          when={host}
+          else={
+            <WebView
+              ref={node => {
+                frame = node;
+                attachFrame(node ? script => frame?.injectJavaScript(script) : null);
+              }}
+              accessibilityLabel="space-frame"
+              html={boot().html}
+              incognito
+              injectedJavaScriptBeforeContentLoaded={SPACE_FRAME_SHIM}
+              onDownload={props.session.appId === "builtin-mind-map" ? event => props.session.sendEvent("whiteboard:download", { state: event.state, filename: event.filename }) : undefined}
+              onMessage={event => void props.session.receive(event.data)}
+              onLoad={() => void props.session.pageLoaded()}
+              onError={event => {
+                props.session.status.set("failed");
+                props.session.error.set(event.message || "error");
+              }}
+              style={{
+                flex: 1,
+                minHeight: 0,
+                alignSelf: "stretch",
+                borderRadius: concentricRadius(radii.lg, 1),
+                overflow: "hidden",
+              }}
+            />
+          }
+        >
+          {ctx => (
+            <WebHostedMiniAppFrame
+              session={props.session}
+              html={() => boot().html}
+              hostWin={ctx().win}
+              hostOrigin={ctx().origin}
+            />
+          )}
+        </If>
       )}
     </If>
   );

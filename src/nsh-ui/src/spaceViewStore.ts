@@ -107,18 +107,26 @@ export interface OpenSpace {
 export const openSpace = signal<OpenSpace | null>(null);
 export const spaceSession = signal<SpaceFrameSession | null>(null);
 /** The mounted frame's delivery function (set by `MiniAppFrame`). */
-let frameDeliver: ((script: string) => void) | null = null;
-const pendingDeliveries: string[] = [];
+let frameDeliver: ((message: unknown) => void) | null = null;
+const pendingDeliveries: unknown[] = [];
 
-export function attachFrame(deliver: ((script: string) => void) | null): void {
-  frameDeliver = deliver;
-  if (deliver) for (const script of pendingDeliveries.splice(0)) deliver(script);
+export function attachFrame(deliverScript: ((script: string) => void) | null): void {
+  attachMessageFrame(deliverScript ? message => deliverScript(spaceDeliverScript(message)) : null);
+}
+
+export function attachMessageFrame(deliverMessage: ((message: unknown) => void) | null): (() => void) {
+  frameDeliver = deliverMessage;
+  if (deliverMessage) {
+    for (const message of pendingDeliveries.splice(0)) deliverMessage(message);
+  }
+  return () => {
+    if (frameDeliver === deliverMessage) frameDeliver = null;
+  };
 }
 
 function deliver(message: unknown): void {
-  const script = spaceDeliverScript(message);
-  if (frameDeliver) frameDeliver(script);
-  else if (pendingDeliveries.length < 64) pendingDeliveries.push(script);
+  if (frameDeliver) frameDeliver(message);
+  else if (pendingDeliveries.length < 64) pendingDeliveries.push(message);
 }
 
 function route(deviceId: string): { target: string } | undefined {
