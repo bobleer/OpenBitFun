@@ -437,6 +437,15 @@ impl AgentDialogTurnPort for ConfiguredPluginDialogTurnPort {
         self.inner.steer_dialog_turn(request).await
     }
 
+    async fn native_tool_recovery(
+        &self,
+        session_id: &str,
+        reconciliation: Option<openbitfun_runtime_ports::ToolReconciliation>,
+    ) -> PortResult<Option<openbitfun_runtime_ports::NativeToolRecovery>> {
+        self.inner
+            .native_tool_recovery(session_id, reconciliation)
+            .await
+    }
     async fn recover_interrupted_turn(
         &self,
         request: openbitfun_runtime_ports::AgentDialogTurnRecoveryRequest,
@@ -1939,6 +1948,23 @@ impl AgentDialogTurnPort for RejectBusyAgentDialogTurnPort {
         self.0
             .submit_agent_dialog_turn_reject_if_busy(request)
             .await
+    }
+
+    async fn native_tool_recovery(
+        &self,
+        session_id: &str,
+        reconciliation: Option<openbitfun_runtime_ports::ToolReconciliation>,
+    ) -> PortResult<Option<openbitfun_runtime_ports::NativeToolRecovery>> {
+        self.0
+            .native_tool_recovery(session_id, reconciliation)
+            .await
+    }
+
+    async fn recover_interrupted_turn(
+        &self,
+        request: openbitfun_runtime_ports::AgentDialogTurnRecoveryRequest,
+    ) -> PortResult<openbitfun_runtime_ports::AgentDialogTurnRecoveryOutcome> {
+        self.0.recover_interrupted_turn(request).await
     }
 
     async fn steer_dialog_turn(

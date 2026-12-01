@@ -9,8 +9,9 @@ pub mod records;
 mod agent;
 #[cfg(feature = "in-process")]
 mod embedding;
-#[cfg(feature = "in-process")]
-mod recovery;
+#[doc(hidden)]
+#[cfg(feature = "recovery-records")]
+pub mod recovery;
 #[cfg(feature = "in-process")]
 mod storage;
 #[cfg(feature = "in-process")]

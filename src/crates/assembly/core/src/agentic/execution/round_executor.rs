@@ -40,6 +40,8 @@ use crate::util::errors::{OpenBitFunError, OpenBitFunResult};
 use crate::util::types::Message as AIMessage;
 use crate::util::types::ToolDefinition;
 use log::{debug, error, info, warn};
+mod native_tool_recovery;
+pub(crate) use native_tool_recovery::RESUMING_NATIVE_TOOL_TURN;
 pub(super) use openbitfun_agent_runtime::model_round::ModelRoundLifecycle;
 use openbitfun_agent_runtime::model_round::{
     run_model_attempt, run_round_tools, ModelAttempt, ModelAttempts, StreamDisposition,
@@ -1030,6 +1032,22 @@ impl RoundExecutor {
                 Ok(service) => service.get_config(None).await.unwrap_or_default(),
                 Err(_) => Default::default(),
             };
+        if let Some(manager) =
+            session_manager.filter(|_| context.context_vars.contains_key(RESUMING_NATIVE_TOOL_TURN))
+        {
+            if let Some(result) = self
+                .resume_native_tool_round(
+                    manager,
+                    &context,
+                    &ai_client,
+                    &ai_messages,
+                    &global_config,
+                )
+                .await?
+            {
+                return Ok(result);
+            }
+        }
         let allow_normal_tool_json_repair = global_config.ai.allow_tool_json_repair;
         // Every member retains the ordinary recovery budget. The outer pool
         // traversal owns member exclusion and never caps total requests at ten.
@@ -1825,6 +1843,8 @@ impl RoundExecutor {
                 timing: Some(round_timing),
             });
 
+        let journal =
+            Self::native_round_journal(session_manager, &context, &round_id, &tool_calls).await?;
         let tool_phase_started_at = Instant::now();
         let phase = run_round_tools(
             !tool_calls.is_empty(),
@@ -1832,9 +1852,23 @@ impl RoundExecutor {
             || OpenBitFunError::Cancelled("Execution cancelled".to_string()),
             async {
                 if let Some(manager) = session_manager {
-                    manager
-                        .add_message(&context.session_id, assistant_message.clone())
-                        .await?;
+                    if let Some(journal) = &journal {
+                        manager
+                            .persist_native_tool_instruction(
+                                &context.session_id,
+                                context.turn_index,
+                                assistant_message.clone(),
+                            )
+                            .await?;
+                        journal
+                            .begin()
+                            .await
+                            .map_err(|e| OpenBitFunError::OutcomeUnknown(e.to_string()))?;
+                    } else {
+                        manager
+                            .add_message(&context.session_id, assistant_message.clone())
+                            .await?;
+                    }
                     Ok(true)
                 } else {
                     Ok(false)
@@ -1848,6 +1882,12 @@ impl RoundExecutor {
                 &ai_client,
                 &ai_messages,
                 &global_config,
+                journal
+                    .clone()
+                    .map(|journal| crate::agentic::tools::pipeline::NativeToolCall {
+                        journal,
+                        require_fresh_approval: false,
+                    }),
             ),
         )
         .await?;
@@ -1906,6 +1946,7 @@ impl RoundExecutor {
         ai_client: &Arc<AIClient>,
         ai_messages: &[AIMessage],
         global_config: &crate::service::config::types::GlobalConfig,
+        native_call: Option<crate::agentic::tools::pipeline::NativeToolCall>,
     ) -> OpenBitFunResult<Vec<Message>> {
         // Execute tool calls
         debug!(
@@ -2057,6 +2098,7 @@ impl RoundExecutor {
 
             // Create tool execution options (use configured timeout values)
             let tool_options = ToolExecutionOptions {
+                native_call: native_call.clone(),
                 timeout_secs: tool_execution_timeout,
                 subagent_batch_execution_policy,
                 permission_policy,
@@ -2360,6 +2402,21 @@ impl RoundExecutor {
             }
         }
 
+        if let Some(call) = native_call {
+            let journal = call.journal;
+            if tool_result_messages.len() != 1
+                || journal.failed()
+                || (context.cancellation_token.is_cancelled() && journal.unsettled().await)
+            {
+                return Err(OpenBitFunError::OutcomeUnknown(
+                    "Native tool result requires reconciliation".into(),
+                ));
+            }
+            journal
+                .finish(&tool_result_messages[0])
+                .await
+                .map_err(|e| OpenBitFunError::OutcomeUnknown(e.to_string()))?;
+        }
         Ok(tool_result_messages)
     }
 

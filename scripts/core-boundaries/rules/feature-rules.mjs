@@ -432,7 +432,7 @@ export const capabilityContractDependencyRules = [
       'workspace-ports': ['dep:anyhow', 'dep:tokio-util', 'dep:tokio', 'tokio/io-util'],
     },
     consumers: new Map([
-      ['openbitfun-agent', capabilityConsumer([capabilityEdge(['permission'], { optional: true })], [], ['permissions', 'in-process'])],
+      ['openbitfun-agent', capabilityConsumer([capabilityEdge(['permission'], { optional: true })], [], ['permissions', 'in-process', 'recovery-records'])],
       ['openbitfun-agent-runtime', capabilityConsumer([
         capabilityEdge([
           'agent-api',
@@ -910,6 +910,7 @@ export const coreClosedFeatureProfileRules = [
       'dep:openbitfun-agent-stream',
       'dep:openbitfun-agent-tools',
       'openbitfun-agent/permissions',
+      'openbitfun-agent/recovery-records',
       'openbitfun-agent-tools/computer-use-contract',
       'openbitfun-runtime-ports/agent-api',
       'openbitfun-runtime-ports/git-port',

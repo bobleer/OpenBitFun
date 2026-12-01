@@ -3316,9 +3316,13 @@ impl ExecutionEngine {
         // model output but before the tool result. Repair that boundary before
         // constructing any provider request and persist the canonical context so
         // every subsequent request sees a valid call/result pair.
-        if openbitfun_agent_runtime::message::normalization::normalize_after_interruption(
-            &mut initial_messages,
-        ) {
+        if !context
+            .context
+            .contains_key(crate::agentic::execution::round_executor::RESUMING_NATIVE_TOOL_TURN)
+            && openbitfun_agent_runtime::message::normalization::normalize_after_interruption(
+                &mut initial_messages,
+            )
+        {
             self.session_manager
                 .replace_context_messages(&context.session_id, initial_messages.clone())
                 .await;

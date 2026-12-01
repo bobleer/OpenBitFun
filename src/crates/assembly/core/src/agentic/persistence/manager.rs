@@ -663,6 +663,10 @@ impl PersistenceManager {
     /// managed sessions directory. Local workspace roots use compact runtime
     /// keys under `~/.openbitfun/projects/`; already-resolved local/remote sessions
     /// directories are used as-is.
+    pub(crate) fn native_tool_journal(&self, workspace: &Path, session: &str) -> PathBuf {
+        SessionStorageLayout::new(self.project_sessions_dir(workspace)).native_tool_journal(session)
+    }
+
     fn project_sessions_dir(&self, workspace_path: &Path) -> PathBuf {
         if self.is_resolved_sessions_dir(workspace_path) {
             return workspace_path.to_path_buf();

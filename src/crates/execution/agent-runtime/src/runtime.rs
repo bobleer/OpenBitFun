@@ -1718,6 +1718,19 @@ impl AgentRuntime {
         Ok(outcome)
     }
 
+    pub async fn native_tool_recovery(
+        &self,
+        session_id: &str,
+        reconciliation: Option<openbitfun_runtime_ports::ToolReconciliation>,
+    ) -> Result<Option<openbitfun_runtime_ports::NativeToolRecovery>, RuntimeError> {
+        self.dialog_turn
+            .as_ref()
+            .ok_or(RuntimeError::MissingDialogTurnPort)?
+            .native_tool_recovery(session_id, reconciliation)
+            .await
+            .map_err(RuntimeError::from)
+    }
+
     pub async fn recover_interrupted_turn(
         &self,
         request: AgentDialogTurnRecoveryRequest,

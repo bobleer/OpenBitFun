@@ -3265,6 +3265,24 @@ impl AgentDialogTurnPort for DialogScheduler {
         .await
     }
 
+    async fn native_tool_recovery(
+        &self,
+        session_id: &str,
+        reconciliation: Option<openbitfun_runtime_ports::ToolReconciliation>,
+    ) -> PortResult<Option<openbitfun_runtime_ports::NativeToolRecovery>> {
+        let _operation = self.lock_session_operation(session_id).await;
+        if self.execution.active_turns.contains(session_id) {
+            return Err(PortError::new(
+                PortErrorKind::SessionInUse,
+                "Session has an active turn",
+            ));
+        }
+        self.session_manager
+            .native_tool_recovery(session_id, reconciliation)
+            .await
+            .map_err(|e| SchedulerSubmitError::Core(e).into_port_error())
+    }
+
     async fn recover_interrupted_turn(
         &self,
         request: openbitfun_runtime_ports::AgentDialogTurnRecoveryRequest,
