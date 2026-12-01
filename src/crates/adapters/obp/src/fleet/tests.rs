@@ -1198,6 +1198,24 @@ async fn presence_change_wakes_failing_peer_loop_out_of_backoff() {
 }
 
 #[test]
+fn sampling_self_facts_only_invalidates_navigator_for_a_real_change() {
+    let index = FleetIndex::new("dev-a".into(), None, None);
+    let mut facts = FleetDeviceFacts {
+        name: "Laptop".into(),
+        as_of_ms: 100,
+        ..Default::default()
+    };
+    index.set_self_facts(facts.clone());
+    let held = index.revision();
+    facts.as_of_ms = 200;
+    index.set_self_facts(facts.clone());
+    assert_eq!(index.revision(), held);
+    facts.name = "Studio".into();
+    index.set_self_facts(facts);
+    assert!(index.revision() > held);
+}
+
+#[test]
 fn index_revisions_are_strictly_monotonic_across_instances_and_preserve_known_names() {
     let events = Arc::new(Mutex::new(Vec::<(String, Value)>::new()));
     struct Capture(Arc<Mutex<Vec<(String, Value)>>>);

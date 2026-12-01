@@ -134,7 +134,8 @@ impl Default for FleetSyncConfig {
         Self {
             anti_entropy: Duration::from_secs(5 * 60),
             presence_poll: Duration::from_secs(30),
-            local_coalesce: Duration::from_millis(300),
+            // The producer already coalesces lifecycle events into digest revisions.
+            local_coalesce: Duration::ZERO,
             retry_min: Duration::from_secs(1),
             retry_max: Duration::from_secs(60),
         }
@@ -344,8 +345,9 @@ impl FleetSync {
                 _ = tokio::time::sleep(self.config.anti_entropy) => {}
                 _ = stop.changed() => return,
             }
-            // Coalesce a burst of local changes into one pull.
-            tokio::time::sleep(self.config.local_coalesce).await;
+            if !self.config.local_coalesce.is_zero() {
+                tokio::time::sleep(self.config.local_coalesce).await;
+            }
         }
     }
 

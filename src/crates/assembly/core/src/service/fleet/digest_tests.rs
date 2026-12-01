@@ -609,6 +609,43 @@ async fn immediate_refresh_skips_redundant_coalesced_scan() {
 }
 
 #[tokio::test]
+async fn pull_consuming_a_pending_change_announces_it_to_other_controllers() {
+    let source = Arc::new(ScriptedSource {
+        reads: AtomicUsize::new(0),
+        snapshot: Mutex::new(FleetDigestSnapshot::default()),
+    });
+    let emitter = Arc::new(RecordingEmitter::default());
+    let producer = FleetDigestProducer::new(
+        "dev-a".into(),
+        "inst-1".into(),
+        source.clone(),
+        Some(emitter.clone()),
+    );
+    let initial = producer
+        .digest(FleetDigestRequest::default())
+        .await
+        .unwrap();
+    source
+        .snapshot
+        .lock()
+        .unwrap()
+        .workspaces
+        .push(workspace("w1"));
+    producer.notify_changed();
+    let delta = producer.digest(since(initial.revision)).await.unwrap();
+    assert_eq!(delta.workspaces.len(), 1);
+    assert_eq!(
+        emitter.events.lock().unwrap().as_slice(),
+        &[(
+            FLEET_DIGEST_CHANGED_EVENT.into(),
+            json!({ "revision": delta.revision })
+        )]
+    );
+    assert_eq!(producer.refresh_if_dirty().await.unwrap(), None);
+    assert_eq!(source.reads.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
 async fn concurrent_refreshes_do_not_regress_to_older_snapshot() {
     struct DelayedTwoStepSource {
         calls: AtomicUsize,
