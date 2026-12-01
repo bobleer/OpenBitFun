@@ -94,7 +94,7 @@ export function ExternalRuntimePolicySection(props: { ecosystemId: string }) {
   }
 
   return <If when={policy()}>
-    {current => <ConfigSection title={tr("settings.externalImports.policy.title")} flush>
+    {current => <ConfigSection title={tr("settings.externalImports.policy.title")} inline>
       <If when={current().status === "compatible"} else={
         <View style={{ padding: space.md }}>
           <InlineBanner tone="warning"

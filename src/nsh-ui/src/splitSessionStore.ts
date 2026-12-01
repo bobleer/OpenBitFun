@@ -1,3 +1,5 @@
+import { secondaryExternalHistory, externalSubmissionId } from "./externalSessionHistory";
+import { transferComposerDraft } from "./composerDraftStore";
 // Independent state and operations for the secondary split session pane (Pane 1).
 //
 // Pane 1 releases its loaded transcript and streaming state on close or switch.
@@ -287,6 +289,7 @@ function reconcileSecondaryPendingWithPersisted(
 }
 
 function resetSecondaryRuntimeState(): void {
+  secondaryExternalHistory.clear();
   cancelPendingSecondaryBackfill();
   secondaryTurnsLoadSeq += 1;
   secondaryEarlierLoadSeq += 1;
@@ -394,7 +397,7 @@ export function selectSecondarySession(
     device,
     resolvedWs ?? undefined,
   );
-  void loadSecondaryTurns(sessionId, { silent: true });
+  void loadSecondaryTurns(sessionId, { silent: true, refreshExternalHistory: true });
   void loadQuestionMailbox(sessionId, device);
 }
 
@@ -583,7 +586,7 @@ async function fetchSecondaryEarlierPage(
 
 export async function loadSecondaryTurns(
   sessionId: string,
-  options?: { silent?: boolean; onCommit?: (loaded: TranscriptTurnView[]) => void },
+  options?: { silent?: boolean; refreshExternalHistory?: boolean; onCommit?: (loaded: TranscriptTurnView[]) => void },
 ): Promise<TranscriptTurnView[] | null> {
   if (!splitPaneOpen() || secondarySessionId() !== sessionId) return null;
   const workspaceId = secondaryWorkspaceId() || activeWorkspaceId();
@@ -597,7 +600,7 @@ export async function loadSecondaryTurns(
   await runStep(
     async () => {
       const held = secondaryTurns();
-      const useCursor =
+      const useCursor = !options?.refreshExternalHistory &&
         Boolean(secondaryTranscriptCursor && secondaryTranscriptCursor.sessionKey === key) &&
         secondarySessionKey() === key &&
         held.length > 0;
@@ -613,6 +616,7 @@ export async function loadSecondaryTurns(
             session_id: sessionId,
             workspace_id: workspaceId,
             ...(limit ? { limit } : {}),
+            ...(options?.refreshExternalHistory ? { refresh_external_history: true } : {}),
             ...(cursor ? { cursor } : { tool_detail: "summary" }),
           },
           secondaryRouteOptions(device),
@@ -665,6 +669,7 @@ export async function loadSecondaryTurns(
       reconcilePlanBuildTurns(key, view.turns);
       secondaryTranscriptCursor = view.cursor ? { sessionKey: key, cursor: view.cursor } : null;
       batch(() => {
+        secondaryExternalHistory.update(key, view!.externalHistory);
         secondaryTranscriptNotice.set("");
         secondaryTurnsLoading.set(false);
         if (view!.mode === "full") {
@@ -739,7 +744,15 @@ export async function sendSecondaryTurn(
     return null;
   }
 
-  const clientTurnId = !running && !external?.execution ? (options?.turnId || createClientTurnId()) : options?.turnId;
+  const history = secondaryExternalHistory.history();
+  const source = history?.kind === "source" ? history : null;
+  if (source && (!source.viewedTurnId || external)) {
+    secondaryTurnError.set(tr("sessions.externalHistoryOpenBeforeSend"));
+    return null;
+  }
+  if (source && secondaryExternalHistory.creating() === origin) return null;
+  const continueFromTurnId = source?.viewedTurnId;
+  const clientTurnId = continueFromTurnId ? externalSubmissionId(draft, continueFromTurnId, createClientTurnId) : !running && !external?.execution ? (options?.turnId || createClientTurnId()) : options?.turnId;
   const pendingRefDraft = message.userMessageMetadata && references.length
     ? { text: displayBody, references }
     : undefined;
@@ -753,7 +766,8 @@ export async function sendSecondaryTurn(
       ...(!retry && draft.images.length ? { images: [] } : {}),
       ...(!retry && draft.files.length ? { files: [] } : {}),
     });
-    if (!running) {
+    if (source) secondaryExternalHistory.creating.set(origin);
+    if (!running && !source) {
       setSecondaryPendingTurn(sessionId, message.displayText, clientTurnId, outgoingImages, pendingRefDraft);
     }
   });
@@ -778,6 +792,7 @@ export async function sendSecondaryTurn(
         {
           sessionId,
           ...(workspaceId ? { workspaceId } : {}),
+          ...(continueFromTurnId ? { continueFromTurnId } : {}),
           text: message.text,
           ...(clientTurnId ? { turnId: clientTurnId } : {}),
           ...(external || message.userMessageMetadata ? { displayText: message.displayText } : {}),
@@ -788,6 +803,19 @@ export async function sendSecondaryTurn(
         },
         route,
       );
+      if (source) {
+        if (!result.forkedSessionId) throw new Error(tr("sessions.externalHistoryUpdateHost"));
+        if (result.outcome === "failed") restoreDraft();
+        else outcome = result.outcome;
+        if (target.isVisible()) {
+          selectSecondarySession(result.forkedSessionId, device, workspaceId);
+          if (result.outcome === "failed") {
+            transferComposerDraft(target, secondaryComposerDraft.capture(), draft);
+            secondaryTurnError.set(result.error || tr("sessions.externalHistorySendFailed"));
+          }
+        }
+        return;
+      }
       outcome = result.outcome;
       if (!target.isVisible()) return;
       if (result.outcome === "started") {
@@ -807,6 +835,8 @@ export async function sendSecondaryTurn(
       if (target.isVisible()) {
         secondaryTurnError.set(error instanceof Error ? error.message : String(error));
       }
+    } finally {
+      if (source && secondaryExternalHistory.creating() === origin) secondaryExternalHistory.creating.set(null);
     }
   });
   return outcome;

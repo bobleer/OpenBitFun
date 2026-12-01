@@ -650,9 +650,16 @@ impl DesktopSessionApplication {
         session_id: &str,
         before_turn_index: Option<usize>,
         limit: Option<usize>,
+        refresh_external_history: bool,
     ) -> DesktopSessionApplicationResult<PersistedSessionTurnPage> {
         let scope = self.resolved_scope(request).await?;
         let storage_path = self.storage_path(&scope);
+        if refresh_external_history {
+            self.compatibility
+                .refresh_external_session_history(&storage_path, session_id)
+                .await
+                .map_err(desktop_core_session_error)?;
+        }
         self.compatibility
             .load_persisted_session_turns_page(&storage_path, session_id, before_turn_index, limit)
             .await

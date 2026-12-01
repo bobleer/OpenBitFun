@@ -21,6 +21,7 @@ import { Picker } from "nsh";
 import { Buffer } from "buffer";
 import {
   companionAvailableHere,
+  externalCompanionAvailableHere,
   companionBusy,
   companionEnabled,
   companionNotice,
@@ -51,13 +52,16 @@ import { StateMark, deviceGlyphIcon, stateColor } from "../ui/fleet";
 import { CaptionDragStrip, SceneCaptionInset } from "../ui/titleBar";
 import { AccountDevicesPage } from "./AccountDevicesPage";
 import { WebSearchProtocol } from "./WebSearchProtocol";
-import { ExternalAppHooks, ExternalAppSkills, type ExternalAppHookBatchState } from "./ExternalAppAssets";
-import { ExternalAppBatchHeader } from "./ExternalAppBatch";
+import { ExternalAppHooks, ExternalAppSkills, externalSkillRows, type ExternalAppHookBatchState } from "./ExternalAppAssets";
+import { ExternalAppBatchActions } from "./ExternalAppBatch";
+import { ExternalAppAccount, type ExternalSubscriptionProvider } from "./ExternalAppAccount";
 import { ExternalAppInstructions } from "./ExternalAppInstructions";
-import { ExternalAppAccount } from "./ExternalAppAccount";
-import { ExternalAppPets } from "./ExternalAppPets";
+import { ExternalResourceOverview, externalResourceCategoryLabel, matchesExternalResource,
+  type ExternalResourceCategory, type ExternalResourceDetail, type ExternalResourceStatus } from "./ExternalResourceOverview";
+import { ExternalResourceDetails, ExternalResourceTable, ExternalResourceTableRow, ExternalResourceToolbar } from "./ExternalResourceTable";
+import { skillsCatalogContextKey, skillsError, skillsLoadedKey, skillsLoading } from "../skillsCatalogStore";
+import { ExternalAppPets, type ExternalPetCatalogSummary } from "./ExternalAppPets";
 import { ExternalRuntimeReviewSections } from "./ExternalRuntimeReview";
-import { ExternalRuntimePolicySection } from "./ExternalRuntimePolicy";
 import { ExternalRuntimeInventory } from "./ExternalRuntimeInventory";
 import { McpServerList } from "./McpServerList";
 import { McpJsonEditor } from "./McpJsonEditor";
@@ -67,9 +71,8 @@ import { ExternalMcpImportGroup } from "./ExternalMcpImports";
 import { Bar, Cell, Grid, Plot, PlotAxis } from "nsh/base/plot";
 import {
   EXTERNAL_SESSION_NAMES,
-  canRevealExternalSource,
   canSetSessionDiscovery,
-  changeExternalSourceControl,
+  externalImportApplications,
   externalBlock,
   externalDiscoveryError,
   externalDiscoverySaving,
@@ -80,6 +83,7 @@ import {
   externalSourceControlBusy,
   externalSourceControlError,
   loadExternalImport,
+  loadExternalSessionDiscovery,
   loadRemovedSessions,
   mcpImportBusy,
   externalMcpNotice,
@@ -91,7 +95,6 @@ import {
   removedSessions,
   removedSessionsState,
   restoreRemovedSession,
-  revealExternalSource,
   sessionDiscoveryBusy,
   sessionDiscoveryConfig,
   sessionDiscoveryError,
@@ -99,7 +102,8 @@ import {
   setAutomaticDiscovery,
   setSessionDiscovery,
   syncExternalImportScope,
-  type ExternalSourceRow,
+  type ExternalCatalogKind,
+  type ExternalCatalogItem,
 } from "../externalImportStore";
 import { TabGroup } from "../ui/TabGroup";
 import { ProductBrandIcon } from "../ui/ProductBrandIcon";
@@ -1732,6 +1736,7 @@ function SettingsGroup(props: {
   id: string;
   title: string;
   hideTitle?: boolean;
+  inline?: boolean;
   description?: string;
   notice?: string;
   onDismissNotice?: () => void;
@@ -1741,7 +1746,7 @@ function SettingsGroup(props: {
 }) {
   return (
     <ConfigSection title={props.hideTitle ? "" : props.title}
-      subtitle={props.description} extra={props.extra} flush
+      subtitle={props.description} extra={props.extra} flush inline={props.inline}
       anchorRef={node => registerSectionAnchor(props.id, node)}
       notice={<SectionNoticeBanner notice={props.notice ?? ""} onDismiss={props.onDismissNotice} />}>
       {props.children}
@@ -8891,128 +8896,23 @@ function ArchivedSessionsSection() {
   );
 }
 
-/** The scope label of one external source (`user_global`, `project`, ...). */
-function externalScopeLabel(scope: string): string {
-  switch (scope) {
-    case "user_global":
-      return tr("settings.externalImports.scope.user");
-    case "project":
-      return tr("settings.externalImports.scope.project");
-    case "workspace_local":
-      return tr("settings.externalImports.scope.workspace");
-    case "remote_user":
-    case "remote_project":
-      return tr("settings.externalImports.scope.remote");
-    default:
-      return scope;
-  }
-}
-
-function externalHealthColor(health: string, lifecycle: string): string {
-  if (lifecycle === "removed" || lifecycle === "unavailable" || health === "unavailable") return stateColor("failed");
-  if (health === "degraded" || health === "partial" || lifecycle === "degraded") return stateColor("needs_you");
-  return palette().textMuted;
-}
-
-function externalHealthLabel(health: string, lifecycle: string): string {
-  if (lifecycle === "removed") return tr("settings.externalImports.health.removed");
-  if (health === "unavailable" || lifecycle === "unavailable") return tr("settings.externalImports.health.unavailable");
-  if (health === "degraded" || lifecycle === "degraded") return tr("settings.externalImports.health.degraded");
-  if (health === "partial") return tr("settings.externalImports.health.partial");
-  return tr("settings.externalImports.health.available");
-}
-
 /** The switch that lets the host scan other applications, with its scope. */
-function ExternalDiscoveryRow() {
+function ExternalDiscoveryRow(props: { disabled: boolean }) {
   const discovery = () => externalSnapshot()?.discovery ?? null;
-  const description = () => {
-    const state = discovery();
-    if (!state) return tr("settings.externalImports.discoveryReadOnly");
-    const lead = state.enabled
-      ? tr("settings.externalImports.discoveryOn")
-      : tr("settings.externalImports.discoveryOff");
-    const scope = activeWorkspace()
-      ? tr("settings.externalImports.workspaceScope")
-      : tr("settings.externalImports.userScope");
-    return state.canChange ? `${lead} ${scope}` : `${lead} ${tr("settings.externalImports.discoveryReadOnly")}`;
-  };
+  const scope = () => tr(activeWorkspace() ? "settings.externalImports.workspaceScope" : "settings.externalImports.userScope");
   return (
-    <SettingsRow label={tr("settings.externalImports.discovery")} description={description()} first={true}>
+    <SettingsRow label={tr("settings.externalImports.discovery")} description={discovery()?.canChange
+      ? scope() : tr("settings.externalImports.discoveryReadOnly")} first>
       <If when={externalDiscoverySaving()}>
         <Spinner size={13} color={palette().accent} />
       </If>
       <ToggleSwitch
         value={discovery()?.enabled ?? false}
-        disabled={!discovery()?.canChange || externalDiscoverySaving() || Boolean(externalSourceControlBusy())}
+        disabled={props.disabled || !discovery()?.canChange}
         accessibilityLabel="external-discovery-toggle"
         onChange={next => void setAutomaticDiscovery(next)}
       />
     </SettingsRow>
-  );
-}
-
-/** One source another application exposes, with its scope and health. */
-function ExternalSourceRowView(props: { row: () => ExternalSourceRow; first: () => boolean }) {
-  const compact = ConfigFormCompactContext();
-  const control = () => externalSourceControl()?.sources.get(props.row().stableKey);
-  const locked = () => externalLoadState() !== "ready" || externalDiscoverySaving() || Boolean(externalSourceControlBusy());
-  return (
-    <View
-      accessibilityLabel={`external-source-${props.row().stableKey}`}
-      style={{
-        position: "relative",
-        ...configInlineRowStyle,
-        flexWrap: "wrap",
-        gap: space.md,
-        minHeight: SETTINGS_ROW_MIN,
-        paddingLeft: SETTINGS_ROW_INSET,
-        paddingRight: configRowInset(compact()),
-        paddingVertical: space.md,
-      }}
-    >
-      <If when={!props.first()}>
-        <RowSeparator edge="top" />
-      </If>
-      <View style={{ flex: 1, minWidth: 0, gap: space.hair }}>
-        <Text
-          style={{
-            ...textStyle("body"),
-            fontWeight: "500",
-            numberOfLines: 1,
-            textOverflow: "ellipsis",
-          }}
-        >
-          {props.row().displayName || props.row().ecosystemId}
-        </Text>
-        <Text
-          style={{
-            ...textStyle("caption"),
-            numberOfLines: 1,
-            textOverflow: "ellipsis-middle",
-          }}
-        >
-          {[externalScopeLabel(props.row().scope), props.row().location].filter(Boolean).join(" · ")}
-        </Text>
-      </View>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: space.sm, marginLeft: "auto" }}>
-        <Text style={{
-          ...textStyle("caption", { color: externalHealthColor(props.row().health, props.row().lifecycle) }),
-          flexShrink: 0,
-        }}>
-          {control()?.effectiveStatus === "disabled" ? tr("common.disabled") : externalHealthLabel(props.row().health, props.row().lifecycle)}
-        </Text>
-        <If when={canRevealExternalSource() && props.row().location && Boolean(control())}>
-          <Button label={tr("settings.externalImports.sourceControls.reveal")} variant="ghost" size="sm"
-            disabled={locked()} accessibilityLabel={`external-source-reveal-${props.row().stableKey}`}
-            onPress={() => void revealExternalSource(props.row().stableKey)} />
-        </If>
-        <If when={externalSourceControl()?.canManageSources && control()?.effectiveStatus !== "removed" ? control() : undefined}>
-          {state => <ToggleSwitch value={state().enabled} disabled={locked()}
-            accessibilityLabel={`external-source-enabled-${props.row().stableKey}`}
-            onChange={enabled => void changeExternalSourceControl({ type: "set_source_enabled", sourceKey: props.row().stableKey, enabled })} />}
-        </If>
-      </View>
-    </View>
   );
 }
 
@@ -9026,18 +8926,23 @@ function ExternalSourceControlNotice() {
 }
 
 /** The sources and what they expose, or why the host could not be read. */
-function ExternalSourcesGroup(props: { ecosystemId: string; onSelect: (id: string) => void; onRefresh: () => void }) {
+function ExternalApplications(props: {
+  column: ExternalImportColumn;
+  choices: ReadonlyArray<{ id: string; displayName: string }>;
+  ecosystemId: string;
+  locked: boolean;
+  actions?: JSX.Element;
+  onSelect: (id: string) => void;
+  onRefresh: () => void;
+}) {
   const snapshot = () => externalSnapshot();
-  const summary = () => {
-    const counts = snapshot()?.counts;
-    if (!counts) return "";
-    return tr("settings.externalImports.summary", {
-      commands: formatCount(counts.commands),
-      tools: formatCount(counts.tools),
-      subagents: formatCount(counts.subagents),
-      mcp: formatCount(counts.mcpServers),
-    });
-  };
+  const sessionColumn = () => props.column === "sessions";
+  const loading = () => sessionColumn()
+    ? sessionDiscoveryLoad() === "loading" || removedSessionsState() === "loading"
+    : externalLoadState() === "loading";
+  const canRefresh = () => !props.locked && !loading() && (sessionColumn()
+    ? !sessionDiscoveryBusy() && !removedRestoreBusy()
+    : snapshot()?.canRefresh !== false);
   const emptyText = () => {
     const state = snapshot();
     if (state?.discoveryPending) return tr("settings.externalImports.scanning");
@@ -9052,111 +8957,74 @@ function ExternalSourcesGroup(props: { ecosystemId: string; onSelect: (id: strin
     <SettingsGroup
       id="external-import-sources"
       title={tr("settings.externalImports.applications")}
-      description={summary()}
       extra={
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-          <If when={externalLoadState() === "loading"}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: space.sm }}>
+          {props.actions}
+          <If when={loading()}>
             <Spinner size={13} color={palette().accent} />
           </If>
-          <If when={!props.ecosystemId}><Button
+          <Button
             label={tr("settings.externalImports.refresh")}
             variant="ghost"
             size="sm"
             leadingIcon="refresh"
-            disabled={externalLoadState() === "loading" || snapshot()?.canRefresh === false || mcpImportBusy() !== null}
-            accessibilityLabel="external-import-refresh"
+            disabled={!canRefresh()}
+            accessibilityLabel={sessionColumn() ? "external-session-import-refresh" : "external-import-refresh"}
             onPress={props.onRefresh}
-          /></If>
+          />
         </View>
       }
     >
-      <ExternalDiscoveryRow />
-      <If when={externalSourceControl()}>{control => (
-        <SettingsRow label={tr("settings.externalImports.sourceControls.safeMode")}
-          description={tr(control().safeMode ? "settings.externalImports.sourceControls.safeModeOn" : "settings.externalImports.sourceControls.safeModeOff")}>
-          <ToggleSwitch value={control().safeMode} accessibilityLabel="external-source-safe-mode"
-            disabled={!control().canSetSafeMode || externalLoadState() !== "ready" || externalDiscoverySaving() || Boolean(externalSourceControlBusy())}
-            onChange={enabled => void changeExternalSourceControl({ type: "set_safe_mode", enabled })} />
-        </SettingsRow>
-      )}</If>
-      <ExternalSourceControlNotice />
-      <If when={externalDiscoveryError()}>
-        {err => (
-          <FloatingNotice
-            tone="danger"
-            accessibilityLabel="external-discovery-error"
-            message={`${tr("settings.externalImports.discoverySaveFailed")} ${localizeHostError(err())}`}
-          />
-        )}
-      </If>
       <If
-        when={(snapshot()?.ecosystems.length ?? 0) > 0}
+        when={props.choices.length > 0}
         else={
           <SettingsRow
             label={tr("settings.externalImports.sourcesTitle")}
-            description={externalLoadState() === "loading" ? tr("common.loading") : emptyText()}
+            description={loading() ? tr("common.loading") : sessionColumn()
+              ? tr("settings.externalImports.sessionDiscoveryUnavailable") : emptyText()}
           />
         }
       >
-        <Scroll horizontal smoothWheel scrollbar={false} style={{ minWidth: 0, maxWidth: "100%" }}
-          contentStyle={{ paddingHorizontal: space.xs, paddingVertical: space.sm }}>
-          <TabGroup accessibilityLabel={tr("settings.externalImports.applications")} size="sm"
-            items={(snapshot()?.ecosystems ?? []).map(app => ({
-              value: app.id, label: app.displayName, testID: `external-app-${app.id}`, icon: <ProductBrandIcon productId={app.id} />,
+        <View style={{ minWidth: 0, paddingHorizontal: space.xs, paddingVertical: space.sm }}>
+          <TabGroup accessibilityLabel={tr("settings.externalImports.applications")} size="sm" wrap
+            items={props.choices.map(app => ({
+              value: app.id, label: app.displayName, testID: `external-app-${app.id}`, disabled: props.locked,
+              icon: <ProductBrandIcon productId={app.id} />,
             }))} value={props.ecosystemId} onChange={props.onSelect} />
-        </Scroll>
+        </View>
       </If>
     </SettingsGroup>
   );
 }
 
-function ExternalApplicationSources(props: { ecosystemId: string }) {
-  const sources = computed(() => {
-    const rows = new Map<string, ExternalSourceRow>();
-    for (const row of [...(externalSnapshot()?.sources ?? []), ...(externalSourceControl()?.catalogSources ?? [])]) {
-      if (row.stableKey && row.ecosystemId === props.ecosystemId) rows.set(row.stableKey, row);
-    }
-    return [...rows.values()];
-  });
-  const detected = () => externalSnapshot()?.discoveryPending ? tr("settings.externalImports.scanning")
-    : externalSnapshot()?.discovery?.hasScanned === false ? tr("settings.externalImports.notScanned")
-    : tr("settings.externalImports.notDetected");
-  return (
-    <SettingsGroup id="external-import-application" title={tr("settings.externalImports.sourceLocations")} extra={
-      <Button label={tr("settings.externalImports.openAgents")} variant="secondary" size="sm"
-        accessibilityLabel="external-import-open-agents" onPress={() => requestSettingsPage("external-agents")} />
-    }>
-      <If when={sources().length > 0} else={<SettingsRow label={detected()} first />}>
-        <Each of={sources()} key={row => row.stableKey}>
-          {(row, index) => <ExternalSourceRowView row={row} first={() => index() === 0} />}
-        </Each>
-      </If>
-    </SettingsGroup>
-  );
-}
-
-function ExternalApplicationCommands(props: { ecosystemId: string }) {
-  const commands = computed(() => externalSnapshot()?.items.filter(item =>
-    item.kind === "command" && item.ecosystemIds.includes(props.ecosystemId)) ?? []);
-  return <If when={commands().length > 0}>
-    <SettingsGroup id="external-import-command" title={tr("settings.externalImports.catalog.commands")}>
-      <Each of={commands()} key={item => item.id}>
-        {(item, index) => <SettingsRow label={item().name} first={index() === 0}
-          description={[item().description, ...item().sources.filter(row => row.ecosystemId === props.ecosystemId)
-            .map(row => row.location || row.displayName)].filter(Boolean).join(" · ")} />}
-      </Each>
-    </SettingsGroup>
-  </If>;
+function ExternalApplicationCommands(props: { ecosystemId: string; query: string }) {
+  const viewed = signal<ExternalCatalogItem | null>(null);
+  const source = (item: ExternalCatalogItem) => item.sources.find(row => row.ecosystemId === props.ecosystemId);
+  const commands = computed(() => externalSnapshot()?.items.filter(item => item.kind === "command" &&
+    item.ecosystemIds.includes(props.ecosystemId) && matchesExternalResource(props.query, item.name, item.description,
+      ...item.sources.filter(row => row.ecosystemId === props.ecosystemId).flatMap(row => [row.location, row.displayName]))) ?? []);
+  return <><If when={commands().length > 0}
+    else={<SettingsRow label={tr(props.query ? "common.noMatchingOptions" : "settings.externalImports.catalog.empty")} first />}>
+    <ExternalResourceTable>
+    <Each of={commands()} key={item => item.id}>
+      {item => <ExternalResourceTableRow title={item().name} description={item().description} source={source(item())?.displayName}
+        location={source(item())?.location} status={<Badge label={tr("settings.externalImports.runtimeInventory.discovered")} />}
+        actions={<Button label={tr("settings.externalImports.catalog.view")} variant="ghost" size="sm"
+          onPress={() => viewed.set(item())} />} />}
+    </Each>
+    </ExternalResourceTable>
+  </If>
+  <If when={viewed()}>{item => <ExternalResourceDetails title={item().name} description={item().description}
+    source={source(item())?.displayName} location={source(item())?.location} onClose={() => viewed.set(null)} />}</If></>;
 }
 
 function ExternalApplicationSessions(props: { ecosystemId: string; name: string }) {
   const available = () => canSetSessionDiscovery(props.ecosystemId);
   const description = () => {
     if (sessionDiscoveryLoad() === "loading" || removedSessionsState() === "loading") return tr("common.loading");
-    return available() ? tr("settings.externalImports.sessionDiscoveryDescription", { name: props.name })
-      : tr("settings.externalImports.sessionDiscoveryUnavailable");
+    return available() ? undefined : tr("settings.externalImports.sessionDiscoveryUnavailable");
   };
-  return <SettingsGroup id="external-import-sessions" title={tr("settings.externalImports.sessionsTitle")}>
+  return <SettingsGroup id="external-import-sessions" title="">
     <SettingsRow label={tr("settings.externalImports.sessionDiscovery", { name: props.name })} description={description()} first>
       <ToggleSwitch value={sessionDiscoveryConfig()?.[props.ecosystemId] === true}
         disabled={!available() || Boolean(sessionDiscoveryBusy())}
@@ -9170,124 +9038,122 @@ function ExternalApplicationSessions(props: { ecosystemId: string; name: string 
 }
 
 /** Source sessions the user removed from the list, which can be added again. */
-function RemovedExternalSessionsGroup(props: { ecosystemId?: string }) {
-  const rows = () => removedSessions().filter(row => !props.ecosystemId || row.ecosystemId === props.ecosystemId);
-  const stateText = () => {
-    switch (removedSessionsState()) {
-      case "idle":
-      case "loading":
-        return tr("common.loading");
-      case "unsupportedHost":
-        return tr("settings.externalImports.removedUnsupportedHost");
-      case "error":
-        return tr("settings.externalImports.removedLoadFailed");
-      default:
-        return tr("settings.externalImports.removedEmpty");
-    }
-  };
+function RemovedExternalSessions(props: { ecosystemId: string }) {
+  const expanded = signal(false);
+  const rows = () => removedSessions().filter(row => row.ecosystemId === props.ecosystemId);
+  let ecosystemId = props.ecosystemId;
+  effect(() => {
+    const next = props.ecosystemId;
+    if (next === ecosystemId) return;
+    ecosystemId = next;
+    expanded.set(false);
+  });
   return (
-    <SettingsGroup
-      id="external-import-removed"
-      title={tr("settings.externalImports.removedTitle")}
-      description={tr("settings.externalImports.removedDescription")}
-      extra={
+    <SettingsGroup id="external-import-removed-sessions" title="">
+      <ExternalImportDisclosure label={tr("settings.externalImports.removedTitle")}
+        testID="external-removed-toggle" expanded={expanded()} onPress={() => expanded.set(!expanded())} />
+      <If when={expanded()}>
         <If when={removedSessionsState() === "error"}>
-          <Button
-            label={tr("common.retry")}
-            variant="ghost"
-            size="sm"
-            accessibilityLabel="external-removed-retry"
-            onPress={() => void loadRemovedSessions()}
-          />
+          <SettingsRow label={tr("settings.externalImports.removedLoadFailed")} first>
+            <Button label={tr("common.retry")} variant="ghost" size="sm"
+              accessibilityLabel="external-removed-retry" onPress={() => void loadRemovedSessions()} />
+          </SettingsRow>
         </If>
-      }
-    >
-      <If
-        when={removedSessionsState() === "ready" && rows().length > 0}
-        else={<SettingsRow label={tr("settings.externalImports.removedTitle")} description={stateText()} first={true} />}
-      >
-        <Each of={rows()} key={row => removedSessionKey(row)}>
-          {(row, index) => (
-            <View
-              accessibilityLabel={`external-removed-${row().sessionId}`}
-              style={{
-                position: "relative",
-                ...configInlineRowStyle,
-                gap: space.md,
-                minHeight: SETTINGS_ROW_MIN,
-                paddingHorizontal: SETTINGS_ROW_INSET,
-                paddingVertical: space.md,
-              }}
-            >
-              <If when={index() !== 0}>
-                <RowSeparator edge="top" />
-              </If>
-              <View style={{ flex: 1, minWidth: 0, gap: space.hair }}>
-                <Text
-                  style={{
-                    ...textStyle("body"),
-                    fontWeight: "500",
-                    numberOfLines: 1,
-                    textOverflow: "ellipsis",
-                  }}
-                >
-                  {row().sessionName}
-                </Text>
-                <Text
-                  style={{
-                    ...textStyle("caption", {
-                      color:
-                        removedRestoreFailed() === removedSessionKey(row())
-                          ? stateColor("failed")
-                          : palette().textMuted,
-                    }),
-                    numberOfLines: 2,
-                  }}
-                >
-                  {removedRestoreFailed() === removedSessionKey(row())
-                    ? tr("settings.externalImports.restoreFailed")
-                    : [EXTERNAL_SESSION_NAMES[row().ecosystemId] ?? row().ecosystemId, row().workspaceName]
-                        .filter(Boolean)
-                        .join(" · ")}
-                </Text>
-              </View>
-              <Button
-                label={tr("settings.externalImports.restore")}
-                variant="secondary"
-                size="sm"
-                loading={removedRestoreBusy() === removedSessionKey(row())}
-                disabled={Boolean(removedRestoreBusy())}
-                accessibilityLabel={`external-removed-restore-${row().sessionId}`}
-                onPress={() => void restoreRemovedSession(row())}
-              />
-            </View>
-          )}
-        </Each>
+        <If when={removedSessionsState() === "unsupportedHost"}>
+          <SettingsRow label={tr("settings.externalImports.removedUnsupported")} first />
+        </If>
+        <If when={removedSessionsState() === "loading" || removedSessionsState() === "idle"}>
+          <SettingsRow label={tr("common.loading")} first />
+        </If>
+        <If when={removedSessionsState() === "ready"}>
+          <If when={rows().length === 0}>
+            <SettingsRow label={tr("settings.externalImports.removedEmpty")} first />
+          </If>
+          <Each of={rows()} key={row => removedSessionKey(row)}>
+            {(row, index) => (
+              <>
+                <SettingsRow label={row().sessionName} first={index() === 0}
+                  description={[EXTERNAL_SESSION_NAMES[row().ecosystemId] ?? row().ecosystemId, row().workspaceName]
+                    .filter(Boolean).join(" · ")}>
+                  <Button
+                    label={tr("settings.externalImports.restore")}
+                    variant="secondary"
+                    size="sm"
+                    loading={removedRestoreBusy() === removedSessionKey(row())}
+                    disabled={Boolean(removedRestoreBusy())}
+                    accessibilityLabel={`external-removed-restore-${row().sessionId}`}
+                    onPress={() => void restoreRemovedSession(row())}
+                  />
+                </SettingsRow>
+                <If when={removedRestoreFailed() === removedSessionKey(row())}>
+                  <InlineBanner tone="danger" message={tr("settings.externalImports.restoreFailed")} />
+                </If>
+              </>
+            )}
+          </Each>
+        </If>
       </If>
     </SettingsGroup>
   );
 }
 
-/**
- * External import: the sources other AI applications expose on the host, the
- * host's automatic discovery, MCP servers that can be copied into OpenBitFun and
- * removed source sessions. The page reads the host this surface drives; a remote
- * workspace and an older host each get their own sentence instead of an empty
- * page, and the External agents page stays one press away.
- */
+type ExternalImportColumn = "sessions" | "resources";
+function ExternalImportDisclosure(props: {
+  label: string;
+  testID: string;
+  expanded: boolean;
+  divider?: boolean;
+  disabled?: boolean;
+  onPress: () => void;
+}) {
+  return <ConfigRow label={props.label} testID={props.testID} onPress={props.onPress}
+    disabled={props.disabled} expanded={props.expanded} topDivider={props.divider}
+    divider={props.expanded} wrap={false}>
+    <View style={rotatingChevronStyle(props.expanded)}>
+      <Icon name="chevron-right" size={14} color={palette().textMuted} />
+    </View>
+  </ConfigRow>;
+}
+
 function ExternalImportSection() {
   const selectedAppId = signal("");
+  const column = signal<ExternalImportColumn>("sessions");
+  const detail = signal<ExternalResourceDetail | null>(null);
+  const search = signal("");
+  const query = computed(() => search().trim().toLowerCase());
+  const accountExpanded = signal(false);
+  const petBusy = signal(false);
+  const petSummary = signal<ExternalPetCatalogSummary | null>(null);
   const assetsRefreshVersion = signal(0);
   const appBatchBusy = signal(false);
   const hookBatchState = signal<ExternalAppHookBatchState | null>(null);
+  const instructionSummary = signal<{ id: string; status: ExternalResourceStatus } | null>(null);
+  let pageStart: ViewRef | null = null;
+  const locked = () => appBatchBusy() || petBusy() || Boolean(mcpImportBusy() || (detail() === "hooks" && hookBatchState()?.busy)
+    || externalSourceControlBusy() || externalDiscoverySaving());
   const refresh = () => {
     assetsRefreshVersion.update(version => version + 1);
     void loadExternalImport(true);
   };
+  const refreshSessions = () => {
+    void loadExternalSessionDiscovery();
+    void loadRemovedSessions();
+  };
   effect(() => {
     void deviceContext();
     void activeWorkspace()?.id;
-    untracked(() => { selectedAppId.set(""); syncExternalImportScope(); });
+    untracked(() => {
+      selectedAppId.set("");
+      column.set("sessions");
+      detail.set(null);
+      search.set("");
+      accountExpanded.set(false);
+      petBusy.set(false);
+      petSummary.set(null);
+      instructionSummary.set(null);
+      hookBatchState.set(null);
+      syncExternalImportScope();
+    });
   });
   effect(() => {
     if (!externalSourceControl()?.discoveryPending || externalLoadState() !== "ready"
@@ -9295,47 +9161,237 @@ function ExternalImportSection() {
     const timer = setTimeout(() => void readExternalSourceControl(), 1000);
     cleanup(() => clearTimeout(timer));
   });
-  const app = computed(() => {
-    const choices = externalSnapshot()?.ecosystems ?? [];
-    return choices.find(choice => choice.id === selectedAppId()) ?? choices[0] ?? null;
+  const sessionApps = computed(() => externalImportApplications().filter(app => Object.hasOwn(EXTERNAL_SESSION_NAMES, app.id)));
+  const assetApps = externalImportApplications;
+  const sessionApp = computed(() => sessionApps().find(choice => choice.id === selectedAppId()) ?? sessionApps()[0] ?? null);
+  const app = computed(() => assetApps().find(choice => choice.id === selectedAppId()) ?? assetApps()[0] ?? null);
+  const appId = () => app()?.id ?? "";
+  const accountProvider = (): ExternalSubscriptionProvider | null => {
+    const id = appId();
+    return id === "codex" || id === "opencode" ? id : null;
+  };
+  const hasRuntimeCatalog = () => !app()?.sessionOnly && app()?.resourceTabs === undefined;
+  const hasSkills = () => app()?.resourceTabs?.includes("skills") || Boolean(app() && hasRuntimeCatalog());
+  const hasHooks = () => app()?.resourceTabs?.includes("hooks") || Boolean(app() && hasRuntimeCatalog());
+  const hasInstructions = () => Boolean(appId() && appId() !== "cursor");
+  const reviews = () => externalSourceControl()?.runtimeReviews;
+  const hasReviews = (kind: ExternalCatalogKind) => {
+    const catalog = reviews();
+    const belongs = (item: { kind: ExternalCatalogKind; ecosystemIds: string[] }) =>
+      item.kind === kind && (item.ecosystemIds.length === 0 || item.ecosystemIds.includes(appId()));
+    return catalog?.approvals.some(belongs) || catalog?.conflicts.some(belongs);
+  };
+  function closeCategory() {
+    if (locked()) return;
+    detail.set(null);
+    search.set("");
+  }
+  function selectColumn(next: ExternalImportColumn) {
+    if (locked() || column() === next) return;
+    detail.set(null);
+    search.set("");
+    accountExpanded.set(false);
+    petSummary.set(null);
+    hookBatchState.set(null);
+    instructionSummary.set(null);
+    column.set(next);
+    pageStart?.reveal({ vertical: "start", animated: false });
+  }
+  function selectApp(id: string) {
+    if (locked() || selectedAppId() === id) return;
+    externalMcpNotice.set(null);
+    detail.set(null);
+    search.set("");
+    accountExpanded.set(false);
+    petSummary.set(null);
+    selectedAppId.set(id);
+  }
+  const activeDetail = computed(() => {
+    const current = detail();
+    return !current || current === "hooks" || current === "instruction" || current === "pets" ? [] : [current];
   });
   const mcpOwners = computed(() => new Map((externalSnapshot()?.items ?? [])
     .filter(item => item.kind === "mcp" && item.ecosystemIds.length > 0).map(item => [item.id, item.ecosystemIds])));
-  const appMcpIds = () => [...mcpOwners()].filter(([, ids]) => ids.includes(app()?.id ?? "")).map(([id]) => id);
+  const appMcpIds = () => [...mcpOwners()].filter(([, ids]) => ids.includes(appId())).map(([id]) => id);
   const unassignedMcpIds = () => mcpImportPlan()?.items.filter(item => !mcpOwners().has(item.candidateId))
     .map(item => item.candidateId) ?? [];
+
+  const availableLabel = () => tr("settings.externalImports.catalog.available");
+  const checkingLabel = () => tr("settings.externalImports.catalog.checking");
+  const disabledLabel = () => tr("settings.externalImports.catalog.discoveryDisabled");
+  const failedLabel = () => tr("settings.externalImports.catalog.failed");
+  const countLabel = (count: number) => count > 0
+    ? formatPlural(count, "format.itemOne", "format.itemOther")
+    : tr("settings.externalImports.catalog.empty");
+  const readStatus = (value?: ExternalResourceStatus): string | null => {
+    if (value?.state === "unsupported") return null;
+    if (value?.state === "ready") return countLabel(value.count);
+    if (value?.state === "failed") return failedLabel();
+    return value?.state === "loading" ? checkingLabel() : availableLabel();
+  };
+  const catalogCount = (kind: ExternalCatalogKind) => Math.max(
+      externalSnapshot()?.items.filter(item => item.kind === kind && item.ecosystemIds.includes(appId())).length ?? 0,
+      reviews()?.items.filter(item => item.kind === kind && item.ecosystemIds.includes(appId())).length ?? 0,
+      kind === "mcp" && hasRuntimeCatalog() && mcpOwners().size === 0 ? unassignedMcpIds().length : 0);
+  const hasBindings = () => reviews()?.modelBindings.some(item => item.ecosystemIds.includes(appId()));
+  function catalogStatus(kind: ExternalCatalogKind): string | null {
+    const snapshot = externalSnapshot();
+    const count = catalogCount(kind);
+    const legacyMcp = kind === "mcp" && hasRuntimeCatalog() && mcpOwners().size === 0 && Boolean(snapshot?.counts.mcpServers);
+    if (count > 0) return countLabel(count);
+    if (hasReviews(kind) || (kind === "subagent" && hasBindings())) {
+      return availableLabel();
+    }
+    if (!legacyMcp && !app()?.catalogCapabilities?.includes(kind)) return null;
+    if (snapshot?.discoveryPending) return checkingLabel();
+    if (snapshot?.discovery?.enabled === false) return disabledLabel();
+    return snapshot?.discovery?.hasScanned ? countLabel(0) : availableLabel();
+  }
+  function categoryStatus(kind: ExternalResourceCategory): string | null {
+    switch (kind) {
+      case "account": return accountProvider() ? tr("common.loading") : null;
+      case "preferences":
+      case "memory":
+      case "plugin": return null;
+      case "instruction": {
+        const summary = instructionSummary();
+        return hasInstructions() ? readStatus(summary?.id === appId() ? summary.status : undefined) : null;
+      }
+      case "skills":
+        if (!hasSkills()) return null;
+        if (skillsLoading()) return checkingLabel();
+        if (skillsLoadedKey() !== skillsCatalogContextKey()) return availableLabel();
+        return skillsError() ? failedLabel() : countLabel(externalSkillRows(appId()).length);
+      case "hooks": {
+        if (!hasHooks()) return null;
+        const hook = hookBatchState();
+        const summary = hook?.ecosystemId === appId() ? hook.summary : undefined;
+        if (summary?.state === "loading" && externalSnapshot()?.discovery?.enabled === false) return disabledLabel();
+        return readStatus(summary);
+      }
+      case "pets": {
+        if (appId() !== "codex") return null;
+        const summary = petSummary();
+        if (summary?.state === "unsupported") return tr("settings.externalImports.catalog.unsupported");
+        if (summary?.state === "partial") return tr("settings.externalImports.pets.partial");
+        if (summary?.state === "ready") return countLabel(summary.count);
+        if (summary?.state === "failed") return failedLabel();
+        return summary?.state === "loading" ? checkingLabel() : availableLabel();
+      }
+      default: return catalogStatus(kind);
+    }
+  }
+  function openCategory(kind: ExternalResourceCategory) {
+    if (locked() || categoryStatus(kind) === null) return;
+    if (kind === "preferences" || kind === "memory" || kind === "plugin") return;
+    if (kind === "account") {
+      accountExpanded.update(expanded => !expanded);
+    } else {
+      accountExpanded.set(false);
+      search.set("");
+      detail.set(kind);
+    }
+  }
   const notice = () => {
     const value = externalMcpNotice();
     if (!value) return "";
     return value.name !== undefined ? tr(value.key, { name: value.name }) : tr(value.key);
   };
-  const manageMcp = () => requestSettingsPage("mcp");
-  const openAgents = () => (
-    <Button
-      label={tr("settings.externalImports.openAgents")}
-      variant="secondary"
-      size="sm"
-      accessibilityLabel="external-import-open-agents"
-      onPress={() => requestSettingsPage("external-agents")}
-    />
-  );
+  const mcpNotice = () => <If when={notice()}>
+    {message => <FloatingNotice tone={externalMcpNotice()?.tone ?? "info"}
+      accessibilityLabel="external-mcp-notice" message={message()} onDismiss={() => externalMcpNotice.set(null)} />}
+  </If>;
+  const manageMcp = () => { closeCategory(); requestSettingsPage("mcp"); };
+  const managePets = () => { closeCategory(); requestSettingsPage("pet"); };
+  const overview = (accountStatus?: () => string, accountContent?: JSX.Element) => <ExternalResourceOverview
+    ecosystemId={appId()} locked={locked()} onOpen={openCategory} accountExpanded={accountExpanded()} accountContent={accountContent}
+    status={kind => kind === "account" && accountStatus ? accountStatus() : categoryStatus(kind)} />;
+  function canSearch(id: ExternalResourceDetail) {
+    switch (id) {
+      case "pets": return false;
+      case "skills": return externalSkillRows(appId()).length > 0;
+      case "instruction": {
+        const summary = instructionSummary()?.status;
+        return summary?.state === "ready" && summary.count > 0;
+      }
+      case "hooks": {
+        const summary = hookBatchState()?.summary;
+        return summary?.state === "ready" && summary.count > 0;
+      }
+      case "mcp": return catalogCount(id) > 0 || unassignedMcpIds().length > 0 || hasReviews(id);
+      default: return catalogCount(id) > 0 || hasReviews(id) || (id === "subagent" && hasBindings());
+    }
+  }
+  const resourceSearch = () => <SearchInput size="sm" value={search()} onChange={search.set}
+    placeholder={tr("settings.externalImports.catalog.search")} accessibilityLabel="external-resource-search"
+    style={{ width: 214, maxWidth: "100%", flexShrink: 1 }} />;
+  const categoryDialog = (id: ExternalResourceDetail, content: JSX.Element) => <ModalDialog open
+    title={`${app()?.displayName ?? ""} · ${externalResourceCategoryLabel(id)}`} size="xl"
+    subtitle={id === "pets" && (petSummary()?.state === "ready" || petSummary()?.state === "partial")
+      ? formatPlural(petSummary()?.count ?? 0, "format.itemOne", "format.itemOther") : undefined}
+    onClose={closeCategory} hideCloseButton={locked()} closeOnEscape={!locked()} closeOnBackdropPress={!locked()}
+    headerActions={<IconButton icon="refresh" size="sm" tooltip={tr("common.refresh")}
+      accessibilityLabel={id === "hooks" ? "external-hooks-refresh" : id === "pets" ? "external-pets-refresh" : "external-resource-refresh"}
+      disabled={locked() || externalLoadState() === "loading" || externalSnapshot()?.canRefresh === false
+        || (id === "pets" && (!externalCompanionAvailableHere() || petSummary()?.state === "loading"))}
+      onPress={refresh} />}>
+    <View testID="external-resource-catalog" style={{ minWidth: 0 }}>
+      <View testID={"external-import-option-" + id} style={{ minWidth: 0, gap: space.md }}>
+        <If when={id !== "mcp" && id !== "hooks" && canSearch(id)}><ExternalResourceToolbar search={resourceSearch()} /></If>
+        <ExternalSourceControlNotice />
+        <If when={id === "mcp"}>{mcpNotice()}</If>
+        {content}
+      </View>
+    </View>
+  </ModalDialog>;
+  const renderDetail = (id: ExternalResourceDetail) => {
+    switch (id) {
+      case "mcp":
+        return <><If when={mcpOwners().size > 0}
+          else={<ExternalMcpImportGroup ownerId="" query={query()} searchControl={canSearch("mcp") ? resourceSearch() : undefined}
+            externalBatchBusy={appBatchBusy()} onManage={manageMcp} />}>
+          <ExternalMcpImportGroup ownerId={appId()} query={query()} searchControl={canSearch("mcp") ? resourceSearch() : undefined}
+            candidateIds={appMcpIds()} externalBatchBusy={appBatchBusy()} onManage={manageMcp} />
+          <If when={unassignedMcpIds().length > 0}>
+            <ExternalMcpImportGroup ownerId={appId()} query={query()} candidateIds={unassignedMcpIds()} unassigned
+              externalBatchBusy={appBatchBusy()} onManage={manageMcp} />
+          </If>
+        </If>
+          <ExternalRuntimeInventory ecosystemId={appId()} kind="mcp" query={query()} />
+          <ExternalRuntimeReviewSections ecosystemId={appId()} kind="mcp" query={query()} />
+        </>;
+      case "hooks":
+      case "instruction":
+      case "pets":
+        return null;
+      case "command":
+        return <>
+          <ExternalApplicationCommands ecosystemId={appId()} query={query()} />
+          <ExternalRuntimeReviewSections ecosystemId={appId()} kind="command" query={query()} />
+        </>;
+      case "tool":
+      case "subagent":
+        return <>
+          <ExternalRuntimeInventory ecosystemId={appId()} kind={id} query={query()} />
+          <ExternalRuntimeReviewSections ecosystemId={appId()} kind={id} query={query()} />
+        </>;
+      case "skills":
+        return <ExternalAppSkills ecosystemId={appId()} appName={app()?.displayName ?? ""} refreshVersion={assetsRefreshVersion()} query={query()} />;
+    }
+  };
   return (
-    <View style={{ gap: layout.sectionGap }}>
+    <View ref={node => { pageStart = node; }} style={{ gap: layout.sectionGap }}>
       <If when={externalBlock() === "remoteWorkspace"}>
         <UnsupportedNote
           title={tr("settings.externalImports.title")}
           message={tr("settings.externalImports.remoteWorkspace")}
-        >
-          {openAgents()}
-        </UnsupportedNote>
+        />
       </If>
       <If when={externalBlock() === "incompatible"}>
         <UnsupportedNote
           title={tr("settings.externalImports.title")}
           message={unsupportedOnDevice()}
-        >
-          {openAgents()}
-        </UnsupportedNote>
+        />
       </If>
       <If when={externalLoadState() === "error"}>
         <FloatingNotice
@@ -9347,49 +9403,68 @@ function ExternalImportSection() {
         />
       </If>
       <If when={externalBlock() === "" && externalLoadState() !== "error"}>
-        <ExternalSourcesGroup ecosystemId={app()?.id ?? ""} onSelect={id => {
-          if (appBatchBusy()) return;
-          externalMcpNotice.set(null);
-          selectedAppId.set(id);
-        }} onRefresh={refresh} />
-        <If when={app()}>{selected => <ExternalAppBatchHeader appId={selected().id} name={selected().displayName}
-          mcpIds={appMcpIds()} hooks={hookBatchState()} onBusyChange={appBatchBusy.set} onRefresh={refresh} />}</If>
-        <ExternalRuntimePolicySection ecosystemId={app()?.id ?? ""} />
-        <If when={app()}>
-          {selected => <>
-            <ExternalApplicationSources ecosystemId={selected().id} />
-            <If when={selected().id === "codex" || selected().id === "opencode" ? selected().id as "codex" | "opencode" : undefined}>
-              {provider => <ExternalAppAccount provider={provider()} refreshVersion={assetsRefreshVersion()}
-                onManage={() => requestSettingsPage("models", "subscriptions")} />}
+        <TabGroup size="sm" wrap accessibilityLabel={tr("settings.page.externalImport")}
+          value={column()} onChange={selectColumn} items={[
+            { value: "sessions", label: tr("settings.externalImports.sessionsTitle"), testID: "external-import-tab-sessions", disabled: locked() },
+            { value: "resources", label: tr("settings.externalImports.resourceEntry"), testID: "external-import-tab-resources", disabled: locked() },
+          ]} />
+        <If when={column() === "sessions"} else={
+          <View testID="external-import-resources" style={{ minWidth: 0, gap: layout.sectionGap }}>
+            <If when={externalSnapshot()?.discovery}>
+              <SettingsGroup id="external-import-resource-discovery" title="">
+                <ExternalDiscoveryRow disabled={locked()} />
+              </SettingsGroup>
             </If>
-            <If when={Object.hasOwn(EXTERNAL_SESSION_NAMES, selected().id)}>
-              <ExternalApplicationSessions ecosystemId={selected().id} name={selected().displayName} />
+            <ExternalApplications column="resources" choices={assetApps()} ecosystemId={appId()} locked={locked()} onSelect={selectApp} onRefresh={refresh}
+              actions={<If when={hasRuntimeCatalog() && hasHooks() && Boolean(externalSnapshot())}>
+                <ExternalAppBatchActions appId={appId()} mcpIds={appMcpIds()} hooks={hookBatchState()} onBusyChange={appBatchBusy.set} />
+              </If>} />
+            <If when={!detail()}><ExternalSourceControlNotice />{mcpNotice()}</If>
+            <If when={externalDiscoveryError()}>{err => <FloatingNotice tone="danger" accessibilityLabel="external-discovery-error"
+              message={[tr("settings.externalImports.discoverySaveFailed"), localizeHostError(err())].join(" ")} />}</If>
+            <If when={externalSnapshot()}>
+              <If when={accountProvider()} else={overview()}>{provider =>
+                <ExternalAppAccount provider={provider()} expanded={accountExpanded()} refreshVersion={assetsRefreshVersion()}
+                  renderOverview={overview}
+                  onManage={() => { accountExpanded.set(false); requestSettingsPage("models", "subscriptions"); }} />
+              }</If>
+              <If when={hasHooks()}>
+                <ExternalAppHooks ecosystemId={appId()} refreshVersion={assetsRefreshVersion()} query={query()}
+                  searchControl={canSearch("hooks") ? resourceSearch() : undefined}
+                  visible={detail() === "hooks"} automaticDiscovery={externalSnapshot()?.discovery?.enabled !== false}
+                  externalBatchBusy={appBatchBusy()} onBatchStateChange={hookBatchState.set}
+                  renderCatalog={content => categoryDialog("hooks", content)} />
+              </If>
+              <If when={hasInstructions()}>
+                <ExternalAppInstructions ecosystemId={appId()} appName={app()?.displayName ?? ""}
+                  refreshVersion={assetsRefreshVersion()} query={query()} visible={detail() === "instruction"}
+                  onSummaryChange={(id, status) => instructionSummary.set({ id, status })}
+                  renderCatalog={content => categoryDialog("instruction", content)} />
+              </If>
+              <If when={appId() === "codex"}>
+                <ExternalAppPets visible={detail() === "pets"} refreshVersion={assetsRefreshVersion()} onManage={managePets}
+                  onBusyChange={petBusy.set} onSummaryChange={next => petSummary.update(previous =>
+                    previous?.state === next.state && previous.count === next.count ? previous : next)}
+                  renderCatalog={content => categoryDialog("pets", content)} />
+              </If>
+              <Each of={activeDetail()} key={id => id}>{id => {
+                // Keep the open review mounted when the host refreshes its rows.
+                const kind = id();
+                return categoryDialog(kind, untracked(() => renderDetail(kind)));
+              }}</Each>
             </If>
-            <ExternalApplicationCommands ecosystemId={selected().id} />
-            <ExternalRuntimeReviewSections ecosystemId={selected().id} />
-            <ExternalRuntimeInventory ecosystemId={selected().id} />
-            <ExternalAppInstructions ecosystemId={selected().id} refreshVersion={assetsRefreshVersion()} />
-            <ExternalAppSkills ecosystemId={selected().id} refreshVersion={assetsRefreshVersion()} />
-            <ExternalAppHooks ecosystemId={selected().id} refreshVersion={assetsRefreshVersion()}
-              automaticDiscovery={externalSnapshot()?.discovery?.enabled !== false}
-              externalBatchBusy={appBatchBusy()} onBatchStateChange={hookBatchState.set} />
-            <If when={selected().id === "codex"}>
-              <ExternalAppPets refreshVersion={assetsRefreshVersion()} onManage={() => requestSettingsPage("pet")} />
+          </View>
+        }>
+          <View testID="external-import-sessions" style={{ minWidth: 0, gap: layout.sectionGap }}>
+            <If when={sessionApp()}>
+              <ExternalApplicationSessions ecosystemId={sessionApp()?.id ?? ""} name={sessionApp()?.displayName ?? ""} />
             </If>
-          </>}
-        </If>
-        <If when={notice()}>
-          {message => <FloatingNotice tone={externalMcpNotice()?.tone ?? "info"}
-            accessibilityLabel="external-mcp-notice" message={message()} onDismiss={() => externalMcpNotice.set(null)} />}
-        </If>
-        <If when={mcpOwners().size > 0} else={<ExternalMcpImportGroup ownerId="" externalBatchBusy={appBatchBusy()} onManage={manageMcp} />}>
-          <ExternalMcpImportGroup ownerId={app()?.id ?? ""} candidateIds={appMcpIds()} externalBatchBusy={appBatchBusy()} onManage={manageMcp} />
-          <If when={unassignedMcpIds().length > 0}>
-            <ExternalMcpImportGroup ownerId={app()?.id ?? ""} candidateIds={unassignedMcpIds()} unassigned externalBatchBusy={appBatchBusy()} onManage={manageMcp} />
-          </If>
+            <ExternalApplications column="sessions" choices={sessionApps()} ecosystemId={sessionApp()?.id ?? ""}
+              locked={locked()} onSelect={selectApp} onRefresh={refreshSessions} />
+            <If when={sessionApp()}><RemovedExternalSessions ecosystemId={sessionApp()?.id ?? ""} /></If>
+          </View>
         </If>
       </If>
-      <RemovedExternalSessionsGroup ecosystemId={app()?.id} />
     </View>
   );
 }

@@ -5,9 +5,9 @@
 // fleet entry, the host's own catalogue without the fleet layer. The only local
 // state is the extra session pages a workspace was asked to show ("Show more").
 
-import { batch, computed, signal } from "nsh";
-import { getSessionModeCatalog, listSessions, type SessionSummary } from "./api";
-import { fleetActive } from "./bridge";
+import { batch, computed, signal, type Signal } from "nsh";
+import { getSessionModeCatalog, listSessions, type SessionPage, type SessionSummary } from "./api";
+import { backendConnection, fleetActive } from "./bridge";
 import { sessionsWithDrafts } from "./composerDraftStore";
 import { localDeviceId } from "./devicePrefsStore";
 import { fleetDevices } from "./fleetStore";
@@ -47,6 +47,8 @@ import type { WorkspaceActionTarget } from "./ui/workspaceActions";
 /** A session row of the device tree. */
 export interface DeviceTreeSession {
   sessionId: string;
+  source?: string;
+  followsSource?: boolean;
   title: string;
   mark: MarkState;
   ageMs?: number;
@@ -131,8 +133,20 @@ interface WorkspacePage {
 }
 
 /** Pages a workspace was asked for, by `deviceId/workspaceId`. */
-const workspacePages = signal<Record<string, WorkspacePage>>({});
-const pageLoads = new Map<string, Promise<void>>();
+const catalogues = new WeakMap<ReturnType<typeof backendConnection>, {
+  pages: Signal<Record<string, WorkspacePage>>;
+  inFlight: Map<string, Promise<SessionPage | null>>;
+}>();
+
+function currentCatalogue() {
+  const connection = backendConnection();
+  let catalogue = catalogues.get(connection);
+  if (!catalogue) {
+    catalogue = { pages: signal({}), inFlight: new Map() };
+    catalogues.set(connection, catalogue);
+  }
+  return catalogue;
+}
 /** Sessions a "Show more" asks the owning device for at a time. */
 export const SESSION_PAGE = 20;
 
@@ -145,29 +159,43 @@ function pageKey(deviceId: string, workspaceId: string): string {
  * (`list_persisted_sessions_page` is routed to the workspace's owner), so the
  * tree lists more than the navigator's preview without leaving the sidebar.
  */
-export function loadWorkspaceSessions(deviceId: string, workspaceId: string, count: number): Promise<void> {
+export function loadWorkspaceSessions(
+  deviceId: string,
+  workspaceId: string,
+  count: number,
+  query?: { source?: string; refreshExternalDiscovery?: boolean },
+): Promise<SessionPage | null> {
+  const { pages, inFlight } = currentCatalogue();
   const key = pageKey(deviceId, workspaceId);
-  const running = pageLoads.get(key);
+  const requestKey = JSON.stringify([key, query?.source, query?.refreshExternalDiscovery, count]);
+  const running = inFlight.get(requestKey);
   if (running) return running;
+  // Discovery reads for the open local workspace only supply filter state.
+  // Its live catalogue already owns the unfiltered rows, including deletions.
+  const isLocalDiscoveryProbe = Boolean(query) && !fleetActive() && workspaceId === activeWorkspaceId();
   const load = (async () => {
     try {
       const target = fleetActive() && deviceId ? { target: deviceId } : undefined;
-      const page = await listSessions(workspaceId, count, undefined, target);
-      const rows = (page.sessions ?? []).filter(row => !isSessionArchived(row));
-      const total = Math.max(rows.length, page.totalTopLevelCount ?? 0);
-      workspacePages.update(all => ({ ...all, [key]: { rows, total } }));
+      const page = await listSessions(workspaceId, count, undefined, { ...target, ...query });
+      if (!isLocalDiscoveryProbe && !query?.source && (!query?.refreshExternalDiscovery || page.discoveryRefreshed)) {
+        const rows = (page.sessions ?? []).filter(row => !isSessionArchived(row));
+        const total = Math.max(rows.length, page.totalTopLevelCount ?? 0);
+        pages.update(all => ({ ...all, [key]: { rows, total } }));
+      }
+      return page;
     } catch (error) {
       console.warn(`list sessions for ${workspaceId} failed: ${error instanceof Error ? error.message : String(error)}`);
+      return null;
     } finally {
-      pageLoads.delete(key);
+      inFlight.delete(requestKey);
     }
   })();
-  pageLoads.set(key, load);
+  inFlight.set(requestKey, load);
   return load;
 }
 
 /** Without the fleet layer: a workspace other than the open one reads its own catalogue when unfolded. */
-export function loadLocalWorkspace(workspaceId: string): Promise<void> {
+export function loadLocalWorkspace(workspaceId: string): Promise<SessionPage | null> {
   return loadWorkspaceSessions(localDeviceId() ?? "", workspaceId, SESSION_PAGE);
 }
 
@@ -193,6 +221,8 @@ function pagedRow(
   }
   return {
     sessionId: row.sessionId,
+    source: row.customMetadata?.importedFrom,
+    followsSource: row.customMetadata?.externalHistoryMode === "follow",
     title: row.sessionName || untitled,
     mark,
     ageMs: activityMs,
@@ -228,17 +258,27 @@ function withPage(
   status: ReturnType<typeof statusOfSession>,
   deviceId: string,
 ): DeviceTreeSession[] {
-  if (!page || page.rows.length <= preview.length) return preview;
+  if (!page) return preview;
   const listed = new Set(preview.map(row => row.sessionId));
-  return [
-    ...preview,
+  const metadata = new Map(page.rows.map(row => [row.sessionId, row.customMetadata]));
+  const decorated = preview.map(row => {
+    const source = metadata.get(row.sessionId);
+    return source ? { ...row, source: source.importedFrom, followsSource: source.externalHistoryMode === "follow" } : row;
+  });
+  return page.rows.length <= preview.length ? decorated : [
+    ...decorated,
     ...page.rows.filter(row => !listed.has(row.sessionId)).map(row => pagedRow(row, untitled, status, deviceId)),
   ];
 }
 
+export function projectWorkspaceSessionPage(page: SessionPage, deviceId: string): DeviceTreeSession[] {
+  const status = statusOfSession();
+  return (page.sessions ?? []).map(row => pagedRow(row, tr("allSessions.untitled"), status, deviceId));
+}
+
 function buildDeviceTree(): DeviceTreeNode[] {
   const untitled = tr("allSessions.untitled");
-  const pages = workspacePages();
+  const pages = currentCatalogue().pages();
   const status = statusOfSession();
   if (fleetActive()) {
     return fleetDevices()
@@ -432,8 +472,8 @@ export async function newSessionHere(
 }
 
 /** The session ⋯ target of a row. */
-export function sessionTarget(row: { sessionId: string; title: string }, deviceId: string, workspaceId: string): SessionActionTarget {
-  return { sessionId: row.sessionId, deviceId, workspaceId, title: row.title, archived: false };
+export function sessionTarget(row: Pick<DeviceTreeSession, "sessionId" | "title" | "followsSource">, deviceId: string, workspaceId: string): SessionActionTarget {
+  return { sessionId: row.sessionId, deviceId, workspaceId, title: row.title, archived: false, followsSource: row.followsSource };
 }
 
 /** The workspace ⋯ target of a row. */

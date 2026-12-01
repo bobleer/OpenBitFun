@@ -61,6 +61,8 @@ pub struct SubmitUserMessageRequest {
     #[serde(default)]
     pub turn_id: Option<String>,
     #[serde(default)]
+    pub continue_from_turn_id: Option<String>,
+    #[serde(default)]
     pub user_message_metadata: Option<serde_json::Value>,
     /// An explicit choice for this one message (`immediate` steers, `queue`
     /// waits); omitted, the stored `app.flow_chat.send_during_turn` applies.
@@ -79,6 +81,10 @@ pub struct SubmitUserMessageResponse {
     pub queue_item_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub steering_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub forked_session_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 impl From<UserMessageSubmitOutcome> for SubmitUserMessageResponse {
@@ -89,6 +95,8 @@ impl From<UserMessageSubmitOutcome> for SubmitUserMessageResponse {
                 turn_id,
                 queue_item_id: None,
                 steering_id: None,
+                forked_session_id: None,
+                error: None,
             },
             UserMessageSubmitOutcome::Steered {
                 turn_id,
@@ -99,12 +107,16 @@ impl From<UserMessageSubmitOutcome> for SubmitUserMessageResponse {
                 turn_id,
                 queue_item_id: None,
                 steering_id: Some(steering_id),
+                forked_session_id: None,
+                error: None,
             },
             UserMessageSubmitOutcome::Queued { turn_id, .. } => Self {
                 outcome: "queued",
                 queue_item_id: Some(turn_id.clone()),
                 turn_id,
                 steering_id: None,
+                forked_session_id: None,
+                error: None,
             },
         }
     }
@@ -133,7 +145,9 @@ pub async fn submit_user_message(
     }
     let workspace_id = trimmed(request.workspace_id);
     let workspace_path = trimmed(request.workspace_path);
-    if workspace_id.is_some() || workspace_path.is_some() {
+    if request.continue_from_turn_id.is_none()
+        && (workspace_id.is_some() || workspace_path.is_some())
+    {
         runtime
             .session_application()
             .ensure_session_loaded(
@@ -165,27 +179,51 @@ pub async fn submit_user_message(
             .map(|session| session.agent_type.clone())
             .unwrap_or_default(),
     };
+    let dialog_request = AgentDialogTurnRequest {
+        session_id,
+        message: request.text,
+        output_schema: None,
+        original_message: trimmed(request.display_text),
+        turn_id: trimmed(request.turn_id),
+        execution: AgentDialogTurnExecution::default(),
+        agent_type,
+        workspace_path,
+        workspace_id,
+        remote_connection_id: request.remote_connection_id,
+        remote_ssh_host: request.remote_ssh_host,
+        policy: DialogSubmissionPolicy::for_source(DialogTriggerSource::DesktopUi),
+        reply_route: None,
+        prepended_reminders: Vec::new(),
+        attachments,
+        metadata: desktop_user_message_metadata(request.user_message_metadata),
+    };
+    if let Some(source_turn) = request.continue_from_turn_id {
+        let (branch_id, outcome) = Box::pin(
+            runtime
+                .session_application()
+                .compatibility()
+                .submit_external_session_continuation(&source_turn, dialog_request),
+        )
+        .await?;
+        crate::fleet::refresh_local_now().await;
+        let mut response = match outcome {
+            Ok(outcome) => SubmitUserMessageResponse::from(outcome),
+            Err(error) => SubmitUserMessageResponse {
+                outcome: "failed",
+                turn_id: String::new(),
+                queue_item_id: None,
+                steering_id: None,
+                forked_session_id: None,
+                error: Some(error),
+            },
+        };
+        response.forked_session_id = Some(branch_id);
+        return Ok(response);
+    }
     let outcome = submit_user_message_with_runtime(
         runtime.agent_runtime(),
         scheduler.inner(),
-        AgentDialogTurnRequest {
-            session_id,
-            message: request.text,
-            output_schema: None,
-            original_message: trimmed(request.display_text),
-            turn_id: trimmed(request.turn_id),
-            execution: AgentDialogTurnExecution::default(),
-            agent_type,
-            workspace_path,
-            workspace_id,
-            remote_connection_id: request.remote_connection_id,
-            remote_ssh_host: request.remote_ssh_host,
-            policy: DialogSubmissionPolicy::for_source(DialogTriggerSource::DesktopUi),
-            reply_route: None,
-            prepended_reminders: Vec::new(),
-            attachments,
-            metadata: desktop_user_message_metadata(request.user_message_metadata),
-        },
+        dialog_request,
         request.send_during_turn,
     )
     .await

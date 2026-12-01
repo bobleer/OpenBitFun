@@ -110,6 +110,19 @@ export function stageComposerChange(target: ComposerDraftTarget, patch: Partial<
   return () => target.update(draft => draft === cleared ? before : draft);
 }
 
+/** Preserve a failed first submission in the branch when the UI opens it. */
+export function transferComposerDraft(
+  source: ComposerDraftTarget,
+  destination: ComposerDraftTarget,
+  draft: ComposerDraft,
+): void {
+  if (source.read() !== draft || source.connection !== destination.connection || !destination.isVisible()) return;
+  const next = destination.update(current =>
+    current.text || current.images.length || current.files.length || current.references.length ? current : draft,
+  );
+  if (next === draft) source.update(current => current === draft ? emptyDraft() : current);
+}
+
 export function forgetComposerDraft(sessionKey: string, connection = backendConnection()): void {
   const drafts = draftsFor(connection);
   const entry = drafts.get(sessionKey);

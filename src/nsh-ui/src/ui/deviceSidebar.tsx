@@ -11,8 +11,11 @@
 // which rows are folded and how many sessions a workspace shows. On a phone the
 // same tree is the session list scene, with touch-sized rows.
 
-import { effect, platform, signal, Text, untracked, View, type JSX, type Point, type ViewRef } from "nsh";
-import { fleetActive } from "../bridge";
+import { cleanup, effect, platform, signal, Text, untracked, View, type JSX, type Point, type ViewRef } from "nsh";
+import { backendConnection, fleetActive } from "../bridge";
+import type { SessionPage } from "../api";
+import { EXTERNAL_SESSION_NAMES, externalSessionPreferencesChanged } from "../externalSessionHistory";
+import { isRemoteWorkspace } from "../shared/workspaceUtils";
 import { tr } from "../i18n";
 import {
   activeSessionDevice,
@@ -23,6 +26,7 @@ import {
   forgetRecentWorkspace,
   openRecentWorkspace,
   recentWorkspaces,
+  refreshSessionsSilently,
   revealedDevice,
   selectWorkspace,
   secondarySessionDevice,
@@ -37,6 +41,7 @@ import {
   loadWorkspaceSessions,
   newSessionHere,
   openSessionRow,
+  projectWorkspaceSessionPage,
   remoteWorkspaceHost,
   sessionTarget,
   workspaceTarget,
@@ -49,7 +54,7 @@ import { StateMark, deviceException, deviceGlyphIcon, stateColor, type MarkState
 import { Icon, type IconName } from "./icons";
 import { MOTION_DURATION, paintTransition, rotatingChevronStyle } from "./motion";
 import { ContextMenuOverlay, DropdownMenu, pushToast, type DropdownMenuItem } from "./overlays";
-import { IconButton, focusRingStyle } from "./primitives";
+import { Button, IconButton, focusRingStyle } from "./primitives";
 import { sessionMenuItems } from "./sessionActions";
 import { defaultWorkspaceIcon, workspaceGlyphIcon, workspaceMenuItems } from "./workspaceActions";
 
@@ -255,25 +260,24 @@ function RowMenuButton(props: {
   items: () => ReadonlyArray<DropdownMenuItem>;
   accessibilityLabel: string;
   tooltip: string;
-  onOpenChange: (open: boolean) => void;
+  label?: string;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const open = signal(false);
   const anchor = signal<ViewRef | null>(null);
   const setOpen = (next: boolean) => {
     open.set(next);
-    props.onOpenChange(next);
+    props.onOpenChange?.(next);
   };
   return (
     <View ref={el => anchor.set(el)} style={{ flexShrink: 0 }}>
-      <IconButton
-        icon="more"
-        size="xs"
-        surface="chrome"
-        active={open()}
-        tooltip={props.tooltip}
-        accessibilityLabel={props.accessibilityLabel}
-        onPress={() => setOpen(!open())}
-      />
+      <If when={props.label} else={
+        <IconButton icon="more" size="xs" surface="chrome" active={open()}
+          tooltip={props.tooltip} accessibilityLabel={props.accessibilityLabel} onPress={() => setOpen(!open())} />
+      }>
+        {label => <Button label={label()} size="xs" variant="ghost" surface="chrome" trailingIcon="chevron-down"
+          tooltip={props.tooltip} accessibilityLabel={props.accessibilityLabel} onPress={() => setOpen(!open())} />}
+      </If>
       <If when={open()}>
         <DropdownMenu
           open={true}
@@ -362,6 +366,10 @@ function SessionRow(props: { node: DeviceTreeNode; workspaceId: string; row: Tre
       }
     >
       <RowLabel text={props.row.title} weight={props.row.mark === "done" ? "600" : "400"} />
+      <If when={props.row.source && EXTERNAL_SESSION_NAMES[props.row.source]}>
+        {name => <Text style={{ ...textStyle("micro", { color: palette().chromeTextMuted }),
+          maxWidth: "32%", numberOfLines: 1, textOverflow: "ellipsis" }}>{name()}</Text>}
+      </If>
     </TreeRow>
   );
 }
@@ -372,20 +380,79 @@ function WorkspaceBranch(props: { node: DeviceTreeNode; workspace: TreeWorkspace
   const key = () => workspaceKey(props.node.deviceId, props.workspace.workspaceId);
   const open = () => workspaceExpanded(props.node.deviceId, props.workspace.workspaceId);
   const visibleLimit = () => workspaceVisibleCount()[key()] ?? SESSION_PREVIEW;
-  const rows = () => props.workspace.sessions.slice(0, visibleLimit());
-  const hasMoreLoaded = () => props.workspace.sessions.length > visibleLimit();
-  const unlisted = () => Math.max(0, props.workspace.total - props.workspace.sessions.length);
+  const filtered = signal<{ source: string; page: SessionPage } | null>(null);
+  const sources = signal<string[] | null>(null);
+  const discovery = signal<"idle" | "loading" | "warning" | "failed" | "unsupported">("idle");
+  let request = 0;
+  cleanup(() => { request += 1; });
+  const remote = () => isRemoteWorkspace({
+    id: props.workspace.workspaceId, name: props.workspace.name, rootPath: props.workspace.rootPath,
+    workspaceKind: props.workspace.kind, sshHost: props.workspace.sshHost, connectionId: props.workspace.connectionId,
+  });
+  const selectedSource = () => filtered()?.source;
+  const catalogRows = () => {
+    const page = filtered()?.page;
+    return page ? projectWorkspaceSessionPage(page, props.node.deviceId) : props.workspace.sessions;
+  };
+  const rows = () => catalogRows().slice(0, visibleLimit());
+  const hasMoreLoaded = () => catalogRows().length > visibleLimit();
+  const unlisted = () => Math.max(0,
+    (filtered()?.page.totalTopLevelCount ?? props.workspace.total) - catalogRows().length);
+  async function readCatalog(
+    refresh: boolean,
+    source = selectedSource(),
+    count = Math.max(SESSION_PAGE, visibleLimit()),
+    revealing = false,
+  ): Promise<boolean> {
+    if (remote()) return false;
+    const ticket = ++request;
+    const connection = backendConnection();
+    const deviceId = props.node.deviceId;
+    const workspaceId = props.workspace.workspaceId;
+    const isCurrent = () => request === ticket && backendConnection() === connection && key() === workspaceKey(deviceId, workspaceId);
+    if (source || (refresh && sources()?.length)) discovery.set("loading");
+    let page = await loadWorkspaceSessions(deviceId, workspaceId, count, { source, refreshExternalDiscovery: refresh });
+    if (!isCurrent()) return false;
+    if (!refresh && (page?.discoveryPending || (revealing && page?.discoverySources?.length))) {
+      sources.set(page.discoverySources ?? sources());
+      discovery.set("loading");
+      refresh = true;
+      page = await loadWorkspaceSessions(deviceId, workspaceId, count, { source, refreshExternalDiscovery: true });
+      if (!isCurrent()) return false;
+    }
+    if (!page || (refresh && page.discoveryPending)) {
+      discovery.set("failed");
+      return false;
+    }
+    if ((refresh && !page.discoveryRefreshed) || (source && page.catalogQuery?.source !== source)) {
+      discovery.set("unsupported");
+      return false;
+    }
+    if (page.discoverySources) sources.set(page.discoverySources);
+    if (source && source !== "openbitfun" && !page.discoverySources?.includes(source)) {
+      return readCatalog(false, "", count);
+    }
+    filtered.set(source ? { source, page } : null);
+    discovery.set(page.discoveryWarnings?.length || page.discoveryDiagnostics?.length ? "warning" : "idle");
+    if (refresh && !fleetActive() && current()) void refreshSessionsSilently();
+    return true;
+  }
   const hasMore = () => hasMoreLoaded() || unlisted() > 0;
-  const canShowLess = () => !hasMore() && visibleLimit() > SESSION_PREVIEW && props.workspace.sessions.length > SESSION_PREVIEW;
+  const canShowLess = () => !hasMore() && visibleLimit() > SESSION_PREVIEW && catalogRows().length > SESSION_PREVIEW;
   const loadingMore = signal(false);
   /** Shows the next sessions: those already read first, then the next page from the device that owns the workspace. */
   const showMore = async () => {
     const k = key();
     const next = visibleLimit() + SESSION_MORE_STEP;
-    if (next > props.workspace.sessions.length && unlisted() > 0) {
+    if (next > catalogRows().length && unlisted() > 0) {
       loadingMore.set(true);
       try {
-        await loadWorkspaceSessions(props.node.deviceId, props.workspace.workspaceId, Math.max(next, props.workspace.sessions.length + SESSION_PAGE));
+        const count = Math.max(next, catalogRows().length + SESSION_PAGE);
+        if (selectedSource()) {
+          if (!await readCatalog(false, selectedSource(), count)) return;
+        } else {
+          await loadWorkspaceSessions(props.node.deviceId, props.workspace.workspaceId, count);
+        }
       } finally {
         loadingMore.set(false);
       }
@@ -411,6 +478,32 @@ function WorkspaceBranch(props: { node: DeviceTreeNode; workspace: TreeWorkspace
   // Sessions and quiet rows share the workspace's indent so their 16 px leading
   // slot sits directly under the workspace icon (for any active StateMark) and
   // their labels align vertically with the workspace title without a 24 px gap.
+  // Probe the selected workspace once. Other rows scan when explicitly
+  // revealed. Source settings invalidate only the affected device's views.
+  let observed = false;
+  let observedConnection: ReturnType<typeof backendConnection> | undefined;
+  let observedRevision = untracked(externalSessionPreferencesChanged)?.revision ?? 0;
+  effect(() => {
+    const connection = backendConnection();
+    if (observedConnection !== connection) {
+      if (observedConnection) {
+        request += 1;
+        sources.set(null);
+        filtered.set(null);
+        discovery.set("idle");
+      }
+      observedConnection = connection;
+      observed = false;
+    }
+    if (!open() || remote() || !workspacesLoaded()) return;
+    const change = externalSessionPreferencesChanged();
+    const changed = change && change.revision !== observedRevision && (!fleetActive() || change.deviceId === props.node.deviceId);
+    if (changed) observedRevision = change.revision;
+    if (changed || (current() && !observed)) {
+      observed = true;
+      untracked(() => void readCatalog(Boolean(changed)));
+    }
+  });
   const childIndent = () => props.indent;
   const host = () => remoteWorkspaceHost(props.workspace);
   return (
@@ -426,6 +519,14 @@ function WorkspaceBranch(props: { node: DeviceTreeNode; workspace: TreeWorkspace
         onPress={() => {
           const unfolding = !open();
           toggleWorkspace(props.node.deviceId, props.workspace.workspaceId);
+          if (unfolding && !remote()) {
+            observed = true;
+            void readCatalog(Boolean(sources()?.length), selectedSource(), SESSION_PAGE, true);
+          }
+          if (!unfolding) {
+            request += 1;
+            discovery.set("idle");
+          }
           // With no conversation open, unfolding a workspace makes it the place
           // the tools, the Library and a new session use; an open conversation
           // keeps its own workspace (peeking at another one never closes it).
@@ -501,6 +602,38 @@ function WorkspaceBranch(props: { node: DeviceTreeNode; workspace: TreeWorkspace
           )}
         </If>
       </TreeRow>
+      <If when={open() && !remote() && Boolean(sources()?.length || selectedSource())}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs,
+          paddingLeft: childIndent() + space.xl, paddingRight: space.sm }}>
+          <RowMenuButton
+            label={selectedSource() === "openbitfun" ? "OpenBitFun" :
+              EXTERNAL_SESSION_NAMES[selectedSource() ?? ""] ?? tr("sessions.externalSourceAll")}
+            accessibilityLabel={`sidebar-source-filter-${props.workspace.workspaceId}`}
+            tooltip={tr("sessions.externalSourceFilter")}
+            items={() => ["", "openbitfun", ...(sources() ?? [])].map(id => ({
+              id: id || "all",
+              accessibilityLabel: ["sidebar-source-option", props.workspace.workspaceId, id || "all"].join("-"),
+              label: !id ? tr("sessions.externalSourceAll") : (EXTERNAL_SESSION_NAMES[id] ?? (id === "openbitfun" ? "OpenBitFun" : id)),
+              active: (selectedSource() ?? "") === id,
+              onSelect: () => {
+                resetWorkspaceVisibleCount(key());
+                void readCatalog(false, id, SESSION_PAGE);
+              },
+            }))}
+          />
+        </View>
+      </If>
+      <If when={open() && !remote() && discovery() !== "idle"}>
+        <QuietRow indent={childIndent()} accessibilityLabel={`sidebar-source-refresh-${props.workspace.workspaceId}`}
+          label={tr(discovery() === "failed" ? "sessions.externalDiscoveryRetry" :
+            discovery() === "unsupported" ? "sessions.externalHistoryUpdateHost" :
+            discovery() === "warning" ? "sessions.externalDiscoveryPartial" : "sessions.externalDiscoveryLoading")}
+          onPress={() => { if (discovery() !== "loading") void readCatalog(true); }} />
+      </If>
+      <If when={open() && Boolean(selectedSource()) && !rows().length && discovery() === "idle"}>
+        <Text style={{ ...textStyle("caption", { color: palette().chromeTextMuted }),
+          paddingLeft: childIndent() + space.xl }}>{tr("sessions.externalDiscoveryEmpty")}</Text>
+      </If>
       <If when={open() && (rows().length > 0 || hasMore() || canShowLess())}>
         <View style={{ gap: layout.navItemGap }}>
           <Each of={rows()} key={row => row.sessionId}>

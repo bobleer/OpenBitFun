@@ -922,7 +922,12 @@ pub(crate) async fn submit_user_message(
     let workspace_path = optional_string(request, "workspacePath");
     let remote_connection_id = optional_string(request, "remoteConnectionId");
     let remote_ssh_host = optional_string(request, "remoteSshHost");
-    if workspace_id.is_some() || workspace_path.is_some() {
+    let continue_from_turn_id = request
+        .get("continueFromTurnId")
+        .filter(|value| !value.is_null())
+        .map(|value| value.as_str().ok_or("Invalid external history turn ID"))
+        .transpose()?;
+    if continue_from_turn_id.is_none() && (workspace_id.is_some() || workspace_path.is_some()) {
         super::session::ensure_coordinator_session(state, args).await?;
     }
 
@@ -950,33 +955,55 @@ pub(crate) async fn submit_user_message(
         .map_err(|error| format!("Invalid sendDuringTurn: {error}"))?;
     let metadata = peer_dialog_metadata(request)?;
 
-    let outcome = submit_user_message_with_runtime(
-        &state.agent_runtime,
-        state.compatibility.dialog_scheduler(),
-        AgentDialogTurnRequest {
-            session_id,
-            message: text,
-            output_schema: None,
-            original_message: display_text,
-            turn_id,
-            execution: AgentDialogTurnExecution::default(),
-            agent_type,
-            workspace_path,
-            workspace_id,
-            remote_connection_id,
-            remote_ssh_host,
-            policy: DialogSubmissionPolicy::for_source(DialogTriggerSource::DesktopUi),
-            reply_route: None,
-            prepended_reminders: Vec::new(),
-            attachments,
-            metadata,
-        },
-        send_during_turn,
-    )
-    .await
-    .map_err(|error| format!("Failed to submit message: {}", error.message))?;
-
-    Ok(match outcome {
+    let dialog_request = AgentDialogTurnRequest {
+        session_id,
+        message: text,
+        output_schema: None,
+        original_message: display_text,
+        turn_id,
+        execution: AgentDialogTurnExecution::default(),
+        agent_type,
+        workspace_path,
+        workspace_id,
+        remote_connection_id,
+        remote_ssh_host,
+        policy: DialogSubmissionPolicy::for_source(DialogTriggerSource::DesktopUi),
+        reply_route: None,
+        prepended_reminders: Vec::new(),
+        attachments,
+        metadata,
+    };
+    let (forked_session_id, outcome) = if let Some(source_turn) = continue_from_turn_id {
+        let (branch_id, outcome) = Box::pin(
+            state
+                .compatibility
+                .submit_external_session_continuation(source_turn, dialog_request),
+        )
+        .await?;
+        crate::fleet_host::refresh_local_now().await;
+        match outcome {
+            Ok(outcome) => (Some(branch_id), outcome),
+            Err(error) => {
+                return Ok(json!({
+                    "outcome": "failed",
+                    "turnId": "",
+                    "forkedSessionId": branch_id,
+                    "error": error,
+                }))
+            }
+        }
+    } else {
+        let outcome = submit_user_message_with_runtime(
+            &state.agent_runtime,
+            state.compatibility.dialog_scheduler(),
+            dialog_request,
+            send_during_turn,
+        )
+        .await
+        .map_err(|error| format!("Failed to submit message: {}", error.message))?;
+        (None, outcome)
+    };
+    let mut response = match outcome {
         UserMessageSubmitOutcome::Started { turn_id, .. } => json!({
             "outcome": "started",
             "turnId": turn_id,
@@ -995,7 +1022,11 @@ pub(crate) async fn submit_user_message(
             "turnId": turn_id,
             "queueItemId": turn_id,
         }),
-    })
+    };
+    if let Some(branch_id) = forked_session_id {
+        response["forkedSessionId"] = json!(branch_id);
+    }
+    Ok(response)
 }
 
 pub(crate) async fn steer_dialog_turn(

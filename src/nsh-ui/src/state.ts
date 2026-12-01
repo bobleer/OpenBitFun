@@ -1,3 +1,5 @@
+import { externalSubmissionId, notifyExternalSessionPreferencesChanged, primaryExternalHistory } from "./externalSessionHistory";
+import { transferComposerDraft } from "./composerDraftStore";
 // Application state. NSH components run once, so the store is plain signals and
 // the loaders below; a change re-runs only the bindings that read that signal.
 
@@ -607,7 +609,9 @@ export function deviceOfSession(sessionId: string | null | undefined): string {
 }
 
 function setActiveSession(sessionId: string | null, deviceId?: string): void {
-  activeSessionDevice.set(sessionId ? (deviceId ?? deviceOfSession(sessionId)) : "");
+  const device = sessionId ? (deviceId ?? deviceOfSession(sessionId)) : "";
+  if (sessionId !== activeSessionId() || device !== activeSessionDevice()) primaryExternalHistory.clear();
+  activeSessionDevice.set(device);
   activeSessionId.set(sessionId);
 }
 
@@ -1305,7 +1309,7 @@ export function selectSession(
     device,
     resolvedWs,
   );
-  void loadTurns(sessionId, { silent: true });
+  void loadTurns(sessionId, { silent: true, refreshExternalHistory: true });
   // A question asked before this surface looked at the session has no event left
   // to replay, so the host's mailbox is read on every open.
   void loadQuestionMailbox(sessionId);
@@ -1548,7 +1552,7 @@ let turnsLoadSeq = 0;
  */
 export async function loadTurns(
   sessionId: string,
-  options?: { silent?: boolean; onCommit?: (loaded: TranscriptTurnView[]) => void },
+  options?: { silent?: boolean; refreshExternalHistory?: boolean; onCommit?: (loaded: TranscriptTurnView[]) => void },
 ): Promise<TranscriptTurnView[] | null> {
   const workspaceId = activeWorkspaceId();
   if (!workspaceId) return null;
@@ -1558,7 +1562,7 @@ export async function loadTurns(
   await runStep(
     async () => {
       const held = sessionTurns();
-      const useCursor =
+      const useCursor = !options?.refreshExternalHistory &&
         Boolean(transcriptCursor && transcriptCursor.sessionKey === key) &&
         activeSessionKey() === key &&
         held.length > 0;
@@ -1568,12 +1572,16 @@ export async function loadTurns(
         : INITIAL_FAST_TURN_COUNT;
       let view: SessionTranscriptView | null = null;
       try {
-        view = await getSessionTranscriptView(sessionId, workspaceId, limit, cursor);
+        const device = activeSessionDevice();
+        const route = fleetActive() && device ? { target: device } : undefined;
+        view = await getSessionTranscriptView(sessionId, workspaceId, limit, cursor, undefined, {
+          ...route, refreshExternalHistory: options?.refreshExternalHistory,
+        });
         if (seq !== turnsLoadSeq || activeSessionKey() !== key) return;
         if (view.mode === "after" && !held.some(turn => turn.turnIndex === view!.keptThroughIndex)) {
           // The turns this surface holds are not the ones the cursor named.
           const fallbackLimit = Math.min(Math.max(held.length, INITIAL_FAST_TURN_COUNT), 30);
-          view = await getSessionTranscriptView(sessionId, workspaceId, fallbackLimit);
+          view = await getSessionTranscriptView(sessionId, workspaceId, fallbackLimit, undefined, undefined, route);
         }
       } catch (error) {
         if (seq !== turnsLoadSeq || activeSessionKey() !== key) return;
@@ -1606,6 +1614,7 @@ export async function loadTurns(
       reconcilePlanBuildTurns(key, view.turns);
       transcriptCursor = view.cursor ? { sessionKey: key, cursor: view.cursor } : null;
       batch(() => {
+        primaryExternalHistory.update(key, view!.externalHistory);
         transcriptNotice.set("");
         turnsLoading.set(false);
         if (view!.mode === "full") {
@@ -1856,7 +1865,15 @@ export async function sendTurn(
     sendNotice.set(tr("chat.externalSlash.freshContext"));
     return null;
   }
-  const clientTurnId = !running && !external?.execution ? (options?.turnId || createClientTurnId()) : options?.turnId;
+  const history = primaryExternalHistory.history();
+  const source = history?.kind === "source" ? history : null;
+  if (source && (!source.viewedTurnId || external)) {
+    turnError.set(tr("sessions.externalHistoryOpenBeforeSend"));
+    return null;
+  }
+  if (source && primaryExternalHistory.creating() === origin) return null;
+  const continueFromTurnId = source?.viewedTurnId;
+  const clientTurnId = continueFromTurnId ? externalSubmissionId(draft, continueFromTurnId, createClientTurnId) : !running && !external?.execution ? (options?.turnId || createClientTurnId()) : options?.turnId;
   const pendingRefDraft = message.userMessageMetadata && references.length
     ? { text: displayBody, references }
     : undefined;
@@ -1873,7 +1890,8 @@ export async function sendTurn(
       ...(!usesExplicitFiles && draft.files.length ? { files: [] } : {}),
     });
     if (!usesExplicitAttachments) attachmentNotice.set("");
-    if (!running) {
+    if (source) primaryExternalHistory.creating.set(origin);
+    if (!running && !source) {
       // Optimistic: the pending bubble (with its images & pre-minted turnId) stays
       // seamlessly across TTFT, `dialog-turn-started`, and settlement with zero key change,
       // and never wipes an earlier settling turn that has not committed from disk yet.
@@ -1898,7 +1916,8 @@ export async function sendTurn(
       }
       const result = await submitUserMessage({
         sessionId,
-        ...(workspaceId ? { workspaceId } : {}),
+        ...((workspaceId || (source && fallbackWorkspaceId)) ? { workspaceId: workspaceId ?? fallbackWorkspaceId } : {}),
+        ...(continueFromTurnId ? { continueFromTurnId } : {}),
         text: message.text,
         ...(clientTurnId ? { turnId: clientTurnId } : {}),
         ...(external || message.userMessageMetadata ? { displayText: message.displayText } : {}),
@@ -1908,6 +1927,20 @@ export async function sendTurn(
         // The host materializes session transcripts at the start of a turn.
         ...(references.length ? { sendDuringTurn: "queue" } : sendDuringTurn ? { sendDuringTurn } : {}),
       }, route);
+      if (source) {
+        if (!result.forkedSessionId) throw new Error(tr("sessions.externalHistoryUpdateHost"));
+        if (result.outcome === "failed") restoreDraft();
+        else outcome = result.outcome;
+        if (target.isVisible()) {
+          selectSession(result.forkedSessionId, device, workspaceId ?? fallbackWorkspaceId);
+          void refreshSessionsSilently();
+          if (result.outcome === "failed") {
+            transferComposerDraft(target, primaryComposerDraft.capture(), draft);
+            turnError.set(result.error || tr("sessions.externalHistorySendFailed"));
+          }
+        }
+        return;
+      }
       outcome = result.outcome;
       if (!target.isVisible()) return;
       if (result.outcome === "started") {
@@ -1937,6 +1970,8 @@ export async function sendTurn(
       if (target.isVisible()) {
         turnError.set(error instanceof Error ? error.message : String(error));
       }
+    } finally {
+      if (source && primaryExternalHistory.creating() === origin) primaryExternalHistory.creating.set(null);
     }
   });
   return outcome;
@@ -2154,8 +2189,11 @@ export async function deleteSessionRow(sessionId: string): Promise<void> {
   const device = activeWorkspaceKey()?.deviceId ?? "";
   const key = sessionKey(sessionId, device);
   const connection = backendConnection();
+  const followsSource = (activeSessionKey() === key && primaryExternalHistory.history()?.kind === "source") ||
+    sessionSummaryOnDevice(sessionId, device)?.customMetadata?.externalHistoryMode === "follow";
   await runStep(async () => {
     await deletePersistedSession(sessionId, workspaceId);
+    if (followsSource) notifyExternalSessionPreferencesChanged(device);
     forgetComposerDraft(key, connection);
     sessions.update(current => current.filter(item => item.sessionId !== sessionId));
     // The header counts the whole catalog, so a deleted row lowers it here rather

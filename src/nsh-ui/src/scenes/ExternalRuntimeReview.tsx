@@ -13,6 +13,7 @@ import { skillsCatalogContextKey } from "../skillsCatalogStore";
 import { space } from "../theme";
 import { ModalDialog } from "../ui/overlays";
 import { Badge, Button, ConfigRow, ConfigSection, InlineBanner } from "../ui/primitives";
+import { matchesExternalResource } from "./ExternalResourceOverview";
 
 const kindLabels: Record<RuntimeKind, MessageKey> = {
   command: "settings.externalImports.runtimeReview.command",
@@ -87,7 +88,7 @@ type Review =
   | { kind: "approval"; snapshot: ExternalSourceControlState; item: RuntimeApproval }
   | { kind: "conflict"; snapshot: ExternalSourceControlState; item: RuntimeConflict };
 
-export function ExternalRuntimeReviewSections(props: { ecosystemId: string }) {
+export function ExternalRuntimeReviewSections(props: { ecosystemId: string; kind: RuntimeKind; query: string }) {
   const selectedReview = signal<Review | null>(null);
   const selectedCandidate = signal("");
   effect(() => {
@@ -96,9 +97,12 @@ export function ExternalRuntimeReviewSections(props: { ecosystemId: string }) {
     untracked(() => { selectedReview.set(null); selectedCandidate.set(""); });
   });
   const catalog = () => externalSourceControl()?.runtimeReviews;
-  const belongs = (ids: string[]) => ids.length === 0 || ids.includes(props.ecosystemId);
-  const approvals = computed(() => (catalog()?.approvals ?? []).filter(item => belongs(item.ecosystemIds)));
-  const conflicts = computed(() => (catalog()?.conflicts ?? []).filter(item => belongs(item.ecosystemIds)));
+  const belongs = (item: RuntimeApproval | RuntimeConflict) => item.kind === props.kind &&
+    (item.ecosystemIds.length === 0 || item.ecosystemIds.includes(props.ecosystemId));
+  const approvals = computed(() => (catalog()?.approvals ?? []).filter(item => belongs(item) &&
+    matchesExternalResource(props.query, item.name, ...item.details.flatMap(row => row.values))));
+  const conflicts = computed(() => (catalog()?.conflicts ?? []).filter(item => belongs(item) &&
+    matchesExternalResource(props.query, item.name, ...item.candidates.map(candidate => candidate.name))));
   const locked = () => externalLoadState() !== "ready" || externalDiscoverySaving() || Boolean(externalSourceControlBusy());
   const busy = () => Boolean(externalSourceControlBusy());
   const stale = () => Boolean(selectedReview() && selectedReview()?.snapshot !== externalSourceControl());
@@ -153,7 +157,7 @@ export function ExternalRuntimeReviewSections(props: { ecosystemId: string }) {
 
   return <>
     <If when={approvals().length > 0}>
-      <ConfigSection title={tr("settings.externalImports.runtimeReview.approvals")} flush>
+      <ConfigSection title={tr("settings.externalImports.runtimeReview.approvals")} inline>
         <Each of={approvals()} key={item => `${item.kind}:${item.id}`}>
           {(item, index) => <ConfigRow label={item().name} description={tr(kindLabels[item().kind])} wrap topDivider={index() > 0} divider={false}>
             <Button label={tr("settings.externalImports.runtimeReview.review")} size="sm" variant="secondary"
@@ -164,7 +168,7 @@ export function ExternalRuntimeReviewSections(props: { ecosystemId: string }) {
       </ConfigSection>
     </If>
     <If when={conflicts().length > 0}>
-      <ConfigSection title={tr("settings.externalImports.runtimeReview.conflicts")} flush>
+      <ConfigSection title={tr("settings.externalImports.runtimeReview.conflicts")} inline>
         <Each of={conflicts()} key={item => `${item.kind}:${item.key}`}>
           {(item, index) => <ConfigRow label={item().name}
             description={`${tr(kindLabels[item().kind])} · ${conflictText(item())}`} wrap topDivider={index() > 0} divider={false}>

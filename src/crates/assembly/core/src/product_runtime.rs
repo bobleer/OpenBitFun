@@ -1813,10 +1813,20 @@ impl CoreAgentRuntimeCompatibility {
             )
             .await
         };
+        #[cfg(feature = "external-sources")]
+        let enabled_sources = warnings.enabled_sources.as_deref();
+        #[cfg(not(feature = "external-sources"))]
+        let enabled_sources = None;
         #[allow(unused_mut)]
         let mut page = self
             .persistence
-            .list_session_metadata_page_with_query(workspace_path, cursor, limit, query)
+            .list_session_catalog_with_source_visibility(
+                workspace_path,
+                cursor,
+                limit,
+                query,
+                enabled_sources,
+            )
             .await?;
         #[cfg(feature = "external-sources")]
         {
@@ -1824,6 +1834,7 @@ impl CoreAgentRuntimeCompatibility {
             page.discovery_diagnostics.extend(warnings.diagnostics);
             page.discovery_pending = warnings.pending;
             page.discovery_refreshed = refresh_external_discovery;
+            page.discovery_sources = warnings.enabled_sources;
         }
         Ok(page)
     }
@@ -2602,6 +2613,148 @@ impl CoreAgentRuntimeCompatibility {
             limit,
         )
         .await
+    }
+
+    /// Refresh a followed history on explicit open. Native histories and
+    /// backward pages never perform source IO for this intent.
+    pub async fn refresh_external_session_history(
+        &self,
+        storage_path: &Path,
+        session_id: &str,
+    ) -> OpenBitFunResult<()> {
+        validate_persisted_session_id(session_id)?;
+        #[cfg(feature = "external-sources")]
+        {
+            self.coordinator
+                .get_session_manager()
+                .validate_session_storage_path_binding(session_id, storage_path)?;
+            Box::pin(
+                self.persistence
+                    .refresh_external_history_view(storage_path, session_id),
+            )
+            .await?;
+        }
+        #[cfg(not(feature = "external-sources"))]
+        let _ = storage_path;
+        Ok(())
+    }
+
+    /// The owning runtime branches from the version represented by the
+    /// viewed turn, even when the source has changed since the UI opened it.
+    async fn prepare_external_session_continuation(
+        &self,
+        workspace_id: &str,
+        source_session_id: &str,
+        source_turn_id: &str,
+        submission_id: &str,
+    ) -> Result<crate::agentic::persistence::SessionBranchResult, String> {
+        #[cfg(not(feature = "external-sources"))]
+        {
+            let _ = (
+                workspace_id,
+                source_session_id,
+                source_turn_id,
+                submission_id,
+            );
+            Err("This host does not support continuing external session history".into())
+        }
+        #[cfg(feature = "external-sources")]
+        {
+            validate_persisted_session_id(source_session_id).map_err(|error| error.to_string())?;
+            if submission_id.is_empty() || submission_id.len() > 128 || source_turn_id.is_empty() {
+                return Err(
+                    "Continuing external history requires a viewed turn and a submission ID".into(),
+                );
+            }
+            let storage =
+                CoreSessionStorePort::with_path_manager(self.persistence.path_manager().clone())
+                    .resolve_workspace_storage(workspace_id)
+                    .await
+                    .map_err(|error| error.to_string())?;
+            let path = &storage.effective_storage_path;
+            self.coordinator
+                .get_session_manager()
+                .validate_session_storage_path_binding(source_session_id, path)
+                .map_err(|error| error.to_string())?;
+            let source = self
+                .persistence
+                .external_history_branch_source(path, source_session_id, Some(source_turn_id))
+                .await
+                .map_err(|error| error.to_string())?
+                .ok_or_else(|| "This session no longer follows an external source".to_string())?;
+            let binding = fork_workspace_binding(&source.session, workspace_id)
+                .await
+                .map_err(|error| error.to_string())?;
+            if binding.is_remote() {
+                return Err(
+                    "Following external session history of a remote workspace is unsupported"
+                        .into(),
+                );
+            }
+            self.coordinator
+                .ensure_workspace_runtime_ownership(binding.root_path(), None, None)
+                .map_err(|error| error.to_string())?;
+            let result = self
+                .persistence
+                .branch_external_continuation(
+                    path,
+                    &SessionBranchRequest {
+                        source_session_id: source_session_id.to_owned(),
+                        source_turn_id: source_turn_id.to_owned(),
+                        boundary: SessionBranchBoundary::ThroughTurn,
+                    },
+                    source,
+                    submission_id,
+                )
+                .await
+                .map_err(|error| error.to_string())?;
+            // External histories never run the source runtime and have no
+            // background subagent coordination to inherit.
+            Ok(result)
+        }
+    }
+
+    pub async fn submit_external_session_continuation(
+        &self,
+        source_turn_id: &str,
+        mut request: openbitfun_runtime_ports::AgentDialogTurnRequest,
+    ) -> Result<
+        (
+            String,
+            Result<crate::agentic::coordination::UserMessageSubmitOutcome, String>,
+        ),
+        String,
+    > {
+        let workspace_id = request
+            .workspace_id
+            .as_deref()
+            .ok_or("Continuing external history requires its owning workspace ID")?;
+        let submission_id = request
+            .turn_id
+            .as_deref()
+            .ok_or("A submission ID is required")?;
+        if request.message.trim().is_empty() && request.attachments.is_empty() {
+            return Err("A message or an attachment is required".into());
+        }
+        let branch = Box::pin(self.prepare_external_session_continuation(
+            workspace_id,
+            &request.session_id,
+            source_turn_id,
+            submission_id,
+        ))
+        .await?;
+        request.session_id = branch.session_id.clone();
+        request.agent_type = branch.agent_type;
+        // The persisted branch and its workspace ID own the turn's routing.
+        request.workspace_path = None;
+        request.remote_connection_id = None;
+        request.remote_ssh_host = None;
+        let result = self
+            .dialog_scheduler()
+            .submit_external_continuation_message(request)
+            .await
+            .map_err(|error| error.message);
+        Ok((branch.session_id, result))
     }
 
     pub async fn load_persisted_session_turns_page(

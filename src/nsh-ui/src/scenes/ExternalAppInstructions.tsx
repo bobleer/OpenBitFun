@@ -1,12 +1,13 @@
-import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, signal, Text, untracked, View, type JSX } from "nsh";
 import { invokeCommand } from "../bridge";
 import { isCommandMissing, workspaceFields } from "../externalImportStore";
 import { tr } from "../i18n";
 import { skillsCatalogContextKey } from "../skillsCatalogStore";
 import { activeWorkspace } from "../state";
 import { space, textStyle } from "../theme";
-import { ModalDialog } from "../ui/overlays";
 import { Badge, Button, ConfigRow, ConfigSection, InlineBanner } from "../ui/primitives";
+import { matchesExternalResource, type ExternalResourceStatus } from "./ExternalResourceOverview";
+import { ExternalResourceDetails, ExternalResourceTable, ExternalResourceTableRow } from "./ExternalResourceTable";
 
 interface InstructionSource {
   ecosystemId: string;
@@ -52,7 +53,15 @@ function applicationLabel(source: InstructionSource): string {
   return tr(source.pathPatterns.length > 0 ? "settings.externalImports.instructions.conditional" : "settings.externalImports.instructions.startup");
 }
 
-export function ExternalAppInstructions(props: { ecosystemId: string; refreshVersion: number }) {
+export function ExternalAppInstructions(props: {
+  ecosystemId: string;
+  appName: string;
+  refreshVersion: number;
+  visible: boolean;
+  query: string;
+  renderCatalog: (content: JSX.Element) => JSX.Element;
+  onSummaryChange: (id: string, status: ExternalResourceStatus) => void;
+}) {
   const result = signal<{ scope: string; state: CatalogState } | null>(null);
   const detail = signal<InstructionSource | null>(null);
   const state = () => {
@@ -85,54 +94,64 @@ export function ExternalAppInstructions(props: { ecosystemId: string; refreshVer
   effect(() => {
     skillsCatalogContextKey();
     void props.ecosystemId;
+    void props.visible;
     detail.set(null);
   });
   cleanup(() => { loadTicket += 1; });
 
   const belongsToApp = (id: string) => id === "shared" || id === props.ecosystemId;
+  const sourceLabel = (source: InstructionSource) => source.ecosystemId === "shared"
+    ? tr("settings.externalImports.instructions.shared") : props.appName;
   const catalog = () => { const value = state(); return value?.kind === "ready" ? value.catalog : null; };
   const rows = computed(() => catalog()?.entries.filter(entry => belongsToApp(entry.ecosystemId)) ?? []);
+  const visibleRows = computed(() => rows().filter(row => matchesExternalResource(props.query, row.name, row.path,
+    sourceLabel(row), scopeLabel(row), applicationLabel(row))));
   const partial = () => catalog()?.failedEcosystems.some(belongsToApp) ?? false;
+  effect(() => {
+    const id = props.ecosystemId;
+    const current = state();
+    const summary: ExternalResourceStatus = current?.kind === "ready"
+      ? partial() && rows().length === 0 ? { state: "failed" } : { state: "ready", count: rows().length }
+      : { state: current?.kind === "error" ? "failed" : current?.kind ?? "loading" };
+    untracked(() => props.onSummaryChange(id, summary));
+  });
   const empty = () => {
     if (state()?.kind === "unsupported") return tr("settings.externalImports.instructions.unsupported");
     if (state()?.kind === "error" || partial()) return tr("settings.externalImports.instructions.loadFailed");
     if (state()?.kind !== "ready") return tr("common.loading");
     return tr("settings.externalImports.instructions.empty");
   };
-  return (
-    <ConfigSection title={tr("settings.externalImports.instructions.title")}
-      subtitle={tr("settings.externalImports.instructions.description")} flush
+  return <If when={props.visible}>{() => props.renderCatalog(
+    <ConfigSection title="" inline
       extra={<If when={state()?.kind === "error" || partial()}>
         <Button label={tr("common.retry")} size="sm" variant="ghost" accessibilityLabel="external-instructions-retry"
           onPress={() => void load(true)} />
       </If>}>
-      <If when={rows().length > 0} else={<ConfigRow label={empty()} divider={false} />}>
-        <If when={partial()}><InlineBanner tone="warning" message={tr("settings.externalImports.instructions.loadFailed")} /></If>
-        <Each of={rows()} key={sourceId}>
-          {(source, index) => <ConfigRow label={source().name} description={source().path} wrap topDivider={index() > 0} divider={false}>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: space.sm }}>
-              <Badge label={scopeLabel(source())} />
-              <Button label={tr("common.details")} variant="ghost" size="sm"
-                accessibilityLabel={`external-instruction-details-${index()}`} onPress={() => detail.set(source())} />
-            </View>
-          </ConfigRow>}
-        </Each>
+      <If when={partial() && rows().length > 0}><InlineBanner tone="warning" message={tr("settings.externalImports.instructions.loadFailed")} /></If>
+      <If when={visibleRows().length > 0} else={<ConfigRow label={rows().length > 0 ? tr("common.noMatchingOptions") : empty()} divider={false} />}>
+        <ExternalResourceTable>
+          <Each of={visibleRows()} key={sourceId}>
+            {(source, index) => <ExternalResourceTableRow title={source().name} source={sourceLabel(source())} location={source().path}
+              sourceMeta={[scopeLabel(source()), applicationLabel(source())].join(" · ")}
+              status={<Badge label={tr("settings.externalImports.runtimeInventory.discovered")} />}
+              actions={<Button label={tr("settings.externalImports.catalog.view")} variant="ghost" size="sm"
+                accessibilityLabel={`external-instruction-details-${index()}`} onPress={() => detail.set(source())} />} />}
+          </Each>
+        </ExternalResourceTable>
       </If>
-      <If when={detail()}>{source => <ModalDialog open title={source().name}
-        subtitle={`${scopeLabel(source())} · ${applicationLabel(source())}`}
-        accessibilityLabel="external-instruction-details" onClose={() => detail.set(null)}
-        footer={<Button label={tr("common.close")} variant="secondary" onPress={() => detail.set(null)} />}>
-        <View style={{ gap: space.md }}>
-          <ConfigSection title={tr("settings.externalImports.sourceLocations")}>
-            <Text style={{ ...textStyle("mono"), userSelect: "text" }}>{source().path}</Text>
-          </ConfigSection>
+      <If when={detail()}>{source => <ExternalResourceDetails title={source().name} source={sourceLabel(source())}
+        location={source().path} accessibilityLabel="external-instruction-details" onClose={() => detail.set(null)} metadata={
+        <ConfigSection title="" flush>
+          <ConfigRow label={tr("settings.externalImports.instructions.scope")} description={scopeLabel(source())} />
+          <ConfigRow label={tr("settings.externalImports.instructions.application")} description={applicationLabel(source())}
+            divider={source().pathPatterns.length > 0} />
           <If when={source().pathPatterns.length > 0}>
-            <ConfigSection title={tr("settings.externalImports.instructions.patterns")}>
+            <View style={{ padding: space.md, gap: space.xs }}>
+              <Text style={textStyle("label")}>{tr("settings.externalImports.instructions.patterns")}</Text>
               <Each of={source().pathPatterns}>{pattern => <Text style={{ ...textStyle("mono"), userSelect: "text" }}>{pattern()}</Text>}</Each>
-            </ConfigSection>
+            </View>
           </If>
-        </View>
-      </ModalDialog>}</If>
+        </ConfigSection>} />}</If>
     </ConfigSection>
-  );
+  )}</If>;
 }

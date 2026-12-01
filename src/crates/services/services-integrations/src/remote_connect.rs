@@ -80,11 +80,12 @@ use std::sync::{Arc, RwLock};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 pub use transcript_view::{
     build_transcript_view, chat_messages_from_transcript, session_transcript_view,
-    session_transcript_view_before, SessionTranscriptView, TranscriptFigureBindingRefresh,
-    TranscriptFigureBindingRefreshRequest, TranscriptFigureSourceRequest, TranscriptImage,
-    TranscriptItemView, TranscriptPromptSuggestion, TranscriptPublishedFigure,
-    TranscriptTokenUsage, TranscriptToolView, TranscriptTurnFileChange, TranscriptTurnRecovery,
-    TranscriptTurnView, TranscriptUserMessage, TRANSCRIPT_TOOL_DETAIL_SUMMARY,
+    session_transcript_view_before, ExternalTranscriptHistory, SessionTranscriptView,
+    TranscriptFigureBindingRefresh, TranscriptFigureBindingRefreshRequest,
+    TranscriptFigureSourceRequest, TranscriptImage, TranscriptItemView, TranscriptPromptSuggestion,
+    TranscriptPublishedFigure, TranscriptTokenUsage, TranscriptToolView, TranscriptTurnFileChange,
+    TranscriptTurnRecovery, TranscriptTurnView, TranscriptUserMessage,
+    TRANSCRIPT_TOOL_DETAIL_SUMMARY,
 };
 
 fn deserialize_present_nullable<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>

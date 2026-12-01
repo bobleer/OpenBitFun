@@ -3137,7 +3137,7 @@ test("settings carries the input and workspace groups as leaf writes", async () 
   expect(backend.settingsWrites.some(write => wholeObjects.includes(write.path))).toBe(false);
 });
 
-test("commit attribution writes its own leaf, and external import states where it lives", async () => {
+test("commit attribution writes its own leaf, and external import reports an unsupported device", async () => {
   const backend = createBackend();
   const app = await open("./App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
 
@@ -3151,14 +3151,13 @@ test("commit attribution writes its own leaf, and external import states where i
     value: false,
   });
 
-  // A host without the external-source commands is told apart from an empty
-  // one, and the page still points at the section that does work here.
+  // A host without external import support shows a single unavailable state.
   await app.press("nav-settings-page-external-import");
   await app.waitFor("External imports");
   await app.waitFor("Not available on this device");
-  await app.waitFor("This device does not support restoring removed source sessions. Update OpenBitFun on it and retry.");
-  await app.press("external-import-open-agents");
-  // The button opens MCP servers at its external-agents section.
+  expect(app.shows("id:external-removed-toggle")).toBe(false);
+  expect(app.shows("id:external-import-tab-resources")).toBe(false);
+  await app.press("nav-settings-page-mcp");
   await app.waitFor("acp-json-toggle");
 });
 
