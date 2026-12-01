@@ -16,6 +16,7 @@ import { fleetActive, invokeCommand, invokeRawCommand, listenEvent, pickLocalDir
 import { controllerPort } from "../controller/controllerPort";
 import { fleetDeviceById, refreshFleetNavigator } from "../fleetStore";
 import { formatBytes } from "../format";
+import { isTransferCancelled } from "../shared/errorUtils";
 import { localizeHostError, tr } from "../i18n";
 import {
   closeWorkspaceRecord,
@@ -916,7 +917,8 @@ async function startTransfer(): Promise<void> {
     }
     transferTarget.set(null);
   } catch (error) {
-    transferNotice.set(errorText(error));
+    if (isTransferCancelled(error)) transferTarget.set(null);
+    else transferNotice.set(errorText(error));
   } finally {
     transferId.set("");
     progressStops.forEach(stop => stop());
@@ -931,9 +933,11 @@ async function cancelTransfer(): Promise<void> {
     transferTarget.set(null);
     return;
   }
-  await invokeRawCommand<unknown>("cancel_transfer", { transferId: id }, routeOptions(target.workspace)).catch(
-    () => undefined,
-  );
+  try {
+    await invokeRawCommand<unknown>("cancel_transfer", { transferId: id }, routeOptions(target.workspace));
+  } catch (error) {
+    if (transferId() === id) transferNotice.set(errorText(error));
+  }
 }
 
 function progressPercent(): number {

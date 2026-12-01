@@ -14,6 +14,7 @@ import { computed, signal } from "nsh";
 import { getRecentWorkspaces, type WorkspaceRecord } from "./api";
 import { fleetActive, invokeCommand, invokeRawCommand, listenEvent, pickLocalDirectory } from "./bridge";
 import { refreshFleetNavigator } from "./fleetStore";
+import { localizeHostError, tr } from "./i18n";
 import { currentDeviceScopeKey } from "./shared/deviceScope";
 import { isRemoteWorkspace } from "./shared/workspaceUtils";
 import {
@@ -563,8 +564,7 @@ export const savedConnectionsLoading = signal<boolean>(false);
 export const storedPasswordMap = signal<Record<string, boolean>>({});
 export const sshConfigHosts = signal<SSHConfigEntry[]>([]);
 export const sshConfigLoading = signal<boolean>(false);
-export const dockerContainers = signal<DockerContainerInfo[]>([]);
-export const dockerContainersLoading = signal<boolean>(false);
+export const connectionDockerScan = createDockerScan();
 export const wslDistributions = signal<WslDistributions | null>(null);
 export const wslLoading = signal<boolean>(false);
 export const wslError = signal<string>("");
@@ -572,7 +572,7 @@ export const wslError = signal<string>("");
 export const connectionStatuses = signal<Record<string, ConnectionStatus>>({});
 export const serverInfos = signal<Record<string, ServerInfo>>({});
 export const activeConnectionId = signal<string | null>(null);
-export const activeConnectionConfig = signal<SSHConnectionConfig | null>(null);
+const activeConnectionConfig = signal<Pick<SSHConnectionConfig, "name" | "host"> | null>(null);
 export const activeRemoteWorkspace = signal<RemoteWorkspace | null>(null);
 
 // SSH Connection Dialog state
@@ -658,6 +658,8 @@ export const detectingPorts = signal<boolean>(false);
 export const portForwardSubmitting = signal<boolean>(false);
 export const portForwardBusyPort = signal<number | null>(null);
 export const portForwardError = signal<string>("");
+export const portForwardListError = signal("");
+export const listeningPortsError = signal("");
 export const portForwardRemoteHost = signal<string>("127.0.0.1");
 export const portForwardRemotePort = signal<string>("");
 export const portForwardLocalPort = signal<string>("");
@@ -677,8 +679,7 @@ export const newWorkspaceConnectedRemote = signal<ProjectFolder["remote"] | null
 export const newWorkspaceRecentLocal = signal<WorkspaceRecord[]>([]);
 export const newWorkspaceBusy = signal<boolean>(false);
 export const newWorkspaceError = signal<string>("");
-export const newWorkspaceEnvContainers = signal<DockerContainerInfo[]>([]);
-export const newWorkspaceEnvLoading = signal<boolean>(false);
+export const workspaceDockerScan = createDockerScan();
 
 // Derived selectors
 export const activeRemoteWorkspaceForCurrent = computed<WorkspaceRecord | null>(() => {
@@ -776,9 +777,11 @@ export const forwardedRemotePortSet = computed<Set<number>>(
 // Internal coordination state
 let configLookupTimer: ReturnType<typeof setTimeout> | null = null;
 let portForwardPollTimer: ReturnType<typeof setInterval> | null = null;
+let forwardListRequest = 0;
+let listeningPortsRequest = 0;
 let directoryRequestTicket = 0;
 let savedLoadTicket = 0;
-let containerLoadTicket = 0;
+let sshModalRevision = 0;
 let sshConnectedCallback: ((config: SSHConnectionConfig, connectionId: string) => void) | null = null;
 // Called when a flow waiting on the SSH modal or the credential prompt is abandoned, so the
 // caller (New workspace) never stays busy after the user closes the dialog it opened.
@@ -813,8 +816,10 @@ export function setSshFormField<K extends keyof SshFormState>(field: K, value: S
   if (field === "name" && typeof value === "string") {
     sshAliasCustomized.set(Boolean(value.trim()));
   }
-  if (field === "host" || field === "dockerPath") {
-    dockerContainers.set([]);
+  if (field === "host") {
+    connectionDockerScan.reset();
+  } else if (field === "dockerPath") {
+    connectionDockerScan.clearResults();
   }
   if (field === "host" && typeof value === "string") {
     const trimmed = value.trim();
@@ -835,6 +840,8 @@ export function beginNewSshConnection(): void {
   sshAliasCustomized.set(false);
   sshConfigSearch.set("");
   sshForm.set(createEmptySshForm());
+  if (sshTargetType() === "localDocker") void loadLocalDockerContainers();
+  else connectionDockerScan.reset();
   sshShowAdvanced.set(false);
   connectionTestReport.set(null);
   sshError.set("");
@@ -850,8 +857,6 @@ export function returnToSavedSshConnections(): void {
 }
 
 export function setSshTargetType(target: WorkspaceConnectionTarget): void {
-  containerLoadTicket += 1;
-  dockerContainersLoading.set(false);
   const previous = sshTargetType();
   sshTargetType.set(target);
   if (!sameWorkspaceSource(previous, target)) {
@@ -859,7 +864,7 @@ export function setSshTargetType(target: WorkspaceConnectionTarget): void {
     sshSelectedConnectionId.set(null);
   }
   connectionTestReport.set(null);
-  dockerContainers.set([]);
+  connectionDockerScan.reset();
   sshError.set("");
   sshNotice.set("");
 
@@ -945,6 +950,7 @@ export function populateFormFromSavedConnection(conn: SavedConnection): void {
   sshSelectedConnectionId.set(conn.id);
   sshMatchedConfigHost.set("");
   sshAliasCustomized.set(Boolean(conn.name?.trim()));
+  connectionDockerScan.reset();
   if (target === "remoteDocker") {
     sshContainerHost.set({ ...conn, container: undefined });
   } else {
@@ -1000,6 +1006,7 @@ export function populateFormFromSavedConnection(conn: SavedConnection): void {
   );
   connectionTestReport.set(null);
   sshError.set("");
+  if (target === "localDocker") void loadLocalDockerContainers();
   if (authType === "password") {
     void checkHasStoredPassword(conn.id);
   }
@@ -1087,21 +1094,33 @@ export async function loadSshConfigHosts(): Promise<SSHConfigEntry[]> {
   }
 }
 
+let wslRequest = 0;
+let wslDevice = "";
+
 export async function loadWslDistributions(): Promise<WslDistributions | null> {
+  const request = ++wslRequest;
+  const device = currentDeviceScopeKey();
+  const current = () => request === wslRequest && device === currentDeviceScopeKey();
+  if (device !== wslDevice) wslDistributions.set(null);
+  wslDevice = device;
   wslLoading.set(true);
   wslError.set("");
   try {
     const result = await invokeRawCommand<WslDistributions>("ssh_list_wsl_distributions", {});
+    if (!current()) return null;
     wslDistributions.set(result);
     if (result?.supported && result.distributions?.length > 0 && !sshForm().wslDistribution) {
       sshForm.update(prev => ({ ...prev, wslDistribution: result.distributions[0] }));
     }
     return result;
   } catch (error) {
-    wslError.set(errorMessage(error));
+    if (current()) {
+      wslDistributions.set(null);
+      wslError.set(errorMessage(error));
+    }
     return null;
   } finally {
-    wslLoading.set(false);
+    if (request === wslRequest) wslLoading.set(false);
   }
 }
 
@@ -1124,41 +1143,92 @@ function buildLocalDockerDiscoveryConfig(dockerPath = "docker"): SSHConnectionCo
   };
 }
 
-export async function loadLocalDockerContainers(): Promise<DockerContainerInfo[]> {
-  return discoverDockerContainers(buildLocalDockerDiscoveryConfig(sshForm().dockerPath || "docker"));
-}
+// A scan belongs to one picker. Closing it, editing its Docker path, or selecting
+// another host invalidates both the suggestions and any pending diagnostic.
+function createDockerScan() {
+  let revision = 0;
+  const draft = signal<{ owner: string; password: string; username: string } | null>(null);
+  const authRejected = signal(false);
+  const containers = signal<DockerContainerInfo[]>([]);
+  const loading = signal(false);
+  const error = signal("");
+  const empty = signal(false);
+  const hint = computed(() => error() ? localizeHostError(error()) : empty() ? tr("ssh.noDockerContainers") : "");
 
-export async function discoverDockerContainers(
-  configOverride?: SSHConnectionConfig,
-): Promise<DockerContainerInfo[]> {
-  const ticket = ++containerLoadTicket;
-  dockerContainersLoading.set(true);
-  sshError.set("");
-  try {
-    const config = configOverride ?? (await buildSshConnectionConfig(false, false));
-    if (!config || ticket !== containerLoadTicket) {
-      return [];
-    }
-    const list = await invokeRawCommand<DockerContainerInfo[]>("ssh_list_docker_containers", {
-      config,
-    });
-    if (ticket !== containerLoadTicket) return [];
-    const normalized = Array.isArray(list) ? list : [];
-    dockerContainers.set(normalized);
-    if (normalized.length === 0) {
-      sshNotice.set("No Docker containers found.");
-    }
-    return normalized;
-  } catch (error) {
-    if (ticket === containerLoadTicket) {
-      sshError.set(errorMessage(error));
-    }
-    return [];
-  } finally {
-    if (ticket === containerLoadTicket) {
-      dockerContainersLoading.set(false);
+  function clearResults() {
+    revision++;
+    containers.set([]);
+    loading.set(false);
+    error.set("");
+    empty.set(false);
+  }
+
+  function reset() {
+    draft.set(null);
+    authRejected.set(false);
+    clearResults();
+  }
+
+  function credentials(host: SavedConnection) {
+    // A fleet peer can have a profile with the same id. Bind input to the route as
+    // well, in case the profile changes while the picker is open.
+    const owner = JSON.stringify([
+      currentDeviceScopeKey(), host.id, host.host, host.port, host.username, host.proxyJump, host.proxyCommand,
+    ]);
+    const input = draft();
+    return input?.owner === owner ? input : { owner, username: host.username, password: "" };
+  }
+
+  function editCredentials(host: SavedConnection, field: "username" | "password", value: string) {
+    draft.set({ ...credentials(host), [field]: value });
+    clearResults();
+  }
+
+  function hostConfig(host: SavedConnection): SSHConnectionConfig {
+    const config = savedConnectionConfig(host);
+    const { username, password } = credentials(host);
+    return { ...config, username: username.trim(), auth: password ? { type: "Password", password } : config.auth };
+  }
+
+  function offerPasswordOnAuthError(cause: unknown) {
+    if (isSshAuthenticationError(cause)) authRejected.set(true);
+  }
+
+  async function scan(config: SSHConnectionConfig | Promise<SSHConnectionConfig | null>) {
+    clearResults();
+    const request = revision;
+    const device = currentDeviceScopeKey();
+    const current = () => request === revision && device === currentDeviceScopeKey();
+    loading.set(true);
+    try {
+      const target = await config;
+      if (!target || !current()) return;
+      const list = await invokeRawCommand<DockerContainerInfo[]>("ssh_list_docker_containers", { config: target });
+      if (!current()) return;
+      const rows = Array.isArray(list) ? list : [];
+      containers.set(rows);
+      empty.set(rows.length === 0);
+    } catch (cause) {
+      if (current()) {
+        error.set(errorMessage(cause));
+        offerPasswordOnAuthError(cause);
+      }
+    } finally {
+      if (request === revision) loading.set(false);
     }
   }
+  return {
+    containers, hint, loading, authRejected, credentials, editCredentials, hostConfig,
+    offerPasswordOnAuthError, clearResults, reset, scan,
+  };
+}
+
+function loadLocalDockerContainers() {
+  return connectionDockerScan.scan(buildLocalDockerDiscoveryConfig(sshForm().dockerPath.trim() || "docker"));
+}
+
+export function discoverDockerContainers(config?: SSHConnectionConfig) {
+  return connectionDockerScan.scan(config ?? buildSshConnectionConfig(false, false));
 }
 
 export async function refreshSshServerInfo(connectionId: string): Promise<ServerInfo | null> {
@@ -1229,6 +1299,18 @@ function buildAuthMethodFromForm(form: SshFormState): SSHAuthMethod {
   }
 }
 
+function remoteDockerProfileId(parent: SavedConnection, username: string, name: string): string {
+  const saved = savedConnections();
+  if (saved.some(profile => profile.id === parent.id)) return `${parent.id}-container-${name}`;
+  // An unsaved SSH config alias is a picker option, not a persisted profile id.
+  return resolveConnectionIdForEndpoint(
+    { host: parent.host, port: parent.port, username, suffix: `-container-${name}` },
+    saved,
+    conn => !conn.container?.local && conn.container?.access !== "sshd" && conn.container?.name === name,
+    workspaces().flatMap(ws => ws.workspaceKind === "remote" && ws.connectionId ? [ws.connectionId] : []),
+  );
+}
+
 export async function buildSshConnectionConfig(
   requireContainer: boolean,
   persistsProfile = true,
@@ -1274,11 +1356,12 @@ export async function buildSshConnectionConfig(
       return null;
     }
     const containerName = form.containerName.trim() || "discovery";
+    const hostConfig = connectionDockerScan.hostConfig(parentHost);
     return {
-      ...savedConnectionConfig(parentHost),
+      ...hostConfig,
       id: !requireContainer
         ? parentHost.id
-        : editing?.id || `${parentHost.id}-container-${containerName}`,
+        : editing?.id || remoteDockerProfileId(parentHost, hostConfig.username, containerName),
       name: form.name.trim() || containerName,
       defaultWorkspace: editing?.defaultWorkspace,
       container: {
@@ -1451,8 +1534,12 @@ export async function testSshConnection(): Promise<ConnectionTestReport | null> 
     if (!config) return null;
     const report = await invokeRawCommand<ConnectionTestReport>("ssh_test_connection", { config });
     connectionTestReport.set(report);
+    if (!report.success && sshTargetType() === "remoteDocker") {
+      connectionDockerScan.offerPasswordOnAuthError(report.error);
+    }
     return report;
   } catch (error) {
+    if (sshTargetType() === "remoteDocker") connectionDockerScan.offerPasswordOnAuthError(error);
     sshError.set(errorMessage(error));
     return null;
   } finally {
@@ -1474,13 +1561,12 @@ export async function connectWithConfig(
     const result = await invokeRawCommand<SSHConnectionResult>("ssh_connect", { config });
     if (!result?.success) {
       const msg = result?.error || "SSH connection failed";
-      connectionStatuses.update(prev => ({ ...prev, [config.id]: "error" }));
       throw new Error(msg);
     }
 
     const resolvedId = result.connectionId || config.id;
     activeConnectionId.set(resolvedId);
-    activeConnectionConfig.set(config);
+    activeConnectionConfig.set({ name: config.name, host: config.host });
     connectionStatuses.update(prev => ({ ...prev, [resolvedId]: "connected" }));
 
     let homeDir = result.serverInfo?.homeDir?.trim() || "";
@@ -1521,7 +1607,6 @@ export async function connectWithConfig(
     return result;
   } catch (error) {
     connectionStatuses.update(prev => ({ ...prev, [config.id]: "error" }));
-    sshError.set(errorMessage(error));
     throw error;
   } finally {
     sshConnecting.set(false);
@@ -1536,6 +1621,7 @@ export async function submitSshConnectionForm(): Promise<void> {
     if (!config) return;
     await connectWithConfig(config);
   } catch (error) {
+    if (sshTargetType() === "remoteDocker") connectionDockerScan.offerPasswordOnAuthError(error);
     sshError.set(errorMessage(error));
   }
 }
@@ -2082,20 +2168,24 @@ export async function removeRemoteWorkspaceEntry(
 // Port Forwarding Actions
 // ============================================================================
 
-export async function loadPortForwards(connectionId?: string): Promise<PortForward[]> {
+export async function loadPortForwards(connectionId: string): Promise<PortForward[]> {
+  if (!portForwardModalOpen() || connectionId !== portForwardConnectionId()) return [];
+  const request = ++forwardListRequest;
   portForwardLoading.set(true);
   try {
     const list = await invokeRawCommand<PortForward[]>("ssh_list_port_forwards", {
-      connectionId: connectionId ?? null,
+      connectionId,
     });
     const normalized = Array.isArray(list) ? list : [];
+    if (request !== forwardListRequest) return [];
     portForwards.set(normalized);
+    portForwardListError.set("");
     return normalized;
   } catch (error) {
-    portForwardError.set(errorMessage(error));
+    if (request === forwardListRequest) portForwardListError.set(errorMessage(error));
     return [];
   } finally {
-    portForwardLoading.set(false);
+    if (request === forwardListRequest) portForwardLoading.set(false);
   }
 }
 
@@ -2103,22 +2193,23 @@ export async function detectRemoteListeningPorts(
   connectionId = portForwardConnectionId() ?? "",
 ): Promise<RemoteListeningPort[]> {
   if (!connectionId) return [];
+  const request = ++listeningPortsRequest;
   detectingPorts.set(true);
-  portForwardError.set("");
   try {
     const ports = await invokeRawCommand<RemoteListeningPort[]>(
       "ssh_list_remote_listening_ports",
       { connectionId },
     );
     const normalized = Array.isArray(ports) ? ports : [];
+    if (request !== listeningPortsRequest) return [];
     listeningPorts.set(normalized);
+    listeningPortsError.set("");
     return normalized;
   } catch (error) {
-    listeningPorts.set([]);
-    portForwardError.set(errorMessage(error));
+    if (request === listeningPortsRequest) listeningPortsError.set(errorMessage(error));
     return [];
   } finally {
-    detectingPorts.set(false);
+    if (request === listeningPortsRequest) detectingPorts.set(false);
   }
 }
 
@@ -2210,11 +2301,11 @@ export async function forwardDetectedPort(port: RemoteListeningPort): Promise<vo
 }
 
 export async function stopPortForward(forwardId: string): Promise<void> {
-  const connectionId = portForwardConnectionId() ?? undefined;
+  const connectionId = portForwardConnectionId();
   portForwardError.set("");
   try {
     await invokeRawCommand<void>("ssh_stop_port_forward", { forwardId });
-    await loadPortForwards(connectionId);
+    if (connectionId) await loadPortForwards(connectionId);
   } catch (error) {
     portForwardError.set(errorMessage(error));
   }
@@ -2239,7 +2330,7 @@ export function setNewWorkspaceSource(source: WorkspaceSource): void {
   }
   newWorkspaceConnectedRemote.set(null);
   newWorkspaceError.set("");
-  newWorkspaceEnvContainers.set([]);
+  workspaceDockerScan.reset();
 
   if (source === "localDocker") {
     void loadNewWorkspaceEnvironmentContainers("localDocker");
@@ -2255,80 +2346,21 @@ export function selectNewWorkspaceHostOption(optionId: string | null): void {
   newWorkspaceSelectedEnvId.set(null);
   newWorkspaceConnectedRemote.set(null);
   newWorkspaceError.set("");
-  newWorkspaceEnvContainers.set([]);
+  workspaceDockerScan.reset();
 
   if (optionId && newWorkspaceSource() === "remoteDocker") {
     void loadNewWorkspaceEnvironmentContainers("remoteDocker");
   }
 }
 
-export async function loadNewWorkspaceEnvironmentContainers(
-  target: "localDocker" | "remoteDocker",
-): Promise<void> {
-  newWorkspaceEnvLoading.set(true);
-  newWorkspaceError.set("");
-  try {
-    let config: SSHConnectionConfig;
-    if (target === "localDocker") {
-      config = buildLocalDockerDiscoveryConfig("docker");
-    } else {
-      const hostOpt = newWorkspaceHostOptions().find(
-        opt => opt.id === newWorkspaceSelectedHostId(),
-      );
-      if (!hostOpt) {
-        newWorkspaceEnvContainers.set([]);
-        return;
-      }
-      if (hostOpt.connection) {
-        config = {
-          ...savedConnectionConfig(hostOpt.connection),
-          container: {
-            name: "discovery",
-            local: false,
-            access: "auto",
-            dockerPath: "docker",
-            shell: "/bin/sh",
-            interactive: true,
-          },
-        };
-      } else if (hostOpt.sshConfigEntry) {
-        const e = hostOpt.sshConfigEntry;
-        config = {
-          id: hostOpt.id,
-          name: e.host,
-          host: e.hostname || e.host,
-          port: e.port || DEFAULT_SSH_PORT,
-          username: e.user || "",
-          auth: e.identityFile
-            ? { type: "PrivateKey", keyPath: e.identityFile, certificatePath: e.certificateFile }
-            : e.agent
-              ? { type: "Agent" }
-              : { type: "Password", password: "" },
-          proxyJump: e.proxyJump,
-          container: {
-            name: "discovery",
-            local: false,
-            access: "auto",
-            dockerPath: "docker",
-            shell: "/bin/sh",
-            interactive: true,
-          },
-        };
-      } else {
-        newWorkspaceEnvContainers.set([]);
-        return;
-      }
-    }
-    const list = await invokeRawCommand<DockerContainerInfo[]>("ssh_list_docker_containers", {
-      config,
-    });
-    newWorkspaceEnvContainers.set(Array.isArray(list) ? list : []);
-  } catch (error) {
-    newWorkspaceEnvContainers.set([]);
-    newWorkspaceError.set(errorMessage(error));
-  } finally {
-    newWorkspaceEnvLoading.set(false);
-  }
+export function loadNewWorkspaceEnvironmentContainers(target: "localDocker" | "remoteDocker") {
+  if (target === "localDocker") return workspaceDockerScan.scan(buildLocalDockerDiscoveryConfig());
+  const host = newWorkspaceDockerHost();
+  if (!host) return;
+  const container: ContainerWorkspaceConfig = {
+    name: "discovery", local: false, access: "auto", dockerPath: "docker", shell: "/bin/sh", interactive: true,
+  };
+  return workspaceDockerScan.scan({ ...workspaceDockerScan.hostConfig(host), container });
 }
 
 export const newWorkspaceHostOptions = computed<WorkspaceSourceOption[]>(() => {
@@ -2363,6 +2395,24 @@ export const newWorkspaceHostOptions = computed<WorkspaceSourceOption[]>(() => {
     });
   }
   return options;
+});
+
+export const newWorkspaceDockerHost = computed<SavedConnection | undefined>(() => {
+  const option = newWorkspaceHostOptions().find(opt => opt.id === newWorkspaceSelectedHostId());
+  if (option?.connection) return option.connection;
+  const entry = option?.sshConfigEntry;
+  if (!option || !entry) return undefined;
+  return {
+    id: option.id,
+    name: entry.host,
+    host: entry.hostname || entry.host,
+    port: entry.port || DEFAULT_SSH_PORT,
+    username: entry.user || "",
+    authType: entry.identityFile
+      ? { type: "PrivateKey", keyPath: entry.identityFile, certificatePath: entry.certificateFile }
+      : entry.agent ? { type: "Agent" } : { type: "Password" },
+    proxyJump: entry.proxyJump,
+  };
 });
 
 export const newWorkspaceEnvOptions = computed<WorkspaceSourceOption[]>(() => {
@@ -2407,22 +2457,12 @@ export const newWorkspaceEnvOptions = computed<WorkspaceSourceOption[]>(() => {
     return out;
   }
 
-  const hostOption =
-    source === "remoteDocker"
-      ? newWorkspaceHostOptions().find(opt => opt.id === newWorkspaceSelectedHostId())
-      : undefined;
-  const hostConn = hostOption?.connection;
-  const filteredSaved =
-    source === "remoteDocker"
-      ? hostConn
-        ? saved.filter(
-            conn =>
-              conn.host === hostConn.host &&
-              conn.port === hostConn.port &&
-              conn.username === hostConn.username,
-          )
-        : []
-      : saved;
+  const hostConn = source === "remoteDocker" ? newWorkspaceDockerHost() : undefined;
+  if (source === "remoteDocker" && !hostConn) return [];
+  const username = hostConn ? workspaceDockerScan.credentials(hostConn).username.trim() : "docker";
+  const filteredSaved = hostConn
+    ? saved.filter(conn => conn.host === hostConn.host && conn.port === hostConn.port && conn.username === username)
+    : saved;
 
   const out: WorkspaceSourceOption[] = filteredSaved.map(conn => ({
     id: conn.id,
@@ -2434,10 +2474,10 @@ export const newWorkspaceEnvOptions = computed<WorkspaceSourceOption[]>(() => {
     sourceKind: "saved",
   }));
 
-  for (const container of newWorkspaceEnvContainers()) {
+  for (const container of workspaceDockerScan.containers()) {
     if (filteredSaved.some(c => c.container?.name === container.name)) continue;
     const id = hostConn
-      ? `${hostConn.id}-container-${container.name}`
+      ? remoteDockerProfileId(hostConn, username, container.name)
       : `docker-local-${container.name}`;
     out.push({
       id,
@@ -2448,9 +2488,9 @@ export const newWorkspaceEnvOptions = computed<WorkspaceSourceOption[]>(() => {
         ...(hostConn || {
           host: "localhost",
           port: 22,
-          username: "docker",
           authType: { type: "PrivateKey", keyPath: "" },
         }),
+        username,
         id,
         name: container.name,
         container: {
@@ -2481,13 +2521,22 @@ async function connectSourceOptionForNewWorkspace(
 
   if (option?.connection && (option.connection.username !== "" || option.connection.wsl || option.connection.container?.local)) {
     try {
+      const config = savedConnectionConfig(option.connection);
+      const parent = source === "remoteDocker" ? newWorkspaceDockerHost() : undefined;
+      // Saved options already match the selected endpoint and user. A direct
+      // container sshd or a separately routed profile owns its own credential.
+      if (parent && config.container?.access !== "sshd" &&
+          config.proxyJump === parent.proxyJump && config.proxyCommand === parent.proxyCommand) {
+        const { password } = workspaceDockerScan.credentials(parent);
+        if (password) config.auth = { type: "Password", password };
+      }
       const res = await invokeRawCommand<SSHConnectionResult>("ssh_connect", {
-        config: savedConnectionConfig(option.connection),
+        config,
       });
       if (res?.success) {
         const cid = res.connectionId || option.connection.id;
         activeConnectionId.set(cid);
-        activeConnectionConfig.set(savedConnectionConfig(option.connection));
+        activeConnectionConfig.set({ name: config.name, host: config.host });
         connectionStatuses.update(prev => ({ ...prev, [cid]: "connected" }));
         if (res.serverInfo) {
           serverInfos.update(prev => ({ ...prev, [cid]: res.serverInfo! }));
@@ -2527,14 +2576,13 @@ async function connectSourceOptionForNewWorkspace(
   }
 
   return new Promise<NonNullable<ProjectFolder["remote"]> | null>(resolve => {
-    const hostOpt = newWorkspaceHostOptions().find(o => o.id === newWorkspaceSelectedHostId());
     void openSshConnectionModal(option?.connection?.id, {
       targetType: source,
       fixedSource: true,
       browseAfterConnect: false,
       startWithForm: true,
       sshConfigEntry: option?.sshConfigEntry,
-      containerHost: source === "remoteDocker" ? hostOpt?.connection : undefined,
+      containerHost: source === "remoteDocker" ? newWorkspaceDockerHost() : undefined,
       onDismiss: () => resolve(null),
       onConnected: (config, connectionId) => {
         const remote = {
@@ -2763,7 +2811,7 @@ export async function openNewWorkspaceModal(options: OpenNewWorkspaceOptions = {
   newWorkspaceSelectedEnvId.set(null);
   newWorkspaceConnectedRemote.set(null);
   newWorkspaceError.set("");
-  newWorkspaceEnvContainers.set([]);
+  workspaceDockerScan.reset();
   newWorkspaceModalOpen.set(true);
 
   void loadSavedConnections();
@@ -2787,6 +2835,7 @@ export async function openNewWorkspaceModal(options: OpenNewWorkspaceOptions = {
 export function closeNewWorkspaceModal(): void {
   if (newWorkspaceBusy()) return;
   newWorkspaceModalOpen.set(false);
+  workspaceDockerScan.reset();
   newWorkspaceError.set("");
 }
 
@@ -2794,6 +2843,7 @@ export async function openSshConnectionModal(
   presetConnectionId?: string,
   options: OpenSshConnectionOptions = {},
 ): Promise<void> {
+  const revision = ++sshModalRevision;
   const abandoned = sshDismissCallback;
   sshDismissCallback = null;
   abandoned?.();
@@ -2820,19 +2870,24 @@ export async function openSshConnectionModal(
   sshError.set("");
   sshNotice.set("");
   connectionTestReport.set(null);
-  dockerContainers.set([]);
+  connectionDockerScan.reset();
   sshForm.set(createEmptySshForm());
 
   const initialTarget = options.targetType ?? "ssh";
+  if (options.containerHost && initialTarget === "remoteDocker") {
+    const host = options.containerHost;
+    const { username, password } = workspaceDockerScan.credentials(host);
+    if (username !== host.username) connectionDockerScan.editCredentials(host, "username", username);
+    if (password) connectionDockerScan.editCredentials(host, "password", password);
+  }
   sshTargetType.set(initialTarget);
   sshConnectionModalOpen.set(true);
 
-  const list = await loadSavedConnections();
   void loadSshConfigHosts();
+  const list = await loadSavedConnections();
+  if (revision !== sshModalRevision || sshTargetType() !== initialTarget || !sshConnectionModalOpen()) return;
   if (initialTarget === "wsl") {
     void loadWslDistributions();
-  } else if (initialTarget === "localDocker") {
-    void loadLocalDockerContainers();
   }
 
   if (options.sshConfigEntry) {
@@ -2843,23 +2898,7 @@ export async function openSshConnectionModal(
 
   if (options.containerHost && initialTarget === "remoteDocker") {
     sshConnectionView.set("new");
-    sshForm.update(prev => ({
-      ...prev,
-      host: options.containerHost!.host,
-      port: String(options.containerHost!.port),
-      username: options.containerHost!.username,
-    }));
-    void discoverDockerContainers({
-      ...savedConnectionConfig(options.containerHost),
-      container: {
-        name: "discovery",
-        local: false,
-        access: "auto",
-        dockerPath: "docker",
-        shell: "/bin/sh",
-        interactive: true,
-      },
-    });
+    void discoverDockerContainers();
     return;
   }
 
@@ -2875,6 +2914,7 @@ export async function openSshConnectionModal(
     }
   }
 
+  if (initialTarget === "localDocker") void loadLocalDockerContainers();
   const matchingSaved = list.filter(conn =>
     sameWorkspaceSource(savedConnectionTarget(conn), initialTarget),
   );
@@ -2885,6 +2925,8 @@ export async function openSshConnectionModal(
 
 export function closeSshConnectionModal(): void {
   if (sshConnecting()) return;
+  sshModalRevision++;
+  connectionDockerScan.reset();
   sshConnectionModalOpen.set(false);
   sshConnectedCallback = null;
   pendingConnectBrowseOverride = null;
@@ -2953,6 +2995,8 @@ export async function openPortForwardModal(
     connectionName || saved?.name || activeConnectionConfig()?.name || connectionId,
   );
   portForwardError.set("");
+  portForwardListError.set("");
+  listeningPortsError.set("");
   portForwardRemoteHost.set("127.0.0.1");
   portForwardRemotePort.set("");
   portForwardLocalPort.set("");
@@ -2962,23 +3006,16 @@ export async function openPortForwardModal(
   listeningPorts.set([]);
   portForwardModalOpen.set(true);
 
-  await Promise.all([
-    loadPortForwards(connectionId),
-    detectRemoteListeningPorts(connectionId),
-  ]);
-
   portForwardPollTimer = setInterval(() => {
-    if (!portForwardModalOpen()) {
-      stopPortForwardPolling();
-      return;
-    }
-    const cid = portForwardConnectionId();
-    if (cid) void loadPortForwards(cid);
+    if (!portForwardLoading()) void loadPortForwards(connectionId);
   }, 2000);
+  await Promise.all([loadPortForwards(connectionId), detectRemoteListeningPorts(connectionId)]);
 }
 
 export function closePortForwardModal(): void {
   stopPortForwardPolling();
+  forwardListRequest++;
+  listeningPortsRequest++;
   portForwardModalOpen.set(false);
   portForwardError.set("");
 }

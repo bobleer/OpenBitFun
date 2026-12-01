@@ -31,6 +31,7 @@ interface MockSshBackendOptions extends BackendOptions {
   }>;
   conflictOwners?: Record<string, string>;
   failAuthOnFirstConnect?: boolean;
+  dockerHostPassword?: string;
   failMissingRemoteOpenCommand?: boolean;
   movedPortAllocation?: Record<number, number>;
   /** A host that predates `remote_workspace_ensure_connected` (no backend link supervision). */
@@ -74,7 +75,7 @@ function createSshBackend(options: MockSshBackendOptions = {}) {
       port: 2222,
       username: "ubuntu",
       authType: { type: "Password" },
-      hasStoredPassword: true,
+      hasStoredPassword: !options.dockerHostPassword,
     },
   ];
 
@@ -161,6 +162,15 @@ function createSshBackend(options: MockSshBackendOptions = {}) {
     recordedCalls.push({ action, raw: hasRaw, payload });
 
     const ok = (value: unknown) => ({ ok: true, value, transport: "dev" });
+
+    if (options.dockerHostPassword && ["ssh_list_docker_containers", "ssh_test_connection", "ssh_connect"].includes(action)) {
+      const config = asRecord(payload.config);
+      const password = asRecord(config.auth).password;
+      if (config.container && !asRecord(config.container).local && password !== options.dockerHostPassword) {
+        const error = password ? "Authentication failed" : "SSH password is required (no saved password for this connection)";
+        return { ok: false, error, transport: "dev" };
+      }
+    }
 
     switch (action) {
       case "ssh_list_saved_connections":
@@ -784,6 +794,7 @@ test("SSH Auth Prompt modal repairs password credentials after authentication re
 
   // Opens Auth Prompt automatically on auth error
   await app.waitFor("ssh-auth-prompt-modal");
+  expect(app.texts().some(text => text.includes("Authentication failed for deploy@prod.example.com"))).toBe(false);
   await app.type("ssh-auth-password", "super-secret-pass");
   await app.press("ssh-auth-submit");
 
@@ -791,6 +802,76 @@ test("SSH Auth Prompt modal repairs password credentials after authentication re
   await app.waitFor("remote-file-browser-modal");
   expect(ssh.callsFor("ssh_connect")).toHaveLength(2);
   expect(ssh.callsFor("ssh_connect")[1]?.raw).toBe(true);
+});
+
+test("Remote Docker password in New Workspace discovers and opens a container on an SSH config host", async () => {
+  const ssh = createSshBackend({
+    configHosts: [{ host: "build", hostname: "build.example", port: 2202, proxyJump: "bastion" }],
+    dockerHostPassword: "fixture-password",
+  });
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: ssh.base.handlers } });
+  await openNewWorkspaceViaUi(app);
+  await app.press("new-workspace-location-other");
+  await app.press("new-workspace-host-select");
+  await app.press("new-ws-host-opt-ssh-config-build");
+  await app.press("new-workspace-env-mode");
+  await app.press("new-ws-env-container");
+  await app.waitUntil(() => ssh.callsFor("ssh_list_docker_containers").length === 1);
+  await app.type("docker-host-username", "builder");
+  await app.type("docker-host-password", "wrong-password");
+  await app.submit("docker-host-password");
+  await app.waitUntil(() => ssh.callsFor("ssh_list_docker_containers").length === 2);
+  await app.clear("docker-host-password");
+  await app.type("docker-host-password", "fixture-password");
+  await app.press("new-workspace-discover-containers");
+  await app.press("new-workspace-env-select");
+  await app.press("new-ws-env-opt-ssh-builder@build.example#2202-container-api-dev");
+  await app.press("new-workspace-browse-remote");
+  await app.waitFor("remote-file-browser-modal");
+  const endpoint = {
+    host: "build.example", port: 2202, username: "builder", proxyJump: "bastion",
+    auth: { type: "Password", password: "fixture-password" },
+  };
+  expect(ssh.callsFor("ssh_list_docker_containers").at(-1)?.payload.config).toMatchObject(endpoint);
+  expect(ssh.callsFor("ssh_connect")).toHaveLength(1);
+  expect(ssh.callsFor("ssh_connect")[0]?.payload.config).toMatchObject({
+    ...endpoint, container: { name: "api-dev", local: false },
+  });
+  await app.press("remote-browser-open");
+  await app.press("new-workspace-confirm");
+  await app.waitUntil(() => ssh.callsFor("open_remote_workspace").length === 1);
+  expect(ssh.localOpenCalls).toHaveLength(0);
+});
+
+test("Remote Docker password in the connection form is scoped to its SSH host and reaches test and connect", async () => {
+  const ssh = createSshBackend({ dockerHostPassword: "fixture-password" });
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: ssh.base.handlers } });
+  await openSshModalViaUi(app);
+  await app.press("Remote Docker");
+  await app.press("ssh-remote-docker-host");
+  await app.press("Staging Box");
+  await app.type("docker-host-password", "discard-on-switch");
+  await app.press("ssh-remote-docker-host");
+  await app.press("Prod App Box");
+  expect(asRecord(asRecord(ssh.callsFor("ssh_list_docker_containers").at(-1)?.payload.config).auth).password).toBe(undefined);
+  await app.press("ssh-remote-docker-host");
+  await app.press("Staging Box");
+  expect(app.value("docker-host-password")).toBe("");
+  await app.type("docker-host-password", "fixture-password");
+  await app.press("ssh-discover-containers");
+  await app.waitFor("ssh-discovered-container-select");
+  await app.type("ssh-form-container-name", "api-dev");
+  await app.press("ssh-test-btn");
+  await app.waitFor("Test Passed");
+  await app.press("ssh-connect-btn");
+  await app.waitFor("remote-file-browser-modal");
+  for (const action of ["ssh_test_connection", "ssh_connect"]) {
+    expect(ssh.callsFor(action)[0]?.payload.config).toMatchObject({
+      id: "conn-staging-2-container-api-dev", host: "staging.example.com",
+      auth: { type: "Password", password: "fixture-password" },
+      container: { name: "api-dev", local: false },
+    });
+  }
 });
 
 test("Remote File Browser handles POSIX navigation, mkdir, rename, delete, and rebind conflict", async () => {
@@ -904,6 +985,32 @@ test("Remote File Browser handles POSIX navigation, mkdir, rename, delete, and r
     payload: { workspaceId: "ws-remote-1" },
   });
   expect(ssh.callsFor("remote_close_workspace")[0]?.raw).toBe(true);
+});
+
+test("port discovery reports unavailable lists in place and clears each after recovery", async () => {
+  const ssh = createSshBackend();
+  const invoke = ssh.base.handlers["openbitfun.invoke"];
+  let offline = true;
+  ssh.base.handlers["openbitfun.invoke"] = data => {
+    const action = asRecord(data).action;
+    if (offline && (action === "ssh_list_port_forwards" || action === "ssh_list_remote_listening_ports")) {
+      return { ok: false, error: `Cannot read ${action}`, transport: "dev" };
+    }
+    return invoke(data);
+  };
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: ssh.base.handlers } });
+  await openSshModalViaUi(app);
+  await app.press("ssh-saved-more-conn-prod-1");
+  await app.press("ssh-pf-conn-prod-1");
+  for (const action of ["ssh_list_port_forwards", "ssh_list_remote_listening_ports"]) {
+    await app.waitFor(`text:Cannot read ${action}`);
+    expect(app.shows(`toast-host >> text:Cannot read ${action}`)).toBe(false);
+  }
+  offline = false;
+  await app.press("pf-detect-ports");
+  await app.waitFor("pf-detected-3000");
+  await app.waitUntil(() => app.texts().some(text => text.includes("API Gateway")));
+  expect(app.texts().some(text => text.startsWith("Cannot read ssh_list_"))).toBe(false);
 });
 
 test("Port Forwarding modal detects listeners without auto-forwarding, normalizes 0.0.0.0, starts structured request, and stops tunnel", async () => {
@@ -1025,6 +1132,69 @@ test("Local Docker / WSL target discovery in the SSH Connection modal", async ()
   );
 });
 
+test("missing Docker and unavailable WSL are field hints in connection and workspace pickers", async () => {
+  const ssh = createSshBackend({ wslSupported: false });
+  const invoke = ssh.base.handlers["openbitfun.invoke"];
+  let empty = false;
+  ssh.base.handlers["openbitfun.invoke"] = data => {
+    if (asRecord(data).action === "ssh_list_docker_containers") {
+      return empty
+        ? { ok: true, value: [], transport: "dev" }
+        : { ok: false, error: "Failed to start local Docker executable 'docker'", transport: "dev" };
+    }
+    return invoke(data);
+  };
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: ssh.base.handlers } });
+  const hint = "Could not start docker. Check that Docker is installed and the CLI path is correct.";
+  await openSshModalViaUi(app);
+  await app.press("Local Docker");
+  await app.waitFor(`text:${hint}`);
+  expect(app.shows(`toast-host >> text:${hint}`)).toBe(false);
+  empty = true;
+  await app.press("ssh-discover-containers");
+  await app.waitFor("text:No containers found.");
+  expect(app.shows(`text:${hint}`)).toBe(false);
+  expect(app.shows("toast-host >> text:No containers found.")).toBe(false);
+  await app.press("WSL");
+  const wslHint = "WSL is unavailable on this device. Select a Windows device or another workspace source.";
+  await app.waitFor(`text:${wslHint}`);
+  expect(app.shows(`toast-host >> text:${wslHint}`)).toBe(false);
+
+  await app.keyboard.press("escape");
+  await openNewWorkspaceViaUi(app);
+  empty = false;
+  await app.press("new-workspace-env-mode");
+  await app.press("new-ws-env-container");
+  await app.waitFor(`text:${hint}`);
+  expect(app.shows(`toast-host >> text:${hint}`)).toBe(false);
+  await app.press("new-workspace-env-mode");
+  await app.press("new-ws-env-system");
+  expect(app.shows(`text:${hint}`)).toBe(false);
+});
+
+test("a failed Local Docker connection reports the action error in the form", async () => {
+  const ssh = createSshBackend();
+  const invoke = ssh.base.handlers["openbitfun.invoke"];
+  ssh.base.handlers["openbitfun.invoke"] = data => {
+    const action = asRecord(data).action;
+    if (action === "ssh_list_docker_containers") return { ok: true, value: [], transport: "dev" };
+    if (action === "ssh_connect") {
+      return { ok: true, value: { success: false, error: "Failed to start local Docker executable 'docker'" }, transport: "dev" };
+    }
+    return invoke(data);
+  };
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: ssh.base.handlers } });
+  await openSshModalViaUi(app);
+  await app.press("Local Docker");
+  await app.waitFor("text:No containers found.");
+  await app.type("ssh-form-container-name", "dev-container");
+  await app.press("ssh-connect-btn");
+  const hint = "Could not start docker. Check that Docker is installed and the CLI path is correct.";
+  await app.waitFor(`ssh-connection-modal >> text:${hint}`);
+  expect(app.shows(`toast-host >> text:${hint}`)).toBe(false);
+  expect(app.shows("text:No containers found.")).toBe(false);
+});
+
 test("Remote workspace activation asks the backend to restore a dropped link and marks an unrecoverable one offline", async () => {
   const opened = [
     { id: "workspace-1", name: "OpenBitFun", rootPath: "/repo", workspaceKind: "local" },
@@ -1123,6 +1293,9 @@ test("an SSH workspace of this machine uploads and downloads through the backend
     const payload = asRecord(raw ? args.raw : args.request);
     if (action === "remote_upload_from_local_path" || action === "remote_download_to_local_path") {
       sent.push({ action, payload, raw });
+      if (payload.localPath === "/Users/me/stopped.txt") {
+        return { ok: false, error: "Transfer cancelled", transport: "dev" };
+      }
       return { ok: true, value: action === "remote_upload_from_local_path" ? { wasDirectory: false } : null, transport: "dev" };
     }
     return inner(data);
@@ -1168,6 +1341,15 @@ test("an SSH workspace of this machine uploads and downloads through the backend
     remotePath: "/srv/staging/logs",
     localPath: "/Users/me/Downloads/logs",
   });
+
+  await app.hover("id:sidebar-workspace-row-ws-staging");
+  await app.press("sidebar-workspace-actions-ws-staging");
+  await app.press("text:Upload to workspace…");
+  await app.type("workspace-transfer-local", "/Users/me/stopped.txt");
+  await app.press("workspace-transfer-start");
+  await app.waitUntil(() => sent.length === 3 && !app.shows("workspace-transfer-modal"));
+  expect(app.shows("text:Transfer cancelled")).toBe(false);
+  expect(app.shows("text:Uploaded stopped.txt")).toBe(false);
 });
 
 test("the workspace icon offers the glyphs the device supports and saves against the revision it read", async () => {
