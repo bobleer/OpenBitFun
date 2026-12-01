@@ -16,6 +16,10 @@ function ToastHarness() {
       <View role="button" accessibilityLabel="push-error" onPress={() => pushToast("Action failed", "error")}>
         <Text>push-error</Text>
       </View>
+      <View role="button" accessibilityLabel="push-long-error" onPress={() =>
+        pushToast(`Failed to open folder: ${"long-directory/".repeat(24)}missing-folder`, "error")}>
+        <Text>push-long-error</Text>
+      </View>
       <View role="button" accessibilityLabel="show-scoped" onPress={() => issue.set(true)}>
         <Text>show-scoped</Text>
       </View>

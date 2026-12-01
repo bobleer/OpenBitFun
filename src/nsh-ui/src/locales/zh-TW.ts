@@ -44,6 +44,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "common.resetFilter": "重設篩選",
   "common.copy": "複製",
   "common.copyCode": "複製程式碼",
+  "common.copyFailed": "無法複製到剪貼簿。",
   "common.copied": "已複製",
   "common.paste": "貼上",
   "common.dismiss": "關閉",

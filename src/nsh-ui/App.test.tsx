@@ -4261,12 +4261,12 @@ test("the account menu checks for updates, offers the download and then the rest
   await app.press("Check for updates");
   await app.waitFor("Update 1.5.0 available");
   // The bottom-left toast overlaps the account entry until it is dismissed.
-  await app.press("label:Update 1.5.0 available >> role:button");
+  await app.press("label:Update 1.5.0 available >> id:toast-dismiss");
   await app.waitFor("label:Update 1.5.0 available", { state: "gone" });
   await app.press("label:account-row");
   await app.press("Download update 1.5.0");
   await app.waitFor("Update 1.5.0 is ready to install");
-  await app.press("label:Update 1.5.0 is ready to install >> role:button");
+  await app.press("label:Update 1.5.0 is ready to install >> id:toast-dismiss");
   await app.waitFor("label:Update 1.5.0 is ready to install", { state: "gone" });
   // A ready update puts one accent dot on the avatar and "Restart to update" in the menu; no banner.
   await app.waitFor("label:account-update-ready");
