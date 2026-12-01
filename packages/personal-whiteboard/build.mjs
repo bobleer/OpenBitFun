@@ -51,12 +51,12 @@ const result = await build({
       if (session) {
         // Reuse the SDK's dark UI styles, including portalled dialogs, independently
         // of the scene theme used by its canvas, text editor and image renderer.
-        plugin.onLoad({ filter: /excalidraw\/dist\/prod\/index\.css$/ }, ({ path }) => ({
+        plugin.onLoad({ filter: /excalidraw[\\/]dist[\\/]prod[\\/]index\.css$/ }, ({ path }) => ({
           contents: readFileSync(path, 'utf8').replaceAll('.excalidraw.theme--dark', '.excalidraw:is(.theme--dark, [data-whiteboard-chrome="dark"] *)'),
           loader: 'css', resolveDir: dirname(path),
         }));
       }
-      plugin.onLoad({ filter: /excalidraw\/dist\/prod\/chunk-.*\.js$/ }, ({ path }) => {
+      plugin.onLoad({ filter: /excalidraw[\\/]dist[\\/]prod[\\/]chunk-[^\\/]*\.js$/ }, ({ path }) => {
         let contents = embeddedFontSource(path);
         if (session && sdkPaperPicks.test(contents)) {
           contents = contents.replace(sdkPaperPicks, JSON.stringify(sessionPaperPicks));
