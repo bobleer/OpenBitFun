@@ -511,6 +511,11 @@ function RatingRow() {
   );
 }
 
+function formatMarketTimestamp(ts: number): string {
+  if (!Number.isFinite(ts) || ts <= 0) return "";
+  return formatDate(ts < 1e12 ? ts * 1000 : ts);
+}
+
 function ReleasesList() {
   const visible = () => {
     const releases = marketDetail()?.releases ?? [];
@@ -527,7 +532,7 @@ function ReleasesList() {
               label={`v${release().releaseNumber}`}
               detail={[
                 tr("market.minVersion", { version: release().minOpenBitFunVersion }),
-                release().publishedAt ? formatDate(release().publishedAt) : "",
+                release().publishedAt ? formatMarketTimestamp(release().publishedAt) : "",
               ]
                 .filter(Boolean)
                 .join(" · ")}
@@ -923,7 +928,7 @@ function SubmissionRow(props: { item: () => MarketSubmission; first: boolean }) 
         label={props.item().name}
         detail={[
           `${props.item().slug} · v${props.item().releaseNumber}`,
-          props.item().updatedAt ? formatDate(props.item().updatedAt) : "",
+          props.item().updatedAt ? formatMarketTimestamp(props.item().updatedAt) : "",
         ]
           .filter(Boolean)
           .join(" · ")}
