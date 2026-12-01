@@ -27,7 +27,6 @@ import {
   spacesCatalogDevice,
   spacesError,
   spaceInCurrentCatalog,
-  spacesNotice,
   spaceSourceTab,
   spacesInitialLoad,
   stopSpaceWorker,
@@ -582,16 +581,13 @@ function InstalledSpaceDetails(props: {
 
       <Scroll smoothWheel style={{ flex: 1, minHeight: 0 }}>
         <StudioBody style={{ ...libraryBodyStyle(), paddingTop: space.xl }}>
-          <If when={copy().description || spaceOpenBlockedReason() || spacesError()}>
+          <If when={copy().description || spaceOpenBlockedReason()}>
             <View style={{ gap: space.md, minWidth: 0 }}>
               <If when={copy().description}>
                 {description => <Text style={textStyle("prose")}>{description()}</Text>}
               </If>
               <If when={spaceOpenBlockedReason()}>
                 {reason => <InlineBanner tone="neutral" message={reason()} />}
-              </If>
-              <If when={spacesError()}>
-                {error => <FloatingNotice tone="danger" message={localizeHostError(error())} />}
               </If>
             </View>
           </If>
@@ -746,10 +742,6 @@ function SpaceInspectorModal() {
               {tr("spaces.loadingSource")}
             </Text>
           </View>
-        </If>
-
-        <If when={!spaceInspectorBusy() && !selectedSpaceDetail() && Boolean(spacesError())}>
-          <FloatingNotice tone="danger" message={localizeHostError(spacesError())} />
         </If>
 
         <If when={!spaceInspectorBusy() ? selectedSpaceDetail() : null}>
@@ -1213,18 +1205,6 @@ export function SpacesScene(props: { embedded?: boolean }) {
               <LibraryToolbar accessibilityLabel="spaces-toolbar" leading={spaceViewTabs()} primary={toolbarActions()} />
             </If>
             <StudioBody style={props.embedded ? libraryBodyStyle() : undefined}>
-              <If when={spacesError()}>
-                {err => <FloatingNotice tone="danger" message={localizeHostError(err())} />}
-              </If>
-              <If when={spacesNotice() && !spacesError()}>
-                <FloatingNotice
-                  tone="neutral"
-                  icon="check-circle"
-                  message={localizeHostError(spacesNotice() ?? "")}
-                  onDismiss={() => spacesNotice.set("")}
-                />
-              </If>
-
               <If when={spacesView() === "market"}>
                 <MiniAppMarketView onCardRef={(slug, node) => restoreCardFocus("market", slug, node)} />
               </If>
@@ -1358,6 +1338,9 @@ export function SpacesScene(props: { embedded?: boolean }) {
         </Scroll>
       </If>
 
+      <If when={spacesError()}>
+        {error => <FloatingNotice tone="danger" message={localizeHostError(error())} />}
+      </If>
       <SpaceInspectorModal />
       <PackageImportModal />
     </View>

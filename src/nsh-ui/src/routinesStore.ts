@@ -120,7 +120,6 @@ export const WEEKDAY_HEADERS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 export const routines = signal<CronJobRecord[]>([]);
 export const routinesBusy = signal(false);
 export const routinesError = signal("");
-export const routinesNotice = signal("");
 export const routineFilter = signal<RoutineFilter>("all");
 export const confirmingDeleteRoutineId = signal<string | null>(null);
 export const editorOpen = signal(false);
@@ -638,7 +637,6 @@ export async function loadRoutines(workspaceId?: string): Promise<void> {
   if (scope !== routinesScope) {
     routinesScope = scope;
     routines.set([]);
-    routinesNotice.set("");
     occurrenceTicket++;
     monthOccurrences.set({});
     dueOccurrences.set({});
@@ -693,7 +691,6 @@ export async function toggleRoutineEnabled(job: CronJobRecord): Promise<void> {
     const statusMsg = !job.enabled
       ? tr("routines.store.resumed", { name: job.name })
       : tr("routines.store.paused", { name: job.name });
-    routinesNotice.set(statusMsg);
     pushToast(statusMsg, "success");
   } catch (error) {
     if (scope === routineScopeKey()) routinesError.set(error instanceof Error ? error.message : String(error));
@@ -704,7 +701,6 @@ export async function toggleRoutineEnabled(job: CronJobRecord): Promise<void> {
 
 export function openCreateRoutineDraft(assistantWorkspace?: CronWorkspaceRef): void {
   routineFormError.set("");
-  routinesNotice.set("");
   const draft = makeEmptyDraft();
   routineDraft.set(assistantWorkspace ? {
     ...draft,
@@ -718,7 +714,6 @@ export function openCreateRoutineDraft(assistantWorkspace?: CronWorkspaceRef): v
 
 export function openEditRoutineDraft(job: CronJobRecord, assistantWorkspace?: CronWorkspaceRef): void {
   routineFormError.set("");
-  routinesNotice.set("");
   let scheduleKind: RoutineScheduleKind = "every";
   let everyMinutes = "30";
   let cronExpr = "0 9 * * 1-5";
@@ -902,7 +897,6 @@ export async function saveRoutineDraft(): Promise<void> {
       }
       if (scope !== routineScopeKey()) return;
       const updatedMsg = tr("routines.store.updated", { name });
-      routinesNotice.set(updatedMsg);
       pushToast(updatedMsg, "success");
     } else {
       const created = await invokeCommand<Record<string, unknown>>("create_cron_job", {
@@ -923,7 +917,6 @@ export async function saveRoutineDraft(): Promise<void> {
       }
       if (scope !== routineScopeKey()) return;
       const createdMsg = tr("routines.store.created", { name });
-      routinesNotice.set(createdMsg);
       pushToast(createdMsg, "success");
     }
     if (routineDraft() === draft) closeRoutineEditor();
@@ -931,7 +924,6 @@ export async function saveRoutineDraft(): Promise<void> {
     if (scope !== routineScopeKey()) return;
     const errMsg = error instanceof Error ? error.message : String(error);
     routineFormError.set(errMsg);
-    pushToast(errMsg, "error");
   } finally {
     if (scope === routineScopeKey()) routinesBusy.set(false);
   }
@@ -958,13 +950,11 @@ export async function confirmDeleteRoutine(jobId: string): Promise<void> {
     if (routineDraft().editingJobId === jobId) {
       closeRoutineEditor();
     }
-    routinesNotice.set(tr("routines.store.deleted"));
     pushToast(tr("routines.store.deleted"), "success");
   } catch (error) {
     if (scope !== routineScopeKey()) return;
     const errMsg = error instanceof Error ? error.message : String(error);
     routinesError.set(errMsg);
-    pushToast(errMsg, "error");
   } finally {
     if (scope === routineScopeKey()) routinesBusy.set(false);
   }
