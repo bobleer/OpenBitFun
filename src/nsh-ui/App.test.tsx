@@ -2086,9 +2086,7 @@ test("a host without message search still answers the other sources", async () =
   // The session-name hit still arrives, and the refused source is named instead
   // of the whole search failing.
   await app.waitFor("Session · 9 messages");
-  expect(
-    app.texts().some(text => text.startsWith("Some sources did not answer:")),
-  ).toBe(true);
+  await app.waitUntil(() => app.texts().some(text => text.startsWith("Some sources did not answer:")));
   expect(app.texts()).not.toContain("Messages");
 });
 

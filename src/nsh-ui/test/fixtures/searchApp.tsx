@@ -2,7 +2,7 @@ import "../../src/agentEvents";
 import { effect, mount, signal, Text, View } from "nsh";
 import { installBackendConnection } from "../../src/bridge";
 import { closeGlobalSearch, openGlobalSearch, searchItems, searchOpen, searchQuery, type SearchItem } from "../../src/globalSearchStore";
-import { workspaces } from "../../src/state";
+import { sessions, workspaces } from "../../src/state";
 import { palette, space } from "../../src/theme";
 import { GlobalSearchPanel } from "../../src/ui/GlobalSearchPanel";
 import { Button } from "../../src/ui/primitives";
@@ -17,6 +17,7 @@ const requestStatus = signal("");
 let reply: ((value: unknown) => void) | undefined;
 
 workspaces.set([{ id: "workspace-search", rootPath: "/repo" }]);
+sessions.set([{ sessionId: "matching", sessionName: "Old query discussion" }]);
 installBackendConnection({
   kind: "dev",
   ready: async () => ({ version: null, platform: null, dataDir: null }),

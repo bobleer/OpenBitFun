@@ -22,11 +22,11 @@ import {
   activeWorkspace,
   activeWorkspaceId,
   isSessionArchived,
-  loadSessions,
+  deviceContext,
   navigateScene,
+  onWorkspaceChanged,
   openRecentWorkspace,
   recentWorkspaces,
-  runStep,
   selectSession,
   selectWorkspace,
   sessions,
@@ -109,6 +109,8 @@ function sessionNameItems(query: string): SearchItem[] {
     }));
 }
 
+const localSessionMatches = computed(() => sessionNameItems(searchText()));
+
 function workspaceName(ws: WorkspaceRecord): string {
   const named = ws.name?.trim();
   if (named) return named;
@@ -140,43 +142,32 @@ export function searchWorkspaceItems(query: string): SearchItem[] {
     }));
 }
 
-/** The host's own message hits, from every opened workspace: one row per match inside a turn. */
-async function messageItems(query: string): Promise<SearchItem[]> {
-  if (!query.trim()) return [];
-  const active = activeWorkspace();
-  const targets = [
-    ...(active ? [active] : []),
-    ...workspaces().filter(ws => ws.id !== active?.id),
-  ].slice(0, 6);
-  const perWorkspace = await Promise.all(
-    targets.map(async ws => {
-      const answer = await invokeCommand<{ hits?: unknown[] }>("search_session_content", {
+/** One workspace's message hits, in the order returned by its owner. */
+async function messageItems(query: string, ws: WorkspaceRecord, activeId: string | null): Promise<SearchItem[]> {
+  const answer = await invokeCommand<{ hits?: unknown[] }>("search_session_content", {
+    workspaceId: ws.id,
+    workspacePath: ws.rootPath,
+    query,
+    limit: 8,
+    includeArchived: false,
+  });
+  const hits = Array.isArray(answer?.hits) ? answer.hits : [];
+  return hits
+    .filter((hit): hit is Record<string, unknown> => Boolean(hit) && typeof hit === "object")
+    .map(hit => {
+      const snippet = String(hit.snippet ?? "").replace(/\s+/g, " ").trim();
+      const other = ws.id !== activeId;
+      return {
+        id: `message:${ws.id}:${String(hit.sessionId ?? "")}:${String(hit.turnId ?? "")}:${snippet.slice(0, 40)}`,
+        kind: "message" as const,
+        label: String(hit.sessionTitle ?? hit.sessionId ?? tr("search.sessionFallback")),
+        detail: other ? `${workspaceName(ws)} · ${snippet}` : snippet,
+        target: String(hit.sessionId ?? ""),
         workspaceId: ws.id,
-        workspacePath: ws.rootPath,
-        query,
-        limit: 8,
-        includeArchived: false,
-      });
-      const hits = Array.isArray(answer?.hits) ? answer.hits : [];
-      return hits
-        .filter((hit): hit is Record<string, unknown> => Boolean(hit) && typeof hit === "object")
-        .map(hit => {
-          const snippet = String(hit.snippet ?? "").replace(/\s+/g, " ").trim();
-          const other = ws.id !== active?.id;
-          return {
-            id: `message:${ws.id}:${String(hit.sessionId ?? "")}:${String(hit.turnId ?? "")}:${snippet.slice(0, 40)}`,
-            kind: "message" as const,
-            label: String(hit.sessionTitle ?? hit.sessionId ?? tr("search.sessionFallback")),
-            detail: other ? `${workspaceName(ws)} · ${snippet}` : snippet,
-            target: String(hit.sessionId ?? ""),
-            workspaceId: ws.id,
-            turnId: typeof hit.turnId === "string" ? hit.turnId : undefined,
-          };
-        })
-        .filter(item => item.target !== "");
-    }),
-  );
-  return perWorkspace.flat().slice(0, 12);
+        turnId: typeof hit.turnId === "string" ? hit.turnId : undefined,
+      };
+    })
+    .filter(item => item.target !== "");
 }
 
 async function fileItems(query: string): Promise<SearchItem[]> {
@@ -205,25 +196,29 @@ async function runGlobalSearch(text: string): Promise<void> {
   const ticket = ++runTicket;
   searchBusy.set(true);
   const failures: string[] = [];
-  const settle = async <T>(run: () => Promise<T[]>): Promise<T[]> => {
+  const active = activeWorkspace();
+  const targets = [
+    ...(active ? [active] : []),
+    ...workspaces().filter(ws => ws.id !== active?.id),
+  ].slice(0, 6);
+  const remote = isRemoteWorkspace(active);
+  const messages: SearchItem[][] = targets.map(() => []);
+  let files: SearchItem[] = [];
+  const publish = async (read: Promise<SearchItem[]>, assign: (rows: SearchItem[]) => void) => {
     try {
-      return await run();
+      const rows = await read;
+      if (ticket !== runTicket || !rows.length) return;
+      assign(rows);
+      searchItems.set([...localSessionMatches(), ...messages.flat().slice(0, 12), ...files]);
     } catch (error) {
       failures.push(error instanceof Error ? error.message : String(error));
-      return [];
     }
   };
-  const remote = isRemoteWorkspace(activeWorkspace());
-  const [messages, files] = await Promise.all([
-    settle(() => messageItems(text)),
-    remote ? Promise.resolve([] as SearchItem[]) : settle(() => fileItems(text)),
+  await Promise.all([
+    ...targets.map((ws, index) => publish(messageItems(text, ws, active?.id ?? null), rows => { messages[index] = rows; })),
+    ...(remote ? [] : [publish(fileItems(text), rows => { files = rows; })]),
   ]);
   if (ticket !== runTicket) return;
-  searchItems.set([
-    ...sessionNameItems(text),
-    ...messages,
-    ...files,
-  ]);
   const notices: string[] = [];
   if (remote) notices.push(tr("search.remoteFilesUnsupported"));
   if (failures.length) notices.push(tr("search.someSourcesFailed", { error: failures[0] }));
@@ -238,7 +233,7 @@ export function refreshGlobalSearch(): void {
   runTicket += 1;
   const text = searchText();
   const willSearch = effectiveSearchScope() !== "actions" && text.length >= 2;
-  searchItems.set([]);
+  searchItems.set(willSearch ? localSessionMatches() : []);
   searchNotice.set("");
   searchBusy.set(willSearch);
   if (!willSearch) return;
@@ -247,6 +242,10 @@ export function refreshGlobalSearch(): void {
     void runGlobalSearch(text);
   }, 220);
 }
+
+onWorkspaceChanged(() => {
+  if (searchOpen()) refreshGlobalSearch();
+});
 
 export function setSearchQuery(text: string): void {
   searchQuery.set(text);
@@ -295,16 +294,8 @@ export async function runSearchItem(item: SearchItem): Promise<void> {
     await openFileAt(item.target);
     return;
   }
-  // A hit in another opened workspace switches to it first; its catalogue loads
-  // with the switch.
-  if (item.workspaceId && item.workspaceId !== activeWorkspaceId()) {
-    selectWorkspace(item.workspaceId);
-  }
-  await runStep(async () => {
-    await loadSessions();
-  });
   navigateScene("sessions");
-  selectSession(item.target);
+  selectSession(item.target, deviceContext(), item.workspaceId);
   if (item.kind === "message" && item.turnId) {
     searchRevealTurn.set({ sessionId: item.target, turnId: item.turnId });
   }

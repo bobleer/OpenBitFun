@@ -60,32 +60,38 @@ function typedReferenceSteps(doc: RichNodeJSON): RichStepJSON[] {
 
 /** Native positions count each reference atom once while the draft keeps its entire token. */
 function draftProjection(doc: RichNodeJSON) {
-  const spans: { text: string; width: number }[] = [];
+  const parts: string[] = [];
+  const offsets = [0];
+  const positions = [1];
+  function append(text: string, width: number) {
+    parts.push(text);
+    offsets.push(offsets[offsets.length - 1]! + text.length);
+    positions.push(positions[positions.length - 1]! + width);
+  }
   for (const [index, block] of (doc.content ?? []).entries()) {
-    if (index > 0) spans.push({ text: "\n", width: 2 });
+    if (index > 0) append("\n", 2);
     for (const node of block.content ?? []) {
-      if (node.type === referenceNode) spans.push({ text: String(node.attrs?.token ?? ""), width: 1 });
-      else if (node.type === "hardBreak") spans.push({ text: "\n", width: 1 });
-      else if (node.text) spans.push({ text: node.text, width: node.text.length });
+      if (node.type === referenceNode) append(String(node.attrs?.token ?? ""), 1);
+      else if (node.type === "hardBreak") append("\n", 1);
+      else if (node.text) append(node.text, node.text.length);
     }
   }
-  const translate = (value: number, toPosition: boolean) => {
-    let offset = 0;
-    let position = 1;
-    for (const { text, width } of spans) {
-      const start = toPosition ? offset : position;
-      const end = start + (toPosition ? text.length : width);
-      const target = toPosition ? position : offset;
-      if (value < end) return target + (width === text.length ? Math.max(0, value - start) : 0);
-      offset += text.length;
-      position += width;
+  function translate(value: number, source: number[], target: number[]): number {
+    let lo = 0;
+    let hi = source.length - 1;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (source[mid]! <= value) lo = mid;
+      else hi = mid - 1;
     }
-    return toPosition ? position : offset;
-  };
+    if (lo === source.length - 1) return target[lo]!;
+    const equalWidth = source[lo + 1]! - source[lo]! === target[lo + 1]! - target[lo]!;
+    return target[lo]! + (equalWidth ? Math.max(0, value - source[lo]!) : 0);
+  }
   return {
-    text: spans.map(span => span.text).join(""),
-    offsetAt: (position: number) => translate(position, false),
-    positionAt: (offset: number) => translate(offset, true),
+    text: parts.join(""),
+    offsetAt: (position: number) => translate(position, positions, offsets),
+    positionAt: (offset: number) => translate(offset, offsets, positions),
   };
 }
 
@@ -202,7 +208,8 @@ export function PromptReferenceEditor(props: {
   const references = props.labelPrefix ? referenceExtension.configure({ labelPrefix: props.labelPrefix }) : referenceExtension;
   const initialText = props.draft();
   const initialDoc = draftDocument(initialText);
-  const end = draftProjection(initialDoc).positionAt(initialText.length);
+  let projection = draftProjection(initialDoc);
+  const end = projection.positionAt(initialText.length);
   const editor = createRichEditor({
     doc: initialDoc,
     selection: { type: "text", anchor: end, head: end },
@@ -214,7 +221,16 @@ export function PromptReferenceEditor(props: {
   effect(() => { shortcutKeys.capturing = !shortcutRecording(); });
   effect(() => { suggestionKeys.capturing = Boolean(props.suggestionActive?.()) && !props.pickerOpen?.(); });
   let lastRevision = editor.revision;
-  function currentSelection(snapshot = draftProjection(editor.doc)): ComposerSelection {
+  let projectionRevision = lastRevision;
+  function currentProjection() {
+    const revision = editor.revision;
+    if (projectionRevision !== revision) {
+      projection = draftProjection(editor.doc);
+      projectionRevision = revision;
+    }
+    return projection;
+  }
+  function currentSelection(snapshot = currentProjection()): ComposerSelection {
     const selection = editor.selection;
     if (selection.type === "all") return { text: snapshot.text, start: 0, end: snapshot.text.length };
     const anchor = typeof selection.anchor === "number" ? selection.anchor : 1;
@@ -225,7 +241,7 @@ export function PromptReferenceEditor(props: {
     if (!mounted || props.disabled) return;
     const text = rawText.replace(/\r\n?/g, "\n");
     if (!text) return;
-    const old = draftProjection(editor.doc);
+    const old = currentProjection();
     const selection = currentSelection(old);
     const next = selection.text.slice(0, selection.start) + text + selection.text.slice(selection.end);
     const caret = selection.start + text.length;
@@ -246,7 +262,7 @@ export function PromptReferenceEditor(props: {
     focus: () => { if (mounted) ref?.focus(); },
     setSelection: (start, end = start) => {
       if (!mounted) return;
-      const snapshot = draftProjection(editor.doc);
+      const snapshot = currentProjection();
       editor.run(setTextSelection(snapshot.positionAt(start), snapshot.positionAt(end)));
     },
     selection: () => mounted ? currentSelection() : undefined,
@@ -254,7 +270,9 @@ export function PromptReferenceEditor(props: {
   };
   function emitChange() {
     const doc = editor.doc;
-    const snapshot = draftProjection(doc);
+    projection = draftProjection(doc);
+    const snapshot = projection;
+    projectionRevision = editor.revision;
     const selection = currentSelection(snapshot);
     if (!composition && !editor.composing) {
       const steps = typedReferenceSteps(doc);
@@ -265,7 +283,7 @@ export function PromptReferenceEditor(props: {
   }
   effect(() => {
     const text = props.draft();
-    const old = draftProjection(editor.doc);
+    const old = currentProjection();
     if (text === old.text) return;
     const doc = draftDocument(text);
     const end = draftProjection(doc).positionAt(text.length);
@@ -327,8 +345,9 @@ export function PromptReferenceEditor(props: {
         const current = currentSelection();
         copyKeys.capturing = current.end > current.start;
         props.onSelection?.(current);
-        const head = editor.selection.head;
-        if (props.onCaretMove && typeof head === "number") {
+        if (props.onCaretMove && (props.pickerOpen?.() ?? true)) {
+          const head = editor.selection.head;
+          if (typeof head !== "number") return;
           const rect = editor.pageCoordsAtPos(head) as { x: number; y: number; width: number; height: number } | null;
           if (rect) props.onCaretMove({ origin: { x: rect.x, y: rect.y }, size: { width: rect.width, height: rect.height } });
         }
