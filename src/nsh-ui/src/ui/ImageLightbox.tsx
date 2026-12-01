@@ -459,6 +459,7 @@ export function ImageViewerSurface(props: ImageViewerSurfaceProps) {
           <Scroll
             smoothWheel
             horizontal={false}
+            scrollable={props.view.zoom() !== "fit"}
             scrollbar={props.view.zoom() !== "fit"}
             style={{ flex: 1, width: "100%", minHeight: 0 }}
             contentStyle={{ flexGrow: 1, alignItems: "center", justifyContent: "center" }}
@@ -466,6 +467,7 @@ export function ImageViewerSurface(props: ImageViewerSurfaceProps) {
             <Scroll
               smoothWheel
               horizontal
+              scrollable={props.view.zoom() !== "fit"}
               scrollbar={props.view.zoom() !== "fit"}
               style={{ flex: 1, minWidth: 0 }}
               contentStyle={{ flexGrow: 1, alignItems: "center", justifyContent: "center" }}
@@ -535,6 +537,7 @@ function ImageLightboxView(props: { image: LightboxImage }) {
           width: "100%",
           height: "100%",
           flexDirection: "column",
+          backgroundColor: props.image.fileName ? palette().canvas : undefined,
         },
         motion.style,
       ]}
@@ -572,8 +575,6 @@ export function ImageLightboxHost() {
             top: 0,
             right: 0,
             bottom: 0,
-            backgroundColor: image().fileName ? palette().canvas : palette().scrimBg,
-            ...(image().fileName ? {} : { backdropFilter: "blur(16px)" }),
           }}
           style={{
             position: "absolute",

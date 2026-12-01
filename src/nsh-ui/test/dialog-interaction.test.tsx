@@ -106,6 +106,7 @@ test("a dialog with typed input stays on a backdrop click and asks for a second 
 
   // Untouched, a tap beside the sheet closes it.
   await openNewWorkspace();
+  expect(app.viewStyle("id:new-workspace-modal-backdrop")!.backgroundColor ?? null).toBeNull();
   await app.press("id:new-workspace-modal-backdrop");
   await app.waitFor("new-workspace-modal", { state: "gone" });
 

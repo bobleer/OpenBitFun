@@ -2386,7 +2386,7 @@ const dockedAuxMaxWidth = computed(() => {
 /** Effective docked aux pane width clamped to the current window so reversing drag has no dead zone. */
 const dockedAuxWidth = computed(() => Math.max(AUX_MIN_WIDTH, Math.min(dockedAuxMaxWidth(), auxPaneWidth())));
 
-/** Maximum overlay sheet width (leaves a clickable scrim strip on the opposite edge). */
+/** Maximum overlay sheet width, leaving room to dismiss it from the opposite edge. */
 const sheetAuxMaxWidth = computed(() => {
   const width = shellWidth();
   if (width <= 0) return AUX_MAX_WIDTH;
@@ -2655,7 +2655,7 @@ function PhoneTabs() {
   return <PhoneTabBar tabs={tabs()} bottomInset={safeArea().bottom} />;
 }
 
-/** The phone's conversation history: a drawer from the left over a scrim with Escape dismiss. */
+/** The phone's conversation history opens in a left drawer with Escape dismiss. */
 function CompactDrawer() {
   const motion = drawerEnterMotion("left");
   cleanup(registerEscapeDismiss(() => drawerOpen.set(false)));
@@ -2734,7 +2734,7 @@ function CompactDrawer() {
         role="button"
         accessibilityLabel="compact-drawer-scrim"
         onPress={() => drawerOpen.set(false)}
-        style={{ flex: 1, height: "100%", backgroundColor: palette().scrimBg }}
+        style={{ flex: 1, height: "100%" }}
       />
     </Overlay>
   );
@@ -2775,7 +2775,7 @@ function OverlaySidebarDrawer() {
         role="button"
         accessibilityLabel="overlay-sidebar-scrim"
         onPress={() => drawerOpen.set(false)}
-        style={{ flex: 1, height: "100%", backgroundColor: palette().scrimBg }}
+        style={{ flex: 1, height: "100%" }}
       />
     </Overlay>
   );
@@ -2824,7 +2824,6 @@ function AuxPaneSheet() {
           top: 0,
           right: 0,
           bottom: 0,
-          backgroundColor: palette().scrimBg,
         }}
       />
       <View

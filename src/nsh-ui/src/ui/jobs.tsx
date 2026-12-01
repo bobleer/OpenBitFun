@@ -723,7 +723,7 @@ function JobActionsSheetPanel(props: { card: JobCardData; onClose: () => void; o
         if (!event.open) props.onClose();
       }}
       onCancel={props.onClose}
-      backdropStyle={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, backgroundColor: palette().scrimBg }}
+      backdropStyle={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }}
       style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, justifyContent: "flex-end", pointerEvents: "box-none" }}
     >
       <View

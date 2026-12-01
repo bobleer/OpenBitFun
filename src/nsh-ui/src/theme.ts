@@ -100,7 +100,7 @@ export interface Palette {
   glassChromeBg: string;
   /** Frosted popover, menu, dialog, and search overlay surface. */
   glassOverlayBg: string;
-  /** Modal backdrop scrim tint (paired with backdrop blur). */
+  /** Translucent fill used by controls drawn over media. */
   scrimBg: string;
   /** User chat message bubble background. */
   userBubble: string;
@@ -1287,7 +1287,7 @@ export function concentricRadius(outer: number, inset: number): number {
  * - 0: canvas, cards, rows, settings groups: no shadow
  * - 1: the composer, the only lifted in-page surface (`shadowComposer`, focused `shadowComposerFocus`)
  * - 2: menus, popovers, toasts (`shadowOverlay`); tooltips (`shadowTooltip`)
- * - 3: modals and phone sheets (`shadowOverlay` over a `scrimBg` scrim)
+ * - 3: modals and phone sheets (`shadowOverlay`)
  */
 export type ElevationLevel = 0 | 1 | 2 | 3;
 
@@ -1305,11 +1305,6 @@ export function elevationShadow(level: ElevationLevel, opts?: ElevationOptions):
   if (level === 2) return opts?.tooltip ? p.shadowTooltip : p.shadowOverlay;
   if (level === 3) return p.shadowOverlay;
   return undefined;
-}
-
-/** The scrim drawn under a level-3 surface. */
-export function elevationScrim(): string {
-  return palette().scrimBg;
 }
 
 /**
