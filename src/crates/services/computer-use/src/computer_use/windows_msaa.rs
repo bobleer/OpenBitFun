@@ -46,7 +46,7 @@ use std::ptr::null_mut;
 use openbitfun_agent_tools::computer_use_host::error::{OpenBitFunError, OpenBitFunResult};
 use windows::core::Interface;
 use windows::Win32::Foundation::HWND;
-use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::Variant::{VARIANT, VT_I4};
 use windows::Win32::UI::Accessibility::{AccessibleObjectFromWindow, IAccessible};
 use windows::Win32::UI::WindowsAndMessaging::GetClassNameW;
@@ -109,15 +109,36 @@ pub(super) fn walk_msaa_tree(hwnd: isize) -> OpenBitFunResult<Vec<UiaNode>> {
     unsafe { walk_bounded(hwnd, MAX_TOTAL_ELEMENTS, MAX_DEPTH) }
 }
 
+struct ComApartmentGuard {
+    initialized: bool,
+}
+
+impl ComApartmentGuard {
+    fn enter_sta() -> Self {
+        // SAFETY: Initializes COM for the current thread; if this call succeeds
+        // (`S_OK` or `S_FALSE`), `Drop` pairs it with `CoUninitialize`.
+        let initialized = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+        Self { initialized }
+    }
+}
+
+impl Drop for ComApartmentGuard {
+    fn drop(&mut self) {
+        if self.initialized {
+            // SAFETY: Pairs with the successful `CoInitializeEx` on this thread.
+            unsafe { CoUninitialize() };
+        }
+    }
+}
+
 unsafe fn walk_bounded(
     hwnd: isize,
     max_total: usize,
     max_depth: usize,
 ) -> OpenBitFunResult<Vec<UiaNode>> {
-    // OpenBitFun is a Tauri GUI app; match the UIA path's apartment threading.
-    // SAFETY: initializes COM for the current thread; the result is intentionally
-    // ignored because an already initialized apartment is acceptable here.
-    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    // Match the UIA path's apartment threading and balance the thread's COM
+    // refcount when returning from this blocking worker call.
+    let _com_guard = ComApartmentGuard::enter_sta();
 
     let hwnd_win = HWND(hwnd as *mut _);
     let mut raw_root: *mut std::ffi::c_void = null_mut();
