@@ -147,8 +147,7 @@ export function fleetChoiceOf(ref: string | null | undefined): { device: FleetMo
 function fleetPrimaryModelId(deviceId: string | null | undefined): string | null {
   if (!deviceId) return null;
   const group = fleetModelGroups()?.find(device => device.deviceId === deviceId);
-  if (!group || !group.models.length) return null;
-  return (group.models.find(model => model.primary) ?? group.models[0])?.modelId ?? null;
+  return group?.models.find(model => model.primary)?.modelId ?? null;
 }
 
 export interface ModelOption {
@@ -348,7 +347,7 @@ export function resolveModelRef(raw: string | null | undefined, deviceId?: strin
   const trimmed = typeof raw === "string" ? raw.trim() : "";
   const foreignDevice = Boolean(deviceId && deviceId !== deviceContext());
   if (!trimmed) {
-    return foreignDevice ? (fleetPrimaryModelId(deviceId) ?? defaultModelId()) : defaultModelId();
+    return foreignDevice ? fleetPrimaryModelId(deviceId) : defaultModelId();
   }
 
   // Keep fleet-projected refs intact so local/remote fleet rows match session bindings.
@@ -369,15 +368,9 @@ export function resolveModelRef(raw: string | null | undefined, deviceId?: strin
 
   const lower = trimmed.toLowerCase();
   if (SYMBOLIC_PRIMARY_ROLES.has(lower)) {
-    if (foreignDevice) {
-      const remotePrimary = fleetPrimaryModelId(deviceId);
-      if (remotePrimary) return remotePrimary;
-    }
-    const defaults = defaultModels();
-    const primaryRef = defaults.primary;
-    const primaryMatch = findOption(primaryRef);
-    if (primaryMatch) return primaryMatch.id;
-    return defaultModelId() ?? (primaryRef && primaryRef.trim() ? primaryRef.trim() : null);
+    if (foreignDevice) return fleetPrimaryModelId(deviceId);
+    const primaryRef = defaultModels().primary?.trim();
+    return primaryRef ? canonicalModelRef(primaryRef) : fleetPrimaryModelId(deviceId);
   }
   if (lower === "fast") {
     const defaults = defaultModels();
@@ -389,7 +382,7 @@ export function resolveModelRef(raw: string | null | undefined, deviceId?: strin
 
   if (direct) return direct.id;
 
-  // Unknown session-only model id stays verbatim so the user sees what the session ran on.
+  // Preserve an unrecognized binding from an older host until the user changes it.
   return trimmed;
 }
 
@@ -426,27 +419,33 @@ function resolveTarget(target?: SessionModelTarget): {
 
 export function modelIdForSession(sessionId: string | null, deviceId?: string): string | null {
   const sessionDevice = deviceId ?? activeSessionDevice();
-  if (!sessionId) return resolveModelRef(defaultModelId(), sessionDevice);
+  if (!sessionId) return resolveModelRef(null, sessionDevice);
   const key = sessionKey(sessionId, sessionDevice);
   const raw =
     sessionModels()[key] ??
-    boundModelOf(sessionId, sessionDevice) ??
-    (sessionDevice && sessionDevice !== deviceContext() ? fleetPrimaryModelId(sessionDevice) : null) ??
-    defaultModelId();
+    boundModelOf(sessionId, sessionDevice);
   return resolveModelRef(raw, sessionDevice);
 }
 
-export function modelTextForSession(sessionId: string | null, deviceId?: string): { label: string; detail: string } {
-  const id = modelIdForSession(sessionId, deviceId);
-  if (!id) return { label: "default model", detail: "" };
-  const sessionDevice = deviceId ?? activeSessionDevice();
+/** Use the same catalog as the picker. A saved reference alone is not a display label. */
+export function catalogModelText(id: string, sessionDevice: string): { label: string; detail: string } | null {
   const owner = modelCatalogTarget(id, sessionDevice);
-  const device = fleetModelGroups()?.find(group => group.deviceId === owner.deviceId);
-  const choice = device?.models.find(model => model.modelId === owner.modelId);
-  if (device && choice) return fleetModelText(choice);
-  const match = findOption(id);
-  if (match) return { label: match.label, detail: match.detail };
-  return { label: id, detail: "" };
+  const fleet = fleetModelGroups();
+  if (fleet) {
+    const device = fleet.find(group => group.deviceId === owner.deviceId);
+    const choice = device?.models.find(model => model.modelId === owner.modelId || model.modelName === owner.modelId);
+    return choice ? fleetModelText(choice) : null;
+  }
+  const match = owner.deviceId === deviceContext() ? findOption(owner.modelId) : undefined;
+  return match?.chat ? { label: match.label, detail: match.detail } : null;
+}
+
+export function modelTextForSession(sessionId: string | null, deviceId = activeSessionDevice()): { label: string; detail: string } {
+  const id = modelIdForSession(sessionId, deviceId);
+  const text = id && catalogModelText(id, deviceId);
+  if (text) return text;
+  const pool = sessionId && sessionPoolIds()[sessionKey(sessionId, deviceId)];
+  return { label: pool || tr("settings.defaultModels.choose"), detail: "" };
 }
 
 export const activeModelId = computed<string | null>(() =>

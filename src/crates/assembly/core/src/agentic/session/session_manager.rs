@@ -308,6 +308,46 @@ fn session_model_allows_fallback(binding_policy: SessionModelBindingPolicy) -> b
     binding_policy == SessionModelBindingPolicy::Mutable
 }
 
+/// Only a mutable, local model can be repaired using the execution host's catalog.
+fn local_model_fallback_candidate(config: &SessionConfig) -> Option<&str> {
+    use openbitfun_product_domains::fleet::{parse_model_ref, FleetModelRef};
+    if !session_model_allows_fallback(config.model_binding_policy)
+        || config.model_pool_id.is_some()
+        || (config.model_routing.as_deref() == Some("smart")
+            && !crate::agentic::execution::round_model_routing::configuration::available())
+    {
+        return None;
+    }
+    match parse_model_ref(config.model_id.as_deref()?) {
+        FleetModelRef::Local(id) if !matches!(id, "" | "primary" | "fast") => Some(id),
+        _ => None,
+    }
+}
+
+fn apply_unavailable_model_fallback(config: &mut SessionConfig, ai: &AIConfig) -> Option<String> {
+    let id = local_model_fallback_candidate(config)?;
+    if ai.is_model_reference_active(id) {
+        return None;
+    }
+    config.model_id.replace("primary".into())
+}
+
+/// Project the next turn's selection from a header, including the same repair
+/// a full restore will persist later. Reading the picker never writes a session.
+pub async fn read_session_model_target(
+    mut session: Session,
+) -> OpenBitFunResult<openbitfun_core_types::model_pool::SessionModelTarget> {
+    if local_model_fallback_candidate(&session.config).is_some() {
+        if let Some(ai) = SessionManager::load_ai_config_for_session(&session.config).await? {
+            if apply_unavailable_model_fallback(&mut session.config, &ai).is_some() {
+                session.config.reasoning_preset =
+                    SessionManager::normalize_session_reasoning_preset(&session, &ai).await;
+            }
+        }
+    }
+    Ok(session_model_target(session))
+}
+
 /// Project the same authoritative selection for runtime and persisted headers.
 pub fn session_model_target(
     session: Session,
@@ -2258,24 +2298,6 @@ impl SessionManager {
         .with_partial_output(partial_output);
 
         self.append_evidence_event(event).await
-    }
-
-    /// Decide whether the given session model id is still usable.
-    ///
-    /// `model_id` is treated as "usable" when:
-    /// - it is a special selector (`primary` / `fast` /
-    ///   empty) — these are evaluated again at request time against
-    ///   `default_models`, so their long-term validity is governed elsewhere;
-    /// - it resolves to a model that exists AND is enabled.
-    fn is_session_model_id_usable(
-        ai_config: &crate::service::config::types::AIConfig,
-        model_id: &str,
-    ) -> bool {
-        let trimmed = model_id.trim();
-        if trimmed.is_empty() || trimmed == "primary" || trimmed == "fast" {
-            return true;
-        }
-        ai_config.is_model_reference_active(trimmed)
     }
 
     /// Reset every active mutable session whose bound model was invalidated to
@@ -6401,7 +6423,6 @@ impl SessionManager {
 
         let ai_config_for_restore = Self::load_ai_config_for_session(&session.config).await?;
         let mut should_persist_restored_session = false;
-        let mut fallback_previous_model_id = None;
         let mut auto_cleared_reasoning_preset = None;
 
         if !include_internal {
@@ -6486,30 +6507,15 @@ impl SessionManager {
         // Restore fallback: if the persisted model_id is no longer usable
         // (model deleted, disabled, or from a retired selector), repoint it to
         // the primary selector before the session re-enters memory.
-        if let Some(persisted_model_id) = session.config.model_id.as_deref() {
-            let trimmed = persisted_model_id.trim();
-            let needs_fallback = if trimmed.is_empty()
-                || !session_model_allows_fallback(session.config.model_binding_policy)
-                || (!crate::agentic::execution::round_model_routing::configuration::available()
-                    && session.config.model_routing.as_deref() == Some("smart"))
-            {
-                false
-            } else if let Some(ai_config) = ai_config_for_restore.as_ref() {
-                !Self::is_session_model_id_usable(ai_config, trimmed)
-            } else {
-                false
-            };
-
-            if needs_fallback {
-                warn!(
-                    "Session restore detected stale model_id; falling back to primary: session_id={}, previous_model_id={}",
-                    session_id, trimmed
-                );
-                let previous_model_id = trimmed.to_string();
-                session.config.model_id = Some("primary".to_string());
-                should_persist_restored_session = true;
-                fallback_previous_model_id = Some(previous_model_id);
-            }
+        let fallback_previous_model_id = ai_config_for_restore
+            .as_ref()
+            .and_then(|ai| apply_unavailable_model_fallback(&mut session.config, ai));
+        if let Some(previous) = &fallback_previous_model_id {
+            warn!(
+                "Session restore detected stale model_id; falling back to primary: session_id={}, previous_model_id={}",
+                session_id, previous
+            );
+            should_persist_restored_session = true;
         }
 
         if let Some(ai_config) = ai_config_for_restore.as_ref() {

@@ -1016,10 +1016,13 @@ test("the composer picks the model the next turn runs on", async () => {
   });
   await app.waitFor("label:bot-capsule-trigger >> text:Fast model");
 
-  // Another session shows the model its own record carries, not this one's pick,
-  // and a model the catalog does not list is shown by its own id.
+  // Older hosts can return a saved binding after its model was removed.
   await openSessionRow(app, "Terminal migration >> nth=0");
-  await app.waitFor("label:bot-capsule-trigger >> text:session-only-model");
+  await app.waitFor("label:bot-capsule-trigger >> text:Choose a model");
+  await app.press("label:bot-capsule-trigger");
+  await app.type("model-picker-search", "session-only-model");
+  await app.waitFor("No matching models");
+  expect(app.shows("label:bot-capsule-trigger >> text:session-only-model")).toBe(false);
 });
 
 test("the composer offers the reasoning the chosen model supports", async () => {

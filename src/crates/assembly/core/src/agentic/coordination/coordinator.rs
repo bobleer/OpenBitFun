@@ -15789,7 +15789,9 @@ impl openbitfun_runtime_ports::AgentSessionModelPort for ConversationCoordinator
                     "Session not found: {session_id}"
                 )))
             })?;
-        Ok(crate::agentic::session::session_model_target(session))
+        crate::agentic::session::read_session_model_target(session)
+            .await
+            .map_err(runtime_port_error_preserving_message)
     }
 
     async fn update_session_model(
