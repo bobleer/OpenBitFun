@@ -56,6 +56,7 @@ export interface DeviceTreeSession {
   title: string;
   mark: MarkState;
   ageMs?: number;
+  importedSource?: string;
 }
 
 /** A workspace of the device tree, with the sessions it lists. */
@@ -255,6 +256,7 @@ function pagedRow(
     title: row.sessionName || untitled,
     mark,
     ageMs: activityMs,
+    ...(row.importedSource ? { importedSource: row.importedSource } : {}),
   };
 }
 
@@ -335,6 +337,7 @@ function buildDeviceTree(): DeviceTreeNode[] {
               title: row.title || untitled,
               mark: fleetPreviewMark(row, device.deviceId, status),
               ageMs: row.lastActivityMs,
+              ...(row.importedSource ? { importedSource: row.importedSource } : {}),
             }));
             return {
               workspaceId: workspace.workspaceId,

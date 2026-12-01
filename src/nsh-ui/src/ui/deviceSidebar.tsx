@@ -54,7 +54,8 @@ import { StateMark, deviceException, deviceGlyphIcon, stateColor, type MarkState
 import { Icon, type IconName } from "./icons";
 import { MOTION_DURATION, paintTransition, rotatingChevronStyle } from "./motion";
 import { ContextMenuOverlay, DropdownMenu, pushToast, type DropdownMenuItem } from "./overlays";
-import { Button, IconButton, focusRingStyle } from "./primitives";
+import { Badge, Button, IconButton, focusRingStyle } from "./primitives";
+import { externalSessionSourceLabel } from "../externalSession";
 import { sessionMenuItems } from "./sessionActions";
 import { defaultWorkspaceIcon, workspaceGlyphIcon, workspaceMenuItems } from "./workspaceActions";
 
@@ -361,11 +362,17 @@ function SessionRow(props: { node: DeviceTreeNode; workspaceId: string; row: Tre
         </HoverActions>
       }
     >
-      <RowLabel text={props.row.title} weight={props.row.mark === "done" ? "600" : "400"} />
-      <If when={props.row.source && EXTERNAL_SESSION_NAMES[props.row.source]}>
-        {name => <Text style={{ ...textStyle("micro", { color: palette().chromeTextMuted }),
-          maxWidth: "32%", numberOfLines: 1, textOverflow: "ellipsis" }}>{name()}</Text>}
-      </If>
+      <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.xs }}>
+        <RowLabel text={props.row.title} weight={props.row.mark === "done" ? "600" : "400"} />
+        <If when={Boolean(props.row.importedSource || props.row.source)}>
+          <Badge
+            label={externalSessionSourceLabel(props.row.importedSource || props.row.source || "")}
+            size="xs"
+            surface="chrome"
+            accessibilityLabel={tr("session.importedSource", { source: externalSessionSourceLabel(props.row.importedSource || props.row.source || "") })}
+          />
+        </If>
+      </View>
     </TreeRow>
   );
 }

@@ -57,6 +57,10 @@ export interface SessionSummary {
   failed?: boolean;
   /** The device that owns the session (fleet index rows); absent from a single host's catalogue. */
   deviceId?: string;
+  /** Ecosystem that supplied this read-only session history, when imported. */
+  importedSource?: string;
+  /** Opaque persisted metadata retained for projections that need provenance. */
+  customMetadata?: Record<string, unknown>;
 }
 
 /**
@@ -65,6 +69,16 @@ export interface SessionSummary {
  * `lastUpdated`) so every surface reads consistent fields.
  */
 export function normalizeSessionSummary(raw: SessionSummary): SessionSummary {
+  const record = raw as SessionSummary & Record<string, unknown>;
+  const custom = record.customMetadata && typeof record.customMetadata === "object"
+    ? record.customMetadata as Record<string, unknown>
+    : record.custom_metadata && typeof record.custom_metadata === "object"
+      ? record.custom_metadata as Record<string, unknown>
+      : undefined;
+  const importedSource =
+    (typeof raw.importedSource === "string" && raw.importedSource.trim()) ||
+    (typeof custom?.importedFrom === "string" && custom.importedFrom.trim()) ||
+    undefined;
   const status = typeof raw.status === "string" ? raw.status : undefined;
   const persistedStatus =
     typeof raw.persistedStatus === "string"
@@ -82,6 +96,8 @@ export function normalizeSessionSummary(raw: SessionSummary): SessionSummary {
         : undefined;
   return {
     ...raw,
+    ...(custom ? { customMetadata: custom } : {}),
+    ...(importedSource ? { importedSource } : {}),
     ...(persistedStatus !== undefined ? { persistedStatus } : {}),
     ...(lastActiveAt !== undefined
       ? {

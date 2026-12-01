@@ -58,7 +58,6 @@ rustls = { workspace = true, optional = true }
 rustls-native-certs = { version = "0.8", optional = true }
 sha2 = { workspace = true, optional = true }
 hkdf = { workspace = true, optional = true }
-sherpa-onnx = { workspace = true, optional = true }
 sse-stream = { workspace = true, optional = true }
 thiserror = { workspace = true, optional = true }
 tar = { workspace = true, optional = true }
@@ -399,19 +398,10 @@ review-platform = [
     "windows",
 ]
 speech = [
-    "async-trait",
     "base64",
-    "openbitfun-services-core/tls-provider",
-    "bzip2",
-    "chrono",
     "dep:openbitfun-core-types",
     "futures-util",
-    "reqwest",
-    "reqwest/rustls-no-provider",
-    "reqwest/stream",
-    "sha2",
-    "sherpa-onnx",
-    "tar",
+    "openbitfun-services-core/tls-provider",
     "thiserror",
     "tokio/fs",
     "tokio/io-util",

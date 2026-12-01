@@ -4300,6 +4300,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "job.unconfirmed": "未能確認，請重試。",
   "session.origin": "由 Super Agent 在「{{title}}」中啟動",
   "session.originPlain": "由 Super Agent 啟動",
+  "session.importedSource": "來自 {{source}} 的匯入會話",
   "session.askAgent": "就此會話詢問 Super Agent",
   "session.rename": "重新命名…",
   "session.archive": "封存",

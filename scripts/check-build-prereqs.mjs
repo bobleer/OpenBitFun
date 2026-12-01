@@ -14,7 +14,6 @@
  *   ".../design-system/packages/ui/node_modules/typescript/bin/tsc"
  * - OpenCode extension Host dist missing → Desktop, CLI, and app-server
  *   builds cannot bundle or launch the Bun plugin Host resources
- * - sherpa-onnx prebuilt libs missing → sherpa-onnx-sys build script attempts
  *   a network download from GitHub that fails on poor connectivity
  *
  * Usage:
@@ -22,7 +21,6 @@
  *   node scripts/check-build-prereqs.mjs --fix    # attempt to fix missing prereqs
  *
  * When cargo check or pnpm build fails with a confusing error about missing
- * resources or sherpa-onnx download failures, run this check first.
  */
 
 import { execFileSync } from 'node:child_process';
@@ -192,28 +190,6 @@ function runChecks(rootDir) {
     });
   }
 
-  // --- Check 5: sherpa-onnx prebuilt libs ---
-  // sherpa-onnx-sys build.rs auto-detects target/sherpa-onnx-prebuilt/<version>/lib/
-  // and returns immediately without downloading. Only warn for the first-build
-  // scenario where no prebuilt cache exists yet.
-  const sherpaLibDirEnv = process.env.SHERPA_ONNX_LIB_DIR;
-  const sherpaPrebuiltDir = join(rootDir, 'target', 'sherpa-onnx-prebuilt');
-
-  if (sherpaLibDirEnv) {
-    if (!existsSync(sherpaLibDirEnv)) {
-      warnings.push({
-        name: 'sherpa-onnx env var',
-        message: `SHERPA_ONNX_LIB_DIR is set to "${sherpaLibDirEnv}" but the path does not exist.`,
-      });
-    }
-  } else if (!existsSync(sherpaPrebuiltDir)) {
-    warnings.push({
-      name: 'sherpa-onnx',
-      message:
-        'No prebuilt sherpa-onnx cache found. The first build will download from GitHub. If connectivity is poor and the download fails, you can set SHERPA_ONNX_ARCHIVE_DIR to a directory containing the pre-downloaded archive.',
-    });
-  }
-  // If prebuilt dir exists, build.rs auto-detects it — no warning needed.
 
   return { errors, warnings };
 }

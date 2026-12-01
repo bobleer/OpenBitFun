@@ -110,6 +110,8 @@ export interface FleetSession {
   needsAttention: boolean;
   lastActivityMs: number;
   origin?: FleetSessionOrigin | null;
+  /** Ecosystem that supplied this read-only session history, when imported. */
+  importedSource?: string | null;
 }
 
 export interface FleetWorkspace {

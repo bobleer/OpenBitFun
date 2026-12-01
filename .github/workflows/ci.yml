@@ -282,37 +282,8 @@ jobs:
       - name: Verify committed Cargo metadata
         run: cargo metadata --locked --no-deps
 
-      # rust-cache prunes the workspace target directory before saving it, so
-      # native libraries stored under target need an independent cache lifecycle.
-      - name: Restore Sherpa native libraries
-        id: sherpa-native-cache
-        uses: actions/cache/restore@v5
-        with:
-          path: target/sherpa-onnx-prebuilt
-          key: sherpa-onnx-v2-${{ github.base_ref || github.ref_name }}-${{ runner.os }}-${{ runner.arch }}-1.13.4-static
-
-      - name: Repair missing Sherpa native state
-        shell: bash
-        run: |
-          if ! find target/sherpa-onnx-prebuilt -type f \
-            \( -name 'sherpa-onnx-c-api.lib' -o -name 'libsherpa-onnx-c-api.a' \) \
-            -print -quit 2>/dev/null | grep -q .; then
-            rm -rf target/sherpa-onnx-prebuilt
-            cargo clean -p sherpa-onnx-sys
-          fi
-
       - name: Check compilation
         run: cargo check --locked --workspace
-
-      - name: Save Sherpa native libraries
-        if: >-
-          github.event_name == 'push' &&
-          (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/1.0.0-explore') &&
-          steps.sherpa-native-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
-        with:
-          path: target/sherpa-onnx-prebuilt
-          key: sherpa-onnx-v2-${{ github.base_ref || github.ref_name }}-${{ runner.os }}-${{ runner.arch }}-1.13.4-static
 
       - name: Run core library tests
         id: core-library-tests

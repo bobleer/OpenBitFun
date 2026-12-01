@@ -46,7 +46,6 @@ function createTestRoot({
   nodeModules = false,
   nsh = nodeModules,
   pluginHostDist = false,
-  sherpaOnnx = null,
   virtualStoreEntries = null,
 } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), 'openbitfun-build-prereqs-'));
@@ -83,19 +82,6 @@ function createTestRoot({
     writeFileSync(path.join(distDir, 'extension-host.js'), '');
   }
 
-  if (sherpaOnnx) {
-    for (const version of sherpaOnnx) {
-      const libDir = path.join(
-        root,
-        'target',
-        'sherpa-onnx-prebuilt',
-        version,
-        'lib',
-      );
-      mkdirSync(libDir, { recursive: true });
-      writeFileSync(path.join(libDir, 'libsherpa-onnx-c-api.a'), '');
-    }
-  }
 
   return root;
 }
@@ -166,7 +152,7 @@ if (args[0] === 'install') {
 
 function runCheck(
   root,
-  { fix = false, extraPath = null, sherpaEnv = null, extraEnv = null } = {},
+  { fix = false, extraPath = null, extraEnv = null } = {},
 ) {
   const env = {
     ...process.env,
@@ -174,13 +160,6 @@ function runCheck(
   };
   if (extraPath) {
     env.PATH = `${extraPath}${path.delimiter}${env.PATH || ''}`;
-  }
-  if (sherpaEnv !== null) {
-    if (sherpaEnv === '') {
-      delete env.SHERPA_ONNX_LIB_DIR;
-    } else {
-      env.SHERPA_ONNX_LIB_DIR = sherpaEnv;
-    }
   }
   if (extraEnv) {
     Object.assign(env, extraEnv);
@@ -194,11 +173,10 @@ function runCheck(
   });
 }
 
-test('passes when all prerequisites are present (including sherpa-onnx prebuilt)', (t) => {
+test('passes when all prerequisites are present', (t) => {
   const root = createTestRoot({
     nodeModules: true,
     pluginHostDist: true,
-    sherpaOnnx: ['sherpa-onnx-v1.13.4-osx-arm64-static-lib'],
     virtualStoreEntries: {
       'node_modules/.pnpm/typescript@5.8.3/node_modules/typescript': ['package.json'],
       'node_modules/.pnpm/@openbitfun+ui@0.1.0/node_modules/@openbitfun/ui': [
@@ -208,7 +186,7 @@ test('passes when all prerequisites are present (including sherpa-onnx prebuilt)
   });
   t.after(() => rmSync(root, { recursive: true, force: true }));
 
-  const result = runCheck(root, { sherpaEnv: '' });
+  const result = runCheck(root, {});
 
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
   assert.match(result.stdout, /Build prerequisite check passed/);
@@ -219,14 +197,13 @@ test('fails when a pnpm virtual store package has no files', (t) => {
   const root = createTestRoot({
     nodeModules: true,
     pluginHostDist: true,
-    sherpaOnnx: ['sherpa-onnx-v1.13.4-osx-arm64-static-lib'],
     virtualStoreEntries: {
       'node_modules/.pnpm/typescript@5.8.3/node_modules/typescript': [],
     },
   });
   t.after(() => rmSync(root, { recursive: true, force: true }));
 
-  const result = runCheck(root, { sherpaEnv: '' });
+  const result = runCheck(root, {});
 
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /\[FAIL\] pnpm virtual store/);
@@ -245,7 +222,6 @@ test('--fix removes broken virtual store packages before running pnpm install', 
   const root = createTestRoot({
     nodeModules: true,
     pluginHostDist: true,
-    sherpaOnnx: ['sherpa-onnx-v1.13.4-osx-arm64-static-lib'],
     virtualStoreEntries: { [brokenRelativeDir]: [] },
   });
   const reportPath = path.join(root, 'fake-pnpm-report.json');
@@ -257,7 +233,6 @@ test('--fix removes broken virtual store packages before running pnpm install', 
   const result = runCheck(root, {
     fix: true,
     extraPath: binDir,
-    sherpaEnv: '',
     extraEnv: {
       FAKE_PNPM_RESTORE_PATH: path.join(root, brokenRelativeDir),
       FAKE_PNPM_REPORT_PATH: reportPath,
@@ -282,11 +257,10 @@ test('--fix removes broken virtual store packages before running pnpm install', 
 test('fails when root node_modules is missing', (t) => {
   const root = createTestRoot({
     pluginHostDist: true,
-    sherpaOnnx: ['sherpa-onnx-v1.13.4-osx-arm64-static-lib'],
   });
   t.after(() => rmSync(root, { recursive: true, force: true }));
 
-  const result = runCheck(root, { sherpaEnv: '' });
+  const result = runCheck(root, {});
 
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /\[FAIL\] root node_modules/);
@@ -297,11 +271,10 @@ test('does not require the DeepSeek profile for cargo check', (t) => {
   const root = createTestRoot({
     nodeModules: true,
     pluginHostDist: true,
-    sherpaOnnx: ['sherpa-onnx-v1.13.4-osx-arm64-static-lib'],
   });
   t.after(() => rmSync(root, { recursive: true, force: true }));
 
-  const result = runCheck(root, { sherpaEnv: '' });
+  const result = runCheck(root, {});
 
   assert.equal(result.status, 0);
   assert.doesNotMatch(result.stderr, /dsh bridge profile/);
@@ -311,40 +284,24 @@ test('does not require the DeepSeek profile for cargo check', (t) => {
 test('fails when OpenCode extension Host dist is missing', (t) => {
   const root = createTestRoot({
     nodeModules: true,
-    sherpaOnnx: ['sherpa-onnx-v1.13.4-osx-arm64-static-lib'],
   });
   t.after(() => rmSync(root, { recursive: true, force: true }));
 
-  const result = runCheck(root, { sherpaEnv: '' });
+  const result = runCheck(root, {});
 
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /\[FAIL\] OpenCode extension Host dist/);
   assert.match(result.stderr, /Fix: pnpm run plugin-host:prepare/);
 });
 
-test('warns when sherpa-onnx prebuilt dir does not exist (first build)', (t) => {
-  const root = createTestRoot({
-    nodeModules: true,
-    pluginHostDist: true,
-  });
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-
-  const result = runCheck(root, { sherpaEnv: '' });
-
-  assert.equal(result.status, 0);
-  assert.match(result.stderr, /\[WARN\] sherpa-onnx/);
-  assert.match(result.stderr, /first build will download from GitHub/);
-});
-
-test('exits with error code when both errors and warnings are present', (t) => {
+test('exits with error code when errors are present', (t) => {
   const root = createTestRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
 
-  const result = runCheck(root, { sherpaEnv: '' });
+  const result = runCheck(root, {});
 
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /\[FAIL\]/);
-  assert.match(result.stderr, /\[WARN\] sherpa-onnx/);
 });
 
 test('--fix runs fix commands, re-verifies, and exits 0 when errors resolved', (t) => {
@@ -355,7 +312,7 @@ test('--fix runs fix commands, re-verifies, and exits 0 when errors resolved', (
     rmSync(binDir, { recursive: true, force: true });
   });
 
-  const result = runCheck(root, { fix: true, extraPath: binDir, sherpaEnv: '' });
+  const result = runCheck(root, { fix: true, extraPath: binDir });
 
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
   assert.match(result.stdout, /Attempting fixes/);
@@ -372,7 +329,6 @@ test('fails when pinned NSH CLI is missing and --fix runs pnpm run nsh:install',
     nodeModules: true,
     nsh: false,
     pluginHostDist: true,
-    sherpaOnnx: ['sherpa-onnx-v1.13.4-osx-arm64-static-lib'],
   });
   t.after(() => {
     rmSync(root, { recursive: true, force: true });
@@ -384,12 +340,12 @@ test('fails when pinned NSH CLI is missing and --fix runs pnpm run nsh:install',
     PATH: [binDir, path.dirname(process.execPath)].join(path.delimiter),
   };
 
-  const failed = runCheck(root, { sherpaEnv: '', extraEnv: isolatedEnv });
+  const failed = runCheck(root, { extraEnv: isolatedEnv });
   assert.notEqual(failed.status, 0);
   assert.match(failed.stderr, /\[FAIL\] NSH CLI/);
   assert.match(failed.stderr, /Fix: pnpm run nsh:install/);
 
-  const fixed = runCheck(root, { fix: true, sherpaEnv: '', extraEnv: isolatedEnv });
+  const fixed = runCheck(root, { fix: true, extraEnv: isolatedEnv });
   assert.equal(fixed.status, 0, `${fixed.stdout}\n${fixed.stderr}`);
   assert.match(fixed.stdout, /\$ pnpm run nsh:install/);
   assert.match(fixed.stdout, /All errors resolved/);

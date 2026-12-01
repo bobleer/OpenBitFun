@@ -4300,6 +4300,7 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "job.unconfirmed": "未能确认，请重试。",
   "session.origin": "由 Super Agent 在“{{title}}”中启动",
   "session.originPlain": "由 Super Agent 启动",
+  "session.importedSource": "来自 {{source}} 的导入会话",
   "session.askAgent": "就此会话询问 Super Agent",
   "session.rename": "重命名…",
   "session.archive": "归档",

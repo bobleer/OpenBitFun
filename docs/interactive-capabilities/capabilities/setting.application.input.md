@@ -26,26 +26,6 @@ Configure on-device speech-to-text dictation (SenseVoice & Qwen3-ASR local model
 
 ## 完整功能清单 / Everything included
 
-- **智能体可直接控制 / Direct Agent control** · 为支持听写的客户端配置语音输入
-  - Configure voice input for clients with dictation support
-  - 说明：宿主为提供麦克风输入的客户端保留听写偏好。
-  - Why & how: The host preserves the dictation preference for clients that provide microphone input.
-- **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 下载、选择、验证、修复或删除本地语音模型（SenseVoice Small 与 Qwen3-ASR）
-  - Download, select, verify, repair, or delete local speech models (SenseVoice Small & Qwen3-ASR)
-  - 说明：提供两款纯本地模型：默认轻量的 `SenseVoice Small INT8`（支持自动检测及中、粤、英、日、韩）与更高精度的 `Qwen3-ASR 0.6B INT8`（支持 30+ 语言），均可在此一键校验修复或删除释放空间。
-  - Why & how: Choose between lightweight `SenseVoice Small INT8` (default: `auto`, Chinese, Cantonese, English, Japanese, Korean) and higher-accuracy `Qwen3-ASR 0.6B INT8` (unlocking 30+ languages), with built-in verify, repair, and delete controls.
-- **智能体可直接控制 / Direct Agent control** · 设置默认语音识别语言（自动检测或按所选模型指定语种）
-  - Choose automatic language detection or a fixed recognition language supported by the active model
-  - 说明：为支持听写的客户端设置识别语言。直接控制支持 auto、zh、en、ja 和 yue。
-  - Why & how: Set the saved recognition language for clients with dictation support. Direct control accepts auto, zh, en, ja and yue.
-- **智能体可直接控制 / Direct Agent control** · 设置单次语音输入允许的最长录音秒数（10–600 秒）
-  - Set the maximum duration of a single voice recording (10–600 seconds)
-  - 说明：默认上限为 60 秒，既防忘关麦克风空录太久，也允许你在口述长段背景思路时调高到最多 600 秒（10 分钟）。
-  - Why & how: Defaults to 60 seconds to prevent accidental open-mic recordings, and can be raised up to 600 seconds (10 minutes) when dictating detailed specs.
-- **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 在支持麦克风输入的客户端测试转写
-  - Test transcription on a client with microphone input
-  - 说明：支持录音的客户端向桌面语音服务发送音频并接收转写结果。原生 NSH 桌面未提供录音入口。
-  - Why & how: A recording client supplies audio to the desktop speech service and receives the transcript. The native NSH desktop has no recording control.
 - **智能体可直接控制 / Direct Agent control** · 配置智能体执行期间发送消息的默认行为（立即发送纠偏 vs 排队等待）
   - Choose whether messages sent during an active turn steer immediately or wait in queue
   - 说明：默认“立即发送”会把新消息实时注入当前原生智能体回合，方便中途纠偏或补充条件；改为“排队发送”则会暂存消息等本轮结束后再发出（注：ACP 外部智能体会话始终等待当前回合完成）。
@@ -77,9 +57,6 @@ Configure on-device speech-to-text dictation (SenseVoice & Qwen3-ASR local model
 | 选项 / Option | 可用值 / Values | 中文说明 | English description |
 | --- | --- | --- | --- |
 | 自动显示选中文字操作栏 / Automatically show text-selection toolbar | `boolean` | 划选对话文本后自动浮现批注和侧问按钮；关闭后仍可通过右键菜单与快捷键使用（默认开启）。 | Automatically show annotation and side-question actions when selecting chat text; right-click and shortcut access remain available when off (on by default). |
-| 启用语音输入 / Enable voice input | `boolean` | 在聊天输入框显示麦克风按钮并启用本机离线语音转文字。 | Show the microphone button in the chat composer for local speech-to-text dictation. |
-| 默认识别语言 / Default recognition language | `auto` / `zh` / `en` / `ja` / `yue` | 通过智能体快速设为自动检测（auto）或中文（zh）、英文（en）、日文（ja）、粤语（yue）；若在界面启用 Qwen3-ASR 模型还可选 30+ 种语言。 | Set via Agent to `auto`, Chinese (`zh`), English (`en`), Japanese (`ja`), or Cantonese (`yue`), with 30+ languages selectable in the UI when using `Qwen3-ASR`. |
-| 最长录音时间 / Maximum recording duration | `integer` (10–600) | 单次语音输入允许录音的最长秒数（10–600 秒，默认 60 秒）。 | Maximum seconds allowed for a single voice-input recording (10–600 s, default 60 s). |
 | 发送进行中消息的方式 / Messages during a turn | `queue` / `immediate` | 选择立即发送或排队等待当前轮次结束。 | Choose immediate steering or queue messages until the turn finishes. |
 
 ## 可以直接对智能体说 / Try saying
