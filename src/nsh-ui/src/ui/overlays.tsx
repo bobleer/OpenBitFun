@@ -5,6 +5,7 @@
 
 import { PopupOverlay, PopupPresence, usePopupOpen } from "./popupPresence";
 import {
+  Clipboard,
   Overlay,
   Scroll,
   Text,
@@ -15,6 +16,7 @@ import {
   effect,
   keymap,
   lifecycle,
+  platform,
   safeArea,
   signal,
   untracked,
@@ -64,7 +66,7 @@ import {
   tactileActiveStyle,
 } from "./motion";
 import { ModalFormContext, type ModalFormBinding } from "./modalForm";
-import { Button, TooltipBubble, focusRingStyle, type InlineBannerProps } from "./primitives";
+import { Button, IconButton, TooltipBubble, focusRingStyle, type InlineBannerProps } from "./primitives";
 
 export type ModalSize = "sm" | "md" | "lg" | "xl";
 const dialog = designTokens.metrics.dialog;
@@ -1823,6 +1825,25 @@ function toastToneTokens(tone: ToastTone): {
 }
 
 function ToastCard(props: { entry: InternalToastEntry }) {
+  const hovered = signal(false);
+  const copyFocused = signal(false);
+  const copied = signal(false);
+  const touchFirst = platform.os === "ios" || platform.os === "android";
+  const copyVisible = () => touchFirst || hovered() || copyFocused();
+  const copyLabel = () => tr(copied() ? "common.copied" : "common.copy");
+
+  async function copyNotice() {
+    const title = props.entry.notice?.title;
+    const text = title ? `${title}\n${props.entry.message}` : props.entry.message;
+    const result = await Clipboard.writeText(text).catch(() => "failed" as const);
+    if (result === "failed") {
+      copied.set(false);
+      pushToast(tr("common.copyFailed"), "error");
+    } else {
+      copied.set(true);
+    }
+  }
+
   const motion = createMotion({
     enter: {
       keyframes: {
@@ -1856,11 +1877,14 @@ function ToastCard(props: { entry: InternalToastEntry }) {
       role="alert"
       testID={props.entry.notice?.testID}
       accessibilityLabel={props.entry.notice?.accessibilityLabel ?? props.entry.message}
+      onMouseLeave={() => {
+        hovered.set(false);
+        copied.set(false);
+      }}
       style={[
         {
           flexDirection: "row",
           alignItems: "center",
-          gap: space.sm,
           paddingHorizontal: space.lg,
           paddingVertical: space.md,
           borderRadius: radii.lg,
@@ -1877,7 +1901,7 @@ function ToastCard(props: { entry: InternalToastEntry }) {
         motion.style,
       ]}
     >
-      <View style={{ flexShrink: 0, pointerEvents: "none" }}>
+      <View style={{ marginRight: space.sm, flexShrink: 0, pointerEvents: "none" }}>
         <Icon
           name={props.entry.notice?.icon ?? toastToneTokens(props.entry.tone).icon}
           size={15}
@@ -1885,11 +1909,12 @@ function ToastCard(props: { entry: InternalToastEntry }) {
         />
       </View>
       <View style={{ flex: 1, minWidth: 0, gap: space.xs, pointerEvents: "box-none" }}>
-        <View selectable style={{ minWidth: 0, gap: space.xs, userSelect: "text" }}>
+        <View selectable onMouseEnter={() => hovered.set(true)}
+          style={{ minWidth: 0, gap: space.xs, userSelect: "text" }}>
           <If when={props.entry.notice?.title}>
             {title => <Text style={{ ...textStyle("label"), fontWeight: "600" }}>{title()}</Text>}
           </If>
-          <Text style={{
+          <Text testID="toast-message" style={{
             color: palette().text, fontSize: textSize(13), fontWeight: "500",
             lineHeight: textLineHeight(13, 1.4), numberOfLines: props.entry.notice ? undefined : 3,
             textOverflow: "ellipsis",
@@ -1903,15 +1928,40 @@ function ToastCard(props: { entry: InternalToastEntry }) {
             onPress={() => props.entry.notice?.onAction?.()} />}
         </If>
       </View>
+      <View
+        onFocusIn={() => copyFocused.set(true)}
+        onFocusOut={() => copyFocused.set(false)}
+        style={{
+          width: copyVisible() ? space.sm + controlHeight.xs : 0,
+          flexShrink: 0,
+          alignSelf: "stretch",
+          flexDirection: "row",
+          alignItems: "center",
+          opacity: copyVisible() ? 1 : 0,
+          pointerEvents: copyVisible() ? "auto" : "none",
+        }}
+      >
+        <View testID="toast-copy-gap" style={{ width: space.sm, flexShrink: 0, alignSelf: "stretch" }} />
+        <IconButton
+          testID="toast-copy"
+          icon={copied() ? "check" : "copy"}
+          size="xs"
+          tooltip={copyLabel()}
+          accessibilityLabel={copyLabel()}
+          onPress={() => void copyNotice()}
+        />
+      </View>
       <If when={props.entry.notice?.dismissible !== false}>
         <View
           role="button"
+          testID="toast-dismiss"
           accessibilityLabel={props.entry.notice?.dismissLabel ?? `dismiss-${props.entry.id}`}
           hitSlop={touchSlop(controlHeight.xs)}
           onPress={() => dismissToast(props.entry.id)}
           style={{
             width: controlHeight.xs,
             height: controlHeight.xs,
+            marginLeft: space.sm,
             flexShrink: 0,
             borderRadius: radii.xs,
             borderCurve: "continuous",

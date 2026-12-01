@@ -45,6 +45,7 @@ export const enUSMessages = {
   "common.resetFilter": "Reset filter",
   "common.copy": "Copy",
   "common.copyCode": "Copy code",
+  "common.copyFailed": "Could not copy to the clipboard.",
   "common.copied": "Copied",
   "common.paste": "Paste",
   "common.dismiss": "Dismiss",
