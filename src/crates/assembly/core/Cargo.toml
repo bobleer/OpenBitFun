@@ -212,6 +212,7 @@ test-support = []
 # external ecosystem discovery.
 agent-runtime = [
     "openbitfun-agent/permissions",
+    "openbitfun-agent/recovery-records",
     "dep:openbitfun-product-domains",
     "openbitfun-services-core/coordination-store",
     "openbitfun-services-core/session-event-format",

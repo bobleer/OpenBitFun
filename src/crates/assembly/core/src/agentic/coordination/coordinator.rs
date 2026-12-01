@@ -669,6 +669,7 @@ fn copy_turn_control_context(
 ) {
     for key in [
         USER_INPUT_AVAILABLE_CONTEXT_KEY,
+        openbitfun_runtime_ports::NATIVE_TOOL_RECOVERY_KEY,
         openbitfun_agent_runtime::permission::PERMISSION_REPLIES_AVAILABLE_CONTEXT_KEY,
         AUTO_APPROVE_ASK_CONTEXT_KEY,
         TOOL_CONTEXT_PEER_DEVICE_CONTROL_KEY,
@@ -8304,6 +8305,12 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
             session.config.tool_presentation_mode.unwrap_or_default(),
         );
         copy_turn_control_context(&mut context_vars, plan.user_message_metadata.as_ref());
+        if let Some(round_id) = plan.native_tool_round_id {
+            context_vars.insert(
+                crate::agentic::execution::round_executor::RESUMING_NATIVE_TOOL_TURN.into(),
+                round_id,
+            );
+        }
         Self::copy_output_schema_context(&mut context_vars, plan.user_message_metadata.as_ref());
 
         let execution_context = ExecutionContext {

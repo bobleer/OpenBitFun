@@ -21,7 +21,14 @@ pub use tool_runtime::pipeline::SubagentBatchExecutionPolicy;
 
 /// Tool execution options
 #[derive(Debug, Clone)]
+pub(crate) struct NativeToolCall {
+    pub journal: std::sync::Arc<openbitfun_agent::recovery::BatchJournal>,
+    pub require_fresh_approval: bool,
+}
+
+#[derive(Debug, Clone)]
 pub struct ToolExecutionOptions {
+    pub(crate) native_call: Option<NativeToolCall>,
     pub allow_parallel: bool,
     pub subagent_batch_execution_policy: SubagentBatchExecutionPolicy,
     pub max_retries: usize,
@@ -55,6 +62,7 @@ pub struct ToolExecutionOptions {
 impl Default for ToolExecutionOptions {
     fn default() -> Self {
         Self {
+            native_call: None,
             allow_parallel: true,
             subagent_batch_execution_policy: SubagentBatchExecutionPolicy::default(),
             max_retries: 0,

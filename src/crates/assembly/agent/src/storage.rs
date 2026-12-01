@@ -102,6 +102,10 @@ impl Records {
             metadata.turn_count <= turns.len(),
             "session metadata refers to missing turns"
         );
+        ensure!(
+            !tokio::fs::try_exists(layout.native_tool_journal(id)).await?,
+            "session requires native tool recovery in the product host"
+        );
         let journal_path = layout.embedded_tool_journal(id);
         let mut journal = RoundRecord::load(&journal_path).await?;
         if let Some(record) = &journal {

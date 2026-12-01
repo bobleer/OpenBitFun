@@ -42,6 +42,10 @@ impl SessionStorageLayout {
             .join("embedded-tool-round.json")
     }
 
+    pub fn native_tool_journal(&self, session_id: &str) -> PathBuf {
+        self.session_dir(session_id).join("native-tool-round.json")
+    }
+
     pub fn metadata_path(&self, session_id: &str) -> PathBuf {
         self.session_dir(session_id).join("metadata.json")
     }

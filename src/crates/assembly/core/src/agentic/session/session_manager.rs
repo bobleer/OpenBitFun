@@ -274,6 +274,7 @@ pub(crate) struct InterruptedTurnRecoveryPlan {
     pub execution_generation: u32,
     pub resume_count: u32,
     pub initial_round_index: usize,
+    pub native_tool_round_id: Option<String>,
     pub resolved_permission_mode: PermissionMode,
     pub resolved_model_id: String,
     pub model_binding_fingerprint: String,
@@ -593,6 +594,8 @@ impl SessionUnloadEffects for SessionManager {
         );
     }
 }
+
+mod native_tool_recovery;
 
 impl SessionManager {
     async fn lock_session_mutation(&self, session_id: &str) -> KeyedAsyncLockGuard {
@@ -6651,8 +6654,11 @@ impl SessionManager {
         // shape, so close the final active round during ordinary restore. The
         // repaired snapshot becomes the durable recovery boundary for the next
         // process as well; no interrupted tool is re-executed here.
-        let repaired_incomplete_tool_calls =
-            openbitfun_agent_runtime::message::normalization::normalize_after_interruption(
+        let native_journal = self
+            .persistence_manager
+            .native_tool_journal(session_storage_path, session_id);
+        let repaired_incomplete_tool_calls = !tokio::fs::try_exists(native_journal).await?
+            && openbitfun_agent_runtime::message::normalization::normalize_after_interruption(
                 &mut messages,
             );
         if repaired_incomplete_tool_calls {
@@ -7663,6 +7669,35 @@ impl SessionManager {
             }
         }
         let workspace_path = self.require_session_storage_path(session_id).await?;
+
+        let journal_path = self
+            .persistence_manager
+            .native_tool_journal(&workspace_path, session_id);
+        if tokio::fs::try_exists(&journal_path).await? {
+            // A Host can die after terminal settlement and before journal removal.
+            // A new writer may retire only the same completed turn's evidence.
+            if let Some(index) = session.dialog_turn_ids.len().checked_sub(1) {
+                if let Some(previous) = self
+                    .records
+                    .load_dialog_turn(&workspace_path, session_id, index)
+                    .await?
+                {
+                    if previous.status == TurnStatus::Completed {
+                        self.clear_settled_native_journal(
+                            &workspace_path,
+                            session_id,
+                            &previous.turn_id,
+                        )
+                        .await?;
+                    }
+                }
+            }
+            if tokio::fs::try_exists(journal_path).await? {
+                return Err(OpenBitFunError::OutcomeUnknown(
+                    "The previous native tool turn requires recovery".into(),
+                ));
+            }
+        }
 
         let turn_index = session.dialog_turn_ids.len();
         let turn_id = new_turn_id(turn_id);
@@ -8720,6 +8755,8 @@ impl SessionManager {
             turn_id, stats.total_rounds, stats.total_tools
         );
 
+        self.clear_settled_native_journal(&workspace_path, session_id, turn_id)
+            .await?;
         Ok(())
     }
 
@@ -9205,6 +9242,8 @@ impl SessionManager {
         }
         self.save_runtime_dialog_turn(&workspace_path, &turn)
             .await?;
+        self.clear_settled_native_journal(&workspace_path, session_id, turn_id)
+            .await?;
 
         debug!(
             "Dialog turn marked as failed: turn_id={}, turn_index={}, error={}",
@@ -9298,6 +9337,8 @@ impl SessionManager {
         }
 
         self.save_runtime_dialog_turn(&workspace_path, &turn)
+            .await?;
+        self.clear_settled_native_journal(&workspace_path, session_id, turn_id)
             .await?;
 
         debug!(
@@ -9459,6 +9500,38 @@ impl SessionManager {
                 OpenBitFunError::NotFound(format!("Dialog turn not found: {turn_id}"))
             })?;
         let original_turn = turn.clone();
+        let native = openbitfun_agent::recovery::RoundRecord::load(
+            &self
+                .persistence_manager
+                .native_tool_journal(&workspace_path, session_id),
+        )
+        .await
+        .map_err(|e| OpenBitFunError::OutcomeUnknown(e.to_string()))?;
+        if let Some(record) = &native {
+            if record.session_id != session_id
+                || record.turn_id != turn_id
+                || record.status().reconciliation_required.is_some()
+            {
+                return Err(OpenBitFunError::OutcomeUnknown(
+                    "Native tool requires matching turn and reconciliation".into(),
+                ));
+            }
+            if turn.status == TurnStatus::InProgress
+                || (turn.recovery.is_none()
+                    && matches!(turn.status, TurnStatus::Cancelled | TurnStatus::Error))
+            {
+                let generation = turn.recovery_epoch.unwrap_or_default();
+                let resumes = turn.recovery.as_ref().map_or(0, |r| r.resume_count);
+                turn.recovery = Some(DialogTurnRecoveryData {
+                    status: DialogTurnRecoveryStatus::Interrupted,
+                    execution_generation: generation,
+                    resume_count: resumes,
+                    interrupted_at: None,
+                    model_id: session.config.model_id.clone(),
+                });
+                turn.status = TurnStatus::Cancelled;
+            }
+        }
         let recovery = turn.recovery.as_ref().ok_or_else(|| {
             OpenBitFunError::Validation(format!("Dialog turn has no recovery metadata: {turn_id}"))
         })?;
@@ -9517,21 +9590,26 @@ impl SessionManager {
                     "Context snapshot is unavailable for interrupted turn: {turn_id}"
                 ))
             })?;
-        normalize_incomplete_tool_calls(
+        if let Some(record) = &native {
+            record
+                .checkpointed_results(&messages)
+                .map_err(|e| OpenBitFunError::OutcomeUnknown(e.to_string()))?;
+        } else {
+            normalize_incomplete_tool_calls(
             &mut messages,
             "Tool execution was still in progress while resuming context; no result was available.",
         );
-        messages.retain(|message| {
-            message.internal_reminder_kind() != Some(InternalReminderKind::InterruptedContinue)
-        });
-        messages.push(
+            messages.retain(|message| {
+                message.internal_reminder_kind() != Some(InternalReminderKind::InterruptedContinue)
+            });
+            messages.push(
             Message::internal_reminder(
                 InternalReminderKind::InterruptedContinue,
                 "Your previous work was interrupted by the user. Continue the same task from the last safe context boundary. Do not repeat completed work or assume that an interrupted tool call had no side effects; verify uncertain external state before acting again.",
             )
             .with_turn_id(turn_id.to_string()),
         );
-
+        }
         let next_generation = recovery.execution_generation.saturating_add(1);
         let next_resume_count = recovery.resume_count.saturating_add(1);
         turn.status = TurnStatus::InProgress;
@@ -9802,6 +9880,7 @@ impl SessionManager {
             agent_type,
             execution_generation: next_generation,
             resume_count: next_resume_count,
+            native_tool_round_id: native.map(|r| r.round_id),
             initial_round_index,
             resolved_permission_mode,
             resolved_model_id,
@@ -10165,6 +10244,13 @@ impl SessionManager {
     /// Add a semantic message to the runtime context cache and immediately refresh the current
     /// turn snapshot so crashes do not lose the latest in-memory context change.
     pub async fn add_message(&self, session_id: &str, message: Message) -> OpenBitFunResult<()> {
+        self.append_context_message(session_id, message).await;
+        self.persist_current_turn_context_snapshot_best_effort(session_id, "context_message_added")
+            .await;
+        Ok(())
+    }
+
+    async fn append_context_message(&self, session_id: &str, message: Message) {
         let memory_citation = message.metadata.memory_citation.clone();
         let turn_id = message.metadata.turn_id.clone();
         let round_id = message.metadata.round_id.clone();
@@ -10188,9 +10274,6 @@ impl SessionManager {
                 );
             }
         }
-        self.persist_current_turn_context_snapshot_best_effort(session_id, "context_message_added")
-            .await;
-        Ok(())
     }
 
     /// Append a complete model round atomically from the context store's point

@@ -1,4 +1,4 @@
-//! Write-ahead evidence for the serial embedded tool batch. The session writer
+//! Shared write-ahead evidence for a serial tool batch. The session writer
 //! lease spans every transition, including a caller-supplied reconciliation.
 use anyhow::{ensure, Context, Result};
 use openbitfun_agent_runtime::message::{
@@ -14,31 +14,13 @@ use std::{
 };
 use tokio::sync::Mutex;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct InterruptedCall {
-    pub session_id: String,
-    pub turn_id: String,
-    pub round_id: String,
-    pub tool_call_id: String,
-    pub tool_name: String,
-    pub arguments: Value,
-}
-
-#[derive(Clone, Debug)]
-pub struct ToolRecovery {
-    pub session_id: String,
-    pub turn_id: String,
-    pub round_id: String,
-    /// A callback may have acted. Only an independently confirmed result may settle it.
-    pub reconciliation_required: Option<InterruptedCall>,
-    pub awaiting_approval: Vec<InterruptedCall>,
-}
-
-#[derive(Serialize, Deserialize)]
-pub(crate) struct RoundRecord {
+use openbitfun_agent_runtime::dialog_turn::TurnTokenUsage;
+pub use openbitfun_runtime_ports::{InterruptedCall, ToolRecovery};
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RoundRecord {
     version: u32,
     #[serde(default)]
-    pub(crate) usage: Option<crate::TurnTokenUsage>,
+    pub usage: Option<TurnTokenUsage>,
     pub session_id: String,
     pub turn_id: String,
     pub round_id: String,
@@ -48,12 +30,12 @@ pub(crate) struct RoundRecord {
 }
 
 impl RoundRecord {
-    pub(crate) fn new(
+    pub fn new(
         session: &str,
         turn: &str,
         round: &str,
         calls: &[ToolCall],
-        usage: Option<crate::TurnTokenUsage>,
+        usage: Option<TurnTokenUsage>,
     ) -> Self {
         Self {
             version: 1,
@@ -67,7 +49,7 @@ impl RoundRecord {
         }
     }
 
-    pub(crate) async fn load(path: &Path) -> Result<Option<Self>> {
+    pub async fn load(path: &Path) -> Result<Option<Self>> {
         let Some(record) = JsonFileStore.read_optional::<Self>(path).await? else {
             return Ok(None);
         };
@@ -111,7 +93,7 @@ impl RoundRecord {
 
     /// Locate the exact assistant instruction. An older batch or an incompatible
     /// snapshot must never authorize executing an invocation.
-    pub(crate) fn checkpointed_results(&self, messages: &[Message]) -> Result<usize> {
+    pub fn checkpointed_results(&self, messages: &[Message]) -> Result<usize> {
         let index = messages
             .iter()
             .rposition(|m| m.role == MessageRole::Assistant)
@@ -172,7 +154,7 @@ impl RoundRecord {
         }
     }
 
-    pub(crate) fn status(&self) -> ToolRecovery {
+    pub fn status(&self) -> ToolRecovery {
         let mut pending = self.calls[self.results.len()..]
             .iter()
             .map(|c| self.identity(c));
@@ -186,7 +168,7 @@ impl RoundRecord {
         }
     }
 
-    pub(crate) async fn reconcile(
+    pub async fn reconcile(
         &mut self,
         path: &Path,
         call: &InterruptedCall,
@@ -228,14 +210,15 @@ impl RoundRecord {
     }
 }
 
-pub(crate) struct BatchJournal {
+#[derive(Debug)]
+pub struct BatchJournal {
     path: PathBuf,
     state: Mutex<RoundRecord>,
     failed: AtomicBool,
 }
 
 impl BatchJournal {
-    pub(crate) fn new(path: PathBuf, record: RoundRecord) -> Self {
+    pub fn new(path: PathBuf, record: RoundRecord) -> Self {
         Self {
             path,
             state: Mutex::new(record),
@@ -251,11 +234,11 @@ impl BatchJournal {
         Ok(())
     }
 
-    pub(crate) fn failed(&self) -> bool {
+    pub fn failed(&self) -> bool {
         self.failed.load(Ordering::Acquire)
     }
 
-    pub(crate) async fn begin(&self) -> Result<Vec<Message>> {
+    pub async fn begin(&self) -> Result<Vec<Message>> {
         let record = self.state.lock().await;
         ensure!(
             record.dispatching.is_none(),
@@ -265,7 +248,7 @@ impl BatchJournal {
         Ok(record.results.clone())
     }
 
-    pub(crate) async fn dispatch(&self, id: &str) -> Result<()> {
+    pub async fn dispatch(&self, id: &str) -> Result<()> {
         let mut record = self.state.lock().await;
         ensure!(
             record.dispatching.is_none()
@@ -279,7 +262,7 @@ impl BatchJournal {
         self.save(&record).await
     }
 
-    pub(crate) async fn finish(&self, message: &Message) -> Result<()> {
+    pub async fn finish(&self, message: &Message) -> Result<()> {
         ensure!(!self.failed(), "tool recovery checkpoint failed");
         let mut record = self.state.lock().await;
         record
@@ -289,7 +272,7 @@ impl BatchJournal {
         self.save(&record).await
     }
 
-    pub(crate) async fn unsettled(&self) -> bool {
+    pub async fn unsettled(&self) -> bool {
         self.failed() || self.state.lock().await.dispatching.is_some()
     }
 }

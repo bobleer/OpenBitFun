@@ -2020,6 +2020,17 @@ pub trait AgentDialogTurnPort: Send + Sync {
         ))
     }
 
+    async fn native_tool_recovery(
+        &self,
+        _session_id: &str,
+        _reconciliation: Option<crate::ToolReconciliation>,
+    ) -> PortResult<Option<crate::NativeToolRecovery>> {
+        Err(PortError::new(
+            PortErrorKind::NotAvailable,
+            "Native tool recovery is unavailable",
+        ))
+    }
+
     async fn recover_interrupted_turn(
         &self,
         _request: AgentDialogTurnRecoveryRequest,

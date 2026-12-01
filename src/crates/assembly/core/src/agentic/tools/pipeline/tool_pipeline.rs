@@ -1346,15 +1346,22 @@ impl ToolPipeline {
         intents: Vec<PermissionIntent>,
         context: ToolUseContext,
     ) -> OpenBitFunResult<PermissionPlanDraft> {
-        let hook_ask = self
+        let fresh_approval_reason = self
             .hook_asks
             .lock()
             .await
             .get(&task.tool_call.tool_id)
-            .cloned();
+            .cloned()
+            .or_else(|| {
+                task.options
+                    .native_call
+                    .as_ref()
+                    .filter(|c| c.require_fresh_approval)
+                    .map(|_| "Confirm the interrupted tool call before dispatch".to_owned())
+            });
         let mut intents = intents;
         if intents.is_empty() {
-            if hook_ask.is_none() {
+            if fresh_approval_reason.is_none() {
                 return Ok(PermissionPlanDraft::Allowed);
             }
             intents.push(PermissionIntent::new(
@@ -1362,7 +1369,7 @@ impl ToolPipeline {
                 vec![tool_name.clone()],
             ));
         }
-        let forced_intents = hook_ask.as_ref().map(|_| intents.clone());
+        let forced_intents = fresh_approval_reason.as_ref().map(|_| intents.clone());
 
         let (project_id, project_path) = permission_scope(&context, &intents)?;
         let permission_policy = task.options.permission_policy.clone();
@@ -1406,7 +1413,9 @@ impl ToolPipeline {
         // A PreToolUse hook already approved this call. The approval reaches
         // here — after policy evaluation — precisely so that it waives only
         // the interactive prompt: a policy Deny above has already returned.
-        if hook_ask.is_none() && self.hook_preapprovals.lock().await.contains(&tool_call_id) {
+        if fresh_approval_reason.is_none()
+            && self.hook_preapprovals.lock().await.contains(&tool_call_id)
+        {
             return Ok(PermissionPlanDraft::Allowed);
         }
 
@@ -1420,7 +1429,7 @@ impl ToolPipeline {
         .await
         {
             if hook_decision.allow {
-                if hook_ask.is_none() {
+                if fresh_approval_reason.is_none() {
                     return Ok(PermissionPlanDraft::Allowed);
                 }
             } else {
@@ -1458,7 +1467,7 @@ impl ToolPipeline {
                 delegation: permission_delegation.clone(),
                 display_metadata: {
                     let mut metadata = intent.display_metadata;
-                    if let Some(reason) = &hook_ask {
+                    if let Some(reason) = &fresh_approval_reason {
                         metadata.insert(
                             "riskDescription".into(),
                             serde_json::Value::String(reason.clone()),
@@ -1741,6 +1750,15 @@ impl ToolPipeline {
                 ),
                 _ => (true, PermissionReply::Once, PermissionReplySource::User),
             };
+            if options
+                .native_call
+                .as_ref()
+                .is_some_and(|call| call.require_fresh_approval)
+                && matches!(reply, PermissionReply::Once | PermissionReply::Always)
+            {
+                interactive = true;
+                source = PermissionReplySource::User;
+            }
             if interactive && !options.permission_user_input_available {
                 interactive = false;
                 reply = PermissionReply::Reject {
@@ -3371,6 +3389,12 @@ impl ToolPipeline {
         let tool_context = self.build_tool_use_context(task, cancellation_token);
 
         let execution_future = async {
+            if let Some(call) = &task.options.native_call {
+                call.journal
+                    .dispatch(&task.tool_call.tool_id)
+                    .await
+                    .map_err(|e| OpenBitFunError::OutcomeUnknown(e.to_string()))?;
+            }
             #[cfg(feature = "ptc-runtime")]
             if tool.name() == openbitfun_agent_tools::PTC_RUN_CODE_TOOL_NAME {
                 return self.execute_ptc_program(task, &tool_context).await;
