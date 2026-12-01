@@ -78,6 +78,7 @@ import {
   updateSessionMode,
   updateWorkspaceInfo,
   type ExternalCommandSubmission,
+  type SessionPage,
   type SessionSummary,
   type SessionTranscriptView,
   type RunningTurnSnapshot,
@@ -876,6 +877,7 @@ export function upsertSessionFromEvent(summary: SessionSummary): void {
       next[idx] = { ...next[idx], ...normalized };
       return next;
     }
+    for (const changed of pendingCatalogueChanges) changed.set(normalized.sessionId, true);
     sessionTotal.update(total => total + 1);
     return [normalized, ...current];
   });
@@ -884,20 +886,27 @@ export function upsertSessionFromEvent(summary: SessionSummary): void {
 /** Removes a session reported by `agentic://session-deleted`. */
 export function removeSessionFromEvent(sessionId: string, device: string): void {
   if (!sessionId) return;
-  const existed = sessions().some(item => item.sessionId === sessionId);
-  if (existed) {
+  const owner = fleetActive() ? device : "";
+  const sameDevice = activeWorkspaceKey()?.deviceId === owner;
+  if (sameDevice) {
+    for (const changed of pendingCatalogueChanges) changed.set(sessionId, false);
+  }
+  if (sameDevice && sessions().some(item => item.sessionId === sessionId)) {
     sessions.update(current => current.filter(item => item.sessionId !== sessionId));
     sessionTotal.update(total => Math.max(0, total - 1));
   }
-  const key = sessionKey(sessionId, device);
+  const key = sessionKey(sessionId, owner);
   forgetRecentTails(key);
   if (activeSessionKey() === key) {
+    cancelPendingTranscriptBackfill();
+    transcriptCursor = null;
+    transcriptHasEarlier.set(false);
     setActiveSession(null);
     sessionTurns.set([]);
     clearPendingTurn(sessionId);
     clearStreamedText();
   }
-  secondaryPaneBridge?.clearIfMatches({ sessionId, deviceId: device });
+  secondaryPaneBridge?.clearIfMatches({ sessionId, deviceId: owner });
 }
 
 let activeStepCount = 0;
@@ -1105,7 +1114,15 @@ export function selectWorkspace(
     notifyWorkspaceChanged();
   });
   if (fleetActive()) {
-    if (options?.loadSessions !== false) void loadSessions();
+    if (options?.loadSessions !== false) {
+      // The navigator already carries this workspace's ordered preview.
+      if (fleetWorkspaceByKey({ deviceId: device, workspaceId })) {
+        const first = sessions()[0];
+        if (first) selectSession(first.sessionId, device, workspaceId);
+      } else {
+        void loadSessions();
+      }
+    }
     return;
   }
   if (options?.syncHost !== false) {
@@ -1163,22 +1180,54 @@ export async function closeWorkspace(workspaceId: string): Promise<void> {
 export const sessionCursor = signal<string | null>(null);
 export const sessionHasMore = signal(false);
 
-export async function loadSessions(options?: { autoSelect?: boolean }): Promise<void> {
-  const workspaceId = activeWorkspaceId();
-  if (!workspaceId) return;
+let catalogueGeneration = 0;
+// Only in-flight pages need to remember session events. Local rows and events may
+// both precede the first page, including a deletion the UI has never displayed.
+const pendingCatalogueChanges = new Set<Map<string, boolean>>();
+
+async function applyCataloguePage(
+  workspace: WorkspaceKey, limit: number, cursor: string | undefined,
+  apply: (page: SessionPage) => void,
+): Promise<void> {
+  const generation = catalogueGeneration;
+  const current = () => workspace === activeWorkspaceKey() && generation === catalogueGeneration;
+  const changes = new Map<string, boolean>();
+  pendingCatalogueChanges.add(changes);
+  try {
+    while (current()) {
+      changes.clear();
+      const page = await listSessions(workspace.workspaceId, limit, cursor, { target: workspace.deviceId });
+      if (!current()) return;
+      if (changes.size) {
+        const ids = new Set((page.sessions ?? []).map(row => row.sessionId));
+        if ([...changes].some(([id, present]) => ids.has(id) !== present)) continue;
+      }
+      apply(page);
+      return;
+    }
+  } catch (error) {
+    if (current()) throw error;
+  } finally {
+    pendingCatalogueChanges.delete(changes);
+  }
+}
+
+export async function loadSessions(options?: { autoSelect?: boolean; background?: boolean }): Promise<void> {
+  const workspace = activeWorkspaceKey();
+  if (!workspace) return;
   const autoSelect = options?.autoSelect !== false;
+  const stepOptions = options?.background ? { trackBusy: false, clearError: false } : undefined;
   if (fleetActive()) {
     await runStep(async () => {
       await refreshFleetNavigator();
+      if (activeWorkspaceKey() !== workspace) return;
       applyFleetWorkspaceRows();
       const first = sessions()[0];
       if (autoSelect && !activeSessionId() && first) selectSession(first.sessionId, deviceContext());
-    });
+    }, stepOptions);
     return;
   }
-  await runStep(async () => {
-    const page = await listSessions(workspaceId, 50);
-    if (activeWorkspaceId() !== workspaceId) return;
+  await runStep(() => applyCataloguePage(workspace, 50, undefined, page => {
     sessions.set(page.sessions ?? []);
     reconcileSessionReadState(page.sessions ?? []);
     sessionTotal.set(page.totalTopLevelCount ?? page.sessions?.length ?? 0);
@@ -1187,7 +1236,18 @@ export async function loadSessions(options?: { autoSelect?: boolean }): Promise<
     if (autoSelect && !activeSessionId() && page.sessions?.length) {
       selectSession(page.sessions[0].sessionId);
     }
-  });
+  }), stepOptions);
+}
+
+/** Reconcile the catalogue independently of opening the session returned by its owner. */
+export function refreshCreatedSessionRow(workspaceId: string, device: string, sessionId?: string): void {
+  if (fleetActive()) {
+    if (!sessionId || !fleetSessionRow(device, sessionId)) void refreshFleetNavigator();
+    else if (deviceContext() === device && activeWorkspaceId() === workspaceId) applyFleetWorkspaceRows();
+  } else if (activeWorkspaceId() === workspaceId) {
+    catalogueGeneration++;
+    void loadSessions({ autoSelect: false, background: true });
+  }
 }
 
 /**
@@ -1195,8 +1255,8 @@ export async function loadSessions(options?: { autoSelect?: boolean }): Promise<
  * after turns settle without toggling global `busy` or clearing visible errors.
  */
 export async function refreshSessionsSilently(): Promise<void> {
-  const workspaceId = activeWorkspaceId();
-  if (!workspaceId) return;
+  const workspace = activeWorkspaceKey();
+  if (!workspace) return;
   if (fleetActive()) {
     await refreshFleetNavigator();
     applyFleetWorkspaceRows();
@@ -1204,17 +1264,17 @@ export async function refreshSessionsSilently(): Promise<void> {
   }
   try {
     const limit = Math.max(50, sessions().length);
-    const page = await listSessions(workspaceId, limit);
-    if (activeWorkspaceId() !== workspaceId) return;
-    const incoming = page.sessions ?? [];
-    if (!incoming.length && sessions().length > 0 && page.totalTopLevelCount === undefined) return;
-    sessions.set(incoming);
-    reconcileSessionReadState(incoming);
-    if (typeof page.totalTopLevelCount === "number") {
-      sessionTotal.set(page.totalTopLevelCount);
-    }
-    sessionCursor.set(page.nextCursor ?? null);
-    sessionHasMore.set(page.hasMore === true);
+    await applyCataloguePage(workspace, limit, undefined, page => {
+      const incoming = page.sessions ?? [];
+      if (!incoming.length && sessions().length > 0 && page.totalTopLevelCount === undefined) return;
+      sessions.set(incoming);
+      reconcileSessionReadState(incoming);
+      if (typeof page.totalTopLevelCount === "number") {
+        sessionTotal.set(page.totalTopLevelCount);
+      }
+      sessionCursor.set(page.nextCursor ?? null);
+      sessionHasMore.set(page.hasMore === true);
+    });
   } catch {
     // Silent background metadata refresh never interrupts active chat.
   }
@@ -1227,13 +1287,10 @@ export async function refreshSessionsSilently(): Promise<void> {
  * the rows already shown are skipped.
  */
 export async function loadMoreSessions(): Promise<void> {
-  const workspaceId = activeWorkspaceId();
+  const workspace = activeWorkspaceKey();
   const cursor = sessionCursor() ?? (fleetActive() && sessionHasMore() ? undefined : null);
-  if (!workspaceId || cursor === null) return;
-  await runStep(async () => {
-    // On a fleet connection the page comes from the workspace's owner (`fleet_call`).
-    const page = await listSessions(workspaceId, 50, cursor);
-    if (activeWorkspaceId() !== workspaceId) return;
+  if (!workspace || cursor === null) return;
+  await runStep(() => applyCataloguePage(workspace, 50, cursor, page => {
     const known = new Set(sessions().map(item => item.sessionId));
     const extra = (page.sessions ?? []).filter(item => !known.has(item.sessionId));
     sessions.set([...sessions(), ...extra]);
@@ -1241,7 +1298,7 @@ export async function loadMoreSessions(): Promise<void> {
     sessionCursor.set(page.nextCursor ?? null);
     sessionHasMore.set(page.hasMore === true);
     sessionTotal.set(page.totalTopLevelCount ?? sessions().length);
-  });
+  }));
 }
 
 /** Currently visible session keys (active primary pane plus any open split pane). */
@@ -1266,14 +1323,15 @@ export function selectSession(
   // A session belongs to one workspace on its device (a dispatch job's lives in
   // its own worktree workspace); its transcript and composer read that
   // workspace, so it is selected first when the session lives elsewhere.
-  const owner = fleetActive() ? workspaceId || fleetSessionRow(device, sessionId)?.workspaceId || "" : "";
+  const owner = workspaceId || (fleetActive() ? fleetSessionRow(device, sessionId)?.workspaceId : undefined);
   const current = activeWorkspaceKey();
   const key = `${device}/${sessionId}`;
   const freshlyCreated = options?.freshlyCreated === true;
 
   batch(() => {
     if (owner && (current?.workspaceId !== owner || current?.deviceId !== device)) {
-      selectWorkspace(owner, { deviceId: device });
+      selectWorkspace(owner, { deviceId: device, loadSessions: false });
+      if (!fleetActive()) void loadSessions({ autoSelect: false, background: true });
     }
     setActiveSession(sessionId, device);
     if (previousKey !== key) {
@@ -1499,7 +1557,7 @@ async function fetchEarlierTurnsPage(
   const current = () => reqSeq === earlierLoadSeq && turnsLoadSeq === loadSeqSnapshot && activeSessionKey() === key;
   earlierLoadInFlight = true;
   try {
-    const view = await getSessionTranscriptView(sessionId, workspaceId, pageSize, undefined, earliest);
+    const view = await getSessionTranscriptView(sessionId, workspaceId, pageSize, undefined, earliest, { target: deviceIdOfKey(key) });
     if (!current()) return;
     noteTranscriptSource(view.turns, { sessionId, workspaceId, deviceId: activeSessionDevice() });
     if (view.mode !== "before") return;
@@ -1558,6 +1616,7 @@ export async function loadTurns(
   if (!workspaceId) return null;
   const key = activeSessionId() === sessionId && activeSessionKey() ? activeSessionKey()! : sessionKey(sessionId);
   const seq = ++turnsLoadSeq;
+  const route = { target: deviceIdOfKey(key) };
   let loaded: TranscriptTurnView[] | null = null;
   await runStep(
     async () => {
@@ -1572,8 +1631,6 @@ export async function loadTurns(
         : INITIAL_FAST_TURN_COUNT;
       let view: SessionTranscriptView | null = null;
       try {
-        const device = activeSessionDevice();
-        const route = fleetActive() && device ? { target: device } : undefined;
         view = await getSessionTranscriptView(sessionId, workspaceId, limit, cursor, undefined, {
           ...route, refreshExternalHistory: options?.refreshExternalHistory,
         });
@@ -1962,7 +2019,7 @@ export async function sendTurn(
             ...(pendingRefDraft ? { referenceDraft: pendingRefDraft } : {}),
           });
         }
-        if (result.outcome === "steered") await loadTurns(sessionId, { silent: true });
+        if (result.outcome === "steered") void loadTurns(sessionId, { silent: true });
       }
     } catch (error) {
       if (!running) clearPendingTurn(sessionId, origin, clientTurnId);
@@ -1986,11 +2043,11 @@ export async function stopRunningTurn(): Promise<void> {
   const turnId = runningTurnId();
   if (!sessionId || !turnId) return;
   const key = activeSessionKey() ?? sessionKey(sessionId);
+  const device = activeSessionDevice();
   await runStep(async () => {
-    await stopDialogTurn(sessionId, turnId);
-    // Only clear running/live/pending state if no newer turn has replaced `turnId`.
-    if (runningTurnId() === turnId) runningTurnId.set(null);
-    const device = activeSessionDevice();
+    await stopDialogTurn(sessionId, turnId, { target: device });
+    if (runningTurns()[key] && runningTurns()[key] !== turnId) return;
+    if (activeSessionKey() === key && runningTurnId() === turnId) runningTurnId.set(null);
     clearQuestionsForSession(sessionId, device);
     clearPermissionsForSession(sessionId, device);
     runningTurns.update(current => {
@@ -1999,12 +2056,14 @@ export async function stopRunningTurn(): Promise<void> {
       delete next[key];
       return next;
     });
-    await loadTurns(sessionId, { silent: true });
-    const currentRunning = runningTurnId();
-    if (!currentRunning || currentRunning === turnId) {
+    if (activeSessionKey() !== key) return;
+    void loadTurns(sessionId, { silent: true }).then(loaded => {
+      if (!loaded || activeSessionKey() !== key || (runningTurnId() && runningTurnId() !== turnId)) return;
+      const pending = pendingTurnState();
+      if (pending?.turnId && pending.turnId !== turnId && matchesPendingSession(pending, sessionId, key)) return;
       clearStreamedText();
       clearPendingTurn(sessionId, key, turnId);
-    }
+    });
   });
 }
 
@@ -2067,10 +2126,13 @@ export async function createSessionInWorkspace(
   name: string,
   agentType: string = chosenAgentType(),
   reuseBlank?: BlankSessionPreference,
-): Promise<void> {
+): Promise<string | null> {
   const workspaceId = activeWorkspaceId();
-  if (!workspaceId) return;
+  if (!workspaceId) return null;
+  const workspace = activeWorkspaceKey();
+  const originalSession = activeSessionKey();
   const device = fleetActive() ? deviceContext() : "";
+  let selected: string | null = null;
   await runStep(async () => {
     const created = await createSession({
       sessionName: name,
@@ -2078,7 +2140,7 @@ export async function createSessionInWorkspace(
       agentType,
       workspaceId,
       ...(activeWorkspaceRoot() ? { workspacePath: activeWorkspaceRoot() } : {}),
-    });
+    }, { target: device });
     // The row the catalogue returns carries the binding too, but the composer has
     // to agree with the answer that created the session before that read lands.
     if (created?.sessionId && !created.reused) {
@@ -2086,7 +2148,7 @@ export async function createSessionInWorkspace(
       sessionAgentTypes.update(current => ({ ...current, [sessionKey(created.sessionId, device)]: bound }));
       if (
         created.agentType &&
-        activeWorkspaceId() === workspaceId &&
+        activeWorkspaceKey() === workspace && activeSessionKey() === originalSession &&
         created.agentType.trim().toLowerCase() !== agentType.trim().toLowerCase()
       ) {
         chosenAgentType.set(created.agentType.trim());
@@ -2094,13 +2156,10 @@ export async function createSessionInWorkspace(
       const createdModel = (created.modelId ?? created.modelName ?? "").trim() || undefined;
       notifySessionCreated({ sessionId: created.sessionId, deviceId: device, modelId: createdModel });
     }
-    if (fleetActive() && created?.sessionId && fleetSessionRow(device, created.sessionId)) {
-      applyFleetWorkspaceRows();
-    } else {
-      await loadSessions({ autoSelect: false });
-    }
+    refreshCreatedSessionRow(workspaceId, device, created?.sessionId);
     if (created?.sessionId) {
-      if (activeWorkspaceId() !== workspaceId || (fleetActive() && deviceContext() !== device)) return;
+      if (activeWorkspaceKey() !== workspace || activeSessionKey() !== originalSession) return;
+      selected = created.sessionId;
       if (created.reused) {
         selectSession(created.sessionId, device, workspaceId);
         return;
@@ -2128,90 +2187,91 @@ export async function createSessionInWorkspace(
       selectSession(created.sessionId, device, workspaceId, { freshlyCreated: true });
     }
   });
+  return selected;
 }
 
-export async function renameSession(sessionId: string, name: string): Promise<void> {
-  const workspaceId = activeWorkspaceId();
-  if (!workspaceId) return;
+/** Keep the shared error notice, and let menus distinguish a confirmed write from a failure. */
+async function runSessionMutation(mutate: () => Promise<void>): Promise<boolean> {
+  let succeeded = false;
   await runStep(async () => {
+    await mutate();
+    succeeded = true;
+  });
+  return succeeded;
+}
+
+export async function renameSession(sessionId: string, name: string): Promise<boolean> {
+  const workspaceId = activeWorkspaceId();
+  const workspace = activeWorkspaceKey();
+  if (!workspaceId) return false;
+  return runSessionMutation(async () => {
     const row = sessions().find(item => item.sessionId === sessionId);
     await saveSessionName(
       sessionMetadataForSave(row as (SessionSummary & Record<string, unknown>) | undefined, {
         sessionId,
         sessionName: name,
-        agentType: agentTypeOf(sessionId),
+        agentType: agentTypeOf(sessionId, workspace?.deviceId),
       }),
       workspaceId,
+      { target: workspace?.deviceId },
     );
-    sessions.update(current =>
-      current.map(item => (item.sessionId === sessionId ? { ...item, sessionName: name } : item)),
-    );
+    if (activeWorkspaceKey() === workspace) {
+      catalogueGeneration++;
+      patchSessionTitle(sessionId, name);
+    }
     if (fleetActive()) {
-      await refreshFleetNavigator();
+      void refreshFleetNavigator();
     }
   });
 }
 
-export async function archiveSessionRow(sessionId: string, archived: boolean): Promise<void> {
-  const workspaceId = activeWorkspaceId();
-  if (!workspaceId) return;
-  await runStep(async () => {
-    if (archived) {
-      await archiveSession(sessionId, workspaceId);
-    } else {
-      await unarchiveSession(sessionId, workspaceId);
-    }
-    // An archived session keeps its row so the archived list can restore it.
-    const nextStatus = archived ? "archived" : "active";
-    sessions.update(current =>
-      current.map(item =>
-        item.sessionId === sessionId
-          ? { ...item, status: nextStatus, persistedStatus: nextStatus }
-          : item,
-      ),
-    );
-    if (archived && activeSessionId() === sessionId) {
-      cancelPendingTranscriptBackfill();
-      transcriptCursor = null;
-      transcriptHasEarlier.set(false);
-      setActiveSession(null);
-      sessionTurns.set([]);
-    }
-    if (archived) {
-      secondaryPaneBridge?.clearIfMatches({ sessionId });
-    }
+/** Apply an owner-confirmed archive or restore to any pane showing that session. */
+export function applySessionArchive(sessionId: string, workspace: WorkspaceKey, archived: boolean): void {
+  const device = fleetActive() ? workspace.deviceId : "";
+  if (archived) secondaryPaneBridge?.clearIfMatches({ sessionId, deviceId: device });
+  const current = activeWorkspaceKey();
+  if (current?.workspaceId !== workspace.workspaceId || current.deviceId !== device) return;
+  catalogueGeneration++;
+  // An archived session keeps its row so the archived list can restore it.
+  const nextStatus = archived ? "archived" : "active";
+  sessions.update(rows => rows.map(item => item.sessionId === sessionId
+    ? { ...item, status: nextStatus, persistedStatus: nextStatus } : item));
+  if (archived && activeSessionKey() === sessionKey(sessionId, device)) {
+    cancelPendingTranscriptBackfill();
+    transcriptCursor = null;
+    transcriptHasEarlier.set(false);
+    setActiveSession(null);
+    sessionTurns.set([]);
+  }
+}
+
+export async function archiveSessionRow(sessionId: string, archived: boolean): Promise<boolean> {
+  const workspace = activeWorkspaceKey();
+  if (!workspace) return false;
+  return runSessionMutation(async () => {
+    const mutate = archived ? archiveSession : unarchiveSession;
+    await mutate(sessionId, workspace.workspaceId, { target: workspace.deviceId });
+    applySessionArchive(sessionId, workspace, archived);
   });
 }
 
-export async function deleteSessionRow(sessionId: string): Promise<void> {
+export async function deleteSessionRow(sessionId: string): Promise<boolean> {
   const workspaceId = activeWorkspaceId();
-  if (!workspaceId) return;
+  if (!workspaceId) return false;
   const device = activeWorkspaceKey()?.deviceId ?? "";
   const key = sessionKey(sessionId, device);
   const connection = backendConnection();
   const followsSource = (activeSessionKey() === key && primaryExternalHistory.history()?.kind === "source") ||
     sessionSummaryOnDevice(sessionId, device)?.customMetadata?.externalHistoryMode === "follow";
-  await runStep(async () => {
-    await deletePersistedSession(sessionId, workspaceId);
+  return runSessionMutation(async () => {
+    await deletePersistedSession(sessionId, workspaceId, { target: device });
     if (followsSource) notifyExternalSessionPreferencesChanged(device);
     forgetComposerDraft(key, connection);
-    sessions.update(current => current.filter(item => item.sessionId !== sessionId));
-    // The header counts the whole catalog, so a deleted row lowers it here rather
-    // than waiting for a reload the user did not ask for.
-    sessionTotal.update(total => Math.max(0, total - 1));
     clearQuestionsForSession(sessionId, device);
     clearPermissionsForSession(sessionId, device);
     clearPromptSuggestion(sessionId, device);
     clearPendingTurn(sessionId, key);
-    forgetRecentTails(key);
-    if (activeSessionKey() === key) {
-      cancelPendingTranscriptBackfill();
-      transcriptCursor = null;
-      transcriptHasEarlier.set(false);
-      setActiveSession(null);
-      sessionTurns.set([]);
-    }
-    secondaryPaneBridge?.clearIfMatches({ sessionId, deviceId: device });
+    removeSessionFromEvent(sessionId, device);
   });
 }
 
@@ -2234,6 +2294,8 @@ export async function forkActiveSession(atTurnId?: string): Promise<void> {
   const sessionId = activeSessionId();
   if (!workspaceId || !sessionId) return;
   const device = fleetActive() ? deviceContext() : "";
+  const workspace = activeWorkspaceKey();
+  const source = activeSessionKey();
   const turns = sessionTurns();
   const turnId = atTurnId || persistedTurnIdOf(turns[turns.length - 1]);
   if (!turnId) {
@@ -2241,14 +2303,12 @@ export async function forkActiveSession(atTurnId?: string): Promise<void> {
     return;
   }
   await runStep(async () => {
-    const forked = await forkSession(sessionId, turnId, workspaceId);
+    const forked = await forkSession(sessionId, turnId, workspaceId, { target: device });
     const forkedId = lineageSessionIdOf(forked);
-    if (fleetActive() && forkedId && fleetSessionRow(device, forkedId)) {
-      applyFleetWorkspaceRows();
-    } else {
-      await loadSessions({ autoSelect: false });
+    refreshCreatedSessionRow(workspaceId, device, forkedId);
+    if (forkedId && activeWorkspaceKey() === workspace && activeSessionKey() === source) {
+      selectSession(forkedId, device, workspaceId);
     }
-    if (forkedId) selectSession(forkedId);
   });
 }
 
@@ -2258,15 +2318,15 @@ export async function copyActiveSession(): Promise<void> {
   const sessionId = activeSessionId();
   if (!workspaceId || !sessionId) return;
   const device = fleetActive() ? deviceContext() : "";
+  const workspace = activeWorkspaceKey();
+  const source = activeSessionKey();
   await runStep(async () => {
-    const copied = await copySession(sessionId, workspaceId);
+    const copied = await copySession(sessionId, workspaceId, { target: device });
     const copiedId = lineageSessionIdOf(copied);
-    if (fleetActive() && copiedId && fleetSessionRow(device, copiedId)) {
-      applyFleetWorkspaceRows();
-    } else {
-      await loadSessions({ autoSelect: false });
+    refreshCreatedSessionRow(workspaceId, device, copiedId);
+    if (copiedId && activeWorkspaceKey() === workspace && activeSessionKey() === source) {
+      selectSession(copiedId, device, workspaceId);
     }
-    if (copiedId) selectSession(copiedId);
   });
 }
 
@@ -2283,13 +2343,16 @@ export async function startQuickPromptInSession(
   if (requestedAgent) chosenAgentType.set(requestedAgent);
 
   const currentId = activeSessionId();
+  const originalSession = activeSessionKey();
+  const workspace = activeWorkspaceKey();
   const currentAgent = agentTypeOf(currentId);
   const agentDiffers = Boolean(
     requestedAgent && currentAgent.trim().toLowerCase() !== requestedAgent.toLowerCase(),
   );
 
   if (!currentId || (agentDiffers && sessionStarted(currentId))) {
-    await createSessionInWorkspace("New thread", requestedAgent ?? chosenAgentType());
+    const created = await createSessionInWorkspace("New thread", requestedAgent ?? chosenAgentType());
+    if (!created || created !== activeSessionId() || workspace !== activeWorkspaceKey()) return;
   } else if (agentDiffers && requestedAgent) {
     const workspaceId = activeWorkspaceId();
     const workspacePath = activeWorkspaceRoot();
@@ -2300,13 +2363,16 @@ export async function startQuickPromptInSession(
         ...(workspaceId ? { workspaceId } : {}),
         ...(workspacePath ? { workspacePath } : {}),
         includeInternal: false,
-      });
+      }, { target: workspace?.deviceId });
+      if (workspace !== activeWorkspaceKey() || originalSession !== activeSessionKey()) return;
       sessionAgentTypes.update(current => ({ ...current, [sessionKey(currentId)]: requestedAgent }));
       sessions.update(current =>
         current.map(row => (row.sessionId === currentId ? { ...row, agentType: requestedAgent } : row)),
       );
     } catch {
-      await createSessionInWorkspace("New thread", requestedAgent);
+      if (workspace !== activeWorkspaceKey() || originalSession !== activeSessionKey()) return;
+      const created = await createSessionInWorkspace("New thread", requestedAgent);
+      if (!created || created !== activeSessionId() || workspace !== activeWorkspaceKey()) return;
     }
   }
 
@@ -2432,8 +2498,7 @@ export async function selectDeviceContext(deviceId: string): Promise<void> {
   const device = fleetDeviceById(deviceId);
   const next = device?.workspaces.find(item => item.isHostCurrent) ?? device?.workspaces[0] ?? null;
   if (next) {
-    selectWorkspace(next.workspaceId, { deviceId, loadSessions: false });
-    await loadSessions();
+    selectWorkspace(next.workspaceId, { deviceId });
   } else {
     clearWorkspaceSelection();
     applyFleetWorkspaceRows();

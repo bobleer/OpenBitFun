@@ -710,7 +710,7 @@ export const updateSessionMode = (request: {
   workspaceId?: string;
   workspacePath?: string;
   includeInternal?: boolean;
-}) => invokeCommand<unknown>("update_session_mode", request);
+}, route?: InvokeCommandOptions) => invokeCommand<unknown>("update_session_mode", request, route);
 
 /** Binds a session to another model; the next turn runs on it. */
 export const updateSessionModel = (request: {
@@ -886,14 +886,14 @@ export const respondPermission = (request: {
   feedback?: string;
 }) => invokeCommand<unknown>("respond_permission", request);
 
-export const archiveSession = (sessionId: string, workspaceId: string) =>
-  invokeCommand<unknown>("archive_session", { session_id: sessionId, workspace_id: workspaceId });
+export const archiveSession = (sessionId: string, workspaceId: string, route?: InvokeCommandOptions) =>
+  invokeCommand<unknown>("archive_session", { session_id: sessionId, workspace_id: workspaceId }, route);
 
-export const unarchiveSession = (sessionId: string, workspaceId: string) =>
-  invokeCommand<unknown>("unarchive_session", { session_id: sessionId, workspace_id: workspaceId });
+export const unarchiveSession = (sessionId: string, workspaceId: string, route?: InvokeCommandOptions) =>
+  invokeCommand<unknown>("unarchive_session", { session_id: sessionId, workspace_id: workspaceId }, route);
 
-export const deletePersistedSession = (sessionId: string, workspaceId: string) =>
-  invokeCommand<unknown>("delete_persisted_session", { session_id: sessionId, workspace_id: workspaceId });
+export const deletePersistedSession = (sessionId: string, workspaceId: string, route?: InvokeCommandOptions) =>
+  invokeCommand<unknown>("delete_persisted_session", { session_id: sessionId, workspace_id: workspaceId }, route);
 
 export const forkSession = (sourceSessionId: string, sourceTurnId: string, workspaceId: string, route?: InvokeCommandOptions) =>
   invokeCommand<{ sessionId: string }>("fork_session", {
@@ -945,11 +945,11 @@ export interface CopiedSession {
 }
 
 /** Copies a session with its transcript into a new one, without changing the original. */
-export const copySession = (sourceSessionId: string, workspaceId: string) =>
+export const copySession = (sourceSessionId: string, workspaceId: string, route?: InvokeCommandOptions) =>
   invokeCommand<CopiedSession>("copy_session", {
     source_session_id: sourceSessionId,
     workspace_id: workspaceId,
-  });
+  }, route);
 
 /**
  * Persists the display name; the host merges the fields it is told changed.
@@ -958,12 +958,12 @@ export const copySession = (sourceSessionId: string, workspaceId: string) =>
  * status are required), even though only `fields` are merged — use
  * `sessionMetadataForSave` to build it from the catalogue row.
  */
-export const saveSessionName = (metadata: Record<string, unknown>, workspaceId: string) =>
+export const saveSessionName = (metadata: Record<string, unknown>, workspaceId: string, route?: InvokeCommandOptions) =>
   invokeCommand<unknown>("save_session_metadata", {
     metadata,
     fields: ["sessionName"],
     workspace_id: workspaceId,
-  });
+  }, route);
 
 /**
  * Drops `targetTurnId` and every turn after it (and restores the files those
@@ -1070,11 +1070,11 @@ export const executeSessionCommand = (request: {
   workspaceId?: string;
 }, route?: InvokeCommandOptions) => invokeCommand<{ id: string; outcome: string; turnId?: string }>("execute_session_command", request, route);
 
-export const stopDialogTurn = (sessionId: string, dialogTurnId?: string) =>
+export const stopDialogTurn = (sessionId: string, dialogTurnId?: string, route?: InvokeCommandOptions) =>
   invokeCommand<{ turnId: string; method: string }>("stop_dialog_turn", {
     sessionId,
     ...(dialogTurnId ? { dialogTurnId } : {}),
-  });
+  }, route);
 
 export const markSessionSeenOnHost = (
   request: {

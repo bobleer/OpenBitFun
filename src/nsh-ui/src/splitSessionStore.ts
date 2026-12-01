@@ -50,7 +50,7 @@ import {
   focusPane,
   focusedPane,
   isSessionArchived,
-  loadSessions,
+  refreshCreatedSessionRow,
   notifySecondaryRunningTurn,
   notifySecondarySessionSwitch,
   notifySessionCreated,
@@ -827,7 +827,7 @@ export async function sendSecondaryTurn(
         if (result.outcome === "queued" && references.length && secondarySessionKey() === origin) {
           secondarySendNotice.set(tr("sessions.sessionReferenceQueues"));
         }
-        if (result.outcome === "steered") await loadSecondaryTurns(sessionId, { silent: true });
+        if (result.outcome === "steered") void loadSecondaryTurns(sessionId, { silent: true });
       }
     } catch (error) {
       if (!running) clearSecondaryPendingTurn(sessionId, origin, clientTurnId);
@@ -855,6 +855,7 @@ export async function stopSecondaryTurn(): Promise<void> {
       { sessionId, dialogTurnId: turnId },
       secondaryRouteOptions(device),
     );
+    if (runningTurns()[key] && runningTurns()[key] !== turnId) return;
     clearQuestionsForSession(sessionId, device);
     clearPermissionsForSession(sessionId, device);
     runningTurns.update(current => {
@@ -863,8 +864,10 @@ export async function stopSecondaryTurn(): Promise<void> {
       delete next[key];
       return next;
     });
-    await loadSecondaryTurns(sessionId, { silent: true });
-    clearSecondaryPendingTurn(sessionId, key, turnId);
+    if (secondarySessionKey() !== key) return;
+    void loadSecondaryTurns(sessionId, { silent: true }).then(loaded => {
+      if (loaded && secondarySessionKey() === key) clearSecondaryPendingTurn(sessionId, key, turnId);
+    });
   });
 }
 
@@ -877,6 +880,8 @@ export async function createSecondarySession(
   const targetWs = workspaceId || secondaryWorkspaceId() || activeWorkspaceId();
   if (!targetWs) return;
   const device = fleetActive() ? (deviceId || secondarySessionDevice() || deviceContext()) : "";
+  const originalSession = secondarySessionKey();
+  const wasOpen = splitPaneOpen();
   const targetWsRoot = fleetActive()
     ? fleetWorkspaceByKey({ deviceId: device, workspaceId: targetWs })?.rootPath
     : workspaces().find(item => item.id === targetWs)?.rootPath;
@@ -892,10 +897,9 @@ export async function createSecondarySession(
       },
       device ? { target: device } : undefined,
     );
-    if (!(fleetActive() && created?.sessionId && fleetSessionRow(device, created.sessionId))) {
-      await loadSessions({ autoSelect: false });
-    }
+    refreshCreatedSessionRow(targetWs, device, created?.sessionId);
     if (created?.sessionId) {
+      if (secondarySessionKey() !== originalSession || splitPaneOpen() !== wasOpen) return;
       if (created.reused) {
         selectSecondarySession(created.sessionId, device, targetWs);
         return;

@@ -3454,17 +3454,32 @@ test("workspace plus in a split pane reuses a session on the selected fleet devi
 
 test("creating a session on the active workspace reuses cached default mode and skips empty-session open RPCs", async () => {
   const backend = createBackend();
+  const gate: { release?: () => void } = {};
+  let holdCatalogue = false;
+  const invoke = backend.handlers["openbitfun.invoke"];
+  backend.handlers["openbitfun.invoke"] = data => {
+    const answer = invoke(data);
+    if (holdCatalogue && (data as { action?: string }).action === "list_persisted_sessions_page") {
+      return new Promise(resolve => { gate.release = () => resolve(answer); });
+    }
+    return answer;
+  };
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
   await openSession(app, "NSH skeleton");
   await app.waitFor("label:agent-picker >> text:Standard");
 
   const startIndex = backend.calls.length;
+  holdCatalogue = true;
   await app.hover("id:sidebar-workspace-row-workspace-1");
-  await app.press("sidebar-new-session-workspace-1");
-  await app.waitUntil(() =>
-    backend.calls.slice(startIndex).some(call => call.action === "create_session"),
-  );
-  await app.waitFor("How can I help today?");
+  const click = app.press("sidebar-new-session-workspace-1");
+  try {
+    await app.waitUntil(() => Boolean(gate.release));
+    await app.waitUntil(() => app.shows("How can I help today?"));
+  } finally {
+    holdCatalogue = false;
+    gate.release?.();
+  }
+  await click;
 
   const callsAfter = backend.calls.slice(startIndex);
   const createIdx = callsAfter.findIndex(call => call.action === "create_session");
