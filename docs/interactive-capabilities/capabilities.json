@@ -4,7 +4,7 @@
   "title": "OpenBitFun Playbook",
   "origin": "https://playbook.openbitfun.com",
   "source": "src/shared/interactive-capabilities/catalog.json",
-  "digest": "51736a698b1be7493fda575001f83ce5cf8e9290e91813b4f90f3b786196c6b2",
+  "digest": "f9f452dd777b31463eed679656e882a3a229e9c696ae989d2d4a294fe9982d0b",
   "ownerDigest": "9f05cf1003feb5292bffb31dba5a28f4f7eaefa6cadb0b1b57d7659f872a05dd",
   "searchAcceptance": [
     {
@@ -2094,6 +2094,7 @@
       },
       "delegateTools": [
         "AgentSpawn",
+        "AgentFork",
         "AgentWait",
         "AgentSendInput",
         "AgentControl",
@@ -28687,6 +28688,7 @@
             "kind": "delegate",
             "tools": [
               "AgentSpawn",
+              "AgentFork",
               "AgentWait",
               "AgentSendInput",
               "AgentControl",
@@ -29006,6 +29008,7 @@
         "Spawn parallel subagents to audit error handling across auth, billing, and gateway, then synthesize the findings",
         "Help me draft a read-only subagent specialized in reviewing SQL migration safety",
         "AgentSpawn",
+        "AgentFork",
         "AgentWait",
         "AgentSendInput",
         "AgentControl",
