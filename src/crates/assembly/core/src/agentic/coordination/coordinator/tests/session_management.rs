@@ -421,6 +421,120 @@ async fn workspace_blank_session_reuses_one_concurrent_create_and_respects_exclu
     );
 }
 
+#[cfg(feature = "ptc-runtime")]
+#[tokio::test]
+async fn workspace_blank_session_binds_tool_presentation_at_first_submission() {
+    use crate::agentic::session::session_manager::{
+        TurnAdmissionSessionFacts, TEST_MODEL_RESOLUTION_AI_CONFIG,
+    };
+    use crate::agentic::tools::{product_runtime, tool_context_runtime};
+    use crate::service::config::types::AIConfig;
+    use openbitfun_core_types::ToolPresentationMode::{Native, Ptc};
+
+    let (coordinator, manager) = test_persistent_coordinator();
+    let dir = tempfile::tempdir().unwrap();
+    let workspace =
+        crate::service::workspace::legacy_compat::register_local_fixture_blocking(dir.path());
+    let open = || {
+        coordinator.open_blank_workspace_session(
+            "New session".into(),
+            "Standard".into(),
+            SessionConfig {
+                workspace_id: Some(workspace.id.clone()),
+                workspace_path: Some(dir.path().display().to_string()),
+                ..Default::default()
+            },
+            Default::default(),
+        )
+    };
+    let ai = |tool_presentation_mode| AIConfig {
+        tool_presentation_mode,
+        ..Default::default()
+    };
+    let created = TEST_MODEL_RESOLUTION_AI_CONFIG
+        .scope(ai(Native), open())
+        .await
+        .unwrap();
+    let id = &created.session_id;
+    let reused = TEST_MODEL_RESOLUTION_AI_CONFIG
+        .scope(ai(Ptc), open())
+        .await
+        .unwrap();
+    assert!(reused.reused);
+    assert_eq!(&reused.session_id, id);
+    assert_eq!(
+        manager
+            .get_session(id)
+            .unwrap()
+            .config
+            .tool_presentation_mode,
+        None
+    );
+    if !matches!(
+        openbitfun_services_integrations::ptc_runtime::NodePtcRuntime::cached_local_availability()
+            .await,
+        openbitfun_runtime_ports::PtcRuntimeAvailability::Available { .. }
+    ) {
+        return;
+    }
+    for (index, global_mode) in [Ptc, Native].into_iter().enumerate() {
+        let facts = TurnAdmissionSessionFacts::from_session(&manager.get_session(id).unwrap());
+        let (turn_id, mode) = TEST_MODEL_RESOLUTION_AI_CONFIG
+            .scope(
+                ai(global_mode),
+                manager.start_dialog_turn_with_prepended_messages_if_session_matches(
+                    id,
+                    "Standard".into(),
+                    "hello".into(),
+                    None,
+                    None,
+                    vec![],
+                    None,
+                    &facts,
+                ),
+            )
+            .await
+            .unwrap();
+        assert_eq!(mode, Ptc);
+        let stored = manager
+            .persistence_manager()
+            .load_session(dir.path(), id)
+            .await
+            .unwrap();
+        assert_eq!(stored.config.tool_presentation_mode, Some(Ptc));
+        if index == 0 {
+            let mut vars = std::collections::HashMap::new();
+            tool_context_runtime::set_tool_presentation_context(&mut vars, mode);
+            let context = tool_context_runtime::build_tool_description_context(
+                "Standard",
+                None,
+                None,
+                Some(id),
+                None,
+                None,
+                None,
+                &vars,
+                &Default::default(),
+            );
+            let manifest = product_runtime::resolve_product_resolved_tool_manifest(
+                &["Read".into()],
+                &Default::default(),
+                &context,
+            )
+            .await;
+            assert!(manifest
+                .tool_definitions
+                .iter()
+                .any(|tool| tool.name == "RunCode"));
+            assert_eq!(
+                vars.get("ptc_language").map(String::as_str),
+                Some("typescript")
+            );
+        }
+        manager.reset_session_state_if_processing(id, &turn_id);
+    }
+}
+
 #[tokio::test]
 async fn runtime_default_title_is_shared_and_explicit_remote_titles_stay_literal() {
     let (coordinator, session_manager) = test_persistent_coordinator();

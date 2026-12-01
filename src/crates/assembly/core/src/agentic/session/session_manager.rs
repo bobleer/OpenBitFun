@@ -88,9 +88,7 @@ use tokio::time;
 const TOOL_PRESENTATION_MODE_CONFIG_PATH: &str = "ai.tool_presentation_mode";
 
 #[cfg(feature = "ptc-runtime")]
-async fn resolve_available_ptc_presentation_mode(
-    requested: ToolPresentationMode,
-) -> ToolPresentationMode {
+async fn available_tool_presentation_mode(requested: ToolPresentationMode) -> ToolPresentationMode {
     use openbitfun_runtime_ports::PtcRuntimeAvailability;
     use openbitfun_services_integrations::{
         ptc_runtime::NodePtcRuntime, python_ptc_runtime::PythonPtcRuntime,
@@ -133,6 +131,13 @@ async fn resolve_available_ptc_presentation_mode(
             ToolPresentationMode::Native
         }
     }
+}
+
+#[cfg(not(feature = "ptc-runtime"))]
+async fn available_tool_presentation_mode(
+    _requested: ToolPresentationMode,
+) -> ToolPresentationMode {
+    ToolPresentationMode::Native
 }
 
 #[cfg(test)]
@@ -2706,6 +2711,26 @@ impl SessionManager {
         .await
     }
 
+    pub(crate) async fn resolve_tool_presentation_mode(
+        bound: Option<ToolPresentationMode>,
+    ) -> ToolPresentationMode {
+        if let Some(mode) = bound {
+            return mode;
+        }
+        #[cfg(test)]
+        if let Ok(mode) = TEST_MODEL_RESOLUTION_AI_CONFIG.try_with(|c| c.tool_presentation_mode) {
+            return available_tool_presentation_mode(mode).await;
+        }
+        let mode = match get_global_config_service().await {
+            Ok(service) => service
+                .get_config(Some(TOOL_PRESENTATION_MODE_CONFIG_PATH))
+                .await
+                .unwrap_or_default(),
+            Err(_) => ToolPresentationMode::Native,
+        };
+        available_tool_presentation_mode(mode).await
+    }
+
     async fn create_session_with_id_and_details_internal(
         &self,
         session_id: Option<String>,
@@ -2717,29 +2742,15 @@ impl SessionManager {
         transient: bool,
     ) -> OpenBitFunResult<Session> {
         let mut config = config;
-        // The global setting is sampled exactly once while creating a session.
-        // A caller may provide an explicit PTC value (used by delegated/runtime
-        // paths); legacy/default native values follow the current global
-        // default. Persisting the resolved value makes existing sessions
-        // independent from later global changes.
-        if config.tool_presentation_mode.is_native() {
-            if let Ok(config_service) = get_global_config_service().await {
-                if let Ok(mode) = config_service
-                    .get_config::<ToolPresentationMode>(Some(TOOL_PRESENTATION_MODE_CONFIG_PATH))
-                    .await
-                {
-                    config.tool_presentation_mode = mode;
-                }
-            }
-        }
-        #[cfg(feature = "ptc-runtime")]
-        if config.tool_presentation_mode.is_ptc() {
-            config.tool_presentation_mode =
-                resolve_available_ptc_presentation_mode(config.tool_presentation_mode).await;
-        }
-        #[cfg(not(feature = "ptc-runtime"))]
-        if config.tool_presentation_mode.is_ptc() {
-            config.tool_presentation_mode = ToolPresentationMode::Native;
+        if config.tool_presentation_mode.is_some()
+            || kind != SessionKind::Standard
+            || created_by.is_some()
+            || transient
+        {
+            config.tool_presentation_mode = Some(match config.tool_presentation_mode {
+                Some(mode) => available_tool_presentation_mode(mode).await,
+                None => Self::resolve_tool_presentation_mode(None).await,
+            });
         }
         self.storage.normalize_workspace(&mut config).await?;
         let _workspace_path = Self::session_workspace_from_config(&config).ok_or_else(|| {
@@ -4283,7 +4294,15 @@ impl SessionManager {
         agent_type: &str,
     ) -> OpenBitFunResult<()> {
         let _mutation_guard = self.acquire_session_mutation(session_id).await?;
+        let bound = self
+            .sessions
+            .get(session_id)
+            .ok_or_else(|| OpenBitFunError::NotFound(format!("Session not found: {session_id}")))?
+            .config
+            .tool_presentation_mode;
+        let mode = Self::resolve_tool_presentation_mode(bound).await;
         if let Some(mut session) = self.sessions.get_mut(session_id) {
+            session.config.tool_presentation_mode = Some(mode);
             session.last_submitted_agent_type = Some(agent_type.to_string());
             session.updated_at = SystemTime::now();
             session.last_activity_at = SystemTime::now();
@@ -7653,7 +7672,13 @@ impl SessionManager {
             )));
         }
 
+        let presentation = if kind == DialogTurnKind::UserDialog {
+            Some(Self::resolve_tool_presentation_mode(session.config.tool_presentation_mode).await)
+        } else {
+            session.config.tool_presentation_mode
+        };
         if let Some(mut session) = self.sessions.get_mut(session_id) {
+            session.config.tool_presentation_mode = presentation;
             session.dialog_turn_ids.push(turn_id.clone());
             if kind == DialogTurnKind::UserDialog {
                 session.last_user_dialog_agent_type = agent_type.clone();
@@ -7839,7 +7864,7 @@ impl SessionManager {
         prepended_messages: Vec<Message>,
         user_message_metadata: Option<serde_json::Value>,
         expected: &TurnAdmissionSessionFacts,
-    ) -> OpenBitFunResult<String> {
+    ) -> OpenBitFunResult<(String, ToolPresentationMode)> {
         let user_message =
             if let Some(images) = image_contexts.as_ref().filter(|v| !v.is_empty()).cloned() {
                 Message::user_multimodal(user_input.clone(), images)
@@ -7862,17 +7887,26 @@ impl SessionManager {
             ));
         }
 
-        self.start_persisted_turn_locked(
-            session_id,
-            DialogTurnKind::UserDialog,
-            Some(agent_type),
-            user_input,
-            turn_id,
-            context_messages,
-            ProcessingPhase::Starting,
-            user_message_metadata,
-        )
-        .await
+        let turn_id = self
+            .start_persisted_turn_locked(
+                session_id,
+                DialogTurnKind::UserDialog,
+                Some(agent_type),
+                user_input,
+                turn_id,
+                context_messages,
+                ProcessingPhase::Starting,
+                user_message_metadata,
+            )
+            .await?;
+        let mode = self
+            .sessions
+            .get(session_id)
+            .and_then(|s| s.config.tool_presentation_mode)
+            .ok_or_else(|| {
+                OpenBitFunError::Session("Admitted turn has no tool presentation mode".into())
+            })?;
+        Ok((turn_id, mode))
     }
 
     /// Start a new dialog turn when the model-visible user message has already
@@ -7991,6 +8025,8 @@ impl SessionManager {
         self.ensure_persisted_turn_append_allowed(session_id)
             .await?;
         let storage = self.require_session_storage_path(session_id).await?;
+        session.config.tool_presentation_mode =
+            Some(Self::resolve_tool_presentation_mode(session.config.tool_presentation_mode).await);
         let index = session.dialog_turn_ids.len();
         let timestamp = SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

@@ -69,6 +69,25 @@ use tool_runtime::context::{
     PrimaryModelFacts, ToolRuntimeContextFactsInput, ToolRuntimeCustomDataInput,
 };
 
+pub(crate) fn set_tool_presentation_context(
+    vars: &mut HashMap<String, String>,
+    mode: openbitfun_core_types::ToolPresentationMode,
+) {
+    if mode.is_ptc() {
+        vars.insert(
+            PTC_TOOL_PRESENTATION_CONTEXT_KEY.into(),
+            openbitfun_agent_tools::PTC_TOOL_PRESENTATION_MODE.into(),
+        );
+        vars.insert(
+            PTC_LANGUAGE_CONTEXT_KEY.into(),
+            mode.language().as_str().into(),
+        );
+    } else {
+        vars.remove(PTC_TOOL_PRESENTATION_CONTEXT_KEY);
+        vars.remove(PTC_LANGUAGE_CONTEXT_KEY);
+    }
+}
+
 /// Core-owned tool use context.
 #[derive(Debug, Clone)]
 pub struct ToolUseContext {

@@ -61,6 +61,7 @@ use crate::agentic::skill_agent_snapshot::{
 use crate::agentic::tools::pipeline::{
     PrimaryModelFacts, SubagentParentInfo, ToolExecutionContext, ToolExecutionOptions, ToolPipeline,
 };
+use crate::agentic::tools::tool_context_runtime::set_tool_presentation_context;
 use crate::agentic::tools::{miniapp_agent_run_tool_restrictions, ToolRuntimeRestrictions};
 use crate::agentic::workspace::WorkspaceServices;
 use crate::agentic::WorkspaceBinding;
@@ -102,9 +103,6 @@ use openbitfun_agent_runtime::scheduler::session_executions::{
 };
 use openbitfun_agent_runtime::sdk::PermissionReply;
 use openbitfun_agent_runtime::user_questions::USER_INPUT_AVAILABLE_CONTEXT_KEY;
-use openbitfun_agent_tools::{
-    PTC_LANGUAGE_CONTEXT_KEY, PTC_TOOL_PRESENTATION_CONTEXT_KEY, PTC_TOOL_PRESENTATION_MODE,
-};
 use openbitfun_config_contracts::model_pool::AgentModelSelection;
 use openbitfun_config_contracts::model_pool::AgentModelSelections;
 use openbitfun_core_types::model_pool::ModelSelection;
@@ -7557,7 +7555,7 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
 
         // Start new dialog turn (sets state to Processing internally)
         // Pass frontend turnId, generate if not provided
-        let turn_id = self
+        let (turn_id, tool_presentation_mode) = self
             .session_manager
             .start_dialog_turn_with_prepended_messages_if_session_matches(
                 &session_id,
@@ -7570,6 +7568,7 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
                 &admission_facts,
             )
             .await?;
+        session.config.tool_presentation_mode = Some(tool_presentation_mode);
         if let Some(turn_mode) = permission_mode_from_metadata(user_message_metadata.as_ref()) {
             // A one-off selection is mutable runtime state for this exact turn,
             // not a frozen submission property. Each model round reads the
@@ -7755,21 +7754,7 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
 
         // Pass turn_index (for operation history/rollback)
         context_vars.insert("turn_index".to_string(), turn_index.to_string());
-        if session.config.tool_presentation_mode.is_ptc() {
-            context_vars.insert(
-                PTC_TOOL_PRESENTATION_CONTEXT_KEY.to_string(),
-                PTC_TOOL_PRESENTATION_MODE.to_string(),
-            );
-            context_vars.insert(
-                PTC_LANGUAGE_CONTEXT_KEY.to_string(),
-                session
-                    .config
-                    .tool_presentation_mode
-                    .language()
-                    .as_str()
-                    .to_string(),
-            );
-        }
+        set_tool_presentation_context(&mut context_vars, tool_presentation_mode);
         let review_agent = is_review_agent_type(&effective_agent_type);
         let turn_review_manifest =
             turn_review_manifest_for_agent(user_message_metadata.as_ref(), &effective_agent_type);
@@ -8322,21 +8307,10 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
         if let Some(snapshot_id) = &session.snapshot_session_id {
             context_vars.insert("snapshot_session_id".to_string(), snapshot_id.clone());
         }
-        if session.config.tool_presentation_mode.is_ptc() {
-            context_vars.insert(
-                PTC_TOOL_PRESENTATION_CONTEXT_KEY.to_string(),
-                PTC_TOOL_PRESENTATION_MODE.to_string(),
-            );
-            context_vars.insert(
-                PTC_LANGUAGE_CONTEXT_KEY.to_string(),
-                session
-                    .config
-                    .tool_presentation_mode
-                    .language()
-                    .as_str()
-                    .to_string(),
-            );
-        }
+        set_tool_presentation_context(
+            &mut context_vars,
+            session.config.tool_presentation_mode.unwrap_or_default(),
+        );
         copy_turn_control_context(&mut context_vars, plan.user_message_metadata.as_ref());
         Self::copy_output_schema_context(&mut context_vars, plan.user_message_metadata.as_ref());
 
@@ -11471,23 +11445,10 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
                 session.config.model_pool_selection_revision.to_string(),
             );
         }
-        context.remove(PTC_TOOL_PRESENTATION_CONTEXT_KEY);
-        context.remove(PTC_LANGUAGE_CONTEXT_KEY);
-        if session.config.tool_presentation_mode.is_ptc() {
-            context.insert(
-                PTC_TOOL_PRESENTATION_CONTEXT_KEY.to_string(),
-                PTC_TOOL_PRESENTATION_MODE.to_string(),
-            );
-            context.insert(
-                PTC_LANGUAGE_CONTEXT_KEY.to_string(),
-                session
-                    .config
-                    .tool_presentation_mode
-                    .language()
-                    .as_str()
-                    .to_string(),
-            );
-        }
+        set_tool_presentation_context(
+            &mut context,
+            session.config.tool_presentation_mode.unwrap_or_default(),
+        );
         let execution_context = ExecutionContext {
             session_id: session_id.clone(),
             dialog_turn_id: dialog_turn_id.clone(),
@@ -13191,10 +13152,8 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
                     &parent_session.config,
                     &mut session_config,
                 );
-                if parent_session.config.tool_presentation_mode.is_ptc() {
-                    session_config.tool_presentation_mode =
-                        parent_session.config.tool_presentation_mode;
-                }
+                session_config.tool_presentation_mode =
+                    parent_session.config.tool_presentation_mode;
                 session_config.continuation_policy = request.continuation_policy;
                 session_config.model_binding_policy = request.model_binding_policy;
                 session_config.model_binding_fingerprint = immutable_model_fingerprint;
