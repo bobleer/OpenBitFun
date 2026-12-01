@@ -9,6 +9,83 @@ use std::time::Duration;
 use uuid::Uuid;
 
 #[tokio::test]
+async fn cold_session_model_read_projects_restore_fallback_without_rewriting_the_record() {
+    use super::super::{read_session_model_target, TEST_MODEL_RESOLUTION_AI_CONFIG};
+    use super::support::test_model;
+    use crate::agentic::core::SessionModelBindingPolicy;
+    use crate::service::config::AIConfig;
+    use openbitfun_core_types::model_pool::ModelSelection;
+
+    let workspace = TestWorkspace::new();
+    let paths = workspace.path_manager();
+    let persistence = Arc::new(PersistenceManager::new(paths.clone()).unwrap());
+    let manager = test_manager(persistence.clone());
+    let storage_path = paths.project_sessions_dir(workspace.path());
+    let mut disabled = test_model("disabled", 128_000);
+    disabled.enabled = false;
+    let mut ai = AIConfig {
+        models: vec![test_model("configured", 128_000), disabled],
+        ..Default::default()
+    };
+    ai.default_models.primary = Some("configured".into());
+    use SessionModelBindingPolicy::{ApprovedImmutable, Mutable};
+    for (saved, policy, expected) in [
+        ("Doubao-Seed-2.1-Pro", Mutable, "primary"),
+        ("disabled", Mutable, "primary"),
+        ("configured", Mutable, "configured"),
+        ("missing-pinned", ApprovedImmutable, "missing-pinned"),
+        ("fleet:peer/absent", Mutable, "fleet:peer/absent"),
+    ] {
+        let id = Uuid::new_v4().to_string();
+        let session = Session::new_with_id(
+            id.clone(),
+            "Saved session".into(),
+            "Standard".into(),
+            SessionConfig {
+                workspace_path: Some(workspace.path().to_string_lossy().into_owned()),
+                model_id: Some(saved.into()),
+                model_binding_policy: policy,
+                ..Default::default()
+            },
+        );
+        persistence
+            .save_session(workspace.path(), &session)
+            .await
+            .unwrap();
+        let header = manager
+            .read_session_header(Some(&storage_path), &id, false)
+            .await
+            .unwrap();
+        let target = TEST_MODEL_RESOLUTION_AI_CONFIG
+            .scope(ai.clone(), read_session_model_target(header))
+            .await
+            .unwrap();
+        assert_eq!(
+            target.selection,
+            ModelSelection::Model {
+                model_ref: expected.into()
+            }
+        );
+        assert!(manager.get_session(&id).is_none());
+        assert_eq!(
+            persistence
+                .load_session_header(&storage_path, &id)
+                .await
+                .unwrap()
+                .config
+                .model_id
+                .as_deref(),
+            Some(saved)
+        );
+        let restored = TEST_MODEL_RESOLUTION_AI_CONFIG
+            .scope(ai.clone(), manager.restore_session(workspace.path(), &id))
+            .await
+            .unwrap();
+        assert_eq!(restored.config.model_id.as_deref(), Some(expected));
+    }
+}
+
+#[tokio::test]
 async fn cold_session_model_read_ignores_history_and_context_without_activating_runtime() {
     use openbitfun_core_types::model_pool::{ModelPoolBinding, ModelSelection};
     use openbitfun_services_core::session::SessionStorageLayout;

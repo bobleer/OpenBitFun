@@ -1666,6 +1666,31 @@ test("creating a session from the sidebar assistant `+` clears stale project mod
   expect(app.shows("agent-option-Creative")).toBe(false);
 });
 
+test("a restored primary selector with no configured primary prompts for a model", async () => {
+  const base = createBackend();
+  const invoke = base.handlers["openbitfun.invoke"];
+  base.handlers["openbitfun.invoke"] = data => {
+    const { action } = data as { action?: string };
+    if (action === "get_session_model_target") return {
+      ok: true, transport: "dev", value: { selection: { kind: "model", model_ref: "primary" } },
+    };
+    if (action === "get_ai_model_catalog") return {
+      ok: true, transport: "dev", value: {
+        models: [{ id: "other", model_name: "other-model", name: "Other model", enabled: true }],
+        default_models: { primary: null }, mode_default_model_id: "other",
+      },
+    };
+    return invoke(data);
+  };
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: base.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.press("bot-capsule-trigger");
+  await app.waitFor("label:model-option-other");
+  await app.waitFor("label:bot-capsule-trigger >> text:Choose a model");
+  await app.press("model-option-other");
+  await app.waitFor("label:bot-capsule-trigger >> text:Other model");
+});
+
 test("composer syncs session model from get_session_model_target, omits open skeleton, and hides redundant running hint", async () => {
   const base = createBackend({
     sessions: [

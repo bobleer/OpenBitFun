@@ -187,6 +187,21 @@ test("an entry without fleet_models keeps the local model list", async () => {
   expect(app.shows("text:MacBook · This device")).toBe(false);
 });
 
+test("a saved model removed from the fleet catalog is not labelled from a stale local catalog", async () => {
+  const catalog = { "": { devices: [
+    { deviceId: "dev-a", name: "MacBook", online: true, isThisDevice: true,
+      models: [model("cfg-fast", "Fast model", "cfg-fast")] },
+  ] } };
+  const { app, host } = await openFleet(catalog);
+  await openSession(app, "Fix flaky test");
+  await app.press("bot-capsule-trigger");
+  await app.waitFor("label:model-option-cfg-fast");
+  await app.waitFor("label:bot-capsule-trigger >> text:Choose a model");
+  await app.type("model-picker-search", "Primary model");
+  await app.waitFor("No matching models");
+  expect(host.fleetCalls.some(call => call.command === "update_session_model")).toBe(false);
+});
+
 test("model search combines device and model terms, filters providers and selects a qualified result with the keyboard", async () => {
   const catalog = { "": { revision: 4, devices: [
     { deviceId: "dev-a", name: "MacBook", state: "online", online: true, isThisDevice: true,

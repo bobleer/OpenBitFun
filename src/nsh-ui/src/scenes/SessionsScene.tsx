@@ -225,6 +225,7 @@ import {
   CONTEXT_LENGTH_PRESETS,
   activeModelId,
   activeModelLabel,
+  catalogModelText,
   activeReasoningId,
   activeReasoningLabel,
   chatModels,
@@ -7888,11 +7889,8 @@ function ModelReasoningCapsule(props: {
     if (props.btwMode) {
       const override = sideQuestionModelOverride();
       if (override) {
-        const remote = fleetChoiceOf(override);
-        if (remote) return fleetModelText(remote.choice).label;
-        const match = chatModels().find(option => option.id === override || option.modelName === override);
-        if (match) return match.label;
-        return override;
+        return catalogModelText(override, currentSideQuestionParent()?.deviceId ?? activeSessionDevice())?.label
+          ?? tr("settings.defaultModels.choose");
       }
       return modelTextForSession(activeSessionId(), activeSessionDevice()).label;
     }
