@@ -12,6 +12,7 @@
 import { signal } from "nsh";
 import {
   errorMessageOf,
+  ObpCallError,
   type BackendConnection,
   type BackendEvent,
   type BackendInfo,
@@ -335,8 +336,7 @@ export function createWebSocketConnection(options: WebSocketConnectionOptions): 
     if (!call) return;
     pending.delete(frame.id);
     if (frame.error) {
-      const failure = frame.error as { message?: unknown };
-      call.reject(new Error(typeof failure.message === "string" && failure.message ? failure.message : `${call.command} failed`));
+      call.reject(ObpCallError.fromFrame(frame.error, `${call.command} failed`));
     } else {
       call.resolve(frame.result ?? null);
     }

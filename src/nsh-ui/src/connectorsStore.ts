@@ -8,6 +8,7 @@
 // Older 2.0 hosts that do not serve `fleet_bots` fall back cleanly to the
 // controller-local `remote_connect_*` commands.
 
+import { isCommandUnavailable } from "./hostCommands";
 import { signal } from "nsh";
 import { invokeCommand, invokeRawCommand, listenEvent } from "./bridge";
 import { FLEET_INDEX_CHANGED_EVENT } from "./fleetTypes";
@@ -138,15 +139,7 @@ let loaded = false;
 let fleetSubscribed = false;
 let fleetBotsUnsupported = false;
 
-function isUnsupportedCommandError(error: unknown): boolean {
-  const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
-  return (
-    msg.includes("unknown") ||
-    msg.includes("unsupported") ||
-    msg.includes("not found") ||
-    msg.includes("not implemented")
-  );
-}
+const legacyFleetBotsRefusal = /unknown|unsupported|not found|not implemented/i;
 
 function readStr(record: Record<string, unknown>, keys: string[]): string {
   for (const key of keys) {
@@ -381,7 +374,7 @@ export async function refreshFleetBots(): Promise<boolean> {
     syncSelectedBotHost(parsed);
     return true;
   } catch (error) {
-    if (isUnsupportedCommandError(error)) {
+    if (isCommandUnavailable(error, "fleet_bots", legacyFleetBotsRefusal)) {
       fleetBotsUnsupported = true;
     }
     return false;
@@ -436,7 +429,7 @@ export async function loadConnectors(): Promise<void> {
       syncSelectedBotHost(parsedFleet);
       return;
     }
-    if (fleetRes.status === "rejected" && isUnsupportedCommandError(fleetRes.reason)) {
+    if (fleetRes.status === "rejected" && isCommandUnavailable(fleetRes.reason, "fleet_bots", legacyFleetBotsRefusal)) {
       fleetBotsUnsupported = true;
     }
 

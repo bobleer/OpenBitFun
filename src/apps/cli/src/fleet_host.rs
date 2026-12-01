@@ -105,6 +105,19 @@ pub(crate) fn mux() -> Option<Arc<FleetMux>> {
     current().map(|host| host.mux())
 }
 
+/// Route a call without discarding the target's JSON-RPC error data.
+pub(crate) async fn dispatch_fleet_call(args: Value) -> Result<Value, FleetCallError> {
+    if let Some(host) = current() {
+        return host.dispatch_fleet_call(args).await;
+    }
+    let served = LAST_SERVED
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    let (obp, device_id) = served.ok_or_else(|| fleet_unavailable("fleet_call"))?;
+    fleet_call_without_fleet(obp.as_ref(), &device_id, &args).await
+}
+
 /// Answers a fleet verb for the OBP backend (`instance_id` is this host's
 /// OBP server instance).
 pub(crate) async fn dispatch(
@@ -112,18 +125,12 @@ pub(crate) async fn dispatch(
     args: Value,
     instance_id: &str,
 ) -> Result<Value, String> {
+    if command == "fleet_call" {
+        return dispatch_fleet_call(args)
+            .await
+            .map_err(FleetCallError::into_message);
+    }
     let Some(host) = current() else {
-        if command == "fleet_call" {
-            let served = LAST_SERVED
-                .read()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .clone();
-            if let Some((obp, device_id)) = served {
-                return fleet_call_without_fleet(obp.as_ref(), &device_id, &args)
-                    .await
-                    .map_err(FleetCallError::into_message);
-            }
-        }
         return Err(fleet_unavailable(command));
     };
     host.dispatch(command, args, instance_id)

@@ -33,17 +33,16 @@ use serde_json::Value;
 /// `fleet_call {target, command, args}`: runs here or on the owner device.
 // @backend-command
 pub async fn fleet_call(request: FleetCallRequest) -> Result<Value, String> {
+    fleet_call_typed(request)
+        .await
+        .map_err(FleetCallError::into_message)
+}
+
+pub(crate) async fn fleet_call_typed(request: FleetCallRequest) -> Result<Value, FleetCallError> {
     match super::serving("fleet_call") {
-        Ok(host) => host
-            .router()
-            .fleet_call(request)
-            .await
-            .map_err(FleetCallError::into_message),
-        // No fleet can be built yet (the backend runtime is still starting):
-        // a call aimed here still runs here.
-        Err(_) => super::fleet_call_here(request)
-            .await
-            .map_err(FleetCallError::into_message),
+        Ok(host) => host.router().fleet_call(request).await,
+        // A call aimed here still runs here while the backend runtime starts.
+        Err(_) => super::fleet_call_here(request).await,
     }
 }
 
@@ -197,7 +196,7 @@ pub(crate) async fn owner_verb(command: String, args: Value) -> Result<Value, St
         .unwrap_or_else(|| Err(format!("unknown fleet owner verb {command}")))
 }
 
-struct DesktopFleetControlHost;
+pub(crate) struct DesktopFleetControlHost;
 
 #[async_trait::async_trait]
 impl openbitfun_core::service::fleet::FleetControlHost for DesktopFleetControlHost {

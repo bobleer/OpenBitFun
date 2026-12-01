@@ -46,8 +46,10 @@ pub use mesh::LoopbackIncoming;
 pub use mesh::{MeshAcceptFuture, MeshIncoming};
 pub use openbitfun_product_domains::remote_surface::PeerHostKind;
 #[cfg(feature = "fleet")]
-pub(crate) use protocol::passes_prefixes;
-pub use protocol::{BASE_MESH_CAPABILITIES, SERVER_CAPABILITIES};
+pub(crate) use protocol::{command_error, passes_prefixes};
+pub use protocol::{RpcError, BASE_MESH_CAPABILITIES, SERVER_CAPABILITIES};
+#[cfg(feature = "fleet")]
+pub(crate) use scope::check_command_rpc;
 pub use scope::{
     check_cloud_agent_call, check_command, event_visible, scope_for_device, CloudAgentPolicy,
     Scope, CLOUD_AGENT_DEVICE_KIND, CLOUD_AGENT_SCOPE_CAPABILITY, FLEET_MODEL_COMMANDS,
@@ -85,6 +87,15 @@ pub type ObpDispatchFuture = Pin<Box<dyn Future<Output = Result<Value, String>> 
 pub trait ObpBackend: Send + Sync + 'static {
     /// Runs one command with Tauri-shaped JSON arguments.
     fn dispatch(&self, command: String, args: Value) -> ObpDispatchFuture;
+    /// The error of a routed call may carry facts from a different backend version.
+    #[cfg(feature = "fleet")]
+    fn dispatch_fleet_call(
+        &self,
+        args: Value,
+    ) -> crate::fleet::FleetFuture<'_, Result<Value, crate::fleet::FleetCallError>> {
+        let call = self.dispatch("fleet_call".into(), args);
+        Box::pin(async move { call.await.map_err(crate::fleet::FleetCallError::command) })
+    }
     /// The ordered event stream.
     fn events(&self) -> Arc<EventHub>;
     /// `{version, platform, dataDir}`.
@@ -143,6 +154,50 @@ pub trait ObpBackend: Send + Sync + 'static {
     fn cloud_agent_policy(&self) -> CloudAgentPolicyFuture {
         Box::pin(async { CloudAgentPolicy::default() })
     }
+}
+
+/// Project a call failure into its original wire envelope. A fleet entry retains the
+/// outer command and code and adds the owner's reason and command when available.
+pub async fn dispatch_rpc(
+    backend: &dyn ObpBackend,
+    command: String,
+    args: Value,
+) -> Result<Value, RpcError> {
+    #[cfg(feature = "fleet")]
+    if command == "fleet_call" {
+        return backend.dispatch_fleet_call(args).await.map_err(|error| {
+            let unsupported = backend.is_unsupported_error(&error.message);
+            let outer = protocol::command_error(&command, error.message, unsupported);
+            let Some(data) = error
+                .data
+                .filter(|data| data["reason"] == "unknown_command")
+            else {
+                return outer;
+            };
+            match data["unknownCommand"]
+                .as_str()
+                .or_else(|| data["command"].as_str())
+            {
+                Some(inner) => outer.with_unknown_command(inner),
+                None => outer,
+            }
+        });
+    }
+    backend
+        .dispatch(command.clone(), args)
+        .await
+        .map_err(|message| {
+            let unsupported = backend.is_unsupported_error(&message);
+            let error = protocol::command_error(&command, message, unsupported);
+            if unsupported
+                && openbitfun_product_domains::remote_surface::operation(&command).is_none()
+                && !backend.is_account_device_host_verb(&command)
+            {
+                error.with_unknown_command(&command)
+            } else {
+                error
+            }
+        })
 }
 
 /// A boxed future yielding the device's cloud-agent switches.

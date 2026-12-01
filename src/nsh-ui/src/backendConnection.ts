@@ -99,6 +99,37 @@ export interface BackendConnection {
   retry?(): void;
 }
 
+/** A JSON-RPC refusal, preserved across WebSocket and native connections. */
+export class ObpCallError extends Error {
+  constructor(readonly code: number, message: string, readonly data: unknown) {
+    super(message);
+  }
+
+  static fromFrame(frame: unknown, fallback: string): Error {
+    const fields = frame as { code?: unknown; message?: unknown; data?: unknown } | null;
+    const message = typeof fields?.message === "string" && fields.message ? fields.message : fallback;
+    return typeof fields?.code === "number"
+      ? new ObpCallError(fields.code, message, fields.data)
+      : new Error(message);
+  }
+
+  static fromNative(reason: unknown): Error {
+    const message = errorMessageOf(reason);
+    const prefix = "obp_error_v1:";
+    if (message.startsWith(prefix)) {
+      try {
+        const frame = JSON.parse(message.slice(prefix.length));
+        if (typeof frame?.code === "number" && typeof frame.message === "string") {
+          return ObpCallError.fromFrame(frame, message);
+        }
+      } catch {
+        // An unrecognized native rejection still carries its original diagnostic.
+      }
+    }
+    return new Error(message);
+  }
+}
+
 /** The message a rejected `invoke` carries, whatever the wire rejected with. */
 export function errorMessageOf(error: unknown): string {
   if (typeof error === "string") return error;

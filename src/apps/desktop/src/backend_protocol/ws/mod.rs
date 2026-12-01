@@ -43,6 +43,17 @@ impl ObpBackend for BackendService {
         Box::pin(self.dispatch_owned(command, args))
     }
 
+    fn dispatch_fleet_call(
+        &self,
+        args: Value,
+    ) -> openbitfun_obp::fleet::FleetFuture<'_, Result<Value, openbitfun_obp::fleet::FleetCallError>>
+    {
+        Box::pin(async move {
+            let request = super::dispatch::arg(&args, "request", "fleet_call")?;
+            crate::fleet::fleet_api::fleet_call_typed(request).await
+        })
+    }
+
     fn events(&self) -> Arc<EventHub> {
         Arc::clone(BackendService::events(self))
     }

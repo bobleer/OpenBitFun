@@ -301,7 +301,13 @@ impl FfiBackend {
         });
     }
 
-    fn invoke(self: &Arc<Self>, command: String, args: String, guard: ResultCallbackGuard) {
+    fn invoke(
+        self: &Arc<Self>,
+        command: String,
+        args: String,
+        structured_errors: bool,
+        guard: ResultCallbackGuard,
+    ) {
         if self.is_shutting_down() {
             guard.respond(Err("the backend is shutting down".to_string()));
             return;
@@ -318,7 +324,17 @@ impl FfiBackend {
                 };
                 // A panicking handler fails its own task, not this one.
                 let started = Instant::now();
-                let outcome = tokio::spawn(service.dispatch_owned(command.clone(), args)).await;
+                let outcome = if structured_errors && command == "fleet_call" {
+                    let called = command.clone();
+                    tokio::spawn(async move {
+                        openbitfun_obp::server::dispatch_rpc(&service, called, args)
+                            .await
+                            .map_err(|error| error.into_native_error())
+                    })
+                } else {
+                    tokio::spawn(service.dispatch_owned(command.clone(), args))
+                }
+                .await;
                 log::debug!(
                     "Native backend command finished: command={}, ok={}, duration_ms={}",
                     command,
@@ -564,6 +580,36 @@ pub unsafe extern "C" fn obf_backend_invoke(
     callback: ObfResultCallback,
     ctx: *mut c_void,
 ) {
+    // SAFETY: same buffer and callback contract.
+    unsafe { invoke(command, command_len, args, args_len, callback, ctx, false) }
+}
+
+/// As `obf_backend_invoke`, with JSON-RPC error metadata for routed commands.
+///
+/// # Safety
+/// The pointers and callback must satisfy the contract of [`obf_backend_invoke`].
+#[no_mangle]
+pub unsafe extern "C" fn obf_backend_invoke_rpc(
+    command: *const u8,
+    command_len: usize,
+    args: *const u8,
+    args_len: usize,
+    callback: ObfResultCallback,
+    ctx: *mut c_void,
+) {
+    // SAFETY: same buffer and callback contract.
+    unsafe { invoke(command, command_len, args, args_len, callback, ctx, true) }
+}
+
+unsafe fn invoke(
+    command: *const u8,
+    command_len: usize,
+    args: *const u8,
+    args_len: usize,
+    callback: ObfResultCallback,
+    ctx: *mut c_void,
+    structured_errors: bool,
+) {
     let guard = ResultCallbackGuard::new(callback, ctx);
     if let Err(payload) = catch_unwind(AssertUnwindSafe(move || {
         // SAFETY: guaranteed by the caller.
@@ -577,7 +623,7 @@ pub unsafe extern "C" fn obf_backend_invoke(
                 return;
             }
         };
-        backend.invoke(command, args, guard);
+        backend.invoke(command, args, structured_errors, guard);
     })) {
         log::error!(
             "obf_backend_invoke panicked: {}",
@@ -745,6 +791,7 @@ mod tests {
         backend.invoke(
             "no_such_command".to_string(),
             "{}".to_string(),
+            false,
             ResultCallbackGuard::new(capture_result, ctx2),
         );
         let (status2, message2) = rx2
@@ -788,6 +835,7 @@ mod tests {
         backend.invoke(
             "ping".to_string(),
             "{}".to_string(),
+            false,
             ResultCallbackGuard::new(capture_result, ctx_inv),
         );
         let (inv_status, inv_msg) = rx_inv
@@ -876,6 +924,7 @@ mod tests {
         backend.invoke(
             "ping".to_string(),
             "{}".to_string(),
+            false,
             ResultCallbackGuard::new(capture_result, ctx_inv),
         );
         let (inv_status, _) = rx_inv

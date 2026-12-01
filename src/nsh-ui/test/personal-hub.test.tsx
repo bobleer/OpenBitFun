@@ -781,8 +781,11 @@ test("assistants switch to the compact single-column layout at phone width", asy
 // view models (wave 4)
 
 test("Account › Activity asks for an update when the device is older than the activity view model", async () => {
-  const base = createBackend({ personalOverview: false, usageActivityCommand: false });
+  const base = createBackend({ personalOverview: false });
   const { recorded } = wrapBackend(base, action => {
+    if (action === "get_token_usage_activity") {
+      return { ok: false, error: `forbidden_for_scope: command '${action}' is unknown to this OpenBitFun backend version; update the backend or check the command name` };
+    }
     if (action === "account_status") {
       return { ok: true, value: { logged_in: false, user_id: null }, transport: "dev" };
     }

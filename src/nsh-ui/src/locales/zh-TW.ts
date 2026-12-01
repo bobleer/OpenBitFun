@@ -1194,6 +1194,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "error.rateLimited": "請求過於頻繁，請稍後再試。",
   "error.serviceUnavailable": "服務暫時無法使用，請稍後重試。",
   "error.unsupported": "目前裝置暫不支援此操作。",
+  "error.hostFeatureNeedsUpdate": "目標裝置暫不支援此功能。請更新該裝置上的 OpenBitFun。",
   "error.withDetail": "{{summary}}（{{detail}}）",
   "error.connectorTelegramTokenRequired": "請先輸入 Telegram Bot Token",
   "error.connectorTelegramConnected": "Telegram 已設定並連線",

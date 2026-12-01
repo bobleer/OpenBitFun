@@ -9,6 +9,7 @@
 // does not draw) is not guessed at: the row points at the JSON editor, which is the
 // one place a whole document can be edited without losing fields.
 
+import { isCommandUnavailable } from "./hostCommands";
 import { Clipboard, computed, lifecycle as appLifecycle, openUrl, Picker, signal } from "nsh";
 import { fleetDeviceContext, invokeCommand, invokeRawCommand } from "./bridge";
 import { tr, type MessageKey } from "./i18n";
@@ -480,7 +481,7 @@ export async function refreshMcpServers(): Promise<void> {
     if (!current()) return;
     const detail = error instanceof Error ? error.message : String(error);
     const unsupported = /unknown command|not registered|not available on this host|not supported on cli peer host|(?:command|method) .*not found/i;
-    if (mcpAvailable() !== true && unsupported.test(detail)) {
+    if (mcpAvailable() !== true && isCommandUnavailable(error, "get_mcp_servers", unsupported)) {
       mcpAvailable.set(false);
       return;
     }

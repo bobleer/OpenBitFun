@@ -1,6 +1,16 @@
 import { expect, open, test } from "nsh/test";
 import { showDevices, createBackend, createDeviceBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, type BackendOptions } from "./support";
 
+import { HostCommandUnavailableError } from "../src/hostCommands";
+import { isCommandMissing } from "../src/externalImportStore";
+
+test("a localized host refusal keeps the external import compatibility path", () => {
+  const command = "get_external_source_discovery_snapshot";
+  const error = new HostCommandUnavailableError(command, "请更新目标设备。", new Error("device diagnostic"));
+  expect(isCommandMissing(command, error)).toBe(true);
+  expect(isCommandMissing("get_external_source_snapshot", error)).toBe(false);
+});
+
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
 
 const EXTERNAL_COMMANDS = [

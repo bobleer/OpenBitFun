@@ -167,21 +167,36 @@ pub fn check_command(
     command: &str,
     host_verb: &dyn Fn(&str) -> bool,
 ) -> Result<(), String> {
+    check_command_rpc(scope, command, host_verb).map_err(|error| error.message)
+}
+
+pub(crate) fn check_command_rpc(
+    scope: &Scope,
+    command: &str,
+    host_verb: &dyn Fn(&str) -> bool,
+) -> Result<(), super::protocol::RpcError> {
+    let denied = |message: String| {
+        super::protocol::RpcError::new(super::protocol::FORBIDDEN, message).with_data(
+            serde_json::json!({ "kind": "forbidden", "command": command, "scope": scope.wire_name() })
+        )
+    };
     if scope.is_owner() {
         return Ok(());
     }
     if command.is_empty() {
-        return Err("forbidden_for_scope: the command name is empty".to_string());
+        return Err(denied(
+            "forbidden_for_scope: the command name is empty".to_string(),
+        ));
     }
     if matches!(scope, Scope::CloudAgent { .. }) && is_cloud_agent_forbidden(command) {
-        return Err(format!(
+        return Err(denied(format!(
             "forbidden_for_scope: command '{command}' changes device policy, configuration, bot credentials, or local OS automation and is never served to the cloud agent"
-        ));
+        )));
     }
     if command.starts_with("bot_channel_") && !matches!(scope, Scope::AccountDevice { .. }) {
-        return Err(format!(
+        return Err(denied(format!(
             "forbidden_for_scope: command '{command}' manages account bot channels and is served only to same-account devices"
-        ));
+        )));
     }
     // The model relay serves the account's cloud agent and the account's
     // other devices (a session there running one of this device's models;
@@ -190,21 +205,21 @@ pub fn check_command(
     if FLEET_MODEL_COMMANDS.contains(&command) {
         return match scope {
             Scope::CloudAgent { .. } | Scope::AccountDevice { .. } if host_verb(command) => Ok(()),
-            Scope::CloudAgent { .. } => Err(format!(
+            Scope::CloudAgent { .. } => Err(denied(format!(
                 "superagent_requires_update: command '{command}' is not served by this OpenBitFun host; update it"
-            )),
-            Scope::AccountDevice { .. } => Err(format!(
+            ))),
+            Scope::AccountDevice { .. } => Err(denied(format!(
                 "fleet_model_unavailable: command '{command}' is not served by this OpenBitFun host; update it"
-            )),
-            _ => Err(format!(
+            ))),
+            _ => Err(denied(format!(
                 "forbidden_for_scope: command '{command}' runs only for the account's devices and its cloud agent"
-            )),
+            ))),
         };
     }
     let Some(definition) = operation(command) else {
-        return Err(format!(
+        return Err(denied(format!(
             "forbidden_for_scope: command '{command}' is unknown to this OpenBitFun backend version; update the backend or check the command name"
-        ));
+        )).with_unknown_command(command));
     };
     // Same-account host verbs (detached dispatch targets, the bot
     // `RemoteCommand` lane, `ws::mesh_verbs`) keep the trust boundary of the
@@ -225,23 +240,23 @@ pub fn check_command(
     // CLI host answers them unsupported, never forbidden, so a frontend that
     // addressed the wrong device learns where the command lives.
     if definition.surface == OperationSurface::CloudNode {
-        return Err(format!(
+        return Err(denied(format!(
             "{}: command '{command}' is not supported on this device: {}",
             crate::UNSUPPORTED_IN_NATIVE_HOST,
             openbitfun_product_domains::remote_surface::CLOUD_NODE_ONLY_REASON
-        ));
+        )));
     }
     if definition.surface != OperationSurface::TauriCommand {
-        return Err(format!(
+        return Err(denied(format!(
             "forbidden_for_scope: command '{command}' is not a backend command"
-        ));
+        )));
     }
     match definition.peer {
         PeerStance::Proxied => Ok(()),
         PeerStance::ControllerLocal | PeerStance::OperatorOnly | PeerStance::HostControlPlane => {
-            Err(format!(
+            Err(denied(format!(
                 "forbidden_for_scope: command '{command}' runs only for the backend owner on that machine"
-            ))
+            )))
         }
         // Fleet entry verbs (`fleet_call`, `fleet_navigator`, etc.): answered by
         // this host's fleet layer for the owner and the account's own devices
@@ -250,9 +265,9 @@ pub fn check_command(
         // `Scope::AccountDevice` or pivot to another device as an account device,
         // bypassing `superagent.acceptDispatch` and `superagent.allowAutoApproval`).
         PeerStance::FleetEntry if matches!(scope, Scope::AccountDevice { .. }) => Ok(()),
-        PeerStance::FleetEntry => Err(format!(
+        PeerStance::FleetEntry => Err(denied(format!(
             "forbidden_for_scope: command '{command}' is a fleet command and this backend does not serve it for this connection"
-        )),
+        ))),
     }
 }
 
