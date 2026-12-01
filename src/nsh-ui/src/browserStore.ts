@@ -56,6 +56,7 @@ export function installBrowserSessionHooks(hooks: BrowserSessionHooks): void {
 export const BROWSER_DEFAULT_URL = "https://openbitfun.com/";
 export const MAX_LIVE_BROWSER_PAGES = 6;
 const IDLE_PAGE_EVICT_MS = 10 * 60_000;
+const IDLE_EVICT_CHECK_INTERVAL_MS = 60_000;
 const USER_LABEL_PREFIX = "embedded-browser-view-";
 const AGENT_LABEL_PREFIX = "embedded-browser-panel-view-";
 const HANDLE_WAIT_MS = 8_000;
@@ -63,9 +64,33 @@ const DEFAULT_SCRIPT_TIMEOUT_MS = 30_000;
 
 /** Last activity timestamp per page label for LRU eviction of idle off-screen WebViews. */
 const pageLastActive = new Map<string, number>();
+let idleEvictionTimer: ReturnType<typeof setInterval> | null = null;
+
+function stopIdleEvictionTimer(): void {
+  if (idleEvictionTimer !== null) {
+    clearInterval(idleEvictionTimer);
+    idleEvictionTimer = null;
+  }
+}
+
+function syncIdleEvictionTimer(): void {
+  if (browserPages().length <= 1) {
+    stopIdleEvictionTimer();
+    return;
+  }
+  if (idleEvictionTimer !== null) return;
+  idleEvictionTimer = setInterval(() => {
+    evictIdleBrowserPages();
+    if (browserPages().length <= 1) {
+      stopIdleEvictionTimer();
+    }
+  }, IDLE_EVICT_CHECK_INTERVAL_MS);
+  (idleEvictionTimer as { unref?: () => void }).unref?.();
+}
 
 function touchBrowserPage(label: string): void {
   pageLastActive.set(label, Date.now());
+  syncIdleEvictionTimer();
 }
 
 function hasPendingEvaluations(label: string): boolean {
@@ -109,6 +134,7 @@ export function evictIdleBrowserPages(now = Date.now(), maxPages = MAX_LIVE_BROW
     pageLastActive.delete(label);
   }
   browserPages.set(remaining);
+  syncIdleEvictionTimer();
   return expired.size;
 }
 
@@ -493,6 +519,7 @@ export const BROWSER_SHELL_OPERATIONS: Record<string, (args: Record<string, unkn
           height: numberArg(args, "height", 768),
         },
       ]);
+      syncIdleEvictionTimer();
       evictIdleBrowserPages();
     }
     if (!presentedLabel() || !pageOf(presentedLabel() ?? "")) {
@@ -582,6 +609,7 @@ function closeBrowserPageLocally(label: string): void {
   handles.delete(label);
   pageLastActive.delete(label);
   if (presentedLabel() === label) presentedLabel.set(browserPages()[0]?.label ?? null);
+  syncIdleEvictionTimer();
 }
 
 // ── What the Browser scene does ──
