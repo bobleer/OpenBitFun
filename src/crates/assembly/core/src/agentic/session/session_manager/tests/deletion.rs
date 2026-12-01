@@ -299,6 +299,7 @@ async fn cold_session_deletion_reclaims_persisted_file_snapshots() {
             None
         };
         manager.delete_session(workspace.path(), id).await.unwrap();
+        crate::service::snapshot::maintenance::wait_for_pending_deletion_cleanup(&paths).await;
         if let Some(gate) = gate {
             assert!(history.is_file());
             drop(gate);

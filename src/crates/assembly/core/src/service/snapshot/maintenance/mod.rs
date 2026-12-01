@@ -2,7 +2,11 @@
 //! a directory enumeration of the app store, never in a request or descriptor.
 mod pending;
 mod plan;
-pub(crate) use pending::{prepare_session_deletion, retry_pending_deletions};
+#[cfg(test)]
+pub(crate) use pending::wait_for_pending_deletion_cleanup;
+pub(crate) use pending::{
+    prepare_session_deletion, retry_pending_deletions, schedule_pending_deletion_cleanup,
+};
 mod writer_lease;
 pub(super) use writer_lease::{ViewStamp, WriterLease};
 
