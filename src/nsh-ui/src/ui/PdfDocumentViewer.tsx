@@ -326,7 +326,7 @@ export function PdfDocumentViewer(props: {
           <Button label={zoomLabel()} size="xs" variant="ghost" disabled={!ready()}
             accessibilityLabel="file-pdf-zoom" onPress={() => zoomMenu.set(!zoomMenu())} />
           <DropdownMenu open={zoomMenu()} anchor={zoomAnchor()} placement="bottom" align="end"
-            minWidth={130} maxHeight={300} items={zoomItems()} onClose={() => zoomMenu.set(false)} />
+            maxHeight={300} items={zoomItems()} onClose={() => zoomMenu.set(false)} />
         </View>
         <IconButton icon="plus" size="xs" tooltip={tr("files.zoomIn")} accessibilityLabel="file-pdf-zoom-in"
           disabled={!ready() || scale() >= 4} onPress={() => stepZoom(1)} />

@@ -5,7 +5,7 @@ import { modelContextPending, saveComposerModelContext, type ModelContextView } 
 import { palette, radii, space, textStyle } from "../theme";
 import { Icon } from "./icons";
 import { ListRowContent } from "./overlays";
-import { Button, focusRingStyle, IconButton, InlineBanner, InputBox } from "./primitives";
+import { resolveTooltip, Button, focusRingStyle, IconButton, InlineBanner, InputBox } from "./primitives";
 
 const MIN_CONTEXT = 32_000;
 const MAX_CONTEXT = 2_000_000;
@@ -59,7 +59,7 @@ export function ModelContextControl(props: {
     <If when={props.editing} else={<View role="button" accessibilityLabel="model-picker-context"
       accessibilityState={{ disabled: editDisabled(), expanded: false }}
       disabled={editDisabled()} onPress={edit} onKeyDown={event => { if (event.key === "ArrowRight") edit(); }}
-      tooltip={props.model.editable ? undefined : tr("sessions.modelContextReadOnly")}
+      tooltip={resolveTooltip(props.model.editable ? undefined : tr("sessions.modelContextReadOnly"))}
       style={{ paddingVertical: space.xs, paddingHorizontal: space.sm, borderRadius: radii.sm }}
       hoverStyle={editDisabled() ? undefined : { backgroundColor: palette().panelHover }} focusVisibleStyle={focusRingStyle()}>
       <ListRowContent title={tr("settings.models.contextWindow")} trailing={<View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>

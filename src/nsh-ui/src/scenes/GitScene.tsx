@@ -2270,7 +2270,6 @@ function CommitDetailsPane(props: { compact?: boolean; stacked?: boolean }) {
               open={resetMenuOpen()}
               anchor={resetMenuAnchor()}
               align="end"
-              minWidth={220}
               items={(["soft", "mixed", "hard"] as const).map(mode => ({
                 id: `reset-${mode}`,
                 label: tr(mode === "soft" ? "git.resetSoft" : mode === "mixed" ? "git.resetMixed" : "git.resetHard"),

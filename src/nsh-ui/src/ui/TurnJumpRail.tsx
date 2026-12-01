@@ -8,12 +8,12 @@
  *   opens an interactive right-anchored picker with sub-range chips and filter.
  */
 
+import { PopupOverlay, PopupPresence, usePopupOpen } from "./popupPresence";
 import {
   cleanup,
   computed,
   effect,
   List,
-  Overlay,
   Scroll,
   signal,
   Text,
@@ -36,8 +36,8 @@ import {
   textSize,
 } from "../theme";
 import { Icon } from "./icons";
-import { MOTION_DURATION, enterMotion, paintTransition, pressTransition, tactileActiveStyle } from "./motion";
-import { listRowHoverBg, registerEscapeDismiss } from "./overlays";
+import { MOTION_DURATION, paintTransition, pressTransition, tactileActiveStyle } from "./motion";
+import { listRowHoverBg, popoverWidth, registerEscapeDismiss } from "./overlays";
 import { focusRingStyle } from "./primitives";
 import {
   buildTurnJumpBuckets,
@@ -144,8 +144,6 @@ export function TurnJumpRail(props: TurnJumpRailProps) {
     pinnedBucketId.set("");
     hoveredBucketId.set("");
     popoverAnchor.set(null);
-    groupQuery.set("");
-    selectedSubRangeIndex.set(-1);
   };
 
   const scheduleHoverClose = () => {
@@ -155,8 +153,6 @@ export function TurnJumpRail(props: TurnJumpRailProps) {
       if (!pinnedBucketId() && !pointerInPopover()) {
         hoveredBucketId.set("");
         popoverAnchor.set(null);
-        groupQuery.set("");
-        selectedSubRangeIndex.set(-1);
       }
     }, HOVER_CLOSE_DELAY_MS);
   };
@@ -352,20 +348,20 @@ export function TurnJumpRail(props: TurnJumpRailProps) {
           {renderTicks()}
         </View>
 
-        <If when={Boolean(singlePreviewEntry() && popoverAnchor())}>
-          <Overlay
+        <PopupPresence when={popoverAnchor() && singlePreviewEntry()}>
+          {entry => <PopupOverlay
             anchor={popoverAnchor()}
             placement="right"
             align="center"
             offset={10}
             margin={12}
           >
-            <TurnJumpPreview entry={singlePreviewEntry} />
-          </Overlay>
-        </If>
+            <TurnJumpPreview entry={entry} />
+          </PopupOverlay>}
+        </PopupPresence>
 
-        <If when={Boolean(activePopoverBucket()?.grouped && popoverAnchor())}>
-          <Overlay
+        <PopupPresence when={popoverAnchor() && activePopoverBucket()?.grouped ? activePopoverBucket() : null}>
+          {bucket => <PopupOverlay
             anchor={popoverAnchor()}
             placement="right"
             align="center"
@@ -378,10 +374,7 @@ export function TurnJumpRail(props: TurnJumpRailProps) {
             onCancel={isPinned() ? closePopover : undefined}
           >
             <TurnJumpGroupPopover
-              bucket={() => {
-                const b = activePopoverBucket();
-                return b?.grouped ? b : null;
-              }}
+              bucket={bucket}
               rows={props.rows}
               previewOf={props.previewOf}
               activeIndex={resolvedActiveIndex}
@@ -412,8 +405,8 @@ export function TurnJumpRail(props: TurnJumpRailProps) {
               onSelectTurn={handleJumpFromGroup}
               onClose={closePopover}
             />
-          </Overlay>
-        </If>
+          </PopupOverlay>}
+        </PopupPresence>
       </View>
     </If>
   );
@@ -422,29 +415,25 @@ export function TurnJumpRail(props: TurnJumpRailProps) {
 function TurnJumpPreview(props: {
   entry: () => (TurnJumpPreviewData & { key: string; index: number; total: number }) | null;
 }) {
-  const motion = enterMotion("fadeIn", MOTION_DURATION.fast);
   return (
     <If when={props.entry()}>
       {current => (
         <View
           accessibilityLabel="turn-jump-preview"
-          style={[
-            {
-              width: 312,
-              paddingHorizontal: space.lg,
-              paddingVertical: space.md,
-              borderRadius: radii.lg,
-              borderCurve: "continuous",
-              borderWidth: 1,
-              borderColor: palette().borderStrong,
-              backgroundColor: palette().glassOverlayBg,
-              backdropFilter: "blur(16px)",
-              boxShadow: palette().shadowOverlay,
-              gap: space.xs,
-              pointerEvents: "none",
-            },
-            motion.style,
-          ]}
+          style={{
+            ...popoverWidth(312),
+            paddingHorizontal: space.lg,
+            paddingVertical: space.md,
+            borderRadius: radii.lg,
+            borderCurve: "continuous",
+            borderWidth: 1,
+            borderColor: palette().borderStrong,
+            backgroundColor: palette().glassOverlayBg,
+            backdropFilter: "blur(16px)",
+            boxShadow: palette().shadowOverlay,
+            gap: space.xs,
+            pointerEvents: "none",
+          }}
         >
           <If when={current().prompt}>
             <Text
@@ -530,14 +519,14 @@ function TurnJumpGroupPopover(props: {
   onSelectTurn: (key: string) => void;
   onClose: () => void;
 }) {
-  const motion = enterMotion("fadeIn", MOTION_DURATION.fast);
   let listRef: ListRef | undefined;
   let cachedBucketId = "";
   let cachedRowsRef: ReadonlyArray<TurnJumpRowRef> | null = null;
   const previewCache = new Map<string, TurnJumpPreviewData | null>();
 
+  const open = usePopupOpen();
   effect(() => {
-    if (!props.pinned()) return;
+    if (!open() || !props.pinned()) return;
     return registerEscapeDismiss(() => props.onClose());
   });
 
@@ -711,22 +700,19 @@ function TurnJumpGroupPopover(props: {
           accessibilityLabel="turn-jump-group-popover"
           onMouseEnter={props.onPointerEnter}
           onMouseLeave={props.onPointerLeave}
-          style={[
-            {
-              width: 320,
-              maxHeight: props.maxHeight(),
-              padding: space.sm,
-              borderRadius: radii.lg,
-              borderCurve: "continuous",
-              borderWidth: 1,
-              borderColor: palette().borderStrong,
-              backgroundColor: palette().glassOverlayBg,
-              backdropFilter: "blur(16px)",
-              boxShadow: palette().shadowOverlay,
-              gap: space.xs,
-            },
-            motion.style,
-          ]}
+          style={{
+            ...popoverWidth(320),
+            maxHeight: props.maxHeight(),
+            padding: space.sm,
+            borderRadius: radii.lg,
+            borderCurve: "continuous",
+            borderWidth: 1,
+            borderColor: palette().borderStrong,
+            backgroundColor: palette().glassOverlayBg,
+            backdropFilter: "blur(16px)",
+            boxShadow: palette().shadowOverlay,
+            gap: space.xs,
+          }}
         >
           {/* Header: turn range, count, and optional time span */}
           <View

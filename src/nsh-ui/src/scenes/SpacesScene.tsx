@@ -376,7 +376,6 @@ function SpaceCard(props: {
           <MoreMenu
             accessibilityLabel={`space-more-${app().id}`}
             tooltip={tr("spaces.spaceActions")}
-            minWidth={210}
             items={spaceMenuItems(app(), running(), props.onManage)}
           />
         </View>
@@ -1043,7 +1042,6 @@ export function SpacesScene(props: { embedded?: boolean }) {
       <If when={spacesView() === "library"}>
         <LibraryActionButton
           label={tr("market.import.open")}
-          variant="secondary"
           leadingIcon="download"
           accessibilityLabel="spaces-import-package"
           onPress={() => openPackageImport()}

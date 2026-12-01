@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, openUrl, Overlay, Scroll, signal, Text, untracked, View, type ViewRef } from "nsh";
+import { cleanup, computed, effect, openUrl, Scroll, signal, Text, untracked, View, type ViewRef } from "nsh";
 import { Input } from "nsh/base";
 import { revealPath } from "../fileStore";
 import { bindShortcutById } from "../shortcutsStore";
@@ -134,13 +134,14 @@ import type { MarkdownImageWorkspace } from "../ui/markdownDocumentImage";
 import {
   MOTION_DURATION,
   paintTransition,
-  popoverEnterMotion,
   pressTransition,
   tactileActiveStyle,
 } from "../ui/motion";
+import { PopupPresence, PopupOverlay } from "../ui/popupPresence";
 import { FloatingNotice, DropdownMenu, ModalDialog, listRowHoverBg, menuSurfaceStyle, type DropdownMenuItem } from "../ui/overlays";
 import {
   Badge,
+  resolveTooltip,
   Button,
   IconButton,
   InlineConfirmBar,
@@ -797,7 +798,6 @@ function AvatarPickerLabel(props: { label: string }) {
  * IDENTITY.md at once (`chooseAvatarPreset` / `chooseAvatarEmoji`).
  */
 function AvatarPicker(props: { assistant: AssistantWorkspaceView; size: number }) {
-  const popoverMotion = popoverEnterMotion("bottom", "start");
   return (
     <View style={{ flexShrink: 0 }}>
       <View
@@ -806,7 +806,7 @@ function AvatarPicker(props: { assistant: AssistantWorkspaceView; size: number }
         accessibilityLabel="assistant-avatar-change"
         accessibilityState={{ expanded: avatarPickerOpen() }}
         hitSlop={touchSlop(props.size)}
-        tooltip={compactLayout() ? undefined : tr("assistants.avatar.title")}
+        tooltip={resolveTooltip(tr("assistants.avatar.title"))}
         onPress={toggleAvatarPicker}
         style={{
           position: "relative",
@@ -843,8 +843,8 @@ function AvatarPicker(props: { assistant: AssistantWorkspaceView; size: number }
           <Icon name="edit" size={10} color={palette().textMuted} />
         </View>
       </View>
-      <If when={avatarPickerOpen()}>
-        <Overlay
+      <PopupPresence when={avatarPickerOpen()}>
+        <PopupOverlay
           anchor={avatarAnchor()}
           placement="bottom"
           align="start"
@@ -856,16 +856,13 @@ function AvatarPicker(props: { assistant: AssistantWorkspaceView; size: number }
           <View
             role="dialog"
             accessibilityLabel="assistant-avatar-picker"
-            style={[
-              {
-                ...menuSurfaceStyle(),
-                width: compactLayout() ? 300 : 320,
-                maxWidth: "100%",
-                gap: space.md,
-                padding: space.lg,
-              },
-              popoverMotion.style,
-            ]}
+            style={{
+              ...menuSurfaceStyle(),
+              width: compactLayout() ? 300 : 320,
+              maxWidth: "100%",
+              gap: space.md,
+              padding: space.lg,
+            }}
           >
             <Text
               style={{
@@ -970,8 +967,8 @@ function AvatarPicker(props: { assistant: AssistantWorkspaceView; size: number }
               )}
             </If>
           </View>
-        </Overlay>
-      </If>
+        </PopupOverlay>
+      </PopupPresence>
     </View>
   );
 }
@@ -986,7 +983,7 @@ function AssistantNameEditor(props: { assistant: AssistantWorkspaceView }) {
           role="button"
           accessibilityLabel="assistant-name-edit"
           hitSlop={touchSlop(32)}
-          tooltip={compactLayout() ? undefined : tr("assistants.renameTooltip")}
+          tooltip={resolveTooltip(tr("assistants.renameTooltip"))}
           onPress={beginAssistantNameEdit}
           style={{
             flexShrink: 1,
@@ -1259,7 +1256,6 @@ function PersonaStudioPane() {
                     anchor={studioMenuAnchor()}
                     placement="bottom"
                     align="end"
-                    minWidth={220}
                     items={buildAssistantMenuItems(assistant())}
                     onClose={() => studioMenuOpen.set(false)}
                   />

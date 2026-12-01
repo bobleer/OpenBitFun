@@ -47,3 +47,20 @@ test("the searchable select submits a match and keeps an empty result list open"
   await app.keyboard.press("escape");
   await app.waitFor(filter, { state: "gone" });
 });
+
+test("a searchable select reopened during dismissal keeps focus and survives the previous fade", async () => {
+  const app = await open(FIXTURE, WINDOW);
+  const trigger = "id:filtered-select";
+  const filter = "label:Filter choices";
+  await app.press(trigger);
+  await app.type(filter, "ga");
+  await app.keyboard.press("escape");
+  await app.press(trigger);
+  await app.waitFor("role:option[Alpha]");
+  await app.keyboard.press("b");
+  await app.waitUntil(() => app.value(filter) === "b");
+  await app.wait(180);
+  await app.keyboard.press("enter");
+  await app.waitFor("Saved: beta");
+  await app.waitFor(filter, { state: "gone" });
+});

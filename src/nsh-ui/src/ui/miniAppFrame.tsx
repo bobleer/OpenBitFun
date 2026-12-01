@@ -696,7 +696,6 @@ export function SpacePage(props: { permissionLabel: (id: string) => string }) {
             <MoreMenu
               accessibilityLabel="space-page-more"
               tooltip={tr("spaces.spaceActions")}
-              minWidth={220}
               items={pageMenuItems()}
             />
           </View>

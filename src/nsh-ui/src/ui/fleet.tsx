@@ -4,7 +4,7 @@
 // pick a state color of their own. The backend owns every state: these atoms
 // draw the value they are given and derive nothing.
 
-import { Text, View, reduceMotion, type StyleProp, type ViewStyle } from "nsh";
+import { Text, View, type StyleProp, type ViewStyle } from "nsh";
 import { tr } from "../i18n";
 import {
   SurfaceContext,
@@ -241,7 +241,7 @@ export function StateLabel(props: StateLabelProps) {
           color: stateColor(props.state, props.seen),
           fontWeight: neutral() ? "400" : "500",
           transitionProperty: "color, opacity",
-          transitionDuration: reduceMotion() ? 0 : MOTION_DURATION.popover,
+          transitionDuration: MOTION_DURATION.popover,
           transitionTimingFunction: MOTION_EASE_STANDARD,
         }}
       >

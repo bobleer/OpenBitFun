@@ -1513,8 +1513,7 @@
       return el("div", { className: "brand" }, img, el("span", { className: "brand-name" }, "OpenBitFun"));
     }
 
-    function renderDisclaimerModal() {
-      if (!state.disclaimerOpen) return null;
+    function renderDisclaimerCard() {
       const keyItems = DISCLAIMER_KEY_ITEMS.map(k => tr(k)).filter(Boolean);
       const detailItems = DISCLAIMER_DETAIL_ITEMS.map(k => tr(k)).filter(Boolean);
       const detailsList = state.disclaimerDetails
@@ -1524,14 +1523,7 @@
             ...detailItems.map(item => el("li", null, item)),
           )
         : null;
-      const backdrop = el(
-        "div",
-        {
-          className: "modal-backdrop",
-          role: "dialog",
-          "aria-modal": "true",
-          "aria-label": "remote-disclaimer-modal",
-        },
+      disclaimerLayer.replaceChildren(
         el(
           "div",
           { className: "modal" },
@@ -1596,7 +1588,6 @@
           ),
         ),
       );
-      return backdrop;
     }
 
     function renderMain() {
@@ -1854,17 +1845,24 @@
       );
     }
 
+    // Keep the layer in place while the launcher refreshes the page underneath it.
+    const disclaimerLayer = el("div", {
+      className: "modal-backdrop", role: "dialog", "aria-modal": "true",
+      "aria-label": "remote-disclaimer-modal", inert: true,
+    });
+    root.after(disclaimerLayer);
+
     function render() {
       const centered = state.phase === "starting" || state.phase === "opening";
       const main = el("main", { className: "main" }, renderMain());
-      const modal = renderDisclaimerModal();
       root.replaceChildren(
         el("div", { className: `spacer-top${centered ? " centered" : ""}` }),
         main,
         el("div", { className: `spacer-bottom${centered ? " centered" : ""}` }),
         renderFooter(),
       );
-      if (modal) root.append(modal);
+      if (state.disclaimerOpen) renderDisclaimerCard();
+      disclaimerLayer.inert = !state.disclaimerOpen;
       if (state.phase === "email" && !state.disclaimerOpen) {
         const input = doc.getElementById("controller-email-input");
         if (input && doc.activeElement !== input) input.focus();

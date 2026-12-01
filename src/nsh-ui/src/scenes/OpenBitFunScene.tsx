@@ -66,7 +66,7 @@ import {
 import { createMarkdownCodeActions, createMarkdownStyles, STATIC_MARKDOWN_OPTIONS, STREAMING_MARKDOWN_OPTIONS } from "../ui/markdown";
 import { BrandSpinner, MOTION_DURATION, paintTransition, pressTransition, tactileActiveStyle } from "../ui/motion";
 import { FloatingNotice, DropdownMenu, type DropdownMenuItem } from "../ui/overlays";
-import { Button, EmptyStateCard, IconButton, focusRingStyle } from "../ui/primitives";
+import { resolveTooltip, Button, EmptyStateCard, IconButton, focusRingStyle } from "../ui/primitives";
 import { CardsStrip } from "../ui/cardView"; // wave22-p3
 
 /** The user bubble's widest (spec §3: min(560, 72 %)). */
@@ -222,7 +222,6 @@ function ModelPicker() {
         anchor={anchor}
         placement="top"
         align="end"
-        minWidth={240}
         items={modelMenuItems()}
         onClose={() => open.set(false)}
       />
@@ -745,7 +744,7 @@ function Thread(props: { height: number }) {
             <View
               role="button"
               accessibilityLabel={tr("session.jumpLatest")}
-              tooltip={tr("session.jumpLatest")}
+              tooltip={resolveTooltip(tr("session.jumpLatest"))}
               onPress={() => threadScroll.jumpToEnd({ animated: true })}
               style={{
                 width: compactLayout() ? layout.touchTarget : controlHeight.md,

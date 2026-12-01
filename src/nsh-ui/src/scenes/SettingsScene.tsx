@@ -559,7 +559,7 @@ import {
 import { ExternalBrowserSection } from "../ui/externalBrowser";
 // wave22-p5 settings parity: shortcut remapping, desktop control permissions, settings export/import.
 import { keymap } from "nsh";
-import { EmptyStateCard, TextField } from "../ui/primitives";
+import { resolveTooltip, EmptyStateCard, TextField } from "../ui/primitives";
 import {
   effectiveKeystroke,
   keystrokeReservedReason,
@@ -2467,7 +2467,7 @@ function FieldSection(props: {
           role="button"
           accessibilityLabel={`${section.id}-toggle`}
           accessibilityState={{ expanded: props.expanded }}
-          tooltip={sectionTitle(section)}
+          tooltip={resolveTooltip(sectionTitle(section))}
           onPress={props.onToggle}
           style={{
             width: layout.touchTarget,
@@ -3602,7 +3602,6 @@ function QuickActionsSection() {
                 open={rowMenuId() === `qa:${action().id}`}
                 anchor={rowMenuAnchors()[`qa:${action().id}`] ?? null}
                 align="end"
-                minWidth={150}
                 items={[
                   {
                     id: "up",

@@ -117,7 +117,6 @@ export function LibraryScopeChip() {
         anchor={anchor()}
         placement="bottom"
         align="end"
-        minWidth={220}
         items={scopeMenuItems()}
         onClose={() => open.set(false)}
       />

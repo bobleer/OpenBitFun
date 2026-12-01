@@ -5,8 +5,9 @@
  * Navigation across workspaces and sessions is owned by `App.tsx`'s `NavPanel`.
  */
 
+import { PopupOverlay, PopupPresence, usePopupOpen } from "../ui/popupPresence";
 import { Buffer } from "buffer";
-import { Canvas, cleanup, Clipboard, computed, effect, Image, keymap, List, openUrl, Overlay, reduceMotion, Scroll, signal, Text, untracked, View } from "nsh";
+import { Canvas, cleanup, Clipboard, computed, effect, Image, keymap, List, openUrl, Scroll, signal, Text, untracked, View } from "nsh";
 import type {
   Align,
   Bounds,
@@ -484,6 +485,7 @@ import {
   listRowHoverBg,
   listRowTitleLineHeight,
   menuSurfaceStyle,
+  popoverWidth,
   pushToast,
   ToastHost,
   registerEscapeDismiss,
@@ -563,6 +565,7 @@ import {
 } from "../ui/sessionExtras";
 import {
   Badge,
+  resolveTooltip,
   Button,
   IconButton,
   IconCircleButton,
@@ -736,23 +739,23 @@ function focusRingStyle(offset = 2): ViewStyle {
  * LIFO stack while mounted.
  */
 function usePopoverMotion(placement: () => Placement, align: Align, onClose?: () => void): Motion {
-  if (onClose) cleanup(registerEscapeDismiss(onClose));
+  const open = usePopupOpen();
+  if (onClose) effect(() => open() ? registerEscapeDismiss(onClose) : undefined);
   const initial = placement();
   const motion = popoverEnterMotion(initial, align, MOTION_DURATION.popover);
   let settled = initial;
   effect(() => {
     const next = placement();
-    if (next === settled) return;
+    if (!open() || next === settled) return;
     settled = next;
-    if (reduceMotion()) return;
     const keyframes =
       next === "top"
-        ? { opacity: [0.92, 1], scale: [0.97, 1], translateY: [4, 0] }
+        ? { scale: [0.97, 1], translateY: [4, 0] }
         : next === "left"
-          ? { opacity: [0.92, 1], scale: [0.97, 1], translateX: [4, 0] }
+          ? { scale: [0.97, 1], translateX: [4, 0] }
           : next === "right"
-            ? { opacity: [0.92, 1], scale: [0.97, 1], translateX: [-4, 0] }
-            : { opacity: [0.92, 1], scale: [0.97, 1], translateY: [-4, 0] };
+            ? { scale: [0.97, 1], translateX: [-4, 0] }
+            : { scale: [0.97, 1], translateY: [-4, 0] };
     void motion.play({
       keyframes,
       duration: MOTION_DURATION.fast,
@@ -800,8 +803,8 @@ function closePickers(except?: "model" | "agent" | "actions"): void {
 }
 
 /** Shared surface of the anchored composer & thread menus (the overlays menu surface). */
-function overlayPopoverStyle(): ViewStyle {
-  return menuSurfaceStyle();
+function overlayPopoverStyle(maxWidth: number): ViewStyle {
+  return { ...menuSurfaceStyle(), ...popoverWidth(maxWidth) };
 }
 
 /** Inset of the anchored popovers; rows inside take the concentric radius. */
@@ -1909,8 +1912,8 @@ function ConversationHeader(props: { paneToRight: () => boolean }) {
       </If>
 
       {/* Anchored Thread Actions Dropdown Overlay */}
-      <If when={threadMenuOpen()}>
-        <Overlay
+      <PopupPresence when={threadMenuOpen()}>
+        <PopupOverlay
           anchor={threadMenuAnchor()}
           placement="bottom"
           align="end"
@@ -1921,8 +1924,8 @@ function ConversationHeader(props: { paneToRight: () => boolean }) {
           onCancel={closeThreadMenu}
         >
           <ThreadActionsSurface placement={threadMenuPlacement()} />
-        </Overlay>
-      </If>
+        </PopupOverlay>
+      </PopupPresence>
 
       {/* Inline Rename Strip */}
       <If when={renaming()}>
@@ -2007,10 +2010,8 @@ function ThreadActionsSurface(props: { placement: Placement }) {
     <View
       role="menu"
       style={[
-        overlayPopoverStyle(),
+        overlayPopoverStyle(264),
         {
-          minWidth: 212,
-          maxWidth: 264,
           padding: POPOVER_PADDING,
           gap: space.hair,
           transformOrigin: popoverOrigin(props.placement, "end"),
@@ -2157,8 +2158,11 @@ function ThreadActionsSurface(props: { placement: Placement }) {
                   accessibilityLabel="session-delete-cancel"
                   onPress={() => confirmingDelete.set(false)}
                   style={{
-                    flex: 1,
-                    height: compactLayout() ? 32 : 24,
+                    flexGrow: 1,
+                    flexShrink: 1,
+                    minWidth: 0,
+                    minHeight: compactLayout() ? 32 : 24,
+                    paddingHorizontal: space.sm,
                     borderRadius: radii.xs,
                     alignItems: "center",
                     justifyContent: "center",
@@ -2184,8 +2188,11 @@ function ThreadActionsSurface(props: { placement: Placement }) {
                     void deleteSessionRow(session().sessionId);
                   }}
                   style={{
-                    flex: 1,
-                    height: compactLayout() ? 32 : 24,
+                    flexGrow: 1,
+                    flexShrink: 1,
+                    minWidth: 0,
+                    minHeight: compactLayout() ? 32 : 24,
+                    paddingHorizontal: space.sm,
                     borderRadius: radii.xs,
                     alignItems: "center",
                     justifyContent: "center",
@@ -4004,7 +4011,7 @@ function LatestPill(props?: { onPress?: () => void; accessibilityLabel?: string 
     <View
       role="button"
       accessibilityLabel={props?.accessibilityLabel ?? "Latest"}
-      tooltip={tr("sessions.latest")}
+      tooltip={resolveTooltip(tr("sessions.latest"))}
       onPress={props?.onPress ?? jumpToTranscriptEnd}
       style={[
         {
@@ -5583,10 +5590,8 @@ function SlashCommandsUnavailable(props: { placement: Placement; dismiss: () => 
   return (
     <View
       style={[
-        overlayPopoverStyle(),
+        overlayPopoverStyle(340),
         {
-          width: 340,
-          maxWidth: "92%",
           padding: space.md,
           transformOrigin: popoverOrigin(props.placement, "start"),
         },
@@ -5639,16 +5644,16 @@ function SlashCommandRow(props: {
   );
 }
 
-function SlashCommandSurface(props: { placement: Placement; slash: ComposerSlash }) {
+function SlashCommandSurface(props: { placement: Placement; slash: ComposerSlash; sections: ReturnType<ComposerSlash["sections"]>; unsupported: boolean }) {
   const slash = props.slash;
   const prefix = slash.pane.index === 1 ? "secondary-" : "";
   const motion = usePopoverMotion(() => props.placement, "start", slash.cancel);
   return (
     <View
       style={[
-        overlayPopoverStyle(),
+        overlayPopoverStyle(380),
         {
-          width: 380, maxWidth: "92%", padding: POPOVER_PADDING, gap: space.hair,
+          padding: POPOVER_PADDING, gap: space.hair,
           transformOrigin: popoverOrigin(props.placement, "start"),
         },
         motion.style,
@@ -5656,7 +5661,7 @@ function SlashCommandSurface(props: { placement: Placement; slash: ComposerSlash
     >
       <Scroll testID={`${prefix}slash-command-list`} smoothWheel style={{ maxHeight: 300, minHeight: 0 }} scrollbar={true}>
         <View style={{ gap: space.hair }}>
-          <Each of={slash.sections()} key={section => section.label}>
+          <Each of={props.sections} key={section => section.label}>
             {section => (
               <View style={{ gap: space.hair }}>
                 <PopoverSectionHeader label={tr(section().label)} first={section().offset === 0} />
@@ -5677,7 +5682,7 @@ function SlashCommandSurface(props: { placement: Placement; slash: ComposerSlash
               </View>
             )}
           </Each>
-          <If when={slash.unsupported()}>
+          <If when={props.unsupported}>
             <Text style={{
               paddingHorizontal: space.sm, paddingTop: space.xs, paddingBottom: space.hair,
               color: palette().textMuted, fontSize: textSize(12), lineHeight: textLineHeight(12, 1.4),
@@ -5923,10 +5928,8 @@ function PermissionModeSurface(props: { placement: Placement; align: "start" | "
       testID="permission-mode-surface"
       accessibilityLabel={`permission-mode-popover-${props.align}`}
       style={[
-        overlayPopoverStyle(),
+        overlayPopoverStyle(280),
         {
-          width: 280,
-          maxWidth: "92%",
           padding: POPOVER_PADDING,
           gap: space.hair,
           transformOrigin: popoverOrigin(props.placement, props.align),
@@ -6071,53 +6074,47 @@ function ContextUsageRing(props: {
   );
 }
 
-function ContextUsageSurface(props: { placement: Placement; align: "start" | "end" }) {
+function ContextUsageSurface(props: { usage: NonNullable<ReturnType<typeof popoverContextUsage>>; placement: Placement; align: "start" | "end" }) {
   const motion = usePopoverMotion(() => props.placement, props.align, () => {
     contextPopoverOpen.set(false);
     contextTargetSessionId.set(null);
     contextUsagePlacement.set("top");
   });
   return (
-    <If when={popoverContextUsage()}>
-      {usage => (
-        <View
-          style={[
-            overlayPopoverStyle(),
-            {
-              width: 240,
-              maxWidth: "92%",
-              padding: space.md,
-              gap: space.chip,
-              transformOrigin: popoverOrigin(props.placement, props.align),
-            },
-            motion.style,
-          ]}
-        >
-          <Text style={{ color: palette().text, fontSize: textSize(13), lineHeight: textLineHeight(13, 1.35), fontWeight: "600" }}>
-            {tr("chat.context.title")}
-          </Text>
-          <Text style={{ color: palette().textSecondary, fontSize: textSize(12), lineHeight: textLineHeight(12, 1.45), fontVariant: ["tabular-nums"] }}>
-            {usage().max
-              ? tr("chat.context.usedOf", {
-                  used: formatTokens(usage().used),
-                  max: formatTokens(usage().max ?? 0),
-                  percent: formatPercent(usage().ratio),
-                })
-              : tr("chat.context.used", { used: formatTokens(usage().used) })}
-          </Text>
-          <If when={usage().output !== undefined}>
-            <Text style={{ color: palette().textMuted, fontSize: textSize(12), lineHeight: textLineHeight(12, 1.45), fontVariant: ["tabular-nums"] }}>
-              {tr("chat.context.lastOutput", { count: formatTokens(usage().output ?? 0) })}
-            </Text>
-          </If>
-          <If when={usage().cached !== undefined}>
-            <Text style={{ color: palette().textMuted, fontSize: textSize(12), lineHeight: textLineHeight(12, 1.45), fontVariant: ["tabular-nums"] }}>
-              {tr("chat.context.cached", { count: formatTokens(usage().cached ?? 0) })}
-            </Text>
-          </If>
-        </View>
-      )}
-    </If>
+    <View
+      style={[
+        overlayPopoverStyle(240),
+        {
+          padding: space.md,
+          gap: space.chip,
+          transformOrigin: popoverOrigin(props.placement, props.align),
+        },
+        motion.style,
+      ]}
+    >
+      <Text style={{ color: palette().text, fontSize: textSize(13), lineHeight: textLineHeight(13, 1.35), fontWeight: "600" }}>
+        {tr("chat.context.title")}
+      </Text>
+      <Text style={{ color: palette().textSecondary, fontSize: textSize(12), lineHeight: textLineHeight(12, 1.45), fontVariant: ["tabular-nums"] }}>
+        {props.usage.max
+          ? tr("chat.context.usedOf", {
+              used: formatTokens(props.usage.used),
+              max: formatTokens(props.usage.max ?? 0),
+              percent: formatPercent(props.usage.ratio),
+            })
+          : tr("chat.context.used", { used: formatTokens(props.usage.used) })}
+      </Text>
+      <If when={props.usage.output !== undefined}>
+        <Text style={{ color: palette().textMuted, fontSize: textSize(12), lineHeight: textLineHeight(12, 1.45), fontVariant: ["tabular-nums"] }}>
+          {tr("chat.context.lastOutput", { count: formatTokens(props.usage.output ?? 0) })}
+        </Text>
+      </If>
+      <If when={props.usage.cached !== undefined}>
+        <Text style={{ color: palette().textMuted, fontSize: textSize(12), lineHeight: textLineHeight(12, 1.45), fontVariant: ["tabular-nums"] }}>
+          {tr("chat.context.cached", { count: formatTokens(props.usage.cached ?? 0) })}
+        </Text>
+      </If>
+    </View>
   );
 }
 
@@ -7236,15 +7233,16 @@ function ComposerSlashOverlay(props: { slash: ComposerSlash }) {
   const slash = props.slash;
   const dismiss = slash.cancel;
   return (
-    <If when={slash.visible() && (slash.rows().length > 0 || slash.unsupported())}>
-      <Overlay anchor={slash.pane.anchor()} placement="top" align="start" offset={6} margin={8}
+    <PopupPresence when={slash.visible() && (slash.rows().length || slash.unsupported())
+      ? { sections: slash.sections(), unsupported: slash.unsupported() } : null}>
+      {result => <PopupOverlay anchor={slash.pane.anchor()} placement="top" align="start" offset={6} margin={8}
         onPosition={pos => slash.placement.set(pos.placement)} onPressOutside={() => slash.dismiss()} onCancel={dismiss}>
-        <If when={slash.rows().length > 0}
+        <If when={result().sections.length > 0}
           else={<SlashCommandsUnavailable placement={slash.placement()} dismiss={dismiss} />}>
-          <SlashCommandSurface placement={slash.placement()} slash={slash} />
+          <SlashCommandSurface placement={slash.placement()} slash={slash} sections={result().sections} unsupported={result().unsupported} />
         </If>
-      </Overlay>
-    </If>
+      </PopupOverlay>}
+    </PopupPresence>
   );
 }
 
@@ -7267,8 +7265,8 @@ function ComposerOverlays() {
   };
   return (
     <>
-      <If when={mentionOpen()}>
-        <Overlay
+      <PopupPresence when={mentionOpen()}>
+        <PopupOverlay
           anchor={mentionAnchor()}
           placement="top"
           align="start"
@@ -7280,11 +7278,11 @@ function ComposerOverlays() {
         >
           <MentionPopoverSurface placement={mentionPlacement()} />
           <ToastHost inOverlay />
-        </Overlay>
-      </If>
+        </PopupOverlay>
+      </PopupPresence>
 
-      <If when={quickActionMenuOpen()}>
-        <Overlay
+      <PopupPresence when={quickActionMenuOpen()}>
+        <PopupOverlay
           anchor={quickActionsAnchor()}
           placement="top"
           align="start"
@@ -7295,11 +7293,11 @@ function ComposerOverlays() {
           onCancel={() => closePickers()}
         >
           <QuickActionsSurface placement={quickActionsPlacement()} />
-        </Overlay>
-      </If>
+        </PopupOverlay>
+      </PopupPresence>
 
-      <If when={agentPickerOpen() && !agentPickerLocked()}>
-        <Overlay
+      <PopupPresence when={agentPickerOpen() && !agentPickerLocked()}>
+        <PopupOverlay
           anchor={agentPickerAnchor()}
           placement="top"
           align="start"
@@ -7311,18 +7309,18 @@ function ComposerOverlays() {
         >
           <AgentPickerSurface placement={agentPickerPlacement()} />
           <ToastHost inOverlay />
-        </Overlay>
-      </If>
+        </PopupOverlay>
+      </PopupPresence>
 
-      <If when={modelPickerOpen()}>
+      <PopupPresence when={modelPickerOpen()}>
         <ModelPickerOverlay />
-      </If>
+      </PopupPresence>
 
       <ComposerSlashOverlay slash={primarySlash} />
       <ComposerSlashOverlay slash={secondarySlash} />
 
-      <If when={permissionModePickerOpen()}>
-        <Overlay
+      <PopupPresence when={permissionModePickerOpen()}>
+        <PopupOverlay
           anchor={permissionPillAnchor()}
           placement="top"
           align={permissionModeAlign()}
@@ -7341,11 +7339,11 @@ function ComposerOverlays() {
           }}
         >
           <PermissionModeSurface placement={permissionModePlacement()} align={permissionModeAlign()} />
-        </Overlay>
-      </If>
+        </PopupOverlay>
+      </PopupPresence>
 
-      <If when={contextPopoverOpen()}>
-        <Overlay
+      <PopupPresence when={contextPopoverOpen() ? popoverContextUsage() : null}>
+        {usage => <PopupOverlay
           anchor={contextRingAnchor()}
           placement="top"
           align={contextUsageAlign()}
@@ -7363,9 +7361,9 @@ function ComposerOverlays() {
             contextUsagePlacement.set("top");
           }}
         >
-          <ContextUsageSurface placement={contextUsagePlacement()} align={contextUsageAlign()} />
-        </Overlay>
-      </If>
+          <ContextUsageSurface usage={usage()} placement={contextUsagePlacement()} align={contextUsageAlign()} />
+        </PopupOverlay>}
+      </PopupPresence>
     </>
   );
 }
@@ -8035,18 +8033,19 @@ function ModelReasoningCapsule(props: {
 }
 
 function MentionPopoverSurface(props: { placement: Placement }) {
-  // Inline `@` mention is keyboard-triggered (100+/day) -> zero animation (Raycast/autocomplete bar).
-  const isInline = mentionInline();
+  // Inline completions use the shared opacity fade without moving away from the caret.
+  const open = usePopupOpen();
+  const inline = computed<boolean>(previous => open() ? mentionInline() : previous ?? false);
   const queryComposing = signal(false);
   cleanup(() => queryComposing.set(false));
   let motion: Motion | null = null;
-  if (isInline) {
-    cleanup(registerEscapeDismiss(closeMentionPopover));
+  if (inline()) {
+    effect(() => open() ? registerEscapeDismiss(closeMentionPopover) : undefined);
   } else {
     motion = usePopoverMotion(() => props.placement, "start", closeMentionPopover);
   }
   const source = () => mentionResultSource();
-  const browsedSource = () => mentionInline() || mentionBrowseDir()
+  const browsedSource = () => inline() || mentionBrowseDir()
     ? undefined : mentionSourceRows.find(row => row.id === source());
   const confirmHighlighted = () => {
     if (source() === "sources") {
@@ -8059,7 +8058,7 @@ function MentionPopoverSurface(props: { placement: Placement }) {
   // Hardware arrow / Tab keys are not delivered by Input.onKeyPress across desktop & web.
   effect(() => {
     if (!mentionOpen() || composerComposing() || queryComposing()) return;
-    const inline = mentionInline();
+    const isInline = inline();
     const emptyQuery = !mentionQuery().trim();
     try {
       const unbindArrows = keymap.bind({
@@ -8068,7 +8067,7 @@ function MentionPopoverSurface(props: { placement: Placement }) {
       }, { when: "always", overFocused: true, repeat: true });
       const unbindActions = keymap.bind({
         tab: confirmHighlighted,
-        ...(!inline && emptyQuery ? { left: () => handleMentionKeyNavigation("ArrowLeft") } : {}),
+        ...(!isInline && emptyQuery ? { left: () => handleMentionKeyNavigation("ArrowLeft") } : {}),
       }, { when: "always", overFocused: true });
       return () => {
         unbindArrows();
@@ -8081,10 +8080,8 @@ function MentionPopoverSurface(props: { placement: Placement }) {
   return (
     <View
       style={[
-        overlayPopoverStyle(),
+        overlayPopoverStyle(460),
         {
-          width: 460,
-          maxWidth: "92%",
           gap: space.sm,
           padding: space.sm,
           transformOrigin: popoverOrigin(props.placement, "start"),
@@ -8092,7 +8089,7 @@ function MentionPopoverSurface(props: { placement: Placement }) {
         motion ? motion.style : undefined,
       ]}
     >
-      <If when={!mentionInline()}>
+      <If when={!inline()}>
         <InputBox
           value={mentionQuery()}
           autoFocus={true}
@@ -8110,8 +8107,8 @@ function MentionPopoverSurface(props: { placement: Placement }) {
           }}
         />
       </If>
-      <If when={mentionInline()}><TabGroup<MentionSource> size="sm" wrap={true} value={mentionSource()} items={[
-        ...(mentionInline() && mentionQuery().trim()
+      <If when={inline()}><TabGroup<MentionSource> size="sm" wrap={true} value={mentionSource()} items={[
+        ...(inline() && mentionQuery().trim()
           ? [{ value: "all" as const, label: tr("common.all"), testID: "mention-source-all" }] : []),
         ...mentionSourceRows.filter(row => row.id !== "images").map(row => ({
           value: row.id, label: tr(row.label), testID: `mention-source-${row.id}`,
@@ -8119,7 +8116,7 @@ function MentionPopoverSurface(props: { placement: Placement }) {
       ]} onChange={source => {
         selectMentionSource(source);
         mentionSelectedIndex.set(0);
-        if (mentionInline()) mentionInputRef()?.focus();
+        if (inline()) mentionInputRef()?.focus();
       }} /></If>
       <If when={source() === "sources"}>
         <Scroll smoothWheel style={{ maxHeight: 300, minHeight: 0 }} scrollbar={true}>
@@ -8338,10 +8335,8 @@ function QuickActionsSurface(props: { placement: Placement }) {
   return (
     <View
       style={[
-        overlayPopoverStyle(),
+        overlayPopoverStyle(320),
         {
-          minWidth: 248,
-          maxWidth: 320,
           gap: space.sm,
           padding: space.md,
           transformOrigin: popoverOrigin(props.placement, "start"),
@@ -8424,10 +8419,8 @@ function AgentPickerSurface(props: { placement: Placement }) {
   return (
     <View
       style={[
-        overlayPopoverStyle(),
+        overlayPopoverStyle(320),
         {
-          width: 320,
-          maxWidth: "92%",
           gap: space.xs,
           padding: POPOVER_PADDING,
           transformOrigin: popoverOrigin(props.placement, "start"),
@@ -8598,16 +8591,24 @@ function estimateModelPickerWidth(
 }
 
 function ModelPickerOverlay() {
-  const initialQuery = untracked(modelPickerRequestedSearch);
-  if (initialQuery) {
-    modelPickerRequestedSearch.set("");
-    modelPickerSearch.set(initialQuery);
-  }
   const provider = signal<string | null>(null);
   const filterOpen = signal(false);
   const composingSearch = signal(false);
   const availableWidth = signal(0);
   let lastDismiss = -Infinity;
+  const open = usePopupOpen();
+  effect(() => {
+    if (!open()) return;
+    const initialQuery = untracked(modelPickerRequestedSearch);
+    if (initialQuery) {
+      modelPickerRequestedSearch.set("");
+      modelPickerSearch.set(initialQuery);
+    }
+    provider.set(null);
+    filterOpen.set(false);
+    composingSearch.set(false);
+    lastDismiss = -Infinity;
+  });
   const close = () => {
     modelPickerTarget.set(null);
     resetModelPickerTransientState();
@@ -8628,7 +8629,7 @@ function ModelPickerOverlay() {
     close();
   };
   return (
-    <Overlay
+    <PopupOverlay
       anchor={modelPickerAnchor()}
       placement="top"
       align="start"
@@ -8654,7 +8655,7 @@ function ModelPickerOverlay() {
         onCompositionChange={composingSearch.set}
         onDismiss={dismiss}
       />
-    </Overlay>
+    </PopupOverlay>
   );
 }
 
@@ -8668,6 +8669,7 @@ function ModelPickerSurface(props: {
   onCompositionChange: (active: boolean) => void;
   onDismiss: () => void;
 }) {
+  const open = usePopupOpen();
   const motion = usePopoverMotion(() => props.placement, "start", props.onDismiss);
   cleanup(() => cancelModelConfigHoverLeave());
 
@@ -8676,6 +8678,7 @@ function ModelPickerSurface(props: {
   const composing = signal(false);
   const rowRefs = new Map<string, ViewRef>();
   let input: InputRef | null = null;
+  effect(() => { if (open() && !compactLayout()) input?.focus(); });
   const pickerCardRef = signal<ViewRef | null>(null);
   const filterAnchor = signal<ViewRef | null>(null);
 
@@ -8687,7 +8690,7 @@ function ModelPickerSurface(props: {
   const alternateCatalog = signal<{ owner: string; groups: ModelPickerGroup[] | null } | null>(null);
   effect(() => {
     const owner = alternateOwner();
-    if (!owner) return;
+    if (!open() || !owner) return;
     let cancelled = false;
     void readModelPickerCatalog(owner).then(groups => {
       if (!cancelled) alternateCatalog.set({ owner, groups });
@@ -8709,9 +8712,10 @@ function ModelPickerSurface(props: {
     if (resolved?.owner !== owner) return "loading";
     return resolved.groups ? "ready" : "unavailable";
   });
+  const search = computed<string>(previous => open() ? modelPickerSearch() : previous ?? "");
   const providers = computed(() => modelPickerProviders(catalog()));
   const activeProvider = computed(() => providers().find(item => item.id === props.provider));
-  const visible = computed(() => filterModelPickerCatalog(catalog(), modelPickerSearch(), activeProvider()?.id ?? null));
+  const visible = computed(() => filterModelPickerCatalog(catalog(), search(), activeProvider()?.id ?? null));
   const selectable = computed(() => visible().flatMap(group => group.rows.filter(row => row.selectable)));
 
   const move = (offset: number) => {
@@ -8724,7 +8728,7 @@ function ModelPickerSurface(props: {
     rowRefs.get(next.ref)?.reveal({ vertical: "nearest", animated: false });
   };
   effect(() => {
-    if (!inputFocused() || composing() || props.filterOpen || savingModel()) return;
+    if (!open() || !inputFocused() || composing() || props.filterOpen || savingModel()) return;
     return keymap.bind({ down: () => move(1), up: () => move(-1) }, { when: "always", overFocused: true, repeat: true });
   });
   cleanup(() => {
@@ -8775,7 +8779,7 @@ function ModelPickerSurface(props: {
       ref={pickerCardRef.set}
       testID="model-picker"
       style={[
-        overlayPopoverStyle(),
+        menuSurfaceStyle(),
         {
           width: panelWidth(),
           padding: 0,
@@ -8798,7 +8802,7 @@ function ModelPickerSurface(props: {
         }}
       >
         <SearchInput
-          value={modelPickerSearch()}
+          value={search()}
           size="sm"
           autoFocus={!compactLayout()}
           inputRef={node => { input = node; }}
@@ -8898,9 +8902,9 @@ function ModelPickerSurface(props: {
       </If>
 
       {/* Desktop Right-Side Config Submenu (independent Overlay so hovering never resizes or shifts the list) */}
-      <If when={desktopSideModelId()}>
+      <PopupPresence when={desktopSideModelId()}>
         {modelId => (
-          <Overlay
+          <PopupOverlay
             anchor={pickerCardRef()}
             placement="right"
             align="start"
@@ -8912,9 +8916,8 @@ function ModelPickerSurface(props: {
               onMouseEnter={cancelModelConfigHoverLeave}
               onMouseLeave={scheduleModelConfigHoverLeave}
               style={[
-                overlayPopoverStyle(),
+                overlayPopoverStyle(264),
                 {
-                  width: 264,
                   padding: space.sm,
                   gap: space.sm,
                 },
@@ -8922,9 +8925,9 @@ function ModelPickerSurface(props: {
             >
               <ModelConfigPanelContent modelId={modelId()} compact={false} deviceId={targetDevice()} groups={catalog()} />
             </View>
-          </Overlay>
+          </PopupOverlay>
         )}
-      </If>
+      </PopupPresence>
 
       <DropdownMenu
         open={props.filterOpen}
@@ -10352,16 +10355,13 @@ function SecondaryHeader() {
                   menuOpen.update(v => !v);
                 }}
               />
-              <If when={menuOpen()}>
-                <DropdownMenu
-                  open={true}
-                  anchor={menuAnchor()}
-                  align="end"
-                  minWidth={210}
-                  items={menuItems()}
-                  onClose={() => menuOpen.set(false)}
-                />
-              </If>
+              <DropdownMenu
+                open={menuOpen()}
+                anchor={menuAnchor()}
+                align="end"
+                items={menuItems()}
+                onClose={() => menuOpen.set(false)}
+              />
             </View>
           </If>
           <IconButton
@@ -11726,7 +11726,7 @@ export function SessionsScene(props?: { overlayInset?: () => { side: "left" | "r
           <If when={canSwapSplit() && dividerNear()}>
             <View
               role="button"
-              tooltip={tr("sessions.splitSwap")}
+              tooltip={resolveTooltip(tr("sessions.splitSwap"))}
               accessibilityLabel="split-divider-swap"
               onMouseEnter={enterDividerNear}
               onMouseLeave={leaveDividerNear}

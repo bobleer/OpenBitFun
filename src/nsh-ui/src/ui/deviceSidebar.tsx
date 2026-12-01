@@ -231,14 +231,12 @@ function TreeRow(props: {
         {props.children}
       </View>
       {props.trailing}
-      <If when={props.contextMenuItems && contextAt()}>
-        <ContextMenuOverlay
-          open={true}
-          position={contextAt()}
-          items={props.contextMenuItems?.() ?? []}
-          onClose={() => setContextAt(null)}
-        />
-      </If>
+      <ContextMenuOverlay
+        open={Boolean(props.contextMenuItems && contextAt())}
+        position={contextAt()}
+        items={props.contextMenuItems?.() ?? []}
+        onClose={() => setContextAt(null)}
+      />
     </View>
   );
 }
@@ -267,7 +265,7 @@ function RowMenuButton(props: {
   const anchor = signal<ViewRef | null>(null);
   const setOpen = (next: boolean) => {
     open.set(next);
-    props.onOpenChange?.(next);
+    if (next) props.onOpenChange?.(true);
   };
   return (
     <View ref={el => anchor.set(el)} style={{ flexShrink: 0 }}>
@@ -278,16 +276,14 @@ function RowMenuButton(props: {
         {label => <Button label={label()} size="xs" variant="ghost" surface="chrome" trailingIcon="chevron-down"
           tooltip={props.tooltip} accessibilityLabel={props.accessibilityLabel} onPress={() => setOpen(!open())} />}
       </If>
-      <If when={open()}>
-        <DropdownMenu
-          open={true}
-          anchor={anchor()}
-          align="start"
-          minWidth={200}
-          items={props.items()}
-          onClose={() => setOpen(false)}
-        />
-      </If>
+      <DropdownMenu
+        open={open()}
+        anchor={anchor()}
+        align="start"
+        items={props.items()}
+        onClose={() => setOpen(false)}
+        onExitComplete={() => props.onOpenChange?.(false)}
+      />
     </View>
   );
 }
@@ -1029,14 +1025,12 @@ function SectionHeader(props: {
         {props.label}
       </Text>
       {props.action}
-      <If when={props.contextMenuItems && contextAt()}>
-        <ContextMenuOverlay
-          open={true}
-          position={contextAt()}
-          items={props.contextMenuItems?.() ?? []}
-          onClose={() => contextAt.set(null)}
-        />
-      </If>
+      <ContextMenuOverlay
+        open={Boolean(props.contextMenuItems && contextAt())}
+        position={contextAt()}
+        items={props.contextMenuItems?.() ?? []}
+        onClose={() => contextAt.set(null)}
+      />
     </View>
   );
 }

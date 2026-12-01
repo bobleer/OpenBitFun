@@ -494,7 +494,6 @@ function RoutineRow(props: {
           accessibilityLabel={`routine-more-${props.job().id}`}
           tooltip={tr("routines.routineActions")}
           size="xs"
-          minWidth={184}
           items={routineMenuItems(props.job(), props.workspace)}
         />
         <ToggleSwitch

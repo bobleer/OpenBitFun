@@ -371,6 +371,16 @@ a.btn {
   justify-content: center;
   padding: 16px;
   z-index: 50;
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 200ms ease-out;
+}
+
+.modal-backdrop[inert] {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 140ms ease-out, visibility 0s 140ms;
 }
 
 .modal {

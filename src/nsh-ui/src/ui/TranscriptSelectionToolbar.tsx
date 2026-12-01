@@ -1,4 +1,5 @@
-import { cleanup, computed, context, effect, Overlay, signal, untracked, View, type Bounds, type ViewRef } from "nsh";
+import { PopupOverlay, PopupPresence } from "./popupPresence";
+import { cleanup, computed, context, effect, signal, untracked, View, type Bounds, type ViewRef } from "nsh";
 import type { TextViewRef, TextViewSelectionEvent } from "nsh/base";
 import { getConfig } from "../api";
 import { listenEvent } from "../bridge";
@@ -131,9 +132,9 @@ export function TranscriptSelectionToolbar(props: {
     action(excerpt.text);
   };
   return (
-    <If when={props.selection.visible()}>
+    <PopupPresence when={props.selection.visible()}>
       {excerpt => (
-        <Overlay anchor={excerpt().anchor} placement="top" align="center" offset={space.xs} margin={space.sm}
+        <PopupOverlay anchor={excerpt().anchor} placement="top" align="center" offset={space.xs} margin={space.sm}
           onCancel={props.selection.dismiss} onPressOutside={props.selection.dismiss}>
           <View onTouchStartCapture={props.selection.beginPress} onTouchEndCapture={props.selection.endPress}
             onTouchCancelCapture={props.selection.dismiss}
@@ -144,8 +145,8 @@ export function TranscriptSelectionToolbar(props: {
             <Button label={tr("chat.selectionBtw")} variant="ghost" size={compactLayout() ? "md" : "xs"}
               onPress={() => choose(props.onBtw)} />
           </View>
-        </Overlay>
+        </PopupOverlay>
       )}
-    </If>
+    </PopupPresence>
   );
 }

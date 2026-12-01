@@ -17,7 +17,7 @@ import { Icon } from "./icons";
 import { MarkdownPreview } from "./markdownEditor";
 import { Spinner } from "./motion";
 import { PlanBuildButton, PlanTodoRows } from "./PlanDocument";
-import { Button, focusRingStyle, IconButton } from "./primitives";
+import { resolveTooltip, Button, focusRingStyle, IconButton } from "./primitives";
 import { toolCardMetrics as metrics } from "./ToolCardFrame";
 import type { ToolRunState } from "./toolCards";
 
@@ -186,7 +186,7 @@ export function PlanArtifactCard(props: {
     <View style={{ ...inset, flexDirection: "row", alignItems: "center", gap: space.sm }}>
       <Icon name="file-text" size={metrics.iconSize} color={palette().textSecondary} />
       <View role={saved() && path() ? "button" : undefined} onPress={saved() && path() ? open : undefined}
-        tooltip={saved() && path() ? tr("plan.view") : undefined} focusVisibleStyle={focusRingStyle()}
+        tooltip={resolveTooltip(saved() && path() ? tr("plan.view") : undefined)} focusVisibleStyle={focusRingStyle()}
         style={{ flex: 1, minWidth: 0, cursor: saved() && path() ? "pointer" : "default" }}>
         <Text role="header" style={textStyle("label")}>{title()}</Text>
       </View>

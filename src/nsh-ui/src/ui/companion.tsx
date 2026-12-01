@@ -7,7 +7,7 @@
 // Everything it shows comes from `companionStore.ts`; colors come only from
 // the palette (the selection ring), the pet itself is its artwork.
 
-import { cleanup, effect, Image, platform, reduceMotion, Scroll, signal, Text, untracked, View, type ScrollRef, type WheelEvent } from "nsh";
+import { cleanup, effect, Image, platform, Scroll, signal, Text, untracked, View, type ScrollRef, type WheelEvent } from "nsh";
 import { Menu } from "nsh/desktop";
 import {
   companionBusy,
@@ -160,12 +160,8 @@ export function PetSprite(props: PetSpriteProps) {
       .catch(() => undefined);
   });
   // Animate every state row (including row 0 idle breathing/blinking) even when
-  // the main window is in the background; freeze at frame 0 only under reduced motion.
+  // the main window is in the background.
   effect(() => {
-    if (reduceMotion()) {
-      frame.set(0);
-      return;
-    }
     const frames = PET_ROW_FRAMES[row()] ?? 1;
     frame.set(0);
     if (frames <= 1) return;
@@ -256,7 +252,7 @@ function PetSessionBubbleCard(props: {
         );
       }}
       hoverStyle={{ opacity: 1, borderColor: stateColor(b().state) }}
-      activeStyle={tactileActiveStyle(0.98, reduceMotion() ? { opacity: 0.9 } : undefined)}
+      activeStyle={tactileActiveStyle(0.98)}
       focusVisibleStyle={focusRingStyle()}
       style={{
         boxSizing: "border-box",
@@ -372,7 +368,7 @@ export function PetWindowContent(props: PetWindowContentProps) {
     petWheelTargetY = nextY;
     petWheelAt = now;
     scrollOffsetY.set(nextY);
-    node.scrollTo({ y: nextY, animated: event.deltaMode === "lines" && !reduceMotion() });
+    node.scrollTo({ y: nextY, animated: event.deltaMode === "lines" });
   };
 
   return (

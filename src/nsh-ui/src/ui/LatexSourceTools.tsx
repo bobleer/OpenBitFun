@@ -137,14 +137,14 @@ export function LatexSourceTools(props: {
         leadingIcon="list" label={tr("doc.latexOutline")} accessibilityLabel="file-tex-outline"
         onPress={() => menu.set(menu() === "outline" ? null : "outline")} />
       <DropdownMenu open={menu() === "outline"} anchor={outlineAnchor()} items={outlineItems()} maxHeight={320}
-        minWidth={220} onClose={() => menu.set(null)} />
+        onClose={() => menu.set(null)} />
     </View>
     <View ref={insertAnchor.set}>
       <Button size="xs" variant={menu() === "insert" ? "secondary" : "ghost"}
         leadingIcon="plus" label={tr("doc.latexInsert")} accessibilityLabel="file-tex-insert" disabled={!props.editable}
         onPress={() => menu.set(menu() === "insert" ? null : "insert")} />
       <DropdownMenu open={menu() === "insert"} anchor={insertAnchor()} items={insertItems()} maxHeight={320}
-        minWidth={160} onClose={() => menu.set(null)} />
+        onClose={() => menu.set(null)} />
     </View>
     <ToolbarSeparator />
     <IconButton icon="undo" size="xs" tooltip={tr("shell.menu.undo")} accessibilityLabel="file-tex-undo"

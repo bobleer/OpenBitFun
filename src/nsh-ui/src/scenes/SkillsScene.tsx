@@ -494,7 +494,6 @@ function InstalledSkillRow(props: { skill: SkillRecord; first: boolean }) {
         size="xs"
         accessibilityLabel={`skill-actions-${props.skill.key}`}
         tooltip={tr("skills.skillActions")}
-        minWidth={184}
         items={[
           {
             id: "inspect",
@@ -801,7 +800,6 @@ function MarketSkillRow(props: { item: SkillMarketRecord; first: boolean }) {
           size="xs"
           accessibilityLabel={`market-actions-${props.item.id}`}
           tooltip={tr("skills.packageActions")}
-          minWidth={200}
           disabled={busy()}
           items={[
             {

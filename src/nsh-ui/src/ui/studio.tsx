@@ -485,7 +485,6 @@ export interface MoreMenuProps {
   tooltip?: string;
   icon?: IconName;
   size?: "xs" | "sm";
-  minWidth?: number;
   disabled?: boolean;
 }
 
@@ -504,16 +503,13 @@ export function MoreMenu(props: MoreMenuProps) {
         accessibilityLabel={props.accessibilityLabel}
         onPress={() => open.update(value => !value)}
       />
-      <If when={open()}>
-        <DropdownMenu
-          open={true}
-          anchor={anchor()}
-          align="end"
-          minWidth={props.minWidth ?? 196}
-          items={props.items}
-          onClose={() => open.set(false)}
-        />
-      </If>
+      <DropdownMenu
+        open={open()}
+        anchor={anchor()}
+        align="end"
+        items={props.items}
+        onClose={() => open.set(false)}
+      />
     </View>
   );
 }

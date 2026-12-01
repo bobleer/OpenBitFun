@@ -8,7 +8,7 @@
 // (the only place a state takes a color). Nothing is sorted, merged or counted
 // beyond folding a long stack behind "+{n} more jobs".
 
-import { Scroll, Text, View, cleanup, reduceMotion, safeArea, signal, type JSX, type ViewRef, type ViewStyle } from "nsh";
+import { Scroll, Text, View, cleanup, safeArea, signal, type JSX, type ViewRef, type ViewStyle } from "nsh";
 import { Dialog, Input } from "nsh/base";
 import { fleetDeviceById, fleetPromptList, fleetSessionRow, refreshFleetNavigator } from "../fleetStore";
 import { tr, type MessageKey } from "../i18n";
@@ -56,7 +56,7 @@ import { OpenBitFunLogoMark } from "./studio";
 import { Icon } from "./icons";
 import { MOTION_DURATION, MOTION_EASE_STANDARD, drawerEnterMotion, enterMotion, paintTransition, pressTransition, tactileActiveStyle } from "./motion";
 import { FloatingNotice, DropdownMenu, ModalDialog, pushToast, ToastHost, registerEscapeDismiss } from "./overlays";
-import { Button, IconButton, TextField, focusRingStyle } from "./primitives";
+import { resolveTooltip, Button, IconButton, TextField, focusRingStyle } from "./primitives";
 
 /** How long a cited card keeps its `accentSoft` highlight while it fades out. */
 export const CITATION_FADE_MS = 600;
@@ -165,14 +165,14 @@ export function CitationChip(props: CitationChipProps) {
 
 /**
  * The cited card's highlight: `accentSoft` while `active`, fading out over
- * 600 ms when it clears (instant under reduced motion). Spread it into the
+ * 600 ms when it clears. Spread it into the
  * card's style.
  */
 export function citedHighlightStyle(active: boolean): ViewStyle {
   return {
     backgroundColor: active ? palette().accentSoft : "transparent",
     transitionProperty: "background-color",
-    transitionDuration: active || reduceMotion() ? 0 : CITATION_FADE_MS,
+    transitionDuration: active ? 0 : CITATION_FADE_MS,
     transitionTimingFunction: MOTION_EASE_STANDARD,
   };
 }
@@ -282,7 +282,7 @@ function CardTextAction(props: {
       testID={props.testID}
       role="button"
       accessibilityLabel={props.label}
-      tooltip={props.allowed ? undefined : props.reason}
+      tooltip={resolveTooltip(props.allowed ? undefined : props.reason)}
       onPress={props.allowed ? () => props.onPress() : undefined}
       onFocus={() => props.onFocusChange?.(true)}
       onBlur={() => props.onFocusChange?.(false)}
@@ -715,7 +715,7 @@ function JobActionsSheetPanel(props: { card: JobCardData; onClose: () => void; o
   return (
     <Dialog
       open
-      animation="none"
+      animation="fade"
       accessibilityLabel={props.card.title}
       closeOnBackdropPress
       closeOnEscape
@@ -737,7 +737,7 @@ function JobActionsSheetPanel(props: { card: JobCardData; onClose: () => void; o
             paddingBottom: space.xxl + safeArea().bottom,
             maxHeight: "90%",
           },
-          motion.style,
+          { transform: motion.transform },
         ]}
       >
         <View style={{ alignItems: "center", paddingVertical: space.sm }}>
@@ -1192,7 +1192,7 @@ function SendCircle(props: { running: boolean; empty: boolean; onSend: () => voi
     <View
       role="button"
       accessibilityLabel={props.running ? tr("common.stop") : tr("common.send")}
-      tooltip={compactLayout() ? undefined : props.running ? tr("common.stop") : tr("sa.sendTooltip")}
+      tooltip={resolveTooltip(props.running ? tr("common.stop") : tr("sa.sendTooltip"))}
       hitSlop={compactLayout() ? undefined : touchSlop(controlHeight.md)}
       onMouseEnter={() => hovered.set(true)}
       onMouseLeave={() => hovered.set(false)}
@@ -1439,6 +1439,7 @@ export function ConversationRow(props: ConversationRowProps) {
   const focused = signal(false);
   const menuFocused = signal(false);
   const menuOpen = signal(false);
+  const menuClosing = signal(false);
   let anchor: ViewRef | undefined;
   const mark = () => conversationMark(props.row);
   return (
@@ -1483,7 +1484,7 @@ export function ConversationRow(props: ConversationRowProps) {
       >
         {props.row.title}
       </Text>
-      <If when={(hovered() || focused() || menuFocused() || menuOpen()) && !compactLayout()}>
+      <If when={(hovered() || focused() || menuFocused() || menuOpen() || menuClosing()) && !compactLayout()}>
         <View
           ref={node => {
             anchor = node;
@@ -1515,7 +1516,8 @@ export function ConversationRow(props: ConversationRowProps) {
         anchor={anchor}
         align="end"
         items={conversationMenuItems(props.row.id, props.row.title)}
-        onClose={() => menuOpen.set(false)}
+        onClose={() => { menuClosing.set(true); menuOpen.set(false); }}
+        onExitComplete={() => menuClosing.set(false)}
       />
     </View>
   );

@@ -1906,7 +1906,8 @@ test("hovering model picker rows keeps the list width and position steady across
   expect(Math.abs(duringPrimary.width - before.width)).toBeLessThan(0.5);
   expect(Math.abs(duringPrimary.x - before.x)).toBeLessThan(0.5);
   expect(Math.abs(duringPrimary.y - before.y)).toBeLessThan(0.5);
-  expect(Math.abs(sidePrimary.width - 264)).toBeLessThan(1);
+  expect(sidePrimary.width).toBeLessThanOrEqual(264);
+  expect(sidePrimary.width).toBeGreaterThan(app.layout("id:model-config-side-panel >> model-config-close")!.width);
   assertNoOverlap(duringPrimary, sidePrimary);
 
   await app.hover("label:model-option-cfg-fast");
@@ -1926,7 +1927,7 @@ test("hovering model picker rows keeps the list width and position steady across
   );
   expect(app.shows("id:model-picker")).toBe(true);
 
-  // Close and reopen on a tighter desktop viewport where trigger.x + list + 264 overflows the right edge.
+  // Close and reopen on a tighter desktop viewport where the submenu may need to flip to the left.
   await app.press("model-config-close");
   await app.waitFor("id:model-picker", { state: "gone" });
   await app.setViewport(900, 820);

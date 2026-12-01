@@ -10,7 +10,7 @@ import {
   pressTransition,
   rotatingChevronStyle,
 } from "./motion";
-import { focusRingStyle } from "./primitives";
+import { resolveTooltip, focusRingStyle } from "./primitives";
 
 export const toolCardMetrics = designTokens.metrics.toolCard;
 const metrics = toolCardMetrics;
@@ -72,7 +72,7 @@ export function ToolCardFrame(props: {
             accessibilityLabel={`tool-card-${props.name}`}
             accessibilityHint={props.hint}
             accessibilityState={props.canExpand ? { expanded: expanded() } : undefined}
-            tooltip={props.hint}
+            tooltip={resolveTooltip(props.hint)}
             onPress={props.canExpand ? props.onToggle : undefined}
             onMouseEnter={() => hovered.set(true)}
             onMouseLeave={() => hovered.set(false)}

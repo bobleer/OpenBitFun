@@ -3,6 +3,7 @@
 // Built with origin-aware popover transitions, transparent outside-press targets,
 // flex-bounded scrolling, pause-on-hover toasts, and Break-UI overflow guards.
 
+import { PopupOverlay, PopupPresence, usePopupOpen } from "./popupPresence";
 import {
   Overlay,
   Scroll,
@@ -14,10 +15,10 @@ import {
   effect,
   keymap,
   lifecycle,
-  reduceMotion,
   safeArea,
   signal,
   untracked,
+  windowSize,
   type Align,
   type Bounds,
   type JSX,
@@ -25,6 +26,7 @@ import {
   type Placement,
   type Point,
   type StyleProp,
+  type InputRef,
   type ViewRef,
   type ViewStyle,
 } from "nsh";
@@ -94,6 +96,15 @@ export function listRowHoverBg(): string {
   return designControlColors()?.quietActionHover ?? palette().buttonSecondaryBg;
 }
 
+/** Let the rendered rows determine width up to the reading width and the overlay's window margins. */
+export function popoverWidth(maxWidth = 340): Pick<ViewStyle, "width" | "maxWidth"> {
+  const insets = safeArea();
+  return {
+    width: "fit-content",
+    maxWidth: Math.max(0, Math.min(maxWidth, windowSize().width - insets.left - insets.right - 2 * space.sm)),
+  };
+}
+
 /** The floating surface of menus, selects and pickers. */
 export function menuSurfaceStyle(): ViewStyle {
   return {
@@ -125,7 +136,7 @@ export interface ListRowContentProps {
 export function ListRowContent(props: ListRowContentProps) {
   const lineHeight = () => listRowTitleLineHeight();
   return (
-    <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "flex-start", gap: menu.itemGap }}>
+    <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: "row", alignItems: "flex-start", gap: menu.itemGap }}>
       <If when={Boolean(props.leading) || Boolean(props.icon)}>
         <View
           style={{
@@ -150,7 +161,7 @@ export function ListRowContent(props: ListRowContentProps) {
           </If>
         </View>
       </If>
-      <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+      <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0, gap: 1 }}>
         <Text
           style={{
             color: props.titleColor ?? palette().text,
@@ -435,8 +446,7 @@ function ModalCard(props: ModalDialogProps & {
   onFooterHeight: (height: number) => void;
 }) {
   // Centered modal on desktop; bottom sheet with grab handle on phone (<720).
-  const isSheet = compactLayout();
-  const motion = isSheet ? drawerEnterMotion("bottom") : modalEnterMotion();
+  const motion = compactLayout() ? drawerEnterMotion("bottom") : modalEnterMotion();
   if (props.closeOnEscape !== false) {
     cleanup(registerEscapeDismiss(() => props.onEscapeKey()));
   }
@@ -444,30 +454,28 @@ function ModalCard(props: ModalDialogProps & {
     <View
       role="dialog"
       accessibilityLabel={props.accessibilityLabel ?? props.title ?? "Dialog"}
-      style={[
-        {
-          width: "100%",
-          maxWidth: compactLayout() ? "100%" : dialog.width[props.size ?? "md"],
-          height: props.height,
-          maxHeight: compactLayout() ? "90%" : "100%",
-          flexShrink: 1,
-          borderTopLeftRadius: dialog.surfaceRadius,
-          borderTopRightRadius: dialog.surfaceRadius,
-          borderBottomLeftRadius: compactLayout() ? 0 : dialog.surfaceRadius,
-          borderBottomRightRadius: compactLayout() ? 0 : dialog.surfaceRadius,
-          borderCurve: "continuous",
-          borderWidth: 1,
-          borderBottomWidth: compactLayout() ? 0 : 1,
-          borderColor: palette().borderSubtle,
-          backgroundColor: palette().surfaceElevated,
-          boxShadow: palette().shadowOverlay,
-          overflow: "hidden",
-          flexDirection: "column",
-          paddingBottom: compactLayout() && !props.footer ? safeArea().bottom : 0,
-          transformOrigin: compactLayout() ? "bottom center" : "center",
-        },
-        motion.style,
-      ]}
+      style={{
+        width: "100%",
+        maxWidth: compactLayout() ? "100%" : dialog.width[props.size ?? "md"],
+        height: props.height,
+        maxHeight: compactLayout() ? "90%" : "100%",
+        flexShrink: 1,
+        borderTopLeftRadius: dialog.surfaceRadius,
+        borderTopRightRadius: dialog.surfaceRadius,
+        borderBottomLeftRadius: compactLayout() ? 0 : dialog.surfaceRadius,
+        borderBottomRightRadius: compactLayout() ? 0 : dialog.surfaceRadius,
+        borderCurve: "continuous",
+        borderWidth: 1,
+        borderBottomWidth: compactLayout() ? 0 : 1,
+        borderColor: palette().borderSubtle,
+        backgroundColor: palette().surfaceElevated,
+        boxShadow: palette().shadowOverlay,
+        overflow: "hidden",
+        flexDirection: "column",
+        paddingBottom: compactLayout() && !props.footer ? safeArea().bottom : 0,
+        transformOrigin: compactLayout() ? "bottom center" : "center",
+        transform: motion.transform,
+      }}
     >
       <If when={compactLayout()}>
         <View style={{ alignItems: "center", paddingTop: space.sm, paddingBottom: space.xs, flexShrink: 0 }}>
@@ -593,7 +601,7 @@ export function ModalDialog(props: ModalDialogProps) {
     <If when={props.open}>
       <Dialog
         open={props.open}
-        animation="none"
+        animation="fade"
         accessibilityLabel={props.accessibilityLabel ?? props.title ?? "Dialog"}
         // A transparent view handles outside presses separately from Escape, back and swipe.
         closeOnBackdropPress={false}
@@ -678,16 +686,15 @@ export interface DropdownMenuProps {
   placement?: Placement;
   align?: Align;
   offset?: number;
-  minWidth?: number;
   maxHeight?: number;
   onClose: () => void;
+  onExitComplete?: () => void;
 }
 
 function MenuSurface(props: {
   items: ReadonlyArray<DropdownMenuItem>;
   placement: Placement;
   align: Align;
-  minWidth: number;
   maxHeight: number;
   confirmingId: string | null;
   onConfirmingChange: (id: string | null) => void;
@@ -695,6 +702,7 @@ function MenuSurface(props: {
   onClose: () => void;
 }) {
   const motion = popoverEnterMotion(props.placement, props.align, MOTION_DURATION.popover);
+  const open = usePopupOpen();
   const confirmingId = () => props.confirmingId;
   const enabledItems = () => props.items.filter(item => !item.header && !item.disabled && item.label);
   const activeId = signal<string | null>(enabledItems()[0]?.id ?? null);
@@ -715,10 +723,14 @@ function MenuSurface(props: {
     });
   });
 
-  cleanup(registerEscapeDismiss(() => props.onDismiss()));
+  effect(() => {
+    if (!open()) return;
+    untracked(() => highlight(enabledItems()[0]?.id ?? null));
+    return registerEscapeDismiss(props.onDismiss);
+  });
 
   const activate = (item: DropdownMenuItem) => {
-    if (item.disabled) return;
+    if (!open() || item.disabled) return;
     highlight(item.id);
     if (item.confirmDelete) {
       props.onConfirmingChange(item.id);
@@ -740,7 +752,7 @@ function MenuSurface(props: {
     if (item) activate(item);
   };
   effect(() => {
-    if (confirmingId() !== null) return;
+    if (!open() || confirmingId() !== null) return;
     menuRef?.focus();
     const unbindArrows = keymap.bind({
       up: () => move(-1),
@@ -758,7 +770,7 @@ function MenuSurface(props: {
     };
   });
   const typeahead = ({ key, modifiers, defaultPrevented }: KeyEvent) => {
-    if (confirmingId() !== null || defaultPrevented || key.length !== 1 || !key.trim()
+    if (!open() || confirmingId() !== null || defaultPrevented || key.length !== 1 || !key.trim()
       || modifiers.alt || modifiers.control || modifiers.platform) return;
     const items = enabledItems();
     const after = items.findIndex(item => item.id === activeId()) + 1;
@@ -778,8 +790,7 @@ function MenuSurface(props: {
       style={[
         {
           ...menuSurfaceStyle(),
-          minWidth: props.minWidth,
-          maxWidth: 340,
+          ...popoverWidth(),
           maxHeight: props.maxHeight,
           padding: menu.padding,
           transformOrigin: popoverOrigin(props.placement, props.align),
@@ -957,8 +968,11 @@ function MenuSurface(props: {
                         accessibilityLabel={item().cancelAccessibilityLabel ?? `${item().id}-cancel`}
                         onPress={() => props.onConfirmingChange(null)}
                         style={{
-                          flex: 1,
-                          height: compactLayout() ? 32 : 24,
+                          flexGrow: 1,
+                          flexShrink: 1,
+                          minWidth: 0,
+                          minHeight: compactLayout() ? 32 : 24,
+                          paddingHorizontal: space.sm,
                           borderRadius: radii.xs,
                           alignItems: "center",
                           justifyContent: "center",
@@ -990,8 +1004,11 @@ function MenuSurface(props: {
                           item().onSelect?.();
                         }}
                         style={{
-                          flex: 1,
-                          height: compactLayout() ? 32 : 24,
+                          flexGrow: 1,
+                          flexShrink: 1,
+                          minWidth: 0,
+                          minHeight: compactLayout() ? 32 : 24,
+                          paddingHorizontal: space.sm,
                           borderRadius: radii.xs,
                           borderWidth: 1,
                           borderColor: palette().dangerBorder,
@@ -1040,11 +1057,10 @@ export function DropdownMenu(props: DropdownMenuProps) {
     confirmingId.set(null);
     lastInlineDismiss = -Infinity;
   };
-  effect(() => { if (!props.open) resetMenu(); });
+  effect(() => { if (props.open) resetMenu(); });
   const closeMenu = (restoreFocus: boolean) => {
     const anchor = props.anchor;
     props.onClose();
-    resetMenu();
     if (restoreFocus && anchor && "focus" in anchor) anchor.focus();
   };
   const dismiss = () => {
@@ -1069,8 +1085,8 @@ export function DropdownMenu(props: DropdownMenuProps) {
   };
 
   return (
-    <If when={props.open}>
-      <Overlay
+    <PopupPresence when={props.open ? props.items : null} onExitComplete={props.onExitComplete}>
+      {items => <PopupOverlay
         anchor={props.anchor ?? null}
         placement={props.placement ?? "bottom"}
         align={props.align ?? "start"}
@@ -1084,18 +1100,17 @@ export function DropdownMenu(props: DropdownMenuProps) {
         onCancel={dismiss}
       >
         <MenuSurface
-          items={props.items}
+          items={items()}
           placement={resolvedPlacement()}
           align={props.align ?? "start"}
-          minWidth={props.minWidth ?? menu.width}
           maxHeight={resolvedMaxHeight()}
           confirmingId={confirmingId()}
           onConfirmingChange={id => confirmingId.set(id)}
           onDismiss={dismiss}
           onClose={() => closeMenu(true)}
         />
-      </Overlay>
-    </If>
+      </PopupOverlay>}
+    </PopupPresence>
   );
 }
 
@@ -1108,7 +1123,7 @@ export interface ContextMenuOverlayProps {
 
 export function ContextMenuOverlay(props: ContextMenuOverlayProps) {
   return <DropdownMenu open={props.open && props.position !== null} anchor={props.position} items={props.items}
-    minWidth={190} maxHeight={400} offset={2} onClose={props.onClose} />;
+    maxHeight={400} offset={2} onClose={props.onClose} />;
 }
 
 export interface SelectDropdownOption<T extends string = string> {
@@ -1156,7 +1171,6 @@ function SelectPopoverSurface<T extends string>(props: {
   searchable?: boolean;
   searchPlaceholder?: string;
   emptyLabel?: string;
-  minWidth: number;
   maxHeight: number;
   query: string;
   onQueryChange: (q: string) => void;
@@ -1165,7 +1179,9 @@ function SelectPopoverSurface<T extends string>(props: {
   listRef: (node: ViewRef | null) => void;
   onActiveOption: (node: ViewRef | null) => void;
 }) {
-  cleanup(registerEscapeDismiss(() => props.onClose()));
+  const open = usePopupOpen();
+  let searchInput: InputRef | undefined;
+  effect(() => open() ? registerEscapeDismiss(props.onClose) : undefined);
   const motion = popoverEnterMotion(props.placement, props.align, MOTION_DURATION.popover);
 
   const enabledOptions = () => props.options.filter(option => !option.disabled);
@@ -1209,22 +1225,27 @@ function SelectPopoverSurface<T extends string>(props: {
     const option = options.find(candidate => candidate.value === highlighted()) ?? options[0];
     if (option) props.onSelect(option.value);
   };
-  try {
-    cleanup(keymap.bind({ down: () => moveHighlight(1), up: () => moveHighlight(-1) }, { when: "always", overFocused: true, repeat: true }));
-    if (props.searchable) {
-      // Re-anchor tab navigation before the portalled input is removed.
-      cleanup(keymap.bind({ tab: props.onClose, "shift+tab": props.onClose }, { when: "always", overFocused: true, passThrough: true }));
-    } else {
-      cleanup(keymap.bind({
-        home: () => highlight(enabledOptions()[0]?.value ?? null, true),
-        end: () => highlight(enabledOptions().at(-1)?.value ?? null, true),
-        enter: pickHighlighted,
-        space: pickHighlighted,
-      }, { forFocus: true, when: "always", overFocused: true }));
+  effect(() => {
+    if (!open()) return;
+    untracked(() => highlight(startValue(enabledOptions())));
+    searchInput?.focus();
+    try {
+      cleanup(keymap.bind({ down: () => moveHighlight(1), up: () => moveHighlight(-1) }, { when: "always", overFocused: true, repeat: true }));
+      if (props.searchable) {
+        // Re-anchor tab navigation before the portalled input is removed.
+        cleanup(keymap.bind({ tab: props.onClose, "shift+tab": props.onClose }, { when: "always", overFocused: true, passThrough: true }));
+      } else {
+        cleanup(keymap.bind({
+          home: () => highlight(enabledOptions()[0]?.value ?? null, true),
+          end: () => highlight(enabledOptions().at(-1)?.value ?? null, true),
+          enter: pickHighlighted,
+          space: pickHighlighted,
+        }, { forFocus: true, when: "always", overFocused: true }));
+      }
+    } catch {
+      // Touch targets still offer the pointer and the filter.
     }
-  } catch {
-    // Touch targets still offer the pointer and the filter.
-  }
+  });
 
   const listMaxHeight = () =>
     Math.max(96, props.maxHeight - (props.searchable ? 56 : 12));
@@ -1234,8 +1255,7 @@ function SelectPopoverSurface<T extends string>(props: {
       style={[
         {
           ...menuSurfaceStyle(),
-          minWidth: props.minWidth,
-          maxWidth: Math.max(340, props.minWidth),
+          ...popoverWidth(),
           maxHeight: props.maxHeight,
           padding: menu.padding,
           transformOrigin: popoverOrigin(props.placement, props.align),
@@ -1270,7 +1290,7 @@ function SelectPopoverSurface<T extends string>(props: {
         >
           <Icon name="search" size={13} color={palette().textElevatedMuted} />
           <Input
-            ref={node => node?.focus()}
+            ref={node => { searchInput = node; node?.focus(); }}
             value={props.query}
             placeholder={props.searchPlaceholder ?? `${tr("common.filter")}…`}
             accessibilityLabel={props.searchPlaceholder ?? tr("common.filter")}
@@ -1405,8 +1425,6 @@ export function SelectDropdown<T extends string = string>(props: SelectDropdownP
   const activeOption = signal<ViewRef | null>(null);
   const effectivePlacement = signal<Placement | null>(null);
   const availableHeight = signal<number | null>(null);
-  // A full-width field opens a menu exactly as wide as itself.
-  const triggerWidth = signal(0);
   const ghost = () => props.variant === "ghost";
   const colors = designControlColors;
   const placeholderColor = () => colors()?.fieldPlaceholder ?? palette().textElevatedMuted;
@@ -1424,14 +1442,15 @@ export function SelectDropdown<T extends string = string>(props: SelectDropdownP
     );
   };
 
-  const closeMenu = (restoreFocus: boolean) => {
-    if (!open()) return;
-    open.set(false);
+  const openMenu = () => {
     query.set("");
     effectivePlacement.set(null);
     availableHeight.set(null);
-    listRef.set(null);
-    activeOption.set(null);
+    open.set(true);
+  };
+  const closeMenu = (restoreFocus: boolean) => {
+    if (!open()) return;
+    open.set(false);
     if (restoreFocus) anchorRef()?.focus();
   };
 
@@ -1442,7 +1461,7 @@ export function SelectDropdown<T extends string = string>(props: SelectDropdownP
   const onTriggerKey = ({ key, modifiers, defaultPrevented }: KeyEvent) => {
     if (props.disabled || open() || modifiers.alt || modifiers.control || modifiers.platform) return;
     if (key === "ArrowDown" || key === "ArrowUp") {
-      open.set(true);
+      openMenu();
       return;
     }
     const edge = key === "Home" || key === "End";
@@ -1492,10 +1511,6 @@ export function SelectDropdown<T extends string = string>(props: SelectDropdownP
         ref={el => anchorRef.set(el)}
         role="combobox"
         testID={props.testID}
-        onLayout={event => {
-          const w = Math.floor(event.bounds.size.width);
-          if (w > 0 && Math.abs(w - triggerWidth()) > 1) triggerWidth.set(w);
-        }}
         disabled={props.disabled}
         focusable={!props.disabled}
         captureKeys={props.disabled || open() ? "none" : ["up", "down", "home", "end"]}
@@ -1503,8 +1518,8 @@ export function SelectDropdown<T extends string = string>(props: SelectDropdownP
         hitSlop={touchSlop(controlHeight[props.size ?? "md"])}
         accessibilityLabel={props.accessibilityLabel}
         accessibilityDescription={props.accessibilityDescription}
-        accessibilityControls={listRef()}
-        accessibilityActiveDescendant={props.searchable ? null : activeOption()}
+        accessibilityControls={open() ? listRef() : null}
+        accessibilityActiveDescendant={open() && !props.searchable ? activeOption() : null}
         accessibilityState={{
           expanded: open(),
           disabled: Boolean(props.disabled),
@@ -1514,7 +1529,7 @@ export function SelectDropdown<T extends string = string>(props: SelectDropdownP
           if (open()) closeMenu(true);
           else {
             if (!props.searchable) anchorRef()?.focus();
-            open.set(true);
+            openMenu();
           }
         }}
         style={{
@@ -1569,8 +1584,8 @@ export function SelectDropdown<T extends string = string>(props: SelectDropdownP
         />
       </View>
 
-      <If when={open()}>
-        <Overlay
+      <PopupPresence when={open()}>
+        <PopupOverlay
           anchor={anchorRef()}
           placement={props.placement ?? "bottom"}
           align={props.align ?? "start"}
@@ -1591,11 +1606,6 @@ export function SelectDropdown<T extends string = string>(props: SelectDropdownP
             searchable={props.searchable}
             searchPlaceholder={props.searchPlaceholder}
             emptyLabel={props.emptyLabel}
-            minWidth={
-              props.fullWidth && triggerWidth() > 0
-                ? Math.max(200, triggerWidth())
-                : Math.max(200, props.minWidth ?? 180)
-            }
             maxHeight={resolvedMaxHeight()}
             query={query()}
             listRef={listRef.set}
@@ -1607,8 +1617,8 @@ export function SelectDropdown<T extends string = string>(props: SelectDropdownP
             }}
             onClose={() => closeMenu(true)}
           />
-        </Overlay>
-      </If>
+        </PopupOverlay>
+      </PopupPresence>
     </View>
   );
 }
@@ -1729,7 +1739,7 @@ export function dismissToast(id: string): void {
   const exitHandle = setTimeout(() => {
     toastExitTimers.delete(id);
     removeToastNow(id);
-  }, reduceMotion() ? 80 : TOAST_EXIT_MS);
+  }, TOAST_EXIT_MS);
   toastExitTimers.set(id, exitHandle);
   existing.notice?.onDismiss?.();
 }
@@ -1814,46 +1824,30 @@ function toastToneTokens(tone: ToastTone): {
 
 function ToastCard(props: { entry: InternalToastEntry }) {
   const motion = createMotion({
-    enter: reduceMotion()
-      ? {
-          keyframes: { opacity: [0, 1] },
-          duration: 120,
-          easing: "ease",
-          ignoreReduceMotion: true,
-        }
-      : {
-          keyframes: {
-            opacity: [0, 1],
-            translateY: [10, 0],
-            scale: [0.97, 1],
-          },
-          duration: MOTION_DURATION.toast,
-          easing: MOTION_EASE_STANDARD_BEZIER,
-        },
+    enter: {
+      keyframes: {
+        opacity: [0, 1],
+        translateY: [10, 0],
+        scale: [0.97, 1],
+      },
+      duration: MOTION_DURATION.toast,
+      easing: MOTION_EASE_STANDARD_BEZIER,
+    },
   });
 
   let exitPlayed = false;
   effect(() => {
     if (props.entry.exiting && !exitPlayed) {
       exitPlayed = true;
-      void motion.play(
-        reduceMotion()
-          ? {
-              keyframes: { opacity: [1, 0] },
-              duration: 80,
-              easing: "ease",
-              ignoreReduceMotion: true,
-            }
-          : {
-              keyframes: {
-                opacity: [1, 0],
-                translateY: [0, 6],
-                scale: [1, 0.97],
-              },
-              duration: TOAST_EXIT_MS,
-              easing: MOTION_EASE_STANDARD_BEZIER,
-            },
-      );
+      void motion.play({
+        keyframes: {
+          opacity: [1, 0],
+          translateY: [0, 6],
+          scale: [1, 0.97],
+        },
+        duration: TOAST_EXIT_MS,
+        easing: MOTION_EASE_STANDARD_BEZIER,
+      });
     }
   });
 
@@ -1944,15 +1938,19 @@ const toastScopes = signal<symbol[]>([]);
 export function ToastHost(props: { inOverlay?: boolean; bottomOffset?: number } = {}) {
   const hovered = signal(false);
   const owner = props.inOverlay ? Symbol("toast-scope") : undefined;
-  if (owner) toastScopes.update(current => [...current, owner]);
+  const popupOpen = usePopupOpen();
+  effect(() => {
+    if (!owner || !popupOpen()) return;
+    toastScopes.update(current => [...current, owner]);
+    return () => toastScopes.update(current => current.filter(scope => scope !== owner));
+  });
   const active = () => toastScopes().at(-1) === owner;
   effect(() => {
     if (!active() || !toasts().length) hovered.set(false);
     if (active()) setToastsPaused(hovered() || lifecycle() !== "active");
   });
   cleanup(() => {
-    if (owner) toastScopes.update(current => current.filter(scope => scope !== owner));
-    else setToastsPaused(false);
+    if (!owner) setToastsPaused(false);
   });
 
   return (

@@ -761,7 +761,6 @@ export function TerminalScene(props: { compact?: boolean } = {}) {
                 open={runProfileOpen()}
                 anchor={runProfileAnchor()}
                 align="end"
-                minWidth={220}
                 items={runProfileItems()}
                 onClose={() => runProfileOpen.set(false)}
               />
@@ -852,7 +851,6 @@ export function TerminalScene(props: { compact?: boolean } = {}) {
             open={compactMenuOpen()}
             anchor={compactMenuAnchor()}
             align="end"
-            minWidth={212}
             items={compactMenuItems()}
             onClose={() => compactMenuOpen.set(false)}
           />
