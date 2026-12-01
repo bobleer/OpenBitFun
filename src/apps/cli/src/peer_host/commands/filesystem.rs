@@ -427,6 +427,14 @@ pub(crate) async fn list_directory_files(
     Ok(json!(files))
 }
 
+pub(crate) async fn workspace_paste_target(args: &Value) -> Result<Value, String> {
+    let request = serde_json::from_value(request_value(args).clone())
+        .map_err(|e| format!("Invalid paste target: {e}"))?;
+    openbitfun_core::service::filesystem::upload::workspace_paste_target(request)
+        .await
+        .map(Value::String)
+}
+
 pub(crate) async fn workspace_file_upload(
     state: &PeerHostState,
     args: &Value,

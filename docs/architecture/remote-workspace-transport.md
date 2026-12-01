@@ -754,6 +754,13 @@ destination, hashes incrementally, and publishes only after final length/digest
 and optional `expectedHash` checks. Ordinary optimistic edits and upload commit
 share the same target/path lock through comparison and rename. Disconnecting an
 observer does not interrupt an accepted write; explicit account retirement
-invalidates upload epochs and cleans staging files. Current streaming writers
-support local files and SFTP workspaces; shell-only container providers answer
-unsupported rather than buffering the entire upload or writing locally.
+invalidates upload epochs and cleans staging files. Local, SFTP and shell-backed container providers support exclusive streaming writes.
+A container writer waits for the shell to create the staging file and checks its exit
+status before publishing.
+
+The desktop file tree reads file URLs from its own clipboard. For SSH, Docker and
+fleet workspaces, the controller pins the owning device and workspace, enumerates
+the selection and streams file bytes into a private directory on that provider.
+The receiver publishes each completed top-level file or directory with a no-replace
+rename, using a numbered name for a collision. Fleet receivers advertise
+`workspace_clipboard_paste_v1`.

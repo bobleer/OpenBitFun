@@ -1660,6 +1660,8 @@ test("workspaceUtils handles POSIX roots, Windows drives, remote backslashes, pr
   expect(isPathAtOrUnder("/srv/app/src", "/srv/app", true)).toBe(true);
   // Windows file:// URLs drop the leading slash before the drive letter.
   expect(fileUrlToPath("file:///C:/Users/me/my%20doc.md")).toBe("C:/Users/me/my doc.md");
+  expect(fileUrlToPath("file://srv/share/my%20doc.md")).toBe("//srv/share/my doc.md");
+  expect(fileUrlToPath("file://C:/Users/me/doc.md")).toBe("C:/Users/me/doc.md");
   // Markdown links resolve mailto:, file://, computer://, and relative paths with line suffixes.
   expect(resolveWorkspaceMarkdownLink("mailto:ops@example.com", "/repo", false)).toEqual({
     kind: "external",

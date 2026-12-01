@@ -32,6 +32,64 @@ pub struct WorkspaceUploadRequest {
     #[serde(default)]
     pub content_base64: Option<String>,
 }
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PasteTargetRequest {
+    pub workspace_id: String,
+    pub parent: String,
+    #[serde(flatten)]
+    pub operation: PasteOperation,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(
+    tag = "action",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum PasteOperation {
+    Begin { transfer_id: String },
+    Entry { name: String, directory: bool },
+    Publish { transfer_id: String, name: String },
+    Discard { transfer_id: String },
+}
+
+pub async fn workspace_paste_target(request: PasteTargetRequest) -> Result<String, String> {
+    use crate::service_agent_runtime::CoreServiceAgentRuntime;
+    if request.workspace_id.trim().is_empty() || request.parent.contains("://") {
+        return Err("Paste requires an explicit workspace and filesystem directory".into());
+    }
+    let (target, _) = CoreServiceAgentRuntime::scoped_remote_file_target_with_identity(
+        &request.parent,
+        None,
+        Some(&request.workspace_id),
+        None,
+        None,
+    )
+    .await?;
+    let parent = target.checked_workspace_directory().await?;
+    use openbitfun_services_core::workspace_transfer::{paste_entry, paste_stage, publish_paste};
+    let fs = target.fs.as_ref();
+    let result = match request.operation {
+        PasteOperation::Begin { transfer_id } => {
+            let stage = paste_stage(fs, &parent, &transfer_id)?;
+            fs.create_dir_new(&stage).await.map(|()| stage)
+        }
+        PasteOperation::Entry { name, directory } => {
+            paste_entry(fs, &parent, &name, target.remote, directory).await
+        }
+        PasteOperation::Publish { transfer_id, name } => {
+            let stage = paste_stage(fs, &parent, &transfer_id)?;
+            publish_paste(fs, &parent, &stage, &name, target.remote).await
+        }
+        PasteOperation::Discard { transfer_id } => {
+            let stage = paste_stage(fs, &parent, &transfer_id)?;
+            fs.remove_dir(&stage, true).await.map(|()| stage)
+        }
+    };
+    result.map_err(|e| e.to_string())
+}
+
 fn transfers() -> &'static UploadTransfers {
     static TRANSFERS: OnceLock<UploadTransfers> = OnceLock::new();
     TRANSFERS.get_or_init(Default::default)

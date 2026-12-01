@@ -228,6 +228,13 @@ impl WorkspaceFileSystem for RemoteWorkspaceFs {
         }
     }
 
+    #[cfg(feature = "remote-ssh-concrete")]
+    async fn create_dir_new(&self, path: &str) -> anyhow::Result<()> {
+        self.file_service
+            .create_dir(&self.connection_id, path)
+            .await
+    }
+
     async fn create_dir_all(&self, path: &str) -> anyhow::Result<()> {
         self.file_service
             .create_dir_all(&self.connection_id, path)
@@ -245,6 +252,13 @@ impl WorkspaceFileSystem for RemoteWorkspaceFs {
     async fn set_modified(&self, path: &str, modified: SystemTime) -> anyhow::Result<()> {
         self.file_service
             .set_modified(&self.connection_id, path, modified)
+            .await
+    }
+
+    #[cfg(feature = "remote-ssh-concrete")]
+    async fn rename_new(&self, from: &str, to: &str) -> anyhow::Result<()> {
+        self.file_service
+            .rename_new(&self.connection_id, from, to)
             .await
     }
 

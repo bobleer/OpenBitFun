@@ -252,6 +252,20 @@ async function invokeOn(
   }
 }
 
+/** Clipboard source paths belong to this native controller. Pin the original
+ * transport even if fleet discovery finishes or the selected device changes. */
+export async function invokeDesktopPaste<T>(
+  connection: BackendConnection,
+  command: "paste_files" | "paste_controller_files",
+  request: Record<string, unknown>,
+): Promise<T> {
+  if (connection !== activeConnection() || connection.kind === "websocket" || connection.kind === "mesh") {
+    const { tr } = await import("./i18n");
+    throw new Error(tr("files.pasteConnectionChanged"));
+  }
+  return await invokeOn(connection, command, { request }, false, command) as T;
+}
+
 async function runCommand<T>(
   action: string,
   args: Record<string, unknown> | undefined,

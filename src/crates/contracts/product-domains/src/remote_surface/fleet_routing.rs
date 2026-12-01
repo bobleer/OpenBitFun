@@ -922,6 +922,7 @@ const FLEET_ROUTES: &[FleetRouting] = &[
     owner("validate_skill_path",                                       Workspace, "workspaceId"),
     owner("validate_tool_input",                                       Workspace, "request.workspaceId"),
     owner("workspace_file_upload",                                     Workspace, "request.workspaceId"),
+    owner("workspace_paste_target",                                    Workspace, "request.workspaceId"),
     owner("worktree_bind_session",                                     Session,   "request.sessionId"),
     owner("worktree_create",                                           Workspace, "request.projectWorkspaceId"),
     owner("worktree_create_branch",                                    Workspace, "request.projectWorkspaceId"),

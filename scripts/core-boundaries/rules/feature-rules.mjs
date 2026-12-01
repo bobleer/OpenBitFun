@@ -99,7 +99,7 @@ export const optionalDependencyFeatureOwnerRules = [
       },
       { depName: 'which', ownerFeatures: ['process-runtime'] },
       { depName: 'win32job', ownerFeatures: ['process-runtime'] },
-      { depName: 'windows', ownerFeatures: ['installed-apps', 'json-io', 'local-storage', 'process-runtime', 'system-proxy'] },
+      { depName: 'windows', ownerFeatures: ['installed-apps', 'json-io', 'local-storage', 'process-runtime', 'system-proxy', 'workspace-runtime'] },
       {
         depName: 'tokio',
         ownerFeatures: [
@@ -1193,6 +1193,7 @@ export const coreClosedFeatureProfileRules = [
       'git',
       'model-catalog',
       'openbitfun-services-integrations/remote-connect',
+      'openbitfun-services-core/workspace-reader',
       'openbitfun-services-core/workspace-transfer',
     ],
     allowedTransitiveFeatureRefs: [
@@ -1699,6 +1700,7 @@ export const coreClosedFeatureProfileRules = [
       'tokio/fs',
       'tokio/io-util',
       'tokio/sync',
+      'windows/Win32_Storage_FileSystem',
     ],
     exact: true,
     reason: 'services-core workspace-runtime must compose process supervision with local workspace IO and ports',

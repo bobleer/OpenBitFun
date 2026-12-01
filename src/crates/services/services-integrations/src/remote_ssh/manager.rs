@@ -1802,6 +1802,8 @@ fn container_workspace_write_command(path: &str, temporary: &str, expected_size:
     )
 }
 
+mod container_upload_writer;
+
 async fn drain_workspace_diagnostics<R: AsyncRead + Unpin>(
     mut reader: R,
 ) -> std::io::Result<Vec<u8>> {
@@ -5764,7 +5766,12 @@ impl SSHConnectionManager {
     ) -> anyhow::Result<openbitfun_runtime_ports::WorkspaceWriter> {
         let path = self.resolve_sftp_path(connection_id, path).await?;
         if self.is_shell_workspace(connection_id).await {
-            anyhow::bail!("Streaming upload requires an SFTP workspace provider");
+            let command = format!(
+                "umask 077; set -C; [ ! -e {0} ] && [ ! -L {0} ] || exit 1; exec 3>{0} || exit 1; printf R; exec cat >&3",
+                crate::remote_ssh::shell::quote_arg(&path),
+            );
+            let transport = self.open_workspace_stdio(connection_id, &command).await?;
+            return container_upload_writer::open(transport).await;
         }
         let sftp = self.get_sftp(connection_id).await?;
         Ok(Box::new(sftp.create_new(&path).await?))

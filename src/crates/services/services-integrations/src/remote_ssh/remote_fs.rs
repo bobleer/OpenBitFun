@@ -605,6 +605,37 @@ impl RemoteFileService {
         }
     }
 
+    /// SFTP v3 standard RENAME fails if newpath exists. On shell workspaces
+    /// address the parent explicitly, so mv -n never nests into an existing
+    /// destination directory. A skipped move is a collision, not success.
+    pub async fn rename_new(
+        &self,
+        connection_id: &str,
+        from: &str,
+        to: &str,
+    ) -> anyhow::Result<()> {
+        let manager = self.get_manager(connection_id).await?;
+        if !manager.is_shell_workspace(connection_id).await {
+            return manager.sftp_rename(connection_id, from, to).await;
+        }
+        let (parent, name) = to
+            .rsplit_once('/')
+            .ok_or_else(|| anyhow::anyhow!("Expected an absolute destination"))?;
+        if from.rsplit('/').next() != Some(name) {
+            anyhow::bail!("No-replace move requires matching entry names");
+        }
+        let source = crate::remote_ssh::shell::quote_arg(from);
+        let parent =
+            crate::remote_ssh::shell::quote_arg(if parent.is_empty() { "/" } else { parent });
+        let command =
+            format!("mv -n -- {source} {parent} && [ ! -e {source} ] && [ ! -L {source} ]");
+        let (_, stderr, code) = manager.execute_command(connection_id, &command).await?;
+        if code != 0 {
+            anyhow::bail!("Container no-replace move failed: {stderr}");
+        }
+        Ok(())
+    }
+
     /// Rename/move a remote file or directory via SFTP
     pub async fn rename(
         &self,

@@ -502,7 +502,7 @@ impl Drop for ActiveTransfer {
 }
 
 /// Emit a throttled progress event; `terminal` always emits.
-fn emit_transfer_progress(
+pub(crate) fn emit_transfer_progress(
     app_handle: &HostHandle,
     event: &str,
     payload: impl Serialize + Clone,

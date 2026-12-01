@@ -28,8 +28,8 @@ Browse and edit code right beside your chat, review or roll back AI changes by f
 
 - **由专用智能体工具控制 / Delegated Agent tool** · `LS` / `Read` / `Write` / `Edit` / `Delete` / `ExecCommand` · 在左侧「工作区资源」浏览目录树，新建、读取、重命名或删除文件与文件夹
   - Browse the Workspace Resources file tree and create, read, rename, or delete files and folders
-  - 说明：文件树中支持快捷键操作（⌘N 新建文件、⌘Shift+N 新建文件夹、F2 重命名、Delete 删除、F5 刷新），也可直接在选定目录右键「在此新建终端」。
-  - Why & how: Use keyboard shortcuts in the file tree (⌘N new file, ⌘Shift+N new folder, F2 rename, Delete, F5 refresh) or right-click any folder to open a terminal right there.
+  - 说明：文件树中支持快捷键操作（⌘N 新建文件、⌘Shift+N 新建文件夹、F2 重命名、Delete 删除、F5 刷新），也可直接在选定目录右键「在此新建终端」。在桌面端复制系统文件或文件夹后，可在本机、SSH、Docker 或在线设备的工作区目录中右键粘贴。
+  - Why & how: Use keyboard shortcuts in the file tree (⌘N new file, ⌘Shift+N new folder, F2 rename, Delete, F5 refresh) or right-click any folder to open a terminal right there. On desktop, copy files or folders in the system file manager and paste them into a local, SSH, Docker, or online peer workspace.
 - **由专用智能体工具控制 / Delegated Agent tool** · `Read` / `Write` / `Edit` · 在分栏代码编辑器中编辑与保存文件，未保存关闭时自动弹出保护提醒
   - Edit and save files in the split code editor with unsaved-change close protection
   - 说明：支持多标签并行打开与左右分屏对照；重命名文件会自动更新已打开标签页的路径，关闭未保存标签时会明确提示保存、放弃或取消。

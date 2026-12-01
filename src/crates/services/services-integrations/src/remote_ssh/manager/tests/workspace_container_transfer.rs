@@ -230,3 +230,50 @@ async fn workspace_container_reader_drop_cancels_backpressured_child() {
         .await
         .expect("dropping reader must release all streams and stop the child");
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn workspace_container_clipboard_upload_waits_for_write_and_never_replaces_a_tree() {
+    use openbitfun_runtime_ports::WorkspaceFileSystem;
+    use tokio::io::AsyncWriteExt;
+    let temp = tempfile::tempdir().unwrap();
+    let (_, fs) = shell_workspace_provider_fixture(temp.path()).await;
+    let root = temp.path().canonicalize().unwrap();
+    let stage = root.join("stage");
+    let staged = stage.join("folder");
+    let path = |p: &std::path::Path| p.to_str().unwrap().to_owned();
+    fs.create_dir_new(&path(&stage)).await.unwrap();
+    fs.create_dir_new(&path(&staged)).await.unwrap();
+    fs.create_dir_new(&path(&staged.join("empty")))
+        .await
+        .unwrap();
+    let file = path(&staged.join(".upload.tmp"));
+    let mut writer = fs.open_write_new(&file).await.unwrap();
+    let bytes = vec![0xef; 800_097];
+    writer.write_all(&bytes).await.unwrap();
+    writer.shutdown().await.unwrap();
+    assert!(fs.open_write_new(&file).await.is_err());
+    fs.atomic_replace(&file, &path(&staged.join("binary")))
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(staged.join("binary")).unwrap(), bytes);
+    let destination = root.join("folder");
+    std::fs::create_dir(&destination).unwrap();
+    std::fs::write(destination.join("keep"), b"keep").unwrap();
+    assert!(fs
+        .rename_new(&path(&staged), &path(&destination))
+        .await
+        .is_err());
+    assert_eq!(std::fs::read_dir(&destination).unwrap().count(), 1);
+    assert!(staged.is_dir());
+    let numbered = stage.join("folder (1)");
+    fs.rename(&path(&staged), &path(&numbered)).await.unwrap();
+    fs.rename_new(&path(&numbered), &path(&root.join("folder (1)")))
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::read(root.join("folder (1)/binary")).unwrap(),
+        bytes
+    );
+    assert!(root.join("folder (1)/empty").is_dir());
+}

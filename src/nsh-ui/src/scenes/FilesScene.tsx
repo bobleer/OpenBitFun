@@ -15,6 +15,7 @@ import {
   View,
   WebView,
   type InputRef,
+  type Signal,
   type Point,
   type ViewRef,
 } from "nsh";
@@ -75,7 +76,6 @@ import {
   isDirtyPath,
   joinPath,
   keepDraftOverDisk,
-  loadDirectory,
   loadRoot,
   openDiffReview,
   openFile,
@@ -83,6 +83,9 @@ import {
   openFilePaths,
   type OpenFile,
   pasteFromClipboard,
+  canImportNativeFiles,
+  importDroppedFiles,
+  fileImportDirectory,
   pdfPreviewSupported,
   pendingEdit,
   refreshDirectory,
@@ -97,10 +100,12 @@ import {
   cancelFileDownload,
   downloadWorkspaceFile,
   fileDownloadMode,
-  fileDownloads,
+  fileTransfers,
   runFileSearch,
   saveAndCloseTab,
+  clearFileSearchResults,
   scheduleFileSearch,
+  setFileSearchQuery,
   searchCaseSensitive,
   searchRegex,
   searchRunning,
@@ -111,6 +116,7 @@ import {
   saveEditedFile,
   saveOpenPdfReviews,
   searchMode,
+  searchFoundNothing,
   searchQuery,
   searchResults,
   selectedPath,
@@ -812,7 +818,7 @@ function fileMenuItems(target: string | null = selectedPath()): DropdownMenuItem
       label: tr("common.paste"),
       icon: "copy",
       accessibilityLabel: "Paste",
-      onSelect: () => void pasteFromClipboard(target ?? undefined),
+      onSelect: () => void pasteFromClipboard(target),
     },
     { id: "sep-1", label: "", separator: true },
   );
@@ -1405,9 +1411,7 @@ function SearchResults(props: { compact?: boolean; onOpenDetail: () => void }) {
           iconSize={12}
           tooltip={tr("files.clearResults")}
           accessibilityLabel="clear-file-search-results"
-          onPress={() => {
-            searchResults.set([]);
-          }}
+          onPress={clearFileSearchResults}
         />
       </View>
       <Scroll smoothWheel style={{ maxHeight: props.compact ? 160 : 280, minHeight: 0 }}>
@@ -1489,14 +1493,33 @@ function SearchResults(props: { compact?: boolean; onOpenDetail: () => void }) {
   );
 }
 
+/** NSH delivers an OS drop to the closest registered view once. */
+function explorerDropTarget(directory: () => string, hovered: Signal<string | null>) {
+  return {
+    enter: () => hovered.set(directory()),
+    leave: () => { if (hovered() === directory()) hovered.set(null); },
+    receive: (event: { uris: string[] }) => {
+      hovered.set(null);
+      void importDroppedFiles(event.uris, directory());
+    },
+  };
+}
+
 function renderExplorerRow(
   entry: TreeEntry,
   touch: boolean,
+  hovered: Signal<string | null>,
   onContext: (path: string, pos: Point) => void,
 ) {
-  if (entry.disabled && entry.id.endsWith(PLACEHOLDER_SUFFIX)) {
+  const placeholder = entry.disabled && entry.id.endsWith(PLACEHOLDER_SUFFIX);
+  const directory = () => fileImportDirectory(placeholder ? entry.id.slice(0, -PLACEHOLDER_SUFFIX.length) : entry.id);
+  const drop = explorerDropTarget(directory, hovered);
+  if (placeholder) {
     return (
       <View
+        onFileDragEnter={drop.enter}
+        onFileDragLeave={drop.leave}
+        onFileDrop={canImportNativeFiles() ? drop.receive : undefined}
         style={{
           minHeight: 24,
           flexDirection: "row",
@@ -1520,6 +1543,9 @@ function renderExplorerRow(
   return (
     <View
       accessibilityLabel={`explorer-row-${entry.label}`}
+      onFileDragEnter={drop.enter}
+      onFileDragLeave={drop.leave}
+      onFileDrop={canImportNativeFiles() ? drop.receive : undefined}
       onContextMenu={event => onContext(entry.id, event.pagePosition)}
       style={{
         position: "relative",
@@ -1533,14 +1559,14 @@ function renderExplorerRow(
         paddingVertical: 0,
         borderRadius: radii.xs,
         borderCurve: "continuous",
-        backgroundColor: selectedPath() === entry.id ? palette().accentSoft : "transparent",
+        backgroundColor: hovered() === entry.id || selectedPath() === entry.id ? palette().accentSoft : "transparent",
         cursor: entry.disabled ? "default" : "pointer",
         userSelect: "none",
         ...paintTransition(MOTION_DURATION.fast),
       }}
       hoverStyle={{
         backgroundColor:
-          selectedPath() === entry.id ? palette().accentSoft : palette().panelHover,
+          hovered() === entry.id || selectedPath() === entry.id ? palette().accentSoft : palette().panelHover,
       }}
     >
       <If when={guideLevels.length > 0}>
@@ -1671,6 +1697,8 @@ function FileTree(props: {
   const treeContextPos = signal<Point | null>(null);
   const treeContextOpen = signal(false);
   const treeContextTarget = signal<string | null>(null);
+  const hoveredDirectory = signal<string | null>(null);
+  const rootDrop = explorerDropTarget(activeWorkspaceRoot, hoveredDirectory);
   let rowContextHandled = false;
   let treeRef: TreeRef | null = null;
 
@@ -1820,13 +1848,7 @@ function FileTree(props: {
             }
             accessibilityLabel="file-search"
             style={{ flex: 1, minWidth: 120 }}
-            onChange={val => {
-              searchQuery.set(val);
-              if (!val.trim()) {
-                searchResults.set([]);
-              }
-              scheduleFileSearch();
-            }}
+            onChange={setFileSearchQuery}
             onSubmit={() => void runFileSearch()}
           />
           <InlineSearchModeToggle />
@@ -1906,7 +1928,7 @@ function FileTree(props: {
       <If when={searchResults().length > 0}>
         <SearchResults compact={props.compact} onOpenDetail={props.onOpenDetail} />
       </If>
-      <If when={Boolean(searchQuery().trim()) && !searchRunning() && searchResults().length === 0}>
+      <If when={searchFoundNothing()}>
         <View
           style={{
             flexDirection: "row",
@@ -1927,15 +1949,19 @@ function FileTree(props: {
             size="xs"
             variant="ghost"
             accessibilityLabel="clear-empty-file-search"
-            onPress={() => {
-              searchQuery.set("");
-              searchResults.set([]);
-            }}
+            onPress={() => setFileSearchQuery("")}
           />
         </View>
       </If>
       <View
-        style={{ flex: 1, minHeight: 0, overflow: "hidden" }}
+        accessibilityLabel="explorer-drop-area"
+        onFileDragEnter={rootDrop.enter}
+        onFileDragLeave={rootDrop.leave}
+        onFileDrop={activeWorkspaceRoot() && canImportNativeFiles() ? rootDrop.receive : undefined}
+        style={{
+          flex: 1, minHeight: 0, overflow: "hidden",
+          backgroundColor: hoveredDirectory() === activeWorkspaceRoot() ? palette().accentSoft : "transparent",
+        }}
         onContextMenu={event => {
           // A row already claimed this press; the empty space below the rows is the root.
           if (rowContextHandled) {
@@ -1988,7 +2014,7 @@ function FileTree(props: {
               selected={selectedPath()}
               reveal={false}
               renderItem={entry =>
-                renderExplorerRow(entry, compactLayout(), (path, pos) => {
+                renderExplorerRow(entry, compactLayout(), hoveredDirectory, (path, pos) => {
                   rowContextHandled = true;
                   treeContextTarget.set(path);
                   treeContextPos.set(pos);
@@ -2012,12 +2038,12 @@ function FileTree(props: {
                 }
                 const current = expandedDirSet();
                 for (const directory of next) {
-                  if (!current.has(directory)) void setExpanded(directory, true);
+                  if (!current.has(directory)) void setExpanded(directory, true, { refresh: true });
                 }
               }}
               onExpand={event => {
-                if (event.id.endsWith(PLACEHOLDER_SUFFIX)) return;
-                void loadDirectory(event.id);
+                if (event.id.endsWith(PLACEHOLDER_SUFFIX) || expandedDirs().includes(event.id)) return;
+                void setExpanded(event.id, true, { refresh: true });
               }}
               onSelectedChange={event => {
                 selectedPath.set(event.selected);
@@ -2036,8 +2062,8 @@ function FileTree(props: {
           </If>
         </If>
       </View>
-      <If when={fileDownloads().length > 0}>
-        <FileDownloadsStrip />
+      <If when={fileTransfers().length > 0}>
+        <FileTransfersStrip />
       </If>
       <ContextMenuOverlay
         open={treeContextOpen()}
@@ -2049,11 +2075,11 @@ function FileTree(props: {
   );
 }
 
-/** Explorer downloads in flight: name, progress and a stop button, under the tree. */
-function FileDownloadsStrip() {
+/** Active imports and downloads share the meter below the tree. */
+function FileTransfersStrip() {
   return (
     <View
-      accessibilityLabel="file-downloads"
+      accessibilityLabel="file-transfers"
       style={{
         flexShrink: 0,
         gap: space.xs,
@@ -2063,11 +2089,11 @@ function FileDownloadsStrip() {
         borderColor: palette().borderSubtle,
       }}
     >
-      <Each of={fileDownloads()} key={item => item.id}>
+      <Each of={fileTransfers()} key={item => item.id}>
         {item => {
           const percent = () => {
             const { done, total } = item();
-            return total > 0 ? Math.min(100, Math.max(0, Math.round((done / total) * 100))) : 0;
+            return total > 0 ? Math.min(100, Math.max(0, Math.floor((done / total) * 100))) : 0;
           };
           const detail = () => {
             const { done, total } = item();
@@ -2076,7 +2102,9 @@ function FileDownloadsStrip() {
           };
           return (
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-              <Icon name="download" size={14} color={palette().textMuted} />
+              <If when={item().total > 0} else={<Spinner size={14} />}>
+                <Icon name={item().direction === "import" ? "upload" : "download"} size={14} color={palette().textMuted} />
+              </If>
               <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
                   <Text
@@ -2094,24 +2122,18 @@ function FileDownloadsStrip() {
                     {detail()}
                   </Text>
                 </View>
-                <View
-                  style={{
-                    height: 3,
-                    borderRadius: radii.pill,
-                    backgroundColor: palette().surfaceTertiary,
-                    overflow: "hidden",
-                  }}
-                >
+                <If when={item().total > 0}>
                   <View
-                    style={{
-                      width: item().total > 0 ? `${percent()}%` : "30%",
-                      height: "100%",
-                      borderRadius: radii.pill,
-                      backgroundColor: palette().accent,
-                      opacity: item().total > 0 ? 1 : 0.5,
-                    }}
-                  />
-                </View>
+                    role="progressbar"
+                    accessibilityLabel={item().name}
+                    accessibilityValue={{ min: 0, max: 100, now: percent(), text: detail() }}
+                    style={{ height: 3, borderRadius: radii.pill, backgroundColor: palette().surfaceTertiary, overflow: "hidden" }}
+                  >
+                    <View style={{
+                      width: `${percent()}%`, height: "100%", borderRadius: radii.pill, backgroundColor: palette().accent,
+                    }} />
+                  </View>
+                </If>
               </View>
               <If when={item().cancellable}>
                 <IconButton

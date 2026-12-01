@@ -164,6 +164,7 @@ workspace-transfer = [
     "tokio/sync",
 ]
 workspace-runtime = [
+    "windows/Win32_Storage_FileSystem",
     "dep:anyhow",
     "dep:async-trait",
     "dep:openbitfun-runtime-ports",

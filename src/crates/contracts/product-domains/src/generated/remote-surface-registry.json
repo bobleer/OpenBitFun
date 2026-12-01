@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "digest": "fnv1a64:ce7c0afe9fc53f94",
+  "digest": "fnv1a64:dfaabac83b890fab",
   "capabilities": {
     "ids": [
       "model_routing_v1",
@@ -12,6 +12,7 @@
       "idempotent_dialog_submit",
       "inline_image_attachments_v1",
       "runtime_attachment_upload_v1",
+      "workspace_clipboard_paste_v1",
       "btw_initial_model_selection_v1",
       "btw_model_pool_selection_v1",
       "btw_model_defaults_v1",
@@ -79,6 +80,7 @@
       "idempotent_dialog_submit",
       "inline_image_attachments_v1",
       "runtime_attachment_upload_v1",
+      "workspace_clipboard_paste_v1",
       "btw_initial_model_selection_v1",
       "btw_model_pool_selection_v1",
       "btw_model_defaults_v1",
@@ -147,6 +149,7 @@
       "idempotent_dialog_submit",
       "inline_image_attachments_v1",
       "runtime_attachment_upload_v1",
+      "workspace_clipboard_paste_v1",
       "btw_initial_model_selection_v1",
       "btw_model_pool_selection_v1",
       "btw_model_defaults_v1",
@@ -5884,6 +5887,18 @@
       }
     },
     {
+      "id": "paste_controller_files",
+      "surface": "tauri_command",
+      "remoteWorkspace": "RemoteRouted",
+      "peer": {
+        "kind": "controller_local"
+      },
+      "cliPeer": {
+        "kind": "unsupported",
+        "reason": "the controller keeps this command; peer hosts refuse it before dispatch"
+      }
+    },
+    {
       "id": "paste_files",
       "surface": "tauri_command",
       "remoteWorkspace": "RemoteUnsupported",
@@ -9154,6 +9169,17 @@
     },
     {
       "id": "workspace_file_upload",
+      "surface": "tauri_command",
+      "remoteWorkspace": "RemoteRouted",
+      "peer": {
+        "kind": "proxied"
+      },
+      "cliPeer": {
+        "kind": "handled"
+      }
+    },
+    {
+      "id": "workspace_paste_target",
       "surface": "tauri_command",
       "remoteWorkspace": "RemoteRouted",
       "peer": {
@@ -14262,6 +14288,14 @@
     },
     {
       "id": "workspace_file_upload",
+      "route": {
+        "kind": "by_owner",
+        "entity": "workspace",
+        "path": "request.workspaceId"
+      }
+    },
+    {
+      "id": "workspace_paste_target",
       "route": {
         "kind": "by_owner",
         "entity": "workspace",

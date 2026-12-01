@@ -6,7 +6,8 @@
 // authority on what a directory now contains.
 
 import { Clipboard, computed, signal } from "nsh";
-import { fleetActive, invokeCommand, listenEvent, localBinaryFileExport, windowShellId } from "./bridge";
+import { backendConnection, entryDeviceId, fleetActive, invokeCommand, invokeRawCommand, listenEvent, localBinaryFileExport, windowShellId } from "./bridge";
+import { fleetDeviceById } from "./fleetStore";
 import { holdGitStatusLive } from "./gitStatusLive";
 import { currentDeviceScopeKey, isDesktopLocalShell, isRemotePeerContext } from "./shared/deviceScope";
 import { errorMessageOf, isTransferCancelled } from "./shared/errorUtils";
@@ -43,12 +44,13 @@ import {
 import {
   activeWorkspace,
   activeWorkspaceId,
+  deviceContext,
   activeWorkspaceRoot,
   onWorkspaceChanged,
   reportError,
   runStep,
 } from "./state";
-import { basename, extensionOf, formatBytes } from "./format";
+import { basename, extensionOf, formatBytes, formatCount, formatPlural } from "./format";
 import type { EditorIndentation } from "./ui/editorIndentation";
 import { readFileEditorConfig } from "./ui/editorPreferences";
 import type { LatexTabView } from "./latexDocument";
@@ -105,14 +107,38 @@ export const searchWholeWord = signal(false);
 /** The host stopped at `SEARCH_MAX_RESULTS`: more matches exist than are listed. */
 export const searchTruncated = signal(false);
 export const searchRunning = signal(false);
+export const searchFoundNothing = signal(false);
 export const SEARCH_MAX_RESULTS = 500;
 const SEARCH_DEBOUNCE_MS = 250;
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
 let searchTicket = 0;
 
+export function setFileSearchQuery(query: string): void {
+  searchQuery.set(query);
+  scheduleFileSearch();
+}
+
+/** Discard the displayed result and any work that could restore it, preserving the query. */
+export function clearFileSearchResults(): void {
+  searchTicket++;
+  if (searchTimer !== null) clearTimeout(searchTimer);
+  searchTimer = null;
+  searchResults.set([]);
+  searchTruncated.set(false);
+  searchRunning.set(false);
+  searchFoundNothing.set(false);
+}
+
 /** Searches as the user types, once typing pauses for 250 ms. */
 export function scheduleFileSearch(): void {
+  if (!searchQuery().trim()) {
+    clearFileSearchResults();
+    return;
+  }
+  searchTicket++;
   if (searchTimer !== null) clearTimeout(searchTimer);
+  searchFoundNothing.set(false);
+  searchRunning.set(true);
   searchTimer = setTimeout(() => {
     searchTimer = null;
     void runFileSearch();
@@ -522,6 +548,7 @@ function sameEntries(left: ReadonlyArray<WorkspaceEntry> | undefined, right: Rea
 export async function loadDirectories(paths: ReadonlyArray<string>): Promise<void> {
   const workspaceId = activeWorkspaceId();
   if (!workspaceId || paths.length === 0) return;
+  const scope = currentWorkspaceKey();
   const unique = [...new Set(paths)];
   const results = await Promise.all(
     unique.map(async path => {
@@ -534,7 +561,7 @@ export async function loadDirectories(paths: ReadonlyArray<string>): Promise<voi
     }),
   );
   // The workspace changed while reading: its tree is no longer on screen.
-  if (activeWorkspaceId() !== workspaceId) return;
+  if (currentWorkspaceKey() !== scope) return;
   const current = dirChildren();
   let next: Record<string, WorkspaceEntry[]> | null = null;
   for (const result of results) {
@@ -594,12 +621,13 @@ export async function openDiffReview(path: string): Promise<void> {
   const root = activeWorkspaceRoot();
   if (!workspaceId || !root) return;
   stashActiveDraft();
-  openTicket += 1;
+  const ticket = ++openTicket;
   selectedPath.set(path);
   ensureTab(path);
   await runStep(async () => {
     try {
       const patch = await getGitDiff(workspaceId, root, { files: [path] });
+      if (ticket !== openTicket) return;
       openFile.set({
         path,
         name: basename(path),
@@ -609,17 +637,18 @@ export async function openDiffReview(path: string): Promise<void> {
         ...(patch ? {} : { note: "No diff for this file: git reports no change against HEAD." }),
       });
     } catch (error) {
+      if (ticket !== openTicket) return;
       const message = error instanceof Error ? error.message : String(error);
       openFile.set({ path, name: basename(path), kind: "binary", language: "", content: "", note: message });
     }
   });
 }
 
-export async function setExpanded(path: string, expanded: boolean): Promise<void> {
+export async function setExpanded(path: string, expanded: boolean, options?: { refresh?: boolean }): Promise<void> {
   const current = expandedDirs();
   if (expanded) {
     if (!current.includes(path)) expandedDirs.set([...current, path]);
-    if (!dirChildren()[path]) await loadDirectory(path);
+    if (options?.refresh || !dirChildren()[path]) await loadDirectory(path);
   } else {
     const remote = activeIsRemote();
     expandedDirs.set(current.filter(item => !isPathAtOrUnder(item, path, remote)));
@@ -688,11 +717,24 @@ export async function reopenWithEncoding(encoding: EditorFileEncoding): Promise<
   }
 }
 
+let openingFile: { path: string; ticket: number; promise: Promise<void> } | null = null;
+
 export async function openFileAt(path: string): Promise<void> {
   const workspaceId = activeWorkspaceId();
   if (!workspaceId) return;
-  stashActiveDraft();
+  if (openingFile?.path === path && openingFile.ticket === openTicket) return openingFile.promise;
   const ticket = ++openTicket;
+  const promise = readFileForTab(workspaceId, path, ticket);
+  openingFile = { path, ticket, promise };
+  try {
+    await promise;
+  } finally {
+    if (openingFile?.ticket === ticket) openingFile = null;
+  }
+}
+
+async function readFileForTab(workspaceId: string, path: string, ticket: number): Promise<void> {
+  stashActiveDraft();
   selectedPath.set(path);
   ensureTab(path);
   const kind = previewKindOf(path);
@@ -971,55 +1013,94 @@ export async function commitEdit(value: string): Promise<void> {
   });
 }
 
-/**
- * Copies the files the OS clipboard holds into the workspace. The clipboard owns
- * the file list (`Clipboard.readFiles`), the host does the copying
- * (`paste_files`), and a host that cannot copy — a remote workspace has no copy
- * primitive — says so through the notice instead of failing silently.
- */
-export async function pasteFromClipboard(target?: string): Promise<void> {
+export function canImportNativeFiles(): boolean {
+  const kind = backendConnection().kind;
+  return isDesktopLocalShell() && kind !== "websocket" && kind !== "mesh";
+}
+
+export function pasteFromClipboard(target?: string | null): Promise<void> {
+  return importNativeFiles(fileImportDirectory(target === undefined ? selectedPath() : target));
+}
+
+export function importDroppedFiles(uris: string[], target: string): Promise<void> {
+  return importNativeFiles(target, uris);
+}
+
+/** Capture the workspace and the receiving directory before the first await. */
+async function importNativeFiles(targetDirectory: string, droppedUris?: string[]): Promise<void> {
   const workspaceId = activeWorkspaceId();
   const root = activeWorkspaceRoot();
-  if (!workspaceId || !root) return;
-  if (isRemotePeerContext() || activeIsRemote()) {
-    // Never forward controller-local clipboard filesystem paths to a remote peer
-    // or remote SSH/Docker workspace: the remote host would read its own disk.
-    pushToast(localizeHostError("Pasting local clipboard file paths is unsupported on remote workspaces or remote devices."), "info");
+  if (!workspaceId || !root || !targetDirectory) return;
+  const connection = backendConnection();
+  if (!canImportNativeFiles()) {
+    pushToast(tr(droppedUris ? "files.dropDesktopOnly" : "files.pasteDesktopOnly"), "info");
     return;
   }
-  const targetDirectory = directoryTargetOf(target ?? selectedPath(), root);
+  const device = deviceContext();
+  const peer = Boolean(device && device !== entryDeviceId() && fleetDeviceById(device)?.isClientDevice !== true);
+  const transfer = Boolean(droppedUris) || peer || activeIsRemote();
+  if (peer && !fleetDeviceById(device)?.hostCapabilities?.includes("workspace_clipboard_paste_v1")) {
+    pushToast(tr("error.hostFeatureNeedsUpdate"), "warning");
+    return;
+  }
+  const scope = currentWorkspaceKey();
   await runStep(async () => {
     let paths: string[] = [];
     try {
-      const urls = await Clipboard.readFiles();
-      paths = urls.map(fileUrlToPath).filter(path => Boolean(path));
+      const urls = droppedUris ?? await Clipboard.readFiles();
+      if (droppedUris && (!urls.length || urls.some(uri => !/^file:\/\//i.test(uri)))) {
+        pushToast(tr("files.dropLocalFiles"), "info");
+        return;
+      }
+      paths = urls.map(fileUrlToPath).filter(Boolean);
     } catch (error) {
       pushToast(localizeHostError(errorMessageOf(error)), "error");
       return;
     }
     if (!paths.length) {
-      pushToast(localizeHostError("The clipboard holds no files to paste"), "info");
+      pushToast(tr("files.pasteEmpty"), "info");
       return;
     }
+    const id = transfer ? newFileTransferId("import") : undefined;
+    const stopProgress = id ? followImportProgress(id, paths) : undefined;
     try {
-      const result = await pasteWorkspaceFiles(workspaceId, paths, targetDirectory);
-      const copied = result?.successCount ?? 0;
-      const failed = result?.failedFiles ?? [];
-      await refreshDirectory(targetDirectory);
-      void loadGitStatus();
-      pushToast(localizeHostError(
-        failed.length
-          ? `Pasted ${copied}, ${failed.length} failed: ${failed[0].path}: ${failed[0].error}`
-          : `Pasted ${copied} item${copied === 1 ? "" : "s"}`,
-      ), failed.length ? "warning" : "success");
+      const result = await pasteWorkspaceFiles(connection, workspaceId, paths, targetDirectory, {
+        transfer, targetDeviceId: peer ? device : undefined, transferId: id,
+      });
+      if (!result || !Number.isSafeInteger(result.successCount) || result.successCount < 0) {
+        throw new Error(tr("files.pasteUnconfirmed"));
+      }
+      const copied = result.successCount;
+      const failed = result.failedFiles ?? [];
+      if (backendConnection() === connection && scope === currentWorkspaceKey()) {
+        if (droppedUris && copied > 0 && targetDirectory !== root && !expandedDirs().includes(targetDirectory)) {
+          await setExpanded(targetDirectory, true, { refresh: true });
+        } else {
+          await refreshDirectory(targetDirectory);
+        }
+        if (scope === currentWorkspaceKey()) void loadGitStatus();
+      }
+      if (failed.length) {
+        pushToast(tr(droppedUris ? "files.importPartial" : "files.pastePartial", {
+          copied: formatCount(copied), failed: formatCount(failed.length),
+          path: failed[0].path, reason: localizeHostError(failed[0].error),
+        }), "warning");
+      } else {
+        pushToast(droppedUris
+          ? formatPlural(copied, "files.importOne", "files.importMany")
+          : formatPlural(copied, "files.pasteOne", "files.pasteMany"), "success");
+      }
     } catch (error) {
       pushToast(localizeHostError(errorMessageOf(error)), "error");
+    } finally {
+      stopProgress?.();
     }
-  });
+  }, { trackBusy: false, clearError: false });
 }
 
 /** A directory to paste into: the target itself, or the directory it sits in. */
-function directoryTargetOf(target: string | null, root: string): string {
+export function fileImportDirectory(target: string | null): string {
+  const root = activeWorkspaceRoot();
   if (!target) return root;
   if (isKnownDirectory(target)) return target;
   return parentOf(target) || root;
@@ -1142,16 +1223,17 @@ export async function refreshDirectory(path: string): Promise<void> {
 
 /** Workspace search: file names, or file contents with the matching line. */
 export async function runFileSearch(): Promise<void> {
+  if (searchTimer !== null) clearTimeout(searchTimer);
+  searchTimer = null;
   const workspaceId = activeWorkspaceId();
   const query = searchQuery().trim();
   const mode = searchMode();
-  if (!workspaceId) return;
-  const ticket = ++searchTicket;
-  if (!query) {
-    searchResults.set([]);
-    searchTruncated.set(false);
+  if (!query || !workspaceId) {
+    clearFileSearchResults();
     return;
   }
+  const ticket = ++searchTicket;
+  searchFoundNothing.set(false);
   searchRunning.set(true);
   await runStep(async () => {
     let rows: unknown[];
@@ -1163,6 +1245,9 @@ export async function runFileSearch(): Promise<void> {
         wholeWord: searchWholeWord(),
         maxResults: SEARCH_MAX_RESULTS,
       });
+    } catch (error) {
+      if (ticket === searchTicket) throw error;
+      return;
     } finally {
       if (ticket === searchTicket) searchRunning.set(false);
     }
@@ -1170,6 +1255,7 @@ export async function runFileSearch(): Promise<void> {
     if (ticket !== searchTicket) return;
     const root = activeWorkspaceRoot();
     const hits: SearchHit[] = [];
+    const seen = new Set<string>();
     for (const row of Array.isArray(rows) ? rows : []) {
       const record = (row ?? {}) as Record<string, unknown>;
       const raw = record.path ?? record.filePath ?? record.file ?? record.name;
@@ -1182,7 +1268,8 @@ export async function runFileSearch(): Promise<void> {
       const after = typeof record.preview_after === "string" ? record.preview_after : undefined;
       // One row per match: a file can match on several lines.
       const id = line === undefined ? path : `${path}:${line}`;
-      if (hits.some(hit => (hit.line === undefined ? hit.path : `${hit.path}:${hit.line}`) === id)) continue;
+      if (seen.has(id)) continue;
+      seen.add(id);
       hits.push({
         path,
         name: basename(path),
@@ -1194,12 +1281,13 @@ export async function runFileSearch(): Promise<void> {
     }
     searchTruncated.set(Array.isArray(rows) && rows.length >= SEARCH_MAX_RESULTS);
     searchResults.set(hits);
+    searchFoundNothing.set(hits.length === 0);
     if (hits.length === 0) {
       pushToast(localizeHostError(
         mode === "content" ? `No file contents match “${query}”` : `No file names match “${query}”`,
       ), "info");
     }
-  });
+  }, { trackBusy: false, clearError: false });
 }
 
 /** Above this, a file is not read into a base64 string to hand it to this device. */
@@ -1217,8 +1305,9 @@ export function fileDownloadMode(): "backend" | "save" | "share" | null {
 
 type SavedDownload = { savedPath?: string } | null;
 
-/** A download from the explorer while it runs: `total` 0 until known (indeterminate). */
-export interface FileDownload {
+/** Progress for the current item. Zero total leaves the meter indeterminate. */
+interface ExplorerTransfer {
+  direction: "import" | "download";
   id: string;
   name: string;
   done: number;
@@ -1227,15 +1316,42 @@ export interface FileDownload {
   cancellable: boolean;
 }
 
-export const fileDownloads = signal<FileDownload[]>([]);
+export const fileTransfers = signal<ExplorerTransfer[]>([]);
 
-function updateDownload(id: string, patch: Partial<FileDownload>): void {
-  fileDownloads.update(list => list.map(item => (item.id === id ? { ...item, ...patch } : item)));
+function newFileTransferId(direction: ExplorerTransfer["direction"]): string {
+  return `file-${direction}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function updateFileTransfer(id: string, patch: Partial<ExplorerTransfer>): void {
+  fileTransfers.update(list => list.map(item => (item.id === id ? { ...item, ...patch } : item)));
+}
+
+function followImportProgress(id: string, paths: string[]): () => void {
+  const nameAt = (index: number) => {
+    const name = basename(paths[index]);
+    return paths.length === 1 ? name : tr("files.importItem", {
+      name, index: formatCount(index + 1), count: formatCount(paths.length),
+    });
+  };
+  fileTransfers.update(list => [...list, {
+    id, direction: "import", name: nameAt(0), done: 0, total: 0, cancellable: false,
+  }]);
+  const stop = listenEvent<{ transferId: string; itemIndex: number; done: number; total: number }>(
+    "explorer_import_progress", event => {
+      if (event?.transferId !== id || !Number.isInteger(event.itemIndex) || !paths[event.itemIndex]) return;
+      updateFileTransfer(id, { name: nameAt(event.itemIndex), done: event.done, total: event.total });
+    },
+  );
+  return () => {
+    stop();
+    fileTransfers.update(list => list.filter(item => item.id !== id));
+  };
 }
 
 /** Stops a running explorer download; the backend drops the staged bytes. */
 export function cancelFileDownload(id: string): void {
-  void invokeCommand<unknown>("cancel_transfer", { transferId: id }).catch(() => undefined);
+  void invokeRawCommand<unknown>("cancel_transfer", { transferId: id }, { target: entryDeviceId() })
+    .catch(error => pushToast(localizeHostError(error), "error"));
 }
 
 /** Saves a workspace file into this device's Downloads folder (or shares it on a phone). */
@@ -1248,17 +1364,17 @@ export async function downloadWorkspaceFile(path: string): Promise<void> {
     return;
   }
   const fileName = basename(path) || "download";
-  const id = `file-download-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const id = newFileTransferId("download");
   const direct = mode === "backend" && !isRemotePeerContext();
-  fileDownloads.update(list => [
+  fileTransfers.update(list => [
     ...list,
-    { id, name: fileName, done: 0, total: knownSizeOf(path) ?? 0, cancellable: direct },
+    { id, direction: "download", name: fileName, done: 0, total: direct ? knownSizeOf(path) ?? 0 : 0, cancellable: direct },
   ]);
   const stopProgress = listenEvent<Record<string, unknown> | null>("download_progress", payload => {
     if (!payload || payload.transferId !== id) return;
     const done = Number(payload.downloaded ?? 0);
     const total = Number(payload.total ?? 0);
-    if (Number.isFinite(done) && Number.isFinite(total)) updateDownload(id, { done, total });
+    if (Number.isFinite(done) && Number.isFinite(total)) updateFileTransfer(id, { done, total });
   });
   try {
     if (direct) {
@@ -1301,7 +1417,7 @@ export async function downloadWorkspaceFile(path: string): Promise<void> {
     }
   } finally {
     stopProgress();
-    fileDownloads.update(list => list.filter(item => item.id !== id));
+    fileTransfers.update(list => list.filter(item => item.id !== id));
   }
 }
 
@@ -1842,8 +1958,7 @@ onWorkspaceChanged(() => {
   confirmingDelete.set(null);
   gitStatus.set(null);
   gitListOpen.set(false);
-  searchQuery.set("");
-  searchResults.set([]);
+  setFileSearchQuery("");
   searchMode.set("name");
   snapshotKey = currentWorkspaceKey();
   const restored = snapshotKey ? workspaceSnapshots.get(snapshotKey) : undefined;

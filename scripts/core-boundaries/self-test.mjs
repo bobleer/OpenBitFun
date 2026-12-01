@@ -509,6 +509,7 @@ export function runManifestParserSelfTest({
         'tokio/fs',
         'tokio/io-util',
         'tokio/sync',
+        'windows/Win32_Storage_FileSystem',
       ],
     ],
     [servicesCoreManifest, 'session-git', ['local-storage', 'dep:git2']],

@@ -294,6 +294,7 @@ pub(crate) fn dispatch<'a>(
         "delete_terminal_profile" => Box::pin(terminal_profiles::delete(args)),
         "import_terminal_profiles" => Box::pin(terminal_profiles::import(args)),
         // Filesystem
+        "workspace_paste_target" => Box::pin(filesystem::workspace_paste_target(args)),
         "workspace_file_upload" => Box::pin(filesystem::workspace_file_upload(state, args)),
         "html_preview_read_resource" => Box::pin(filesystem::html_preview_read_resource(args)),
         "get_directory_children" | "explorer_get_children" => {
@@ -696,6 +697,7 @@ pub(crate) const HANDLED_COMMANDS: &[&str] = &[
     "get_config",
     "get_configs",
     "get_current_workspace",
+    "workspace_paste_target",
     "workspace_file_upload",
     "html_preview_read_resource",
     "get_directory_children",

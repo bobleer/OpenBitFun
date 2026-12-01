@@ -890,6 +890,118 @@ test("pasting copies the clipboard's files into the workspace", async () => {
   await app.waitFor("notes one.md");
 });
 
+test("pasting into an SSH workspace reads the desktop clipboard on the controller", async () => {
+  const backend = createBackend({ openedWorkspaces: [
+    { id: "ssh-project", name: "SSH", workspaceKind: "remote", rootPath: "/srv/project", connectionId: "ssh-1" },
+  ], currentWorkspaceId: "ssh-project" });
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    host: { handlers: backend.handlers },
+    modules: { nsh: { "Clipboard.readFiles": () => ["file:///Users/me/notes%20one.md"] } },
+  });
+  await openToolScene(app, "files");
+  await app.waitFor("Explorer");
+  await app.press("file-actions-menu");
+  await app.press("Paste");
+  await app.waitUntil(() => backend.actions().includes("paste_controller_files"));
+  expect(backend.calls.find(call => call.action === "paste_controller_files")?.request).toMatchObject({
+    workspaceId: "ssh-project", targetDirectory: "/srv/project", sourcePaths: ["/Users/me/notes one.md"],
+  });
+  expect(backend.actions()).not.toContain("paste_files");
+});
+
+test("explorer file drops use the directory under the pointer and report acknowledged bytes", async () => {
+  const backend = createBackend();
+  const invoke = backend.handlers["openbitfun.invoke"];
+  let transferId = "";
+  let finish!: () => void;
+  let started!: () => void;
+  const pending = new Promise<void>(resolve => { started = resolve; });
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    host: { handlers: {
+      ...backend.handlers,
+      "openbitfun.invoke": (data: unknown) => {
+        const call = data as { action: string; request?: { transferId: string } };
+        if (call.action === "paste_controller_files" && !transferId) {
+          transferId = call.request!.transferId;
+          return new Promise(resolve => {
+            finish = () => resolve(invoke(data));
+            started();
+          });
+        }
+        return invoke(data);
+      },
+    } },
+  });
+  await openToolScene(app, "files");
+  await app.waitFor("explorer-row-docs");
+  const drop = app.dropFiles("explorer-row-docs", ["file:///Users/me/My%20Folder", "file:///Users/me/image.png"]);
+  await pending;
+  const delivered = app.host.send("openbitfun.event", {
+    event: "explorer_import_progress", payload: { transferId, itemIndex: 1, done: 4096, total: 8192 },
+  });
+  await app.waitUntil(() => app.texts().includes("2/2 · image.png"));
+  expect(app.texts().some(text => text.includes("50% done"))).toBe(true);
+  finish();
+  await Promise.all([delivered, drop]);
+  await app.waitFor("Imported 2 items");
+  await app.waitFor("explorer-row-image.png");
+  expect(app.shows("file-transfers")).toBe(false);
+  await app.dropFiles("explorer-row-image.png", ["file:///Users/me/note.txt"]);
+  await app.waitFor("explorer-row-note.txt");
+  await app.dropFiles("explorer-drop-area", ["file:///Users/me/root.txt"]);
+  await app.waitFor("explorer-row-root.txt");
+  const calls = backend.calls.filter(call => call.action === "paste_controller_files");
+  expect(calls.length).toBe(3);
+  expect(calls[0].request).toMatchObject({
+    sourcePaths: ["/Users/me/My Folder", "/Users/me/image.png"], targetDirectory: "/repo/docs", workspaceId: "workspace-1",
+  });
+  expect(calls[1].request).toMatchObject({ targetDirectory: "/repo/docs" });
+  expect(calls[2].request).toMatchObject({ targetDirectory: "/repo" });
+});
+
+test("explorer downloads stop the displayed transfer through the desktop command", async () => {
+  const backend = createBackend();
+  const invoke = backend.handlers["openbitfun.invoke"];
+  let transferId = "";
+  let finish!: () => void;
+  let started!: () => void;
+  const pending = new Promise<void>(resolve => { started = resolve; });
+  let cancelled: unknown;
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    host: { handlers: {
+      ...backend.handlers,
+      "openbitfun.invoke": (data: unknown) => {
+        const call = data as { action: string; request?: { transferId: string }; raw?: unknown };
+        if (call.action === "save_file_to_downloads") {
+          transferId = call.request!.transferId;
+          return new Promise(resolve => {
+            finish = () => resolve({ ok: false, error: "Transfer cancelled" });
+            started();
+          });
+        }
+        if (call.action === "cancel_transfer") {
+          cancelled = call.raw;
+          finish();
+          return { ok: true };
+        }
+        return invoke(data);
+      },
+    } },
+  });
+  await openToolScene(app, "files");
+  await app.waitFor("explorer-row-README.md");
+  await app.rightClick("explorer-row-README.md");
+  const downloading = app.press("Download");
+  await pending;
+  await app.press("file-download-cancel");
+  await downloading;
+  expect(cancelled).toEqual({ transferId });
+  expect(app.shows("file-transfers")).toBe(false);
+});
+
 test("files scene creates, renames and deletes through the workspace commands", async () => {
   const backend = createBackend();
   const app = await open("./App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });

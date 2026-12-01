@@ -496,6 +496,7 @@ pub const NATIVE_COMMANDS: &[(&str, NativeCommandSupport)] = &[
     ("open_html_file_in_browser", NativeCommandSupport::Adapter),
     ("open_remote_workspace", NativeCommandSupport::Native),
     ("open_workspace", NativeCommandSupport::Native),
+    ("paste_controller_files", NativeCommandSupport::Native),
     ("paste_files", NativeCommandSupport::Native),
     ("plan_external_hook_import_command", NativeCommandSupport::Native),
     ("plan_external_mcp_import_command", NativeCommandSupport::Native),
@@ -767,6 +768,7 @@ pub const NATIVE_COMMANDS: &[(&str, NativeCommandSupport)] = &[
     ("validate_skill_path", NativeCommandSupport::Native),
     ("validate_tool_input", NativeCommandSupport::Native),
     ("workspace_file_upload", NativeCommandSupport::Native),
+    ("workspace_paste_target", NativeCommandSupport::Native),
     ("worktree_bind_session", NativeCommandSupport::Native),
     ("worktree_create", NativeCommandSupport::Native),
     ("worktree_create_branch", NativeCommandSupport::Native),
@@ -1258,6 +1260,7 @@ pub(super) fn dispatch<'a>(
         "open_html_file_in_browser" => super::native_commands::open_html_file_in_browser(host, args),
         "open_remote_workspace" => command_open_remote_workspace(host, args),
         "open_workspace" => command_open_workspace(host, args),
+        "paste_controller_files" => command_paste_controller_files(host, args),
         "paste_files" => command_paste_files(host, args),
         "plan_external_hook_import_command" => command_plan_external_hook_import_command(host, args),
         "plan_external_mcp_import_command" => command_plan_external_mcp_import_command(host, args),
@@ -1529,6 +1532,7 @@ pub(super) fn dispatch<'a>(
         "validate_skill_path" => command_validate_skill_path(host, args),
         "validate_tool_input" => command_validate_tool_input(host, args),
         "workspace_file_upload" => command_workspace_file_upload(host, args),
+        "workspace_paste_target" => command_workspace_paste_target(host, args),
         "worktree_bind_session" => command_worktree_bind_session(host, args),
         "worktree_create" => command_worktree_create(host, args),
         "worktree_create_branch" => command_worktree_create_branch(host, args),
@@ -6354,6 +6358,17 @@ fn command_open_workspace(host: &Arc<NativeHost>, args: Value) -> DispatchFuture
 }
 
 #[inline(never)]
+fn command_paste_controller_files(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::paste_controller_files(
+            HostHandle::new(Arc::clone(host)),
+            arg(&args, "request", "paste_controller_files")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
 fn command_paste_files(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
     Box::pin(async move {
         let result = crate::paste_files(
@@ -9239,6 +9254,16 @@ fn command_workspace_file_upload(host: &Arc<NativeHost>, args: Value) -> Dispatc
     Box::pin(async move {
         let result = crate::workspace_file_upload(
             arg(&args, "request", "workspace_file_upload")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
+fn command_workspace_paste_target(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::workspace_paste_target(
+            arg(&args, "request", "workspace_paste_target")?,
         ).await;
         CommandResponse(result).finish()
     })

@@ -17,6 +17,7 @@ import {
   listenEvent,
   type EventMeta,
 } from "../src/bridge";
+import { pasteWorkspaceFiles } from "../src/api";
 import { fleetNavigator, refreshFleetNavigator, resetFleetStore } from "../src/fleetStore";
 import { loadModels as loadSettingsModels, modelDraft, openModelEditor, saveProviderModels, closeModelForm } from "../src/modelSettingsStore";
 import { loadCompanionSettings, setCompanionEnabled } from "../src/companionStore";
@@ -92,12 +93,36 @@ function lastCall(connection: FakeConnection, command: string) {
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 30));
 
+test("clipboard paths only reach the captured native controller while the destination addresses its peer", async () => {
+  const native = { ...fakeConnection(ENTRY), kind: "native" as const };
+  installBackendConnection(native);
+  await pasteWorkspaceFiles(native, "ws-1", ["/controller/notes"], "/home/b/repo", {
+    transfer: true, targetDeviceId: "dev-b",
+  });
+  expect(native.calls.find(call => call.command === "paste_controller_files")?.args).toEqual({
+    request: { workspaceId: "ws-1", sourcePaths: ["/controller/notes"], targetDirectory: "/home/b/repo", targetDeviceId: "dev-b" },
+  });
+  expect(native.calls.some(call => call.command === "fleet_call")).toBe(false);
+  const replacement = fakeConnection(ENTRY);
+  installBackendConnection(replacement);
+  let refused = false;
+  try {
+    await pasteWorkspaceFiles(native, "ws-1", ["/controller/notes"], "/repo", { transfer: false });
+  } catch { refused = true; }
+  expect(refused).toBe(true);
+  expect(replacement.calls.some(call => JSON.stringify(call).includes("/controller/notes"))).toBe(false);
+});
+
 test("routing table: owner ids are read at the registry path; fleet verbs and controller-local commands stay plain", () => {
   expect(isFleetPlainCommand("fleet_navigator")).toBe(true);
   expect(isFleetPlainCommand("fleet_call")).toBe(true);
   expect(isFleetPlainCommand("account_status")).toBe(true);
   expect(isFleetPlainCommand("reveal_session_storage_directory")).toBe(true);
   expect(isFleetPlainCommand("mesh_status")).toBe(true);
+  expect(isFleetPlainCommand("paste_controller_files")).toBe(true);
+  expect(fleetOwnerKeyOf("workspace_paste_target", { request: { workspaceId: "ws-b" } })).toEqual({
+    entity: "workspace", id: "ws-b",
+  });
   expect(isFleetPlainCommand("get_session_transcript_view")).toBe(false);
   expect(fleetOwnerKeyOf("get_session_transcript_view", { request: { session_id: "s-1" } })).toEqual({
     entity: "session",

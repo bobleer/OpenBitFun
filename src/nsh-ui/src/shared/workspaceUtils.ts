@@ -167,6 +167,9 @@ export function fileUrlToPath(url: string): string {
   let rest = url.replace(/^file:\/\//i, "");
   if (/^localhost\//i.test(rest)) {
     rest = rest.slice("localhost".length);
+  } else if (rest && !rest.startsWith("/") && !isWindowsPath(rest)) {
+    // A file URL with an authority names a Windows network share.
+    rest = `//${rest}`;
   }
   let decoded = rest;
   try {
