@@ -157,9 +157,10 @@ process.
   the shared tokens and keeps the editor mounted as the actions move between
   the single-line and expanded layouts. New sessions, drafts with attachments,
   and drafts that wrap open expanded. Touch layouts keep the larger hit targets.
-- The canvas reserves the top-bar row when the desktop shell reports trailing
-  native window controls. Scene toolbars then start below the system caption,
-  including when the sidebar is docked.
+- On Windows, a full-width NSH title bar uses the active canvas palette and
+  reserves space for the native caption buttons. Navigation, session splits
+  and inspector sheets share the workspace below it. When the sidebar is
+  collapsed, its navigation buttons move into the title bar.
 - Transcript tools use the shared `ToolCardFrame` for ambient rows and
   prominent cards, with the same geometry and semantic colors as the design
   system. Prominent actions and approval states remain visible between folded
