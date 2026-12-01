@@ -222,6 +222,48 @@ mod tests {
             "Desktop session creation must refresh the local fleet index immediately so the sidebar reflects new sessions without waiting for coalesce timers"
         );
 
+        let session_api = include_str!("../api/session_api.rs");
+        for (mutation, end) in [
+            (
+                "pub async fn save_session_metadata",
+                "pub async fn export_session_transcript",
+            ),
+            (
+                "pub async fn delete_persisted_session",
+                "pub async fn touch_session_activity",
+            ),
+            ("pub async fn fork_session", "pub async fn copy_session"),
+            ("pub async fn copy_session", "pub async fn archive_session"),
+            (
+                "pub async fn archive_session",
+                "pub async fn unarchive_session",
+            ),
+            (
+                "pub async fn unarchive_session",
+                "pub async fn archive_all_sessions",
+            ),
+            (
+                "pub async fn archive_all_sessions",
+                "pub async fn list_archived_sessions",
+            ),
+            (
+                "pub async fn delete_all_archived_sessions",
+                "mod catalog_request_tests",
+            ),
+        ] {
+            let body = session_api
+                .split_once(mutation)
+                .unwrap_or_else(|| panic!("missing Desktop session mutation: {mutation}"))
+                .1
+                .split_once(end)
+                .unwrap_or_else(|| panic!("missing Desktop session mutation boundary: {end}"))
+                .0;
+            assert!(
+                body.contains("crate::fleet::refresh_local_now().await"),
+                "Desktop session mutation {mutation} must refresh the local fleet index immediately so the sidebar updates without waiting for coalesce timers"
+            );
+        }
+
         let view = application
             .split_once("pub(crate) async fn restore_session_view")
             .expect("view restore")

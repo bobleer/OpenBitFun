@@ -416,6 +416,7 @@ pub(crate) async fn remove_recent_workspace(
         .remove_workspace_from_recent(&workspace_id)
         .await
         .map_err(|error| format!("Failed to remove workspace from recent: {error}"))?;
+    crate::fleet_host::refresh_local_now().await;
     Ok(Value::Null)
 }
 
@@ -587,6 +588,9 @@ pub(crate) async fn cleanup_invalid_workspaces(state: &PeerHostState) -> Result<
         .cleanup_invalid_workspaces()
         .await
         .map_err(|e| format!("Failed to cleanup invalid workspaces: {e}"))?;
+    if removed > 0 {
+        crate::fleet_host::refresh_local_now().await;
+    }
     Ok(json!(removed))
 }
 
