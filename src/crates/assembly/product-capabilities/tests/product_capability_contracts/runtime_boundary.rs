@@ -49,6 +49,7 @@ fn code_agent_tools_are_selected_from_atomic_provider_groups() {
         .collect::<Vec<_>>();
     for explore_tool in [
         "AgentSpawn",
+        "AgentFork",
         "AgentSendInput",
         "AgentControl",
         "AgentList",

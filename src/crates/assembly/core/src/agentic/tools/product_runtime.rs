@@ -300,7 +300,6 @@ mod baseline_tests {
         for required in [
             "LS",
             "Read",
-            "Task",
             "AgentSpawn",
             "AgentFork",
             "ListWorkspaces",

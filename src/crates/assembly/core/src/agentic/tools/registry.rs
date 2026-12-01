@@ -594,6 +594,7 @@ mod tests {
             "ExecControl",
             "ListModels",
             "AgentSpawn",
+            "AgentFork",
             "AgentSendInput",
             "AgentControl",
             "AgentList",

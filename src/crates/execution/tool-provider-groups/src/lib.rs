@@ -117,9 +117,9 @@ pub fn tool_feature_group(tool_name: &str) -> Option<ToolPackFeatureGroup> {
         }
         "PageManage" => Some(ToolPackFeatureGroup::Pages),
         "FrontendWorkbench" => Some(ToolPackFeatureGroup::Creation),
-        "AgentSpawn" | "AgentSendInput" | "AgentControl" | "AgentList" | "AgentWait"
-        | "LaunchReviewAgent" | "FindSkill" | "Skill" | "AskUserQuestion" | "get_goal"
-        | "create_goal" | "update_goal" | "submit_code_review" | "GetToolSpec"
+        "AgentSpawn" | "AgentFork" | "AgentSendInput" | "AgentControl" | "AgentList"
+        | "AgentWait" | "LaunchReviewAgent" | "FindSkill" | "Skill" | "AskUserQuestion"
+        | "get_goal" | "create_goal" | "update_goal" | "submit_code_review" | "GetToolSpec"
         | "CallDeferredTool" | "ListWorkspaces" | "SessionControl" | "SessionMessage"
         | "SessionHistory" | "Cron" | "PortForward" | "DesktopCard" | "NativeUI"
         | "OpenBitFunControl" => Some(ToolPackFeatureGroup::AgentControl),
@@ -203,6 +203,7 @@ const PRODUCT_TOOL_PROVIDER_GROUP_PLAN: &[ToolProviderGroupPlan] = &[
         feature_groups: CORE_AGENT_FEATURE_GROUPS,
         tool_names: &[
             "AgentSpawn",
+            "AgentFork",
             "AgentSendInput",
             "AgentControl",
             "AgentList",
@@ -561,6 +562,7 @@ mod tests {
                 "ExecControl",
                 "ListModels",
                 "AgentSpawn",
+                "AgentFork",
                 "AgentSendInput",
                 "AgentControl",
                 "AgentList",
