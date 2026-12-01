@@ -272,6 +272,7 @@ import {
   StatusDot,
   TooltipBubble,
   focusRingStyle,
+  type ControlSurface,
 } from "./src/ui/primitives";
 import {
   AccountAuthModal,
@@ -2397,12 +2398,13 @@ const sheetAuxMaxWidth = computed(() => {
 /** Effective overlay sheet width backed by `auxPaneWidth()` and clamped to the viewport. */
 const sheetAuxWidth = computed(() => Math.max(AUX_MIN_WIDTH, Math.min(sheetAuxMaxWidth(), auxPaneWidth())));
 
-function CollapsedNavActions() {
+function CollapsedNavActions(props: { surface?: ControlSurface }) {
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space.hair, flexShrink: 0 }}>
       <IconButton
         icon="panel-left"
         size="sm"
+        surface={props.surface}
         accessibilityLabel="toggle-drawer"
         tooltip={<TooltipBubble text={tr("nav.toggleSidebar")} shortcut={shortcutLabelFor("panel.toggleLeft")} />}
         onPress={toggleDrawer}
@@ -2410,6 +2412,7 @@ function CollapsedNavActions() {
       <IconButton
         icon="arrow-left"
         size="sm"
+        surface={props.surface}
         disabled={!canGoBack()}
         accessibilityLabel="topbar-nav-back"
         tooltip={tr("common.back")}
@@ -2418,6 +2421,7 @@ function CollapsedNavActions() {
       <IconButton
         icon="arrow-right"
         size="sm"
+        surface={props.surface}
         disabled={!canGoForward()}
         accessibilityLabel="topbar-nav-forward"
         tooltip={tr("common.forward")}
@@ -2433,16 +2437,16 @@ function WindowsTitleBar() {
       testID="windows-title-bar"
       style={{
         height: layout.topBarHeight,
-        backgroundColor: palette().canvas,
+        backgroundColor: palette().chromeBg,
         borderBottomWidth: 1,
-        borderColor: palette().borderSubtle,
+        borderColor: palette().chromeBorder,
       }}
     >
       <View style={{ flexDirection: "row", alignItems: "center", paddingLeft: space.md, gap: space.sm }}>
         <If when={!compactShell() && !drawerOpen()}>
-          <CollapsedNavActions />
+          <CollapsedNavActions surface="chrome" />
         </If>
-        <Text style={textStyle("label", { color: palette().textSecondary })}>{tr("product.name")}</Text>
+        <Text style={textStyle("label", { color: palette().chromeTextMuted })}>{tr("product.name")}</Text>
       </View>
     </TitleBar>
   );
@@ -3158,6 +3162,7 @@ function StudioApp() {
             }}
           >
             <View
+              testID="docked-sidebar"
               style={{
                 width: dockedNavWidth(),
                 flexShrink: 1,

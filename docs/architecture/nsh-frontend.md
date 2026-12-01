@@ -157,7 +157,7 @@ process.
   the shared tokens and keeps the editor mounted as the actions move between
   the single-line and expanded layouts. New sessions, drafts with attachments,
   and drafts that wrap open expanded. Touch layouts keep the larger hit targets.
-- On Windows, a full-width NSH title bar uses the active canvas palette and
+- On Windows, a full-width NSH title bar shares the navigation sidebar's palette and
   reserves space for the native caption buttons. Navigation, session splits
   and inspector sheets share the workspace below it. When the sidebar is
   collapsed, its navigation buttons move into the title bar.
