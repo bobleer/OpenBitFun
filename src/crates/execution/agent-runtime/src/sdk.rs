@@ -715,6 +715,10 @@ impl AgentRuntime {
         self.inner.steer_dialog_turn(request).await
     }
 
+    pub fn supports_native_tool_batch_recovery(&self) -> bool {
+        self.inner.supports_native_tool_batch_recovery()
+    }
+
     pub async fn native_tool_recovery(
         &self,
         session_id: &str,

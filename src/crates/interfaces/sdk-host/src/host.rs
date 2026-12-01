@@ -472,6 +472,27 @@ impl SdkHostConnection {
                     self.handle_query_start(request, Some(params)).await;
                 }
             }
+            crate::protocol::METHOD_RECOVERY_CAPABILITIES => {
+                if self
+                    .parse_params::<crate::protocol::RecoveryCapabilitiesParams>(
+                        &request,
+                        ErrorStage::Protocol,
+                    )
+                    .await
+                    .is_some()
+                {
+                    self.send_success(
+                        request.id,
+                        crate::protocol::RecoveryCapabilities {
+                            native_tool_batch_recovery: self
+                                .inner
+                                .runtime
+                                .supports_native_tool_batch_recovery(),
+                        },
+                    )
+                    .await;
+                }
+            }
             crate::protocol::METHOD_TOOL_RECOVERY => {
                 if let Some(params) = self
                     .parse_params::<crate::protocol::NativeToolStateParams>(

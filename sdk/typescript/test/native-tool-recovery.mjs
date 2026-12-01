@@ -119,6 +119,7 @@ async function exercise(cut) {
   });
   async function check() {
     client = await start();
+    assert.equal(await client.supportsNativeToolBatchRecovery(), true);
     const original = await client.sessions.create({ sessionName: "native recovery" });
     const query = await original.startTurn({ prompt: "Exercise the recovery fixture" });
     const consume = async (query, interrupt) => {

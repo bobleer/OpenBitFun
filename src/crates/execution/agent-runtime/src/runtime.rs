@@ -1718,6 +1718,12 @@ impl AgentRuntime {
         Ok(outcome)
     }
 
+    pub fn supports_native_tool_batch_recovery(&self) -> bool {
+        self.dialog_turn
+            .as_ref()
+            .is_some_and(|port| port.supports_native_tool_batch_recovery())
+    }
+
     pub async fn native_tool_recovery(
         &self,
         session_id: &str,

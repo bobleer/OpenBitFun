@@ -2023,6 +2023,11 @@ pub trait AgentDialogTurnPort: Send + Sync {
         ))
     }
 
+    /// Ordered, journaled Read/ExecCommand batches in durable local text turns.
+    fn supports_native_tool_batch_recovery(&self) -> bool {
+        false
+    }
+
     async fn native_tool_recovery(
         &self,
         _session_id: &str,
