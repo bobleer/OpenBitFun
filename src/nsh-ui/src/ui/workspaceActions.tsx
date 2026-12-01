@@ -22,7 +22,6 @@ import {
   connectionStatuses,
   disconnectSsh,
   openPortForwardModal,
-  openRemoteFileBrowser,
   openSshConnectionModal,
   remoteWorkspaceAliasOf,
 } from "../sshRemoteStore";
@@ -32,6 +31,7 @@ import {
   deviceContext,
   loadWorkspaces,
   navigateScene,
+  openInAuxPane,
   renameWorkspace,
   selectWorkspace,
   workspaces,
@@ -256,6 +256,18 @@ export function workspaceMenuItems(
       },
     },
     {
+      // The explorer in the side pane, beside whatever scene is showing; it
+      // follows the selected workspace (local, SSH or another device's).
+      id: `workspace-browse-files-${key}`,
+      label: tr("shell.ws.browseFiles"),
+      icon: "folder",
+      accessibilityLabel: `workspace-menu-browse-files-${key}`,
+      onSelect: () => {
+        focus(target);
+        openInAuxPane("files");
+      },
+    },
+    {
       id: `workspace-rename-${key}`,
       label: tr("common.renameEllipsis"),
       icon: "edit",
@@ -306,18 +318,10 @@ export function workspaceMenuItems(
     const connected = connectionStatuses()[connectionId] === "connected";
     items.push(
       {
-        id: `workspace-remote-browse-${key}`,
-        label: tr("nav.browseRemoteFiles"),
-        icon: "folder",
-        separator: true,
-        accessibilityLabel: `workspace-menu-remote-browse-${key}`,
-        onSelect: () =>
-          void openRemoteFileBrowser(connectionId, target.rootPath, { connectionName: alias, sshHost: host }),
-      },
-      {
         id: `workspace-port-forward-${key}`,
         label: tr("nav.portForwardingEllipsis"),
         icon: "network",
+        separator: true,
         accessibilityLabel: `workspace-menu-port-forward-${key}`,
         onSelect: () => void openPortForwardModal(connectionId, alias),
       },
