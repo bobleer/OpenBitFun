@@ -246,4 +246,10 @@ test('mobile NSH commands use the active Rust toolchain', async () => {
   assert.deepEqual(mobilePackageCommand(['android'], { RUSTUP_TOOLCHAIN: 'stable' }).env, {
     RUSTUP_TOOLCHAIN: 'stable',
   });
+  const harmony = mobilePackageCommand(['harmonyos'], {});
+  assert.deepEqual(
+    harmony.args.slice(0, 4),
+    ['package', path.join(root, 'src', 'apps', 'mobile-nsh'), '--target', 'harmonyos'],
+  );
+  assert.equal(harmony.out, path.join(root, 'target', 'mobile-nsh', 'harmonyos'));
 });

@@ -2,13 +2,15 @@
 // Builds the NSH phone app (`src/apps/mobile-nsh`): the shared UI with the
 // `openbitfun/mobile` native module (Link controller, device key, OBP client).
 //
-// Usage: node scripts/package-mobile-nsh.mjs <ios-simulator|ios|android> [--run] [nsh package flags...]
+// Usage: node scripts/package-mobile-nsh.mjs <ios-simulator|ios|android|harmonyos> [--run] [nsh package flags...]
 //   ios-simulator  an ad hoc signed `.app` for the simulator (`--run` installs and launches it)
 //   ios            a signed `.ipa` (`--sign "Apple Distribution: ..." --profile x.mobileprovision`),
 //                  or an unsigned `.app` without `--sign`
 //   android        an `.apk` (`--keystore`, `--key-alias` for release; the debug key otherwise);
 //                  needs the Android SDK (platform 35), the NDK (ANDROID_NDK_HOME), a JDK and
 //                  the Rust targets of its ABIs (default arm64-v8a and armeabi-v7a; `--abi`)
+//   harmonyos      a signed `.hap`; needs the OpenHarmony NDK, DevEco Studio's hvigorw/ohpm/hdc,
+//                  a JDK and the aarch64-unknown-linux-ohos Rust target
 // Output: target/mobile-nsh/<target>/, or `-o <dir>`. NSH needs Rust 1.97 or newer.
 import { spawnSync } from 'node:child_process';
 import { syncVendorAssets } from './sync-nsh-vendor-assets.mjs';
@@ -17,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const APP_DIR = path.join(ROOT, 'src', 'apps', 'mobile-nsh');
-export const MOBILE_TARGETS = ['ios-simulator', 'ios', 'android'];
+export const MOBILE_TARGETS = ['ios-simulator', 'ios', 'android', 'harmonyos'];
 
 export function mobilePackageCommand(args, env = process.env) {
   const [target, ...rest] = args;

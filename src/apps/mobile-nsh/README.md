@@ -1,12 +1,12 @@
 # OpenBitFun phone app (NSH)
 
-The OpenBitFun app for iOS and Android: the same NSH UI as the desktop
+The OpenBitFun app for iOS, Android and HarmonyOS: the same NSH UI as the desktop
 (`src/nsh-ui`, responsive compact layout), used as a **controller** of the
 account's devices. The phone has no backend of its own and never serves OBP;
 the user signs in with the email verification code, sees the account's
 devices, taps one and drives it with the full UI.
 
-The legacy Kotlin and HarmonyOS apps stay in
+The legacy Kotlin app and the legacy HarmonyOS app stay in
 [OpenBitFun-Mobile](https://github.com/openBitFun/OpenBitFun-Mobile) (relay
 pairing, older hosts).
 
@@ -14,7 +14,7 @@ pairing, older hosts).
 
 | Path | What |
 |---|---|
-| `nsh.json` | App id `com.openbitfun.mobile`, version, icon, capabilities, the native crate |
+| `nsh.json` | App id `com.openbitfun.mobile`, version, icon, capabilities, the native crate and the pinned HarmonyOS platform module |
 | `App.tsx` | Installs the native controller port, then mounts `src/nsh-ui/App.tsx` |
 | `src/nativeController.ts` | `ControllerPort` (`src/nsh-ui/src/controller/controllerPort.ts`) over the native module |
 | `native/` | `openbitfun/mobile` (crate `openbitfun-mobile-native`, its own Cargo workspace like `desktop-nsh/native`) |
@@ -89,12 +89,14 @@ NSH requires Rust 1.97 or newer. Add the targets to the toolchain you use to bui
 ```bash
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 rustup target add aarch64-linux-android armv7-linux-androideabi
+rustup target add aarch64-unknown-linux-ohos
 pnpm run mobile-nsh:check                 # TS (with the shared UI) and the native crate
 pnpm run mobile-nsh:test                  # native unit tests (handshake, sign-in parsing, device rows, keystore)
 pnpm run mobile-nsh:package:ios-sim -- --run
 pnpm run mobile-nsh:package:ios -- --sign "Apple Distribution: ..." --profile App.mobileprovision
 pnpm run mobile-nsh:package:android       # needs the Android SDK (platform 35), the NDK and a JDK
 pnpm run mobile-nsh:package:android -- --abi arm64-v8a -o /tmp/apk   # one ABI, another output directory
+pnpm run mobile-nsh:package:harmonyos     # needs DevEco Studio, its signing config, the OHOS NDK and a JDK
 ```
 
 Output goes to `target/mobile-nsh/<target>/` (or `-o <dir>`). Android needs
@@ -110,6 +112,38 @@ runtime only, packaging stops at the asset catalog.
 On Android, where an app gets no environment, `adb shell setprop
 debug.openbitfun.mesh_disable_p2p 1` turns P2P off (relay only, like
 `OPENBITFUN_MESH_DISABLE_P2P=1`) from the next start.
+
+### HarmonyOS
+
+HarmonyOS packaging uses the community
+[`nsh-platform-harmonyos`](https://github.com/huacnlee/nsh-platform-harmonyos) module,
+which is pinned to `v0.7.0` in `nsh.json` and `nsh.lock`. Install the Rust target
+and DevEco Studio's command-line tools before building:
+
+```sh
+rustup target add aarch64-unknown-linux-ohos
+export DEVECO_STUDIO_HOME=/Applications/DevEco-Studio.app
+export DEVECO_SDK_HOME="$DEVECO_STUDIO_HOME/Contents/sdk"
+export JAVA_HOME="$DEVECO_STUDIO_HOME/Contents/jbr/Contents/Home"
+export PATH="$DEVECO_STUDIO_HOME/Contents/tools/hvigor/bin:$DEVECO_STUDIO_HOME/Contents/tools/ohpm/bin:$DEVECO_SDK_HOME/default/openharmony/toolchains:$PATH"
+pnpm run mobile-nsh:package:harmonyos -- --no-hap
+```
+
+The first command writes a DevEco Stage-model project under the selected output
+directory. Open that project in DevEco Studio once and configure a debug signing
+profile for the bundle id. Then build the signed HAP with:
+
+```sh
+pnpm run mobile-nsh:package:harmonyos
+```
+
+The default output is `target/mobile-nsh/harmonyos/`; pass `-o <dir>` to keep
+generated projects outside the checkout. A connected phone is installed and
+launched with the HarmonyOS `hdc` tools after the HAP is signed.
+
+The target is a HarmonyOS phone controller, not a local OpenBitFun runtime. The
+same email sign-in, Link controller and OBP device connection flow is used as on
+the Android and iOS builds.
 
 Development hosts may point elsewhere with `OPENBITFUN_ACCOUNT_API_URL`,
 `OPENBITFUN_DIRECTORY_URL` and `OPENBITFUN_MESH_API_URL` (simulator:

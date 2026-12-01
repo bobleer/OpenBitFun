@@ -92,6 +92,7 @@
     "mobile-nsh:package:ios-sim": "node scripts/package-mobile-nsh.mjs ios-simulator",
     "mobile-nsh:package:ios": "node scripts/package-mobile-nsh.mjs ios",
     "mobile-nsh:package:android": "node scripts/package-mobile-nsh.mjs android",
+    "mobile-nsh:package:harmonyos": "node scripts/package-mobile-nsh.mjs harmonyos",
     "desktop:build": "node scripts/desktop-nsh-package.mjs",
     "desktop:build:fast": "pnpm run desktop-nsh:build",
     "desktop:build:release-fast": "node scripts/desktop-nsh-package.mjs --profile release-fast",

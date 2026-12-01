@@ -197,6 +197,12 @@ without changing the mobile tag or release layout. Mobile Android versions are
 checked as a group across the Android, iOS, and HarmonyOS version files, but they
 do not need to equal the Desktop version.
 
+The HarmonyOS target currently has a developer build path only. After installing
+the pinned platform module and configuring a local DevEco signing profile, use
+`pnpm run mobile-nsh:package:harmonyos` to generate the HAP. AppGallery
+publication and release signing are separate work and are not part of this
+source-build integration.
+
 GitHub exposes one repository-wide `Latest` release. Desktop release notes also
 include the Android version and a link to the corresponding Mobile prerelease,
 while the Desktop release itself contains no Android APK assets.
