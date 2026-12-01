@@ -481,7 +481,7 @@ import {
 } from "../settingsStore";
 import { findConfiguredTerminalShell, loadTerminalPreferences, loadTerminalShells, terminalPreferences, terminalShells } from "../terminalStore";
 import {
-  cleanSnapshotStorage, inspectSnapshotStorage, setConfig,
+  cleanSnapshotStorage, inspectSnapshotStorage, setConfig, unarchiveSession,
   type SessionSummary, type SnapshotPeriod, type SnapshotStorageOverview,
 } from "../api";
 import {
@@ -8547,17 +8547,13 @@ async function loadArchivedSessions(): Promise<void> {
 async function restoreArchivedSession(row: SessionSummary): Promise<void> {
   const workspace = activeWorkspace();
   if (!workspace || archivedRestoring() === row.sessionId) return;
+  const route = archivedTargetOptions();
   archivedRestoring.set(row.sessionId);
   try {
-    await invokeCommand<unknown>(
-      "unarchive_session",
-      {
-        sessionId: row.sessionId,
-        workspaceId: row.workspaceId || workspace.id,
-      },
-      archivedTargetOptions(),
-    );
-    archivedSessionsFromHost.update(list => list.filter(item => item.sessionId !== row.sessionId));
+    await unarchiveSession(row.sessionId, row.workspaceId || workspace.id, route);
+    if (activeWorkspace()?.id === workspace.id && archivedTargetOptions()?.target === route?.target) {
+      archivedSessionsFromHost.update(list => list.filter(item => item.sessionId !== row.sessionId));
+    }
     if (fleetActive()) {
       void refreshFleetNavigator();
     } else {
