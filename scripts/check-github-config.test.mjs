@@ -518,35 +518,13 @@ test('keeps Rust CI independent, restore-only on PRs, and target-focused', () =>
     'Rust cache cleanup must not own native libraries stored under target',
   );
 
-  const restoreSherpaCache = rustJob.steps.find(
-    (step) => step.name === 'Restore Sherpa native libraries',
-  );
-  const repairSherpaState = rustJob.steps.find(
-    (step) => step.name === 'Repair missing Sherpa native state',
-  );
   const checkCompilation = rustJob.steps.find(
     (step) => step.name === 'Check compilation',
   );
   const createWorkspaceResources = rustJob.steps.find(
     (step) => step.name === 'Create workspace resource placeholders',
   );
-  const saveSherpaCache = rustJob.steps.find(
-    (step) => step.name === 'Save Sherpa native libraries',
-  );
-  const sherpaCacheKey =
-    'sherpa-onnx-v2-${{ github.base_ref || github.ref_name }}-${{ runner.os }}-${{ runner.arch }}-1.13.4-static';
 
-  assert.equal(restoreSherpaCache?.uses, 'actions/cache/restore@v5');
-  assert.equal(restoreSherpaCache?.with?.path, 'target/sherpa-onnx-prebuilt');
-  assert.equal(restoreSherpaCache?.with?.key, sherpaCacheKey);
-  assert.match(
-    repairSherpaState?.run ?? '',
-    /rm -rf target\/sherpa-onnx-prebuilt/,
-  );
-  assert.match(repairSherpaState?.run ?? '', /cargo clean -p sherpa-onnx-sys/);
-  assert.equal(saveSherpaCache?.uses, 'actions/cache/save@v5');
-  assert.equal(saveSherpaCache?.with?.path, 'target/sherpa-onnx-prebuilt');
-  assert.equal(saveSherpaCache?.with?.key, sherpaCacheKey);
   assert.match(
     createWorkspaceResources?.run ?? '',
     /src\/apps\/extension-host\/dist\/extension-host\.js/,
@@ -556,20 +534,6 @@ test('keeps Rust CI independent, restore-only on PRs, and target-focused', () =>
     rustJob.steps.indexOf(createWorkspaceResources) <
       rustJob.steps.indexOf(checkCompilation),
     'workspace resource placeholders must exist before cargo check',
-  );
-  assert.equal(
-    saveSherpaCache?.if,
-    "github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/1.0.0-explore') && steps.sherpa-native-cache.outputs.cache-hit != 'true'",
-  );
-  assert.ok(
-    rustJob.steps.indexOf(restoreSherpaCache) <
-      rustJob.steps.indexOf(checkCompilation),
-    'Sherpa native libraries must be restored before cargo check',
-  );
-  assert.ok(
-    rustJob.steps.indexOf(checkCompilation) <
-      rustJob.steps.indexOf(saveSherpaCache),
-    'Sherpa native libraries must be saved before rust-cache post cleanup',
   );
 
   const commandByStep = new Map(

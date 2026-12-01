@@ -709,6 +709,13 @@ pub fn session_summary(
         needs_attention: status == FleetSessionStatus::Waiting,
         last_activity_ms: metadata.last_active_at,
         origin: session_origin(metadata),
+        imported_source: metadata.custom_metadata.as_ref().and_then(|custom| {
+            custom
+                .get("importedFrom")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+        }),
     }
 }
 

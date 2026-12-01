@@ -27,9 +27,8 @@ says otherwise. After switching from an older Node.js version, rerun
 #### Build Prerequisites Check
 
 When `cargo check --workspace`, `cargo check -p openbitfun-desktop`, or pnpm build
-commands fail with confusing errors (e.g., "resource path doesn't exist" or
-sherpa-onnx download failures), run the preflight check to identify missing
-prerequisites and get actionable fix commands:
+commands fail with confusing resource errors, run the preflight check to identify
+missing prerequisites and get actionable fix commands:
 
 ```bash
 pnpm run check:build-prereqs           # check only
@@ -41,10 +40,6 @@ The check detects:
 - Missing `node_modules` or broken pnpm virtual store entries (fix: `pnpm install`)
 - Missing `src/apps/extension-host/dist` Bun Host entry (fix: `pnpm run plugin-host:prepare`)
 - Missing or mismatched pinned NSH CLI (`v0.7.2`, fix: `pnpm run nsh:install`)
-- Missing sherpa-onnx prebuilt libs (the sherpa-onnx-sys build script
-  downloads from GitHub at build time; if the download fails on poor
-  connectivity, set `SHERPA_ONNX_LIB_DIR` to the prebuilt lib directory
-  under `target/sherpa-onnx-prebuilt/` to use the local copy)
 
 ### Install dependencies
 

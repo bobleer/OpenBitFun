@@ -4301,6 +4301,7 @@ export const enUSMessages = {
   "job.unconfirmed": "Couldn't confirm. Try again.",
   "session.origin": "Started by Super Agent in “{{title}}”",
   "session.originPlain": "Started by Super Agent",
+  "session.importedSource": "Imported from {{source}}",
   "session.askAgent": "Ask Super Agent about this session",
   "session.rename": "Rename…",
   "session.archive": "Archive",

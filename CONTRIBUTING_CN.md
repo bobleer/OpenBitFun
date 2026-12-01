@@ -26,8 +26,7 @@ GitHub Actions 升级使用的是兼容 Node.js 24 的 action runtime，但项�
 #### 构建前置检查
 
 当 `cargo check --workspace`、`cargo check -p openbitfun-desktop` 或 pnpm 构建
-命令报出难以理解的错误（如 "resource path doesn't exist" 或 sherpa-onnx
-下载失败）时，运行前置检查以识别缺失的依赖并获取可操作的修复命令：
+命令报出难以理解的资源错误时，运行前置检查以识别缺失的依赖并获取可操作的修复命令：
 
 ```bash
 pnpm run check:build-prereqs           # 仅检查
@@ -39,10 +38,6 @@ pnpm run check:build-prereqs -- --fix  # 尝试自动修复缺失的前置依赖
 - 缺少 `node_modules` 或 pnpm virtual store 损坏（修复：`pnpm install`）
 - 缺少 `src/apps/extension-host/dist` Bun 宿主入口（修复：`pnpm run plugin-host:prepare`）
 - 缺少或版本不匹配的锁定版 NSH CLI（`v0.7.2`，修复：`pnpm run nsh:install`）
-- 缺少 sherpa-onnx 预编译库（sherpa-onnx-sys 构建脚本会在构建时从
-  GitHub 下载；若网络连通性差导致下载失败，设置
-  `SHERPA_ONNX_LIB_DIR` 指向 `target/sherpa-onnx-prebuilt/` 下的预编译
-  lib 目录以使用本地副本）
 
 ### 安装依赖
 

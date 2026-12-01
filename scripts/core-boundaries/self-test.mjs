@@ -1951,17 +1951,6 @@ export function runManifestParserSelfTest({
   if (!opencodeManifestRule) {
     throw new Error('OpenCode adapter must have a forbidden manifest dependency rule');
   }
-  const speechEngineManifestRule = forbiddenManifestDependencyRules.find((rule) =>
-    rule.dependencyNames?.includes('sherpa-onnx'),
-  );
-  if (!speechEngineManifestRule) {
-    throw new Error('speech engine must have a forbidden manifest dependency rule');
-  }
-  if (!speechEngineManifestRule.allowManifestPaths?.includes(
-    'src/crates/services/services-integrations/Cargo.toml',
-  )) {
-    throw new Error('speech engine manifest guard must allow only its integration service owner');
-  }
   const rmcpManifestRule = forbiddenManifestDependencyRules.find((rule) =>
     rule.dependencyNames?.includes('rmcp'),
   );

@@ -62,6 +62,7 @@ import {
   getWorkspaceNavigator,
   getSessionTranscriptView,
   listSessions,
+  loadPersistedSessionMetadata,
   normalizeSessionSummary,
   openWorkspace,
   openWorkspaceById,
@@ -1893,6 +1894,38 @@ export async function sendTurn(
   const origin = activeSessionKey();
   const device = activeSessionDevice();
   const route = fleetActive() && device ? { target: device } : undefined;
+  let sessionRow = sessionSummaryOnDevice(sessionId, device);
+  // Fleet navigator rows intentionally carry only display facts. A local
+  // imported row therefore needs one owner metadata read to recover the
+  // follow/native-branch distinction before submission.
+  if (sessionId && sessionRow?.importedSource && !sessionRow.customMetadata
+    && (!fleetActive() || device === entryDeviceId())) {
+    const ownerWorkspaceId = sessionRow.workspaceId || activeWorkspaceId();
+    if (ownerWorkspaceId) {
+      try {
+        const metadata = await loadPersistedSessionMetadata(sessionId, ownerWorkspaceId);
+        if (metadata?.customMetadata) {
+          const merged = normalizeSessionSummary({ ...sessionRow, ...metadata, sessionId });
+          sessions.update(current => current.map(row =>
+            row.sessionId === sessionId && (row.deviceId ?? deviceContext()) === device
+              ? merged : row));
+          sessionRow = merged;
+        }
+      } catch {
+        // Let the owner return its normal validation error if metadata is unavailable.
+      }
+    }
+  }
+  // External history is a read-only view. On the local owner, match the Web UI
+  // behavior: fork the viewed last turn before the first message and continue
+  // on the native branch. Remote/peer views remain read-only and are rejected
+  // by the owning host with its explicit validation error.
+  if (sessionId && followsExternalSource(sessionRow)
+    && (!fleetActive() || device === entryDeviceId())) {
+    const branchId = await forkExternalSourceForSend(sessionId, device);
+    if (!branchId) return null;
+    return sendTurn(text, sendDuringTurn, options);
+  }
   const target = primaryComposerDraft.capture();
   const draft = target.read();
   const usesExplicitAttachments = options?.attachments !== undefined;
@@ -2285,6 +2318,32 @@ function persistedTurnIdOf(turn: TranscriptTurnView | undefined): string {
   return turn?.turnId ?? "";
 }
 
+/** A followed external source is immutable until its viewed history is forked. */
+function followsExternalSource(row: SessionSummary | null): boolean {
+  return row?.customMetadata?.externalHistoryMode === "follow";
+}
+
+/** Deduplicates the first-send fork when two UI paths submit at the same time. */
+const externalForks = new Map<string, Promise<string | null>>();
+
+async function forkExternalSourceForSend(sessionId: string, deviceId: string): Promise<string | null> {
+  const key = sessionKey(sessionId, deviceId);
+  const existing = externalForks.get(key);
+  if (existing) return existing;
+  const fork = (async () => {
+    if (activeSessionId() !== sessionId || activeSessionDevice() !== deviceId) return null;
+    await forkActiveSession();
+    if (activeSessionId() === sessionId || !activeSessionId()) return null;
+    return activeSessionId();
+  })();
+  externalForks.set(key, fork);
+  try {
+    return await fork;
+  } finally {
+    if (externalForks.get(key) === fork) externalForks.delete(key);
+  }
+}
+
 /**
  * Forks the active session at one turn (the last loaded one when no turn is
  * named) and opens the fork the host made.
@@ -2410,6 +2469,7 @@ function sessionSummaryOf(row: FleetSession): SessionSummary {
     unread: row.unread,
     failed: Boolean(row.failed || row.status === "error"),
     deviceId: row.deviceId,
+    ...(row.importedSource ? { importedSource: row.importedSource } : {}),
   };
 }
 
