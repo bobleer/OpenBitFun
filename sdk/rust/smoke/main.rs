@@ -113,6 +113,7 @@ async fn main() -> Result<()> {
         return Ok(());
     }
     let crash_after_effect = request["cut"] == "after-effect";
+    let wait_for_result_fault = mode == "custom-write-fault";
     let agent = if mode.starts_with("custom-") {
         let tool = Tool::new(
             "record_ticket",
@@ -124,6 +125,15 @@ async fn main() -> Result<()> {
                     .open(ctx.workspace.join("ticket-log"))?;
                 writeln!(log, "{} {}", ctx.tool_call_id, args.ticket)?;
                 log.sync_all()?;
+                if wait_for_result_fault {
+                    timeout(Duration::from_secs(15), async {
+                        while !ctx.workspace.join("release-tool").exists() {
+                            tokio::time::sleep(Duration::from_millis(10)).await;
+                        }
+                    })
+                    .await?;
+                    std::fs::write(ctx.workspace.join("tool-finished"), "ok")?;
+                }
                 if crash_after_effect {
                     std::process::exit(86);
                 }
@@ -164,6 +174,16 @@ async fn main() -> Result<()> {
     let mut permissions = agent.subscribe_permissions();
     let mut events = session.subscribe_events();
     let recovery = session.tool_recovery().await?;
+    if mode == "custom-inspect" {
+        ensure!(recovery.is_none(), "settled turn still requires recovery");
+        if let Some(old_approval) = request["old_approval"].as_str() {
+            ensure!(agent
+                .reply(old_approval, PermissionReply::Once)
+                .await
+                .is_err());
+        }
+        return Ok(());
+    }
     if mode == "custom-recover" {
         let status = recovery.as_ref().context("missing interrupted batch")?;
         ensure!(status.session_id == session.id());
@@ -228,12 +248,17 @@ async fn main() -> Result<()> {
                     .recover_tool_turn(&status.turn_id, cancel.clone())
                     .await
             }
-            None => session.run_turn(mode, cancel.clone()).await,
+            None => {
+                session
+                    .run_turn(request["prompt"].as_str().unwrap_or(mode), cancel.clone())
+                    .await
+            }
         }
     };
     tokio::pin!(run);
     let request_ticket = &request["ticket"];
     let mut asked = 0;
+    let mut approval_id = None;
     let answer = timeout(Duration::from_secs(25), async {
         loop {
             tokio::select! {
@@ -249,6 +274,7 @@ async fn main() -> Result<()> {
                             ensure!(&request.display_metadata["arguments"]["ticket"] == request_ticket);
                         }
                         asked += 1;
+                        approval_id = Some(request.request_id.clone());
                         if cut == Some("awaiting") || (cut == Some("prefix") && asked == 2) { std::process::exit(86); }
                         if mode.ends_with("cancel") {
                             cancel.cancel();
@@ -270,9 +296,10 @@ async fn main() -> Result<()> {
     if let Some(status) = &recovery {
         ensure!(status.turn_id == answer.turn_id && session.tool_recovery().await?.is_none());
     }
-    let text = match answer.outcome {
-        TurnOutcome::Completed(text) => text,
-        TurnOutcome::Cancelled if mode.ends_with("cancel") => String::new(),
+    let (outcome, text) = match answer.outcome {
+        TurnOutcome::Completed(text) => ("completed", text),
+        TurnOutcome::Cancelled if mode.ends_with("cancel") => ("cancelled", String::new()),
+        TurnOutcome::OutcomeUnknown(_) if wait_for_result_fault => ("unknown", String::new()),
         other => anyhow::bail!("unexpected turn outcome: {other:?}"),
     };
     timeout(Duration::from_secs(2), events.recv()).await??;
@@ -281,7 +308,7 @@ async fn main() -> Result<()> {
     }
     println!(
         "{}",
-        serde_json::json!({"session":session.id(),"answer":text,"asked":asked,"usage":answer.usage,"turn":answer.turn_id})
+        serde_json::json!({"session":session.id(),"answer":text,"asked":asked,"usage":answer.usage,"turn":answer.turn_id,"outcome":outcome,"approval":approval_id})
     );
     Ok(())
 }
