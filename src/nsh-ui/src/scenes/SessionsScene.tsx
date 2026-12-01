@@ -8819,6 +8819,34 @@ function ModelPickerSurface(props: {
         </Text>
       </If>
 
+      {/* The way to add, remove or edit a model, from where its absence is noticed. */}
+      <View
+        role="button"
+        accessibilityLabel="model-picker-manage"
+        onPress={() => {
+          const device = targetDevice();
+          props.onDismiss();
+          openDeviceSettings("models", device, "models");
+        }}
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: space.sm,
+          paddingHorizontal: space.md,
+          paddingVertical: space.sm,
+          minHeight: compactLayout() ? layout.touchTarget : controlHeight.md,
+          borderTopWidth: 1,
+          borderColor: palette().borderSubtle,
+          cursor: "pointer",
+          userSelect: "none",
+        }}
+        hoverStyle={{ backgroundColor: listRowHoverBg() }}
+        focusVisibleStyle={focusRingStyle()}
+      >
+        <Icon name="settings" size={13} color={palette().textMuted} />
+        <Text style={textStyle("caption", { color: palette().textSecondary })}>{tr("models.manageModels")}</Text>
+      </View>
+
       {/* Mobile / Compact Inline Config Tray (shown after tapping a model) */}
       <If when={mobileTrayModelId()}>
         {modelId => (

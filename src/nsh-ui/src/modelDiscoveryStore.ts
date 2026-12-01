@@ -8,12 +8,15 @@ import { invokeCommand, invokeRawCommand } from "./bridge";
 import { tr } from "./i18n";
 import {
   modelCatalog,
+  modelCatalogProvider,
+  saveModelDraft,
   storedModels,
   parseDraftModelOptions,
   parseHeaderLines,
   saveProviderModels,
   modelEditorError,
   modelDraft,
+  modelFormOpen,
   modelSettingsNotice,
   upsertModels,
   type ModelDraft,
@@ -272,7 +275,6 @@ export const remoteDiscoveredModels = signal<RemoteModelOption[]>([]);
 export const remoteDiscoveryLoading = signal(false);
 export const remoteDiscoveryError = signal<string | null>(null);
 export const remoteDiscoveryFetched = signal(false);
-export const discoveryPickerOpen = signal(false);
 export const discoverySearchQuery = signal("");
 export const selectedDiscoveredIds = signal<string[]>([]);
 
@@ -291,6 +293,8 @@ export function resetRemoteDiscovery(): void {
   remoteDiscoveryError.set(null);
   remoteDiscoveryFetched.set(false);
   draftTestOutcome.set({ status: "idle" });
+  selectedDiscoveredIds.set([]);
+  discoverySearchQuery.set("");
 }
 
 export function buildTransientModelConfig(
@@ -475,27 +479,40 @@ export function mergedDiscoveredOptions(draft: ModelDraft): MergedDiscoveredMode
     });
   }
 
+  // The provider's catalog entries follow, so an endpoint without `/models` still offers its models.
+  for (const provider of catalogProvidersFor(draft)) {
+    for (const model of provider.models) {
+      const key = model.id.trim().toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      const out = advertisedMaxTokens(model.output);
+      const parts: string[] = [];
+      if (model.context) parts.push(`${Math.round(model.context / 1000)}K ctx`);
+      if (out) parts.push(`${Math.round(out / 1000)}K out`);
+      result.push({
+        id: model.id,
+        label: model.label || model.id,
+        description: parts.length > 0 ? parts.join(" · ") : model.id,
+        source: "catalog",
+      });
+    }
+  }
+
   return result;
 }
 
-export function openDiscoveryPicker(draft: ModelDraft): void {
-  discoverySearchQuery.set("");
-  selectedDiscoveredIds.set(
-    draft.modelName.trim() ? [draft.modelName.trim()] : [],
-  );
-  discoveryPickerOpen.set(true);
-  if (
-    (draft.action || draft.apiKey.trim()) &&
-    draft.baseUrl.trim() &&
-    !remoteDiscoveryFetched() &&
-    !remoteDiscoveryLoading()
-  ) {
-    void detectModelsForConfig(draft);
-  }
+function endpointKey(url: string): string {
+  return url.trim().replace(/#$/, "").replace(/\/+$/, "").replace(/^https?:\/\//i, "").toLowerCase();
 }
 
-export function closeDiscoveryPicker(): void {
-  discoveryPickerOpen.set(false);
+/** The catalog provider the form chose, or the ones whose endpoint is the form's base URL. */
+function catalogProvidersFor(draft: ModelDraft) {
+  const chosen = modelCatalogProvider();
+  const providers = modelCatalog();
+  if (chosen) return providers.filter(provider => provider.id === chosen);
+  const base = endpointKey(draft.baseUrl);
+  if (!base) return [];
+  return providers.filter(provider => provider.endpoints.some(endpoint => endpointKey(endpoint.baseUrl) === base));
 }
 
 export function toggleDiscoveredModel(modelId: string): void {
@@ -508,38 +525,51 @@ export function toggleDiscoveredModel(modelId: string): void {
   });
 }
 
-export async function addAllSelectedDiscoveredModels(draft: ModelDraft): Promise<boolean> {
-  const chosenIds = selectedDiscoveredIds();
-  if (chosenIds.length === 0) return false;
-  const options = mergedDiscoveredOptions(draft);
+/** The models the form adds: the picked ones, then any typed by hand (comma or line separated). */
+export function chosenModelIds(draft: ModelDraft): string[] {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of [...selectedDiscoveredIds(), ...draft.modelName.split(/[,\n]/)]) {
+    const id = raw.trim();
+    const key = id.toLowerCase();
+    if (!id || seen.has(key)) continue;
+    seen.add(key);
+    ids.push(id);
+  }
+  return ids;
+}
 
+/**
+ * Adds every chosen model in one write, each with the form's limits; the host
+ * clamps the output limit.
+ */
+export async function addSelectedModels(draft: ModelDraft): Promise<boolean> {
+  const chosenIds = chosenModelIds(draft);
+  if (chosenIds.length === 0) return false;
+  const modelOptions = parseDraftModelOptions(draft);
+  if (!modelOptions) {
+    modelEditorError.set(tr("settings.models.invalidLimit"));
+    return false;
+  }
+  const options = mergedDiscoveredOptions(draft);
+  if (draft.action === "create" || draft.action === "addModels") {
+    return saveProviderModels(draft, chosenIds.map(modelName => ({ modelName, ...modelOptions })));
+  }
   if (chosenIds.length === 1) {
+    // An older host stores one entry with the whole connection, headers included.
     const match = options.find(opt => opt.id === chosenIds[0]);
     modelDraft.update(current => ({
       ...current,
       modelName: chosenIds[0],
-      name: current.action ? current.name : current.name.trim() || match?.label || chosenIds[0],
+      name: current.name.trim() || match?.label || chosenIds[0],
     }));
-    closeDiscoveryPicker();
-    return false;
-  }
-
-  const modelOptions = parseDraftModelOptions(draft);
-  if (!modelOptions) {
-    remoteDiscoveryError.set(tr("settings.models.invalidLimit"));
-    return false;
-  }
-  if (draft.action === "create" || draft.action === "addModels") {
-    const models = chosenIds.map(modelName => ({ modelName, ...modelOptions }));
-    const saved = await saveProviderModels(draft, models);
-    if (saved) closeDiscoveryPicker();
-    else remoteDiscoveryError.set(modelEditorError());
-    return saved;
+    await saveModelDraft();
+    return !modelFormOpen();
   }
   const baseUrl = draft.baseUrl.trim();
   const provider = draft.provider.trim() || "openai";
   if (!baseUrl) {
-    remoteDiscoveryError.set("Enter a base URL before adding multiple models.");
+    modelEditorError.set("Enter a base URL before adding multiple models.");
     return false;
   }
 
@@ -560,12 +590,8 @@ export async function addAllSelectedDiscoveredModels(draft: ModelDraft): Promise
   let added = false;
   await runStep(async () => {
     const result = await upsertModels(additions, saved => `Added ${saved.ids.length} models`);
-    if (result) {
-      added = true;
-      closeDiscoveryPicker();
-    } else {
-      remoteDiscoveryError.set(modelSettingsNotice());
-    }
+    if (result) added = true;
+    else modelEditorError.set(modelSettingsNotice());
   });
   return added;
 }
@@ -774,6 +800,7 @@ export async function startSubscriptionSignIn(
   }
   const sessionId = `nsh-login-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   subscriptionLogin.set({ provider, accountId: slotId, sessionId, status: "starting" });
+  const isCurrent = () => subscriptionLogin()?.sessionId === sessionId;
   try {
     const started = await invokeCommand<{
       authorization_url?: string;
@@ -781,6 +808,7 @@ export async function startSubscriptionSignIn(
       instructions?: string;
       method?: string;
     }>("start_subscription_login", { provider, sessionId, ...(method ? { method } : {}) });
+    if (!isCurrent()) return;
     const url = started?.authorization_url ?? "";
     let urlUnopened = false;
     if (url) {
@@ -790,6 +818,7 @@ export async function startSubscriptionSignIn(
         urlUnopened = true;
       }
     }
+    if (!isCurrent()) return;
     subscriptionLogin.set({
       provider,
       accountId: slotId,
@@ -811,6 +840,7 @@ export async function startSubscriptionSignIn(
           "get_subscription_login_status",
           { provider, sessionId },
         );
+        if (!isCurrent()) return;
         const status = snapshot?.status;
         if (status === "authorized") {
           subscriptionLogin.set({ ...current, status: "authorized" });
@@ -823,6 +853,7 @@ export async function startSubscriptionSignIn(
           return;
         }
       } catch (error) {
+        if (!isCurrent()) return;
         subscriptionLogin.set({ ...current, status: "failed", error: errorMessageOf(error) });
         void loadSubscriptions(true);
         return;
@@ -836,6 +867,7 @@ export async function startSubscriptionSignIn(
     };
     loginPoll = setTimeout(() => void poll(), LOGIN_POLL_MS);
   } catch (error) {
+    if (!isCurrent()) return;
     subscriptionLogin.set({
       provider,
       accountId: slotId,

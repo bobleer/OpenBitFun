@@ -749,6 +749,36 @@ export async function deleteModel(id: string): Promise<void> {
   });
 }
 
+/**
+ * Removes every model of one provider group through the same `ai_model_delete`
+ * the rows use, one entry after another. A failure stops the run and says how
+ * many were removed; what was removed stays removed.
+ */
+export async function deleteProviderModels(ids: readonly string[], label: string): Promise<boolean> {
+  const device = deviceContext();
+  let completed = false;
+  await runStep(async () => {
+    let removed = 0;
+    for (const id of ids) {
+      try {
+        const raw = await invokeSettingsMutation<{ models?: unknown; defaultModels?: unknown; providers?: StoredProviderGroup[] }>("ai_model_delete", { id }, { target: device || undefined });
+        if (device !== deviceContext()) return;
+        setStoredModels(normalizeModels(raw?.models), raw?.providers);
+        if (raw && raw.defaultModels !== undefined) defaultModels.set(readDefaultModels(raw.defaultModels));
+        removed += 1;
+      } catch (error) {
+        if (device === deviceContext()) {
+          modelSettingsNotice.set(tr("settings.models.providerDeletePartial", { removed, total: ids.length, error: errorText(error) }));
+        }
+        return;
+      }
+    }
+    modelSettingsNotice.set(tr("settings.models.providerDeleted", { name: label }));
+    completed = true;
+  });
+  return completed;
+}
+
 /** Changes fields of one stored entry; the rest of the entry stays as stored. */
 async function patchModel(id: string, patch: Omit<ModelUpsert, "id">, done: string): Promise<boolean> {
   let saved = false;
@@ -763,64 +793,10 @@ export async function setModelEnabled(id: string, enabled: boolean): Promise<voi
   await patchModel(id, { enabled }, `${name} is ${enabled ? "enabled" : "disabled"}`);
 }
 
-/** The limits the host reads when it sizes a request; empty means "not set". */
-export interface ModelLimitsDraft {
-  id: string;
-  contextWindow: string;
-  maxTokens: string;
-}
-
-export const modelLimitsDraft = signal<ModelLimitsDraft | null>(null);
-
-export function openModelLimits(id: string): void {
-  const model = storedModels().find(entry => entry.id === id);
-  if (!model) {
-    modelSettingsNotice.set(`${id} is not in the stored list; reload`);
-    return;
-  }
-  modelSettingsNotice.set("");
-  modelLimitsDraft.set({
-    id,
-    contextWindow: model.context_window ? String(model.context_window) : "",
-    maxTokens: model.max_tokens ? String(model.max_tokens) : "",
-  });
-}
-
-export function closeModelLimits(): void {
-  modelLimitsDraft.set(null);
-}
-
-export function updateModelLimitsDraft(patch: Partial<Omit<ModelLimitsDraft, "id">>): void {
-  modelLimitsDraft.update(current => (current ? { ...current, ...patch } : current));
-}
-
 function positiveInteger(text: string): number | undefined | null {
   const trimmed = text.trim();
   if (!trimmed) return undefined;
   if (!/^\d+$/.test(trimmed)) return null;
   const value = Number(trimmed);
   return value > 0 ? value : null;
-}
-
-/**
- * Stores the context window and the output ceiling. The host owns the bounds: it
- * refuses a window below its floor and lowers an output limit above the share of
- * the window it accepts, reporting that it did.
- */
-export async function saveModelLimits(): Promise<void> {
-  const draft = modelLimitsDraft();
-  if (!draft) return;
-  const contextWindow = positiveInteger(draft.contextWindow);
-  const maxTokens = positiveInteger(draft.maxTokens);
-  if (contextWindow === null || maxTokens === null) {
-    modelSettingsNotice.set("A limit is a positive whole number of tokens, or empty");
-    return;
-  }
-  const name = storedModels().find(entry => entry.id === draft.id)?.name ?? draft.id;
-  const saved = await patchModel(
-    draft.id,
-    { contextWindow: contextWindow ?? null, maxTokens: maxTokens ?? null },
-    `Saved the limits of ${name}`,
-  );
-  if (saved) modelLimitsDraft.set(null);
 }

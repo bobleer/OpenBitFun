@@ -47,7 +47,7 @@ test("provider settings, scoped add and model edit expose only the fields each o
   await app.press("model-provider-back");
   expect(app.value("model-name")).toBe("My lab");
   await app.press("save-model");
-  expect(app.shows("text:First model ID")).toBe(true);
+  expect(app.shows("text:Model IDs typed by hand")).toBe(true);
   await app.press("model-editor-cancel");
 
   await app.press("models-filter-enabled");
@@ -60,18 +60,14 @@ test("provider settings, scoped add and model edit expose only the fields each o
   await app.waitFor("text:Team gateway");
   expect(requests[0]).toEqual({ kind: "update", sourceId: "alpha", connection: { name: "Team gateway" } });
 
+  // The endpoint's models are listed in the editor itself, with no second dialog to open.
   await app.press("provider-add-model-alpha");
-  await app.waitFor("model-model-name");
+  await app.waitFor("model-discovery-option-model-beta");
   expect(app.shows("model-api-key")).toBe(false);
   expect(app.shows("model-base-url")).toBe(false);
   expect(app.shows("model-filter")).toBe(false);
-  await app.press("settings-model-select");
+  expect(app.enabled("save-model")).toBe(false);
   await app.press("model-discovery-option-model-beta");
-  await app.press("model-discovery-confirm");
-  await app.press("model-more-options");
-  expect(app.value("model-model-name")).toBe("model-beta");
-  expect(app.value("model-context-window")).toBe("300000");
-  expect(app.value("model-max-output")).toBe("");
   await app.press("save-model");
   await app.waitFor("model-editor-modal", { state: "gone" });
   expect(requests[1]).toEqual({ kind: "addModels", sourceId: "alpha", models: [
@@ -81,10 +77,11 @@ test("provider settings, scoped add and model edit expose only the fields each o
   await app.type("models-filter-search", "Team gateway");
   await app.waitFor("model-actions-added");
   await app.press("model-actions-alpha");
+  expect(app.shows("model-limits-alpha")).toBe(false);
   await app.press("model-edit-alpha");
   await app.waitFor("text:Edit model-alpha");
   expect(app.shows("model-name")).toBe(false);
-  await app.press("model-more-options");
+  // Limits are what a model edit is for: they show without unfolding.
   expect(app.value("model-context-window")).toBe("128000");
   expect(app.value("model-max-output")).toBe("4096");
   expect(app.shows("model-api-key")).toBe(false);
@@ -130,12 +127,12 @@ test("a new provider keeps its connection across steps and saves discovered mode
   await app.type("model-context-window", "200000");
   await app.type("model-max-output", "8192");
   await app.press("model-category-general_chat");
-  await app.press("settings-model-select");
+  await app.waitFor("model-discovery-option-alpha");
   await app.press("model-discovery-option-alpha");
   await app.press("model-discovery-option-beta");
-  await app.press("model-discovery-confirm");
+  await app.press("save-model");
   await app.waitFor("text:Connection is temporarily offline");
-  await app.press("model-discovery-confirm");
+  await app.press("save-model");
   await app.waitFor("model-editor-modal", { state: "gone" });
   await app.waitFor("model-actions-beta");
   expect(writes).toHaveLength(2);
@@ -174,4 +171,56 @@ test("provider presets expand, collapse and search the full catalog", async () =
   await app.press("model-editor-cancel");
   await app.press("add-model");
   expect(app.shows("model-catalog-provider-anthropic")).toBe(false);
+});
+
+test("adding offers the provider's catalog when the endpoint lists nothing, and a provider deletes as a whole", async () => {
+  const backend = createBackend();
+  const base = backend.handlers["openbitfun.invoke"];
+  const model = { id: "one", name: "Claude", provider: "anthropic", model_name: "claude-old", base_url: "https://api.anthropic.com/v1",
+    api_key: "fixture-key", enabled: true, category: "general_chat", capabilities: ["text_chat"] };
+  let models = [model, { ...model, id: "two", model_name: "claude-opus" }];
+  const writes: Record<string, unknown>[] = [];
+  const deletes: string[] = [];
+  const view = () => ({ models, providers: models.length
+    ? [{ sourceId: models[0].id, name: "Claude", modelIds: models.map(m => m.id), enabledCount: models.length }] : [] });
+  const handlers = { ...backend.handlers, "openbitfun.invoke": (data: unknown) => {
+    const { action, request } = data as { action: string; request: Record<string, unknown> };
+    if (action === "get_ai_model_settings") return { ok: true, value: view(), transport: "dev" };
+    if (action === "list_ai_models_by_config") return { ok: false, error: "404 Not Found", transport: "dev" };
+    if (action === "update_ai_model_provider") {
+      writes.push(request);
+      return { ok: true, value: { ...view(), ids: [] }, transport: "dev" };
+    }
+    if (action === "ai_model_delete") {
+      deletes.push(String(request.id));
+      models = models.filter(m => m.id !== request.id);
+      return { ok: true, value: { ...view(), defaultModels: {} }, transport: "dev" };
+    }
+    return base(data);
+  } };
+  const app = await open("../App.tsx", { width: 1440, height: 1000, platform: "macos", host: { handlers } });
+  await app.press("Settings");
+  await app.press("nav-settings-page-models");
+  await app.waitFor("model-actions-two");
+
+  await app.press("provider-add-model-one");
+  await app.waitFor("model-discovery-option-claude-sonnet-4");
+  expect(app.shows("text:404 Not Found")).toBe(true);
+  await app.press("model-discovery-option-claude-sonnet-4");
+  await app.type("model-model-name", "claude-custom");
+  await app.press("save-model");
+  await app.waitFor("model-editor-modal", { state: "gone" });
+  expect(writes[0]).toEqual({ kind: "addModels", sourceId: "one", models: [
+    { modelName: "claude-sonnet-4", category: "multimodal", contextWindow: 300000, maxTokens: null },
+    { modelName: "claude-custom", category: "multimodal", contextWindow: 300000, maxTokens: null },
+  ] });
+
+  await app.press("provider-settings-one");
+  await app.press("model-provider-delete");
+  expect(deletes).toEqual([]);
+  await app.waitFor("text:Delete 2 models");
+  await app.press("model-provider-delete");
+  await app.waitFor("model-editor-modal", { state: "gone" });
+  expect(deletes).toEqual(["one", "two"]);
+  expect(app.shows("model-actions-two")).toBe(false);
 });
