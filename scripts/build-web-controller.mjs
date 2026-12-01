@@ -23,6 +23,14 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const LAUNCHER_LOCALE_KEYS = [
+  'common.cancel',
+  'signin.github',
+  'signin.githubBody',
+  'signin.githubExpired',
+  'signin.browserTitle',
+  'signin.openPage',
+  'signin.checkNow',
+  'signin.startAgain',
   'common.close',
   'signin.title',
   'signin.body',

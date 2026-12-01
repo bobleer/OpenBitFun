@@ -118,12 +118,12 @@ export function signInStepTitle(props: Pick<SignInViewProps, "step" | "deviceNam
 }
 
 /** The step's one line under the title, for a dialog header. */
-export function signInStepBody(props: Pick<SignInViewProps, "step" | "codeEmail" | "email">): string {
+export function signInStepBody(props: Pick<SignInViewProps, "step" | "codeEmail" | "email" | "browserExpired">): string {
   switch (props.step) {
     case "code":
       return tr("signin.codeBody", { email: props.codeEmail ?? props.email ?? "" });
     case "browser":
-      return tr("signin.githubBody");
+      return tr(props.browserExpired ? "signin.githubExpired" : "signin.githubBody");
     case "ready":
       return "";
     // wave23-E: the copy names Super Agent only while that gate is on (`productGates.ts`).

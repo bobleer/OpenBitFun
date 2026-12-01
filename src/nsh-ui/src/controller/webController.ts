@@ -25,6 +25,8 @@ import { createWebSocketConnection } from "../webSocketConnection";
 import { callController, controllerSocketFactory } from "./controllerSocket";
 import {
   ControllerError,
+  readGitHubChallenge,
+  readGitHubPoll,
   type ControllerLaunchState,
   type ControllerUiPlacement,
   type ControllerUiUpdate,
@@ -352,10 +354,28 @@ export function createWebController(options: WebControllerOptions): ControllerPo
     return parsed;
   }
 
+  async function browserKey() {
+    try {
+      return await callController<{ deviceId: string; publicKey: string }>("key");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new ControllerError("unsupported", message.replace(/^controller_unsupported:\s*/, ""));
+    }
+  }
+
+  let githubAvailable = false;
+  const github = {
+    start: async () => readGitHubChallenge(await request("/auth/github/start", { method: "POST", body: await browserKey() })),
+    poll: async (transactionId: string) => readGitHubPoll(
+      await request("/auth/github/poll", { method: "POST", body: { transactionId } }), accountOf,
+    ),
+  };
   return {
     kind: "web",
+    get github() { return githubAvailable ? github : undefined; },
     async restore() {
       const answer = await request("/session?include=devices");
+      githubAvailable = Array.isArray(answer.signInMethods) && answer.signInMethods.includes("github");
       if (answer.signedIn !== true) return null;
       if (Array.isArray(answer.devices)) {
         const preloaded: Record<string, unknown> = {
@@ -382,13 +402,7 @@ export function createWebController(options: WebControllerOptions): ControllerPo
       } satisfies ControllerCodeChallenge;
     },
     async verifyCode(challenge, code) {
-      let key: { deviceId: string; publicKey: string };
-      try {
-        key = await callController<{ deviceId: string; publicKey: string }>("key");
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        throw new ControllerError("unsupported", message.replace(/^controller_unsupported:\s*/, ""));
-      }
+      const key = await browserKey();
       const answer = await request("/auth/verify", {
         method: "POST",
         body: { challengeId: challenge.challengeId, code, device: key },

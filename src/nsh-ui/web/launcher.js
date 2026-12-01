@@ -1,6 +1,6 @@
 // Lightweight OpenBitFun web launcher (`/` on `https://<domain>/`).
 //
-// Signs in with the email code, discovers the best online device, fetches its
+// Signs in with GitHub or an email code, discovers the best online device, fetches its
 // web UI manifest over the end-to-end encrypted channel (`obp-e2e-v1`), stores
 // the manifest in the UI loader Service Worker (`/ui-loader.js`), and hands off
 // directly to `/b/<bundleId>/index.html#device=<deviceId>`.
@@ -46,6 +46,14 @@
   const BUNDLE_ID_RE = /^[0-9a-f]{64}$/;
 
   const DEFAULT_STRINGS = {
+    "common.cancel": "Cancel",
+    "signin.github": "Sign in with GitHub",
+    "signin.githubExpired": "This GitHub sign-in expired. Start again to get a new authorization link.",
+    "signin.githubBody": "Authorize OpenBitFun on GitHub in your browser, then come back here.",
+    "signin.browserTitle": "Finish in your browser",
+    "signin.openPage": "Open the sign-in page",
+    "signin.checkNow": "Check now",
+    "signin.startAgain": "Start again",
     "common.close": "Close",
     "signin.title": "Your agents, on every device",
     "signin.body": "Sign in to talk to Super Agent and reach all your devices from here.",
@@ -67,7 +75,7 @@
     "launcher.checking": "Checking your sign-in…",
     "launcher.opening": "Opening OpenBitFun…",
     "launcher.noneTitle": "None of your devices can open right now",
-    "launcher.noneBody": "Open OpenBitFun on a computer signed in with this email, then try again.",
+    "launcher.noneBody": "Open OpenBitFun on a computer signed in to this account, then try again.",
     "launcher.needsUpdate": "Needs an update",
     "launcher.offline": "Offline · {{ago}}",
     "launcher.pageOutdated": "This page is older than your device. Reload to continue.",
@@ -1019,6 +1027,8 @@
       email: "",
       code: "",
       challenge: null,
+      githubAvailable: false,
+      github: null,
       resendAt: null,
       devices: [],
       entryCandidates: [],
@@ -1031,6 +1041,7 @@
     };
 
     let resendTimer = null;
+    let githubTimer = null;
 
     function failureMessage(failure) {
       if (!failure) return "";
@@ -1277,16 +1288,85 @@
       }
     }
 
+    function allowSignIn(action) {
+      if (hasAgreedDisclaimer(window.localStorage)) return true;
+      state.disclaimerOpen = true;
+      state.disclaimerDetails = false;
+      state.pendingDisclaimerAction = action;
+      render();
+      return false;
+    }
+
+    function scheduleGitHubPoll() {
+      clearTimeout(githubTimer);
+      if (state.github && !state.github.expired) {
+        githubTimer = setTimeout(pollGitHub, state.github.pollIntervalSeconds * 1000);
+      }
+    }
+
+    async function startGitHub() {
+      if (state.busy || !allowSignIn(startGitHub)) return;
+      state.busy = true;
+      state.failure = null;
+      // Reserve the tab in the click handler. If popups are blocked the waiting
+      // screen supplies an ordinary link that can always be opened by hand.
+      const tab = window.open("about:blank", "_blank");
+      if (tab) tab.opener = null;
+      render();
+      try {
+        const key = await getDeviceKey();
+        const flow = await apiRequest("/auth/github/start", {
+          method: "POST", body: { deviceId: key.deviceId, publicKey: key.publicKey },
+        });
+        if (typeof flow.authorizationUrl !== "string" || !flow.authorizationUrl.startsWith("https://github.com/login/oauth/authorize?")
+          || !flow.transactionId || !(flow.pollIntervalSeconds > 0)) {
+          throw new LauncherError("unavailable", tr("signin.errNetwork"));
+        }
+        state.github = flow;
+        state.phase = "github";
+        if (tab && !tab.closed) tab.location.replace(flow.authorizationUrl);
+        scheduleGitHubPoll();
+      } catch (err) {
+        if (tab && !tab.closed) tab.close();
+        state.failure = err;
+      } finally {
+        state.busy = false;
+        render();
+      }
+    }
+
+    async function pollGitHub() {
+      const flow = state.github;
+      if (!flow || flow.expired || state.busy) return;
+      clearTimeout(githubTimer);
+      state.busy = true;
+      state.failure = null;
+      try {
+        const answer = await apiRequest("/auth/github/poll", {
+          method: "POST", body: { transactionId: flow.transactionId },
+        });
+        if (answer.status === "authorized" && answer.account?.deviceId && answer.account?.accountId) {
+          state.github = null;
+          state.account = answer.account;
+          state.busy = false;
+          await loadDevicesAndConnect(false, null);
+          return;
+        }
+        if (answer.status === "expired") flow.expired = true;
+        else if (answer.status === "pending") scheduleGitHubPoll();
+        else throw new LauncherError("unavailable", tr("signin.errNetwork"));
+      } catch (err) {
+        state.failure = err;
+      } finally {
+        state.busy = false;
+        render();
+      }
+    }
+
     async function requestCode(email) {
       const trimmed = String(email || "").trim();
       if (!trimmed || state.busy) return;
-      if (!hasAgreedDisclaimer(window.localStorage)) {
-        state.disclaimerOpen = true;
-        state.disclaimerDetails = false;
-        state.pendingDisclaimerAction = () => requestCode(trimmed);
-        render();
-        return;
-      }
+      if (!allowSignIn(() => requestCode(trimmed))) return;
       state.busy = true;
       state.failure = null;
       render();
@@ -1581,8 +1661,35 @@
             state.busy ? el("span", { className: "spinner sm" }) : null,
             tr("signin.continue"),
           ),
+          state.githubAvailable ? el("button", {
+            type: "button", className: "btn btn-secondary", disabled: state.busy,
+            id: "controller-github", onClick: startGitHub,
+          }, tr("signin.github")) : null,
         );
         return form;
+      }
+
+      if (state.phase === "github") {
+        const flow = state.github;
+        return el("div", null, brandHeader(),
+          el("h1", null, tr("signin.browserTitle")),
+          el("p", { className: "subtitle" }, tr(flow.expired ? "signin.githubExpired" : "signin.githubBody")),
+          state.failure ? el("p", { className: "error", role: "alert" }, failureMessage(state.failure)) : null,
+          flow.expired
+            ? el("button", { className: "btn btn-primary", disabled: state.busy, onClick: startGitHub }, tr("signin.startAgain"))
+            : el("a", { className: "btn btn-primary", href: flow.authorizationUrl, target: "_blank", rel: "noopener noreferrer" }, tr("signin.openPage")),
+          el("div", { className: "code-actions" },
+            flow.expired ? null : el("button", { className: "btn-link", disabled: state.busy, onClick: pollGitHub }, tr("signin.checkNow")),
+            el("button", { className: "btn-link", disabled: state.busy, onClick: () => {
+              if (state.busy) return;
+              clearTimeout(githubTimer);
+              state.github = null;
+              state.failure = null;
+              state.phase = "email";
+              render();
+            } }, tr("common.cancel")),
+          ),
+        );
       }
 
       if (state.phase === "code") {
@@ -1779,6 +1886,7 @@
       }
       try {
         const session = await apiRequest("/session?include=devices");
+        state.githubAvailable = Array.isArray(session.signInMethods) && session.signInMethods.includes("github");
         if (session.signedIn === true) {
           state.account = session.account || { signedIn: true };
           const preloaded = Array.isArray(session.devices)

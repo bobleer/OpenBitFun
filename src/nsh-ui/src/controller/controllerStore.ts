@@ -1,4 +1,4 @@
-// The controller shell's state: sign in (email, then code), the account's
+// The controller shell's state: sign in with email or GitHub, the account's
 // devices, and the device this window drives. Every fact comes from the
 // installed `ControllerPort`; this store only remembers what the shell shows.
 //
@@ -8,7 +8,7 @@
 // fails. The device list appears only when none can be used (none online,
 // every one too old) or when the user asks for it (Switch device).
 
-import { signal } from "nsh";
+import { openUrl, signal } from "nsh";
 import { installBackendConnection } from "../bridge";
 import {
   EVENTS_DROPPED_EVENT,
@@ -17,7 +17,7 @@ import {
   type FleetCursor,
 } from "../fleetTypes";
 import { ENTRY_CHANGED_REASON, fleetEntryCandidates, withFleetFailover } from "./fleetEntry";
-import { currentLocale } from "../i18n";
+import { currentLocale, tr } from "../i18n";
 import { ensureRemoteDisclaimer } from "../remoteDisclaimerStore";
 import {
   controllerErrorCode,
@@ -25,6 +25,7 @@ import {
   ControllerError,
   type ControllerAccount,
   type ControllerCodeChallenge,
+  type ControllerGitHubChallenge,
   type ControllerConnection,
   type ControllerDevice,
   type ControllerErrorCode,
@@ -35,7 +36,7 @@ import {
  * `opening`: connecting to a device, or leaving this page for a device's own
  * UI (`controllerOpening` names the device; `null` while going back to the list).
  */
-export type ControllerPhase = "starting" | "email" | "code" | "opening" | "devices" | "connected";
+export type ControllerPhase = "starting" | "email" | "code" | "github" | "opening" | "devices" | "connected";
 
 export interface ControllerFailure {
   code: ControllerErrorCode;
@@ -48,6 +49,8 @@ export interface ControllerFailure {
 export const controllerPhase = signal<ControllerPhase>("starting");
 export const controllerAccount = signal<ControllerAccount | null>(null);
 export const controllerChallenge = signal<ControllerCodeChallenge | null>(null);
+export const controllerGitHub = signal<ControllerGitHubChallenge | null>(null);
+export const controllerGitHubExpired = signal(false);
 export const controllerDevices = signal<ControllerDevice[] | null>(null);
 export const controllerBusy = signal(false);
 export const controllerFailure = signal<ControllerFailure | null>(null);
@@ -266,8 +269,48 @@ export async function verifyControllerCode(code: string): Promise<void> {
   }
 }
 
+export async function openControllerGitHubPage(): Promise<void> {
+  const flow = controllerGitHub();
+  if (!flow) return;
+  try {
+    const result = await openUrl(flow.authorizationUrl);
+    if (!result.opened) throw new Error(tr("auth.openUrlFallback"));
+    controllerFailure.set(null);
+  } catch (error) {
+    controllerFailure.set(failure(error));
+  }
+}
+
+export async function startControllerGitHub(): Promise<void> {
+  const github = controllerPort()?.github;
+  if (!github || !(await ensureRemoteDisclaimer(startControllerGitHub))) return;
+  const challenge = await run(() => github.start());
+  if (!challenge) return;
+  controllerGitHubExpired.set(false);
+  controllerGitHub.set(challenge);
+  controllerPhase.set("github");
+  await openControllerGitHubPage();
+}
+
+export async function pollControllerGitHub(): Promise<void> {
+  const github = controllerPort()?.github;
+  const flow = controllerGitHub();
+  if (!github || !flow || controllerGitHubExpired()) return;
+  const result = await run(() => github.poll(flow.transactionId));
+  if (!result || controllerGitHub() !== flow) return;
+  if (result.status === "expired") controllerGitHubExpired.set(true);
+  if (result.status === "authorized") {
+    controllerGitHub.set(null);
+    controllerAccount.set(result.account);
+    await openUiSourceDevice();
+  }
+}
+
 /** Back to the email step (another address, or a code that expired). */
 export function restartControllerSignIn(): void {
+  if (controllerBusy()) return;
+  controllerGitHub.set(null);
+  controllerGitHubExpired.set(false);
   controllerChallenge.set(null);
   controllerFailure.set(null);
   controllerPhase.set("email");

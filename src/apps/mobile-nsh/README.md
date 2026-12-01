@@ -3,7 +3,7 @@
 The OpenBitFun app for iOS, Android and HarmonyOS: the same NSH UI as the desktop
 (`src/nsh-ui`, responsive compact layout), used as a **controller** of the
 account's devices. The phone has no backend of its own and never serves OBP;
-the user signs in with the email verification code, sees the account's
+the user signs in with GitHub or an email verification code, sees the account's
 devices, taps one and drives it with the full UI.
 
 The legacy Kotlin app and the legacy HarmonyOS app stay in
@@ -22,9 +22,10 @@ pairing, older hosts).
 The native module is a transport and identity adapter, not a product backend:
 
 - `account.rs`: the account APIs every OpenBitFun device uses. Sign-in is a
-  device sign-in transaction of the identity service
-  (`/auth/desktop/start?methods=all`) whose ticket takes the email code
-  (`/auth/email/send`, `/auth/email/verify`); `/auth/desktop/poll` then hands
+  device transaction with the identity service. GitHub opens the authorization URL
+  from `/auth/desktop/start` in the system browser. Email uses the ticket from
+  `/auth/desktop/start?methods=all` with `/auth/email/send` and `/auth/email/verify`.
+  For either method, `/auth/desktop/poll` hands
   this phone its token pair (`/auth/refresh` keeps it fresh). The phone
   registers its X25519 public key with the account directory
   (`https://super.openbitfun.com/directory/api/auth/login`, kind `mobile`) and reads the other devices' names

@@ -20,6 +20,36 @@ const ORIGIN: &str = "https://remote.example";
 struct FakeAccounts;
 
 impl Accounts for FakeAccounts {
+    fn start_github(&self) -> BoxFuture<'_, Result<crate::upstream::DesktopStart, UpstreamError>> {
+        Box::pin(async {
+            Ok(crate::upstream::DesktopStart {
+                transaction_id: "upstream-id".into(),
+                transaction_secret: "upstream-secret".into(),
+                authorization_url: "https://github.com/login/oauth/authorize?state=auth-state"
+                    .into(),
+                poll_interval_seconds: 3,
+                expires_at: now_secs() + 600,
+            })
+        })
+    }
+    fn poll_github<'a>(
+        &'a self,
+        transaction: &'a crate::upstream::DesktopStart,
+    ) -> BoxFuture<'a, Result<crate::upstream::TokenPoll, UpstreamError>> {
+        Box::pin(async move {
+            assert_eq!(transaction.transaction_secret, "upstream-secret");
+            Ok(crate::upstream::TokenPoll::Authorized(
+                "github-access".into(),
+            ))
+        })
+    }
+    fn github_login<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<String, UpstreamError>> {
+        Box::pin(async move {
+            assert_eq!(token, "github-access");
+            Ok("octocat".into())
+        })
+    }
+
     fn send_code<'a>(
         &'a self,
         email: &'a str,
@@ -295,6 +325,79 @@ impl Harness {
             .await
             .map(|(socket, _)| socket)
     }
+}
+
+#[tokio::test]
+async fn github_authorization_registers_the_starting_browser_and_restores_its_identity() {
+    let h = harness(GatewayOptions::default()).await;
+    let start = |origin| {
+        h.http.post(h.url("/obp/api/v1/auth/github/start")).header("origin", origin)
+        .json(&serde_json::json!({"deviceId": "web-github", "publicKey": base64::engine::general_purpose::STANDARD.encode([8;32])}))
+    };
+    assert_eq!(
+        start("https://other.example")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    let challenge: serde_json::Value = start(ORIGIN)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        challenge["authorizationUrl"],
+        "https://github.com/login/oauth/authorize?state=auth-state"
+    );
+    assert!(!challenge.to_string().contains("upstream-"));
+
+    let poll = |id: &str| {
+        h.http
+            .post(h.url("/obp/api/v1/auth/github/poll"))
+            .header("origin", ORIGIN)
+            .json(&serde_json::json!({"transactionId": id}))
+    };
+    let id = challenge["transactionId"].as_str().unwrap();
+    let response = poll(id).send().await.unwrap().error_for_status().unwrap();
+    let cookie = response.headers()["set-cookie"]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let answer: serde_json::Value = response.json().await.unwrap();
+    assert_eq!(answer["status"], "authorized");
+    assert_eq!(answer["account"]["identity"]["displayName"], "octocat");
+    assert_eq!(answer["account"]["deviceId"], "web-github");
+    let restored: serde_json::Value = h
+        .http
+        .get(h.url("/obp/api/v1/session?include=devices"))
+        .header("cookie", cookie)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(restored["account"], answer["account"]);
+    assert_eq!(restored["devices"][0]["deviceId"], "desk-a");
+    assert_eq!(
+        poll(id)
+            .send()
+            .await
+            .unwrap()
+            .json::<serde_json::Value>()
+            .await
+            .unwrap()["status"],
+        "expired"
+    );
 }
 
 /// The close code the gateway ended a pipe with.
@@ -1520,7 +1623,7 @@ async fn session_include_devices_returns_inline_keys_and_skips_probe_for_single_
     assert_eq!(anon.status(), 200);
     assert_eq!(
         anon.json::<serde_json::Value>().await.unwrap(),
-        serde_json::json!({ "signedIn": false })
+        serde_json::json!({ "signedIn": false, "signInMethods": ["email", "github"] })
     );
 
     // Signed-in request returns account, devices (with inline publicKey), entryCandidates,

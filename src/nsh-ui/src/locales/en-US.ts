@@ -4068,7 +4068,7 @@ export const enUSMessages = {
   "launcher.checking": "Checking your sign-in…",
   "launcher.opening": "Opening OpenBitFun…",
   "launcher.noneTitle": "None of your devices can open right now",
-  "launcher.noneBody": "Open OpenBitFun on a computer signed in with this email, then try again.",
+  "launcher.noneBody": "Open OpenBitFun on a computer signed in to this account, then try again.",
   "launcher.needsUpdate": "Needs an update",
   "launcher.offline": "Offline · {{ago}}",
   "launcher.pageOutdated": "This page is older than your device. Reload to continue.",
@@ -4897,6 +4897,7 @@ export const enUSMessages = {
   "devices.chatAppDisconnect": "Disconnect",
   // wave23-a: in-app email sign-in and the account identity projection.
   "signin.github": "Sign in with GitHub",
+  "signin.githubExpired": "This GitHub sign-in expired. Start again to get a new authorization link.",
   "signin.githubBody": "Authorize OpenBitFun on GitHub in your browser, then come back here.",
   "signin.errUnsupported": "Email sign-in isn't available right now. Sign in with GitHub instead.",
   // wave23-b: a device whose network is off, and the settings number rows.

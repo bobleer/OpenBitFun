@@ -109,6 +109,7 @@ interface HostOptions {
   page?: Record<string, unknown>;
   devices?: unknown[];
   signedIn?: boolean;
+  github?: boolean;
   /** When true, `/session?include=devices` embeds `devices` and `entryCandidates` in one response. */
   includeDevicesInSession?: boolean;
 }
@@ -149,7 +150,7 @@ function controllerHost(options: HostOptions = {}) {
   let keyFetches = 0;
   const sessionAnswer = (withDevices: boolean) => {
     sessionChecks.push(Date.now());
-    if (!session) return { body: { signedIn: false } };
+    if (!session) return { body: { signedIn: false, ...(options.github ? { signInMethods: ["github", "email"] } : {}) } };
     if (withDevices && options.includeDevicesInSession) {
       return { body: { signedIn: true, account, devices: options.devices ?? [STUDIO_MAC, OLD_LAPTOP] } };
     }
@@ -158,6 +159,15 @@ function controllerHost(options: HostOptions = {}) {
   const network = {
     [`GET ${API}/session`]: () => sessionAnswer(false),
     [`GET ${API}/session?include=devices`]: () => sessionAnswer(true),
+    [`POST ${API}/auth/github/start`]: (request: Request) => {
+      record(request);
+      return { body: { transactionId: "web-flow", authorizationUrl: "https://github.com/login/oauth/authorize?state=1", pollIntervalSeconds: 3 } };
+    },
+    [`POST ${API}/auth/github/poll`]: (request: Request) => {
+      record(request);
+      session = true;
+      return { body: { status: "authorized", account: { ...account, accountId: "42", identity: { provider: "github", accountId: "42", displayName: "octocat", initial: "O" } } } };
+    },
     [`POST ${API}/auth/code`]: (request: Request) => {
       record(request);
       return { body: { challengeId: "ch-1", email: "me@example.com", codeLength: 8, retryAfterSeconds: 60, expiresAt: null } };
@@ -351,11 +361,28 @@ async function signIn(app: App) {
   await app.type("controller-code-input", "12345678");
 }
 
+test("GitHub registers the controller with its own key and shows the account’s devices", async () => {
+  const host = controllerHost({ github: true, devices: [OLD_LAPTOP] });
+  const app = await start(host);
+  await app.waitFor("label:controller-github");
+  await app.press("label:controller-github");
+  await app.press("remote-disclaimer-agree");
+  await app.waitFor("label:home-github-open-url");
+  expect(app.openedUrls()).toContain("https://github.com/login/oauth/authorize?state=1");
+  await app.press("label:home-github-poll");
+  await until(app, "text:Old laptop");
+  expect(host.requests.map(request => request.body)).toEqual([
+    { deviceId: "web-1", publicKey: "d2ViLWtleQ==" }, { transactionId: "web-flow" },
+  ]);
+  expect(host.deviceFetches).toBe(1);
+});
+
 test("sign in with the email code; the device opens by itself and runs in place over the end-to-end channel", async () => {
   const host = controllerHost();
   const app = await start(host);
 
   await app.waitFor("label:controller-email");
+  expect(app.texts()).not.toContain("Sign in with GitHub");
   await app.type("controller-email-input", "Me@Example.com");
   await app.press("label:controller-continue");
   await app.waitFor("remote-disclaimer-modal");
@@ -487,7 +514,7 @@ test("none of the devices can be used: the list says so", async () => {
   await signIn(app);
   await until(app, "label:controller-devices");
   await app.waitFor(
-    "text:Open OpenBitFun on a computer signed in with this email, then try again.",
+    "text:Open OpenBitFun on a computer signed in to this account, then try again.",
   );
   expect(host.opened).toEqual([]);
 });
