@@ -54,7 +54,7 @@ import { StateMark, deviceException, deviceGlyphIcon, stateColor, type MarkState
 import { Icon, type IconName } from "./icons";
 import { MOTION_DURATION, paintTransition, rotatingChevronStyle } from "./motion";
 import { ContextMenuOverlay, DropdownMenu, pushToast, type DropdownMenuItem } from "./overlays";
-import { Badge, Button, IconButton, focusRingStyle } from "./primitives";
+import { Badge, Button, IconButton, TooltipBubble, focusRingStyle } from "./primitives";
 import { externalSessionSourceLabel } from "../externalSession";
 import { sessionMenuItems } from "./sessionActions";
 import { defaultWorkspaceIcon, workspaceGlyphIcon, workspaceMenuItems } from "./workspaceActions";
@@ -170,6 +170,7 @@ function TreeRow(props: {
   accessibilityLabel: string;
   testID?: string;
   expanded?: boolean;
+  disabledReason?: string;
   onPress: () => void;
   onHover?: (hovered: boolean) => void;
   /** The 16 px glyph slot; a row without one (a device header) starts at its text. */
@@ -203,14 +204,17 @@ function TreeRow(props: {
         gap: space.sm,
         ...paintTransition(MOTION_DURATION.fast),
       }}
-      hoverStyle={{ backgroundColor: props.active ? palette().chromeActive : palette().chromeHover }}
+      hoverStyle={props.disabledReason ? undefined : { backgroundColor: props.active ? palette().chromeActive : palette().chromeHover }}
     >
       <View
         role="button"
+        disabled={Boolean(props.disabledReason)}
         testID={props.testID}
         accessibilityLabel={props.accessibilityLabel}
-        accessibilityState={props.expanded === undefined ? { selected: Boolean(props.active) } : { expanded: props.expanded }}
-        onPress={props.onPress}
+        accessibilityHint={props.disabledReason}
+        accessibilityState={props.disabledReason ? { disabled: true } : props.expanded === undefined ? { selected: Boolean(props.active) } : { expanded: props.expanded }}
+        tooltip={props.disabledReason && !compactLayout() ? <TooltipBubble text={props.disabledReason} /> : undefined}
+        onPress={props.disabledReason ? undefined : props.onPress}
         focusVisibleStyle={{ ...focusRingStyle("chrome"), outlineOffset: -1 }}
         style={{
           flex: 1,
@@ -220,7 +224,7 @@ function TreeRow(props: {
           alignItems: "center",
           gap: space.sm,
           borderRadius: radii.sm,
-          cursor: "pointer",
+          cursor: props.disabledReason ? "default" : "pointer",
           userSelect: "none",
         }}
       >
@@ -381,7 +385,8 @@ function WorkspaceBranch(props: { node: DeviceTreeNode; workspace: TreeWorkspace
   const hovered = signal(false);
   const menuOpen = signal(false);
   const key = () => workspaceKey(props.node.deviceId, props.workspace.workspaceId);
-  const open = () => workspaceExpanded(props.node.deviceId, props.workspace.workspaceId);
+  const unavailable = () => props.workspace.directoryUnavailable === true;
+  const open = () => !unavailable() && workspaceExpanded(props.node.deviceId, props.workspace.workspaceId);
   const visibleLimit = () => workspaceVisibleCount()[key()] ?? SESSION_PREVIEW;
   const filtered = signal<{ source: string; page: SessionPage } | null>(null);
   const sources = signal<string[] | null>(null);
@@ -465,6 +470,7 @@ function WorkspaceBranch(props: { node: DeviceTreeNode; workspace: TreeWorkspace
   const current = () =>
     activeWorkspaceId() === props.workspace.workspaceId && (!fleetActive() || deviceContext() === props.node.deviceId);
   const newSession = () => {
+    if (unavailable()) return;
     void newSessionHere(props.workspace.workspaceId, props.node.deviceId, { reuseBlank: true });
     props.onNavigate?.();
   };
@@ -515,6 +521,7 @@ function WorkspaceBranch(props: { node: DeviceTreeNode; workspace: TreeWorkspace
         indent={props.indent}
         testID={`sidebar-workspace-row-${props.workspace.workspaceId}`}
         accessibilityLabel={`sidebar-workspace-toggle-${props.workspace.workspaceId}`}
+        disabledReason={unavailable() ? tr("workspace.directoryUnavailable") : undefined}
         expanded={open()}
         onHover={value => hovered.set(value)}
         contextMenuItems={() => workspaceMenuItems(workspaceTarget(props.node, props.workspace), { onNewSession: newSession })}
@@ -539,7 +546,7 @@ function WorkspaceBranch(props: { node: DeviceTreeNode; workspace: TreeWorkspace
         }}
         leading={
           <If
-            when={hovered()}
+            when={!unavailable() && hovered()}
             else={
               <WorkspaceRowIcon
                 workspaceId={props.workspace.workspaceId}
@@ -553,15 +560,17 @@ function WorkspaceBranch(props: { node: DeviceTreeNode; workspace: TreeWorkspace
           </If>
         }
         trailing={
-          <HoverActions visible={hovered() || menuOpen() || alwaysShowRowActions()}>
-            <IconButton
-              icon="plus"
-              size="xs"
-              surface="chrome"
-              tooltip={tr("workspace.newSession")}
-              accessibilityLabel={`sidebar-new-session-${props.workspace.workspaceId}`}
-              onPress={newSession}
-            />
+          <HoverActions visible={unavailable() || hovered() || menuOpen() || alwaysShowRowActions()}>
+            <If when={!unavailable()}>
+              <IconButton
+                icon="plus"
+                size="xs"
+                surface="chrome"
+                tooltip={tr("workspace.newSession")}
+                accessibilityLabel={`sidebar-new-session-${props.workspace.workspaceId}`}
+                onPress={newSession}
+              />
+            </If>
             <RowMenuButton
               items={() => workspaceMenuItems(workspaceTarget(props.node, props.workspace), { onNewSession: newSession })}
               accessibilityLabel={`sidebar-workspace-actions-${props.workspace.workspaceId}`}
@@ -573,7 +582,7 @@ function WorkspaceBranch(props: { node: DeviceTreeNode; workspace: TreeWorkspace
       >
         <If
           when={host()}
-          else={<RowLabel text={props.workspace.name} weight={current() ? "600" : "500"} />}
+          else={<RowLabel text={props.workspace.name} weight={current() ? "600" : "500"} muted={unavailable()} />}
         >
           {remoteHost => (
             <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.xs }}>
@@ -950,6 +959,7 @@ function RecentlyClosed(props: { node: DeviceTreeNode; indent: number }) {
                   indent={props.indent + INDENT}
                   testID={`recent-workspace-${record().id}`}
                   accessibilityLabel={`recent-workspace-reopen-${record().id}`}
+                  disabledReason={record().directoryUnavailable ? tr("workspace.directoryUnavailable") : undefined}
                   onHover={value => hovered.set(value)}
                   onPress={() => void openRecentWorkspace(record())}
                   leading={
@@ -959,16 +969,10 @@ function RecentlyClosed(props: { node: DeviceTreeNode; indent: number }) {
                     />
                   }
                   trailing={
-                    <HoverActions visible={hovered() || menuOpen() || touchFirst}>
+                    <HoverActions visible={record().directoryUnavailable || hovered() || menuOpen() || touchFirst}>
                       <RowMenuButton
-                        items={() => [
-                          {
-                            id: `recent-workspace-open-${record().id}`,
-                            label: tr("allSessions.reopen"),
-                            icon: "folder-open",
-                            onSelect: () => void openRecentWorkspace(record()),
-                          },
-                          {
+                        items={() => {
+                          const remove: DropdownMenuItem = {
                             id: `recent-workspace-remove-${record().id}`,
                             label: tr("allSessions.removeRecent"),
                             icon: "close",
@@ -979,8 +983,18 @@ function RecentlyClosed(props: { node: DeviceTreeNode; indent: number }) {
                                 pushToast(tr("allSessions.recentRemoved", { name }), "info"),
                               );
                             },
-                          },
-                        ]}
+                          };
+                          if (record().directoryUnavailable) return [remove];
+                          return [
+                            {
+                              id: `recent-workspace-open-${record().id}`,
+                              label: tr("allSessions.reopen"),
+                              icon: "folder-open",
+                              onSelect: () => void openRecentWorkspace(record()),
+                            },
+                            remove,
+                          ];
+                        }}
                         accessibilityLabel={`recent-workspace-actions-${record().id}`}
                         tooltip={tr("workspace.actions")}
                         onOpenChange={value => menuOpen.set(value)}

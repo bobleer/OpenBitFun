@@ -43,6 +43,7 @@ import {
   sessionLastActivityMs,
   sessions,
   splitPaneOpen,
+  workspaceDirectoryUnavailable,
   workspaces,
 } from "./state";
 import { deviceException, localSessionMarkState, rollupMarkState, sessionMarkState, type MarkState } from "./ui/fleet";
@@ -70,6 +71,7 @@ export interface DeviceTreeWorkspace {
   connectionId?: string;
   connectionName?: string;
   iconGlyph?: string;
+  directoryUnavailable?: boolean;
   sessions: DeviceTreeSession[];
   /** Sessions the workspace holds in all; more than `sessions` when the rest is a page away. */
   total: number;
@@ -349,6 +351,7 @@ function buildDeviceTree(): DeviceTreeNode[] {
               connectionId: workspace.connectionId,
               connectionName: workspace.connectionName,
               iconGlyph: workspace.iconGlyph,
+              directoryUnavailable: workspace.directoryUnavailable,
               total: Math.max(workspace.sessionTotal, page?.total ?? 0),
               sessions: withPage(preview, page, untitled, status, device.deviceId),
             };
@@ -381,6 +384,7 @@ function buildDeviceTree(): DeviceTreeNode[] {
           connectionId: workspace.connectionId ?? (workspace as { remoteConnectionId?: string }).remoteConnectionId,
           connectionName: workspace.connectionName,
           iconGlyph: workspace.iconGlyph,
+          directoryUnavailable: workspace.directoryUnavailable,
           total: Math.max(rows.length, page?.total ?? 0),
           sessions: open ? withPage(preview, page, untitled, status, "") : preview,
         };
@@ -415,6 +419,7 @@ export const deviceTree = computed<DeviceTreeNode[]>(previous =>
 
 /** Opens a session of the tree (in the focused pane while the split view is open). */
 export function openSessionRow(sessionId: string, deviceId: string, workspaceId: string): void {
+  if (workspaceDirectoryUnavailable(workspaceId, deviceId)) return;
   const effectiveDevice = fleetActive() ? deviceId : "";
   batch(() => {
     if ((splitPaneOpen() || activeScene() === "sessions") &&
@@ -446,6 +451,7 @@ export async function newSessionHere(
   deviceId: string,
   options?: { reuseBlank?: boolean },
 ): Promise<void> {
+  if (workspaceDirectoryUnavailable(workspaceId, deviceId)) return;
   const branchDeviceId = fleetActive() ? deviceId : (deviceId || localDeviceId() || "");
   const branchKey = `${branchDeviceId}/${workspaceId}`;
   if (collapsedWorkspaces()[branchKey] === true) {
@@ -483,6 +489,7 @@ export async function newSessionHere(
       const defaultMode = sameWorkspace
         ? await resolveDefaultAgentMode(workspaceId)
         : (await getSessionModeCatalog({ workspaceId }, device ? { target: device } : undefined)).defaultModeId;
+      if (workspaceDirectoryUnavailable(workspaceId, device)) return;
       if (!splitPaneOpen() || focusedPane() !== 1 || secondarySessionKey() !== original || activeScene() !== "sessions") return;
       await createSecondarySession(workspaceId, device, defaultMode ?? undefined, preference());
     });
@@ -499,6 +506,7 @@ export async function newSessionHere(
   const workspace = activeWorkspaceKey();
   const original = activeSessionKey();
   const defaultMode = await resolveDefaultAgentMode(workspaceId);
+  if (workspaceDirectoryUnavailable(workspaceId, device)) return;
   if (activeWorkspaceKey() !== workspace || activeSessionKey() !== original || activeScene() !== "sessions") return;
   await createSessionInWorkspace(tr("nav.newSession"), defaultMode ?? undefined, preference());
 }
@@ -519,5 +527,6 @@ export function workspaceTarget(node: DeviceTreeNode, workspace: DeviceTreeWorks
     sshHost: workspace.sshHost,
     connectionId: workspace.connectionId,
     connectionName: workspace.connectionName,
+    directoryUnavailable: workspace.directoryUnavailable,
   };
 }

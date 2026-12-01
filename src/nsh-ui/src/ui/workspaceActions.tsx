@@ -66,6 +66,7 @@ export interface WorkspaceActionTarget {
   sshHost?: string;
   connectionId?: string;
   connectionName?: string;
+  directoryUnavailable?: boolean;
 }
 
 const renameTarget = signal<WorkspaceActionTarget | null>(null);
@@ -223,10 +224,20 @@ export function workspaceMenuItems(
   options: { onNewSession: () => void },
 ): DropdownMenuItem[] {
   const key = target.workspaceId;
+  const assistant = isAssistant(target);
+  const closeItem: DropdownMenuItem = {
+    id: `workspace-close-${key}`,
+    label: tr("nav.closeWorkspace"),
+    icon: "close",
+    danger: !assistant,
+    accessibilityLabel: `workspace-menu-close-${key}`,
+    onSelect: () => void close(target),
+  };
+  if (target.directoryUnavailable) return [closeItem];
+
   const record = loadedRecord(target);
   const remote = isRemoteKind(target.kind, record);
   const local = sessionIsOnThisMachine(target) && !remote;
-  const assistant = isAssistant(target);
   const items: DropdownMenuItem[] = [
     {
       id: `workspace-new-session-${key}`,
@@ -397,14 +408,7 @@ export function workspaceMenuItems(
       accessibilityLabel: `workspace-menu-manage-sessions-${key}`,
       onSelect: () => void openWorkspaceSessionBatch(target),
     },
-    {
-      id: `workspace-close-${key}`,
-      label: tr("nav.closeWorkspace"),
-      icon: "close",
-      danger: !assistant,
-      accessibilityLabel: `workspace-menu-close-${key}`,
-      onSelect: () => void close(target),
-    },
+    closeItem,
   );
   return items;
 }
