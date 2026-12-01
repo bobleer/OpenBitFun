@@ -278,7 +278,7 @@ import {
 } from "./src/ui/AccountAuthModal";
 import { RemoteDisclaimerModal } from "./src/ui/RemoteDisclaimerModal";
 import { SshWorkspaceModals } from "./src/ui/SshWorkspaceModals";
-import { AboutDialog, installAboutUpdates, openAboutDialog } from "./src/ui/AboutDialog";
+import { AboutDialog, openAboutDialog } from "./src/ui/AboutDialog";
 import {
   clearNotifications,
   markAllNotificationsRead,
@@ -3011,14 +3011,6 @@ function StudioApp() {
   startSuperagentStore();
   const stopSpaceAgentSurface = installSpaceAgentSurface(); // wave22-p4: the agent opens Spaces inside the app
   cleanup(() => stopSpaceAgentSurface());
-  installAboutUpdates({
-    supported: () => inAppUpdatesAvailable(),
-    phase: () => updatePhase(),
-    version: () => updateVersion(),
-    check: () => void checkForAppUpdates(),
-    download: () => void downloadAppUpdate(),
-    restart: () => void installAppUpdate(),
-  });
   // A scene id older code still sets directly (`activeScene.set("assistants")`) opens its route.
   effect(() => {
     const scene = activeScene();
@@ -3363,7 +3355,7 @@ function StudioApp() {
       <SideQuestionCloseDialog />
       <DeviceActionDialogs />
       <WorkspaceActionDialogs />
-      <AboutDialog />
+      <AboutDialog updateAction={inAppUpdatesAvailable() ? updateMenuItem() : undefined} />
       <CloseAskDialog />
       <ImageLightboxHost />
       <BackendConnectionBanner />
