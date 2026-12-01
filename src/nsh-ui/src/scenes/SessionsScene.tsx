@@ -172,7 +172,7 @@ import {
   type TranscriptItem,
   type TurnFailure,
 } from "../format";
-import { currentLocale, isAuthRequiredError, localizeHostError, tr, type MessageKey } from "../i18n";
+import { isAuthRequiredError, localizeHostError, tr, type MessageKey } from "../i18n";
 import {
   answerPermission,
   answerPermissionBatch,
@@ -253,6 +253,7 @@ import {
   agentAgents,
   agentCatalogNotice,
   agentIdsMatch,
+  agentDescription,
   agentLabel,
   agentModeLockedToSingle,
   agentNotice,
@@ -8309,27 +8310,9 @@ function QuickActionsSurface(props: { placement: Placement }) {
   );
 }
 
-function agentDescriptionFor(choice: AgentChoice): string {
-  const normalized = choice.id.trim().toLowerCase();
-  const useLocalizedBuiltin = currentLocale() !== "en-US" || !choice.description;
-  if (normalized === "minimal") {
-    return useLocalizedBuiltin ? tr("agents.modeMinimalDesc") : choice.description;
-  }
-  if (normalized === "standard" || normalized === "agentic" || normalized === "balanced") {
-    return useLocalizedBuiltin ? tr("agents.modeStandardDesc") : choice.description;
-  }
-  if (normalized === "ultimate" || normalized === "ultra") {
-    return useLocalizedBuiltin ? tr("agents.modeUltimateDesc") : choice.description;
-  }
-  if (normalized === "creative") {
-    return useLocalizedBuiltin ? tr("agents.modeCreativeDesc") : choice.description;
-  }
-  return choice.description;
-}
-
 function AgentRow(props: { choice: AgentChoice }) {
   const current = () => agentIdsMatch(agentTypeOf(activeSessionId()), props.choice.id);
-  const desc = () => agentDescriptionFor(props.choice);
+  const label = () => agentLabel(props.choice.id, props.choice.label);
   return (
     <View
       role="button"
@@ -8342,12 +8325,12 @@ function AgentRow(props: { choice: AgentChoice }) {
       focusVisibleStyle={focusRingStyle(-1)}
     >
       <ListRowContent
-        title={props.choice.label}
+        title={label()}
         titleWeight={current() ? "500" : "400"}
-        subtitle={desc()}
+        subtitle={agentDescription(props.choice)}
         trailing={
           current() ? (
-            <View accessibilityLabel={`✓ ${props.choice.label}`} style={{ flexShrink: 0 }}>
+            <View accessibilityLabel={`✓ ${label()}`} style={{ flexShrink: 0 }}>
               <PopoverCheck />
             </View>
           ) : undefined

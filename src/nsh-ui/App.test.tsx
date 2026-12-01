@@ -674,6 +674,37 @@ test("the composer's agent comes from the host catalogue and the shared preferen
   expect(app.texts()).not.toContain("Claw");
 });
 
+for (const [locale, labels, research, paper] of [
+  ["zh-CN", ["极简", "标准", "极致", "创造", "深度研究", "论文写作"], "核查多个来源，撰写研究报告", "使用 LaTeX 撰写和修改论文"],
+  ["zh-TW", ["極簡", "標準", "極致", "創造", "深度研究", "論文寫作"], "查核多個來源，撰寫研究報告", "使用 LaTeX 撰寫和修改論文"],
+] as const) {
+  test(`the agent picker localizes built-ins in ${locale} and keeps host-defined agents intact`, async () => {
+    const ids = ["Minimal", "Standard", "Ultimate", "Creative", "DeepResearch", "PaperWriting"];
+    const backend = createBackend({
+      agentModes: [
+        ...ids.map(id => ({ id, name: id, description: "English description" })),
+        { id: "custom", name: "My agent", description: "My description" },
+      ],
+      sessions: [{ sessionId: "fresh", sessionName: "Test session", messageCount: 0, agentType: "PaperWriting" }],
+    });
+    const app = await open("./App.tsx", { ...DESKTOP, storage: { "openbitfun.nsh.locale.v1": locale }, host: { handlers: backend.handlers } });
+    await openSession(app, "Test session");
+    await app.press("agent-picker");
+    await app.waitFor("agent-option-PaperWriting");
+    for (const [i, id] of ids.entries()) {
+      expect(app.shows(`label:agent-option-${id} >> text:${labels[i]}`)).toBe(true);
+    }
+    expect(app.shows(`label:agent-option-DeepResearch >> text:${research}`)).toBe(true);
+    expect(app.shows(`label:agent-option-PaperWriting >> text:${paper}`)).toBe(true);
+    expect(app.shows(`✓ ${labels[5]}`)).toBe(true);
+    expect(app.shows("label:agent-option-custom >> text:My agent")).toBe(true);
+    expect(app.shows("label:agent-option-custom >> text:My description")).toBe(true);
+    await app.press("agent-option-DeepResearch");
+    await app.waitFor(`label:agent-picker >> text:${labels[4]}`);
+    expect(backend.sessionModeWrites[0]?.modeId).toBe("DeepResearch");
+  });
+}
+
 test("a started session keeps its agent; one with no turn takes the pick", async () => {
   const backend = createBackend({
     sessions: [
