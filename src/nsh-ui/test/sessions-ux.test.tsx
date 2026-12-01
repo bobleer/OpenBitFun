@@ -748,6 +748,48 @@ test("a turn footer forks from that turn and opens the fork", async () => {
   );
 });
 
+test("the first message in a followed external session forks before sending", async () => {
+  const backend = createBackend({
+    sessions: [{
+      sessionId: "session-external",
+      sessionName: "Imported Codex thread",
+      lastUpdated: 1763100000000,
+      messageCount: 2,
+      agentType: "Standard",
+      customMetadata: {
+        importedFrom: "codex",
+        externalHistoryPending: true,
+        externalHistoryMode: "follow",
+      },
+    }],
+  });
+  withCustomTurns(backend, {
+    "session-external": [{
+      id: "external-turn-1",
+      turnId: "external-turn-1",
+      userMessage: { id: "external-user-1", content: "Inspect the repository." },
+      modelRounds: [{ assistantMessage: { id: "external-assistant-1", content: "The repository is ready." } }],
+    }],
+  });
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+
+  await openSession(app, "Imported Codex thread");
+  await app.waitFor("The repository is ready.");
+  await app.type("composer", "Continue from the imported history.");
+  await app.press("Send");
+  await app.waitUntil(() => backend.calls.some(call =>
+    call.action === "submit_user_message"
+    && (call.request as { sessionId?: string })?.sessionId === "session-fork"));
+  expect(backend.calls.some(call =>
+    call.action === "submit_user_message"
+    && (call.request as { sessionId?: string })?.sessionId === "session-external")).toBe(false);
+  expect(backend.calls.find(call => call.action === "fork_session")?.request).toMatchObject({
+    source_session_id: "session-external",
+    source_turn_id: "external-turn-1",
+    workspace_id: "workspace-1",
+  });
+});
+
 test("a browser composer honors the runtime's saved permission selector setting", async () => {
   const backend = createBackend();
   backend.handlers["openbitfun.invoke"]({

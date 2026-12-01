@@ -59,8 +59,6 @@ export interface SessionSummary {
   deviceId?: string;
   /** Ecosystem that supplied this read-only session history, when imported. */
   importedSource?: string;
-  /** Opaque persisted metadata retained for projections that need provenance. */
-  customMetadata?: Record<string, unknown>;
 }
 
 /**
@@ -375,6 +373,13 @@ export const getSessionTranscriptView = (
     ...(cursor ? {} : { tool_detail: "summary" }),
     ...(options?.refreshExternalHistory ? { refresh_external_history: true } : {}),
   }, options);
+
+/** Reads the owner metadata for a session whose fleet row only carries a summary. */
+export const loadPersistedSessionMetadata = (sessionId: string, workspaceId: string) =>
+  invokeCommand<SessionSummary | null>("load_persisted_session_metadata", {
+    session_id: sessionId,
+    workspace_id: workspaceId,
+  });
 
 export interface OperationDiffResult {
   filePath: string;

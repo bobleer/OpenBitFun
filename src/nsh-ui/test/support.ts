@@ -30,6 +30,7 @@ export interface BackendOptions {
     modelName?: string;
     agentType?: string;
     workspaceId?: string;
+    customMetadata?: Record<string, unknown>;
   }>;
   files?: Array<{ name: string; path: string; isDirectory: boolean; children?: unknown[] }>;
   fileContent?: Record<string, string>;
