@@ -1,4 +1,4 @@
-import { cleanup, computed, context, effect, Overlay, signal, View, type Bounds, type ViewRef } from "nsh";
+import { cleanup, computed, context, effect, Overlay, signal, untracked, View, type Bounds, type ViewRef } from "nsh";
 import type { TextViewRef, TextViewSelectionEvent } from "nsh/base";
 import { getConfig } from "../api";
 import { listenEvent } from "../bridge";
@@ -82,7 +82,9 @@ export function useTranscriptSelection(deviceId: () => string) {
     },
     dismiss,
     scrolled(y: number) {
-      if (y !== lastScrollY) dismiss();
+      // Called once per scroll frame: touch the signal and timer only when there
+      // is a toolbar to dismiss.
+      if (y !== lastScrollY && untracked(excerpt) !== null) dismiss();
       lastScrollY = y;
     },
     beginPress: () => { pressing = true; },

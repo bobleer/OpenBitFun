@@ -17,9 +17,22 @@
 // 5. Coarse signals only: exposes `following`, `scrolled`, and optional
 //    thresholded `farFromEnd` so high-frequency scrolling never triggers
 //    per-pixel reactive updates across the UI tree.
+// 6. Constant work per scroll frame: activity is a timestamp (no timer is
+//    armed per wheel or scroll event) and `onAtBottom` fires on transitions,
+//    not on every frame spent at the end.
 
-import { reduceMotion, signal, type Point, type ScrollEvent, type Signal, type WheelEvent } from "nsh";
+import { platform, reduceMotion, signal, type Point, type ScrollEvent, type Signal, type WheelEvent } from "nsh";
 import { isHeadlessMotionSync } from "./ui/motion";
+
+/**
+ * Points one mouse-wheel line scrolls a conversation (`wheelLineHeight`), set to
+ * what Chromium-based browsers and editors scroll so a notch moves the reader as
+ * far as it does there: 100 per notch on Windows (three lines), 40 per AppKit line
+ * on macOS (whose own acceleration still applies), 53 per notch on Linux. The
+ * platform defaults (16, 10, a notch's length) move a 25.5pt-leading reply only
+ * one to two lines per notch. Touchpads report points and never use it.
+ */
+export const CONVERSATION_WHEEL_LINE_HEIGHT = platform.os === "windows" ? 33 : platform.os === "macos" ? 40 : platform.os === "linux" ? 53 : 0;
 
 export interface ScrollContainerTarget {
   scrollToEnd(options?: { animated?: boolean }): void;
@@ -41,9 +54,6 @@ export interface TranscriptScrollControllerOptions {
   /** Injectable animation-frame scheduler for unit tests. */
   requestFrame?: (cb: (ts: number) => void) => number;
   cancelFrame?: (id: number) => void;
-  /** Injectable timer scheduler for active-scroll hover suppression. */
-  setTimeoutFn?: (cb: () => void, ms: number) => ReturnType<typeof setTimeout>;
-  clearTimeoutFn?: (id: ReturnType<typeof setTimeout>) => void;
 }
 
 export interface TranscriptScrollController {
@@ -121,8 +131,9 @@ export function createTranscriptScrollController(
         cancelAnimationFrame(id);
       }
     });
-  const setTimeoutFn = options.setTimeoutFn ?? ((cb: () => void, ms: number) => setTimeout(cb, ms));
-  const clearTimeoutFn = options.clearTimeoutFn ?? ((id: ReturnType<typeof setTimeout>) => clearTimeout(id));
+  // Headless suites without an injected clock never see the user scrolling, so
+  // hover assertions right after a programmatic scroll stay deterministic.
+  const tracksActivity = options.now !== undefined || !isHeadlessMotionSync();
 
   const following = signal(true);
   const scrolled = signal(false);
@@ -141,13 +152,13 @@ export function createTranscriptScrollController(
 
   let userDragging = false;
   let inMomentum = false;
-  let scrollActive = false;
+  /** When the last wheel or scroll step was seen; idle once `SCROLL_ACTIVE_SETTLE_MS` passed. */
+  let lastActivityAt = Number.NEGATIVE_INFINITY;
   let dragStartY = 0;
   let wheelDetachUntil = 0;
   let navSuppressUntil = 0;
 
   let followRafId: number | null = null;
-  let scrollSettleTimer: ReturnType<typeof setTimeout> | null = null;
 
   const setScrolledState = (next: boolean) => {
     if (next !== lastScrolledState) {
@@ -163,23 +174,13 @@ export function createTranscriptScrollController(
     }
   };
 
-  const clearScrollSettleTimer = () => {
-    if (scrollSettleTimer !== null) {
-      clearTimeoutFn(scrollSettleTimer);
-      scrollSettleTimer = null;
-    }
-  };
+  const isIdle = (at: number) => !userDragging && !inMomentum && at - lastActivityAt >= SCROLL_ACTIVE_SETTLE_MS;
 
   const markScrollActivity = () => {
-    if (options.setTimeoutFn === undefined && isHeadlessMotionSync()) return;
-    const wasIdle = !userDragging && !inMomentum && !scrollActive;
-    scrollActive = true;
-    if (wasIdle) options.onScrollStart?.();
-    clearScrollSettleTimer();
-    scrollSettleTimer = setTimeoutFn(() => {
-      scrollSettleTimer = null;
-      scrollActive = false;
-    }, SCROLL_ACTIVE_SETTLE_MS);
+    if (!tracksActivity) return;
+    const at = now();
+    if (isIdle(at)) options.onScrollStart?.();
+    lastActivityAt = at;
   };
 
   const cancelFollowFrame = () => {
@@ -222,7 +223,6 @@ export function createTranscriptScrollController(
 
   const reset = () => {
     cancelFollowFrame();
-    clearScrollSettleTimer();
     hasObservedScroll = false;
     lastClampedY = 0;
     lastRawMax = 0;
@@ -232,7 +232,7 @@ export function createTranscriptScrollController(
     highWaterY = 0;
     userDragging = false;
     inMomentum = false;
-    scrollActive = false;
+    lastActivityAt = Number.NEGATIVE_INFINITY;
     dragStartY = 0;
     wheelDetachUntil = 0;
     navSuppressUntil = 0;
@@ -276,11 +276,8 @@ export function createTranscriptScrollController(
   };
 
   const handleScrollDragStart = (event: { offset: Point }) => {
-    const wasIdle = !userDragging && !inMomentum && !scrollActive;
+    markScrollActivity();
     userDragging = true;
-    scrollActive = true;
-    if (wasIdle) options.onScrollStart?.();
-    clearScrollSettleTimer();
     dragStartY = hasObservedScroll
       ? clamp(event.offset.y, 0, Math.max(lastRawMax, event.offset.y))
       : Math.max(0, event.offset.y);
@@ -312,9 +309,8 @@ export function createTranscriptScrollController(
   };
 
   const handleMomentumStart = () => {
+    markScrollActivity();
     inMomentum = true;
-    scrollActive = true;
-    clearScrollSettleTimer();
     if (!following()) {
       cancelFollowFrame();
     }
@@ -322,8 +318,8 @@ export function createTranscriptScrollController(
 
   const handleMomentumEnd = () => {
     inMomentum = false;
-    scrollActive = false;
-    clearScrollSettleTimer();
+    // The fling has settled: hover may resume at once.
+    lastActivityAt = Number.NEGATIVE_INFINITY;
     const suppressUntil = Math.max(wheelDetachUntil, navSuppressUntil);
     if (
       !following() &&
@@ -386,11 +382,10 @@ export function createTranscriptScrollController(
     }
 
     if (following()) {
+      // Already at the tail: `onAtBottom` fired when follow engaged and fires
+      // with every follow frame, never once per scroll frame.
       if (clampedY > highWaterY) {
         highWaterY = clampedY;
-      }
-      if (distFromEnd <= reengageThreshold) {
-        options.onAtBottom?.();
       }
       return;
     }
@@ -457,10 +452,9 @@ export function createTranscriptScrollController(
 
   const dispose = () => {
     cancelFollowFrame();
-    clearScrollSettleTimer();
     userDragging = false;
     inMomentum = false;
-    scrollActive = false;
+    lastActivityAt = Number.NEGATIVE_INFINITY;
     target = undefined;
   };
 
@@ -468,7 +462,7 @@ export function createTranscriptScrollController(
     following,
     scrolled,
     farFromEnd,
-    isScrolling: () => userDragging || inMomentum || scrollActive,
+    isScrolling: () => !isIdle(now()),
     suppressAutoFollowUntil: () => Math.max(wheelDetachUntil, navSuppressUntil),
     attach: ref => {
       target = ref;

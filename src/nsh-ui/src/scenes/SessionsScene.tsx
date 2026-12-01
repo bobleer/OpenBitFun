@@ -99,7 +99,17 @@ import { newSessionHere } from "../deviceTree";
 import { transcriptPlanArtifact } from "../planToolArtifact";
 import { TurnJumpRail, type TurnJumpPreviewData } from "../ui/TurnJumpRail";
 import { PlanArtifactCard, type PlanArtifactOwner } from "../ui/PlanArtifactCard";
-import { createTranscriptScrollController, type TranscriptScrollController } from "../transcriptScroll";
+import { CONVERSATION_WHEEL_LINE_HEIGHT, createTranscriptScrollController, type TranscriptScrollController } from "../transcriptScroll";
+import {
+  findTranscriptMatches,
+  formatSearchKey,
+  highlightDocument,
+  parseSearchKey,
+  searchHitColor,
+  searchNeedle,
+  searchRegExp,
+  type TranscriptSearchMatch,
+} from "../transcriptSearch";
 import { isRemoteWorkspace } from "../shared/workspaceUtils";
 import {
   MARKDOWN_MEDIA_EXTENSION,
@@ -898,28 +908,6 @@ function sessionTitle(session: { sessionName?: string; sessionId: string }): str
   return session.sessionName || session.sessionId;
 }
 
-/** A turn's searchable text, lowercased once: answered turns are replaced, never edited. */
-const turnSearchTextCache = new WeakMap<object, string>();
-
-function turnSearchText(turn: unknown): string {
-  if (!turn || typeof turn !== "object") return "";
-  let text = turnSearchTextCache.get(turn);
-  if (text === undefined) {
-    // Parts are joined by a character no query holds, so no match spans two parts.
-    text = turnParts(turn)
-      .map(part => part.text.toLowerCase())
-      .join("\u0000");
-    turnSearchTextCache.set(turn, text);
-  }
-  return text;
-}
-
-function turnMatchesSearch(turn: unknown, query: string): boolean {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return false;
-  return turnSearchText(turn).includes(needle);
-}
-
 const transcriptSearchInputRef = signal<InputRef | null>(null);
 
 function closeTranscriptSearch(): void {
@@ -943,15 +931,10 @@ function openTranscriptSearch(): void {
 function TranscriptSearchBar() {
   const focused = signal(false);
   const composing = signal(false);
-  let searchRevealTimer: ReturnType<typeof setTimeout> | null = null;
   cleanup(() => {
     focused.set(false);
     composing.set(false);
     transcriptSearchInputRef.set(null);
-    if (searchRevealTimer) {
-      clearTimeout(searchRevealTimer);
-      searchRevealTimer = null;
-    }
   });
   cleanup(registerEscapeDismiss(closeTranscriptSearch));
   effect(() => {
@@ -997,15 +980,7 @@ function TranscriptSearchBar() {
             composing.set(false);
           }}
           onCompositionChange={active => composing.set(active)}
-          onChange={value => {
-            setTranscriptSearch(value);
-            searchMatchIndex.set(0);
-            if (searchRevealTimer) clearTimeout(searchRevealTimer);
-            searchRevealTimer = setTimeout(() => {
-              searchRevealTimer = null;
-              revealSearchMatch();
-            }, 0);
-          }}
+          onChange={setTranscriptSearch}
           onKeyPress={event => {
             if (event.key === "Escape" && !composing()) closeTranscriptSearch();
           }}
@@ -1084,28 +1059,60 @@ function setTranscriptSearch(value: string): void {
   searchApplyTimer = null;
   if (!value.trim()) {
     appliedTranscriptSearch.set("");
+    searchMatchIndex.set(0);
     return;
   }
+  // The first match is revealed once its query applies, never against the
+  // matches of the text typed before.
   searchApplyTimer = setTimeout(() => {
     searchApplyTimer = null;
     appliedTranscriptSearch.set(transcriptSearchQuery());
+    searchMatchIndex.set(0);
+    revealSearchMatch();
   }, SEARCH_SETTLE_MS);
 }
 
-const transcriptMatchKeys = computed(() => {
-  const query = appliedTranscriptSearch().trim();
-  if (!query) return [] as string[];
-  return sessionTurns()
-    .filter(turn => turnMatchesSearch(turn, query))
-    .map((turn, index) => turnKeyOf(turn) || `index-${index}`);
+/**
+ * The prose a transcript row shows, as find in conversation reads it: a user
+ * message as its bubble draws it and a settled answer's Markdown. Tool cards,
+ * folded steps and the streaming tail have none.
+ */
+function transcriptRowSearchText(row: TranscriptBlockRow): string {
+  if (row.kind === "user") return extractUserMessageFileTags(row.referenceDraft?.text ?? row.text).text;
+  if (row.kind === "text" && !row.live) {
+    const text = row.text ?? "";
+    return text.includes("\uE200") ? stripVisualizeDirectives(text) : text;
+  }
+  return "";
+}
+
+/** Every occurrence of the applied query in the primary transcript, in reading order. */
+const transcriptMatches = computed(() => {
+  const needle = searchNeedle(appliedTranscriptSearch());
+  if (!needle) return [] as TranscriptSearchMatch[];
+  return findTranscriptMatches(primaryTranscriptBlocks().rows, needle, transcriptRowSearchText);
 });
-const transcriptMatchCount = computed(() => transcriptMatchKeys().length);
-const matchingSearchTurnIds = computed(() => new Set(transcriptMatchKeys()));
+const transcriptMatchCount = computed(() => transcriptMatches().length);
 const searchMatchIndex = signal(0);
-const activeSearchTurnKey = computed(() => {
-  const keys = transcriptMatchKeys();
-  if (!keys.length) return "";
-  return keys[Math.min(searchMatchIndex(), keys.length - 1)] ?? "";
+const activeSearchMatch = computed(() => {
+  const matches = transcriptMatches();
+  return matches.length ? matches[Math.min(searchMatchIndex(), matches.length - 1)]! : null;
+});
+/**
+ * Per row with a hit, what its text highlights (`formatSearchKey`): the needle
+ * and the active match's ordinal in the row (-1 when it is in another row).
+ */
+const transcriptSearchRowKeys = computed(() => {
+  const keys = new Map<string, string>();
+  const matches = transcriptMatches();
+  if (!matches.length) return keys;
+  const needle = searchNeedle(appliedTranscriptSearch());
+  const active = activeSearchMatch();
+  for (const match of matches) {
+    if (!keys.has(match.rowKey)) keys.set(match.rowKey, formatSearchKey({ needle, active: -1 }));
+  }
+  if (active) keys.set(active.rowKey, formatSearchKey({ needle, active: active.ordinal }));
+  return keys;
 });
 
 const activeRailTurnKey = signal("");
@@ -1171,16 +1178,22 @@ function jumpToTurn(rowKey: string): void {
 }
 
 function revealSearchMatch(): void {
-  const key = activeSearchTurnKey();
-  const index = key ? primaryTranscriptBlocks().firstIndexByTurnId.get(key) : undefined;
-  if (index === undefined) return;
+  const match = activeSearchMatch();
+  if (!match) return;
+  const row = primaryTranscriptBlocks().rows[match.rowIndex];
+  // A hit past a clamped message or a cut long reply is shown, not left folded away.
+  if (row?.kind === "user" && !expandedUserMessages().includes(row.partKey)) {
+    expandedUserMessages.update(keys => [...keys, row.partKey]);
+  } else if (row?.kind === "text" && row.itemKey) {
+    fullReplySignal(row.itemKey).set(true);
+  }
   primaryScroll.detachForNavigation(200);
-  transcriptListRef?.scrollToIndex({ index, viewPosition: 0, animated: false });
+  transcriptListRef?.scrollToIndex({ index: match.rowIndex, viewPosition: 0, animated: false });
 }
 
-/** Steps to the previous (-1) or next (1) matching turn, wrapping at the ends. */
+/** Steps to the previous (-1) or next (1) occurrence, wrapping at the ends. */
 function stepSearchMatch(direction: -1 | 1): void {
-  const total = transcriptMatchKeys().length;
+  const total = transcriptMatchCount();
   if (!total) return;
   searchMatchIndex.set((Math.min(searchMatchIndex(), total - 1) + direction + total) % total);
   revealSearchMatch();
@@ -2436,6 +2449,8 @@ function UserBubble(props: {
   referenceDraft?: SessionReferenceDraft;
   pane?: 0 | 1;
   isScrolling?: () => boolean;
+  /** Find-in-conversation highlight (`transcriptSearchRowKeys`), "" for none. */
+  searchKey?: string;
 }) {
   const selection = useTranscriptSelectionSource(() => props.partKey);
   const hovered = signal(false);
@@ -2567,6 +2582,7 @@ function UserBubble(props: {
       >
         <PromptReferenceText
           text={displayText()}
+          searchKey={props.searchKey}
           labelPrefix={props.pane === 1 ? "secondary-user-prompt-reference" : "user-prompt-reference"}
           style={{
             ...textStyle("prose", { color: palette().userBubbleText }),
@@ -3089,7 +3105,7 @@ const COMPLETED_MARKDOWN_EXTENSIONS = [...SESSION_MARKDOWN_EXTENSIONS, ...MERMAI
 const MERMAID_FENCE_HINT_RE = /```[ \t]*mermaid\b/i;
 const EMPTY_FIGURES: InlineFigureDirective[] = [];
 
-function MarkdownBody(props: { text: string; live?: boolean; itemKey?: string; turn?: TranscriptTurnView; fullText?: string; pane?: 0 | 1; sessionKey?: string | null }) {
+function MarkdownBody(props: { text: string; live?: boolean; itemKey?: string; turn?: TranscriptTurnView; fullText?: string; pane?: 0 | 1; sessionKey?: string | null; searchKey?: string }) {
   const selection = useTranscriptSelectionSource(() => props.itemKey);
   const parsed = computed(() =>
     props.text.includes("\uE200")
@@ -3102,6 +3118,14 @@ function MarkdownBody(props: { text: string; live?: boolean; itemKey?: string; t
       ? COMPLETED_MARKDOWN_EXTENSIONS
       : SESSION_MARKDOWN_EXTENSIONS,
   );
+  // With a find-in-conversation hit, the reply is shown as its parsed document
+  // with native highlights; every other reply keeps the Markdown path.
+  const searchDocument = computed(() => {
+    const hit = parseSearchKey(props.searchKey);
+    if (!hit || props.live) return null;
+    const document = TextView.parse(preparedText(), STATIC_MARKDOWN_OPTIONS, extensions());
+    return highlightDocument(document, searchRegExp(hit.needle), ordinal => searchHitColor(ordinal === hit.active));
+  });
   const figures = computed(() => {
     if (props.fullText) {
       return props.fullText.includes("\uE200") ? extractVisualizeDirectives(props.fullText).figures : EMPTY_FIGURES;
@@ -3112,7 +3136,8 @@ function MarkdownBody(props: { text: string; live?: boolean; itemKey?: string; t
     <View style={{ width: "100%", gap: space.sm }}>
       <If when={Boolean(preparedText())}>
         <TextView
-          markdown={preparedText()}
+          markdown={searchDocument() ? null : preparedText()}
+          document={searchDocument()}
           ref={selection.textViewRef}
           onSelectionChange={selection.changed}
           selectable
@@ -3157,7 +3182,7 @@ function MarkdownBody(props: { text: string; live?: boolean; itemKey?: string; t
  * opens as a preview cut at a safe paragraph break, and lays out the rest only
  * when the reader asks for it, so a session with a few huge answers opens fast.
  */
-function AnswerMarkdown(props: { text: string; live?: boolean; itemKey?: string; preserveFullReply?: boolean; turn?: TranscriptTurnView; pane?: 0 | 1; sessionKey?: string | null }) {
+function AnswerMarkdown(props: { text: string; live?: boolean; itemKey?: string; preserveFullReply?: boolean; turn?: TranscriptTurnView; pane?: 0 | 1; sessionKey?: string | null; searchKey?: string }) {
   const large = computed(() => !props.live && !props.preserveFullReply && props.text.length > LARGE_MARKDOWN_CHARS);
   const cut = computed(() => (large() ? markdownPreviewCut(props.text) : props.text.length));
   const collapsed = computed(
@@ -3167,9 +3192,9 @@ function AnswerMarkdown(props: { text: string; live?: boolean; itemKey?: string;
     <View style={{ width: "100%", gap: 6 }}>
       <If
         when={collapsed()}
-        else={<MarkdownBody text={props.text} live={props.live} itemKey={props.itemKey} turn={props.turn} pane={props.pane} sessionKey={props.sessionKey} />}
+        else={<MarkdownBody text={props.text} live={props.live} itemKey={props.itemKey} turn={props.turn} pane={props.pane} sessionKey={props.sessionKey} searchKey={props.searchKey} />}
       >
-        <MarkdownBody text={markdownPreviewSlice(props.text, cut())} itemKey={props.itemKey} fullText={props.text} turn={props.turn} pane={props.pane} sessionKey={props.sessionKey} />
+        <MarkdownBody text={markdownPreviewSlice(props.text, cut())} itemKey={props.itemKey} fullText={props.text} turn={props.turn} pane={props.pane} sessionKey={props.sessionKey} searchKey={props.searchKey} />
         <View style={{ alignSelf: "flex-start" }}>
           <Button
             label={tr("chat.polish.showFullReply", { count: formatCount(lineCountOf(props.text.slice(cut()))) })}
@@ -4241,6 +4266,8 @@ function markRecentlySettledTurn(turnId: string): void {
 function TranscriptTextRow(props: {
   row: () => Extract<TranscriptBlockRow, { kind: "text" }>;
   pane: 0 | 1;
+  /** Find-in-conversation highlight (`transcriptSearchRowKeys`), "" for none. */
+  searchKey?: string;
 }) {
   const resolvedText = computed(() => {
     const current = props.row();
@@ -4264,6 +4291,7 @@ function TranscriptTextRow(props: {
         pane={props.pane}
         sessionKey={props.row().sessionKey}
         itemKey={props.row().itemKey}
+        searchKey={props.searchKey}
         preserveFullReply={
           props.row().preserveFullReply ||
           props.row().live ||
@@ -4288,7 +4316,6 @@ function TranscriptBlockCell(props: {
   const isSecondary = props.pane === 1;
   const hoveredSignal = isSecondary ? hoveredSecondaryTurnKey : hoveredPrimaryTurnKey;
   const turnKey = () => props.row().turnKey;
-  const turnId = () => props.row().turnId;
   const userRow = () => {
     const r = props.row();
     return r.kind === "user" ? r : null;
@@ -4321,7 +4348,7 @@ function TranscriptBlockCell(props: {
     const r = props.row();
     return r.kind === "footer" ? r : null;
   };
-  const matches = computed(() => !isSecondary && Boolean(turnId()) && matchingSearchTurnIds().has(turnId()));
+  const searchKey = computed(() => (isSecondary ? "" : transcriptSearchRowKeys().get(props.row().key) ?? ""));
   const initialRow = untracked(props.row);
   const settleEnter =
     !isHeadlessMotionSync() &&
@@ -4368,11 +4395,6 @@ function TranscriptBlockCell(props: {
           width: "100%",
           maxWidth: contentWidth(),
           paddingTop: props.row().topGap,
-          paddingHorizontal: matches() ? space.sm : 0,
-          borderRadius: matches() ? radii.md : 0,
-          borderLeftWidth: matches() ? 2 : 0,
-          borderColor: activeSearchTurnKey() === turnId() ? palette().accent : palette().accentBorder,
-          backgroundColor: matches() ? palette().accentSoft : "transparent",
         }}
       >
         <If when={userRow()}>
@@ -4388,6 +4410,7 @@ function TranscriptBlockCell(props: {
                 referenceDraft={r().referenceDraft}
                 pane={props.pane}
                 isScrolling={props.isScrolling}
+                searchKey={searchKey()}
               />
               <If
                 when={
@@ -4403,7 +4426,7 @@ function TranscriptBlockCell(props: {
         </If>
 
         <If when={textRow()}>
-          {r => <TranscriptTextRow row={r} pane={props.pane ?? 0} />}
+          {r => <TranscriptTextRow row={r} pane={props.pane ?? 0} searchKey={searchKey()} />}
         </If>
 
         <If when={itemRow()}>
@@ -4677,6 +4700,7 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
                 props.onListRef(el);
               }}
               smoothWheel
+              wheelLineHeight={CONVERSATION_WHEEL_LINE_HEIGHT}
               scrollEventThrottle={16}
               viewabilityConfig={{ minimumViewTime: 80 }}
               style={{ flex: 1, minHeight: 0 }}
@@ -4888,6 +4912,7 @@ function Transcript() {
       emptyView={
         <Scroll
           smoothWheel
+          wheelLineHeight={CONVERSATION_WHEEL_LINE_HEIGHT}
           style={{ flex: 1, minHeight: 0 }}
           contentStyle={{
             flexGrow: 1,
@@ -11264,6 +11289,7 @@ function BtwSessionPane(props?: { compact?: boolean }) {
         <View style={{ flex: 1, minHeight: 0, position: "relative" }}>
           <Scroll
             smoothWheel
+            wheelLineHeight={CONVERSATION_WHEEL_LINE_HEIGHT}
             ref={el => {
               btwScroll.attach(el);
             }}
