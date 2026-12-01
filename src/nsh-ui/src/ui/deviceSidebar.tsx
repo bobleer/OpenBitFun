@@ -11,7 +11,7 @@
 // which rows are folded and how many sessions a workspace shows. On a phone the
 // same tree is the session list scene, with touch-sized rows.
 
-import { effect, platform, signal, Text, untracked, View, type JSX, type ViewRef } from "nsh";
+import { effect, platform, signal, Text, untracked, View, type JSX, type Point, type ViewRef } from "nsh";
 import { fleetActive } from "../bridge";
 import { tr } from "../i18n";
 import {
@@ -48,7 +48,7 @@ import { formatRelativeTime } from "../format";
 import { StateMark, deviceException, deviceGlyphIcon, stateColor, type MarkState } from "./fleet";
 import { Icon, type IconName } from "./icons";
 import { MOTION_DURATION, paintTransition, rotatingChevronStyle } from "./motion";
-import { DropdownMenu, pushToast, type DropdownMenuItem } from "./overlays";
+import { ContextMenuOverlay, DropdownMenu, pushToast, type DropdownMenuItem } from "./overlays";
 import { IconButton, focusRingStyle } from "./primitives";
 import { sessionMenuItems } from "./sessionActions";
 import { defaultWorkspaceIcon, workspaceGlyphIcon, workspaceMenuItems } from "./workspaceActions";
@@ -170,11 +170,21 @@ function TreeRow(props: {
   leading?: JSX.Element;
   children: JSX.Element;
   trailing?: JSX.Element;
+  /** Right-clicking the row opens these at the cursor: the row's ⋯ menu. */
+  contextMenuItems?: () => ReadonlyArray<DropdownMenuItem>;
+  /** The context menu opened or closed (keeps the row's hover actions shown). */
+  onContextMenuOpenChange?: (open: boolean) => void;
 }) {
+  const contextAt = signal<Point | null>(null);
+  const setContextAt = (point: Point | null) => {
+    contextAt.set(point);
+    props.onContextMenuOpenChange?.(point !== null);
+  };
   return (
     <View
       onMouseEnter={() => props.onHover?.(true)}
       onMouseLeave={() => props.onHover?.(false)}
+      onContextMenu={props.contextMenuItems ? event => setContextAt(event.pagePosition) : undefined}
       style={{
         height: compactLayout() ? layout.touchTarget : layout.navItemHeight,
         paddingLeft: space.sm + props.indent,
@@ -216,6 +226,14 @@ function TreeRow(props: {
         {props.children}
       </View>
       {props.trailing}
+      <If when={props.contextMenuItems && contextAt()}>
+        <ContextMenuOverlay
+          open={true}
+          position={contextAt()}
+          items={props.contextMenuItems?.() ?? []}
+          onClose={() => setContextAt(null)}
+        />
+      </If>
     </View>
   );
 }
@@ -330,6 +348,8 @@ function SessionRow(props: { node: DeviceTreeNode; workspaceId: string; row: Tre
         props.onNavigate?.();
       }}
       leading={<If when={shownMark(props.row.mark)}>{mark => <StateMark state={mark()} />}</If>}
+      contextMenuItems={() => sessionMenuItems(sessionTarget(props.row, props.node.deviceId, props.workspaceId))}
+      onContextMenuOpenChange={open => menuOpen.set(open)}
       trailing={
         <HoverActions visible={hovered() || menuOpen() || alwaysShowRowActions()}>
           <RowMenuButton
@@ -401,6 +421,8 @@ function WorkspaceBranch(props: { node: DeviceTreeNode; workspace: TreeWorkspace
         accessibilityLabel={`sidebar-workspace-toggle-${props.workspace.workspaceId}`}
         expanded={open()}
         onHover={value => hovered.set(value)}
+        contextMenuItems={() => workspaceMenuItems(workspaceTarget(props.node, props.workspace), { onNewSession: newSession })}
+        onContextMenuOpenChange={value => menuOpen.set(value)}
         onPress={() => {
           const unfolding = !open();
           toggleWorkspace(props.node.deviceId, props.workspace.workspaceId);
@@ -625,6 +647,8 @@ function DeviceSection(props: { node: DeviceTreeNode; onNavigate?: () => void })
         accessibilityLabel={`sidebar-device-toggle-${id()}`}
         expanded={open()}
         onHover={value => hovered.set(value)}
+        contextMenuItems={() => deviceMenuItems(props.node)}
+        onContextMenuOpenChange={value => menuOpen.set(value)}
         onPress={() => {
           const next = !open();
           if (!next) resetDeviceVisibleCounts(props.node.deviceId);
@@ -840,9 +864,16 @@ function RecentlyClosed(props: { node: DeviceTreeNode; indent: number }) {
 }
 
 /** The section title over a single device's tree ("Workspaces"); several devices head their own lists. */
-function SectionHeader(props: { label: string; action?: JSX.Element }) {
+function SectionHeader(props: {
+  label: string;
+  action?: JSX.Element;
+  /** Right-click opens these at the cursor (the header's ⋯ menu). */
+  contextMenuItems?: () => ReadonlyArray<DropdownMenuItem>;
+}) {
+  const contextAt = signal<Point | null>(null);
   return (
     <View
+      onContextMenu={props.contextMenuItems ? event => contextAt.set(event.pagePosition) : undefined}
       style={{
         height: layout.navItemHeight,
         paddingLeft: space.sm,
@@ -865,6 +896,14 @@ function SectionHeader(props: { label: string; action?: JSX.Element }) {
         {props.label}
       </Text>
       {props.action}
+      <If when={props.contextMenuItems && contextAt()}>
+        <ContextMenuOverlay
+          open={true}
+          position={contextAt()}
+          items={props.contextMenuItems?.() ?? []}
+          onClose={() => contextAt.set(null)}
+        />
+      </If>
     </View>
   );
 }
@@ -895,6 +934,7 @@ export function DeviceSidebarTree(props: { onNavigate?: () => void }): JSX.Eleme
       >
         <SectionHeader
           label={tr("tree.workspaces")}
+          contextMenuItems={nodes()[0] ? () => deviceMenuItems(nodes()[0]!) : undefined}
           action={
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.hair }}>
               <IconButton
