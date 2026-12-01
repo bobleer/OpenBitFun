@@ -2,7 +2,7 @@
 
 import { computed, signal } from "nsh";
 import { backendConnection, fleetActive, invokeCommand, invokeRawCommand, listenEvent, windowShellId, type EventMeta } from "./bridge";
-import { currentLocale, tr } from "./i18n";
+import { currentLocale, localizeHostError, tr } from "./i18n";
 import localeContract from "../../shared/i18n/contract/locales.json";
 import { isDesktopLocalShell, isRemotePeerContext } from "./shared/deviceScope";
 import { isRemoteWorkspace } from "./shared/workspaceUtils";
@@ -57,7 +57,6 @@ export const spacePrompt = signal("");
 export const spacesBusy = signal(false);
 export const spaceInspectorBusy = signal(false);
 export const spacesError = signal("");
-export const spacesNotice = signal("");
 export const confirmingDeleteSpaceId = signal<string | null>(null);
 /** True until the first catalogue read of this scope has answered. */
 export const spacesInitialLoad = signal(true);
@@ -397,8 +396,6 @@ export async function stopSpaceWorker(appId: string): Promise<void> {
   const owner = spaceCatalogOperation();
   if (!appId || !owner.current() || spacesBusy()) return;
   spacesBusy.set(true);
-  spacesError.set("");
-  spacesNotice.set("");
   try {
     await invokeRawCommand<unknown>("miniapp_worker_stop", { appId }, owner.options);
     if (!owner.current()) return;
@@ -410,13 +407,11 @@ export async function stopSpaceWorker(appId: string): Promise<void> {
     runningSpaceWorkers.set(Array.isArray(refreshed) ? refreshed : []);
     const name = spaces().find(item => item.id === appId)?.name ?? appId;
     const msg = tr("spaces.workerStopped", { name });
-    spacesNotice.set(msg);
     pushToast(msg, "success");
   } catch (error) {
     if (!owner.current()) return;
     const errMsg = error instanceof Error ? error.message : String(error);
-    spacesError.set(errMsg);
-    pushToast(errMsg, "error");
+    pushToast(localizeHostError(errMsg), "error");
   } finally {
     if (owner.current()) spacesBusy.set(false);
   }
@@ -434,8 +429,6 @@ export async function confirmDeleteSpace(appId: string): Promise<boolean> {
   const owner = spaceCatalogOperation();
   if (!appId || !owner.current() || spacesBusy()) return false;
   spacesBusy.set(true);
-  spacesError.set("");
-  spacesNotice.set("");
   try {
     await invokeRawCommand<unknown>("delete_miniapp", { appId }, owner.options);
     if (!owner.current()) return false;
@@ -445,14 +438,12 @@ export async function confirmDeleteSpace(appId: string): Promise<boolean> {
     if (selectedSpaceId() === appId) {
       closeSpaceInspector();
     }
-    spacesNotice.set(tr("spaces.deleted"));
     pushToast(tr("spaces.deleted"), "success");
     return true;
   } catch (error) {
     if (!owner.current()) return false;
     const errMsg = error instanceof Error ? error.message : String(error);
-    spacesError.set(errMsg);
-    pushToast(errMsg, "error");
+    pushToast(localizeHostError(errMsg), "error");
     return false;
   } finally {
     if (owner.current()) spacesBusy.set(false);
@@ -477,19 +468,16 @@ export async function createSpaceWithAgent(): Promise<void> {
   if (spaceCreating()) return;
   const blocked = spaceCreationBlockedReason();
   if (blocked) {
-    spacesError.set(blocked);
     pushToast(blocked, "error");
     return;
   }
   spaceCreating.set(true);
-  spacesError.set("");
   try {
     await startQuickPromptInSession(prompt ? tr("spaces.createPrompt", { prompt }) : "", "Creative");
     spacePrompt.set("");
     pushToast(tr("spaces.createStarted"), "success");
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    spacesError.set(tr("spaces.createFailed", { error: message }));
     pushToast(tr("spaces.createFailed", { error: message }), "error");
   } finally {
     spaceCreating.set(false);
@@ -522,7 +510,6 @@ export async function openSpaceWindow(appId: string): Promise<void> {
     return;
   }
   spaceOpening.set(appId);
-  spacesError.set("");
   try {
     const workspace = activeWorkspace();
     await invokeCommand<unknown>("miniapp_presentation", {
@@ -537,7 +524,6 @@ export async function openSpaceWindow(appId: string): Promise<void> {
     const text = message.startsWith("unsupported_in_native_host")
       ? tr("spaces.openWindowUnsupported", { reason: message.replace(/^unsupported_in_native_host:\s*/, "") })
       : tr("spaces.openWindowFailed", { error: message });
-    spacesError.set(text);
     pushToast(text, "error");
   } finally {
     spaceOpening.set(null);

@@ -1230,7 +1230,9 @@ test("git: an older host without live status says so instead of polling, and ref
   await app.press("label:git-discard-docs/guide.md");
   await app.waitFor("Discard");
   await app.press("Discard");
-  await app.waitFor("This device cannot discard changes from here. Update OpenBitFun on it.");
+  const notice = "This device cannot discard changes from here. Update OpenBitFun on it.";
+  await app.waitFor(notice);
+  expect(app.texts().filter(text => text === notice)).toHaveLength(1);
   // No client-side fallback to the old primitives.
   expect(
     backend.calls.some(c => c.action === "git_reset_files" && (c.request as { staged?: boolean }).staged === false),

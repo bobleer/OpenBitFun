@@ -33,7 +33,6 @@ import {
   routines,
   routinesBusy,
   routinesError,
-  routinesNotice,
   routineTargetLabel,
   saveRoutineDraft,
   selectCalendarDay,
@@ -1418,14 +1417,6 @@ function RoutinesBody(props: { embedded?: boolean }) {
     <StudioBody style={props.embedded ? libraryBodyStyle() : undefined}>
       <If when={routinesError()}>
         {err => <FloatingNotice tone="danger" message={localizeHostError(err())} />}
-      </If>
-      <If when={routinesNotice() && !routinesError()}>
-        <FloatingNotice
-          tone="neutral"
-          icon="check-circle"
-          message={routinesNotice() ?? ""}
-          onDismiss={() => routinesNotice.set("")}
-        />
       </If>
 
       <If when={routines().length > 0}>

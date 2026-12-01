@@ -10,7 +10,6 @@ import { tr } from "./i18n";
 import { currentDeviceScopeKey } from "./shared/deviceScope";
 import { isRemoteWorkspace } from "./shared/workspaceUtils";
 import { activeWorkspace, startQuickPromptInSession } from "./state";
-import { pushToast } from "./ui/overlays";
 
 export type GitRepoState = "idle" | "probing" | "trust_required" | "not_a_repository" | "trusted" | "error";
 export type GitTab = "working" | "branches" | "history" | "worktrees" | "pull-requests";
@@ -777,7 +776,6 @@ export async function discardGitFile(target: DiscardTarget): Promise<void> {
         ? tr("git.discard.deletedUntracked", { path: displayRepoFilePath(target.path) })
         : tr("git.discard.discarded", { path: displayRepoFilePath(target.path) });
     gitNotice.set(msg);
-    pushToast(msg, "success");
     await loadGitStatus(ws, probeTicket);
   } catch (error) {
     const msg = isCommandUnavailable(error, "git_discard_files")
@@ -786,7 +784,6 @@ export async function discardGitFile(target: DiscardTarget): Promise<void> {
         ? error.message
         : String(error);
     gitError.set(msg);
-    pushToast(msg, "error");
   } finally {
     gitActionBusy.set(false);
   }
@@ -1213,7 +1210,6 @@ export async function addGitWorktree(): Promise<void> {
     addWorktreeModalOpen.set(false);
     const msg = `Created worktree for branch ${branch}`;
     gitNotice.set(msg);
-    pushToast(msg, "success");
     await Promise.all([
       loadGitWorktrees(ws, probeTicket),
       loadGitBranches(ws, probeTicket),
@@ -1221,7 +1217,6 @@ export async function addGitWorktree(): Promise<void> {
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
     gitError.set(msg);
-    pushToast(msg, "error");
   } finally {
     gitActionBusy.set(false);
   }
@@ -1260,7 +1255,6 @@ export async function removeGitWorktree(worktreePath: string, force = false): Pr
     confirmingRemoveWorktree.set(null);
     const msg = `Removed worktree ${worktreePath}`;
     gitNotice.set(msg);
-    pushToast(msg, "success");
     await Promise.all([
       loadGitWorktrees(ws, probeTicket),
       loadGitBranches(ws, probeTicket),
@@ -1268,7 +1262,6 @@ export async function removeGitWorktree(worktreePath: string, force = false): Pr
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
     gitError.set(msg);
-    pushToast(msg, "error");
   } finally {
     gitActionBusy.set(false);
   }
@@ -1545,7 +1538,6 @@ export async function cherryPickCommit(commit: GitCommitRow): Promise<void> {
     }
     const msg = `Cherry-picked ${commit.shortHash}`;
     gitNotice.set(msg);
-    pushToast(msg, "success");
     await refreshGitAll(ws, probeTicket);
   } catch (error) {
     gitError.set(error instanceof Error ? error.message : String(error));
@@ -1583,7 +1575,6 @@ export async function confirmCommitReset(): Promise<void> {
     }
     const msg = `Reset (${pending.mode}) to ${pending.hash.slice(0, 7)}`;
     gitNotice.set(msg);
-    pushToast(msg, "success");
     clearSelectedCommit();
     await refreshGitAll(ws, probeTicket);
   } catch (error) {
