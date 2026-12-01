@@ -58,7 +58,21 @@ Applications can implement `ModelProvider` and use `AgentBuilder::from_provider`
 
 `session.run_turn(prompt, token)` returns a `TurnResult` with the session and turn IDs, the sum of reported round usage (absent when no usage was reported), and a `TurnOutcome`. A completed turn carries text. Cancellation stops further work and may follow previously completed effects. A failed turn carries its error. An unknown outcome requires checking the saved session and any external effects before retrying. `session.run` remains the text-returning shortcut.
 
-The [runnable consumer](smoke/main.rs) includes approval handling and both model paths. Desktop and CLI supply their product tool catalogs, routing, hooks and context-management policies through their existing assembly. Stored sessions needing an interrupted-turn repair or a remote execution target require the owning host.
+The [runnable consumer](smoke/main.rs) includes approval handling and both model paths. Desktop and CLI supply their product tool catalogs, routing, hooks and context-management policies through their existing assembly. Stored sessions with a remote execution target require the owning host.
+
+## Recover an interrupted tool call
+
+After an embedded process exits, reopen the session with the original model and application tools and call `session.tool_recovery().await?`. If it returns `Some(recovery)`, keep the original turn ID. The session holds its writer lease while the application inspects and settles the interruption.
+
+| Recovery state | Application action |
+| --- | --- |
+| `reconciliation_required` contains a call | Look up the operation in the external system using its session, turn, round, and tool-call IDs. Supply the confirmed result with `session.reconcile_tool_result(&call, value, is_error).await?`. Leave the turn pending if the external outcome is unknown. |
+| Calls in `awaiting_approval` | Subscribe to permissions before driving recovery. Each outstanding valid call gets a new one-time approval request, even if the prior process received approval just before it exited. |
+| All tool results recorded | Continue the original turn. The model receives the recorded results in call order. |
+
+Drive `session.recover_tool_turn(&recovery.turn_id, token)` alongside the permission handler as for a new turn. It returns the original turn ID, checkpointed usage plus newly reported usage, and a typed outcome. An outstanding ambiguous call returns `TurnOutcome::OutcomeUnknown` before any callback or model request. Repeating a matching reconciliation while the round is pending is safe. Starting a fresh turn is blocked until settlement.
+
+The SDK records dispatch before entering the callback, so an interruption in that small interval also requires reconciliation. Store the invocation identity with each external write, or pass it as the external system’s idempotency key. The originating application owns that lookup. This recovery path covers process exit during a checkpointed tool batch. Missing, inconsistent, or incompatible evidence produces a restore error. Use a product Host with the embedded recovery guard when sharing a data root. It defers opening the session until the originating application settles the turn.
 
 ## Check compatibility with the product SDK Host
 
@@ -66,8 +80,9 @@ After building the TypeScript SDK, run these commands in the product checkout wi
 
 ```sh
 cargo build --locked -p openbitfun-sdk-host-app --bin openbitfun-sdk-host
+node sdk/rust/smoke/run.mjs "$work/rehearsal/target/debug/export-consumer" target/debug/openbitfun-sdk-host
 pnpm --dir sdk/typescript stage:host ../../target/debug/openbitfun-sdk-host
 OPENBITFUN_SMOKE_RUST_CONSUMER="$work/rehearsal/target/debug/export-consumer" pnpm --dir sdk/typescript smoke:node
 ```
 
-This checks a live writer conflict, then transfers a real Host session to the independent consumer and verifies a second approved read.
+The crash fixtures reopen interrupted embedded sessions in a separate process, count external writes and approval requests, and check product Host access before and after settlement. The TypeScript smoke also checks a live writer conflict and transfers a completed Host session to the independent consumer for a second approved read.

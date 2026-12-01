@@ -10,6 +10,8 @@ mod agent;
 #[cfg(feature = "in-process")]
 mod embedding;
 #[cfg(feature = "in-process")]
+mod recovery;
+#[cfg(feature = "in-process")]
 mod storage;
 #[cfg(feature = "in-process")]
 mod tool_batch;
@@ -33,3 +35,6 @@ pub mod permissions;
 
 #[cfg(feature = "in-process")]
 pub use openbitfun_services_core::session::SessionWriteLockError;
+
+#[cfg(feature = "in-process")]
+pub use recovery::{InterruptedCall, ToolRecovery};
