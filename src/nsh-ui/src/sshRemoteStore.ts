@@ -1828,25 +1828,11 @@ export async function loadRemoteDirectory(path: string): Promise<void> {
   browserSelectedPath.set(null);
   browserEditingPath.set(false);
 
-  const readOnce = () =>
-    invokeRawCommand<RemoteFileEntry[]>("remote_read_dir", {
+  try {
+    const entries = await invokeRawCommand<RemoteFileEntry[]>("remote_read_dir", {
       connectionId,
       path: normalized,
     });
-
-  try {
-    let entries: RemoteFileEntry[];
-    try {
-      entries = await readOnce();
-    } catch (firstErr) {
-      await new Promise(resolve => setTimeout(resolve, 250));
-      if (ticket !== directoryRequestTicket) return;
-      try {
-        entries = await readOnce();
-      } catch {
-        throw firstErr;
-      }
-    }
     if (ticket !== directoryRequestTicket) return;
     const sorted = [...(Array.isArray(entries) ? entries : [])].sort((a, b) => {
       if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;

@@ -9,6 +9,7 @@ import {
   entryDeviceId,
   fleetActive,
   invokeCommand,
+  invokeDesktopPaste,
   invokeRawCommand,
   settleFleetHandshake,
   type InvokeCommandOptions,
@@ -496,12 +497,22 @@ export const deleteWorkspaceDirectory = (workspaceId: string, path: string, recu
 export const renameWorkspaceFile = (workspaceId: string, oldPath: string, newPath: string) =>
   invokeCommand<unknown>("rename_file", { workspaceId, oldPath, newPath });
 
-/** Copies files that already sit on this machine into a workspace directory. */
-export const pasteWorkspaceFiles = (workspaceId: string, sourcePaths: string[], targetDirectory: string) =>
-  invokeCommand<{ successCount: number; directoryCount?: number; failedFiles?: Array<{ path: string; error: string }> }>(
-    "paste_files",
-    { sourcePaths, targetDirectory, isCut: false, workspaceId, controllerLocal: false },
+/** A native clipboard intent always enters through the captured controller. */
+export function pasteWorkspaceFiles(
+  connection: ReturnType<typeof backendConnection>,
+  workspaceId: string,
+  sourcePaths: string[],
+  targetDirectory: string,
+  destination: { transfer: boolean; targetDeviceId?: string; transferId?: string },
+) {
+  return invokeDesktopPaste<{ successCount: number; failedFiles: Array<{ path: string; error: string }> }>(
+    connection,
+    destination.transfer ? "paste_controller_files" : "paste_files",
+    destination.transfer
+      ? { workspaceId, sourcePaths, targetDirectory, targetDeviceId: destination.targetDeviceId, transferId: destination.transferId }
+      : { workspaceId, sourcePaths, targetDirectory, isCut: false, controllerLocal: false },
   );
+}
 
 /**
  * Workspace search. `search_files` streams its progress through events and

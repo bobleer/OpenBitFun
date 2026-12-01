@@ -4,7 +4,7 @@
   "title": "OpenBitFun Playbook",
   "origin": "https://playbook.openbitfun.com",
   "source": "src/shared/interactive-capabilities/catalog.json",
-  "digest": "f9f452dd777b31463eed679656e882a3a229e9c696ae989d2d4a294fe9982d0b",
+  "digest": "60a7b96830cc55a915b936a8fb58eb9617b14350911db68580829df1fd18ab15",
   "ownerDigest": "9f05cf1003feb5292bffb31dba5a28f4f7eaefa6cadb0b1b57d7659f872a05dd",
   "searchAcceptance": [
     {
@@ -29912,8 +29912,8 @@
           "id": "file-tree",
           "titleZh": "在左侧「工作区资源」浏览目录树，新建、读取、重命名或删除文件与文件夹",
           "titleEn": "Browse the Workspace Resources file tree and create, read, rename, or delete files and folders",
-          "descriptionZh": "文件树中支持快捷键操作（⌘N 新建文件、⌘Shift+N 新建文件夹、F2 重命名、Delete 删除、F5 刷新），也可直接在选定目录右键「在此新建终端」。",
-          "descriptionEn": "Use keyboard shortcuts in the file tree (⌘N new file, ⌘Shift+N new folder, F2 rename, Delete, F5 refresh) or right-click any folder to open a terminal right there.",
+          "descriptionZh": "文件树中支持快捷键操作（⌘N 新建文件、⌘Shift+N 新建文件夹、F2 重命名、Delete 删除、F5 刷新），也可直接在选定目录右键「在此新建终端」。在桌面端复制系统文件或文件夹后，可在本机、SSH、Docker 或在线设备的工作区目录中右键粘贴。",
+          "descriptionEn": "Use keyboard shortcuts in the file tree (⌘N new file, ⌘Shift+N new folder, F2 rename, Delete, F5 refresh) or right-click any folder to open a terminal right there. On desktop, copy files or folders in the system file manager and paste them into a local, SSH, Docker, or online peer workspace.",
           "control": {
             "kind": "delegate",
             "tools": [

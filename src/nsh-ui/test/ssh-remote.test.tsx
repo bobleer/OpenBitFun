@@ -878,6 +878,16 @@ test("Remote File Browser handles POSIX navigation, mkdir, rename, delete, and r
   const ssh = createSshBackend({
     conflictOwners: { "/home/deploy/apps/openbitfun-api": "conn-staging-2" },
   });
+  const invoke = ssh.base.handlers["openbitfun.invoke"];
+  let deniedReads = 0;
+  let denied = false;
+  ssh.base.handlers["openbitfun.invoke"] = data => {
+    if (denied && asRecord(data).action === "remote_read_dir") {
+      deniedReads++;
+      return { ok: false, error: "Directory access denied", transport: "dev" };
+    }
+    return invoke(data);
+  };
   const app = await open("../App.tsx", {
     ...DESKTOP,
     host: { handlers: ssh.base.handlers },
@@ -891,6 +901,13 @@ test("Remote File Browser handles POSIX navigation, mkdir, rename, delete, and r
 
   expect(ssh.callsFor("ssh_get_server_info")[0]?.raw).toBe(true);
   expect(ssh.callsFor("remote_read_dir")[0]?.raw).toBe(true);
+  denied = true;
+  await app.press("remote-browser-refresh");
+  await app.waitFor("text:Directory access denied");
+  expect(deniedReads).toBe(1);
+  denied = false;
+  await app.press("remote-browser-refresh");
+  await app.waitUntil(() => ssh.callsFor("remote_read_dir").length === 2);
 
   // Create new folder (navigates into new folder), then go up to parent via POSIX parent helper
   await app.press("remote-browser-new-folder-toggle");

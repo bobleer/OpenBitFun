@@ -3096,6 +3096,7 @@ export function createBackend(options: BackendOptions = {}): Backend {
         }
         return reasoningCatalogFixture ?? DEFAULT_REASONING_CATALOG;
       }
+      case "paste_controller_files":
       case "paste_files": {        const sources = (payload.sourcePaths as string[] | undefined) ?? [];
         const target = String(payload.targetDirectory ?? "");
         const list = fs.get(target);

@@ -316,6 +316,7 @@ mcp-runtime = [
     "tokio/rt-multi-thread",
 ]
 remote-connect = [
+    "openbitfun-services-core/workspace-reader",
     "openbitfun-services-core/workspace-transfer",
     "agent-runtime",
     "git",

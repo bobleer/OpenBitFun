@@ -4203,6 +4203,7 @@ test('services-core capability profiles keep heavy owners out of the empty profi
     'tokio/fs',
     'tokio/io-util',
     'tokio/sync',
+    'windows/Win32_Storage_FileSystem',
   ]);
 
   const defaultProfile = dependencyProfileRules.find(

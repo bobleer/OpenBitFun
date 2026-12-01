@@ -8,7 +8,7 @@ import { expect, open, test } from "nsh/test";
 import { sameGitStatus, type GitStatus, type WorkspaceEntry } from "../src/api";
 import type { BackendConnection, BackendEvent } from "../src/backendConnection";
 import { installBackendConnection } from "../src/bridge";
-import { dirChildren, ensureWorkspaceWatch, gitStatus, loadDirectory, loadGitStatus } from "../src/fileStore";
+import { dirChildren, ensureWorkspaceWatch, gitStatus, loadDirectory, loadGitStatus, openDiffReview, openFile, openFileAt } from "../src/fileStore";
 import { activeWorkspaceKey, workspaces } from "../src/state";
 import { createBackend, openToolScene } from "./support";
 
@@ -72,6 +72,73 @@ function scriptedHost(answer: (command: string, request: Record<string, unknown>
     },
   };
 }
+
+test("repeated file opens share a pending preview and a late diff cannot replace it", async () => {
+  let finishDiff!: (value: string) => void;
+  const diff = new Promise<string>(resolve => { finishDiff = resolve; });
+  let finishPreview!: (value: { markdown: string }) => void;
+  const preview = new Promise<{ markdown: string }>(resolve => { finishPreview = resolve; });
+  const host = scriptedHost(command => {
+    if (command === "git_get_diff") return diff;
+    if (command === "preview_document") return preview;
+    return null;
+  });
+  installBackendConnection(host);
+  workspaces.set([{ id: "ws-tabs", rootPath: "/tabs" }]);
+  activeWorkspaceKey.set({ deviceId: "", workspaceId: "ws-tabs" });
+  const old = openDiffReview("/tabs/old.rs");
+  const first = openFileAt("/tabs/new.docx");
+  const second = openFileAt("/tabs/new.docx");
+  finishPreview({ markdown: "New document" });
+  await Promise.all([first, second]);
+  expect(host.requests.filter(request => request.command === "preview_document")).toHaveLength(1);
+  finishDiff("Stale patch");
+  await old;
+  expect(openFile()).toMatchObject({ path: "/tabs/new.docx", content: "New document" });
+});
+
+test("submitting a debounced file search only reads once and clearing discards a pending answer", async () => {
+  const { clearFileSearchResults, runFileSearch, scheduleFileSearch, searchFoundNothing, searchQuery, searchResults, searchRunning } = await import("../src/fileStore");
+  const { backendConnection } = await import("../src/bridge");
+  const previous = backendConnection();
+  const workspace = activeWorkspaceKey();
+  let release!: () => void;
+  const slow = new Promise<unknown[]>(resolve => { release = () => resolve([{ path: "/search/old.txt" }]); });
+  const host = scriptedHost((command, args) => {
+    if (command !== "search_files") return [];
+    return args.pattern === "old" ? slow : args.pattern === "none" ? [] : [{ path: "/search/new.txt" }];
+  });
+  installBackendConnection(host);
+  try {
+    activeWorkspaceKey.set({ workspaceId: "ws-search", deviceId: "" });
+    searchQuery.set("new");
+    scheduleFileSearch();
+    expect(searchRunning()).toBe(true);
+    await runFileSearch();
+    await tick(300);
+    expect(host.requests.filter(request => request.command === "search_files")).toHaveLength(1);
+    searchQuery.set("old");
+    const pending = runFileSearch();
+    clearFileSearchResults();
+    expect(searchQuery()).toBe("old");
+    release();
+    await pending;
+    expect(searchResults()).toEqual([]);
+    expect(searchFoundNothing()).toBe(false);
+    searchQuery.set("none");
+    await runFileSearch();
+    expect(searchFoundNothing()).toBe(true);
+    searchQuery.set("");
+    scheduleFileSearch();
+    expect(searchRunning()).toBe(false);
+    expect(searchFoundNothing()).toBe(false);
+    expect(searchResults()).toEqual([]);
+  } finally {
+    release();
+    activeWorkspaceKey.set(workspace);
+    installBackendConnection(previous);
+  }
+});
 
 test("a burst of disk changes refreshes the tree in one write, and an unchanged status keeps its object", async () => {
   const root = "/scale";
