@@ -44,5 +44,12 @@
   },
   "statusBar": {
     "foreground": "auto"
+  },
+  "dependencies": {
+    "nsh-platform-harmonyos": {
+      "github": "huacnlee/nsh-platform-harmonyos",
+      "tag": "v0.7.0",
+      "version": "^0.7.0"
+    }
   }
 }

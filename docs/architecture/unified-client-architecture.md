@@ -495,7 +495,7 @@ rounds for the cloud agent (`fleet_model_*`), and is the durable Detached Dispat
 
 ### Phone app: the NSH UI as a Link controller
 
-The phone app (`src/apps/mobile-nsh`, iOS and Android) is the same NSH UI built with a native module of its own,
+The phone app (`src/apps/mobile-nsh`, iOS, Android and HarmonyOS) is the same NSH UI built with a native module of its own,
 `openbitfun/mobile` (crate `openbitfun-mobile-native`). It has no backend: the UI's controller port
 (`src/nsh-ui/src/controller/controllerPort.ts`, shared with the browser controller) is implemented natively
 (`src/apps/mobile-nsh/src/nativeController.ts`), and the chosen device's backend becomes the UI's connection.
@@ -521,9 +521,12 @@ The phone app (`src/apps/mobile-nsh`, iOS and Android) is the same NSH UI built 
   events withheld, credit/ack backpressure. A dropped connection redials on the next call and resumes after the
   last event the UI took (`lastSeq` + `instanceId`); a restarted backend answers `events-dropped` and the UI
   re-reads. The connection is the same JSON wire as the in-process desktop backend (`jsonWireConnection.ts`).
-- **Packaging.** `pnpm run mobile-nsh:package:{ios-sim,ios,android}` (`scripts/package-mobile-nsh.mjs`, NSH
-  `nsh package`); the module and Link build for `aarch64-apple-ios(-sim)` in NSH's generated workspace (libc is
-  pinned to 0.2.189 there: 0.2.191 limits `RTAX_MAX` to macOS, which breaks EasyTier's `netdev` on iOS).
+- **Packaging.** `pnpm run mobile-nsh:package:{ios-sim,ios,android,harmonyos}`
+  (`scripts/package-mobile-nsh.mjs`, NSH `nsh package`). The HarmonyOS target is provided by the pinned
+  `nsh-platform-harmonyos` module and builds the controller for `aarch64-unknown-linux-ohos`; it requires the
+  DevEco Studio toolchain and a locally configured HAP signing profile. The module and Link build for
+  `aarch64-apple-ios(-sim)` in NSH's generated workspace (libc is pinned to 0.2.189 there: 0.2.191 limits
+  `RTAX_MAX` to macOS, which breaks EasyTier's `netdev` on iOS).
 
 ### Browsers load the web UI from the device
 
