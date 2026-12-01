@@ -644,7 +644,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
           { value: "ptc", label: "Program (TypeScript)", labelKey: "settings.opt.ptcTs" },
           { value: "ptc_python", label: "Program (Python)", labelKey: "settings.opt.ptcPy" },
         ],
-        hint: "A session keeps the mode it was created with",
+        hint: "A session keeps the mode selected when its first message is sent. PTC prefers Node.js or Python on the machine running the OpenBitFun backend.",
         hintKey: "settings.field.toolPresentationModeHint",
         optional: true,
       },

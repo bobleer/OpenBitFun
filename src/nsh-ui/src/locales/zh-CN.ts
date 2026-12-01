@@ -1580,7 +1580,7 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "settings.field.userQuestionTimeout": "等待用户回复超时（秒）",
   "settings.field.userQuestionTimeoutDesc": "工具向你提问时的最长等待时间",
   "settings.field.toolPresentationMode": "工具调用协议模式",
-  "settings.field.toolPresentationModeHint": "会话在创建时会锁定当时的工具模式",
+  "settings.field.toolPresentationModeHint": "会话在发送第一条消息时锁定工具模式。PTC 优先使用 OpenBitFun 后端所在机器上的 Node.js 或 Python。",
   "settings.opt.nativeCalls": "原生工具调用",
   "settings.opt.ptcTs": "程序化调用 (TypeScript)",
   "settings.opt.ptcPy": "程序化调用 (Python)",
