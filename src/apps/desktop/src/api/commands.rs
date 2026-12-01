@@ -2581,8 +2581,15 @@ async fn get_file_tree_response(
     let preferred = connection.as_deref();
     ensure_directory_request_path(&request.path, preferred).await?;
     let filesystem_service = &state.filesystem_service;
+    let max_depth = Some(request.max_depth.unwrap_or(3).min(12) as u32);
+    const DEFAULT_FILE_TREE_MAX_NODES: usize = 10_000;
     match filesystem_service
-        .build_file_tree_on_connection(&request.path, preferred)
+        .build_file_tree_with_limits_on_connection(
+            &request.path,
+            preferred,
+            max_depth,
+            Some(DEFAULT_FILE_TREE_MAX_NODES),
+        )
         .await
     {
         Ok(nodes) => {
