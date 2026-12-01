@@ -3110,6 +3110,9 @@ const SESSION_MARKDOWN_EXTENSIONS = [MARKDOWN_MEDIA_EXTENSION];
 const COMPLETED_MARKDOWN_EXTENSIONS = [...SESSION_MARKDOWN_EXTENSIONS, ...MERMAID_MARKDOWN_EXTENSIONS];
 const MERMAID_FENCE_HINT_RE = /```[ \t]*mermaid\b/i;
 const EMPTY_FIGURES: InlineFigureDirective[] = [];
+// The packaged NSH TextView supports this additional prop; SDK declarations
+// still describe the stock release used by the standalone development CLI.
+const deferredListPresentation = { deferListItems: true };
 
 function MarkdownBody(props: { text: string; live?: boolean; itemKey?: string; turn?: TranscriptTurnView; fullText?: string; pane?: 0 | 1; sessionKey?: string | null; searchKey?: string }) {
   const selection = useTranscriptSelectionSource(() => props.itemKey);
@@ -3142,6 +3145,7 @@ function MarkdownBody(props: { text: string; live?: boolean; itemKey?: string; t
     <View style={{ width: "100%", gap: space.sm }}>
       <If when={Boolean(preparedText())}>
         <TextView
+          {...deferredListPresentation}
           markdown={searchDocument() ? null : preparedText()}
           document={searchDocument()}
           ref={selection.textViewRef}
@@ -4645,17 +4649,27 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
     deferredEarlierLoad = null;
   });
   const requestEarlierTurns = (): void => {
-    if (!props.hasEarlier() || props.loadingEarlier()) return;
-    const wait = props.scrollController.suppressAutoFollowUntil() - Date.now();
+    // A short tail can touch both edges on mount. Its initial backfill already
+    // owns paging until the reader scrolls or jumps away from the latest turn.
+    if (props.scrollController.following() || !props.hasEarlier() || props.loadingEarlier()) return;
+    const wait = props.scrollController.navigationSettlesAt() - Date.now();
     if (wait > 0) {
       if (deferredEarlierLoad) return;
+      const key = props.swapKey();
       deferredEarlierLoad = setTimeout(() => {
         deferredEarlierLoad = null;
-        requestEarlierTurns();
+        if (props.swapKey() === key) requestEarlierTurns();
       }, wait);
       return;
     }
     props.onLoadEarlier();
+  };
+  // A folded history can reach both edges before the first gesture. Paging on
+  // explicit input also works after the native list has reported its top edge.
+  const requestUnderfilledPage = () => {
+    if (props.hasEarlier() && !props.loadingEarlier() && props.scrollController.navigationSettlesAt() <= Date.now()) {
+      props.onLoadEarlier();
+    }
   };
 
   const renderHeader = () => (
@@ -4717,7 +4731,14 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
               maintainVisibleContentPosition={{}}
               loadMoreAtStartThreshold={0.5}
               onLoadMoreAtStart={requestEarlierTurns}
-              onWheel={props.scrollController.handleWheel}
+              onWheel={e => props.scrollController.handleWheel(e, requestUnderfilledPage)}
+              onMoveShouldSetResponderCapture={(e, gesture) => {
+                if (e.pointerType === "touch" && gesture.numberActiveTouches === 1 &&
+                    gesture.dy > 8 && gesture.dy > Math.abs(gesture.dx) && props.scrollController.isUnderfilled()) {
+                  requestUnderfilledPage();
+                }
+                return false;
+              }}
               onScrollDragStart={props.scrollController.handleScrollDragStart}
               onScrollDragEnd={props.scrollController.handleScrollDragEnd}
               onMomentumStart={props.scrollController.handleMomentumStart}

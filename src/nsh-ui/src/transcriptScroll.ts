@@ -21,7 +21,7 @@
 //    armed per wheel or scroll event) and `onAtBottom` fires on transitions,
 //    not on every frame spent at the end.
 
-import { platform, reduceMotion, signal, type Point, type ScrollEvent, type Signal, type WheelEvent } from "nsh";
+import { platform, signal, type Point, type ScrollEvent, type Signal, type WheelEvent } from "nsh";
 import { isHeadlessMotionSync } from "./ui/motion";
 
 /**
@@ -65,8 +65,10 @@ export interface TranscriptScrollController {
   readonly farFromEnd: Signal<boolean>;
   /** Plain non-reactive check for whether the user is actively scrolling or flinging. */
   isScrolling(): boolean;
-  /** Epoch timestamp (ms) until which navigation-driven re-engagement is suppressed. */
-  suppressAutoFollowUntil(): number;
+  /** Let a programmatic jump settle before prepending history to its target. */
+  navigationSettlesAt(): number;
+  /** The measured transcript fits in the viewport, so it cannot cross a paging threshold. */
+  isUnderfilled(): boolean;
   /** Attaches or detaches the underlying `<List>` / `<Scroll>` ref. */
   attach(ref: ScrollContainerTarget | undefined): void;
   /** Resets geometry and re-engages follow (e.g. session switch). */
@@ -74,7 +76,7 @@ export interface TranscriptScrollController {
   /** Cancels pending frames/timers and releases the attached ref. */
   dispose(): void;
   /** Observes wheel/trackpad scroll events without blocking native scrolling. */
-  handleWheel(event: WheelEvent): void;
+  handleWheel(event: WheelEvent, onUnderfilledUp?: () => void): void;
   /** Observes the start of a touch or scrollbar drag. */
   handleScrollDragStart(event: { offset: Point }): void;
   /** Observes the end of a touch or scrollbar drag. */
@@ -241,7 +243,9 @@ export function createTranscriptScrollController(
     following.set(true);
   };
 
-  const handleWheel = (event: WheelEvent) => {
+  const isUnderfilled = () => lastViewportHeight > 0 && lastRawMax <= HIGH_WATER_DETACH_EPSILON;
+
+  const handleWheel = (event: WheelEvent, onUnderfilledUp?: () => void) => {
     // Ignore pinch-to-zoom gestures (Ctrl + wheel on Windows/web).
     if (event.modifiers?.control) return;
     const dy = event.delta.y;
@@ -253,8 +257,10 @@ export function createTranscriptScrollController(
 
     if (dy < -0.5) {
       // Only detach when the list actually has scrollable extent or scroll offset.
-      if (lastRawMax > 4 || lastClampedY > 4) {
+      if (lastRawMax > HIGH_WATER_DETACH_EPSILON || lastClampedY > HIGH_WATER_DETACH_EPSILON) {
         detachWithWheelGrace();
+      } else if (isUnderfilled() && Math.abs(dx) < -dy) {
+        onUnderfilledUp?.();
       }
       return;
     }
@@ -434,7 +440,7 @@ export function createTranscriptScrollController(
     following.set(true);
     highWaterY = lastClampedY;
     if (!target) return;
-    const animated = Boolean(jumpOptions?.animated) && !isHeadlessMotionSync() && !reduceMotion();
+    const animated = Boolean(jumpOptions?.animated) && !isHeadlessMotionSync();
     target.scrollToEnd({ animated });
     if (!animated) {
       scheduleFollowEnd();
@@ -463,7 +469,8 @@ export function createTranscriptScrollController(
     scrolled,
     farFromEnd,
     isScrolling: () => !isIdle(now()),
-    suppressAutoFollowUntil: () => Math.max(wheelDetachUntil, navSuppressUntil),
+    navigationSettlesAt: () => navSuppressUntil,
+    isUnderfilled,
     attach: ref => {
       target = ref;
     },

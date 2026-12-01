@@ -96,6 +96,7 @@ test("upward wheel immediately detaches auto-follow even inside the bottom band 
   // User starts scrolling up with trackpad (-6px -> y = 594, still within 20px of bottom).
   h.ctrl.handleWheel(wheelEvent(-6));
   expect(h.ctrl.following()).toBe(false);
+  expect(h.ctrl.navigationSettlesAt()).toBe(0);
 
   // Immediate native onScroll at y=594 must NOT re-lock follow during grace window.
   h.ctrl.handleScroll(scrollEvent(594, 1200, 600));
@@ -112,6 +113,28 @@ test("upward wheel immediately detaches auto-follow even inside the bottom band 
   h.ctrl.handleWheel(wheelEvent(10));
   h.ctrl.handleScroll(scrollEvent(600, 1200, 600));
   expect(h.ctrl.following()).toBe(true);
+});
+
+test("only an upward wheel on a measured short transcript requests older history", () => {
+  const { ctrl } = createHarness();
+  let requests = 0;
+  const wheel = (dy: number, dx = 0, control = false) => ctrl.handleWheel(wheelEvent(dy, dx, control), () => { requests++; });
+  wheel(-20);
+  ctrl.handleScroll(scrollEvent(0, 480));
+  wheel(20);
+  wheel(-20, 30);
+  wheel(-20, 0, true);
+  expect(requests).toBe(0);
+  wheel(-20);
+  expect(requests).toBe(1);
+  ctrl.handleScroll(scrollEvent(1, 602));
+  wheel(-20);
+  expect(requests).toBe(2);
+  ctrl.handleScroll(scrollEvent(200, 1500));
+  wheel(-20);
+  ctrl.reset();
+  wheel(-20);
+  expect(requests).toBe(2);
 });
 
 test("macOS rubber-band overscroll bounce past max never falsely detaches auto-follow", () => {

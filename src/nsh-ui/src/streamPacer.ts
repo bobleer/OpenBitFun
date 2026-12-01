@@ -123,33 +123,29 @@ export function findSafeRevealEnd(
 
   // If `end` lands inside an already-buffered Markdown link `[label](url)`, snap
   // cleanly past `)` so the URL renders as a link immediately without raw flash.
-  const lineStart = target.lastIndexOf("\n", end - 1) + 1;
-  const openUrl = target.lastIndexOf("](", end - 1);
-  if (openUrl >= Math.max(lineStart, end - LINK_SNAP_LOOKAHEAD)) {
-    const closePos = target.indexOf(")", openUrl + 2);
-    const nlPos = target.indexOf("\n", openUrl + 2);
-    const bound = Math.min(len, openUrl + LINK_SNAP_LOOKAHEAD, nlPos !== -1 ? nlPos : len);
-    if (closePos >= end && closePos < bound) {
-      end = closePos + 1;
+  // String.lastIndexOf on the full answer scans the entire prefix on a miss.
+  // Both Markdown rules only apply near this boundary, including on long lines.
+  const start = Math.max(0, end - LINK_SNAP_LOOKAHEAD);
+  const window = target.slice(start, end + LINK_SNAP_LOOKAHEAD);
+  const boundary = end - start;
+  const lineStart = window.lastIndexOf("\n", boundary - 1) + 1;
+  const openUrl = window.lastIndexOf("](", boundary - 1);
+  if (openUrl >= lineStart) {
+    const close = window.indexOf(")", openUrl + 2);
+    const newline = window.indexOf("\n", openUrl + 2);
+    if (close >= boundary && close < openUrl + LINK_SNAP_LOOKAHEAD && (newline < 0 || close < newline)) {
+      end = start + close + 1;
     }
   }
 
-  // Keep already-buffered fenced code openers (` ```lang\n `) atomic so the
-  // language tag never flashes as literal prose before the code block starts.
-  let fenceStart = lineStart;
-  while (fenceStart < len && fenceStart - lineStart < 3 && target.charCodeAt(fenceStart) === 32) {
-    fenceStart += 1;
-  }
-  if (
-    fenceStart + 2 < len &&
-    target.charCodeAt(fenceStart) === 96 &&
-    target.charCodeAt(fenceStart + 1) === 96 &&
-    target.charCodeAt(fenceStart + 2) === 96 &&
-    end > fenceStart
-  ) {
-    const nlIdx = target.indexOf("\n", fenceStart + 3);
-    if (nlIdx !== -1 && nlIdx >= end && nlIdx - fenceStart <= 32) {
-      end = nlIdx + 1;
+  // A fence opener can only snap to a newline within 32 characters. If
+  // the true start of the line is outside the window it cannot qualify.
+  if (lineStart > 0 || start === 0) {
+    let fence = lineStart;
+    while (fence - lineStart < 3 && window.charCodeAt(fence) === 32) fence++;
+    if (boundary > fence && window.startsWith("```", fence)) {
+      const newline = window.indexOf("\n", fence + 3);
+      if (newline >= end - start && newline - fence <= 32) end = start + newline + 1;
     }
   }
 
@@ -264,10 +260,8 @@ export function notePacerAppended(state: StreamPacerState, appendedChunk: string
   state.targetUnits += measureVisualUnits(appendedChunk);
 }
 
-export function notePacerSyncedToTarget(state: StreamPacerState, target: string): void {
-  const total = measureVisualUnits(target);
-  state.targetUnits = total;
-  state.revealedUnits = total;
+export function notePacerSyncedToTarget(state: StreamPacerState): void {
+  state.revealedUnits = state.targetUnits;
   state.carry = 0;
   state.finishing = false;
 }

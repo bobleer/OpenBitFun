@@ -121,6 +121,14 @@ test("findSafeRevealEnd protects grapheme clusters, buffered links, and fenced c
   const headingBoundary = findSafeRevealEnd(pendingHeading, pendingHeading.length, 6);
   expect(headingBoundary).toBe(pendingHeading.length);
 
+  // A window starting in the middle of a long line is not a new fence opener.
+  const prefix = "x".repeat(4096);
+  const falseFence = prefix + "```ts\n";
+  expect(findSafeRevealEnd(falseFence, prefix.length + 1, prefix.length)).toBe(prefix.length + 3);
+  const longLink = prefix + "[a](" + "z".repeat(220) + ") tail";
+  const middle = prefix.length + 90;
+  expect(findSafeRevealEnd(longLink, middle, middle - 1)).toBe(middle);
+
   // Buffered Markdown link snaps atomically past closing `)` rather than exposing raw URL.
   const linkText = "See [Architecture Guide](https://example.com/docs/arch) next";
   const midUrl = linkText.indexOf("example.com") + 4;
