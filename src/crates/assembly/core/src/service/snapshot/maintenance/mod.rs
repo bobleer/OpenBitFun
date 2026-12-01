@@ -113,79 +113,81 @@ fn millis(time: SystemTime) -> Option<u64> {
         .ok()
 }
 
+async fn resolve_snapshot_scope(
+    paths: &PathManager,
+    record: crate::service::workspace::WorkspaceInfo,
+) -> Option<Scope> {
+    let binding = WorkspaceBinding::resolve(&record.id).await.ok()?;
+    let identity = &binding.session_identity;
+    let remote = identity.is_remote();
+    // Opening Storage must not run the normal on-demand runtime migration.
+    let context = if remote {
+        use openbitfun_services_core::workspace_identity::{
+            normalize_remote_workspace_path, remote_workspace_runtime_key,
+            remote_workspace_runtime_root,
+        };
+        let host = identity.identity_host();
+        let remote_root = normalize_remote_workspace_path(&identity.logical_workspace_path);
+        let legacy =
+            remote_workspace_runtime_root(paths.remote_ssh_mirror_root_dir(), &host, &remote_root);
+        if legacy.join("snapshots").exists() || legacy.join("sessions").exists() {
+            return None;
+        }
+        let root = paths
+            .projects_root()
+            .join(remote_workspace_runtime_key(&host, &remote_root));
+        WorkspaceRuntimeContext::new(
+            WorkspaceRuntimeTarget::RemoteWorkspaceMirror {
+                ssh_host: host,
+                remote_root,
+            },
+            root,
+        )
+    } else {
+        WorkspaceRuntimeContext::new(
+            WorkspaceRuntimeTarget::LocalWorkspace {
+                workspace_root: binding.root_path.clone(),
+            },
+            paths.project_runtime_location(&binding.root_path),
+        )
+    };
+    let context = bound_snapshot_context(identity, context).ok()?;
+    let sessions = if !remote && binding.project_root_path != binding.root_path {
+        paths
+            .project_runtime_location(&binding.project_root_path)
+            .join("sessions")
+    } else {
+        context.sessions_dir.clone()
+    };
+    let location = if remote {
+        format!(
+            "{} · {} · {}",
+            identity.hostname,
+            identity.logical_workspace_path,
+            identity.remote_connection_id.as_deref().unwrap_or_default()
+        )
+    } else {
+        identity.logical_workspace_path.clone()
+    };
+    Some(Scope {
+        id: record.id,
+        name: record.name,
+        remote,
+        context,
+        sessions,
+        location,
+    })
+}
+
 async fn known_scopes(paths: &PathManager) -> SnapshotResult<BTreeMap<PathBuf, Option<Scope>>> {
     let service = crate::service::workspace::get_global_workspace_service()
         .ok_or_else(|| invalid("Workspace service unavailable"))?;
     let mut scopes = BTreeMap::new();
     for record in service.list_workspace_infos().await {
-        let Ok(binding) = WorkspaceBinding::resolve(&record.id).await else {
+        let Some(scope) = resolve_snapshot_scope(paths, record).await else {
             continue;
         };
-        let identity = &binding.session_identity;
-        let remote = identity.is_remote();
-        // Opening Storage must not run the normal on-demand runtime migration.
-        let context = if remote {
-            use openbitfun_services_core::workspace_identity::{
-                normalize_remote_workspace_path, remote_workspace_runtime_key,
-                remote_workspace_runtime_root,
-            };
-            let host = identity.identity_host();
-            let remote_root = normalize_remote_workspace_path(&identity.logical_workspace_path);
-            let legacy = remote_workspace_runtime_root(
-                paths.remote_ssh_mirror_root_dir(),
-                &host,
-                &remote_root,
-            );
-            if legacy.join("snapshots").exists() || legacy.join("sessions").exists() {
-                continue;
-            }
-            let root = paths
-                .projects_root()
-                .join(remote_workspace_runtime_key(&host, &remote_root));
-            WorkspaceRuntimeContext::new(
-                WorkspaceRuntimeTarget::RemoteWorkspaceMirror {
-                    ssh_host: host,
-                    remote_root,
-                },
-                root,
-            )
-        } else {
-            WorkspaceRuntimeContext::new(
-                WorkspaceRuntimeTarget::LocalWorkspace {
-                    workspace_root: binding.root_path.clone(),
-                },
-                paths.project_runtime_location(&binding.root_path),
-            )
-        };
-        let Ok(context) = bound_snapshot_context(identity, context) else {
-            continue;
-        };
-        let sessions = if !remote && binding.project_root_path != binding.root_path {
-            paths
-                .project_runtime_location(&binding.project_root_path)
-                .join("sessions")
-        } else {
-            context.sessions_dir.clone()
-        };
-        let location = if remote {
-            format!(
-                "{} · {} · {}",
-                identity.hostname,
-                identity.logical_workspace_path,
-                identity.remote_connection_id.as_deref().unwrap_or_default()
-            )
-        } else {
-            identity.logical_workspace_path.clone()
-        };
-        let key = context.snapshots_dir.clone();
-        let scope = Scope {
-            id: record.id,
-            name: record.name,
-            remote,
-            context,
-            sessions,
-            location,
-        };
+        let key = scope.context.snapshots_dir.clone();
         scopes
             .entry(key)
             .and_modify(|v| *v = None)
