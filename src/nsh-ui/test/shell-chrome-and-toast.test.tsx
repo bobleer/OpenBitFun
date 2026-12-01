@@ -272,7 +272,7 @@ test("Windows keeps a full-width title bar above the sidebar, split sessions and
   expect(app.shows("id:library-caption-drag-strip")).toBe(false);
 });
 
-test("Windows repaints the title bar when switching appearance presets", async () => {
+test("Windows title bar follows the sidebar palette when switching appearance presets", async () => {
   const backend = createBackend();
   const app = await open("./fixtures/windowsCaptionApp.tsx", {
     platform: "windows", width: 1440, height: 900, host: { handlers: backend.handlers },
@@ -280,14 +280,13 @@ test("Windows repaints the title bar when switching appearance presets", async (
   await app.press("Settings");
   await app.press("nav-settings-page-appearance");
   await app.press("appearance-follow-system");
-  const titleColors = new Set<string>();
-  for (const id of ["openbitfun-dark", "openbitfun-light", "openbitfun-tokyo-night"] as const) {
+  for (const id of ["openbitfun-dark", "openbitfun-light", "openbitfun-monochrome", "openbitfun-tokyo-night"] as const) {
     await app.press(`appearance-swatch-${id}`);
     const palette = getAppearancePreset(id).palette;
-    await app.waitUntil(() => app.viewStyle("id:windows-title-bar")?.backgroundColor === palette.canvas + "ff");
-    titleColors.add(app.spanStyle("id:windows-title-bar >> text:OpenBitFun").color);
+    await app.waitUntil(() => app.viewStyle("id:windows-title-bar")?.backgroundColor === palette.chromeBg + "ff");
+    expect(app.viewStyle("id:docked-sidebar")?.backgroundColor).toBe(app.viewStyle("id:windows-title-bar")?.backgroundColor);
+    expect(app.spanStyle("id:windows-title-bar >> text:OpenBitFun").color).toBe(palette.chromeTextMuted + "ff");
   }
-  expect(titleColors.size).toBe(3);
 });
 
 test("macOS preserves its floating inset canvas without Windows caption drag strips", async () => {
