@@ -4,12 +4,12 @@ import { signal, Text, View, type JSX } from "nsh";
 import { normalizeSessionSummary, type SessionPage, type SessionSummary } from "../api";
 import { backendConnection, fleetActive, invokeCommand } from "../bridge";
 import { forgetComposerDraft } from "../composerDraftStore";
-import { loadWorkspaceSessions, SESSION_PAGE } from "../deviceTree";
+import { refreshLoadedWorkspacePage } from "../deviceTree";
 import { refreshFleetNavigator } from "../fleetStore";
 import { formatRelativeTime } from "../format";
 import { localizeHostError, tr } from "../i18n";
 import {
-  activeWorkspaceId, activeWorkspaceKey, refreshSessionsSilently, removeSessionFromEvent, sessionKey,
+  activeWorkspaceId, applySessionArchive, refreshSessionsSilently, removeSessionFromEvent, sessionKey,
 } from "../state";
 import { layout, palette, radii, space, textStyle } from "../theme";
 import { Icon } from "./icons";
@@ -116,10 +116,11 @@ async function run(kind: "archive" | "delete"): Promise<void> {
           route(workspace),
         );
         succeeded.add(id);
-        if (kind === "delete") forgetComposerDraft(sessionKey(id, workspace.deviceId), connection);
-        if (activeWorkspaceId() === workspace.workspaceId &&
-            (!fleetActive() || activeWorkspaceKey()?.deviceId === workspace.deviceId)) {
+        if (kind === "delete") {
+          forgetComposerDraft(sessionKey(id, workspace.deviceId), connection);
           removeSessionFromEvent(id, workspace.deviceId);
+        } else {
+          applySessionArchive(id, workspace, true);
         }
       } catch (error) {
         failures.push(errorText(error));
@@ -129,9 +130,9 @@ async function run(kind: "archive" | "delete"): Promise<void> {
     selected.update(current => new Set([...current].filter(id => !succeeded.has(id))));
     if (succeeded.size) {
       pushToast(tr("sessionBatch.completed", { count: succeeded.size }), "success");
-      if (fleetActive()) await refreshFleetNavigator();
-      else if (activeWorkspaceId() === workspace.workspaceId) await refreshSessionsSilently();
-      await loadWorkspaceSessions(workspace.deviceId, workspace.workspaceId, Math.max(SESSION_PAGE, rows().length));
+      if (fleetActive()) void refreshFleetNavigator();
+      else if (activeWorkspaceId() === workspace.workspaceId) void refreshSessionsSilently();
+      refreshLoadedWorkspacePage(workspace.deviceId, workspace.workspaceId);
     }
     if (failures.length) {
       notice.set(tr("sessionBatch.failed", { count: failures.length, error: failures[0] }));

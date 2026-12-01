@@ -21,7 +21,6 @@ import {
   closeWorkspace,
   insertWorkspaceRecord,
   deviceContext,
-  loadSessions,
   loadWorkspaces,
   navigateScene,
   selectSession,
@@ -527,7 +526,8 @@ export async function sendQuickPromptToAssistant(): Promise<void> {
   personaError.set("");
   try {
     ensureAssistantInWorkspaces(assistant);
-    selectWorkspace(assistant.id);
+    // The quick prompt selects or creates its own thread.
+    selectWorkspace(assistant.id, { loadSessions: false });
     assistantQuickPrompt.set("");
     await startQuickPromptInSession(prompt, "Claw");
   } catch (error) {
@@ -820,10 +820,6 @@ export async function loadAssistantSessions(assistant: AssistantWorkspaceView): 
 /** Opens one of the assistant's sessions in the Sessions scene. */
 export async function openAssistantSession(assistant: AssistantWorkspaceView, sessionId: string): Promise<void> {
   ensureAssistantInWorkspaces(assistant);
-  if (activeWorkspaceId() !== assistant.id) {
-    selectWorkspace(assistant.id);
-    await loadSessions();
-  }
   navigateScene("sessions");
-  selectSession(sessionId);
+  selectSession(sessionId, deviceContext(), assistant.id);
 }

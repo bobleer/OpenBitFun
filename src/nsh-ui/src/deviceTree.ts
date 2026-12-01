@@ -21,7 +21,10 @@ import { remoteWorkspaceAliasOf } from "./sshRemoteStore";
 import {
   activeSessionDevice,
   activeSessionId,
+  activeSessionKey,
+  activeScene,
   activeWorkspaceId,
+  activeWorkspaceKey,
   collapsedWorkspaces,
   createSessionInWorkspace,
   deviceContext,
@@ -32,6 +35,7 @@ import {
   navigateScene,
   secondarySessionDevice,
   secondarySessionId,
+  secondarySessionKey,
   runStep,
   selectSession,
   selectWorkspace,
@@ -130,19 +134,27 @@ function workspaceLabel(workspace: { name?: string; rootPath?: string }): string
 interface WorkspacePage {
   rows: SessionSummary[];
   total: number;
+  count: number;
+}
+
+interface WorkspacePageLoad {
+  count: number;
+  requestKey: string;
+  promise: Promise<SessionPage | null>;
 }
 
 /** Pages a workspace was asked for, by `deviceId/workspaceId`. */
 const catalogues = new WeakMap<ReturnType<typeof backendConnection>, {
   pages: Signal<Record<string, WorkspacePage>>;
-  inFlight: Map<string, Promise<SessionPage | null>>;
+  inFlight: Map<string, WorkspacePageLoad>;
+  publishing: Map<string, WorkspacePageLoad>;
 }>();
 
 function currentCatalogue() {
   const connection = backendConnection();
   let catalogue = catalogues.get(connection);
   if (!catalogue) {
-    catalogue = { pages: signal({}), inFlight: new Map() };
+    catalogue = { pages: signal({}), inFlight: new Map(), publishing: new Map() };
     catalogues.set(connection, catalogue);
   }
   return catalogue;
@@ -165,33 +177,50 @@ export function loadWorkspaceSessions(
   count: number,
   query?: { source?: string; refreshExternalDiscovery?: boolean },
 ): Promise<SessionPage | null> {
-  const { pages, inFlight } = currentCatalogue();
+  const { pages, inFlight, publishing } = currentCatalogue();
   const key = pageKey(deviceId, workspaceId);
   const requestKey = JSON.stringify([key, query?.source, query?.refreshExternalDiscovery, count]);
   const running = inFlight.get(requestKey);
-  if (running) return running;
+  if (running) return running.promise;
   // Discovery reads for the open local workspace only supply filter state.
   // Its live catalogue already owns the unfiltered rows, including deletions.
   const isLocalDiscoveryProbe = Boolean(query) && !fleetActive() && workspaceId === activeWorkspaceId();
-  const load = (async () => {
+  const canPublish = !isLocalDiscoveryProbe && !query?.source;
+  const load = { count, requestKey, promise: Promise.resolve<SessionPage | null>(null) };
+  inFlight.set(requestKey, load);
+  if (canPublish) publishing.set(key, load);
+  load.promise = (async () => {
     try {
       const target = fleetActive() && deviceId ? { target: deviceId } : undefined;
       const page = await listSessions(workspaceId, count, undefined, { ...target, ...query });
-      if (!isLocalDiscoveryProbe && !query?.source && (!query?.refreshExternalDiscovery || page.discoveryRefreshed)) {
+      if (publishing.get(key) === load && (!query?.refreshExternalDiscovery || page.discoveryRefreshed)) {
         const rows = (page.sessions ?? []).filter(row => !isSessionArchived(row));
         const total = Math.max(rows.length, page.totalTopLevelCount ?? 0);
-        pages.update(all => ({ ...all, [key]: { rows, total } }));
+        pages.update(all => ({ ...all, [key]: { rows, total, count } }));
       }
       return page;
     } catch (error) {
       console.warn(`list sessions for ${workspaceId} failed: ${error instanceof Error ? error.message : String(error)}`);
       return null;
     } finally {
-      inFlight.delete(requestKey);
+      if (inFlight.get(requestKey) === load) inFlight.delete(requestKey);
+      if (publishing.get(key) === load) publishing.delete(key);
     }
   })();
-  inFlight.set(requestKey, load);
-  return load;
+  return load.promise;
+}
+
+/** Refresh only a page the reader already opened, at the requested depth. */
+export function refreshLoadedWorkspacePage(deviceId: string, workspaceId: string): void {
+  const device = fleetActive() ? deviceId : localDeviceId() ?? "";
+  const key = pageKey(device, workspaceId);
+  const { pages, inFlight, publishing } = currentCatalogue();
+  const pending = publishing.get(key);
+  const count = pending?.count ?? pages()[key]?.count;
+  if (count === undefined) return;
+  if (pending) inFlight.delete(pending.requestKey);
+  inFlight.delete(JSON.stringify([key, undefined, undefined, count]));
+  void loadWorkspaceSessions(device, workspaceId, count);
 }
 
 /** Without the fleet layer: a workspace other than the open one reads its own catalogue when unfolded. */
@@ -384,13 +413,14 @@ export const deviceTree = computed<DeviceTreeNode[]>(previous =>
 export function openSessionRow(sessionId: string, deviceId: string, workspaceId: string): void {
   const effectiveDevice = fleetActive() ? deviceId : "";
   batch(() => {
+    if ((splitPaneOpen() || activeScene() === "sessions") &&
+        activeSessionId() === sessionId && activeSessionDevice() === effectiveDevice && activeWorkspaceId() === workspaceId) {
+      focusPane(0);
+      navigateScene("sessions");
+      return;
+    }
     if (splitPaneOpen()) {
-      if (activeSessionId() === sessionId && (!fleetActive() || activeSessionDevice() === effectiveDevice)) {
-        focusPane(0);
-        navigateScene("sessions");
-        return;
-      }
-      if (secondarySessionId() === sessionId && (!fleetActive() || secondarySessionDevice() === effectiveDevice)) {
+      if (secondarySessionId() === sessionId && secondarySessionDevice() === effectiveDevice) {
         focusPane(1);
         navigateScene("sessions");
         return;
@@ -401,12 +431,7 @@ export function openSessionRow(sessionId: string, deviceId: string, workspaceId:
         return;
       }
     }
-    if (fleetActive()) {
-      selectSession(sessionId, deviceId, workspaceId || undefined);
-    } else {
-      if (workspaceId && workspaceId !== activeWorkspaceId()) selectWorkspace(workspaceId);
-      selectSession(sessionId);
-    }
+    selectSession(sessionId, effectiveDevice, workspaceId || undefined);
     navigateScene("sessions");
   });
 }
@@ -428,6 +453,7 @@ export async function newSessionHere(
   }
   const device = fleetActive() ? deviceId : "";
   const secondary = splitPaneOpen() && focusedPane() === 1;
+  navigateScene("sessions");
   // Keep a draft or a just-submitted prompt, and the session in the opposite
   // pane, out of the host's candidates. Only send IDs belonging to this device.
   const preference = () => {
@@ -447,13 +473,14 @@ export async function newSessionHere(
     };
   };
   if (secondary) {
+    const original = secondarySessionKey();
     await runStep(async () => {
       const sameWorkspace = activeWorkspaceId() === workspaceId && (!fleetActive() || deviceContext() === device);
       const defaultMode = sameWorkspace
         ? await resolveDefaultAgentMode(workspaceId)
         : (await getSessionModeCatalog({ workspaceId }, device ? { target: device } : undefined)).defaultModeId;
+      if (!splitPaneOpen() || focusedPane() !== 1 || secondarySessionKey() !== original || activeScene() !== "sessions") return;
       await createSecondarySession(workspaceId, device, defaultMode ?? undefined, preference());
-      navigateScene("sessions");
     });
     return;
   }
@@ -465,10 +492,11 @@ export async function newSessionHere(
   // default (`default_mode_strategy` / `last_mode_id`, or `Claw` for assistant
   // workspaces) arrives with its mode catalogue, so that is read first when
   // not already cached for the active workspace.
+  const workspace = activeWorkspaceKey();
+  const original = activeSessionKey();
   const defaultMode = await resolveDefaultAgentMode(workspaceId);
-  if (activeWorkspaceId() !== workspaceId || (fleetActive() && deviceContext() !== device)) return;
+  if (activeWorkspaceKey() !== workspace || activeSessionKey() !== original || activeScene() !== "sessions") return;
   await createSessionInWorkspace(tr("nav.newSession"), defaultMode ?? undefined, preference());
-  navigateScene("sessions");
 }
 
 /** The session ⋯ target of a row. */

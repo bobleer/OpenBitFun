@@ -283,6 +283,116 @@ test("controller-local commands and the entry's own fleet verbs go out plain", a
   expect(wrapped.filter(isFleetPlainCommand)).toEqual([]);
 });
 
+test("the first catalogue page cannot reopen a deleted session or drop a concurrently created one", async () => {
+  const { loadSessions, removeSessionFromEvent, sessionTotal, sessions, upsertSessionFromEvent } = await import("../src/state");
+  const connection = fakeConnection(null);
+  const kept = { sessionId: "kept", sessionName: "Existing" };
+  const created = { sessionId: "created", sessionName: "New" };
+  const removed = { sessionId: "removed", sessionName: "Deleted" };
+  let finish!: (value: unknown) => void;
+  let reads = 0;
+  connection.invoke = async command => {
+    if (command !== "list_persisted_sessions_page") return null;
+    if (++reads === 1) return new Promise(resolve => { finish = resolve; });
+    return { sessions: [created, kept], totalTopLevelCount: 2 };
+  };
+  installBackendConnection(connection);
+  await connection.ready();
+  activeWorkspaceKey.set({ workspaceId: "ws", deviceId: "" });
+  const loading = loadSessions({ autoSelect: false });
+  await settle();
+  removeSessionFromEvent(removed.sessionId, "");
+  upsertSessionFromEvent(created);
+  finish({ sessions: [removed, kept], totalTopLevelCount: 2 });
+  await loading;
+  expect(sessions().map(row => row.sessionId)).toEqual(["created", "kept"]);
+  expect(sessionTotal()).toBe(2);
+  expect(reads).toBe(2);
+});
+
+test("a delayed agent binding belongs to the original device after switching to a same-id session", async () => {
+  const { chooseAgentMode } = await import("../src/agentModeStore");
+  const { chosenAgentType, sessions, sessionAgentTypes } = await import("../src/state");
+  const connection = fakeConnection(ENTRY);
+  const invoke = connection.invoke.bind(connection);
+  let accept!: () => void;
+  let started!: () => void;
+  const request = new Promise<void>(resolve => { started = resolve; });
+  connection.invoke = (command, args) => {
+    if ((args?.request as {command?: string})?.command === "update_session_mode") {
+      started();
+      return new Promise(resolve => { accept = () => resolve({}); });
+    }
+    return invoke(command, args);
+  };
+  installBackendConnection(connection);
+  await connection.ready();
+  await refreshFleetNavigator({full:true});
+  await settle();
+  function openCopy(deviceId: string) {
+    selectSession("paired", deviceId, "ws-1", { freshlyCreated: true });
+    sessions.set([{ sessionId: "paired", deviceId, sessionName: "Empty", workspaceId: "ws-1", messageCount: 0, agentType: "Standard" }]);
+  }
+  openCopy("dev-b");
+  const change = chooseAgentMode("Plan");
+  await request;
+  openCopy("dev-a");
+  chosenAgentType.set("Standard");
+  accept();
+  await change;
+  expect(sessionAgentTypes()["dev-b/paired"]).toBe("Plan");
+  expect(sessions()[0]?.agentType).toBe("Standard");
+  expect(chosenAgentType()).toBe("Standard");
+});
+
+test("owner-scoped session actions and terminal history keep the target when ids repeat", async () => {
+  const { startFleetStore } = await import("../src/fleetStore");
+  const { archiveSessionRow, deleteSessionRow, renameSession, loadTurns, forkActiveSession, copyActiveSession, sessions } = await import("../src/state");
+  const { resyncTerminal, terminalTabs } = await import("../src/terminalStore");
+  const connection = fakeConnection(ENTRY);
+  installBackendConnection(connection);
+  await connection.ready();
+  startFleetStore();
+  await refreshFleetNavigator({ full: true });
+  await settle();
+  // The index lists this id on A. B's older row was loaded from its paged catalogue.
+  selectSession("s-a1", "dev-b", "ws-1", { freshlyCreated: true });
+  sessions.set([{ sessionId: "s-a1", sessionName: "Paged B copy", workspaceId: "ws-1", deviceId: "dev-b" }]);
+  await loadTurns("s-a1");
+  await renameSession("s-a1", "Renamed");
+  await archiveSessionRow("s-a1", false);
+  await forkActiveSession("turn-1");
+  await copyActiveSession();
+  await deleteSessionRow("s-a1");
+  for (const command of ["delete_persisted_session", "get_session_transcript_view", "save_session_metadata", "unarchive_session", "fork_session", "copy_session"]) {
+    expect(lastCall(connection, command)?.args).toMatchObject({ request: { target: "dev-b", command } });
+  }
+  // B remains in the foreground while A asks for its missing terminal output.
+  terminalTabs.set(["dev-a", "dev-b"].map(deviceId => ({ id: "pty", deviceId, title: "shell", status: "running", buffer: "", named: false })));
+  await resyncTerminal("pty", "dev-a");
+  expect(lastCall(connection, "terminal_get_history")?.args).toMatchObject({ request: { target: "dev-a" } });
+});
+
+test("a peer deletion clears its split pane and preserves the same session id on the primary device", async () => {
+  const { subscribeAgentEvents } = await import("../src/agentEvents");
+  const { selectSecondarySession } = await import("../src/splitSessionStore");
+  const { secondarySessionKey, sessions } = await import("../src/state");
+  const connection = fakeConnection(ENTRY);
+  installBackendConnection(connection);
+  await connection.ready();
+  await refreshFleetNavigator();
+  subscribeAgentEvents();
+  selectSession("twinned", "dev-a", "ws-1", { freshlyCreated: true });
+  selectSecondarySession("twinned", "dev-b", "ws-1", { freshlyCreated: true });
+  sessions.set([{ sessionId: "twinned", sessionName: "Primary copy" }]);
+  expect(secondarySessionKey()).toBe("dev-b/twinned");
+  connection.push([{ event: "agentic://session-deleted", payload: { sessionId: "twinned" }, origin: "dev-b", seq: 1 }]);
+  await settle();
+  expect(secondarySessionKey()).toBe(null);
+  expect(activeSessionKey()).toBe("dev-a/twinned");
+  expect(sessions().some(row => row.sessionId === "twinned")).toBe(true);
+});
+
 test("events carry their origin; the entry's untagged events are the entry's", async () => {
   const connection = fakeConnection(ENTRY);
   installBackendConnection(connection);

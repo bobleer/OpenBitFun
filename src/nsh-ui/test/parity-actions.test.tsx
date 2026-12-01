@@ -92,6 +92,21 @@ test("a session row's ⋯ renames, archives, copies its ID, shows its folder and
   await app.waitFor("text:Archived “NSH skeleton”");
 });
 
+test("a failed sidebar archive leaves the row visible and shows only the host error", async () => {
+  const backend = createBackend();
+  const invoke = backend.handlers["openbitfun.invoke"];
+  backend.handlers["openbitfun.invoke"] = data => (data as { action?: string }).action === "archive_session"
+    ? { ok: false, error: "Archive refused by the host" } : invoke(data);
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await showAllSessions(app, "Terminal migration");
+  await app.hover("id:sidebar-session-session-1 >> nth=0");
+  await app.press("sidebar-session-actions-session-1");
+  await app.press("session-menu-archive-session-1");
+  await app.waitFor("Archive refused by the host");
+  expect(app.shows("text:Archived “NSH skeleton”")).toBe(false);
+  expect(app.shows("id:sidebar-session-session-1 >> nth=0")).toBe(true);
+});
+
 test("the session header ⋯ copies the session ID and exports the transcript as before", async () => {
   const backend = createBackend();
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });

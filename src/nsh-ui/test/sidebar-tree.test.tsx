@@ -389,6 +389,11 @@ test("opening an unread CLI session clears the sidebar checkmark immediately and
   const seenCall = host.fleetCalls.find(call => call.target === "dev-ubuntu" && call.command === "mark_session_seen");
   expect((seenCall?.args.request as Record<string, unknown>)?.sessionId).toBe("session-greet");
   expect((seenCall?.args.request as Record<string, unknown>)?.workspaceId).toBe("ws-ubuntu-assistant");
+  const reads = () => host.fleetCalls.filter(call => call.target === "dev-ubuntu" &&
+    ["mark_session_seen", "get_session_transcript_view", "get_session_interaction_mailbox"].includes(call.command));
+  const before = reads().length;
+  await app.press("id:sidebar-session-session-greet");
+  expect(reads()).toHaveLength(before);
 });
 
 test("a persisted failed fleet session renders as Failed rather than Needs you and clears once opened", async () => {

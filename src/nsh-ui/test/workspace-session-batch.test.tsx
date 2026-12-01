@@ -197,7 +197,9 @@ test("browser fleet management routes reads and writes to the owner and disables
   await app.waitFor("text:Processed 1 sessions");
   const commands = host.fleetCalls.filter(call => call.command === "archive_session" ||
     (call.command === "list_persisted_sessions_page" && (call.args.request as Record<string, unknown>)?.workspace_id === "workspace-2"));
-  expect(commands.length >= 3).toBe(true);
+  // This branch never opened a sidebar page. One catalogue read and the
+  // confirmed archive are sufficient; the navigator supplies the new preview.
+  expect(commands.map(call => call.command)).toEqual(["list_persisted_sessions_page", "archive_session"]);
   expect(commands.every(call => call.target === "dev-b")).toBe(true);
   expect(commands.find(call => call.command === "archive_session")).toMatchObject({ args: { request: { workspace_id: "workspace-2", session_id: "other-session" } } });
 });

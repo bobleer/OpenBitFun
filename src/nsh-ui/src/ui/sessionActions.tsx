@@ -16,6 +16,7 @@ import { revealInExplorer } from "../api";
 import { backendConnection, entryDeviceId, fleetActive, invokeCommand, windowShellId } from "../bridge";
 import { forgetComposerDraft } from "../composerDraftStore";
 import { controllerPort } from "../controller/controllerPort";
+import { refreshLoadedWorkspacePage } from "../deviceTree";
 import { fleetDeviceById, refreshFleetNavigator } from "../fleetStore";
 import { localizeHostError, tr } from "../i18n";
 import {
@@ -23,6 +24,8 @@ import {
   activeWorkspaceKey,
   archiveSessionRow,
   deleteSessionRow,
+  applySessionArchive,
+  removeSessionFromEvent,
   navigateScene,
   renameSession,
   sessionKey,
@@ -83,15 +86,17 @@ export function sessionIsOnThisMachine(target: Pick<SessionActionTarget, "device
 export async function setSessionArchived(target: SessionActionTarget, archived: boolean): Promise<void> {
   try {
     if (inOpenCatalogue(target)) {
-      await archiveSessionRow(target.sessionId, archived);
+      if (!await archiveSessionRow(target.sessionId, archived)) return;
     } else {
       await invokeCommand<unknown>(
         archived ? "archive_session" : "unarchive_session",
         { session_id: target.sessionId, workspace_id: target.workspaceId },
         routeOptions(target),
       );
+      applySessionArchive(target.sessionId, target, archived);
       afterRemoteChange();
     }
+    refreshLoadedWorkspacePage(target.deviceId, target.workspaceId);
     pushToast(
       archived
         ? tr("session.archivedToast", { title: target.title })
@@ -106,7 +111,7 @@ export async function setSessionArchived(target: SessionActionTarget, archived: 
 async function performRenameSessionTarget(target: SessionActionTarget, next: string): Promise<void> {
   if (!next || next === target.title) return;
   if (inOpenCatalogue(target)) {
-    await renameSession(target.sessionId, next);
+    if (!await renameSession(target.sessionId, next)) return;
   } else {
     await invokeCommand<unknown>(
       "update_session_title",
@@ -115,6 +120,7 @@ async function performRenameSessionTarget(target: SessionActionTarget, next: str
     );
     afterRemoteChange();
   }
+  refreshLoadedWorkspacePage(target.deviceId, target.workspaceId);
 }
 
 export async function renameSessionTarget(target: SessionActionTarget, name: string): Promise<void> {
@@ -131,7 +137,7 @@ export async function deleteSessionTarget(target: SessionActionTarget): Promise<
   const connection = backendConnection();
   try {
     if (inOpenCatalogue(target)) {
-      await deleteSessionRow(target.sessionId);
+      if (!await deleteSessionRow(target.sessionId)) return;
     } else {
       await invokeCommand<unknown>(
         "delete_persisted_session",
@@ -139,9 +145,11 @@ export async function deleteSessionTarget(target: SessionActionTarget): Promise<
         routeOptions(target),
       );
       forgetComposerDraft(sessionKey(target.sessionId, target.deviceId), connection);
+      removeSessionFromEvent(target.sessionId, target.deviceId);
       afterRemoteChange();
       if (target.followsSource) notifyExternalSessionPreferencesChanged(target.deviceId);
     }
+    refreshLoadedWorkspacePage(target.deviceId, target.workspaceId);
   } catch (error) {
     pushToast(errorText(error), "error");
   }
