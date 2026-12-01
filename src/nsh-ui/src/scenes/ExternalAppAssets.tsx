@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, signal, Text, untracked, View, type JSX } from "nsh";
 import { fleetDeviceContext } from "../bridge";
 import { applyHookBatch, canApplyHook, hookBatchSelectable, planHookBatch, type HookBatchEntry, type HookBatchStatus } from "../externalHookBatch";
 import {
@@ -10,20 +10,21 @@ import { formatCount } from "../format";
 import { localizeHostError, tr, type MessageKey } from "../i18n";
 import { canToggleInstalledSkill, directSkillManagementVersion, installedSkills, isSkillDisabled,
   loadSkillsCatalog, skillDiagnostics, skillsCatalogContextKey, skillsError, skillsLoadedKey, skillsLoading, skillsNotice,
-  toggleSkillGlobalDisabled, togglingSkillKey,
+  toggleSkillGlobalDisabled, togglingSkillKey, type SkillRecord,
 } from "../skillsCatalogStore";
 import { activeWorkspace } from "../state";
 import { palette, space, textStyle } from "../theme";
 import { ChoiceCheckbox } from "../ui/ChoiceIndicator";
 import { FloatingNotice, ModalDialog } from "../ui/overlays";
 import { Badge, Button, ConfigRow, ConfigSection, ConfigSectionHeader, InlineBanner, ToggleSwitch } from "../ui/primitives";
+import { matchesExternalResource, resourceSelection, type ExternalResourceStatus } from "./ExternalResourceOverview";
+import { ExternalResourceDetails, ExternalResourceTable, ExternalResourceTableRow, ExternalResourceToolbar } from "./ExternalResourceTable";
 
 interface AssetProps {
   ecosystemId: string;
   refreshVersion: number;
+  query: string;
 }
-
-const SKILL_PREVIEW_COUNT = 4;
 
 function skillEcosystemId(source: string): string {
   const identity = source.trim().toLowerCase().replace(/^(home|config)\./, "");
@@ -34,14 +35,20 @@ function skillEcosystemId(source: string): string {
   return identity;
 }
 
-export function ExternalAppSkills(props: AssetProps) {
+export function externalSkillRows(ecosystemId: string) {
+  return skillsLoadedKey() === skillsCatalogContextKey()
+    ? installedSkills().filter(skill => !skill.isBuiltin && skillEcosystemId(skill.sourceId || skill.sourceSlot) === ecosystemId)
+    : [];
+}
+
+export function ExternalAppSkills(props: AssetProps & { appName: string }) {
   const localNoticeScope = signal("");
-  const expanded = signal(false);
+  const viewed = signal<SkillRecord | null>(null);
+  const skillScope = (skill: SkillRecord) => tr(skill.level === "project" ? "settings.externalImports.scope.project" : "settings.externalImports.scope.user");
+  const skillSource = (skill: SkillRecord) => skill.sourceLabel || props.appName;
+  const skillSourceMeta = (skill: SkillRecord) => skill.isShadowed
+    ? `${skillScope(skill)} · ${tr("settings.externalImports.skills.sameName")}` : skillScope(skill);
   const noticeScope = () => JSON.stringify([skillsCatalogContextKey(), props.ecosystemId]);
-  effect(() => {
-    noticeScope();
-    expanded.set(false);
-  });
   let loadedScope = "";
   let loadedRefresh = props.refreshVersion;
   effect(() => {
@@ -49,50 +56,47 @@ export function ExternalAppSkills(props: AssetProps) {
     const refresh = props.refreshVersion;
     untracked(() => {
       const force = loadedRefresh !== refresh;
-      if (loadedScope !== scope) localNoticeScope.set("");
+      if (loadedScope !== scope) { localNoticeScope.set(""); viewed.set(null); }
       loadedScope = scope;
       loadedRefresh = refresh;
       if (force || skillsLoadedKey() !== scope) void loadSkillsCatalog(force);
     });
   });
-  const rows = computed(() => skillsLoadedKey() === skillsCatalogContextKey()
-    ? installedSkills().filter(skill => !skill.isBuiltin && skillEcosystemId(skill.sourceId || skill.sourceSlot) === props.ecosystemId)
-    : []);
-  const visibleRows = () => expanded() ? rows() : rows().slice(0, SKILL_PREVIEW_COUNT);
+  const rows = computed(() => externalSkillRows(props.ecosystemId));
+  const visibleRows = computed(() => rows().filter(skill => matchesExternalResource(props.query, skill.name, skill.description, skill.path,
+    skillSource(skill), skillScope(skill))));
   const ready = () => skillsLoadedKey() === skillsCatalogContextKey() && !skillsLoading();
   const diagnostics = computed(() => ready()
     ? skillDiagnostics().filter(item => skillEcosystemId(item.sourceId) === props.ecosystemId)
     : []);
   const managed = () => ready() && directSkillManagementVersion() === 1;
+  const availability = (skill: SkillRecord) => tr(!managed() ? "common.unknown"
+    : isSkillDisabled(skill.key) ? "common.disabled" : "settings.externalImports.skills.available");
   const notice = () => localNoticeScope() === noticeScope() ? skillsNotice() : null;
   const loadError = () => ready() ? skillsError() : null;
   return (
-    <ConfigSection title={tr("settings.externalImports.skillsTitle")} subtitle={tr("settings.externalImports.skillsDescription")} flush
-      extra={<If when={rows().length > SKILL_PREVIEW_COUNT}>
-        <Button label={tr(expanded() ? "common.showLess" : "common.showAll")} size="sm" variant="ghost"
-          accessibilityLabel="external-skills-expand" onPress={() => expanded.update(open => !open)} />
-      </If>}>
+    <ConfigSection title="" inline>
       <If when={loadError()}>{message => <FloatingNotice tone="warning"
         message={localizeHostError(message())} actionLabel={tr("common.retry")} onAction={() => void loadSkillsCatalog(true)} />}
       </If>
       <If when={notice()}>{message => <FloatingNotice tone="neutral" message={localizeHostError(message())} />}</If>
+      <If when={ready() && directSkillManagementVersion() !== 1 && rows().length > 0}>
+        <InlineBanner tone="neutral" message={tr("settings.externalImports.skillsUnsupported")} />
+      </If>
       <Each of={diagnostics()}>{item => <InlineBanner tone="warning"
         message={[item().path, localizeHostError(item().message)].filter(Boolean).join(" · ")} />}
       </Each>
-      <If when={rows().length > 0} else={<If when={!loadError() && diagnostics().length === 0}>
-        <ConfigRow label={ready() ? tr("settings.externalImports.skillsEmpty") : tr("common.loading")} divider={false} />
+      <If when={visibleRows().length > 0} else={<If when={!loadError() && diagnostics().length === 0}>
+        <ConfigRow label={tr(rows().length > 0 ? "common.noMatchingOptions"
+          : ready() ? "settings.externalImports.skillsEmpty" : "common.loading")} divider={false} />
       </If>}>
-        <Each of={visibleRows()} key={skill => skill.key}>
-          {(skill, index) => (
-            <ConfigRow label={skill().name} wrap topDivider={index() > 0} divider={false}
-              description={[
-                skill().description,
-                tr(skill().level === "project" ? "settings.externalImports.scope.project" : "settings.externalImports.scope.user"),
-                skill().path,
-              ].filter(Boolean).join(" · ")}>
-              <If when={directSkillManagementVersion() === 1} else={<Text style={textStyle("caption")}>
-                {tr("settings.externalImports.skillsUnsupported")}
-              </Text>}>
+        <ExternalResourceTable statusLabel={tr("settings.externalImports.catalog.availability")}>
+          <Each of={visibleRows()} key={skill => skill.key}>{skill =>
+            <ExternalResourceTableRow title={skill().name} description={skill().description} source={skillSource(skill())} location={skill().path}
+              sourceMeta={skillSourceMeta(skill())} status={<Badge label={availability(skill())} />}
+              actions={<>
+                <Button label={tr("settings.externalImports.catalog.view")} variant="ghost" size="sm"
+                  accessibilityLabel={`external-skill-details-${skill().key}`} onPress={() => viewed.set(skill())} />
                 <ToggleSwitch value={!isSkillDisabled(skill().key)}
                   accessibilityLabel={`external-skill-enabled-${skill().key}`}
                   disabled={!managed() || !canToggleInstalledSkill(skill()) || Boolean(togglingSkillKey())}
@@ -101,11 +105,21 @@ export function ExternalAppSkills(props: AssetProps) {
                     localNoticeScope.set(noticeScope());
                     void toggleSkillGlobalDisabled(skill(), enabled);
                   }} />
-              </If>
-            </ConfigRow>
-          )}
-        </Each>
+              </>} />
+          }</Each>
+        </ExternalResourceTable>
       </If>
+      <If when={viewed()}>{skill => <ExternalResourceDetails title={skill().name} description={skill().description}
+        source={skillSource(skill())} location={skill().path} accessibilityLabel="external-skill-details" onClose={() => viewed.set(null)}
+        metadata={<ConfigSection title="" flush>
+          <ConfigRow label={tr("settings.externalImports.instructions.scope")} description={skillScope(skill())} />
+          <ConfigRow label={tr("settings.externalImports.catalog.availability")} description={availability(skill())}
+            divider={skill().isShadowed} />
+          <If when={skill().isShadowed}>
+            <ConfigRow label={tr("settings.externalImports.skills.sameName")} description={tr("settings.externalImports.skills.sameNameDetail")}
+              wrap divider={false} />
+          </If>
+        </ConfigSection>} />}</If>
     </ConfigSection>
   );
 }
@@ -202,12 +216,16 @@ export interface ExternalAppHookBatchState {
   sources: readonly ExternalHookSource[];
   imports: readonly ImportedHook[];
   busy: boolean;
+  summary: ExternalResourceStatus;
   publish: (next: ExternalHookSnapshot) => void;
   reload: () => Promise<void>;
 }
 
 export function ExternalAppHooks(props: AssetProps & {
   automaticDiscovery: boolean;
+  visible: boolean;
+  searchControl?: JSX.Element;
+  renderCatalog: (content: JSX.Element) => JSX.Element;
   externalBatchBusy?: boolean;
   onBatchStateChange?: (state: ExternalAppHookBatchState) => void;
 }) {
@@ -218,6 +236,7 @@ export function ExternalAppHooks(props: AssetProps & {
   const notice = signal<{ tone: "success" | "warning" | "danger"; message: string } | null>(null);
   const busy = signal(false);
   const review = signal<HookReview | null>(null);
+  const viewed = signal<ExternalHookSource | null>(null);
   let loadTicket = 0;
   let operationTicket = 0;
   const scope = skillsCatalogContextKey;
@@ -269,6 +288,7 @@ export function ExternalAppHooks(props: AssetProps & {
       }
       const force = refresh !== lastRefresh;
       lastRefresh = refresh;
+      if (force) notice.set(null);
       if (force || (automatic && !snapshot() && !loading())) void load(force);
     });
   });
@@ -281,9 +301,11 @@ export function ExternalAppHooks(props: AssetProps & {
   effect(() => {
     scope();
     void props.ecosystemId;
+    void props.visible;
     untracked(() => {
       operationTicket += 1;
       review.set(null);
+      viewed.set(null);
       notice.set(null);
       busy.set(false);
     });
@@ -325,6 +347,19 @@ export function ExternalAppHooks(props: AssetProps & {
       && (!row.imported || row.imported.state !== "current"))
     .map(row => row.source));
   const batchImports = computed(() => rows().flatMap(row => row.imported ? [row.imported] : []));
+  const importableIds = computed(() => new Set(batchSources().map(source => hookSourceId(source.key))));
+  const visibleRows = computed(() => rows().filter(row => matchesExternalResource(props.query, row.source.displayName, row.source.locationHint, hookScope(row.source))));
+  const visibleIds = computed(() => visibleRows().filter(row => row.imported || importableIds().has(row.id)).map(row => row.id));
+  const { selected, visibleSelected, update } = resourceSelection(visibleIds);
+  const selectedIds = computed(() => new Set(visibleSelected()));
+  const selectedImports = computed(() => batchSources().filter(source => selectedIds().has(hookSourceId(source.key))));
+  const selectedRemovals = computed(() => batchImports().filter(item => selectedIds().has(hookSourceId(item.source.key))));
+  effect(() => {
+    scope();
+    void props.ecosystemId;
+    void props.visible;
+    untracked(() => selected.set(new Set()));
+  });
   effect(() => {
     const key = scope();
     const ecosystemId = props.ecosystemId;
@@ -332,6 +367,10 @@ export function ExternalAppHooks(props: AssetProps & {
     const state: ExternalAppHookBatchState = {
       scope: key, ecosystemId, revision: ready() ? snapshot()?.revision ?? null : null,
       sources: batchSources(), imports: batchImports(), busy: busy() || loading() || review() !== null,
+      summary: loading() || snapshot()?.catalog.discoveryPending ? { state: "loading" }
+        : unavailable() ? { state: "unsupported" }
+        : loadFailure() || providerFailed() ? { state: "failed" }
+        : snapshot() ? { state: "ready", count: rows().length } : { state: "loading" },
       publish: next => { if (sameScope()) publishMutation(next); },
       reload: async () => { if (sameScope()) await load(false); },
     };
@@ -411,16 +450,19 @@ export function ExternalAppHooks(props: AssetProps & {
     }, "settings.externalImports.hooks.changeFailed");
   }
 
-  async function prepareBatch(mode: HookBatch["mode"]) {
+  async function prepareBatch(mode: HookBatch["mode"], selectedOnly = false) {
     const revision = snapshot()?.revision;
     if (!revision || !canStart()) return;
     if (mode === "remove") {
-      review.set({ kind: "batch", mode, revision, entries: batchImports().map(imported => ({
+      const imports = selectedOnly ? selectedRemovals() : batchImports();
+      if (!imports.length) return;
+      review.set({ kind: "batch", mode, revision, entries: imports.map(imported => ({
         source: imported.source, imported, checked: true, status: "ready",
       })) });
       return;
     }
-    const sources = batchSources();
+    const sources = selectedOnly ? selectedImports() : batchSources();
+    if (!sources.length) return;
     const workspace = workspaceFields(activeWorkspace());
     const route = { target: fleetDeviceContext() };
     await run(async current => {
@@ -463,36 +505,62 @@ export function ExternalAppHooks(props: AssetProps & {
   const noticeBanner = () => <If when={notice()}>{value =>
     <FloatingNotice tone={value().tone} message={value().message} onDismiss={() => notice.set(null)} />}
   </If>;
+  const copyActions = () => Boolean(snapshot()?.revision) && visibleRows().length > 0;
   return (
-    <ConfigSection title={tr("settings.externalImports.hooks.title")} subtitle={tr("settings.externalImports.hooks.description")} flush
-      extra={<View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: space.sm }}>
-        <If when={Boolean(snapshot()?.revision) && batchSources().length > 1}>
-          <Button label={tr("settings.externalImports.hooks.batchReview")} variant="secondary" size="sm"
+    <If when={props.visible}>{() => props.renderCatalog(
+    <View style={{ gap: space.md }}>
+      <If when={props.searchControl || (copyActions() && (batchSources().length || batchImports().length))}>
+        <ExternalResourceToolbar search={props.searchControl} actions={<If when={copyActions()}>
+        <If when={batchSources().length > 1}>
+          <Button label={tr("settings.externalImports.importAll", { count: formatCount(batchSources().length) })} variant="outline" size="sm"
             accessibilityLabel="external-hooks-review-batch" disabled={!canStart()} onPress={() => void prepareBatch("import")} />
         </If>
-        <If when={Boolean(snapshot()?.revision) && batchImports().length > 1}>
+        <If when={batchSources().length > 0}>
+          <Button label={tr("settings.externalImports.catalog.importSelected")}
+            size="sm" variant="outline" disabled={!canStart() || !selectedImports().length} accessibilityLabel="external-hooks-review-selected"
+            onPress={() => void prepareBatch("import", true)} />
+        </If>
+        <If when={batchImports().length > 0}>
+          <Button label={tr("settings.externalImports.catalog.undoSelected")}
+            size="sm" variant="outline" disabled={!canStart() || !selectedRemovals().length} accessibilityLabel="external-hooks-remove-selected"
+            onPress={() => void prepareBatch("remove", true)} />
+        </If>
+        <If when={batchImports().length > 1}>
           <Button label={tr("settings.externalImports.hooks.batchReviewRemoval")} variant="ghost" size="sm"
             accessibilityLabel="external-hooks-remove-batch" disabled={!canStart()} onPress={() => void prepareBatch("remove")} />
         </If>
-        <Button label={tr("common.refresh")} variant="ghost" size="sm" leadingIcon="refresh"
-          accessibilityLabel="external-hooks-refresh" disabled={busy() || props.externalBatchBusy || loading() || Boolean(review())}
-          onPress={() => { notice.set(null); void load(true); }} />
-      </View>}>
+        <If when={visibleIds().length > 0}>
+          <Text style={textStyle("caption")}>{tr("settings.externalImports.catalog.selectedCount", { count: formatCount(visibleSelected().length) })}</Text>
+        </If>
+        </If>} />
+      </If>
       <If when={!review()}>{noticeBanner()}</If>
       <If when={snapshot() && !snapshot()?.revision}>
         <InlineBanner tone="neutral" message={tr("settings.externalImports.hooks.unsupported")} />
       </If>
       <Each of={diagnosticRows()}>{message => <InlineBanner tone="warning" message={message()} />}</Each>
-      <If when={rows().length > 0} else={<ConfigRow label={emptyText()} divider={false} />}>
+      <If when={visibleRows().length > 0} else={<ConfigRow label={rows().length > 0 ? tr("common.noMatchingOptions") : emptyText()} divider={false} />}>
         <If when={loadFailure() || providerFailed()}><InlineBanner tone="warning" message={tr("settings.externalImports.hooks.loadFailed")} /></If>
-        <Each of={rows()} key={row => row.id}>
-          {(row, index) => (
-            <ConfigRow label={row().source.displayName} wrap topDivider={index() > 0} divider={false}
-              description={[
-                hookScope(row().source), row().source.locationHint, statusText(row().imported, row().source),
-                canPlanHook(row().source) ? "" : tr("settings.externalImports.hooks.sourceOnly"),
-              ].filter(Boolean).join(" · ")}>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: space.sm }}>
+        <ExternalResourceTable selectAll={Boolean(snapshot()?.revision) && visibleIds().length > 0 ?
+          <ChoiceCheckbox checked={visibleSelected().length === visibleIds().length}
+            indeterminate={visibleSelected().length > 0 && visibleSelected().length < visibleIds().length}
+            disabled={!canStart()} accessibilityLabel={tr("settings.externalImports.catalog.selectVisible")}
+            onChange={checked => update(visibleIds(), checked)} /> : undefined}>
+        <Each of={visibleRows()} key={row => row.id}>
+          {row => (
+            <ExternalResourceTableRow testID={`external-hook-row-${row().source.key.sourceId}`}
+              title={row().source.displayName} source={hookScope(row().source)} location={row().source.locationHint}
+              selectable={Boolean(snapshot()?.revision) && visibleIds().length > 0} selection={
+                <If when={Boolean(snapshot()?.revision) && (row().imported || importableIds().has(row().id))}>
+                  <ChoiceCheckbox checked={selected().has(row().id)} disabled={!canStart()}
+                    accessibilityLabel={tr("settings.externalImports.catalog.selectItem", { name: row().source.displayName })}
+                    testID={`external-hook-select-${row().source.key.sourceId}`} onChange={checked => update([row().id], checked)} />
+                </If>} status={<Text style={textStyle("caption")}>
+                  {statusText(row().imported, row().source) || tr(importableIds().has(row().id)
+                    ? "settings.externalImports.state.ready" : "settings.externalImports.hooks.sourceOnly")}
+                </Text>} actions={<>
+                <Button label={tr("settings.externalImports.catalog.view")} variant="ghost" size="sm" disabled={busy()}
+                  accessibilityLabel={`external-hook-view-${row().source.key.sourceId}`} onPress={() => viewed.set(row().source)} />
                 <If when={row().imported}>
                   {entry => <Button label={tr("common.remove")} variant="ghost" size="sm" disabled={!canStart()}
                     accessibilityLabel={`external-hook-remove-${entry().importId}`}
@@ -503,8 +571,8 @@ export function ExternalAppHooks(props: AssetProps & {
                 </If>
                 <If when={row().discovered && canPlanHook(row().source) && Boolean(snapshot()?.revision)
                   && (!row().imported || row().imported?.state !== "current")}>
-                  <Button label={tr(row().imported ? "settings.externalImports.hooks.reviewUpdate" : "settings.externalImports.hooks.reviewImport")}
-                    variant="secondary" size="sm" disabled={!canStart() || !sourceCurrent(row().source)}
+                  <Button label={tr(row().imported ? "settings.externalImports.hooks.reviewUpdate" : "settings.externalImports.import")}
+                    variant="outline" size="sm" disabled={!canStart() || !sourceCurrent(row().source)}
                     accessibilityLabel={`external-hook-review-${row().source.key.sourceId}`}
                     onPress={() => void prepare(row().source)} />
                 </If>
@@ -516,11 +584,13 @@ export function ExternalAppHooks(props: AssetProps & {
                       if (revision) void mutate(revision, { kind: "set_enabled", importId: entry().importId, enabled });
                     }} />}
                 </If>
-              </View>
-            </ConfigRow>
+              </>} />
           )}
         </Each>
+        </ExternalResourceTable>
       </If>
+      <If when={viewed()}>{source => <ExternalResourceDetails title={source().displayName} source={hookScope(source())}
+        location={source().locationHint} onClose={() => viewed.set(null)} />}</If>
       <If when={(() => { const value = review(); return value?.kind === "batch" ? value : null; })()}>
         {batch => {
           const count = () => batch().entries.filter(entry => entry.checked && hookBatchSelectable(entry)).length;
@@ -528,7 +598,7 @@ export function ExternalAppHooks(props: AssetProps & {
           return <ModalDialog open size="lg" accessibilityLabel="external-hook-batch-dialog"
             title={tr(removing() ? "settings.externalImports.hooks.batchReviewRemoval" : "settings.externalImports.hooks.batchReview")}
             subtitle={tr(removing() ? "settings.externalImports.hooks.batchRemoveDescription" : "settings.externalImports.hooks.reviewDescription")}
-            onClose={close} closeOnBackdropPress={!busy()} closeOnEscape={!busy()}
+            onClose={close} hideCloseButton={busy()} closeOnBackdropPress={!busy()} closeOnEscape={!busy()}
             footer={<>
               <Button label={tr("common.close")} variant="secondary" disabled={busy()} onPress={close} />
               <If when={batch().entries.some(hookBatchSelectable)}>
@@ -574,22 +644,26 @@ export function ExternalAppHooks(props: AssetProps & {
           const source = () => plan()?.source ?? removal()!.entry.source;
           return <ModalDialog open size="lg" accessibilityLabel="external-hook-review-dialog"
             title={tr(removal() ? "settings.externalImports.hooks.removeTitle" : "settings.externalImports.hooks.reviewTitle")}
-            subtitle={`${source().displayName} · ${hookScope(source())} · ${source().locationHint}`}
-            onClose={close} closeOnBackdropPress={!busy()} closeOnEscape={!busy()}
+            subtitle={source().displayName}
+            onClose={close} hideCloseButton={busy()} closeOnBackdropPress={!busy()} closeOnEscape={!busy()}
             footer={<>
-              <Button label={tr("common.cancel")} variant="secondary" disabled={busy()} onPress={close} />
+              <Button label={tr("common.cancel")} size="sm" variant="outline" disabled={busy()} onPress={close} />
               <If when={plan()}>
-                {preview => <Button label={tr(preview().disposition === "update" ? "settings.externalImports.hooks.update" : "settings.externalImports.import")}
-                  variant="primary" accessibilityLabel="external-hook-apply"
+                {preview => <Button label={tr(preview().disposition === "update" ? "settings.externalImports.hooks.update" : "common.confirm")}
+                  size="sm" variant="primary" accessibilityLabel="external-hook-apply" loading={busy()}
                   disabled={!canStart() || !canApplyHook(preview())} onPress={() => void apply(preview())} />}
               </If>
               <If when={removal()}>
-                {entry => <Button label={tr("common.remove")} variant="danger" accessibilityLabel="external-hook-confirm-remove"
-                  disabled={!canStart()} onPress={() => void mutate(entry().revision, { kind: "remove", importId: entry().entry.importId })} />}
+                {entry => <Button label={tr("common.remove")} size="sm" variant="danger" accessibilityLabel="external-hook-confirm-remove"
+                  disabled={!canStart()} loading={busy()} onPress={() => void mutate(entry().revision, { kind: "remove", importId: entry().entry.importId })} />}
               </If>
             </>}>
             <View style={{ gap: space.md }}>
               {noticeBanner()}
+              <ConfigSection title={tr("settings.externalImports.catalog.sourceLocation")}>
+                <Text style={textStyle("caption")}>{hookScope(source())}</Text>
+                <Text style={{ ...textStyle("mono"), userSelect: "text" }}>{source().locationHint}</Text>
+              </ConfigSection>
               <If when={plan()}>
                 {preview => <>
                   <Text style={textStyle("body", { color: palette().textSecondary })}>{tr("settings.externalImports.hooks.reviewDescription")}</Text>
@@ -601,6 +675,7 @@ export function ExternalAppHooks(props: AssetProps & {
           </ModalDialog>;
         }}
       </If>
-    </ConfigSection>
+    </View>
+    )}</If>
   );
 }

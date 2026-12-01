@@ -1,4 +1,4 @@
-import { cleanup, effect, Image, signal, Text, untracked, View } from "nsh";
+import { cleanup, effect, Image, signal, Text, untracked, View, type JSX } from "nsh";
 import {
   companionBusy, companionEnabled, externalCompanionAvailableHere, importReviewedCompanionPet,
   loadCompanionSettings, loadExternalCompanionPets, selectCompanionPet, selectedPet, setCompanionEnabled,
@@ -6,20 +6,32 @@ import {
 } from "../companionStore";
 import { isCommandMissing } from "../externalImportStore";
 import { tr } from "../i18n";
-import { space, textStyle } from "../theme";
+import { palette, radii, space, textStyle } from "../theme";
 import { FloatingNotice, ModalDialog } from "../ui/overlays";
-import { Badge, Button, ConfigRow, ConfigSection, InlineBanner } from "../ui/primitives";
+import { Badge, Button, InlineBanner } from "../ui/primitives";
 
-function PetPreview(props: { candidate: ExternalCompanionPet; large?: boolean }) {
+function PetPreview(props: { candidate: ExternalCompanionPet }) {
   return <Image src={props.candidate.previewDataUrl} accessibilityLabel={props.candidate.pet.displayName}
-    style={{ width: props.large ? 112 : 44, height: props.large ? 100 : 40, objectFit: "contain" }} />;
+    style={{ width: 64, height: 72, flexShrink: 0, objectFit: "contain" }} />;
 }
 
 function origin(candidate: ExternalCompanionPet): string {
   return tr(candidate.builtinId ? "settings.externalImports.pets.builtin" : "settings.externalImports.pets.custom");
 }
 
-export function ExternalAppPets(props: { refreshVersion: number; onManage: () => void }) {
+export type ExternalPetCatalogSummary = {
+  state: "idle" | "loading" | "ready" | "partial" | "unsupported" | "failed";
+  count: number;
+};
+
+export function ExternalAppPets(props: {
+  visible: boolean;
+  refreshVersion: number;
+  onManage: () => void;
+  onBusyChange: (busy: boolean) => void;
+  onSummaryChange: (summary: ExternalPetCatalogSummary) => void;
+  renderCatalog: (content: JSX.Element) => JSX.Element;
+}) {
   const catalog = signal<ExternalCompanionPetCatalog | null>(null);
   const review = signal<ExternalCompanionPet | null>(null);
   const busy = signal(false);
@@ -28,6 +40,7 @@ export function ExternalAppPets(props: { refreshVersion: number; onManage: () =>
   const feedback = signal<"imported" | "failed" | null>(null);
   let loadTicket = 0;
   let operationTicket = 0;
+  let requestedRefresh = -1;
 
   async function load() {
     const ticket = ++loadTicket;
@@ -48,12 +61,18 @@ export function ExternalAppPets(props: { refreshVersion: number; onManage: () =>
 
   effect(() => {
     const supported = externalCompanionAvailableHere();
-    void props.refreshVersion;
+    const visible = props.visible;
+    const refresh = props.refreshVersion;
     untracked(() => {
       if (supported) {
-        void load();
-        void loadCompanionSettings();
+        // Catalog responses include image previews, so load them when the dialog is opened.
+        if (visible && (requestedRefresh !== refresh || status() === "idle")) {
+          requestedRefresh = refresh;
+          void load();
+          void loadCompanionSettings();
+        }
       } else {
+        requestedRefresh = -1;
         loadTicket += 1;
         operationTicket += 1;
         catalog.set(null);
@@ -66,10 +85,21 @@ export function ExternalAppPets(props: { refreshVersion: number; onManage: () =>
     });
   });
   cleanup(() => { loadTicket += 1; operationTicket += 1; });
+  effect(() => {
+    const locked = busy() || review() !== null;
+    untracked(() => props.onBusyChange(locked));
+  });
+  cleanup(() => props.onBusyChange(false));
 
   const ready = () => externalCompanionAvailableHere() && status() === "ready" && !loading();
   const canStart = () => ready() && !busy() && !companionBusy();
   const entries = () => externalCompanionAvailableHere() ? catalog()?.candidates ?? [] : [];
+  effect(() => {
+    const state = !externalCompanionAvailableHere() ? "unsupported" : loading() ? "loading" : status() === "ready"
+      && catalog()?.diagnostics.length ? "partial" : status();
+    const count = entries().length;
+    untracked(() => props.onSummaryChange({ state, count }));
+  });
   const close = () => { if (!busy()) review.set(null); };
   const isUsing = (item: ExternalCompanionPet) => Boolean(item.imported?.packagePath
     && companionEnabled() === true && selectedPet()?.packagePath === item.imported.packagePath);
@@ -77,11 +107,11 @@ export function ExternalAppPets(props: { refreshVersion: number; onManage: () =>
     if (item.copyModified) return tr("settings.externalImports.pets.copyModified");
     if (item.sourceChanged) return tr("settings.externalImports.pets.sourceChanged");
     if (isUsing(item)) return tr("settings.externalImports.pets.using");
-    return item.imported ? tr("settings.externalImports.state.imported") : "";
+    return tr(item.imported ? "settings.externalImports.state.imported" : "settings.externalImports.state.ready");
   };
   const emptyLabel = () => {
     if (!externalCompanionAvailableHere()) return tr("settings.externalImports.pets.localOnly");
-    if (loading()) return tr("common.loading");
+    if (loading() || status() === "idle") return tr("common.loading");
     if (status() === "unsupported") return tr("settings.externalImports.pets.unsupported");
     if (status() === "failed") return tr("settings.externalImports.pets.loadFailed");
     return tr("settings.externalImports.pets.empty");
@@ -128,65 +158,64 @@ export function ExternalAppPets(props: { refreshVersion: number; onManage: () =>
     });
   }
 
-  return (
-    <ConfigSection title={tr("settings.externalImports.pets.title")} subtitle={tr("settings.externalImports.pets.description")} flush
-      extra={<If when={externalCompanionAvailableHere()}>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: space.sm }}>
-          <Button label={tr("common.refresh")} variant="ghost" size="sm" leadingIcon="refresh"
-            accessibilityLabel="external-pets-refresh" disabled={busy() || loading()}
-            onPress={() => { feedback.set(null); void load(); }} />
-          <Button label={tr("settings.externalImports.pets.manage")} variant="secondary" size="sm"
-            accessibilityLabel="external-pets-manage" disabled={busy()} onPress={props.onManage} />
-        </View>
-      </If>}>
+  return <If when={props.visible}>{() => props.renderCatalog(
+    <View style={{ gap: space.md }}>
       <If when={feedback()}>{value => <FloatingNotice tone={value() === "imported" ? "success" : "warning"}
         message={tr(value() === "imported" ? "settings.externalImports.pets.imported" : "settings.externalImports.pets.failed")}
         onDismiss={() => feedback.set(null)} />}
       </If>
-      <If when={status() === "failed" && entries().length > 0}>
-        <InlineBanner tone="warning" message={tr("settings.externalImports.pets.loadFailed")} />
+      <If when={loading() || entries().length === 0 || status() === "failed"}>
+        <InlineBanner tone={status() === "failed" ? "warning" : "neutral"} message={emptyLabel()} />
       </If>
       <Each of={externalCompanionAvailableHere() ? catalog()?.diagnostics ?? [] : []}>
         {diagnostic => <InlineBanner tone="neutral" message={diagnostic()} />}
       </Each>
-      <If when={entries().length > 0} else={<ConfigRow label={emptyLabel()} divider={false} />}>
-        <Each of={entries()} key={candidate => candidate.sourceKey}>
-          {(candidate, index) => (
-            <ConfigRow label={candidate().pet.displayName}
-              description={`${origin(candidate())} · ${candidate().pet.packagePath}`}
-              wrap topDivider={index() > 0} divider={false}>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: space.sm }}>
-                <PetPreview candidate={candidate()} />
-                <If when={petStatus(candidate())}>
-                  {label => <Badge label={label()} tone={candidate().copyModified || candidate().sourceChanged ? "warning"
-                    : isUsing(candidate()) ? "success" : "neutral"} />}
-                </If>
-                <If when={candidate().imported} else={<Button label={tr("settings.externalImports.pets.review")} size="sm" variant="secondary"
-                  accessibilityLabel={`external-pet-review-${candidate().sourceKey}`} disabled={!canStart()}
-                  onPress={() => { feedback.set(null); review.set(candidate()); }} />}>
-                  <Button label={tr("settings.externalImports.pets.use")} size="sm" variant="secondary"
-                    accessibilityLabel={`external-pet-use-${candidate().sourceKey}`} disabled={!canStart() || isUsing(candidate())}
-                    onPress={() => void activate(candidate())} />
-                </If>
-              </View>
-            </ConfigRow>
-          )}
-        </Each>
-      </If>
+      <Each of={entries()} key={candidate => candidate.sourceKey}>{candidate =>
+        <View testID={`external-pet-card-${candidate().sourceKey}`} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center",
+          gap: space.md, padding: space.md, borderRadius: radii.md, borderWidth: 1, borderColor: palette().borderSubtle,
+          backgroundColor: palette().surfaceSubtle }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.md, flexGrow: 1, flexBasis: 250, flexShrink: 1, minWidth: 0 }}>
+            <PetPreview candidate={candidate()} />
+            <View style={{ flex: 1, minWidth: 0, gap: space.xs }}>
+              <Text style={{ ...textStyle("label"), numberOfLines: 1 }}>{candidate().pet.displayName}</Text>
+              <Text style={{ ...textStyle("caption"), numberOfLines: 2 }}>{`${origin(candidate())} · ${candidate().pet.packagePath}`}</Text>
+            </View>
+          </View>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", marginLeft: "auto", gap: space.sm }}>
+            <Badge label={petStatus(candidate())} tone={candidate().copyModified || candidate().sourceChanged ? "warning"
+              : isUsing(candidate()) ? "success" : "neutral"} />
+            <If when={candidate().imported} else={<Button label={tr("settings.externalImports.import")} size="sm" variant="outline"
+              accessibilityLabel={`external-pet-review-${candidate().sourceKey}`} disabled={!canStart()}
+              onPress={() => { feedback.set(null); review.set(candidate()); }} />}>
+              <Button label={tr(isUsing(candidate()) ? "settings.externalImports.pets.using" : "settings.externalImports.pets.use")}
+                size="sm" variant="outline" accessibilityLabel={`external-pet-use-${candidate().sourceKey}`}
+                disabled={!canStart() || isUsing(candidate())} onPress={() => void activate(candidate())} />
+              <Button label={tr("settings.externalImports.manageCopy")} size="sm" variant="ghost"
+                accessibilityLabel={`external-pet-manage-${candidate().sourceKey}`} disabled={busy()} onPress={props.onManage} />
+            </If>
+          </View>
+        </View>
+      }</Each>
       <If when={review()}>{candidate => <ModalDialog open title={tr("settings.externalImports.pets.reviewTitle")}
-        subtitle={candidate().pet.displayName} accessibilityLabel="external-pet-review-dialog" onClose={close}
-        closeOnEscape={!busy()} closeOnBackdropPress={!busy()}
+        accessibilityLabel="external-pet-review-dialog" onClose={close}
+        hideCloseButton={busy()} closeOnEscape={!busy()} closeOnBackdropPress={!busy()}
         footer={<>
-          <Button label={tr("common.cancel")} variant="secondary" disabled={busy()} onPress={close} />
-          <Button label={tr("settings.externalImports.import")} variant="primary" accessibilityLabel="external-pet-confirm"
+          <Button label={tr("common.cancel")} size="sm" variant="outline" disabled={busy()} onPress={close} />
+          <Button label={tr("common.confirm")} size="sm" variant="primary" accessibilityLabel="external-pet-confirm"
             disabled={!canStart()} loading={busy()} onPress={() => void apply(candidate())} />
         </>}>
-        <View style={{ gap: space.sm }}>
-          <PetPreview candidate={candidate()} large />
+        <View style={{ gap: space.md }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
+            <PetPreview candidate={candidate()} />
+            <View style={{ flex: 1, minWidth: 0, gap: space.xs }}>
+              <Text style={textStyle("label")}>{candidate().pet.displayName}</Text>
+              <Text style={textStyle("caption")}>{origin(candidate())}</Text>
+              <Text style={{ ...textStyle("mono"), userSelect: "text" }}>{candidate().pet.packagePath}</Text>
+            </View>
+          </View>
           <Text style={textStyle("body")}>{tr("settings.externalImports.pets.reviewDescription")}</Text>
-          <Text style={{ ...textStyle("caption"), userSelect: "text" }}>{`${origin(candidate())} · ${candidate().pet.packagePath}`}</Text>
         </View>
       </ModalDialog>}</If>
-    </ConfigSection>
-  );
+    </View>
+  )}</If>;
 }

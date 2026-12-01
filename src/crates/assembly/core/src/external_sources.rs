@@ -7449,6 +7449,32 @@ pub async fn external_source_read_only_snapshot(
     Ok(public)
 }
 
+fn include_independent_resource_discovery(
+    capabilities: &mut BTreeMap<EcosystemId, Vec<ExternalIntegrationCapabilityId>>,
+) {
+    use openbitfun_agent_runtime::skills::{OPENBITFUN_SKILL_SOURCE_ID, PROJECT_SKILL_ROOTS};
+    use openbitfun_product_domains::external_hook_catalog::ExternalHookSourceProvider;
+
+    let skill = ExternalIntegrationCapabilityId::new("skill").expect("static capability");
+    let hook = ExternalIntegrationCapabilityId::new("hook").expect("static capability");
+    let pi_hooks = openbitfun_pi_adapter::PiHookProvider::default().identity();
+    for root in PROJECT_SKILL_ROOTS {
+        if matches!(root.source_id, OPENBITFUN_SKILL_SOURCE_ID | "agent-skills") {
+            continue;
+        }
+        let id = EcosystemId::new(root.source_id).expect("static skill source");
+        let has_hooks = id == pi_hooks.ecosystem_id;
+        // Skills and Hook providers can exist independently of the runtime policy.
+        capabilities.entry(id).or_insert_with(|| {
+            let mut kinds = vec![skill.clone()];
+            if has_hooks {
+                kinds.push(hook.clone());
+            }
+            kinds
+        });
+    }
+}
+
 pub async fn external_source_discovery_snapshot(
     workspace_id: Option<&str>,
     force_refresh: bool,
@@ -7475,7 +7501,7 @@ pub async fn external_source_discovery_snapshot(
         });
     let has_scanned = service.initial_refresh_completed.load(Ordering::Acquire);
     let discovery_policy = service.discovery_policy(&preferences)?;
-    let discoverable_capabilities = discovery_policy
+    let mut discoverable_capabilities = discovery_policy
         .effective
         .ecosystems
         .iter()
@@ -7497,6 +7523,7 @@ pub async fn external_source_discovery_snapshot(
             )
         })
         .collect();
+    include_independent_resource_discovery(&mut discoverable_capabilities);
     // Read the result after the awaited preference read, so a just-completed
     // background scan cannot be reported as complete with an earlier catalog.
     let mut catalog = ExternalSourcePublicSnapshot::from(service.snapshot());

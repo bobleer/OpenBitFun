@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
+import { cleanup, effect, signal, Text, untracked, View } from "nsh";
 import { fleetDeviceContext } from "../bridge";
 import { applyHookBatch, hookBatchSelectable, planHookBatch, type ExternalBatchMode, type HookBatchEntry, type HookBatchStatus } from "../externalHookBatch";
 import { hookSourceId } from "../externalHookImport";
@@ -11,12 +11,10 @@ import { formatCount } from "../format";
 import { tr, type MessageKey } from "../i18n";
 import { skillsCatalogContextKey } from "../skillsCatalogStore";
 import { activeWorkspace } from "../state";
-import { compactLayout, palette, radii, space, textStyle } from "../theme";
+import { palette, radii, space, textStyle } from "../theme";
 import { ChoiceCheckbox } from "../ui/ChoiceIndicator";
 import { FloatingNotice, ModalDialog } from "../ui/overlays";
-import { Badge, Button, ConfigSection, ConfigSectionHeader } from "../ui/primitives";
-import { ProductBrandIcon } from "../ui/ProductBrandIcon";
-import { Toolbar } from "../ui/Toolbar";
+import { Badge, Button, ConfigSectionHeader } from "../ui/primitives";
 import { HookPlanDetails, type ExternalAppHookBatchState } from "./ExternalAppAssets";
 import { McpCopyFacts } from "./ExternalMcpImports";
 
@@ -54,14 +52,12 @@ function BatchStatus(props: { status: HookBatchStatus }) {
     ? "success" : props.status === "failed" ? "danger" : props.status === "stale" ? "warning" : "neutral"} />;
 }
 
-/** The selected app's identity and its shared import and removal review. */
-export function ExternalAppBatchHeader(props: {
+/** The selected app's shared import and removal review. */
+export function ExternalAppBatchActions(props: {
   appId: string;
-  name: string;
   mcpIds: readonly string[];
   hooks: ExternalAppHookBatchState | null;
   onBusyChange: (busy: boolean) => void;
-  onRefresh: () => void;
 }) {
   const busy = signal(false);
   const batch = signal<AppBatch | null>(null);
@@ -77,16 +73,12 @@ export function ExternalAppBatchHeader(props: {
     const hooks = props.hooks;
     return hooks?.ecosystemId === props.appId && hooks.scope === skillsCatalogContextKey() ? hooks : null;
   };
-  const locations = computed(() => [...new Set(externalSnapshot()?.sources.filter(source => source.ecosystemId === props.appId)
-    .map(source => source.location).filter(Boolean))]);
   const matchesApp = (item: McpImportItem) => props.mcpIds.includes(item.candidateId);
   const mcpRows = (mode: ExternalBatchMode) => mcpPlanState() === "ready"
     ? (mcpImportPlan()?.items.filter(item => matchesApp(item) && (mode === "remove"
       ? item.disposition === "already_imported" : mcpItemSelectable(item))) ?? []) : [];
   const canStart = () => externalLoadState() === "ready" && !busy() && !mcpImportBusy() && !hookState()?.busy;
-  const showActions = () => (props.mcpIds.length > 0 && mcpPlanState() !== "unsupported")
-    || Boolean(hookState()?.revision && (hookState()?.sources.length || hookState()?.imports.length));
-  const canReview = (mode: ExternalBatchMode) => mcpRows(mode).length > 0 || Boolean(hookState()?.revision
+  const canReview = (mode: ExternalBatchMode) => mcpRows(mode).length > 0 && Boolean(hookState()?.revision
     && (mode === "remove" ? hookState()?.imports.length : hookState()?.sources.length));
   const currentOperation = () => {
     const epoch = generation;
@@ -200,38 +192,18 @@ export function ExternalAppBatchHeader(props: {
   const reviewItemStyle = () => ({ gap: space.md, padding: space.md, borderWidth: 1,
     borderColor: palette().borderSubtle, borderRadius: radii.md });
   return <>
-    <ConfigSection title="" flush bodyStyle={{ backgroundColor: palette().panelRaised }}>
-      <Toolbar size="md" style={{ borderBottomWidth: 0 }} leading={<View style={{ flex: 1, minWidth: 0,
-        flexDirection: compactLayout() ? "column" : "row", flexWrap: "wrap", alignItems: compactLayout() ? "stretch" : "center",
-        justifyContent: "space-between", gap: space.md }}>
-        <View style={{ flexGrow: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.md }}>
-          <ProductBrandIcon productId={props.appId} size={space.xxl} />
-          <View style={{ flex: 1, minWidth: 0, gap: space.xs }}>
-            <Text role="header" accessibilityLabel="external-app-heading" style={textStyle("sectionTitle")}>{props.name}</Text>
-            <Text style={textStyle("caption")} accessibilityLabel="external-app-location">
-              {locations().length ? locations().join(" · ") : tr("settings.externalImports.notDetected")}
-            </Text>
-          </View>
-        </View>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
-          <If when={showActions()}>
-            <Button size="sm" label={tr("settings.externalImports.appImportAll")} variant="outline" leadingIcon="download"
-              accessibilityLabel="external-app-import-all" disabled={!canStart() || !canReview("import")}
-              onPress={() => void prepare("import")} />
-            <Button size="sm" label={tr("settings.externalImports.undoAll")} variant="outline"
-              accessibilityLabel="external-app-undo-all" disabled={!canStart() || !canReview("remove")}
-              onPress={() => void prepare("remove")} />
-          </If>
-          <Button size="sm" label={tr("settings.externalImports.refresh")} variant="outline" leadingIcon="refresh"
-            accessibilityLabel="external-import-refresh" disabled={!canStart() || externalSnapshot()?.canRefresh === false}
-            onPress={props.onRefresh} />
-        </View>
-      </View>} />
-    </ConfigSection>
+    <If when={canReview("import")}>
+      <Button size="sm" label={tr("settings.externalImports.appImportAll")} variant="secondary" leadingIcon="download"
+        accessibilityLabel="external-app-import-all" disabled={!canStart()} onPress={() => void prepare("import")} />
+    </If>
+    <If when={canReview("remove")}>
+      <Button size="sm" label={tr("settings.externalImports.appUndoAll")} variant="ghost"
+        accessibilityLabel="external-app-undo-all" disabled={!canStart()} onPress={() => void prepare("remove")} />
+    </If>
     <If when={batch()}>{draft => <ModalDialog open size="lg" accessibilityLabel="external-app-batch-review"
       title={tr(draft().mode === "import" ? "settings.externalImports.appImportReview" : "settings.externalImports.appUndoReview")}
       subtitle={tr(draft().mode === "import" ? "settings.externalImports.appReviewDescription" : "settings.externalImports.appUndoWarning")}
-      onClose={close} closeOnBackdropPress={!busy()} closeOnEscape={!busy()}
+      onClose={close} hideCloseButton={busy()} closeOnBackdropPress={!busy()} closeOnEscape={!busy()}
       footer={<>
         <Button size="md" label={tr("common.close")} onPress={close} disabled={busy()} accessibilityLabel="external-app-batch-close" />
         <If when={busy() || hasChoices(draft())}><Button size="md" variant={draft().mode === "remove" ? "danger" : "primary"}

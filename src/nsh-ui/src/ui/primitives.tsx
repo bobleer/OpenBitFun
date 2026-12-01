@@ -625,6 +625,8 @@ export interface ConfigSectionProps {
   extra?: JSX.Element;
   notice?: JSX.Element;
   anchorRef?: (node: ViewRef | null) => void;
+  /** Uses the surface and row inset of an enclosing settings group. */
+  inline?: boolean;
   /**
    * Inner body padding in px. Defaults to `14` so freeform sections never collide
    * with card borders; `<ConfigRow>` automatically compensates with negative
@@ -645,24 +647,29 @@ export interface ConfigSectionProps {
   style?: StyleProp<ViewStyle>;
 }
 
-export function ConfigSectionHeader(props: { title: string; description?: string; extra?: JSX.Element }) {
+export function ConfigSectionHeader(props: { title: string; description?: string; extra?: JSX.Element; inline?: boolean }) {
   const compact = ConfigFormCompactContext();
   const selectable = SettingsTextSelectionContext();
   return (
     <View style={{
       flexDirection: compact() ? "column" : "row",
       flexWrap: compact() ? undefined : "wrap",
-      alignItems: "flex-start",
+      alignItems: props.inline && !compact() ? "center" : "flex-start",
       columnGap: space.md,
       rowGap: space.sm,
       minWidth: 0,
+      paddingHorizontal: props.inline ? configRowInset(compact()) : undefined,
+      paddingTop: props.inline ? space.sm : undefined,
+      paddingBottom: props.inline ? space.xs : undefined,
     }}>
       <If when={props.title || props.description}>
         <View selectable={selectable && Boolean(props.title && props.description)}
           style={{ flexGrow: 1, flexShrink: 1, flexBasis: compact() ? undefined : 240,
           minWidth: 0, maxWidth: "100%", gap: configSectionMetrics.textGap }}>
           <If when={props.title}>
-            <Text role="header" style={textStyle("sectionTitle")}>{props.title}</Text>
+            <Text role="header" style={props.inline
+              ? textStyle("label", { color: palette().textSecondary })
+              : textStyle("sectionTitle")}>{props.title}</Text>
           </If>
           <If when={props.description}>
             <Text style={{ ...textStyle("smallBody"), maxWidth: 600 }}>{props.description}</Text>
@@ -681,23 +688,23 @@ export function ConfigSectionHeader(props: { title: string; description?: string
 
 export function ConfigSection(props: ConfigSectionProps) {
   const compact = ConfigFormCompactContext();
-  const effectiveInset = () => (props.flush ? 0 : (props.bodyPadding ?? 14));
+  const effectiveInset = () => (props.flush ? 0 : (props.bodyPadding ?? (props.inline ? 0 : 14)));
   return (
     <View ref={props.anchorRef} accessibilityLabel={props.accessibilityLabel}
-      style={[{ minWidth: 0, gap: compact() ? space.md : configSectionMetrics.gap }, props.style]}>
+      style={[{ minWidth: 0, gap: props.inline ? 0 : compact() ? space.md : configSectionMetrics.gap }, props.style]}>
       <If when={Boolean(props.title || props.subtitle || props.extra)}>
-        <ConfigSectionHeader title={props.title} description={props.subtitle} extra={props.extra} />
+        <ConfigSectionHeader title={props.title} description={props.subtitle} extra={props.extra} inline={props.inline} />
       </If>
       {props.notice}
       <View
         style={[
           {
             minWidth: 0,
-            borderRadius: configFieldMetrics.radius,
-            borderCurve: "continuous",
-            backgroundColor: designControlColors()?.fieldGroupBackground ?? palette().surfaceTertiary,
+            borderRadius: props.inline ? undefined : configFieldMetrics.radius,
+            borderCurve: props.inline ? undefined : "continuous",
+            backgroundColor: props.inline ? undefined : designControlColors()?.fieldGroupBackground ?? palette().surfaceTertiary,
             padding: effectiveInset(),
-            overflow: "hidden",
+            overflow: props.inline ? undefined : "hidden",
           },
           props.bodyStyle,
         ]}
@@ -723,6 +730,8 @@ export interface ConfigRowProps {
   accessibilityLabel?: string;
   onPress?: () => void;
   description?: string;
+  disabled?: boolean;
+  expanded?: boolean;
   stacked?: boolean;
   wrap?: boolean;
   /** Renders a bottom hairline divider (default `true`). Pass `false` on the last row. */
@@ -803,12 +812,13 @@ export function ConfigRow(props: ConfigRowProps) {
       testID={props.testID}
       role={props.onPress ? "button" : "group"}
       accessibilityLabel={props.accessibilityLabel ?? props.label}
+      accessibilityState={props.onPress ? { disabled: props.disabled, expanded: props.expanded } : undefined}
+      disabled={props.disabled}
       onPress={props.onPress}
-      focusVisibleStyle={props.onPress ? { ...focusRingStyle(), outlineOffset: -2 } : undefined}
       style={[
         {
           position: "relative",
-          cursor: props.onPress ? "pointer" : undefined,
+          cursor: props.onPress && !props.disabled ? "pointer" : undefined,
           userSelect: props.onPress ? "none" : undefined,
           marginHorizontal: ConfigSectionInsetContext() > 0 ? -ConfigSectionInsetContext() : 0,
           paddingHorizontal: configRowInset(compact()),
@@ -822,7 +832,8 @@ export function ConfigRow(props: ConfigRowProps) {
         },
         props.style,
       ]}
-      hoverStyle={{ backgroundColor: designControlColors()?.configRowHover ?? palette().surfaceSubtle }}
+      hoverStyle={props.disabled ? undefined : { backgroundColor: designControlColors()?.configRowHover ?? palette().surfaceSubtle }}
+      focusVisibleStyle={props.onPress ? { ...focusRingStyle(), outlineOffset: -designTokens.metrics.focus.width } : undefined}
     >
       <If when={props.topDivider || props.divider !== false}>
         <View style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0, pointerEvents: "none",

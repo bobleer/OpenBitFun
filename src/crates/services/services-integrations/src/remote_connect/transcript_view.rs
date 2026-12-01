@@ -686,6 +686,8 @@ pub struct TranscriptPromptSuggestion {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionTranscriptView {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_history: Option<ExternalTranscriptHistory>,
     pub session_id: String,
     /// `full`: the turns replace what the client holds. `after`: the client keeps
     /// its turns up to and including `keptThroughIndex`, drops the rest and
@@ -704,6 +706,50 @@ pub struct SessionTranscriptView {
     /// completed turn. Additive: older clients ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt_suggestion: Option<TranscriptPromptSuggestion>,
+}
+
+/// Host projection of source provenance and the exact viewed fork boundary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind")]
+pub enum ExternalTranscriptHistory {
+    #[serde(rename = "source", rename_all = "camelCase")]
+    Source {
+        ecosystem_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_status: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        viewed_turn_id: Option<String>,
+        incomplete: bool,
+    },
+    #[serde(rename = "branch", rename_all = "camelCase")]
+    Branch {
+        ecosystem_id: String,
+        source_session_id: String,
+    },
+}
+
+impl ExternalTranscriptHistory {
+    pub fn from_metadata(
+        metadata: &openbitfun_services_core::session::SessionMetadata,
+        viewed_turn_id: Option<&str>,
+    ) -> Option<Self> {
+        let custom = metadata.custom_metadata.as_ref()?;
+        if custom["externalHistoryMode"] == "follow" {
+            return Some(Self::Source {
+                ecosystem_id: custom["importedFrom"].as_str()?.to_owned(),
+                source_status: custom["externalSourceStatus"].as_str().map(str::to_owned),
+                viewed_turn_id: viewed_turn_id.map(str::to_owned),
+                incomplete: custom["externalSourceIncomplete"]
+                    .as_bool()
+                    .unwrap_or(false),
+            });
+        }
+        let branch = custom.get("externalBranchOf")?;
+        Some(Self::Branch {
+            ecosystem_id: branch["ecosystemId"].as_str()?.to_owned(),
+            source_session_id: branch["sessionId"].as_str()?.to_owned(),
+        })
+    }
 }
 
 struct OrderedEntry {
@@ -1170,6 +1216,7 @@ pub fn session_transcript_view(
                 .map(cursor_for)
                 .or_else(|| cursor.map(ToOwned::to_owned));
             SessionTranscriptView {
+                external_history: None,
                 session_id,
                 mode: "after".to_string(),
                 kept_through_index: Some(kept_through_index),
@@ -1180,6 +1227,7 @@ pub fn session_transcript_view(
             }
         }
         None => SessionTranscriptView {
+            external_history: None,
             session_id,
             mode: "full".to_string(),
             kept_through_index: None,
@@ -1201,6 +1249,7 @@ pub fn session_transcript_view_before(
     has_earlier: bool,
 ) -> SessionTranscriptView {
     SessionTranscriptView {
+        external_history: None,
         session_id: session_id.into(),
         mode: "before".to_string(),
         kept_through_index: None,
@@ -1728,6 +1777,7 @@ mod tests {
             ..build_transcript_view(vec![RemoteChatHistoryTurn::default()]).remove(0)
         };
         let mut view = SessionTranscriptView {
+            external_history: None,
             session_id: "s".into(),
             mode: "full".into(),
             kept_through_index: None,

@@ -482,6 +482,12 @@ pub async fn list_persisted_sessions_page(
                 desktop_session_error(error)
             )
         });
+    if result
+        .as_ref()
+        .is_ok_and(|page| page.discovery_refreshed && page.discovery_sources.is_some())
+    {
+        crate::fleet::refresh_local_now().await;
+    }
     startup_trace.record_command_elapsed("list_persisted_sessions_page", None, trace_started);
     result
 }

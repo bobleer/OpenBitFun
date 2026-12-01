@@ -130,6 +130,29 @@ async fn automatic_discovery_catalog_discovers_without_calling_or_retiring_runti
     assert!(service.initial_refresh_completed.load(Ordering::Acquire));
 }
 
+#[test]
+fn discovery_advertises_resources_without_runtime_adapters() {
+    let mut capabilities = default_external_integration_registry()
+        .into_iter()
+        .map(|registration| (registration.descriptor.ecosystem_id, Vec::new()))
+        .collect();
+    include_independent_resource_discovery(&mut capabilities);
+    let mut kinds_for = |id| {
+        capabilities
+            .remove(&EcosystemId::new(id).unwrap())
+            .map(|kinds| {
+                kinds
+                    .into_iter()
+                    .map(|kind| kind.as_str().to_owned())
+                    .collect::<Vec<_>>()
+            })
+    };
+    assert_eq!(kinds_for("cursor"), Some(vec!["skill".into()]));
+    assert_eq!(kinds_for("pi"), Some(vec!["skill".into(), "hook".into()]));
+    assert_eq!(kinds_for("zcode"), None);
+    assert_eq!(kinds_for("codex"), Some(vec![]));
+}
+
 async fn refresh_test_commands(
     service: &Arc<WorkspaceExternalSourceService>,
 ) -> ExternalSourceCatalogSnapshot {

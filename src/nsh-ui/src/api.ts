@@ -29,6 +29,7 @@ export interface WorkspaceRecord {
 export interface SessionSummary {
   sessionId: string;
   sessionName: string;
+  customMetadata?: { importedFrom?: string; externalHistoryMode?: string };
   createdAt?: number;
   /** Real Rust `SessionMetadata.lastActiveAt` timestamp (ms). */
   lastActiveAt?: number;
@@ -101,6 +102,12 @@ export interface SessionPage {
   hasMore: boolean;
   /** Per-session activity facts; `unread` / `failed` are absent on older hosts. */
   activities?: Array<{ sessionId?: string; unread?: boolean; failed?: boolean }>;
+  discoverySources?: string[];
+  discoveryWarnings?: string[];
+  discoveryDiagnostics?: Array<{ ecosystemId: string; code: string }>;
+  discoveryPending?: boolean;
+  discoveryRefreshed?: boolean;
+  catalogQuery?: { source?: string };
 }
 
 export interface WorkspaceEntry {
@@ -169,7 +176,7 @@ export const listSessions = async (
   workspaceId: string,
   limit: number,
   cursor?: string,
-  options?: { target?: string },
+  options?: { target?: string; refreshExternalDiscovery?: boolean; source?: string },
 ): Promise<SessionPage> => {
   const page = await invokeCommand<SessionPage>(
     "list_persisted_sessions_page",
@@ -177,6 +184,8 @@ export const listSessions = async (
       workspace_id: workspaceId,
       limit,
       ...(cursor ? { cursor } : {}),
+      ...(options?.refreshExternalDiscovery ? { refresh_external_discovery: true } : {}),
+      ...(options?.source ? { query: { workspaceId, ordering: "updated", source: options.source } } : {}),
     },
     options,
   );
@@ -291,7 +300,12 @@ export interface TranscriptPromptSuggestion {
   suggestion: string;
 }
 
+export type ExternalTranscriptHistory =
+  | { kind: "source"; ecosystemId: string; sourceStatus?: string; viewedTurnId?: string; incomplete: boolean }
+  | { kind: "branch"; ecosystemId: string; sourceSessionId: string };
+
 export interface SessionTranscriptView {
+  externalHistory?: ExternalTranscriptHistory;
   sessionId: string;
   /**
    * `full` replaces the held turns; `after` keeps them through `keptThroughIndex`
@@ -331,6 +345,7 @@ export const getSessionTranscriptView = (
   limit?: number,
   cursor?: string,
   beforeTurnIndex?: number,
+  options?: InvokeCommandOptions & { refreshExternalHistory?: boolean },
 ) =>
   invokeCommand<SessionTranscriptView>("get_session_transcript_view", {
     session_id: sessionId,
@@ -341,7 +356,8 @@ export const getSessionTranscriptView = (
     // A read after a cursor answers the turn that just settled, whose cards may
     // be open: it stays whole. Everything older is history to summarize.
     ...(cursor ? {} : { tool_detail: "summary" }),
-  });
+    ...(options?.refreshExternalHistory ? { refresh_external_history: true } : {}),
+  }, options);
 
 export interface OperationDiffResult {
   filePath: string;
@@ -879,12 +895,12 @@ export const unarchiveSession = (sessionId: string, workspaceId: string) =>
 export const deletePersistedSession = (sessionId: string, workspaceId: string) =>
   invokeCommand<unknown>("delete_persisted_session", { session_id: sessionId, workspace_id: workspaceId });
 
-export const forkSession = (sourceSessionId: string, sourceTurnId: string, workspaceId: string) =>
-  invokeCommand<unknown>("fork_session", {
+export const forkSession = (sourceSessionId: string, sourceTurnId: string, workspaceId: string, route?: InvokeCommandOptions) =>
+  invokeCommand<{ sessionId: string }>("fork_session", {
     source_session_id: sourceSessionId,
     source_turn_id: sourceTurnId,
     workspace_id: workspaceId,
-  });
+  }, route);
 
 /**
  * The whole `SessionMetadata` a `save_session_metadata` request carries, built
@@ -990,8 +1006,10 @@ export const recoverInterruptedDialogTurn = (request: {
 // commands exist, how a turn stops and which sessions are unread.
 
 export interface SubmitUserMessageResult {
-  outcome: "started" | "steered" | "queued";
+  outcome: "started" | "steered" | "queued" | "failed";
   turnId: string;
+  forkedSessionId?: string;
+  error?: string;
   queueItemId?: string;
   steeringId?: string;
 }
@@ -1005,6 +1023,7 @@ export const submitUserMessage = (request: {
   agentType?: string;
   attachments?: Array<Record<string, unknown>>;
   turnId?: string;
+  continueFromTurnId?: string;
   /** An explicit choice for this message; omitted, the host's stored policy applies. */
   sendDuringTurn?: "immediate" | "queue";
 }, route?: InvokeCommandOptions) => invokeCommand<SubmitUserMessageResult>("submit_user_message", request, route);
