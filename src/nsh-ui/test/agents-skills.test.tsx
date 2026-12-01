@@ -1568,6 +1568,7 @@ test("Agents and Skills follow the host's capability flags instead of their own 
       if (action === "list_subagents") {
         result.value = (result.value as Array<Record<string, unknown>>).map(row => ({
           ...row,
+          effectiveEnabled: false,
           canEdit: false,
           canDelete: false,
         }));
@@ -1586,6 +1587,8 @@ test("Agents and Skills follow the host's capability flags instead of their own 
   await showAllSessions(app, "NSH skeleton");
   await openLibraryTab(app, "agents");
   await app.waitFor("HelperSub");
+  // The catalog has no parent mode against which to report availability.
+  expect(app.texts()).not.toContain("Disabled");
   await app.press("agent-actions-HelperSub");
   await app.waitFor("agent-menu-delete-HelperSub");
   expect(app.enabled("agent-menu-delete-HelperSub")).toBe(false);

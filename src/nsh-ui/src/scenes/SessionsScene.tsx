@@ -262,21 +262,18 @@ import { remoteWorkspaceAliasOf } from "../sshRemoteStore";
 import { midTurnSendPolicy } from "../sendPolicyStore";
 import {
   type AgentChoice,
-  activeSessionStarted,
   agentAgents,
   agentCatalogNotice,
   agentIdsMatch,
   agentDescription,
   agentLabel,
-  agentModeLockedToSingle,
+  agentPickerLocked,
   agentNotice,
   agentPickerOpen,
   agentProfiles,
   chooseAgentMode,
   ensureAgentModes,
-  pendingAgentSession,
   reloadAgentModes,
-  startSessionAs,
 } from "../agentModeStore";
 import { ensureQuickActions, quickActions } from "../quickActionStore";
 import {
@@ -433,7 +430,7 @@ import {
 import { searchRevealTurn } from "../globalSearchStore";
 import { openAccountAuthModal } from "../ui/AccountAuthModal";
 import { RemoteWorkspaceStatusBanner } from "../ui/SshWorkspaceModals";
-import { Icon, type IconName } from "../ui/icons";
+import { agentModeIcon, Icon, type IconName } from "../ui/icons";
 import { CHAT_COMPOSER_MAX_LINES, ChatComposer, chatComposerMetrics } from "../ui/ChatComposer";
 import { SessionReferenceChip } from "../ui/SessionReferenceChip";
 import { PromptReferenceText } from "../ui/PromptReferenceText";
@@ -6251,10 +6248,10 @@ function composerPlusItems(compact: boolean): DropdownMenuItem[] {
     });
   }
   if (compact) {
-    const agentLocked = agentModeLockedToSingle();
+    const agentLocked = agentPickerLocked();
     items.push({
       id: "agent",
-      icon: "bot",
+      icon: agentModeIcon(agentTypeOf(activeSessionId())),
       label: tr("sessions.agentLabel", { name: agentLabel(agentTypeOf(activeSessionId())) }),
       separator: true,
       disabled: agentLocked,
@@ -7301,7 +7298,7 @@ function ComposerOverlays() {
         </Overlay>
       </If>
 
-      <If when={agentPickerOpen() && !agentModeLockedToSingle()}>
+      <If when={agentPickerOpen() && !agentPickerLocked()}>
         <Overlay
           anchor={agentPickerAnchor()}
           placement="top"
@@ -7422,6 +7419,9 @@ function SessionPaneShell(props: {
 
 function ComposerDock() {
   primarySlash.mount();
+  effect(() => {
+    if (agentPickerLocked()) agentPickerOpen.set(false);
+  });
   ensureModelsLoaded();
   ensureQuickActions();
   ensurePromptSuggestionSettingLoaded();
@@ -7561,37 +7561,6 @@ function ComposerDock() {
               deviceId={activeSessionDevice()} workspaceId={activeWorkspaceId()} creating={creating()}
               onOpen={(id, device, workspace) => { selectSession(id, device, workspace); void refreshSessionsSilently(); }} />}
           </If>
-          <If when={pendingAgentSession()}>
-            {mode => (
-              <InlineBanner
-                tone="info"
-                icon="bot"
-                message={tr("sessions.switchAgentPrompt", {
-                  current: agentLabel(agentTypeOf(activeSessionId())),
-                  next: agentLabel(mode()),
-                })}
-                action={
-                  <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 0, gap: space.chip }}>
-                    <Button
-                      label={tr("sessions.startSession")}
-                      variant="primary"
-                      size="xs"
-                      pill={true}
-                      style={compactLayout() ? { minHeight: layout.touchTarget } : undefined}
-                      onPress={() => void startSessionAs(mode())}
-                    />
-                    <Button
-                      label={tr("common.cancel")}
-                      variant="ghost"
-                      size="xs"
-                      style={compactLayout() ? { minHeight: layout.touchTarget } : undefined}
-                      onPress={() => pendingAgentSession.set(null)}
-                    />
-                  </View>
-                }
-              />
-            )}
-          </If>
           <QueueHostNotice />
           <QueuedPanel />
         </>
@@ -7617,15 +7586,6 @@ function ComposerDock() {
   );
 }
 
-/** Compact readable agent selector pill matching Codex / Claude Desktop composer chrome. */
-function agentModeIcon(mode: string | null | undefined): IconName {
-  const lower = (mode ?? "").toLowerCase();
-  if (lower.includes("minimal") || lower.includes("fast")) return "zap";
-  if (lower.includes("creative")) return "sparkles";
-  if (lower.includes("ultimate") || lower.includes("plan")) return "layers";
-  return "bot";
-}
-
 function AgentPickerTrigger(props: {
   compact: () => boolean;
   sessionId?: () => string | null;
@@ -7634,7 +7594,7 @@ function AgentPickerTrigger(props: {
   onFocusPane?: () => void;
 }) {
   let triggerRef: ViewRef | null = null;
-  const locked = () => (props.locked ? props.locked() : agentModeLockedToSingle());
+  const locked = props.locked ?? agentPickerLocked;
   const modeType = () => agentTypeOf((props.sessionId ?? activeSessionId)());
   const label = props.accessibilityLabel ?? "agent-picker";
   return (
@@ -7698,6 +7658,10 @@ function AgentPickerTrigger(props: {
       }
     >
       <View
+        role="button"
+        disabled={true}
+        focusable={false}
+        accessibilityState={{ disabled: true }}
         accessibilityLabel={label}
         style={{
           height: chatComposerMetrics.controlHeight,
@@ -7708,6 +7672,7 @@ function AgentPickerTrigger(props: {
           borderRadius: radii.pill,
           borderWidth: 1,
           borderColor: "transparent",
+          opacity: 0.5,
           flexDirection: "row",
           alignItems: "center",
           gap: space.chip,
@@ -8438,6 +8403,7 @@ function AgentRow(props: { choice: AgentChoice }) {
       focusVisibleStyle={focusRingStyle(-1)}
     >
       <ListRowContent
+        icon={agentModeIcon(props.choice.id)}
         title={label()}
         titleWeight={current() ? "500" : "400"}
         subtitle={agentDescription(props.choice)}
@@ -8517,9 +8483,7 @@ function AgentPickerSurface(props: { placement: Placement }) {
             lineHeight: textLineHeight(12, 1.38),
           }}
         >
-          {activeSessionStarted()
-            ? tr("sessions.agentPickerStartedHint")
-            : tr("sessions.agentPickerNewHint")}
+          {tr("sessions.agentPickerNewHint")}
         </Text>
         <If when={agentCatalogNotice().length > 0}>
           <FloatingNotice tone="warning" message={localizeHostError(agentCatalogNotice())}

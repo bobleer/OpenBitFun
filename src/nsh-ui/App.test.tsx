@@ -745,27 +745,24 @@ test("a started session keeps its agent; one with no turn takes the pick", async
     sessionId: "session-fresh",
     agentType: "Ultimate",
   });
+  expect(app.enabled("agent-picker")).toBe(false);
 
-  // A session that already ran a turn keeps its agent: the press asks for a new
-  // session instead of rebinding a transcript produced under another agent.
   await openSessionRow(app, "NSH skeleton >> nth=0");
-  await app.press("agent-picker");
-  await app.press("Minimal");
-  expect(app.texts()).toContain(
-    "This session already runs as Standard. Start a new session as Minimal?",
-  );
+  await app.waitFor("label:agent-picker >> text:Standard");
+  expect(app.enabled("agent-picker")).toBe(false);
+  expect(app.shows("agent-option-Minimal")).toBe(false);
   expect(backend.sessionModeWrites).toHaveLength(1);
-
-  await app.press("Start session");
-  const created = backend.calls.find(call => call.action === "create_session")?.request;
-  expect(created).toMatchObject({ sessionName: "Minimal session", agentType: "Minimal" });
+  expect(backend.actions()).not.toContain("create_session");
 });
 
 test("a host without an agent catalogue says so and stays on Standard", async () => {
-  const backend = createBackend({ agentModes: null });
+  const backend = createBackend({
+    agentModes: null,
+    sessions: [{ sessionId: "fresh", sessionName: "Fresh session", messageCount: 0 }],
+  });
   const app = await open("./App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
 
-  await openSession(app, "NSH skeleton");
+  await openSession(app, "Fresh session");
   await app.waitFor("label:agent-picker >> text:Standard");
   await app.press("agent-picker");
   // The panel names the command that did not answer, and offers a re-read rather

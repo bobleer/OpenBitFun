@@ -330,7 +330,7 @@ switcher in the main flow.
   keeps its agent) and the `defaultModeId` a new session starts as, resolved from
   `app.flow_chat`. A switchable press is written with `update_session_mode`, which
   refuses a started session (`session_mode_locked`) and records the pick as
-  `last_mode_id`; a non-switchable press offers a new session in that agent. A pick
+  `last_mode_id`. Both composer layouts disable the picker once a session starts. A pick
   made with no session open is recorded when the session created with it opens. A
   host without the catalog command gets its `get_available_modes` rows as listed,
   with a notice that ordering and defaults need an update — the store never

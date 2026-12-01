@@ -10,6 +10,16 @@ const reference = read('theme-openbitfun/src/reference.tokens.json');
 const harnessModes = ['Minimal', 'Standard', 'Ultimate', 'Creative'];
 const readArtwork = path => readFileSync(new URL(path, packages), 'utf8').trim().replace(/\r\n/g, '\n');
 
+// The four mode marks are single, filled paths in the same 24 × 24 box as NSH icons.
+function harnessIconPath(mode) {
+  const svg = readArtwork(`ui/src/components/Icon/assets/${mode.toLowerCase()}.svg`);
+  const paths = [...svg.matchAll(/<path\b[^>]*\sd="([^"]+)"/g)];
+  if (paths.length !== 1 || !svg.includes('viewBox="0 0 24 24"') || !svg.includes('fill="currentColor"')) {
+    throw new Error(`Unsupported harness icon geometry for ${mode}`);
+  }
+  return paths[0][1];
+}
+
 function tokenValue(tokens, name) {
   if (!Object.hasOwn(tokens, name)) throw new Error(`Missing design token: ${name}`);
   return tokens[name].value;
@@ -582,8 +592,7 @@ const data = {
   skin: { names: skinTokenNames, paletteSources: skinPaletteSources, controlSources },
   fonts: { sans: tokenValue(system, 'font.family.sans'), mono: tokenValue(system, 'font.family.mono') },
   harnessArtwork: {
-    modes: Object.fromEntries(harnessModes.map(mode =>
-      [mode, readArtwork(`ui/src/components/Icon/assets/${mode.toLowerCase()}.svg`)])),
+    modePaths: Object.fromEntries(harnessModes.map(mode => [mode, harnessIconPath(mode)])),
     actors: ['04', '01', '02', '06', '03'].map(id =>
       readArtwork(`ui/src/brand/assets/subagent-avatars/robot-${id}.svg`)),
   },
