@@ -81,9 +81,6 @@ export function useSubagentHatchMotion(ref: RefObject<HTMLElement>, phase: Subag
     if (!host || !active || phase === 'stopped' || (phase === 'ready' && !reveal)
       || typeof host.animate !== 'function') return;
     const document = host.ownerDocument;
-    const view = document.defaultView;
-    const reduced = view?.matchMedia?.('(prefers-reduced-motion: reduce)');
-    const forced = view?.matchMedia?.('(forced-colors: active)');
     let animations: Animation[] = [];
     let consumed = false;
     let disposed = false;
@@ -92,9 +89,9 @@ export function useSubagentHatchMotion(ref: RefObject<HTMLElement>, phase: Subag
       animations = [];
     };
     const sync = () => {
-      if (document.hidden || !visible.current || reduced?.matches || forced?.matches) {
+      if (document.hidden || !visible.current) {
         cancel();
-        // Never defer a creation celebration until a later scroll, tab switch or preference change.
+        // Never defer a creation celebration until a later scroll or tab switch.
         if (reveal) consumed = true;
         return;
       }
@@ -111,16 +108,12 @@ export function useSubagentHatchMotion(ref: RefObject<HTMLElement>, phase: Subag
     });
     observer?.observe(host);
     document.addEventListener('visibilitychange', sync);
-    reduced?.addEventListener('change', sync);
-    forced?.addEventListener('change', sync);
     sync();
     return () => {
       disposed = true;
       cancel();
       observer?.disconnect();
       document.removeEventListener('visibilitychange', sync);
-      reduced?.removeEventListener('change', sync);
-      forced?.removeEventListener('change', sync);
     };
   }, [active, phase, ref]);
 }

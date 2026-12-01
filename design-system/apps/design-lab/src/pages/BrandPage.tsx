@@ -278,7 +278,7 @@ export function BrandPage({ onOpenComponent }: { onOpenComponent: OpenComponent 
               )}
             </div>
           ))}
-          <p className="brand-gallery-motion-note">{t("brandAssets.motionPreference")}</p>
+          <p className="brand-gallery-motion-note">{t("brandAssets.motionVisibility")}</p>
         </div>
       </details>
     </main>

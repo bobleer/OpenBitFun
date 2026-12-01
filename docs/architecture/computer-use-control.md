@@ -896,8 +896,7 @@ do not contain the feedback overlay. Input text is not copied into feedback logs
 Native feedback is nonactivating and click-through. macOS hides it while the
 target region is covered, retaining its position for reappearance. Windows uses
 preview feedback conservatively when native visibility cannot be established.
-Ubuntu preview does not invent a Wayland global overlay. Reduced-motion retains
-static position feedback without movement transitions.
+Ubuntu preview does not invent a Wayland global overlay.
 
 macOS and Windows use the same platform-independent, critically damped spring
 in `pointer_motion.h`. It retains displayed position and velocity on retarget,
@@ -905,7 +904,7 @@ uses elapsed monotonic time, and catches up after a delayed frame without
 replaying queued movements. macOS samples motion separately from its slower
 window/occlusion refresh. Windows coalesces visual destinations on a persistent
 window-owning worker; Stop wakes it and releases the window. Both stop frequent
-updates at rest, respect the OS motion preference and pulse clicks at visual
+updates at rest and pulse clicks at visual
 arrival without delaying native input. This follows the displayed-tip and
 retained-velocity approach in
 [open-computer-use Cursor Motion](https://github.com/ifuryst/open-computer-use/blob/43eb4b53de7a15b3f99ec2c9922bedeb95602266/packages/OpenComputerUseKit/Sources/OpenComputerUseKit/CursorMotionModel.swift);
@@ -914,8 +913,7 @@ the native integration remains asynchronous.
 The physical preview cursor is a deterministic 240 Hz simulation sampled by
 `requestAnimationFrame`, with retargeting, directional rotation, speed stretch,
 arrival deformation, opacity/blur and resize behavior from the reference. Motion
-never acknowledges, schedules or delays native input. Reduced-motion uses
-immediate feedback. Rust-generated golden traces test the mathematical port,
+never acknowledges, schedules or delays native input. Rust-generated golden traces test the mathematical port,
 not native OS delivery. The click ring expires independently of the persistent
 pointer.
 Both the Agent control card and the shared interactive preview use this renderer
@@ -923,7 +921,7 @@ on macOS, Windows and Linux, including peer-host previews. Position is written
 through `translate3d` rather than per-frame layout properties. Unchanged resize
 notifications do not retarget it, and direct user manipulation cancels animation
 immediately. The golden model is unchanged; component tests separately cover
-render scheduling, cancellation, resize and live reduced-motion changes.
+render scheduling, cancellation and resize.
 
 The product surface shows authoritative target, mode, status and Stop while the
 chat card is collapsed. Preview sampling is bounded and stops when unobserved;

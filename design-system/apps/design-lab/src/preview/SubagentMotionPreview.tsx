@@ -84,7 +84,6 @@ export function SubagentMotionPreview({ avatarId, onAvatarChange }: SubagentMoti
   const [selected, setSelected] = useState<SubagentMotionId>("idle");
   const [playback, setPlayback] = useState<"playing" | "paused" | "finished">("playing");
   const [speed, setSpeed] = useState("1");
-  const [reduced, setReduced] = useState(false);
   const [inSequence, setInSequence] = useState(false);
   const [sequenceStep, setSequenceStep] = useState(-1);
   const playbackSettings = useRef({ selected, speed });
@@ -139,7 +138,6 @@ export function SubagentMotionPreview({ avatarId, onAvatarChange }: SubagentMoti
     // Rebuild for the new artwork while retaining the chosen action and speed.
     const settings = playbackSettings.current;
     player.setRate(Number(settings.speed));
-    const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
     let visible = true;
     const syncVisibility = () => {
       player.setSuspended(document.hidden || !visible);
@@ -148,31 +146,17 @@ export function SubagentMotionPreview({ avatarId, onAvatarChange }: SubagentMoti
         player.play(subagentMotionClips.settle);
       }
     };
-    const syncPreference = () => {
-      setReduced(preference.matches);
-      player.setReduced(preference.matches);
-      if (preference.matches) {
-        sequenceCursor.current = null;
-        pressing.current = false;
-        setInSequence(false);
-        setSequenceStep(-1);
-        setPlayback("finished");
-      }
-    };
     const observer = new IntersectionObserver(([entry]) => {
       visible = entry?.isIntersecting ?? false;
       syncVisibility();
     });
     observer.observe(host);
-    syncPreference();
     syncVisibility();
-    if (!preference.matches) player.play(subagentMotionClips[settings.selected], { fromCurrent: false });
-    preference.addEventListener("change", syncPreference);
+    player.play(subagentMotionClips[settings.selected], { fromCurrent: false });
     document.addEventListener("visibilitychange", syncVisibility);
     return () => {
       cancelAnimationFrame(pointerFrame.current);
       observer.disconnect();
-      preference.removeEventListener("change", syncPreference);
       document.removeEventListener("visibilitychange", syncVisibility);
       player.dispose();
       playerRef.current = undefined;
@@ -189,7 +173,7 @@ export function SubagentMotionPreview({ avatarId, onAvatarChange }: SubagentMoti
   }
 
   function beginPress() {
-    if (selected !== "press" || inSequence || reduced || pressing.current) return;
+    if (selected !== "press" || inSequence || pressing.current) return;
     pressing.current = true;
     setPlayback("playing");
     playerRef.current?.setPaused(false);
@@ -204,13 +188,12 @@ export function SubagentMotionPreview({ avatarId, onAvatarChange }: SubagentMoti
 
   function stopLooking() {
     cancelAnimationFrame(pointerFrame.current);
-    if (selected === "look" && !inSequence && !reduced && playback !== "paused") {
+    if (selected === "look" && !inSequence && playback !== "paused") {
       playerRef.current?.play(subagentMotionClips.settle);
     }
   }
 
-  const status = reduced ? "static"
-    : playback === "paused" ? "paused"
+  const status = playback === "paused" ? "paused"
     : playback === "finished" ? "held"
     : subagentMotionClips[selected].loop && !inSequence ? "looping" : "playing";
 
@@ -250,9 +233,9 @@ export function SubagentMotionPreview({ avatarId, onAvatarChange }: SubagentMoti
             aria-label={t("subagentMotion.interact", { name: t(`design.character.${avatarId}`) })}
             className="subagent-motion-stage"
             onBlur={() => { endPress(true); stopLooking(); }}
-            onClick={() => { if (selected !== "press" && selected !== "look" && !inSequence && !reduced) chooseMotion(selected); }}
+            onClick={() => { if (selected !== "press" && selected !== "look" && !inSequence) chooseMotion(selected); }}
             onFocus={() => {
-              if (selected === "look" && !inSequence && !reduced && playback !== "paused") {
+              if (selected === "look" && !inSequence && playback !== "paused") {
                 setPlayback("playing");
                 playerRef.current?.play(lookMotionClip(0, -0.7), { notify: false });
               }
@@ -269,14 +252,14 @@ export function SubagentMotionPreview({ avatarId, onAvatarChange }: SubagentMoti
             onLostPointerCapture={() => endPress(true)}
             onPointerCancel={() => endPress(true)}
             onPointerDown={(event) => {
-              if (event.button === 0 && selected === "press" && !inSequence && !reduced) {
+              if (event.button === 0 && selected === "press" && !inSequence) {
                 event.currentTarget.setPointerCapture(event.pointerId);
                 beginPress();
               }
             }}
             onPointerLeave={stopLooking}
             onPointerMove={(event) => {
-              if (selected !== "look" || inSequence || reduced || playback === "paused") return;
+              if (selected !== "look" || inSequence || playback === "paused") return;
               const bounds = event.currentTarget.getBoundingClientRect();
               const x = Math.max(-1, Math.min(1, (event.clientX - bounds.left) / bounds.width * 2 - 1));
               const y = Math.max(-1, Math.min(1, (event.clientY - bounds.top) / bounds.height * 2 - 1));
@@ -307,9 +290,9 @@ export function SubagentMotionPreview({ avatarId, onAvatarChange }: SubagentMoti
 
           <div className="subagent-motion-controls">
             <div className="subagent-motion-controls__buttons">
-              <Button disabled={reduced} leadingIcon={<Icon glyph={RotateCcw} size="sm" />} onClick={() => chooseMotion(selected)} size="sm">{t("subagentMotion.replay")}</Button>
+              <Button leadingIcon={<Icon glyph={RotateCcw} size="sm" />} onClick={() => chooseMotion(selected)} size="sm">{t("subagentMotion.replay")}</Button>
               <Button
-                disabled={reduced || playback === "finished"}
+                disabled={playback === "finished"}
                 leadingIcon={<Icon glyph={playback === "paused" ? Play : Pause} size="sm" />}
                 onClick={() => {
                   const paused = playback !== "paused";
@@ -318,11 +301,10 @@ export function SubagentMotionPreview({ avatarId, onAvatarChange }: SubagentMoti
                 }}
                 size="sm"
               >{t(playback === "paused" ? "subagentMotion.resume" : "subagentMotion.pause")}</Button>
-              <Button disabled={reduced} leadingIcon={<Icon glyph={Square} size="sm" />} onClick={() => chooseMotion("settle")} size="sm">{t("subagentMotion.reset")}</Button>
+              <Button leadingIcon={<Icon glyph={Square} size="sm" />} onClick={() => chooseMotion("settle")} size="sm">{t("subagentMotion.reset")}</Button>
             </div>
             <SegmentedControl
               aria-label={t("subagentMotion.speed")}
-              disabled={reduced}
               onValueChange={(value) => { setSpeed(value); playerRef.current?.setRate(Number(value)); }}
               options={[{ value: "0.5", label: "0.5×" }, { value: "1", label: "1×" }, { value: "1.5", label: "1.5×" }]}
               size="sm"
@@ -330,7 +312,6 @@ export function SubagentMotionPreview({ avatarId, onAvatarChange }: SubagentMoti
               value={speed}
             />
           </div>
-          {reduced && <p className="subagent-motion-hint">{t("subagentMotion.reduced")}</p>}
         </section>
 
         <section aria-label={t("subagentMotion.actions")} className="subagent-motion-library">
@@ -340,7 +321,6 @@ export function SubagentMotionPreview({ avatarId, onAvatarChange }: SubagentMoti
               <button
                 aria-pressed={selected === id}
                 className="subagent-motion-action"
-                disabled={reduced}
                 key={id}
                 onClick={() => chooseMotion(id)}
                 type="button"
@@ -354,7 +334,7 @@ export function SubagentMotionPreview({ avatarId, onAvatarChange }: SubagentMoti
           <h3>{t("subagentMotion.transitions")}</h3>
           <div className="subagent-motion-transitions">
             {subagentTransitionIds.map((id) => (
-              <Button aria-pressed={selected === id} disabled={reduced} key={id} onClick={() => chooseMotion(id)} size="sm" variant={selected === id ? "fill" : "outline"}>
+              <Button aria-pressed={selected === id} key={id} onClick={() => chooseMotion(id)} size="sm" variant={selected === id ? "fill" : "outline"}>
                 {t(`subagentMotion.${id}.label`)}
               </Button>
             ))}
@@ -369,7 +349,7 @@ export function SubagentMotionPreview({ avatarId, onAvatarChange }: SubagentMoti
       <section aria-label={t("subagentMotion.sequence")} className="subagent-motion-sequence">
         <div className="subagent-motion-sequence__heading">
           <div><h3>{t("subagentMotion.sequence")}</h3><p>{t("subagentMotion.sequenceHint")}</p></div>
-          <Button disabled={reduced} leadingIcon={<Icon glyph={Play} size="sm" />} onClick={startSequence} size="sm">{t(inSequence ? "subagentMotion.restartSequence" : "subagentMotion.playSequence")}</Button>
+          <Button leadingIcon={<Icon glyph={Play} size="sm" />} onClick={startSequence} size="sm">{t(inSequence ? "subagentMotion.restartSequence" : "subagentMotion.playSequence")}</Button>
         </div>
         <ol>
           {subagentMotionSequence.map((id, index) => (

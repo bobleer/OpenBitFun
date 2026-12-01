@@ -526,10 +526,6 @@
  .token-table__header > :last-child, .token-table__row > :last-child { display: none; }
  .resource-grid { grid-template-columns: minmax(0, 1fr); }
 }
-@media (prefers-reduced-motion: reduce) {
- html { scroll-behavior: auto; }
- .design-primary-navigation a, .design-secondary-navigation a { transition: none; }
-}
 /* Keep document offsets beside the shell that owns their geometry. */
 .lab-page.design-foundations { --_foundation-sticky-top: calc(var(--_lab-topbar-height) + var(--openbitfun-space-4)); }
 .foundation-chapter { scroll-margin-top: var(--_foundation-sticky-top); }
