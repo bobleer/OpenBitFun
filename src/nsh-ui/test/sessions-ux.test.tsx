@@ -2547,13 +2547,14 @@ test("per-turn snapshot file changes start collapsed, expand on click, and open 
   expect(compactFork.x - (compactCopy.x + compactCopy.width)).toBeLessThanOrEqual(2);
 });
 
-test("welcome page with no active session hides the disabled composer dock until a session opens", async () => {
+test("welcome page hides the composer and session actions until a session opens", async () => {
   const backend = createBackend({ sessions: [] });
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
   await app.waitFor("How can I help today?");
 
   // No session is selected yet: composer dock and its disabled caption must not clutter the welcome screen.
   expect(app.shows("composer")).toBe(false);
+  expect(app.shows("thread-actions-trigger")).toBe(false);
   expect(app.shows("agent-picker")).toBe(false);
   expect(app.shows("bot-capsule-trigger")).toBe(false);
   expect(app.texts()).not.toContain("No session selected");
@@ -2562,6 +2563,7 @@ test("welcome page with no active session hides the disabled composer dock until
   await app.hover("sidebar-workspace-row-workspace-1");
   await app.press("sidebar-new-session-workspace-1");
   await app.waitFor("composer");
+  expect(app.shows("thread-actions-trigger")).toBe(true);
   expect(app.shows("agent-picker")).toBe(true);
   expect(app.shows("bot-capsule-trigger")).toBe(true);
 });
