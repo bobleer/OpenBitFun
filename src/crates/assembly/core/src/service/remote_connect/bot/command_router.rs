@@ -2713,11 +2713,15 @@ async fn create_session(state: &mut BotChatState, agent_type: &str) -> HandleRes
     // ── Remote device branch ──
     // When switched to a remote device, create the session there via RPC.
     if state.active_remote_device.is_some() {
-        let session_name = if language.is_chinese() {
-            "远程会话"
-        } else {
-            "Remote Session"
-        };
+        // Like a client-created session, send no title: the owning device
+        // applies its localized default and later names the session from the
+        // first message. A fixed title here would be stored as user-edited and
+        // block that naming.
+        let session_name = crate::service::i18n::generated_locale_contract::generated_shared_term(
+            crate::service::config::get_app_language().await,
+            "sessions.new",
+        )
+        .unwrap_or("New Session");
         let is_claw = agent_type == "Claw";
         let workspace = match remote_session_workspace(state, is_claw).await {
             Ok(workspace) => workspace,
@@ -2732,7 +2736,6 @@ async fn create_session(state: &mut BotChatState, agent_type: &str) -> HandleRes
         let mut cmd = serde_json::json!({
             "cmd": "create_session",
             "agent_type": agent_type,
-            "session_name": session_name,
         });
         // An assistant session with no selection omits the workspace so the
         // device places it in its own default assistant.
@@ -7284,6 +7287,8 @@ mod remote_device_flow_tests {
             .unwrap();
         assert!(create.get("workspace_id").is_none(), "{create}");
         assert!(create.get("workspace_path").is_none(), "{create}");
+        // The device titles the session the same way as a client-created one.
+        assert!(create.get("session_name").is_none(), "{create}");
         let list = calls
             .iter()
             .find(|call| call["cmd"] == "list_sessions")
