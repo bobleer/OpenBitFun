@@ -24,6 +24,7 @@ pub use tool_runtime::pipeline::SubagentBatchExecutionPolicy;
 pub(crate) struct NativeToolCall {
     pub journal: std::sync::Arc<openbitfun_agent::recovery::BatchJournal>,
     pub require_fresh_approval: bool,
+    pub batch_len: usize,
 }
 
 #[derive(Debug, Clone)]
