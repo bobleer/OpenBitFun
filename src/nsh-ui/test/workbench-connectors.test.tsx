@@ -1276,8 +1276,16 @@ test("settings scene resolves model URL preview, tests connections, discovers re
   await app.press("nav-settings-page-models");
   await app.waitFor("AI models");
 
-  // Test an existing saved model row directly.
-  await checkTestButton("model-test-model-1");
+  // Test an existing saved model from its row menu; the row says it is testing meanwhile.
+  await app.press("model-actions-model-1");
+  {
+    const started = new Promise<void>(resolve => { testStarted = resolve; });
+    const press = app.press("model-test-model-1");
+    await Promise.race([started, press]);
+    await app.waitFor("Testing…");
+    finishTest();
+    await press;
+  }
   await app.waitFor("Connected · 142 ms");
   expect(backend.connectionTestCalls).toHaveLength(1);
 
@@ -1322,7 +1330,7 @@ test("settings scene resolves model URL preview, tests connections, discovers re
 
   // The typed model and a picked one are added together in one batch.
   await app.press("model-discovery-option-o3-mini");
-  await app.waitFor("2 selected");
+  await app.waitFor("Add 2 models");
   await app.press("save-model");
   await app.waitFor("Added 2 models");
 

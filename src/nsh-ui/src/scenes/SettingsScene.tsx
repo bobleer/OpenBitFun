@@ -548,7 +548,6 @@ import {
 import {
   FloatingNotice,
   DropdownMenu,
-  ListRowContent,
   ModalDialog,
   SelectDropdown,
   listRowHoverBg,
@@ -5013,26 +5012,29 @@ function TaskModelsSection() {
   );
 }
 
+/** Model rows start under their provider's name, past the group's chevron. */
+const MODEL_ROW_INDENT = SETTINGS_ROW_INSET + 13 + space.sm;
+
 function ModelRow(props: { providerLabel?: string; lastInProvider?: boolean; model: () => ReturnType<typeof storedModels>[number]; index: () => number }) {
   const compact = ConfigFormCompactContext();
-  const compactMeta = (): string => {
+  // What the model is: its window, its output cap and its kind, in one quiet line.
+  const meta = (): string => {
     const m = props.model();
-    // The model leads the row already; the meta line names it only when it differs.
     const parts: string[] = m.model_name === modelOptionLabel(m) ? [] : [m.model_name];
-    if (m.context_window) {
-      parts.push(
-        tr("settings.models.ctxCompact", { value: formatTokens(m.context_window) }),
-      );
-    }
-    if (m.max_tokens) {
-      parts.push(
-        tr("settings.models.outCompact", { value: formatTokens(m.max_tokens) }),
-      );
-    }
-    return parts.filter(Boolean).join(" · ");
+    if (m.context_window) parts.push(tr("settings.models.ctxCompact", { value: formatTokens(m.context_window) }));
+    if (m.max_tokens) parts.push(tr("settings.models.outCompact", { value: formatTokens(m.max_tokens) }));
+    const category = MODEL_CATEGORY_KEYS[m.category];
+    if (category) parts.push(tr(category));
+    return parts.join(" · ");
+  };
+  // The default roles this model fills, as the stored slots say.
+  const roles = (): string[] => {
+    const id = props.model().id;
+    return (Object.keys(DEFAULT_MODEL_SLOT_KEYS) as DefaultModelSlot[])
+      .filter(slot => defaultModels()[slot] === id)
+      .map(slot => tr(DEFAULT_MODEL_SLOT_KEYS[slot].labelKey));
   };
   const outcome = () => modelTestOutcomes()[props.model().id] ?? { status: "idle" as const };
-  const testing = (): boolean => outcome().status === "testing";
   const disabled = () => props.model().enabled === false;
   const menuKey = () => `model-${props.model().id}`;
   // What the delete also changes, so the confirm is not a surprise.
@@ -5049,10 +5051,10 @@ function ModelRow(props: { providerLabel?: string; lastInProvider?: boolean; mod
   return (
     <View
       style={{
-        gap: space.sm,
-        paddingLeft: SETTINGS_ROW_INSET,
+        gap: space.hair,
+        paddingLeft: MODEL_ROW_INDENT,
         paddingRight: configRowInset(compact()),
-        paddingVertical: compactMeta() || outcome().errorDetails ? space.md : space.xs,
+        paddingVertical: space.sm,
         minHeight: SETTINGS_ROW_MIN,
         justifyContent: "center",
         position: "relative",
@@ -5062,33 +5064,23 @@ function ModelRow(props: { providerLabel?: string; lastInProvider?: boolean; mod
       hoverStyle={{ backgroundColor: palette().surfaceSubtle }}
     >
       <If when={props.index() !== 0}>
-        <RowSeparator edge="top" />
+        <RowSeparator edge="top" inset={MODEL_ROW_INDENT} />
       </If>
-      <View
-        style={{
-          flexDirection: "row",
-          flexWrap: "wrap",
-          alignItems: "center",
-          gap: space.md,
-        }}
-      >
-        <View selectable style={{ flex: 1, minWidth: 180, gap: space.hair }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
+        <View selectable style={{ flex: 1, minWidth: 0, gap: space.hair }}>
           <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.sm, minWidth: 0 }}>
-            <Text
-              style={{
-                ...textStyle("body"),
-                flexShrink: 1,
-                minWidth: 0,
-                numberOfLines: 1,
-                textOverflow: "ellipsis",
-              }}
-            >
+            <Text style={{ ...textStyle("body"), flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }}>
               {modelOptionLabel(props.model())}
             </Text>
-            <If when={modelOptionDetail(props.model()) && modelOptionDetail(props.model()) !== props.providerLabel}>
-              <Text style={textStyle("caption")}>
-                {modelOptionDetail(props.model())}
-              </Text>
+            {/* The host's detail tells twins apart ("OpenAI #2"); under its own provider heading it adds nothing. */}
+            <If when={modelOptionDetail(props.model()) !== props.providerLabel ? modelOptionDetail(props.model()) : ""}>
+              {detail => <Text style={textStyle("caption", { color: palette().textMuted })}>{detail()}</Text>}
+            </If>
+            <Each of={roles()} key={role => role}>
+              {role => <Badge label={role()} tone="neutral" pill size="xs" />}
+            </Each>
+            <If when={outcome().status === "testing"}>
+              <Text style={textStyle("caption", { color: palette().textMuted })}>{tr("common.testing")}</Text>
             </If>
             <If when={outcome().status === "success"}>
               <Text style={textStyle("caption", { color: palette().textSecondary })}>
@@ -5096,32 +5088,21 @@ function ModelRow(props: { providerLabel?: string; lastInProvider?: boolean; mod
               </Text>
             </If>
             <If when={outcome().status === "error"}>
-              <Text style={textStyle("caption", { color: stateColor("failed") })}>
-                {tr("common.failed")}
-              </Text>
+              <Text style={textStyle("caption", { color: stateColor("failed") })}>{tr("common.failed")}</Text>
             </If>
           </View>
-          <If when={compactMeta()}>
-            {meta => <Text style={{ ...textStyle("caption", { color: palette().textMuted, tabular: true }),
-              numberOfLines: 1, textOverflow: "ellipsis" }}>{meta()}</Text>}
-          </If>
-          <If when={outcome().status === "error" && outcome().errorDetails ? outcome().errorDetails! : ""}>
-            {detail => (
-              <Text style={textStyle("caption", { color: stateColor("failed") })}>
-                {localizeHostError(detail())}
+          <If when={meta()}>
+            {line => (
+              <Text style={{ ...textStyle("caption", { color: palette().textMuted, tabular: true }), numberOfLines: 1, textOverflow: "ellipsis" }}>
+                {line()}
               </Text>
             )}
           </If>
+          <If when={outcome().status === "error" && outcome().errorDetails ? outcome().errorDetails! : ""}>
+            {detail => <Text style={textStyle("caption", { color: stateColor("failed") })}>{localizeHostError(detail())}</Text>}
+          </If>
         </View>
-        <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 0, gap: space.sm, marginLeft: "auto" }}>
-          <Button
-            label={testing() ? tr("common.testing") : tr("common.test")}
-            variant="secondary"
-            size="sm"
-            loading={testing()}
-            accessibilityLabel={`model-test-${props.model().id}`}
-            onPress={() => void testSavedModelConnection(props.model())}
-          />
+        <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 0, gap: space.sm }}>
           <View ref={el => setRowAnchor(menuKey(), el)} style={{ flexShrink: 0 }}>
             <IconButton
               icon="more"
@@ -5142,6 +5123,17 @@ function ModelRow(props: { providerLabel?: string; lastInProvider?: boolean; mod
           anchor={rowMenuAnchors()[menuKey()] ?? null}
           onClose={() => rowMenuId.set(null)}
           items={[
+            {
+              id: "test",
+              label: tr("settings.models.testConnection"),
+              icon: "activity",
+              disabled: outcome().status === "testing",
+              accessibilityLabel: `model-test-${props.model().id}`,
+              onSelect: () => {
+                rowMenuId.set(null);
+                void testSavedModelConnection(props.model());
+              },
+            },
             {
               id: "edit",
               label: tr("common.edit"),
@@ -5191,12 +5183,15 @@ const PROTOCOL_TAB_LABELS: Record<(typeof PROVIDER_FORMATS)[number], string> = {
 };
 
 /** The wire protocol of the model form, with the hint that `#` sends the base URL verbatim. */
+/** A label over a non-text control, drawn as the text fields draw theirs. */
+function ModelFieldLabel(props: { text: string }) {
+  return <Text style={textStyle("label", { color: palette().text })}>{props.text}</Text>;
+}
+
 function ModelProtocolField() {
   return (
-    <View style={{ gap: space.chip }}>
-      <Text style={textStyle("label", { color: palette().textSecondary })}>
-        {tr("settings.models.providerFormat")}
-      </Text>
+    <View style={{ gap: space.sm }}>
+      <ModelFieldLabel text={tr("settings.models.providerFormat")} />
       <SegmentedTabs
         size="sm"
         value={modelDraft().provider}
@@ -5210,7 +5205,6 @@ function ModelProtocolField() {
           updateDraft({ provider: format as (typeof PROVIDER_FORMATS)[number] });
         }}
       />
-      <Text style={textStyle("caption", { color: palette().textMuted })}>{tr("settings.models.baseUrlHint")}</Text>
     </View>
   );
 }
@@ -5890,7 +5884,6 @@ function providerLabelFor(format: string, host: string): string {
 }
 
 const modelSearchQuery = signal("");
-const modelStatusFilter = signal<"all" | "enabled">("all");
 const providerGroupExpanded = signal<Record<string, boolean>>({});
 
 function groupModelsByProvider(
@@ -5928,6 +5921,14 @@ function groupModelsByProvider(
 function compareProviderGroups(a: ModelProviderGroup, b: ModelProviderGroup): number {
   if (a.hasPrimary !== b.hasPrimary) return a.hasPrimary ? -1 : 1;
   return Number(b.enabledCount > 0) - Number(a.enabledCount > 0);
+}
+
+/** "3 models", and how many of them are off when some are. */
+function groupCountText(group: ModelProviderGroup): string {
+  const total = group.total ?? group.models.length;
+  const off = total - group.enabledCount;
+  const count = tr(total === 1 ? "settings.models.modelCountOne" : "settings.models.modelCountOther", { count: total });
+  return off > 0 ? `${count} · ${tr("settings.models.disabledCount", { count: off })}` : count;
 }
 
 function ModelSection() {
@@ -5992,7 +5993,7 @@ function ModelSection() {
     // Keep the line visible until the host settles the current input.
     if (next !== undefined) urlPreview.set(next);
   });
-  const previewLines = 2;
+  const previewLines = 1;
   const previewTypography = designTokens.typography.caption;
   const testStatus = () => draftTestOutcome();
 
@@ -6022,7 +6023,7 @@ function ModelSection() {
   };
   const submitLabel = () => {
     if (newConnection()) return tr("settings.models.nextModel");
-    if (choosingModels() && chosenCount() > 0) return tr("settings.models.addCountModels", { count: chosenCount() });
+    if (choosingModels() && chosenCount() > 1) return tr("settings.models.addCountModels", { count: chosenCount() });
     if (action() === "update" || modelDraft().editingId) return tr("common.save");
     return tr("settings.models.addModel");
   };
@@ -6062,20 +6063,15 @@ function ModelSection() {
   };
   const editorSubtitle = () => {
     const draft = modelDraft();
-    if (newConnection()) return tr("settings.models.firstModelHint");
-    if (draft.action === "update") return tr("settings.models.sharedConnectionHint");
-    if (draft.action) {
-      const pieces = [endpointHostOf(draft.baseUrl), FORMAT_DISPLAY_LABELS[draft.provider] ?? draft.provider];
-      if (draft.action === "editModel") pieces.unshift(draft.name);
-      return pieces.filter(Boolean).join(" · ");
-    }
-    return tr(draft.editingId ? "settings.models.editModalSubtitle" : "settings.models.addModalSubtitle");
+    // Only a form scoped to a saved connection names it; the others need no preamble.
+    if (draft.action !== "addModels" && draft.action !== "editModel") return undefined;
+    const pieces = [endpointHostOf(draft.baseUrl), FORMAT_DISPLAY_LABELS[draft.provider] ?? draft.provider];
+    if (draft.action === "editModel") pieces.unshift(draft.name);
+    return pieces.filter(Boolean).join(" · ");
   };
   const filteredModels = () => {
     const query = modelSearchQuery().trim().toLowerCase();
-    const status = modelStatusFilter();
     return storedModels().filter(model => {
-      if (status === "enabled" && model.enabled === false) return false;
       if (!query) return true;
       const host = endpointHostOf(model.base_url);
       const format = normalizeModelFormat(model.provider);
@@ -6106,7 +6102,7 @@ function ModelSection() {
       const label = provider.name || providerLabelFor(format, host);
       const showGroup = [label, host, format].some(value => value.toLowerCase().includes(query));
       const models = provider.modelIds.map(id => byId.get(id)).filter((model): model is StoredModel =>
-        Boolean(model && (modelStatusFilter() !== "enabled" || model.enabled !== false) &&
+        Boolean(model &&
           (showGroup || [model.id, model.model_name, modelOptionLabel(model)].some(value => value.toLowerCase().includes(query)))),
       );
       if (models.length) visible.push({
@@ -6136,25 +6132,17 @@ function ModelSection() {
     providerGroupExpanded.set(patch);
   };
 
-  const totalEnabled = () => storedModels().filter(m => m.enabled !== false).length;
+  // A short list needs no search or fold-all row above it.
+  const showListTools = () => storedModels().length >= 8 || groups().length > 3 || hasActiveSearch();
 
   return (
     <SettingsSection
       flush={true}
       title={tr("settings.models.title")}
-      subtitle={tr(providerUI() ? "settings.models.providersSubtitle" : "settings.models.subtitle")}
       notice={modelSettingsNotice()}
       onDismissNotice={() => modelSettingsNotice.set("")}
       extra={
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-          <If when={storedModels().length > 0}>
-            <Text style={textStyle("caption", { color: palette().textMuted, tabular: true })}>
-              {tr("settings.models.providerSummary", {
-                enabled: totalEnabled(),
-                total: storedModels().length,
-              })}
-            </Text>
-          </If>
           <Button
             label={tr(providerUI() ? "settings.models.addProvider" : "settings.models.addModel")}
             leadingIcon="plus"
@@ -6191,7 +6179,7 @@ function ModelSection() {
           </View>
         </If>
 
-        <If when={storedModels().length > 0}>
+        <If when={storedModels().length > 0 && showListTools()}>
           <View
             style={{
               flexDirection: "row",
@@ -6211,15 +6199,6 @@ function ModelSection() {
               pill={false}
               style={{ flex: 1, minWidth: 160 }}
               onChange={value => modelSearchQuery.set(value)}
-            />
-            <SegmentedTabs
-              size={filterControlSize()}
-              value={modelStatusFilter()}
-              options={[
-                { value: "all", label: tr("settings.models.filterAll"), accessibilityLabel: "models-filter-all" },
-                { value: "enabled", label: tr("settings.models.filterEnabled"), accessibilityLabel: "models-filter-enabled" },
-              ]}
-              onChange={value => modelStatusFilter.set(value)}
             />
             <If when={groups().length > 1 && !hasActiveSearch()}>
               <Button
@@ -6316,10 +6295,10 @@ function ModelSection() {
                     </If>
                   </View>
                   <Text style={textStyle("caption", { color: palette().textMuted, tabular: true })}>
-                    {`${group().enabledCount}/${group().total ?? group().models.length}`}
+                    {groupCountText(group())}
                   </Text>
                   <If when={group().sourceId}>
-                    <Button label={tr("settings.models.providerSettings")} variant="ghost" size="xs"
+                    <IconButton icon="settings" size="sm" tooltip={tr("settings.models.providerSettings")}
                       accessibilityLabel={`provider-settings-${group().key}`}
                       onPress={() => openGroupEditor("update")} />
                   </If>
@@ -6439,7 +6418,7 @@ function ModelSection() {
             <If when={(!action() || newConnection()) && !modelDraft().editingId && modelCatalogLoaded() && modelCatalog().length > 0}>
               <View style={{ gap: space.sm }}>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }}>
-                  <Text style={{ ...textStyle("caption"), flex: 1, minWidth: 200 }}>{tr("settings.models.discoverHint")}</Text>
+                  <View style={{ flex: 1, minWidth: 200 }}><ModelFieldLabel text={tr("settings.models.discoverHint")} /></View>
                   <SearchInput
                     size="sm"
                     value={modelCatalogQuery()}
@@ -6554,13 +6533,8 @@ function ModelSection() {
             <If when={choosingModels()}>
               <View style={{ gap: space.sm }}>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }}>
-                  <View style={{ flex: 1, minWidth: 160, gap: space.hair }}>
-                    <Text style={textStyle("label", { color: palette().textSecondary })}>
-                      {tr("settings.models.chooseFromEndpoint")}
-                    </Text>
-                    <Text style={textStyle("caption", { color: palette().textMuted, tabular: true })}>
-                      {tr("settings.models.selectedCount", { count: chosenCount() })}
-                    </Text>
+                  <View style={{ flex: 1, minWidth: 120 }}>
+                    <ModelFieldLabel text={tr("settings.models.chooseFromEndpoint")} />
                   </View>
                   <SearchInput
                     size="sm"
@@ -6614,7 +6588,7 @@ function ModelSection() {
                               alignItems: "center",
                               gap: space.md,
                               paddingHorizontal: space.md,
-                              paddingVertical: space.sm,
+                              paddingVertical: space.xs,
                               minHeight: compactLayout() ? layout.touchTarget : controlHeight.md,
                               backgroundColor: selected() ? palette().surfaceSubtle : "transparent",
                               opacity: configured() ? 0.62 : 1,
@@ -6629,21 +6603,27 @@ function ModelSection() {
                             <If when={index() !== 0}>
                               <RowSeparator edge="top" inset={0} />
                             </If>
-                            <ListRowContent
-                              icon={configured() || selected() ? "check" : "plus"}
-                              iconColor={selected() ? palette().textSecondary : palette().textMuted}
-                              title={item().label}
-                              titleWeight={selected() ? "500" : "400"}
-                              subtitle={item().description?.toLowerCase() === item().label.toLowerCase() ? undefined : item().description}
-                              // The endpoint's own list is the normal case and carries no badge; only
-                              // an entry already added, or one known from the catalog alone, says so.
-                              trailing={configured() || item().source === "catalog" ? (
-                                <Badge
-                                  label={configured() ? tr("settings.models.alreadyAdded") : tr("settings.models.catalog")}
-                                  tone="neutral"
-                                />
-                              ) : undefined}
-                            />
+                            <Icon name={configured() || selected() ? "check" : "plus"} size={13}
+                              color={selected() ? palette().text : palette().textMuted} />
+                            <Text style={{ ...textStyle("body", { color: palette().text }), fontWeight: selected() ? "500" : "400",
+                              flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }}>
+                              {item().label}
+                            </Text>
+                            <If when={item().description && item().description!.toLowerCase() !== item().label.toLowerCase() ? item().description! : ""}>
+                              {detail => (
+                                <Text style={{ ...textStyle("caption", { color: palette().textMuted, tabular: true }),
+                                  flexShrink: 2, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }}>
+                                  {detail()}
+                                </Text>
+                              )}
+                            </If>
+                            <View style={{ flex: 1 }} />
+                            {/* Only an entry already added, or one known from the catalog alone, says where it stands. */}
+                            <If when={configured() || item().source === "catalog"}>
+                              <Text style={textStyle("caption", { color: palette().textMuted })}>
+                                {configured() ? tr("settings.models.alreadyAdded") : tr("settings.models.catalog")}
+                              </Text>
+                            </If>
                           </View>
                         );
                       }}
@@ -6653,14 +6633,11 @@ function ModelSection() {
                 <ModelFormField
                   label={tr("settings.models.manualModelIds")}
                   value={modelDraft().modelName}
-                  placeholder="gpt-4.1-mini, o3-mini"
+                  placeholder={tr("settings.models.manualModelIdsPlaceholder")}
                   monospace
                   accessibilityLabel="model-model-name"
                   onChange={value => updateDraft({ modelName: value })}
                 />
-                <Text style={textStyle("caption", { color: palette().textMuted })}>
-                  {tr("settings.models.manualModelIdsHint")}
-                </Text>
               </View>
             </If>
             {/* Everything set once or rarely: folded, open when the entry already uses it. */}
@@ -6727,10 +6704,8 @@ function ModelSection() {
                         />
                       </View>
                     </View>
-                    <View style={{ gap: space.chip }}>
-                      <Text style={textStyle("label", { color: palette().textSecondary })}>
-                        {tr("settings.models.category")}
-                      </Text>
+                    <View style={{ gap: space.sm }}>
+                      <ModelFieldLabel text={tr("settings.models.category")} />
                       <Scroll smoothWheel horizontal style={{ maxWidth: "100%" }}>
                         <SegmentedTabs
                           size="sm"
@@ -6746,6 +6721,7 @@ function ModelSection() {
                     </View>
                   </If>
                   <If when={connectionFields()}>
+                    <Text style={textStyle("caption", { color: palette().textMuted })}>{tr("settings.models.baseUrlHint")}</Text>
                     <InputBox
                       label={tr("settings.models.customHeaders")}
                       hint={tr("settings.models.customHeadersHint")}
@@ -7409,34 +7385,29 @@ function DefaultShellRow() {
   );
 }
 
-const DEFAULT_MODEL_SLOT_KEYS: Record<DefaultModelSlot, { labelKey: MessageKey; descriptionKey: MessageKey; emptyKey: MessageKey; capability: string }> = {
+const DEFAULT_MODEL_SLOT_KEYS: Record<DefaultModelSlot, { labelKey: MessageKey; emptyKey: MessageKey; capability: string }> = {
   primary: {
     labelKey: "settings.defaultModels.primary",
-    descriptionKey: "settings.defaultModels.primaryDesc",
     emptyKey: "common.none",
     capability: "text_chat",
   },
   fast: {
     labelKey: "settings.defaultModels.fast",
-    descriptionKey: "settings.defaultModels.fastDesc",
     emptyKey: "settings.defaultModels.followPrimary",
     capability: "text_chat",
   },
   economy: {
     labelKey: "settings.defaultModels.economy",
-    descriptionKey: "settings.defaultModels.economyDesc",
     emptyKey: "common.none",
     capability: "text_chat",
   },
   image_understanding: {
     labelKey: "settings.defaultModels.imageUnderstanding",
-    descriptionKey: "settings.defaultModels.imageUnderstandingDesc",
     emptyKey: "common.none",
     capability: "image_understanding",
   },
   speech_recognition: {
     labelKey: "settings.defaultModels.speechRecognition",
-    descriptionKey: "settings.defaultModels.speechRecognitionDesc",
     emptyKey: "common.none",
     capability: "speech_recognition",
   },
@@ -7492,15 +7463,6 @@ function DefaultModelsSection() {
           <Spinner size={11} color={palette().accent} />
         </If>
       </View>
-      <Text
-        style={{
-          ...textStyle("caption"),
-          numberOfLines: 1,
-          textOverflow: "ellipsis",
-        }}
-      >
-        {tr(DEFAULT_MODEL_SLOT_KEYS[slot()].descriptionKey)}
-      </Text>
       <SelectDropdown
         size="sm"
         value={defaultModels()[slot()] || (slot() === "fast" ? "" : null)}
@@ -7519,7 +7481,6 @@ function DefaultModelsSection() {
     <SettingsGroup
       id="default-models"
       title={tr("settings.defaultModels.title")}
-      description={tr("settings.defaultModels.subtitle")}
       notice={defaultModelsNotice()}
       onDismissNotice={() => defaultModelsNotice.set("")}
     >
