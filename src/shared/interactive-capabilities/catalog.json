@@ -2625,6 +2625,38 @@
           "evidence": [
             "command:reveal_in_explorer"
           ]
+        },
+        {
+          "id": "download-to-device",
+          "titleZh": "从文件树右键把工作区文件直接下载到本设备的下载文件夹",
+          "titleEn": "Download a workspace file from the file tree straight into this device's Downloads folder",
+          "descriptionZh": "桌面端由后端直接复制本机或 SSH 工作区文件，不经界面内存；浏览器走浏览器下载，手机端交给系统分享面板；驱动对端设备时先从对端读取再保存到本机。",
+          "descriptionEn": "On Desktop the backend copies local or SSH workspace files without passing bytes through the UI; browsers use their own download, phones hand the file to the share sheet, and peer-device files are read from the peer before being saved locally.",
+          "control": {
+            "kind": "open",
+            "reasonCode": "visualSelection",
+            "reasonZh": "下载目标是显示界面的这台设备的下载文件夹，属于控制器本机的界面动作；智能体会打开文件入口，不会替用户把文件写入控制器本机。",
+            "reasonEn": "The destination is the Downloads folder of the device showing the UI, a controller-local UI action; the Agent opens the file surface instead of writing files onto the controller on the user's behalf."
+          },
+          "evidence": [
+            "command:save_file_to_downloads"
+          ]
+        },
+        {
+          "id": "office-document-preview",
+          "titleZh": "在文件管理中直接预览 Word、PowerPoint、Excel 等办公文档",
+          "titleEn": "Preview Word, PowerPoint, Excel and other office documents right in Files",
+          "descriptionZh": "文档在工作区所在设备上转换为可读内容（标题、列表、表格、每页幻灯片与每个工作表），本机、SSH 和对端设备的工作区都可预览；PDF 仍使用页面阅读器。",
+          "descriptionEn": "Documents are converted on the device that owns the workspace into readable content (headings, lists, tables, each slide and sheet), so local, SSH and peer-device workspaces all preview; PDFs keep their page viewer.",
+          "control": {
+            "kind": "open",
+            "reasonCode": "visualSelection",
+            "reasonZh": "预览是文件界面的显示动作；智能体读取文档内容应使用文件读取工具，而不是驱动预览界面。",
+            "reasonEn": "Previewing is a display action of the Files surface; the Agent reads document content with its file Read tool rather than driving the preview."
+          },
+          "evidence": [
+            "command:preview_document"
+          ]
         }
       ],
       "stepsZh": [
@@ -14925,6 +14957,12 @@
       "capabilityId": null
     },
     "search": {
+      "capabilityId": "feature.files-editor"
+    },
+    "downloads": {
+      "capabilityId": "feature.files-editor"
+    },
+    "document_preview": {
       "capabilityId": "feature.files-editor"
     },
     "btw": {

@@ -1,13 +1,13 @@
 {
   "schemaVersion": 1,
   "generatedFrom": "src/shared/interactive-capabilities/catalog.json",
-  "catalogDigest": "ed850072c618548612db3ab25d8de48b783b0813a85a3ad540ba2b3eacbe1cf0",
-  "count": 158,
+  "catalogDigest": "51736a698b1be7493fda575001f83ce5cf8e9290e91813b4f90f3b786196c6b2",
+  "count": 160,
   "reasonCounts": {
     "externalAuth": 4,
     "secretEntry": 6,
     "unstructuredInteraction": 124,
-    "visualSelection": 24
+    "visualSelection": 26
   },
   "entries": [
     {
@@ -615,6 +615,38 @@
       },
       "evidence": [
         "command:reveal_in_explorer"
+      ]
+    },
+    {
+      "capabilityId": "feature.files-editor",
+      "itemId": "download-to-device",
+      "titleZh": "从文件树右键把工作区文件直接下载到本设备的下载文件夹",
+      "titleEn": "Download a workspace file from the file tree straight into this device's Downloads folder",
+      "reasonCode": "visualSelection",
+      "reasonZh": "下载目标是显示界面的这台设备的下载文件夹，属于控制器本机的界面动作；智能体会打开文件入口，不会替用户把文件写入控制器本机。",
+      "reasonEn": "The destination is the Downloads folder of the device showing the UI, a controller-local UI action; the Agent opens the file surface instead of writing files onto the controller on the user's behalf.",
+      "presentationTarget": {
+        "kind": "action",
+        "actionId": "surface.files.open"
+      },
+      "evidence": [
+        "command:save_file_to_downloads"
+      ]
+    },
+    {
+      "capabilityId": "feature.files-editor",
+      "itemId": "office-document-preview",
+      "titleZh": "在文件管理中直接预览 Word、PowerPoint、Excel 等办公文档",
+      "titleEn": "Preview Word, PowerPoint, Excel and other office documents right in Files",
+      "reasonCode": "visualSelection",
+      "reasonZh": "预览是文件界面的显示动作；智能体读取文档内容应使用文件读取工具，而不是驱动预览界面。",
+      "reasonEn": "Previewing is a display action of the Files surface; the Agent reads document content with its file Read tool rather than driving the preview.",
+      "presentationTarget": {
+        "kind": "action",
+        "actionId": "surface.files.open"
+      },
+      "evidence": [
+        "command:preview_document"
       ]
     },
     {

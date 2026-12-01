@@ -24,6 +24,8 @@ pub mod custom_agent_api;
 pub mod diff_api;
 pub mod dispatch_api;
 pub(crate) mod dispatch_host;
+pub mod document_preview_api;
+pub mod downloads_api;
 pub mod dto;
 pub mod editor_ai_api;
 pub mod event_coalescer;

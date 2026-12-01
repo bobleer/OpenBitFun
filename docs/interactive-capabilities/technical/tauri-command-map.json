@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
   "generatedFrom": "src/shared/interactive-capabilities/catalog.json",
-  "catalogDigest": "ed850072c618548612db3ab25d8de48b783b0813a85a3ad540ba2b3eacbe1cf0",
-  "commandCount": 748,
+  "catalogDigest": "51736a698b1be7493fda575001f83ce5cf8e9290e91813b4f90f3b786196c6b2",
+  "commandCount": 750,
   "coverage": {
-    "commandCount": 748,
-    "documentedCommandCount": 655,
+    "commandCount": 750,
+    "documentedCommandCount": 657,
     "implementationCommandCount": 93,
     "implementationDigest": "6cac33f43a412c239a45eafef50d2c055a2c43d046e13239355da3d8f4f8ac2d"
   },
@@ -7569,6 +7569,22 @@
       "remoteWorkspacePolicy": "WorkspaceAgnostic"
     },
     {
+      "id": "preview_document",
+      "moduleId": "document_preview",
+      "capabilityId": "feature.files-editor",
+      "capabilityIds": [
+        "feature.files-editor"
+      ],
+      "documentedItemIds": [
+        "feature.files-editor:office-document-preview"
+      ],
+      "visibility": "documented",
+      "rustPath": "api::document_preview_api::preview_document",
+      "sourceFile": "src/apps/desktop/src/api/document_preview_api.rs",
+      "signature": "fn preview_document( state: State<'_, AppState>, request: PreviewDocumentRequest, ) -> Result<DocumentPreview, String>",
+      "remoteWorkspacePolicy": "RemoteRouted"
+    },
+    {
       "id": "probe_acp_client_requirements",
       "moduleId": "acp_client",
       "capabilityId": "setting.tools.acp",
@@ -9191,6 +9207,22 @@
       "sourceFile": "src/apps/desktop/src/api/config_api.rs",
       "signature": "fn save_decision_model_credential( _state: State<'_, AppState>, request: openbitfun_core::service::decision_model::SaveDecisionModelCredentialRequest, ) -> Result<openbitfun_core::service::decision_model::DecisionModelCredentialStatus, String>",
       "remoteWorkspacePolicy": "WorkspaceAgnostic"
+    },
+    {
+      "id": "save_file_to_downloads",
+      "moduleId": "downloads",
+      "capabilityId": "feature.files-editor",
+      "capabilityIds": [
+        "feature.files-editor"
+      ],
+      "documentedItemIds": [
+        "feature.files-editor:download-to-device"
+      ],
+      "visibility": "documented",
+      "rustPath": "api::downloads_api::save_file_to_downloads",
+      "sourceFile": "src/apps/desktop/src/api/downloads_api.rs",
+      "signature": "fn save_file_to_downloads( app_handle: HostHandle, state: State<'_, AppState>, request: SaveFileToDownloadsRequest, ) -> Result<SaveFileToDownloadsResponse, String>",
+      "remoteWorkspacePolicy": "RemoteRouted"
     },
     {
       "id": "save_git_repo_history",

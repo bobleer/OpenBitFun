@@ -27,8 +27,9 @@ import {
   type EditorSelection,
   type TreeEntry,
   type TreeItem,
+  type TreeRef,
 } from "nsh/base";
-import { basename, extensionOf, formatCount, formatPlural } from "../format";
+import { basename, extensionOf, formatBytes, formatCount, formatPlural } from "../format";
 import { localizeHostError, tr } from "../i18n";
 import { codeSnippetLabel, codeSnippetPromptToken, createCodeSnippetContext } from "../codeSnippetReference";
 import { isDesktopLocalShell, isRemotePeerContext } from "../shared/deviceScope";
@@ -93,6 +94,10 @@ import {
   requestDelete,
   retryFileWatch,
   revealPath,
+  cancelFileDownload,
+  downloadWorkspaceFile,
+  fileDownloadMode,
+  fileDownloads,
   runFileSearch,
   saveAndCloseTab,
   scheduleFileSearch,
@@ -403,6 +408,66 @@ function setHtmlPreview(path: string, preview: boolean): void {
 }
 
 /**
+ * Full HTML preview: the desktop's HTML gateway (`html_preview_create`) serves
+ * the page and its CSS, scripts and images from the workspace (local, SSH or a
+ * peer device's) on a loopback origin, so the page runs as it would in a
+ * browser. A browser tab, the phone or a hosted page has no gateway of its own
+ * and shows the page's markup alone, with scripts off.
+ */
+function htmlGatewayAvailable(): boolean {
+  // The native desktop runs the controller backend that owns the gateway.
+  return windowShellId() === "nsh-desktop" && isDesktopLocalShell();
+}
+
+interface HtmlGatewaySession {
+  key: string;
+  url: string;
+  sessionId: string;
+}
+
+const htmlGateway = signal<HtmlGatewaySession | null>(null);
+const htmlGatewayError = signal<string | null>(null);
+let htmlGatewayTicket = 0;
+let htmlWebView: { reload(): void } | null = null;
+
+function releaseHtmlGatewaySession(sessionId: string): void {
+  void invokeCommand<unknown>("html_preview_release", { sessionId }).catch(() => undefined);
+}
+
+function closeHtmlGateway(): void {
+  htmlGatewayTicket += 1;
+  const current = untracked(htmlGateway);
+  if (current) releaseHtmlGatewaySession(current.sessionId);
+  htmlGateway.set(null);
+  htmlGatewayError.set(null);
+}
+
+async function openHtmlGateway(path: string): Promise<void> {
+  const workspaceId = activeWorkspaceId();
+  const device = deviceContext();
+  const peer = isRemotePeerContext();
+  const key = `${device}|${workspaceId}|${path}`;
+  if (untracked(htmlGateway)?.key === key) return;
+  closeHtmlGateway();
+  const ticket = htmlGatewayTicket;
+  try {
+    const reply = await invokeCommand<{ url?: string; sessionId?: string } | null>("html_preview_create", {
+      filePath: path,
+      ...(workspaceId ? { workspaceId } : {}),
+      ...(peer && device ? { peerDeviceMode: true, peerDeviceId: device } : {}),
+    });
+    if (!reply?.url || !reply.sessionId) throw new Error("HTML preview did not return a page");
+    if (ticket !== htmlGatewayTicket) {
+      releaseHtmlGatewaySession(reply.sessionId);
+      return;
+    }
+    htmlGateway.set({ key, url: reply.url, sessionId: reply.sessionId });
+  } catch (error) {
+    if (ticket === htmlGatewayTicket) htmlGatewayError.set(error instanceof Error ? error.message : String(error));
+  }
+}
+
+/**
  * "Open in browser" asks the OS of the device that owns the file: offered only
  * in the desktop app, for a local workspace of this same device.
  */
@@ -681,6 +746,17 @@ async function revealInSystemExplorer(path: string): Promise<void> {
   }
 }
 
+/** A path the explorer should scroll to once its row is loaded and shown. */
+const treeLocateRequest = signal<string | null>(null);
+
+/** Opens the explorer, expands the file's folders, selects it and scrolls its row into view. */
+async function locateInFileTree(path: string): Promise<void> {
+  explorerOpen.set(true);
+  treeLocateRequest.set(null);
+  const target = await revealPath(path);
+  if (target) treeLocateRequest.set(target);
+}
+
 function addPathToChat(path: string, directory: boolean): void {
   const name = basename(path) || path;
   composerText.update(text => `${text}${text && !text.endsWith(" ") ? " " : ""}${mentionToken({ path, name, directory })}`);
@@ -773,8 +849,20 @@ function fileMenuItems(target: string | null = selectedPath()): DropdownMenuItem
         icon: "terminal",
         onSelect: () => openTerminalAt(selected),
       },
-      { id: "sep-2", label: "", separator: true },
     );
+    if (!directory) {
+      const downloadMode = fileDownloadMode();
+      items.push({
+        id: "download",
+        label: downloadMode === null
+          ? tr("files.downloadUnavailable")
+          : tr(downloadMode === "share" ? "files.share" : "files.download"),
+        icon: downloadMode === "share" ? "upload" : "download",
+        disabled: downloadMode === null,
+        onSelect: () => void downloadWorkspaceFile(selected),
+      });
+    }
+    items.push({ id: "sep-2", label: "", separator: true });
   }
   items.push(
     {
@@ -1584,6 +1672,24 @@ function FileTree(props: {
   const treeContextOpen = signal(false);
   const treeContextTarget = signal<string | null>(null);
   let rowContextHandled = false;
+  let treeRef: TreeRef | null = null;
+
+  // "Locate in file tree": scroll to the row once the tree is mounted and shows it.
+  effect(() => {
+    const target = treeLocateRequest();
+    if (!target) return;
+    treeItems();
+    const frame = requestAnimationFrame(() => {
+      if (treeLocateRequest() !== target || !treeRef) return;
+      treeLocateRequest.set(null);
+      try {
+        treeRef.revealItem(target);
+      } catch {
+        // The row may have gone with a workspace switch.
+      }
+    });
+    cleanup(() => cancelAnimationFrame(frame));
+  });
 
   const rootLoaded = () => {
     const root = activeWorkspaceRoot();
@@ -1874,6 +1980,9 @@ function FileTree(props: {
             }
           >
             <Tree
+              ref={ref => {
+                treeRef = ref;
+              }}
               items={treeItems()}
               expanded={expandedDirs()}
               selected={selectedPath()}
@@ -1927,12 +2036,96 @@ function FileTree(props: {
           </If>
         </If>
       </View>
+      <If when={fileDownloads().length > 0}>
+        <FileDownloadsStrip />
+      </If>
       <ContextMenuOverlay
         open={treeContextOpen()}
         position={treeContextPos()}
         items={fileMenuItems(treeContextTarget())}
         onClose={() => treeContextOpen.set(false)}
       />
+    </View>
+  );
+}
+
+/** Explorer downloads in flight: name, progress and a stop button, under the tree. */
+function FileDownloadsStrip() {
+  return (
+    <View
+      accessibilityLabel="file-downloads"
+      style={{
+        flexShrink: 0,
+        gap: space.xs,
+        paddingHorizontal: space.sm,
+        paddingVertical: space.xs,
+        borderTopWidth: 1,
+        borderColor: palette().borderSubtle,
+      }}
+    >
+      <Each of={fileDownloads()} key={item => item.id}>
+        {item => {
+          const percent = () => {
+            const { done, total } = item();
+            return total > 0 ? Math.min(100, Math.max(0, Math.round((done / total) * 100))) : 0;
+          };
+          const detail = () => {
+            const { done, total } = item();
+            if (total <= 0) return done > 0 ? formatBytes(done) : tr("transfer.starting");
+            return `${tr("transfer.progress", { percent: percent() })} · ${formatBytes(done)} / ${formatBytes(total)}`;
+          };
+          return (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+              <Icon name="download" size={14} color={palette().textMuted} />
+              <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+                  <Text
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      ...textStyle("caption", { color: palette().text }),
+                      numberOfLines: 1,
+                      textOverflow: "ellipsis-middle",
+                    }}
+                  >
+                    {item().name}
+                  </Text>
+                  <Text style={{ flexShrink: 0, ...textStyle("caption", { color: palette().textMuted, tabular: true }) }}>
+                    {detail()}
+                  </Text>
+                </View>
+                <View
+                  style={{
+                    height: 3,
+                    borderRadius: radii.pill,
+                    backgroundColor: palette().surfaceTertiary,
+                    overflow: "hidden",
+                  }}
+                >
+                  <View
+                    style={{
+                      width: item().total > 0 ? `${percent()}%` : "30%",
+                      height: "100%",
+                      borderRadius: radii.pill,
+                      backgroundColor: palette().accent,
+                      opacity: item().total > 0 ? 1 : 0.5,
+                    }}
+                  />
+                </View>
+              </View>
+              <If when={item().cancellable}>
+                <IconButton
+                  icon="close"
+                  size="xs"
+                  tooltip={tr("transfer.stop")}
+                  accessibilityLabel="file-download-cancel"
+                  onPress={() => cancelFileDownload(item().id)}
+                />
+              </If>
+            </View>
+          );
+        }}
+      </Each>
     </View>
   );
 }
@@ -1965,10 +2158,17 @@ function tabMenuItems(path: string): DropdownMenuItem[] {
       onSelect: () => void copyText(relativeDisplayPath(path, activeWorkspaceRoot())),
     },
     {
-      id: "tab-reveal",
-      label: tr("files.revealInExplorer"),
+      id: "tab-locate",
+      label: tr("files.locateInTree"),
       icon: "folder-open",
-      onSelect: () => void revealPath(path),
+      onSelect: () => void locateInFileTree(path),
+    },
+    {
+      id: "tab-reveal",
+      label: revealInExplorerDisabled() ? revealInExplorerDisabledLabel() : tr("files.revealInFinder"),
+      icon: "external-link",
+      disabled: revealInExplorerDisabled(),
+      onSelect: () => void revealInSystemExplorer(path),
     },
   ];
 }
@@ -1978,6 +2178,24 @@ function tabMenuItems(path: string): DropdownMenuItem[] {
  * icon, a persistent dirty indicator alongside an always-reachable close button
  * on touch/phone and active/hovered tabs, middle-click to close, and context menu.
  */
+/** Width of the open-file tab strip, so each tab's name can use its share of it. */
+const tabStripWidth = signal(0);
+
+/**
+ * The widest a tab's name may be: its share of the strip (all names in full
+ * when they fit), never under a readable minimum; past that the strip scrolls.
+ */
+function tabLabelMaxWidth(compact: boolean): number {
+  const count = Math.max(1, openFilePaths().length);
+  const strip = tabStripWidth();
+  const floor = compact ? 72 : 96;
+  const ceiling = compact ? 200 : 420;
+  // Icon, gaps, padding and the close button around the name.
+  const chrome = 64;
+  if (!(strip > 0)) return compact ? 120 : 180;
+  return Math.max(floor, Math.min(ceiling, Math.floor(strip / count) - chrome));
+}
+
 function OpenFileTabChip(props: {
   path: string;
   compact?: boolean;
@@ -2042,6 +2260,10 @@ function OpenFileTabChip(props: {
           alignItems: "center",
           gap: space.xs,
           height: "100%",
+          // The cap sits on the row: a label's own maxWidth does not bound the
+          // tab's size inside the horizontal scroll, which leaves blank space.
+          // 20 = icon, gap and padding; the unsaved dot adds its own 10.
+          maxWidth: tabLabelMaxWidth(Boolean(props.compact)) + 20 + (dirty() ? 10 : 0),
           paddingRight: 2,
           cursor: "pointer",
           userSelect: "none",
@@ -2055,7 +2277,8 @@ function OpenFileTabChip(props: {
         />
         <Text
           style={{
-            maxWidth: props.compact ? 120 : 180,
+            flexShrink: 1,
+            minWidth: 0,
             ...textStyle("label", {
               color: active() ? palette().text : palette().textSecondary,
             }),
@@ -2143,6 +2366,7 @@ function OpenFileTabStrip(props: { compact?: boolean }) {
       <Scroll
         smoothWheel
         horizontal
+        onLayout={event => tabStripWidth.set(Math.round(event.bounds.size.width))}
         style={{ flex: 1, minWidth: 0, alignSelf: "stretch", overflow: "hidden" }}
         scrollbar={false}
       >
@@ -3150,20 +3374,75 @@ function PreviewBody(props: { compact?: boolean }) {
             </View>
           </If>
           <If when={htmlPreviewing()}>
-            <WebView
-              accessibilityLabel="file-html-view"
-              html={editingContent() ?? file().content}
-              javaScriptEnabled={false}
-              incognito={true}
-              style={{
-                flex: 1,
-                minHeight: 0,
-                minWidth: 0,
-                backgroundColor: palette().canvas,
-                pointerEvents: splitDragging() ? "none" : "auto",
-              }}
-              onError={() => setHtmlPreview(file().path, false)}
-            />
+            <If
+              when={htmlGatewayAvailable()}
+              else={
+                <WebView
+                  accessibilityLabel="file-html-view"
+                  html={editingContent() ?? file().content}
+                  javaScriptEnabled={false}
+                  incognito={true}
+                  style={{
+                    flex: 1,
+                    minHeight: 0,
+                    minWidth: 0,
+                    backgroundColor: palette().canvas,
+                    pointerEvents: splitDragging() ? "none" : "auto",
+                  }}
+                  onError={() => setHtmlPreview(file().path, false)}
+                />
+              }
+            >
+              <If when={hasUnsavedEdit()}>
+                <Text
+                  style={{
+                    ...textStyle("caption", { color: palette().textMuted }),
+                    paddingHorizontal: space.md,
+                    paddingVertical: space.sm,
+                    borderBottomWidth: 1,
+                    borderColor: palette().borderSubtle,
+                  }}
+                >
+                  {tr("files.htmlPreviewSavedVersion")}
+                </Text>
+              </If>
+              <If
+                when={htmlGateway()}
+                else={
+                  <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: space.xxl }}>
+                    <If when={htmlGatewayError()} else={<Spinner size={16} />}>
+                      {error => (
+                        <QuietEmptyPrompt
+                          icon="file"
+                          title={file().name}
+                          subtitle={localizeHostError(error())}
+                        />
+                      )}
+                    </If>
+                  </View>
+                }
+              >
+                {session => (
+                  <WebView
+                    ref={ref => {
+                      htmlWebView = ref;
+                    }}
+                    accessibilityLabel="file-html-view"
+                    src={session().url}
+                    javaScriptEnabled={true}
+                    incognito={true}
+                    style={{
+                      flex: 1,
+                      minHeight: 0,
+                      minWidth: 0,
+                      backgroundColor: palette().canvas,
+                      pointerEvents: splitDragging() ? "none" : "auto",
+                    }}
+                    onError={event => htmlGatewayError.set(event.message)}
+                  />
+                )}
+              </If>
+            </If>
           </If>
           <If when={file().kind === "pdf"}>
             <If
@@ -3249,6 +3528,49 @@ function PreviewBody(props: { compact?: boolean }) {
               <Video src={file().content} controls={true} muted={true} style={{ flex: 1 }} />
             </View>
           </If>
+          <If when={file().kind === "document"}>
+            <View style={{ flex: 1, minHeight: 0, minWidth: 0, flexDirection: "column" }}>
+              <If when={file().note ?? ""}>
+                {note => (
+                  <Text
+                    style={{
+                      ...textStyle("caption", { color: palette().textMuted }),
+                      paddingHorizontal: space.md,
+                      paddingVertical: space.sm,
+                      borderBottomWidth: 1,
+                      borderColor: palette().borderSubtle,
+                    }}
+                  >
+                    {note()}
+                  </Text>
+                )}
+              </If>
+              <If
+                when={file().content.trim()}
+                else={
+                  <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: space.xxl }}>
+                    <QuietEmptyPrompt icon="file" title={file().name} subtitle={tr("files.documentPreviewEmpty")} />
+                  </View>
+                }
+              >
+                {/* Word, slides and sheets, converted to Markdown by the device that owns the workspace. */}
+                <Scroll smoothWheel style={{ flex: 1, minHeight: 0 }}>
+                  <View style={{ padding: props.compact ? space.md : space.xl, alignItems: "center" }}>
+                    <View style={{ width: "100%", maxWidth: layout.conversationWidth }}>
+                      <MarkdownPreview
+                        accessibilityLabel="file-document-preview"
+                        markdown={file().content}
+                        documentPath={file().path}
+                        compact={props.compact}
+                        onOpenWorkspacePath={target => void revealPath(target)}
+                        onLinkPress={event => openMarkdownLink(event.url, file().path)}
+                      />
+                    </View>
+                  </View>
+                </Scroll>
+              </If>
+            </View>
+          </If>
           <If when={file().kind === "binary"}>
             <View
               style={{
@@ -3330,6 +3652,33 @@ function Preview(props: { compact?: boolean; stacked?: boolean; onBack?: () => v
   const docMenuOpen = signal(false);
   const docMenuAnchor = signal<ViewRef | null>(null);
   let lastDocMenuPath: string | null = null;
+  // One gateway session for the HTML page on show; released when it goes.
+  effect(() => {
+    const path = htmlPreviewing() && htmlGatewayAvailable() ? openFile()?.path ?? null : null;
+    deviceContext();
+    activeWorkspaceId();
+    untracked(() => {
+      if (path) void openHtmlGateway(path);
+      else closeHtmlGateway();
+    });
+  });
+  // A save (or a change on disk) shows in the page: it is served from disk.
+  let servedContent: string | null = null;
+  effect(() => {
+    const session = htmlGateway();
+    const content = openFile()?.content ?? null;
+    untracked(() => {
+      if (session && servedContent !== null && content !== servedContent) {
+        try {
+          htmlWebView?.reload();
+        } catch {
+          // The web view may be gone with the page.
+        }
+      }
+      servedContent = session ? content : null;
+    });
+  });
+  cleanup(() => closeHtmlGateway());
   effect(() => {
     const path = openFile()?.path ?? null;
     untracked(() => {
@@ -3677,7 +4026,7 @@ function Preview(props: { compact?: boolean; stacked?: boolean; onBack?: () => v
 
       <FileAttentionNotices />
       <PreviewBody compact={narrow()} />
-      <If when={openFile() && openFile()?.kind !== "image" && openFile()?.kind !== "pdf" && !latexPreviewOnly() &&
+      <If when={openFile() && openFile()?.kind !== "image" && openFile()?.kind !== "pdf" && openFile()?.kind !== "document" && !latexPreviewOnly() &&
         (!narrow() || editorRef() || canReopenWithEncoding())}>
         <EditorStatusBar compact={narrow()} />
       </If>
@@ -3728,6 +4077,10 @@ export function FilesScene(props: { compact?: boolean } = {}) {
       if (path && path !== lastStackedPath) filesStackDetail.set(true);
       lastStackedPath = path;
     });
+  });
+  // Stacked layout: "Locate in file tree" goes back from the preview to the tree.
+  effect(() => {
+    if (treeLocateRequest()) untracked(() => filesStackDetail.set(false));
   });
   effect(() => {
     const root = activeWorkspaceRoot();

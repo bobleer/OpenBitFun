@@ -369,6 +369,31 @@ pub async fn read_text_file(
     }
 }
 
+/// A workspace file's bytes, from this machine or the workspace's SSH host.
+pub async fn read_file_bytes(
+    app_state: &AppState,
+    raw_path: &str,
+    workspace_id: Option<&str>,
+) -> Result<Vec<u8>, String> {
+    match resolve_desktop_path_target(app_state, raw_path, None, workspace_id).await? {
+        DesktopPathTarget::Local { resolved_path, .. } => app_state
+            .filesystem_service
+            .read_file_bytes(&resolved_path.to_string_lossy())
+            .await
+            .map_err(|e| format!("Failed to read file content: {}", e)),
+        DesktopPathTarget::Remote {
+            requested_path,
+            entry,
+        } => app_state
+            .get_remote_file_service_async()
+            .await
+            .map_err(|e| format!("Remote file service not available: {}", e))?
+            .read_file(&entry.connection_id, &requested_path)
+            .await
+            .map_err(|e| format!("Failed to read remote file: {}", e)),
+    }
+}
+
 fn encode_remote_file_bytes(bytes: Vec<u8>, encoding: Option<&str>) -> Result<String, String> {
     if encoding.is_some_and(|value| value.eq_ignore_ascii_case("base64")) {
         return Ok(BASE64.encode(bytes));

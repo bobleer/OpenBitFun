@@ -6,10 +6,10 @@
 // authority on what a directory now contains.
 
 import { Clipboard, computed, signal } from "nsh";
-import { fleetActive, invokeCommand, listenEvent, windowShellId } from "./bridge";
+import { fleetActive, invokeCommand, listenEvent, localBinaryFileExport, windowShellId } from "./bridge";
 import { holdGitStatusLive } from "./gitStatusLive";
-import { currentDeviceScopeKey, isRemotePeerContext } from "./shared/deviceScope";
-import { errorMessageOf } from "./shared/errorUtils";
+import { currentDeviceScopeKey, isDesktopLocalShell, isRemotePeerContext } from "./shared/deviceScope";
+import { errorMessageOf, isTransferCancelled } from "./shared/errorUtils";
 import { invalidateMarkdownMediaCache } from "./ui/markdownMedia";
 import { readFileWithEncoding, type EditorFileByteIdentity, type EditorFileEncoding } from "./editorFileEncoding";
 import { localizeHostError, tr } from "./i18n";
@@ -54,7 +54,7 @@ import { readFileEditorConfig } from "./ui/editorPreferences";
 import type { LatexTabView } from "./latexDocument";
 import type { PdfReviewSession } from "./pdfReviewSession";
 
-export type PreviewKind = "markdown" | "code" | "text" | "image" | "video" | "pdf" | "diff" | "binary";
+export type PreviewKind = "markdown" | "code" | "text" | "image" | "video" | "pdf" | "document" | "diff" | "binary";
 
 export interface OpenFile {
   path: string;
@@ -266,6 +266,23 @@ const MEDIA_MIME: Record<string, string> = {
   mkv: "video/x-matroska",
 };
 
+/**
+ * Office and other documents the owning device converts to readable Markdown
+ * (`preview_document`); mirrors `PREVIEW_DOCUMENT_EXTENSIONS` in core.
+ */
+const DOCUMENT_EXTENSIONS = new Set([
+  "doc", "docx", "docm", "odt", "rtf", "epub", "ppt", "pptx", "pptm", "pps", "ppsx", "ppsm",
+  "pot", "odp", "xls", "xlsx", "xlsm", "xlsb", "ods",
+]);
+
+/** Above this, a document is not converted for a preview (the converter's own limit). */
+const DOCUMENT_PREVIEW_LIMIT_BYTES = 64 * 1024 * 1024;
+
+interface DocumentPreviewReply {
+  markdown?: string;
+  truncated?: boolean;
+}
+
 const BINARY_EXTENSIONS = new Set([
   "pdf", "zip", "gz", "tgz", "bz2", "xz", "7z", "rar", "tar",
   "mp3", "wav", "flac", "m4a", "aac", "ogg",
@@ -351,6 +368,7 @@ function previewKindOf(path: string): PreviewKind {
   if (IMAGE_EXTENSIONS.has(extension)) return "image";
   if (VIDEO_EXTENSIONS.has(extension)) return "video";
   if (extension === "pdf") return "pdf";
+  if (DOCUMENT_EXTENSIONS.has(extension)) return "document";
   if (BINARY_EXTENSIONS.has(extension)) return "binary";
   if (LANGUAGE_BY_EXTENSION[extension]) return "code";
   return "text";
@@ -756,6 +774,38 @@ export async function openFileAt(path: string): Promise<void> {
     });
     return;
   }
+  if (kind === "document") {
+    let size = knownSizeOf(path);
+    if (size === undefined) {
+      const meta = await readDiskVersion(workspaceId, path);
+      if (ticket !== openTicket) return;
+      size = meta?.size;
+    }
+    if (size !== undefined && size > DOCUMENT_PREVIEW_LIMIT_BYTES) {
+      openFile.set({
+        path,
+        name,
+        kind: "binary",
+        language: "",
+        content: "",
+        note: `${formatBytes(size)} is too large to preview here: open it in an external app.`,
+      });
+      return;
+    }
+    // Converted on the device that owns the workspace (local, SSH host or peer); only Markdown comes back.
+    await runStep(async () => {
+      try {
+        const reply = await invokeCommand<DocumentPreviewReply | null>("preview_document", { workspaceId, path });
+        if (ticket !== openTicket) return;
+        const note = reply?.truncated ? tr("files.documentPreviewTruncated") : undefined;
+        openFile.set({ path, name, kind, language: "", content: reply?.markdown ?? "", ...(note ? { note } : {}) });
+      } catch (error) {
+        if (ticket !== openTicket) return;
+        openFile.set({ path, name, kind: "binary", language: "", content: "", note: errorMessageOf(error) });
+      }
+    });
+    return;
+  }
   if (kind === "binary") {
     openFile.set({
       path,
@@ -1150,6 +1200,109 @@ export async function runFileSearch(): Promise<void> {
       ), "info");
     }
   });
+}
+
+/** Above this, a file is not read into a base64 string to hand it to this device. */
+const INLINE_DOWNLOAD_LIMIT_BYTES = 64 * 1024 * 1024;
+
+/**
+ * How "Download" reaches the device showing this UI: the native desktop's own
+ * backend writes into its Downloads folder; a browser tab saves through the
+ * browser; the phone hands the file to the share sheet. `null`: no way here.
+ */
+export function fileDownloadMode(): "backend" | "save" | "share" | null {
+  if (isDesktopLocalShell()) return "backend";
+  return localBinaryFileExport()?.kind ?? null;
+}
+
+type SavedDownload = { savedPath?: string } | null;
+
+/** A download from the explorer while it runs: `total` 0 until known (indeterminate). */
+export interface FileDownload {
+  id: string;
+  name: string;
+  done: number;
+  total: number;
+  /** The desktop backend copies it here and stops it on `cancel_transfer`. */
+  cancellable: boolean;
+}
+
+export const fileDownloads = signal<FileDownload[]>([]);
+
+function updateDownload(id: string, patch: Partial<FileDownload>): void {
+  fileDownloads.update(list => list.map(item => (item.id === id ? { ...item, ...patch } : item)));
+}
+
+/** Stops a running explorer download; the backend drops the staged bytes. */
+export function cancelFileDownload(id: string): void {
+  void invokeCommand<unknown>("cancel_transfer", { transferId: id }).catch(() => undefined);
+}
+
+/** Saves a workspace file into this device's Downloads folder (or shares it on a phone). */
+export async function downloadWorkspaceFile(path: string): Promise<void> {
+  const workspaceId = activeWorkspaceId();
+  const mode = fileDownloadMode();
+  if (!workspaceId || !path) return;
+  if (!mode) {
+    pushToast(tr("files.downloadUnavailable"), "error");
+    return;
+  }
+  const fileName = basename(path) || "download";
+  const id = `file-download-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const direct = mode === "backend" && !isRemotePeerContext();
+  fileDownloads.update(list => [
+    ...list,
+    { id, name: fileName, done: 0, total: knownSizeOf(path) ?? 0, cancellable: direct },
+  ]);
+  const stopProgress = listenEvent<Record<string, unknown> | null>("download_progress", payload => {
+    if (!payload || payload.transferId !== id) return;
+    const done = Number(payload.downloaded ?? 0);
+    const total = Number(payload.total ?? 0);
+    if (Number.isFinite(done) && Number.isFinite(total)) updateDownload(id, { done, total });
+  });
+  try {
+    if (direct) {
+      // Local or SSH workspace: the backend copies or streams it without the UI holding the bytes.
+      const saved = await invokeCommand<SavedDownload>("save_file_to_downloads", { workspaceId, path, transferId: id });
+      pushToast(tr("files.downloadSaved", { path: saved?.savedPath ?? fileName }), "success");
+      return;
+    }
+    let size = knownSizeOf(path);
+    if (size === undefined) size = (await readDiskVersion(workspaceId, path))?.size;
+    if (size !== undefined && size > INLINE_DOWNLOAD_LIMIT_BYTES) {
+      pushToast(tr("files.downloadTooLarge", { size: formatBytes(size) }), "error");
+      return;
+    }
+    // Read on the device that owns the workspace (one reply, so no byte progress), then saved here.
+    const base64 = (await readFileContent(workspaceId, path, "base64")) ?? "";
+    if (mode === "backend") {
+      const saved = await invokeCommand<SavedDownload>("save_file_to_downloads", {
+        fileName,
+        contentBase64: base64,
+        transferId: id,
+      });
+      pushToast(tr("files.downloadSaved", { path: saved?.savedPath ?? fileName }), "success");
+      return;
+    }
+    const fileExport = localBinaryFileExport();
+    if (!fileExport) return;
+    const outcome = await fileExport.run({
+      title: tr(mode === "share" ? "files.share" : "files.download"),
+      fileName,
+      base64,
+      mimeType: mediaMimeOf(path),
+    });
+    if (outcome === "started") pushToast(tr("files.downloadStarted", { name: fileName }), "info");
+  } catch (error) {
+    if (isTransferCancelled(error)) {
+      pushToast(tr("files.downloadCancelled", { name: fileName }), "info");
+    } else {
+      pushToast(localizeHostError(error), "error");
+    }
+  } finally {
+    stopProgress();
+    fileDownloads.update(list => list.filter(item => item.id !== id));
+  }
 }
 
 let revealTicket = 0;
