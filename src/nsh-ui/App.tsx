@@ -549,13 +549,13 @@ function titlebarDragRegionProps(): {
   desktop?: { windowDrag: boolean };
   onPressDown?: (event: PressEvent) => void;
 } {
-  if (!nativeWindow()) return {};
+  if (!nativeWindow() || hasWindowsTitleBar()) return {};
   return usesNativeDragRegions() ? { desktop: { windowDrag: true } } : { onPressDown: handleTitlebarPressDown };
 }
 
 /** The bar around those stretches: draggable where the system drags (its buttons stay pressable). */
 function titlebarBarProps(): { desktop?: { windowDrag: boolean } } {
-  return usesNativeDragRegions() ? { desktop: { windowDrag: true } } : {};
+  return !hasWindowsTitleBar() && usesNativeDragRegions() ? { desktop: { windowDrag: true } } : {};
 }
 
 function toggleStudioGroup(): void {
@@ -1727,7 +1727,7 @@ function resolveAuxDockTarget(dx: number, dy: number, pos: PanPoint | null): Aux
   const w = shellWidth();
   const h = shellHeight();
   const current = auxPaneSide();
-  if (h > 0 && pos && pos.y >= h * 0.66) {
+  if (h > 0 && pos && pos.y >= (hasWindowsTitleBar() ? layout.topBarHeight : 0) + h * 0.66) {
     return "bottom";
   }
   if (current !== "bottom" && dy > 72 && Math.abs(dy) >= Math.abs(dx) * 0.8) {
@@ -1766,6 +1766,38 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
     toggleAuxPane();
     navigateScene(tab?.scene ?? "files");
   };
+  // A host that still overlays its caption on this pane keeps the controls at the leading edge.
+  const controlsLead = () => (props.captionInset?.() ?? 0) > 0;
+  const controls = () => (
+    <View
+      testID="aux-pane-controls"
+      style={{ flexDirection: controlsLead() ? "row-reverse" : "row", alignItems: "center", gap: space.hair, flexShrink: 0 }}
+    >
+      <If when={!compactShell()}>
+        <IconButton
+          icon={auxPaneSide() === "bottom" ? "panel-right" : "panel-bottom"}
+          size="xs"
+          accessibilityLabel="aux-dock-toggle"
+          tooltip={auxPaneSide() === "bottom" ? tr("nav.dockRight") : tr("nav.dockBottom")}
+          onPress={toggleAuxDockBottom}
+        />
+      </If>
+      <IconButton
+        icon="maximize"
+        size="xs"
+        accessibilityLabel="aux-expand"
+        tooltip={tr("shell.openFullWidth")}
+        onPress={expand}
+      />
+      <IconButton
+        icon="close"
+        size="xs"
+        accessibilityLabel="aux-close"
+        tooltip={<TooltipBubble text={tr("nav.closeAuxPane")} shortcut={shortcutLabelFor("panel.toggleRight")} />}
+        onPress={toggleAuxPane}
+      />
+    </View>
+  );
   const headerDragResponder = PanResponder.create({
     onStartShouldSetPanResponder: () => false,
     onMoveShouldSetPanResponder: (_e, state) => !compactShell() && Math.hypot(state.dx, state.dy) > 8,
@@ -1821,48 +1853,7 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
           borderColor: palette().borderSubtle,
         }}
       >
-        {/*
-          Pane controls lead the header on every OS (close first, like a macOS
-          title bar) so the trailing edge never competes with the Windows/Linux
-          caption buttons when the pane reaches the window's top-right corner.
-        */}
-        <View
-          testID="aux-pane-controls"
-          style={{ flexDirection: "row", alignItems: "center", gap: space.hair, flexShrink: 0 }}
-        >
-          <IconButton
-            icon="close"
-            size="xs"
-            accessibilityLabel="aux-close"
-            tooltip={<TooltipBubble text={tr("nav.closeAuxPane")} shortcut={shortcutLabelFor("panel.toggleRight")} />}
-            onPress={toggleAuxPane}
-          />
-          <IconButton
-            icon="maximize"
-            size="xs"
-            accessibilityLabel="aux-expand"
-            tooltip={tr("shell.openFullWidth")}
-            onPress={expand}
-          />
-          <If when={!compactShell()}>
-            <IconButton
-              icon={auxPaneSide() === "bottom" ? "panel-right" : "panel-bottom"}
-              size="xs"
-              accessibilityLabel="aux-dock-toggle"
-              tooltip={auxPaneSide() === "bottom" ? tr("nav.dockRight") : tr("nav.dockBottom")}
-              onPress={toggleAuxDockBottom}
-            />
-          </If>
-        </View>
-        <View
-          style={{
-            width: 1,
-            height: 16,
-            alignSelf: "center",
-            flexShrink: 0,
-            backgroundColor: palette().borderSubtle,
-          }}
-        />
+        <If when={controlsLead()}>{controls}</If>
         <CaptionActionStrip role="tablist" inset={props.captionInset?.() ?? 0} gap={space.md}>
           <Each of={AUX_TABS} key={tab => tab.id}>
             {tab => {
@@ -1944,6 +1935,7 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
             }}
           />
         </View>
+        <If when={!controlsLead()}>{controls}</If>
       </View>
 
       <View style={{ flex: 1, minWidth: 0, minHeight: 0, flexDirection: "column" }}>
@@ -2274,6 +2266,10 @@ const dockedNavWidth = computed(() =>
 const sidebarDocked = computed(() => drawerOpen() && !compactShell() && !overlayNav());
 
 const nativeWindowsCanvas = computed(() => nativeWindow() && windowPlatform() === "windows");
+// NSH overlays the Windows caption buttons on the client area. The title row
+// owns that inset across the full window, including beside an inspector sheet.
+const hasWindowsTitleBar = computed(() => nativeWindowsCanvas() && windowControlsRightInsetPx() > 0);
+const workspaceCaptionInset = computed(() => nativeWindowsCanvas() ? 0 : windowControlsRightInsetPx());
 const floatingCanvas = computed(() => !compactShell() && !nativeWindowsCanvas());
 const canvasEdgeInset = computed(() => floatingCanvas() ? layout.canvasInset : 0);
 const canvasLeftInset = computed(() => !floatingCanvas() || sidebarDocked() ? 0 : layout.canvasInset);
@@ -2330,15 +2326,15 @@ const auxAtCanvasRight = computed(() =>
 );
 
 function showSceneTopBar(): boolean {
-  return !sidebarDocked() || pageDrawsWindowControls();
+  return !hasWindowsTitleBar() && (!sidebarDocked() || pageDrawsWindowControls());
 }
 
 function sceneAtWindowTop(): boolean {
-  return usesNativeDragRegions() && !compactShell() && !showSceneTopBar();
+  return !hasWindowsTitleBar() && usesNativeDragRegions() && !compactShell() && !showSceneTopBar();
 }
 
 function showCaptionDivider(): boolean {
-  if (windowControlsRightInsetPx() <= 0 || compactShell()) return false;
+  if (workspaceCaptionInset() <= 0 || compactShell()) return false;
   if (auxPaneOpen() && auxAsSheet() && auxPaneSide() === "right") return true;
   if (showSceneTopBar()) return false;
   if (auxAtCanvasRight()) return true;
@@ -2352,7 +2348,7 @@ function showCaptionDivider(): boolean {
 function canvasCaptionInset(): number {
   if (compactShell() || showSceneTopBar()) return 0;
   const rightFrame = floatingCanvas() ? canvasEdgeInset() + 1 : 0;
-  return Math.max(0, windowControlsRightInsetPx() - rightFrame);
+  return Math.max(0, workspaceCaptionInset() - rightFrame);
 }
 
 function sceneCaptionInset(): number {
@@ -2395,6 +2391,57 @@ const sheetAuxMaxWidth = computed(() => {
 /** Effective overlay sheet width backed by `auxPaneWidth()` and clamped to the viewport. */
 const sheetAuxWidth = computed(() => Math.max(AUX_MIN_WIDTH, Math.min(sheetAuxMaxWidth(), auxPaneWidth())));
 
+function CollapsedNavActions() {
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space.hair, flexShrink: 0 }}>
+      <IconButton
+        icon="panel-left"
+        size="sm"
+        accessibilityLabel="toggle-drawer"
+        tooltip={<TooltipBubble text={tr("nav.toggleSidebar")} shortcut={shortcutLabelFor("panel.toggleLeft")} />}
+        onPress={toggleDrawer}
+      />
+      <IconButton
+        icon="arrow-left"
+        size="sm"
+        disabled={!canGoBack()}
+        accessibilityLabel="topbar-nav-back"
+        tooltip={tr("common.back")}
+        onPress={goBackScene}
+      />
+      <IconButton
+        icon="arrow-right"
+        size="sm"
+        disabled={!canGoForward()}
+        accessibilityLabel="topbar-nav-forward"
+        tooltip={tr("common.forward")}
+        onPress={goForwardScene}
+      />
+    </View>
+  );
+}
+
+function WindowsTitleBar() {
+  return (
+    <TitleBar
+      testID="windows-title-bar"
+      style={{
+        height: layout.topBarHeight,
+        backgroundColor: palette().canvas,
+        borderBottomWidth: 1,
+        borderColor: palette().borderSubtle,
+      }}
+    >
+      <View style={{ flexDirection: "row", alignItems: "center", paddingLeft: space.md, gap: space.sm }}>
+        <If when={!compactShell() && !drawerOpen()}>
+          <CollapsedNavActions />
+        </If>
+        <Text style={textStyle("label", { color: palette().textSecondary })}>{tr("product.name")}</Text>
+      </View>
+    </TitleBar>
+  );
+}
+
 /**
  * The canvas's 44 top bar on desktop: the sidebar toggle and back/forward when
  * the sidebar is hidden (76 kept for the traffic lights), a drag region, and
@@ -2413,7 +2460,7 @@ function SceneTopBar() {
         minWidth: 0,
         overflow: "hidden",
         paddingLeft: !drawerOpen() && trafficLightInsetPx() > 0 ? layout.trafficLightInset : space.sm,
-        paddingRight: windowControlsRightInsetPx() > 0 ? windowControlsRightInsetPx() : space.sm,
+        paddingRight: workspaceCaptionInset() > 0 ? workspaceCaptionInset() : space.sm,
         flexDirection: "row",
         alignItems: "center",
         gap: space.sm,
@@ -2423,31 +2470,7 @@ function SceneTopBar() {
       }}
     >
       <If when={!drawerOpen()}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.hair, flexShrink: 0 }}>
-          <IconButton
-            icon="panel-left"
-            size="sm"
-            accessibilityLabel="toggle-drawer"
-            tooltip={<TooltipBubble text={tr("nav.toggleSidebar")} shortcut={shortcutLabelFor("panel.toggleLeft")} />}
-            onPress={toggleDrawer}
-          />
-          <IconButton
-            icon="arrow-left"
-            size="sm"
-            disabled={!canGoBack()}
-            accessibilityLabel="topbar-nav-back"
-            tooltip={tr("common.back")}
-            onPress={goBackScene}
-          />
-          <IconButton
-            icon="arrow-right"
-            size="sm"
-            disabled={!canGoForward()}
-            accessibilityLabel="topbar-nav-forward"
-            tooltip={tr("common.forward")}
-            onPress={goForwardScene}
-          />
-        </View>
+        <CollapsedNavActions />
       </If>
       <View
         focusable={false}
@@ -2850,7 +2873,7 @@ function AuxPaneSheet() {
             boxShadow: elevationShadow(3),
           }}
         >
-          <AuxPane captionInset={() => onLeft() ? 0 : windowControlsRightInsetPx()} />
+          <AuxPane captionInset={() => onLeft() ? 0 : workspaceCaptionInset()} />
         </View>
         <SplitHandle
           surface="canvas"
@@ -3179,7 +3202,7 @@ function StudioApp() {
           flex: 1,
           minWidth: 0,
           minHeight: 0,
-          marginTop: windowControlsRightInsetPx() > 0 ? 0 : canvasEdgeInset(),
+          marginTop: workspaceCaptionInset() > 0 ? 0 : canvasEdgeInset(),
           marginRight: canvasEdgeInset(),
           marginBottom: canvasEdgeInset(),
           marginLeft: canvasLeftInset(),
@@ -3320,7 +3343,7 @@ function StudioApp() {
           focusable={false}
           style={{
             position: "absolute",
-            right: windowControlsRightInsetPx(),
+            right: workspaceCaptionInset(),
             top: space.md,
             width: 1,
             height: layout.topBarHeight - 2 * space.md,
@@ -3357,10 +3380,15 @@ function StudioApp() {
  * once a device is connected.
  */
 function App() {
-  return <>
-    {controllerPort() ? <ControllerShell>{() => <StudioApp />}</ControllerShell> : <StudioApp />}
-    <ToastHost />
-  </>;
+  return (
+    <View style={{ flex: 1, minHeight: 0, flexDirection: "column" }}>
+      <If when={hasWindowsTitleBar()}>
+        <WindowsTitleBar />
+      </If>
+      {controllerPort() ? <ControllerShell>{() => <StudioApp />}</ControllerShell> : <StudioApp />}
+      <ToastHost />
+    </View>
+  );
 }
 
 mount(App);

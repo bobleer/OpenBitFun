@@ -44,26 +44,38 @@ test("a full terminal history remains available after a small PTY delta and a ta
   }
 });
 
-test("the right terminal header leaves room for Windows caption controls", async () => {
+test("the terminal panel keeps its controls on the right below the Windows title bar when redocked", async () => {
   const backend = createBackend();
   const app = await open("./fixtures/windowsCaptionApp.tsx", {
     platform: "windows", width: 1440, height: 900, host: { handlers: backend.handlers },
   });
   await openSession(app, "NSH skeleton");
   await openSessionToolTab(app, "terminal");
-  await app.waitFor("aux-split-handle-right");
-  const rightEdge = () => {
+  const verifyControls = () => {
+    const pane = app.layout("id:aux-pane-header")!;
+    const dock = app.layout("aux-dock-toggle")!;
+    const expand = app.layout("aux-expand")!;
     const close = app.layout("aux-close")!;
-    return close.x + close.width;
+    const caption = app.layout("id:windows-title-bar")!;
+    expect(pane.y).toBeGreaterThanOrEqual(caption.y + caption.height);
+    expect(dock.x + dock.width).toBeLessThanOrEqual(expand.x);
+    expect(expand.x + expand.width).toBeLessThanOrEqual(close.x);
+    expect(close.x + close.width).toBeGreaterThan(pane.x + pane.width - 20);
   };
-  expect(rightEdge()).toBeLessThanOrEqual(1440 - 160);
-
+  await app.waitFor("aux-split-handle-right");
+  verifyControls();
   await app.press("aux-dock-toggle");
   await app.waitFor("aux-split-handle-bottom");
-  expect(rightEdge()).toBeGreaterThan(1440 - 160);
+  verifyControls();
   await app.press("aux-dock-toggle");
   await app.waitFor("aux-split-handle-right");
-  expect(rightEdge()).toBeLessThanOrEqual(1440 - 160);
+  verifyControls();
+  await app.setViewport(1000, 800);
+  await app.waitFor("aux-pane-sheet");
+  verifyControls();
+  await app.press("aux-close");
+  await app.waitUntil(() => !app.shows("id:aux-pane-header"));
+  expect(app.shows("id:windows-title-bar")).toBe(true);
 });
 
 const rgb = (prefix: 38 | 48, [r, g, b]: readonly number[]) => `${prefix};2;${r};${g};${b}`;
