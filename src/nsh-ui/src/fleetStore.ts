@@ -157,11 +157,16 @@ function noteEntryFromNavigator(view: FleetNavigator): void {
 async function readNavigator(full: boolean): Promise<void> {
   const current = fleetNavigator();
   const since = !full && current ? current.revision : undefined;
-  const answer = await invokeCommand<FleetNavigator>(
+  const reply = await invokeCommand<FleetNavigator>(
     "fleet_navigator",
     since === undefined ? {} : { sinceRevision: since },
   );
-  if (!answer || !Array.isArray(answer.devices)) throw new Error("fleet_navigator answered without devices");
+  if (!reply || !Array.isArray(reply.devices)) throw new Error("fleet_navigator answered without devices");
+  // Older entries can omit the capability list or send null in full and delta rows.
+  const answer = {
+    ...reply,
+    devices: reply.devices.map(device => device.hostCapabilities == null ? { ...device, hostCapabilities: [] } : device),
+  };
   const held = fleetNavigator();
   if (answer.full !== false || !held) {
     fleetNavigator.set({ ...answer, removedDeviceIds: answer.removedDeviceIds ?? [] });
@@ -204,6 +209,7 @@ export async function refreshFleetNavigator(options?: { full?: boolean; minRevis
     try {
       for (;;) {
         navigatorAgain = false;
+        const revisionAtStart = wantedRevision;
         const wantFull = full || fullRequested;
         fullRequested = false;
         full = false;
@@ -216,7 +222,10 @@ export async function refreshFleetNavigator(options?: { full?: boolean; minRevis
         }
         if (!fleetActive()) break;
         const held = fleetNavigator()?.revision;
-        const revisionPending = wantedRevision !== null && (held === undefined || held < wantedRevision);
+        // Only a new hint received during this read can justify another pull.
+        // A stale or foreign hint must not spin on an unchanged entry.
+        const revisionPending = wantedRevision !== null && wantedRevision !== revisionAtStart &&
+          (held === undefined || held < wantedRevision);
         if (!navigatorAgain && !fullRequested && !revisionPending) break;
         if (!revisionPending) wantedRevision = null;
       }

@@ -78,8 +78,12 @@ function navigatorReads(entry: ScriptedEntry) {
 test("deltas replace changed devices in place and keep the backend's order and totals", async () => {
   // Answers by `sinceRevision`, the way the entry's projection does.
   const answers: Record<string, FleetNavigator> = {
-    full: view(1, [device("dev-a", "Studio", ["s1"]), device("dev-b", "builder", ["s2"]), device("dev-c", "nas", [])]),
-    "1": view(2, [device("dev-b", "builder", ["s2", "s3"])], false),
+    full: view(1, [
+      device("dev-a", "Studio", ["s1"], { hostCapabilities: undefined }),
+      device("dev-b", "builder", ["s2"], { hostCapabilities: ["model_routing_v1"] }),
+      device("dev-c", "nas", []),
+    ]),
+    "1": view(2, [device("dev-b", "builder", ["s2", "s3"], { hostCapabilities: null })], false),
     "2": view(3, [], false, ["dev-c"]),
   };
   const entry = scriptedEntry(ENTRY, (command, request) => {
@@ -95,6 +99,8 @@ test("deltas replace changed devices in place and keep the backend's order and t
   await refreshFleetNavigator({ full: true });
   expect(fleetDevices().map(item => item.deviceId)).toEqual(["dev-a", "dev-b", "dev-c"]);
   expect(fleetUnavailable()).toBe(null);
+  expect(fleetDevices()[0]!.hostCapabilities).toEqual([]);
+  expect(fleetDevices()[1]!.hostCapabilities).toEqual(["model_routing_v1"]);
 
   entry.requests.length = 0;
   entry.push([{ event: "fleet://index-changed", payload: { revision: 2, deviceIds: ["dev-b"] } }]);
@@ -103,6 +109,7 @@ test("deltas replace changed devices in place and keep the backend's order and t
   // dev-b was replaced where it stood; the totals are the delta's, not recounted.
   expect(fleetDevices().map(item => item.deviceId)).toEqual(["dev-a", "dev-b", "dev-c"]);
   expect(fleetDevices()[1]!.workspaces[0]!.sessions.map(item => item.sessionId)).toEqual(["s2", "s3"]);
+  expect(fleetDevices()[1]!.hostCapabilities).toEqual([]);
   expect(fleetTotals()).toEqual({ running: 2, waiting: 0, unread: 1 });
   expect(fleetNavigator()?.revision).toBe(2);
   expect(fleetSessionOwner("s3")).toBe("dev-b");
@@ -237,4 +244,24 @@ test("an index-changed hint satisfied by an in-flight navigator read does not tr
   expect(navigatorReads(entry)).toEqual([{ sinceRevision: 1 }]);
   expect(fleetNavigator()?.revision).toBe(2);
   expect(fleetDevices()[0]!.workspaces[0]!.sessions.map(item => item.sessionId)).toEqual(["s1", "s2"]);
+});
+
+test("a hint ahead of the entry does not repeatedly pull the same navigator revision", async () => {
+  let rev = 3;
+  let pulls = 0;
+  const entry = scriptedEntry(ENTRY, (command, request) => {
+    if (command !== "fleet_navigator") return { revision: 0, prompts: [] };
+    if (request.sinceRevision !== undefined && ++pulls > 2) throw new Error("Unexpected extra pull");
+    return view(rev, [], request.sinceRevision === undefined);
+  });
+  installBackendConnection(entry);
+  await entry.ready();
+  resetFleetStore();
+  startFleetStore();
+  await refreshFleetNavigator({ full: true });
+  await refreshFleetNavigator({ minRevision: 10 });
+  expect(pulls).toBe(1);
+  rev = 11;
+  await refreshFleetNavigator({ minRevision: 11 });
+  expect(fleetNavigator()?.revision).toBe(11);
 });

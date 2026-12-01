@@ -405,12 +405,14 @@ impl FleetIndex {
 
     /// The facts this host reports about itself (name, kind, version,
     /// fleet protocol, host capabilities).
-    pub fn set_self_facts(&self, facts: FleetDeviceFacts) {
+    pub fn set_self_facts(&self, mut facts: FleetDeviceFacts) {
+        // The local device is always stamped at read time in DeviceEntry::facts.
+        // A clock tick alone must not invalidate every controller's navigator.
+        facts.as_of_ms = 0;
         let self_id = self.self_device_id.clone();
         self.change(|state, pending| {
             let entry = state.devices.entry(self_id.clone()).or_default();
-            let next = Some(facts.clone());
-            if entry.self_facts == next {
+            if entry.self_facts.as_ref() == Some(&facts) {
                 return;
             }
             entry.name = entry
@@ -419,7 +421,7 @@ impl FleetIndex {
                 .unwrap_or_else(|| facts.name.clone());
             entry.host_kind = facts.host_kind;
             entry.is_client_device = facts.is_client_device;
-            entry.self_facts = next;
+            entry.self_facts = Some(facts);
             Self::bump(state, &self_id, pending, false);
         });
     }

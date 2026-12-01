@@ -405,10 +405,12 @@ impl FleetDigestProducer {
     pub async fn digest(&self, request: FleetDigestRequest) -> Result<FleetDigest, String> {
         let mut journal = self.journal.lock().await;
         let pending = self.dirty.swap(false, Ordering::SeqCst);
+        let mut changed = false;
         if pending || !journal.absorbed || request.since_revision.is_none() {
             match self.source.snapshot().await {
                 Ok(snapshot) => {
-                    journal.absorb(snapshot);
+                    let initialized = journal.absorbed;
+                    changed = journal.absorb(snapshot) && initialized;
                 }
                 Err(error) => {
                     if pending {
@@ -421,13 +423,28 @@ impl FleetDigestProducer {
                 }
             }
         }
-        Ok(journal.digest(&request))
+        let answer = journal.digest(&request);
+        drop(journal);
+        // A pull can consume the dirty flag before the coalescing worker.
+        // Other controllers still need the hint for the newly absorbed revision.
+        if changed {
+            self.announce(answer.revision).await;
+        }
+        Ok(answer)
     }
 
     /// Re-read the owners now; returns the revision when it moved.
     pub async fn refresh(&self) -> Result<Option<u64>, String> {
+        self.dirty.store(true, Ordering::SeqCst);
+        self.refresh_if_dirty().await
+    }
+
+    async fn refresh_if_dirty(&self) -> Result<Option<u64>, String> {
         let mut journal = self.journal.lock().await;
-        self.dirty.store(false, Ordering::SeqCst);
+        // A read that started after these mutations already covers them.
+        if !self.dirty.swap(false, Ordering::SeqCst) {
+            return Ok(None);
+        }
         let snapshot = self.source.snapshot().await.inspect_err(|_| {
             self.dirty.store(true, Ordering::SeqCst);
         })?;
@@ -470,10 +487,7 @@ impl FleetDigestProducer {
                     return;
                 };
                 tokio::time::sleep(producer.coalesce).await;
-                if !producer.dirty.load(Ordering::SeqCst) {
-                    continue;
-                }
-                match producer.refresh().await {
+                match producer.refresh_if_dirty().await {
                     Ok(Some(revision)) => producer.announce(revision).await,
                     Ok(None) => {}
                     Err(error) => log::warn!("Fleet digest refresh failed: {error}"),
