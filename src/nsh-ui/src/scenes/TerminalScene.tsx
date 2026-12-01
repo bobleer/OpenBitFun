@@ -28,7 +28,7 @@ import {
   selectedShellId,
   selectTerminal,
   sendTerminalInput,
-  sendTerminalResize,
+  registerTerminalViewport,
   shellChoices,
   shellTypeOf,
   terminalId,
@@ -52,7 +52,6 @@ import {
   compactLayout,
   concentricRadius,
   controlHeight,
-  fontMono,
   isLightAppearance,
   layout,
   palette,
@@ -60,6 +59,7 @@ import {
   space,
   textLineHeight,
   textSize,
+  terminalFontFamily,
   textStyle,
   touchSlop,
 } from "../theme";
@@ -93,7 +93,7 @@ import {
 import { RemoteWorkspaceStatusBanner } from "../ui/SshWorkspaceModals";
 import { createSceneWidth, WORKBENCH_TOUCH_MIN } from "../ui/workbenchLayout";
 import { ToolbarSeparator } from "../ui/Toolbar";
-import { createLightTerminalOutput } from "../ui/terminalLightColors";
+import { createTerminalColorOutput } from "../ui/terminalColors";
 
 /**
  * Mounted `<Terminal>` widget refs across full-screen and compact AuxPane
@@ -457,16 +457,18 @@ function TerminalViewport(props: TerminalGrid) {
   };
   let bound: TerminalRef | undefined;
   let attachFrame: number | undefined;
-  let projectOutput: ReturnType<typeof createLightTerminalOutput> | undefined;
   let light = isLightAppearance();
+  const newProjection = () => createTerminalColorOutput(light ? "light" : "dark");
+  let projectOutput = newProjection();
+  const viewport = registerTerminalViewport();
   terminalFocused.set(true);
   const renderer = {
     write(data: string) {
-      const output = projectOutput ? projectOutput(data) : data;
+      const output = projectOutput(data);
       if (output) bound?.write(output);
     },
     reset() {
-      projectOutput = light ? createLightTerminalOutput() : undefined;
+      projectOutput = newProjection();
       bound?.reset();
     },
   };
@@ -486,40 +488,47 @@ function TerminalViewport(props: TerminalGrid) {
   });
   cleanup(() => {
     if (attachFrame !== undefined) cancelAnimationFrame(attachFrame);
+    viewport.dispose();
     mountedTerminals.delete(renderer);
     terminalFocused.set(mountedTerminals.size > 0);
   });
 
   return (
-    <Terminal
-      ref={ref => {
-        if (!ref || bound === ref) return;
-        if (attachFrame !== undefined) cancelAnimationFrame(attachFrame);
-        mountedTerminals.delete(renderer);
-        bound = ref;
-        // Refs can arrive before the native component has been mounted. Replay
-        // the current buffer once the renderer exists, then receive live output.
-        attachFrame = requestAnimationFrame(() => {
-          attachFrame = undefined;
-          projectOutput = light ? createLightTerminalOutput() : undefined;
-          replayScrollback();
-          mountedTerminals.add(renderer);
-        });
-      }}
-      style={{ flex: 1, minHeight: 0, minWidth: 0 }}
-      fontFamily={props.fontFamily}
-      fontSize={props.fontSize}
-      lineHeight={props.lineHeight}
-      cursorStyle={cursorStyle()}
-      accessibilityLabel="terminal-viewport"
-      scrollback={props.scrollback}
-      onData={event => sendTerminalInput(event.data)}
-      onResize={event => sendTerminalResize(event.cols, event.rows)}
-      onTitleChange={event => {
-        const id = terminalId();
-        if (id) applyTerminalTitle(id, event.title);
-      }}
-    />
+    // The keyboard going into a view makes its size the shell's.
+    <View style={{ flex: 1, minHeight: 0, minWidth: 0 }} onFocusIn={() => viewport.focus()}>
+      <Terminal
+        ref={ref => {
+          if (!ref || bound === ref) return;
+          if (attachFrame !== undefined) cancelAnimationFrame(attachFrame);
+          mountedTerminals.delete(renderer);
+          bound = ref;
+          // Refs can arrive before the native component has been mounted. Replay
+          // the current buffer once the renderer exists, then receive live output.
+          attachFrame = requestAnimationFrame(() => {
+            attachFrame = undefined;
+            projectOutput = newProjection();
+            replayScrollback();
+            mountedTerminals.add(renderer);
+          });
+        }}
+        style={{ flex: 1, minHeight: 0, minWidth: 0 }}
+        fontFamily={props.fontFamily}
+        fontSize={props.fontSize}
+        lineHeight={props.lineHeight}
+        cursorStyle={cursorStyle()}
+        accessibilityLabel="terminal-viewport"
+        scrollback={props.scrollback}
+        onData={event => {
+          viewport.input();
+          sendTerminalInput(event.data);
+        }}
+        onResize={event => viewport.resize(event.cols, event.rows)}
+        onTitleChange={event => {
+          const id = terminalId();
+          if (id) applyTerminalTitle(id, event.title);
+        }}
+      />
+    </View>
   );
 }
 
@@ -533,7 +542,7 @@ export function TerminalScene(props: { compact?: boolean } = {}) {
     // NSH lays out each rendered row on whole device pixels. Its grid and
     // cursor must use that same height, including on fractional displays.
     return {
-      fontFamily: prefs?.fontFamily ?? fontMono(),
+      fontFamily: terminalFontFamily(prefs?.fontFamily),
       fontSize,
       lineHeight: Math.round(lineHeight * scale) / scale,
       scrollback: prefs?.scrollback ?? 10_000,

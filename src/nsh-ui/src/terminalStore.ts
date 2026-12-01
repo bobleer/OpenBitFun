@@ -650,9 +650,9 @@ export function selectTerminal(id: string): void {
   resetter?.();
   const buffered = getTerminalScrollback(id, tabDevice);
   if (buffered) outputWriter?.(buffered);
-  // A shell that was off screen still has the size it had then: give it the
-  // view's size, or its output wraps at the old width.
-  if (lastSizeKnown) void resizeTerminal(id, lastSize.cols, lastSize.rows).catch(() => undefined);
+  // A shell that was off screen still has the size it had then (or another
+  // client's): give it the view's size, or its output wraps at the old width.
+  assertTerminalSize(id, true);
   // A shell this surface attached to (an agent's) has no scrollback here yet.
   if (!buffered && tab.nextOffset === undefined) void replayHistory(id, tabDevice);
 }
@@ -814,6 +814,7 @@ export async function closeTerminalTab(id: string): Promise<void> {
   pendingPtyData.delete(key);
   scrollbackRings.delete(key);
   resyncAgain.delete(key);
+  sentSizes.delete(key);
   const remaining = terminalTabs().filter(tab => !(tab.id === id && (tab.deviceId ?? "") === tabDevice));
   terminalTabs.set(remaining);
   if (deviceContext() !== tabDevice || terminalId() !== id) return;
@@ -841,6 +842,7 @@ export function forgetTerminals(): void {
   pendingPtyData.clear();
   scrollbackRings.clear();
   resyncAgain.clear();
+  sentSizes.clear();
   attachedWorkspaces.clear();
   terminalTabs.set([]);
   terminalId.set(null);
@@ -857,14 +859,112 @@ export function sendTerminalInput(data: string): void {
   });
 }
 
-export function sendTerminalResize(cols: number, rows: number): void {
-  if (cols > 0 && rows > 0) {
-    lastSize = { cols, rows };
+/**
+ * A mounted `<Terminal>` widget. A shell has one size, and more than one view can
+ * show it at once (the full-width tool and the inspector, the outgoing and incoming
+ * scene of a transition, a view remounted for new font metrics), each measuring its
+ * own cells. The shell takes the size of the view the user works in, as tmux's
+ * `window-size latest` does: the view mounted last, or the one the keyboard went
+ * into since. A view that is not that one only records its size, and a view that
+ * is gone reports nothing, even if a resize it had pending lands after it left.
+ */
+export interface TerminalViewportHandle {
+  /** The widget measured a new size in cells. */
+  resize(cols: number, rows: number): void;
+  /** The keyboard went into this view: the shell takes its size. */
+  focus(): void;
+  /**
+   * Bytes for the shell came from this view: typed, pasted, or the emulator's
+   * answer to a query (every mounted view answers, so this follows no view).
+   * Re-asserts the followed view's size, which another client may have changed.
+   */
+  input(): void;
+  /** The view unmounted. */
+  dispose(): void;
+}
+
+interface TerminalViewportState {
+  size: { cols: number; rows: number } | null;
+  disposed: boolean;
+}
+
+/** Mounted views, the one the shell follows last. */
+const terminalViewports: TerminalViewportState[] = [];
+/** What this client last sent each shell, by tab key. */
+const sentSizes = new Map<string, { cols: number; rows: number; at: number }>();
+/**
+ * Another client (a browser or phone on the same device's shell) may have resized
+ * the shell since this one did. Input after this long without a resize from here
+ * sends the size again; resizing a PTY to the size it has is a no-op for the program.
+ */
+const REASSERT_SIZE_AFTER_MS = 2_000;
+
+function activeViewport(): TerminalViewportState | undefined {
+  for (let i = terminalViewports.length - 1; i >= 0; i--) {
+    if (terminalViewports[i]!.size) return terminalViewports[i];
+  }
+  return undefined;
+}
+
+function promoteViewport(viewport: TerminalViewportState): void {
+  const index = terminalViewports.indexOf(viewport);
+  if (index < 0 || index === terminalViewports.length - 1) return;
+  terminalViewports.splice(index, 1);
+  terminalViewports.push(viewport);
+}
+
+/** Sends the followed view's size to shell `id` unless it already has it from here. */
+function assertTerminalSize(id: string | null, force: boolean): void {
+  const size = activeViewport()?.size;
+  if (size) {
+    lastSize = size;
     lastSizeKnown = true;
   }
-  const id = terminalId();
-  if (!id || !visibleTerminalTabs().some(tab => tab.id === id)) return;
-  void resizeTerminal(id, cols, rows).catch(() => undefined);
+  if (!id || !lastSizeKnown) return;
+  const tab = visibleTerminalTabs().find(candidate => candidate.id === id);
+  if (!tab) return;
+  const key = terminalTabKey(tab.deviceId ?? "", id);
+  const sent = sentSizes.get(key);
+  const now = Date.now();
+  if (!force && sent && sent.cols === lastSize.cols && sent.rows === lastSize.rows) return;
+  sentSizes.set(key, { ...lastSize, at: now });
+  void resizeTerminal(id, lastSize.cols, lastSize.rows).catch(() => {
+    // Let the next resize, focus or input try again.
+    if (sentSizes.get(key)?.at === now) sentSizes.delete(key);
+  });
+}
+
+export function registerTerminalViewport(): TerminalViewportHandle {
+  const viewport: TerminalViewportState = { size: null, disposed: false };
+  // A view mounted now is the one the user just opened.
+  terminalViewports.push(viewport);
+  return {
+    resize(cols, rows) {
+      if (viewport.disposed || cols <= 0 || rows <= 0) return;
+      viewport.size = { cols, rows };
+      if (activeViewport() === viewport) assertTerminalSize(terminalId(), false);
+    },
+    focus() {
+      if (viewport.disposed) return;
+      promoteViewport(viewport);
+      assertTerminalSize(terminalId(), true);
+    },
+    input() {
+      if (viewport.disposed || activeViewport() !== viewport) return;
+      const id = terminalId();
+      const tab = id ? visibleTerminalTabs().find(candidate => candidate.id === id) : undefined;
+      const sent = tab ? sentSizes.get(terminalTabKey(tab.deviceId ?? "", tab.id)) : undefined;
+      assertTerminalSize(id, !sent || Date.now() - sent.at > REASSERT_SIZE_AFTER_MS);
+    },
+    dispose() {
+      if (viewport.disposed) return;
+      const wasActive = activeViewport() === viewport;
+      viewport.disposed = true;
+      const index = terminalViewports.indexOf(viewport);
+      if (index >= 0) terminalViewports.splice(index, 1);
+      if (wasActive) assertTerminalSize(terminalId(), false);
+    },
+  };
 }
 
 /** Closes the tab on screen, and with it the shell it runs. */
