@@ -1709,6 +1709,7 @@ function headerTitle(): string {
 }
 
 function ThreadMenuTrigger() {
+  cleanup(closeThreadMenu);
   return (
     <View ref={el => threadMenuAnchor.set(el)} style={{ flexShrink: 0 }}>
       <If
@@ -1806,7 +1807,9 @@ function ConversationHeader(props: { paneToRight: () => boolean }) {
                     toggleAuxPane();
                   }}
                 />
-                <ThreadMenuTrigger />
+                <If when={activeSession()}>
+                  <ThreadMenuTrigger />
+                </If>
                 <If when={splitPaneOpen()}>
                   <IconButton
                     icon="close"
@@ -1885,7 +1888,9 @@ function ConversationHeader(props: { paneToRight: () => boolean }) {
             </If>
           </View>
           <BackgroundCommandsButton />
-          <ThreadMenuTrigger />
+          <If when={activeSession()}>
+            <ThreadMenuTrigger />
+          </If>
         </View>
       </If>
 
