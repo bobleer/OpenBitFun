@@ -1,3 +1,4 @@
+use openbitfun_agent_runtime::permission::PERMISSION_REPLIES_AVAILABLE_CONTEXT_KEY;
 use openbitfun_agent_runtime::user_questions::USER_INPUT_AVAILABLE_CONTEXT_KEY;
 use serde_json::{Map, Value};
 
@@ -34,6 +35,10 @@ pub(crate) fn metadata_for_job(
 ) -> Map<String, Value> {
     let mut metadata = approval_metadata(cli_policy(policy));
     metadata.insert(
+        PERMISSION_REPLIES_AVAILABLE_CONTEXT_KEY.to_string(),
+        Value::Bool(policy == DispatchApprovalPolicy::Remote),
+    );
+    metadata.insert(
         USER_INPUT_AVAILABLE_CONTEXT_KEY.to_string(),
         Value::Bool(user_questions),
     );
@@ -57,7 +62,7 @@ mod tests {
             Some(&Value::Bool(true))
         );
 
-        let reject = metadata(DispatchApprovalPolicy::RejectAndReport);
+        let mut reject = metadata(DispatchApprovalPolicy::RejectAndReport);
         assert_eq!(
             reject.get(USER_INPUT_AVAILABLE_CONTEXT_KEY),
             Some(&Value::Bool(false))
@@ -67,10 +72,11 @@ mod tests {
             Some(&Value::Bool(false))
         );
         assert_eq!(
-            reject,
-            approval_metadata(CliApprovalPolicy::Reject),
-            "dispatch must not invent a second approval mechanism"
+            reject.remove(PERMISSION_REPLIES_AVAILABLE_CONTEXT_KEY),
+            Some(Value::Bool(false))
         );
+
+        assert_eq!(reject, approval_metadata(CliApprovalPolicy::Reject));
 
         let remote = metadata(DispatchApprovalPolicy::Remote);
         assert_eq!(
@@ -95,6 +101,10 @@ mod tests {
             assert_eq!(
                 opted_in.get(USER_INPUT_AVAILABLE_CONTEXT_KEY),
                 Some(&Value::Bool(true))
+            );
+            assert_eq!(
+                opted_in.get(PERMISSION_REPLIES_AVAILABLE_CONTEXT_KEY),
+                Some(&Value::Bool(policy == DispatchApprovalPolicy::Remote))
             );
             // The approval half is unchanged by the opt-in.
             let mut without_gate = opted_in.clone();
