@@ -6627,17 +6627,15 @@ function ModelSection() {
                               iconColor={selected() ? palette().textSecondary : palette().textMuted}
                               title={item().label}
                               titleWeight={selected() ? "500" : "400"}
-                              subtitle={item().description}
-                              trailing={
+                              subtitle={item().description?.toLowerCase() === item().label.toLowerCase() ? undefined : item().description}
+                              // The endpoint's own list is the normal case and carries no badge; only
+                              // an entry already added, or one known from the catalog alone, says so.
+                              trailing={configured() || item().source === "catalog" ? (
                                 <Badge
-                                  label={
-                                    configured() ? tr("settings.models.alreadyAdded") : item().source === "remote"
-                                      ? tr("common.remote")
-                                      : tr("settings.models.catalog")
-                                  }
-                                  tone={item().source === "remote" ? "accent" : "neutral"}
+                                  label={configured() ? tr("settings.models.alreadyAdded") : tr("settings.models.catalog")}
+                                  tone="neutral"
                                 />
-                              }
+                              ) : undefined}
                             />
                           </View>
                         );
