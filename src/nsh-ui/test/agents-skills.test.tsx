@@ -1553,6 +1553,7 @@ test("Agents and Skills switch to the compact layout at phone width and keep the
   await app.press("skills-install-folder-toggle");
   await app.waitFor("skill-folder-path-input");
   await app.press("skill-folder-close");
+  await app.waitUntil(() => !app.shows("skill-folder-path-input"));
 });
 
 test("Agents and Skills follow the host's capability flags instead of their own source rules", async () => {

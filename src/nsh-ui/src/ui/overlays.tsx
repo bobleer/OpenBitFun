@@ -339,11 +339,13 @@ export function ModalBody(props: ModalBodyProps) {
 
 export interface ModalFooterProps {
   children?: JSX.Element;
+  onHeightChange?: (height: number) => void;
 }
 
 export function ModalFooter(props: ModalFooterProps) {
   return (
     <View
+      onLayout={event => props.onHeightChange?.(event.bounds.size.height)}
       style={{
         flexDirection: "row",
         flexWrap: "wrap",
@@ -393,7 +395,11 @@ export interface ModalDialogProps {
   children?: JSX.Element;
 }
 
-function ModalCard(props: ModalDialogProps & { onEscapeKey: () => void; escapeArmed: () => boolean }) {
+function ModalCard(props: ModalDialogProps & {
+  onEscapeKey: () => void;
+  escapeArmed: () => boolean;
+  onFooterHeight: (height: number) => void;
+}) {
   // Centered modal on desktop; bottom sheet with grab handle on phone (<720).
   const isSheet = compactLayout();
   const motion = isSheet ? drawerEnterMotion("bottom") : modalEnterMotion();
@@ -471,13 +477,14 @@ function ModalCard(props: ModalDialogProps & { onEscapeKey: () => void; escapeAr
         </Text>
       </If>
       <If when={Boolean(props.footer)}>
-        <ModalFooter>{props.footer}</ModalFooter>
+        <ModalFooter onHeightChange={props.onFooterHeight}>{props.footer}</ModalFooter>
       </If>
     </View>
   );
 }
 
 export function ModalDialog(props: ModalDialogProps) {
+  const footerHeight = signal(0);
   // Once someone typed into the dialog, a click on the backdrop no longer closes it,
   // and Escape asks to be pressed a second time before it throws the input away.
   const edited = signal(false);
@@ -585,9 +592,11 @@ export function ModalDialog(props: ModalDialogProps) {
             backdropFilter: dialog.backdropBlur,
           }}
         />
-        <ToastHost inOverlay />
+        {/* Bottom sheets reserve their measured footer so notices cannot cover actions. */}
+        <ToastHost inOverlay bottomOffset={compactLayout() && props.footer
+          ? Math.max(0, footerHeight() - safeArea().bottom) : 0} />
         <ModalFormContext.Provider value={form}>
-          <ModalCard {...props} onEscapeKey={escapeKey} escapeArmed={escapeArmed} />
+          <ModalCard {...props} onEscapeKey={escapeKey} escapeArmed={escapeArmed} onFooterHeight={footerHeight.set} />
         </ModalFormContext.Provider>
       </Dialog>
     </If>

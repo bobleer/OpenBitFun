@@ -118,6 +118,20 @@ test("a notification from a dialog stays actionable over the backdrop and preser
   expect(app.layout("id:modal-content")).toEqual(before);
 });
 
+test("phone notifications stay above the modal footer and leave its buttons clickable", async () => {
+  const app = await open("./fixtures/toastFixture.tsx", { ...PHONE, clock: {} });
+  await app.press("push-success");
+  await app.press("open-modal");
+  await app.waitFor("close-modal");
+  const footer = app.layout("id:modal-footer")!;
+  const toast = app.layout("label:Saved settings")!;
+  expect(toast.y + toast.height).toBeLessThanOrEqual(footer.y);
+  await app.press("close-modal");
+  await app.waitUntil(() => !app.shows("id:modal-content"));
+  // Closing the dialog leaves the active notification with the window host.
+  expect(app.shows("text:Saved settings")).toBe(true);
+});
+
 test("bottom-left Settings button highlights without a border and toggles Settings closed on second press", async () => {
   const host = fleetObpHost(createBackend(), {
     fleet: { protocol: 1, cursorState: {}, deviceId: "dev-a" },
