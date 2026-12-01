@@ -1492,12 +1492,11 @@ async function fetchEarlierTurnsPage(
 
   const reqSeq = ++earlierLoadSeq;
   const loadSeqSnapshot = options?.expectedLoadSeq ?? turnsLoadSeq;
+  const current = () => reqSeq === earlierLoadSeq && turnsLoadSeq === loadSeqSnapshot && activeSessionKey() === key;
   earlierLoadInFlight = true;
   try {
     const view = await getSessionTranscriptView(sessionId, workspaceId, pageSize, undefined, earliest);
-    if (reqSeq !== earlierLoadSeq || turnsLoadSeq !== loadSeqSnapshot || activeSessionKey() !== key) {
-      return;
-    }
+    if (!current()) return;
     noteTranscriptSource(view.turns, { sessionId, workspaceId, deviceId: activeSessionDevice() });
     if (view.mode !== "before") return;
     const older = Array.isArray(view.turns) ? view.turns : [];
@@ -1520,9 +1519,9 @@ async function fetchEarlierTurnsPage(
       scheduleTranscriptBackfill(sessionId, key, loadSeqSnapshot);
     }
   } catch (error) {
-    if (!options?.isAutoBackfill) throw error;
+    if (current() && !options?.isAutoBackfill) throw error;
   } finally {
-    earlierLoadInFlight = false;
+    if (reqSeq === earlierLoadSeq) earlierLoadInFlight = false;
   }
 }
 
@@ -1577,13 +1576,12 @@ export async function loadTurns(
           view = await getSessionTranscriptView(sessionId, workspaceId, fallbackLimit);
         }
       } catch (error) {
+        if (seq !== turnsLoadSeq || activeSessionKey() !== key) return;
         if (isMissingCommand(error, "get_session_transcript_view")) {
-          if (seq === turnsLoadSeq && activeSessionKey() === key) {
-            transcriptCursor = null;
-            transcriptHasEarlier.set(false);
-            transcriptNotice.set(tr("sessions.transcriptHostOutdated"));
-            sessionTurns.set([]);
-          }
+          transcriptCursor = null;
+          transcriptHasEarlier.set(false);
+          transcriptNotice.set(tr("sessions.transcriptHostOutdated"));
+          sessionTurns.set([]);
           loaded = [];
           return;
         }
