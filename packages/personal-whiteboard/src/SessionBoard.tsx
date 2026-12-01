@@ -1,0 +1,333 @@
+// Excalidraw document hosted directly by the main conversation's inspector.
+import { createRoot } from "react-dom/client";
+import { useEffect, useState } from "react";
+import {
+  CaptureUpdateAction,
+  Excalidraw,
+  MainMenu,
+  convertToExcalidrawElements,
+  exportToBlob,
+  exportToSvg,
+  getSceneVersion,
+  restoreElements,
+  useHandleLibrary,
+  useI18n,
+  viewportCoordsToSceneCoords,
+} from "@excalidraw/excalidraw";
+import "@excalidraw/excalidraw/index.css";
+import "./SessionBoard.css";
+import type { ExcalidrawImperativeAPI, BinaryFiles } from "@excalidraw/excalidraw/types";
+import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
+import { clearSpot, mermaidElements, NEW_NOTE_SIZE } from "./boardCompose";
+import { applySceneProposal, type SceneProposal } from "./sessionProposal";
+import { selectionImageScale } from "./boardImageScale";
+import { sessionLibrary } from "./sessionLibrary";
+
+type Scene = {
+  type: "excalidraw";
+  version: number;
+  elements: readonly ExcalidrawElement[];
+  files: BinaryFiles;
+  openbitfunAppliedProposals?: string[];
+  openbitfunRevisions?: Record<string, number[]>;
+  appState?: { viewBackgroundColor?: string };
+};
+const channel = "session-whiteboard";
+const post = (type: string, fields: Record<string, unknown> = {}) =>
+  (window as Window & { nsh?: { postMessage(message: string): void } }).nsh?.postMessage(
+    JSON.stringify({ channel, type, ...fields }),
+  );
+const root = createRoot(document.getElementById("root")!);
+let editor: ExcalidrawImperativeAPI | undefined;
+let lastVersion: number | undefined, lastFiles: BinaryFiles | undefined, lastBackground: string | undefined;
+let initialized = false;
+const applied = new Set<string>();
+let applying = false;
+function snapshot(elements: readonly ExcalidrawElement[], files: BinaryFiles, background?: string): Scene {
+  const present = elements.filter((el) => !el.isDeleted);
+  const used = new Set<string>(
+    present.flatMap((el) => (el.type === "image" && el.fileId ? [el.fileId] : [])),
+  );
+  return {
+    type: "excalidraw",
+    version: 2,
+    elements: present,
+    ...(applied.size ? { openbitfunAppliedProposals: [...applied] } : {}),
+    files: Object.fromEntries(Object.entries(files).filter(([id]) => used.has(id))),
+    appState: { viewBackgroundColor: background },
+  };
+}
+const library = sessionLibrary(post);
+function Library({ api }: { api: ExcalidrawImperativeAPI }) {
+  const { t } = useI18n();
+  useHandleLibrary({ excalidrawAPI: api, adapter: library.adapter });
+  useEffect(() => library.bindActions(api, () => {
+    api.updateScene({ appState: { errorMessage: t("errors.importLibraryError") } });
+  }), [api, t]);
+  return null;
+}
+function SessionEditor({ scene, lang, libraryIO }: { scene: Scene | null; lang: string; libraryIO: boolean }) {
+  const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null);
+  return (
+    <Excalidraw
+      initialData={scene ? { ...scene, scrollToContent: true } : undefined}
+      langCode={lang === "en-US" ? "en" : lang}
+      aiEnabled={false}
+      theme="light"
+      autoFocus={false}
+      handleKeyboardGlobally={false}
+      detectScroll={false}
+      UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false, export: false } }}
+      excalidrawAPI={(api) => {
+        editor = api;
+        setApi(api);
+      }}
+      onLinkOpen={(_el, event) => event.preventDefault()}
+      onChange={(elements, state, files) => {
+        if (state.isLoading) return;
+        const version = getSceneVersion(elements);
+        if (lastVersion === undefined) post("mounted");
+        if (
+          lastVersion !== undefined &&
+          (version !== lastVersion || state.viewBackgroundColor !== lastBackground || files !== lastFiles)
+        ) {
+          post("change", {
+            scene: JSON.stringify(snapshot(elements, files, state.viewBackgroundColor), null, 2),
+          });
+        }
+        lastVersion = version;
+        lastFiles = files;
+        lastBackground = state.viewBackgroundColor;
+      }}
+    >
+      <MainMenu>
+        <MainMenu.DefaultItems.SaveAsImage />
+        <MainMenu.DefaultItems.SearchMenu />
+        <MainMenu.DefaultItems.Help />
+        <MainMenu.DefaultItems.ClearCanvas />
+        <MainMenu.Separator />
+        <MainMenu.DefaultItems.ChangeCanvasBackground />
+      </MainMenu>
+      {libraryIO && api && <Library api={api} />}
+    </Excalidraw>
+  );
+}
+async function attach(scope: "selection" | "board") {
+  if (!editor) return;
+  const state = editor.getAppState(),
+    all = editor.getSceneElements(),
+    selected = state.selectedElementIds;
+  const chosen =
+    scope === "board"
+      ? all
+      : all.filter(
+          (el) => selected[el.id] || (el.type === "text" && el.containerId && selected[el.containerId]),
+        );
+  const isolated = scope === "selection" ? restoreElements(chosen, null, { repairBindings: true }) : chosen;
+  const scene = snapshot(isolated, editor.getFiles(), state.viewBackgroundColor);
+  delete scene.openbitfunAppliedProposals;
+  if (scope === "selection")
+    scene.openbitfunRevisions = Object.fromEntries(
+      chosen.map((el) => [el.id, [el.version, el.versionNonce]]),
+    );
+  if (!chosen.length) {
+    if (scope === "selection") post("empty");
+    else post("attachment", { scope, png: "", scene: JSON.stringify(scene, null, 2) });
+    return;
+  }
+  const blob = await exportToBlob({
+    elements: scene.elements,
+    files: scene.files,
+    appState: { ...state, exportWithDarkMode: false, exportBackground: true },
+    mimeType: "image/png",
+    getDimensions(w: number, h: number) {
+      const scale = selectionImageScale(w, h);
+      return { width: Math.max(1, Math.ceil(w * scale)), height: Math.max(1, Math.ceil(h * scale)), scale };
+    },
+  });
+  const reader = new FileReader();
+  reader.onload = () =>
+    post("attachment", { scope, png: reader.result, scene: JSON.stringify(scene, null, 2) });
+  reader.onerror = () => post("error");
+  reader.readAsDataURL(blob);
+}
+type NoteStyle = { paper: string; border: string };
+let noteStyle: NoteStyle | undefined;
+function addNote() {
+  if (previewDialog || !editor || !noteStyle || editor.getAppState().viewModeEnabled) return;
+  const state = editor.getAppState();
+  const center = viewportCoordsToSceneCoords(
+    { clientX: state.offsetLeft + state.width / 2, clientY: state.offsetTop + state.height / 2 },
+    state,
+  );
+  const existing = editor.getSceneElements();
+  const rect = clearSpot(
+    { ...NEW_NOTE_SIZE, x: center.x - NEW_NOTE_SIZE.width / 2, y: center.y - NEW_NOTE_SIZE.height / 2 },
+    existing,
+  );
+  const [note] = convertToExcalidrawElements([
+    {
+      type: "rectangle",
+      ...rect,
+      roughness: 0,
+      fillStyle: "solid",
+      backgroundColor: noteStyle.paper,
+      customData: { stickyNote: true },
+      strokeColor: noteStyle.border,
+      strokeWidth: 1,
+    },
+  ]);
+  editor.setActiveTool({ type: "selection" });
+  editor.updateScene({
+    elements: [...existing, note],
+    appState: { selectedElementIds: { [note.id]: true } },
+    captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+  });
+  editor.scrollToContent(note);
+  document.querySelector<HTMLElement>(".excalidraw")?.focus();
+}
+window.addEventListener("keydown", (event) => {
+  if (
+    event.key.toLowerCase() !== "n" ||
+    event.isComposing ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    event.altKey ||
+    !noteStyle
+  )
+    return;
+  if (
+    event.target instanceof HTMLElement &&
+    event.target.closest("input, textarea, [contenteditable=true], [role=dialog]")
+  )
+    return;
+  event.preventDefault();
+  addNote();
+});
+async function insert(source: string) {
+  if (!editor) return;
+  const parsed = await mermaidElements(source, { x: 0, y: 0 });
+  const existing = editor.getSceneElements();
+  const x = existing.length
+    ? existing.reduce((right, el) => Math.max(right, el.x + el.width), -Infinity) + 80
+    : 0;
+  const objects = parsed.map((el) => ({ ...el, x: el.x + x, y: el.y + (existing[0]?.y ?? 0) }));
+  if (!objects.length) throw new Error("Unsupported Mermaid diagram");
+  editor.updateScene({ elements: [...existing, ...objects], captureUpdate: CaptureUpdateAction.IMMEDIATELY });
+  editor.scrollToContent(objects, { fitToContent: true });
+}
+let previewDialog: HTMLDialogElement | null = null;
+
+async function showPreview(id: string, elements: readonly ExcalidrawElement[], files: BinaryFiles, label: string) {
+  const background = editor!.getAppState().viewBackgroundColor;
+  const dialog = document.createElement("dialog");
+  dialog.className = "board-proposal-preview";
+  dialog.setAttribute("aria-label", label);
+  dialog.style.backgroundColor = background;
+  let url: string | undefined;
+  if (elements.length) {
+    const svg = await exportToSvg({ elements, files,
+      appState: { viewBackgroundColor: background, exportWithDarkMode: false, exportBackground: true } });
+    url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)], { type: "image/svg+xml" }));
+    const image = new Image();
+    image.alt = label;
+    image.src = url;
+    try { await image.decode(); } catch (e) { URL.revokeObjectURL(url); throw e; }
+    dialog.append(image);
+    // Fit the whole diagram initially; click to inspect labels at drawing scale.
+    image.onclick = () => dialog.classList.toggle("drawing-scale");
+  }
+  previewDialog?.close();
+  dialog.onclose = () => {
+    if (url) URL.revokeObjectURL(url);
+    dialog.remove();
+    if (previewDialog === dialog) {
+      previewDialog = null;
+      post("previewClosed", { id });
+    }
+  };
+  document.body.append(dialog);
+  dialog.showModal();
+  previewDialog = dialog;
+  post("previewed", { id });
+}
+
+async function runReview(review: SceneProposal, preview: boolean, label: string) {
+  if (!editor || editor.getAppState().viewModeEnabled || applying) throw new Error("Unavailable");
+  if (applied.has(review.id)) throw new Error("stale");
+  applying = true;
+  try {
+    const source = review.proposal.boardCreates?.mermaid;
+    const diagram = source ? await mermaidElements(source, { x: 0, y: 0 }) : [];
+    const elements = applySceneProposal(editor.getSceneElements(), review, diagram);
+    const additions = review.proposal.scenePatch?.files ?? {};
+    const files = Object.values(additions);
+    for (const file of files) {
+      const old = editor.getFiles()[file.id];
+      if (old && old.dataURL !== file.dataURL) throw new Error("stale");
+    }
+    if (preview) {
+      await showPreview(review.id, elements, { ...editor.getFiles(), ...additions }, label);
+      return;
+    }
+    applied.add(review.id);
+    try {
+      if (files.length) editor.addFiles(files);
+      editor.updateScene({ elements, captureUpdate: CaptureUpdateAction.IMMEDIATELY });
+    } catch (error) {
+      applied.delete(review.id);
+      throw error;
+    }
+    previewDialog?.close();
+    // Even a no-op label edit must persist the receipt alongside the scene.
+    post("applied", {
+      id: review.id,
+      scene: JSON.stringify(
+        snapshot(editor.getSceneElements(), editor.getFiles(), editor.getAppState().viewBackgroundColor),
+        null,
+        2,
+      ),
+    });
+  } finally {
+    applying = false;
+  }
+}
+window.addEventListener("message", (event) => {
+  if ((window.parent !== window && event.source !== window.parent) || typeof event.data !== "string") return;
+  let message;
+  try {
+    message = JSON.parse(event.data);
+  } catch {
+    return;
+  }
+  if (message?.channel !== channel) return;
+  if (message.type === "appearance" || (message.type === "init" && !initialized)) {
+    document.documentElement.dataset.whiteboardChrome = message.dark ? "dark" : "light";
+    if (message.noteStyle) noteStyle = message.noteStyle;
+  }
+  if (message.type === "init" && !initialized) {
+    initialized = true;
+    const scene: Scene | null = message.scene ? JSON.parse(message.scene) : null;
+    for (const id of scene?.openbitfunAppliedProposals ?? []) applied.add(id);
+    root.render(<SessionEditor scene={scene} lang={message.lang} libraryIO={!!message.libraryIO} />);
+  }
+  if (message.type === "libraryResult") library.receive(message);
+  if (message.type === "closePreview") previewDialog?.close();
+  if ((message.type === "applyProposal" || message.type === "previewProposal") && message.review) {
+    void runReview(message.review, message.type === "previewProposal", message.label ?? "").catch((e) =>
+      post(e.message === "stale" ? "stale" : "error", { id: message.review.id }),
+    );
+  }
+  if (message.type === "note") addNote();
+  if (message.type === "attach" && (message.scope === "selection" || message.scope === "board"))
+    void attach(message.scope).catch(() => post("error"));
+  if (message.type === "mermaid" && typeof message.source === "string") {
+    previewDialog?.close();
+    void insert(message.source).then(
+      () => post("inserted", { id: message.id }),
+      () => post("error", { id: message.id }),
+    );
+  }
+});
+post("ready");

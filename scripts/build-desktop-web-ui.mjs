@@ -26,7 +26,7 @@ import { fileURLToPath } from 'node:url';
 import { webRuntimeEnv } from './nsh-motion-runtime.mjs';
 import { NSH_VERSION } from './ci/install-nsh.mjs';
 import { MANIFEST_FILE, readUiBundleManifest, writeUiBundleManifest } from './write-ui-bundle-manifest.mjs';
-import { prepareFigureMapAssets, prepareFigureRendererAsset, preparePdfRendererAsset } from './sync-nsh-vendor-assets.mjs';
+import { prepareFigureMapAssets, prepareFigureRendererAsset, preparePdfRendererAsset, prepareWhiteboardRendererAsset } from './sync-nsh-vendor-assets.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_OUT_DIR = path.join(ROOT, 'target', 'desktop-nsh', 'web');
@@ -197,6 +197,7 @@ export function swapBundleDirectory(stagedBundleDir, targetOutDir) {
 
 function prepareDesktopRendererAssets(rootDir) {
   if (rootDir === ROOT) {
+    prepareWhiteboardRendererAsset();
     preparePdfRendererAsset();
     prepareFigureRendererAsset();
     prepareFigureMapAssets();

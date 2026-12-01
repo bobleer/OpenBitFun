@@ -55,7 +55,7 @@ import { baseSource, platformSource } from "./nsh-motion-runtime.mjs";
 import { buildWithCargoInventory } from "./cargo-build-inventory.mjs";
 import { runGcBestEffort } from "./cargo-target-gc.mjs";
 import { ensureFlashgrepBinary, flashgrepBinaryName } from "./prepare-flashgrep-resource.mjs";
-import { syncVendorAssets } from "./sync-nsh-vendor-assets.mjs";
+import { prepareWhiteboardRendererAsset, syncVendorAssets } from "./sync-nsh-vendor-assets.mjs";
 import { extractProductConfigArg } from "./product-customization/cli.mjs";
 import {
   desktopPackageIdentity,
@@ -361,6 +361,7 @@ export function stampDevAppIdentity(appDir, rootDir = root, platform = process.p
 export function buildNativeUi({ nshOut, target, release = false, force = false, env = process.env }) {
   const nshEnv = resolveNshEnvironment(env);
   const nshVersion = readNshVersion(nshEnv);
+  prepareWhiteboardRendererAsset();
   const { fingerprint, apple } = computeNativeUiFingerprint({ rootDir: root, target, release, nshVersion });
   const plan = planNativeUiBuild({ nshOut, fingerprint, apple, force });
   if (!plan.shouldBuild) {
@@ -381,6 +382,7 @@ export function buildNativeUi({ nshOut, target, release = false, force = false, 
 export async function buildNativeUiAsync({ nshOut, target, release = false, force = false, env = process.env }) {
   const nshEnv = resolveNshEnvironment(env);
   const nshVersion = readNshVersion(nshEnv);
+  prepareWhiteboardRendererAsset();
   const { fingerprint, apple } = computeNativeUiFingerprint({ rootDir: root, target, release, nshVersion });
   const plan = planNativeUiBuild({ nshOut, fingerprint, apple, force });
   if (!plan.shouldBuild) {

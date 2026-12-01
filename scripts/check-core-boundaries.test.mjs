@@ -4323,6 +4323,7 @@ test('Services Core accepts only the reviewed feature-owned Tokio runtime graph'
       'session-recovery': ['local-storage', 'workspace-persistence', 'dep:anyhow'],
       permission: ['dep:tokio', 'tokio/rt'],
       'session-search': ['dep:tokio', 'tokio/rt'],
+      'offline-renderer': ['process-runtime', 'dep:anyhow', 'dep:tempfile', 'dep:uuid'],
       'process-runtime': [
         'dep:tokio',
         'tokio/io-util',

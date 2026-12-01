@@ -37,6 +37,7 @@ const PROMPT_SUGGESTION_CONFIG_PATH: &str = "app.ai_experience.enable_prompt_sug
 
 /// Turn-constant request state captured when the turn completes.
 pub(super) struct PromptSuggestionRequest {
+    pub(super) current_turn_hint: Option<&'static str>,
     pub session_id: String,
     pub turn_id: String,
     pub messages: Vec<Message>,
@@ -91,6 +92,7 @@ pub(super) async fn build_prompt_suggestion_messages(
         request.attach_images,
         request.model_request_context.retain_latest_user_image,
         &reminders,
+        request.current_turn_hint,
     )
     .await?;
     ai_messages.push(AIMessage::user(prompt_suggestion_instruction().to_string()));
@@ -611,6 +613,7 @@ mod tests {
 
     fn test_suggestion_request(ai_client: Arc<AIClient>) -> PromptSuggestionRequest {
         PromptSuggestionRequest {
+            current_turn_hint: None,
             session_id: "session-1".into(),
             turn_id: "turn-1".into(),
             messages: vec![
@@ -802,6 +805,7 @@ mod tests {
         .expect("round messages");
 
         let request = PromptSuggestionRequest {
+            current_turn_hint: None,
             session_id: "session-1".to_string(),
             turn_id: "turn-1".to_string(),
             messages,

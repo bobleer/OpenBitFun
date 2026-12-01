@@ -9,6 +9,7 @@ import katexScript from "../assets/vendor/katex-0.16.11/katex.min.js?url";
 import katexStyle from "../assets/vendor/katex-0.16.11/katex.css?url";
 import echartsScript from "../assets/vendor/echarts-6.0.0/echarts.min.js?url";
 
+import whiteboardScript from "../assets/vendor/session-whiteboard.js?url";
 import pdfScript from "../assets/vendor/pdf-reader.js?url";
 import figureScript from "../assets/vendor/figure-renderer.js?url";
 import figureImageLoader from "../assets/vendor/figure-image-loader.js?url";
@@ -23,7 +24,7 @@ import regexShowcase from "../assets/vendor/space-showcases/regex-playground.web
 import { poolStrategyArtwork } from "../../../nsh-ui/src/poolStrategyArtwork";
 
 setRendererAssets({
-  mermaidScript, katexScript, katexStyle, echartsScript, pdfScript, figureScript, figureImageLoader,
+  mermaidScript, katexScript, katexStyle, echartsScript, whiteboardScript, pdfScript, figureScript, figureImageLoader,
   figureAtlas: { stylesheet: atlasStyle, notices: atlasNotices },
   spaceShowcases: { "builtin-coding-selfie": codingShowcase, "builtin-daily-divination": divinationShowcase,
     "builtin-gomoku": gomokuShowcase, "builtin-ppt-live": pptShowcase, "builtin-regex-playground": regexShowcase },

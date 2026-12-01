@@ -385,6 +385,26 @@ async fn workspace_blank_session_reuses_one_concurrent_create_and_respects_exclu
         a.session_id
     );
 
+    // The drawing can be the user's only work in a conversation, including
+    // after reopening the app and before submitting a single message.
+    let boards = dir.path().join(".openbitfun/whiteboards");
+    std::fs::create_dir_all(&boards).unwrap();
+    let drawing = boards.join(format!("{}.excalidraw", a.session_id));
+    std::fs::write(
+        &drawing,
+        r#"{"type":"excalidraw","elements":[{"id":"note"}]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        open(preferred.clone()).await.unwrap().session_id,
+        other.session_id
+    );
+    std::fs::remove_file(drawing).unwrap();
+    assert_eq!(
+        open(preferred.clone()).await.unwrap().session_id,
+        a.session_id
+    );
+
     let storage = coordinator
         .session_storage_for_reference(Some(&workspace.id), "", None, None)
         .await

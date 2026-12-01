@@ -415,6 +415,7 @@ tools-creation = [
     "openbitfun-tool-packs/creation",
 ]
 tools-agent-control = [
+    "openbitfun-services-core/offline-renderer",
     "openbitfun-tool-packs/agent-control",
     "scheduled-jobs",
     "dep:openbitfun-native-ui",

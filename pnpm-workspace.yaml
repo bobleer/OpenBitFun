@@ -1,5 +1,6 @@
 packages:
   - "packages/flow-chat-presentation"
+  - "packages/personal-whiteboard"
   - "sdk/typescript"
   - "design-system"
   - "design-system/packages/*"
@@ -9,4 +10,5 @@ packages:
   - "website"
 
 patchedDependencies:
+  "@excalidraw/excalidraw@0.18.1": patches/@excalidraw__excalidraw@0.18.1.patch
   "@xterm/xterm@6.1.0-beta.141": patches/@xterm__xterm@6.1.0-beta.141.patch

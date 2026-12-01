@@ -58,6 +58,11 @@ impl Agent for PaperWritingAgent {
             "update_goal",
         ]
         .into_iter()
+        .chain(
+            openbitfun_tool_packs::WHITEBOARD_SCENE_TOOLS
+                .iter()
+                .copied(),
+        )
         .map(String::from)
         .collect()
     }

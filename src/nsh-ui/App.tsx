@@ -55,6 +55,8 @@ import {
   windowPlatform,
   windowShellId,
 } from "./src/bridge";
+import { SessionWhiteboard } from "./src/ui/SessionWhiteboard";
+import { bindWhiteboardInspector } from "./src/sessionWhiteboard";
 import { CaptionActionStrip, SceneAtWindowTop, SceneCaptionInset } from "./src/ui/titleBar";
 import { installSystemBack } from "./src/navigationHistory";
 import { subscribeAgentEvents } from "./src/agentEvents";
@@ -306,6 +308,7 @@ import { PhoneTabBar, type PhoneTab } from "./src/ui/fleet";
 import { FilesScene } from "./src/scenes/FilesScene";
 import { GitScene } from "./src/scenes/GitScene";
 import { TerminalScene } from "./src/scenes/TerminalScene";
+import { WhiteboardRenderer } from "./src/ui/WhiteboardRenderer";
 import { BrowserPageLayer, BrowserScene } from "./src/scenes/BrowserScene";
 import {
   canOpenSettingsSearchTarget,
@@ -368,12 +371,13 @@ const PRIMARY_NAV_SCENES: ReadonlyArray<SceneId> = ["home", "sessions", "assista
 const STUDIO_ONLY_SCENES: ReadonlyArray<SceneId> = ["agents", "skills", "routines", "spaces"];
 const WORKBENCH_NAV_SCENES: ReadonlyArray<SceneId> = ["files", "git", "terminal", "browser"];
 
-/** The inspector's text tabs (visual spec §4.10): Changes, Files, Terminal, Browser (wave 22). */
-const AUX_TABS: ReadonlyArray<{ id: AuxPaneTab; labelKey: MessageKey; scene: SceneId }> = [
+/** The conversation inspector shares its tabs with the session toolbar. */
+const AUX_TABS: ReadonlyArray<{ id: AuxPaneTab; labelKey: MessageKey; scene?: SceneId }> = [
   { id: "git", labelKey: "tools.changes", scene: "git" },
   { id: "files", labelKey: "tools.files", scene: "files" },
   { id: "terminal", labelKey: "tools.terminal", scene: "terminal" },
   { id: "browser", labelKey: "tools.browser", scene: "browser" },
+  { id: "whiteboard", labelKey: "tools.whiteboard" },
 ];
 
 interface SearchCommandDef {
@@ -706,6 +710,7 @@ function sceneElementForGroup(group: string) {
 
 function auxElementForTab(tab: string) {
   switch (tab) {
+    case "whiteboard": return <SessionWhiteboard />;
     case "git":
       return <GitScene compact />;
     case "terminal":
@@ -1763,6 +1768,7 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
   });
   const expand = () => {
     const tab = AUX_TABS.find(item => item.id === auxPaneTab());
+    if (tab?.id === "whiteboard") { setAuxPaneMaximized(); return; }
     toggleAuxPane();
     navigateScene(tab?.scene ?? "files");
   };
@@ -2966,6 +2972,7 @@ function WebUiUpdateNotice() {
   );
 }
 function StudioApp() {
+  bindWhiteboardInspector();
   effect(() => {
     const family = fontSans();
     untracked(() => syncGlobalNativeTheme(family));
@@ -3320,6 +3327,7 @@ function StudioApp() {
       </If>
       {/* Embedded browser pages sit at shell root above both the canvas and AuxPaneSheet,
           so native WebViews stay visible in docked, full-width, and sheet inspectors alike. */}
+      <If when={!controllerPort()}><WhiteboardRenderer /></If>
       <BrowserPageLayer
         overlayOccluded={Boolean((overlayNav() && drawerOpen()) || (compactShell() && drawerOpen() && superAgentUi()))}
       />

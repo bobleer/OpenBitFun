@@ -275,7 +275,7 @@ test("the native shell attaches to the backend and answers its shell requests", 
   await app.waitUntil(() => wire.invokes.some(call => call.command === "host_shell_attach"));
   const attach = wire.invokes.find(call => call.command === "host_shell_attach");
   const ops = (attach?.args.request as { ops?: string[] } | undefined)?.ops ?? [];
-  for (const op of ["app.quit", "notification.show", "window.hide", "clipboard.readImage", "loginItem.set"]) {
+  for (const op of ["app.quit", "notification.show", "window.hide", "clipboard.readImage", "loginItem.set", "whiteboard.renderScene.v1"]) {
     expect(ops).toContain(op);
   }
 
@@ -288,6 +288,18 @@ test("the native shell attaches to the backend and answers its shell requests", 
   await app.waitUntil(() => wire.invokes.some(call => call.command === "host_shell_respond"));
   const answered = wire.invokes.find(call => call.command === "host_shell_respond");
   expect(answered?.args.request).toEqual({ id: 41, ok: true, value: null });
+
+  // The test shell has no bundled drawing asset. Render failures are answered even with the sidebar closed.
+  await app.host.send(
+    "openbitfun.wireEvents",
+    wire.batch([{ event: "host://shell-request", payload: { id: 43, op: "whiteboard.renderScene.v1", args: {} } }]),
+  );
+  const renderReply = () => wire.invokes.find(call =>
+    call.command === "host_shell_respond" && (call.args.request as { id?: number })?.id === 43);
+  await app.waitUntil(() => Boolean(renderReply()));
+  expect(renderReply()?.args.request).toEqual({
+    id: 43, ok: false, error: "The native desktop whiteboard renderer is unavailable",
+  });
 
   // An operation the shell does not run is refused, not left waiting.
   await app.host.send(

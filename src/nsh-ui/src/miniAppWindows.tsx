@@ -600,6 +600,7 @@ function MiniAppWindowView(props: {
                 html={boot().html}
                 incognito
                 injectedJavaScriptBeforeContentLoaded={SPACE_FRAME_SHIM}
+                onDownload={session.appId === "builtin-mind-map" ? event => session.sendEvent("whiteboard:download", { state: event.state, filename: event.filename }) : undefined}
                 onMessage={event => void session.receive(event.data)}
                 onLoad={() => void session.pageLoaded()}
                 onError={event => {

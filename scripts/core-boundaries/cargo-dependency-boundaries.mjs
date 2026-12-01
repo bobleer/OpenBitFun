@@ -194,6 +194,7 @@ const SERVICES_CORE_TOKIO_FEATURES = new Map([
   ['session-recovery', ['fs', 'rt', 'sync', 'time']],
   ['permission', ['rt']],
   ['process-runtime', ['io-util', 'process', 'rt', 'time']],
+  ['offline-renderer', ['io-util', 'process', 'rt', 'time']],
   ['session-search', ['rt']],
   ['workspace-instructions', ['fs', 'io-util', 'rt']],
   ['workspace-reader', ['fs', 'rt']],

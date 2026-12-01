@@ -62,6 +62,11 @@ impl UltimateHarness {
                 "Skill",
             ]
             .into_iter()
+            .chain(
+                openbitfun_tool_packs::WHITEBOARD_SCENE_TOOLS
+                    .iter()
+                    .copied(),
+            )
             .map(str::to_string)
             .collect(),
             tool_exposure_overrides,

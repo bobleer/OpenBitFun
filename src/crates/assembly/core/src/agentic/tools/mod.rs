@@ -43,6 +43,8 @@ pub(crate) mod tool_adapter;
 pub(crate) mod tool_context_runtime;
 pub(crate) mod tool_result_storage;
 pub mod user_input_manager;
+#[cfg(feature = "tools-agent-control")]
+pub mod whiteboard_host;
 pub mod workspace_paths;
 pub use integer_parser::{parse_i64_value, parse_u64_value};
 pub use openbitfun_agent_tools::input_validator;

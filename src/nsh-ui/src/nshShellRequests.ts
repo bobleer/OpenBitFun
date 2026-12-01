@@ -21,6 +21,7 @@ import { mainWindow } from "./nshDesktopShell";
 import { BROWSER_SHELL_OPERATIONS, markBrowserActuatorInstalled } from "./browserStore";
 import { PET_SHELL_OPERATIONS } from "./desktopPresence"; // wave22-p3
 import { MINIAPP_WINDOW_SHELL_OPERATIONS } from "./miniAppWindows";
+import { renderWhiteboardScene } from "./ui/WhiteboardRenderer";
 import type { WindowShell } from "./windowShell";
 
 export interface ShellRequest {
@@ -149,6 +150,7 @@ const OPERATIONS: Record<string, Operation> = {
   },
   // embedded browser (wave 4): the backend's pages are this shell's web views.
   ...BROWSER_SHELL_OPERATIONS,
+  "whiteboard.renderScene.v1": renderWhiteboardScene,
   // desktop pet window (wave22-p3): `show/hide/resize_agent_companion_desktop_pet`.
   ...PET_SHELL_OPERATIONS,
   // standalone MiniApp native windows (`Window.open` in NSH).

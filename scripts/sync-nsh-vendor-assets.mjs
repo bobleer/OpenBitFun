@@ -15,6 +15,7 @@
 // `--check` writes nothing and fails when an app copy is missing or differs.
 
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { buildSync } from 'esbuild';
 import { compileString } from 'sass';
 import { createRequire } from 'node:module';
@@ -173,9 +174,16 @@ function sameFile(left, right) {
   return readFileSync(left).equals(readFileSync(right));
 }
 
-/** Brings every app copy in line with the source; returns the paths that differed. */
+export function prepareWhiteboardRendererAsset({ check = false } = {}) {
+  const whiteboard = spawnSync(process.execPath, [join(root, 'packages/personal-whiteboard/build.mjs'), '--session', ...(check ? ['--check'] : [])], { stdio: 'inherit', windowsHide: true });
+  if (whiteboard.status !== 0 && !(check && whiteboard.status === 3)) throw whiteboard.error ?? new Error('Whiteboard renderer build failed');
+  return whiteboard.status === 3 ? ['src/nsh-ui/assets/vendor/session-whiteboard.js'] : [];
+}
+
+/** Brings each app copy in line with the shared renderer assets. */
 export function syncVendorAssets({ check = false } = {}) {
   const stale = [
+    ...prepareWhiteboardRendererAsset({ check }),
     ...preparePdfRendererAsset({ check }), ...prepareFigureRendererAsset({ check }), ...prepareFigureMapAssets({ check }),
   ];
   const syncDirectory = (source, target) => {

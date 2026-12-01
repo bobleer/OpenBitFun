@@ -265,6 +265,33 @@ impl WorkspaceBinding {
     }
 }
 
+/// Match the existing board document names, including legacy session IDs.
+pub(crate) fn whiteboard_filename(id: &str) -> String {
+    let mut name = String::with_capacity(id.len() + ".excalidraw".len());
+    let stem = id
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if matches!(stem.as_str(), "con" | "prn" | "aux" | "nul")
+        || matches!(
+            stem.as_bytes(),
+            [b'c', b'o', b'm', b'1'..=b'9'] | [b'l', b'p', b't', b'1'..=b'9']
+        )
+    {
+        name.push('@');
+    }
+    for byte in id.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~'()".contains(&byte) {
+            name.push(char::from(byte));
+        } else {
+            name.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    name.push_str(".excalidraw");
+    name
+}
+
 #[cfg(test)]
 mod tests {
     use super::{WorkspaceBackend, WorkspaceBinding};

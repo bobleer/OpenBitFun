@@ -1069,7 +1069,7 @@ const MINIAPP_CAPABILITY_PACK: ProductCapabilityPack = ProductCapabilityPack::ne
     ProductCapabilityId::MiniApp,
     MINIAPP_SERVICES,
     MINIAPP_TOOL_GROUPS,
-    NO_PRODUCT_AGENTS,
+    &["PersonalWhiteboard"],
 );
 const PAGES_CAPABILITY_PACK: ProductCapabilityPack = ProductCapabilityPack::new(
     ProductCapabilityId::Pages,

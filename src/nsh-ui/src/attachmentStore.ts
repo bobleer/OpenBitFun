@@ -60,7 +60,23 @@ export interface ImageAttachment {
   dataUrl?: string;
 }
 
+type BoardTurnMetadata = (pane: 0 | 1, sessionKey: string, metadata?: Record<string, unknown>) =>
+  Promise<Record<string, unknown> | undefined>;
+
+/** The mounted app supplies its board binding to both composers. */
+export const boardTurnMetadata = signal<BoardTurnMetadata | null>(null);
+
+export interface WhiteboardContext {
+  reviewFormats?: string[];
+  sessionId: string;
+  workspaceId: string;
+  scope: "board" | "selection";
+  snapshotId: string;
+  digest: string;
+}
+
 export interface FileAttachment {
+  whiteboardContext?: WhiteboardContext;
   id: string;
   name: string;
   /** Full path on the workspace host (or relative path when root is unknown). */
@@ -207,9 +223,11 @@ export function composerMessage(
 ) {
   const body = composeMessageWithFileAttachments(text, files);
   const payload = messageWithSessionReferences(body, references);
-  if (invocation === undefined) return { message: payload, displayBody: body };
-  const displayBody = composeMessageWithFileAttachments(invocation, files);
-  return { message: { ...messageWithSessionReferences(displayBody, references), text: payload.text }, displayBody };
+  const displayBody = invocation === undefined ? body : composeMessageWithFileAttachments(invocation, files);
+  const message = invocation === undefined ? payload : { ...messageWithSessionReferences(displayBody, references), text: payload.text };
+  const whiteboardContext = files.find(file => file.whiteboardContext)?.whiteboardContext;
+  if (!whiteboardContext) return { message, displayBody };
+  return { displayBody, message: { ...message, userMessageMetadata: { ...message.userMessageMetadata, whiteboardContext } } };
 }
 
 function isRemoteWorkspaceObj(ws: unknown): boolean {

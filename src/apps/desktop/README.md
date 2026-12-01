@@ -205,6 +205,79 @@ Path-scoped rules load only after a matching file is read, and only when the
 Claude family is selected. Use `/reload instructions` after changing the files
 to rebuild startup context on the next message.
 
+## Conversation whiteboard
+
+In a workspace conversation, open the tools pane from the header and select
+**Whiteboard**, or choose **Whiteboard** from the composer's **+** menu. Draw, type or connect shapes while the conversation stays open.
+Choose **Sticky note** (or press **N** in the canvas), then double-click it to write.
+**Attach selection** and **Attach board** capture a snapshot for the next message.
+The main Agent uses the local Excalidraw+ tool conventions. Use
+`search_scene_content` to find labels and connectors, `edit_scene_content`
+to change them, and `create_mermaid_diagram` or `create_diagram` to draw.
+It can also create sticky notes, tables, charts and slide frames, transform
+elements, check layout and take PNG screenshots. Tool calls in one turn share
+a draft. Choose **Apply to whiteboard** to apply the draft in one undo step.
+Desktop renders drafts and screenshots in its built-in WebView, even with the
+whiteboard sidebar closed. A standalone headless Agent uses Chromium, Chrome or
+Edge on its own host. The attached board stays in the workspace.
+
+| Personal whiteboard action | Agent tools |
+| --- | --- |
+| Inspect the attached scene or selection | `list_scenes`, `get_scene`, `get_scene_content`, `search_scene_content` |
+| Change shapes, labels, connections and stacking order | `edit_scene_content`, `transform_elements` |
+| Draw or revise a diagram from stored source | `create_mermaid_diagram`, `create_diagram`, `get_diagram` |
+| Add notes, data or an embedded image | `create_sticky_notes`, `create_chart`, `create_table`, `add_image` |
+| Inspect placement and render a PNG | `check_scene_layout`, `take_screenshot` |
+| Build and maintain slide frames | `create_slide`, `compose_slide`, `compose_slides`, `list_slides`, `update_slide`, `duplicate_slide`, `delete_slide`, `set_slide_animations` |
+| Look up drawing conventions | `read_freeform_format`, `read_diagram_format`, `read_presentation_format` |
+
+The local tools follow the [public Excalidraw+ conventions](https://plus.excalidraw.com/docs/mcp/tools).
+The scene ID is scoped to the attached conversation. Image imports accept
+embedded data URLs. Slide notes and reveal steps are saved as frame metadata.
+The layout checker reports text overlaps and text or elements outside their
+containers and frames. Tool schemas describe the options available locally.
+
+If a captured object changed, attach a fresh snapshot and ask for a new proposal.
+The working scene and its review files live in the workspace under
+`.openbitfun/whiteboards/`. Each conversation has its own canvas.
+Use **Add to whiteboard** on a Mermaid reply to continue editing its diagram.
+
+## Personal whiteboard Space
+
+Open **Library → Spaces → Mind Map** to draw on an Excalidraw canvas. Press **N**
+to add a sticky note. Use **Whiteboard AI** to ask about selected objects, the
+visible area, or the whole board. On an empty board, choose the whole board and
+describe a mind map to create. Preview a proposal, check the notes, connections
+or editable diagram you want, then confirm. Ask it to rename a label, change
+a module's shape or colors, or reconnect an existing arrow. Select its endpoints
+as well, or choose the whole board. Undo and redo work on applied edits.
+
+Each board has its own hidden OpenBitFun Agent session. It uses the host's
+primary model and a system prompt dedicated to personal whiteboards. The Agent
+can call three tools across multiple model rounds:
+
+- `Read` inspects the immutable snapshot supplied for the current request.
+- `Grep` finds matching labels, object IDs, or arrow endpoints in that snapshot.
+- `ProposeWhiteboardChanges` prepares edits or additions for preview. Select the
+  changes to apply, then confirm them on the canvas.
+
+A host Agent can also use `MiniAppBrowser` to observe an open board and submit an
+`edit_board` proposal through `act_bridge`. It uses the same confirmation flow.
+
+Enter `/compact` in the board's AI panel to summarize the model context while
+keeping the visible conversation. **Clear current conversation** asks for
+confirmation, then clears that board's messages and model context. The canvas
+and confirmed diagrams stay available. Applying a Mermaid diagram saves its
+original source in the producing session at `artifacts/whiteboard/<turn-id>.mmd`.
+The original source is available as a reference when the request includes the
+diagram's elements.
+
+The Space saves boards and private AI history on its host device. The export
+menu offers editable Excalidraw, PNG and SVG. Existing personal mind maps open
+as linked notes. To rebuild the offline SDK bundle after a source or dependency
+change, run `pnpm --filter @openbitfun/personal-whiteboard build` after the
+design system packages have been built.
+
 ## Independent MiniApps
 
 MiniApps use a customizable titlebar in independent windows, with native macOS

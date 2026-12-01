@@ -2767,7 +2767,11 @@ impl SessionManager {
         transient: bool,
     ) -> OpenBitFunResult<Session> {
         let mut config = config;
-        if config.tool_presentation_mode.is_some()
+        if openbitfun_agent_tools::framework::is_personal_whiteboard_session(created_by.as_deref())
+        {
+            // Board proposals use native function tools regardless of the global preference.
+            config.tool_presentation_mode = Some(ToolPresentationMode::Native);
+        } else if config.tool_presentation_mode.is_some()
             || kind != SessionKind::Standard
             || created_by.is_some()
             || transient

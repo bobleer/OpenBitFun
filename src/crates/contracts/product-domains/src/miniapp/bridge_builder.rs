@@ -320,7 +320,8 @@ pub fn build_bridge_script(
       createSession:  (opts) => _rpc('agent.ensureSession', {{ ...(opts || {{}}), sessionId: undefined }}),
       run:            (prompt, opts) => _runAgent(prompt, opts || {{}}),
       cancel:         (sessionId, turnId) => _rpc('agent.cancel', {{ sessionId, turnId }}),
-      turnText:       (sessionId, turnId) => _rpc('agent.turnText', {{ sessionId, turnId }}),
+      turnText:       (sessionId, turnId, includeCompaction) => _rpc('agent.turnText', {{ sessionId, turnId, includeCompaction }}),
+      whiteboardSession: (opts) => _rpc('agent.whiteboardSession', opts),
       cancelStaleRuns: () => _rpc('agent.cancelStaleRuns', {{}}),
       onEvent:        (fn) => app.on('agent:event', fn),
       offEvent:       (fn) => app.off('agent:event', fn),
@@ -663,7 +664,7 @@ pub fn build_csp_content(permissions: &MiniAppPermissions) -> String {
     };
 
     format!(
-        "default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https:; style-src 'self' 'unsafe-inline' https:; connect-src 'self' {}; img-src 'self' data: https:; font-src 'self' https:; object-src 'none'; base-uri 'self';",
+        "default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https:; style-src 'self' 'unsafe-inline' https:; connect-src 'self' {}; img-src 'self' data: blob: https:; font-src 'self' data: https:; object-src 'none'; base-uri 'self';",
         connect_src
     )
 }

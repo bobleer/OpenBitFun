@@ -149,6 +149,11 @@ pub(crate) async fn call(
             agent::miniapp_agent_cancel(state, crate::host::State::from(app.state()), decode(params)?).await?;
             Ok(Value::Null)
         }
+        "agent.whiteboardSession" => {
+            let coordinator = app.state::<Arc<openbitfun_core::agentic::coordination::ConversationCoordinator>>();
+            agent::whiteboard_session_action(&state, &coordinator, decode(params)?).await?;
+            Ok(Value::Null)
+        }
         "agent.turnText" => {
             encode(agent::miniapp_agent_turn_text(state, crate::host::State::from(app.state()), decode(params)?).await?)
         }

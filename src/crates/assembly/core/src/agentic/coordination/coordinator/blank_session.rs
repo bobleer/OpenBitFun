@@ -29,7 +29,33 @@ fn is_blank_candidate(row: &SessionMetadata, workspace_id: &str, agent_type: &st
         && is_default_title(row)
 }
 
+use crate::agentic::workspace::whiteboard_filename;
+
 impl ConversationCoordinator {
+    /// A saved drawing may be the only work in a session. Probe exact paths on
+    /// the workspace provider, without listing or reading the user's board history.
+    async fn first_session_without_board(
+        &self,
+        config: &SessionConfig,
+        root: &str,
+        candidates: impl Iterator<Item = AgentSessionCreateResult>,
+    ) -> anyhow::Result<Option<AgentSessionCreateResult>> {
+        let binding = self.session_manager.build_workspace_binding(config).await;
+        let services = Self::build_workspace_services(&binding)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("Workspace filesystem unavailable"))?;
+        for candidate in candidates {
+            let file = whiteboard_filename(&candidate.session_id);
+            let path = services
+                .fs
+                .join_path(root, &[".openbitfun", "whiteboards", &file]);
+            if services.fs.metadata(&path, false).await?.is_none() {
+                return Ok(Some(candidate));
+            }
+        }
+        Ok(None)
+    }
+
     /// Open a pristine ordinary session on its owning runtime. Hold the workspace
     /// lock until a newly created session is discoverable by the next click.
     pub async fn open_blank_workspace_session(
@@ -68,7 +94,7 @@ impl ConversationCoordinator {
             .map(String::as_str)
             .collect();
         let scheduler = self.dialog_scheduler();
-        let candidates = self
+        let mut candidates = self
             .session_manager
             .persistence_manager()
             .project_indexed_session_metadata(&storage, |row| {
@@ -97,13 +123,24 @@ impl ConversationCoordinator {
                 Some((row.last_active_at, result))
             })
             .await?;
-        if let Some((_, result)) = candidates.into_iter().max_by_key(|(updated, result)| {
-            (
-                preference.preferred_session_id.as_ref() == Some(&result.session_id),
-                *updated,
-            )
-        }) {
-            return Ok(result);
+        if !candidates.is_empty() {
+            candidates.sort_by_key(|(updated, result)| {
+                (
+                    preference.preferred_session_id.as_ref() == Some(&result.session_id),
+                    *updated,
+                )
+            });
+            let ordered = candidates.into_iter().rev().map(|(_, result)| result);
+            match self
+                .first_session_without_board(&config, path, ordered)
+                .await
+            {
+                Ok(Some(result)) => return Ok(result),
+                Ok(None) => {}
+                Err(error) => log::warn!(
+                    "Skipping blank session reuse: cannot inspect workspace whiteboards: {error}"
+                ),
+            }
         }
 
         let session = self.create_session(name, agent_type, config).await?;
@@ -123,5 +160,20 @@ impl ConversationCoordinator {
             );
         }
         Ok(session.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::whiteboard_filename;
+
+    #[test]
+    fn whiteboard_filenames_match_existing_client_documents() {
+        assert_eq!(whiteboard_filename("CON.test"), "@CON.test.excalidraw");
+        assert_eq!(whiteboard_filename("com10"), "com10.excalidraw");
+        assert_eq!(
+            whiteboard_filename("图/!(a)*%"),
+            "%E5%9B%BE%2F!(a)%2A%25.excalidraw"
+        );
     }
 }
