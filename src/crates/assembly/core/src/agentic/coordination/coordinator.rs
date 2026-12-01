@@ -676,6 +676,7 @@ fn copy_turn_control_context(
     }
     for key in [
         USER_INPUT_AVAILABLE_CONTEXT_KEY,
+        openbitfun_runtime_ports::CONTINUE_PARTIAL_TEXT_KEY,
         openbitfun_runtime_ports::NATIVE_TOOL_RECOVERY_KEY,
         openbitfun_agent_runtime::permission::PERMISSION_REPLIES_AVAILABLE_CONTEXT_KEY,
         AUTO_APPROVE_ASK_CONTEXT_KEY,

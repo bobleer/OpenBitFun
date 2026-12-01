@@ -89,3 +89,5 @@ pnpm --dir sdk/typescript smoke:parity "$work/rehearsal/target/debug/export-cons
 The crash fixtures reopen interrupted embedded sessions in a separate process, count external writes and approval requests, and check product Host access before and after settlement. The TypeScript smoke also checks a live writer conflict and transfers a completed Host session to the independent consumer for a second approved read.
 
 The parity test runs the same scripted model against independent Rust consumer and product Host processes. It cancels a pending approval, then exercises a separate turn where the ticket write succeeds and the tool result cannot be saved. It checks the SDK outcome, persisted turn, model requests, and external ticket count before and after reopening.
+
+The same parity test drops an SSE connection after the caller observes a text prefix. Both SDKs continue from that prefix and preserve it in the reopened transcript. Within one model round, a repeated tool-call ID yields one execution. Two distinct IDs with identical arguments yield two executions. The test checks provider-reported usage across both model requests.

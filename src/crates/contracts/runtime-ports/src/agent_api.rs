@@ -1,5 +1,8 @@
 use super::*;
 
+/// Preserve already delivered text in history before continuing a broken stream.
+pub const CONTINUE_PARTIAL_TEXT_KEY: &str = "continue_partial_text";
+
 /// Reserved turn metadata/context key used to carry a provider-neutral JSON
 /// output schema through persistence and interrupted-turn recovery.
 pub const OUTPUT_SCHEMA_CONTEXT_KEY: &str = "openbitfun_output_schema";

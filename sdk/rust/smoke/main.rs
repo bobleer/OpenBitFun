@@ -257,22 +257,37 @@ async fn main() -> Result<()> {
     };
     tokio::pin!(run);
     let request_ticket = &request["ticket"];
+    let mut visible = String::new();
+    let observe_text = |event: serde_json::Value, visible: &mut String| -> Result<()> {
+        if event["type"] == "TextChunk" {
+            visible.push_str(event["text"].as_str().context("missing text chunk")?);
+            if request["prefix"].as_str() == Some(visible.as_str()) {
+                std::fs::write(workspace.join("prefix-received"), "")?;
+            }
+        }
+        Ok(())
+    };
+    let mut approvals = Vec::new();
     let mut asked = 0;
     let mut approval_id = None;
     let answer = timeout(Duration::from_secs(25), async {
         loop {
             tokio::select! {
                 result = &mut run => break Ok::<_, anyhow::Error>(result),
+                event = events.recv(), if mode == "custom-observe" => {
+                    observe_text(serde_json::to_value(event?.event)?, &mut visible)?;
+                }
                 event = permissions.recv() => {
                     if let PermissionRequestEvent::Asked { request } = event? {
                         ensure!(
-                            request.session_id == session.id() && (request.tool_call_id.as_deref() == Some(expected_call) || (cut == Some("prefix") && request.tool_call_id.as_deref() == Some("second-ticket"))),
+                            request.session_id == session.id() && (request.tool_call_id.as_deref() == Some(expected_call) || ((cut == Some("prefix") || mode == "custom-observe") && request.tool_call_id.as_deref() == Some("second-ticket"))),
                             "incorrect approval correlation"
                         );
                         if mode.starts_with("custom-") {
                             ensure!(request.source.identity == "record_ticket");
                             ensure!(&request.display_metadata["arguments"]["ticket"] == request_ticket);
                         }
+                        approvals.push(request.tool_call_id.clone());
                         asked += 1;
                         approval_id = Some(request.request_id.clone());
                         if cut == Some("awaiting") || (cut == Some("prefix") && asked == 2) { std::process::exit(86); }
@@ -302,13 +317,26 @@ async fn main() -> Result<()> {
         TurnOutcome::OutcomeUnknown(_) if wait_for_result_fault => ("unknown", String::new()),
         other => anyhow::bail!("unexpected turn outcome: {other:?}"),
     };
-    timeout(Duration::from_secs(2), events.recv()).await??;
+    if mode == "custom-observe" {
+        timeout(Duration::from_secs(2), async {
+            while !visible.ends_with(&text) {
+                observe_text(
+                    serde_json::to_value(events.recv().await?.event)?,
+                    &mut visible,
+                )?;
+            }
+            Ok::<_, anyhow::Error>(())
+        })
+        .await??;
+    } else {
+        timeout(Duration::from_secs(2), events.recv()).await??;
+    }
     if let Some(answer) = request["expected_answer"].as_str() {
         ensure!(asked == 1 && text == answer);
     }
     println!(
         "{}",
-        serde_json::json!({"session":session.id(),"answer":text,"asked":asked,"usage":answer.usage,"turn":answer.turn_id,"outcome":outcome,"approval":approval_id})
+        serde_json::json!({"session":session.id(),"answer":text,"asked":asked,"usage":answer.usage,"turn":answer.turn_id,"outcome":outcome,"approval":approval_id,"approvals":approvals,"visible":visible,"total":answer.usage.as_ref().map(|u|u.total_tokens)})
     );
     Ok(())
 }

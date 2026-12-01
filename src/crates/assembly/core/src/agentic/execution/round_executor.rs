@@ -1401,6 +1401,17 @@ impl RoundExecutor {
                     self.record_attempt_usage(&context, &usage_context, result.usage.as_ref(), if result.partial_recovery_reason.is_some() { openbitfun_services_core::token_usage::types::ModelRequestOutcome::Failed } else { openbitfun_services_core::token_usage::types::ModelRequestOutcome::Completed }, context_window, is_subagent).await;
                     match disposition {
                         StreamDisposition::Accept => {}
+                        StreamDisposition::Retry { partial: true, .. }
+                            if result.tool_calls.is_empty()
+                                && Self::has_user_visible_assistant_text(&result.full_text)
+                                && context
+                                    .context_vars
+                                    .get(openbitfun_runtime_ports::CONTINUE_PARTIAL_TEXT_KEY)
+                                    .is_some_and(|value| value == "true") =>
+                        {
+                            // This caller exposes append-only text deltas. Commit the prefix
+                            // and let the turn driver request the continuation from history.
+                        }
                         StreamDisposition::KeepValidCalls(reason) => {
                             self.emit_failed_partial_tool_calls(
                                 &context,
