@@ -331,6 +331,18 @@ impl PathManager {
         self.miniapps_dir().join(app_id)
     }
 
+    /// Get runtime working/data directory for a specific miniapp under the default assistant
+    /// workspace: ~/.openbitfun/personal_assistant/workspace/miniapp/{app_id}/
+    pub fn miniapp_data_dir(&self, app_id: &str) -> PathBuf {
+        self.miniapp_data_dir_in(&self.default_assistant_workspace_dir(None), app_id)
+    }
+
+    /// Get runtime working/data directory for a specific miniapp under a given assistant
+    /// workspace root: {assistant_workspace_root}/miniapp/{app_id}/
+    pub fn miniapp_data_dir_in(&self, assistant_workspace_root: &Path, app_id: &str) -> PathBuf {
+        assistant_workspace_root.join("miniapp").join(app_id)
+    }
+
     /// Get user-level rules directory: ~/.config/openbitfun/data/rules/
     pub fn user_rules_dir(&self) -> PathBuf {
         self.user_data_dir().join("rules")

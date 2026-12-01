@@ -28,10 +28,112 @@ use openbitfun_core::util::types::Message;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+const MINIAPP_BUNDLE_SYSTEM_ENTRIES: &[&str] = &[
+    "meta.json",
+    "source",
+    "compiled.html",
+    "storage.json",
+    "worker.js",
+    "drafts",
+    "versions",
+    "node_modules",
+    "package.json",
+    "package-lock.json",
+    "esm_dependencies.json",
+    "ui_bundle.js",
+    "source_manifest.json",
+    "bundle.json",
+    ".builtin_hash",
+];
+
+fn copy_dir_missing_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let target = dst.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_dir_missing_recursive(&entry.path(), &target)?;
+        } else if file_type.is_file() && !target.exists() {
+            let _ = std::fs::copy(entry.path(), &target);
+        }
+    }
+    Ok(())
+}
+
+fn migrate_legacy_miniapp_data_sync(legacy_dir: &Path, new_data_dir: &Path) {
+    if legacy_dir == new_data_dir || !legacy_dir.is_dir() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(legacy_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if name_str.starts_with('.') || MINIAPP_BUNDLE_SYSTEM_ENTRIES.contains(&name_str.as_ref()) {
+            continue;
+        }
+        let target = new_data_dir.join(&name);
+        if target.exists() {
+            continue;
+        }
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_dir() {
+            if let Err(err) = copy_dir_missing_recursive(&entry.path(), &target) {
+                log::warn!(
+                    "miniapp data migration skipped directory {}: {}",
+                    entry.path().display(),
+                    err
+                );
+            }
+        } else if file_type.is_file() {
+            if let Err(err) = std::fs::copy(entry.path(), &target) {
+                log::warn!(
+                    "miniapp data migration skipped file {}: {}",
+                    entry.path().display(),
+                    err
+                );
+            }
+        }
+    }
+}
+
+/// Resolve a MiniApp's working/data directory under the primary assistant workspace:
+/// `<primary_assistant_workspace>/miniapp/<app_id>` (falling back to default assistant workspace).
+/// Lazily copies legacy user data subdirectories from `~/.config/openbitfun/data/miniapps/<app_id>`
+/// without modifying or removing the legacy installation bundle.
+pub(crate) async fn resolve_miniapp_data_dir(state: &AppState, app_id: &str) -> PathBuf {
+    let path_manager = state.miniapp_manager.path_manager();
+    let assistant_root = state
+        .workspace_service
+        .get_primary_assistant_workspace()
+        .await
+        .map(|ws| ws.root_path)
+        .unwrap_or_else(|| path_manager.default_assistant_workspace_dir(None));
+    let data_dir = path_manager.miniapp_data_dir_in(&assistant_root, app_id);
+    if let Err(err) = tokio::fs::create_dir_all(&data_dir).await {
+        log::warn!(
+            "Failed to create miniapp data directory {}: {}",
+            data_dir.display(),
+            err
+        );
+    }
+    let legacy_dir = path_manager.miniapp_dir(app_id);
+    let data_dir_for_migration = data_dir.clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        migrate_legacy_miniapp_data_sync(&legacy_dir, &data_dir_for_migration);
+    })
+    .await;
+    data_dir
+}
 
 // @backend-command
 pub(crate) fn miniapp_shell_call(request: Value) -> Result<Value, String> {
@@ -398,8 +500,10 @@ pub async fn get_miniapp(
 
     let appearance_mode = request.appearance_mode.as_deref().unwrap_or("dark");
     let workspace_root = workspace_root_from_input(request.workspace_path.as_deref());
-    match state.miniapp_manager.compile_source(
+    let app_data_dir = resolve_miniapp_data_dir(&state, &request.app_id).await;
+    match state.miniapp_manager.compile_source_for_app_data_dir(
         &request.app_id,
+        &app_data_dir,
         &app.source,
         &app.permissions,
         appearance_mode,
@@ -631,9 +735,15 @@ pub async fn miniapp_worker_call(
         .map_err(|e| e.to_string())?;
     let deps_installed = ensure_worker_dependencies(&state, &request.app_id, &mut app).await?;
     let workspace_root = workspace_root_from_input(request.workspace_path.as_deref());
+    let app_data_dir = resolve_miniapp_data_dir(&state, &request.app_id).await;
     let policy = state
         .miniapp_manager
-        .resolve_policy_for_app(&request.app_id, &app.permissions, workspace_root.as_deref())
+        .resolve_policy_for_app_with_data_dir(
+            &request.app_id,
+            &app_data_dir,
+            &app.permissions,
+            workspace_root.as_deref(),
+        )
         .await;
     let policy_json = serde_json::to_string(&policy).map_err(|e| e.to_string())?;
     let worker_revision = state
@@ -701,10 +811,7 @@ pub async fn miniapp_host_call(
         validate_market_host_call(&request.method, &request.params)?;
     }
     let workspace_root = workspace_root_from_input(request.workspace_path.as_deref());
-    let app_data_dir = state
-        .miniapp_manager
-        .path_manager()
-        .miniapp_dir(&request.app_id);
+    let app_data_dir = resolve_miniapp_data_dir(&state, &request.app_id).await;
     let granted = state
         .miniapp_manager
         .granted_paths_for_app(&request.app_id)

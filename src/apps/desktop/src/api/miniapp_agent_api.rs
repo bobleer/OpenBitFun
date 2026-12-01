@@ -437,10 +437,8 @@ pub async fn miniapp_agent_ensure_session(
     request: MiniAppAgentEnsureSessionRequest,
 ) -> Result<MiniAppAgentEnsureSessionResponse, String> {
     let (agent_perms, market_strict) = require_agent_access(&state, &request.app_id).await?;
-    let app_data_dir = state
-        .miniapp_manager
-        .path_manager()
-        .miniapp_dir(&request.app_id);
+    let app_data_dir =
+        crate::api::miniapp_api::resolve_miniapp_data_dir(&state, &request.app_id).await;
     let workspace_plan = prepare_agent_workspace(
         &state.workspace_service,
         None,
@@ -543,10 +541,8 @@ pub async fn miniapp_agent_run(
         agent_perms.rate_limit_per_minute.unwrap_or(0),
     )?;
 
-    let app_data_dir = state
-        .miniapp_manager
-        .path_manager()
-        .miniapp_dir(&request.app_id);
+    let app_data_dir =
+        crate::api::miniapp_api::resolve_miniapp_data_dir(&state, &request.app_id).await;
     let workspace_plan = prepare_agent_workspace(
         &state.workspace_service,
         request.workspace_path.as_deref(),
@@ -750,10 +746,7 @@ pub(crate) async fn whiteboard_session_action(
         return Err("A personal whiteboard workspace is required".into());
     }
     require_agent_permission(state, &request.app_id).await?;
-    let root = state
-        .miniapp_manager
-        .path_manager()
-        .miniapp_dir(&request.app_id);
+    let root = crate::api::miniapp_api::resolve_miniapp_data_dir(state, &request.app_id).await;
     let workspace = app_data_workspace_path(&root, &request.app_data_workspace)?;
     load_and_validate_miniapp_agent_session(
         coordinator,
