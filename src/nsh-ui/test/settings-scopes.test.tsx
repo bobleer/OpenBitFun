@@ -866,11 +866,12 @@ test("Device › Archived sessions queries list_archived_sessions on the selecte
         return { ok: true, value: archivedByWorkspace[wsId] ?? [] };
       }
       if (action === "unarchive_session") {
-        const wsId = String(request?.workspaceId ?? "");
-        const sessionId = String(request?.sessionId ?? "");
-        if (archivedByWorkspace[wsId]) {
-          archivedByWorkspace[wsId] = archivedByWorkspace[wsId].filter(row => row.session_id !== sessionId);
+        const wsId = request?.workspace_id;
+        const sessionId = request?.session_id;
+        if (typeof sessionId !== "string" || typeof wsId !== "string" || !archivedByWorkspace[wsId]) {
+          return { ok: false, error: "Restore requires session_id and workspace_id" };
         }
+        archivedByWorkspace[wsId] = archivedByWorkspace[wsId].filter(row => row.session_id !== sessionId);
         return { ok: true, value: null };
       }
       return undefined;
@@ -880,10 +881,18 @@ test("Device › Archived sessions queries list_archived_sessions on the selecte
   await app.waitFor("settings-archived-restore-arch-a1");
   expect(host.fleetCalls.some(call => call.target === "dev-a" && call.command === "list_archived_sessions")).toBe(true);
   await app.press("settings-archived-restore-arch-a1");
-  await app.waitUntil(() =>
-    host.fleetCalls.some(call => call.target === "dev-a" && call.command === "unarchive_session"),
-  );
   await app.waitFor("settings-archived-restore-arch-a1", { state: "gone" });
+
+  await app.press("settings-scope-chip");
+  await app.press("settings-scope-device-dev-b");
+  await app.waitFor("settings-archived-restore-arch-b1");
+  await app.press("settings-archived-restore-arch-b1");
+  await app.waitFor("settings-archived-restore-arch-b1", { state: "gone" });
+
+  expect(host.fleetCalls.filter(call => call.command === "unarchive_session")).toMatchObject([
+    { target: "dev-a", args: { request: { session_id: "arch-a1", workspace_id: "workspace-1" } } },
+    { target: "dev-b", args: { request: { session_id: "arch-b1", workspace_id: "workspace-2" } } },
+  ]);
 });
 
 test("Settings coalesces parent config reads when the host returns full section documents", async () => {

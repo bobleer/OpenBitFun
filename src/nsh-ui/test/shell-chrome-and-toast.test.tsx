@@ -69,6 +69,30 @@ test("ToastHost appears at the bottom-left on desktop and auto-dismisses after 6
   expect(app.shows("text:Action failed")).toBe(false);
 });
 
+test("plain success toasts expire while the app reports background, and still pause on hover", async () => {
+  const app = await open("./fixtures/toastFixture.tsx", { ...DESKTOP, clock: {} });
+
+  await app.setLifecycle("background");
+  await app.press("label:push-success");
+  await app.press("label:push-error");
+  await app.waitFor("text:Saved settings");
+  await app.wait(6500);
+  expect(app.shows("text:Saved settings")).toBe(false);
+  expect(app.shows("text:Action failed")).toBe(true);
+
+  await app.setLifecycle("active");
+  await app.wait(6500);
+  expect(app.shows("text:Action failed")).toBe(false);
+
+  await app.press("label:push-success");
+  await app.hover("text:Saved settings");
+  await app.wait(6500);
+  expect(app.shows("text:Saved settings")).toBe(true);
+  await app.hover("label:push-success");
+  await app.wait(6500);
+  expect(app.shows("text:Saved settings")).toBe(false);
+});
+
 test("ToastHost stays anchored at the bottom-left on compact viewports too", async () => {
   const app = await open("./fixtures/toastFixture.tsx", { ...PHONE, clock: {} });
 

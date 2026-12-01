@@ -1649,6 +1649,7 @@ interface ToastTimerState {
   timer: ReturnType<typeof setTimeout> | null;
   remainingMs: number;
   startedAt: number;
+  pauseWhenInactive: boolean;
 }
 
 const TOAST_EXIT_MS = 160;
@@ -1665,7 +1666,12 @@ const visibleToasts = computed(() => {
 const toastTimers = new Map<string, ToastTimerState>();
 const toastExitTimers = new Map<string, ReturnType<typeof setTimeout>>();
 let toastSeq = 0;
-let toastsPaused = false;
+let toastStackHovered = false;
+let toastHostInactive = false;
+
+function toastTimerPaused(timer: ToastTimerState): boolean {
+  return toastStackHovered || (toastHostInactive && timer.pauseWhenInactive);
+}
 
 function clearToastTimer(id: string): void {
   const rec = toastTimers.get(id);
@@ -1683,42 +1689,35 @@ function removeToastNow(id: string): void {
   toasts.update(current => current.filter(item => item.id !== id));
 }
 
-function scheduleToastTimer(id: string, ms: number): void {
+function scheduleToastTimer(id: string, ms: number, pauseWhenInactive: boolean): void {
   clearToastTimer(id);
   if (ms <= 0) return;
-  if (toastsPaused) {
-    toastTimers.set(id, { timer: null, remainingMs: ms, startedAt: 0 });
-    return;
-  }
-  const startedAt = Date.now();
-  const timer = setTimeout(() => {
+  const record: ToastTimerState = { timer: null, remainingMs: ms, startedAt: 0, pauseWhenInactive };
+  toastTimers.set(id, record);
+  if (toastTimerPaused(record)) return;
+  record.startedAt = Date.now();
+  record.timer = setTimeout(() => {
     toastTimers.delete(id);
     if (visibleToasts().some(entry => entry.id === id)) dismissToast(id);
     else removeToastNow(id);
   }, ms);
-  toastTimers.set(id, { timer, remainingMs: ms, startedAt });
 }
 
-function setToastsPaused(paused: boolean): void {
-  if (toastsPaused === paused) return;
-  toastsPaused = paused;
+function setToastPauseState(hovered: boolean, inactive: boolean): void {
+  if (toastStackHovered === hovered && toastHostInactive === inactive) return;
+  toastStackHovered = hovered;
+  toastHostInactive = inactive;
   const now = Date.now();
-  if (paused) {
-    for (const [id, rec] of toastTimers.entries()) {
-      if (rec.timer) {
-        clearTimeout(rec.timer);
-        const elapsed = rec.startedAt > 0 ? Math.max(0, now - rec.startedAt) : 0;
-        rec.remainingMs = Math.max(450, rec.remainingMs - elapsed);
-        rec.timer = null;
-        rec.startedAt = 0;
-        toastTimers.set(id, rec);
-      }
-    }
-  } else {
-    for (const [id, rec] of Array.from(toastTimers.entries())) {
-      if (!rec.timer && rec.remainingMs > 0) {
-        scheduleToastTimer(id, rec.remainingMs);
-      }
+  for (const [id, record] of Array.from(toastTimers.entries())) {
+    if (toastTimerPaused(record)) {
+      if (!record.timer) continue;
+      clearTimeout(record.timer);
+      const elapsed = Math.max(0, now - record.startedAt);
+      record.remainingMs = Math.max(450, record.remainingMs - elapsed);
+      record.timer = null;
+      record.startedAt = 0;
+    } else if (!record.timer) {
+      scheduleToastTimer(id, record.remainingMs, record.pauseWhenInactive);
     }
   }
 }
@@ -1762,7 +1761,8 @@ function enqueueToast(message: string, tone: ToastTone, duration: number, notice
     for (const old of expiring.slice(0, Math.max(0, expiring.length - 2))) removeToastNow(old.id);
   }
   toasts.update(current => [...current, entry]);
-  scheduleToastTimer(id, duration);
+  // Plain success toasts can expire while the app is inactive. Hovering still keeps them visible.
+  scheduleToastTimer(id, duration, tone !== "success" || notice !== undefined);
   return id;
 }
 
@@ -1947,10 +1947,10 @@ export function ToastHost(props: { inOverlay?: boolean; bottomOffset?: number } 
   const active = () => toastScopes().at(-1) === owner;
   effect(() => {
     if (!active() || !toasts().length) hovered.set(false);
-    if (active()) setToastsPaused(hovered() || lifecycle() !== "active");
+    if (active()) setToastPauseState(hovered(), lifecycle() !== "active");
   });
   cleanup(() => {
-    if (!owner) setToastsPaused(false);
+    if (!owner) setToastPauseState(false, false);
   });
 
   return (
