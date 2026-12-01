@@ -79,8 +79,7 @@ import {
   detectingPorts,
   detectRemoteListeningPorts,
   discoverDockerContainers,
-  dockerContainers,
-  dockerContainersLoading,
+  connectionDockerScan,
   fillFormFromSshConfig,
   filteredBrowserEntries,
   filteredSavedConnections,
@@ -98,8 +97,9 @@ import {
   loadWslDistributions,
   newWorkspaceBusy,
   newWorkspaceConnectedRemote,
+  newWorkspaceDockerHost,
   newWorkspaceEnvOptions,
-  newWorkspaceEnvLoading,
+  workspaceDockerScan,
   newWorkspaceError,
   newWorkspaceFolders,
   newWorkspaceHostOptions,
@@ -120,6 +120,8 @@ import {
   portForwardConnectionName,
   portForwardDescription,
   portForwardError,
+  portForwardListError,
+  listeningPortsError,
   portForwardExposeOnLan,
   portForwardLocalPort,
   portForwardModalOpen,
@@ -232,6 +234,7 @@ import {
   DeviceGlyph,
   focusRingStyle,
   IconButton,
+  InlineBanner,
   InlineConfirmBar,
   InlineDeleteConfirm,
   InputBox,
@@ -421,7 +424,46 @@ function PathPickerField(props: {
   );
 }
 
+function DockerHostCredentials(props: {
+  host: SavedConnection;
+  scan: typeof workspaceDockerScan;
+  onDiscover: () => void;
+  onEdit?: () => void;
+}) {
+  const edit = (field: "password" | "username", value: string) => {
+    props.scan.editCredentials(props.host, field, value);
+    props.onEdit?.();
+  };
+  return (
+    <View style={{ gap: space.sm }}>
+      <If when={!props.host.username}>
+        <InputBox
+          label={tr("ssh.username")}
+          value={props.scan.credentials(props.host).username}
+          accessibilityLabel="docker-host-username"
+          onChange={value => edit("username", value)}
+        />
+      </If>
+      <If when={props.host.authType.type === "Password" || props.scan.authRejected() || Boolean(props.scan.credentials(props.host).password)}>
+        <InputBox
+          masked
+          label={tr("ssh.authPassword")}
+          placeholder={tr("ssh.enterSshPassword")}
+          leadingIcon="key"
+          value={props.scan.credentials(props.host).password}
+          accessibilityLabel="docker-host-password"
+          onChange={value => edit("password", value)}
+          onSubmit={props.onDiscover}
+        />
+      </If>
+    </View>
+  );
+}
+
 function NewWorkspaceModal() {
+  effect(() => {
+    if (!newWorkspaceModalOpen()) workspaceDockerScan.reset();
+  });
   const source = () => newWorkspaceSource();
   const location = () => workspaceSourceCoordinates(source()).location;
   const isRemoteHostSource = () =>
@@ -493,13 +535,12 @@ function NewWorkspaceModal() {
 
   /** The new connection lands selected, and its folder picker opens right away. */
   const startNewConnection = (target: WorkspaceConnectionTarget) => {
-    const hostOpt = newWorkspaceHostOptions().find(o => o.id === newWorkspaceSelectedHostId());
     void openSshConnectionModal(undefined, {
       targetType: target,
       fixedSource: true,
       startWithForm: true,
       browseAfterConnect: false,
-      containerHost: target === "remoteDocker" ? hostOpt?.connection : undefined,
+      containerHost: target === "remoteDocker" ? newWorkspaceDockerHost() : undefined,
       onConnected: (cfg, cid) => {
         void loadSavedConnections();
         if (target === "ssh" || target === "containerSshd") {
@@ -604,7 +645,6 @@ function NewWorkspaceModal() {
       }
     >
       <ModalAlertBanner
-        tone={/docker/i.test(newWorkspaceError()) ? "warning" : "danger"}
         message={newWorkspaceError()}
         onDismiss={() => newWorkspaceError.set("")}
       />
@@ -663,15 +703,43 @@ function NewWorkspaceModal() {
         </If>
 
         {/* Container / WSL distribution */}
+        <If when={source() === "remoteDocker" ? newWorkspaceDockerHost() : undefined}>
+          {host => (
+            <DockerHostCredentials
+              host={host()}
+              scan={workspaceDockerScan}
+              onEdit={() => {
+                newWorkspaceSelectedEnvId.set(null);
+                newWorkspaceConnectedRemote.set(null);
+                newWorkspaceFolders.set([]);
+              }}
+              onDiscover={() => void loadNewWorkspaceEnvironmentContainers("remoteDocker")}
+            />
+          )}
+        </If>
         <If when={isEnvSource()}>
-          <FieldSection label={source() === "wsl" ? tr("ssh.wslDistribution") : tr("ssh.container")}>
+          <FieldSection
+            label={source() === "wsl" ? tr("ssh.wslDistribution") : tr("ssh.container")}
+            hint={source() === "wsl" ? localizeHostError(wslError()) : workspaceDockerScan.hint()}
+            right={source() === "remoteDocker" && newWorkspaceDockerHost() ? (
+              <Button
+                label={tr("ssh.discover")}
+                variant="ghost"
+                size="xs"
+                leadingIcon="refresh"
+                loading={workspaceDockerScan.loading()}
+                accessibilityLabel="new-workspace-discover-containers"
+                onPress={() => void loadNewWorkspaceEnvironmentContainers("remoteDocker")}
+              />
+            ) : undefined}
+          >
             <SelectDropdown
               fullWidth
               size="md"
               searchable={newWorkspaceEnvOptions().length > 6}
               disabled={source() === "remoteDocker" && !newWorkspaceSelectedHostId()}
               placeholder={
-                newWorkspaceEnvLoading() || wslLoading()
+                (source() === "wsl" ? wslLoading() : workspaceDockerScan.loading())
                   ? tr("ssh.scanning")
                   : source() === "wsl"
                     ? tr("ssh.selectWslPlaceholder")
@@ -885,7 +953,7 @@ function SshConnectionModal() {
   effect(() => {
     if (sshConnectionModalOpen()) {
       void loadAccountRecords();
-    }
+    } else connectionDockerScan.reset();
   });
 
   const targetTabs = () => [
@@ -910,22 +978,24 @@ function SshConnectionModal() {
   ];
 
   const containerDropdownOptions = (): ReadonlyArray<SelectDropdownOption<string>> =>
-    dockerContainers().map(c => ({
+    connectionDockerScan.containers().map(c => ({
       value: c.name,
       label: c.name,
       description: `${c.image} · ${c.state}`,
       icon: "container" as IconName,
     }));
 
-  const parentSshHostOptions = (): ReadonlyArray<SelectDropdownOption<string>> =>
-    savedConnections()
-      .filter(c => !c.container && !c.wsl)
-      .map(c => ({
-        value: c.id,
-        label: c.name,
-        description: `${c.username}@${c.host}:${c.port}`,
-        icon: "server" as IconName,
-      }));
+  const parentSshHostOptions = (): ReadonlyArray<SelectDropdownOption<string>> => {
+    const hosts = savedConnections().filter(c => !c.container && !c.wsl);
+    const selected = sshContainerHost();
+    if (selected && !hosts.some(c => c.id === selected.id)) hosts.unshift(selected);
+    return hosts.map(c => ({
+      value: c.id,
+      label: c.name,
+      description: c.username ? `${c.username}@${c.host}:${c.port}` : `${c.host}:${c.port}`,
+      icon: "server",
+    }));
+  };
 
   const wslDropdownOptions = (): ReadonlyArray<SelectDropdownOption<string>> =>
     (wslDistributions()?.distributions ?? []).map(dist => ({
@@ -1078,7 +1148,13 @@ function SshConnectionModal() {
         ) : undefined
       }
     >
-      <ModalAlertBanner message={sshError()} onDismiss={() => sshError.set("")} />
+      <If when={sshTargetType() === "localDocker"} else={
+        <ModalAlertBanner message={sshError()} onDismiss={() => sshError.set("")} />
+      }>
+        <If when={sshError()}>
+          {error => <InlineBanner tone="danger" message={localizeHostError(error())} />}
+        </If>
+      </If>
       <ModalAlertBanner
         message={sshNotice()}
         tone="info"
@@ -1408,6 +1484,7 @@ function SshConnectionModal() {
             <View style={{ gap: space.sm }}>
               <FieldSection
                 label={tr("ssh.wslDistribution")}
+                hint={wslError() ? localizeHostError(wslError()) : wslUnsupportedOnHost() ? tr("ssh.wslUnavailable") : ""}
                 right={
                   <IconButton
                     icon="refresh"
@@ -1432,12 +1509,6 @@ function SshConnectionModal() {
                   onChange={dist => setSshFormField("wslDistribution", dist)}
                 />
               </FieldSection>
-              <If when={wslError() || wslDistributions()?.supported === false}>
-                <ModalAlertBanner
-                  tone="warning"
-                  message={wslError() || tr("ssh.wslUnavailable")}
-                />
-              </If>
             </View>
           </If>
 
@@ -1451,31 +1522,28 @@ function SshConnectionModal() {
                 options={parentSshHostOptions()}
                 value={sshContainerHost()?.id ?? null}
                 onChange={id => {
+                  if (id === sshContainerHost()?.id) return;
                   const found = savedConnections().find(c => c.id === id) ?? null;
+                  connectionDockerScan.reset();
                   sshContainerHost.set(found);
                   setSshFormField("containerName", "");
-                  if (found) {
-                    void discoverDockerContainers({
-                      ...found,
-                      auth:
-                        found.authType.type === "Password"
-                          ? { type: "Password", password: "" }
-                          : found.authType.type === "KeyboardInteractive"
-                            ? { type: "KeyboardInteractive", responses: [] }
-                            : found.authType,
-                      container: {
-                        name: "discovery",
-                        local: false,
-                        access: "auto",
-                        dockerPath: "docker",
-                        shell: "/bin/sh",
-                        interactive: true,
-                      },
-                    });
-                  }
+                  if (found) void discoverDockerContainers();
                 }}
               />
             </FieldSection>
+          </If>
+          <If when={sshTargetType() === "remoteDocker" ? sshContainerHost() : null}>
+            {host => (
+              <DockerHostCredentials
+                host={host()}
+                scan={connectionDockerScan}
+                onEdit={() => {
+                  connectionTestReport.set(null);
+                  sshError.set("");
+                }}
+                onDiscover={() => void discoverDockerContainers()}
+              />
+            )}
           </If>
 
           {/* Compact Host + Port + Username + Auth section */}
@@ -1639,13 +1707,14 @@ function SshConnectionModal() {
             <View style={{ gap: space.sm }}>
               <FieldSection
                 label={tr("ssh.containerNameOrId")}
+                hint={sshTargetType() === "localDocker" && sshError() ? "" : connectionDockerScan.hint()}
                 right={
                   <Button
-                    label={dockerContainersLoading() ? tr("ssh.scanning") : tr("ssh.discover")}
+                    label={connectionDockerScan.loading() ? tr("ssh.scanning") : tr("ssh.discover")}
                     size="xs"
                     variant="ghost"
                     leadingIcon="refresh"
-                    loading={dockerContainersLoading()}
+                    loading={connectionDockerScan.loading()}
                     accessibilityLabel="ssh-discover-containers"
                     onPress={() => void discoverDockerContainers()}
                   />
@@ -1660,7 +1729,7 @@ function SshConnectionModal() {
                   onChange={v => setSshFormField("containerName", v)}
                 />
               </FieldSection>
-              <If when={dockerContainers().length > 0}>
+              <If when={connectionDockerScan.containers().length > 0}>
                 <SelectDropdown
                   fullWidth
                   searchable
@@ -2442,6 +2511,8 @@ function RemoteFileBrowserModal() {
       title={browserPickerMode() ? tr("ssh.chooseFolderTitle") : tr("ssh.selectRemoteWorkspace")}
       subtitle={browserConnectionName()}
       size="lg"
+      height={600}
+      scrollable={false}
       accessibilityLabel="remote-file-browser-modal"
       closeOnBackdropPress={!browserBusy()}
       closeOnEscape={!browserBusy()}
@@ -2662,6 +2733,8 @@ function RemoteFileBrowserModal() {
       {/* Remote File List */}
       <View
         style={{
+          flex: 1,
+          minHeight: 160,
           borderRadius: radii.lg,
           borderCurve: "continuous",
           borderWidth: 1,
@@ -2675,7 +2748,7 @@ function RemoteFileBrowserModal() {
           else={
             <Scroll
               smoothWheel
-              style={compactLayout() ? { maxHeight: 320, minHeight: 160 } : { height: 320, minHeight: 0 }}
+              style={{ flex: 1, minHeight: 0 }}
               scrollbar={true}
             >
               <View>
@@ -2824,7 +2897,8 @@ function RemoteFileBrowserModal() {
         >
           <View
             style={{
-              height: 320,
+              flex: 1,
+              minHeight: 160,
               alignItems: "center",
               justifyContent: "center",
               gap: 10,
@@ -2887,6 +2961,7 @@ function PortForwardModal() {
       <ConfigSection
         flush
         title={tr("ssh.detectedPorts")}
+        subtitle={localizeHostError(listeningPortsError())}
         extra={
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
             <If when={listeningPorts().length > 0}>
@@ -2922,7 +2997,7 @@ function PortForwardModal() {
             </View>
           </If>
 
-          <If when={!detectingPorts() && listeningPorts().length === 0}>
+          <If when={!detectingPorts() && !listeningPortsError() && listeningPorts().length === 0}>
             <View style={{ paddingHorizontal: space.md, paddingVertical: space.md }}>
               <Text
                 style={{
@@ -3025,6 +3100,7 @@ function PortForwardModal() {
       <ConfigSection
         flush
         title={tr("ssh.activeForwards")}
+        subtitle={localizeHostError(portForwardListError())}
         extra={
           <If when={portForwards().length > 0}>
             <Badge label={String(portForwards().length)} size="xs" tone="accent" />
@@ -3034,9 +3110,11 @@ function PortForwardModal() {
         <If
           when={portForwards().length > 0}
           else={
-            <View style={{ paddingHorizontal: 16, paddingVertical: 14 }}>
+            <If when={!portForwardListError()}>
               <Text
                 style={{
+                  paddingHorizontal: 16,
+                  paddingVertical: 14,
                   color: palette().textMuted,
                   fontSize: textSize(12),
                   lineHeight: textLineHeight(12, 1.45),
@@ -3044,7 +3122,7 @@ function PortForwardModal() {
               >
                 {tr("ssh.noActiveForwards")}
               </Text>
-            </View>
+            </If>
           }
         >
           <View>

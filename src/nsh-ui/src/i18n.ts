@@ -626,7 +626,10 @@ function localizeSshHandshakeDisconnect(locale: AppLocale, text: string): string
   return trForLocale(locale, "ssh.handshakeDisconnected");
 }
 
-function localizeDockerDaemonError(locale: AppLocale, text: string): string | null {
+function localizeDockerError(locale: AppLocale, text: string): string | null {
+  const executable = /^Failed to start local Docker executable '(.+)'$/.exec(text);
+  if (executable) return trForLocale(locale, "ssh.dockerCliUnavailable", { path: executable[1] });
+  if (/\b(?:permission denied|access(?: is)? denied|eacces|eperm)\b/i.test(text)) return null;
   if (
     /failed to connect to the docker API|Cannot connect to the Docker daemon|docker\.sock.*no such file or directory|Is the docker daemon running/i.test(
       text,
@@ -647,7 +650,7 @@ function localizeHostErrorForLocale(locale: AppLocale, raw: unknown): string {
   const sshDisconnect = localizeSshHandshakeDisconnect(locale, text);
   if (sshDisconnect !== null) return sshDisconnect;
 
-  const dockerUnavailable = localizeDockerDaemonError(locale, text);
+  const dockerUnavailable = localizeDockerError(locale, text);
   if (dockerUnavailable !== null) return dockerUnavailable;
 
   const storeTranslated = localizeStoreMessage(locale, text);
