@@ -613,6 +613,25 @@ async fn serves_the_web_bundle_with_csp_and_the_owner_launch_link() {
     let body = index.text().await.unwrap();
     assert!(body.contains("id=\"nsh-params\""));
 
+    let miniapp_frame = client
+        .get(format!("http://{addr}/obp/miniapp-frame.html"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(miniapp_frame.status().as_u16(), 200);
+    let frame_csp = miniapp_frame.headers()["content-security-policy"]
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        frame_csp.contains("script-src 'unsafe-inline'"),
+        "{frame_csp}"
+    );
+    assert!(frame_csp.contains("frame-ancestors 'self'"), "{frame_csp}");
+    assert_eq!(miniapp_frame.headers()["x-frame-options"], "SAMEORIGIN");
+    let frame_body = miniapp_frame.text().await.unwrap();
+    assert!(frame_body.contains("__obfSpaceHost"));
+
     let script = client
         .get(format!("http://{addr}/app.ab404372c0.js"))
         .send()

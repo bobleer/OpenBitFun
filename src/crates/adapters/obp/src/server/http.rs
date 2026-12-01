@@ -37,6 +37,106 @@ style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' da
 connect-src 'self'; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; \
 base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 
+/// Content-Security-Policy for the sandboxed MiniApp iframe host at
+/// `/obp/miniapp-frame.html`. NSH renders it inside a sandboxed opaque-origin
+/// iframe (no `allow-same-origin`), so the MiniApp cannot read OBP cookies or
+/// parent DOM while still running its own inline scripts, styles, and exports.
+const MINIAPP_FRAME_CSP: &str =
+    "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob: data: https:; \
+style-src 'unsafe-inline' blob: data: https:; img-src 'self' blob: data: https:; \
+font-src 'self' data: https:; connect-src 'self' blob: data: https:; \
+media-src blob: data: https:; worker-src blob:; frame-src blob: data:; \
+object-src 'none'; base-uri 'self' blob: data:; form-action 'none'; frame-ancestors 'self'";
+
+const MINIAPP_FRAME_HTML: &str = r#"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>html,body,iframe{margin:0;padding:0;width:100%;height:100%;border:0;overflow:hidden;display:block;background:transparent}</style>
+</head>
+<body>
+<iframe id="app"></iframe>
+<script>
+(function(){
+  var ch = decodeURIComponent((location.hash || "").replace(/^#/, ""));
+  var app = document.getElementById("app");
+  var innerPort = null;
+  var pendingToInner = [];
+  var lastRenderSeq = 0;
+
+  function flushInner() {
+    if (!innerPort) return;
+    while (pendingToInner.length) {
+      innerPort.postMessage(pendingToInner.shift());
+    }
+  }
+
+  function injectBeforeHead(html, prefix) {
+    var m = /^\s*<!doctype[^>]*>/i.exec(html);
+    var doc = m ? m[0] : "";
+    return doc + prefix + html.slice(doc.length);
+  }
+
+  function safeScript(code) {
+    return "<script>" + String(code).replace(/<\/script/gi, "<\\/script") + "<\/script>";
+  }
+
+  window.addEventListener("message", function(ev) {
+    var d = ev.data;
+    if (typeof d === "string") {
+      try { d = JSON.parse(d); } catch (e) { return; }
+    }
+    if (!d || typeof d !== "object") return;
+
+    if (d.__obfSpaceHost === ch) {
+      if (d.type === "render" && typeof d.html === "string") {
+        lastRenderSeq += 1;
+        var seq = lastRenderSeq;
+        if (innerPort) {
+          try { innerPort.close(); } catch (e) {}
+          innerPort = null;
+        }
+        var preShim = "(function(){"
+          + "var ch=" + JSON.stringify(ch) + ",seq=" + seq + ",host=window.parent;"
+          + "var mc=new MessageChannel(),q=[];"
+          + "mc.port1.onmessage=function(e){if(window.__obfSpaceDeliver)window.__obfSpaceDeliver(e.data);else q.push(e.data);};"
+          + "window.nsh={postMessage:function(x){try{host.postMessage({__obfSpaceInner:ch,seq:seq,data:String(x)},'*');}catch(e){}}};"
+          + "window.__obfSpaceInnerReady=function(){"
+          + "while(q.length&&window.__obfSpaceDeliver)window.__obfSpaceDeliver(q.shift());"
+          + "try{host.postMessage({__obfSpaceInnerReady:ch,seq:seq},'*',[mc.port2]);}catch(e){}"
+          + "};"
+          + "})();";
+        var postShim = "window.__obfSpaceInnerReady&&window.__obfSpaceInnerReady();";
+        var prefix = safeScript(preShim) + safeScript(d.shim || "") + safeScript(postShim);
+        app.onload = function() {
+          if (seq !== lastRenderSeq) return;
+          try { window.parent.postMessage({ __obfSpaceHost: ch, type: "loaded" }, "*"); } catch (e) {}
+        };
+        app.srcdoc = injectBeforeHead(d.html, prefix);
+      } else if (d.type === "deliver") {
+        if (innerPort) innerPort.postMessage(d.message);
+        else if (pendingToInner.length < 128) pendingToInner.push(d.message);
+      }
+      return;
+    }
+
+    if (d.__obfSpaceInnerReady === ch && d.seq === lastRenderSeq && ev.ports && ev.ports[0]) {
+      innerPort = ev.ports[0];
+      flushInner();
+      return;
+    }
+    if (d.__obfSpaceInner === ch && d.seq === lastRenderSeq) {
+      try { window.parent.postMessage({ __obfSpaceHost: ch, type: "message", data: String(d.data) }, "*"); } catch (e) {}
+    }
+  });
+
+  try { window.parent.postMessage({ __obfSpaceHost: ch, type: "ready" }, "*"); } catch (e) {}
+})();
+</script>
+</body>
+</html>"#;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ListenerKind {
     Loopback {
@@ -87,6 +187,7 @@ pub(crate) fn router(server: Arc<ObpServer>, kind: ListenerKind) -> Router {
         .route("/obp", get(upgrade))
         .route("/obp/session", get(session))
         .route("/obp/pair", post(pair_json))
+        .route("/obp/miniapp-frame.html", get(miniapp_frame_html))
         .route("/pair", get(pair_browser));
     if matches!(kind, ListenerKind::Mesh { .. }) {
         router = router.route("/obp/mesh/info", get(mesh_info));
@@ -97,12 +198,36 @@ pub(crate) fn router(server: Arc<ObpServer>, kind: ListenerKind) -> Router {
         .with_state(ListenerState { server, kind })
 }
 
+async fn miniapp_frame_html(State(state): State<ListenerState>, headers: HeaderMap) -> Response {
+    if let Err(response) = state.check_host(&headers) {
+        return response;
+    }
+    let mut response = (StatusCode::OK, MINIAPP_FRAME_HTML).into_response();
+    let res_headers = response.headers_mut();
+    res_headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/html; charset=utf-8"),
+    );
+    res_headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    res_headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(MINIAPP_FRAME_CSP),
+    );
+    res_headers.insert(
+        header::X_FRAME_OPTIONS,
+        HeaderValue::from_static("SAMEORIGIN"),
+    );
+    response
+}
+
 async fn security_headers(mut response: Response) -> Response {
     let headers = response.headers_mut();
-    headers.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(CONTENT_SECURITY_POLICY),
-    );
+    if !headers.contains_key(header::CONTENT_SECURITY_POLICY) {
+        headers.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(CONTENT_SECURITY_POLICY),
+        );
+    }
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
@@ -111,7 +236,9 @@ async fn security_headers(mut response: Response) -> Response {
         header::REFERRER_POLICY,
         HeaderValue::from_static("no-referrer"),
     );
-    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    if !headers.contains_key(header::X_FRAME_OPTIONS) {
+        headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    }
     headers.insert(
         "cross-origin-opener-policy",
         HeaderValue::from_static("same-origin"),
