@@ -86,6 +86,7 @@ static EMPTY_PERMISSION_CONSTRAINTS: std::sync::LazyLock<PermissionConstraintLay
 pub fn standard_harness_tools() -> Vec<String> {
     vec![
         "AgentSpawn".to_string(),
+        "AgentFork".to_string(),
         "AgentSendInput".to_string(),
         "AgentControl".to_string(),
         "AgentList".to_string(),
@@ -290,6 +291,7 @@ mod tests {
 
         for collaboration_tool in [
             "AgentSpawn",
+            "AgentFork",
             "AgentSendInput",
             "AgentControl",
             "AgentList",
@@ -301,7 +303,6 @@ mod tests {
             );
         }
         assert!(!tools.contains(&"Task".to_string()));
-        assert!(!tools.contains(&"AgentFork".to_string()));
         assert!(tools.contains(&"ListModels".to_string()));
         assert!(!tools.contains(&"CreatePlan".to_string()));
         assert!(tools.contains(&"get_goal".to_string()));
@@ -376,6 +377,7 @@ mod desktop_tool_tests {
         for mode in primary_modes {
             let tools = mode.default_tools();
             for required in [
+                "AgentFork",
                 "ListWorkspaces",
                 "SessionControl",
                 "SessionMessage",
@@ -392,7 +394,7 @@ mod desktop_tool_tests {
                     mode.id()
                 );
             }
-            for retired in ["Playbook", "AgentFork", "TodoWrite", "GetTime", "Task"] {
+            for retired in ["Playbook", "TodoWrite", "GetTime", "Task"] {
                 assert!(
                     !tools.iter().any(|name| name == retired),
                     "{} should not expose retired tool {retired}",

@@ -329,10 +329,6 @@ impl Tool for AgentForkTool {
         "Launch an agent with a copy of the current conversation context.".to_string()
     }
 
-    fn default_exposure(&self) -> crate::agentic::tools::framework::ToolExposure {
-        crate::agentic::tools::framework::ToolExposure::Deferred
-    }
-
     fn input_schema(&self) -> Value {
         Self::agent_fork_input_schema()
     }

@@ -66,7 +66,6 @@ fn expand_legacy_tool_aliases(tools: Vec<String>, valid_tools: &HashSet<String>)
             continue;
         }
         match trimmed {
-            "AgentFork" => expanded.push("AgentSpawn".to_string()),
             "Task" => {
                 expanded.push("AgentSpawn".to_string());
                 expanded.push("AgentWait".to_string());

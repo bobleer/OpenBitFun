@@ -23,6 +23,7 @@ impl UltimateHarness {
         Self {
             default_tools: [
                 "AgentSpawn",
+                "AgentFork",
                 "AgentSendInput",
                 "AgentControl",
                 "AgentList",

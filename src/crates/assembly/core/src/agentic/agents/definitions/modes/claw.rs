@@ -18,6 +18,7 @@ impl ClawMode {
             default_tools: vec![
                 "AskUserQuestion".to_string(),
                 "AgentSpawn".to_string(),
+                "AgentFork".to_string(),
                 "AgentSendInput".to_string(),
                 "AgentControl".to_string(),
                 "AgentList".to_string(),
@@ -114,7 +115,7 @@ mod tests {
         assert!(!tools.contains(&"ListModels".to_string()));
         assert!(!tools.contains(&"PortForward".to_string()));
         assert!(!tools.contains(&"Playbook".to_string()));
-        assert!(!tools.contains(&"AgentFork".to_string()));
+        assert!(tools.contains(&"AgentFork".to_string()));
         assert!(tools.contains(&"ListWorkspaces".to_string()));
         assert!(tools.contains(&"DesktopCard".to_string()));
         assert!(tools.contains(&"AskUserQuestion".to_string()));

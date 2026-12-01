@@ -21,6 +21,7 @@ impl DeepResearchMode {
         Self {
             default_tools: vec![
                 "AgentSpawn".to_string(),
+                "AgentFork".to_string(),
                 "AgentSendInput".to_string(),
                 "AgentControl".to_string(),
                 "AgentList".to_string(),
@@ -105,6 +106,7 @@ mod tests {
         let tools = agent.default_tools();
         for tool in [
             "AgentSpawn",
+            "AgentFork",
             "AgentSendInput",
             "AgentControl",
             "AgentList",
@@ -116,7 +118,6 @@ mod tests {
             );
         }
         assert!(!tools.contains(&"Task".to_string()));
-        assert!(!tools.contains(&"AgentFork".to_string()));
         assert!(!tools.contains(&"PortForward".to_string()));
         assert!(tools.contains(&"ListModels".to_string()));
         assert!(tools.contains(&"WebSearch".to_string()));
