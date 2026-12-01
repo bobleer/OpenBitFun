@@ -5059,12 +5059,28 @@ function createComposerSlash(pane: ComposerSlashPane) {
   const dismissedDraft = signal<string | null>(null);
   const picked = signal<{ key: string; name: string; id: string; version?: string } | null>(null);
   const tokenOpen = computed(() => /^\/\S*$/.test(pane.draft()));
+  const caret = signal<{ text: string; end: number } | null>(null);
+  const setCaret = (text: string, end: number) => caret.set({ text, end });
+  const inlineToken = computed(() => {
+    const text = pane.draft();
+    const selection = caret();
+    const end = selection?.text === text ? selection.end : text.length;
+    const match = /\s(\/[^\s/]*)$/.exec(text.slice(0, end));
+    if (!match) return null;
+    const token = match[1]!;
+    return {
+      start: end - token.length,
+      end: end + /^[^\s/]*/.exec(text.slice(end))![0].length,
+      query: token,
+    };
+  });
+  const unsupported = () => !inlineToken() && catalog.unsupported();
   const scopeKey = computed(() => scope()?.key);
   const matches = {
-    commands: computed(() => slashCommandsFor(pane.draft(), Boolean(pane.running()), catalog.commands())),
-    skills: computed(() => slashSkillsFor(pane.draft(), catalog.skills())),
-    prompts: computed(() => mcpPromptsFor(pane.draft(), mcp.prompts())),
-    external: computed(() => externalSlashMatches(scope(), pane.draft())),
+    commands: computed(() => inlineToken() ? [] : slashCommandsFor(pane.draft(), Boolean(pane.running()), catalog.commands())),
+    skills: computed(() => slashSkillsFor(inlineToken()?.query ?? pane.draft(), catalog.skills())),
+    prompts: computed(() => inlineToken() ? [] : mcpPromptsFor(pane.draft(), mcp.prompts())),
+    external: computed(() => inlineToken() ? [] : externalSlashMatches(scope(), pane.draft())),
   };
   const sections = computed(() => {
     const groups: { label: MessageKey; rows: SlashPickerRow[] }[] = [
@@ -5082,10 +5098,14 @@ function createComposerSlash(pane: ComposerSlashPane) {
   });
   const rows = computed(() => sections().flatMap(section => section.rows));
   const visible = () => Boolean(pane.sessionKey()) && focusedPane() === pane.index
-    && tokenOpen() && !mentionOpen() && dismissedDraft() !== pane.draft();
+    && (tokenOpen() || Boolean(inlineToken())) && !mentionOpen() && dismissedDraft() !== pane.draft();
   const dismiss = () => {
     const draft = pane.draft();
     if (draft) dismissedDraft.set(draft);
+  };
+  const cancel = () => {
+    if (inlineToken()) dismiss();
+    else pane.draft.set("");
   };
   const model = () => agentTypeOf(pane.sessionId(), pane.deviceId());
   const root = () => pane.workspace()?.rootPath ?? "";
@@ -5273,7 +5293,25 @@ function createComposerSlash(pane: ComposerSlashPane) {
     }
   }
 
+  function insertInlineSkill(row: SlashPickerRow): boolean {
+    const token = inlineToken();
+    if (!token || row.kind !== "skill") return false;
+    const input = pane.index === 0 ? composerInputRef : secondaryComposerInputRef;
+    const text = pane.draft();
+    const after = text.slice(token.end);
+    const replacement = skillPromptToken(row.item.name) + (/^\s/.test(after) ? "" : " ");
+    if (input) {
+      input.setSelection(token.start, token.end);
+      input.insertText(replacement);
+    } else {
+      pane.draft.set(text.slice(0, token.start) + replacement + after);
+    }
+    pane.focus();
+    return true;
+  }
+
   function stage(row: SlashPickerRow): void {
+    if (insertInlineSkill(row)) return;
     const owner = scope();
     if (row.kind === "external") {
       if (!owner || row.item.availability.state !== "available") {
@@ -5296,6 +5334,7 @@ function createComposerSlash(pane: ComposerSlashPane) {
   }
 
   function select(row: SlashPickerRow): void {
+    if (insertInlineSkill(row)) return;
     if (row.kind === "external") stage(row);
     else if (!scope()) void nativeRow(row).run();
     else {
@@ -5307,9 +5346,9 @@ function createComposerSlash(pane: ComposerSlashPane) {
   function handleKey(key: string): boolean {
     if (!visible()) return false;
     const items = rows();
-    if (!items.length && !catalog.unsupported()) return false;
+    if (!items.length && !unsupported()) return false;
     if (key === "Escape") {
-      pane.draft.set("");
+      cancel();
       return true;
     }
     if (items.length && (key === "ArrowDown" || key === "ArrowUp")) {
@@ -5328,6 +5367,10 @@ function createComposerSlash(pane: ComposerSlashPane) {
     if (insertSelectedMention(pane.index === 0 ? "primary" : "secondary")) return;
     if (!pane.sessionId() || externalSlashDialog()?.current()) return;
     if (externalSlashDialog()) dismissExternalSlashDialog();
+    if (!choice && visible() && inlineToken()) {
+      const row = rows()[Math.min(selectedIndex(), rows().length - 1)];
+      if (row && insertInlineSkill(row)) return;
+    }
     if (!choice && visible() && selectedIndex() > 0) {
       const row = rows()[selectedIndex()];
       if (row) {
@@ -5416,7 +5459,7 @@ function createComposerSlash(pane: ComposerSlashPane) {
     });
     const slashStarted = computed(() => Boolean(pane.sessionId()) && /^\s*\//.test(pane.draft()));
     effect(() => {
-      if (!slashStarted()) return;
+      if (!pane.sessionId() || (!slashStarted() && !inlineToken())) return;
       void catalog.loadSkills(pane.deviceId(), model(), pane.workspaceId(), root());
     });
     effect(() => {
@@ -5449,7 +5492,7 @@ function createComposerSlash(pane: ComposerSlashPane) {
     });
   }
 
-  return { pane, sections, rows, visible, dismiss, unsupported: catalog.unsupported, selectedIndex, placement, handleKey, select, submit, mount };
+  return { pane, sections, rows, visible, dismiss, cancel, unsupported, selectedIndex, placement, handleKey, select, submit, mount, setCaret };
 }
 
 const primarySlash = createComposerSlash({
@@ -5545,7 +5588,7 @@ function SlashCommandRow(props: {
 function SlashCommandSurface(props: { placement: Placement; slash: ComposerSlash }) {
   const slash = props.slash;
   const prefix = slash.pane.index === 1 ? "secondary-" : "";
-  const motion = usePopoverMotion(() => props.placement, "start", () => slash.pane.draft.set(""));
+  const motion = usePopoverMotion(() => props.placement, "start", slash.cancel);
   return (
     <View
       style={[
@@ -6836,6 +6879,7 @@ function SessionComposer(props: SessionComposerProps) {
     if (suggestionActive()) props.onAcceptPromptSuggestion?.();
   };
   const applyDraftValue = (next: string, caret: number) => {
+    slash?.setCaret(next, caret);
     if (props.onInputChange) props.onInputChange(next, caret);
     else props.draft.set(next);
   };
@@ -6929,6 +6973,7 @@ function SessionComposer(props: SessionComposerProps) {
                       onChange={applyDraftValue}
                       onSelection={selection => {
                         if (selection.text !== props.draft()) return;
+                        slash?.setCaret(selection.text, selection.end);
                         props.onSelectionChange?.(selection.end);
                       }}
                       onCaretMove={props.onCaretMove}
@@ -7132,7 +7177,7 @@ function SessionComposer(props: SessionComposerProps) {
 /** Shared anchored composer popovers rendered once at scene level for Primary, Split, and BTW panes. */
 function ComposerSlashOverlay(props: { slash: ComposerSlash }) {
   const slash = props.slash;
-  const dismiss = () => slash.pane.draft.set("");
+  const dismiss = slash.cancel;
   return (
     <If when={slash.visible() && (slash.rows().length > 0 || slash.unsupported())}>
       <Overlay anchor={slash.pane.anchor()} placement="top" align="start" offset={6} margin={8}

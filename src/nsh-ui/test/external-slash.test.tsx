@@ -255,6 +255,99 @@ test("both slash menus follow keyboard focus and keep their drafts independent",
   expect(composerValue(app)).toBe("/rel");
 });
 
+test("space slash offers only skills and selects multiple skills without sending", async () => {
+  const { backend } = mockCommands({ name: "inspect", skills: [
+    { name: "probe", description: "First skill" },
+    { name: "inspect", description: "Second skill" },
+  ] });
+  const app = await open("../App.tsx", { ...desktop, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.type("composer", "/probe");
+  await app.waitFor("slash-skill-probe");
+  await app.press("slash-skill-probe");
+  await app.waitFor("composer-prompt-reference-skill-probe");
+  await app.type("composer", "/");
+  await app.waitFor("slash-skill-inspect");
+  expect(app.shows("slash-command-compact")).toBe(false);
+  expect(app.shows("label:slash-external-fixture:inspect")).toBe(false);
+  expect(app.shows("MCP prompts")).toBe(false);
+  await app.press("slash-skill-inspect");
+  expect(composerValue(app)).toBe("[$probe] [$inspect] ");
+  await app.type("composer", "use /pro");
+  await app.waitFor("slash-skill-probe");
+  await app.keyboard.press("tab");
+  expect(composerValue(app)).toBe("[$probe] [$inspect] use [$probe] ");
+  await app.type("composer", "/ins");
+  await app.waitFor("slash-skill-inspect");
+  await app.submit("composer");
+  expect(composerValue(app)).toBe("[$probe] [$inspect] use [$probe] [$inspect] ");
+  expect(backend.actions()).not.toContain("submit_user_message");
+  expect(backend.actions()).not.toContain("expand_external_prompt_command_command");
+});
+
+test("inline skill selection preserves text after the caret and can be undone", async () => {
+  const { backend } = mockCommands({ name: "inspect", skills: [{ name: "probe", description: "First skill" }] });
+  const app = await open("../App.tsx", { ...desktop, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.type("composer", "请使用 /pro 完成检查");
+  expect(app.shows("slash-skill-probe")).toBe(false);
+  for (let i = 0; i < 5; i += 1) await app.keyboard.press("left");
+  await app.waitFor("slash-skill-probe");
+  await app.press("slash-skill-probe");
+  expect(composerValue(app)).toBe("请使用 [$probe] 完成检查");
+  await app.keyboard.press("x");
+  expect(composerValue(app)).toBe("请使用 [$probe]x 完成检查");
+  await app.keyboard.press("mod+z");
+  expect(composerValue(app)).toBe("请使用 [$probe] 完成检查");
+  await app.keyboard.press("mod+z");
+  expect(composerValue(app)).toBe("请使用 /pro 完成检查");
+});
+
+test("inline skill cancellation keeps the draft and paths do not open the picker", async () => {
+  const { backend } = mockCommands({ name: "inspect", skills: [{ name: "probe", description: "First skill" }] });
+  const app = await open("../App.tsx", { ...desktop, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.type("composer", "read src/");
+  expect(app.shows("slash-skill-probe")).toBe(false);
+  await app.type("composer", " https://example.com/");
+  expect(app.shows("slash-skill-probe")).toBe(false);
+  await app.type("composer", " /pro");
+  await app.waitFor("slash-skill-probe");
+  await app.keyboard.press("escape");
+  await app.waitFor("slash-skill-probe", { state: "gone" });
+  expect(composerValue(app)).toBe("read src/ https://example.com/ /pro");
+});
+
+test("a browser controller inserts inline skills from the session owner", async () => {
+  const { backend } = mockCommands({ name: "inspect", workspaceId: "ws-b", skills: [
+    { name: "probe", description: "Owner skill" },
+  ] });
+  const host = remoteComposer(backend, "local");
+  const app = await open("./fixtures/obpApp.tsx", { ...desktop, platform: "web", host: { handlers: host.handlers } });
+  await app.press("id:sidebar-session-s-b1");
+  await app.type("composer", "Check /pro");
+  await app.waitFor("slash-skill-probe");
+  await app.submit("composer");
+  expect(composerValue(app)).toBe("Check [$probe] ");
+  expect(host.fleetCalls.find(call => call.command === "get_mode_skill_configs")).toMatchObject({ target: "dev-b" });
+  expect(host.fleetCalls.some(call => call.command === "submit_user_message")).toBe(false);
+});
+
+test("the split composer inserts inline skills without changing the primary draft", async () => {
+  const { backend } = mockCommands({ name: "inspect", skills: [{ name: "probe", description: "First skill" }] });
+  const app = await open("../App.tsx", { ...desktop, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.type("composer", "Keep this draft");
+  await app.press("id:session-split-toggle");
+  await app.waitFor("Port the terminal.");
+  await app.type("secondary-composer", "Check /pro");
+  await app.waitFor("secondary-slash-skill-probe");
+  await app.keyboard.press("enter");
+  expect(composerValue(app, "secondary-composer")).toBe("Check [$probe] ");
+  expect(composerValue(app)).toBe("Keep this draft");
+  expect(backend.actions()).not.toContain("submit_user_message");
+});
+
 test("a split browser controller expands and sends on the right pane's device", async () => {
   const { backend } = mockCommands({ name: "inspect", workspaceId: "ws-b" });
   const host = fleetObpHost(backend, {
