@@ -80,7 +80,52 @@ async function obstruct(directory, journalName) {
   };
 }
 
-async function startModel(embedded) {
+const partialText = "Partial answer.";
+const modelScenarios = ["partial-stream", "repeated-id", "distinct-ids"];
+
+function sendChunk(res, delta, reason, usage) {
+  res.write("data: " + JSON.stringify({
+    id: "parity", model: "fixture", object: "chat.completion.chunk",
+    choices: [{ index: 0, delta, finish_reason: reason }], usage,
+  }) + "\n\n");
+}
+
+async function sendModelScenario(res, body, scenario, embedded, rounds, workspace) {
+  const results = body.messages.filter(m => m.role === "tool");
+  rounds.push(results.map(result => result.tool_call_id));
+  assert.ok(rounds.length <= 2, "model request replayed unexpectedly");
+  const usage = { prompt_tokens: 8, completion_tokens: 3, total_tokens: 11 };
+  res.writeHead(200, { "content-type": "text/event-stream" });
+  if (rounds.length === 1 && scenario === "partial-stream") {
+    sendChunk(res, { role: "assistant", content: partialText }, null, usage);
+    // Close the socket with the HTTP body and SSE stream still open.
+    await new Promise(resolve => res.write(": flushed\n\n", resolve));
+    const signal = AbortSignal.timeout(8000);
+    while (!(await stat(join(workspace, "prefix-received")).catch(() => undefined))) {
+      await delay(10, undefined, { signal });
+    }
+    res.destroy();
+    return;
+  }
+  if (rounds.length === 1) {
+    const ids = [callId, scenario === "distinct-ids" ? "second-ticket" : callId];
+    const name = embedded ? "record_ticket" : "ExecCommand";
+    const args = embedded ? { ticket } : { cmd: "node record-ticket.cjs " + ticket };
+    for (const [index, id] of ids.entries()) {
+      sendChunk(res, { tool_calls: [{ index, id, type: "function",
+        function: { name, arguments: JSON.stringify(args) } }] }, null);
+    }
+    sendChunk(res, {}, "tool_calls", usage);
+  } else {
+    if (scenario === "partial-stream") {
+      assert.ok(body.messages.some(m => JSON.stringify(m.content).includes(partialText)));
+    }
+    sendChunk(res, { role: "assistant", content: finalText }, "stop", usage);
+  }
+  res.end("data: [DONE]\n\n");
+}
+
+async function startModel(embedded, scenario, workspace) {
   const modelCalls = [];
   let fixtureError;
   const server = createServer(async (req, res) => {
@@ -91,6 +136,10 @@ async function startModel(embedded) {
       let delta = { role: "assistant", content: finalText };
       let finish = "stop";
       if (body.tools?.some(t => t.function.name === "Read")) {
+        if (modelScenarios.includes(scenario)) {
+          await sendModelScenario(res, body, scenario, embedded, modelCalls, workspace);
+          return;
+        }
         const results = body.messages.filter(m => m.role === "tool" && m.tool_call_id === callId);
         modelCalls.push(results.length);
         if (modelCalls.length === 1) {
@@ -112,7 +161,7 @@ async function startModel(embedded) {
           choices: [{ index: 0, delta: part, finish_reason: reason }] }) + "\n\n");
       }
       res.end("data: [DONE]\n\n");
-    } catch (error) { fixtureError ??= error; res.writeHead(400); res.end(); }
+    } catch (error) { fixtureError ??= error; if (!res.headersSent) res.writeHead(400); res.end(); }
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -120,7 +169,8 @@ async function startModel(embedded) {
   return { server, url, modelCalls, error: () => fixtureError };
 }
 
-async function exercise(adapter, cancel) {
+async function exercise(adapter, scenario) {
+  const cancel = scenario === "cancel";
   const root = await mkdtemp(join(tmpdir(), "sdk-behavior-"));
   const workspace = join(root, "workspace");
   const data = join(root, "data");
@@ -143,7 +193,7 @@ async function exercise(adapter, cancel) {
     setTimeout(() => process.exit(1), 15000).unref();
   `);
   const embedded = adapter === "embedded";
-  const { server, url, modelCalls, error: modelError } = await startModel(embedded);
+  const { server, url, modelCalls, error: modelError } = await startModel(embedded, scenario, workspace);
   const model = { provider: "openai", model: "fixture", apiKey: "fixture", baseUrl: url };
   const user = join(root, "user");
   const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: data,
@@ -204,6 +254,59 @@ async function exercise(adapter, cancel) {
     await writeFile(join(workspace, "release-tool"), "");
   }
   try {
+    if (modelScenarios.includes(scenario)) {
+      const partial = scenario === "partial-stream";
+      const ids = partial ? [] : scenario === "distinct-ids" ? [callId, "second-ticket"] : [callId];
+      await writeFile(join(workspace, "release-tool"), "");
+      let reply;
+      if (embedded) {
+        reply = await rust("custom-observe", { prefix: partialText });
+        await rust("custom-inspect", { restore: reply.session });
+      } else {
+        client = await product();
+        const session = await client.sessions.create();
+        const query = await session.startTurn({ prompt });
+        const approvals = [];
+        let visible = "";
+        for await (const item of query) {
+          if (item.type === "assistant_text_delta") {
+            visible += item.text;
+            if (visible === partialText) await writeFile(join(workspace, "prefix-received"), "");
+          }
+          if (item.type === "permission_request") {
+            approvals.push(item.toolCallId);
+            await query.respondPermission(item.requestId, { decision: "allow_once" });
+          }
+        }
+        const result = await query.result();
+        reply = { session: session.id, turn: query.turn.id, outcome: result.status,
+          visible, answer: result.outputText, approvals, total: result.usage?.totalTokens };
+        await client.close();
+        client = await product();
+        assert.equal((await client.sessions.resume(session.id)).id, session.id);
+        await client.close();
+      }
+      const directory = await sessionDirectory(data);
+      const turn = await json(join(directory, "turns", "turn-0000.json"));
+      const { messages } = await json(join(directory, "snapshots", "context-0000.json"));
+      const history = messages.filter(m => m.metadata.turn_id === reply.turn);
+      const resultIds = history.flatMap(m => m.content.ToolResult?.tool_id ?? []);
+      assert.equal(turn.turnId, reply.turn);
+      assert.equal(turn.status, reply.outcome);
+      assert.deepEqual(resultIds, ids);
+      assert.deepEqual(reply.approvals.toSorted(), ids.toSorted());
+      const lines = (await readFile(ticketLog, "utf8")).split("\n").filter(Boolean);
+      assert.deepEqual(lines.toSorted(), (embedded ? ids.map(id => id + " " + ticket) : ids.map(() => ticket)).toSorted());
+      if (partial) {
+        assert.ok(reply.visible.includes(partialText));
+        assert.ok(history.some(m => m.content.Mixed?.text === partialText || m.content.Text === partialText));
+      }
+      assert.equal(reply.visible, partial ? partialText + finalText : finalText);
+      assert.equal(reply.total, modelCalls.length * 11);
+      assert.equal(reply.outcome, "completed");
+      assert.deepEqual(modelCalls, partial ? [[], []] : [[], ids]);
+      return { outcome: reply.outcome, answer: reply.answer, visible: reply.visible, total: reply.total, modelCalls, resultIds };
+    }
     let turnId, sessionId, approval, oldResponse, initial, settled, recoveredTurn;
     if (embedded) {
       const [reply] = await Promise.all([rust(cancel ? "custom-cancel" : "custom-write-fault"),
@@ -316,9 +419,9 @@ async function exercise(adapter, cancel) {
   }
 }
 
-for (const cancel of [true, false]) {
-  const rust = await exercise("embedded", cancel);
-  const product = await exercise("host", cancel);
-  assert.deepEqual(product, rust);
-  console.log("SDK behavior parity (" + (cancel ? "cancel while awaiting approval" : "tool result write failure") + "): PASS");
+for (const scenario of ["cancel", "write-fault", ...modelScenarios]) {
+  const embedded = await exercise("embedded", scenario);
+  const product = await exercise("host", scenario);
+  assert.deepEqual(product, embedded, scenario);
+  console.log("SDK behavior parity (" + scenario + "): PASS");
 }

@@ -1459,6 +1459,12 @@ impl SdkHostConnection {
             AUTO_APPROVE_ASK_CONTEXT_KEY.to_string(),
             serde_json::Value::Bool(false),
         );
+        if params.output_schema.is_none() {
+            submission_metadata.insert(
+                openbitfun_runtime_ports::CONTINUE_PARTIAL_TEXT_KEY.into(),
+                true.into(),
+            );
+        }
         if session_lifetime == SessionLifetime::Durable && params.output_schema.is_none() {
             submission_metadata.insert(
                 openbitfun_runtime_ports::NATIVE_TOOL_RECOVERY_KEY.into(),
