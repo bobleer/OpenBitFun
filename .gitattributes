@@ -23,6 +23,8 @@
 *.py                text eol=lf
 *.mjs               text eol=lf
 *.cjs               text eol=lf
+*.patch             text eol=lf
+patches/**          text eol=lf
 
 # Generated frontend/mobile contracts compare exact file contents. Keep both
 # their source fragments and generated outputs stable on every checkout so a
