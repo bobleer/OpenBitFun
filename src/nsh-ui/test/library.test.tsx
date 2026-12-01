@@ -94,9 +94,19 @@ test("the Library header draws the title, the scope chip, and five tabs", async 
 
   await app.press("library-tab-spaces");
   await app.waitFor("label:spaces-view-library");
+  const lastTab = app.layout("spaces-view-submissions")!;
+  const refresh = app.layout("spaces-refresh")!;
+  const gap = refresh.x - (lastTab.x + lastTab.width);
+  expect(gap).toBeGreaterThanOrEqual(0);
+  expect(gap).toBeLessThanOrEqual(designTokens.metrics.space.md);
+  expect(refresh.y).toBeLessThan(lastTab.y + lastTab.height);
+  const importFill = app.viewStyle("spaces-import-package")!.backgroundColor;
+  expect(importFill).toBeTruthy();
 
   await app.press("library-tab-routines");
   await app.waitFor("New routine");
+  expect(app.viewStyle("routines-new")!.backgroundColor).toBe(importFill);
+  expect(app.layout("routines-refresh")!.x).toBe(app.layout("library-tab-assistants")!.x);
 });
 
 test("the scope chip lists runtime devices, disables offline ones and moves the device context", async () => {

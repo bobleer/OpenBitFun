@@ -174,8 +174,8 @@ export function libraryBodyStyle(wide = false): ViewStyle {
 /**
  * Primary action bar for every Library tab:
  * - Uniform 32 px control rail (`44 px` on phone)
- * - Left: sub-view `SegmentedTabs size="sm"` (only when the tab has sub-views)
- * - Right: optional single refresh `IconButton size="sm"` + single primary CTA `Button size="sm"`
+ * - Sub-view tabs and actions flow from the leading edge.
+ * - The refresh and primary action wrap together when space is tight.
  */
 export function LibraryToolbar(props: {
   leading?: JSX.Element;
@@ -190,31 +190,19 @@ export function LibraryToolbar(props: {
         ...libraryColumnStyle(props.wide),
         paddingTop: space.lg,
         paddingBottom: space.md,
-        flexDirection: studioCompact() ? "column" : "row",
-        alignItems: studioCompact() ? "stretch" : "center",
-        flexWrap: "nowrap",
+        flexDirection: "row",
+        alignItems: "center",
+        flexWrap: "wrap",
         gap: space.sm,
       }}
     >
-      <View
-        style={{
-          flex: studioCompact() ? undefined : 1,
-          minWidth: 0,
-          flexDirection: "row",
-          alignItems: "center",
-          flexWrap: "wrap",
-          gap: space.sm,
-        }}
-      >
-        {props.leading}
-      </View>
+      {props.leading}
       <If when={Boolean(props.primary)}>
         <View
           style={{
             flexShrink: 0,
             flexDirection: "row",
             alignItems: "center",
-            justifyContent: studioCompact() ? "flex-end" : undefined,
             gap: space.sm,
           }}
         >
@@ -295,7 +283,7 @@ export function LibraryActionButton(props: {
       disabled={props.disabled}
       tooltip={props.tooltip}
       accessibilityLabel={props.accessibilityLabel}
-      style={libraryTouchStyle()}
+      style={{ paddingHorizontal: space.sm, ...libraryTouchStyle() }}
       onPress={props.onPress}
     />
   );
