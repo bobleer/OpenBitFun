@@ -547,6 +547,14 @@ const TARGET_LEVELS: &[(&str, log::LevelFilter)] = &[
     ("easytier_core", log::LevelFilter::Info),
     ("easytier_core::peers::route", log::LevelFilter::Warn),
     ("easytier_core::peers::peer_center", log::LevelFilter::Warn),
+    (
+        "easytier_core::peers::foreign_network",
+        log::LevelFilter::Warn,
+    ),
+    (
+        "easytier_core::peers::relay_peer_map",
+        log::LevelFilter::Warn,
+    ),
     ("easytier", log::LevelFilter::Info),
 ];
 
