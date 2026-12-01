@@ -11,7 +11,7 @@
 
 import { computed, signal } from "nsh";
 import { getConfig, setConfig } from "./api";
-import { invokeCommand } from "./bridge";
+import { fleetDeviceContext, invokeCommand } from "./bridge";
 import { errorText, invokeSettingsMutation } from "./settingsMutations";
 import { runStep } from "./state";
 import { tr } from "./i18n";
@@ -153,7 +153,11 @@ export const decisionModel = signal<{ modelName: string; endpoint: string } | nu
 /** `null` when the host has no decision-model credential command at all. */
 export const decisionCredential = signal<boolean | null>(null);
 
-let loading = false;
+let requestedDevice: string | null | undefined;
+let permissionRead = 0;
+let policyWrite = 0;
+let visibilityWrite = 0;
+let decisionRead = 0;
 let stored: ToolPermissionConfig | null = null;
 let draftSequence = 0;
 
@@ -223,23 +227,23 @@ async function runPolicyIntent(
   message: string,
   notice: (text: string) => void,
 ): Promise<boolean> {
+  const device = fleetDeviceContext();
   try {
-    applyView(await invokeSettingsMutation<PermissionView>(command, request));
+    const view = await invokeSettingsMutation<PermissionView>(command, request, { target: device });
+    if (device !== fleetDeviceContext()) return false;
+    policyWrite++;
+    applyView(view);
     notice(message);
     return true;
   } catch (error) {
-    notice(errorText(error));
+    if (device === fleetDeviceContext()) notice(errorText(error));
     return false;
   }
 }
 
 /** Reads the policy once; the settings scene calls this on every render. */
 export function ensurePermissions(): void {
-  if (permissionsSupported() !== null || loading) return;
-  loading = true;
-  void loadPermissions().finally(() => {
-    loading = false;
-  });
+  if (requestedDevice !== fleetDeviceContext()) void loadPermissions();
 }
 
 /** One approval model choice as `get_permission_settings` answers it. */
@@ -285,15 +289,30 @@ function approvalOptionsOf(rows: HostApprovalModel[] | undefined): ApprovalModel
 }
 
 export async function loadPermissions(): Promise<void> {
+  const device = fleetDeviceContext();
+  const ticket = ++permissionRead;
+  const policyAtRead = policyWrite;
+  const visibilityAtRead = visibilityWrite;
+  const current = () => ticket === permissionRead && device === fleetDeviceContext();
+  if (requestedDevice !== device) {
+    permissionModeControl.set(null);
+    permissionsSupported.set(null);
+    permissionMode.set(null);
+  }
+  requestedDevice = device;
   await runStep(async () => {
     try {
-      const view = await invokeCommand<PermissionPageView>("get_permission_settings", {});
-      applyView(view);
+      const view = await invokeCommand<PermissionPageView>("get_permission_settings", {}, { target: device });
+      if (!current()) return;
+      if (policyAtRead === policyWrite) applyView(view);
       permissionsSupported.set(true);
-      permissionModeControl.set(view?.showPermissionModeControl === true);
+      if (visibilityAtRead === visibilityWrite) {
+        permissionModeControl.set(view?.showPermissionModeControl ?? null);
+      }
       approvalModelRows.set(view?.approvalModels ?? []);
       await loadDecisionModel();
     } catch (error) {
+      if (!current() || policyAtRead !== policyWrite || visibilityAtRead !== visibilityWrite) return;
       permissionsSupported.set(false);
       permissionMode.set(null);
       permissionsNotice.set(errorText(error));
@@ -303,22 +322,27 @@ export async function loadPermissions(): Promise<void> {
 
 /** The decision model (`ai.decision_model`) and whether its key is in the vault. */
 export async function loadDecisionModel(): Promise<void> {
+  const device = fleetDeviceContext();
+  const ticket = ++decisionRead;
+  const current = () => ticket === decisionRead && device === fleetDeviceContext();
   try {
-    const raw = (await getConfig("ai.decision_model", true)) ?? {};
+    const raw = (await getConfig("ai.decision_model", true, { target: device })) ?? {};
+    if (!current()) return;
     const record = raw as { model_name?: unknown; endpoint?: unknown };
     decisionModel.set({
       modelName: typeof record.model_name === "string" ? record.model_name : "",
       endpoint: typeof record.endpoint === "string" ? record.endpoint : "",
     });
   } catch {
+    if (!current()) return;
     decisionModel.set(null);
   }
   try {
-    const status = await invokeCommand<{ configured?: boolean }>("get_decision_model_credential_status", {});
-    decisionCredential.set(status?.configured === true);
+    const status = await invokeCommand<{ configured?: boolean }>("get_decision_model_credential_status", {}, { target: device });
+    if (current()) decisionCredential.set(status?.configured === true);
   } catch {
     // An older host has no decision-model credential commands at all.
-    decisionCredential.set(null);
+    if (current()) decisionCredential.set(null);
   }
 }
 
@@ -536,15 +560,18 @@ export function cancelFullAccess(): void {
 
 /** The composer switch a Desktop surface draws; this one keeps the setting. */
 export async function setPermissionModeControl(visible: boolean): Promise<void> {
+  const device = fleetDeviceContext();
   await runStep(async () => {
     try {
-      await setConfig("app.flow_chat.show_permission_mode_control", visible);
+      await setConfig("app.flow_chat.show_permission_mode_control", visible, { target: device });
+      if (device !== fleetDeviceContext()) return;
+      visibilityWrite++;
       permissionModeControl.set(visible);
       permissionsNotice.set(tr(visible
         ? "settings.permissions.composerSwitchEnabledNotice"
         : "settings.permissions.composerSwitchDisabledNotice"));
     } catch (error) {
-      permissionsNotice.set(error instanceof Error ? error.message : String(error));
+      if (device === fleetDeviceContext()) permissionsNotice.set(errorText(error));
     }
   });
 }

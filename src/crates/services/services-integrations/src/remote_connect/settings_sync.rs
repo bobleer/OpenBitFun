@@ -536,6 +536,18 @@ impl SettingsSync {
             if known.digest == digest {
                 continue;
             }
+            // Older hosts recorded an empty digest for defaults omitted from disk.
+            // Learning that default on upgrade must allow a pending account edit to win.
+            if known.digest.is_empty()
+                && self.local.default_value(setting.key).await.as_ref() == Some(&value)
+            {
+                state
+                    .keys
+                    .entry(setting.key.to_string())
+                    .or_default()
+                    .digest = digest;
+                continue;
+            }
             match replica.put(setting.key, value) {
                 Ok(stamp) => {
                     let stamp = stamp.unwrap_or_else(|| {

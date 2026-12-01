@@ -10,7 +10,8 @@
 
 import { signal } from "nsh";
 import { getConfig, setConfig } from "./api";
-import { deviceContext, runStep } from "./state";
+import { fleetDeviceContext } from "./bridge";
+import { runStep } from "./state";
 
 export type MidTurnSendPolicy = "immediate" | "queue";
 
@@ -28,24 +29,23 @@ const CONFIG_PATH = "app.flow_chat.send_during_turn";
 export const midTurnSendPolicy = signal<MidTurnSendPolicy>("queue");
 export const sendPolicyNotice = signal("");
 
-let requested = false;
+let requestedDevice: string | null | undefined;
 let readTicket = 0;
 
 /** Reads the policy once; repeated calls are free. */
 export function ensureSendPolicy(): void {
-  if (requested) return;
-  requested = true;
+  if (requestedDevice === fleetDeviceContext()) return;
   void loadSendPolicy();
 }
 
 export async function loadSendPolicy(): Promise<void> {
-  requested = true;
-  const device = deviceContext();
+  const device = fleetDeviceContext();
+  requestedDevice = device;
   const ticket = ++readTicket;
-  const current = () => ticket === readTicket && device === deviceContext();
+  const current = () => ticket === readTicket && device === fleetDeviceContext();
   await runStep(async () => {
     try {
-      const stored = await getConfig(CONFIG_PATH, true);
+      const stored = await getConfig(CONFIG_PATH, true, { target: device });
       if (!current()) return;
       midTurnSendPolicy.set(stored === "immediate" ? "immediate" : "queue");
     } catch {
@@ -56,14 +56,17 @@ export async function loadSendPolicy(): Promise<void> {
 }
 
 export async function chooseMidTurnSendPolicy(policy: MidTurnSendPolicy): Promise<void> {
+  const device = fleetDeviceContext();
   await runStep(async () => {
     try {
-      await setConfig(CONFIG_PATH, policy);
+      await setConfig(CONFIG_PATH, policy, { target: device });
+      if (device !== fleetDeviceContext()) return;
+      readTicket++;
       midTurnSendPolicy.set(policy);
       const label = MID_TURN_POLICIES.find(entry => entry.value === policy)?.label ?? policy;
       sendPolicyNotice.set(`Saved ${label}`);
     } catch (error) {
-      sendPolicyNotice.set(error instanceof Error ? error.message : String(error));
+      if (device === fleetDeviceContext()) sendPolicyNotice.set(error instanceof Error ? error.message : String(error));
     }
   });
 }

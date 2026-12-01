@@ -481,6 +481,14 @@ pub fn delete_ai_model(current: &Value, id: &str) -> Result<Value, String> {
 /// The product tasks with a model selection, in settings order.
 pub const TASK_MODEL_IDS: &[&str] = &["session_title", "git_commit"];
 
+fn task_model_kinds(task: &str) -> &'static [&'static str] {
+    match task {
+        "session_title" => &["fixed", "inherit"],
+        "git_commit" => &["fixed"],
+        _ => &[],
+    }
+}
+
 /// Reads a selection, including the externally tagged shapes an earlier
 /// client wrote (`"Inherit"`, `{"Fixed":{"model_id":...}}`).
 pub fn parse_task_model_selection(value: &Value) -> Result<TaskModelSelection, String> {
@@ -530,6 +538,9 @@ pub fn set_task_model(current: &Value, task: &str, selection: &Value) -> Result<
         return Err(format!("Unknown task '{task}'"));
     }
     let selection = parse_task_model_selection(selection)?;
+    if selection == TaskModelSelection::Inherit && !task_model_kinds(task).contains(&"inherit") {
+        return Err("The Git commit task model cannot inherit a session model".into());
+    }
     if let TaskModelSelection::Fixed { model_id } = &selection {
         if model_id.trim().is_empty() {
             return Err("A fixed task model needs a model id".to_string());
@@ -707,7 +718,11 @@ pub fn permission_page_view(
         object.insert("approvalModels".into(), Value::Array(options));
         object.insert(
             "showPermissionModeControl".into(),
-            Value::Bool(show_permission_mode_control.as_bool().unwrap_or(false)),
+            Value::Bool(match show_permission_mode_control {
+                Value::Bool(visible) => *visible,
+                Value::Null => crate::AppFlowChatConfig::default().show_permission_mode_control,
+                _ => return Err("Invalid composer permission-mode visibility".into()),
+            }),
         );
     }
     Ok(view)
@@ -1079,7 +1094,8 @@ fn read_path<'a>(root: &'a Value, path: &str) -> Option<&'a Value> {
 pub fn settings_descriptor(paths: &[String]) -> Result<Value, String> {
     use openbitfun_product_domains::product_control::{catalog, ProductCapabilityOptionHandler};
     let catalog = catalog()?;
-    let defaults = serde_json::to_value(crate::types::GlobalConfig::default())
+    let defaults = crate::types::GlobalConfig::default()
+        .settings_value()
         .map_err(|error| format!("Failed to describe settings defaults: {error}"))?;
     let mut schemas = std::collections::BTreeMap::new();
     for capability in &catalog.capabilities {
@@ -1110,6 +1126,17 @@ pub fn settings_descriptor(paths: &[String]) -> Result<Value, String> {
             "constrained".to_string(),
             Value::Bool(schemas.contains_key(&path)),
         );
+        if let Some(task) = path
+            .strip_prefix("ai.task_models.")
+            .and_then(|rest| rest.strip_suffix(".kind"))
+        {
+            let kinds = task_model_kinds(task);
+            if !kinds.is_empty() {
+                field.insert("enum".into(), json!(kinds));
+                field.insert("type".into(), json!("string"));
+                field.insert("constrained".into(), Value::Bool(true));
+            }
+        }
         fields.insert(path, Value::Object(field));
     }
     Ok(json!({
@@ -1224,7 +1251,7 @@ mod permission_page_view_tests {
             permission_settings_view(&Value::Null).unwrap()["mode"]
         );
         assert_eq!(view["rules"], json!([]));
-        assert_eq!(view["showPermissionModeControl"], false);
+        assert_eq!(view["showPermissionModeControl"], true);
         let options = view["approvalModels"].as_array().expect("options");
         let values: Vec<&str> = options
             .iter()
@@ -1244,11 +1271,11 @@ mod permission_page_view_tests {
             &json!({ "policy": { "preset": "full_access", "rules": [] } }),
             &Value::Null,
             &Value::Null,
-            &json!(true),
+            &json!(false),
         )
         .expect("view");
         assert_eq!(full["mode"], "full_access");
-        assert_eq!(full["showPermissionModeControl"], true);
+        assert_eq!(full["showPermissionModeControl"], false);
         assert_eq!(full["approvalModels"], json!([]));
     }
 }
@@ -1473,6 +1500,7 @@ mod tests {
         );
         assert_eq!(next["future_task"], json!({"kind": "inherit"}));
         assert!(set_task_model(&stored, "unknown", &json!({"kind": "inherit"})).is_err());
+        assert!(set_task_model(&stored, "git_commit", &json!({"kind": "inherit"})).is_err());
         let view = task_models_view(&Value::Null);
         assert_eq!(
             view["git_commit"],
@@ -1630,6 +1658,8 @@ mod tests {
         let descriptor = settings_descriptor(&[
             "editor.font_size".to_string(),
             "memories.max_unused_days".to_string(),
+            "ai.task_models.git_commit.kind".to_string(),
+            "ai.task_models.session_title.kind".to_string(),
             "not.a.path".to_string(),
         ])
         .unwrap();
@@ -1641,6 +1671,14 @@ mod tests {
         assert_eq!(fields["memories.max_unused_days"]["constrained"], false);
         assert!(fields["memories.max_unused_days"]["default"].is_number());
         assert!(fields["not.a.path"].get("default").is_none());
+        assert_eq!(
+            fields["ai.task_models.git_commit.kind"]["enum"],
+            json!(["fixed"])
+        );
+        assert_eq!(
+            fields["ai.task_models.session_title.kind"]["enum"],
+            json!(["fixed", "inherit"])
+        );
         let all = settings_descriptor(&[]).unwrap();
         assert!(all["fields"].as_object().unwrap().len() > 10);
     }

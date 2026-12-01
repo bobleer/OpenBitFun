@@ -134,6 +134,103 @@ test("Account › Profile surfaces an inline error when saving the sync switch f
   expect(app.shows("text:sync store read-only")).toBe(true);
 });
 
+async function openSettingsWithDelayedReads() {
+  const backend = createBackend();
+  const host = fleetObpHost(backend, {
+    fleet: { protocol: 1, cursorState: {}, deviceId: "dev-a" },
+    navigator: { revision: 1, full: true, removedDeviceIds: [], devices: [fleetDeviceRow("dev-a", "MacBook", [])] },
+  });
+  const send = host.handlers["openbitfun.obpSend"];
+  let next: { command: string; path?: string } | null = null;
+  let delayed: string[] = [];
+  host.handlers["openbitfun.obpSend"] = data => {
+    const frame = JSON.parse((data as { frame: string }).frame);
+    const request = frame.params?.args?.request;
+    const response = send(data);
+    if (next && request?.command === next.command && (!next.path || request.args?.request?.path === next.path)) {
+      delayed = response as string[];
+      next = null;
+      return [];
+    }
+    return response;
+  };
+  const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, host: { handlers: host.handlers } });
+  await app.press("Settings");
+  let seq = 70;
+  return {
+    app, backend, host,
+    delayRead(command: string, path?: string) { next = { command, path }; },
+    waitForRead: () => app.waitUntil(() => delayed.length > 0),
+    release: () => app.host.send("openbitfun.obpFrames", delayed.splice(0)),
+    publish: (event: string, payload: Record<string, unknown>) => app.host.send("openbitfun.obpFrames", [JSON.stringify({
+      jsonrpc: "2.0", method: "event", params: { seq: ++seq, origin: "dev-a", event, payload },
+    })]),
+  };
+}
+
+test("the composer switch follows a synced change and ignores a read started before the next save", async () => {
+  const path = "app.flow_chat.show_permission_mode_control";
+  const { app, backend, delayRead, waitForRead, release, publish } = await openSettingsWithDelayedReads();
+  await app.press("nav-settings-page-permissions");
+  await app.waitFor("Composer switch on");
+  const synced = () => publish("account://settings-applied", { keys: [path] });
+  backend.handlers["openbitfun.invoke"]({ action: "set_config", request: { path, value: false } });
+  await synced();
+  await app.waitFor("Composer switch off");
+  delayRead("get_permission_settings");
+  await synced();
+  await waitForRead();
+  await app.press("permission-mode-control");
+  await app.waitFor("Composer switch on");
+  await release();
+  await app.press("permission-mode-control");
+  await app.waitFor("Composer switch off");
+  expect(backend.settingsWrites.filter(write => write.path === path).map(write => write.value)).toEqual([false, true, false]);
+});
+
+test("a delayed settings refresh preserves a switch saved while it was loading", async () => {
+  const path = "app.flow_chat.auto_show_selection_toolbar";
+  const { app, backend, host, delayRead, waitForRead, release, publish } = await openSettingsWithDelayedReads();
+  const schemaReads = () => host.fleetCalls.filter(call => call.command === "get_settings_schema").length;
+  await app.press("nav-settings-page-input");
+  await app.waitFor("selection-toolbar");
+  await app.waitUntil(() => schemaReads() > 0);
+  delayRead("get_config", path);
+  await publish("account://settings-applied", { keys: [path] });
+  await waitForRead();
+  await app.press("selection-toolbar");
+  expect(backend.settingsWrites.filter(write => write.path === path).map(write => write.value)).toEqual([false]);
+  const before = schemaReads();
+  await release();
+  await app.waitUntil(() => schemaReads() > before);
+  await app.press("selection-toolbar");
+  expect(backend.settingsWrites.filter(write => write.path === path).map(write => write.value)).toEqual([false, true]);
+});
+
+test("late reads preserve the saved send policy and task model", async () => {
+  const { app, delayRead, waitForRead, release, publish } = await openSettingsWithDelayedReads();
+  await app.press("nav-settings-page-input");
+  await app.waitFor("A message written during a turn waits until it finishes");
+  delayRead("get_config", "app.flow_chat.send_during_turn");
+  await publish("agentic://openbitfun-control-applied", { capabilityId: "setting.application.input", optionId: "send-during-turn" });
+  await waitForRead();
+  await app.press("mid-turn-policy-immediate");
+  await app.waitFor("A message written during a turn reaches that turn");
+  await release();
+  expect(app.shows("A message written during a turn reaches that turn")).toBe(true);
+
+  await app.press("nav-settings-page-session-memory");
+  await app.waitFor("task-model-git_commit");
+  delayRead("get_config", "ai.task_models");
+  await publish("agentic://openbitfun-control-applied", { capabilityId: "setting.ai.models", operationId: "set-task-model" });
+  await waitForRead();
+  await app.press("task-model-git_commit");
+  await app.press("task-model-choice-git_commit-primary");
+  await app.waitFor("Primary role");
+  await release();
+  expect(app.shows("Primary role")).toBe(true);
+});
+
 test("account://settings-applied reloads keybindings and ignores events from remote peer origins", async () => {
   const backend = createBackend();
   const host = fleetObpHost(backend, {

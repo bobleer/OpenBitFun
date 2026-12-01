@@ -1994,6 +1994,7 @@ export const zhCNMessages: Record<MessageKey, string> = {
 
   // 设置：状态提示
   "settings.notice.savedField": "已保存「{{label}}」",
+  "settings.notice.changeNotApplied": "设备未应用这项更改。",
   "settings.notice.needsNumber": "「{{label}}」必须输入有效数字",
   "settings.notice.memoryWindowRefusal": "记忆提取窗口不能大于保留天数，请先调大过期天数",
   "settings.notice.languageSaved": "界面语言已切换为 {{label}}",

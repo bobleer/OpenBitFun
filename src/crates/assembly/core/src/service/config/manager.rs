@@ -1070,7 +1070,8 @@ impl ConfigManager {
         config: &GlobalConfig,
         path: &str,
     ) -> OpenBitFunResult<serde_json::Value> {
-        let config_value = serde_json::to_value(config)
+        let config_value = config
+            .settings_value()
             .map_err(|e| OpenBitFunError::config(format!("Failed to serialize config: {}", e)))?;
 
         if path.is_empty() {
@@ -1099,7 +1100,9 @@ impl ConfigManager {
             return self.parse_candidate(value);
         }
 
-        let mut config_value = serde_json::to_value(&self.config)
+        let mut config_value = self
+            .config
+            .settings_value()
             .map_err(|e| OpenBitFunError::config(format!("Failed to serialize config: {}", e)))?;
 
         let keys: Vec<&str> = path.split('.').filter(|k| !k.is_empty()).collect();

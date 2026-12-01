@@ -11,6 +11,7 @@
 
 import { signal } from "nsh";
 import { getConfig } from "./api";
+import { fleetDeviceContext } from "./bridge";
 import { tr } from "./i18n";
 import { errorText, invokeSettingsMutation } from "./settingsMutations";
 import { runStep } from "./state";
@@ -36,7 +37,8 @@ export const taskModelsAbsent = signal(false);
 /** The task whose model picker is open, or `null` while no picker is shown. */
 export const taskModelPicker = signal<string | null>(null);
 
-let loading = false;
+let requestedDevice: string | null | undefined;
+let readTicket = 0;
 
 export function readSelection(value: unknown): TaskModelChoice {
   // The host skips a task whose selection is its default (`fixed: fast`), so an
@@ -73,11 +75,7 @@ export function toWire(choice: TaskModelChoice): unknown {
 
 /** Reads the section once; the settings scene calls this on every render. */
 export function ensureTaskModels(): void {
-  if (taskModelsSupported() !== null || loading) return;
-  loading = true;
-  void loadTaskModels().finally(() => {
-    loading = false;
-  });
+  if (requestedDevice !== fleetDeviceContext()) void loadTaskModels();
 }
 
 /** `Fixed { fast }` is what an absent section means: the host's own default. */
@@ -90,25 +88,37 @@ function defaultTaskModels(): Record<string, TaskModelChoice> {
 }
 
 export async function loadTaskModels(): Promise<void> {
+  const device = fleetDeviceContext();
+  const ticket = ++readTicket;
+  const current = () => device === fleetDeviceContext() && ticket === readTicket;
+  if (requestedDevice !== device) {
+    taskModelsSupported.set(null);
+    taskModelPicker.set(null);
+  }
+  requestedDevice = device;
   await runStep(async () => {
     try {
-      const document = await getConfig("ai.task_models", true);
+      const document = await getConfig("ai.task_models", true, { target: device });
+      if (!current()) return;
       taskModels.set(readTaskModels(document));
       taskModelsSupported.set(true);
       taskModelsAbsent.set(false);
       taskModelsNotice.set("");
     } catch {
+      if (!current()) return;
       // A config file written before this section existed has no
       // `ai.task_models`; the host still applies its own default, so the rows
       // show that default and the first write creates the section. Only a host
       // that refuses the read outright hides the rows.
       try {
-        await getConfig("app", true);
+        await getConfig("app", true, { target: device });
+        if (!current()) return;
         taskModels.set(defaultTaskModels());
         taskModelsSupported.set(true);
         taskModelsAbsent.set(true);
         taskModelsNotice.set("The host stores no value yet; these are its defaults.");
       } catch {
+        if (!current()) return;
         taskModelsSupported.set(false);
         taskModels.set({});
       }
@@ -122,19 +132,30 @@ export function openTaskModelPicker(task: string): void {
 }
 
 export async function chooseTaskModel(task: string, choice: TaskModelChoice): Promise<void> {
+  const device = fleetDeviceContext();
   await runStep(async () => {
     try {
       const result = await invokeSettingsMutation<{ taskModels?: unknown }>("set_task_model", {
         task,
         selection: toWire(choice),
-      });
-      taskModels.set(readTaskModels(result?.taskModels));
+      }, { target: device });
+      if (device !== fleetDeviceContext()) return;
+      const document = result?.taskModels ?? await getConfig("ai.task_models", true, { target: device });
+      if (device !== fleetDeviceContext()) return;
+      readTicket++;
+      const saved = readTaskModels(document);
+      taskModels.set(saved);
+      taskModelsSupported.set(true);
       taskModelsAbsent.set(false);
       taskModelPicker.set(null);
+      if (saved[task]?.kind !== choice.kind || saved[task]?.modelId !== choice.modelId) {
+        taskModelsNotice.set(tr("settings.notice.changeNotApplied"));
+        return;
+      }
       const label = task === "git_commit" ? tr("settings.taskModels.commitMessage") : tr("settings.taskModels.sessionTitle");
       taskModelsNotice.set(tr("settings.notice.savedField", { label }));
     } catch (error) {
-      taskModelsNotice.set(errorText(error));
+      if (device === fleetDeviceContext()) taskModelsNotice.set(errorText(error));
     }
   });
 }

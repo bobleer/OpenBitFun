@@ -180,6 +180,7 @@ impl Config {
             ("app.language", json!("zh-CN")),
             ("appearance.selection", json!("system")),
             ("app.auto_update", json!(true)),
+            ("app.flow_chat.show_permission_mode_control", json!(true)),
             ("tool_permissions.policy.preset", json!("ask")),
         ]
         .into_iter()
@@ -269,6 +270,23 @@ struct Host {
     store: Arc<MemoryStore>,
     observer: Arc<Observer>,
     sync: Arc<SettingsSync>,
+}
+
+#[tokio::test]
+async fn newly_readable_default_accepts_a_pending_peer_edit_then_syncs_an_explicit_reset() {
+    let key = "app.flow_chat.show_permission_mode_control";
+    let host = host("upgrading", &[]);
+    let mut legacy = SyncState::new("acct");
+    legacy.seeded = true;
+    legacy.keys.insert(key.into(), KeyState::default());
+    host.store.save(&legacy).await.unwrap();
+    host.replica.put(key, json!(false)).unwrap();
+
+    host.sync.round().await;
+    assert_eq!(host.config.get(key), Some(json!(false)));
+    host.config.set(key, json!(true));
+    host.sync.round().await;
+    assert_eq!(host.replica.value(key), Some(json!(true)));
 }
 
 fn host(device: &'static str, values: &[(&str, Value)]) -> Host {

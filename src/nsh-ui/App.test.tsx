@@ -2504,6 +2504,13 @@ test("settings reads the permission policy and writes the mode back as the deskt
   await app.waitFor("Composer switch off");
   await app.press("permission-mode-control");
   await app.waitFor("Composer switch on");
+  const reads = backend.calls.filter(call => call.action === "get_permission_settings").length;
+  await app.host.send("openbitfun.event", {
+    event: "agentic://openbitfun-control-applied",
+    payload: { capabilityId: "setting.tools.execution", optionId: "show-permission-mode-control" },
+  });
+  await app.waitUntil(() => backend.calls.filter(call => call.action === "get_permission_settings").length > reads);
+  await app.waitFor("Composer switch on");
   await openSession(app, "NSH skeleton");
   await app.waitFor("permission-mode-warning");
   await app.waitFor("secondary-permission-mode-warning");
@@ -3078,12 +3085,13 @@ test("a host that stores no task models shows the defaults and can create the se
   await app.waitFor("The host stores no value yet; these are its defaults.");
   await app.waitFor("Names a session from its first message");
   await app.press("task-model-git_commit");
-  await app.press("task-model-inherit-git_commit");
+  expect(app.shows("task-model-inherit-git_commit")).toBe(false);
+  await app.press("task-model-choice-git_commit-primary");
   // The first write creates the section the host never had.
   const write = backend.settingsWrites.filter(entry => entry.path === "ai.task_models").pop();
   expect(write?.value).toEqual({
     session_title: { kind: "fixed", model_id: "fast" },
-    git_commit: { kind: "inherit" },
+    git_commit: { kind: "fixed", model_id: "primary" },
   });
 });
 
@@ -4207,6 +4215,9 @@ test("general options go through product control, which applies them on the host
         if (request.action === "get") {
           return { ok: true, value: { currentOptionValues: { ...values } }, transport: "dev" };
         }
+        if (request.optionId === "auto-update") {
+          return { ok: true, value: { configured: true, effectiveValue: values["auto-update"] }, transport: "dev" };
+        }
         values[String(request.optionId)] = request.value;
         return { ok: true, value: { status: "applied" }, transport: "dev" };
       }
@@ -4234,6 +4245,10 @@ test("general options go through product control, which applies them on the host
     value: true,
   });
   expect(backend.settingsWrites.some(write => write.path === "app.prevent_sleep")).toBe(false);
+  await app.press("auto-update");
+  await app.waitFor("The device did not apply this change.");
+  await app.press("auto-update");
+  expect(controlCalls.filter(call => call.optionId === "auto-update").map(call => call.value)).toEqual([false, false]);
 });
 
 test("MCP enable flips the stored flag, and delete asks first", async () => {
