@@ -1695,7 +1695,9 @@ test("a subscription provider signs in through the host's login session", async 
   await app.waitFor("Code: ABCD-1234");
   const start = loginCalls.find(call => call.action === "start_subscription_login");
   expect(start?.request).toMatchObject({ provider: "codex" });
-  expect(String(start?.request.sessionId ?? "")).not.toBe("");
+  expect(String(start?.request.sessionId ?? "")).toMatch(
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+  );
   // The status poll settles the session and the list is read again.
   await app.waitFor("Signed in", { timeout: 6000 });
   expect(loginCalls.some(call => call.action === "get_subscription_login_status")).toBe(true);
