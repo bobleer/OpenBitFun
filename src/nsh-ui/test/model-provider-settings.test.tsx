@@ -50,7 +50,6 @@ test("provider settings, scoped add and model edit expose only the fields each o
   expect(app.shows("text:Model IDs typed by hand")).toBe(true);
   await app.press("model-editor-cancel");
 
-  await app.press("models-filter-enabled");
   await app.press("provider-settings-alpha");
   expect(app.value("model-name")).toBe("csi");
   expect(app.shows("model-model-name")).toBe(false);
@@ -74,7 +73,8 @@ test("provider settings, scoped add and model edit expose only the fields each o
     { modelName: "model-beta", category: "multimodal", contextWindow: 300000, maxTokens: null },
   ] });
 
-  await app.type("models-filter-search", "Team gateway");
+  // One short provider needs no search row: its models are listed as they are.
+  expect(app.shows("models-filter-search")).toBe(false);
   await app.waitFor("model-actions-added");
   await app.press("model-actions-alpha");
   expect(app.shows("model-limits-alpha")).toBe(false);
@@ -218,7 +218,7 @@ test("adding offers the provider's catalog when the endpoint lists nothing, and 
   await app.press("provider-settings-one");
   await app.press("model-provider-delete");
   expect(deletes).toEqual([]);
-  await app.waitFor("text:Delete 2 models");
+  await app.waitFor("text:Delete all 2");
   await app.press("model-provider-delete");
   await app.waitFor("model-editor-modal", { state: "gone" });
   expect(deletes).toEqual(["one", "two"]);

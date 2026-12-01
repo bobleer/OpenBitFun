@@ -1982,7 +1982,7 @@ test("the model form fills endpoint and protocol from a provider preset and list
   await app.press("nav-settings-page-models");
   await app.waitFor("provider-group-toggle-openai-api.openai.com");
   await app.press("add-model");
-  await app.waitFor("Quick setup: pick a provider to fill its endpoint and protocol.");
+  await app.waitFor("Pick a provider");
 
   // The picker asks this machine for its own projection once, then narrows providers.
   const read = backend.actions().filter(action => action === "get_local_models_dev_catalogs");
@@ -2020,7 +2020,7 @@ test("a host without a model catalog still takes a model by hand", async () => {
   await app.waitFor("provider-group-toggle-openai-api.openai.com");
   await app.press("add-model");
   await app.waitFor("Base URL");
-  expect(app.texts().some(text => text.startsWith("Quick setup:"))).toBe(false);
+  expect(app.texts()).not.toContain("Pick a provider");
 
   await app.press("model-more-options");
   await app.type("model-name", "Hand written");
