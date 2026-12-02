@@ -6,10 +6,6 @@ const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
 interface WorkbenchBackendOptions extends BackendOptions {
   /** Shells the host already runs (`terminal_list`), e.g. one an agent started. */
   terminalSessions?: Array<Record<string, unknown>>;
-  subscriptions?: Array<Record<string, unknown>>;
-  /** `list_subscription_account_instances`; absent means an older host without it. */
-  subscriptionInstances?: Array<Record<string, unknown>>;
-  subscriptionQuotas?: Record<string, Record<string, unknown>>;
 }
 
 interface ExtendedHarness {
@@ -40,7 +36,6 @@ interface ExtendedHarness {
   modelDiscoveryCalls: Array<Record<string, unknown>>;
   connectionTestCalls: Array<Record<string, unknown>>;
   savedModelLists: Array<Array<Record<string, unknown>>>;
-  quotaCalls: Array<Record<string, unknown>>;
   /** Another writer (an agent, a second editor) changes a file on disk. */
   externalWrite: (path: string, text: string) => void;
 }
@@ -63,7 +58,6 @@ function createWorkbenchBackend(
   const modelDiscoveryCalls: Array<Record<string, unknown>> = [];
   const connectionTestCalls: Array<Record<string, unknown>> = [];
   const savedModelLists: Array<Array<Record<string, unknown>>> = [];
-  const quotaCalls: Array<Record<string, unknown>> = [];
 
   let stopBotCalls = 0;
   let weixinQrCalls = 0;
@@ -175,26 +169,6 @@ function createWorkbenchBackend(
             },
             transport: "dev",
           };
-        }
-        case "list_subscription_accounts": {
-          return {
-            ok: true,
-            value: options.subscriptions ?? [],
-            transport: "dev",
-          };
-        }
-        case "list_subscription_account_instances": {
-          if (!options.subscriptionInstances) return originalInvoke(data);
-          if (!hasRaw) throw new Error("list_subscription_account_instances takes no request wrapper");
-          return { ok: true, value: options.subscriptionInstances, transport: "dev" };
-        }
-        case "get_subscription_account_quota": {
-          if (hasRaw) throw new Error("get_subscription_account_quota must use invokeCommand");
-          quotaCalls.push(payload);
-          const key = String(payload.accountId ?? "");
-          const quota =
-            options.subscriptionQuotas?.[key] ?? options.subscriptionQuotas?.[String(payload.provider ?? "")] ?? null;
-          return { ok: true, value: quota, transport: "dev" };
         }
         case "set_config": {
           const path = String(payload.path ?? payload.key ?? "");
@@ -355,7 +329,6 @@ function createWorkbenchBackend(
     modelDiscoveryCalls,
     connectionTestCalls,
     savedModelLists,
-    quotaCalls,
     externalWrite: (path: string, text: string) => {
       filesText[path] = text;
       fileVersions[path] = (fileVersions[path] ?? 1_700_000_000_000) + 1000;
@@ -1116,51 +1089,27 @@ test("typed text that is not saved holds a page change until it is saved or disc
   expect(app.shows("Unsaved changes")).toBe(false);
 });
 
-test("subscription quotas are read per account slot and drawn from the host's meters", async () => {
-  const backend = createWorkbenchBackend({
-    subscriptionInstances: [
-      {
-        account_id: "codex-account-3f8a1c52-9d4e-4b7a-8f21-5c6d7e8f9a0b",
-        is_default: true,
-        enabled: true,
-        account: {
-          provider: "codex",
-          display_label: "Codex",
-          account: "dev@example.com",
-          connected: true,
-          suggested_format: "responses",
-          suggested_base_url: "",
-          suggested_model: "",
-        },
-      },
-    ],
-    subscriptionQuotas: {
-      "codex-account-3f8a1c52-9d4e-4b7a-8f21-5c6d7e8f9a0b": {
-        account_id: "codex-account-3f8a1c52-9d4e-4b7a-8f21-5c6d7e8f9a0b",
-        provider: "codex",
-        state: "known",
-        plan: "Pro",
-        windows: [
-          { id: "primary", duration_seconds: 18000, used_percent: 30 },
-          { id: "secondary", duration_seconds: 604800, used_percent: 80 },
-        ],
-      },
-    },
-  });
+test("provider authentication errors guide users to the provider key", async () => {
+  const backend = createWorkbenchBackend();
+  const invoke = backend.handlers["openbitfun.invoke"];
+  const commands: string[] = [];
+  backend.handlers["openbitfun.invoke"] = data => {
+    const { action } = data as { action: string };
+    commands.push(action);
+    if (action === "test_ai_config_connection") {
+      return { ok: true, value: { success: false, error_details: "HTTP 401 Unauthorized" }, transport: "dev" };
+    }
+    return invoke(data);
+  };
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
-
   await app.press("Settings");
   await app.press("nav-settings-page-models");
-  await app.waitFor("models-tab-subscriptions");
-  await app.press("models-tab-subscriptions");
-  await app.waitFor("Codex");
-  // The quota is asked for by the account slot id, never by the email.
-  expect(backend.quotaCalls.at(-1)).toMatchObject({
-    provider: "codex",
-    accountId: "codex-account-3f8a1c52-9d4e-4b7a-8f21-5c6d7e8f9a0b",
-  });
-  await app.waitFor("5-hour window · 70% left");
-  await app.waitFor("Weekly · 20% left");
+  await app.press("provider-group-toggle-openai-api.openai.com");
+  await app.press("model-actions-model-1");
+  await app.press("model-test-model-1");
+  await app.waitFor("The model provider rejected authentication. Check the API key configured for this provider.");
+  expect(app.shows("models-tab-subscriptions")).toBe(false);
+  expect(commands.some(command => command.includes("subscription"))).toBe(false);
 });
 
 test("add model dialog stays in place while typing, clearing and resolving the request URL", async () => {
@@ -1353,33 +1302,8 @@ test("settings scene resolves model URL preview, tests connections, discovers re
   }
 });
 
-test("settings scene renders subscription quotas and switches OpenBitFun appearance presets via theme gallery", async () => {
-  const backend = createWorkbenchBackend({
-    subscriptions: [
-      {
-        provider: "openai_codex",
-        display_label: "OpenAI Codex",
-        account: "dev@example.com",
-        connected: true,
-      },
-    ],
-    subscriptionQuotas: {
-      openai_codex: {
-        account_id: "dev@example.com",
-        provider: "openai_codex",
-        state: "healthy",
-        plan: "Pro",
-        windows: [
-          {
-            id: "5h",
-            display_name: "5h window",
-            used_percent: 28,
-            resets_at: Math.floor(Date.now() / 1000) + 7230,
-          },
-        ],
-      },
-    },
-  });
+test("settings switches OpenBitFun appearance presets via theme gallery", async () => {
+  const backend = createWorkbenchBackend();
   const app = await open("../App.tsx", {
     ...DESKTOP,
     colorScheme: "dark",
@@ -1387,16 +1311,6 @@ test("settings scene renders subscription quotas and switches OpenBitFun appeara
   });
 
   await app.press("Settings");
-  await app.press("nav-settings-page-models");
-  await app.waitFor("models-tab-subscriptions");
-  await app.press("models-tab-subscriptions");
-  await app.waitFor("AI subscriptions");
-  await app.waitFor("OpenAI Codex");
-  await app.waitUntil(() => app.texts().some(t => t.includes("5h window") && t.includes("72% left")));
-  // A host without account instances has one slot per provider, named by the
-  // provider key: the quota is never asked for by the account's email.
-  expect(backend.quotaCalls.at(-1)).toMatchObject({ provider: "openai_codex", accountId: "openai_codex" });
-
   // Turn off Follow System to reveal the 3×3 theme gallery and pick Monochrome.
   await app.press("nav-settings-page-appearance");
   await app.waitFor("appearance-follow-system");
@@ -1633,95 +1547,7 @@ test("terminal defaults use the fleet workspace device and SSH uses the remote l
 });
 
 
-test("a subscription provider signs in through the host's login session", async () => {
-  let signedIn = false;
-  const backend = createWorkbenchBackend({
-    subscriptions: [
-      { provider: "codex", display_label: "Codex", account: null, connected: false, login_methods: ["browser", "device"] },
-    ],
-  });
-  const loginCalls: Array<{ action: string; request: Record<string, unknown> }> = [];
-  const invoke = backend.handlers["openbitfun.invoke"];
-  const handlers = {
-    ...backend.handlers,
-    "openbitfun.invoke": (data: unknown) => {
-      const args = (data ?? {}) as { action?: string; request?: Record<string, unknown>; raw?: unknown };
-      const action = args.action ?? "";
-      if (action === "start_subscription_login" || action === "get_subscription_login_status") {
-        if (!args.request) throw new Error(`${action} takes a request struct`);
-        loginCalls.push({ action, request: args.request });
-        if (action === "start_subscription_login") {
-          return {
-            ok: true,
-            value: {
-              provider: "codex",
-              session_id: args.request.sessionId,
-              method: "device",
-              authorization_url: "https://auth.example/device",
-              user_code: "ABCD-1234",
-              instructions: "Enter the code in the browser",
-            },
-            transport: "dev",
-          };
-        }
-        signedIn = true;
-        return {
-          ok: true,
-          value: { provider: "codex", session_id: args.request.sessionId, status: "authorized" },
-          transport: "dev",
-        };
-      }
-      if (
-        action === "logout_subscription_account_instance" ||
-        action === "logout_subscription_account"
-      ) {
-        if (!args.request) throw new Error(`${action} takes a request struct`);
-        loginCalls.push({ action, request: args.request });
-        signedIn = false;
-        return { ok: true, value: { provider: "codex", logged_out: true }, transport: "dev" };
-      }
-      if (action === "list_subscription_accounts" && signedIn) {
-        return {
-          ok: true,
-          value: [{ provider: "codex", display_label: "Codex", account: "dev@example.com", connected: true }],
-          transport: "dev",
-        };
-      }
-      return invoke(data);
-    },
-  };
-  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers } });
-
-  await app.press("Settings");
-  await app.press("nav-settings-page-models");
-  await app.waitFor("models-tab-subscriptions");
-  await app.press("models-tab-subscriptions");
-  await app.waitFor("Codex");
-  await app.press("subscription-connect-codex");
-  await app.waitFor("Code: ABCD-1234");
-  const start = loginCalls.find(call => call.action === "start_subscription_login");
-  expect(start?.request).toMatchObject({ provider: "codex" });
-  expect(String(start?.request.sessionId ?? "")).toMatch(
-    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
-  );
-  // The status poll settles the session and the list is read again.
-  await app.waitFor("Signed in", { timeout: 6000 });
-  expect(loginCalls.some(call => call.action === "get_subscription_login_status")).toBe(true);
-  await app.waitFor("dev@example.com");
-
-  // Connected subscription slots expose Sign out backed by logout_subscription_account_instance / logout_subscription_account.
-  await app.waitFor("subscription-signout-codex");
-  await app.press("subscription-signout-codex");
-  await app.waitUntil(() =>
-    loginCalls.some(
-      call =>
-        call.action === "logout_subscription_account_instance" ||
-        call.action === "logout_subscription_account",
-    ),
-  );
-});
-
-test("settings models page uses segmented sub-tabs, provider accordions, and compact subscription cards", async () => {
+test("settings models page uses model, pool and network tabs and provider accordions", async () => {
   const models = [
     {
       id: "m-openai",
@@ -1780,17 +1606,6 @@ test("settings models page uses segmented sub-tabs, provider accordions, and com
       if (action === "get_config" && request?.path === "ai.default_models") {
         return { ok: true, value: { primary: "m-openai" }, transport: "dev" };
       }
-      if (action === "list_subscription_accounts" || action === "list_subscription_account_instances") {
-        return {
-          ok: true,
-          value: [
-            { account_id: "codex", provider: "codex", display_label: "Codex", account: "dev@example.com", connected: true },
-            { account_id: "claude", provider: "claude", display_label: "Claude", connected: false },
-            { account_id: "gemini", provider: "gemini", display_label: "Gemini", connected: false },
-          ],
-          transport: "dev",
-        };
-      }
       return baseInvoke(data);
     },
   };
@@ -1799,7 +1614,7 @@ test("settings models page uses segmented sub-tabs, provider accordions, and com
   await app.press("Settings");
   await app.press("nav-settings-page-models");
   await app.waitFor("models-tab-models");
-  await app.waitFor("models-tab-subscriptions");
+  expect(app.shows("models-tab-subscriptions")).toBe(false);
   await app.waitFor("models-tab-pools");
   await app.waitFor("models-tab-network");
 
@@ -1833,10 +1648,4 @@ test("settings models page uses segmented sub-tabs, provider accordions, and com
   expect(app.value("model-base-url")).toBe("https://api.anthropic.com");
   await app.press("model-editor-cancel");
 
-  // Switching to Subscriptions isolates connected accounts and available providers cleanly.
-  await app.press("models-tab-subscriptions");
-  await app.waitFor("subscription-signout-codex");
-  await app.waitFor("subscription-connect-claude");
-  await app.waitFor("subscription-connect-gemini");
-  expect(app.shows("add-model")).toBe(false);
 });

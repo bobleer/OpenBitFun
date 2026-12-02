@@ -121,10 +121,9 @@ SessionManager -> Session -> DialogTurn -> ModelRound
   `mcp-runtime` layers the Core MCP tool bridge on the Agent lifecycle; and
   `remote-connect` layers its phone relay on the Agent lifecycle and model
   catalog. None of these relationships may be hidden in the `agent-runtime`
-  baseline. `scheduled-jobs`, `document-read`, and `subscription-auth` are
+  baseline. `scheduled-jobs` and `document-read` are
   additive dependency/source modifiers, not standalone runtime profiles. The
-  latter two use Cargo weak dependency forwarding so they refine an already
-  selected tool or adapter owner without activating that owner by themselves.
+  document reader refines the selected tool owner through weak dependency forwarding.
   Product-owned managed worktree lifecycle is available only when the Agent
   lifecycle and Git service owners are both selected; it is not a tool-pack owner.
   Function Agent adapters use the independent `function-agents` owner;
@@ -313,16 +312,16 @@ For config-backed product-control option defaults, typed binding, and persisted 
 cargo test -p openbitfun-core --no-default-features --features agent-runtime,git --lib every_catalog_config_option
 ```
 
-AI client construction and subscription credential compatibility:
+AI client construction and rejection of retired model credentials:
 
 ```bash
-cargo test -p openbitfun-core --no-default-features --features ai-adapter-runtime,subscription-auth --lib infrastructure::ai::client_factory::tests
+cargo test -p openbitfun-core --no-default-features --features ai-adapter-runtime --lib infrastructure::ai::client_factory::tests
 ```
 
-For image-service selection and compatibility with saved subscription configurations:
+For image-service selection and API model credentials:
 
 ```bash
-cargo test --locked -p openbitfun-core --no-default-features --features agent-runtime,git,tools-image-generation,subscription-auth --lib agentic::image_generation::tests
+cargo test --locked -p openbitfun-core --no-default-features --features agent-runtime,git,tools-image-generation --lib agentic::image_generation::tests
 cargo test --locked -p openbitfun-core --no-default-features --features agent-runtime,git,tools-image-generation --lib agentic::tools::implementations::generate_image_tool::tests
 cargo test --locked -p openbitfun-core --no-default-features --features agent-runtime,git,tools-image-generation --lib agentic::tools::product_runtime::materialization::tests::image_tools_follow_independent_compiled_owners
 cargo test --locked -p openbitfun-core --no-default-features --features agent-runtime,git,tools-image-analysis --lib agentic::tools::product_runtime::materialization::tests::image_tools_follow_independent_compiled_owners

@@ -13,7 +13,7 @@
 //! `src/apps/desktop/src/lib.rs`, then add one `op(...)` row here with a real
 //! stance for every column. `Unaudited` is a frozen backlog and may not be used
 //! for new rows (see `baseline.rs`). Removing one: replace its row with
-//! `retired(...)` so older clients get an explicit answer.
+//! `retired(...)` to keep its inventory history. Command lookup excludes these rows.
 
 use super::{
     HostSupport, OperationDefinition, OperationSurface, PeerStance, RemoteWorkspaceStance,
@@ -91,11 +91,20 @@ pub(super) const CLI_NO_BROWSER_OR_OS_AUTOMATION: HostSupport = HostSupport::Uns
 pub(super) const CLI_NO_REMOTE_WORKSPACE_UI: HostSupport = HostSupport::Unsupported {
     reason: "the CLI peer host does not expose the remote-workspace UI surface",
 };
-/// Subscription sign-in is a Desktop account surface; no CLI version offers it,
-/// so the controller reports it as unavailable rather than "update the host".
-pub(super) const CLI_NO_SUBSCRIPTION_ACCOUNTS: HostSupport = HostSupport::Unsupported {
-    reason: "the CLI peer host does not manage subscription account sign-in",
-};
+const fn retired(id: &'static str) -> OperationDefinition {
+    let unsupported = HostSupport::Unsupported {
+        reason: "Command removed",
+    };
+    OperationDefinition {
+        id,
+        surface: OperationSurface::Retired,
+        remote_workspace: Unsupported,
+        peer: Proxied,
+        cli_peer: unsupported,
+        cloud_peer: unsupported,
+    }
+}
+
 pub(super) const CLI_NO_DIAGNOSTICS_BUNDLE: HostSupport = HostSupport::Unsupported {
     reason: "the CLI peer host does not export diagnostics bundles; collect its log directory on that device instead",
 };
@@ -188,7 +197,7 @@ pub(super) const OPERATIONS: &[OperationDefinition] = &[
     op("cancel_mcp_remote_oauth",                                    Unaudited,   Proxied,          HANDLED),
     op("cancel_search",                                              Agnostic,    Proxied,          HANDLED),
     op("cancel_session",                                             Unaudited,   Proxied,          HANDLED),
-    op("cancel_subscription_login",                                  LocalOnly,   Proxied,          CLI_NO_SUBSCRIPTION_ACCOUNTS),
+    retired("cancel_subscription_login"),
     op("cancel_tool",                                                Agnostic,    Proxied,          HANDLED),
     op("cancel_transfer",                                            Unaudited,   Proxied,          CLI_NOT_IMPLEMENTED),
     op("canonicalize_agent_profile_configs",                         Unaudited,   Proxied,          HANDLED),
@@ -480,8 +489,8 @@ pub(super) const OPERATIONS: &[OperationDefinition] = &[
     op("get_startup_native_trace",                                   Agnostic,    Proxied,          CLI_NOT_IMPLEMENTED),
     op("get_statistics",                                             Unaudited,   Proxied,          CLI_NOT_IMPLEMENTED),
     op("get_subagent_detail",                                        Unaudited,   Proxied,          HANDLED),
-    op("get_subscription_account_quota",                            LocalOnly,   Proxied,          CLI_NO_SUBSCRIPTION_ACCOUNTS),
-    op("get_subscription_login_status",                              LocalOnly,   Proxied,          CLI_NO_SUBSCRIPTION_ACCOUNTS),
+    retired("get_subscription_account_quota"),
+    retired("get_subscription_login_status"),
     op("get_system_info",                                            Agnostic,    Proxied,          HANDLED),
     op("get_terminal_profiles",                                      Agnostic,    Proxied,          HANDLED),
     op("get_token_usage_activity",                                   Agnostic,    Proxied,          HANDLED),
@@ -579,8 +588,8 @@ pub(super) const OPERATIONS: &[OperationDefinition] = &[
     op("list_sessions",                                              Unaudited,   Proxied,          HANDLED),
     op("list_skill_market",                                          Unaudited,   Proxied,          CLI_NOT_IMPLEMENTED),
     op("list_subagents",                                             Routed,      Proxied,          HANDLED),
-    op("list_subscription_account_instances",                          LocalOnly,   Proxied,          CLI_NO_SUBSCRIPTION_ACCOUNTS),
-    op("list_subscription_accounts",                                 LocalOnly,   Proxied,          CLI_NO_SUBSCRIPTION_ACCOUNTS),
+    retired("list_subscription_account_instances"),
+    retired("list_subscription_accounts"),
     op("list_visible_subagents",                                     Routed,      Proxied,          HANDLED),
     op("load_acp_json_config",                                       Unaudited,   Proxied,          HANDLED),
     op("load_agent_companion_pet_spritesheet",                       Agnostic,    ControllerLocal,  REFUSED),
@@ -593,8 +602,8 @@ pub(super) const OPERATIONS: &[OperationDefinition] = &[
     op("load_session_trajectory",                                    Routed,      Proxied,          HANDLED),
     op("load_session_turn_window",                                   Routed,      Proxied,          HANDLED),
     op("load_session_turns",                                         Unaudited,   Proxied,          HANDLED),
-    op("logout_subscription_account",                                LocalOnly,   Proxied,          CLI_NO_SUBSCRIPTION_ACCOUNTS),
-    op("logout_subscription_account_instance",                         LocalOnly,   Proxied,          CLI_NO_SUBSCRIPTION_ACCOUNTS),
+    retired("logout_subscription_account"),
+    retired("logout_subscription_account_instance"),
     op("manage_dialog_queue",                                      Routed,      Proxied,          HANDLED),
     op("mark_miniapp_web_surface_ready",                                 Agnostic,    ControllerLocal,  REFUSED),
     op("mark_openbitfun_control_surface_ready",                          Agnostic,    ControllerLocal,  REFUSED),
@@ -684,8 +693,8 @@ pub(super) const OPERATIONS: &[OperationDefinition] = &[
     op("recover_interrupted_dialog_turn",                            LocalOnly,   Proxied,          HANDLED),
     op("refresh_model_client",                                       Unaudited,   Proxied,          HANDLED),
     op("refresh_models_dev_catalog_now",                             LocalOnly,   Proxied,          HANDLED),
-    op("refresh_subscription_account",                               LocalOnly,   Proxied,          CLI_NO_SUBSCRIPTION_ACCOUNTS),
-    op("refresh_subscription_account_instance",                        LocalOnly,   Proxied,          CLI_NO_SUBSCRIPTION_ACCOUNTS),
+    retired("refresh_subscription_account"),
+    retired("refresh_subscription_account_instance"),
     op("reject_file",                                                Unaudited,   Proxied,          HANDLED),
     op("reject_operation",                                           Unaudited,   Proxied,          HANDLED),
     op("reload_config",                                              Unaudited,   Proxied,          HANDLED),
@@ -825,7 +834,7 @@ pub(super) const OPERATIONS: &[OperationDefinition] = &[
     op("set_session_memory_mode",                                    Unaudited,   Proxied,          HANDLED),
     op("set_session_thread_goal_status",                             Unaudited,   Proxied,          HANDLED),
     op("set_subagent_timeout",                                       Unaudited,   Proxied,          HANDLED),
-    op("set_subscription_account_enabled",                             LocalOnly,   Proxied,          CLI_NO_SUBSCRIPTION_ACCOUNTS),
+    retired("set_subscription_account_enabled"),
     // This device's cloud-agent switches (`superagent`): a per-device
     // setting, written on the device the frontend targets.
     op("set_superagent_settings",                                    Agnostic,    Proxied,          HANDLED),
@@ -869,8 +878,8 @@ pub(super) const OPERATIONS: &[OperationDefinition] = &[
     op("start_mcp_server",                                           Unaudited,   Proxied,          HANDLED),
     op("start_search_file_contents_stream",                          Routed,      Proxied,          CLI_NOT_IMPLEMENTED),
     op("start_search_filenames_stream",                              Routed,      Proxied,          CLI_NOT_IMPLEMENTED),
-    op("start_subscription_account_login",                             LocalOnly,   Proxied,          CLI_NO_SUBSCRIPTION_ACCOUNTS),
-    op("start_subscription_login",                                   LocalOnly,   Proxied,          CLI_NO_SUBSCRIPTION_ACCOUNTS),
+    retired("start_subscription_account_login"),
+    retired("start_subscription_login"),
     op("start_user_question_interaction",                           Agnostic,    Proxied,          HANDLED),
     op("steer_dialog_turn",                                          Agnostic,    Proxied,          HANDLED),
     op("stop_acp_client",                                            Unaudited,   Proxied,          HANDLED),

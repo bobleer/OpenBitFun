@@ -3776,46 +3776,6 @@ const DEV_FIXTURES = {
       message: `Connected to ${name} · 142 ms`,
     };
   },
-  list_subscription_accounts: () => [
-    {
-      provider: "openai",
-      display_label: "Codex / ChatGPT Plus",
-      account: "studio-user@example.com",
-      connected: true,
-      suggested_format: "responses",
-    },
-    {
-      provider: "anthropic",
-      display_label: "Claude Pro",
-      account: null,
-      connected: false,
-      suggested_format: "anthropic",
-    },
-  ],
-  get_subscription_account_quota: args => {
-    const req = payloadOf(args);
-    const provider = String(req.provider || "openai");
-    return {
-      account_id: String(req.accountId || provider),
-      provider,
-      state: "active",
-      plan: "Plus",
-      allowed: true,
-      has_credits: true,
-      primary_window: {
-        label: "5-hour window",
-        used_percent: 24,
-        remaining_percent: 76,
-        reset_at: new Date(Date.now() + 2 * HOUR_MS).toISOString(),
-      },
-      secondary_window: {
-        label: "Weekly",
-        used_percent: 18,
-        remaining_percent: 82,
-        reset_at: new Date(Date.now() + 4 * DAY_MS).toISOString(),
-      },
-    };
-  },
   ssh_list_saved_connections: () => devSshConnections.map(c => ({ ...c })),
   ssh_save_connection: args => {
     const req = payloadOf(args);

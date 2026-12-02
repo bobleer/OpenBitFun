@@ -203,7 +203,8 @@ test("image settings keep stored services and send draft tests and writes to the
     params: { size: "768x768", quality: "high" },
     custom_headers: { "X-Provider": "fixture" },
   };
-  let media: MediaConfig = { image_services: [{ ...legacy, dialect: "openai_images" }], default_image_service: legacy.id };
+  const retired = { ...legacy, id: "sub-image", name: "Old subscription image", dialect: "chatgpt_codex" as const };
+  let media: MediaConfig = { image_services: [{ ...legacy, dialect: "openai_images" }, retired], default_image_service: retired.id };
   const host = fleetObpHost(createBackend(), {
     fleet: { protocol: 1, cursorState: {}, deviceId: "dev-a" },
     navigator: fleetNavigator(),
@@ -218,7 +219,12 @@ test("image settings keep stored services and send draft tests and writes to the
     const args = call.args.request;
     const reply = (result: unknown) => [JSON.stringify({ jsonrpc: "2.0", id: frame.id, result })];
     if (call.command === "get_config" && args?.path === "media") {
-      return reply(call.target === "dev-b" ? media : { image_services: [] });
+      if (call.target !== "dev-b") return reply({ image_services: [] });
+      if (args.modelApiSettings) return reply({
+        image_services: media.image_services.filter(service => service.id !== retired.id),
+        default_image_service: media.default_image_service === retired.id ? null : media.default_image_service,
+      });
+      return reply(media);
     }
     if (call.target === "dev-b" && call.command === "set_config" && args?.path === "media") {
       imageCalls.push({ ...call, args });
@@ -246,6 +252,7 @@ test("image settings keep stored services and send draft tests and writes to the
   await app.press("settings-scope-chip");
   await app.press("settings-scope-device-dev-b");
   await app.waitFor("image-service-edit-legacy-image");
+  expect(app.shows("image-service-edit-sub-image")).toBe(false);
   await app.press("image-service-edit-legacy-image");
   await app.waitFor("image-service-model");
   expect(app.shows("image-service-size")).toBe(false);
@@ -264,13 +271,13 @@ test("image settings keep stored services and send draft tests and writes to the
     command: "test_image_generation_service",
     args: { service: { id: legacy.id, params: legacy.params, request_url: "https://images.example.test/custom/new" } },
   }]);
-  expect(media.image_services).toEqual([legacy]);
+  expect(media.image_services).toEqual([legacy, retired]);
   await app.press("image-service-save");
   await app.waitFor("image-service-editor", { state: "gone" });
   expect(imageCalls[1]).toMatchObject({
     target: "dev-b",
     command: "set_config",
-    args: { expectedMedia: { image_services: [legacy], default_image_service: legacy.id } },
+    args: { expectedMedia: { image_services: [legacy, retired], default_image_service: retired.id } },
   });
   expect(media.image_services[0]).toMatchObject({
     id: legacy.id, params: legacy.params, custom_headers: legacy.custom_headers,
@@ -289,12 +296,14 @@ test("image settings keep stored services and send draft tests and writes to the
   await app.type("image-service-guidance", "7.5");
   await app.press("image-service-save");
   await app.waitFor("image-service-editor", { state: "gone" });
-  expect(media.image_services[1]).toMatchObject({
+  expect(media.image_services[1]).toEqual(retired);
+  expect(media.image_services[2]).toMatchObject({
     name: "SiliconFlow", provider: { id: "siliconflow" },
     params: { size: "1024x1024", num_inference_steps: 20, guidance_scale: 7.5 },
   });
-  const added = media.image_services[1];
+  const added = media.image_services[2];
   await app.press("image-service-default");
+  expect(app.shows("label:image-service-default-sub-image")).toBe(false);
   await app.press(`label:image-service-default-${added.id}`);
   await app.waitUntil(() => media.default_image_service === added.id);
   expect(imageCalls.slice(1).every(call => call.target === "dev-b")).toBe(true);

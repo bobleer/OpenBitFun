@@ -701,7 +701,7 @@ pub(crate) async fn send_stream(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::providers::gemini::{code_assist, discovery};
+    use crate::providers::gemini::discovery;
 
     #[test]
     fn gemini_inline_request_limit_counts_serialized_json_only_on_public_api() {
@@ -817,26 +817,6 @@ mod tests {
                 mode == "merge"
             );
         }
-    }
-
-    #[test]
-    fn code_assist_keeps_oauth_bearer_without_api_key_header() {
-        let mut client = api_key_client("https://cloudcode-pa.googleapis.com");
-        client.config.format = "gemini-code-assist".to_string();
-        client.config.api_key = "synthetic-oauth-token".to_string();
-        let request = code_assist::apply_headers(
-            &client,
-            client
-                .client
-                .post("https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist"),
-        )
-        .build()
-        .unwrap();
-        assert_eq!(
-            request.headers()["authorization"],
-            "Bearer synthetic-oauth-token"
-        );
-        assert!(!request.headers().contains_key("x-goog-api-key"));
     }
 
     #[test]

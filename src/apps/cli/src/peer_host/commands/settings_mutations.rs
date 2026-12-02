@@ -91,7 +91,7 @@ pub(crate) async fn ai_model_delete(args: &Value) -> Result<Value, String> {
     let default_models = openbitfun_core::service::config::get_global_config_service()
         .await
         .map_err(|error| error.to_string())?
-        .get_config::<Value>(Some("ai.default_models"))
+        .model_api_settings("ai.default_models")
         .await
         .unwrap_or(Value::Null);
     let mut view = model_providers::settings_view(&models)?;

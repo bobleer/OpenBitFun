@@ -106,7 +106,7 @@ pub async fn ai_model_delete(
     .await?;
     let default_models = state
         .config_service
-        .get_config::<Value>(Some("ai.default_models"))
+        .model_api_settings("ai.default_models")
         .await
         .unwrap_or(Value::Null);
     let mut view = model_providers::settings_view(&models)?;

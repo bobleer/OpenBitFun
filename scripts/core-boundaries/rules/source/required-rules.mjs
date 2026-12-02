@@ -3717,10 +3717,6 @@ export const requiredContentRules = [
         message: 'core ai-adapter-runtime feature must explicitly enable the optional dependency',
       },
       {
-        regex: /subscription-auth = \["openbitfun-ai-adapters\?\/subscription-auth"\]/,
-        message: 'core subscription-auth modifier must not activate the optional AI adapter runtime by itself',
-      },
-      {
         regex: /document-read = \["tool-runtime\?\/document-read"\]/,
         message: 'core document-read modifier must not activate the optional tool runtime by itself',
       },
@@ -3847,10 +3843,6 @@ export const requiredContentRules = [
       {
         regex: /#\[cfg\(feature = "ai-adapter-runtime"\)\]\s*pub mod ai\b/s,
         message: 'AI client runtime must stay behind ai-adapter-runtime',
-      },
-      {
-        regex: /#\[cfg\(all\(feature = "ai-adapter-runtime", feature = "subscription-auth"\)\)\]\s*pub mod subscription_auth\b/s,
-        message: 'AI subscription auth runtime must require both the adapter and credential owners',
       },
     ],
   },
@@ -9920,17 +9912,6 @@ export const requiredContentRules = [
       {
         regex: /fn create_http_client[\s\S]*?ensure_ring_crypto_provider\s*\(\s*\)[\s\S]*?Client::builder\s*\(/,
         message: 'AI client construction must initialize the ring provider first',
-      },
-    ],
-  },
-  {
-    path: 'src/crates/adapters/ai-adapters/src/subscription_auth/mod.rs',
-    reason:
-      'subscription authentication clients must initialize the same reviewed TLS provider as normal AI transport',
-    patterns: [
-      {
-        regex: /fn build_http_client[\s\S]*?ensure_ring_crypto_provider\s*\(\s*\)[\s\S]*?reqwest::Client::builder\s*\(/,
-        message: 'subscription HTTP client construction must initialize the ring provider first',
       },
     ],
   },

@@ -6,7 +6,7 @@
 
 import { signal } from "nsh";
 import newModelDefaults from "../../shared/ai-provider-catalog/new-model-defaults.json";
-import { getConfig, getModelCatalog, setConfig } from "./api";
+import { getConfig, getModelApiSettings, getModelCatalog, setConfig } from "./api";
 import { invokeCommand, type InvokeCommandOptions } from "./bridge";
 import { localizeHostError, tr } from "./i18n";
 import { errorText, invokeSettingsMutation, isMissingCommand } from "./settingsMutations";
@@ -519,7 +519,7 @@ export async function loadDefaultModels(): Promise<void> {
   const ticket = ++defaultModelsTicket;
   const current = () => device === deviceContext() && ticket === defaultModelsTicket;
   try {
-    const stored = readDefaultModels(await getConfig("ai.default_models", true));
+    const stored = readDefaultModels(await getModelApiSettings("ai.default_models", { target: device || undefined }));
     if (!current()) return;
     defaultModels.set(stored);
   } catch {

@@ -1,5 +1,5 @@
 {
-  "digest": "56e678f432338c49252b3e21fe6eefdadd172ea284267c9888ade81ba4c16a75",
+  "digest": "51c94479392b5b1f7c274e0a6d391447558421a77dabb52e606b423027b59b17",
   "capabilities": [
     {
       "id": "feature.home-search",
@@ -3508,8 +3508,8 @@
       "kind": "setting",
       "titleZh": "模型与供应商",
       "titleEn": "Models & providers",
-      "summaryZh": "一站式管理 AI 供应商与订阅账号，分配主模型、快速模型与经济模型等默认槽位，并配置智能路由、模型池、独立生图、网络代理与流式超时。",
-      "summaryEn": "Manage AI providers and subscription accounts in one place, assign Primary, Fast, and Economy default slots, and configure Smart Mode routing, model pools, standalone image generation, proxies, and streaming timeouts.",
+      "summaryZh": "一站式管理 AI 供应商，分配主模型、快速模型与经济模型等默认槽位，并配置智能路由、模型池、独立生图、网络代理与流式超时。",
+      "summaryEn": "Manage AI providers, assign Primary, Fast, and Economy default slots, and configure Smart Mode routing, model pools, standalone image generation, proxies, and streaming timeouts.",
       "searchTerms": [
         "setting.ai.models",
         "模型与供应商",
@@ -3525,7 +3525,6 @@
         "经济模型",
         "智能模式",
         "模型池",
-        "订阅池",
         "Magpie",
         "ZCode",
         "图像生成服务",
@@ -3540,16 +3539,15 @@
         "economy model",
         "smart mode",
         "model pool",
-        "subscription pool",
         "image generation service",
         "proxy",
         "timeout",
-        "接入内置厂商、自定义兼容端点、多号订阅池与 Magpie 网关一键发现",
+        "接入内置厂商、自定义兼容端点与 Magpie 网关一键发现",
         "为主模型、快速模型、经济模型及视觉、生图、语音分配默认槽位",
         "按需配置智能模式路由（主模型 + 经济模型 + 路由分类模型）或多成员模型池",
         "使用厂商预设或 OpenAI Images 兼容端点配置独立图像生成服务",
         "切换请求格式时实时预览派生 URL，并在“更多设置”中分别保存代理、首次响应超时与响应间隔超时（默认均 600 秒）",
-        "Connect built-in providers, custom compatible endpoints, multi-account subscription pools, and Magpie gateways",
+        "Connect built-in providers, custom compatible endpoints, and Magpie gateways",
         "Assign Primary, Fast, and Economy defaults plus vision, image-generation, and speech slots",
         "Configure Smart Mode routing (Primary + Economy + router classifier) or multi-member model pools",
         "Set up standalone image generation with provider presets or an OpenAI Images compatible endpoint",
@@ -3558,8 +3556,6 @@
         "Add built-in or custom providers, probe Magpie gateways, and set up standalone image services",
         "配置 API Key、Base URL、请求格式（含实时派生 URL 预览）与备用通道",
         "Configure API keys, base URLs, API formats with live derived URL preview, and fallback channels",
-        "登录 Codex、ZCode、OpenCode、Grok、Hermes 等订阅账号与多号订阅池",
-        "Sign in to Codex, ZCode, OpenCode, Grok, Hermes, and multi-account subscription pools",
         "选择主模型、快速模型、经济模型以及图像理解、图像生成和语音识别默认模型",
         "Choose Primary, Fast, Economy, image-understanding, image-generation, and speech-recognition defaults",
         "按模型能力选择推理预设或自定义思考预算",
@@ -3606,11 +3602,6 @@
           "id": "credentials-endpoint",
           "titleZh": "配置 API Key、Base URL、请求格式（含实时派生 URL 预览）与备用通道",
           "titleEn": "Configure API keys, base URLs, API formats with live derived URL preview, and fallback channels"
-        },
-        {
-          "id": "subscription-auth",
-          "titleZh": "登录 Codex、ZCode、OpenCode、Grok、Hermes 等订阅账号与多号订阅池",
-          "titleEn": "Sign in to Codex, ZCode, OpenCode, Grok, Hermes, and multi-account subscription pools"
         },
         {
           "id": "default-models",

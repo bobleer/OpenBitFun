@@ -159,17 +159,6 @@ pub(crate) fn is_generic_reasoning_preset(preset: &ReasoningPresetDescriptor) ->
     preset.execution_provider.as_deref() == Some(GENERIC_REASONING_PROVIDER_ID)
 }
 
-/// Attribution for APIs that accept third-party harnesses under their own name.
-#[cfg(feature = "subscription-auth")]
-pub(crate) fn product_user_agent() -> String {
-    format!(
-        "OpenBitFun/{} ({}; {})",
-        env!("CARGO_PKG_VERSION"),
-        std::env::consts::OS,
-        std::env::consts::ARCH
-    )
-}
-
 pub(crate) fn is_https_endpoint(raw: &str, host: &str, path: &str) -> bool {
     reqwest::Url::parse(raw).ok().is_some_and(|url| {
         url.scheme() == "https"
@@ -187,19 +176,9 @@ pub(crate) fn is_https_endpoint(raw: &str, host: &str, path: &str) -> bool {
 
 /// Session affinity is a protocol requirement, independent of OAuth. API-key
 /// clients opt into this header alone at the official Zen/Go inference routes.
-fn uses_opencode_affinity(client: &AIClient, url: &str) -> bool {
-    if client.subscription_provider_key() == Some("opencode")
-        && is_https_endpoint(url, "opencode.ai", "/inference")
-    {
-        return true;
-    }
-    if !is_https_endpoint(url, "opencode.ai", "/zen") {
-        return false;
-    }
-    match client.subscription_provider_key() {
-        Some("opencode") => true,
-        Some(_) => false,
-        None => reqwest::Url::parse(url).ok().is_some_and(|url| {
+fn uses_opencode_affinity(url: &str) -> bool {
+    is_https_endpoint(url, "opencode.ai", "/zen")
+        && reqwest::Url::parse(url).ok().is_some_and(|url| {
             matches!(
                 url.path(),
                 "/zen/v1/chat/completions"
@@ -209,8 +188,7 @@ fn uses_opencode_affinity(client: &AIClient, url: &str) -> bool {
                     | "/zen/go/v1/responses"
                     | "/zen/go/v1/messages"
             )
-        }),
-    }
+        })
 }
 
 /// OpenCode requires an affinity header even for standalone calls such as
@@ -220,7 +198,7 @@ pub(crate) fn prepare_request_context(
     client: &AIClient,
     context: Option<crate::types::ModelRequestContext>,
 ) -> Option<crate::types::ModelRequestContext> {
-    if !uses_opencode_affinity(client, &client.config.request_url)
+    if !uses_opencode_affinity(&client.config.request_url)
         || context
             .as_ref()
             .and_then(|context| context.prompt_cache_route_key.as_deref())
@@ -266,32 +244,14 @@ pub(crate) fn apply_affinity_headers(
     else {
         return builder;
     };
-    let names: &[&'static str] = if client.subscription_provider_key() == Some("codex")
-        && is_https_endpoint(url, "chatgpt.com", "/backend-api/codex")
-    {
-        &["session_id", "x-client-request-id"]
-    } else if uses_opencode_affinity(client, url) {
-        &["x-opencode-session"]
-    } else if client.subscription_provider_key() == Some("grok")
-        && is_https_endpoint(url, "cli-chat-proxy.grok.com", "/v1/responses")
-    {
-        &["x-grok-conv-id"]
-    } else {
+    if !uses_opencode_affinity(url) {
         return builder;
-    };
+    }
     let Ok(value) = reqwest::header::HeaderValue::from_str(key) else {
-        // Let reqwest report invalid header input through its normal error path.
-        return builder.header(names[0], key);
+        return builder.header("x-opencode-session", key);
     };
-    let headers = names
-        .iter()
-        .map(|name| {
-            (
-                reqwest::header::HeaderName::from_static(name),
-                value.clone(),
-            )
-        })
-        .collect();
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert("x-opencode-session", value);
     let builder = builder.headers(headers);
     super::opencode::headers(client, builder, url, key)
 }
@@ -829,7 +789,6 @@ mod tests {
             for wire in ["chat/completions", "responses", "messages"] {
                 let url = format!("https://opencode.ai/{plan}/v1/{wire}");
                 let mut client = request_client(&url);
-                assert!(client.subscription_provider_key().is_none());
                 for mode in ["merge", "replace"] {
                     client.config.custom_headers_mode = Some(mode.into());
                     client.config.custom_headers = Some(std::collections::HashMap::from([
@@ -937,239 +896,6 @@ mod tests {
                 !request.headers().contains_key("x-opencode-session"),
                 "{url}"
             );
-        }
-    }
-
-    #[cfg(feature = "subscription-auth")]
-    mod subscription {
-        use super::request_client;
-        use crate::providers::shared::{apply_affinity_headers, prepare_request_context};
-        use crate::subscription_auth::SubscriptionProvider;
-        use crate::types::ModelRequestContext;
-
-        #[test]
-        fn console_credentials_and_affinity_survive_saved_header_replacement() {
-            use crate::providers::shared::apply_header_policy;
-            use crate::subscription_auth::ResolvedCredential;
-            use std::collections::HashMap;
-            let url = "https://opencode.ai/inference/openai/v1/chat/completions";
-            let mut client =
-                request_client(url).with_subscription_provider(SubscriptionProvider::Opencode);
-            client.config.custom_headers_mode = Some("replace".into());
-            client.config.custom_headers = Some(HashMap::from([
-                ("Authorization".into(), "stale".into()),
-                ("X-OpenCode-Org-Id".into(), "stale".into()),
-                ("x-org-id".into(), "legacy".into()),
-                ("X-OpenCode-Session".into(), "stale".into()),
-            ]));
-            ResolvedCredential {
-                api_key: "synthetic-access".into(),
-                base_url: None,
-                request_url: None,
-                format: None,
-                expires_at: None,
-                extra_headers: HashMap::from([("x-opencode-org-id".into(), "account-org".into())]),
-            }
-            .apply_to(&mut client.config);
-            let context = prepare_request_context(&client, None);
-            let builder = apply_header_policy(&client, client.client.post(url), |builder| {
-                builder.bearer_auth(&client.config.api_key)
-            });
-            let request = apply_affinity_headers(&client, builder, url, context.as_ref())
-                .build()
-                .unwrap();
-            assert_eq!(
-                request.headers()["authorization"],
-                "Bearer synthetic-access"
-            );
-            assert_eq!(request.headers()["x-opencode-org-id"], "account-org");
-            assert!(!request.headers().contains_key("x-org-id"));
-            assert_ne!(request.headers()["x-opencode-session"], "stale");
-            assert_eq!(
-                request
-                    .headers()
-                    .get_all("x-opencode-org-id")
-                    .iter()
-                    .count(),
-                1
-            );
-            let public_client = request_client(url);
-            assert!(prepare_request_context(&public_client, None).is_none());
-        }
-
-        #[test]
-        fn standalone_opencode_calls_send_affinity_on_every_wire_and_retry() {
-            let mut call_keys = std::collections::HashSet::new();
-            for plan in ["zen", "zen/go", "inference/openai", "inference/anthropic"] {
-                for wire in ["chat/completions", "responses", "messages"] {
-                    let url = format!("https://opencode.ai/{plan}/v1/{wire}");
-                    let client = request_client(&url)
-                        .with_subscription_provider(SubscriptionProvider::Opencode);
-                    for initial in [
-                        None,
-                        Some(ModelRequestContext::default()),
-                        Some(ModelRequestContext {
-                            conversation_scope: None,
-                            prompt_cache_route_key: Some("  ".into()),
-                            output_schema: Some(serde_json::json!({"type": "object"})),
-                            ..Default::default()
-                        }),
-                    ] {
-                        let schema = initial
-                            .as_ref()
-                            .and_then(|context| context.output_schema.clone());
-                        let call = prepare_request_context(&client, initial).unwrap();
-                        assert_eq!(call.output_schema, schema);
-                        let key = call.prompt_cache_route_key.as_ref().unwrap();
-                        assert!(
-                            call_keys.insert(key.clone()),
-                            "standalone calls must not share affinity"
-                        );
-                        for _ in 0..3 {
-                            let retry = prepare_request_context(&client, Some(call.clone()));
-                            let request = apply_affinity_headers(
-                                &client,
-                                client.client.post(&url),
-                                &url,
-                                retry.as_ref(),
-                            )
-                            .build()
-                            .unwrap();
-                            assert_eq!(request.headers()["x-opencode-session"], key.as_str());
-                            assert_eq!(
-                                request
-                                    .headers()
-                                    .get_all("x-opencode-session")
-                                    .iter()
-                                    .count(),
-                                1
-                            );
-                        }
-                    }
-                    let context = ModelRequestContext {
-                        conversation_scope: None,
-                        prompt_cache_route_key: Some("runtime-lineage".into()),
-                        ..Default::default()
-                    };
-                    assert_eq!(
-                        prepare_request_context(&client, Some(context.clone())),
-                        Some(context)
-                    );
-                }
-            }
-        }
-
-        #[test]
-        fn affinity_is_scoped_to_each_request_and_replaces_stale_headers() {
-            for (provider, url, names) in [
-                (
-                    SubscriptionProvider::Codex,
-                    "https://chatgpt.com/backend-api/codex/responses",
-                    vec!["session_id", "x-client-request-id"],
-                ),
-                (
-                    SubscriptionProvider::Grok,
-                    "https://cli-chat-proxy.grok.com/v1/responses",
-                    vec!["x-grok-conv-id"],
-                ),
-                (
-                    SubscriptionProvider::Opencode,
-                    "https://opencode.ai/zen/v1/chat/completions",
-                    vec!["x-opencode-session"],
-                ),
-                (
-                    SubscriptionProvider::Opencode,
-                    "https://opencode.ai/zen/go/v1/responses",
-                    vec!["x-opencode-session"],
-                ),
-                (
-                    SubscriptionProvider::Opencode,
-                    "https://opencode.ai/zen/go/v1/messages",
-                    vec!["x-opencode-session"],
-                ),
-            ] {
-                let client = request_client(url)
-                    .with_subscription_provider(provider)
-                    .with_max_tokens(Some(2048));
-                for scope in ["lineage-a", "lineage-b", "lineage-a"] {
-                    let context = ModelRequestContext {
-                        conversation_scope: None,
-                        prompt_cache_route_key: Some(scope.into()),
-                        ..Default::default()
-                    };
-                    let mut builder = client.client.post(url);
-                    for name in &names {
-                        builder = builder.header(name.to_ascii_uppercase(), "stale");
-                    }
-                    let request = apply_affinity_headers(&client, builder, url, Some(&context))
-                        .build()
-                        .unwrap();
-                    for name in &names {
-                        assert_eq!(request.headers().get_all(*name).iter().count(), 1);
-                        assert_eq!(request.headers()[*name], scope);
-                    }
-                }
-                // A different subscription provider must not activate this origin's policy.
-                let mismatch =
-                    request_client(url).with_subscription_provider(SubscriptionProvider::Hermes);
-                assert!(prepare_request_context(&mismatch, None).is_none());
-                let context = ModelRequestContext {
-                    conversation_scope: None,
-                    prompt_cache_route_key: Some("scope".into()),
-                    ..Default::default()
-                };
-                assert!(apply_affinity_headers(
-                    &mismatch,
-                    mismatch.client.post(url),
-                    url,
-                    Some(&context)
-                )
-                .build()
-                .unwrap()
-                .headers()
-                .is_empty());
-            }
-        }
-
-        #[test]
-        fn affinity_never_leaks_to_other_origins_or_lookalike_paths() {
-            let context = ModelRequestContext {
-                conversation_scope: None,
-                prompt_cache_route_key: Some("opaque-scope".into()),
-                ..Default::default()
-            };
-            for provider in SubscriptionProvider::ALL {
-                for url in [
-                    "https://api.openai.com/v1/responses",
-                    "https://example.test/chatgpt.com/backend-api/codex/responses",
-                    "https://chatgpt.com.evil.test/backend-api/codex/responses",
-                    "https://chatgpt.com/backend-api/codex-other/responses",
-                    "http://chatgpt.com/backend-api/codex/responses",
-                    "https://chatgpt.com:444/backend-api/codex/responses",
-                    "https://opencode.ai/zen-other/v1/messages",
-                    "https://opencode.ai.evil.test/zen/v1/messages",
-                    "https://api.x.ai/v1/chat/completions",
-                    "https://api.x.ai/v1/responses",
-                    "https://cli-chat-proxy.grok.com.evil.test/v1/responses",
-                    "http://cli-chat-proxy.grok.com/v1/responses",
-                ] {
-                    let client = request_client(url).with_subscription_provider(provider);
-                    assert!(prepare_request_context(&client, None).is_none());
-                    assert!(
-                        apply_affinity_headers(
-                            &client,
-                            client.client.post(url),
-                            url,
-                            Some(&context)
-                        )
-                        .build()
-                        .unwrap()
-                        .headers()
-                        .is_empty(),
-                        "{provider:?} {url}"
-                    );
-                }
-            }
         }
     }
 

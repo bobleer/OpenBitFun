@@ -138,3 +138,5 @@ cargo test --locked -p openbitfun-core --no-default-features --features agent-ru
 ```
 
 这些测试覆盖本地夹具和模拟工作区策略，不代表已验证真实 SSH、Relay、Peer Device 或 Detached Dispatch 连接。
+
+模型客户端使用供应商 API 配置。保存的订阅模型不参与模型选择或执行。使用 `ai-adapter-runtime` 验证客户端工厂。

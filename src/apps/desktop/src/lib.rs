@@ -257,46 +257,6 @@ pub(crate) struct BackendCore {
     pub(crate) path_manager: Arc<openbitfun_core::infrastructure::PathManager>,
 }
 
-/// Isolates authentication storage for guarded E2E profiles. Must run before
-/// any account discovery or background refresh can touch the normal profile.
-pub(crate) fn apply_e2e_storage_guard() -> Result<(), String> {
-    // E2E profiles must isolate authentication as well as ordinary config.
-    // Use the existing encrypted fixture vault on every platform, before any
-    // account discovery or background refresh can touch the normal profile.
-    if e2e_storage_guard_enabled() {
-        let paths = match openbitfun_core::infrastructure::PathManager::new() {
-            Ok(paths) => paths,
-            Err(error) => {
-                eprintln!("Failed to initialize isolated E2E authentication storage: {error}");
-                return Err(format!(
-                    "Failed to initialize isolated E2E authentication storage: {error}"
-                ));
-            }
-        };
-        openbitfun_core::infrastructure::subscription_auth::store::set_store_path_and_file_vault_for_test(
-            paths.user_data_dir().join("subscription_auth.json"),
-        );
-        #[cfg(not(debug_assertions))]
-        if std::env::var_os("OPENBITFUN_E2E_SUBSCRIPTION_CA_FILE").is_some() {
-            eprintln!("Isolated subscription mock TLS requires a debug build");
-            return Err("Isolated subscription mock TLS requires a debug build".to_string());
-        }
-        #[cfg(debug_assertions)]
-        if let Some(certificate_path) = std::env::var_os("OPENBITFUN_E2E_SUBSCRIPTION_CA_FILE") {
-            let result = std::fs::read(certificate_path)
-                .map_err(|error| error.to_string())
-                .and_then(|pem| openbitfun_core::infrastructure::subscription_auth::set_isolated_http_root_certificate_for_test(&pem).map_err(|error| error.to_string()));
-            if let Err(error) = result {
-                eprintln!("Failed to initialize isolated E2E subscription TLS: {error}");
-                return Err(format!(
-                    "Failed to initialize isolated E2E subscription TLS: {error}"
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
 /// Bootstraps the host-independent backend (configuration, plugin host,
 /// i18n, AI factory, agentic system, application state, agent runtime).
 pub(crate) async fn bootstrap_backend_core() -> Result<BackendCore, StartupFailure> {
@@ -775,18 +735,6 @@ backend_commands![
     test_image_generation_service,
     list_ai_models_by_config,
     probe_magpie_gateway,
-    list_subscription_accounts,
-    list_subscription_account_instances,
-    get_subscription_account_quota,
-    start_subscription_account_login,
-    logout_subscription_account_instance,
-    set_subscription_account_enabled,
-    refresh_subscription_account_instance,
-    start_subscription_login,
-    get_subscription_login_status,
-    cancel_subscription_login,
-    logout_subscription_account,
-    refresh_subscription_account,
     initialize_ai,
     refresh_model_client,
     get_app_state,

@@ -1,5 +1,4 @@
-//! Host-scoped channel composition over the existing model/account factory.
-//! Accounts are exhausted inside a channel before the round asks for another.
+//! Host-scoped selection and replay compatibility for configured model channels.
 use super::{account_client_source::AccountClientSource, AIClient, AIClientFactory};
 use crate::service::config::types::AIModelConfig;
 use anyhow::{anyhow, Result};
@@ -20,7 +19,7 @@ pub(crate) struct PreparedChannel {
 }
 
 #[derive(Debug)]
-pub(crate) struct ChannelReplayRequirement(&'static str);
+pub(crate) struct ChannelReplayRequirement(pub(super) &'static str);
 
 impl std::fmt::Display for ChannelReplayRequirement {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -536,10 +535,7 @@ impl ChannelClientSource {
         messages: &mut [openbitfun_core_types::Message],
         client: &AIClient,
     ) -> usize {
-        let account = client
-            .subscription_provider_key()
-            .and_then(|provider| client.subscription_account_origin(provider));
-        Self::project_replay(messages, None, client, account.as_ref())
+        Self::project_replay(messages, None, client, None)
     }
 
     fn project_replay(
@@ -807,44 +803,22 @@ impl ChannelClientSource {
                     _ => {}
                 }
             }
-            match self
-                .prepare_member(&id, model, lineage, required_account, false)
+            return self
+                .prepare_member(&id, model, required_account)
                 .await
-            {
-                Ok(prepared) => return Ok(Some(prepared)),
-                Err(error) if required.is_none() => {
-                    if let Some(unavailable) =
-                        error.downcast_ref::<super::client_factory::AccountPoolUnavailable>()
-                    {
-                        if let Some(until) = unavailable.soonest_cooldown() {
-                            cooling.push((until, id));
-                        }
-                    } else if error
-                        .downcast_ref::<super::client_factory::AccountCredentialPreparationError>()
-                        .is_none()
-                    {
-                        return Err(error);
-                    }
-                }
-                Err(error) => return Err(error),
-            }
+                .map(Some);
         }
         cooling.sort();
-        for (_, id) in cooling {
+        if let Some((_, id)) = cooling.into_iter().next() {
             let model = self
                 .members
                 .iter()
                 .find(|model| model.id == id)
                 .expect("declared member");
-            match self.prepare_member(&id, model, lineage, required_account, true).await {
-                Ok(prepared) => return Ok(Some(prepared)),
-                Err(error)
-                    if error.downcast_ref::<super::client_factory::AccountPoolUnavailable>().is_some()
-                        || error
-                            .downcast_ref::<super::client_factory::AccountCredentialPreparationError>()
-                            .is_some() => {}
-                Err(error) => return Err(error),
-            }
+            return self
+                .prepare_member(&id, model, required_account)
+                .await
+                .map(Some);
         }
         Ok(None)
     }
@@ -853,9 +827,7 @@ impl ChannelClientSource {
         &self,
         id: &str,
         model: &AIModelConfig,
-        lineage: Option<&str>,
         required_account: Option<&openbitfun_core_types::ModelAccountOrigin>,
-        probe_cooled: bool,
     ) -> Result<PreparedChannel> {
         let mut prepared = self
             .factory
@@ -863,10 +835,8 @@ impl ChannelClientSource {
                 id,
                 &model_runtime_binding_fingerprint(model),
                 self.reasoning_preset.as_deref(),
-                lineage,
                 self.temperature,
                 required_account,
-                probe_cooled,
             )
             .await?;
         Self::validate_reasoning_selection(self.reasoning_preset.as_deref(), &prepared.client)?;

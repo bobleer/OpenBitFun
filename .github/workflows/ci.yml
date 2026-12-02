@@ -355,8 +355,8 @@ jobs:
       - name: Run Relay service tests
         run: cargo test --locked -p openbitfun-relay-service
 
-      - name: Run subscription authentication tests
-        run: cargo test --locked -p openbitfun-ai-adapters --features subscription-auth --lib subscription_auth
+      - name: Test model connection diagnostics
+        run: cargo test --locked -p openbitfun-ai-adapters --lib client::healthcheck
 
       # File watching is backed by a different OS API on every platform
       # (ReadDirectoryChangesW / FSEvents / inotify), so watch registration,

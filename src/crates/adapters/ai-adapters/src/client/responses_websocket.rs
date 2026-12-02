@@ -247,10 +247,6 @@ async fn authorize(client: &AIClient) -> Result<()> {
     if let Some(auth) = &client.request_authorization {
         auth.validate().await?;
     }
-    #[cfg(feature = "subscription-auth")]
-    if let Some(identity) = &client.account_identity {
-        identity.validate(client).await?;
-    }
     Ok(())
 }
 

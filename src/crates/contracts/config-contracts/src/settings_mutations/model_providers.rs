@@ -76,13 +76,40 @@ struct ProviderGroup<'a> {
     model_ids: Vec<&'a str>,
 }
 
+fn unavailable_reason(model: &Value) -> Option<&'static str> {
+    if crate::protected_account_models::is_retired_subscription_model(model) {
+        return Some(openbitfun_core_types::ai::UNSUPPORTED_MODEL_AUTH);
+    }
+    if model["metadata"]
+        .get(crate::protected_account_models::ACCOUNT_MODEL_GUARD_KEY)
+        .is_some()
+        || model["auth"]["type"]
+            .as_str()
+            .is_some_and(|kind| kind != "api_key")
+    {
+        return Some("The saved model binding could not be restored. Check its configuration before using this model.");
+    }
+    None
+}
+
 pub fn settings_view(models: &Value) -> Result<Value, String> {
     let entries = models
         .as_array()
         .ok_or("The stored model list is not an array")?;
+    let mut projected: Vec<_> = entries
+        .iter()
+        .filter(|model| !crate::protected_account_models::is_retired_subscription_model(model))
+        .cloned()
+        .collect();
     let mut groups: Vec<ProviderGroup<'_>> = Vec::new();
     let mut indices = BTreeMap::<String, usize>::new();
-    for model in entries {
+    for model in &mut projected {
+        if let Some(reason) = unavailable_reason(model) {
+            model["enabled"] = json!(false);
+            model["unavailableReason"] = json!(reason);
+        }
+    }
+    for model in &projected {
         let Some(id) = model["id"].as_str() else {
             continue;
         };
@@ -101,7 +128,7 @@ pub fn settings_view(models: &Value) -> Result<Value, String> {
         groups[index].model_ids.push(id);
         groups[index].enabled_count += usize::from(model["enabled"].as_bool() != Some(false));
     }
-    Ok(json!({ "models": models, "providers": groups }))
+    Ok(json!({ "models": projected, "providers": groups }))
 }
 
 /// Both provider-level and individual model saves publish the committed view.
@@ -183,13 +210,8 @@ fn source_model<'a>(entries: &'a [Value], id: &str) -> Result<&'a Value, String>
         .iter()
         .find(|model| model["id"].as_str() == Some(id))
         .ok_or_else(|| format!("Provider model '{id}' was removed; reload"))?;
-    if source["metadata"]
-        .get(crate::protected_account_models::ACCOUNT_MODEL_GUARD_KEY)
-        .is_some()
-    {
-        return Err(
-            "This subscription account needs a compatible host before it can be edited".into(),
-        );
+    if let Some(reason) = unavailable_reason(source) {
+        return Err(reason.to_owned());
     }
     Ok(source)
 }
@@ -445,24 +467,38 @@ mod tests {
     }
 
     #[test]
-    fn adding_to_subscription_uses_the_selected_account_and_its_request_override() {
+    fn mixed_settings_show_only_api_models_and_keep_unrelated_protected_records() {
+        let guard = crate::protected_account_models::ACCOUNT_MODEL_GUARD_KEY;
+        let saved = json!([
+            {"id":"api","name":"API","provider":"openai","enabled":true},
+            {"id":"direct","auth":{"type":"subscription"}},
+            {"id":"pool","auth":{"type":"subscription_pool"}},
+            {"id":"protocol","provider":"Gemini_Code_Assist"},
+            {"id":"guarded","metadata":{(guard):{"model":{"auth":{"type":"subscription"}}}}},
+            {"id":"other","metadata":{(guard):{"model":{"auth":{"type":"api_key"}}}}}
+        ]);
+        let view = settings_view(&saved).unwrap();
+        assert_eq!(view["models"].as_array().unwrap().len(), 2);
+        assert_eq!(view["models"][0], saved[0]);
+        assert_eq!(view["models"][1]["id"], "other");
+        assert_eq!(view["models"][1]["enabled"], false);
+        assert_eq!(view["providers"].as_array().unwrap().len(), 2);
+        assert_eq!(view["providers"][0]["modelIds"], json!(["api"]));
+    }
+
+    #[test]
+    fn retired_subscription_cannot_create_another_model() {
         let current = json!([{"id":"sub","name":"Work","model_name":"a","provider":"responses","base_url":"https://gateway.test",
             "request_url":"https://gateway.test/custom","auth":{"type":"subscription","provider":"codex","account_id":"work"},
             "metadata":{"provider_instance_id":"work"},"custom_request_body":"{}"}]);
-        let added = change(
+        let error = change(
             &current,
             json!({"kind":"addModels","sourceId":"sub","models":[{"modelName":"b"}]}),
         )
-        .unwrap();
-        assert_eq!(added[1]["auth"], current[0]["auth"]);
-        assert_eq!(added[1]["request_url"], current[0]["request_url"]);
-        assert_eq!(added[1]["custom_request_body"], "{}");
-        assert_eq!(
-            settings_view(&added).unwrap()["providers"]
-                .as_array()
-                .unwrap()
-                .len(),
-            1
-        );
+        .unwrap_err();
+        let view = settings_view(&current).unwrap();
+        assert_eq!(view, json!({"models": [], "providers": []}));
+        assert_eq!(current[0]["auth"]["type"], "subscription");
+        assert!(error.contains("unsupported authentication method"));
     }
 }

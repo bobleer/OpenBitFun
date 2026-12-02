@@ -179,8 +179,6 @@ const fn local(id: &'static str) -> FleetRouting {
 const OPENS_ON_CHOSEN_DEVICE: &str = "opens or reopens a workspace on the chosen device; workspace ids are per device (the same root on two devices shares one), so the id cannot pick the device";
 const LIVE_VIEW_ON_PAGE_DEVICE: &str =
     "a live view reads the page on the device whose window holds it; the conversationId only picks among that device's pages";
-const SIGN_IN_FLOW_ID: &str =
-    "the sessionId is a sign-in flow id on the chosen device, not an agent session";
 
 use FleetEntity::{Session, Terminal, Workspace};
 
@@ -252,7 +250,6 @@ const FLEET_ROUTES: &[FleetRouting] = &[
     target("cancel_mcp_remote_oauth"),
     target("cancel_search"),
     owner("cancel_session",                                            Session,   "request.sessionId"),
-    target_because("cancel_subscription_login",                                 SIGN_IN_FLOW_ID),
     target("cancel_tool"),
     target("cancel_transfer"),
     target("canonicalize_agent_profile_configs"),
@@ -461,8 +458,6 @@ const FLEET_ROUTES: &[FleetRouting] = &[
     target("get_startup_native_trace"),
     target("get_statistics"),
     owner("get_subagent_detail",                                       Workspace, "request.workspaceId"),
-    target("get_subscription_account_quota"),
-    target_because("get_subscription_login_status",                             SIGN_IN_FLOW_ID),
     target("get_system_info"),
     owner("get_terminal_profiles",                                     Workspace, "request.workspaceId"),
     target("get_token_usage_activity"),
@@ -560,8 +555,6 @@ const FLEET_ROUTES: &[FleetRouting] = &[
     owner("list_sessions",                                             Workspace, "request.workspaceId"),
     target("list_skill_market"),
     owner("list_subagents",                                            Workspace, "request.workspaceId"),
-    target("list_subscription_account_instances"),
-    target("list_subscription_accounts"),
     owner("list_visible_subagents",                                    Workspace, "request.workspaceId"),
     target("load_acp_json_config"),
     local("load_agent_companion_pet_spritesheet"),
@@ -574,8 +567,6 @@ const FLEET_ROUTES: &[FleetRouting] = &[
     owner("load_session_trajectory",                                   Session,   "request.sessionId"),
     owner("load_session_turn_window",                                  Session,   "request.sessionId"),
     owner("load_session_turns",                                        Session,   "request.session_id"),
-    target("logout_subscription_account"),
-    target("logout_subscription_account_instance"),
     owner("manage_dialog_queue",                                       Session,   "request.sessionId"),
     local("mark_miniapp_web_surface_ready"),
     local("mark_openbitfun_control_surface_ready"),
@@ -660,8 +651,6 @@ const FLEET_ROUTES: &[FleetRouting] = &[
     owner("recover_interrupted_dialog_turn",                           Session,   "request.sessionId"),
     target("refresh_model_client"),
     target("refresh_models_dev_catalog_now"),
-    target("refresh_subscription_account"),
-    target("refresh_subscription_account_instance"),
     owner("reject_file",                                               Session,   "request.session_id"),
     owner("reject_operation",                                          Workspace, "request.workspace_id"),
     target("reload_config"),
@@ -801,7 +790,6 @@ const FLEET_ROUTES: &[FleetRouting] = &[
     owner("set_session_memory_mode",                                   Session,   "request.sessionId"),
     owner("set_session_thread_goal_status",                            Session,   "request.sessionId"),
     owner("set_subagent_timeout",                                      Session,   "request.sessionId"),
-    target("set_subscription_account_enabled"),
     target("set_superagent_settings"),
     target("set_task_model"),
     local("set_tray_unread_count"),
@@ -843,8 +831,6 @@ const FLEET_ROUTES: &[FleetRouting] = &[
     target("start_mcp_server"),
     owner("start_search_file_contents_stream",                         Workspace, "request.workspaceId"),
     owner("start_search_filenames_stream",                             Workspace, "request.workspaceId"),
-    target_because("start_subscription_account_login",                          SIGN_IN_FLOW_ID),
-    target_because("start_subscription_login",                                  SIGN_IN_FLOW_ID),
     owner("start_user_question_interaction",                           Session,   "request.sessionId"),
     owner("steer_dialog_turn",                                         Session,   "request.sessionId"),
     target("stop_acp_client"),

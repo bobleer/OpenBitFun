@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "generatedFrom": "src/shared/interactive-capabilities/catalog.json",
-  "catalogDigest": "56e678f432338c49252b3e21fe6eefdadd172ea284267c9888ade81ba4c16a75",
-  "count": 151,
+  "catalogDigest": "51c94479392b5b1f7c274e0a6d391447558421a77dabb52e606b423027b59b17",
+  "count": 150,
   "reasonCounts": {
-    "externalAuth": 4,
+    "externalAuth": 3,
     "secretEntry": 6,
     "unstructuredInteraction": 115,
     "visualSelection": 26
@@ -1816,27 +1816,6 @@
       },
       "evidence": [
         "command:test_ai_config_connection"
-      ]
-    },
-    {
-      "capabilityId": "setting.ai.models",
-      "itemId": "subscription-auth",
-      "titleZh": "登录 Codex、ZCode、OpenCode、Grok、Hermes 等订阅账号与多号订阅池",
-      "titleEn": "Sign in to Codex, ZCode, OpenCode, Grok, Hermes, and multi-account subscription pools",
-      "reasonCode": "externalAuth",
-      "reasonZh": "订阅账户登录需要在供应商网页或设备授权流程中确认；智能体可以打开入口，但不能代替用户完成外部认证。",
-      "reasonEn": "Subscription sign-in requires confirmation in a provider web or device-authorization flow; the Agent can open the entry but cannot complete external authentication for the user.",
-      "presentationTarget": {
-        "kind": "settings",
-        "pageId": "ai.models"
-      },
-      "evidence": [
-        "command:start_subscription_login",
-        "command:refresh_subscription_account",
-        "command:logout_subscription_account",
-        "command:list_subscription_accounts",
-        "command:cancel_subscription_login",
-        "command:get_subscription_login_status"
       ]
     },
     {

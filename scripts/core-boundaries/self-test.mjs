@@ -621,7 +621,7 @@ export function runManifestParserSelfTest({
         'dep:sha2',
         'openbitfun-core/agent-runtime',
         'openbitfun-core/document-read',
-        'openbitfun-core/subscription-auth',
+
         'openbitfun-core/external-sources',
         'openbitfun-core/tools-basic',
         'openbitfun-core/tools-git',
@@ -4510,7 +4510,7 @@ export function runManifestParserSelfTest({
       contracts: [
         'feature = "ai-adapter-runtime"',
         'pub mod ai',
-        'pub mod subscription_auth',
+
       ],
     },
     {

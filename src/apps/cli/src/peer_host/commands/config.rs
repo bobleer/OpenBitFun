@@ -33,6 +33,13 @@ pub(crate) async fn get_config(args: &Value) -> Result<Value, String> {
         .await
         .map_err(|e| format!("Failed to get config service: {e}"))?;
 
+    if optional_bool(request, "modelApiSettings") == Some(true) {
+        return config_service
+            .model_api_settings(path.as_deref().unwrap_or_default())
+            .await
+            .map_err(|e| e.to_string());
+    }
+
     match config_service.get_config::<Value>(path.as_deref()).await {
         Ok(config) => Ok(config),
         Err(e) => {

@@ -4,7 +4,7 @@
   "title": "OpenBitFun Playbook",
   "origin": "https://playbook.openbitfun.com",
   "source": "src/shared/interactive-capabilities/catalog.json",
-  "digest": "56e678f432338c49252b3e21fe6eefdadd172ea284267c9888ade81ba4c16a75",
+  "digest": "51c94479392b5b1f7c274e0a6d391447558421a77dabb52e606b423027b59b17",
   "ownerDigest": "54cec0cb5bc5ccc27831ec950dac19a65ff211b18a4c497d43dcae82fbb4819a",
   "searchAcceptance": [
     {
@@ -178,11 +178,11 @@
     "features": 24,
     "settings": 24,
     "userFacing": 48,
-    "documentedItems": 355,
+    "documentedItems": 354,
     "controlCoverage": {
       "direct": 136,
       "delegated": 68,
-      "interactive": 151,
+      "interactive": 150,
       "unsupported": 0
     }
   },
@@ -19164,7 +19164,6 @@
       "itemIds": [
         "providers",
         "credentials-endpoint",
-        "subscription-auth",
         "default-models",
         "reasoning",
         "smart-routing",
@@ -19737,52 +19736,6 @@
         "additionalProperties": true
       },
       "openReason": "secretEntry",
-      "presentationTarget": {
-        "kind": "settings",
-        "pageId": "ai.models"
-      }
-    },
-    {
-      "id": "setting.ai.models:open:subscription-auth",
-      "capabilityId": "setting.ai.models",
-      "itemIds": [
-        "subscription-auth"
-      ],
-      "kind": "open",
-      "risk": "ui",
-      "executionHost": "presentationSurface",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": false,
-          "reason": "This delivery profile has no live presentation surface"
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1",
-            "product_control_presentation_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": false,
-          "reason": "This delivery profile has no live presentation surface"
-        }
-      },
-      "inputSchema": {
-        "type": "object",
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "openReason": "externalAuth",
       "presentationTarget": {
         "kind": "settings",
         "pageId": "ai.models"
@@ -40624,8 +40577,8 @@
       "entryPathZh": "设置 (⌘, / Ctrl+,) → 模型与智能体 → 模型",
       "entryPathEn": "Settings (⌘, / Ctrl+,) → Models & Agents → Models",
       "shortcut": "⌘, / Ctrl+,",
-      "summaryZh": "一站式管理 AI 供应商与订阅账号，分配主模型、快速模型与经济模型等默认槽位，并配置智能路由、模型池、独立生图、网络代理与流式超时。",
-      "summaryEn": "Manage AI providers and subscription accounts in one place, assign Primary, Fast, and Economy default slots, and configure Smart Mode routing, model pools, standalone image generation, proxies, and streaming timeouts.",
+      "summaryZh": "一站式管理 AI 供应商，分配主模型、快速模型与经济模型等默认槽位，并配置智能路由、模型池、独立生图、网络代理与流式超时。",
+      "summaryEn": "Manage AI providers, assign Primary, Fast, and Economy default slots, and configure Smart Mode routing, model pools, standalone image generation, proxies, and streaming timeouts.",
       "keywordsZh": [
         "模型设置",
         "供应商",
@@ -40636,7 +40589,6 @@
         "经济模型",
         "智能模式",
         "模型池",
-        "订阅池",
         "Magpie",
         "ZCode",
         "图像生成服务",
@@ -40653,7 +40605,6 @@
         "economy model",
         "smart mode",
         "model pool",
-        "subscription pool",
         "Magpie",
         "ZCode",
         "image generation service",
@@ -40661,28 +40612,28 @@
         "timeout"
       ],
       "highlightsZh": [
-        "接入内置厂商、自定义兼容端点、多号订阅池与 Magpie 网关一键发现",
+        "接入内置厂商、自定义兼容端点与 Magpie 网关一键发现",
         "为主模型、快速模型、经济模型及视觉、生图、语音分配默认槽位",
         "按需配置智能模式路由（主模型 + 经济模型 + 路由分类模型）或多成员模型池",
         "使用厂商预设或 OpenAI Images 兼容端点配置独立图像生成服务",
         "切换请求格式时实时预览派生 URL，并在“更多设置”中分别保存代理、首次响应超时与响应间隔超时（默认均 600 秒）"
       ],
       "highlightsEn": [
-        "Connect built-in providers, custom compatible endpoints, multi-account subscription pools, and Magpie gateways",
+        "Connect built-in providers, custom compatible endpoints, and Magpie gateways",
         "Assign Primary, Fast, and Economy defaults plus vision, image-generation, and speech slots",
         "Configure Smart Mode routing (Primary + Economy + router classifier) or multi-member model pools",
         "Set up standalone image generation with provider presets or an OpenAI Images compatible endpoint",
         "Preview derived request URLs live per API format and save proxy, First response timeout, and Response idle timeout (600s default) under More settings"
       ],
       "scenariosZh": [
-        "第一次打开 OpenBitFun 准备写代码：先登录订阅账号（如 Codex、ZCode、OpenCode、Grok）或填入供应商 API Key 测试连通，再把主力编程模型设为主模型、轻量低延迟模型设为快速模型与经济模型。",
+        "第一次打开 OpenBitFun 准备写代码：先填入供应商 API Key 测试连通，再把主力编程模型设为主模型、轻量低延迟模型设为快速模型与经济模型。",
         "接入企业内网网关或第三方中转站遇到 404：在供应商表单切换请求格式（如 OpenAI chat/completions、OpenAI responses、Anthropic messages、Gemini generateContent），直接核对输入框下方的实时派生请求地址预览。",
-        "高频并行任务容易撞上限流：将多个同平台账号加入订阅池自动轮换，或把不同供应商的同档模型编入模型池并配置备用通道路由，出现抖动时自动平滑切换。"
+        "高频并行任务容易撞上限流：把不同供应商的同档模型编入模型池并配置备用通道路由，出现抖动时自动平滑切换。"
       ],
       "scenariosEn": [
-        "Getting started on day one: sign in to a subscription account (Codex, ZCode, OpenCode, Grok) or paste a provider API key, run a quick connectivity test, and assign your flagship coder to Primary and a snappy lightweight model to Fast and Economy.",
+        "Getting started on day one: paste a provider API key, run a quick connectivity test, and assign your flagship coder to Primary and a snappy lightweight model to Fast and Economy.",
         "Debugging a 404 on a custom gateway or relay: switch the API format (OpenAI chat/completions, OpenAI responses, Anthropic messages, Gemini generateContent) and check the live derived request URL preview right below the Base URL field.",
-        "Staying productive under rate limits: combine multiple accounts in a subscription pool for automatic rotation, or group cross-provider models into a model pool with per-model fallback channel routing."
+        "Staying productive under rate limits: group cross-provider models into a model pool with per-model fallback channel routing."
       ],
       "items": [
         {
@@ -40709,19 +40660,6 @@
             "reasonCode": "secretEntry",
             "reasonZh": "API Key 必须通过受保护的模型凭据表单录入；智能体可以打开对应设置，但不会把秘密值纳入能力目录或工具结果。",
             "reasonEn": "API keys must be entered through the protected model-credential form; the Agent can open that setting but never places secret values in the capability graph or tool results."
-          }
-        },
-        {
-          "id": "subscription-auth",
-          "titleZh": "登录 Codex、ZCode、OpenCode、Grok、Hermes 等订阅账号与多号订阅池",
-          "titleEn": "Sign in to Codex, ZCode, OpenCode, Grok, Hermes, and multi-account subscription pools",
-          "descriptionZh": "支持浏览器或设备码授权登录（含智谱国内版与 Z.ai 国际版 ZCode），可在卡片上直观查看 OpenCode 与 Grok 实时额度面板，并将多个账号编成订阅池在限流时自动故障轮换。",
-          "descriptionEn": "Sign in via browser or device code (including ZCode CN and Z.ai Intl), view live OpenCode and Grok quota panels, and group multiple accounts into a subscription pool that rotates automatically on rate limits.",
-          "control": {
-            "kind": "open",
-            "reasonCode": "externalAuth",
-            "reasonZh": "订阅账户登录需要在供应商网页或设备授权流程中确认；智能体可以打开入口，但不能代替用户完成外部认证。",
-            "reasonEn": "Subscription sign-in requires confirmation in a provider web or device-authorization flow; the Agent can open the entry but cannot complete external authentication for the user."
           }
         },
         {
@@ -40877,13 +40815,13 @@
       ],
       "stepsZh": [
         "按 ⌘,（Windows / Linux 按 Ctrl+,）打开设置，进入“模型与智能体 → 模型”",
-        "登录订阅账号（或配置多号订阅池），或添加内置/自定义供应商、Magpie 网关并点击“测试”确认连通",
+        "添加内置/自定义供应商、Magpie 网关并点击“测试”确认连通",
         "在默认模型区指定主模型、快速模型与经济模型，按需绑定图像理解、独立图像生成或语音识别服务",
         "需要自动分流或高可用时，配置“智能模式”路由或新建多成员模型池；若调整了“更多设置”中的代理、首次响应超时或响应间隔超时，记得点击对应项的保存按钮（“保存”、“保存首次响应超时”或“保存响应超时”）"
       ],
       "stepsEn": [
         "Press ⌘, (Ctrl+, on Windows/Linux) to open Settings, then go to Models & Agents → Models",
-        "Sign in to a subscription account (or pool), or add a built-in/custom provider or Magpie gateway and click Test to verify connectivity",
+        "Add a built-in/custom provider or Magpie gateway and click Test to verify connectivity",
         "Assign your Primary, Fast, and Economy default models, plus optional vision, standalone image-generation, or speech services",
         "Optionally configure Smart Mode routing or a multi-member model pool; if you edited proxy or timeout fields under More settings, click each control’s save button (Save, Save first response timeout, or Save response timeouts)"
       ],
@@ -41091,7 +41029,6 @@
         "经济模型",
         "智能模式",
         "模型池",
-        "订阅池",
         "Magpie",
         "ZCode",
         "图像生成服务",
@@ -41106,16 +41043,15 @@
         "economy model",
         "smart mode",
         "model pool",
-        "subscription pool",
         "image generation service",
         "proxy",
         "timeout",
-        "接入内置厂商、自定义兼容端点、多号订阅池与 Magpie 网关一键发现",
+        "接入内置厂商、自定义兼容端点与 Magpie 网关一键发现",
         "为主模型、快速模型、经济模型及视觉、生图、语音分配默认槽位",
         "按需配置智能模式路由（主模型 + 经济模型 + 路由分类模型）或多成员模型池",
         "使用厂商预设或 OpenAI Images 兼容端点配置独立图像生成服务",
         "切换请求格式时实时预览派生 URL，并在“更多设置”中分别保存代理、首次响应超时与响应间隔超时（默认均 600 秒）",
-        "Connect built-in providers, custom compatible endpoints, multi-account subscription pools, and Magpie gateways",
+        "Connect built-in providers, custom compatible endpoints, and Magpie gateways",
         "Assign Primary, Fast, and Economy defaults plus vision, image-generation, and speech slots",
         "Configure Smart Mode routing (Primary + Economy + router classifier) or multi-member model pools",
         "Set up standalone image generation with provider presets or an OpenAI Images compatible endpoint",
@@ -41124,8 +41060,6 @@
         "Add built-in or custom providers, probe Magpie gateways, and set up standalone image services",
         "配置 API Key、Base URL、请求格式（含实时派生 URL 预览）与备用通道",
         "Configure API keys, base URLs, API formats with live derived URL preview, and fallback channels",
-        "登录 Codex、ZCode、OpenCode、Grok、Hermes 等订阅账号与多号订阅池",
-        "Sign in to Codex, ZCode, OpenCode, Grok, Hermes, and multi-account subscription pools",
         "选择主模型、快速模型、经济模型以及图像理解、图像生成和语音识别默认模型",
         "Choose Primary, Fast, Economy, image-understanding, image-generation, and speech-recognition defaults",
         "按模型能力选择推理预设或自定义思考预算",
