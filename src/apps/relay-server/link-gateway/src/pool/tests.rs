@@ -790,6 +790,7 @@ async fn eviction_skips_victim_recommitted_while_waiting_for_shard_lock() {
                 .unwrap();
             let entry = Entry {
                 size: 1000,
+                gzip_size: 0,
                 br: false,
                 stored_at: START + 30,
                 last_used: START + 30,
@@ -814,6 +815,7 @@ async fn eviction_skips_victim_recommitted_while_waiting_for_shard_lock() {
             a.clone(),
             Entry {
                 size: 1000,
+                gzip_size: 0,
                 br: false,
                 stored_at: START + 40,
                 last_used: START + 40,
@@ -928,4 +930,51 @@ async fn eviction_vs_recommit_and_touch_race_keeps_index_and_disk_consistent() {
         ..PoolOptions::default()
     });
     assert_eq!(reopened.usage(), (indexed_hashes.len(), indexed_total));
+}
+
+#[tokio::test]
+async fn gzip_counts_toward_lru_restart_and_expiry_even_when_a_touch_is_due() {
+    // The Brotli encoding of "hello".
+    let br = [11, 2, 128, 104, 101, 108, 108, 111, 3];
+    let options = PoolOptions {
+        max_total_bytes: 40,
+        touch_interval: Duration::ZERO,
+        ..Default::default()
+    };
+    let f = fixture(options.clone());
+    let old = f.device.add(&[0; 20], false);
+    f.get(&old).await.unwrap();
+    let hash = f.device.add(&br, true);
+    f.get(&hash).await.unwrap();
+    let gzip = tokio::time::timeout(Duration::from_secs(2), f.pool.open_gzip(&hash))
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let total = br.len() as u64 + gzip.size;
+    assert!(!f.pool.contains(&old));
+    assert_eq!(f.pool.usage(), (1, total));
+    drop(gzip);
+    let reopened = f.reopen(options);
+    assert_eq!(reopened.usage(), (1, total));
+    f.now.fetch_add(32 * DAY, Ordering::SeqCst);
+    assert_eq!(reopened.cleanup().await.bytes, total);
+    assert!(!reopened.gz_path_of(&hash).exists());
+}
+
+#[tokio::test]
+async fn a_gzip_pair_larger_than_the_cap_is_served_without_caching_the_companion() {
+    let f = fixture(PoolOptions {
+        max_total_bytes: 10,
+        ..Default::default()
+    });
+    let br = [11, 2, 128, 104, 101, 108, 108, 111, 3];
+    let hash = f.device.add(&br, true);
+    f.get(&hash).await.unwrap();
+    let mut gzip = f.pool.open_gzip(&hash).await.unwrap().unwrap();
+    let mut bytes = Vec::new();
+    gzip.file.read_to_end(&mut bytes).await.unwrap();
+    assert_eq!(bytes.len() as u64, gzip.size);
+    assert!(!f.pool.gz_path_of(&hash).exists());
+    assert_eq!(f.pool.usage(), (1, br.len() as u64));
 }

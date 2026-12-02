@@ -1648,3 +1648,262 @@ async fn session_include_devices_returns_inline_keys_and_skips_probe_for_single_
     assert_eq!(desk["publicKey"], "key-of-desk-b");
     assert_eq!(harness.streams.info_requests.load(Ordering::SeqCst), 0);
 }
+
+#[tokio::test]
+async fn cas_ws_streams_ranges_transcodes_brotli_to_gzip_and_records_prefetch_hints() {
+    use std::io::Read;
+
+    let harness = harness(GatewayOptions::default()).await;
+    let cookie_a = harness.sign_in("a@example.com", "web-a").await;
+    let cookie_b = harness.sign_in("b@example.com", "web-b").await;
+
+    // Origin and auth checks on `/cas/ws` (real WebSocket upgrade requests).
+    let ws_upgrade_status = |origin: &str, cookie: Option<&str>| {
+        let addr = harness.addr;
+        let origin = origin.to_string();
+        let cookie = cookie.map(str::to_string);
+        async move {
+            let mut req = format!("ws://{addr}/cas/ws").into_client_request().unwrap();
+            req.headers_mut().insert("origin", origin.parse().unwrap());
+            if let Some(c) = cookie {
+                req.headers_mut().insert("cookie", c.parse().unwrap());
+            }
+            match tokio_tungstenite::connect_async(req).await {
+                Err(tokio_tungstenite::tungstenite::Error::Http(resp)) => resp.status().as_u16(),
+                other => panic!("expected HTTP error response, got {other:?}"),
+            }
+        }
+    };
+    assert_eq!(
+        ws_upgrade_status("https://evil.example", Some(&cookie_a)).await,
+        403
+    );
+    assert_eq!(ws_upgrade_status(ORIGIN, None).await, 401);
+
+    // Prepare a real Brotli-encoded entry (88,000 raw bytes) and a large plain entry (300 KiB).
+    let expected_raw = b"OpenBitFun CAS WebSocket streaming payload! ".repeat(2000);
+    let br_bytes: Vec<u8> = vec![
+        91, 191, 87, 129, 95, 44, 111, 169, 222, 167, 136, 77, 21, 62, 200, 216, 5, 179, 189, 15,
+        47, 72, 77, 42, 186, 44, 119, 224, 4, 168, 222, 156, 150, 119, 212, 103, 40, 73, 209, 57,
+        245, 174, 195, 192, 154, 193, 199, 143, 157, 158, 2, 4, 0,
+    ];
+    let br_hash = harness.streams.add(&br_bytes, true);
+    let large_plain: Vec<u8> = (0..(300 * 1024)).map(|i| (i % 251) as u8).collect();
+    let large_hash = harness.streams.add(&large_plain, false);
+
+    let mut request = format!("ws://{}/cas/ws", harness.addr)
+        .into_client_request()
+        .unwrap();
+    request
+        .headers_mut()
+        .insert("origin", ORIGIN.parse().unwrap());
+    request
+        .headers_mut()
+        .insert("cookie", cookie_a.parse().unwrap());
+    let (mut ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+
+    // Helper to fetch one range over the open WebSocket.
+    async fn pull_range(
+        ws: &mut tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >,
+        req: serde_json::Value,
+    ) -> (serde_json::Value, Vec<u8>) {
+        ws.send(WsMessage::Text(req.to_string().into()))
+            .await
+            .unwrap();
+        let header = match tokio::time::timeout(Duration::from_secs(5), ws.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+        {
+            WsMessage::Text(t) => serde_json::from_str::<serde_json::Value>(&t).unwrap(),
+            other => panic!("expected header text, got {other:?}"),
+        };
+        assert_eq!(header["ok"], true, "{header}");
+        let mut data = Vec::new();
+        loop {
+            match tokio::time::timeout(Duration::from_secs(5), ws.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap()
+            {
+                WsMessage::Binary(chunk) => data.extend_from_slice(&chunk),
+                WsMessage::Text(done) => {
+                    let done: serde_json::Value = serde_json::from_str(&done).unwrap();
+                    assert_eq!(done["done"], true);
+                    assert_eq!(done["sent"].as_u64().unwrap(), data.len() as u64);
+                    break;
+                }
+                other => panic!("unexpected frame {other:?}"),
+            }
+        }
+        (header, data)
+    }
+
+    // 1. Pull Brotli entry transcoded to gzip in two ranges on the same socket.
+    let (h1, part1) = pull_range(
+        &mut ws,
+        serde_json::json!({
+            "hash": br_hash,
+            "device": "desk-a",
+            "encoding": "gzip",
+            "offset": 0,
+            "length": 64
+        }),
+    )
+    .await;
+    assert_eq!(h1["encoding"], "gzip");
+    let total_gz = h1["totalSize"].as_u64().unwrap();
+    assert!(total_gz > 64);
+    let (_, part2) = pull_range(
+        &mut ws,
+        serde_json::json!({
+            "hash": br_hash,
+            "device": "desk-a",
+            "encoding": "gzip",
+            "offset": 64
+        }),
+    )
+    .await;
+    let mut full_gz = part1;
+    full_gz.extend_from_slice(&part2);
+    assert_eq!(full_gz.len() as u64, total_gz);
+    let mut decoded = Vec::new();
+    flate2::read::GzDecoder::new(full_gz.as_slice())
+        .read_to_end(&mut decoded)
+        .unwrap();
+    assert_eq!(decoded, expected_raw);
+
+    // 2. Pull the 300 KiB plain entry across two ranges, then verify `uiPrefetch` hint appears
+    //    only for account A's `desk-a` (not account B).
+    let (lh1, lp1) = pull_range(
+        &mut ws,
+        serde_json::json!({
+            "hash": large_hash,
+            "device": "desk-a",
+            "encoding": "gzip",
+            "offset": 0,
+            "length": 100_000
+        }),
+    )
+    .await;
+    assert_eq!(lh1["encoding"], "identity");
+    assert_eq!(lh1["totalSize"], 300 * 1024);
+    let (_, lp2) = pull_range(
+        &mut ws,
+        serde_json::json!({
+            "hash": large_hash,
+            "device": "desk-a",
+            "encoding": "gzip",
+            "offset": 100_000
+        }),
+    )
+    .await;
+    let mut stitched = lp1;
+    stitched.extend_from_slice(&lp2);
+    assert_eq!(stitched, large_plain);
+
+    // An untrusted owner label on a cache hit never becomes a prefetch source.
+    pull_range(
+        &mut ws,
+        serde_json::json!({ "hash": large_hash, "device": "desk-b", "length": 1 }),
+    )
+    .await;
+    assert!(harness.gateway.cas_hints_for("acct-a", "desk-b").is_empty());
+
+    // Session devices for account A includes `uiPrefetch` with `large_hash`.
+    let sess_a: serde_json::Value = harness
+        .http
+        .get(harness.url("/obp/api/v1/session?include=devices"))
+        .header("cookie", &cookie_a)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let desk_a = sess_a["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["deviceId"] == "desk-a")
+        .unwrap();
+    let hints = desk_a["uiPrefetch"].as_array().unwrap();
+    assert_eq!(hints.len(), 1);
+    assert_eq!(hints[0]["hash"], large_hash);
+    assert_eq!(hints[0]["size"], 300 * 1024);
+
+    // Account B sees no hints from account A.
+    let sess_b: serde_json::Value = harness
+        .http
+        .get(harness.url("/obp/api/v1/session?include=devices"))
+        .header("cookie", &cookie_b)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(sess_b["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|row| row.get("uiPrefetch").is_none()));
+
+    let out = harness
+        .http
+        .post(harness.url("/obp/api/v1/auth/sign-out"))
+        .header("origin", ORIGIN)
+        .header("cookie", &cookie_a)
+        .send()
+        .await
+        .unwrap();
+    assert!(out.status().is_success());
+    assert_eq!(close_code(&mut ws).await.0, close::SIGNED_OUT);
+}
+
+#[tokio::test]
+async fn cas_stream_slots_are_scoped_to_accounts_and_released_on_drop() {
+    let harness = harness(GatewayOptions::default()).await;
+    let cookie = harness.sign_in("a@example.com", "web-a").await;
+    let mut session = harness
+        .gateway
+        .sealer
+        .open(session::cookie_value(&cookie).unwrap(), now_secs())
+        .unwrap();
+    let mut slots: Vec<_> = (0..MAX_CAS_STREAMS_PER_ACCOUNT)
+        .map(|_| harness.gateway.reserve_cas_stream(&session).unwrap())
+        .collect();
+    assert!(harness.gateway.reserve_cas_stream(&session).is_none());
+    slots.pop();
+    slots.push(harness.gateway.reserve_cas_stream(&session).unwrap());
+    session.account_id = "acct-b".into();
+    assert!(harness.gateway.reserve_cas_stream(&session).is_some());
+}
+
+#[tokio::test]
+async fn cas_stream_ends_at_cookie_expiry_without_waiting_for_a_range() {
+    let harness = harness(GatewayOptions::default()).await;
+    let cookie = harness.sign_in("a@example.com", "web-a").await;
+    let mut session = harness
+        .gateway
+        .sealer
+        .open(session::cookie_value(&cookie).unwrap(), now_secs())
+        .unwrap();
+    session.expires_at = now_secs() + 2;
+    let mut req = format!("ws://{}/cas/ws", harness.addr)
+        .into_client_request()
+        .unwrap();
+    req.headers_mut().insert("origin", ORIGIN.parse().unwrap());
+    let cookie = format!(
+        "{}={}",
+        session::COOKIE_NAME,
+        harness.gateway.sealer.seal(&session)
+    );
+    req.headers_mut().insert("cookie", cookie.parse().unwrap());
+    let (mut ws, _) = tokio_tungstenite::connect_async(req).await.unwrap();
+    assert_eq!(close_code(&mut ws).await.0, close::SIGNED_OUT);
+}

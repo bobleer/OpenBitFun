@@ -19,6 +19,8 @@ openbitfun-services-core = { path = "../../../crates/services/services-core", fe
 # The fleet policy shared with every client (`rank_entry_candidates`).
 openbitfun-product-domains = { path = "../../../crates/contracts/product-domains" }
 axum = { workspace = true, features = ["ws"] }
+brotli-decompressor = { workspace = true }
+flate2 = { workspace = true }
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 reqwest = { workspace = true, features = ["json", "rustls-no-provider"] }
 futures = { workspace = true }
@@ -34,9 +36,9 @@ sha2 = { workspace = true }
 aes-gcm = { workspace = true }
 rand = { workspace = true }
 uuid = { workspace = true }
+tempfile = { workspace = true }
 
 [dev-dependencies]
-tempfile = { workspace = true }
 tokio-tungstenite = { workspace = true, features = ["connect"] }
 
 [lints]

@@ -149,6 +149,15 @@ pub(crate) struct Stored {
     pub(crate) file: tokio::fs::File,
 }
 
+/// A stored file opened in a browser-`DecompressionStream`-compatible encoding
+/// (`gzip` when transcoded from a `.br` entry, or plain identity bytes).
+pub(crate) struct StoredGzip {
+    pub(crate) size: u64,
+    /// True when the bytes are gzip-compressed; false when identity.
+    pub(crate) gzip: bool,
+    pub(crate) file: tokio::fs::File,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Encoding {
@@ -170,6 +179,7 @@ struct Meta {
 #[derive(Debug, Clone)]
 struct Entry {
     size: u64,
+    gzip_size: u64,
     br: bool,
     stored_at: i64,
     last_used: i64,
@@ -178,6 +188,12 @@ struct Entry {
     /// Monotonic commit generation so stale `lookup`/`evict` ops never
     /// forget or evict a freshly re-committed version of the same hash.
     generation: u64,
+}
+
+impl Entry {
+    fn disk_size(&self) -> u64 {
+        self.size + self.gzip_size
+    }
 }
 
 /// Who started a pull (a follower whose own device differs may retry).
@@ -231,17 +247,17 @@ impl Index {
         let generation = self.next_generation;
         entry.generation = generation;
         if let Some(old) = self.entries.insert(hash.clone(), entry.clone()) {
-            self.total = self.total.saturating_sub(old.size);
+            self.total = self.total.saturating_sub(old.disk_size());
             self.by_age.remove(&(old.last_used, hash.clone()));
         }
-        self.total += entry.size;
+        self.total += entry.disk_size();
         self.by_age.insert((entry.last_used, hash));
         generation
     }
 
     fn remove(&mut self, hash: &str) -> Option<Entry> {
         let entry = self.entries.remove(hash)?;
-        self.total = self.total.saturating_sub(entry.size);
+        self.total = self.total.saturating_sub(entry.disk_size());
         self.by_age.remove(&(entry.last_used, hash.to_string()));
         Some(entry)
     }
@@ -331,6 +347,13 @@ impl UiPool {
                     }
                     continue;
                 }
+                if let Some(hash) = file_name.strip_suffix(".gz") {
+                    // A gzip companion whose primary file is gone.
+                    if !valid_hash(hash) || !path.with_file_name(hash).is_file() {
+                        let _ = std::fs::remove_file(&path);
+                    }
+                    continue;
+                }
                 if !valid_hash(&file_name) || !file_name.starts_with(&name) {
                     continue;
                 }
@@ -339,16 +362,25 @@ impl UiPool {
                     .ok()
                     .and_then(|bytes| serde_json::from_slice::<Meta>(&bytes).ok())
                     .filter(|meta| meta.v == 1 && meta.size == size);
+                let gzip = path.with_file_name(format!("{file_name}.gz"));
                 let Some(meta) = meta else {
                     dropped += 1;
+                    let _ = std::fs::remove_file(&gzip);
                     let _ = std::fs::remove_file(&path);
                     let _ = std::fs::remove_file(path.with_file_name(format!("{file_name}.meta")));
                     continue;
+                };
+                let gzip_size = if meta.encoding == Encoding::Br {
+                    std::fs::metadata(&gzip).map_or(0, |m| m.len())
+                } else {
+                    let _ = std::fs::remove_file(&gzip);
+                    0
                 };
                 index.insert(
                     file_name,
                     Entry {
                         size,
+                        gzip_size,
                         br: meta.encoding == Encoding::Br,
                         stored_at: meta.stored_at,
                         last_used: meta.last_used_at,
@@ -399,6 +431,10 @@ impl UiPool {
         self.root.join(&hash[..2]).join(format!("{hash}.meta"))
     }
 
+    fn gz_path_of(&self, hash: &str) -> PathBuf {
+        self.root.join(&hash[..2]).join(format!("{hash}.gz"))
+    }
+
     fn temp_path(&self) -> PathBuf {
         let id = self
             .temp_ids
@@ -414,6 +450,12 @@ impl UiPool {
     pub(crate) fn usage(&self) -> (usize, u64) {
         let index = self.index.lock().unwrap_or_else(|e| e.into_inner());
         (index.entries.len(), index.total)
+    }
+
+    /// Stored `(size, br)` of `hash` when present in the pool index.
+    pub(crate) fn entry_info(&self, hash: &str) -> Option<(u64, bool)> {
+        let index = self.index.lock().unwrap_or_else(|e| e.into_inner());
+        index.entries.get(hash).map(|entry| (entry.size, entry.br))
     }
 
     /// Whether `hash` is stored.
@@ -488,7 +530,7 @@ impl UiPool {
             Err(error) => {
                 // Deleted under us (eviction or by hand): a miss.
                 if error.kind() == std::io::ErrorKind::NotFound {
-                    self.forget_if_generation(hash, generation);
+                    self.forget_if_generation(hash, generation).await;
                 } else {
                     log::warn!("UI pool cannot open a stored file: {}", error);
                 }
@@ -497,14 +539,159 @@ impl UiPool {
         }
     }
 
-    fn forget_if_generation(&self, hash: &str, generation: u64) {
-        let mut index = self.index.lock().unwrap_or_else(|e| e.into_inner());
-        if index
-            .entries
-            .get(hash)
-            .is_some_and(|entry| entry.generation == generation)
-        {
-            index.remove(hash);
+    /// The stored file for `hash`, opened in a `DecompressionStream`-compatible
+    /// encoding: identity entries are returned as-is, while `.br` entries are
+    /// lazily transcoded once into a sibling `<hash>.gz` cache file.
+    pub(crate) async fn open_gzip(
+        self: &Arc<Self>,
+        hash: &str,
+    ) -> Result<Option<StoredGzip>, PullError> {
+        let Some((size, br, generation)) = ({
+            let index = self.index.lock().unwrap_or_else(|e| e.into_inner());
+            index
+                .entries
+                .get(hash)
+                .map(|entry| (entry.size, entry.br, entry.generation))
+        }) else {
+            return Ok(None);
+        };
+        if !br {
+            return match tokio::fs::File::open(self.path_of(hash)).await {
+                Ok(file) => {
+                    self.touch(hash).await;
+                    Ok(Some(StoredGzip {
+                        size,
+                        gzip: false,
+                        file,
+                    }))
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    self.forget_if_generation(hash, generation).await;
+                    Ok(None)
+                }
+                Err(error) => Err(io_unavailable(error)),
+            };
+        }
+        let guard = self.hash_lock(hash).lock().await;
+        let Some(previous_size) = ({
+            let index = self.index.lock().unwrap_or_else(|e| e.into_inner());
+            index
+                .entries
+                .get(hash)
+                .filter(|e| e.generation == generation)
+                .map(|e| e.gzip_size)
+        }) else {
+            return Ok(None);
+        };
+        let gz_path = self.gz_path_of(hash);
+        if previous_size > 0 {
+            match tokio::fs::File::open(&gz_path).await {
+                Ok(file) => {
+                    drop(guard);
+                    self.touch(hash).await;
+                    return Ok(Some(StoredGzip {
+                        size: previous_size,
+                        gzip: true,
+                        file,
+                    }));
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(io_unavailable(error)),
+            }
+        }
+        let src_path = self.path_of(hash);
+        let temp_dir = self.root.join("tmp");
+        let max_bytes = self.options.max_file_bytes;
+        let (temp, gz_len) = tokio::task::spawn_blocking(move || -> std::io::Result<_> {
+            use std::io::{BufReader, BufWriter, Read, Write};
+            let src = std::fs::File::open(&src_path)?;
+            let mut decoder =
+                brotli_decompressor::Decompressor::new(BufReader::new(src), 64 * 1024);
+            let mut temp = tempfile::NamedTempFile::new_in(temp_dir)?;
+            let dst = temp.as_file_mut();
+            let mut encoder =
+                flate2::write::GzEncoder::new(BufWriter::new(dst), flate2::Compression::default());
+            let mut buf = [0u8; 64 * 1024];
+            let mut raw_total = 0u64;
+            loop {
+                let n = decoder.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                raw_total = raw_total.saturating_add(n as u64);
+                if raw_total > max_bytes {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "decoded entry exceeds max_file_bytes",
+                    ));
+                }
+                encoder.write_all(&buf[..n])?;
+            }
+            let mut writer = encoder.finish()?;
+            writer.flush()?;
+            let len = writer.get_ref().metadata()?.len();
+            drop(writer);
+            std::io::Seek::rewind(temp.as_file_mut())?;
+            Ok((temp, len))
+        })
+        .await
+        .map_err(|_| {
+            PullError::Unavailable("the UI pool gzip transcode stopped unexpectedly".into())
+        })?
+        .map_err(io_unavailable)?;
+        let cacheable = size.saturating_add(gz_len) <= self.options.max_total_bytes;
+        // An oversized pair still serves this request from a temporary file.
+        let file = if cacheable {
+            temp.persist(&gz_path)
+                .map_err(|e| io_unavailable(e.error))?
+        } else {
+            temp.into_file()
+        };
+        let over_cap = {
+            let mut index = self.index.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(entry) = index.entries.get_mut(hash) {
+                let gzip_size = if cacheable { gz_len } else { 0 };
+                entry.gzip_size = gzip_size;
+                index.total = index.total - previous_size + gzip_size;
+            }
+            index.total > self.options.max_total_bytes
+        };
+        drop(guard);
+        if over_cap {
+            // The cache owns eviction even if an expired WebSocket stops waiting.
+            let pool = Arc::clone(self);
+            let hash = hash.to_owned();
+            tokio::spawn(async move { pool.evict_to_cap(&hash).await })
+                .await
+                .map_err(|_| {
+                    PullError::Unavailable("the UI pool eviction stopped unexpectedly".into())
+                })?;
+        }
+        let file = tokio::fs::File::from_std(file);
+        self.touch(hash).await;
+        Ok(Some(StoredGzip {
+            size: gz_len,
+            gzip: true,
+            file,
+        }))
+    }
+
+    async fn forget_if_generation(&self, hash: &str, generation: u64) {
+        let _guard = self.hash_lock(hash).lock().await;
+        let removed = {
+            let mut index = self.index.lock().unwrap_or_else(|e| e.into_inner());
+            if index
+                .entries
+                .get(hash)
+                .is_some_and(|entry| entry.generation == generation)
+            {
+                index.remove(hash)
+            } else {
+                None
+            }
+        };
+        if removed.is_some() {
+            self.delete_files(hash).await;
         }
     }
 
@@ -883,6 +1070,7 @@ impl UiPool {
             let now = (self.clock)();
             let entry = Entry {
                 size,
+                gzip_size: 0,
                 br,
                 stored_at: now,
                 last_used: now,
@@ -892,6 +1080,11 @@ impl UiPool {
             tokio::fs::create_dir_all(self.root.join(&hash[..2]))
                 .await
                 .map_err(io_unavailable)?;
+            match tokio::fs::remove_file(self.gz_path_of(hash)).await {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(io_unavailable(error)),
+            }
             self.write_meta(hash, &meta_of(&entry))
                 .await
                 .map_err(io_unavailable)?;
@@ -941,7 +1134,7 @@ impl UiPool {
             if let Some(entry) = removed {
                 self.delete_files(&victim).await;
                 evicted_files += 1;
-                evicted_bytes += entry.size;
+                evicted_bytes += entry.disk_size();
             }
         }
         if evicted_files > 0 {
@@ -956,6 +1149,7 @@ impl UiPool {
     async fn delete_files(&self, hash: &str) {
         let _ = tokio::fs::remove_file(self.path_of(hash)).await;
         let _ = tokio::fs::remove_file(self.meta_path_of(hash)).await;
+        let _ = tokio::fs::remove_file(self.gz_path_of(hash)).await;
     }
 
     /// Deletes every file not used for `max_age`; returns what it removed.
@@ -983,7 +1177,7 @@ impl UiPool {
             if let Some(entry) = removed {
                 self.delete_files(&hash).await;
                 result.files += 1;
-                result.bytes += entry.size;
+                result.bytes += entry.disk_size();
             }
         }
         let (files, bytes) = self.usage();
@@ -1002,6 +1196,7 @@ impl UiPool {
         let pool = Arc::clone(self);
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(every);
+            pool.evict_to_cap("").await;
             loop {
                 interval.tick().await;
                 pool.cleanup().await;

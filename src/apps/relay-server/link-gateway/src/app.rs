@@ -48,7 +48,7 @@ use axum::{Json, Router};
 use base64::Engine;
 use futures::{SinkExt, StreamExt};
 use serde::Deserialize;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
 use crate::pool::{PullError, UiPool};
 use crate::probe::{InfoProbes, ProbeFacts};
@@ -106,6 +106,17 @@ const DIRECTORY_CACHE_LIMIT: usize = 10_000;
 const PIPE_CHUNK: usize = 64 * 1024;
 /// Largest browser frame (the browser splits records into smaller frames).
 const MAX_BROWSER_FRAME: usize = 1024 * 1024;
+/// Concurrent `/cas/ws` WebSocket streams across all accounts.
+const MAX_CAS_STREAMS: usize = 512;
+const MAX_CAS_STREAMS_PER_ACCOUNT: usize = 32;
+/// Idle timeout for a `/cas/ws` worker socket waiting for its next chunk request.
+const CAS_WS_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+/// Minimum stored size for a file to be advertised as an untrusted prefetch hint.
+const CAS_PREFETCH_MIN_BYTES: u64 = 256 * 1024;
+/// Most `(account, device)` entries retained in the in-memory prefetch hint map.
+const CAS_PREFETCH_MAX_DEVICES: usize = 512;
+/// Most large-file hints kept per `(account, device)`.
+const CAS_PREFETCH_MAX_PER_DEVICE: usize = 4;
 
 /// Close codes a pipe ends with (the browser shows the reason).
 mod close {
@@ -218,6 +229,37 @@ struct PendingEntry {
     attempts: u8,
 }
 
+#[derive(Clone)]
+struct CasHint {
+    hash: String,
+    size: u64,
+    br: bool,
+    seen_at: Instant,
+}
+
+/// Only live upgrades occupy this map. Dropping a credential's senders
+/// cancels its connections, including transfers already in progress.
+struct CasStream {
+    account_id: String,
+    directory_token: String,
+    _lifetime: tokio::sync::oneshot::Sender<()>,
+}
+
+struct CasSlot {
+    gateway: Arc<Gateway>,
+    id: u64,
+}
+
+impl Drop for CasSlot {
+    fn drop(&mut self) {
+        self.gateway
+            .cas_streams
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.id);
+    }
+}
+
 /// The gateway's shared state.
 pub(crate) struct Gateway {
     accounts: Arc<dyn Accounts>,
@@ -228,11 +270,16 @@ pub(crate) struct Gateway {
     github: Mutex<HashMap<String, github::Pending>>,
     codes: Mutex<RateWindow>,
     verifies: Mutex<RateWindow>,
-    directory: Mutex<HashMap<String, (Instant, Vec<DirectoryDevice>)>>,
+    directory: Mutex<HashMap<String, (Instant, Arc<[DirectoryDevice]>)>>,
     pipes: AtomicUsize,
     pipe_ids: AtomicU64,
+    cas_streams: Mutex<HashMap<u64, CasStream>>,
     /// The web UI pool; `None`: it could not be opened (answers say so).
     pool: Option<Arc<UiPool>>,
+    /// Recent large pool hashes served for `(account_id, device_id)`, returned
+    /// as untrusted prefetch hints so a cold browser can overlap CAS downloads
+    /// with its first E2E manifest handshake.
+    recent_cas: Mutex<HashMap<(String, String), Vec<CasHint>>>,
     /// Each device's `/obp/mesh/info` ranking facts (≤ 30 s old).
     probes: InfoProbes,
 }
@@ -393,7 +440,9 @@ impl Gateway {
             directory: Mutex::new(HashMap::new()),
             pipes: AtomicUsize::new(0),
             pipe_ids: AtomicU64::new(1),
+            cas_streams: Mutex::new(HashMap::new()),
             pool,
+            recent_cas: Mutex::new(HashMap::new()),
             probes: InfoProbes::default(),
         })
     }
@@ -410,6 +459,7 @@ impl Gateway {
             .route("/obp/api/v1/devices", get(devices_route))
             .route("/obp/api/v1/devices/{device_id}/key", get(device_key_route))
             .route("/obp/{device_id}", get(pipe_route))
+            .route("/cas/ws", get(cas_ws_route))
             .route("/cas/{hash}", get(cas_route))
             .with_state(Arc::clone(self))
     }
@@ -499,21 +549,28 @@ impl Gateway {
         }
     }
 
+    fn cached_directory(&self, token: &str) -> Option<Arc<[DirectoryDevice]>> {
+        let cache = self.directory.lock().unwrap_or_else(|e| e.into_inner());
+        cache
+            .get(token)
+            .filter(|(at, _)| at.elapsed() < DIRECTORY_CACHE)
+            .map(|(_, devices)| Arc::clone(devices))
+    }
+
     /// The account's host devices, through the browser's own credential
     /// (cached briefly per credential).
     async fn directory_devices(
         &self,
         session: &Session,
-    ) -> Result<Vec<DirectoryDevice>, UpstreamError> {
-        {
-            let cache = self.directory.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some((at, devices)) = cache.get(&session.directory_token) {
-                if at.elapsed() < DIRECTORY_CACHE {
-                    return Ok(devices.clone());
-                }
-            }
+    ) -> Result<Arc<[DirectoryDevice]>, UpstreamError> {
+        if let Some(devices) = self.cached_directory(&session.directory_token) {
+            return Ok(devices);
         }
-        let devices = self.accounts.devices(&session.directory_token).await?;
+        let devices: Arc<[DirectoryDevice]> = self
+            .accounts
+            .devices(&session.directory_token)
+            .await?
+            .into();
         let mut cache = self.directory.lock().unwrap_or_else(|e| e.into_inner());
         if !cache.contains_key(&session.directory_token) && cache.len() >= DIRECTORY_CACHE_LIMIT {
             cache.retain(|_, (at, _)| at.elapsed() < DIRECTORY_CACHE);
@@ -534,11 +591,120 @@ impl Gateway {
         Ok(devices)
     }
 
+    fn reserve_cas_stream(
+        self: &Arc<Self>,
+        session: &Session,
+    ) -> Option<(CasSlot, tokio::sync::oneshot::Receiver<()>)> {
+        let mut active = self.cas_streams.lock().unwrap_or_else(|e| e.into_inner());
+        if active.len() >= MAX_CAS_STREAMS
+            || active
+                .values()
+                .filter(|s| s.account_id == session.account_id)
+                .count()
+                >= MAX_CAS_STREAMS_PER_ACCOUNT
+        {
+            return None;
+        }
+        let id = self.pipe_ids.fetch_add(1, Ordering::Relaxed);
+        let (sender, closed) = tokio::sync::oneshot::channel();
+        active.insert(
+            id,
+            CasStream {
+                account_id: session.account_id.clone(),
+                directory_token: session.directory_token.clone(),
+                _lifetime: sender,
+            },
+        );
+        Some((
+            CasSlot {
+                gateway: Arc::clone(self),
+                id,
+            },
+            closed,
+        ))
+    }
+
     fn forget_directory(&self, token: &str) {
         self.directory
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(token);
+    }
+
+    fn record_cas_hint(&self, session: &Session, device_id: &str, hash: &str, size: u64, br: bool) {
+        if size < CAS_PREFETCH_MIN_BYTES || !valid_device_id(device_id) {
+            return;
+        }
+        // Hints are optional. A hot HTTP hit never needs a directory round trip.
+        let owned = self
+            .cached_directory(&session.directory_token)
+            .is_some_and(|devices| {
+                devices
+                    .iter()
+                    .any(|device| device.device_id == device_id && !device.is_cloud_node())
+            });
+        if !owned {
+            return;
+        }
+        let mut map = self.recent_cas.lock().unwrap_or_else(|e| e.into_inner());
+        let key = (session.account_id.clone(), device_id.to_string());
+        if !map.contains_key(&key) && map.len() >= CAS_PREFETCH_MAX_DEVICES {
+            if let Some(oldest_key) = map
+                .iter()
+                .min_by_key(|(_, list)| {
+                    list.iter()
+                        .map(|h| h.seen_at)
+                        .max()
+                        .unwrap_or_else(Instant::now)
+                })
+                .map(|(k, _)| k.clone())
+            {
+                map.remove(&oldest_key);
+            }
+        }
+        let list = map.entry(key).or_default();
+        let now = Instant::now();
+        if let Some(existing) = list.iter_mut().find(|h| h.hash == hash) {
+            existing.size = size;
+            existing.br = br;
+            existing.seen_at = now;
+        } else {
+            list.push(CasHint {
+                hash: hash.to_string(),
+                size,
+                br,
+                seen_at: now,
+            });
+        }
+        // Keep the newest/largest entries bounded per device.
+        list.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| b.seen_at.cmp(&a.seen_at)));
+        list.truncate(CAS_PREFETCH_MAX_PER_DEVICE);
+    }
+
+    fn cas_hints_for(&self, account_id: &str, device_id: &str) -> Vec<serde_json::Value> {
+        let Some(pool) = self.pool.as_ref() else {
+            return Vec::new();
+        };
+        let candidates: Vec<CasHint> = {
+            let map = self.recent_cas.lock().unwrap_or_else(|e| e.into_inner());
+            map.get(&(account_id.to_string(), device_id.to_string()))
+                .cloned()
+                .unwrap_or_default()
+        };
+        let mut out = Vec::new();
+        for hint in candidates {
+            if let Some((size, br)) = pool.entry_info(&hint.hash) {
+                out.push(serde_json::json!({
+                    "hash": hint.hash,
+                    "size": size,
+                    "br": br,
+                }));
+                if out.len() >= 2 {
+                    break;
+                }
+            }
+        }
+        out
     }
 }
 
@@ -884,6 +1050,11 @@ async fn sign_out_route(State(gateway): State<Arc<Gateway>>, headers: HeaderMap)
             );
         }
         gateway.forget_directory(&session.directory_token);
+        gateway
+            .cas_streams
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|_, stream| stream.directory_token != session.directory_token);
     }
     let response = Json(serde_json::json!({ "signedIn": false })).into_response();
     no_store(with_cookies(
@@ -1090,7 +1261,14 @@ async fn build_devices_payload(
     let mut views: Vec<serde_json::Value> = devices
         .iter()
         .filter(|device| !device.is_cloud_node())
-        .map(|device| device_view(device, network.as_ref()))
+        .map(|device| {
+            let mut view = device_view(device, network.as_ref());
+            let hints = gateway.cas_hints_for(&session.account_id, &device.device_id);
+            if !hints.is_empty() {
+                view["uiPrefetch"] = serde_json::Value::Array(hints);
+            }
+            view
+        })
         .collect();
     // Online first, then by name.
     views.sort_by(|a, b| {
@@ -1342,6 +1520,9 @@ async fn cas_route(
         );
     }
     if let Some(stored) = pool.lookup(&hash).await {
+        if let Some(device_id) = query.device.as_deref() {
+            gateway.record_cas_hint(&session, device_id, &hash, stored.size, stored.br);
+        }
         return cas_answer(stored);
     }
     let Some(device_id) = query.device.filter(|device| valid_device_id(device)) else {
@@ -1384,8 +1565,388 @@ async fn cas_route(
         .fetch_from_holders(&hash, &session.account_id, &holders, &gateway.streams)
         .await
     {
-        Ok(stored) => cas_answer(stored),
+        Ok(stored) => {
+            gateway.record_cas_hint(&session, &device_id, &hash, stored.size, stored.br);
+            cas_answer(stored)
+        }
         Err(error) => pull_error(error),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CasWsRequest {
+    hash: String,
+    #[serde(default)]
+    device: Option<String>,
+    #[serde(default)]
+    holders: Option<Vec<String>>,
+    /// `"gzip"` returns a browser-`DecompressionStream`-compatible encoding
+    /// (transcoded `.gz` for `.br` entries, or plain identity); anything else
+    /// returns the raw stored encoding.
+    #[serde(default)]
+    encoding: Option<String>,
+    #[serde(default)]
+    offset: u64,
+    #[serde(default)]
+    length: Option<u64>,
+}
+
+fn pull_error_parts(error: PullError) -> (u16, &'static str, String) {
+    match error {
+        PullError::NotInBundle => (
+            404,
+            "not_in_bundle",
+            "This device's web UI has no such file.".into(),
+        ),
+        PullError::Mismatch => (
+            502,
+            "hash_mismatch",
+            "The device sent a file that does not match its hash.".into(),
+        ),
+        PullError::TooLarge => (
+            413,
+            "too_large",
+            "This file is larger than the web UI pool stores.".into(),
+        ),
+        PullError::Busy(message) => (429, "busy", message),
+        PullError::DeviceBusy => (
+            429,
+            "busy",
+            "The device is busy serving its web UI; retry shortly.".into(),
+        ),
+        PullError::NoBundle => (
+            503,
+            "ui_bundle_unavailable",
+            "This device can't be opened in a browser; update OpenBitFun on it.".into(),
+        ),
+        PullError::Unreachable(message) => (
+            504,
+            "unreachable",
+            format!("The device is not reachable now: {message}"),
+        ),
+        PullError::BadAnswer(message) => (
+            502,
+            "bad_device_answer",
+            format!("The device cannot serve its web UI: {message}"),
+        ),
+        PullError::Unavailable(message) => (503, "unavailable", message),
+    }
+}
+
+/// Multi-connection CAS range streaming over WebSocket.
+///
+/// Each browser WebSocket opens an independent HTTP/1.1 TCP connection through
+/// front-ends without RFC 8441 Extended CONNECT, allowing the UI loader to
+/// saturate high-RTT links across parallel workers while reusing the same
+/// origin, session cookie, and pool verification rules as `GET /cas/{hash}`.
+async fn cas_ws_route(
+    State(gateway): State<Arc<Gateway>>,
+    headers: HeaderMap,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    if !gateway.origin_allowed(&headers) {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "bad_origin",
+            "This page may not open CAS streams.",
+            None,
+        );
+    }
+    let Some(session) = gateway.session(&headers) else {
+        return api_error(
+            StatusCode::UNAUTHORIZED,
+            "signed_out",
+            "Sign in with your OpenBitFun account.",
+            None,
+        );
+    };
+    if gateway.pool.is_none() {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "pool_unavailable",
+            "The web UI pool is not available on this server.",
+            Some(60),
+        );
+    }
+    let Some((slot, revoked)) = gateway.reserve_cas_stream(&session) else {
+        return api_error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "busy",
+            "Too many CAS streams open; retry shortly.",
+            Some(2),
+        );
+    };
+    upgrade
+        .max_message_size(64 * 1024)
+        .max_frame_size(64 * 1024)
+        .on_upgrade(move |mut socket| async move {
+            let _slot = slot;
+            let ttl = Duration::from_secs((session.expires_at - now_secs()).max(0) as u64);
+            tokio::select! {
+                biased;
+                _ = revoked => {},
+                _ = tokio::time::sleep(ttl) => {},
+                _ = run_cas_ws(&gateway, &mut socket, &session) => return,
+            }
+            close_with(socket, close::SIGNED_OUT, "signed_out: session ended").await;
+        })
+}
+
+async fn send_cas_ws_json(
+    socket: &mut WebSocket,
+    value: &serde_json::Value,
+    timeout: Duration,
+) -> Result<(), ()> {
+    let text = serde_json::to_string(value).map_err(|_| ())?;
+    tokio::time::timeout(timeout, socket.send(Message::Text(text.into())))
+        .await
+        .map_err(|_| ())?
+        .map_err(|_| ())
+}
+
+async fn run_cas_ws(gateway: &Gateway, socket: &mut WebSocket, session: &Session) {
+    let Some(pool) = gateway.pool.as_ref().map(Arc::clone) else {
+        return;
+    };
+    let write_timeout = gateway.options.write_timeout;
+
+    loop {
+        let next = tokio::time::timeout(CAS_WS_IDLE_TIMEOUT, socket.next()).await;
+        let msg = match next {
+            Ok(Some(Ok(msg))) => msg,
+            _ => break,
+        };
+        match msg {
+            Message::Ping(payload) => {
+                if tokio::time::timeout(write_timeout, socket.send(Message::Pong(payload)))
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+                continue;
+            }
+            Message::Pong(_) => continue,
+            Message::Close(_) => break,
+            Message::Binary(_) => {
+                let _ = send_cas_ws_json(
+                    socket,
+                    &serde_json::json!({ "ok": false, "status": 400, "error": "bad_request", "message": "Expected a JSON request frame." }),
+                    write_timeout,
+                )
+                .await;
+                break;
+            }
+            Message::Text(text) => {
+                let Ok(req) = serde_json::from_str::<CasWsRequest>(&text) else {
+                    let _ = send_cas_ws_json(
+                        socket,
+                        &serde_json::json!({ "ok": false, "status": 400, "error": "bad_request", "message": "Malformed CAS request." }),
+                        write_timeout,
+                    )
+                    .await;
+                    continue;
+                };
+                if !crate::pool::valid_hash(&req.hash) {
+                    let _ = send_cas_ws_json(
+                        socket,
+                        &serde_json::json!({ "ok": false, "status": 404, "error": "not_found", "message": "Files are addressed by their lowercase SHA-256." }),
+                        write_timeout,
+                    )
+                    .await;
+                    continue;
+                }
+                // An upstream revocation is observed within the credential cache TTL.
+                let devices = match gateway.directory_devices(session).await {
+                    Ok(devices) => devices,
+                    Err(error) => {
+                        let status = if error.code == "signed_out" { 401 } else { 503 };
+                        let _ = send_cas_ws_json(socket, &serde_json::json!({ "ok": false, "status": status, "error": error.code, "message": error.message }), write_timeout).await;
+                        break;
+                    }
+                };
+                // Ensure the primary hash exists in the pool (lookup first, pull on miss).
+                let primary = match pool.lookup(&req.hash).await {
+                    Some(stored) => Ok(stored),
+                    None => {
+                        match req
+                            .device
+                            .as_deref()
+                            .filter(|device| valid_device_id(device))
+                            .map(str::to_string)
+                        {
+                            None => Err((
+                                400u16,
+                                "device_required",
+                                "Name the device whose web UI this file belongs to.".to_string(),
+                            )),
+                            Some(device_id) => {
+                                let holders_joined = req.holders.as_ref().map(|h| h.join(","));
+                                let holders = ui_holders(&device_id, holders_joined.as_deref());
+                                if holders.iter().all(|holder| {
+                                    devices.iter().any(|device| {
+                                        &device.device_id == holder && !device.is_cloud_node()
+                                    })
+                                }) {
+                                    pool.fetch_from_holders(
+                                        &req.hash,
+                                        &session.account_id,
+                                        &holders,
+                                        &gateway.streams,
+                                    )
+                                    .await
+                                    .map_err(pull_error_parts)
+                                } else {
+                                    Err((
+                                        403,
+                                        "not_your_device",
+                                        "This device is not part of your account.".to_string(),
+                                    ))
+                                }
+                            }
+                        }
+                    }
+                };
+                let stored = match primary {
+                    Ok(stored) => stored,
+                    Err((status, code, message)) => {
+                        if send_cas_ws_json(
+                            socket,
+                            &serde_json::json!({ "ok": false, "status": status, "error": code, "message": message }),
+                            write_timeout,
+                        )
+                        .await
+                        .is_err()
+                        {
+                            break;
+                        }
+                        continue;
+                    }
+                };
+                if let Some(device_id) = req.device.as_deref() {
+                    gateway.record_cas_hint(session, device_id, &req.hash, stored.size, stored.br);
+                }
+                let want_gzip = req.encoding.as_deref() == Some("gzip");
+                let (total_size, encoding_label, mut file) = if want_gzip && stored.br {
+                    drop(stored);
+                    match pool.open_gzip(&req.hash).await {
+                        Ok(Some(gz)) => {
+                            (gz.size, if gz.gzip { "gzip" } else { "identity" }, gz.file)
+                        }
+                        Ok(None) => {
+                            if send_cas_ws_json(
+                                socket,
+                                &serde_json::json!({ "ok": false, "status": 404, "error": "not_found", "message": "File evicted while opening." }),
+                                write_timeout,
+                            )
+                            .await
+                            .is_err()
+                            {
+                                break;
+                            }
+                            continue;
+                        }
+                        Err(error) => {
+                            let (status, code, message) = pull_error_parts(error);
+                            if send_cas_ws_json(
+                                socket,
+                                &serde_json::json!({ "ok": false, "status": status, "error": code, "message": message }),
+                                write_timeout,
+                            )
+                            .await
+                            .is_err()
+                            {
+                                break;
+                            }
+                            continue;
+                        }
+                    }
+                } else {
+                    (
+                        stored.size,
+                        if stored.br { "br" } else { "identity" },
+                        stored.file,
+                    )
+                };
+
+                let start = req.offset.min(total_size);
+                let max_rem = total_size.saturating_sub(start);
+                let slice_len = req.length.map_or(max_rem, |l| l.min(max_rem));
+
+                if start > 0 && file.seek(std::io::SeekFrom::Start(start)).await.is_err() {
+                    let _ = send_cas_ws_json(
+                        socket,
+                        &serde_json::json!({ "ok": false, "status": 500, "error": "io_error", "message": "Could not seek CAS file." }),
+                        write_timeout,
+                    )
+                    .await;
+                    break;
+                }
+                if send_cas_ws_json(
+                    socket,
+                    &serde_json::json!({
+                        "ok": true,
+                        "hash": req.hash,
+                        "totalSize": total_size,
+                        "offset": start,
+                        "length": slice_len,
+                        "encoding": encoding_label,
+                    }),
+                    write_timeout,
+                )
+                .await
+                .is_err()
+                {
+                    break;
+                }
+
+                let mut remaining = slice_len;
+                let mut sent = 0u64;
+                let mut stream_failed = false;
+                while remaining > 0 {
+                    let want = (remaining as usize).min(PIPE_CHUNK);
+                    let mut buf = vec![0u8; want];
+                    match file.read(&mut buf).await {
+                        Ok(0) => {
+                            stream_failed = true;
+                            break;
+                        }
+                        Ok(count) => {
+                            buf.truncate(count);
+                            remaining -= count as u64;
+                            sent += count as u64;
+                            let send_res = tokio::time::timeout(
+                                write_timeout,
+                                socket.send(Message::Binary(axum::body::Bytes::from(buf))),
+                            )
+                            .await;
+                            if !matches!(send_res, Ok(Ok(()))) {
+                                stream_failed = true;
+                                break;
+                            }
+                        }
+                        Err(_) => {
+                            stream_failed = true;
+                            break;
+                        }
+                    }
+                }
+                if stream_failed {
+                    break;
+                }
+                if send_cas_ws_json(
+                    socket,
+                    &serde_json::json!({ "done": true, "sent": sent }),
+                    write_timeout,
+                )
+                .await
+                .is_err()
+                {
+                    break;
+                }
+            }
+        }
     }
 }
 
