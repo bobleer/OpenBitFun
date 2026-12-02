@@ -868,11 +868,13 @@ impl CronService {
             // The only path reader is the temporary persisted/wire upgrade adapter.
             target = crate::service::workspace::legacy_compat::upgrade_legacy_cron_target(target)
                 .await?;
-            if let CronJobTarget::Workspace { workspace, .. } = &mut target {
+            if let CronJobTarget::Workspace { workspace, launch } = &mut target {
                 let id = workspace.workspace_id.as_deref().ok_or_else(|| {
                     OpenBitFunError::validation("Scheduled job workspace ID is required")
                 })?;
-                *workspace = workspace_ref_from_binding(&WorkspaceBinding::resolve(id).await?);
+                let binding = WorkspaceBinding::resolve(id).await?;
+                *workspace = workspace_ref_from_binding(&binding);
+                canonicalize_launch_for_binding(launch, &binding);
             }
         }
 
@@ -1201,6 +1203,15 @@ fn materialize_launch_spec(launch: CronLaunchSpec) -> CronLaunchSpec {
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty()),
     }
+}
+
+fn canonicalize_launch_for_binding(launch: &mut CronLaunchSpec, binding: &WorkspaceBinding) {
+    let is_assistant =
+        binding.session_identity.workspace_kind == openbitfun_core_types::WorkspaceKind::Assistant;
+    launch.agent_type = crate::agentic::session_policy::resolve_session_agent_type_for_workspace(
+        &launch.agent_type,
+        is_assistant,
+    );
 }
 
 fn normalize_agent_type(agent_type: &str) -> String {
@@ -1830,5 +1841,31 @@ mod tests {
         let next =
             compute_next_run_after_update(&job, 2_000, false, false).expect("completed next run");
         assert_eq!(next, None);
+    }
+
+    #[test]
+    fn canonicalize_launch_enforces_claw_for_assistant_workspace_only() {
+        let mut assistant_binding = WorkspaceBinding::new(
+            Some("asst-1".to_string()),
+            PathBuf::from("/assistants/default"),
+        );
+        assistant_binding.session_identity.workspace_kind =
+            openbitfun_core_types::WorkspaceKind::Assistant;
+
+        let mut assistant_launch = CronLaunchSpec {
+            agent_type: "Standard".to_string(),
+            model_id: None,
+        };
+        canonicalize_launch_for_binding(&mut assistant_launch, &assistant_binding);
+        assert_eq!(assistant_launch.agent_type, "Claw");
+
+        let normal_binding =
+            WorkspaceBinding::new(Some("ws-1".to_string()), PathBuf::from("/projects/app"));
+        let mut normal_launch = CronLaunchSpec {
+            agent_type: "Creative".to_string(),
+            model_id: None,
+        };
+        canonicalize_launch_for_binding(&mut normal_launch, &normal_binding);
+        assert_eq!(normal_launch.agent_type, "Creative");
     }
 }

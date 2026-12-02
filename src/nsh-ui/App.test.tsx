@@ -664,44 +664,48 @@ test("the composer's agent comes from the host catalogue and the shared preferen
     workspacePath: "/repo",
   });
 
-  // The four profiles first, then the agents the host resolved for this workspace.
+  // The composer mode picker offers only the four harness profiles (no agents section or footer hint).
   await app.press("agent-picker");
   await app.waitFor("✓ Creative");
-  expect(app.texts()).toContain("Deep research");
-  expect(app.texts()).toContain("OpenCode");
-  // The host also resolves an assistant-workspace agent, which a session here
-  // cannot be switched to, so it is not offered.
+  expect(app.shows("agent-option-Minimal")).toBe(true);
+  expect(app.shows("agent-option-Standard")).toBe(true);
+  expect(app.shows("agent-option-Ultimate")).toBe(true);
+  expect(app.shows("agent-option-Creative")).toBe(true);
+  expect(app.texts()).not.toContain("Deep research");
+  expect(app.texts()).not.toContain("OpenCode");
   expect(app.texts()).not.toContain("Claw");
+  expect(app.texts()).not.toContain("The next turn in this session runs with your selected agent.");
 });
 
-for (const [locale, labels, research, paper] of [
-  ["zh-CN", ["极简", "标准", "极致", "创造", "深度研究", "论文写作"], "核查多个来源，撰写研究报告", "使用 LaTeX 撰写和修改论文"],
-  ["zh-TW", ["極簡", "標準", "極致", "創造", "深度研究", "論文寫作"], "查核多個來源，撰寫研究報告", "使用 LaTeX 撰寫和修改論文"],
+for (const [locale, labels, paperLabel] of [
+  ["zh-CN", ["极简", "标准", "极致", "创造"], "论文写作"],
+  ["zh-TW", ["極簡", "標準", "極致", "創造"], "論文寫作"],
 ] as const) {
-  test(`the agent picker localizes built-ins in ${locale} and keeps host-defined agents intact`, async () => {
-    const ids = ["Minimal", "Standard", "Ultimate", "Creative", "DeepResearch", "PaperWriting"];
+  test(`the agent picker localizes built-in profiles in ${locale} and omits non-profile agents`, async () => {
+    const profileIds = ["Minimal", "Standard", "Ultimate", "Creative"];
     const backend = createBackend({
       agentModes: [
-        ...ids.map(id => ({ id, name: id, description: "English description" })),
+        ...profileIds.map(id => ({ id, name: id, description: "English description" })),
+        { id: "DeepResearch", name: "DeepResearch", description: "English description" },
+        { id: "PaperWriting", name: "PaperWriting", description: "English description" },
         { id: "custom", name: "My agent", description: "My description" },
       ],
       sessions: [{ sessionId: "fresh", sessionName: "Test session", messageCount: 0, agentType: "PaperWriting" }],
     });
     const app = await open("./App.tsx", { ...DESKTOP, storage: { "openbitfun.nsh.locale.v1": locale }, host: { handlers: backend.handlers } });
     await openSession(app, "Test session");
+    await app.waitFor(`label:agent-picker >> text:${paperLabel}`);
     await app.press("agent-picker");
-    await app.waitFor("agent-option-PaperWriting");
-    for (const [i, id] of ids.entries()) {
+    await app.waitFor("agent-option-Creative");
+    for (const [i, id] of profileIds.entries()) {
       expect(app.shows(`label:agent-option-${id} >> text:${labels[i]}`)).toBe(true);
     }
-    expect(app.shows(`label:agent-option-DeepResearch >> text:${research}`)).toBe(true);
-    expect(app.shows(`label:agent-option-PaperWriting >> text:${paper}`)).toBe(true);
-    expect(app.shows(`✓ ${labels[5]}`)).toBe(true);
-    expect(app.shows("label:agent-option-custom >> text:My agent")).toBe(true);
-    expect(app.shows("label:agent-option-custom >> text:My description")).toBe(true);
-    await app.press("agent-option-DeepResearch");
-    await app.waitFor(`label:agent-picker >> text:${labels[4]}`);
-    expect(backend.sessionModeWrites[0]?.modeId).toBe("DeepResearch");
+    expect(app.shows("agent-option-DeepResearch")).toBe(false);
+    expect(app.shows("agent-option-PaperWriting")).toBe(false);
+    expect(app.shows("agent-option-custom")).toBe(false);
+    await app.press("agent-option-Creative");
+    await app.waitFor(`label:agent-picker >> text:${labels[3]}`);
+    expect(backend.sessionModeWrites[0]?.modeId).toBe("Creative");
   });
 }
 
@@ -1786,8 +1790,11 @@ test("settings scene lists the configured models and appends one", async () => {
   await app.press("nav-settings-page-models");
   await app.waitFor("AI models");
   await app.waitFor("provider-group-toggle-openai-api.openai.com");
-  // A short list shows its models without unfolding each provider.
-  expect(app.shows("model-actions-model-1")).toBe(true);
+  // Provider groups start collapsed with a compact count badge next to the provider name.
+  expect(app.shows("model-actions-model-1")).toBe(false);
+  expect(app.shows("label:provider-model-count-openai-api.openai.com >> text:1")).toBe(true);
+  await app.press("provider-group-toggle-openai-api.openai.com");
+  await app.waitFor("model-actions-model-1");
 
   await app.press("add-model");
   // The name is a folded, optional field (it defaults to the model id).
@@ -1883,6 +1890,8 @@ test("an existing model opens in the form, prefilled, and saves in place", async
 
   await app.press("Settings");
   await app.press("nav-settings-page-models");
+  await app.waitFor("provider-group-toggle-openai-api.openai.com");
+  await app.press("provider-group-toggle-openai-api.openai.com");
   await app.press("model-actions-model-1");
   await app.press("model-edit-model-1");
   await app.waitFor("Edit Configured model");
@@ -1930,6 +1939,8 @@ test("a configured model takes its enabled flag and its limits from this page", 
 
   await app.press("Settings");
   await app.press("nav-settings-page-models");
+  await app.waitFor("provider-group-toggle-openai-api.openai.com");
+  await app.press("provider-group-toggle-openai-api.openai.com");
   await app.waitFor("model-enabled-model-1");
 
   // Disabling is a write of the whole list with that one entry changed, so the

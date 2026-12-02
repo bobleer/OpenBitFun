@@ -90,7 +90,7 @@ const ESCAPE_SAME_PRESS_MS = 150;
 
 /** Line height of a list row's title; glyphs and trailing marks centre on it. */
 export function listRowTitleLineHeight(): number {
-  return textLineHeight(13, 1.4);
+  return textLineHeight(13, 1.35);
 }
 
 /** Hover / keyboard-active fill that stays visible on any surface, popovers included. */
@@ -163,7 +163,7 @@ export function ListRowContent(props: ListRowContentProps) {
           </If>
         </View>
       </If>
-      <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0, gap: 1 }}>
+      <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0, gap: 2 }}>
         <Text
           style={{
             color: props.titleColor ?? palette().text,
@@ -182,7 +182,7 @@ export function ListRowContent(props: ListRowContentProps) {
               style={{
                 color: palette().textMuted,
                 fontSize: textSize(12),
-                lineHeight: textLineHeight(12, 1.4),
+                lineHeight: textLineHeight(12, 1.35),
                 fontVariant: ["tabular-nums"],
                 numberOfLines: props.subtitleLines ?? 1,
                 textOverflow: props.subtitleOverflow ?? "ellipsis",

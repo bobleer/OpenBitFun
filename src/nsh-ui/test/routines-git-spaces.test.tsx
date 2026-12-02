@@ -1305,6 +1305,48 @@ test("the assistant page manages scheduled sessions on the assistant workspace",
   expect(backend.calls.filter(call => call.action === "list_cron_jobs").at(-1)?.request).toEqual({});
 });
 
+test("routines: selecting an assistant workspace enforces Claw agent mode and restores Standard for project workspaces", async () => {
+  const assistant = { id: "assistant-1", name: "Colombia", rootPath: "/assistants/colombia", workspaceKind: "assistant" };
+  const project = { id: "workspace-1", name: "OpenBitFun", rootPath: "/repo", workspaceKind: "normal" };
+  const backend = createWorkbenchBackend({
+    openedWorkspaces: [assistant, project],
+    currentWorkspaceId: assistant.id,
+  });
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openLibraryTab(app, "routines");
+  await app.waitFor("routines-new");
+
+  await app.press("routines-new");
+  await app.waitFor("label:routine-agent-select");
+  // Assistant workspace selected initially -> agent mode is locked to Claw.
+  expect(app.shows("label:routine-agent-select >> text:Claw")).toBe(true);
+  expect(app.enabled("routine-agent-select")).toBe(false);
+
+  // Switching to a project workspace unlocks agent mode and resets it to Standard.
+  await app.press("label:routine-workspace-select");
+  await app.press("label:routine-workspace-option-workspace-1");
+  expect(app.enabled("routine-agent-select")).toBe(true);
+  expect(app.shows("label:routine-agent-select >> text:Standard")).toBe(true);
+
+  // Switching back to the assistant workspace locks agent mode to Claw again and persists Claw.
+  await app.press("label:routine-workspace-select");
+  await app.press("label:routine-workspace-option-assistant-1");
+  expect(app.enabled("routine-agent-select")).toBe(false);
+  expect(app.shows("label:routine-agent-select >> text:Claw")).toBe(true);
+
+  await app.type("label:routine-name-input", "Assistant briefing");
+  await app.type("label:routine-prompt-input", "Send morning briefing.");
+  await app.press("label:routine-save");
+  await app.waitFor("label:routine-name-input", { state: "gone" });
+  expect(backend.calls.find(call => call.action === "create_cron_job")?.request).toMatchObject({
+    target: {
+      kind: "workspace",
+      workspace: { workspaceId: "assistant-1", workspacePath: "/assistants/colombia" },
+      launch: { agentType: "Claw", modelId: null },
+    },
+  });
+});
+
 test("assistant schedules read and write on the selected fleet desktop", async () => {
   const assistant = { id: "assistant-remote", name: "Remote Muse", rootPath: "/assistants/muse", workspaceKind: "assistant" };
   const backend = createWorkbenchBackend();

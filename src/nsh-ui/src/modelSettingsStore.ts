@@ -355,6 +355,31 @@ export function chooseCatalogProvider(id: string): void {
   }
 }
 
+/** Switches the add-provider form back to custom entry, clearing any preset-filled connection values. */
+export function chooseCustomCatalogProvider(): void {
+  const hadPreset = modelCatalogProvider() !== null;
+  modelCatalogProvider.set(null);
+  if (!hadPreset) return;
+  modelDraft.update(current => ({
+    ...current,
+    ...(current.action === "create" ? { name: "" } : {}),
+    provider: "openai",
+    baseUrl: "",
+  }));
+}
+
+/** Detaches a selected preset when the user edits the base URL away from its endpoints. */
+export function syncCatalogProviderForBaseUrl(baseUrl: string): void {
+  const selectedId = modelCatalogProvider();
+  if (!selectedId) return;
+  const selected = modelCatalog().find(entry => entry.id === selectedId);
+  const normalized = baseUrl.trim().replace(/\/+$/, "").toLowerCase();
+  const matches = selected?.endpoints.some(
+    endpoint => endpoint.baseUrl.trim().replace(/\/+$/, "").toLowerCase() === normalized,
+  );
+  if (!matches) modelCatalogProvider.set(null);
+}
+
 export async function loadModels(): Promise<void> {
   const device = deviceContext();
   const ticket = ++modelListTicket;

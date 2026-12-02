@@ -573,6 +573,8 @@ export function ImageLightboxHost() {
             top: 0,
             right: 0,
             bottom: 0,
+            backgroundColor: image().fileName ? undefined : palette().scrimBg,
+            backdropFilter: image().fileName ? undefined : "blur(16px)",
           }}
           style={{
             position: "absolute",

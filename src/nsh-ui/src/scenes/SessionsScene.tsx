@@ -272,7 +272,6 @@ import { remoteWorkspaceAliasOf } from "../sshRemoteStore";
 import { ensureSendPolicy, midTurnSendPolicy } from "../sendPolicyStore";
 import {
   type AgentChoice,
-  agentAgents,
   agentCatalogNotice,
   agentIdsMatch,
   agentDescription,
@@ -440,6 +439,7 @@ import {
   textTracking,
   touchSlop,
 } from "../theme";
+import { designTokens } from "../generated/designTokens";
 import { searchOpen, searchRevealTurn } from "../globalSearchStore";
 import { openAccountAuthModal } from "../ui/AccountAuthModal";
 import { RemoteWorkspaceStatusBanner } from "../ui/SshWorkspaceModals";
@@ -825,9 +825,13 @@ function overlayPopoverStyle(maxWidth: number): ViewStyle {
   return { ...menuSurfaceStyle(), ...popoverWidth(maxWidth) };
 }
 
-/** Inset of the anchored popovers; rows inside take the concentric radius. */
-const POPOVER_PADDING = space.xs;
-const POPOVER_ROW_RADIUS = radii.md;
+/** Shared geometry for all anchored composer popovers, concentric with `menuSurfaceStyle()` (`16 - 8 = 8`). */
+const POPOVER_MENU = designTokens.metrics.menu;
+const POPOVER_PADDING = POPOVER_MENU.padding;
+const POPOVER_ROW_RADIUS = POPOVER_MENU.itemRadius;
+const POPOVER_ROW_GAP = POPOVER_MENU.rowGap;
+const POPOVER_ROW_PADDING_X = POPOVER_MENU.itemPadding;
+const POPOVER_ICON_SIZE = POPOVER_MENU.itemIconSize;
 
 /**
  * One row of an anchored popover list: hover / keyboard-highlight fill that stays
@@ -837,9 +841,9 @@ function popoverRowStyle(highlighted = false, disabled = false): ViewStyle {
   return {
     flexDirection: "row",
     alignItems: "center",
-    minHeight: compactLayout() || sessionsCompact() ? layout.touchTarget : controlHeight.md,
-    paddingHorizontal: space.sm,
-    paddingVertical: 7,
+    minHeight: compactLayout() || sessionsCompact() ? layout.touchTarget : 34,
+    paddingHorizontal: POPOVER_ROW_PADDING_X,
+    paddingVertical: space.chip,
     borderRadius: POPOVER_ROW_RADIUS,
     borderCurve: "continuous",
     backgroundColor: highlighted ? listRowHoverBg() : "transparent",
@@ -5902,13 +5906,14 @@ const contextPopoverOpen = signal(false);
 
 const PERMISSION_MODE_ROWS: ReadonlyArray<{
   mode: "ask" | "auto" | "full_access" | null;
+  icon: IconName;
   labelKey: MessageKey;
   detailKey: MessageKey;
 }> = [
-  { mode: null, labelKey: "chat.permissionMode.default", detailKey: "chat.permissionMode.defaultDesc" },
-  { mode: "ask", labelKey: "chat.permissionMode.ask", detailKey: "chat.permissionMode.askDesc" },
-  { mode: "auto", labelKey: "chat.permissionMode.auto", detailKey: "chat.permissionMode.autoDesc" },
-  { mode: "full_access", labelKey: "chat.permissionMode.fullAccess", detailKey: "chat.permissionMode.fullAccessDesc" },
+  { mode: null, icon: "sliders", labelKey: "chat.permissionMode.default", detailKey: "chat.permissionMode.defaultDesc" },
+  { mode: "ask", icon: "shield", labelKey: "chat.permissionMode.ask", detailKey: "chat.permissionMode.askDesc" },
+  { mode: "auto", icon: "sparkles", labelKey: "chat.permissionMode.auto", detailKey: "chat.permissionMode.autoDesc" },
+  { mode: "full_access", icon: "unlock", labelKey: "chat.permissionMode.fullAccess", detailKey: "chat.permissionMode.fullAccessDesc" },
 ];
 
 function permissionModeLabel(mode: "ask" | "auto" | "full_access"): string {
@@ -5996,10 +6001,10 @@ function PermissionModeSurface(props: { placement: Placement; align: "start" | "
       testID="permission-mode-surface"
       accessibilityLabel={`permission-mode-popover-${props.align}`}
       style={[
-        overlayPopoverStyle(280),
+        overlayPopoverStyle(296),
         {
           padding: POPOVER_PADDING,
-          gap: space.hair,
+          gap: POPOVER_ROW_GAP,
           transformOrigin: popoverOrigin(props.placement, props.align),
         },
         motion.style,
@@ -6021,6 +6026,8 @@ function PermissionModeSurface(props: { placement: Placement; align: "start" | "
             focusVisibleStyle={focusRingStyle(-1)}
           >
             <ListRowContent
+              icon={row().icon}
+              iconColor={row().mode === "full_access" ? palette().warning : palette().textSecondary}
               title={
                 row().mode === null
                   ? tr("chat.permissionMode.defaultWith", { mode: permissionModeLabel(permissionMode() ?? "ask") })
@@ -6634,8 +6641,8 @@ function ComposerAttachmentStrip(props: {
                       flexShrink: 1,
                       minWidth: 0,
                       color: palette().text,
-                      fontSize: textSize(12.5),
-                      lineHeight: textLineHeight(12.5, 1.3),
+                      fontSize: textSize(12),
+                      lineHeight: textLineHeight(12, 1.35),
                       fontWeight: "500",
                       numberOfLines: 1,
                       textOverflow: "ellipsis",
@@ -8080,7 +8087,7 @@ function ModelReasoningCapsule(props: {
           workspaceId: props.workspaceId ? props.workspaceId() : activeWorkspaceId(),
         };
   const modelNameMaxWidth = () =>
-    Math.round(chatComposerMetrics.modelNameWidth * (textSize(12.5) / 12.5));
+    Math.round(chatComposerMetrics.modelNameWidth * (textSize(12) / 12));
   return (
     <View
       style={{
@@ -8154,8 +8161,8 @@ function ModelReasoningCapsule(props: {
             minWidth: 0,
             color: palette().text,
             maxWidth: modelNameMaxWidth(),
-            fontSize: textSize(12.5),
-            lineHeight: textLineHeight(12.5, 1.35),
+            fontSize: textSize(12),
+            lineHeight: textLineHeight(12, 1.35),
             fontWeight: "500",
             numberOfLines: 1,
             // DirectWrite can end a clamped line at the space before a long device name.
@@ -8279,21 +8286,20 @@ function MentionPopoverSurface(props: { placement: Placement }) {
       }} /></If>
       <If when={source() === "sources"}>
         <Scroll smoothWheel style={{ maxHeight: 300, minHeight: 0 }} scrollbar={true}>
-          <View style={{ gap: space.hair }}>
+          <View style={{ gap: POPOVER_ROW_GAP }}>
             <Each of={mentionSourceRows} key={row => row.id}>{(row, idx) => (
               <View role="button" testID={`mention-source-${row().id}`}
                 accessibilityLabel={tr(row().label)} onPress={() => selectMentionSourceRow(row().id)}
                 style={{
-                  flexDirection: "row", alignItems: "center", gap: space.sm, cursor: "pointer",
-                  minHeight: compactLayout() ? layout.touchTarget : controlHeight.md,
-                  paddingHorizontal: space.sm, borderRadius: radii.xs,
-                  backgroundColor: idx() === mentionSelectedIndex() ? listRowHoverBg() : "transparent",
+                  ...popoverRowStyle(idx() === mentionSelectedIndex()),
+                  gap: space.sm,
                 }}
-                hoverStyle={{ backgroundColor: listRowHoverBg() }}
+                hoverStyle={popoverRowHoverStyle()}
+                activeStyle={popoverRowActiveStyle()}
                 focusVisibleStyle={focusRingStyle(-1)}
               >
                 <View style={{ flex: 1, minWidth: 0 }}>
-                  <ListRowContent title={tr(row().label)} icon={row().icon} titleWeight="500" />
+                  <ListRowContent title={tr(row().label)} icon={row().icon} iconColor={palette().textSecondary} titleWeight="400" />
                 </View>
                 <If when={row().id !== "images"}><Icon name="chevron-right" size={12} color={palette().textMuted} /></If>
               </View>
@@ -8575,76 +8581,52 @@ function AgentRow(props: { choice: AgentChoice }) {
 
 function AgentPickerSurface(props: { placement: Placement }) {
   const motion = usePopoverMotion(() => props.placement, "start", () => closePickers());
+  const hasNotices = () => agentCatalogNotice().length > 0 || agentNotice().length > 0;
   return (
     <View
       style={[
-        overlayPopoverStyle(320),
+        overlayPopoverStyle(296),
         {
-          gap: space.xs,
+          gap: POPOVER_ROW_GAP,
           padding: POPOVER_PADDING,
           transformOrigin: popoverOrigin(props.placement, "start"),
         },
         motion.style,
       ]}
     >
-      <Scroll smoothWheel style={{ maxHeight: 332, minHeight: 0 }} scrollbar={true}>
-        <View style={{ gap: space.xs }}>
-          <If when={agentProfiles().length > 0}>
-            <View style={{ gap: space.hair }}>
-              <PopoverSectionHeader label={tr("sessions.profiles")} />
-              <Each of={agentProfiles()} key={choice => choice.id}>
-                {choice => <AgentRow choice={choice()} />}
-              </Each>
-            </View>
-          </If>
-          <If when={agentAgents().length > 0}>
-            <View
-              style={{
-                gap: space.hair,
-                ...(agentProfiles().length > 0
-                  ? {
-                      paddingTop: space.xs,
-                      borderTopWidth: 1,
-                      borderColor: palette().borderSubtle,
-                    }
-                  : {}),
-              }}
-            >
-              <PopoverSectionHeader label={tr("sessions.agents")} />
-              <Each of={agentAgents()} key={choice => choice.id}>
-                {choice => <AgentRow choice={choice()} />}
-              </Each>
-            </View>
-          </If>
-        </View>
-      </Scroll>
-      <View
-        style={{
-          paddingHorizontal: space.sm,
-          paddingTop: space.sm,
-          paddingBottom: space.xs,
-          borderTopWidth: 1,
-          borderColor: palette().borderSubtle,
-          gap: space.chip,
-        }}
-      >
-        <Text
+      <If when={agentProfiles().length > 0}>
+        <Scroll smoothWheel style={{ maxHeight: 332, minHeight: 0 }} scrollbar={true}>
+          <View style={{ gap: POPOVER_ROW_GAP }}>
+            <Each of={agentProfiles()} key={choice => choice.id}>
+              {choice => <AgentRow choice={choice()} />}
+            </Each>
+          </View>
+        </Scroll>
+      </If>
+      <If when={hasNotices()}>
+        <View
           style={{
-            color: palette().textMuted,
-            fontSize: textSize(12),
-            lineHeight: textLineHeight(12, 1.38),
+            paddingHorizontal: POPOVER_ROW_PADDING_X,
+            paddingTop: agentProfiles().length > 0 ? space.sm : space.xs,
+            paddingBottom: space.xs,
+            ...(agentProfiles().length > 0
+              ? {
+                  borderTopWidth: 1,
+                  borderColor: palette().borderSubtle,
+                }
+              : {}),
+            gap: space.chip,
           }}
         >
-          {tr("sessions.agentPickerNewHint")}
-        </Text>
-        <If when={agentCatalogNotice().length > 0}>
-          <FloatingNotice tone="warning" message={localizeHostError(agentCatalogNotice())}
-            actionLabel={tr("common.reload")} onAction={() => reloadAgentModes()} />
-        </If>
-        <If when={agentNotice().length > 0}>
-          <FloatingNotice tone="info" message={localizeHostError(agentNotice())} />
-        </If>
-      </View>
+          <If when={agentCatalogNotice().length > 0}>
+            <FloatingNotice tone="warning" message={localizeHostError(agentCatalogNotice())}
+              actionLabel={tr("common.reload")} onAction={() => reloadAgentModes()} />
+          </If>
+          <If when={agentNotice().length > 0}>
+            <FloatingNotice tone="info" message={localizeHostError(agentNotice())} />
+          </If>
+        </View>
+      </If>
     </View>
   );
 }
@@ -8709,10 +8691,10 @@ function estimateModelPickerWidth(
   const minW = opts.compact ? MODEL_PICKER_COMPACT_MIN_WIDTH : MODEL_PICKER_MIN_WIDTH;
   const maxW = opts.compact ? MODEL_PICKER_COMPACT_MAX_WIDTH : MODEL_PICKER_MAX_WIDTH;
   const titleSize = textSize(13);
-  const detailSize = textSize(11);
-  const tagSize = textSize(10.5);
-  const deviceSize = textSize(11.5);
-  const chromePadding = POPOVER_PADDING * 2 + space.sm * 2;
+  const detailSize = textSize(12);
+  const tagSize = textSize(11);
+  const deviceSize = textSize(12);
+  const chromePadding = POPOVER_PADDING * 2 + POPOVER_ROW_PADDING_X * 2;
   const primaryTagWidth = estimateModelPickerTextPx(tr("models.primary"), tagSize) + 10 + space.chip;
   const trailingSlot = (opts.btw ? 16 : 30) + space.sm + 12;
 
@@ -9016,30 +8998,49 @@ function ModelPickerSurface(props: {
 
       {/* The way to add, remove or edit a model, from where its absence is noticed. */}
       <View
-        role="button"
-        accessibilityLabel="model-picker-manage"
-        onPress={() => {
-          const device = targetDevice();
-          props.onDismiss();
-          openDeviceSettings("models", device, "models");
-        }}
         style={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: space.sm,
-          paddingHorizontal: space.md,
-          paddingVertical: space.sm,
-          minHeight: compactLayout() ? layout.touchTarget : controlHeight.md,
+          padding: POPOVER_PADDING,
           borderTopWidth: 1,
           borderColor: palette().borderSubtle,
-          cursor: "pointer",
-          userSelect: "none",
         }}
-        hoverStyle={{ backgroundColor: listRowHoverBg() }}
-        focusVisibleStyle={focusRingStyle()}
       >
-        <Icon name="settings" size={13} color={palette().textMuted} />
-        <Text style={textStyle("caption", { color: palette().textSecondary })}>{tr("models.manageModels")}</Text>
+        <View
+          role="button"
+          accessibilityLabel="model-picker-manage"
+          onPress={() => {
+            const device = targetDevice();
+            props.onDismiss();
+            openDeviceSettings("models", device, "models");
+          }}
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: POPOVER_MENU.itemGap,
+            paddingHorizontal: POPOVER_ROW_PADDING_X,
+            paddingVertical: space.xs,
+            minHeight: compactLayout() ? layout.touchTarget : POPOVER_MENU.itemHeight,
+            borderRadius: POPOVER_ROW_RADIUS,
+            borderCurve: "continuous",
+            cursor: "pointer",
+            userSelect: "none",
+            ...paintTransition(MOTION_DURATION.fast),
+          }}
+          hoverStyle={popoverRowHoverStyle()}
+          activeStyle={popoverRowActiveStyle()}
+          focusVisibleStyle={focusRingStyle(-1)}
+        >
+          <Icon name="settings" size={POPOVER_ICON_SIZE} color={palette().textSecondary} />
+          <Text
+            style={{
+              color: palette().text,
+              fontSize: textSize(13),
+              lineHeight: listRowTitleLineHeight(),
+              fontWeight: "400",
+            }}
+          >
+            {tr("models.manageModels")}
+          </Text>
+        </View>
       </View>
 
       {/* Mobile / Compact Inline Config Tray (shown after tapping a model) */}
@@ -9051,8 +9052,8 @@ function ModelPickerSurface(props: {
               borderTopWidth: 1,
               borderColor: palette().borderSubtle,
               backgroundColor: palette().canvasSubtle,
-              padding: space.sm,
-              gap: space.sm,
+              padding: space.md,
+              gap: space.md,
             }}
           >
             <ModelConfigPanelContent modelId={modelId()} compact={true} deviceId={targetDevice()} groups={catalog()} />
@@ -9077,8 +9078,8 @@ function ModelPickerSurface(props: {
               style={[
                 overlayPopoverStyle(264),
                 {
-                  padding: space.sm,
-                  gap: space.sm,
+                  padding: space.md,
+                  gap: space.md,
                 },
               ]}
             >
@@ -9150,17 +9151,17 @@ function ModelPickerList(props: {
       style={{ maxHeight: compactLayout() ? 228 : 352, minHeight: 0 }}
       scrollbar={true}
     >
-      <View style={{ padding: POPOVER_PADDING, gap: space.xs }}>
+      <View style={{ padding: POPOVER_PADDING, gap: space.sm }}>
         <If when={hasVisibleGroups()} else={<ModelSearchEmptyState />}>
           <Each of={props.groups} key={group => group.device?.deviceId ?? ""}>
             {(group, idx) => (
               <View
                 testID={group().device ? `model-device-${group().device!.deviceId}` : undefined}
                 style={{
-                  gap: space.hair,
+                  gap: POPOVER_ROW_GAP,
                   ...(idx() > 0
                     ? {
-                        paddingTop: space.xs,
+                        paddingTop: space.sm,
                         borderTopWidth: 1,
                         borderColor: palette().borderSubtle,
                       }
@@ -9174,14 +9175,13 @@ function ModelPickerList(props: {
                         flexDirection: "row",
                         alignItems: "center",
                         gap: space.chip,
-                        paddingHorizontal: space.sm,
-                        paddingTop: space.xs,
-                        paddingBottom: space.xs,
+                        minHeight: POPOVER_MENU.headingHeight,
+                        paddingHorizontal: POPOVER_ROW_PADDING_X,
                       }}
                     >
                       <Icon
                         name={device().hostKind === "cli" ? "terminal" : "monitor"}
-                        size={12}
+                        size={13}
                         color={palette().textMuted}
                       />
                       <Text
@@ -9189,9 +9189,9 @@ function ModelPickerList(props: {
                           flexShrink: 1,
                           minWidth: 0,
                           color: palette().textMuted,
-                          fontSize: textSize(11.5),
-                          lineHeight: textLineHeight(11.5, 1.3),
-                          fontWeight: "600",
+                          fontSize: textSize(12),
+                          lineHeight: textLineHeight(12, 1.3),
+                          fontWeight: "500",
                           numberOfLines: 1,
                           textOverflow: "ellipsis",
                         }}
@@ -9226,6 +9226,7 @@ function ModelPickerList(props: {
                             color: palette().textMuted,
                             fontSize: textSize(11),
                             lineHeight: textLineHeight(11, 1.3),
+                            fontWeight: "500",
                             fontVariant: ["tabular-nums"],
                           }}
                         >
@@ -9309,11 +9310,11 @@ function ModelPickerRow(props: {
       }}
       style={{
         flexDirection: "row",
-        alignItems: "center",
+        alignItems: "flex-start",
         gap: space.sm,
-        minHeight: compactLayout() ? layout.touchTarget : 36,
-        paddingHorizontal: space.sm,
-        paddingVertical: 5,
+        minHeight: compactLayout() ? layout.touchTarget : 34,
+        paddingHorizontal: POPOVER_ROW_PADDING_X,
+        paddingVertical: space.chip,
         borderRadius: POPOVER_ROW_RADIUS,
         borderCurve: "continuous",
         backgroundColor: props.highlighted || inspected() ? listRowHoverBg() : "transparent",
@@ -9326,7 +9327,7 @@ function ModelPickerRow(props: {
       activeStyle={disabled() ? {} : popoverRowActiveStyle()}
       focusVisibleStyle={focusRingStyle(-1)}
     >
-      <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.chip, minWidth: 0 }}>
           <Text
             style={{
@@ -9334,8 +9335,8 @@ function ModelPickerRow(props: {
               minWidth: 0,
               color: palette().text,
               fontSize: textSize(13),
-              lineHeight: textLineHeight(13, 1.35),
-              fontWeight: active() ? "600" : "400",
+              lineHeight: listRowTitleLineHeight(),
+              fontWeight: active() ? "500" : "400",
               numberOfLines: 1,
               textOverflow: "ellipsis",
             }}
@@ -9347,8 +9348,8 @@ function ModelPickerRow(props: {
               style={{
                 flexShrink: 0,
                 color: palette().textMuted,
-                fontSize: textSize(10.5),
-                lineHeight: textLineHeight(10.5, 1.3),
+                fontSize: textSize(11),
+                lineHeight: textLineHeight(11, 1.3),
                 fontWeight: "500",
                 paddingHorizontal: 5,
                 paddingVertical: 1,
@@ -9364,8 +9365,8 @@ function ModelPickerRow(props: {
           <Text
             style={{
               color: palette().textMuted,
-              fontSize: textSize(11),
-              lineHeight: textLineHeight(11, 1.3),
+              fontSize: textSize(12),
+              lineHeight: textLineHeight(12, 1.35),
               numberOfLines: 1,
               textOverflow: "ellipsis",
             }}
@@ -9377,6 +9378,7 @@ function ModelPickerRow(props: {
 
       <View
         style={{
+          height: listRowTitleLineHeight(),
           flexShrink: 0,
           flexDirection: "row",
           alignItems: "center",
@@ -9388,12 +9390,12 @@ function ModelPickerRow(props: {
             <Text
               style={{
                 color: palette().textSecondary,
-                fontSize: textSize(10.5),
-                lineHeight: textLineHeight(10.5, 1.3),
+                fontSize: textSize(11),
+                lineHeight: textLineHeight(11, 1.3),
                 fontWeight: "500",
                 fontVariant: ["tabular-nums"],
                 paddingHorizontal: 6,
-                paddingVertical: 2,
+                paddingVertical: 1,
                 borderRadius: radii.sm,
                 backgroundColor: palette().surfaceSubtle,
               }}
@@ -9477,19 +9479,19 @@ function ModelConfigPanelContent(props: {
       <View
         style={{
           flexDirection: "row",
-          alignItems: "center",
+          alignItems: "flex-start",
           gap: space.xs,
-          paddingBottom: space.xs,
+          paddingBottom: space.sm,
           borderBottomWidth: 1,
           borderColor: palette().borderSubtle,
         }}
       >
-        <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
           <Text
             style={{
               color: palette().text,
-              fontSize: textSize(12.5),
-              lineHeight: textLineHeight(12.5, 1.3),
+              fontSize: textSize(13),
+              lineHeight: listRowTitleLineHeight(),
               fontWeight: "600",
               numberOfLines: 1,
               textOverflow: "ellipsis",
@@ -9501,8 +9503,8 @@ function ModelConfigPanelContent(props: {
             <Text
               style={{
                 color: palette().textMuted,
-                fontSize: textSize(11),
-                lineHeight: textLineHeight(11, 1.25),
+                fontSize: textSize(12),
+                lineHeight: textLineHeight(12, 1.35),
                 numberOfLines: 1,
                 textOverflow: "ellipsis",
               }}
@@ -9525,15 +9527,15 @@ function ModelConfigPanelContent(props: {
       </View>
 
       {/* Section 1: Reasoning Intensity */}
-      <View style={{ gap: space.chip }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
-          <Icon name="bulb" size={12} color={palette().textMuted} />
+      <View style={{ gap: space.sm }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.chip }}>
+          <Icon name="bulb" size={13} color={palette().textMuted} />
           <Text
             style={{
               color: palette().textMuted,
-              fontSize: textSize(11.5),
-              lineHeight: textLineHeight(11.5, 1.3),
-              fontWeight: "600",
+              fontSize: textSize(12),
+              lineHeight: textLineHeight(12, 1.3),
+              fontWeight: "500",
             }}
           >
             {tr("sessions.reasoning")}
@@ -9544,8 +9546,8 @@ function ModelConfigPanelContent(props: {
           <Text
             style={{
               color: palette().textMuted,
-              fontSize: textSize(11.5),
-              lineHeight: textLineHeight(11.5, 1.35),
+              fontSize: textSize(12),
+              lineHeight: textLineHeight(12, 1.35),
             }}
           >
             {tr("models.loadingOptions")}
@@ -9556,8 +9558,8 @@ function ModelConfigPanelContent(props: {
           <Text
             style={{
               color: palette().textMuted,
-              fontSize: textSize(11.5),
-              lineHeight: textLineHeight(11.5, 1.35),
+              fontSize: textSize(12),
+              lineHeight: textLineHeight(12, 1.35),
             }}
           >
             {tr("models.reasoningUnsupported")}
@@ -9584,7 +9586,7 @@ function ModelConfigPanelContent(props: {
                   color: chipTextColor(effectiveReasoningId() === null),
                   fontSize: textSize(12),
                   lineHeight: textLineHeight(12, 1.3),
-                  fontWeight: effectiveReasoningId() === null ? "600" : "400",
+                  fontWeight: effectiveReasoningId() === null ? "500" : "400",
                 }}
               >
                 {tr("common.default")}
@@ -9612,7 +9614,7 @@ function ModelConfigPanelContent(props: {
                         color: chipTextColor(selected()),
                         fontSize: textSize(12),
                         lineHeight: textLineHeight(12, 1.3),
-                        fontWeight: selected() ? "600" : "400",
+                        fontWeight: selected() ? "500" : "400",
                       }}
                     >
                       {reasoningPresetLabel(choice())}
@@ -9641,20 +9643,20 @@ function ModelConfigPanelContent(props: {
       {/* Section 2: Context Length */}
       <View
         style={{
-          gap: space.chip,
-          paddingTop: space.xs,
+          gap: space.sm,
+          paddingTop: space.sm,
           borderTopWidth: 1,
           borderColor: palette().borderSubtle,
         }}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
-          <Icon name="layers" size={12} color={palette().textMuted} />
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.chip }}>
+          <Icon name="layers" size={13} color={palette().textMuted} />
           <Text
             style={{
               color: palette().textMuted,
-              fontSize: textSize(11.5),
-              lineHeight: textLineHeight(11.5, 1.3),
-              fontWeight: "600",
+              fontSize: textSize(12),
+              lineHeight: textLineHeight(12, 1.3),
+              fontWeight: "500",
             }}
           >
             {tr("models.contextLength")}
@@ -9699,7 +9701,7 @@ function ModelConfigPanelContent(props: {
                       color: chipTextColor(selected()),
                       fontSize: textSize(12),
                       lineHeight: textLineHeight(12, 1.3),
-                      fontWeight: selected() ? "600" : "400",
+                      fontWeight: selected() ? "500" : "400",
                       fontVariant: ["tabular-nums"],
                     }}
                   >
@@ -9737,7 +9739,7 @@ function ModelConfigPanelContent(props: {
                 color: chipTextColor(modelCustomContextOpen() || customActive()),
                 fontSize: textSize(12),
                 lineHeight: textLineHeight(12, 1.3),
-                fontWeight: modelCustomContextOpen() || customActive() ? "600" : "400",
+                fontWeight: modelCustomContextOpen() || customActive() ? "500" : "400",
                 fontVariant: ["tabular-nums"],
               }}
             >

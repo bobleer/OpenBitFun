@@ -13,6 +13,13 @@ export function isLocalhostPlaceholder(host: string | null | undefined): boolean
   return !normalized || LOCAL_SSH_HOST_PLACEHOLDERS.has(normalized);
 }
 
+/** True when the workspace is an Assistant workspace (runs exclusively in `Claw` mode). */
+export function isAssistantWorkspace(
+  ws: Pick<WorkspaceRecord, "workspaceKind"> | null | undefined,
+): boolean {
+  return (ws?.workspaceKind ?? "").toLowerCase().includes("assistant");
+}
+
 /**
  * Single canonical check for whether a workspace lives on a remote transport
  * (SSH, Docker, WSL, or explicit remote connection) rather than locally on the
@@ -22,8 +29,8 @@ export function isLocalhostPlaceholder(host: string | null | undefined): boolean
  */
 export function isRemoteWorkspace(ws: WorkspaceRecord | null | undefined): boolean {
   if (!ws) return false;
+  if (isAssistantWorkspace(ws)) return false;
   const kind = (ws.workspaceKind ?? "").toLowerCase();
-  if (kind.includes("assistant")) return false;
   const connectionId = (
     ws.connectionId ??
     (ws as { remoteConnectionId?: string }).remoteConnectionId ??
