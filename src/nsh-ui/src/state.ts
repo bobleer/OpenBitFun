@@ -1,4 +1,4 @@
-import { externalSubmissionId, notifyExternalSessionPreferencesChanged, primaryExternalHistory } from "./externalSessionHistory";
+import { beginExternalContinuation, externalSubmissionId, notifyExternalSessionPreferencesChanged, primaryExternalHistory } from "./externalSessionHistory";
 import { transferComposerDraft } from "./composerDraftStore";
 // Application state. NSH components run once, so the store is plain signals and
 // the loaders below; a change re-runs only the bindings that read that signal.
@@ -66,7 +66,6 @@ import {
   getWorkspaceNavigator,
   getSessionTranscriptView,
   listSessions,
-  loadPersistedSessionMetadata,
   normalizeSessionSummary,
   openWorkspace,
   openWorkspaceById,
@@ -2193,34 +2192,6 @@ export async function sendTurn(
   const device = activeSessionDevice();
   const route = fleetActive() && device ? { target: device } : undefined;
   const target = primaryComposerDraft.capture();
-  let sessionRow = sessionSummaryOnDevice(sessionId, device);
-  const localOwner = !fleetActive() || device === entryDeviceId();
-  // Older transcripts omit externalHistory. On those hosts a fleet row may
-  // also omit the follow/branch distinction, so read the owner's metadata.
-  if (sessionId && localOwner && !primaryExternalHistory.history()
-    && sessionRow?.importedSource && !sessionRow.customMetadata) {
-    const ownerWorkspaceId = sessionRow.workspaceId || activeWorkspaceId();
-    if (ownerWorkspaceId) {
-      // If metadata is unavailable, the owner still validates the submission.
-      const metadata = await loadPersistedSessionMetadata(sessionId, ownerWorkspaceId).catch(() => null);
-      if (!target.isVisible()) return null;
-      if (metadata?.customMetadata) {
-        const merged = normalizeSessionSummary({ ...sessionRow, ...metadata, sessionId });
-        sessions.update(current => current.map(row =>
-          row.sessionId === sessionId && (row.deviceId ?? deviceContext()) === device
-            ? merged : row));
-        sessionRow = merged;
-      }
-    }
-  }
-  const history = primaryExternalHistory.history();
-  // A projected source continues from its viewed turn in one idempotent
-  // submit. Only a local source without that projection needs an explicit fork.
-  if (sessionId && localOwner && !history && followsExternalSource(sessionRow)) {
-    const branchId = await forkExternalSourceForSend(sessionId, device);
-    if (!branchId) return null;
-    return sendTurn(text, sendDuringTurn, options);
-  }
   const draft = target.read();
   const usesExplicitAttachments = options?.attachments !== undefined;
   const usesExplicitFiles = options?.files !== undefined;
@@ -2240,9 +2211,18 @@ export async function sendTurn(
   const row = sessionSummaryOnDevice(sessionId, device);
   const workspaceId = row ? row.workspaceId || activeWorkspaceId() || undefined : undefined;
   const fallbackWorkspaceId = workspaceId ?? activeWorkspaceId() ?? "";
+  const history = primaryExternalHistory.history();
+  const source = history?.kind === "source" ? history : null;
+  const awaitingHistory = !history && (
+    row?.customMetadata?.externalHistoryMode === "follow" || (row?.importedSource && turnsLoading())
+  );
+  if (awaitingHistory || (source && (!source.viewedTurnId || external))) {
+    turnError.set(tr("sessions.externalHistoryOpenBeforeSend"));
+    return null;
+  }
   const agentType = agentTypeOf(sessionId, device);
   const attachments = buildAttachmentContexts(outgoingImages);
-  if (!options?.bypassMiniAppHook && !external && miniAppSendInterceptor) {
+  if (!source && !options?.bypassMiniAppHook && !external && miniAppSendInterceptor) {
     const restoreForIntercept = stageComposerChange(target, {
       ...(fromComposer ? { text: "", references: [] } : {}),
       ...(!usesExplicitAttachments && draft.images.length ? { images: [] } : {}),
@@ -2275,13 +2255,9 @@ export async function sendTurn(
     sendNotice.set(tr("chat.externalSlash.freshContext"));
     return null;
   }
-  const source = history?.kind === "source" ? history : null;
-  if (source && (!source.viewedTurnId || external)) {
-    turnError.set(tr("sessions.externalHistoryOpenBeforeSend"));
-    return null;
-  }
-  if (source && primaryExternalHistory.creating() === origin) return null;
   const continueFromTurnId = source?.viewedTurnId;
+  const finishContinuation = continueFromTurnId ? beginExternalContinuation(origin) : undefined;
+  if (finishContinuation === null) return null;
   const clientTurnId = continueFromTurnId ? externalSubmissionId(draft, continueFromTurnId, createClientTurnId) : !running && !external?.execution ? (options?.turnId || createClientTurnId()) : options?.turnId;
   const pendingRefDraft = message.userMessageMetadata && references.length
     ? { text: displayBody, references }
@@ -2299,7 +2275,6 @@ export async function sendTurn(
       ...(!usesExplicitFiles && draft.files.length ? { files: [] } : {}),
     });
     if (!usesExplicitAttachments) attachmentNotice.set("");
-    if (source) primaryExternalHistory.creating.set(origin);
     if (!running && !source) {
       // Optimistic: the pending bubble (with its images & pre-minted turnId) stays
       // seamlessly across TTFT, `dialog-turn-started`, and settlement with zero key change,
@@ -2382,7 +2357,7 @@ export async function sendTurn(
         turnError.set(error instanceof Error ? error.message : String(error));
       }
     } finally {
-      if (source && primaryExternalHistory.creating() === origin) primaryExternalHistory.creating.set(null);
+      finishContinuation?.();
     }
   });
   return outcome;
@@ -2637,32 +2612,6 @@ function lineageSessionIdOf(result: unknown): string {
 
 function persistedTurnIdOf(turn: TranscriptTurnView | undefined): string {
   return turn?.turnId ?? "";
-}
-
-/** A followed external source is immutable until its viewed history is forked. */
-function followsExternalSource(row: SessionSummary | null): boolean {
-  return row?.customMetadata?.externalHistoryMode === "follow";
-}
-
-/** Deduplicates the first-send fork when two UI paths submit at the same time. */
-const externalForks = new Map<string, Promise<string | null>>();
-
-async function forkExternalSourceForSend(sessionId: string, deviceId: string): Promise<string | null> {
-  const key = sessionKey(sessionId, deviceId);
-  const existing = externalForks.get(key);
-  if (existing) return existing;
-  const fork = (async () => {
-    if (activeSessionId() !== sessionId || activeSessionDevice() !== deviceId) return null;
-    await forkActiveSession();
-    if (activeSessionId() === sessionId || !activeSessionId()) return null;
-    return activeSessionId();
-  })();
-  externalForks.set(key, fork);
-  try {
-    return await fork;
-  } finally {
-    if (externalForks.get(key) === fork) externalForks.delete(key);
-  }
 }
 
 /**
