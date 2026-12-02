@@ -260,6 +260,34 @@ fn stop_local() {
     }
 }
 
+/// Restarts the local-only fleet if this machine adopted a new device id (for
+/// example when restoring an account session on startup) while no account fleet
+/// is running, so `fleet_navigator` immediately advertises the adopted id.
+pub(crate) fn on_local_device_id_changed() {
+    if current().is_some() {
+        return;
+    }
+    let Ok(device_id) = crate::api::remote_connect_api::current_device_id_for_peer() else {
+        return;
+    };
+    let stale_local = LOCAL
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_ref()
+        .is_some_and(|(host, _)| host.device_id() != device_id);
+    if !stale_local {
+        return;
+    }
+    stop_local();
+    if !SHUTTING_DOWN.load(std::sync::atomic::Ordering::Acquire)
+        && tokio::runtime::Handle::try_current().is_ok()
+    {
+        if let Some(host) = local() {
+            host.index().announce_current();
+        }
+    }
+}
+
 /// Every digest producer of this host (the account fleet's and the
 /// local-only one's) re-reads its owners.
 pub(crate) fn notify_digests() {

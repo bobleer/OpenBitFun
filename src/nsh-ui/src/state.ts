@@ -2594,6 +2594,33 @@ function preferredFleetWorkspace(deviceId: string): FleetWorkspace | undefined {
   return available?.find(row => row.isHostCurrent) ?? available?.[0];
 }
 
+function reconcileStaleFleetDevice(view: FleetNavigator | null): boolean {
+  if (!view || view.devices.length === 0) return false;
+  const picked = selectedDevice();
+  if (picked && !fleetDeviceById(picked)) {
+    selectedDevice.set(null);
+  }
+  const key = activeWorkspaceKey();
+  if (!key || fleetDeviceById(key.deviceId)) return false;
+  const entry = entryDeviceId();
+  const targetDevice = (entry && fleetDeviceById(entry) ? entry : null) ?? view.devices[0]?.deviceId ?? "";
+  if (targetDevice) {
+    const matching = fleetWorkspaceByKey({ deviceId: targetDevice, workspaceId: key.workspaceId });
+    if (matching && !matching.directoryUnavailable) {
+      selectWorkspace(matching.workspaceId, { deviceId: targetDevice });
+      return true;
+    }
+    const next = preferredFleetWorkspace(targetDevice);
+    if (next) {
+      selectWorkspace(next.workspaceId, { deviceId: targetDevice });
+      return true;
+    }
+  }
+  clearWorkspaceSelection();
+  applyFleetWorkspaceRows();
+  return true;
+}
+
 function followFleetRows(): void {
   if (followingFleetRows) return;
   followingFleetRows = true;
@@ -2601,9 +2628,18 @@ function followFleetRows(): void {
     const view = fleetNavigator();
     // A caller that awaited the read already filled the lists from this view.
     untracked(() => {
+      if (!fleetActive()) return;
+      if (!view) {
+        appliedFleetNavigator = null;
+        return;
+      }
       if (view === appliedFleetNavigator) return;
       const previous = workspaces();
       const hadOnlyUnavailableWorkspaces = previous.length > 0 && previous.every(row => row.directoryUnavailable);
+      if (reconcileStaleFleetDevice(view)) {
+        clearUnavailableSecondaryWorkspace();
+        return;
+      }
       applyFleetWorkspaceRows();
       clearUnavailableSecondaryWorkspace();
       const key = activeWorkspaceKey();
@@ -2618,6 +2654,10 @@ function followFleetRows(): void {
   });
 }
 
+// Register at module scope so `fleetActive()` transitions never dispose this
+// follower as a child of the activation effect below.
+followFleetRows();
+
 /**
  * The fleet path of `loadWorkspaces`: reads the index, keeps the selection while
  * its device still lists it, else selects the device context's current
@@ -2628,6 +2668,7 @@ async function loadFleetWorkspaces(): Promise<void> {
   await runStep(async () => {
     try {
       await refreshFleetNavigator();
+      if (reconcileStaleFleetDevice(fleetNavigator())) return;
       applyFleetWorkspaceRows();
       const key = activeWorkspaceKey();
       const selected = key ? fleetWorkspaceByKey(key) : null;

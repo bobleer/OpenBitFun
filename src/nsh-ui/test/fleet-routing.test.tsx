@@ -10,6 +10,7 @@ import { expect, open, test } from "nsh/test";
 import "../src/sessionStatusStore";
 import type { BackendConnection, BackendEvent } from "../src/backendConnection";
 import {
+  entryDeviceId,
   fleetActive,
   installBackendConnection,
   invokeCommand,
@@ -656,5 +657,72 @@ test("local desktop companion and shortcut configs target entryDeviceId() even w
   // Fresh merge preserved the concurrent `synced.external` override instead of writing a stale snapshot.
   expect((storedKeybindings.overrides as Record<string, unknown>)["synced.external"]).toEqual({ key: "y", ctrl: true });
   expect(keybindingOverrides()["panel.toggleLeft"]).toBe("mod+shift+b");
+  activeWorkspaceKey.set(null);
+});
+
+test("native host reconciles entryDeviceId, active workspace, and cron routing when backend adopts an account device id after ready()", async () => {
+  const initialFleet: FleetHelloAnswer = { protocol: 1, cursorState: {}, deviceId: "dev-initial" };
+  let currentNav: FleetNavigator = {
+    revision: 1,
+    full: true,
+    devices: [
+      fleetDeviceRow(
+        "dev-initial",
+        "This Mac",
+        [{ workspaceId: "ws-1", name: "OpenBitFun", rootPath: "/repo", sessions: [] }],
+        { isClientDevice: true },
+      ),
+    ] as unknown as FleetNavigator["devices"],
+    removedDeviceIds: [],
+    totals: { running: 0, waiting: 0, unread: 0 },
+  };
+  const base = fakeConnection(initialFleet, currentNav);
+  const native: FakeConnection = {
+    ...base,
+    kind: "native",
+    async invoke(command, args) {
+      if (command === "fleet_events") return new Promise(() => undefined);
+      base.calls.push({ command, args });
+      if (command === "fleet_navigator") return currentNav;
+      if (command === "fleet_prompts") return { revision: 1, prompts: [] };
+      return { ran: command };
+    },
+  };
+  installBackendConnection(native);
+  await native.ready();
+  resetFleetStore();
+  await refreshFleetNavigator({ full: true });
+  await settle();
+
+  expect(entryDeviceId()).toBe("dev-initial");
+  activeWorkspaceKey.set({ deviceId: "dev-initial", workspaceId: "ws-1" });
+  expect(deviceContext()).toBe("dev-initial");
+
+  // Simulate startup account session adoption replacing the initial local device id.
+  currentNav = {
+    revision: 2,
+    full: true,
+    devices: [
+      fleetDeviceRow(
+        "dev-adopted",
+        "This Mac",
+        [{ workspaceId: "ws-1", name: "OpenBitFun", rootPath: "/repo", sessions: [] }],
+        { isClientDevice: true },
+      ),
+    ] as unknown as FleetNavigator["devices"],
+    removedDeviceIds: ["dev-initial"],
+    totals: { running: 0, waiting: 0, unread: 0 },
+  };
+  await refreshFleetNavigator({ full: true });
+  await settle();
+
+  expect(entryDeviceId()).toBe("dev-adopted");
+  expect(activeWorkspaceKey()).toEqual({ deviceId: "dev-adopted", workspaceId: "ws-1" });
+  expect(deviceContext()).toBe("dev-adopted");
+
+  await invokeCommand("list_cron_jobs", {});
+  expect(lastCall(native, "list_cron_jobs").args).toEqual({
+    request: { target: "dev-adopted", command: "list_cron_jobs", args: { request: {} } },
+  });
   activeWorkspaceKey.set(null);
 });
