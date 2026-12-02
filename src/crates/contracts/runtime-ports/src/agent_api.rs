@@ -2040,6 +2040,11 @@ pub trait AgentDialogTurnPort: Send + Sync {
         false
     }
 
+    /// Whether local file tools and direct background children share the native recovery protocol.
+    fn supports_extended_native_tool_recovery(&self) -> bool {
+        false
+    }
+
     async fn native_tool_recovery(
         &self,
         _session_id: &str,

@@ -26,9 +26,24 @@ impl SessionManager {
 
     pub(crate) fn supports_native_tool_batch(calls: &[crate::agentic::core::ToolCall]) -> bool {
         !calls.is_empty()
-            && calls
-                .iter()
-                .all(|call| matches!(call.tool_name.as_str(), "Read" | "ExecCommand"))
+            && calls.iter().all(|call| {
+                matches!(
+                    call.tool_name.as_str(),
+                    "Read"
+                        | "Write"
+                        | "Edit"
+                        | "Delete"
+                        | "Glob"
+                        | "Grep"
+                        | "LS"
+                        | "GetFileDiff"
+                        | "ExecCommand"
+                        | "AgentSpawn"
+                        | "AgentFork"
+                        | "AgentWait"
+                        | "AgentList"
+                )
+            })
     }
 
     pub(crate) async fn native_journal_path(&self, session_id: &str) -> OpenBitFunResult<PathBuf> {

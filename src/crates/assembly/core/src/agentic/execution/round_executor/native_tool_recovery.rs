@@ -20,7 +20,6 @@ impl RoundExecutor {
             .get(openbitfun_runtime_ports::NATIVE_TOOL_RECOVERY_KEY)
             .map(String::as_str)
             != Some("true")
-            || context.subagent_parent_info.is_some()
             || !context.workspace.as_ref().is_some_and(|w| !w.is_remote())
             || (calls.is_empty() && context.model_request_context.output_schema.is_none())
         {

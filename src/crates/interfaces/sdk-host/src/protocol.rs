@@ -14,6 +14,7 @@ pub const METHOD_SESSION_RESUME: &str = "session/resume";
 pub const METHOD_QUERY_RECOVER: &str = "query/recover";
 pub const METHOD_OUTPUT_CAPABILITIES: &str = "capabilities/structuredOutput";
 pub const METHOD_STRUCTURED_RECOVERY_CAPABILITIES: &str = "capabilities/structuredToolRecovery";
+pub const METHOD_EXTENDED_RECOVERY_CAPABILITIES: &str = "capabilities/extendedNativeToolRecovery";
 pub const METHOD_RECOVERY_CAPABILITIES: &str = "capabilities/recovery";
 pub const METHOD_TOOL_RECOVERY: &str = "session/toolRecovery";
 pub const METHOD_QUERY_START: &str = "query/start";

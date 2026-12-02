@@ -10,22 +10,30 @@ import { setTimeout as delay } from "node:timers/promises";
 import { resolveHostPath } from "../dist/sdk/typescript/src/internal/host-path.js";
 import { createAgentClient } from "../dist/sdk/typescript/src/internal/client.js";
 
+import { createChildScenario } from "./native-child-recovery.mjs";
+
 const executable = process.argv[2] ? resolve(process.argv[2]) : resolveHostPath();
 // Reuse the same process-kill boundaries for schema-bearing turns.
 const outputSchema = { type: "object", properties: { tickets: { type: "integer", minimum: 1 } },
   required: ["tickets"], additionalProperties: false };
+await exercise("children");
+await exercise("children-twice");
+await exercise("child-effect");
+for (const tool of ["Write", "Edit", "Delete"]) await exercise("prefix", false, tool);
 for (const cut of ["awaiting", "approved", "after-effect", "saved", "prefix", "prefix-effect", "twice", "legacy", "mismatch"]) await exercise(cut);
 
 for (const cut of ["awaiting", "after-effect", "saved", "no-budget", "exhaust", "prefix", "twice", "correction-exit", "cancel-correction", "schema-mismatch", "budget-mismatch"]) {
   await exercise(cut, true);
 }
 
-async function exercise(cut, structured = false) {
+async function exercise(cut, structured = false, prefixTool = "ExecCommand") {
+  const childScenario = ["children", "children-twice", "child-effect"].includes(cut) ? createChildScenario(cut) : undefined;
+  const fileMutation = prefixTool !== "ExecCommand";
   const savedWrite = structured && ["saved", "exhaust", "no-budget", "correction-exit", "cancel-correction"].includes(cut);
   const failedAnswer = cut === "exhaust" || cut === "no-budget";
   const expectedCorrections = Number(savedWrite && cut !== "no-budget");
   const contractMismatch = ["schema-mismatch", "budget-mismatch"].includes(cut);
-  const label = (structured ? "structured " : "") + cut;
+  const label = (structured ? "structured " : "") + cut + (fileMutation ? " " + prefixTool : "");
   const ambiguous = cut === "after-effect" || cut === "prefix-effect";
   const root = await mkdtemp(join(tmpdir(), "native-recovery-"));
   const workspace = join(root, "workspace");
@@ -36,6 +44,7 @@ async function exercise(cut, structured = false) {
   await writeFile(join(config, "tool_permissions.json"), JSON.stringify({
     rules: [{ action: "read", resource: "*", effect: "ask" }],
   }));
+  if (["Edit", "Delete"].includes(prefixTool)) await writeFile(tickets, "original");
   await writeFile(proof, "unique proof");
   await utimes(proof, new Date(2000, 0), new Date());
   const before = (await stat(proof)).atimeMs;
@@ -65,7 +74,10 @@ async function exercise(cut, structured = false) {
       if (structured && (formatted || withTools)) {
         assert.deepEqual(body.response_format?.json_schema?.schema, outputSchema);
       }
-      if (withTools || (structured && formatted)) {
+      if (childScenario && withTools) {
+        delta = childScenario.modelReply(body);
+        if (delta.tool_calls) finish = "tool_calls";
+      } else if (withTools || (structured && formatted)) {
         requests++;
         const result = body.messages.find(m => m.tool_call_id === "native-call");
         if (result) {
@@ -102,6 +114,12 @@ async function exercise(cut, structured = false) {
           if (cut === "prefix") {
             delta.tool_calls[0].function = { name: "ExecCommand",
               arguments: JSON.stringify({ cmd: "node -e \"require('node:fs').appendFileSync('tickets', 'ticket')\"" }) };
+            if (prefixTool === "Write") delta.tool_calls[0].function = { name: "Write",
+              arguments: JSON.stringify({ payload: "+++ tickets\nticket" }) };
+            if (prefixTool === "Edit") delta.tool_calls[0].function = { name: "Edit",
+              arguments: JSON.stringify({ file_path: "tickets", old_string: "original", new_string: "ticket" }) };
+            if (prefixTool === "Delete") delta.tool_calls[0].function = { name: "Delete",
+              arguments: JSON.stringify({ path: "tickets" }) };
             delta.tool_calls.push({ index: 1, id: "read-proof", type: "function",
               function: { name: "Read", arguments: JSON.stringify({file_path: "proof.txt"}) } });
           }
@@ -144,10 +162,22 @@ async function exercise(cut, structured = false) {
   });
   async function check() {
     client = await start();
-    assert.equal(await client.supportsNativeToolBatchRecovery({ structuredOutput: structured }), true);
+    assert.equal(await client.supportsNativeToolBatchRecovery({ structuredOutput: structured, extendedTools: !!childScenario || fileMutation }), true);
     const original = await client.sessions.create({ sessionName: "native recovery" });
     const query = await original.startTurn({ prompt: "Exercise the recovery fixture",
       ...(structured ? { outputSchema, maxOutputRetries: cut === "no-budget" ? undefined : 1 } : {}) });
+    if (childScenario) {
+      await childScenario.verify({ query, originalId: original.id, tickets, journalPath, restart: async () => {
+        child.kill("SIGKILL");
+        await exited;
+        await client.close().catch(() => {});
+        client = await start();
+        return client.sessions.resume(original.id);
+      } });
+      await client.close();
+      console.log("native crash recovery (" + label + "): PASS");
+      return;
+    }
     const consume = async (query, interrupt) => {
       // Query's iterator.return() cancels the turn. Leave it attached until the
       // process is killed so this exercises a crash rather than a cancellation.
@@ -239,8 +269,10 @@ async function exercise(cut, structured = false) {
     }
     let status = await session.toolRecovery();
     if (cut === "prefix") {
-      assert.equal(await readFile(tickets, "utf8"), "ticket");
+      if (prefixTool === "Delete") await assert.rejects(stat(tickets), { code: "ENOENT" });
+      else assert.equal(await readFile(tickets, "utf8"), "ticket");
       assert.equal((await stat(proof)).atimeMs, before);
+      if (fileMutation) await writeFile(tickets, "operator amendment");
       assert.deepEqual(status.awaitingApproval.map(call => call.toolCallId), ["read-proof"]);
       assert.equal(status.reconciliationRequired, null);
     }
@@ -319,7 +351,7 @@ async function exercise(cut, structured = false) {
     else if (cut === "saved") assert.equal((await stat(proof)).atimeMs, before);
     else assert.notEqual((await stat(proof)).atimeMs, before);
     if (cut === "prefix-effect") assert.equal((await stat(proof)).atimeMs, before);
-    if (cut === "prefix") assert.equal(await readFile(tickets, "utf8"), "ticket");
+    if (cut === "prefix") assert.equal(await readFile(tickets, "utf8"), fileMutation ? "operator amendment" : "ticket");
     assert.equal(await session.toolRecovery(), null);
     await client.close();
     if (fault) throw fault;

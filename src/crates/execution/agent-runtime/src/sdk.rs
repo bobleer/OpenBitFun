@@ -729,6 +729,10 @@ impl AgentRuntime {
         self.inner.supports_structured_tool_recovery()
     }
 
+    pub fn supports_extended_native_tool_recovery(&self) -> bool {
+        self.inner.supports_extended_native_tool_recovery()
+    }
+
     pub async fn native_tool_recovery(
         &self,
         session_id: &str,

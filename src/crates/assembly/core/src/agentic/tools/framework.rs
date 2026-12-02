@@ -18,6 +18,11 @@ pub trait Tool: Send + Sync {
     /// Tool name
     fn name(&self) -> &str;
 
+    /// Set only by the built-in wait tool, which journals at result delivery.
+    fn journals_background_delivery(&self) -> bool {
+        false
+    }
+
     /// Tool description
     async fn description(&self) -> OpenBitFunResult<String>;
 

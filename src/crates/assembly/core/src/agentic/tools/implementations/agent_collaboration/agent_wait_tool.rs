@@ -155,6 +155,10 @@ impl Tool for AgentWaitTool {
         "AgentWait"
     }
 
+    fn journals_background_delivery(&self) -> bool {
+        true
+    }
+
     fn manages_own_execution_timeout(&self) -> bool {
         true
     }
@@ -277,6 +281,20 @@ impl Tool for AgentWaitTool {
         })?;
         let coordinator = get_global_coordinator()
             .ok_or_else(|| OpenBitFunError::tool("coordinator not initialized".to_string()))?;
+        if crate::agentic::tools::pipeline::NATIVE_WAIT_DELIVERY
+            .try_with(|_| ())
+            .is_ok()
+        {
+            coordinator
+                .resume_selected_background_children(
+                    session_id,
+                    dialog_turn_id,
+                    &request.bg_task_ids,
+                    request.select_all,
+                    context.cancellation_token(),
+                )
+                .await?;
+        }
         let result = coordinator
             .wait_for_background_subagent_outcomes_with_selection(
                 session_id,

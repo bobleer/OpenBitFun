@@ -9559,6 +9559,11 @@ impl SessionManager {
         )
         .await
         .map_err(|e| OpenBitFunError::OutcomeUnknown(e.to_string()))?;
+        if session.kind == SessionKind::Subagent && native.is_none() {
+            return Err(OpenBitFunError::OutcomeUnknown(
+                "Missing native child checkpoint".into(),
+            ));
+        }
         if let Some(record) = &native {
             Self::validate_native_output_contract(record, &turn)?;
             if record.session_id != session_id
