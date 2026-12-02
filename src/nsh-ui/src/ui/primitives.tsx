@@ -739,7 +739,9 @@ export function ConfigRow(props: ConfigRowProps) {
   const isStretch = () => (props.controlAlign ?? "end") === "stretch";
   const needsFullRail = () => Boolean(props.description) || resolvedControlWidth() !== undefined || isStretch();
   const stacked = () => props.stacked || (props.wrap !== false && compact() && needsFullRail());
-  const hasControl = () => Boolean(props.children);
+  // The NSH children getter creates controls and assigns refs. Check for the
+  // slot by name so the mounted control rail is the only place that reads it.
+  const hasControl = "children" in props;
   const controlFillsRail = () => resolvedControlWidth() !== undefined && isStretch();
   const labelSize = configFieldMetrics.labelSize;
   const labelText = () => (
@@ -754,7 +756,7 @@ export function ConfigRow(props: ConfigRowProps) {
   const headerText = () => (
     <View selectable={selectable && !props.onPress && Boolean(props.description)}
       style={{ flexGrow: stacked() && !props.headerExtra ? 0 : 1, flexShrink: 1,
-      flexBasis: !stacked() && props.wrap !== false && hasControl() ? 150 : undefined,
+      flexBasis: !stacked() && props.wrap !== false && hasControl ? 150 : undefined,
       minWidth: 0, gap: configSectionMetrics.textGap }}>
       <If when={Boolean(props.labelTrailing)} else={labelText()}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, minWidth: 0 }}>
@@ -770,7 +772,7 @@ export function ConfigRow(props: ConfigRowProps) {
               fontSize: textSize(configFieldMetrics.descriptionSize),
               fontVariant: props.descriptionTabular ? ["tabular-nums"] : undefined,
               lineHeight: textLineHeight(configFieldMetrics.descriptionSize, configFieldMetrics.descriptionLeading),
-              maxWidth: hasControl() ? 450 : undefined,
+              maxWidth: hasControl ? 450 : undefined,
             }}
           >
             {desc()}
@@ -830,7 +832,7 @@ export function ConfigRow(props: ConfigRowProps) {
           </View>
         </View>
       </If>
-      <If when={hasControl()}>
+      <If when={hasControl}>
         <View
           style={[
             {

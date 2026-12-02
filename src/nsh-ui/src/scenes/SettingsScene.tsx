@@ -1495,6 +1495,7 @@ function stepFor(spec: FieldSpec): number {
  * an empty or zero value of a field the host keeps as `Option` stores `null`.
  */
 async function commitDraft(spec: FieldSpec): Promise<boolean> {
+  if (fieldSaving(spec)) return true;
   if (!fieldDirty(spec)) {
     clearDraft(spec);
     return true;
@@ -1617,13 +1618,7 @@ function SettingsRow(props: {
   headerExtra?: JSX.Element;
   children?: JSX.Element;
 }) {
-  return (
-    <ConfigRow testID={props.testID} label={props.label} description={props.description}
-      wrap={props.wrap} stacked={props.stacked} controlWidth={props.controlWidth}
-      headerExtra={props.headerExtra} divider={false} topDivider={!props.first}>
-      {props.children}
-    </ConfigRow>
-  );
+  return <ConfigRow {...props} divider={false} topDivider={!props.first} />;
 }
 
 function noticeTone(notice: string): "danger" | "warning" | "success" | "info" {
@@ -2100,15 +2095,17 @@ function SettingsNumberStepper(props: {
         }}
         focusWithinStyle={{ borderColor: palette().fieldFocusBorder }}
       >
-        <ActionButton
-          label="−"
-          variant="ghost"
-          size="xs"
-          accessibilityLabel={`${props.id}-decrease`}
-          disabled={props.decreaseDisabled}
-          style={stepButton()}
-          onPress={props.onDecrease}
-        />
+        <View focusable={false} style={{ flexShrink: 0 }}>
+          <ActionButton
+            label="−"
+            variant="ghost"
+            size="xs"
+            accessibilityLabel={`${props.id}-decrease`}
+            disabled={props.decreaseDisabled}
+            style={stepButton()}
+            onPress={props.onDecrease}
+          />
+        </View>
         <View
           style={{
             flex: 1,
@@ -2181,15 +2178,17 @@ function SettingsNumberStepper(props: {
             )}
           </If>
         </View>
-        <ActionButton
-          label="+"
-          variant="ghost"
-          size="xs"
-          accessibilityLabel={`${props.id}-increase`}
-          disabled={props.increaseDisabled}
-          style={stepButton()}
-          onPress={props.onIncrease}
-        />
+        <View focusable={false} style={{ flexShrink: 0 }}>
+          <ActionButton
+            label="+"
+            variant="ghost"
+            size="xs"
+            accessibilityLabel={`${props.id}-increase`}
+            disabled={props.increaseDisabled}
+            style={stepButton()}
+            onPress={props.onIncrease}
+          />
+        </View>
       </View>
     </View>
   );

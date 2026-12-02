@@ -4372,7 +4372,7 @@ test("general options go through product control, which applies them on the host
   expect(controlCalls.filter(call => call.optionId === "auto-update").map(call => call.value)).toEqual([false, false]);
 });
 
-test("MCP enable flips the stored flag, and delete asks first", async () => {
+test("MCP enable flips the stored flag, and the anchored actions menu confirms deletion", async () => {
   const backend = createBackend();
   const app = await open("./App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
 
@@ -4391,7 +4391,15 @@ test("MCP enable flips the stored flag, and delete asks first", async () => {
   expect(backend.actions()).not.toContain("start_mcp_server");
   expect(app.shows("mcp-draft-save")).toBe(false);
 
+  await app.setViewport(975, 650);
   await app.press("mcp-actions-fs-server");
+  await app.waitFor("mcp-delete-fs-server");
+  const trigger = app.layout("mcp-actions-fs-server")!;
+  const menu = app.layout("role:menu")!;
+  const gap = menu.y - (trigger.y + trigger.height);
+  expect(Math.abs(menu.x + menu.width - (trigger.x + trigger.width))).toBeLessThan(2);
+  expect(gap).toBeGreaterThanOrEqual(0);
+  expect(gap).toBeLessThan(16);
   await app.press("mcp-delete-fs-server");
   await app.waitFor("mcp-delete-confirm-fs-server");
   expect(backend.actions()).not.toContain("delete_mcp_server");
