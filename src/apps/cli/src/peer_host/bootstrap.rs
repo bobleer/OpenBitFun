@@ -93,10 +93,13 @@ pub(crate) async fn ensure_peer_host_ready(runtime: &CliRuntimeContext) -> Resul
         return Ok(());
     }
 
-    start_peer_event_fanout(state, agent_events);
     // A controller or IM bot that opens a workspace on this host changes the
     // catalog other controllers render; publish the hint.
-    workspace::start_workspace_catalog_publication(Arc::new(PeerControllerEventEmitter));
+    workspace::start_workspace_catalog_publication(
+        state.workspace_service.clone(),
+        Arc::new(PeerControllerEventEmitter),
+    );
+    start_peer_event_fanout(state, agent_events);
     // The file explorer on a controller refreshes from
     // `file-system-changed`, so this host must publish its own watch events
     // instead of leaving the tree stale after the first read.

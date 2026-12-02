@@ -345,6 +345,12 @@ pub struct FleetWorkspace {
     /// The remote link phase of an SSH workspace (owner's wire value).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link_state: Option<String>,
+    /// The owning runtime observed that its local workspace directory is unavailable.
+    #[serde(
+        deserialize_with = "null_default",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub directory_unavailable: bool,
     /// The workspace the owning host has selected itself.
     #[serde(deserialize_with = "null_default")]
     pub is_host_current: bool,
@@ -845,6 +851,7 @@ mod tests {
                     connection_id: Some("conn-box".into()),
                     connection_name: Some("Box".into()),
                     link_state: Some("connected".into()),
+                    directory_unavailable: false,
                     is_host_current: true,
                     is_primary_assistant: false,
                     icon_glyph: Some("code".into()),

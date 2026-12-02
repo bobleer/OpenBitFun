@@ -24,6 +24,7 @@ export interface WorkspaceRecord {
   connectionName?: string;
   sshHost?: string;
   iconGlyph?: string;
+  directoryUnavailable?: boolean;
   lastAccessed?: number;
 }
 

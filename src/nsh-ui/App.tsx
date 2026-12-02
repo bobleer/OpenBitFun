@@ -3064,6 +3064,9 @@ function StudioApp() {
       void loadWorkspaces({ autoOpenRecent: true });
     }
   }
+  cleanup(listenEvent("workspace-catalog-changed", () => {
+    if (!fleetActive()) void loadWorkspaces();
+  }));
   void loadSavedConnections();
   void startPermissionPrompts();
   void startQuestionPrompts();

@@ -70,6 +70,7 @@ pub(crate) async fn get_workspace_navigator(
         current_id.as_deref(),
         selected_id.as_deref(),
         |item: &Value| item.get("id").and_then(Value::as_str).unwrap_or_default(),
+        |item| item.get("directoryUnavailable").and_then(Value::as_bool) != Some(true),
     );
     serde_json::to_value(navigator).map_err(|error| error.to_string())
 }

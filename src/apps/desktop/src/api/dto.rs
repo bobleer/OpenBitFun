@@ -94,6 +94,8 @@ pub struct WorkspaceInfoDto {
     pub ssh_host: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon_glyph: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub directory_unavailable: bool,
 }
 
 impl WorkspaceInfoDto {
@@ -166,6 +168,8 @@ impl WorkspaceInfoDto {
             icon_glyph: openbitfun_core_types::workspace_icon::workspace_icon_glyph_from_metadata(
                 &info.metadata,
             ),
+            directory_unavailable:
+                openbitfun_core::service::workspace::service::workspace_directory_unavailable(info),
         }
     }
 }

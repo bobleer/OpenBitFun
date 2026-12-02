@@ -97,6 +97,54 @@ test("the sidebar lists reachable devices with their workspaces and sessions, om
   );
 });
 
+test("an unavailable fleet workspace stays visible, recovers, and can still be closed", async () => {
+  const nav = navigator();
+  const [workspace] = nav.devices[1].workspaces as Array<{ directoryUnavailable?: boolean }>;
+  const host = fleetObpHost(createBackend(), { fleet: ENTRY, navigator: nav });
+  const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, host: { handlers: host.handlers } });
+  await showDevices(app);
+  await app.waitFor("id:sidebar-session-session-5");
+  const transcriptReads = () => host.fleetCalls.filter(call =>
+    call.target === "dev-b" && call.command === "get_session_transcript_view").length;
+  await app.press("id:sidebar-session-session-5");
+  await app.waitUntil(() => transcriptReads() > 0);
+  const row = "id:sidebar-workspace-row-workspace-2";
+  const publish = (unavailable: boolean) => {
+    workspace.directoryUnavailable = unavailable;
+    const revision = ++nav.revision;
+    return app.host.send("openbitfun.obpFrames", [JSON.stringify({
+      jsonrpc: "2.0",
+      method: "event",
+      params: { seq: revision, event: "fleet://index-changed", payload: { revision, deviceIds: ["dev-b"] } },
+    })]);
+  };
+
+  await publish(true);
+  const unavailable = () => app.accessibility("sidebar-workspace-toggle-workspace-2")?.disabled === true;
+  await app.waitUntil(unavailable);
+  expect(app.shows("text:infra")).toBe(true);
+  expect(app.shows(`${row} >> text:Folder unavailable`)).toBe(false);
+  expect(app.shows("id:sidebar-session-session-5")).toBe(false);
+  expect(app.shows("sidebar-new-session-workspace-2")).toBe(false);
+
+  await publish(false);
+  await app.waitFor("id:sidebar-session-session-5");
+  const beforeReopen = transcriptReads();
+  await app.press("id:sidebar-session-session-5");
+  await app.waitUntil(() => transcriptReads() > beforeReopen);
+
+  await publish(true);
+  await app.waitUntil(unavailable);
+  await app.press("sidebar-workspace-actions-workspace-2");
+  await app.waitFor("workspace-menu-close-workspace-2");
+  expect(app.shows("workspace-menu-new-session-workspace-2")).toBe(false);
+  expect(app.shows("workspace-menu-new-terminal-workspace-2")).toBe(false);
+  await app.press("workspace-menu-close-workspace-2");
+  await app.waitUntil(() => host.fleetCalls.some(call =>
+    call.target === "dev-b" && call.command === "close_workspace" &&
+    (call.args.request as { workspaceId?: string })?.workspaceId === "workspace-2"));
+});
+
 test("when every other device is offline the sidebar collapses to this device's Workspaces header", async () => {
   const nav = {
     revision: 3,

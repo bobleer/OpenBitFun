@@ -70,22 +70,24 @@ pub fn project_workspace_navigator<T>(
     current_id: Option<&str>,
     selected_id: Option<&str>,
     id: impl Fn(&T) -> &str,
+    is_available: impl Fn(&T) -> bool,
 ) -> WorkspaceNavigator<T> {
     let opened = unique_by_id(opened, &id, &HashSet::new());
     let opened_ids: HashSet<String> = opened.iter().map(|item| id(item).to_string()).collect();
     let recent = unique_by_id(recent, &id, &opened_ids);
     let usable = |candidate: Option<&str>| {
-        candidate
-            .map(str::trim)
-            .filter(|value| opened_ids.contains(*value))
-            .map(str::to_string)
+        let candidate = candidate?.trim();
+        opened
+            .iter()
+            .any(|item| id(item) == candidate && is_available(item))
+            .then(|| candidate.to_string())
     };
 
     let (selected_id, selection) = if let Some(kept) = usable(selected_id) {
         (Some(kept), WorkspaceNavigatorSelection::Kept)
     } else if let Some(current) = usable(current_id) {
         (Some(current), WorkspaceNavigatorSelection::HostCurrent)
-    } else if let Some(first) = opened.first() {
+    } else if let Some(first) = opened.iter().find(|item| is_available(item)) {
         (
             Some(id(first).to_string()),
             WorkspaceNavigatorSelection::FirstOpened,
@@ -94,7 +96,12 @@ pub fn project_workspace_navigator<T>(
         (None, WorkspaceNavigatorSelection::None)
     };
     let reopen_candidate_id = (selection == WorkspaceNavigatorSelection::None)
-        .then(|| recent.first().map(|item| id(item).to_string()))
+        .then(|| {
+            recent
+                .iter()
+                .find(|item| is_available(item))
+                .map(|item| id(item).to_string())
+        })
         .flatten();
 
     WorkspaceNavigator {
@@ -120,7 +127,14 @@ mod tests {
         current: Option<&str>,
         selected: Option<&str>,
     ) -> WorkspaceNavigator<&'static str> {
-        project_workspace_navigator(ids(opened), ids(recent), current, selected, |item| item)
+        project_workspace_navigator(
+            ids(opened),
+            ids(recent),
+            current,
+            selected,
+            |item| item,
+            |_| true,
+        )
     }
 
     #[test]
@@ -155,6 +169,31 @@ mod tests {
         assert_eq!(view.selected_id, None);
         assert_eq!(view.selection, WorkspaceNavigatorSelection::None);
         assert_eq!(view.reopen_candidate_id.as_deref(), Some("r1"));
+    }
+
+    #[test]
+    fn unavailable_rows_remain_visible_but_are_not_selected_or_reopened() {
+        let view = project_workspace_navigator(
+            ids(&["missing", "ready"]),
+            ids(&["missing"]),
+            Some("missing"),
+            Some("missing"),
+            |item| item,
+            |item| *item != "missing",
+        );
+        assert_eq!(view.opened, vec!["missing", "ready"]);
+        assert_eq!(view.selected_id.as_deref(), Some("ready"));
+
+        let view = project_workspace_navigator(
+            Vec::new(),
+            ids(&["missing", "ready"]),
+            None,
+            None,
+            |item| item,
+            |item| *item != "missing",
+        );
+        assert_eq!(view.recent, vec!["missing", "ready"]);
+        assert_eq!(view.reopen_candidate_id.as_deref(), Some("ready"));
     }
 
     #[test]

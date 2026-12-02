@@ -50,6 +50,11 @@ mod icons;
 
 const MAX_WORKSPACE_NAME_CHARS: usize = 80;
 
+/// Check a root on the runtime that owns it. Remote roots belong to their filesystem provider.
+pub fn workspace_directory_unavailable(workspace: &WorkspaceInfo) -> bool {
+    workspace.workspace_kind != WorkspaceKind::Remote && !workspace.root_path.is_dir()
+}
+
 fn remote_connection_owner_missing(owner: &str, saved_connection_ids: &[String]) -> bool {
     !saved_connection_ids
         .iter()
@@ -1146,6 +1151,16 @@ impl WorkspaceService {
 
     /// Sets the active workspace from the opened workspace list.
     pub async fn set_active_workspace(&self, workspace_id: &str) -> OpenBitFunResult<()> {
+        if self
+            .get_workspace(workspace_id)
+            .await
+            .as_ref()
+            .is_some_and(workspace_directory_unavailable)
+        {
+            return Err(OpenBitFunError::service(
+                "The selected local workspace directory is unavailable",
+            ));
+        }
         let result = {
             let mut manager = self.manager.write().await;
             manager.set_active_workspace(workspace_id)
@@ -1249,7 +1264,7 @@ impl WorkspaceService {
                 "Remote workspace support is not compiled into this product profile",
             ));
         }
-        if workspace.workspace_kind != WorkspaceKind::Remote && !workspace.root_path.is_dir() {
+        if workspace_directory_unavailable(&workspace) {
             return Err(OpenBitFunError::service(
                 "The selected local workspace directory is unavailable",
             ));
@@ -2202,9 +2217,12 @@ impl WorkspaceService {
         }
     }
 
-    /// Saves workspace data locally.
     pub fn subscribe_catalog_changes() -> tokio::sync::watch::Receiver<u64> {
         workspace_catalog_revision().subscribe()
+    }
+
+    pub(super) fn notify_catalog_changed() {
+        workspace_catalog_revision().send_modify(|revision| *revision = revision.wrapping_add(1));
     }
 
     async fn save_workspace_data(&self) -> OpenBitFunResult<()> {
@@ -2229,7 +2247,7 @@ impl WorkspaceService {
             .map_err(|e| {
                 OpenBitFunError::service(format!("Failed to save workspace data: {}", e))
             })?;
-        workspace_catalog_revision().send_modify(|revision| *revision = revision.wrapping_add(1));
+        Self::notify_catalog_changed();
         Ok(())
     }
 
@@ -2786,6 +2804,27 @@ mod tests {
 
     async fn build_test_workspace_service(path_manager: Arc<PathManager>) -> WorkspaceService {
         WorkspaceService::new_for_test_path_manager(path_manager).await
+    }
+
+    #[tokio::test]
+    async fn workspace_directory_loss_keeps_the_record_and_blocks_activation_until_restored() {
+        let env = TestEnvironment::new();
+        let service = build_test_workspace_service(env.path_manager.clone()).await;
+        let path = env.create_workspace_dir("project");
+        let workspace = service.open_workspace(path.clone()).await.unwrap();
+        let moved = env.root.join("moved-project");
+        fs::rename(&path, &moved).await.unwrap();
+
+        let stored = service.get_opened_workspaces().await;
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].id, workspace.id);
+        assert!(workspace_directory_unavailable(&stored[0]));
+        assert!(service.set_active_workspace(&workspace.id).await.is_err());
+        assert!(service.open_workspace_by_id(&workspace.id).await.is_err());
+
+        fs::rename(&moved, &path).await.unwrap();
+        assert!(!workspace_directory_unavailable(&stored[0]));
+        service.set_active_workspace(&workspace.id).await.unwrap();
     }
 
     #[tokio::test]
