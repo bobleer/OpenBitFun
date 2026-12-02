@@ -2035,6 +2035,11 @@ pub trait AgentDialogTurnPort: Send + Sync {
         false
     }
 
+    /// Whether this execution owner can resume a journaled native tool batch with its original output schema.
+    fn supports_structured_tool_recovery(&self) -> bool {
+        false
+    }
+
     async fn native_tool_recovery(
         &self,
         _session_id: &str,
