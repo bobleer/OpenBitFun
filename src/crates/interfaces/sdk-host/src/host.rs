@@ -500,9 +500,8 @@ impl SdkHostConnection {
                 }
             }
             crate::protocol::METHOD_RECOVERY_CAPABILITIES
-            | crate::protocol::METHOD_STRUCTURED_RECOVERY_CAPABILITIES => {
-                let structured =
-                    request.method == crate::protocol::METHOD_STRUCTURED_RECOVERY_CAPABILITIES;
+            | crate::protocol::METHOD_STRUCTURED_RECOVERY_CAPABILITIES
+            | crate::protocol::METHOD_EXTENDED_RECOVERY_CAPABILITIES => {
                 if self
                     .parse_params::<crate::protocol::CapabilityQueryParams>(
                         &request,
@@ -514,10 +513,14 @@ impl SdkHostConnection {
                     self.send_success(
                         request.id,
                         crate::protocol::RecoveryCapabilities {
-                            native_tool_batch_recovery: if structured {
-                                self.inner.runtime.supports_structured_tool_recovery()
-                            } else {
-                                self.inner.runtime.supports_native_tool_batch_recovery()
+                            native_tool_batch_recovery: match request.method.as_str() {
+                                crate::protocol::METHOD_STRUCTURED_RECOVERY_CAPABILITIES => {
+                                    self.inner.runtime.supports_structured_tool_recovery()
+                                }
+                                crate::protocol::METHOD_EXTENDED_RECOVERY_CAPABILITIES => {
+                                    self.inner.runtime.supports_extended_native_tool_recovery()
+                                }
+                                _ => self.inner.runtime.supports_native_tool_batch_recovery(),
                             },
                         },
                     )

@@ -3279,6 +3279,10 @@ impl AgentDialogTurnPort for DialogScheduler {
         true
     }
 
+    fn supports_extended_native_tool_recovery(&self) -> bool {
+        true
+    }
+
     async fn native_tool_recovery(
         &self,
         session_id: &str,
@@ -3291,8 +3295,8 @@ impl AgentDialogTurnPort for DialogScheduler {
                 "Session has an active turn",
             ));
         }
-        self.session_manager
-            .native_tool_recovery(session_id, reconciliation)
+        self.coordinator
+            .native_family_tool_recovery(session_id, reconciliation)
             .await
             .map_err(|e| SchedulerSubmitError::Core(e).into_port_error())
     }

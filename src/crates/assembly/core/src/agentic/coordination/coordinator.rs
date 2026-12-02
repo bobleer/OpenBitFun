@@ -3,6 +3,7 @@
 //! Top-level component that integrates all subsystems and provides a unified interface
 
 mod blank_session;
+pub(super) mod native_subagent_recovery;
 
 use super::{
     coordination_store::{BackgroundTaskRegistration, CoordinationStore},
@@ -10972,6 +10973,17 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
         cancel_token: Option<&CancellationToken>,
         timeout_seconds: Option<u64>,
     ) -> OpenBitFunResult<SubagentResult> {
+        self.run_hidden_subagent(request, cancel_token, timeout_seconds, None)
+            .await
+    }
+
+    async fn run_hidden_subagent(
+        &self,
+        request: HiddenSubagentExecutionRequest,
+        cancel_token: Option<&CancellationToken>,
+        timeout_seconds: Option<u64>,
+        resume_generation: Option<u32>,
+    ) -> OpenBitFunResult<SubagentResult> {
         let HiddenSubagentExecutionRequest {
             requested_agent_id: _,
             target_session_id,
@@ -11252,18 +11264,6 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
             return Err(error);
         }
 
-        // Register timeout handle so it can be adjusted at runtime.
-        let timeout_handle = Arc::new(SubagentTimeoutHandle {
-            deadline_tx: deadline_tx.clone(),
-            session_id: session_id.clone(),
-            original_timeout_seconds: requested_timeout_seconds,
-            remaining_at_pause: std::sync::Mutex::new(None),
-        });
-        {
-            let mut registry = self.subagent_timeout_registry.write().await;
-            registry.insert(session_id.clone(), timeout_handle);
-        }
-
         // Check cancel token (after creating session, before execution)
         if let Some(token) = cancel_token {
             if token.is_cancelled() {
@@ -11297,31 +11297,100 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
             return Err(OpenBitFunError::Timeout(timeout_error_message.clone()));
         }
 
-        let turn_index = self.session_manager.get_turn_count(&session_id);
-        let requested_dialog_turn_id =
-            dialog_turn_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        let dialog_turn_id = self
-            .session_manager
-            .start_dialog_turn_with_existing_context(
-                &session_id,
-                logical_agent_type.clone(),
-                user_input_text.clone(),
-                Some(requested_dialog_turn_id.clone()),
-                None,
-            )
-            .await?;
-        debug!(
-            "Generated unique dialog_turn_id for subagent: {}",
-            dialog_turn_id
-        );
-        self.persist_reused_subagent_user_input_context_if_needed(
-            prepared_target_session_id.as_deref(),
-            prepared_session_created,
-            &session_id,
-            &dialog_turn_id,
-            &user_input_text,
-        )
-        .await?;
+        let requested_turn = dialog_turn_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let (turn_index, dialog_turn_id, initial_messages, generation) =
+            if let Some(expected) = resume_generation {
+                let plan = self
+                    .session_manager
+                    .reopen_interrupted_dialog_turn(&session_id, &requested_turn, expected)
+                    .await?;
+                if let Some(metadata) = plan.user_message_metadata.as_ref() {
+                    native_subagent_recovery::apply_child_contract(&mut context, metadata);
+                }
+                let round = plan.native_tool_round_id.ok_or_else(|| {
+                    OpenBitFunError::OutcomeUnknown("Missing native child round".into())
+                })?;
+                context.insert(
+                    crate::agentic::execution::round_executor::RESUMING_NATIVE_TOOL_TURN.into(),
+                    round,
+                );
+                context.insert(
+                    "initial_round_index".into(),
+                    plan.initial_round_index.to_string(),
+                );
+                (
+                    plan.turn_index,
+                    plan.turn_id,
+                    plan.messages,
+                    Some(plan.execution_generation),
+                )
+            } else {
+                let index = self.session_manager.get_turn_count(&session_id);
+                let eligible = context
+                    .get(openbitfun_runtime_ports::NATIVE_TOOL_RECOVERY_KEY)
+                    .is_some_and(|v| v == "true")
+                    && !transient
+                    && !session.config.is_remote_workspace()
+                    && session.kind == SessionKind::Subagent
+                    && session.config.model_pool_id.is_none()
+                    && _external_generation_lease.is_none()
+                    && subagent_parent_info
+                        .as_ref()
+                        .and_then(|p| self.session_manager.get_session(&p.session_id))
+                        .is_some_and(|p| p.kind == SessionKind::Standard);
+                let metadata = if eligible {
+                    Some(
+                        self.native_child_metadata(
+                            &session,
+                            &agent_type,
+                            &context,
+                            permission_runtime_ceiling.as_ref(),
+                            delegation_policy,
+                            &runtime_tool_restrictions,
+                            index,
+                            initial_deadline,
+                        )
+                        .await?,
+                    )
+                } else {
+                    context.remove(openbitfun_runtime_ports::NATIVE_TOOL_RECOVERY_KEY);
+                    None
+                };
+                if let Some(metadata) = metadata.as_ref() {
+                    native_subagent_recovery::apply_child_contract(&mut context, metadata);
+                }
+                let id = self
+                    .session_manager
+                    .start_dialog_turn_with_existing_context(
+                        &session_id,
+                        logical_agent_type.clone(),
+                        user_input_text.clone(),
+                        Some(requested_turn),
+                        metadata,
+                    )
+                    .await?;
+                self.persist_reused_subagent_user_input_context_if_needed(
+                    prepared_target_session_id.as_deref(),
+                    prepared_session_created,
+                    &session_id,
+                    &id,
+                    &user_input_text,
+                )
+                .await?;
+                (index, id, initial_messages, None)
+            };
+        // Register timeout handle so it can be adjusted at runtime.
+        let timeout_handle = Arc::new(SubagentTimeoutHandle {
+            deadline_tx: deadline_tx.clone(),
+            session_id: session_id.clone(),
+            original_timeout_seconds: requested_timeout_seconds,
+            remaining_at_pause: std::sync::Mutex::new(None),
+        });
+        {
+            let mut registry = self.subagent_timeout_registry.write().await;
+            registry.insert(session_id.clone(), timeout_handle);
+        }
+
         if let Some(parent_info) = subagent_parent_info.as_ref() {
             if emit_lifecycle_events {
                 self.emit_event(AgenticEvent::SubagentSessionLinked {
@@ -11371,7 +11440,14 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
             )
             .await?;
 
-        if emit_lifecycle_events {
+        if let Some(execution_generation) = generation {
+            self.emit_event(AgenticEvent::DialogTurnRecovered {
+                session_id: session_id.clone(),
+                turn_id: dialog_turn_id.clone(),
+                execution_generation,
+            })
+            .await;
+        } else if emit_lifecycle_events {
             // Emit DialogTurnStarted after the dedicated linking event.
             self.emit_event(AgenticEvent::DialogTurnStarted {
                 session_id: session_id.clone(),
@@ -11442,16 +11518,17 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
             bypass_permissions: false,
             workspace_services: subagent_hook_services.as_ref(),
         };
-        for section in
-            native_hooks::dispatch_subagent_start(subagent_hook_facts, &session_id, &agent_type)
-                .await
-        {
-            initial_messages.push(Message::internal_reminder(
-                InternalReminderKind::HookContext,
-                format!("<hook_context>\n{section}\n</hook_context>"),
-            ));
+        if generation.is_none() {
+            for section in
+                native_hooks::dispatch_subagent_start(subagent_hook_facts, &session_id, &agent_type)
+                    .await
+            {
+                initial_messages.push(Message::internal_reminder(
+                    InternalReminderKind::HookContext,
+                    format!("<hook_context>\n{section}\n</hook_context>"),
+                ));
+            }
         }
-
         context.remove(crate::agentic::execution::model_pool::POOL_CONTEXT_KEY);
         context.remove(crate::agentic::execution::model_pool::POOL_REVISION_KEY);
         if let Some(pool_id) = &session.config.model_pool_id {
@@ -11949,7 +12026,7 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
                     &session_id,
                     &dialog_turn_id,
                     &exec_result,
-                    None,
+                    generation,
                 )
                 .await
             }

@@ -3390,6 +3390,18 @@ impl ToolPipeline {
 
         let execution_future = async {
             if let Some(call) = &task.options.native_call {
+                if tool.journals_background_delivery() {
+                    return super::types::NATIVE_WAIT_DELIVERY
+                        .scope(
+                            (
+                                call.clone(),
+                                task.tool_call.tool_id.clone(),
+                                Default::default(),
+                            ),
+                            tool.call(task.effective_arguments(), &tool_context),
+                        )
+                        .await;
+                }
                 call.journal
                     .dispatch(&task.tool_call.tool_id)
                     .await

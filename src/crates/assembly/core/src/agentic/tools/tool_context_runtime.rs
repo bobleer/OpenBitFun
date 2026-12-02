@@ -320,6 +320,15 @@ pub(crate) fn build_tool_use_context_for_task(
         cancellation_token,
         task.round_injection_preemption_token.clone(),
     );
+    if task.options.native_call.is_some()
+        && task.context.subagent_parent_info.is_none()
+        && matches!(task.effective_tool_name(), "AgentSpawn" | "AgentFork")
+    {
+        context.custom_data.insert(
+            openbitfun_runtime_ports::NATIVE_TOOL_RECOVERY_KEY.into(),
+            Value::Bool(true),
+        );
+    }
     if matches!(
         task.invocation.effective_tool_name.as_str(),
         "Skill" | "Write" | "Edit"
@@ -501,6 +510,7 @@ fn build_tool_context_custom_data(context: &ToolExecutionContext) -> HashMap<Str
         );
     }
     for key in [
+        openbitfun_agent_runtime::permission::PERMISSION_REPLIES_AVAILABLE_CONTEXT_KEY,
         USER_INPUT_AVAILABLE_CONTEXT_KEY,
         AUTO_APPROVE_ASK_CONTEXT_KEY,
         TOOL_CONTEXT_PEER_DEVICE_CONTROL_KEY,

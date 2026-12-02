@@ -93,10 +93,14 @@ export class AgentClient {
     return new AgentClient(connection, options, initialized);
   }
 
-  /** Whether the Host advertises journaled batches of native Read and ExecCommand calls. */
-  async supportsNativeToolBatchRecovery(options: { structuredOutput?: boolean } = {}): Promise<boolean> {
+  /** Query the Host for the required native recovery capability. */
+  async supportsNativeToolBatchRecovery(options: { structuredOutput?: boolean; extendedTools?: boolean } = {}): Promise<boolean> {
     this.#ensureOpen();
     try {
+      if (options.extendedTools) {
+        const extended = await this.#connection.request<RecoveryCapabilities>("capabilities/extendedNativeToolRecovery", {});
+        if (!extended.nativeToolBatchRecovery || !options.structuredOutput) return extended.nativeToolBatchRecovery;
+      }
       const result = await this.#connection.request<RecoveryCapabilities>(
         options.structuredOutput ? "capabilities/structuredToolRecovery" : "capabilities/recovery", {},
       );

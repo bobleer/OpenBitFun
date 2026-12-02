@@ -84,6 +84,7 @@ fn forward_subagent_invocation_context(
     use openbitfun_agent_runtime::user_questions::USER_INPUT_AVAILABLE_CONTEXT_KEY;
 
     for key in [
+        openbitfun_agent_runtime::permission::PERMISSION_REPLIES_AVAILABLE_CONTEXT_KEY,
         USER_INPUT_AVAILABLE_CONTEXT_KEY,
         AUTO_APPROVE_ASK_CONTEXT_KEY,
         TOOL_CONTEXT_PEER_DEVICE_CONTROL_KEY,
@@ -818,6 +819,18 @@ impl AgentExecutionTool {
             })
             .unwrap_or_default();
         forward_subagent_invocation_context(context, &mut subagent_context);
+        if run_in_background
+            && context
+                .custom_data
+                .get(openbitfun_runtime_ports::NATIVE_TOOL_RECOVERY_KEY)
+                .and_then(Value::as_bool)
+                == Some(true)
+        {
+            subagent_context.insert(
+                openbitfun_runtime_ports::NATIVE_TOOL_RECOVERY_KEY.into(),
+                "true".into(),
+            );
+        }
         let subagent_context = (!subagent_context.is_empty()).then_some(subagent_context);
         let permission_runtime_ceiling =
             Self::derive_parent_permission_runtime_ceiling(context).await?;

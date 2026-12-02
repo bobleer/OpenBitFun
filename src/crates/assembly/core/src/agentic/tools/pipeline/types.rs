@@ -27,6 +27,11 @@ pub(crate) struct NativeToolCall {
     pub batch_len: usize,
 }
 
+// The wait itself is resumable until it consumes a durable child outcome.
+tokio::task_local! {
+    pub(crate) static NATIVE_WAIT_DELIVERY: (NativeToolCall, String, Arc<tokio::sync::OnceCell<()>>);
+}
+
 #[derive(Debug, Clone)]
 pub struct ToolExecutionOptions {
     pub(crate) native_call: Option<NativeToolCall>,
