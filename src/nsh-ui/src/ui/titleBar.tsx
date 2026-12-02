@@ -1,11 +1,60 @@
-import { context, Scroll, View, type JSX, type ViewStyle } from "nsh";
-import { layout, palette } from "../theme";
+import { context, Scroll, Text, View, type JSX, type ViewStyle } from "nsh";
+import { TitleBar } from "nsh/base";
+import { layout, palette, space, textStyle } from "../theme";
 
 /** Width of this scene header occupied by the host's caption buttons, in layout points. */
 export const SceneCaptionInset = context<() => number>(() => 0);
 
 /** True when this scene sits at the top edge of a native window whose title bar uses native drag regions. */
 export const SceneAtWindowTop = context<() => boolean>(() => false);
+
+/**
+ * Full-width Windows title bar sharing the navigation sidebar chrome palette
+ * and reserving space for the native minimize/maximize/close caption buttons.
+ */
+export function WindowsChromeTitleBar(props: {
+  testID?: string;
+  title: () => string;
+  leading?: JSX.Element;
+}) {
+  return (
+    <TitleBar
+      testID={props.testID ?? "windows-title-bar"}
+      style={{
+        height: layout.topBarHeight,
+        flexShrink: 0,
+        backgroundColor: palette().chromeBg,
+        borderBottomWidth: 1,
+        borderColor: palette().chromeBorder,
+      }}
+    >
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          paddingLeft: space.md,
+          paddingRight: space.sm,
+          gap: space.sm,
+          minWidth: 0,
+          flexShrink: 1,
+        }}
+      >
+        {props.leading}
+        <Text
+          style={{
+            ...textStyle("label", { color: palette().chromeTextMuted }),
+            flexShrink: 1,
+            minWidth: 0,
+            numberOfLines: 1,
+            textOverflow: "ellipsis",
+          }}
+        >
+          {props.title()}
+        </Text>
+      </View>
+    </TitleBar>
+  );
+}
 
 /**
  * Reserves the native top-right caption row (e.g. Windows minimize/maximize/close)
