@@ -63,6 +63,8 @@ async fn probe_for_config(
         response_time_ms: started.elapsed().as_millis().try_into().unwrap_or(u64::MAX),
         model_response: None,
         message_code: None,
+        error_category: None,
+        http_status: None,
         error_details: result.err().map(|error| error.to_string()),
     })
 }

@@ -901,6 +901,10 @@ pub struct ConnectionTestResult {
     pub message_code: Option<ConnectionTestMessageCode>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error_details: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_category: Option<crate::errors::ErrorCategory>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http_status: Option<u16>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

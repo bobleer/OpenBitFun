@@ -131,23 +131,10 @@ pub(crate) async fn test_ai_config_connection(args: &Value) -> Result<Value, Str
         .any(|cap| matches!(cap, ModelCapability::ImageUnderstanding))
         || matches!(config.category, ModelCategory::Multimodal);
     let client = create_transient_ai_client_for_config(config).await?;
-    let mut result = client
-        .test_connection()
+    let result = client
+        .test_model_connection(image_input)
         .await
         .map_err(|error| error.to_string())?;
-    if result.success && image_input {
-        let image = client
-            .test_image_input_connection()
-            .await
-            .map_err(|error| error.to_string())?;
-        result.response_time_ms += image.response_time_ms;
-        result.model_response = image.model_response.or(result.model_response);
-        if !image.success {
-            result.success = false;
-            result.message_code = image.message_code;
-            result.error_details = image.error_details;
-        }
-    }
     serde_json::to_value(result).map_err(|error| error.to_string())
 }
 
