@@ -1163,7 +1163,6 @@ export function findServicesIntegrationsReqwestFeatureViolations(pkg) {
     ['models-dev', ['reqwest/system-proxy']],
     ['remote-connect', ['reqwest/json', 'reqwest/multipart', 'reqwest/query']],
     ['review-platform', ['reqwest/json', 'reqwest/query', 'reqwest/stream']],
-    ['speech', ['reqwest/stream']],
     ['web-tools', ['reqwest/json']],
   ]);
 

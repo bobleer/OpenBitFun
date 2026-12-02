@@ -3055,8 +3055,8 @@ browser-control = ["reqwest", "reqwest/rustls-no-provider"]
 file-watch = ["reqwest?/__native-tls"]
 remote-ssh-concrete = ["reqwest", "reqwest/stream"]
 mcp = ["reqwest", "reqwest/rustls-no-provider", "reqwest/json"]
-models-dev = ["reqwest", "reqwest/rustls-no-provider", "reqwest/system-proxy"]
-speech = ["reqwest", "reqwest/rustls-no-provider", "reqwest/http3"]
+models-dev = ["reqwest", "reqwest/rustls-no-provider", "reqwest/system-proxy", "reqwest/http3"]
+speech = ["reqwest/stream"]
 `);
 
   const messages = findServicesIntegrationsReqwestFeatureViolations(pkg)
@@ -3067,7 +3067,8 @@ speech = ["reqwest", "reqwest/rustls-no-provider", "reqwest/http3"]
   assert.match(messages, /remote-ssh-concrete.*outside its reviewed owner features/);
   assert.match(messages, /mcp.*missing Reqwest feature reference reqwest\/stream/);
   assert.doesNotMatch(messages, /models-dev.*system-proxy/);
-  assert.match(messages, /speech.*unreviewed Reqwest feature reference reqwest\/http3/);
+  assert.match(messages, /models-dev.*unreviewed Reqwest feature reference reqwest\/http3/);
+  assert.match(messages, /speech.*outside its reviewed owner features/);
   assert.doesNotMatch(messages, /missing reqwest\/rustls\b/);
   assert.doesNotMatch(messages, /unreviewed.*reqwest\/rustls-no-provider/);
 });
