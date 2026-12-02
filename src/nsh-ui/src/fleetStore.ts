@@ -15,6 +15,7 @@
 // runs: the navigator stays `null` and the UI keeps its single-device lists.
 
 import { batch, computed, effect, signal, untracked } from "nsh";
+import { runAfterInitialHydration } from "./startupScheduler";
 import {
   entryDeviceId,
   fleetActive,
@@ -123,6 +124,7 @@ export function fleetWorkspaceOwner(workspaceId: string | null | undefined): str
 // ── Reads ────────────────────────────────────────────────────────────────────
 
 let navigatorInFlight: Promise<void> | null = null;
+let navigatorReadIsFull = false;
 let navigatorAgain = false;
 let fullRequested = false;
 let wantedRevision: number | null = null;
@@ -195,7 +197,7 @@ async function readNavigator(full: boolean): Promise<void> {
  * (`full`, or nothing held yet). Concurrent calls share one read and run one
  * more after it, so the latest change is never lost.
  */
-export async function refreshFleetNavigator(options?: { full?: boolean; minRevision?: number }): Promise<void> {
+export async function refreshFleetNavigator(options?: { full?: boolean; minRevision?: number; join?: boolean }): Promise<void> {
   if (!fleetActive()) return;
   const minRevision = typeof options?.minRevision === "number" ? options.minRevision : null;
   if (minRevision !== null && !options?.full) {
@@ -203,6 +205,9 @@ export async function refreshFleetNavigator(options?: { full?: boolean; minRevis
     if (held !== undefined && held >= minRevision) return;
   }
   if (navigatorInFlight) {
+    if (options?.join && (!options.full || navigatorReadIsFull)) {
+      return navigatorInFlight;
+    }
     if (options?.full) {
       fullRequested = true;
       navigatorAgain = true;
@@ -221,6 +226,7 @@ export async function refreshFleetNavigator(options?: { full?: boolean; minRevis
         navigatorAgain = false;
         const revisionAtStart = wantedRevision;
         const wantFull = full || fullRequested;
+        navigatorReadIsFull = wantFull || fleetNavigator() === null;
         fullRequested = false;
         full = false;
         try {
@@ -241,6 +247,7 @@ export async function refreshFleetNavigator(options?: { full?: boolean; minRevis
       }
     } finally {
       wantedRevision = null;
+      navigatorReadIsFull = false;
       navigatorInFlight = null;
     }
   })();
@@ -323,8 +330,10 @@ export function startFleetStore(): void {
     wasActive = active;
     untracked(() => {
       if (active) {
-        void refreshFleetNavigator({ full: true });
-        void refreshFleetPrompts();
+        void refreshFleetNavigator({ full: true, join: true });
+        runAfterInitialHydration(() => {
+          if (fleetActive()) void refreshFleetPrompts();
+        });
       } else {
         resetFleetStore();
       }

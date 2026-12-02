@@ -195,8 +195,9 @@ import {
   touchSlop,
 } from "./src/theme";
 import { applyAppearance, loadAppearance, syncAppearanceFromHost } from "./src/themeStore";
-import { loadFontPreference } from "./src/fontPreferenceStore";
+import { loadFontPreference, loadLocalFontPreference } from "./src/fontPreferenceStore";
 import { loadContentWidth, syncContentWidthFromHost } from "./src/contentWidthStore";
+import { runAfterInitialHydration } from "./src/startupScheduler";
 import { initAccountSync } from "./src/accountSyncStore";
 // wave24-replica: account records (agents, skills, routines, cards, pets, ...).
 import { initAccountRecords } from "./src/accountRecordsStore";
@@ -2344,7 +2345,7 @@ function bindShellShortcuts(): void {
       return bindShortcut(shortcut.id, keystroke, shortcut.run) ?? undefined;
     });
   }
-  void loadKeybindings();
+  cleanup(runAfterInitialHydration(() => void loadKeybindings()));
 }
 
 async function toggleMainWindowFullscreen(): Promise<void> {
@@ -3076,26 +3077,17 @@ function StudioApp() {
     const family = fontSans();
     untracked(() => syncGlobalNativeTheme(family));
   });
-  void initAppLocale();
-  // Probe window chrome once before `startShellIntegration` so deferred tray init waits for it.
+  // Fast local-only reads first (zero network RTT): theme, font, content width, layout, window chrome.
   void initWindowChrome().then(() => {
     if (nativeWindow()) void readPendingUpdate();
   });
-  // The page's remembered appearance first (no flash), then the host's, which
-  // account settings sync may have changed on another device.
-  void loadAppearance().then(() => syncAppearanceFromHost({ initial: true }));
-  // The host's font baseline decides every text size in every scene, so it is
-  // read before anything is drawn rather than when the settings page opens.
-  void loadFontPreference();
+  const localAppearanceReady = loadAppearance();
+  void loadLocalFontPreference();
+  const localContentWidthReady = loadContentWidth();
   void loadBtwClosePreference();
-  // The stored conversation width shapes how every transcript is laid out, so it
-  // is read once here instead of when the settings page is opened.
-  void loadContentWidth().then(() => syncContentWidthFromHost());
-  initAccountSync();
   initAccountRecords();
-  ensureQuickActions();
-  void loadAccountState();
   void loadShellLayout();
+  // Critical path: load workspaces/navigator + active session transcript first.
   // In fleet mode `state.ts`'s `fleetActive` effect loads workspaces from the
   // fleet navigator once; only load workspaces here on non-fleet connections
   // (or after a pending handshake settles as non-fleet) to avoid duplicate navigator reads.
@@ -3111,12 +3103,24 @@ function StudioApp() {
   cleanup(listenEvent("workspace-catalog-changed", () => {
     if (!fleetActive()) void loadWorkspaces();
   }));
-  void loadSavedConnections();
+  // Register live event listeners immediately; initial host reconciliation & secondary
+  // RPCs run right after the first screen hydrates so they never contend with
+  // `fleet_navigator` or the active session's `get_session_transcript_view`.
   void startPermissionPrompts();
   void startQuestionPrompts();
   startNotifications();
   startAttentionStore();
   startSuperagentStore();
+  cleanup(runAfterInitialHydration(() => {
+    void initAppLocale();
+    void localAppearanceReady.then(() => syncAppearanceFromHost({ initial: true }));
+    void loadFontPreference();
+    void localContentWidthReady.then(() => syncContentWidthFromHost());
+    initAccountSync();
+    ensureQuickActions();
+    void loadAccountState();
+    void loadSavedConnections({ probeConnectivity: false });
+  }));
   const stopSpaceAgentSurface = installSpaceAgentSurface(); // wave22-p4: the agent opens Spaces inside the app
   cleanup(() => stopSpaceAgentSurface());
   // A scene id older code still sets directly (`activeScene.set("assistants")`) opens its route.

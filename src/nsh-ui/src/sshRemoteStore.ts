@@ -1013,7 +1013,7 @@ export function populateFormFromSavedConnection(conn: SavedConnection): void {
 // Data Loaders
 // ============================================================================
 
-export async function loadSavedConnections(): Promise<SavedConnection[]> {
+export async function loadSavedConnections(options?: { probeConnectivity?: boolean }): Promise<SavedConnection[]> {
   const ticket = ++savedLoadTicket;
   savedConnectionsLoading.set(true);
   try {
@@ -1024,7 +1024,7 @@ export async function loadSavedConnections(): Promise<SavedConnection[]> {
     if (normalized.length === 0 && !sshEditOnly()) {
       sshConnectionView.set("new");
     }
-    if (normalized.length > 0) {
+    if (normalized.length > 0 && options?.probeConnectivity !== false) {
       void Promise.all(
         normalized.map(async conn => {
           const alive = await invokeRawCommand<boolean>("ssh_is_connected", {
