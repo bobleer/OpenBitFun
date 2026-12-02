@@ -8816,7 +8816,8 @@ function estimateModelPickerWidth(
           : 0;
       widest = Math.max(
         widest,
-        chromePadding + 12 + space.chip + estimateModelPickerTextPx(heading, deviceSize) + space.md + trailingHeader,
+        chromePadding + 12 + space.chip + estimateModelPickerTextPx(heading, deviceSize) + space.md + trailingHeader
+          + (!group.device.isThisDevice && group.rows.length ? 12 + space.chip : 0),
       );
     }
     for (const row of group.rows) {
@@ -8914,6 +8915,17 @@ function ModelPickerSurface(props: {
   cleanup(() => cancelModelConfigHoverLeave());
 
   const highlighted = signal<string | null>(null);
+  const expandedDevices = signal<ReadonlySet<string>>(new Set());
+  effect(() => { if (open()) expandedDevices.set(new Set()); });
+  const toggleDevice = (deviceId: string) => {
+    highlighted.set(null);
+    expandedDevices.update(current => {
+      const next = new Set(current);
+      if (next.has(deviceId)) next.delete(deviceId);
+      else next.add(deviceId);
+      return next;
+    });
+  };
   const inputFocused = signal(false);
   const composing = signal(false);
   const rowRefs = new Map<string, ViewRef>();
@@ -8955,8 +8967,16 @@ function ModelPickerSurface(props: {
   const search = computed<string>(previous => open() ? modelPickerSearch() : previous ?? "");
   const providers = computed(() => modelPickerProviders(catalog()));
   const activeProvider = computed(() => providers().find(item => item.id === props.provider));
-  const visible = computed(() => filterModelPickerCatalog(catalog(), search(), activeProvider()?.id ?? null));
-  const selectable = computed(() => visible().flatMap(group => group.rows.filter(row => row.selectable)));
+  const visible = computed(() => {
+    const query = search().trim();
+    const providerId = activeProvider()?.id ?? null;
+    return filterModelPickerCatalog(catalog(), query, providerId).map(group => {
+      const device = group.device;
+      const collapsible = !!device && !device.isThisDevice && group.rows.length > 0 && !query && !providerId;
+      return { ...group, collapsible, expanded: !collapsible || expandedDevices().has(device.deviceId) };
+    });
+  });
+  const selectable = computed(() => visible().filter(group => group.expanded).flatMap(group => group.rows.filter(row => row.selectable)));
 
   const move = (offset: number) => {
     const rows = selectable();
@@ -9083,6 +9103,7 @@ function ModelPickerSurface(props: {
         else={
           <ModelPickerList
             groups={visible()}
+            onToggleDevice={toggleDevice}
             disabled={savingModel()}
             highlighted={highlighted()}
             rowRefs={rowRefs}
@@ -9237,7 +9258,8 @@ function deviceModelsNote(device: FleetModelsDevice): string {
 
 /** Preserves the catalog's order and device headings, including unavailable rows. */
 function ModelPickerList(props: {
-  groups: ModelPickerGroup[];
+  groups: (ModelPickerGroup & { collapsible: boolean; expanded: boolean })[];
+  onToggleDevice: (deviceId: string) => void;
   disabled: boolean;
   highlighted: string | null;
   rowRefs: Map<string, ViewRef>;
@@ -9269,12 +9291,21 @@ function ModelPickerList(props: {
                 <If when={group().device}>
                   {device => (
                     <View
+                      testID={`model-device-toggle-${device().deviceId}`}
+                      role={group().collapsible ? "button" : undefined}
+                      accessibilityLabel={group().collapsible ? device().name : undefined}
+                      accessibilityState={group().collapsible ? { expanded: group().expanded } : undefined}
+                      onPress={group().collapsible ? () => props.onToggleDevice(device().deviceId) : undefined}
+                      hoverStyle={popoverRowHoverStyle(!group().collapsible)}
+                      focusVisibleStyle={focusRingStyle(-1)}
                       style={{
                         flexDirection: "row",
                         alignItems: "center",
                         gap: space.chip,
-                        minHeight: POPOVER_MENU.headingHeight,
+                        minHeight: group().collapsible && compactLayout() ? layout.touchTarget : POPOVER_MENU.headingHeight,
                         paddingHorizontal: POPOVER_ROW_PADDING_X,
+                        borderRadius: POPOVER_ROW_RADIUS,
+                        cursor: group().collapsible ? "pointer" : "default",
                       }}
                     >
                       <Icon
@@ -9331,10 +9362,13 @@ function ModelPickerList(props: {
                           {String(group().rows.length)}
                         </Text>
                       </If>
+                      <If when={group().collapsible}>
+                        <Icon name={group().expanded ? "chevron-down" : "chevron-right"} size={12} color={palette().textMuted} />
+                      </If>
                     </View>
                   )}
                 </If>
-                <Each of={group().rows} key={choice => choice.ref}>
+                <Each of={group().expanded ? group().rows : []} key={choice => choice.ref}>
                   {choice => (
                     <ModelPickerRow
                       choice={choice()}
@@ -9365,7 +9399,11 @@ function ModelPickerRow(props: {
   refs: Map<string, ViewRef>;
 }) {
   const ref = props.choice.ref;
-  cleanup(() => props.refs.delete(ref));
+  cleanup(() => {
+    props.refs.delete(ref);
+    if (modelConfigHoverId() === ref) modelConfigHoverId.set(null);
+    if (modelConfigPinnedId() === ref) modelConfigPinnedId.set(null);
+  });
   const active = () => ref === pickerTargetModelId();
   const disabled = () => props.disabled || !props.choice.selectable;
   const inspected = () => activeModelConfigId() === ref;
