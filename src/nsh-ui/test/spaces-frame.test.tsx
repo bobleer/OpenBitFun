@@ -6,7 +6,7 @@
 
 import { expect, open, test } from "nsh/test";
 import { createBackend, fleetDeviceRow, fleetObpHost, type Backend } from "./support";
-import { SpaceFrameSession, SPACE_FRAME_SHIM, spaceDeliverScript } from "../src/spaceFrame";
+import { SpaceFrameSession, SPACE_FRAME_SHIM, spaceDeliverScript, spaceDocumentBaseUrl } from "../src/spaceFrame";
 
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
 const PHONE = { width: 375, height: 812, platform: "macos" as const };
@@ -262,6 +262,19 @@ test("frame bridge: another screen taking the view over is reported, not retried
   await session.open();
   await new Promise(resolve => setTimeout(resolve, 30));
   expect(session.status()).toBe("replaced");
+});
+
+test("large Windows Space documents use isolated in-memory URLs at the WebView2 limit", () => {
+  const html = "文".repeat(1024 * 1024);
+  const atLimit = spaceDocumentBaseUrl("windows", html);
+  const overLimit = spaceDocumentBaseUrl("windows", html + "<main></main>");
+  const localDocument = /^https:\/\/miniapp-[a-z0-9]+\.invalid\/$/;
+  expect(atLimit).toMatch(localDocument);
+  expect(overLimit).toMatch(localDocument);
+  expect(overLimit).not.toBe(atLimit);
+  expect(spaceDocumentBaseUrl("windows", html.slice(1))).toBeUndefined();
+  expect(spaceDocumentBaseUrl("macos", html)).toBeUndefined();
+  expect(spaceDocumentBaseUrl("web", html)).toBeUndefined();
 });
 
 test("frame shim: the page posts through window.nsh and receives from itself", () => {

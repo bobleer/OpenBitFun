@@ -13,7 +13,7 @@
 // write the clipboard). Agent bridge requests polled from the device are
 // claimed, forwarded into the page and answered the same way.
 
-import { lifecycle, signal } from "nsh";
+import { lifecycle, platform, signal } from "nsh";
 import type { FileDialogFilter, FileDialogOptions } from "./windowShell";
 
 /** The page's `window.parent` is the page itself; its posts reach `onMessage`. */
@@ -66,6 +66,7 @@ export interface SpaceFrameBootstrap {
   instanceId: string;
   viewId: string;
   html: string;
+  baseUrl?: string;
   name: string;
   description?: string;
   icon?: string;
@@ -181,6 +182,16 @@ function newNonce(): string {
   const random = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto?.randomUUID;
   if (typeof random === "function") return random.call((globalThis as { crypto: unknown }).crypto).replace(/-/g, "");
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+}
+
+/** NSH serves HTML with a base URL from memory on Windows, bypassing
+ * WebView2's 2 MiB NavigateToString limit. Give each large document its own
+ * origin, independent of the nonce that authenticates the backend lease. */
+export function spaceDocumentBaseUrl(os: string, html: string): string | undefined {
+  if (os === "windows" && html.length * 2 >= 2 * 1024 * 1024) {
+    return `https://miniapp-${newNonce()}.invalid/`;
+  }
+  return undefined;
 }
 
 function text(value: unknown): string {
@@ -299,6 +310,7 @@ export class SpaceFrameSession {
         instanceId: text(answer?.instance?.instanceId ?? answer?.instance?.instance_id),
         viewId: text(answer?.view?.viewId ?? answer?.view?.view_id),
         html,
+        baseUrl: spaceDocumentBaseUrl(platform.os, html),
         name: text(localized?.name) || text(app.name),
         description: text(localized?.description) || text(app.description) || undefined,
         icon: text(app.icon) || undefined,

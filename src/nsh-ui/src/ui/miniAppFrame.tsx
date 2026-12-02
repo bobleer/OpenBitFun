@@ -225,6 +225,7 @@ export function MiniAppFrame(props: { session: SpaceFrameSession }) {
               }}
               accessibilityLabel="space-frame"
               html={boot().html}
+              baseUrl={boot().baseUrl}
               incognito
               injectedJavaScriptBeforeContentLoaded={SPACE_FRAME_SHIM}
               onDownload={props.session.appId === "builtin-mind-map" ? event => props.session.sendEvent("whiteboard:download", { state: event.state, filename: event.filename }) : undefined}
