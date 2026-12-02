@@ -19,6 +19,8 @@ pub use openbitfun_runtime_ports::{InterruptedCall, ToolRecovery};
 #[derive(Debug, Serialize, Deserialize)]
 pub struct RoundRecord {
     version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    output_schema: Option<Value>,
     #[serde(default)]
     pub usage: Option<TurnTokenUsage>,
     pub session_id: String,
@@ -39,6 +41,7 @@ impl RoundRecord {
     ) -> Self {
         Self {
             version: 1,
+            output_schema: None,
             usage,
             session_id: session.into(),
             turn_id: turn.into(),
@@ -49,12 +52,42 @@ impl RoundRecord {
         }
     }
 
+    #[cfg(feature = "in-process")]
+    pub(crate) fn with_output_schema(mut self, schema: Option<&Value>) -> Self {
+        if let Some(schema) = schema {
+            self.version = 2;
+            self.output_schema = Some(schema.clone());
+        }
+        self
+    }
+
+    #[cfg(feature = "in-process")]
+    pub(crate) fn output_schema(&self) -> Option<&Value> {
+        self.output_schema.as_ref()
+    }
+
+    /// Product-native callers only support text tool batches.
     pub async fn load(path: &Path) -> Result<Option<Self>> {
+        Self::load_versioned(path, false).await
+    }
+
+    #[cfg(feature = "in-process")]
+    pub(crate) async fn load_embedded(path: &Path) -> Result<Option<Self>> {
+        Self::load_versioned(path, true).await
+    }
+
+    async fn load_versioned(path: &Path, allow_typed: bool) -> Result<Option<Self>> {
         let Some(record) = JsonFileStore.read_optional::<Self>(path).await? else {
             return Ok(None);
         };
         ensure!(
-            record.version == 1,
+            matches!((record.version, record.output_schema.as_ref()), (1, None))
+                || (allow_typed
+                    && record.version == 2
+                    && record
+                        .output_schema
+                        .as_ref()
+                        .is_some_and(|s| s.is_object() || s.is_boolean())),
             "unsupported embedded tool recovery version"
         );
         let mut ids = std::collections::HashSet::new();

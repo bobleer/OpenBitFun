@@ -1,4 +1,5 @@
 mod turn_handle;
+mod typed_output;
 
 use anyhow::{ensure, Context, Result};
 use openbitfun_agent::{
@@ -95,6 +96,15 @@ async fn main() -> Result<()> {
     if mode == "injected" {
         let agent = AgentBuilder::from_provider(FixtureModel).open(workspace, data)?;
         let session = agent.create_session("model fixture").await?;
+        let unsupported = session
+            .run_typed::<String>("unsupported", CancellationToken::new())
+            .await;
+        ensure!(
+            matches!(unsupported.outcome, TurnOutcome::Failed(e) if matches!(
+                e.downcast_ref::<openbitfun_agent::StructuredOutputError>(),
+                Some(openbitfun_agent::StructuredOutputError::UnsupportedProvider)
+            ))
+        );
         ensure!(session.run("hello", CancellationToken::new()).await? == "injected reply");
         let failed = session.run_turn("fail", CancellationToken::new()).await;
         ensure!(
@@ -124,7 +134,7 @@ async fn main() -> Result<()> {
     }
     let crash_after_effect = request["cut"] == "after-effect";
     let wait_for_result_fault = mode == "custom-write-fault";
-    let agent = if mode.starts_with("custom-") {
+    let agent = if mode.starts_with("custom-") || mode.starts_with("typed-") {
         let tool = Tool::new(
             "record_ticket",
             "Record a ticket",
@@ -180,6 +190,13 @@ async fn main() -> Result<()> {
     if request["cut"].is_string() {
         std::fs::write(workspace.join("crash-session"), session.id())?;
     }
+    if mode.starts_with("typed-") {
+        return timeout(
+            Duration::from_secs(25),
+            typed_output::exercise(&session, workspace, &request),
+        )
+        .await?;
+    }
     let cut = request["cut"].as_str();
     let cancel = CancellationToken::new();
     let recovery = session.tool_recovery().await?;
@@ -196,6 +213,7 @@ async fn main() -> Result<()> {
     if mode == "custom-recover" {
         let status = recovery.as_ref().context("missing interrupted batch")?;
         ensure!(status.session_id == session.id());
+        typed_output::check_text_recovery(&session, &status.turn_id).await?;
         ensure!(matches!(
             session.run_turn("new turn", cancel.clone()).await.outcome,
             TurnOutcome::Failed(_)

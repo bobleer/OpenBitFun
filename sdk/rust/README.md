@@ -79,12 +79,48 @@ does the same. The worker retains the session writer while cleaning up and
 checkpointing. For callers that only need the result, `run`, `run_turn`, and
 `recover_tool_turn` use the same worker without allocating an event receiver.
 
-Rust typed tool arguments and return values are available today. Typed
-**model output** requires a schema in the model request and validation before
-the Turn is persisted as completed. The embedded `ModelProvider::stream`
-currently accepts messages and tools. Keep model output text-based until the
-provider contract and the stored result cover both valid output and schema
-failure. The product TypeScript Host already accepts `outputSchema`.
+### Request a typed final answer
+
+Choose the output type for each turn. Derive `schemars::JsonSchema` and
+`serde::Deserialize` on the result type and its nested types.
+
+```rust
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ReviewReport {
+    summary: String,
+    findings: Vec<String>,
+}
+
+let result = session.run_typed::<ReviewReport>("Summarize your review", cancel).await;
+if let TurnOutcome::Completed(report) = result.outcome {
+    println!("{} ({} findings)", report.summary, report.findings.len());
+}
+```
+
+Use `start_typed_turn::<ReviewReport>(prompt, cancel)` to stream text, reasoning,
+tool and approval events while the turn runs. Answer pending approvals as for
+`start_turn`. Its `TurnHandle<ReviewReport>::wait()` yields the authoritative
+result even if the receiver lags. Each model round receives the output schema
+and available tools. Validation uses the final answer from a complete round.
+The next ordinary turn requests plain text.
+
+Before admission the SDK compiles the schema with external retrieval disabled.
+Local definitions and references are supported. Custom model transports opt in
+by returning a `StructuredOutputProvider` from
+`ModelProvider::structured_output_with_tools()`. Built-in transports that carry
+schemas forward them through the request context. The upstream model must
+accept the schema together with tools. For example, strict endpoints may
+require closed objects and required properties. The SDK propagates endpoint
+errors.
+
+The SDK checks JSON syntax, JSON Schema constraints, and Serde decoding before
+persisting a successful turn. A malformed or truncated answer settles as a
+failed turn and retains reported usage. Match `error.downcast_ref::<StructuredOutputError>()`
+inside `TurnOutcome::Failed(error)` for schema compilation, unsupported
+transport, recovery mismatch, interrupted stream, JSON, schema validation or
+deserialization errors. A failed persistence operation can still yield
+`OutcomeUnknown`. Output validation never resubmits a model request.
 
 ## Build the independent consumer
 
@@ -153,6 +189,8 @@ After an embedded process exits, reopen the session with the original model and 
 | All tool results recorded | Continue the original turn. The model receives the recorded results in call order. |
 
 Drive `session.recover_tool_turn(&recovery.turn_id, token)` alongside the permission handler as for a new turn. It returns the original turn ID, checkpointed usage plus newly reported usage, and a typed outcome. An outstanding ambiguous call returns `TurnOutcome::OutcomeUnknown` before any callback or model request. Repeating a matching reconciliation while the round is pending is safe. Starting a fresh turn is blocked until settlement.
+
+For a typed turn, use `session.start_typed_tool_recovery::<ReviewReport>(&recovery.turn_id, token).await`, answer any pending approvals, then call `wait()`. The SDK compares the generated schema with the original JSON Schema stored in the tool journal before continuing the batch. A different schema or a text recovery request returns `StructuredOutputError::RecoveryMismatch` and leaves the batch pending. Applications reopening a session must supply a type with the same schema and compatible deserialization behavior. Text batches retain their original journal format. Typed batches require a reader that understands journal version 2.
 
 The SDK records dispatch before entering the callback, so an interruption in that small interval also requires reconciliation. Store the invocation identity with each external write, or pass it as the external system’s idempotency key. The originating application owns that lookup. This recovery path covers process exit during a checkpointed tool batch. Missing, inconsistent, or incompatible evidence produces a restore error. Use a product Host with the embedded recovery guard when sharing a data root. It defers opening the session until the originating application settles the turn.
 
