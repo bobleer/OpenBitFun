@@ -302,3 +302,113 @@ test("macOS preserves its floating inset canvas without Windows caption drag str
   expect(app.shows("id:settings-caption-drag-strip")).toBe(false);
   expect(app.shows("id:window-caption-divider")).toBe(false);
 });
+
+test("Windows compact chat window hosts native caption controls in a dedicated chrome title bar", async () => {
+  const backend = createBackend();
+  const opened: Array<{ id?: string; titleBar?: { style?: string; height?: number } | null }> = [];
+  const app = await open("./fixtures/compactChatWindowApp.tsx", {
+    platform: "windows",
+    width: 400,
+    height: 680,
+    host: {
+      handlers: {
+        ...backend.handlers,
+        "openbitfun.compactOpened": (payload: unknown) => {
+          opened.push(payload as { id?: string; titleBar?: { style?: string; height?: number } | null });
+          return null;
+        },
+      },
+    },
+  });
+
+  await app.waitFor("id:compact-chat-windows-title-bar");
+  await app.waitFor("id:compact-chat-header");
+  expect(opened.length).toBe(1);
+  expect(opened[0]?.titleBar).toEqual({ style: "hidden", height: 44 });
+
+  const titleBar = app.layout("id:compact-chat-windows-title-bar")!;
+  const header = app.layout("id:compact-chat-header")!;
+  expect(titleBar.x).toBe(0);
+  expect(titleBar.y).toBe(0);
+  expect(titleBar.width).toBe(400);
+  expect(titleBar.height).toBe(44);
+  expect(header.x).toBe(0);
+  expect(header.y).toBe(titleBar.y + titleBar.height);
+  expect(header.height).toBe(44);
+
+  // Header actions stay cleanly below the Windows title bar and omit the duplicate close button.
+  const sessionsBtn = app.layout("label:compact-chat-sessions")!;
+  const newBtn = app.layout("label:compact-chat-new-session")!;
+  const pinBtn = app.layout("label:compact-chat-pin")!;
+  const expandBtn = app.layout("label:compact-chat-expand")!;
+  for (const box of [sessionsBtn, newBtn, pinBtn, expandBtn]) {
+    expect(box.y).toBeGreaterThanOrEqual(titleBar.y + titleBar.height);
+  }
+  expect(newBtn.x + newBtn.width).toBeLessThanOrEqual(pinBtn.x);
+  expect(pinBtn.x + pinBtn.width).toBeLessThanOrEqual(expandBtn.x);
+  expect(expandBtn.x + expandBtn.width).toBeLessThanOrEqual(400);
+  expect(app.shows("label:compact-chat-close")).toBe(false);
+
+  // Switching to minimum width keeps the title bar full-width and header actions clear.
+  await app.setViewport(340, 480);
+  expect(app.layout("id:compact-chat-windows-title-bar")!.width).toBe(340);
+  expect(app.layout("id:compact-chat-header")!.y).toBe(44);
+  expect(app.layout("label:compact-chat-expand")!.x + app.layout("label:compact-chat-expand")!.width).toBeLessThanOrEqual(340);
+
+  // Title bar follows the sidebar chrome palette across appearance presets.
+  for (const id of ["openbitfun-dark", "openbitfun-light", "openbitfun-monochrome", "openbitfun-tokyo-night"] as const) {
+    await app.host.send("openbitfun.compactControl", { appearanceId: id });
+    const palette = getAppearancePreset(id).palette;
+    await app.waitUntil(() => app.viewStyle("id:compact-chat-windows-title-bar")?.backgroundColor === palette.chromeBg + "ff");
+    expect(app.spanStyle("id:compact-chat-windows-title-bar >> text:OpenBitFun").color).toBe(palette.chromeTextMuted + "ff");
+  }
+
+  // Fullscreen hides the Windows title bar; exiting restores it.
+  await app.host.send("openbitfun.compactControl", { fullscreen: true, titleBarRight: 0 });
+  await app.waitUntil(() => !app.shows("id:compact-chat-windows-title-bar"));
+  expect(app.layout("id:compact-chat-header")!.y).toBe(0);
+  expect(app.shows("label:compact-chat-close")).toBe(true);
+  await app.host.send("openbitfun.compactControl", { fullscreen: false, titleBarRight: 138 });
+  await app.waitFor("id:compact-chat-windows-title-bar");
+  expect(app.layout("id:compact-chat-header")!.y).toBe(44);
+  expect(app.shows("label:compact-chat-close")).toBe(false);
+
+  // Web overlay on Windows does not draw a native Windows title bar and keeps its close button.
+  await app.host.send("openbitfun.compactControl", { webOverlay: true });
+  await app.waitUntil(() => !app.shows("id:compact-chat-windows-title-bar"));
+  expect(app.layout("id:compact-chat-header")!.y).toBe(0);
+  expect(app.shows("label:compact-chat-close")).toBe(true);
+});
+
+test("macOS and Linux compact chat windows reactively follow handle title bar insets", async () => {
+  const backend = createBackend();
+  const macApp = await open("./fixtures/compactChatWindowApp.tsx", {
+    platform: "macos",
+    width: 400,
+    height: 680,
+    host: { handlers: { ...backend.handlers, "openbitfun.compactOpened": () => null } },
+  });
+  await macApp.waitFor("id:compact-chat-header");
+  expect(macApp.shows("id:compact-chat-windows-title-bar")).toBe(false);
+  expect(macApp.shows("label:compact-chat-close")).toBe(false);
+  expect(macApp.layout("id:compact-chat-header")!.y).toBe(0);
+  expect(macApp.layout("label:compact-chat-sessions")!.x).toBeGreaterThanOrEqual(76);
+  // Updating titleBarLeft after open() returns must reactively shift the header inset.
+  await macApp.host.send("openbitfun.compactControl", { titleBarLeft: 92 });
+  await macApp.waitUntil(() => (macApp.layout("label:compact-chat-sessions")?.x ?? 0) >= 100);
+
+  const linuxApp = await open("./fixtures/compactChatWindowApp.tsx", {
+    platform: "linux",
+    width: 400,
+    height: 680,
+    host: { handlers: { ...backend.handlers, "openbitfun.compactOpened": () => null } },
+  });
+  await linuxApp.waitFor("id:compact-chat-header");
+  expect(linuxApp.shows("id:compact-chat-windows-title-bar")).toBe(false);
+  expect(linuxApp.shows("label:compact-chat-close")).toBe(true);
+  // Reporting GTK/system caption controls after open() hides the custom close button and reserves right space.
+  await linuxApp.host.send("openbitfun.compactControl", { titleBarRight: 120 });
+  await linuxApp.waitUntil(() => !linuxApp.shows("label:compact-chat-close"));
+  const expand = linuxApp.layout("label:compact-chat-expand")!;
+  expect(expand.x + expand.width).toBeLessThanOrEqual(400 - 120);
+});

@@ -41,6 +41,7 @@ import {
 import { SessionsScene } from "./scenes/SessionsScene";
 import { DeviceSidebarTree } from "./ui/deviceSidebar";
 import { IconButton, TooltipBubble } from "./ui/primitives";
+import { WindowsChromeTitleBar } from "./ui/titleBar";
 import { elevationShadow, layout, palette, radii, space, textStyle } from "./theme";
 
 export const COMPACT_CHAT_WINDOW_ID = "openbitfun-compact-chat";
@@ -56,6 +57,7 @@ export interface CompactChatWindowHandle {
   setLevel(level: "floating" | "normal"): void;
   titleBarLeft(): number;
   titleBarRight(): number;
+  isFullscreen?(): boolean;
 }
 
 export interface CompactChatWindowDriver {
@@ -81,6 +83,7 @@ const nshCompactChatWindowDriver: CompactChatWindowDriver = {
       setLevel: level => ref.set({ level }),
       titleBarLeft: () => ref.titleBar().left,
       titleBarRight: () => ref.titleBar().right,
+      isFullscreen: () => ref.state()?.mode === "fullScreen",
     };
   },
 };
@@ -111,15 +114,24 @@ export function CompactChatSurface(props: {
 }) {
   const os = platform.os;
   const showSessions = signal(false);
-  const leftInset = () =>
-    props.nativeWindow && os === "macos"
-      ? Math.max(76, props.getHandle?.()?.titleBarLeft() ?? 76)
-      : space.sm;
+  const titleBarLeft = () => props.getHandle?.()?.titleBarLeft() ?? 0;
+  const titleBarRight = () => props.getHandle?.()?.titleBarRight() ?? 0;
+  const isFullscreen = () => props.getHandle?.()?.isFullscreen?.() ?? false;
+  // On Windows, NSH overlays the native minimize/maximize/close caption buttons on
+  // the client area. Host them in the same chrome title bar strip as the main window
+  // so compact header actions sit cleanly below without overlapping system controls.
+  const hasWindowsTitleBar = () => Boolean(props.nativeWindow) && os === "windows" && !isFullscreen();
+  const leftInset = () => {
+    if (!props.nativeWindow || os !== "macos" || isFullscreen()) return space.sm;
+    const left = titleBarLeft();
+    return left > 0 ? Math.max(layout.trafficLightInset, Math.ceil(left) + space.sm) : layout.trafficLightInset;
+  };
   const rightInset = () =>
-    props.nativeWindow && os !== "macos"
-      ? Math.max(space.sm, props.getHandle?.()?.titleBarRight() ?? 0)
+    props.nativeWindow && os !== "macos" && !hasWindowsTitleBar()
+      ? Math.max(space.sm, Math.ceil(titleBarRight()))
       : space.sm;
-  const showCloseBtn = () => !props.nativeWindow || (os !== "macos" && (props.getHandle?.()?.titleBarRight() ?? 0) === 0);
+  const showCloseBtn = () =>
+    !props.nativeWindow || (os !== "macos" && !hasWindowsTitleBar() && titleBarRight() === 0);
 
   const headerTitle = () => {
     const title = activeSession()?.sessionName?.trim();
@@ -146,9 +158,15 @@ export function CompactChatSurface(props: {
         backgroundColor: palette().canvas,
       }}
     >
+      <If when={hasWindowsTitleBar()}>
+        <WindowsChromeTitleBar
+          testID="compact-chat-windows-title-bar"
+          title={() => tr("product.name")}
+        />
+      </If>
       <View
         testID="compact-chat-header"
-        desktop={props.nativeWindow ? { windowDrag: true } : undefined}
+        desktop={props.nativeWindow && !hasWindowsTitleBar() ? { windowDrag: true } : undefined}
         style={{
           height: layout.topBarHeight,
           flexShrink: 0,
@@ -303,8 +321,11 @@ function initialWindowOrigin(
  * Installs the native desktop floating compact chat window controller.
  * Called once from `nshDesktopShell.ts` alongside `startDesktopPresence` and `startMiniAppWindows`.
  */
-export function startCompactChatWindow(deps: CompactChatWindowHostDeps): () => void {
-  if (!isAvailable) return () => undefined;
+export function startCompactChatWindow(
+  deps: CompactChatWindowHostDeps,
+  options: { force?: boolean } = {},
+): () => void {
+  if (!isAvailable && !options.force) return () => undefined;
   let activeHandle: CompactChatWindowHandle | null = null;
   let closingProgrammatically = false;
 
@@ -334,6 +355,9 @@ export function startCompactChatWindow(deps: CompactChatWindowHostDeps): () => v
       return;
     }
     const origin = initialWindowOrigin(deps);
+    // Expose the window handle through a signal so bindings inside `CompactChatSurface`
+    // re-evaluate and subscribe to `titleBar()` / `state()` once `open(...)` returns.
+    const handleSignal = signal<CompactChatWindowHandle | null>(null);
     let handleRef: CompactChatWindowHandle | null = null;
     handleRef = compactWindowDriver.open(
       () => {
@@ -345,7 +369,7 @@ export function startCompactChatWindow(deps: CompactChatWindowHostDeps): () => v
         return (
           <CompactChatSurface
             nativeWindow
-            getHandle={() => handleRef}
+            getHandle={() => handleSignal()}
             onExpand={() => expandCompactChatToMainWindow()}
             onClose={() => closeCompactChat()}
           />
@@ -358,7 +382,7 @@ export function startCompactChatWindow(deps: CompactChatWindowHostDeps): () => v
         minSize: { width: COMPACT_CHAT_MIN_WIDTH, height: COMPACT_CHAT_MIN_HEIGHT },
         defaultPosition: origin ?? "center",
         level: compactChatPinned() ? "floating" : "normal",
-        titleBar: { style: "hidden", height: 40 },
+        titleBar: { style: "hidden", height: layout.topBarHeight },
         resizable: true,
         closeOnPress: false,
       },
@@ -378,6 +402,7 @@ export function startCompactChatWindow(deps: CompactChatWindowHostDeps): () => v
       },
     );
     activeHandle = handleRef;
+    handleSignal.set(handleRef);
   };
 
   installCompactChatHost({

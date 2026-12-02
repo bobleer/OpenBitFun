@@ -20,7 +20,7 @@ import {
   type ViewRef,
   untracked,
 } from "nsh";
-import { Dialog, TitleBar } from "nsh/base";
+import { Dialog } from "nsh/base";
 import {
   backendConnection,
   closeWindow,
@@ -57,7 +57,7 @@ import {
 } from "./src/bridge";
 import { SessionWhiteboard } from "./src/ui/SessionWhiteboard";
 import { bindWhiteboardInspector } from "./src/sessionWhiteboard";
-import { CaptionActionStrip, SceneAtWindowTop, SceneCaptionInset } from "./src/ui/titleBar";
+import { CaptionActionStrip, SceneAtWindowTop, SceneCaptionInset, WindowsChromeTitleBar } from "./src/ui/titleBar";
 import { installSystemBack } from "./src/navigationHistory";
 import { subscribeAgentEvents } from "./src/agentEvents";
 import { installBackendResync } from "./src/backendResync";
@@ -2482,22 +2482,15 @@ function CollapsedNavActions(props: { surface?: ControlSurface }) {
 
 function WindowsTitleBar() {
   return (
-    <TitleBar
+    <WindowsChromeTitleBar
       testID="windows-title-bar"
-      style={{
-        height: layout.topBarHeight,
-        backgroundColor: palette().chromeBg,
-        borderBottomWidth: 1,
-        borderColor: palette().chromeBorder,
-      }}
-    >
-      <View style={{ flexDirection: "row", alignItems: "center", paddingLeft: space.md, gap: space.sm }}>
+      title={() => tr("product.name")}
+      leading={
         <If when={!compactShell() && !drawerOpen()}>
           <CollapsedNavActions surface="chrome" />
         </If>
-        <Text style={textStyle("label", { color: palette().chromeTextMuted })}>{tr("product.name")}</Text>
-      </View>
-    </TitleBar>
+      }
+    />
   );
 }
 
