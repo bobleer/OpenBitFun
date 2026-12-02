@@ -200,7 +200,7 @@ import {
   type TurnFailure,
 } from "../format";
 import { openSessionUsage, SessionUsageDialog } from "../ui/SessionUsageDialog";
-import { isAuthRequiredError, localizeHostError, tr, type MessageKey } from "../i18n";
+import { localizeHostError, tr, type MessageKey } from "../i18n";
 import {
   answerPermission,
   answerPermissionBatch,
@@ -449,7 +449,6 @@ import {
 } from "../theme";
 import { designTokens } from "../generated/designTokens";
 import { searchOpen, searchRevealTurn } from "../globalSearchStore";
-import { openAccountAuthModal } from "../ui/AccountAuthModal";
 import { RemoteWorkspaceStatusBanner } from "../ui/RemoteWorkspaceStatusBanner";
 import { agentModeIcon, Icon, type IconName } from "../ui/icons";
 import { CHAT_COMPOSER_MAX_LINES, ChatComposer, chatComposerMetrics } from "../ui/ChatComposer";
@@ -4721,7 +4720,6 @@ interface SessionTranscriptListProps {
   loadEarlierAccessibilityLabel: string;
   turnError: () => string;
   onDismissTurnError: () => void;
-  showAuthActionOnError?: boolean;
   sendNotice: () => string;
   sendNoticeAccessibilityLabel?: string;
   onDismissSendNotice: () => void;
@@ -4892,9 +4890,7 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
       <FloatingNotice tone="warning" accessibilityLabel={props.sendNoticeAccessibilityLabel}
         message={props.sendNotice()} onDismiss={props.onDismissSendNotice} />
       <If when={props.turnError()}>
-        {message => <FloatingNotice tone="danger" message={localizeHostError(message())} onDismiss={props.onDismissTurnError}
-          actionLabel={props.showAuthActionOnError && isAuthRequiredError(message()) ? tr("devices.signInCta") : undefined}
-          onAction={props.showAuthActionOnError && isAuthRequiredError(message()) ? () => openAccountAuthModal({ autoStart: true }) : undefined} />}
+        {message => <FloatingNotice tone="danger" message={localizeHostError(message())} onDismiss={props.onDismissTurnError} />}
       </If>
       <If when={Boolean(props.empty?.()) && Boolean(props.emptyView)} else={renderList()}>
         {props.emptyView}
@@ -5132,7 +5128,6 @@ function Transcript() {
       loadEarlierAccessibilityLabel="load-earlier-turns"
       turnError={turnError}
       onDismissTurnError={() => turnError.set("")}
-      showAuthActionOnError={true}
       sendNotice={sendNotice}
       sendNoticeAccessibilityLabel="send-host-update"
       onDismissSendNotice={() => sendNotice.set("")}

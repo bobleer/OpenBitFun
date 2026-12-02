@@ -65,7 +65,7 @@ export function McpServerEditor(props: { onClose: () => void; onReload: () => vo
   });
   const issueLabel = () => {
     const issue = mcpDraftIssue();
-    return issue instanceof McpFormError ? tr(issue.label) : issue ? localizeHostError(issue) : "";
+    return issue instanceof McpFormError ? tr(issue.label) : issue ? localizeHostError(issue, "mcp") : "";
   };
   const fieldError = (field: string) => {
     const issue = mcpDraftIssue();

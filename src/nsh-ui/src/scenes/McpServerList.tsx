@@ -113,9 +113,9 @@ function McpServerItem(props: { row: McpServerRow; first: boolean }) {
           <Text style={item().mono ? textStyle("mono") : textStyle("label")}>{item().value}</Text>
         </View>
       }</Each>
-      <If when={row().statusMessage}>{message => <Text style={textStyle("caption")}>{localizeHostError(message())}</Text>}</If>
+      <If when={row().statusMessage}>{message => <Text style={textStyle("caption")}>{localizeHostError(message(), "mcp")}</Text>}</If>
       <If when={row().startDisabledReason || (row().commandAvailable === false ? tr("settings.mcp.commandUnavailable") : "")}>
-        {message => <Text style={textStyle("caption")}>{localizeHostError(message())}</Text>}
+        {message => <Text style={textStyle("caption")}>{localizeHostError(message(), "mcp")}</Text>}
       </If>
       <If when={mcpSecretsNote(id())}>{note => <Text style={textStyle("caption")} accessibilityLabel={`mcp-needs-secret-${id()}`}>{note()}</Text>}</If>
     </View>
@@ -137,7 +137,7 @@ export function McpServerList() {
     <If when={mcpListError()}>{error => <View style={{ padding: space.lg }}>
       <FloatingNotice tone="warning" message={tr(mcpServerRows().length ? "settings.mcp.staleList" : "settings.mcp.listFailed")}
         actionLabel={tr("common.retry")} onAction={() => void refreshMcpServers()} />
-      <Text style={textStyle("caption")}>{localizeHostError(error())}</Text>
+      <Text style={textStyle("caption")}>{localizeHostError(error(), "mcp")}</Text>
     </View>}</If>
     <Each of={mcpServerRows()} key={row => row.id}>
       {(row, index) => <McpServerItem row={row()} first={index() === 0} />}

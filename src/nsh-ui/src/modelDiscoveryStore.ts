@@ -5,7 +5,9 @@
 
 import { Clipboard, openUrl, signal } from "nsh";
 import { invokeCommand, invokeRawCommand } from "./bridge";
-import { tr } from "./i18n";
+import { formatCount } from "./format";
+import { modelErrorReasons } from "./reviewRecovery";
+import { localizeHostError, tr, type MessageKey } from "./i18n";
 import {
   modelCatalog,
   modelCatalogProvider,
@@ -20,6 +22,7 @@ import {
   modelSettingsNotice,
   upsertModels,
   type ModelDraft,
+  modelUnavailableReason,
   type StoredModel,
 } from "./modelSettingsStore";
 import { isMissingCommand } from "./settingsMutations";
@@ -56,6 +59,8 @@ export interface ConnectionTestResult {
   model_response?: string;
   message?: string;
   message_code?: string;
+  error_category?: string;
+  http_status?: number;
   error_details?: string;
   errorDetails?: string;
 }
@@ -303,7 +308,7 @@ export function buildTransientModelConfig(
 ): StoredModel | null {
   if (draft.action && draft.device !== deviceContext()) return null;
   const source = draft.sourceId ? storedModels().find(model => model.id === draft.sourceId) : undefined;
-  if (draft.sourceId && !source) return null;
+  if ((draft.sourceId && !source) || modelUnavailableReason(source)) return null;
   const provider = draft.provider.trim() || "openai";
   const baseUrl = draft.baseUrl.trim();
   if (!baseUrl) return null;
@@ -348,24 +353,27 @@ function discoverySignature(config: StoredModel): string {
   });
 }
 
+function draftProblem(draft: ModelDraft): string {
+  if (!draft.baseUrl.trim()) return tr("settings.models.baseRequired");
+  const headers = parseHeaderLines(draft.customHeaders);
+  if (typeof headers === "string") return headers;
+  const source = storedModels().find(model => model.id === draft.sourceId);
+  return modelUnavailableReason(source) || tr("settings.models.configChanged");
+}
+
 export async function detectModelsForConfig(
   draft: ModelDraft,
   force = false,
 ): Promise<void> {
-  if (!draft.baseUrl.trim()) {
-    remoteDiscoveredModels.set([]);
-    remoteDiscoveryError.set("Enter a base URL before detecting models.");
-    remoteDiscoveryFetched.set(true);
-    return;
-  }
-  if (!draft.apiKey.trim() && !draft.action) {
-    remoteDiscoveredModels.set([]);
-    remoteDiscoveryError.set("Enter an API key before fetching models from the endpoint.");
-    remoteDiscoveryFetched.set(true);
-    return;
-  }
   const transient = buildTransientModelConfig(draft);
-  if (!transient) return;
+  if (!transient) {
+    discoveryCoordinator.reset();
+    remoteDiscoveryLoading.set(false);
+    remoteDiscoveredModels.set([]);
+    remoteDiscoveryError.set(draftProblem(draft));
+    remoteDiscoveryFetched.set(true);
+    return;
+  }
   const operation = discoveryCoordinator.begin(discoverySignature(transient), force);
   if (!operation) return;
 
@@ -379,7 +387,8 @@ export async function detectModelsForConfig(
       config: transient,
     });
     if (!discoveryCoordinator.isCurrent(operation)) return;
-    const list = Array.isArray(raw) ? raw : [];
+    if (!Array.isArray(raw)) throw new Error(tr("settings.models.discoveryInvalid"));
+    const list = raw;
     const seen = new Set<string>();
     const deduped: RemoteModelOption[] = [];
     for (const item of list) {
@@ -390,9 +399,10 @@ export async function detectModelsForConfig(
       seen.add(item.id);
       deduped.push(item);
     }
+    if (list.length && !deduped.length) throw new Error(tr("settings.models.discoveryInvalid"));
     remoteDiscoveredModels.set(deduped);
     if (deduped.length === 0) {
-      remoteDiscoveryError.set("No models returned by this endpoint; you can enter a model name manually.");
+      remoteDiscoveryError.set(tr("settings.models.discoveryEmpty"));
     } else {
       succeeded = true;
     }
@@ -400,7 +410,7 @@ export async function detectModelsForConfig(
     if (!discoveryCoordinator.isCurrent(operation)) return;
     remoteDiscoveredModels.set([]);
     remoteDiscoveryError.set(
-      error instanceof Error ? error.message : "Failed to query models from this endpoint.",
+      localizeHostError(error, "model") || tr("settings.models.discoveryFailed"),
     );
   } finally {
     if (discoveryCoordinator.complete(operation, succeeded)) {
@@ -569,7 +579,7 @@ export async function addSelectedModels(draft: ModelDraft): Promise<boolean> {
   const baseUrl = draft.baseUrl.trim();
   const provider = draft.provider.trim() || "openai";
   if (!baseUrl) {
-    modelEditorError.set("Enter a base URL before adding multiple models.");
+    modelEditorError.set(tr("settings.models.batchBaseRequired"));
     return false;
   }
 
@@ -596,9 +606,16 @@ export async function addSelectedModels(draft: ModelDraft): Promise<boolean> {
   return added;
 }
 
+const connectionTestMessages: Readonly<Record<string, MessageKey>> = {
+  image_input_check_failed: "settings.models.imageCheckFailed",
+  tls_or_certificate_issue: "settings.models.tlsIssue",
+  proxy_issue: "settings.models.proxyIssue",
+  network_issue: "error.networkError",
+};
+
 function outcomeFromResult(result: ConnectionTestResult | null | undefined): ConnectionTestOutcome {
-  if (!result || typeof result !== "object") {
-    return { status: "error", success: false, errorDetails: "No connection test response." };
+  if (!result || typeof result.success !== "boolean") {
+    return { status: "error", success: false, errorDetails: tr("settings.models.testEmpty") };
   }
   const timeMs = result.response_time_ms ?? result.responseTimeMs;
   if (result.success) {
@@ -606,20 +623,21 @@ function outcomeFromResult(result: ConnectionTestResult | null | undefined): Con
       status: "success",
       success: true,
       responseTimeMs: timeMs,
-      message: result.message || (timeMs !== undefined ? `Connected · ${timeMs} ms` : "Connected"),
+      message: result.message_code === "tool_calls_not_detected" ? tr("settings.models.toolsUnverified")
+        : timeMs !== undefined ? tr("settings.models.connectedMs", { time: formatCount(timeMs) }) : tr("common.connected"),
     };
   }
-  return {
-    status: "error",
-    success: false,
-    responseTimeMs: timeMs,
-    errorDetails:
-      result.error_details ||
-      result.errorDetails ||
-      result.message ||
-      result.message_code ||
-      "Connection failed",
-  };
+  const category = result.error_category;
+  const detail = result.error_details || result.errorDetails || result.message;
+  const status = result.http_status;
+  let message: string;
+  if (status === 407 || status === 404) message = localizeHostError(`HTTP ${status}`, "model");
+  else if (status === 403 && category !== "provider_quota" && category !== "provider_billing") message = tr("review.recovery.permission");
+  else if (category === "auth" || status === 401) message = tr("settings.models.providerAuthFailed");
+  else if (category && !["invalid_request", "model_error", "network", "unknown"].includes(category) && modelErrorReasons[category]) message = tr(modelErrorReasons[category]);
+  else if (result.message_code && connectionTestMessages[result.message_code]) message = tr(connectionTestMessages[result.message_code]);
+  else message = localizeHostError(detail || (status ? `HTTP ${status}` : ""), "model") || tr("settings.models.testFailed");
+  return { status: "error", success: false, responseTimeMs: timeMs, errorDetails: message };
 }
 
 export async function testDraftConnection(draft: ModelDraft): Promise<void> {
@@ -628,40 +646,50 @@ export async function testDraftConnection(draft: ModelDraft): Promise<void> {
     draftTestOutcome.set({
       status: "error",
       success: false,
-      errorDetails: "Enter a base URL and model name before testing.",
+      errorDetails: config ? tr("settings.models.testFields") : draftProblem(draft),
     });
     return;
   }
-  draftTestOutcome.set({ status: "testing" });
+  const testing: ConnectionTestOutcome = { status: "testing" };
+  const device = deviceContext();
+  draftTestOutcome.set(testing);
+  const current = () => draftTestOutcome() === testing && device === deviceContext();
   try {
     const result = await invokeCommand<ConnectionTestResult>("test_ai_config_connection", {
       config,
     });
-    draftTestOutcome.set(outcomeFromResult(result));
+    if (current()) draftTestOutcome.set(outcomeFromResult(result));
   } catch (error) {
+    if (!current()) return;
     draftTestOutcome.set({
       status: "error",
       success: false,
-      errorDetails: error instanceof Error ? error.message : String(error),
+      errorDetails: localizeHostError(error, "model") || tr("settings.models.testFailed"),
     });
   }
 }
 
 export async function testSavedModelConnection(model: StoredModel): Promise<void> {
-  modelTestOutcomes.update(current => ({ ...current, [model.id]: { status: "testing" } }));
+  const key = JSON.stringify([deviceContext(), model.id]);
+  const reason = modelUnavailableReason(model);
+  if (reason) {
+    modelTestOutcomes.update(current => ({ ...current, [key]: { status: "error", success: false, errorDetails: reason } }));
+    return;
+  }
+  modelTestOutcomes.update(current => ({ ...current, [key]: { status: "testing" } }));
   try {
     const result = await invokeCommand<ConnectionTestResult>("test_ai_config_connection", {
       config: model,
     });
     const outcome = outcomeFromResult(result);
-    modelTestOutcomes.update(current => ({ ...current, [model.id]: outcome }));
+    modelTestOutcomes.update(current => ({ ...current, [key]: outcome }));
   } catch (error) {
     modelTestOutcomes.update(current => ({
       ...current,
-      [model.id]: {
+      [key]: {
         status: "error",
         success: false,
-        errorDetails: error instanceof Error ? error.message : String(error),
+        errorDetails: localizeHostError(error, "model") || tr("settings.models.testFailed"),
       },
     }));
   }

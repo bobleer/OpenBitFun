@@ -5,7 +5,7 @@ import {
 } from "../api";
 import { backendConnection, invokeRawCommand } from "../bridge";
 import { isCommandUnavailable } from "../hostCommands";
-import { tr } from "../i18n";
+import { localizeHostError, tr } from "../i18n";
 import { parseHeaderLines } from "../modelSettingsStore";
 import { errorMessageOf } from "../shared/errorUtils";
 import { deviceContext } from "../state";
@@ -388,7 +388,13 @@ function ImageServiceEditor(props: {
           } else {
             status.set(result.success
               ? tr("settings.imageGeneration.testEmpty")
-              : result.message || tr("settings.imageGeneration.testFailed"));
+              : result.error_kind === "rate_limited" ? tr("error.rateLimited")
+              : result.error_kind === "content_filtered" ? tr("review.recovery.contentPolicy")
+              : result.error_kind === "timeout" ? tr("error.timedOut")
+              : result.error_kind === "empty_result" ? tr("settings.imageGeneration.testEmpty")
+              : result.error_kind === "permission" ? tr("review.recovery.permission")
+              : result.error_kind === "auth" ? tr("settings.models.providerAuthFailed")
+              : localizeHostError(result.message, "model") || tr("settings.imageGeneration.testFailed"));
           }
         }
       }
@@ -396,7 +402,7 @@ function ImageServiceEditor(props: {
       if (mounted && connection === backendConnection()) {
         status.set(action === "test" && isCommandUnavailable(error, "test_image_generation_service")
           ? tr("settings.imageGeneration.testUnsupported")
-          : errorMessageOf(error, tr("settings.imageGeneration.testFailed")));
+          : localizeHostError(error, action === "test" ? "model" : "service") || tr(action === "test" ? "settings.imageGeneration.testFailed" : "settings.imageGeneration.saveFailed"));
       }
     } finally {
       if (mounted) busy.set(null);

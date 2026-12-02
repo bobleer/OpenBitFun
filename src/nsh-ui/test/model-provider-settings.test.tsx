@@ -1,6 +1,21 @@
+import { localizeHostError, tr } from "../src/i18n";
 import { expect, open, test } from "nsh/test";
 import { createBackend } from "./support";
 import catalog from "../../shared/ai-provider-catalog/providers.json";
+
+test("authentication and access errors identify the service that rejected the request", () => {
+  for (const [scope, key] of [
+    ["account", "error.authRequired"], ["model", "settings.models.providerAuthFailed"],
+    ["mcp", "settings.mcp.remoteAuthRequired"], ["ssh", "error.sshAuth"], ["service", "error.serviceAuth"],
+  ] as const) {
+    expect(localizeHostError("HTTP/1.1 401 Unauthorized", scope)).toBe(tr(key));
+    expect(localizeHostError("HTTP 407 Proxy Authentication Required", scope)).toBe(tr("error.proxyAuth"));
+  }
+  expect(localizeHostError("HTTP 403 Forbidden", "model")).toBe(tr("review.recovery.permission"));
+  expect(localizeHostError("HTTP 429", "model")).toBe(tr("error.rateLimited"));
+  expect(localizeHostError("could not read /models/401.json", "model")).toBe("could not read /models/401.json");
+  expect(localizeHostError("Permission denied (publickey)", "ssh")).toBe(tr("error.sshAuth"));
+});
 
 test("provider settings, scoped add and model edit expose only the fields each owns", async () => {
   const backend = createBackend();
@@ -215,7 +230,7 @@ test("adding offers the provider's catalog when the endpoint lists nothing, and 
 
   await app.press("provider-add-model-one");
   await app.waitFor("model-discovery-option-claude-sonnet-4");
-  expect(app.shows("text:404 Not Found")).toBe(true);
+  expect(app.shows("text:The provider could not find this endpoint or model. Check the request URL and model ID.")).toBe(true);
   await app.press("model-discovery-option-claude-sonnet-4");
   await app.type("model-model-name", "claude-custom");
   await app.press("save-model");

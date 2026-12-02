@@ -45,7 +45,7 @@ export function McpImportDialog(props: { onClose: () => void; onSave: () => void
           actionLabel={tr("settings.mcp.importReloadTarget")} onAction={() => void reloadMcpImportTarget()} />
       </If>
       <If when={issue()}>{value => <InlineBanner tone="warning" message={tr(value())} />}</If>
-      <If when={mcpImportNotice()}>{message => <FloatingNotice tone="danger" message={localizeHostError(message())} />}</If>
+      <If when={mcpImportNotice()}>{message => <FloatingNotice tone="danger" message={localizeHostError(message(), "mcp")} />}</If>
       <InputBox label={tr("settings.mcp.importSource")} multiline monospace minHeight={168} value={mcpImportText()}
         readonly={importBusy()} placeholder={'{\n  "mcpServers": {}\n}'} accessibilityLabel="mcp-import-text" onChange={setMcpImportText} />
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }}>

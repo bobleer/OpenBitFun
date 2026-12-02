@@ -1,7 +1,7 @@
 import type { TurnFailure } from "./format";
 import { tr, type MessageKey } from "./i18n";
 
-const REASONS: Readonly<Record<string, MessageKey>> = {
+export const modelErrorReasons: Readonly<Record<string, MessageKey>> = {
   auth: "review.recovery.auth",
   permission: "review.recovery.permission",
   provider_quota: "review.recovery.quota",
@@ -51,7 +51,7 @@ export function reviewRecoveryPresentation(failure: TurnFailure) {
     typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value)) ||
       (typeof value === "string" && value) ? [`${name}: ${String(value).slice(0, 500)}`] : []);
   return {
-    reason: Object.hasOwn(REASONS, category) ? tr(REASONS[category]) : "",
+    reason: Object.hasOwn(modelErrorReasons, category) ? tr(modelErrorReasons[category]) : "",
     constraint: Object.hasOwn(CONSTRAINTS, constraint) ? tr(CONSTRAINTS[constraint]) : "",
     modelAction,
     diagnostic: lines.length ? [tr("review.recovery.diagnosticsTitle"), ...lines].join("\n") : "",

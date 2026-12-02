@@ -33,7 +33,7 @@ export async function removeAccountDevice(deviceId: string, label?: string): Pro
     if (isLocal) await loadAccountState();
     await afterAccountChange();
   } catch (error) {
-    pushToast(localizeHostError(error instanceof Error ? error.message : String(error)), "error");
+    pushToast(localizeHostError(error, "account"), "error");
   } finally {
     removeDeviceBusy.set(false);
   }
@@ -52,7 +52,7 @@ export async function saveDeviceAlias(deviceId: string, alias: string): Promise<
     await afterAccountChange();
     return true;
   } catch (error) {
-    pushToast(localizeHostError(error instanceof Error ? error.message : String(error)), "error");
+    pushToast(localizeHostError(error, "account"), "error");
     return false;
   } finally {
     saveAliasBusy.set(false);

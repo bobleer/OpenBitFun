@@ -231,7 +231,7 @@ test("a failed identity write says so and the next read restores the host's valu
   await app.clear("assistant-name-input");
   await app.type("assistant-name-input", "Nope");
   await app.submit("assistant-name-input");
-  await app.waitFor("Could not save Permission denied. Check file or system access permissions.");
+  await app.waitFor("Could not save Permission denied. Check the permissions required for this operation.");
   // The page re-read the host's list, so the stored name is back.
   await app.waitFor("assistant-name-edit");
   await app.waitUntil(() => recorded.filter(item => item.action === "get_assistant_workspaces").length >= 2);
