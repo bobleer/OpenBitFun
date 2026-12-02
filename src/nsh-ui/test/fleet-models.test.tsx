@@ -87,6 +87,10 @@ test("the picker groups every device's models in the entry's order and stores an
   expect(app.shows("text:MacBook · This device")).toBe(true);
   expect(app.shows("id:model-device-dev-b >> text:linux-box")).toBe(true);
   expect(app.shows("id:model-device-dev-c >> text:Offline")).toBe(true);
+  expect(app.shows("label:model-option-cfg-fast")).toBe(true);
+  expect(app.shows("label:model-option-fleet:dev-b/big")).toBe(false);
+  expect(app.shows("label:model-option-fleet:dev-c/gone")).toBe(false);
+  await app.press("id:model-device-toggle-dev-c");
   // A host from before the label rule: its name, then its provider, in the secondary style.
   expect(app.shows("id:model-device-dev-c >> text:Gone model")).toBe(true);
   expect(app.shows("id:model-device-dev-c >> text:openai")).toBe(true);
@@ -102,8 +106,11 @@ test("the picker groups every device's models in the entry's order and stores an
     (error: unknown) => String(error),
   );
   expect(refused).toContain("is disabled");
+  await app.press("id:model-device-toggle-dev-c");
+  expect(app.shows("label:model-option-fleet:dev-c/gone")).toBe(false);
   expect(host.fleetCalls.some(call => call.command === "update_session_model")).toBe(false);
 
+  await app.press("id:model-device-toggle-dev-b");
   await app.press("label:model-option-fleet:dev-b/big");
   await app.waitUntil(() => host.fleetCalls.some(call => call.command === "update_session_model"));
   const update = host.fleetCalls.filter(call => call.command === "update_session_model").pop()!;
@@ -112,6 +119,17 @@ test("the picker groups every device's models in the entry's order and stores an
   // The chip names only the model; the picker's device group still identifies its owner.
   await app.waitFor("label:bot-capsule-trigger >> text:Big model");
   expect(app.shows("label:bot-capsule-trigger >> text:Big model · linux-box")).toBe(false);
+  await app.press("id:model-device-toggle-dev-b");
+  await app.waitFor("id:model-config-side-panel", { state: "gone" });
+  await app.press("id:model-device-toggle-dev-b");
+  await app.press("bot-capsule-trigger");
+  await app.waitFor("id:model-picker", { state: "gone" });
+  await app.press("bot-capsule-trigger");
+  await app.waitFor("id:model-device-dev-b");
+  expect(app.shows("label:model-option-fleet:dev-b/big")).toBe(false);
+  await app.keyboard.press("up");
+  await app.keyboard.press("enter");
+  await app.waitFor("label:bot-capsule-trigger >> text:Fast model");
 });
 
 test("a session on another device reads the catalog relative to that device", async () => {
@@ -158,6 +176,7 @@ test("setting context length for a cross-device fleet model writes to the sessio
   }] } });
   await openSession(app, "Fix flaky test");
   await app.press("bot-capsule-trigger");
+  await app.press("id:model-device-toggle-dev-b");
   await app.press("label:model-option-fleet:dev-b/big");
   await app.waitFor("label:bot-capsule-trigger >> text:Big model");
   await app.waitFor("id:model-config-side-panel");
@@ -225,6 +244,7 @@ test("model search combines device and model terms, filters providers and select
   expect(host.fleetCalls.some(call => call.command === "update_session_model")).toBe(false);
 
   await app.clear("model-picker-search");
+  await app.waitFor("label:model-option-fleet:dev-c/opus", { state: "gone" });
   await app.press("model-picker-provider-filter");
   await app.press("model-provider-openai");
   await app.waitFor("id:model-device-dev-b", { state: "gone" });
@@ -232,6 +252,10 @@ test("model search combines device and model terms, filters providers and select
   await app.waitFor("No matching models");
   await app.press("model-picker-provider-filter");
   await app.press("model-provider-anthropic");
+  await app.clear("model-picker-search");
+  await app.waitFor("label:model-option-fleet:dev-c/opus");
+  expect(app.shows("label:model-option-fleet:dev-b/sonnet")).toBe(true);
+  await app.type("model-picker-search", "LINUX-BOX claude");
   await app.waitFor("label:model-option-fleet:dev-b/sonnet");
   expect(app.shows("label:model-option-fleet:dev-b/haiku")).toBe(true);
   expect(app.shows("id:model-device-dev-c")).toBe(false);
@@ -251,6 +275,8 @@ test("the split composer searches the catalog relative to its own device", async
   if (!app.shows("secondary-bot-capsule-trigger")) await app.press("secondary-composer-plus");
   await app.press("secondary-bot-capsule-trigger");
   await app.waitFor("model-option-big");
+  expect(app.shows("label:model-option-fleet:dev-a/cfg-primary")).toBe(false);
+  await app.press("id:model-device-toggle-dev-a");
   expect(app.shows("label:model-option-fleet:dev-a/cfg-primary")).toBe(true);
   expect(app.shows("label:model-option-fleet:dev-b/big")).toBe(false);
   expect(fleetModelsRequests(host)).toContainEqual({ deviceId: "dev-b" });
@@ -320,6 +346,7 @@ test("rows show the host's label and provider, and two models that read the same
   expect(app.shows("label:model-option-m3 >> text:Google Gemini")).toBe(true);
   // The config name the host replaced is not what the row leads with.
   expect(app.shows("label:model-option-m1 >> text:OpenAI")).toBe(false);
+  await app.press("id:model-device-toggle-dev-b");
   await app.press("label:model-option-fleet:dev-b/big");
   await app.waitUntil(() => host.fleetCalls.some(call => call.command === "update_session_model"));
   // The composer keeps only the model name even when the device name contains a line break.
@@ -431,6 +458,9 @@ test("mobile composer keeps model selector outside the + menu and opens inline c
   // Tapping the inline model selector opens the picker; tapping a model opens the inline config tray.
   await app.press("bot-capsule-trigger");
   await app.waitFor("label:model-option-cfg-fast");
+  expect(app.shows("label:model-option-fleet:dev-b/big")).toBe(false);
+  await app.press("id:model-device-toggle-dev-b");
+  await app.waitFor("label:model-option-fleet:dev-b/big");
   await app.press("label:model-option-cfg-fast");
   await app.waitFor("id:model-config-inline-panel");
   await app.waitFor("context-option-500000");
