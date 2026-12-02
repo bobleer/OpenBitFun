@@ -188,7 +188,6 @@ test("GenUI controls keep their card state and send to their session across a fl
 
   await app.hover("id:split-divider-proximity-left");
   await app.press("split-divider-swap");
-  await app.press("id:primary-session-pane >> label:explore-group-explore:tool:genui-1");
   await app.waitFor("Owner menu for 5 guests");
   await app.waitFor("Entry menu for 2 guests");
   await app.press("genui-button-Suggest a wine");

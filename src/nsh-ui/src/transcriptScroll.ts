@@ -56,6 +56,13 @@ export interface TranscriptScrollControllerOptions {
   cancelFrame?: (id: number) => void;
 }
 
+export interface TranscriptScrollSnapshot {
+  following: boolean;
+  offsetY: number;
+  scrolled: boolean;
+  farFromEnd: boolean;
+}
+
 export interface TranscriptScrollController {
   /** Whether the viewport is locked to follow new streaming output. */
   readonly following: Signal<boolean>;
@@ -69,6 +76,10 @@ export interface TranscriptScrollController {
   navigationSettlesAt(): number;
   /** The measured transcript fits in the viewport, so it cannot cross a paging threshold. */
   isUnderfilled(): boolean;
+  /** Captures follow mode and scroll offset so a pane transfer can restore it. */
+  snapshot(): TranscriptScrollSnapshot;
+  /** Restores follow mode and schedules offset restoration for the next attached `<List>`. */
+  restore(snapshot: TranscriptScrollSnapshot): void;
   /** Attaches or detaches the underlying `<List>` / `<Scroll>` ref. */
   attach(ref: ScrollContainerTarget | undefined): void;
   /** Resets geometry and re-engages follow (e.g. session switch). */
@@ -161,6 +172,8 @@ export function createTranscriptScrollController(
   let navSuppressUntil = 0;
 
   let followRafId: number | null = null;
+  let restoreRafId: number | null = null;
+  let pendingRestoreOffset: number | null = null;
 
   const setScrolledState = (next: boolean) => {
     if (next !== lastScrolledState) {
@@ -189,6 +202,13 @@ export function createTranscriptScrollController(
     if (followRafId !== null) {
       cancelFrame(followRafId);
       followRafId = null;
+    }
+  };
+
+  const cancelRestoreFrame = () => {
+    if (restoreRafId !== null) {
+      cancelFrame(restoreRafId);
+      restoreRafId = null;
     }
   };
 
@@ -225,6 +245,8 @@ export function createTranscriptScrollController(
 
   const reset = () => {
     cancelFollowFrame();
+    cancelRestoreFrame();
+    pendingRestoreOffset = null;
     hasObservedScroll = false;
     lastClampedY = 0;
     lastRawMax = 0;
@@ -243,6 +265,35 @@ export function createTranscriptScrollController(
     following.set(true);
   };
 
+  const snapshot = (): TranscriptScrollSnapshot => ({
+    following: following(),
+    offsetY: lastClampedY,
+    scrolled: lastScrolledState,
+    farFromEnd: lastFarState,
+  });
+
+  const restore = (state: TranscriptScrollSnapshot) => {
+    cancelFollowFrame();
+    cancelRestoreFrame();
+    hasObservedScroll = false;
+    lastClampedY = Math.max(0, Number.isFinite(state.offsetY) ? state.offsetY : 0);
+    lastRawMax = 0;
+    lastContentHeight = 0;
+    lastViewportHeight = 0;
+    pendingTailGrowth = 0;
+    highWaterY = lastClampedY;
+    userDragging = false;
+    inMomentum = false;
+    lastActivityAt = Number.NEGATIVE_INFINITY;
+    dragStartY = 0;
+    wheelDetachUntil = 0;
+    navSuppressUntil = state.following ? 0 : now() + 500;
+    pendingRestoreOffset = state.following ? null : lastClampedY;
+    setScrolledState(state.scrolled);
+    setFarState(state.farFromEnd);
+    following.set(state.following);
+  };
+
   const isUnderfilled = () => lastViewportHeight > 0 && lastRawMax <= HIGH_WATER_DETACH_EPSILON;
 
   const handleWheel = (event: WheelEvent, onUnderfilledUp?: () => void) => {
@@ -254,6 +305,8 @@ export function createTranscriptScrollController(
     if (Math.abs(dx) > Math.abs(dy) * 1.5 && Math.abs(dy) < 2) return;
 
     markScrollActivity();
+    cancelRestoreFrame();
+    pendingRestoreOffset = null;
 
     if (dy < -0.5) {
       // Only detach when the list actually has scrollable extent or scroll offset.
@@ -283,6 +336,8 @@ export function createTranscriptScrollController(
 
   const handleScrollDragStart = (event: { offset: Point }) => {
     markScrollActivity();
+    cancelRestoreFrame();
+    pendingRestoreOffset = null;
     userDragging = true;
     dragStartY = hasObservedScroll
       ? clamp(event.offset.y, 0, Math.max(lastRawMax, event.offset.y))
@@ -293,6 +348,8 @@ export function createTranscriptScrollController(
   const handleScrollDragEnd = (event: { offset: Point }) => {
     userDragging = false;
     markScrollActivity();
+    cancelRestoreFrame();
+    pendingRestoreOffset = null;
     const endY = hasObservedScroll
       ? clamp(event.offset.y, 0, Math.max(lastRawMax, event.offset.y))
       : Math.max(0, event.offset.y);
@@ -316,6 +373,8 @@ export function createTranscriptScrollController(
 
   const handleMomentumStart = () => {
     markScrollActivity();
+    cancelRestoreFrame();
+    pendingRestoreOffset = null;
     inMomentum = true;
     if (!following()) {
       cancelFollowFrame();
@@ -437,6 +496,8 @@ export function createTranscriptScrollController(
     wheelDetachUntil = 0;
     navSuppressUntil = 0;
     cancelFollowFrame();
+    cancelRestoreFrame();
+    pendingRestoreOffset = null;
     following.set(true);
     highWaterY = lastClampedY;
     if (!target) return;
@@ -450,6 +511,8 @@ export function createTranscriptScrollController(
 
   const detachForNavigation = (suppressMs = 500) => {
     cancelFollowFrame();
+    cancelRestoreFrame();
+    pendingRestoreOffset = null;
     if (following()) {
       following.set(false);
     }
@@ -458,6 +521,8 @@ export function createTranscriptScrollController(
 
   const dispose = () => {
     cancelFollowFrame();
+    cancelRestoreFrame();
+    pendingRestoreOffset = null;
     userDragging = false;
     inMomentum = false;
     lastActivityAt = Number.NEGATIVE_INFINITY;
@@ -471,8 +536,24 @@ export function createTranscriptScrollController(
     isScrolling: () => !isIdle(now()),
     navigationSettlesAt: () => navSuppressUntil,
     isUnderfilled,
+    snapshot,
+    restore,
     attach: ref => {
       target = ref;
+      if (!ref || pendingRestoreOffset === null) return;
+      const offset = pendingRestoreOffset;
+      pendingRestoreOffset = null;
+      cancelRestoreFrame();
+      ref.scrollToOffset?.({ offset, animated: false });
+      const syncHeadless = options.requestFrame === undefined && (isHeadlessMotionSync() || typeof requestAnimationFrame !== "function");
+      if (!syncHeadless) {
+        const id = requestFrame(() => {
+          restoreRafId = null;
+          if (target !== ref || following() || userDragging) return;
+          ref.scrollToOffset?.({ offset, animated: false });
+        });
+        if (id >= 0) restoreRafId = id;
+      }
     },
     reset,
     dispose,

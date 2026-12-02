@@ -1,11 +1,16 @@
-import { secondaryExternalHistory, externalSubmissionId } from "./externalSessionHistory";
+import {
+  externalSubmissionId,
+  promoteSecondaryExternalHistory,
+  secondaryExternalHistory,
+  swapExternalHistory,
+} from "./externalSessionHistory";
 import { transferComposerDraft } from "./composerDraftStore";
 // Independent state and operations for the secondary split session pane (Pane 1).
 //
 // Pane 1 releases its loaded transcript and streaming state on close or switch.
 // Drafts are shared with the primary composer and follow their session.
 
-import { batch, computed, signal } from "nsh";
+import { batch, computed, signal, untracked } from "nsh";
 import {
   type BlankSessionPreference,
   createSession,
@@ -56,6 +61,7 @@ import {
   notifySecondarySessionSwitch,
   notifySessionCreated,
   registerSecondaryPaneBridge,
+  replacePrimaryPaneFromTransfer,
   runningTurns,
   runStep,
   secondarySessionDevice,
@@ -68,7 +74,6 @@ import {
   INITIAL_FAST_TURN_COUNT,
   mergePrependedTurns,
   secondaryWorkspaceId,
-  selectSession,
   sessionKey,
   sessionLastActivityMs,
   sessionSummaryOnDevice,
@@ -76,8 +81,11 @@ import {
   shouldAutoBackfillTurns,
   splitPaneOpen,
   TAIL_REFRESH_MIN_LIMIT,
+  workspaceDirectoryUnavailable,
   workspaces,
+  type PaneTranscriptSnapshot,
   type PendingTurnState,
+  type SplitPaneTransferEvent,
 } from "./state";
 import { clearQuestionsForSession, loadQuestionMailbox } from "./userQuestionStore";
 
@@ -445,14 +453,54 @@ export function openSplitPane(target?: {
 /**
  * Closes either Pane 0 or Pane 1 and immediately releases secondary state from
  * memory. Closing Pane 0 while Pane 1 holds a session promotes Pane 1 into the
- * primary pane so the user never loses their active conversation.
+ * primary pane in place so the user keeps their loaded conversation without reloading.
  */
 export function closeSplitPane(paneToClose: 0 | 1 = 1): void {
   if (!splitPaneOpen()) return;
-  const secId = secondarySessionId();
-  const secDev = secondarySessionDevice();
-  const secWs = secondaryWorkspaceId();
-  const secKey = secondarySessionKey();
+  const secId = untracked(secondarySessionId);
+  const secDev = untracked(secondarySessionDevice);
+  const secWs =
+    untracked(secondaryWorkspaceId) ||
+    (secId && fleetActive() ? fleetSessionRow(secDev, secId)?.workspaceId : undefined) ||
+    untracked(activeWorkspaceId) ||
+    null;
+  const secKey = untracked(secondarySessionKey);
+
+  if (paneToClose === 0 && secId && !(secWs && workspaceDirectoryUnavailable(secWs, secDev))) {
+    const incomingForPrimary: PaneTranscriptSnapshot = {
+      sessionId: secId,
+      deviceId: secDev,
+      workspaceId: secWs,
+      turns: untracked(secondaryTurns),
+      turnsLoading: untracked(secondaryTurnsLoading),
+      cursor: secondaryTranscriptCursor,
+      hasEarlier: untracked(secondaryTranscriptHasEarlier),
+      transcriptNotice: untracked(secondaryTranscriptNotice),
+      turnError: untracked(secondaryTurnError),
+      sendNotice: untracked(secondarySendNotice),
+      pendingTurn: untracked(secondaryPendingTurnState),
+    };
+    const transfer: SplitPaneTransferEvent = {
+      kind: "promote",
+      previousPrimaryId: untracked(activeSessionId),
+      previousPrimaryKey: untracked(activeSessionKey),
+      previousSecondaryId: secId,
+      previousSecondaryKey: secKey,
+    };
+    replacePrimaryPaneFromTransfer(incomingForPrimary, transfer, {
+      stashLeavingPrimaryTail: true,
+      applySecondary: () => {
+        promoteSecondaryExternalHistory();
+        splitPaneOpen.set(false);
+        focusedPane.set(0);
+        secondarySessionId.set(null);
+        secondarySessionDevice.set("");
+        secondaryWorkspaceId.set(null);
+        resetSecondaryRuntimeState();
+      },
+    });
+    return;
+  }
 
   batch(() => {
     notifySecondarySessionSwitch("close", secId, secKey);
@@ -462,29 +510,78 @@ export function closeSplitPane(paneToClose: 0 | 1 = 1): void {
     secondarySessionDevice.set("");
     secondaryWorkspaceId.set(null);
     resetSecondaryRuntimeState();
-    if (paneToClose === 0 && secId) selectSession(secId, secDev, secWs || undefined);
   });
 }
 
-/** Swaps the sessions displayed in Pane 0 and Pane 1. */
+/** Swaps the sessions displayed in Pane 0 and Pane 1 in place without reloading. */
 export function swapSplitPanes(): void {
   if (!splitPaneOpen()) return;
-  const pId = activeSessionId();
-  const pDev = activeSessionDevice();
-  const pWs = activeWorkspaceId();
-  const sId = secondarySessionId();
-  const sDev = secondarySessionDevice();
-  const sWs = secondaryWorkspaceId();
+  const pId = untracked(activeSessionId);
+  const pKey = untracked(activeSessionKey);
+  const sId = untracked(secondarySessionId);
+  const sDev = untracked(secondarySessionDevice);
+  const sKey = untracked(secondarySessionKey);
+  const sWs =
+    untracked(secondaryWorkspaceId) ||
+    (sId && fleetActive() ? fleetSessionRow(sDev, sId)?.workspaceId : undefined) ||
+    untracked(activeWorkspaceId) ||
+    null;
   if (!pId || !sId) return;
+  if (sWs && workspaceDirectoryUnavailable(sWs, sDev)) return;
 
-  // Clear Pane 1 first so `selectSession` + `selectSecondarySession` never collide on duplicate checks.
-  batch(() => {
-    notifySecondarySessionSwitch("leave", sId, secondarySessionKey());
-    secondarySessionId.set(null);
-    resetSecondaryRuntimeState();
-    selectSession(sId, sDev, sWs || undefined);
-    selectSecondarySession(pId, pDev, pWs);
+  const incomingForPrimary: PaneTranscriptSnapshot = {
+    sessionId: sId,
+    deviceId: sDev,
+    workspaceId: sWs,
+    turns: untracked(secondaryTurns),
+    turnsLoading: untracked(secondaryTurnsLoading),
+    cursor: secondaryTranscriptCursor,
+    hasEarlier: untracked(secondaryTranscriptHasEarlier),
+    transcriptNotice: untracked(secondaryTranscriptNotice),
+    turnError: untracked(secondaryTurnError),
+    sendNotice: untracked(secondarySendNotice),
+    pendingTurn: untracked(secondaryPendingTurnState),
+  };
+
+  cancelPendingSecondaryBackfill();
+  secondaryTurnsLoadSeq += 1;
+  secondaryEarlierLoadSeq += 1;
+  secondaryEarlierInFlight = false;
+
+  const transfer: SplitPaneTransferEvent = {
+    kind: "swap",
+    previousPrimaryId: pId,
+    previousPrimaryKey: pKey,
+    previousSecondaryId: sId,
+    previousSecondaryKey: sKey,
+  };
+
+  const { previousPrimary } = replacePrimaryPaneFromTransfer(incomingForPrimary, transfer, {
+    applySecondary: prev => {
+      swapExternalHistory();
+      secondarySessionDevice.set(prev.deviceId);
+      secondaryWorkspaceId.set(prev.workspaceId);
+      secondarySessionId.set(prev.sessionId);
+      secondaryTranscriptCursor = prev.cursor;
+      secondaryTranscriptHasEarlier.set(prev.hasEarlier);
+      secondaryTurns.set(prev.turns);
+      secondaryTurnsLoading.set(prev.turnsLoading);
+      secondaryTranscriptNotice.set(prev.transcriptNotice);
+      secondaryTurnError.set(prev.turnError);
+      secondarySendNotice.set(prev.sendNotice);
+      secondaryPendingTurnState.set(prev.pendingTurn);
+      focusedPane.set(untracked(focusedPane) === 0 ? 1 : 0);
+    },
   });
+
+  if (previousPrimary.sessionId) {
+    const newSecKey = `${previousPrimary.deviceId}/${previousPrimary.sessionId}`;
+    if (previousPrimary.turnsLoading) {
+      void loadSecondaryTurns(previousPrimary.sessionId, { silent: true, refreshExternalHistory: true });
+    } else if (previousPrimary.hasEarlier && shouldAutoBackfillTurns(previousPrimary.turns)) {
+      scheduleSecondaryBackfill(previousPrimary.sessionId, newSecKey, secondaryTurnsLoadSeq);
+    }
+  }
 }
 
 /** Clears Pane 1's session (falling back to the split picker) if it was deleted/archived. */

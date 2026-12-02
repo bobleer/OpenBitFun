@@ -281,3 +281,58 @@ test("detachForNavigation suppresses bottom re-lock until expired and jumpToEnd 
   expect(h.ctrl.following()).toBe(true);
   expect(h.calls.some(call => call.kind === "end")).toBe(true);
 });
+
+test("snapshot and restore preserve detached scroll offset and follow state across pane transfers", () => {
+  const source = createHarness(200);
+  source.ctrl.handleScroll(scrollEvent(1400, 2000, 600));
+  source.ctrl.handleWheel(wheelEvent(-120));
+  source.ctrl.handleScroll(scrollEvent(320, 2000, 600));
+  expect(source.ctrl.following()).toBe(false);
+  expect(source.ctrl.scrolled()).toBe(true);
+  expect(source.ctrl.farFromEnd()).toBe(true);
+
+  const snap = source.ctrl.snapshot();
+  expect(snap).toEqual({ following: false, offsetY: 320, scrolled: true, farFromEnd: true });
+
+  const dest = createHarness(200);
+  dest.calls.length = 0;
+  dest.ctrl.restore(snap);
+  expect(dest.ctrl.following()).toBe(false);
+  expect(dest.ctrl.scrolled()).toBe(true);
+  expect(dest.ctrl.farFromEnd()).toBe(true);
+
+  // Unmount of the old list (`attach(undefined)`) must not consume the pending restore.
+  dest.ctrl.attach(undefined);
+  const restoredCalls: Array<{ offset: number; animated?: boolean }> = [];
+  dest.ctrl.attach({
+    scrollToEnd() {},
+    scrollToOffset(opts) {
+      restoredCalls.push(opts);
+    },
+  });
+  expect(restoredCalls).toEqual([{ offset: 320, animated: false }]);
+  // One post-layout confirmation frame re-applies the offset once items measure.
+  dest.flushFrame();
+  expect(restoredCalls).toEqual([
+    { offset: 320, animated: false },
+    { offset: 320, animated: false },
+  ]);
+
+  // Initial layout scroll near bottom during grace must not falsely re-lock follow.
+  dest.ctrl.handleScroll(scrollEvent(1396, 2000, 600));
+  expect(dest.ctrl.following()).toBe(false);
+
+  // Restoring a bottom-following snapshot stays following and does not force scrollToOffset.
+  const followingDest = createHarness(200);
+  followingDest.ctrl.restore({ following: true, offsetY: 1400, scrolled: true, farFromEnd: false });
+  const followOffsetCalls: number[] = [];
+  followingDest.ctrl.attach({
+    scrollToEnd() {},
+    scrollToOffset(opts) {
+      followOffsetCalls.push(opts.offset);
+    },
+  });
+  followingDest.flushFrame();
+  expect(followingDest.ctrl.following()).toBe(true);
+  expect(followOffsetCalls).toEqual([]);
+});

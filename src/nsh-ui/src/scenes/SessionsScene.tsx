@@ -110,7 +110,12 @@ import {
 import { transcriptPlanArtifact } from "../planToolArtifact";
 import { TurnJumpRail, type TurnJumpPreviewData } from "../ui/TurnJumpRail";
 import { PlanArtifactCard, type PlanArtifactOwner } from "../ui/PlanArtifactCard";
-import { CONVERSATION_WHEEL_LINE_HEIGHT, createTranscriptScrollController, type TranscriptScrollController } from "../transcriptScroll";
+import {
+  CONVERSATION_WHEEL_LINE_HEIGHT,
+  createTranscriptScrollController,
+  type TranscriptScrollController,
+  type TranscriptScrollSnapshot,
+} from "../transcriptScroll";
 import {
   findTranscriptMatches,
   formatSearchKey,
@@ -360,6 +365,7 @@ import {
   isSessionArchived,
   loadEarlierTurns,
   loadTurns,
+  onSplitPaneTransfer,
   openInAuxPane,
   pendingTurnState,
   registerTranscriptAutoBackfillGuard,
@@ -651,6 +657,15 @@ const primaryScroll = createTranscriptScrollController({
 const followLatest = primaryScroll.following;
 const transcriptScrolled = primaryScroll.scrolled;
 let transcriptListRef: ListRef | undefined;
+
+interface SecondaryPaneUiBridge {
+  snapshotScroll: () => TranscriptScrollSnapshot;
+  restoreScroll: (snapshot: TranscriptScrollSnapshot) => void;
+  getActiveRailKey: () => string;
+  setActiveRailKey: (key: string) => void;
+  prepareTransferTarget: (nextSessionKey: string | null) => void;
+}
+let secondaryPaneUiBridge: SecondaryPaneUiBridge | null = null;
 const sessionsPaneWidth = signal(0);
 const sessionOverlayWidth = signal(0);
 const sessionsInteractiveWidth = computed(() => Math.max(0, sessionsPaneWidth() - sessionOverlayWidth()));
@@ -4804,6 +4819,7 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
         const shouldAnimate = listMountCount > 0 && !isHeadlessMotionSync();
         listMountCount += 1;
         const swapMotion = shouldAnimate ? subtleCrossfadeMotion() : null;
+        const startAtEnd = untracked(props.scrollController.following);
         return (
           <View style={[{ flex: 1, minHeight: 0 }, swapMotion?.style]}>
             <List<TranscriptBlockRow>
@@ -4819,7 +4835,7 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
               each={props.blocks().rows}
               keyExtractor={row => row.key}
               estimatedItemSize={TRANSCRIPT_ESTIMATED_ITEM_SIZE}
-              initialScrollAtEnd={true}
+              initialScrollAtEnd={startAtEnd}
               maintainVisibleContentPosition={{}}
               loadMoreAtStartThreshold={0.5}
               onLoadMoreAtStart={requestEarlierTurns}
@@ -4899,17 +4915,73 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
   );
 }
 
+function remapPaneUiStateForTransfer(kind: "swap" | "promote"): void {
+  if (kind === "swap") {
+    expandedUserMessages.update(keys =>
+      keys.map(key => (key.startsWith("btw-") ? key : key.startsWith("sec-") ? key.slice(4) : `sec-${key}`)),
+    );
+    thinkingOverrides.update(current => {
+      const next: Record<string, boolean> = {};
+      for (const [key, value] of Object.entries(current)) {
+        if (key.startsWith("sec-live-thinking")) next[key.slice(4)] = value;
+        else if (key.startsWith("live-thinking")) next[`sec-${key}`] = value;
+        else next[key] = value;
+      }
+      return next;
+    });
+    return;
+  }
+  expandedUserMessages.update(keys =>
+    keys.flatMap(key => (key.startsWith("btw-") ? [key] : key.startsWith("sec-") ? [key.slice(4)] : [])),
+  );
+  thinkingOverrides.update(current => {
+    const next: Record<string, boolean> = {};
+    for (const [key, value] of Object.entries(current)) {
+      if (key.startsWith("sec-live-thinking")) next[key.slice(4)] = value;
+      else if (!key.startsWith("live-thinking")) next[key] = value;
+    }
+    return next;
+  });
+}
+
 function Transcript() {
   resetTranscriptScrollTracking();
   registerTranscriptAutoBackfillGuard(() => followLatest());
   registerTranscriptBeforePrependListener(null);
+  let lastSessionKey = activeSessionKey();
+  let skipNextPrimarySessionReset: string | null = null;
+  let lastLiveTurnId = liveTurn()?.turnId ?? "";
+  let lastFollowStructureKey = "";
+  const stopSplitTransfer = onSplitPaneTransfer(event => {
+    skipNextPrimarySessionReset = event.previousSecondaryKey;
+    messageActionTarget.set(null);
+    turnChangesReview.set(null);
+    hoveredPrimaryTurnKey.set("");
+    hoveredSecondaryTurnKey.set("");
+    untracked(() => remapPaneUiStateForTransfer(event.kind));
+    if (secondaryPaneUiBridge) {
+      const pScroll = primaryScroll.snapshot();
+      const sScroll = secondaryPaneUiBridge.snapshotScroll();
+      const pRail = untracked(activeRailTurnKey);
+      const sRail = secondaryPaneUiBridge.getActiveRailKey();
+      primaryScroll.restore(sScroll);
+      activeRailTurnKey.set(sRail);
+      if (event.kind === "swap") {
+        secondaryPaneUiBridge.restoreScroll(pScroll);
+        secondaryPaneUiBridge.setActiveRailKey(pRail);
+        secondaryPaneUiBridge.prepareTransferTarget(event.previousPrimaryKey);
+      }
+    } else {
+      resetTranscriptScrollTracking();
+    }
+  });
   cleanup(() => {
+    stopSplitTransfer();
     registerTranscriptAutoBackfillGuard(null);
     registerTranscriptBeforePrependListener(null);
     primaryScroll.dispose();
     transcriptListRef = undefined;
   });
-  let lastSessionKey = activeSessionKey();
   const promptTriggerKey = () => {
     const prompt = primaryLiveUserPrompt();
     const steeredLen = liveTurn()?.steeredMessages?.length ?? 0;
@@ -4934,18 +5006,26 @@ function Transcript() {
     const id = activeSessionKey();
     if (id !== lastSessionKey) {
       lastSessionKey = id;
-      resetTranscriptScrollTracking();
-      messageActionTarget.set(null);
-      turnChangesReview.set(null);
-      // The previous transcript's rows are disposed with their keys; drop the
-      // per-row state they left behind so a long day of sessions does not grow it.
-      untracked(() => {
-        resetExpandedCards();
-        fullReplySignals.clear();
-        liveStreamedTurnIds.clear();
-        thinkingOverrides.set({});
-        expandedUserMessages.set([]);
-      });
+      if (id && id === skipNextPrimarySessionReset) {
+        skipNextPrimarySessionReset = null;
+        lastPromptKey = untracked(promptTriggerKey);
+        lastLiveTurnId = untracked(liveTurn)?.turnId ?? "";
+        lastFollowStructureKey = "";
+      } else {
+        skipNextPrimarySessionReset = null;
+        resetTranscriptScrollTracking();
+        messageActionTarget.set(null);
+        turnChangesReview.set(null);
+        // The previous transcript's rows are disposed with their keys; drop the
+        // per-row state they left behind so a long day of sessions does not grow it.
+        untracked(() => {
+          resetExpandedCards();
+          fullReplySignals.clear();
+          liveStreamedTurnIds.clear();
+          thinkingOverrides.set({});
+          expandedUserMessages.set([]);
+        });
+      }
     }
     if (isTranscriptEmpty()) {
       transcriptScrolled.set(false);
@@ -4964,8 +5044,6 @@ function Transcript() {
     }
   });
 
-  let lastLiveTurnId = liveTurn()?.turnId ?? "";
-  let lastFollowStructureKey = "";
   // Structural transcript changes (new turn, added non-folded block row, steer,
   // settle): coalesce bottom-following into one frame when following is locked.
   // Expanding/collapsing folded process groups only adds/removes `groupStep` rows
@@ -10722,7 +10800,8 @@ const secondaryColumnPadX = computed(() => paneColumnPadX(secondaryRailTurnRows(
 
 function SecondaryTranscript() {
   let listRef: ListRef | undefined;
-  let lastSession = secondarySessionId();
+  let lastSessionKey = secondarySessionKey();
+  let skipNextSecondarySessionReset: string | null = null;
   const loadingEarlierSec = signal(false);
   const secActiveRailKey = signal("");
   let secFirstViewableIndex = -1;
@@ -10778,9 +10857,20 @@ function SecondaryTranscript() {
     });
   };
 
+  const uiBridge: SecondaryPaneUiBridge = {
+    snapshotScroll: () => secScroll.snapshot(),
+    restoreScroll: snapshot => secScroll.restore(snapshot),
+    getActiveRailKey: () => untracked(secActiveRailKey),
+    setActiveRailKey: key => secActiveRailKey.set(key),
+    prepareTransferTarget: nextKey => {
+      skipNextSecondarySessionReset = nextKey;
+    },
+  };
+  secondaryPaneUiBridge = uiBridge;
   registerSecondaryAutoBackfillGuard(() => secScroll.following());
   registerSecondaryBeforePrependListener(null);
   cleanup(() => {
+    if (secondaryPaneUiBridge === uiBridge) secondaryPaneUiBridge = null;
     registerSecondaryAutoBackfillGuard(null);
     registerSecondaryBeforePrependListener(null);
     secScroll.dispose();
@@ -10818,6 +10908,25 @@ function SecondaryTranscript() {
     return `${prompt.createdAt ?? ""}|${prompt.text}|${prompt.images.length}|${prompt.referenceDraft?.references.length ?? 0}|${steeredLen}`;
   };
   let lastSecPromptKey = secPromptTriggerKey();
+  let lastSecFollowStructureKey = "";
+
+  effect(() => {
+    const key = secondarySessionKey();
+    if (key !== lastSessionKey) {
+      lastSessionKey = key;
+      lastSecFollowStructureKey = "";
+      hoveredSecondaryTurnKey.set("");
+      if (key && key === skipNextSecondarySessionReset) {
+        skipNextSecondarySessionReset = null;
+        lastSecPromptKey = untracked(secPromptTriggerKey);
+      } else {
+        skipNextSecondarySessionReset = null;
+        secActiveRailKey.set("");
+        secScroll.reset();
+      }
+    }
+  });
+
   effect(() => {
     const key = secPromptTriggerKey();
     if (key && key !== lastSecPromptKey) {
@@ -10828,17 +10937,9 @@ function SecondaryTranscript() {
     }
   });
 
-  let lastSecFollowStructureKey = "";
   effect(() => {
     const id = secondarySessionId();
     const dev = secondarySessionDevice();
-    if (id !== lastSession) {
-      lastSession = id;
-      lastSecFollowStructureKey = "";
-      hoveredSecondaryTurnKey.set("");
-      secActiveRailKey.set("");
-      secScroll.reset();
-    }
     const blocks = secondaryTranscriptBlocks();
     const live = secondaryLiveTurn();
     const currentLiveId =
