@@ -3742,9 +3742,11 @@ function turnTokenLabel(turn: unknown): string {
   const record = usage as Record<string, unknown>;
   const input = record.inputTokens ?? record.input_tokens;
   const output = record.outputTokens ?? record.output_tokens;
+  const cached = record.cachedTokens ?? record.cached_tokens;
   const parts: string[] = [];
   if (typeof input === "number") parts.push(tr("chat.tokensIn", { count: formatTokens(input) }));
   if (typeof output === "number") parts.push(tr("chat.tokensOut", { count: formatTokens(output) }));
+  if (typeof cached === "number") parts.push(tr("chat.tokensCached", { count: formatTokens(cached) }));
   return parts.join(" · ");
 }
 
@@ -6133,7 +6135,7 @@ const contextTargetSessionId = signal<string | null>(null);
 const contextTargetDeviceId = signal<string>("");
 
 function contextUsageFor(sessionId: string | null, deviceId?: string) {
-  const usage = sessionId ? contextUsage()[sessionId] : undefined;
+  const usage = sessionId ? contextUsage()[sessionKey(sessionId, deviceId)] : undefined;
   if (!usage) return null;
   const explicitOverride = explicitContextLengthForSession(sessionId, deviceId);
   const fallbackMax =
@@ -6152,7 +6154,7 @@ const popoverContextUsage = computed(() => {
   return activeContextUsage();
 });
 
-/** How full the context window is, as a ring with the numbers behind it on press. */
+/** How full the context window is, with details on hover, focus or press. */
 function ContextUsageRing(props: {
   sessionId?: () => string | null;
   deviceId?: () => string;
@@ -6178,7 +6180,11 @@ function ContextUsageRing(props: {
           <View
             role="button"
             accessibilityLabel={props.accessibilityLabel ?? "context-usage"}
-            tooltip={<TooltipBubble text={tr("chat.context.tooltip")} />}
+            tooltip={contextPopoverOpen() ? undefined : (
+              <TooltipBubble align="end">
+                <ContextUsageDetails usage={usage()} />
+              </TooltipBubble>
+            )}
             onPress={() => {
               props.onFocusPane?.();
               contextTargetSessionId.set(props.sessionId ? props.sessionId() : activeSessionId());
@@ -6240,12 +6246,19 @@ function ContextUsageSurface(props: { usage: NonNullable<ReturnType<typeof popov
         overlayPopoverStyle(240),
         {
           padding: space.md,
-          gap: space.chip,
           transformOrigin: popoverOrigin(props.placement, props.align),
         },
         motion.style,
       ]}
     >
+      <ContextUsageDetails usage={props.usage} />
+    </View>
+  );
+}
+
+function ContextUsageDetails(props: { usage: NonNullable<ReturnType<typeof popoverContextUsage>> }) {
+  return (
+    <View style={{ gap: space.chip }}>
       <Text style={{ color: palette().text, fontSize: textSize(13), lineHeight: textLineHeight(13, 1.35), fontWeight: "600" }}>
         {tr("chat.context.title")}
       </Text>
@@ -6258,16 +6271,6 @@ function ContextUsageSurface(props: { usage: NonNullable<ReturnType<typeof popov
             })
           : tr("chat.context.used", { used: formatTokens(props.usage.used) })}
       </Text>
-      <If when={props.usage.output !== undefined}>
-        <Text style={{ color: palette().textMuted, fontSize: textSize(12), lineHeight: textLineHeight(12, 1.45), fontVariant: ["tabular-nums"] }}>
-          {tr("chat.context.lastOutput", { count: formatTokens(props.usage.output ?? 0) })}
-        </Text>
-      </If>
-      <If when={props.usage.cached !== undefined}>
-        <Text style={{ color: palette().textMuted, fontSize: textSize(12), lineHeight: textLineHeight(12, 1.45), fontVariant: ["tabular-nums"] }}>
-          {tr("chat.context.cached", { count: formatTokens(props.usage.cached ?? 0) })}
-        </Text>
-      </If>
     </View>
   );
 }

@@ -661,12 +661,12 @@ pub(crate) async fn get_session_transcript_view(
         }
     }
     if !is_before_page {
-        view.external_history = metadata.as_ref().and_then(|metadata| {
-            openbitfun_core::ExternalTranscriptHistory::from_metadata(
+        if let Some(metadata) = metadata.as_ref() {
+            view.attach_session_metadata(
                 metadata,
                 page.turns.last().map(|turn| turn.turn_id.as_str()),
-            )
-        });
+            );
+        }
     }
     if !is_before_page && openbitfun_core::is_prompt_suggestion_enabled().await {
         view.prompt_suggestion =

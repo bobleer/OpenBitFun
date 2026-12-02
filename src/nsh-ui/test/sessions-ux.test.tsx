@@ -969,6 +969,64 @@ test("editing a user message rolls back to that turn and reruns it", async () =>
   });
 });
 
+test("turn footers show reported cache tokens, including zero, and omit unavailable counts", async () => {
+  const backend = createBackend();
+  withCustomTurns(backend, {
+    "session-1": [1200, 0, undefined].map((cachedTokens, index) => ({
+      turnId: `turn-cache-${index}`,
+      status: "completed",
+      userMessage: { content: `Question ${index}` },
+      modelRounds: [{ assistantMessage: { content: `Answer ${index}` } }],
+      tokenUsage: { inputTokens: 9800, outputTokens: 73, totalTokens: 9873, cachedTokens },
+    })),
+  });
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.waitFor("label:turn-footer-turn-cache-0 >> text:9.8K in · 73 out · 1.2K cached");
+  await app.waitFor("label:turn-footer-turn-cache-1 >> text:9.8K in · 73 out · 0 cached");
+  await app.waitFor("label:turn-footer-turn-cache-2 >> text:9.8K in · 73 out");
+});
+
+test("the context ring restores the owner's reading and shows its details on hover", async () => {
+  const backend = createBackend();
+  const invoke = backend.handlers["openbitfun.invoke"];
+  backend.handlers["openbitfun.invoke"] = (data: unknown) => {
+    const response = invoke(data) as { ok: boolean; value?: Record<string, unknown> };
+    const { action } = data as { action?: string };
+    if (action === "get_session_transcript_view" && response.ok) {
+      return { ...response, value: { ...response.value, contextUsage: { used: 32000, max: null } } };
+    }
+    if (action === "get_session_model_target" && response.ok) {
+      return { ...response, value: { ...response.value, contextWindowOverride: 128000 } };
+    }
+    return response;
+  };
+  const host = fleetObpHost(backend, {
+    fleet: { protocol: 1, cursorState: {}, deviceId: "entry" },
+    navigator: { revision: 1, full: true, removedDeviceIds: [], devices: [
+      fleetDeviceRow("peer", "CLI host", [{
+        workspaceId: "workspace-1", name: "openbitfun", rootPath: "/repo",
+        sessions: [fleetSessionRow("peer", "workspace-1", "session-1", "NSH skeleton")],
+      }], { hostKind: "cli" }),
+    ] },
+  });
+  const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, host: { handlers: host.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.waitFor("context-usage");
+  // Another device may publish a reading for the same session id.
+  await app.host.send("openbitfun.obpFrames", [JSON.stringify({
+    jsonrpc: "2.0", method: "event",
+    params: { seq: 1, origin: "entry", event: "agentic://token-usage-updated",
+      payload: { sessionId: "session-1", inputTokens: 42 } },
+  })]);
+  await app.hover("context-usage");
+  await app.waitFor("32.0K of 128K tokens (25%)");
+  expect(app.shows("Last reply: 300 tokens")).toBe(false);
+  expect(app.shows("Cached: 1.2K tokens")).toBe(false);
+  await app.hover("composer");
+  await app.waitFor("32.0K of 128K tokens (25%)", { state: "gone" });
+});
+
 test("the context ring reports the window the host measured", async () => {
   const backend = createBackend();
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });

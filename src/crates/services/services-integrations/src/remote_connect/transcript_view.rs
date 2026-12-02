@@ -366,6 +366,34 @@ fn summarize_tool(tool: &mut TranscriptToolView) {
 }
 
 impl SessionTranscriptView {
+    pub fn attach_session_metadata(
+        &mut self,
+        metadata: &openbitfun_services_core::session::SessionMetadata,
+        viewed_turn_id: Option<&str>,
+    ) {
+        self.external_history = ExternalTranscriptHistory::from_metadata(metadata, viewed_turn_id);
+        self.context_usage = if metadata.agent_type.starts_with("acp:") {
+            metadata
+                .custom_metadata
+                .as_ref()
+                .and_then(|custom| custom.pointer("/acpSessionOptions/contextUsage"))
+                .and_then(|usage| {
+                    Some(TranscriptContextUsage {
+                        used: usage.get("used")?.as_u64()?,
+                        max: usage.get("size")?.as_u64().filter(|size| *size > 0),
+                    })
+                })
+        } else {
+            metadata
+                .current_context_usage
+                .as_ref()
+                .map(|usage| TranscriptContextUsage {
+                    used: usage.input_tokens,
+                    max: None,
+                })
+        };
+    }
+
     /// Answers `toolDetail: "summary"`: settled turns keep what a collapsed row
     /// shows of each tool result, so opening a long session does not ship (and
     /// the client does not parse and hold) megabytes nobody opened. A client
@@ -682,6 +710,13 @@ pub struct TranscriptPromptSuggestion {
     pub suggestion: String,
 }
 
+/// The session owner's last context reading, independent of the visible turn page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TranscriptContextUsage {
+    pub used: u64,
+    pub max: Option<u64>,
+}
+
 /// The answer to `get_session_transcript_view`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -706,6 +741,8 @@ pub struct SessionTranscriptView {
     /// completed turn. Additive: older clients ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt_suggestion: Option<TranscriptPromptSuggestion>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_usage: Option<TranscriptContextUsage>,
 }
 
 /// Host projection of source provenance and the exact viewed fork boundary.
@@ -1224,6 +1261,7 @@ pub fn session_transcript_view(
                 cursor: next_cursor,
                 has_earlier,
                 prompt_suggestion: None,
+                context_usage: None,
             }
         }
         None => SessionTranscriptView {
@@ -1235,6 +1273,7 @@ pub fn session_transcript_view(
             turns,
             has_earlier,
             prompt_suggestion: None,
+            context_usage: None,
         },
     }
 }
@@ -1257,6 +1296,7 @@ pub fn session_transcript_view_before(
         cursor: None,
         has_earlier,
         prompt_suggestion: None,
+        context_usage: None,
     }
 }
 
@@ -1267,6 +1307,47 @@ mod tests {
         RemoteChatHistoryRound, RemoteChatHistoryTextItem, RemoteChatHistoryThinkingItem,
         RemoteChatHistoryToolCall, RemoteChatHistoryToolItem,
     };
+
+    #[test]
+    fn reads_context_from_native_and_acp_session_metadata_without_turns() {
+        use openbitfun_services_core::session::SessionMetadata;
+        let mut metadata = SessionMetadata::new(
+            "s".into(),
+            "test".into(),
+            "Standard".into(),
+            "primary".into(),
+        );
+        let mut view = session_transcript_view("s", vec![], None, false);
+        let legacy_view = serde_json::to_value(&view).unwrap();
+        assert!(legacy_view.get("contextUsage").is_none());
+        assert_eq!(
+            serde_json::from_value::<SessionTranscriptView>(legacy_view).unwrap(),
+            view
+        );
+
+        metadata.current_context_usage = Some(
+            serde_json::from_value(serde_json::json!({
+                "turnId": "turn-1", "inputTokens": 1200, "outputTokens": 300, "totalTokens": 1500,
+                "source": "model_request", "timestamp": 42,
+            }))
+            .unwrap(),
+        );
+        view.attach_session_metadata(&metadata, None);
+        assert_eq!(
+            serde_json::to_value(&view).unwrap()["contextUsage"],
+            serde_json::json!({ "used": 1200, "max": null })
+        );
+
+        metadata.agent_type = "acp:agent".into();
+        metadata.custom_metadata = Some(serde_json::json!({
+            "acpSessionOptions": { "contextUsage": { "used": 0, "size": 4096 } }
+        }));
+        view.attach_session_metadata(&metadata, None);
+        assert_eq!(
+            serde_json::to_value(&view).unwrap()["contextUsage"],
+            serde_json::json!({ "used": 0, "max": 4096 })
+        );
+    }
 
     fn history_turn(index: usize, in_progress: bool) -> RemoteChatHistoryTurn {
         RemoteChatHistoryTurn {
@@ -1785,6 +1866,7 @@ mod tests {
             cursor: None,
             has_earlier: false,
             prompt_suggestion: None,
+            context_usage: None,
         };
         let untouched = view.turns[1].clone();
         view.summarize_tool_results();

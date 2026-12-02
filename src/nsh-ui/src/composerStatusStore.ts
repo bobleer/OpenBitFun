@@ -16,10 +16,11 @@
 // session without either reading shows no ring.
 
 import { signal } from "nsh";
+import type { TranscriptContextUsage } from "./api";
 import { invokeCommand, listenEvent } from "./bridge";
 import { tr } from "./i18n";
 import { ensurePermissions, permissionMode, type PermissionMode } from "./permissionPolicyStore";
-import { activeSessionId, activeWorkspaceId, activeWorkspaceRoot, runningTurnId } from "./state";
+import { activeSessionId, activeWorkspaceId, activeWorkspaceRoot, runningTurnId, sessionKey } from "./state";
 
 export interface SessionPermissionState {
   /** The session's own choice; `null` follows the default. */
@@ -132,16 +133,8 @@ export async function chooseSessionPermissionMode(
   }
 }
 
-export interface ContextUsage {
-  used: number;
-  max: number | null;
-  output?: number;
-  cached?: number;
-  model?: string;
-}
-
-/** Session id → the last context reading the host sent for it. */
-export const contextUsage = signal<Record<string, ContextUsage>>({});
+/** Device/session key → the last context reading its owner sent. */
+export const contextUsage = signal<Record<string, TranscriptContextUsage>>({});
 
 function num(record: Record<string, unknown>, ...keys: string[]): number | undefined {
   for (const key of keys) {
@@ -156,7 +149,7 @@ let subscribed = false;
 export function subscribeContextUsage(): void {
   if (subscribed) return;
   subscribed = true;
-  listenEvent<Record<string, unknown>>("agentic://token-usage-updated", payload => {
+  listenEvent<Record<string, unknown>>("agentic://token-usage-updated", (payload, meta) => {
     if (!payload) return;
     const sessionId = String(payload.sessionId ?? payload.session_id ?? "");
     if (!sessionId) return;
@@ -164,37 +157,28 @@ export function subscribeContextUsage(): void {
     const used = num(payload, "inputTokens", "input_tokens");
     if (used === undefined) return;
     const max = num(payload, "maxContextTokens", "max_context_tokens") ?? null;
-    const model = payload.effectiveModelName ?? payload.effective_model_name;
     contextUsage.update(current => ({
       ...current,
-      [sessionId]: {
-        used,
-        max,
-        ...(num(payload, "outputTokens", "output_tokens") !== undefined
-          ? { output: num(payload, "outputTokens", "output_tokens") }
-          : {}),
-        ...(num(payload, "cachedTokens", "cached_tokens") !== undefined
-          ? { cached: num(payload, "cachedTokens", "cached_tokens") }
-          : {}),
-        ...(typeof model === "string" && model ? { model } : {}),
-      },
+      [sessionKey(sessionId, meta.origin)]: { used, max },
     }));
   });
-  listenEvent<Record<string, unknown>>("agentic://acp-context-usage-updated", payload => {
+  listenEvent<Record<string, unknown>>("agentic://acp-context-usage-updated", (payload, meta) => {
     if (!payload) return;
     const sessionId = String(payload.sessionId ?? payload.session_id ?? "");
     const used = num(payload, "used");
     if (!sessionId || used === undefined) return;
     const size = num(payload, "size");
-    contextUsage.update(current => ({ ...current, [sessionId]: { used, max: size && size > 0 ? size : null } }));
+    contextUsage.update(current => ({ ...current, [sessionKey(sessionId, meta.origin)]: { used, max: size && size > 0 ? size : null } }));
   });
 }
 
-/** Seeds a session's ring from the reading its metadata persisted, until a live one arrives. */
-export function seedContextUsage(sessionId: string, persisted: unknown, maxFallback: number | null): void {
-  if (!persisted || typeof persisted !== "object" || contextUsage()[sessionId]) return;
-  const record = persisted as Record<string, unknown>;
-  const used = num(record, "inputTokens", "input_tokens");
-  if (used === undefined) return;
-  contextUsage.update(current => ({ ...current, [sessionId]: { used, max: maxFallback } }));
+/** A delayed transcript read must never replace a live measurement received during the read. */
+export function restoreContextUsage(
+  key: string,
+  persisted: TranscriptContextUsage | undefined,
+  atReadStart: TranscriptContextUsage | undefined,
+): void {
+  if (persisted && contextUsage()[key] === atReadStart) {
+    contextUsage.update(current => ({ ...current, [key]: persisted }));
+  }
 }
