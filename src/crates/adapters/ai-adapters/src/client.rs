@@ -841,6 +841,21 @@ impl AIClient {
         }
     }
 
+    /// Test the text transport first and verify image input only after it connects.
+    pub async fn test_model_connection(&self, image_input: bool) -> Result<ConnectionTestResult> {
+        let mut text = self.test_connection().await?;
+        if text.success && image_input {
+            let mut image = self.test_image_input_connection().await?;
+            image.response_time_ms = text.response_time_ms.saturating_add(image.response_time_ms);
+            image.model_response = image.model_response.or(text.model_response.take());
+            if image.success {
+                image.message_code = text.message_code;
+            }
+            return Ok(image);
+        }
+        Ok(text)
+    }
+
     pub async fn test_connection(&self) -> Result<ConnectionTestResult> {
         healthcheck::test_connection(self, TEST_CONNECTION_STREAM_ATTEMPTS).await
     }

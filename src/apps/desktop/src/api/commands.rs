@@ -1193,62 +1193,8 @@ pub async fn test_ai_config_connection(
             e
         })?;
 
-    match ai_client.test_connection().await {
+    match ai_client.test_model_connection(supports_image_input).await {
         Ok(result) => {
-            if !result.success {
-                info!(
-                    "AI config connection test completed: model={}, success={}, response_time={}ms",
-                    model_name, result.success, result.response_time_ms
-                );
-                return Ok(result);
-            }
-
-            if supports_image_input {
-                match ai_client.test_image_input_connection().await {
-                    Ok(image_result) => {
-                        let response_time_ms =
-                            result.response_time_ms + image_result.response_time_ms;
-
-                        if !image_result.success {
-                            let merged = openbitfun_core::util::types::ConnectionTestResult {
-                                success: false,
-                                response_time_ms,
-                                model_response: image_result
-                                    .model_response
-                                    .or(result.model_response),
-                                message_code: image_result.message_code,
-                                error_details: image_result.error_details,
-                            };
-                            info!(
-                                "AI config connection test completed: model={}, success={}, response_time={}ms",
-                                model_name, merged.success, merged.response_time_ms
-                            );
-                            return Ok(merged);
-                        }
-
-                        let merged = openbitfun_core::util::types::ConnectionTestResult {
-                            success: true,
-                            response_time_ms,
-                            model_response: image_result.model_response.or(result.model_response),
-                            message_code: result.message_code,
-                            error_details: result.error_details,
-                        };
-                        info!(
-                            "AI config connection test completed: model={}, success={}, response_time={}ms",
-                            model_name, merged.success, merged.response_time_ms
-                        );
-                        return Ok(merged);
-                    }
-                    Err(e) => {
-                        error!(
-                            "AI config multimodal image input test failed unexpectedly: model={}, error={}",
-                            model_name, e
-                        );
-                        return Err(format!("Connection test failed: {}", e));
-                    }
-                }
-            }
-
             info!(
                 "AI config connection test completed: model={}, success={}, response_time={}ms",
                 model_name, result.success, result.response_time_ms
