@@ -180,6 +180,24 @@ export interface DataTableCellClass {
   class: string;
 }
 
+/** The data indexes of a cell. Columns keep their definition indexes when moved. */
+export interface DataTableCellPosition {
+  /** The zero-based data row. */
+  row: number;
+  /** The zero-based index in `columns`. */
+  column: number;
+}
+
+/** A rectangular selection between two cells, including both endpoints. Between the endpoints, columns follow their order on screen. */
+export interface DataTableCellRange {
+  /** The cell where selection began. */
+  start: DataTableCellPosition;
+  /** The cell where selection ends. */
+  end: DataTableCellPosition;
+  /** The active, unfilled cell within the range. Defaults to `start`. */
+  active?: DataTableCellPosition | null;
+}
+
 /** Tailwind classes of a `DataTable`'s parts (`classes={{ rowSelected: "bg-primary/10" }}`), after the part's own styles: at equal rank they win. */
 export interface DataTableClasses {
   /** The table's box: its border, radius and background. */
@@ -196,7 +214,7 @@ export interface DataTableClasses {
   headerCellDragging?: string | null;
   /** The title cell of the column the table is sorted by, after `headerCell`. */
   headerCellSorted?: string | null;
-  /** The title cell of the selected column (a title pressed), after `headerCell`. */
+  /** The title cell of the selected or highlighted column, after `headerCell`. */
   headerCellSelected?: string | null;
   /** The sort button of a sortable column. */
   sortIndicator?: string | null;
@@ -228,10 +246,16 @@ export interface DataTableClasses {
   cellColumnSelected?: string | null;
   /** The row header cells (`rowHeader`): row numbers, which select rows. */
   rowHeader?: string | null;
+  /** A highlighted row number, after `rowHeader`. */
+  rowHeaderHighlighted?: string | null;
   /** The corner above the row headers. */
   rowHeaderCorner?: string | null;
   /** The line at the fixed columns' trailing edge, over the columns that scroll under them. */
   fixedEdge?: string | null;
+  /** The fill over a selected range of cells, excluding the active cell. */
+  selectionFill?: string | null;
+  /** The outline of a selected range of cells. */
+  selectionOutline?: string | null;
   /** What shows when there are no rows (the `empty` slot's box). */
   empty?: string | null;
 }
@@ -266,6 +290,8 @@ export interface DataTableColumn {
   movable?: boolean | null;
   /** Whether it takes part in selection (default true): a column of buttons or checkboxes sets false, and neither it nor its cells select. */
   selectable?: boolean | null;
+  /** It is not shown (default false): no title, cells or width, and no part in selection. Its `key`, width and place stay, so showing it again restores them. Group `span`s count the columns shown, so hide a column from its group's span too. */
+  hidden?: boolean;
   /** Classes of its cells, after the `cell` part's (paddings and alignment of one column, for instance). */
   cellClass?: string | null;
   /** Classes of its title, after the `headerCell` part's. */
@@ -372,12 +398,14 @@ export interface DataTableRange {
   end: number;
 }
 
-/** What is selected: a row alone, a column alone, or a cell (both). Rows count from 0 in the data; a column is its index among the `columns` (whatever order the user moved them to). */
+/** What is selected: a row alone, a column alone, a cell or a cell range. Rows count from 0 in the data; a column is its index among the `columns` (whatever order the user moved them to). */
 export interface DataTableSelection {
   /** The selected row. */
   row?: number | null;
   /** The selected column. */
   column?: number | null;
+  /** A rectangle of selected cells. When present, `row` and `column` report its active cell. */
+  range?: DataTableCellRange | null;
 }
 
 /** What a table is sorted by (`sort`, `onSortChange`). */
@@ -407,7 +435,7 @@ export interface DataTableStyles {
   headerCellDragging?: StyleProp<TextStyle> | null;
   /** The title cell of the column the table is sorted by, after `headerCell`. */
   headerCellSorted?: StyleProp<TextStyle> | null;
-  /** The title cell of the selected column (a title pressed), after `headerCell`. */
+  /** The title cell of the selected or highlighted column, after `headerCell`. */
   headerCellSelected?: StyleProp<TextStyle> | null;
   /** The sort button of a sortable column. */
   sortIndicator?: StyleProp<TextStyle> | null;
@@ -439,10 +467,16 @@ export interface DataTableStyles {
   cellColumnSelected?: StyleProp<TextStyle> | null;
   /** The row header cells (`rowHeader`): row numbers, which select rows. */
   rowHeader?: StyleProp<TextStyle> | null;
+  /** A highlighted row number, after `rowHeader`. */
+  rowHeaderHighlighted?: StyleProp<TextStyle> | null;
   /** The corner above the row headers. */
   rowHeaderCorner?: StyleProp<TextStyle> | null;
   /** The line at the fixed columns' trailing edge, over the columns that scroll under them. */
   fixedEdge?: StyleProp<TextStyle> | null;
+  /** The fill over a selected range of cells, excluding the active cell. */
+  selectionFill?: StyleProp<TextStyle> | null;
+  /** The outline of a selected range of cells. */
+  selectionOutline?: StyleProp<TextStyle> | null;
   /** What shows when there are no rows (the `empty` slot's box). */
   empty?: StyleProp<TextStyle> | null;
 }
@@ -469,6 +503,8 @@ export interface DateRangePreset {
   label: string;
   /** What it sets: a date, a range or dates and times (kept as given). */
   value: DatePickerValue;
+  /** A second line under the label (the dates it stands for, "Sep 1 – Sep 30"), a part of its own (`presetDescriptionClass`), which screen readers read after the label. */
+  description?: string | null;
 }
 
 /** The app's content under a line of a `DiffView` (a review comment, a thread), drawn by `renderAnnotation` across the line's side, as tall as it lays out. It shows while its line does. */
@@ -703,7 +739,7 @@ export interface DockDropIndicator {
   group: number;
   /** The edge of the group it splits off (`null`: into the group). */
   side?: Placement | null;
-  /** The slot in the group's tab bar it goes to, when dropped on the bar. */
+  /** The slot in the group's tab bar it goes to, when dropped on the bar. A drag over a tab bar shows the area's insertion line rather than the indicator, so `renderDropIndicator` is not called for one and this is kept for compatibility. */
   index?: number | null;
 }
 
@@ -757,7 +793,7 @@ export interface DockRegion {
   collapsible?: boolean | null;
 }
 
-/** A tab, as `renderTab`, `renderDragPreview` and `renderToolbar` render it. */
+/** A tab, as `renderTab`, `renderDragPreview`, `renderToolbar` and `renderTabBarPrefix` render it. */
 export interface DockTab {
   /** The panel's key. */
   panel: string;
@@ -786,6 +822,21 @@ export interface DockTarget {
   /** Its slot along the new split, in points, when it splits (default: half of what it lands beside). */
   size?: number | null;
 }
+
+/** Room between two lines of an editor holding the app's content (what `renderBlock` renders for it): above or below its line, as tall as `height`, as wide as the text area. An image under its Markdown source, a review's comment under a line of a diff, a diagnostic shown under its line. A block is not text: carets move past it, selections and copies leave it out, and the gutter beside it is empty. With `renderBlock`, presses, drags and the pointer over it are its content's and never move the caret; without it (blank room, as GPUI Kit's spacers), a press or a drag over it lands on the row of text beside it, at the pointer's x: above a line, on the line's first row; below it, on its last. A wheel or a finger over it scrolls the text. It moves with its line as the text is edited (and stays with the line's text when a line break is typed at either end of it); when its line is deleted, it stays where the deleted text was, beside the line that takes its place. A fold hides the blocks of the lines it hides and those below its first line. */
+export interface EditorBlock {
+  /** Names the block among the editor's: what `renderBlock` rendered for it stays while a block of this id is in view (the first of two blocks with one id is shown). */
+  id: string;
+  /** The line it stands beside, from 0 (past the last line: the last). */
+  line: number;
+  /** Above or below its line (default `below`). */
+  placement?: EditorBlockPlacement;
+  /** How tall it is, in points (0: no room). In a terminal it takes whole rows. */
+  height: number;
+}
+
+/** Where a block stands beside its line (`EditorBlock::placement`). */
+export type EditorBlockPlacement = "above" | "below";
 
 /** A box of an `super::Editor`'s text (`caretBounds`, `rangeBounds`), in two coordinate spaces. */
 export interface EditorBounds {
@@ -952,10 +1003,14 @@ export interface EditorContextMenuEvent {
 export interface EditorDecoration {
   /** What it styles. */
   range: EditorRange;
-  /** Tailwind classes of the range's text (`text-*`, `font-*`, `underline`, `bg-*`). */
+  /** Tailwind classes of the range's text (colors, weights, `italic`, `underline`, `bg-*`); its font is `fontFamily` and `fontSize`. */
   class?: string | null;
   /** The inline style of the range's text, over `class`. */
   style?: StyleProp<ViewStyle> | null;
+  /** The font family of the range's text (a Markdown app's code in a monospaced font; default the editor's `fontFamily`). The editor measures the text in it, so set the font here rather than with `class` or `style`. */
+  fontFamily?: string | null;
+  /** The font size of the range's text, in points (a Markdown app's headings; default the editor's `fontSize`). A row with larger text is taller: the editor's `lineHeight` grown in proportion to the largest size on it. A terminal's text keeps its Cells. */
+  fontSize?: number | null;
   /** Tailwind classes of the rows of the lines it covers (a background). */
   lineClass?: string | null;
   /** The inline style of those rows, over `lineClass`. */
@@ -966,6 +1021,12 @@ export interface EditorDecoration {
   gutter?: EditorGutterMark | null;
   /** A mark on the overview ruler, the strip along the editor's right edge that maps the whole text to its height (Monaco's). */
   overviewRuler?: EditorOverviewRulerMark | null;
+  /** Text shown in place of the range's own (a replacing decoration, as CodeMirror's `replace`): a date's source as "Tomorrow 09:00", a link's source as its title. The range's text comes back while the editor has the focus and a caret or a selection touches the range (inside it or at either end), so the caret moves and edits through the text as it is; copying, undo, search and screen readers keep the text. A range on one line that is not empty shows it; one overlapping an earlier replacing decoration does not. */
+  label?: string | null;
+  /** Tailwind classes of the label's box (`bg-*`, `rounded-*`, `px-*`, `text-*`), which sits in the row, centered on the text. */
+  labelClass?: string | null;
+  /** The inline style of the label's box, over `labelClass`. */
+  labelStyle?: StyleProp<ViewStyle> | null;
 }
 
 /** An editor asks for the definition of a word (`onDefinitionRequest`): what to ask a language server (`textDocument/definition`) and why. */
@@ -1407,6 +1468,9 @@ export interface OtpInputCompleteEvent {
   value: string;
 }
 
+/** Which characters an `OtpInput` takes (`validationType`, as Radix's `OneTimePasswordField`), and the software keyboard it shows. */
+export type OtpInputValidationType = "numeric" | "alphanumeric";
+
 /** What a pagination's item is. */
 export type PaginationItemKind = "previous" | "page" | "ellipsis" | "next";
 
@@ -1558,6 +1622,8 @@ export interface RichEditorClasses {
   dropCursor?: string | null;
   /** The checkbox of a task item (a node whose spec's `extra.render` is `"task"`, with a `checked` attribute): the item is a row of the checkbox and its content; a `Checkbox` with no look, whose `checked:` classes follow the item. */
   taskCheckbox?: string | null;
+  /** The mark in a done task item's checkbox: a `✓` centered in it, at 12 points, bold, in the theme's `foreground` (`text-primary` on an outlined box, `text-primary-foreground` on a filled one). Drawn only when the app gives this part classes or a style. */
+  taskCheckmark?: string | null;
   /** A block the selection is in while the editor has the focus (after its node's classes), as `focusMode` picks them. */
   focusedNode?: string | null;
   /** What an input method is composing, in the line at the caret, in its block's typography (underlined). */
@@ -1620,8 +1686,14 @@ export interface RichEditorOptions {
 export interface RichEditorPastedFiles {
   /** Files with their bytes, in the platform's order. */
   files: (RichEditorFile)[];
+  /** Files over the paste size limit, without their bytes. */
+  tooLarge: (RichEditorUnreadFile)[];
   /** `file:` URLs of local files copied in a file manager. */
   uris: (string)[];
+  /** Plain text copied along with the files (an Office copy carries a picture of the selection as well as its text), or empty. */
+  text: string;
+  /** The same content as HTML when the clipboard had it, or empty. */
+  html: string;
 }
 
 /** A `RichEditor`'s selection, in document positions. */
@@ -1669,6 +1741,8 @@ export interface RichEditorStyles {
   dropCursor?: StyleProp<TextStyle> | null;
   /** A task item's checkbox. */
   taskCheckbox?: StyleProp<TextStyle> | null;
+  /** The mark in a done task item's checkbox (drawn only when this part or its classes are given). */
+  taskCheckmark?: StyleProp<TextStyle> | null;
   /** A block the selection is in, while focused. */
   focusedNode?: StyleProp<TextStyle> | null;
   /** What an input method is composing. */
@@ -1695,6 +1769,28 @@ export interface RichEditorStyles {
   nodes?: Record<string, StyleProp<TextStyle>> | null;
   /** The marks' text, by type name or type and attribute. */
   marks?: Record<string, StyleProp<TextStyle>> | null;
+}
+
+/** A table's row or column asking for its menu (`onTableMenu`): its handle was pressed and let go without dragging, after the press selected that row or column. A drag moves the row or column instead and reports nothing. */
+export interface RichEditorTableMenu {
+  /** The position before the table, the `table` the table commands take (`moveTableRow`, `setColumnWidth`). */
+  table: number;
+  /** The row, for a row's handle. */
+  row?: number | null;
+  /** The column, for a column's handle. */
+  column?: number | null;
+  /** The pressed handle's box in the root view: what a menu is placed against. */
+  bounds: Bounds;
+}
+
+/** A pasted file whose bytes exceed the editor's `pasteMaxSize`. */
+export interface RichEditorUnreadFile {
+  /** Its name. */
+  name: string;
+  /** Its MIME type. */
+  mime: string;
+  /** Its size in bytes. */
+  size: number;
 }
 
 /** A built-in extension's class (`StarterKit`, `Bold`, ...): in `extensions` it is the extension with its defaults. */
@@ -2098,6 +2194,12 @@ export type SheetDetent = "medium" | "large" | { height: number } | { fraction: 
 /** How values spread along a slider's track (`gpui-base`'s `SliderScale`). */
 export type SliderScale = "linear" | "logarithmic";
 
+/** What a slider's `renderThumb` is told about the thumb it draws in: which thumb it is, never its state (the thumb's classes follow that). */
+export interface SliderThumbContext {
+  /** It is a range's start thumb; a range's end thumb and a single value's only thumb are not (`gpui-base`'s `SliderThumb::start`). */
+  start: boolean;
+}
+
 /** A slider's value: one number, or a range of two (`[start, end]`), a thumb each. */
 export type SliderValue = number | [number, number];
 
@@ -2286,6 +2388,14 @@ export interface TextViewCodeBlock {
   wrap?: boolean;
 }
 
+/** An item of a `TextView`'s context menu was chosen (`onContextMenuSelect`). */
+export interface TextViewContextMenuSelectEvent {
+  /** The item's id. */
+  id: string;
+  /** The URL of the link the menu was opened on, none outside links. */
+  url?: string | null;
+}
+
 /** A node an extension or the app made: shown by the app's `renderCustom`, else as its content. */
 export interface TextViewCustomNode {
   /** Its name: the extension's (`mention`, `chart`). */
@@ -2334,6 +2444,20 @@ export interface TextViewImage {
   height?: number | `${number}%`;
 }
 
+/** What surrounds an image of a `TextView`'s document, beside the image its `renderImage` gets. */
+export interface TextViewImageContext {
+  /** The link the image is in (`[![alt](src)](url)`): the one a press on the image reports (`onLinkPress`). None for an image outside links. */
+  link?: TextViewImageLink | null;
+}
+
+/** The link around an image of a `TextView` (`TextViewImageContext`). */
+export interface TextViewImageLink {
+  /** The link's URL. */
+  url: string;
+  /** The link's title (`[..](url "title")`), if it has one. */
+  title?: string | null;
+}
+
 /** Inline content of a `TextViewBlock`, by its `type`. */
 export type TextViewInline =
   | { type: "text"; text: string }
@@ -2374,6 +2498,14 @@ export interface TextViewMath {
   tex: string;
   /** A block of its own (`$$…$$`), not inside text. */
   display: boolean;
+}
+
+/** An item of a `TextView`'s context menu (`contextMenu`). */
+export interface TextViewMenuItem {
+  /** Which it is: `"openLink"`, `"copyLink"` and `"copy"` are built in, other ids are the app's. */
+  id: string;
+  /** What it shows; a built-in item has its own. */
+  label?: string | null;
 }
 
 /** The selection of a `TextView` changed (`onSelectionChange`). */
@@ -2516,7 +2648,7 @@ export interface TextViewStyles {
 export interface TextViewTable {
   /** The alignment of each column. */
   align?: ("none" | "left" | "center" | "right")[];
-  /** The header row's cells. */
+  /** The header row's cells; empty when the table has none (an HTML table without `<th>` cells). */
   head: { content: TextViewInline[]; colspan?: number }[];
   /** The body's rows. */
   rows?: { content: TextViewInline[]; colspan?: number }[][];
@@ -2657,7 +2789,7 @@ export interface AccordionItemProps extends ComponentHostProps {
 /** One section of an `Accordion`: a header whose trigger expands and collapses it, and the panel that shows while it is open. Open while the accordion's `value` holds its `value`, which it hands its trigger and panel; outside an accordion it stays closed. It has no look or role of its own: its `class` and `style` lay out and style the section (a divider between items, a card around each). */
 export declare const AccordionItem: ((props: AccordionItemProps) => JSX.Element);
 
-export interface AccordionPanelProps extends ComponentHostProps {
+export interface AccordionPanelProps extends Omit<ComponentHostProps, "accessibilityLabel"> {
   /** Opens and closes with a reveal, as `Collapsible`'s `reveal`: the panel clips its content and its height springs from zero to the content's own and back, critically damped by default (`gpui-component`'s accordion, `MotionReveal`; `revealSpring` sets the spring), and the items after it move with it. Off by default (the panel comes and goes at once), and with reduced motion. The panel is in the layout while closed, zero high, so its padding and borders belong on a view of its content. */
   reveal?: boolean;
   /** The spring the reveal moves on, as `Collapsible`'s `revealSpring` (`{ stiffness, damping, mass }`); without one, the critically damped default. Used only with `reveal`, and not with reduced motion. */
@@ -2673,7 +2805,7 @@ export interface AccordionPanelProps extends ComponentHostProps {
 /** The content of an `AccordionItem`, shown while the item is open: a region for screen readers, hidden from them while closed. Its `class` and `style` lay out and style it; with `reveal` it opens and closes with a springing height, run natively as a layout animation of the frames it moves in the commit that opens or closes it (as `Collapsible`'s), so no JS runs while it moves. */
 export declare const AccordionPanel: ((props: AccordionPanelProps) => JSX.Element);
 
-export interface AccordionTriggerProps extends ComponentHostProps {
+export interface AccordionTriggerProps extends Omit<ComponentHostProps, "accessibilityLabel"> {
   /** The style while its item is open, as `aria-expanded:` classes. */
   expandedStyle?: StyleProp<ViewStyle>;
   /** What screen readers say, when its children have no text that says it. */
@@ -2685,7 +2817,7 @@ export interface AccordionTriggerProps extends ComponentHostProps {
 /** What expands and collapses its `AccordionItem`, in the item's `AccordionHeader`: a press (a tap, a click, Space or Return, a screen reader's activation) reports the accordion's next `value` with its `onChange`. It is a button that says whether its item is expanded, and is disabled while its item or the accordion is. Its look is the app's: `class` and `style`, `aria-expanded:` classes (or `expandedStyle`) while open, `hover:`, `active:`, `focus-visible:` and `disabled:`; its children are the title and the chevron. In a terminal it starts with the terminal's own disclosure, `▸ ` closed and `▾ ` open, in a row with its children (an app that draws a chevron of its own leaves it out there) (`crate::terminal`). */
 export declare const AccordionTrigger: ((props: AccordionTriggerProps) => JSX.Element);
 
-export interface AvatarProps extends ComponentHostProps {
+export interface AvatarProps extends Omit<ComponentHostProps, "accessibilityLabel"> {
   /** The picture: a URL, an `asset:/` URI, a `data:` URI or an imported image. It shows once it has loaded; the fallback shows while it loads (after `fallbackDelay`), when it fails, and without one. */
   src?: string | ImageAsset | null;
   /** The person's name: what screen readers say (unless `accessibilityLabel` says otherwise), and the fallback's initials when the app passes no `fallback` (the first letters of the first two words, upper case: "Ada Lovelace" is "AL"; a single word gives its first two letters, "huacnlee" is "HU", or in a script without letter case its first character). */
@@ -2713,7 +2845,7 @@ export interface AvatarProps extends ComponentHostProps {
 /** A person's picture, or a fallback (initials, an icon) while it loads, when it fails, and when there is none (a member of a team, the author of a comment, the account in a header). It owns the image's loading state natively (the image's load and error events change it, with no JS) and what screen readers get (an image labelled with the person's name), and leaves its look to the app: no size, shape, colors or font of its own. Its parts are the fallback and the image over it, both as large as the avatar, then its children; the app's `class` and `style` size and shape the avatar, `imageClass` / `imageStyle` and `fallbackClass` / `fallbackStyle` the parts. The image is transparent until it has loaded, then the fallback goes: a loading or failed image changes those two parts and nothing else. The avatar's size is the app's (`size-10`): both parts fill it, so the fallback leaving lays nothing out again. */
 export declare const Avatar: ((props: AvatarProps) => JSX.Element);
 
-export interface AvatarGroupProps extends ComponentHostProps {
+export interface AvatarGroupProps extends Omit<ComponentHostProps, "accessibilityLabel"> {
   /** At most this many of its avatars show, the first ones (default 3, as `gpui-component`'s); the others stay out of the tree. */
   limit?: number;
   /** How many people the group stands for, when the app passes only the first of them as children (a long list: only the avatars shown are made). By default the number of its children. */
@@ -2735,7 +2867,7 @@ export interface AvatarGroupProps extends ComponentHostProps {
 /** A row of avatars that shows the first few and stands for the rest (the members of a project, the people in a thread). It decides which of its avatars are in the tree (the first `limit`; the others make no views) and when the overflow shows, and tells screen readers it is a group; its look is the app's: the overlap (a negative margin on the avatars, or `-space-x-*`), the rings and the overflow's shape. The app's `class` and `style` lay the row out, `overflowClass` / `overflowStyle` style the overflow part, `overflow` is its content and `overflowAccessibilityLabel` what screen readers say of it. */
 export declare const AvatarGroup: ((props: AvatarGroupProps) => JSX.Element);
 
-export interface ButtonProps extends ComponentHostProps {
+export interface ButtonProps extends Omit<ComponentHostProps, "accessibilityLabel" | "accessibilityHint" | "role"> {
   /** No presses, no press feedback; `disabled:` styles apply and screen readers say it is dimmed. A button in a disabled `Toolbar` is disabled too. */
   disabled?: boolean;
   /** Selected (a toggled trigger, the current tab): screen readers say so. The app owns the value and styles it. */
@@ -2744,6 +2876,10 @@ export interface ButtonProps extends ComponentHostProps {
   selectedStyle?: StyleProp<ViewStyle>;
   /** Busy: its action is running (a "Saving…" button), and screen readers say so. Presses still count; the app sets `disabled` as well to refuse them. */
   busy?: boolean;
+  /** Expanded or collapsed (ARIA's `aria-expanded`), for a button that opens something: `Some(true)` while what it opens is shown. `None` (the default): it opens nothing, and screen readers say neither. */
+  expanded?: boolean | null;
+  /** Opens a popup (ARIA's `aria-haspopup`): a menu or a popover the app shows itself, whose being open `expanded` says. Without it, an `expanded` button is a disclosure that shows its content in place. */
+  hasPopup?: boolean;
   /** What screen readers say, when its content is not enough (an icon). */
   accessibilityLabel?: string | null;
   /** What activating the button does, for screen readers, as a view's `accessibilityHint`. */
@@ -2762,7 +2898,7 @@ export interface ButtonProps extends ComponentHostProps {
   onPressUp?: () => void;
 }
 
-/** A press target that owns its behavior (presses, the disabled, selected and busy states, its role for screen readers) and leaves its look to the app: no colors, sizes or label of its own. The app's `class` and `style` style it, its states with `active:`, `hover:`, `focus-visible:` (the keyboard's ring), `selected:` and `disabled:` classes or `activeStyle`, `hoverStyle`, `focusVisibleStyle`, `selectedStyle` and `disabledStyle`, and its children are its content. `hitSlop` widens where presses count past its bounds, as a view's does. In a `Toolbar` (or a `ToggleGroup`), it is one of the toolbar's items: a stop of the keyboard focus only while it is the item Tab enters the toolbar at, disabled with the toolbar too. */
+/** A press target that owns its behavior (presses, the disabled, selected, busy and expanded states, its role for screen readers) and leaves its look to the app: no colors, sizes or label of its own. The app's `class` and `style` style it, its states with `active:`, `hover:`, `focus-visible:` (the keyboard's ring), `selected:` and `disabled:` classes or `activeStyle`, `hoverStyle`, `focusVisibleStyle`, `selectedStyle` and `disabledStyle`, and its children are its content. `hitSlop` widens where presses count past its bounds, as a view's does. In a `Toolbar` (or a `ToggleGroup`), it is one of the toolbar's items: a stop of the keyboard focus only while it is the item Tab enters the toolbar at, disabled with the toolbar too. */
 export declare const Button: ((props: ButtonProps) => JSX.Element);
 
 export interface CalendarProps extends ComponentHostProps {
@@ -2808,12 +2944,14 @@ export interface CalendarProps extends ComponentHostProps {
   renderItem?: (value: CalendarEntry) => JSX.Element;
   /** The user picked a complete value (`gpui-base`'s `Selected`): a day, or a range's end. A `value` the app passes is never reported. */
   onChange?: (event: { value: CalendarValue }) => void;
+  /** The user started a range (`[start, null]`): the first press, or a press that starts it again. It shows half picked until a press ends it, which `onChange` reports. An app that sets `value` to it owns it: a value the app sets next (the one before, on a Cancel) replaces it. */
+  onChangeStart?: (event: { value: CalendarValue }) => void;
 }
 
-/** A month's days to pick a date or a range from (`gpui-base`'s `Calendar`): a header with Previous, the month and year toggles (or the months' titles) and Next over the weekdays and weeks of `numberOfMonths` months; the toggles show the months of the year or a page of years to pick from. The value is `value` and `onChange` (or the calendar's own, from `defaultValue`): one date, or with `range` a start and an end; `disabledMatcher` says which dates cannot be picked. The arrows, Home, End and Page Up / Down move among the days, Return and Space pick. It looks like nothing: the app styles the parts or draws the items (`renderItem`). */
+/** A month's days to pick a date or a range from (`gpui-base`'s `Calendar`): a header with Previous, the month and year toggles (or the months' titles) and Next over the weekdays and weeks of `numberOfMonths` months; the toggles show the months of the year or a page of years to pick from. The value is `value` and `onChange` (or the calendar's own, from `defaultValue`): one date, or with `range` a start and an end (`onChangeStart` reports the start while the end is still to pick); `disabledMatcher` says which dates cannot be picked. The arrows, Home, End and Page Up / Down move among the days, Return and Space pick. It looks like nothing: the app styles the parts or draws the items (`renderItem`). */
 export declare const Calendar: ((props: CalendarProps) => JSX.Element);
 
-export interface CarouselProps extends ComponentHostProps {
+export interface CarouselProps extends Omit<ComponentHostProps, "accessibilityLabel"> {
   /** The slide shown, from 0 (`gpui-component`'s selected index; held to the slides there are). The app owns it: a swipe, a control or a key reports the next one with `onChange`, and the carousel scrolls to the `index` the app passes back, animated. A swipe shows the slide it rests on until the app has answered its `onChange`: an app that keeps its `index` gets its slide back, the content springing back to it, animated. With several slides per view it names the slide in the first place (those that rest with the last one show the same place). Without it the carousel keeps its own, from `defaultIndex`. */
   index?: number | null;
   /** The slide shown at first, while `index` is not set (default `0`). */
@@ -2849,7 +2987,7 @@ export interface CarouselContentProps extends ComponentHostProps {
 /** The viewport the slides scroll in: a native scroll view along the carousel's axis, with no scroll bar, that snaps to the slides' starts. Its `class` and `style` size it and lay the slides out as a track: a `gap` between them, padding that shows a peek of the slides beside the one in view. Each slide's width (its height, vertical) is its own class's: `w-full` for one slide per view, `basis-1/3` for three. A slide rests where the first one does, so a padding before the first is kept before each; at the end of the range the slides that cannot reach that place rest with the last (unless the carousel loops seamlessly). */
 export declare const CarouselContent: ((props: CarouselContentProps) => JSX.Element);
 
-export interface CarouselItemProps extends ComponentHostProps {
+export interface CarouselItemProps extends Omit<ComponentHostProps, "accessibilityLabel"> {
   /** What screen readers call the slide (a group): its place among the others and what it shows (`"2 of 5: Ocean view"`). */
   accessibilityLabel?: string | null;
   /** The slide's content. */
@@ -2859,7 +2997,7 @@ export interface CarouselItemProps extends ComponentHostProps {
 /** One slide, a child of the `CarouselContent`: a group for screen readers. Its `class` and `style` size it along the axis (`w-full`, `basis-1/3`) and style it; where it is laid out is a snap point of the content, and its place among the slides along the axis is its index. In a carousel that loops it is drawn in the period nearest the viewport's center (a translation of its own, which the app's `transform` must not set). */
 export declare const CarouselItem: ((props: CarouselItemProps) => JSX.Element);
 
-export interface CarouselNextProps extends ComponentHostProps {
+export interface CarouselNextProps extends Omit<ComponentHostProps, "accessibilityLabel"> {
   /** What screen readers say: the control's name, when its children have no text that says it (an arrow icon). */
   accessibilityLabel?: string | null;
   /** The content: the app's icon or label. */
@@ -2869,7 +3007,7 @@ export interface CarouselNextProps extends ComponentHostProps {
 /** A button that moves to the next slide, in the `Carousel`; disabled on the last unless the carousel loops. Its look and place are the app's, as `CarouselPrevious`'s. */
 export declare const CarouselNext: ((props: CarouselNextProps) => JSX.Element);
 
-export interface CarouselPaginationProps extends ComponentHostProps {
+export interface CarouselPaginationProps extends Omit<ComponentHostProps, "accessibilityLabel"> {
   /** What screen readers call the group of pagination items (`"Choose a slide"`). */
   accessibilityLabel?: string | null;
   /** The Tailwind classes of the indicator, a view on the item of the slide shown (a pill behind the dots, an underline): its look and its place across the row (`inset-y-0`, `bottom-0 h-0.5`). Along the row it spans that item, and travels to the next one natively, as `Tabs`' indicator does. With neither this nor `indicatorStyle`, the pagination has no indicator (the items' `selected:` styles show the slide). */
@@ -2883,7 +3021,7 @@ export interface CarouselPaginationProps extends ComponentHostProps {
 /** The pagination of a `Carousel`: a group of `CarouselPaginationItem`s (dots, thumbnails, numbers), one per slide, and an optional indicator that follows the item of the slide shown natively. Its layout and look are the app's `class` and `style` (`flex-row gap-2`). */
 export declare const CarouselPagination: ((props: CarouselPaginationProps) => JSX.Element);
 
-export interface CarouselPaginationItemProps extends ComponentHostProps {
+export interface CarouselPaginationItemProps extends Omit<ComponentHostProps, "accessibilityLabel"> {
   /** The slide it shows, from 0. An index past the last slide is disabled. */
   index: number;
   /** The style while its slide shows, as `selected:` classes. */
@@ -2897,7 +3035,7 @@ export interface CarouselPaginationItemProps extends ComponentHostProps {
 /** One item of a `CarouselPagination`: a button that moves to its slide, selected while that slide shows (screen readers say so, `selected:` styles apply, and `group-selected:` classes under `group` in its `class`). A change of slide updates the two items it concerns only. Its look is the app's: `class`, `style`, `selectedStyle`, `hover:`, `active:`, `focus-visible:`; its children are the dot or the thumbnail. */
 export declare const CarouselPaginationItem: ((props: CarouselPaginationItemProps) => JSX.Element);
 
-export interface CarouselPreviousProps extends ComponentHostProps {
+export interface CarouselPreviousProps extends Omit<ComponentHostProps, "accessibilityLabel"> {
   /** What screen readers say: the control's name, when its children have no text that says it (an arrow icon). */
   accessibilityLabel?: string | null;
   /** The content: the app's icon or label. */
@@ -2907,7 +3045,7 @@ export interface CarouselPreviousProps extends ComponentHostProps {
 /** A button that moves to the previous slide, in the `Carousel`; disabled on the first unless the carousel loops. Its look and place are the app's: `class` and `style` (beside the content, or `absolute` over its edge), `hover:`, `active:`, `focus-visible:` and `disabled:`; its children are the icon. */
 export declare const CarouselPrevious: ((props: CarouselPreviousProps) => JSX.Element);
 
-export interface CheckboxProps extends ComponentHostProps {
+export interface CheckboxProps extends Omit<ComponentHostProps, "accessibilityLabel" | "accessibilityHint" | "role" | "accessibilityDescribedBy"> {
   /** Checked or not. The app owns the value: a press reports the next one with `onChange`, and the checkbox shows the value the app passes back. */
   checked?: boolean;
   /** Neither checked nor unchecked (a "select all" over a partial selection), over `checked` while it holds: screen readers say it is mixed, and a press asks for checked. */
@@ -2961,7 +3099,7 @@ export interface CollapsibleProps extends ComponentHostProps {
 /** A region whose content expands and collapses (a "show more", a section of settings, details under a summary). It renders its children always and its `content` after them only while `open`, and holds nothing else: no trigger, chevron or label of its own. With `reveal` the content opens and closes with a clipped height that springs, run natively as a layout animation of the frames the region moves in the commit that changes `open` (`ElementRef::animate_layout`), so no JS runs while it moves. The trigger is one of the app's children that flips `open` (a view with `role="button"`), and the app says the expanded state to screen readers there (`accessibilityState={{ expanded: open }}` on the view that takes the press). The app's `class` and `style` lay out and style the region. */
 export declare const Collapsible: ((props: CollapsibleProps) => JSX.Element);
 
-export interface ColorAreaProps extends ComponentHostProps {
+export interface ColorAreaProps extends Omit<ComponentHostProps, "accessibilityLabel"> {
   /** No pointer, keyboard or screen reader changes; `disabled:` styles apply to the area and its parts. */
   disabled?: boolean;
   /** What screen readers say for the thumb. */
@@ -2981,7 +3119,7 @@ export interface ColorAreaProps extends ComponentHostProps {
 /** The colors of a hue: HSB's saturation from left to right (from right to left in a right-to-left layout), its brightness from bottom to top, in a `ColorPicker`. A press or a drag anywhere on it picks the color under the pointer (on touch screens too, kept from a scroll view around it); its thumb takes the keyboard focus, where the arrows change the saturation and the brightness (Shift by ten; Left and Right trade places in a right-to-left layout), and screen readers hear it as an adjustable control whose value is the color. The app sizes it with `class` and styles its panel and thumb. */
 export declare const ColorArea: ((props: ColorAreaProps) => JSX.Element);
 
-export interface ColorEyeDropperProps extends ComponentHostProps {
+export interface ColorEyeDropperProps extends Omit<ComponentHostProps, "accessibilityLabel"> {
   /** No presses; `disabled:` styles apply. It is disabled too where the platform picks no colors on the screen. */
   disabled?: boolean;
   /** What screen readers say. */
@@ -2995,7 +3133,7 @@ export interface ColorEyeDropperProps extends ComponentHostProps {
 /** A button that picks a color anywhere on the screen: a press shows the system's eyedropper (AppKit's color sampler on macOS, the browser's `EyeDropper`), and the color picked becomes the `ColorPicker`'s around it (`onChange`, then `onChangeEnd`). Where the platform has no eyedropper it is disabled: `disabled:hidden` hides it there. Its look and content are the app's. */
 export declare const ColorEyeDropper: ((props: ColorEyeDropperProps) => JSX.Element);
 
-export interface ColorFieldProps extends ComponentHostProps {
+export interface ColorFieldProps extends Omit<ComponentHostProps, "accessibilityLabel" | "accessibilityDescribedBy"> {
   /** The channel it takes as a number: one of `colorSpace`'s, or `"alpha"` (a percent). Without it the field takes the whole color as text. */
   channel?: ColorChannel | null;
   /** The space of `channel` (default `"hsb"`). */
@@ -3008,6 +3146,8 @@ export interface ColorFieldProps extends ComponentHostProps {
   placeholder?: string | null;
   /** What screen readers say for the field, when no visible label names it. */
   accessibilityLabel?: string | null;
+  /** The element whose text describes the field for screen readers (its error or help line), read after its name each time it is focused, as a view's `accessibilityDescribedBy`. */
+  accessibilityDescribedBy?: ViewRef | null;
 }
 
 /** A text field of a `ColorPicker`'s color: the whole color, written as `format` says, or one channel's number. A channel changes as the user types a number (held to its range); the whole color when the field is left or submitted, if the text reads as one. Leaving it writes the value again in its form. The field is the app's `class` and `style`. */
@@ -3033,7 +3173,7 @@ export interface ColorPickerProps extends ComponentHostProps {
 /** A color picker: the color its parts inside show and change (a `ColorArea` of saturation and brightness, `ColorSlider`s of any channel of RGB, HSL, HSB or OKLCH and of the alpha, `ColorField`s that take the color or a channel as text, `ColorSwatch`es of preset colors), laid out by the app. It keeps the color in each space as the user set it, so a gray keeps its hue and a color past sRGB its OKLCH channels. It has no look and no popup of its own: put it in a `Popover` to open it from a trigger, and switch the parts' `colorSpace` with the app's `Tabs` for RGB, HSL, HSB and OKLCH modes. */
 export declare const ColorPicker: ((props: ColorPickerProps) => JSX.Element);
 
-export interface ColorSliderProps extends ComponentHostProps {
+export interface ColorSliderProps extends Omit<ComponentHostProps, "accessibilityLabel"> {
   /** The space of the channel (default `"hsb"`). */
   colorSpace?: ColorSpace;
   /** The channel it changes (default `"hue"`): one of `colorSpace`'s, or `"alpha"`. A channel the space does not have is its first. */
@@ -3063,7 +3203,7 @@ export interface ColorSliderProps extends ComponentHostProps {
 /** A slider of one channel of a `ColorPicker`'s color in RGB, HSL, HSB or OKLCH, or of its alpha: its track shows the colors the channel goes through, the others held (HSL's and HSB's hue at full saturation, a rainbow). A press on the track picks the value under the pointer and a drag goes on from there (on touch screens too); its thumb takes the keyboard focus, with WAI-ARIA's slider keys (Shift for steps of ten), and screen readers hear it as an adjustable control. A horizontal one runs from the right in a right-to-left layout, where Left and Right trade places. The app sizes it with `class` (`h-6 justify-center px-2.5`: half a thumb free at each end keeps the thumb inside it, where it takes presses) and styles its track and thumb; an alpha slider's `checkerboardColor` draws what shows through. */
 export declare const ColorSlider: ((props: ColorSliderProps) => JSX.Element);
 
-export interface ColorSwatchProps extends ComponentHostProps {
+export interface ColorSwatchProps extends Omit<ComponentHostProps, "accessibilityLabel"> {
   /** The color it shows; pressing it picks it in the `ColorPicker` around it. Without it, the picker's color, which a press does not change (a preview, no Tab stop). */
   color?: string | null;
   /** No presses; `disabled:` styles apply. */
@@ -3085,7 +3225,7 @@ export interface ColorSwatchProps extends ComponentHostProps {
 /** A color shown as a fill, over a checkerboard when it is translucent: a preset of a palette, which a press picks in the `ColorPicker` around it (`selected:` while it is the picker's color), or without a `color` the picker's own, a preview. It works alone too, as a palette's chip that reports `onPress`. Its size, shape and border are the app's `class` and `style`; its corners clip the fill. */
 export declare const ColorSwatch: ((props: ColorSwatchProps) => JSX.Element);
 
-export interface ComboboxProps extends ComponentHostProps {
+export interface ComboboxProps extends Omit<ComponentHostProps, "accessibilityLabel" | "accessibilityDescribedBy"> {
   /** The items, in order. */
   items?: (SelectItem)[];
   /** Several values: a choice toggles the item in the value and the list stays open. Without it a choice replaces the value and closes it. */
@@ -3110,6 +3250,8 @@ export interface ComboboxProps extends ComponentHostProps {
   disabled?: boolean;
   /** What screen readers call it: what the choice is about. */
   accessibilityLabel?: string | null;
+  /** The element whose text describes the field for screen readers (its error or help line), read after its name each time it is focused, as a view's `accessibilityDescribedBy`. */
+  accessibilityDescribedBy?: ViewRef | null;
   /** Desktops: the side of the trigger the list goes on (default `"bottom"`); the other side when only that one has room. */
   placement?: Placement;
   /** Desktops: how it lines up with the trigger (default `"start"`). */
@@ -3209,7 +3351,7 @@ export interface CommandRef {
   matchedCount(): Promise<number>;
 }
 
-export interface CommandProps extends Omit<ComponentHostProps, "ref"> {
+export interface CommandProps extends Omit<ComponentHostProps, "ref" | "accessibilityLabel"> {
   ref?: CommandRef | ((ref: CommandRef) => void);
   /** The commands, in order. */
   items?: (CommandItem)[];
@@ -3374,7 +3516,7 @@ export interface DataTableRef {
   blur(): void;
 }
 
-export interface DataTableProps<T = any> extends Omit<ComponentHostProps, "ref" | "onContextMenu"> {
+export interface DataTableProps<T = any> extends Omit<ComponentHostProps, "ref" | "accessibilityLabel" | "onContextMenu"> {
   ref?: DataTableRef | ((ref: DataTableRef) => void);
   /** The columns, left to right. Fixed ones lead. */
   columns?: (DataTableColumn)[];
@@ -3402,6 +3544,8 @@ export interface DataTableProps<T = any> extends Omit<ComponentHostProps, "ref" 
   columnSelectable?: boolean;
   /** Whether cells select (default false): a press of a cell selects it, and the arrow keys, Home, End, Page Up and Down and Tab move between cells. Without a row header, pressing the selected cell again selects its row (when `rowSelectable`). */
   cellSelectable?: boolean;
+  /** With `cellSelectable`, mouse drags and Shift-presses select a rectangle of cells. */
+  cellRangeSelectable?: boolean;
   /** Whether a press with Shift or the platform's secondary modifier (Command on Apple platforms, Control elsewhere) held selects, as a press without it does (default true): a row, a cell or a title. An app that keeps its own selection of several rows, cells or columns sets false and handles those presses itself (`onRowPress`, `onColumnPress`). It applies where the platform reports the modifiers of a press. */
   selectOnModifierPress?: boolean;
   /** What is selected, when the app sets it (a user's selection is reported by `onSelectionChange` either way). A selection of a kind that does not select (a column when `columnSelectable` is false, ...) is cleared. */
@@ -3477,7 +3621,7 @@ export interface DataTableProps<T = any> extends Omit<ComponentHostProps, "ref" 
 /** A table of rows and columns that scrolls both ways over any number of either; only the cells in view are made. */
 export declare const DataTable: (<T = any>(props: DataTableProps<T>) => JSX.Element);
 
-export interface DatePickerProps extends ComponentHostProps {
+export interface DatePickerProps extends Omit<ComponentHostProps, "accessibilityLabel" | "accessibilityDescribedBy"> {
   /** The value (controlled): the app owns it and sets it in `onChange`. Without it the picker keeps its own value. */
   value?: DatePickerValue;
   /** The value at first, while `value` is not set. */
@@ -3492,6 +3636,8 @@ export interface DatePickerProps extends ComponentHostProps {
   disabled?: boolean;
   /** What screen readers call it. */
   accessibilityLabel?: string | null;
+  /** The element whose text describes it for screen readers (its error or help line), read on the trigger after its name each time it is focused, as a view's `accessibilityDescribedBy`. */
+  accessibilityDescribedBy?: ViewRef | null;
   /** How screen readers hear the value (`chrono`'s format, default `"%Y/%m/%d"` and the time at `timePrecision`: `gpui-component`'s `date_format`). */
   dateFormat?: string | null;
   /** Edit the time of day too, down to this (`gpui-component`'s `time_precision`): a time field under the calendar of a single date. Picking a day then keeps the popup open on the desktops (the selected day again closes it); on touch screens a tap on a day still closes the sheet, which opens again for the time. */
@@ -3548,6 +3694,10 @@ export interface DatePickerProps extends ComponentHostProps {
   presetClass?: string | null;
   /** The inline style of each preset, over its classes: its text styles too, which its label inherits. */
   presetStyle?: StyleProp<TextStyle>;
+  /** The classes of each preset's description, its second line. */
+  presetDescriptionClass?: string | null;
+  /** The inline style of each preset's description, over its classes and the text styles it inherits from the preset. */
+  presetDescriptionStyle?: StyleProp<TextStyle>;
   /** The classes of the calendar. */
   calendarClass?: string | null;
   /** The inline style of the calendar, over its classes. */
@@ -3610,8 +3760,14 @@ export interface DatePickerProps extends ComponentHostProps {
   clearButtonAccessibilityLabel?: string | null;
   /** What opens the popup when pressed: the app's element (showing the value, a placeholder, an icon), which the popup is placed against. */
   trigger?: JSX.Element;
+  /** What the popup (or sheet) shows above the presets and the calendar (`gpui-component`'s `Command::header`): typed start and end fields, a title. The app's element, styled by its own classes (`headerClass` stays the calendar's header, as `Calendar`'s). Its keyboard stops come before the calendar's. */
+  header?: JSX.Element;
+  /** What the popup (or sheet) shows below the presets, the calendar and the time (`gpui-component`'s `Combobox::footer`): Cancel and Apply. Its keyboard stops come after the calendar's. */
+  footer?: JSX.Element;
   /** The user changed the value (a day, a range's end, a preset, the time, the clear button). With `timePrecision`, every edit while the popup is open. */
   onChange?: (event: { value: DatePickerValue }) => void;
+  /** The user started a range in the popup (`[start, null]`, as `Calendar`'s `onChangeStart`): the popup stays open for its end, reported by `onChange`. A start the app does not set as `value` goes when the popup closes. */
+  onChangeStart?: (event: { value: DatePickerValue }) => void;
   /** The popup opened or closed, with why: set `open` to follow it. */
   onOpenChange?: (event: { open: boolean; reason: OpenChangeReason }) => void;
   /** The popup is shown (a sheet once it came in). */
@@ -3622,7 +3778,7 @@ export interface DatePickerProps extends ComponentHostProps {
   onCancel?: () => void;
 }
 
-/** A date, a range of dates or a date and time picked from a calendar in a popup at the app's `trigger` (`gpui-component`'s `DatePicker`): on the desktops at the trigger, on phones and tablets a sheet at the bottom. Picking a complete date sets the value and closes it; with `timePrecision` a time field under the calendar edits the time, and on the desktops the popup stays open after a day is picked (the selected day again closes it), while on touch screens a tap on a day closes it. `presets` add buttons that set the value, `cleanable` a button that clears it. The value is `value` and `onChange` (or the picker's own, from `defaultValue`). Every prop of `Calendar` passes on to its calendar. It looks like nothing: the app styles every part. In a terminal the trigger shows a `Select`'s marks over the end of its band: `▾` on the Cell before its last and, while there is a date to clear, `×` three Cells before it in place of `clearButton`; the app's `trigger` leaves those Cells free. */
+/** A date, a range of dates or a date and time picked from a calendar in a popup at the app's `trigger` (`gpui-component`'s `DatePicker`): on the desktops at the trigger, on phones and tablets a sheet at the bottom. Picking a complete date sets the value and closes it; with `timePrecision` a time field under the calendar edits the time, and on the desktops the popup stays open after a day is picked (the selected day again closes it), while on touch screens a tap on a day closes it. `presets` add buttons that set the value, `cleanable` a button that clears it; `header` and `footer` are the app's content above and below them in the popup. An app that controls `open` keeps it open on a pick (`onOpenChange` with the reason `select`) and closes it from its `footer` (Cancel / Apply, a pending value committed on Apply). The value is `value` and `onChange` (or the picker's own, from `defaultValue`); `onChangeStart` reports a range's start while its end is still to pick. Every prop of `Calendar` passes on to its calendar. It looks like nothing: the app styles every part. In a terminal the trigger shows a `Select`'s marks over the end of its band: `▾` on the Cell before its last and, while there is a date to clear, `×` three Cells before it in place of `clearButton`; the app's `trigger` leaves those Cells free. */
 export declare const DatePicker: ((props: DatePickerProps) => JSX.Element);
 
 /** The ref of `DiffView`: its methods. */
@@ -3685,6 +3841,8 @@ export interface DiffViewProps extends Omit<ComponentHostProps, "ref"> {
   patch?: string | null;
   /** The language, as the editor's `language` (a name, an extension or a file name); default plain text (with a `patch`, its file's). */
   language?: string | null;
+  /** Whitespace changes do not count (default false): lines that differ only in whitespace are unchanged. A line break is not whitespace here: a missing final line break still differs. */
+  ignoreWhitespace?: boolean;
   /** Side by side (default) or one over the other. */
   layout?: DiffLayout;
   /** What is highlighted within changed lines. */
@@ -3794,7 +3952,9 @@ export interface DockAreaProps extends Omit<ComponentHostProps, "ref"> {
   renderTab?: (value: DockTab) => JSX.Element;
   /** The toolbar at the end of a tab group's tab bar, given its displayed tab: that panel's actions (as a GPUI dock panel's toolbar buttons). */
   renderToolbar?: (value: DockTab) => JSX.Element;
-  /** What shows where a drag would land, placed over the part of the group it would take. */
+  /** What a tab group's tab bar starts with, before its tabs, given its displayed tab: room or controls that stay put while the tabs scroll (`TabBar::prefix` in GPUI Kit). */
+  renderTabBarPrefix?: (value: DockTab) => JSX.Element;
+  /** What shows where a drag would land, placed over the part of the group it would take. Not called for a tab bar's slot: there the area draws an insertion line between the tabs instead. */
   renderDropIndicator?: (value: DockDropIndicator) => JSX.Element;
   /** A dock's own chrome (a title strip, a collapse button), before its layout. */
   renderDock?: (value: DockInfo) => JSX.Element;
@@ -3949,7 +4109,7 @@ export interface EditorRef {
   hideDefinitionLink(): void;
 }
 
-export interface EditorProps extends Omit<ComponentHostProps, "ref" | "onContextMenu"> {
+export interface EditorProps extends Omit<ComponentHostProps, "ref" | "accessibilityLabel" | "onContextMenu"> {
   ref?: EditorRef | ((ref: EditorRef) => void);
   /** The text, when the app controls it (set it again from `onChange`). A new value replaces the text as an edit undo takes back. */
   value?: string | null;
@@ -3983,6 +4143,8 @@ export interface EditorProps extends Omit<ComponentHostProps, "ref" | "onContext
   indentGuides?: boolean;
   /** How far the text scrolls on past its last line: `true` up to a screen (the default), `false` not at all, a number that many rows. */
   scrollBeyondLastLine?: boolean | number;
+  /** How far the scroll bars keep from each edge of the editor, as a scroll view's `scrollbarInset`: clear of a rounded container's corners or of bars floating over the editor; the text still scrolls under them. The vertical bar and the overview ruler keep within the top, bottom and right; the horizontal one (without `softWrap`) within the left, right and bottom. */
+  scrollbarInset?: number | Partial<Edges>;
   /** The font family (default the theme's `font-mono`, else the system's monospaced font). The editor measures its text in it, so set the font here rather than with classes. */
   fontFamily?: string | null;
   /** The font size, in points (default 13). */
@@ -3993,8 +4155,12 @@ export interface EditorProps extends Omit<ComponentHostProps, "ref" | "onContext
   search?: EditorSearch | null;
   /** Problems to mark (a language server's or a linter's), carried through edits until the app sets new ones. */
   diagnostics?: (EditorDiagnostic)[];
-  /** Ranges the app styles (semantic highlighting, a statement being run), carried through edits until the app sets new ones. */
+  /** Ranges the app styles (semantic highlighting, a statement being run) or shows as a label (`label`), carried through edits until the app sets new ones. */
   decorations?: (EditorDecoration)[];
+  /** Room between lines holding the app's content (`renderBlock`): an image under its Markdown source, a comment under a line. Blocks are not text (carets, selections and copies pass them by) and move with their lines as the text is edited, until the app sets new ones. */
+  blocks?: (EditorBlock)[];
+  /** The content of a block (`blocks`), filling its room: rendered when the block comes into view, kept while it stays in view and its block is unchanged, released when it leaves. Without it blocks are blank room, and a press or a drag over one lands on the row of text beside it. */
+  renderBlock?: (value: EditorBlock) => JSX.Element;
   /** The width of the gutter's strip of decorations' marks (`EditorDecoration::gutter`), in points (default 3). The strip, before the line numbers, shows while a decoration has a mark there. */
   gutterDecorationsWidth?: number;
   /** Classes of the editor's parts, after their own styles. */
@@ -4057,6 +4223,8 @@ export interface EditorProps extends Omit<ComponentHostProps, "ref" | "onContext
   onDefinitionRequest?: (event: EditorDefinitionRequest) => void;
   /** The user asked for the code actions at the primary selection (`showCodeActions`, Mod+.): the app shows its menu at `bounds`. */
   onCodeActionRequest?: (event: EditorCodeActionRequest) => void;
+  /** The text scrolled, or the viewport or the content changed size (a resize, an edit, a fold, soft wrap): the offset, the content's size and the viewport's, as a `Scroll`'s `onScroll` gives them, when one differs from those reported last (first once the editor is laid out). The offset is `scrollOffset()`'s; the content is as wide as the viewport plus how far the text scrolls sideways (none while lines wrap), so `offset` runs from 0 to `contentSize - size`. An app draws a line or a fade at an edge the text scrolls under. */
+  onScroll?: (event: { offset: Point; contentSize: Size; size: Size }) => void;
 }
 
 /** A code editor: the text drawn row by row with the built-in syntax colors (or the app's decorations), a gutter of line numbers and fold markers, carets and selections, with the keys and commands of code editors (several carets, moving and duplicating lines, comments, indentation, brackets that close), folding, soft wrap, search and replace, and diagnostics. Only the rows in view are made, so long files scroll as short ones do. */
@@ -4078,7 +4246,7 @@ export interface EmojiPickerRef {
   matchedCount(): Promise<number>;
 }
 
-export interface EmojiPickerProps extends Omit<ComponentHostProps, "ref"> {
+export interface EmojiPickerProps extends Omit<ComponentHostProps, "ref" | "accessibilityLabel"> {
   ref?: EmojiPickerRef | ((ref: EmojiPickerRef) => void);
   /** The query (controlled): the app owns it and sets the one `onQueryChange` reports. Without it the search field keeps its own. */
   query?: string | null;
@@ -4209,7 +4377,7 @@ export interface HoverCardProps extends ComponentHostProps {
 /** A card that previews what its trigger points at, shown on top of everything next to the trigger, as `gpui-base`'s `HoverCard`. On the desktops it opens once the pointer rested on the trigger for `openDelay`, stays open while the pointer is on the trigger or the card, and closes `closeDelay` after the pointer left both (the keyboard focus opens and holds nothing); Escape and a press outside close it at once. On phones and tablets, which have no pointer to rest, pressing the trigger opens and closes it and a press outside closes it. The card takes the pointer and presses (links and buttons in it work) and keeps no focus of its own. It looks like nothing: style the popup with `popupClass` / `popupStyle` and the content as you like; its entrance and exit are the app's `transition` classes between the popup's look and its starting and ending looks (`popupStartingClass`, `popupEndingClass`). */
 export declare const HoverCard: ((props: HoverCardProps) => JSX.Element);
 
-export interface LinkProps extends ComponentHostProps {
+export interface LinkProps extends Omit<ComponentHostProps, "accessibilityLabel" | "accessibilityHint"> {
   /** Where the link goes: a URL or a path of the app's. Data for the opening (`openWith`, `onOpen`) and the hover hint. The children provide the link's visible content. */
   href?: string | null;
   /** What the link's page is called, shown above the destination in the hint that shows while the pointer rests on the link (as a Markdown link's title is). Optional: without it the hint shows the destination alone. It is not the link's content nor its accessible name (the children and `accessibilityLabel` are), and not a `tooltip`, which stays the app's own. */
@@ -4285,7 +4453,25 @@ export interface MenuProps extends ComponentHostProps {
 /** A menu its trigger opens: a popup at the trigger on the desktops and on an iPad whose window is regular in width (UIKit's horizontal size class), a sheet at the bottom of the screen (over a backdrop) on phones and the other tablets and on an iPad in a compact width, whose items are `MenuItem`s, `MenuSeparator`s and `Submenu`s (cascading popups beside a popup's items, the sheet's next items in a sheet). Choosing an item, a press outside, Escape and the Android back button close it. Return, Space or Down on the focused trigger opens it with the keyboard focus on its first enabled item, Up on its last (WAI-ARIA's menu button); a press opens it with none, and in a popup Down or Home then focuses the first, Up or End the last, as the desktops' menus do. Page Down and Page Up go to the last and first enabled items in view, a view at a time, stopping at the ends. In a popup the pointer moving over an item gives it the keyboard focus, so the keys go on from it (its `focus:` styles apply, as `hover:` ones). In a popup a letter or digit moves the focus by `Select`'s typeahead to the next enabled item of the level the focus is in whose `accessibilityLabel`, else its text, starts with what was typed (a text field in the menu keeps its letters). The popup (each submenu's too) is never taller than the room on the side it goes on, nor the sheet than the window below the status bar: the items scroll inside it, the keys bring the item they move to into view, and a submenu closes once its trigger scrolls out of view. It goes on the side where it fits whole. It looks like nothing: style the popup or sheet with `popupClass` / `popupStyle` (draw the surface there, around the scrolling items), the backdrop with `backdropClass` / `backdropStyle`, and the items. */
 export declare const Menu: ((props: MenuProps) => JSX.Element);
 
-export interface MenuButtonProps extends ComponentHostProps {
+export interface MenuBarProps extends ComponentHostProps {
+  /** The classes of each menu's title, the trigger in the bar; while its menu is open the title is expanded (`aria-expanded:` classes). */
+  titleClass?: string | null;
+  /** The classes of the menus' popups (their submenus' too). */
+  popupClass?: string | null;
+  /** The classes of each row: an item (with its `hover:` and `focus:` classes under the pointer and the keyboard, `checked:` while checked, `disabled:` when it cannot be chosen), or a submenu's trigger. */
+  itemClass?: string | null;
+  /** The classes of a row's trailing text: its shortcut (`Ctrl+C`), or a submenu's `›`. */
+  shortcutClass?: string | null;
+  /** The classes of the check mark (`✓`) before a checked item's label; it takes room on every checkable item, shown while checked. */
+  checkClass?: string | null;
+  /** The classes of the lines between groups of items. */
+  separatorClass?: string | null;
+}
+
+/** The application menu as a bar of menus, for a title bar the app draws itself on Windows and Linux: the same items `Menu.setApplicationMenu` sets, with the standard menus the platform's bar adds (an Edit menu with Undo, Cut, Copy, Paste and Select All; Exit or Quit), titled in the app's language. It follows the menu as the app sets it again. A chosen item runs as in the platform's bar: the app's `onSelect`, or its role (`Menu.perform`: Copy copies from the focused field). It is a `Toolbar` of `Menu`s: one stop of the keyboard focus, Left and Right move between the titles, and each menu has `Menu`'s keyboard. On macOS, whose menu bar is the system's, and off the desktops it draws nothing, so one app shows its menus where each platform has them. It has no look of its own: style its parts with the `…Class` props. */
+export declare const MenuBar: ((props: MenuBarProps) => JSX.Element);
+
+export interface MenuButtonProps extends Omit<ComponentHostProps, "accessibilityLabel" | "accessibilityHint"> {
   /** The menu's items, in order. New items change the menu the next time it opens; one open keeps the items it opened with. */
   items?: (MenuButtonItem)[];
   /** The menu's title, above its items on iOS and Android (an account's address, a file's name); the desktops show none. */
@@ -4305,9 +4491,11 @@ export interface MenuButtonProps extends ComponentHostProps {
 /** Content that opens the system's own menu: on iOS a `UIMenu` (the system's pull-down menu, Liquid Glass on iOS 26 and later), shown by a tap, VoiceOver's activation or the keyboard's, with the system's placement, motion, checks, single choices, submenus, sections and destructive items; on Android the system's popup menu, anchored below the content (at its end in the window's end half), shown by a tap or TalkBack's activation; on a desktop OS the platform's context menu (`Menu.popup`'s) at the pointer. The app gives the items as data (`items`, each with an `id` of its own), hears the choice (`onSelect({ id })`) and draws the content with its children, `class` and `style`, which stay the app's on every platform. The system's menus show no app content: rows of the app's own look are `Menu`'s. The web has no system menu for a view: there the content shows and opens nothing, and the app uses `Menu`. */
 export declare const MenuButton: ((props: MenuButtonProps) => JSX.Element);
 
-export interface MenuItemProps extends ComponentHostProps {
+export interface MenuItemProps extends Omit<ComponentHostProps, "accessibilityLabel" | "accessibilityDescription" | "role"> {
   /** Not chosen: no presses, `disabled:` styles apply, screen readers say it is dimmed. */
   disabled?: boolean;
+  /** A destructive action (Delete, Remove, Stop): the item has the attribute `data-destructive`, so its `data-destructive:` classes apply (`data-destructive:text-destructive`, `data-destructive:hover:bg-destructive/10`), and with `group` the `group-data-destructive:` classes inside it (its icon's tint). The look stays the app's; screen readers hear its label, as for any item. */
+  destructive?: boolean;
   /** Checked or not, which makes it a checkable item (a setting the menu shows, one choice of a group): screen readers say whether it is checked, and `checked:` styles apply to it and its indicator while it is. The app owns the value: choosing the item reports `onSelect`, and the item shows the value the app passes back. */
   checked?: boolean | null;
   /** The style while checked, as `checked:` classes. */
@@ -4332,7 +4520,7 @@ export interface MenuItemProps extends ComponentHostProps {
   onSelect?: () => void;
 }
 
-/** An item of a `Menu`, `ContextMenu` or `Submenu`: pressing it chooses it (`onSelect`) and closes the menu (unless `closeOnSelect` is false). With `checked` it is a checkable item, alone or one choice of a group (`role` `"menuitemradio"`), as `gpui-component`'s `PopupMenuItem::checked`. Its look is the app's: `class`, `style`, the `active:`, `hover:`, `disabled:` and `checked:` states, and the `indicator` it shows checked with. In a terminal a checkable item is a row of its content from the row's start and the terminal's own mark at its end, in place of the indicator: `✓` checked (`●` on a `"menuitemradio"` item), a blank Cell unchecked (`crate::terminal`). */
+/** An item of a `Menu`, `ContextMenu` or `Submenu`: pressing it chooses it (`onSelect`) and closes the menu (unless `closeOnSelect` is false). With `checked` it is a checkable item, alone or one choice of a group (`role` `"menuitemradio"`), as `gpui-component`'s `PopupMenuItem::checked`. Its look is the app's: `class`, `style`, the `active:`, `hover:`, `disabled:` and `checked:` states, `data-destructive:` for a `destructive` item, and the `indicator` it shows checked with. In a terminal a checkable item is a row of its content from the row's start and the terminal's own mark at its end, in place of the indicator: `✓` checked (`●` on a `"menuitemradio"` item), a blank Cell unchecked (`crate::terminal`). */
 export declare const MenuItem: ((props: MenuItemProps) => JSX.Element);
 
 export interface MenuSeparatorProps extends ComponentHostProps {
@@ -4349,7 +4537,7 @@ export interface NumberInputRef {
   focus(): void;
 }
 
-export interface NumberInputProps extends Omit<ComponentHostProps, "ref"> {
+export interface NumberInputProps extends Omit<ComponentHostProps, "ref" | "accessibilityLabel" | "accessibilityDescribedBy"> {
   ref?: NumberInputRef | ((ref: NumberInputRef) => void);
   /** The value (controlled): a number, or `null` for an empty field. The app owns it and sets the one `onChange` reports; whenever it sets one the input did not report, the field shows it. Without it the input keeps its own, from `defaultValue`. */
   value?: number | null;
@@ -4369,6 +4557,8 @@ export interface NumberInputProps extends Omit<ComponentHostProps, "ref"> {
   placeholder?: string | null;
   /** What screen readers say for the field, when no visible label names it. */
   accessibilityLabel?: string | null;
+  /** The element whose text describes the field for screen readers (its error or help line), read after its name each time it is focused, as a view's `accessibilityDescribedBy`. */
+  accessibilityDescribedBy?: ViewRef | null;
   /** Both buttons on the right of the field, the increment over the decrement (after it, on the field's row, in a terminal), in the `controls` part (`gpui-base`'s `controls_right`); else the decrement before the field and the increment after it. Read when the input is made. */
   controlsRight?: boolean;
   /** The Tailwind classes of the text field (`flex-1 text-center`); `focus:` while it edits, `disabled:` with the input. */
@@ -4416,10 +4606,12 @@ export interface OtpInputRef {
   focus(): void;
 }
 
-export interface OtpInputProps extends Omit<ComponentHostProps, "ref"> {
+export interface OtpInputProps extends Omit<ComponentHostProps, "ref" | "accessibilityLabel" | "accessibilityDescribedBy"> {
   ref?: OtpInputRef | ((ref: OtpInputRef) => void);
   /** How many digits the code has: one cell each. */
   length: number;
+  /** Which characters the code takes: digits (the default) or ASCII letters and digits, letters upper-cased; full-width ones (an East Asian input method's) are taken as ASCII, anything else is dropped. */
+  validationType?: OtpInputValidationType;
   /** The code (controlled): the app owns it and sets it in `onChange`. Shown as it is, unfiltered (as `gpui-base`'s `set_value`). Without it the input keeps its own code. */
   value?: string | null;
   /** The code at first, while `value` is not set. */
@@ -4432,6 +4624,8 @@ export interface OtpInputProps extends Omit<ComponentHostProps, "ref"> {
   groups?: number;
   /** What screen readers say for the field: what the code is for, and how many digits it has (the cells are hidden from them). */
   accessibilityLabel?: string | null;
+  /** The element whose text describes the field for screen readers (its error or help line), read after its name each time it is focused, as a view's `accessibilityDescribedBy`. */
+  accessibilityDescribedBy?: ViewRef | null;
   /** The Tailwind classes of each cell: its size, border and text. `focus:` styles the cell that takes the next digit while the input has the focus, `data-filled:` the cells that hold a digit (masked or not), `disabled:` follows the input. */
   cellClass?: string | null;
   /** The style of each cell, over `cellClass`: its text styles too (`color`, `fontSize`), which its digit inherits. */
@@ -4457,7 +4651,7 @@ export interface OtpInputProps extends Omit<ComponentHostProps, "ref"> {
 /** A one-time-code input: a fixed number of digits entered into cells (a verification code from a text message, an authenticator's code). It owns its behavior (typing, Backspace, paste and the system's code autofill, digits only, the length, the focus, the caret, the masked state, one text field for screen readers) and leaves its look to the app: no colors, sizes, borders or label of its own. The code is the app's (`value` and `onChange`) or its own (`defaultValue`); `onComplete` tells when the user filled it. Its parts are the cells (`cellClass` / `cellStyle`, `focus:` on the one that takes the next digit while focused, `data-filled:` on those that hold a digit), the groups they are split into (`groups`, `groupClass` / `groupStyle`) and the caret (`caretClass` / `caretStyle`); the app's `class` and `style` lay out and style the input (`flex-row gap-4` for its groups in a row). A press anywhere on it focuses it. */
 export declare const OtpInput: ((props: OtpInputProps) => JSX.Element);
 
-export interface PaginationProps extends ComponentHostProps {
+export interface PaginationProps extends Omit<ComponentHostProps, "accessibilityLabel"> {
   /** The current page, from 1 (controlled: the app owns it and sets it in `onChange`), held to the pages there are (`gpui-base`'s `current_page`). */
   page: number;
   /** How many pages there are, at least 1 (`gpui-base`'s `total_pages`). */
@@ -4537,7 +4731,7 @@ export interface PopoverProps extends ComponentHostProps {
 /** Content anchored to a trigger, shown on top of everything in its root view (the surface, or the dialog it is in) whatever clips the trigger: pressing the trigger toggles it, a press outside, Escape and the Android back button close it. It goes on the `placement` side of the trigger, on the other side when only that one has room, kept inside the safe area, and follows the trigger as it scrolls. It looks like nothing: style the popup with `popupClass` / `popupStyle` and the content as you like; its entrance and exit are the app's `transition` classes between the popup's look and its starting and ending looks (`popupStartingClass`, `popupEndingClass`). */
 export declare const Popover: ((props: PopoverProps) => JSX.Element);
 
-export interface ProgressProps extends ComponentHostProps {
+export interface ProgressProps extends Omit<ComponentHostProps, "accessibilityLabel"> {
   /** How far the work is, as a percentage from 0 to 100 (clamped). The app owns the value; the indicator is that share of the track's width, and screen readers say it. */
   value?: number;
   /** The work's extent is unknown (connecting, preparing): screen readers hear a progress bar with no value, and the indicator's width is the app's (`indicatorClass`), which it animates as it likes. */
@@ -4559,7 +4753,7 @@ export interface ProgressProps extends ComponentHostProps {
 /** A linear progress bar: how far a task with a known extent is (a download, an upload, a step of a setup), or that one with an unknown extent is under way. It owns what screen readers get (the progress bar role, the range 0 to 100 and the value, none while indeterminate) and the indicator's width by the value, and leaves its look to the app: no colors, sizes, radii, motion or label of its own. Its parts are a track and an indicator inside it, then its children; the app's `class` and `style` style the progress bar, `trackClass` / `trackStyle` and `indicatorClass` / `indicatorStyle` the parts. In a terminal it shows the terminal's bar in place of the track and indicator: one row as wide as the progress bar, a heavy line `━` in the indicator's color to the nearest whole Cell, then a light `─` in the theme's line color; while indeterminate a segment of `━` moves along it (still with reduced motion: `─` only) (`crate::terminal`). */
 export declare const Progress: ((props: ProgressProps) => JSX.Element);
 
-export interface RadioProps extends ComponentHostProps {
+export interface RadioProps extends Omit<ComponentHostProps, "accessibilityLabel"> {
   /** Checked or not. The app owns the value: a press on an unchecked radio reports `true` with `onChange`, and the app checks it (and unchecks the others of its set). */
   checked?: boolean;
   /** No presses, no press feedback; `disabled:` styles apply, and screen readers say it is dimmed. */
@@ -4579,14 +4773,18 @@ export interface RadioProps extends ComponentHostProps {
 /** One option of a set the user picks exactly one of (a plan, a sort order), in a `RadioGroup` with the others. It owns its behavior (presses, keyboard activation, the disabled state, the radio role and its checked state for screen readers) and leaves its look to the app: no circle, dot, colors, sizes or label of its own. The app's `class` and `style` style it, `checked:` and `disabled:` classes (or `checkedStyle` and `disabledStyle`) its states, and its children are the app's indicator and label, whose `group-checked:` classes follow the radio under `group` in its `class`. `hitSlop` widens where presses count past its bounds, as a view's does. In a `RadioGroup`, it is a stop of the keyboard focus only while it is the radio Tab enters the group at (see `RadioGroup`). In a terminal it shows the terminal's radio, `[●]` or `[ ]` and a space, before its children, in a row (`crate::terminal`); an app that draws a dot of its own among its children leaves it out there (`platform.idiom === "terminal"`). */
 export declare const Radio: ((props: RadioProps) => JSX.Element);
 
-export interface RadioGroupProps extends ComponentHostProps {
+export interface RadioGroupProps extends Omit<ComponentHostProps, "accessibilityLabel" | "accessibilityDescribedBy"> {
+  /** The direction its radios run, which picks the arrow keys that move between them: `"horizontal"` Left and Right, `"vertical"` Up and Down; the other pair is left to the page. Without one both pairs move, as a group laid out either way, and screen readers hear no orientation. It does not lay the group out: the app's `class` does (`flex-row` for a row). Read when the group is made. */
+  axis?: Axis | null;
   /** What screen readers call the set ("Plan", "Sort by"), said as they enter it; its radios stay elements of their own. */
   accessibilityLabel?: string | null;
+  /** The element whose text describes the set for screen readers (its error or help line), read after each radio's name as it is focused (the radios take the focus, not the set), as a view's `accessibilityDescribedBy`. */
+  accessibilityDescribedBy?: ViewRef | null;
   /** The radios of the set, and whatever the app lays out between them. */
   children?: JSX.Element;
 }
 
-/** The container of a set of `Radio`s: screen readers hear the radios inside it as one set, named by its `accessibilityLabel`, each still an element of its own. It holds no value: each radio is told whether it is checked and reports a press with `onChange`, and the app keeps which one is. Its layout and look are the app's `class` and `style` (`flex-row` for a row). The keyboard, as WAI-ARIA's radio group pattern has it, where views that take presses are stops of the keyboard focus (macOS, the web): the group is one stop of Tab, at the checked radio (else the first that is not disabled); Down and Right move the focus to the next radio, Up and Left to the previous, around the ends and past disabled radios, and the radio the focus moves to asks to be checked (`onChange`); Space checks the focused radio. */
+/** The container of a set of `Radio`s: screen readers hear the radios inside it as one set, named by its `accessibilityLabel`, each still an element of its own. It holds no value: each radio is told whether it is checked and reports a press with `onChange`, and the app keeps which one is. Its layout and look are the app's `class` and `style` (`flex-row` for a row). The keyboard, as WAI-ARIA's radio group pattern has it, where views that take presses are stops of the keyboard focus (macOS, the web): the group is one stop of Tab, at the checked radio (else the first that is not disabled); with an `axis`, its arrows (Left and Right in a row, Up and Down in a column) move the focus to the previous and next radio, the other pair left to the page; without one both pairs move, as a group laid out either way; they move around the ends and past disabled radios, and the radio the focus moves to asks to be checked (`onChange`); Space checks the focused radio. Screen readers hear the orientation of an `axis`. */
 export declare const RadioGroup: ((props: RadioGroupProps) => JSX.Element);
 
 export interface ResizablePanelProps extends ComponentHostProps {
@@ -4657,7 +4855,7 @@ export interface RichEditorRef {
   setSelection(anchor: number, head: number): void;
 }
 
-export interface RichEditorProps extends Omit<ComponentHostProps, "ref"> {
+export interface RichEditorProps extends Omit<ComponentHostProps, "ref" | "accessibilityLabel"> {
   ref?: RichEditorRef | ((ref: RichEditorRef) => void);
   /** The editor the view shows and edits, shared with the app's code (its state, commands, node views). Taken when the view is made: a new session needs a new view (a `key`). */
   editor?: RichEditorSession | null;
@@ -4669,6 +4867,8 @@ export interface RichEditorProps extends Omit<ComponentHostProps, "ref"> {
   plugins?: (string)[] | null;
   /** The document can be edited (default true); plugins can make it read-only too. A read-only editor still selects and copies. */
   editable?: boolean;
+  /** The largest pasted file read, in bytes. Larger files reach `onPasteFiles` in `tooLarge` with only their name, MIME type and size. By default files of any size are read, as for an `Input`. */
+  pasteMaxSize?: number;
   /** Shown in an empty textblock while the document has no content (Tiptap's placeholder extension): the one the selection is in, at the document's top level, while the document can be edited (`showOnlyCurrent`, `includeChildren`, `showOnlyWhenEditable`), in the block's own typography and the `placeholder` part. The block an input method composes in shows the composition instead. */
   placeholder?: string | null;
   /** Placeholders by node type name (`{ heading: "Heading", paragraph: "Write…" }`), over `placeholder` for the blocks of those types. */
@@ -4715,12 +4915,16 @@ export interface RichEditorProps extends Omit<ComponentHostProps, "ref"> {
   onBlur?: () => void;
   /** An input method started or ended composition in this view. Reports only state transitions, after the session and composition are updated; a cancel can end composition without a document change. */
   onCompositionChange?: (event: { composing: boolean }) => void;
+  /** Text was typed while the editor cannot be edited; the document is unchanged. One per change of the platform's text (a key, a soft keyboard's word, an input method's commit), not for text the app inserts. A keyboard that replaces a word it typed (autocorrect, a picked suggestion) reports again, so this is a sign of typing, not a count of characters. */
+  onReadonlyInput?: () => void;
+  /** A table's row or column handle was pressed and let go without dragging, after the press selected its row or column: where the app opens its own menu for that row or column. */
+  onTableMenu?: (event: RichEditorTableMenu) => void;
 }
 
 /** A rich text editor: the document of an `EditorSession` rendered with native views (every node and mark a part the app styles by name, node views for the types the app renders itself, the plugins' decorations), a caret and selection, the platform's typing, input methods, keys, presses, drags and clipboard turned into transactions natively. */
 export declare const RichEditor: ((props: RichEditorProps) => JSX.Element);
 
-export interface ScrollbarProps extends ComponentHostProps {
+export interface ScrollbarProps extends Omit<ComponentHostProps, "accessibilityLabel"> {
   /** The scroll view or list it follows and moves (TS: its `ref`; a Rust view's `ElementRef`). Read in every commit, so a ref set later in the same render is found once its element is mounted. */
   scroll?: ViewRef;
   /** The axis of the target (default `"vertical"`): the bar's track runs along it. Read when the bar is made. */
@@ -4745,7 +4949,7 @@ export declare const Scrollbar: ((props: ScrollbarProps) => JSX.Element) & {
   setTheme(theme?: ScrollbarTheme | null): void;
 };
 
-export interface SelectProps extends ComponentHostProps {
+export interface SelectProps extends Omit<ComponentHostProps, "accessibilityLabel" | "accessibilityDescribedBy"> {
   /** The items, in order. */
   items?: (SelectItem)[];
   /** The chosen item's `value` (controlled), `null` for none: the app owns it and sets it in `onChange`. Without it the select keeps its own value. */
@@ -4766,12 +4970,18 @@ export interface SelectProps extends ComponentHostProps {
   searchAccessibilityLabel?: string | null;
   /** The id UI tests find the search field by (TS `searchTestID`, as `testID` names the select's own view). */
   searchTestID?: string | null;
+  /** The query (controlled), with `searchable`: what the user typed in the search field, which filters the items. The app owns it and sets the one `onQueryChange` reports. Without it the field keeps its own. */
+  query?: string | null;
+  /** The query each opening starts with, while `query` is not set. */
+  defaultQuery?: string | null;
   /** A clear button while an item is chosen (`gpui-component`'s `cleanable`): a press clears the value, reported by `onChange(null)`, and leaves the list closed. */
   cleanable?: boolean;
   /** It does not open: no presses, no keyboard focus, `disabled:` styles apply to the trigger and screen readers say it is dimmed. */
   disabled?: boolean;
   /** What screen readers call it: what the choice is about. */
   accessibilityLabel?: string | null;
+  /** The element whose text describes it for screen readers (its error or help line), read on the trigger after its name each time it is focused, as a view's `accessibilityDescribedBy`. */
+  accessibilityDescribedBy?: ViewRef | null;
   /** Desktops: the side of the trigger the list goes on (default `"bottom"`); the other side when only that one has room. */
   placement?: Placement;
   /** Desktops: how it lines up with the trigger (default `"start"`). */
@@ -4832,6 +5042,8 @@ export interface SelectProps extends ComponentHostProps {
   renderGroup?: (value: SelectGroup) => JSX.Element;
   /** The user chose another item (a press, Return or Space, typeahead on the trigger): its value; `null` when the clear button cleared it. Set `value` to follow it. */
   onChange?: (event: { value: string | null }) => void;
+  /** The user typed in the search field: the query. Set `query` to follow it. */
+  onQueryChange?: (event: { query: string }) => void;
   /** The list opened or closed (by the trigger or its keys, a choice, a press outside or on the backdrop, Escape or back), with why: set `open` to follow it. */
   onOpenChange?: (event: { open: boolean; reason: OpenChangeReason }) => void;
   /** The list is shown (a sheet once it came in). */
@@ -4842,10 +5054,10 @@ export interface SelectProps extends ComponentHostProps {
   onCancel?: () => void;
 }
 
-/** One value chosen from a list of items (`items`: a value and a title each, optionally disabled or in a section): the app's `trigger` opens the list, as a popup at the trigger on the desktops (at least as wide, never taller than the room beside it) and as a sheet at the bottom on phones and tablets. The keys move the highlight (Up, Down, Home, End, Page Up and Down; letters and digits by typeahead), Return, Space or a press choose, Escape, back and a press outside close it; with `searchable` a field above the items filters them, with `cleanable` a button after the trigger clears the value. The value is `value` and `onChange` (or the select's own, from `defaultValue`), the open state `open` and `onOpenChange` (or its own). It looks like nothing: the app styles the trigger, the popup (`popupClass`), the list (`listClass`), the rows (`itemClass`, with `focus:` for the highlighted row and `selected:` for the chosen one) and the headers (`groupClass`), or draws them (`renderItem`, `renderGroup`). In a terminal the trigger is one row: the app's `trigger` content, or without one the chosen title (titles, comma separated) or, while nothing is chosen, the app's `placeholder`, muted; `▾` on the Cell before the last of its band (the last blank, as the first) and, with `cleanable`, a `×` three Cells before it that clears the value, in place of `clearButton`, each mark the middle of a slot three Cells wide that a press anywhere on takes (`crate::terminal`'s `trigger_marks` and `mark_slot`: muted, in the accent while focused, open or under the pointer). The app's `trigger` leaves those Cells free (three, six with the `×`). The list's rows are the items' titles from the row's start, with `✓` at the row's end while chosen, one full-width row each, which the terminal marks while highlighted (no `renderItem`, `renderGroup` or row classes there) (`crate::terminal`). */
+/** One value chosen from a list of items (`items`: a value and a title each, optionally disabled or in a section): the app's `trigger` opens the list, as a popup at the trigger on the desktops (at least as wide, never taller than the room beside it) and as a sheet at the bottom on phones and tablets. The keys move the highlight (Up, Down, Home, End, Page Up and Down; letters and digits by typeahead), Return, Space or a press choose, Escape, back and a press outside close it; with `searchable` a field above the items filters them, with `cleanable` a button after the trigger clears the value. The value is `value` and `onChange` (or the select's own, from `defaultValue`), the open state `open` and `onOpenChange` (or its own), the search's query `query` and `onQueryChange` (or the field's own, from `defaultQuery`). It looks like nothing: the app styles the trigger, the popup (`popupClass`), the list (`listClass`), the rows (`itemClass`, with `focus:` for the highlighted row and `selected:` for the chosen one) and the headers (`groupClass`), or draws them (`renderItem`, `renderGroup`). In a terminal the trigger is one row: the app's `trigger` content, or without one the chosen title (titles, comma separated) or, while nothing is chosen, the app's `placeholder`, muted; `▾` on the Cell before the last of its band (the last blank, as the first) and, with `cleanable`, a `×` three Cells before it that clears the value, in place of `clearButton`, each mark the middle of a slot three Cells wide that a press anywhere on takes (`crate::terminal`'s `trigger_marks` and `mark_slot`: muted, in the accent while focused, open or under the pointer). The trigger is as wide as the select (the app's `trigger` too: a width the app gives the select reaches its band), and the app's `trigger` leaves those Cells free (three, six with the `×`). The list's rows are the items' titles from the row's start, with `✓` at the row's end while chosen, one full-width row each, which the terminal marks while highlighted (no `renderItem`, `renderGroup` or row classes there) (`crate::terminal`). */
 export declare const Select: ((props: SelectProps) => JSX.Element);
 
-export interface SheetProps extends ComponentHostProps {
+export interface SheetProps extends Omit<ComponentHostProps, "accessibilityLabel"> {
   /** Open (controlled): the app owns the value and changes it in `onOpenChange`. Without it the sheet keeps its own state. */
   open?: boolean | null;
   /** Open at first, while `open` is not set. */
@@ -4905,7 +5117,7 @@ export interface SheetProps extends ComponentHostProps {
 /** A panel at an edge of the screen (`side`) over a backdrop that covers the rest and takes its presses, on top of everything in its root view; the same on every device. It slides in from its edge as its backdrop fades in, and back out as it closes (at once when the user asked for less motion): the backdrop's opacity and the panel's translation are the sheet's, so color the backdrop with its background. A press on the backdrop, Escape and the Android back button close it. It looks like nothing: style the panel with `popupClass` / `popupStyle` and the backdrop with `backdropClass` / `backdropStyle` (a translucent color). A bottom sheet given `detents` rests at one of those heights, as tall as the largest and lower for a smaller one: a drag moves it between them and a release springs it to one (`onDetentChange`), with an optional grabber screen readers adjust. It is a modal dialog, as `crate::dialog` is, on every platform: screen readers hear a dialog named by `accessibilityLabel` and keep to it, the keyboard focus leaves what is under it and Tab goes round its stops (where the keyboard moves between views), and the focus goes back where it was as it goes. */
 export declare const Sheet: ((props: SheetProps) => JSX.Element);
 
-export interface SliderProps extends ComponentHostProps {
+export interface SliderProps extends Omit<ComponentHostProps, "accessibilityLabel" | "accessibilityDescribedBy"> {
   /** The value (controlled): a number, or `[start, end]` for a range with two thumbs. The app owns it and sets the one `onChange` reports; without it the slider keeps its own, from `defaultValue`. Shown held to `min` and `max`, a range's ends in order. */
   value?: SliderValue | null;
   /** The value at first, while `value` is not set (default `0`). */
@@ -4926,6 +5138,8 @@ export interface SliderProps extends ComponentHostProps {
   accessibilityLabel?: string | null;
   /** What screen readers say for a range's start thumb (default `accessibilityLabel`). */
   startAccessibilityLabel?: string | null;
+  /** The element whose text describes the slider for screen readers (its error or help line), read on each thumb after its name, as a view's `accessibilityDescribedBy`. */
+  accessibilityDescribedBy?: ViewRef | null;
   /** The Tailwind classes of the track: the area that takes presses and drags, around the indicator (taller than it for a finger: `h-6 justify-center`). `active:` while a press on it drags, and it is a `group` for its parts' `group-hover:` / `group-active:`. */
   trackClass?: string | null;
   /** The style of the track, over `trackClass`. */
@@ -4938,10 +5152,12 @@ export interface SliderProps extends ComponentHostProps {
   rangeClass?: string | null;
   /** The style of the range, over `rangeClass`. */
   rangeStyle?: StyleProp<ViewStyle>;
-  /** The Tailwind classes of each thumb, centered on its value on the indicator (`size-4 rounded-full bg-background`); `hover:` under the pointer, `active:` while it is dragged, `focus-visible:` with the keyboard focus (`focus:` after a press or a drag too), `disabled:` with the slider. */
+  /** The Tailwind classes of each thumb, centered on its value on the indicator (`size-4 rounded-full bg-background`); `hover:` under the pointer, `active:` while it is dragged, `data-dragging:` while a press on it or on the track moves it (from the press, before any move, to the release), `focus-visible:` with the keyboard focus (`focus:` after a press or a drag too), `disabled:` with the slider. Each thumb is a `group`: the content `renderThumb` draws in it follows these with `group-hover:`, `group-active:`, `group-data-dragging:` and `group-focus-visible:`. */
   thumbClass?: string | null;
   /** The style of each thumb, over `thumbClass`. */
   thumbStyle?: StyleProp<ViewStyle>;
+  /** Draws content in each thumb (`gpui-base`'s `SliderThumb` children) from which thumb it is, never its state: a value bubble above it, which moves with the thumb in the same frame as the pointer, and shows with `group-hover:`, `group-data-dragging:` and `group-focus-visible:` classes. Drawn once per thumb, laid out in the thumb's box (over it, never sizing it); the content takes no pointer (presses go to the thumb or the track under it) and is hidden from screen readers (the thumb tells its label and value). A range's end thumb draws over its start thumb. A terminal shows its own thumb glyph without it. */
+  renderThumb?: (value: SliderThumbContext) => JSX.Element;
   /** The content after the track: a label, the value as text. */
   children?: JSX.Element;
   /** The user changed the value (a press on the track, a drag, a key, a screen reader's increment): the value it asks for, snapped to the step, as many times as it changes during a drag. */
@@ -4950,7 +5166,7 @@ export interface SliderProps extends ComponentHostProps {
   onChangeEnd?: (event: { value: SliderValue }) => void;
 }
 
-/** A control that picks a value, or a range of two, along a track: a volume, a brightness, a price range. It owns its behavior (presses on the track and drags of its thumbs, on touch screens too; the keyboard on each thumb, WAI-ARIA's slider keys; the step and the scale; each thumb's role, label and value for screen readers and their increment and decrement) and leaves its look to the app: no colors, sizes, radii or motion of its own. Its parts are a track, the indicator inside it, the range and the thumbs on the indicator, then its children; the app's `class` and `style` style the slider, `<part>Class` / `<part>Style` the parts, whose `disabled:` follow the slider and whose thumbs show `hover:`, `active:` and `focus-visible:`. In a terminal it shows the terminal's slider in place of the parts: a row of `─` as wide as the slider, `━` from `min` to the value (a range: between its thumbs), and a `●` for each thumb on the Cell of its value; a vertical slider is a column of `│` and `┃` (`crate::terminal`). */
+/** A control that picks a value, or a range of two, along a track: a volume, a brightness, a price range. It owns its behavior (presses on the track and drags of its thumbs, on touch screens too; the keyboard on each thumb, WAI-ARIA's slider keys; the step and the scale; each thumb's role, label and value for screen readers and their increment and decrement) and leaves its look to the app: no colors, sizes, radii or motion of its own. Its parts are a track, the indicator inside it, the range and the thumbs on the indicator, then its children; the app's `class` and `style` style the slider, `<part>Class` / `<part>Style` the parts, whose `disabled:` follow the slider and whose thumbs show `hover:`, `active:`, `data-dragging:` and `focus-visible:`. Content the app draws in a thumb (`renderThumb`: a value bubble) moves with it and shows each thumb's own states through `group-*:` classes, natively: a range's bubble follows the thumb the pointer or the keyboard is on. In a terminal it shows the terminal's slider in place of the parts: a row of `─` as wide as the slider, `━` from `min` to the value (a range: between its thumbs), and a `●` for each thumb on the Cell of its value; a vertical slider is a column of `│` and `┃` (`crate::terminal`). */
 export declare const Slider: ((props: SliderProps) => JSX.Element);
 
 export interface SplitViewProps extends ComponentHostProps {
@@ -4989,7 +5205,7 @@ export interface SubmenuProps extends ComponentHostProps {
 /** A menu inside a menu: in a menu's popup its items are a popup beside its trigger, its first item level with the trigger (inside the popup's padding and border), opened as the pointer comes over the trigger or presses it; in a menu's sheet pressing the trigger shows its items in the sheet instead of the ones around it, with its `back` row first. Its popups take the menu's `popupClass` / `popupStyle` and its states' looks (`popupStartingClass`, `popupEndingClass`, ...). In a terminal its trigger is a row that ends with ` ›` (`crate::terminal`). In a popup and in a terminal, Right, Return or Space on its focused trigger open it with the keyboard focus on its first enabled item; Left on one of its items, or Escape, closes it with the focus back on its trigger, as WAI-ARIA's menus do. `onOpenChange` reports its openings and closings, as `Menu`'s reports the menu's, and with `open` the app owns them, as `Menu`'s `open` does: a menu whose items the app makes again keeps the submenu the user is in open. */
 export declare const Submenu: ((props: SubmenuProps) => JSX.Element);
 
-export interface SwitchProps extends ComponentHostProps {
+export interface SwitchProps extends Omit<ComponentHostProps, "accessibilityLabel" | "accessibilityHint" | "accessibilityDescribedBy"> {
   /** On or off. The app owns the value: a press reports the next one with `onChange`, and the switch shows the value the app passes back. */
   checked?: boolean;
   /** No presses, no press feedback; `disabled:` styles apply to the switch and its parts, and screen readers say it is dimmed. */
@@ -5000,6 +5216,8 @@ export interface SwitchProps extends ComponentHostProps {
   accessibilityLabel?: string | null;
   /** What activating the switch does, for screen readers, as a view's `accessibilityHint`. */
   accessibilityHint?: string | null;
+  /** The element whose text describes it for screen readers (its error or help line), read after its name each time it is focused, as a view's `accessibilityDescribedBy`. */
+  accessibilityDescribedBy?: ViewRef | null;
   /** How far outside its bounds presses still count, as a view's `hitSlop`: one number for every side, or the sides named (each left out 0). A small switch (a track with no label) takes presses a finger lands near it, with no change to its layout or look. */
   hitSlop?: number | Partial<Edges>;
   /** The Tailwind classes of the track, the part the thumb moves along; `checked:`, `disabled:` and `active:` (while the switch is held) follow the switch. */
@@ -5019,7 +5237,7 @@ export interface SwitchProps extends ComponentHostProps {
 /** A control that is on or off and takes effect at once (a setting). It owns its behavior (presses, keyboard activation, the disabled state, the switch role and its value for screen readers) and leaves its look to the app: no colors, sizes, motion or label of its own. Its parts are a track and a thumb inside it, then its children; the app's `class` and `style` style the switch, `trackClass` / `trackStyle` and `thumbClass` / `thumbStyle` the parts, and `checked:`, `disabled:` and `active:` classes on each follow the switch's state (or `checkedStyle` and `disabledStyle` on the switch): `active:` while the switch is held, wherever on it the press went down, until it is released or cancelled. `hitSlop` widens where presses count past its bounds, as a view's does. In a terminal it shows the terminal's switch, `[on ]` or `[off]` and a space, in place of the track and thumb, then its children, in a row (`crate::terminal`). */
 export declare const Switch: ((props: SwitchProps) => JSX.Element);
 
-export interface TabProps extends ComponentHostProps {
+export interface TabProps extends Omit<ComponentHostProps, "accessibilityLabel" | "accessibilityDescription"> {
   /** The current tab of its list: screen readers say it is selected, and `selected:` styles apply. The app owns the value: a press reports `onPress`, and the app selects the tab and shows its content. */
   selected?: boolean;
   /** No presses, no press feedback; `disabled:` styles apply, and screen readers say it is dimmed. */
@@ -5030,6 +5248,8 @@ export interface TabProps extends ComponentHostProps {
   accessibilityLabel?: string | null;
   /** More about the tab than its name, which screen readers read after a pause, and a user can skip: what it can do that its name does not say (a closable tab that Delete closes). */
   accessibilityDescription?: string | null;
+  /** How far outside its bounds presses still count, as a view's `hitSlop`: one number for every side, or the sides named (each left out 0). A compact tab (a segment of a short track) takes presses a finger lands near it, with no change to its layout or look. */
+  hitSlop?: number | Partial<Edges>;
   /** The content: the app's label, icon or badge, which screen readers say. */
   children?: JSX.Element;
   /** The tab was pressed (a tap, a click, Space or Return, a screen reader's activation), the selected tab included, or an arrow key, Home or End of its `Tabs` moved the keyboard focus to it. It runs before anything changes: the tab shows the `selected` the app passes back. */
@@ -5039,7 +5259,7 @@ export interface TabProps extends ComponentHostProps {
 /** One tab of a tab list (a section of a page, a view of a document), in `Tabs` with the others. It owns its behavior (presses, keyboard activation, the disabled state, the tab role and its selected state for screen readers) and leaves its look to the app: no colors, sizes, indicator or label of its own. The app's `class` and `style` style it, `selected:` and `disabled:` classes (or `selectedStyle` and `disabledStyle`) its states, and its children are its content, whose `group-selected:` classes follow the tab under `group` in its `class`. In a `Tabs`, it is a stop of the keyboard focus only while it is the tab Tab enters the list at (see `Tabs`). */
 export declare const Tab: ((props: TabProps) => JSX.Element);
 
-export interface TableProps extends ComponentHostProps {
+export interface TableProps extends Omit<ComponentHostProps, "accessibilityLabel"> {
   /** What screen readers call the table. A `TableCaption` is content the app shows, not the table's name. */
   accessibilityLabel?: string | null;
   /** Its parts: a `TableHeader`, `TableBody`, `TableFooter` and `TableCaption`, or rows directly. */
@@ -5105,7 +5325,7 @@ export interface TableRowProps extends ComponentHostProps {
 /** A row of a `Table`: its cells side by side. */
 export declare const TableRow: ((props: TableRowProps) => JSX.Element);
 
-export interface TabsProps extends ComponentHostProps {
+export interface TabsProps extends Omit<ComponentHostProps, "accessibilityLabel"> {
   /** The direction the list runs, which picks the arrow keys that move between its tabs: `"horizontal"` Left and Right, `"vertical"` Up and Down; the other pair is left to the page (a scroll view around the list). Without one both pairs move, as a list laid out either way, and screen readers hear no orientation. It does not lay the list out: the app's `class` does (`flex-row` for a row). Read when the list is made. */
   orientation?: Axis | null;
   /** The Tailwind classes of the indicator, the view on the selected tab (an underline, a pill behind it): its look and its place across the list (`bottom-0 h-[2px]` for an underline in a row, `inset-y-1` for a pill). Along the list it spans the selected tab, inside its own margins on that axis (`mx-2` for a shorter underline), and travels to the next one natively. With neither this nor `indicatorStyle`, the list has no indicator. */
@@ -5133,9 +5353,11 @@ export interface TerminalRef {
   text(): Promise<string>;
   /** Takes the keyboard focus (showing the software keyboard). */
   focus(): void;
+  /** Forgets what was typed into the terminal's hidden input, as Enter does: for an app that sends Enter to the program itself (a key bar), so a phone's keyboard composes only what is typed next. */
+  clearInput(): void;
 }
 
-export interface TerminalProps extends Omit<ComponentHostProps, "ref"> {
+export interface TerminalProps extends Omit<ComponentHostProps, "ref" | "accessibilityLabel"> {
   ref?: TerminalRef | ((ref: TerminalRef) => void);
   /** How many lines scrolled off the top are kept (default 1000). */
   scrollback?: number;
@@ -5151,6 +5373,8 @@ export interface TerminalProps extends Omit<ComponentHostProps, "ref"> {
   cursorClass?: string | null;
   /** The style of the cursor, over `cursorClass`. */
   cursorStyle?: StyleProp<ViewStyle>;
+  /** Send what an input method composes as it changes, not only what it commits (default false): each letter of a word a phone's keyboard is still composing reaches the program as it is typed (another screen on the same session shows it), and a change to letters sent already (autocorrect, a suggestion, a cancel) sends backspaces and the new text. The composition is then not drawn at the cursor: the program echoes it. For keyboards that compose words; an input method that composes characters from letters (pinyin, kana) would send those letters and erase them. */
+  sendComposing?: boolean;
   /** Bytes for the program, as text: what the user typed or pasted, and the emulator's answers to the program's queries. */
   onData?: (event: { data: string }) => void;
   /** The terminal's size in cells changed (first once it is laid out): tell the program (a pseudo-terminal's window size). */
@@ -5192,8 +5416,12 @@ export interface TextViewProps extends Omit<ComponentHostProps, "ref"> {
   selectable?: boolean;
   /** What a press on a link does: `"report"` (the default) reports it (`onLinkPress`) and opens nothing; `"open"` also opens a link to another app or site outside the app (`openUrl` of `nsh/device`, under the app's `openUrl` capability; the embedding app may route it), while anchors in the document (`#…`) are only reported. */
   links?: TextViewLinks;
+  /** The items of the menu a right click opens on the desktops, in order. Built in: `{ id: "openLink" }` (does what a press on the link does) and `{ id: "copyLink" }` (copies its URL), shown over a link; `{ id: "copy" }`, the platform's Copy of the selection. Other ids are the app's, shown everywhere in the view. Every choice is reported (`onContextMenuSelect`). A `label` replaces a built-in item's own. The default is the link's two items; `[]` leaves every right click to the platform. Whether the text outside links listens (an item that is not a link's) is read when the view is made. */
+  contextMenu?: (TextViewMenuItem)[];
   /** Whether code blocks show the scroll indicator of their horizontal scroll view (default true). */
   codeBlockScrollbar?: boolean;
+  /** Whether code blocks name their language where the view shows it: in a terminal, a label above the code (default true). Off where the app names the language itself, around the view (a header of its own over a view that shows only the code); the code is highlighted by its language either way. */
+  codeBlockLanguageLabel?: boolean;
   /** Whether tables show the scroll indicator of their horizontal scroll view (default true). */
   tableScrollbar?: boolean;
   /** Shown inline at the end of the last block (a streaming reply's caret). */
@@ -5210,8 +5438,8 @@ export interface TextViewProps extends Omit<ComponentHostProps, "ref"> {
   renderTableActions?: (value: TextViewTable) => JSX.Element;
   /** Shows a formula (`$…$` in text, `$$…$$` blocks); without it, its TeX shows as code. Give a formula in text a `copyText` (its `$…$` source) so that a copy of the text keeps it in place, as the built-in formulas do. */
   renderMath?: (value: TextViewMath) => JSX.Element;
-  /** Shows an image in place of the default: alone in a paragraph, the image at the size it asks for (`width` / `height`) or its natural size, at most as wide as the text; in a line of text, the size it asks for, else three quarters of a line tall. A press on an image in a link reports the link (`onLinkPress`), on another the image (`onImagePress`). */
-  renderImage?: (value: TextViewImage) => JSX.Element;
+  /** Shows an image in place of the default: alone in a paragraph, the image at the size it asks for (`width` / `height`) or its natural size, at most as wide as the text; in a line of text, the size it asks for, else three quarters of a line tall. A press on an image in a link reports the link (`onLinkPress`), on another the image (`onImagePress`). Beside the image it gets what surrounds it: the link it is in (`context.link`), to draw a linked image as a link. */
+  renderImage?: (value: TextViewImage, context: TextViewImageContext) => JSX.Element;
   /** A link was pressed: its URL (`#anchor` for a heading of the document, `#footnote-<label>` for a footnote). Nothing opens it unless `links` is `"open"`: the app decides. */
   onLinkPress?: (event: TextViewLinkPressEvent) => void;
   /** An image that is not in a link was pressed: the image (its `src`, `alt`, `title`, size), for the app to show it larger (a zoomable viewer of its own). */
@@ -5222,6 +5450,8 @@ export interface TextViewProps extends Omit<ComponentHostProps, "ref"> {
   onCodeBlockAction?: (event: TextViewCodeActionEvent) => void;
   /** The selection of a `selectable` text view changed: the selected text, as a copy gives it, empty once nothing is selected (to quote a part of a reply). Inside another `selectable` view the outer view's selection is the one there is, and it reports it. */
   onSelectionChange?: (event: TextViewSelectionEvent) => void;
+  /** An item of the context menu was chosen (after a built-in one did its part): its id, and the link's URL when it was opened on one. */
+  onContextMenuSelect?: (event: TextViewContextMenuSelectEvent) => void;
 }
 
 /** A document of Markdown, HTML or the app's own blocks (`markdown`, `html` or `document`), shown with texts, views and images: headings, paragraphs, emphasis, links, lists and task lists, quotes and alerts, code, tables, images, formulas, footnotes and disclosures, and the custom nodes of the app's extensions. It has a reading typography of its own (15pt text in 25.5pt lines, semibold headings with room above them, tinted alerts, code in bordered boxes, ruled tables), colored with the theme's tokens, so a theme or the dark appearance reaches it natively. The app restyles each part with `classes` or `styles` (or a Rust view's `TextViewParts`), its root with `class` and `style` (text styles there pass to every part): they apply over these defaults. Links report presses (`onLinkPress`). Content of the app's goes in with render functions: custom nodes (`renderCustom`), code blocks and their actions, tables' actions, formulas, images. Made for replies streamed by AI models: blocks are kept by position, so only those that changed are made again, and `streaming_caret` follows the end of the text. */
@@ -5234,7 +5464,7 @@ export declare const TextView: ((props: TextViewProps) => JSX.Element) & {
   plainText(document: TextViewDocument): string;
 };
 
-export interface TimeFieldProps extends ComponentHostProps {
+export interface TimeFieldProps extends Omit<ComponentHostProps, "accessibilityLabel" | "accessibilityDescribedBy"> {
   /** The time (controlled): the app owns it and sets it in `onChange`. Without it the field keeps its own. */
   value?: string | null;
   /** The time at first, while `value` is not set (default `00:00`). */
@@ -5251,6 +5481,8 @@ export interface TimeFieldProps extends ComponentHostProps {
   disabled?: boolean;
   /** What screen readers call the field. */
   accessibilityLabel?: string | null;
+  /** The element whose text describes the field for screen readers (its error or help line), read after its name each time it is focused, as a view's `accessibilityDescribedBy`. */
+  accessibilityDescribedBy?: ViewRef | null;
   /** The classes of each segment: `focus:` on the selected one while the field has the focus, `disabled:` with the field; with `group`, its content follows them (`group-focus:`, `group-disabled:`). */
   segmentClass?: string | null;
   /** The inline style of each segment, over its classes: its text styles too, which its label inherits. */
@@ -5273,10 +5505,10 @@ export interface TitleBarProps extends ComponentHostProps {
   children?: JSX.Element;
 }
 
-/** The row of a window's own title bar (with `titleBar: { style: "hidden" }`). Pressing and dragging it moves the window, double clicking it does what the system's title bar does; the controls inside it still take their presses. It is as tall as the window's title bar area (`titleBar().height`) at least and lays its children out in a row; it adds padding at the left and right edges only where it overlaps the system's window controls, in the current window (`<Window>`), including after entering or leaving full screen (where there are none). Colors, borders, gaps and any further padding are the app's `class` and `style`. */
+/** The row of a window's own title bar (with `titleBar: { style: "hidden" }`). Pressing and dragging it moves the window, double clicking it does what the system's title bar does; the controls inside it still take their presses. It is as tall as the window's title bar area (`titleBar().height`) at least and lays its children out in a row; it adds padding at the left and right edges only where it overlaps the system's window controls, in the current window (`<Window>`), including after entering or leaving full screen. Controls that come and go in a bar that keeps its height (macOS's traffic lights in full screen) move its content aside and back, animated. Colors, borders, gaps and any further padding are the app's `class` and `style`. */
 export declare const TitleBar: ((props: TitleBarProps) => JSX.Element);
 
-export interface ToastProps extends ComponentHostProps {
+export interface ToastProps extends Omit<ComponentHostProps, "accessibilityLabel"> {
   /** Its lifecycle phase (a `ToastManager`'s), which the state classes follow (default `"starting"`). */
   transitionStatus?: ToastTransitionStatus;
   /** Classes it has in its first frame while `"starting"`, which its `transition` classes animate from (Tailwind's `starting:`, CSS's `@starting-style`): its enter motion. The state classes apply over its `class` and `style`, as a state's styles do. */
@@ -5318,7 +5550,7 @@ export interface ToastStackProps extends ComponentHostProps {
 /** A deep toast stack, as `gpui-base`'s `ToastStack`: it measures its toasts (its children, oldest first) and lays them out from its `placement`'s edge, the newest nearest it. Collapsed, they overlap as layers `collapsedPeek` apart, each narrower by `collapsedScaleStep` and only `collapsedVisible` shown; expanded (the pointer on it, a finger down on it: `onExpandedChange`), they are a list `expandedGap` apart. Arrivals, departures and expansion move them with springs of the motion's `duration`. It hears Escape and back while it holds toasts (`onCancel`). It looks like nothing: its `class` and `style` give its width; the app places it. In a terminal only the newest toast shows, on the status line: the viewport's bottom row, whatever the stack's place; a newer toast replaces it there, nothing expands or moves, and the stack takes no Cell of its own. */
 export declare const ToastStack: ((props: ToastStackProps) => JSX.Element);
 
-export interface ToggleProps extends ComponentHostProps {
+export interface ToggleProps extends Omit<ComponentHostProps, "accessibilityLabel"> {
   /** On or off. The app owns the value: a press reports the next one with `onChange`, and the toggle shows the value the app passes back. */
   pressed?: boolean;
   /** No presses, no press feedback; `disabled:` styles apply, and screen readers say it is dimmed. A toggle in a disabled `ToggleGroup` or `Toolbar` is disabled too. */
@@ -5343,17 +5575,19 @@ export interface ToggleProps extends ComponentHostProps {
 export declare const Toggle: ((props: ToggleProps) => JSX.Element);
 
 export interface ToggleGroupProps extends ComponentHostProps {
+  /** The direction its toggles run, which picks the arrow keys that move between them: `"horizontal"` Left and Right, `"vertical"` Up and Down; the other pair is left to the page. Without one both pairs move, as a group laid out either way, and screen readers hear no orientation. It does not lay the group out: the app's `class` does (`flex-row` for a row). Inside a `Toolbar` the toolbar's axis wins and this is ignored. Read when the group is made. */
+  axis?: Axis | null;
   /** Every toggle of the group is disabled, whatever its own `disabled`; the arrow keys have nothing to move to. */
   disabled?: boolean;
   /** The toggles of the group, and whatever the app lays out between them (a separator). */
   children?: JSX.Element;
 }
 
-/** The toolbar around a set of `Toggle`s (bold, italic and underline; left, center and right): screen readers hear the toggles inside it as one toolbar, each still an element of its own. It holds no value: each toggle is told whether it is pressed and reports a press with `onChange`, and the app keeps which ones are, any number of them or exactly one (an alignment, a view switcher: the app presses the one asked for and lets go of the others). Its layout and look are the app's `class` and `style` (`flex-row` for a row, a joined segmented outline). The keyboard, as WAI-ARIA's toolbar pattern has it, where views that take presses are stops of the keyboard focus (macOS, the web): the group is one stop of Tab, at the first pressed toggle (else the first that is not disabled); Left and Right, and Up and Down, move the focus to the previous and next toggle, around the ends, Home and End to the first and last, past disabled toggles, without pressing them; Space and Return press the focused toggle. Inside a `Toolbar` the toolbar is the stop and the group one of its parts: its toggles join the toolbar's items, its arrows and its entry, and screen readers hear the group's role (one toolbar, not one inside another). Its `disabled` still disables its own toggles. */
+/** The toolbar around a set of `Toggle`s (bold, italic and underline; left, center and right): screen readers hear the toggles inside it as one toolbar, each still an element of its own. It holds no value: each toggle is told whether it is pressed and reports a press with `onChange`, and the app keeps which ones are, any number of them or exactly one (an alignment, a view switcher: the app presses the one asked for and lets go of the others). Its layout and look are the app's `class` and `style` (`flex-row` for a row, a joined segmented outline). The keyboard, as WAI-ARIA's toolbar pattern has it, where views that take presses are stops of the keyboard focus (macOS, the web): the group is one stop of Tab, at the first pressed toggle (else the first that is not disabled); with an `axis`, its arrows (Left and Right in a row, Up and Down in a column) move the focus to the previous and next toggle, the other pair left to the page; without one both pairs move, as a group laid out either way; Home and End go to the first and last, past disabled toggles, without pressing them; Space and Return press the focused toggle. Screen readers hear the orientation of an `axis`. Inside a `Toolbar` the toolbar is the stop and the group one of its parts: its toggles join the toolbar's items, its arrows and its entry, and screen readers hear the group's role (one toolbar, not one inside another). Its `axis` is ignored there: the toolbar's wins. Its `disabled` still disables its own toggles. */
 export declare const ToggleGroup: ((props: ToggleGroupProps) => JSX.Element);
 
-export interface ToolbarProps extends ComponentHostProps {
-  /** The direction its items run (default `"horizontal"`): the arrow keys that move along it (Left and Right, or Up and Down) and the direction it lays its children out in (a row, or a column). Read when the toolbar is made. */
+export interface ToolbarProps extends Omit<ComponentHostProps, "accessibilityLabel"> {
+  /** The direction its items run (default `"horizontal"`): the arrow keys that move along it (Left and Right, or Up and Down), the direction it lays its children out in (a row, or a column) and the orientation screen readers report. Read when the toolbar is made. */
   axis?: Axis;
   /** Every item of the toolbar is disabled, whatever its own `disabled`: no presses, no stop of the keyboard focus, dimmed for screen readers. */
   disabled?: boolean;
@@ -5366,7 +5600,7 @@ export interface ToolbarProps extends ComponentHostProps {
 /** A bar of controls (a text editor's formatting, a media player's transport, a vertical palette of tools): screen readers hear it as one toolbar, each control still an element of its own. It owns the keyboard and the semantics and leaves the look to the app: no colors, sizes, padding or gaps of its own. It lays its children out along `axis` (a row by default); the rest of its layout and look are the app's `class` and `style`. It holds no value: each control inside keeps its own (a toggle's `pressed`, the app's state behind a button). The keyboard, as WAI-ARIA's toolbar pattern has it, where views that take presses are stops of the keyboard focus (macOS, the web): the toolbar is one stop of Tab, at the item the focus last left (the first that is not disabled until then); Left and Right (Up and Down in a vertical toolbar) move the focus to the previous and next item, around the ends, Home and End to the first and last, past disabled items, without pressing them; Space and Return press the focused item. Its items are the `Button`s, `Toggle`s and `Link`s inside it, a `ToolbarGroup`'s and a `ToggleGroup`'s included, and the triggers of its `Menu`s and `Popover`s (the views in their `trigger` slots, which the popups give their presses); other controls (an input, a select, a slider) stay stops of their own and keep their arrow keys, and so does what a popup an item opens shows. */
 export declare const Toolbar: ((props: ToolbarProps) => JSX.Element);
 
-export interface ToolbarGroupProps extends ComponentHostProps {
+export interface ToolbarGroupProps extends Omit<ComponentHostProps, "accessibilityLabel"> {
   /** Every item of the group is disabled, whatever its own `disabled`. */
   disabled?: boolean;
   /** What screen readers call the group ("History", "Alignment"). */
@@ -5419,7 +5653,7 @@ export interface TooltipProps extends ComponentHostProps {
   onClose?: () => void;
 }
 
-/** A hint about an element, given as the element's `tooltip` (`<View tooltip={<Tooltip>…</Tooltip>}>`, Rust `.tooltip(tooltip().child(..))`), as GPUI's `.tooltip(..)`: shown on top of everything next to the element on the desktops while the pointer rests on it (after `delay`; at once within 300 ms after the pointer left an element whose tooltip it showed, unless `delay` never ends), until the pointer leaves or presses it, and in every idiom at once when the keyboard moves the focus to it (Tab, an arrow, a shortcut, the app's `focus()` after a key), until the focus leaves; Escape hides it. A press that focuses the element (a click, a tap) leaves it to the pointer. Touch screens show it otherwise only when the app opens it (`open`). It never takes the pointer or presses, so the element works as it does without it. It looks like nothing: it is the bubble, styled with its `class` / `style`, and its children are what it says; its entrance and exit are the app's `transition` classes between its look and its starting and ending looks (`startingClass`, `endingClass`). In a terminal it shows at once (no delay but an endless one) and in one frame on the bottom row of the viewport, the line a toast's message takes while one shows, with the terminal's colors rather than its look: the keyboard's focus and the pointer on the trigger show it alike. */
+/** A hint about an element, given as the element's `tooltip` (`<View tooltip={<Tooltip>…</Tooltip>}>`, Rust `.tooltip(tooltip().child(..))`), as GPUI's `.tooltip(..)`: shown on top of everything next to the element on the desktops while the pointer rests on it (after `delay`; at once within 300 ms after the pointer left an element whose tooltip it showed, unless `delay` never ends), until the pointer leaves or presses it, and, except on macOS and iOS (whose tooltips follow only the pointer), at once when the keyboard moves the focus to it (Tab, an arrow, a shortcut, the app's `focus()` after a key), until the focus leaves; Escape hides it. A press that focuses the element (a click, a tap) leaves it to the pointer. Touch screens show it otherwise only when the app opens it (`open`). It never takes the pointer or presses, so the element works as it does without it. It looks like nothing: it is the bubble, styled with its `class` / `style`, and its children are what it says; its entrance and exit are the app's `transition` classes between its look and its starting and ending looks (`startingClass`, `endingClass`). In a terminal it shows at once (no delay but an endless one) and in one frame, framed next to its trigger with the terminal's colors rather than its look: the keyboard's focus and the pointer on the trigger show it alike. */
 export declare const Tooltip: ((props: TooltipProps) => JSX.Element);
 
 /** The ref of `Tree`: its methods. */
@@ -5432,7 +5666,7 @@ export interface TreeRef {
   revealItem(id: string): void;
 }
 
-export interface TreeProps extends Omit<ComponentHostProps, "ref"> {
+export interface TreeProps extends Omit<ComponentHostProps, "ref" | "accessibilityLabel"> {
   ref?: TreeRef | ((ref: TreeRef) => void);
   /** The items at the top, each with the items under it. */
   items?: (TreeItem)[];
@@ -5539,7 +5773,7 @@ export declare function selectAll(): RichCommand;
 /** Types `text` over the selection (input rules do not run). */
 export declare function insertText(text: string): RichCommand;
 
-/** Inserts `content` (a string in `format`, plain text by default, or JSON) over the selection. */
+/** Inserts `content` (a string in `format`, plain text by default, or JSON) over the selection. Plain text, Markdown and JSON open at their edges and fit the insertion point, joining the text around the caret when those edges are inline; an HTML string follows Tiptap's `insertContent`. */
 export declare function insertContent(content: string | RichNodeJSON | RichNodeJSON[], format?: RichFormat | null): RichCommand;
 
 /** Sets attribute `attr` of the node at position `pos` to `value` (an undoable change: a resized image, a checked task). */
@@ -5832,6 +6066,19 @@ export declare class CodeBlock {
   [Symbol.dispose](): void;
 }
 
+/** Colors code blocks by their `language`, as `TextView` colors fenced code: the same syntaxes and palette, highlighted off the engine thread (on the web from the page's syntaxes, fetched once). Its option `defaultLanguage` (Tiptap's; none by default) colors the blocks that name no language, without writing it into the document; without it they stay plain. Part of `StarterKit`; `StarterKit.configure({ codeBlockHighlight: false })` leaves code plain. Needs the platform's feature `highlight`. */
+export declare class CodeBlockHighlight {
+  /** Made by the class's members only. */
+  private constructor();
+  /** The extension with `options` merged into its defaults (Tiptap's `configure`). */
+  static configure(options?: unknown | null): RichExtension;
+  /** A new extension from it, with the parts `config` gives replaced (Tiptap's `extend`). */
+  static extend(config: RichExtensionConfig): RichExtension;
+  /** Frees the Rust value now (else when the object is collected); the object throws after. */
+  dispose(): void;
+  [Symbol.dispose](): void;
+}
+
 /** The document node (`doc`), the editor's top node. */
 export declare class Document {
   /** Made by the class's members only. */
@@ -6074,7 +6321,7 @@ export declare class RichEditorSession {
   set dispatchTransaction(handler: ((value: RichTransactionJSON) => void) | null);
   /** Replaces the document with `content` (a string in `format`, plain text by default, or JSON) as one undoable change. */
   setContent(content: string | RichNodeJSON | RichNodeJSON[], format?: RichFormat | null): void;
-  /** Inserts `content` (a string in `format`, plain text by default, or JSON) over the selection. */
+  /** Inserts `content` (a string in `format`, plain text by default, or JSON) over the selection. Plain text, Markdown and JSON open at their edges and fit the insertion point, joining the text around the caret when those edges are inline; an HTML string follows Tiptap's `insertContent`. */
   insertContent(content: string | RichNodeJSON | RichNodeJSON[], format?: RichFormat | null): boolean;
   /** Pastes `html` at the selection as a paste of it would go in (ProseMirror's `pasteHTML`): read by the schema's parse rules for a paste and fitted to the selection, then through the editor's own paste steps (links, character limits). What a `handlePaste` calls with HTML it cleaned up; the plugins' `transformPasted` and `handlePaste` are not asked again. Whether it pasted: HTML that parses to nothing, or HTML into a code block, pastes nothing. */
   pasteHTML(html: string): boolean;
@@ -6202,7 +6449,7 @@ export declare class RichSchema {
   [Symbol.dispose](): void;
 }
 
-/** Tables (`table`, Tiptap's `Table`; options `HTMLAttributes`, `resizable`, `cellMinWidth`, `lastColumnResizable`, `allowTableNodeSelection`): Tab and Shift-Tab between cells (Tab in the last cell adds a row), arrows and Shift-arrows across cells, cell selections; `insertTable`, `addColumnBefore`, `addColumnAfter`, `deleteColumn`, `addRowBefore`, `addRowAfter`, `deleteRow`, `deleteTable`, `mergeCells`, `splitCell`, `mergeOrSplit`, `toggleHeaderColumn`, `toggleHeaderRow`, `toggleHeaderCell`, `setCellAttribute`, `goToNextCell`, `goToPreviousCell`, `fixTables`, `setCellSelection`, `moveTableRow`, `moveTableColumn`, `setColumnWidth`, `setRowHeight`. */
+/** Tables (`table`, Tiptap's `Table`; options `HTMLAttributes`, `resizable`, `cellMinWidth`, `lastColumnResizable`, `allowTableNodeSelection`, `fullWidth`: the table is at least as wide as the editor's text, its columns without a width sharing the room, else its last column taking it): Tab and Shift-Tab between cells (Tab in the last cell adds a row), arrows and Shift-arrows across cells, cell selections; `insertTable`, `addColumnBefore`, `addColumnAfter`, `deleteColumn`, `addRowBefore`, `addRowAfter`, `deleteRow`, `deleteTable`, `mergeCells`, `splitCell`, `mergeOrSplit`, `toggleHeaderColumn`, `toggleHeaderRow`, `toggleHeaderCell`, `setCellAttribute`, `goToNextCell`, `goToPreviousCell`, `fixTables`, `setCellSelection`, `moveTableRow`, `moveTableColumn`, `setColumnWidth`, `setRowHeight`. */
 export declare class RichTable {
   /** Made by the class's members only. */
   private constructor();

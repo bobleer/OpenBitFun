@@ -7,9 +7,18 @@
 // (`quit_app`, `minimize_to_tray`, `miniapp_presentation`) to the remote entry.
 
 import { lstat, mkdir, readdir, rmdir, unlink, writeFile } from "fs/promises";
-import { lifecycle, Notifications, platform, Share } from "nsh";
+import { lifecycle, Notifications, platform } from "nsh";
 import type { WindowShell } from "../../../nsh-ui/src/windowShell";
 import { MAX_REVIEW_PDF } from "../../../nsh-ui/src/pdfReviewData";
+
+export interface MobileSharePort {
+  available(): Promise<boolean>;
+  show(content: { title?: string | null; files?: string[] | null }): Promise<{ action: "shared" | "dismissed" }>;
+}
+
+export interface MobileShellDeps {
+  share?: MobileSharePort;
+}
 
 const exportDirectory = "${dataDir}/markdown-exports";
 const exportLifetimeMs = 24 * 60 * 60 * 1000;
@@ -54,7 +63,8 @@ function unsupported(what: string): Promise<never> {
   return Promise.reject(new Error(`${what} is not available on mobile`));
 }
 
-export function createMobileShell(): WindowShell {
+export function createMobileShell(deps: MobileShellDeps = {}): WindowShell {
+  const share = deps.share;
   let notificationPermissionAsked = false;
   void discardExpiredExports();
   void discardExpiredBinaryShares(imageExports);
@@ -89,7 +99,7 @@ export function createMobileShell(): WindowShell {
     textFileExport: {
       kind: "share",
       async run({ title, fileName, text }) {
-        if (!await Share.available()) return unsupported("Sharing files");
+        if (!share || !await share.available()) return unsupported("Sharing files");
         if (!markdownFileName.test(fileName)) throw new Error("Invalid Markdown export filename");
         await discardExpiredExports();
         await mkdir(exportDirectory, { recursive: true });
@@ -97,7 +107,7 @@ export function createMobileShell(): WindowShell {
         let shared = false;
         try {
           await writeFile(path, text);
-          const answer = await Share.show({ title, files: [path] });
+          const answer = await share.show({ title, files: [path] });
           shared = answer.action === "shared";
           return shared ? "shared" : "cancelled";
         } finally {
@@ -109,7 +119,7 @@ export function createMobileShell(): WindowShell {
     binaryFileExport: {
       kind: "share",
       async run({ title, fileName, base64, mimeType }) {
-        if (!await Share.available()) return unsupported("Sharing files");
+        if (!share || !await share.available()) return unsupported("Sharing files");
         const pdf = mimeType === "application/pdf" && /\.pdf$/i.test(fileName);
         if ((!pdf && !mimeType.startsWith("image/")) || !validExportName(fileName)) {
           throw new Error(mimeType === "application/pdf" ? "Invalid PDF export" : "Invalid image export");
@@ -128,7 +138,7 @@ export function createMobileShell(): WindowShell {
         let shared = false;
         try {
           await writeFile(path, bytes);
-          const answer = await Share.show({ title, files: [path] });
+          const answer = await share.show({ title, files: [path] });
           shared = answer.action === "shared";
           return shared ? "shared" : "cancelled";
         } finally {

@@ -181,10 +181,10 @@ export interface OverlayProps extends CommonProps, OverlayHostProps {
 
 /** What JS sets on a Rust component's host itself: the app's classes
  * (appended to the component's own), its inline and state styles, its test id, its
- * tooltip, layout events, desktop file drops on it, the mouse over it, a context menu
- * asked for over it and the ref
+ * accessibility, its tooltip, whether it is a stop of Tab, layout events, desktop file drops on it, the mouse over it, a context menu
+ * asked for over it, the actions assistive technologies perform and the ref
  * (`ref.command(name, args)`). */
-export type ComponentHostProps = { [K in "class" | "classList" | "style" | "activeStyle" | "hoverStyle" | "focusStyle" | "focusWithinStyle" | "focusVisibleStyle" | "disabledStyle" | "testID" | "tooltip" | "onLayout" | "onFileDragEnter" | "onFileDragLeave" | "onFileDrop" | "onMouseEnter" | "onMouseMove" | "onMouseLeave" | "onMouseUp" | "onContextMenu" | "ref"]?: ViewProps[K] };
+export type ComponentHostProps = { [K in "class" | "classList" | "style" | "activeStyle" | "hoverStyle" | "focusStyle" | "focusWithinStyle" | "focusVisibleStyle" | "disabledStyle" | "testID" | "accessible" | "accessibilityLabel" | "accessibilityHint" | "accessibilityDescription" | "role" | "accessibilityState" | "accessibilityValue" | "accessibilityElementsHidden" | "importantForAccessibility" | "accessibilityLiveRegion" | "accessibilityActions" | "accessibilityLevel" | "accessibilityActiveDescendant" | "accessibilityControls" | "accessibilityDescribedBy" | "tooltip" | "focusable" | "onLayout" | "onFileDragEnter" | "onFileDragLeave" | "onFileDrop" | "onMouseEnter" | "onMouseMove" | "onMouseLeave" | "onMouseUp" | "onContextMenu" | "onAccessibilityAction" | "ref"]?: ViewProps[K] };
 
 /** An operating system (`platform.os`). */
 export type OS = "ios" | "android" | "macos" | "windows" | "linux" | "web";
@@ -268,7 +268,7 @@ export interface LayoutStyle {
   display?: "flex" | "grid" | "block" | "flow-root" | "none";
   /** The box that width and height include. */
   boxSizing?: "border-box" | "content-box";
-  /** `static` stays in flow and lets absolute descendants use the nearest positioned ancestor as their containing block. `fixed` lays an element out in its root view and mounts it above that root view's children. `sticky`: in the flow, and while its parent shows it stays `top` (in a horizontal scroll view `left`) from the start of the viewport of the scroll view around it, as far as the end of its parent's content box; it draws above its siblings of the same `zIndex`. */
+  /** `static` stays in flow and lets absolute descendants use the nearest positioned ancestor as their containing block. `fixed` lays an element out in its root view and mounts it above that root view's children. `sticky`: in the flow, and while its parent shows it stays `top` (in a horizontal scroll view `left`) from the start of the viewport of the scroll view around it, as far as the end of its parent's content box, or with `bottom` (`right`) at the viewport's end less the inset while its normal place is past it; it draws above its siblings of the same `zIndex`. */
   position?: "relative" | "absolute" | "static" | "fixed" | "sticky";
   flexDirection?: "row" | "column" | "row-reverse" | "column-reverse";
   flexWrap?: "wrap" | "nowrap" | "wrap-reverse";
@@ -357,7 +357,7 @@ export interface ViewStyle extends LayoutStyle {
   filter?: string;
   /** CSS filters of what is behind the view (`blur(10px)`). */
   backdropFilter?: string;
-  /** A CSS gradient whose alpha decides how much of the view is drawn, fully where opaque and not at all where transparent: `linear-gradient(...)`, `radial-gradient(...)`, `conic-gradient(...)`. Masks everything the view draws, its backdrop filter included, whose blur then draws without the system material's tint. Not drawn on Windows and GPUI. */
+  /** A CSS gradient whose alpha decides how much of the view is drawn, fully where opaque and not at all where transparent: `linear-gradient(...)`, `radial-gradient(...)`, `conic-gradient(...)`. Masks everything the view draws, its backdrop filter included, whose blur then draws without the system material's tint. It transitions (`transitionProperty: "mask-image"`, or `all`) between gradients of the same kind and number of stops, each stop's color and position on its own, so a fade can grow in from an edge; any other change, and to or from `none`, applies at once, as in CSS. Not drawn on Windows and GPUI. */
   maskImage?: string;
   /** CSS's `clip-path` with an `inset()` shape: `"inset(8px 0 0 50% round 12px)"` moves each edge in (one to four lengths or percentages of the width or height, as `margin`) and rounds the corners (`round`, one to four radii in points), or `"none"`. Everything the view draws, the views in it included, shows only inside the shape, and only there does a press reach the view or the views in it. It transitions (`transitionProperty: "clip-path"`, or `all`), each edge and radius on its own, so a panel can open out of a corner; to or from `none` it changes at once, as in CSS. */
   clipPath?: string;
@@ -377,7 +377,7 @@ export interface ViewStyle extends LayoutStyle {
   visibility?: "visible" | "hidden" | "collapse";
   /** The pointer over the view (pointers and desktops). */
   cursor?: "auto" | "default" | "context-menu" | "alias" | "copy" | "cell" | "pointer" | "text" | "vertical-text" | "wait" | "progress" | "help" | "crosshair" | "move" | "all-scroll" | "grab" | "grabbing" | "not-allowed" | "no-drop" | "zoom-in" | "zoom-out" | "col-resize" | "e-resize" | "w-resize" | "ew-resize" | "row-resize" | "n-resize" | "s-resize" | "ns-resize" | "ne-resize" | "nw-resize" | "se-resize" | "sw-resize" | "nesw-resize" | "nwse-resize" | "none";
-  /** The properties that animate when they change (`"opacity, transform"`, `"all"`, `"colors"`). */
+  /** The properties that animate when they change (`"opacity, transform"`, `"all"`, `"colors"`, `"clip-path"`, `"mask-image"`). */
   transitionProperty?: string;
   /** Milliseconds as a number, or `"150ms"` / `"0.2s"`. */
   transitionDuration?: number | `${number}ms` | `${number}s`;
@@ -415,7 +415,7 @@ export interface ViewStyle extends LayoutStyle {
   borderStyle?: "solid" | "dashed" | "dotted" | "none" | "hidden";
   /** `continuous`: corners whose curvature eases into the edges (iOS app icons). */
   borderCurve?: "circular" | "continuous";
-  /** CSS's `accent-color`: the color a system control shows its state in (`accent-*`), a switch's track when on; the control's own color when unset. Set on the control itself (not inherited). */
+  /** CSS's `accent-color`: the color a system control shows its state in (`accent-*`), which a native component gets as its `accentColor` prop, such as a system switch's track when on; the control's own color when unset. Set on the control itself (not inherited). */
   accentColor?: ColorValue;
   /** CSS's `object-fit`: how an image or a video fits its box. Images cover it by default, videos are contained in it. */
   objectFit?: "fill" | "contain" | "cover" | "none" | "scale-down";
@@ -477,6 +477,8 @@ export interface TextStyle extends ViewStyle {
   textTransform?: "none" | "uppercase" | "lowercase" | "capitalize";
   /** `left` and `right` keep their sides in right-to-left layouts; `start` and `end` follow the direction. */
   textAlign?: "auto" | "left" | "center" | "right" | "justify" | "start" | "end";
+  /** CSS's `text-indent`: how far the first line of every paragraph starts from the block's leading edge, in points or in `em` of the font size; a negative value is 0 (the first line does not hang into the margin on every platform the same way). Default 0. */
+  textIndent?: number | `${number}em`;
   /** An input's or a selectable text's selection highlight (`selection:bg-*`); iOS draws an input's caret in it too, unless `caretColor` is set (UIKit tints both with one color). */
   selectionColor?: ColorValue;
   /** The most lines a `<Text>` shows (CSS's `line-clamp`, class `line-clamp-*`); 0 shows them all. */
@@ -678,6 +680,14 @@ export interface CaretEvent {
   pageBounds: Bounds;
 }
 
+/** One end of a selection across a list's items: `onSelectionChange`'s `anchor` and `focus`. */
+export interface TextSelectionEndpoint {
+  /** The item's key, as the list names it (`keyExtractor`, else the item's `key` or `id`, else its index). */
+  key: string;
+  /** Where the end is in the item's text, as a copy of the whole item gives it (UTF-16 units). */
+  offset: number;
+}
+
 /** What the user pasted into an input: the payload of `onPaste`. The platform read the clipboard as the user pasted; the app never reads it for this. */
 export interface PasteEvent {
   /** The plain text, `""` when there was none. */
@@ -775,17 +785,21 @@ export type AutoComplete = "off" | "username" | "password" | "current-password" 
 /** `ios={{ backdropMaterial }}`: the system material a `backdropFilter` blur draws. iOS blurs a backdrop with a material rather than a plain Gaussian blur: each one blurs and tints by a fixed amount, and the thicker it is, the less of what is behind it comes through. A navigation bar over scrolling content usually wants a thicker one than the thinnest, which on its own is too faint to keep its contents legible. There is no CSS for this -- `backdrop-filter` only describes filters -- so the names follow Apple's `UIBlurEffectStyle.system*Material`. Read on iOS, where it picks the material; the blur's radius still sets how strongly it is applied, as an approximation rather than a Gaussian radius. */
 export type BackdropMaterial = "ultraThin" | "thin" | "regular" | "thick" | "chrome";
 
-/** A trailing iOS navigation-bar button (`ios.headerRightItems`).
+/** An iOS navigation-bar button (`ios.headerLeftItems`,
+* `ios.headerRightItems`). `title` shows after `symbol` in one
+* button (VoiceOver reads it unless `label` is set).
 * `menu` takes `nsh/desktop`'s `MenuItem` items (`onSelect` per
 * item; `destructive`, `inline`, `symbol` as documented there).
-* `onPress` runs when the button has no menu. */
+* `onPress` runs when the button has no menu. `sharesBackground:
+* false` gives the button its own glass capsule on iOS 26+. */
 export type HeaderItem = {
   key?: string;
   disabled?: boolean;
+  sharesBackground?: boolean;
   onPress?: () => void;
   menu?: import("nsh/desktop").MenuItem[];
 } & (
-  { systemItem: HeaderSystemItem; symbol?: never; label?: string } | { symbol: string; systemItem?: never; label?: string } | { label: string; systemItem?: never; symbol?: never }
+  { systemItem: HeaderSystemItem; symbol?: never; title?: never; label?: string } | { symbol: string; title?: string; systemItem?: never; label?: string } | { label: string; systemItem?: never; symbol?: never; title?: never }
 );
 
 /** A bar button UIKit draws itself, with the system's look, symbol or label (`ios={{ headerLeftSystemItem }}`, `ios={{ headerRightSystemItem }}`). */
@@ -1026,7 +1040,7 @@ export interface HostProps {
   onFileDragEnter?: (e: { uris: string[]; mimeTypes: string[] }) => void;
   /** A local file drag left this destination (desktops, iOS, Android and the Web). */
   onFileDragLeave?: () => void;
-  /** Local file URLs dropped on this destination (desktops, iOS, Android and the Web), with each one's MIME type by its name (`""` when the name says none); `pagePosition`: where, in the window's coordinates, on backends that know it (Linux, iOS, Android, Web). On the Web `uris` is empty and `files` holds the dropped regular files with their contents (`status` `"tooLarge"` past 512 MiB a drop; at most 100); elsewhere `files` is empty. */
+  /** Local file URLs dropped on this destination (desktops, iOS, Android and the Web), with each one's MIME type by its name (`""` when the name says none); `pagePosition`: where, in the window's coordinates as a mouse event's (macOS, Windows, Linux, iOS, Android and the Web; absent on the GPUI backend). On the Web `uris` is empty and `files` holds the dropped regular files with their contents (`status` `"tooLarge"` past 512 MiB a drop; at most 100); elsewhere `files` is empty. */
   onFileDrop?: (e: { uris: string[]; mimeTypes: string[]; pagePosition?: { x: number; y: number }; files: { file: File | null; name: string; type: string; size: number; status: "read" | "tooLarge" }[] }) => void;
   /** The frame changed: its bounds in the parent. */
   onLayout?: (e: { bounds: Bounds }) => void;
@@ -1104,8 +1118,8 @@ export interface ViewHostProps {
   selectable?: boolean;
   /** The app's items of the system's selection menu (iOS's edit menu, Android's floating text actions, the desktops' secondary-click menu), after the system's own, which stay. Plain items and separators only: submenus, roles, shortcuts and check marks are left out. A chosen item is reported as the root's `EventKind::Menu` with its id, as a menu's; the web shows the browser's menu alone. Empty is unset. */
   selectionMenu?: import("nsh/desktop").MenuItem[];
-  /** The selection across the texts of a `selectable` view changed: `text` is what a copy would give, empty once nothing is selected; `start` is where it starts in the view's whole text (UTF-16 units) when the platform knows it; `bounds` is the box around the selected text in the view and `pageBounds` in the root view it is in, as of the event (an `Overlay`'s `anchor`: a bar of actions on the selection), while something is selected and the platform knows them. Only the outermost selectable view of an area reports it. */
-  onSelectionChange?: (e: { text: string; start?: number; bounds?: Bounds; pageBounds?: Bounds }) => void;
+  /** The selection across the texts of a `selectable` view changed: `text` is what a copy would give, empty once nothing is selected; `start` is where it starts in the view's whole text (UTF-16 units) when the platform knows it; `bounds` is the box around the selected text in the view and `pageBounds` in the root view it is in, as of the event (an `Overlay`'s `anchor`: a bar of actions on the selection), while something is selected and the platform knows them. `anchor` (where the selection started) and `focus` (where it goes now, before `anchor` when the user selected backward) name the `List` item each end is in by its key, with the offset in that item's text, while something is selected and the end is in a list item. Only the outermost selectable view of an area reports it. */
+  onSelectionChange?: (e: { text: string; start?: number; bounds?: Bounds; pageBounds?: Bounds; anchor?: TextSelectionEndpoint; focus?: TextSelectionEndpoint }) => void;
 }
 
 /** The props of `<Text>`. */
@@ -1230,8 +1244,8 @@ export interface ListHostProps {
   numColumns?: number;
   /** Laid out from the end, item 0 last (chat style); starts scrolled to the end and keeps its distance from the end as content changes. */
   inverted?: boolean;
-  /** With `autoscrollToBottomThreshold`, a list (not inverted) at the end of its content, or within that many points of it, stays at the end as the content grows or the viewport shrinks (a reply streaming into its last item); scrolled further up, it keeps the visible content where it is. Items inserted above the visible ones never move them. */
-  maintainVisibleContentPosition?: { autoscrollToBottomThreshold?: number };
+  /** With `autoscrollToBottomThreshold`, a list (not inverted) at the end of its content, or within that many points of it, stays at the end as the content grows or the viewport shrinks (a reply streaming into its last item); scrolled further up, it keeps the visible content where it is. Items inserted above the visible ones never move them. With `animated`, an end that moves away by a large step at once (a card or chart appearing in the last item) is followed by an animated scroll whose target keeps up with the end; small steps (text streaming in) follow at once as without it. */
+  maintainVisibleContentPosition?: { autoscrollToBottomThreshold?: number; animated?: boolean };
   /** Where the list rests; `bottom` for a chat in reading order (an inverted list ignores it). */
   alignment?: ListAlignment;
   /** Items that stick to the start while scrolled past (one column, not inverted). */
@@ -1375,6 +1389,8 @@ export interface IOSNavPageHostProps {
   headerLeftSymbol?: string;
   /** The trailing UIKit bar buttons, first at the trailing edge; a non-empty list wins over `headerRightSystemItem` / `headerRightSymbol` and leaves `headerRight`'s views out of the iOS bar (they stay the fallback on other platforms). An empty list is unset. A press without a menu, or a menu action, reports the root's `onMenu` with the item's id (its `onPress` / `onSelect`). */
   headerRightItems?: HeaderItem[];
+  /** As `headerRightItems`, the leading UIKit bar buttons, first at the leading edge, after the back button when one shows; a non-empty list wins over `headerLeftSystemItem` / `headerLeftSymbol` and leaves `headerLeft`'s views out of the iOS bar. */
+  headerLeftItems?: HeaderItem[];
   /** The orientations the screen may take while the page is shown (default: the app's). Of the pages in the tree and displayed (not under `display: none`, as a tab not shown is), the most recently shown one with a setting decides; the core sends the result as `Command::Orientations`. */
   supportedOrientations?: ("portrait" | "portrait-upside-down" | "landscape" | "landscape-left" | "landscape-right")[];
 }
@@ -1435,6 +1451,8 @@ export interface WebViewHostProps {
   baseUrl?: string;
   /** One more origin this web view may show and navigate to besides `webview.hosts`, for an origin known only while the app runs: `scheme://host[:port]`, `http` or `https`, matched exactly (`crate::access::WebOrigin`). It needs `"runtimeOrigin": true` in `capabilities.webview`; another value or no grant is refused with a message and the web view has none. Set with `src` in the same render, it applies to that `src`; changed later, it applies from the next navigation. Other web views and the windows a page opens do not have it. */
   allowOrigin?: string;
+  /** The hosts this web view may show and navigate to, narrower than `webview.hosts`: the same host patterns (`*`, `*.example.com`, a host name), and an empty list refuses every web page (`crate::access::WebHosts`). The platform refuses any other `http` or `https` page before its request is made and reports `onError` with `ERR_ACCESS_DENIED` and the `url`. It never widens the app's grant. A list with a pattern that does not read is refused with a message and the web view is not narrowed. */
+  allowNavigation?: string[];
   /** Runs after each page loads. */
   injectedJavaScript?: string;
   /** Runs before each page's own scripts. */
@@ -1476,6 +1494,8 @@ export interface DesktopWebViewHostProps {
 export interface VideoHostProps {
   /** The URL it loads. */
   src?: string;
+  /** An image shown until the video's first frame is ready. */
+  poster?: string;
   /** Playback is paused. */
   paused?: boolean;
   /** No sound. */
@@ -1574,6 +1594,29 @@ export interface TouchPoint {
    * 0 when the device does not report it. */
   tiltX: number;
   tiltY: number;
+  /** A pen used with its eraser end (`pointerType` stays `"pen"`). */
+  eraser: boolean;
+  /** A pen's barrel (side) button is held. */
+  barrel: boolean;
+  /** The samples the platform merged into this event, oldest first, as
+   * `PointerEvent.getCoalescedEvents()` without the last one (this point):
+   * a pen moves at 120-240 Hz, and a slow frame only gets its latest
+   * position. Draw them before this point for a smooth stroke. Empty when
+   * nothing was merged. */
+  coalesced: CoalescedSample[];
+}
+
+/** A pointer sample merged into a `TouchPoint` (points). */
+export interface CoalescedSample {
+  pageX: number;
+  pageY: number;
+  locationX: number;
+  locationY: number;
+  pressure: number;
+  tiltX: number;
+  tiltY: number;
+  /** When the device took it, in milliseconds (the clock of `timestamp`). */
+  timestamp: number;
 }
 
 /** A touch or responder event: the finger it is about, the fingers down
@@ -1654,6 +1697,8 @@ export interface ViewRef {
   blur(): void;
   /** Clears the selection of a `selectable` view, or of the selectable texts inside the view: the highlight goes and the selectable view hears `onSelectionChange` with `""`. */
   clearSelection(): void;
+  /** Selects all the text of the `selectable` view this view is or is inside, as the selection menu's Select All does: the texts are highlighted (on phones with the handles and the edit menu) and the selectable view hears `onSelectionChange`. */
+  selectAll(): void;
   /** Where the view is once this turn's changes are laid out: `bounds` its frame in its parent (as `onLayout`), `pagePosition` its top left corner in the root view it is in (the surface, or its modal), the coordinates of touches' `pageX` / `pageY`: `event.pageX - m.pagePosition.x` is a touch's position in the view. Scroll offsets and zoom scales of the scroll views and lists around it are applied, transforms (animations included) are not. `null` when the view is not in the tree. */
   measure(): Promise<{ bounds: Bounds; pagePosition: Point } | null>;
   /** Scrolls the `<Scroll>`s around the view, innermost first, so it shows, once this turn's changes are laid out: `vertical` places it along vertical scroll views (`"start"` by default), `horizontal` along horizontal ones (`"nearest"` by default), `"nearest"` moving only what it must; `animated` defaults to `true`. `"start"` and `"end"` are physical (top / bottom, left / right). Each scroll view stops at its content's ends, past them by its `contentInset`. An unknown alignment throws a `TypeError`. A `List` keeps its own: use its `scrollToIndex`. */

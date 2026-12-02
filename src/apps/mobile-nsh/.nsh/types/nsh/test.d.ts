@@ -172,6 +172,8 @@ export interface OpenOptions {
   height?: number | null;
   /** The safe area insets in points (none). */
   safeArea?: SafeArea | null;
+  /** The regions the device reserves (`reservedRegions()`), each a `kind` and its `bounds` in points: a fold to lay out around (none). Headless only: on a device the system reports its own, so with `--target` giving it rejects with `ERR_NSH_TEST_UNSUPPORTED`. */
+  reservedRegions?: (ReservedRegion)[] | null;
   /** The text on the clipboard at the start (none). */
   clipboard?: string | null;
   /** The system's appearance (`"light"`). */
@@ -253,6 +255,17 @@ export interface PressOptions {
   position?: Point | null;
 }
 
+/** A part of the surface the device reserves (TS: `ReservedRegion`): what UIKit calls a reserved region (`UIView.ReservedRegion`), Jetpack WindowManager a display feature. */
+export interface ReservedRegion {
+  /** What it asks of the content in it. */
+  kind: ReservedRegionKind;
+  /** Where it is, in the surface's points (as layout places views), with the margin interactive content keeps from it. */
+  bounds: Bounds;
+}
+
+/** What a reserved region asks of the content in it (TS: `ReservedRegion["kind"]`). */
+export type ReservedRegionKind = "occlusion" | "division";
+
 /** Safe area insets in points. */
 export interface SafeArea {
   /** The top inset. */
@@ -263,29 +276,6 @@ export interface SafeArea {
   bottom?: number;
   /** The left inset. */
   left?: number;
-}
-
-/** How the user answers every share sheet (`app.onShare`). */
-export interface ShareAnswer {
-  /** `"shared"` or `"dismissed"`. */
-  action: ShareAnswerAction;
-  /** The target chosen when shared (`"com.apple.UIKit.activity.Mail"`); none: the platform names none. */
-  target?: string | null;
-}
-
-/** How the user answers the share sheet (`app.onShare`). */
-export type ShareAnswerAction = "shared" | "dismissed";
-
-/** What the app shared (`Share.show`), as a test reads it. */
-export interface SharedContent {
-  /** The title; `null` when none was given. */
-  title?: string | null;
-  /** The text; `null` when none was given. */
-  text?: string | null;
-  /** The link; `null` when none was given. */
-  url?: string | null;
-  /** The files' real paths. */
-  files: (string)[];
 }
 
 /** The style of a span as the app resolved it (`app.spanStyle`). Colors are `#rrggbbaa`. */
@@ -340,6 +330,29 @@ export interface StubResponse {
 
 /** The unit of temperatures. */
 export type TemperatureUnit = "celsius" | "fahrenheit";
+
+/** What a finger does in a tick (`TouchPointer::actions`). */
+export interface TouchAction {
+  /** `"down"` on `target`, `"move"` to `position`, `"up"`, `"cancel"` (the system cancels the touch) or `"pause"`. */
+  type: TouchActionType;
+  /** What a `"down"` lands on (a selector). */
+  target?: string | null;
+  /** Where a `"down"` lands in `target` (its middle when omitted), or where a `"move"` goes in the view the finger went down on: points from the view's top left corner. */
+  position?: Point | null;
+  /** How long a `"pause"` makes its tick last, in milliseconds (a display frame at least). */
+  duration?: number | null;
+}
+
+/** A `TouchAction`'s `type`: W3C WebDriver's `pointerDown`, `pointerMove`, `pointerUp`, `pointerCancel` and `pause`. */
+export type TouchActionType = "down" | "move" | "up" | "cancel" | "pause";
+
+/** A finger of `App::touch` and its actions, one per tick: W3C WebDriver's touch pointer input source. */
+export interface TouchPointer {
+  /** The touch's `identifier` while the finger is down; later `touch` steps name the finger by it. */
+  id: number;
+  /** What it does, the first in the first tick. A finger with fewer actions rests in the ticks after its last. */
+  actions: (TouchAction)[];
+}
 
 /** Where layout placed a view (`app.layout`), in the root's points. */
 export interface ViewLayout {
@@ -453,7 +466,7 @@ export declare function expect(value: unknown): Expectation;
 export declare class App {
   /** Made by the class's members only. */
   private constructor();
-  /** Presses what `selector` names (or the nearest view around it that hears presses, as a tap on a button's text does), at `options.position` in it when given: points from its top left corner, so a press can land on a part another view does not cover (a sheet's backdrop around its panel). On iOS, a header button of `ios.headerRightItems` is pressed too, by `id:<key>` or its label: it presses it, or opens its menu. */
+  /** Presses what `selector` names (or the nearest view around it that hears presses, as a tap on a button's text does), at `options.position` in it when given: points from its top left corner, so a press can land on a part another view does not cover (a sheet's backdrop around its panel). On iOS, a header button of `ios.headerLeftItems` / `ios.headerRightItems` is pressed too, by `id:<key>` or its label: it presses it, or opens its menu. */
   press(selector: string, options?: PressOptions | null): Promise<void>;
   /** Types `text` at the end of the input `selector` names (or the first input in it; `text:` matches an input's text or placeholder too), key by key; a line break in a single line is the return key. */
   type(selector: string, text: string): Promise<void>;
@@ -469,6 +482,8 @@ export declare class App {
   dropFiles(selector: string, uris: (string)[]): Promise<void>;
   /** Lifts the finger `dragAndHold` left down, where it is. */
   drop(): Promise<void>;
+  /** Several fingers at once, as W3C WebDriver's Actions drive touch pointers: each pointer is a finger with an action per tick, and a tick runs the n-th action of every finger, then a display frame (or its longest `pause`) passes. The views listening to touches hear them (`onTouch*`, the responder's `onResponder*`, `PanResponder`), `pointerType` `"touch"`, with each finger's `id` as its `identifier`. Fingers stay down across steps until they lift or are cancelled. Native presses, pans and scroll views do not take these touches (`press` and `drag` drive those). Headless only for now. */
+  touch(pointers: (TouchPointer)[]): Promise<void>;
   /** The mouse's secondary button over the middle of what `selector` names: it, or the nearest view around it listening, hears `onContextMenu`, whose handler shows a menu (`Menu.popup`: read it with `menu()`). Desktops and the web only: a phone has no mouse. */
   rightClick(selector: string): Promise<void>;
   /** An input method composes `text` in the input `selector` names (or the first input in it), as a user typing pinyin or kana sees it: the input takes the focus and `text` shows marked at the caret, in place of what it composed, without changing its value (`onCompositionChange`); the input is laid out with it. An empty `text` ends the composition with nothing committed: end it so before the next step on the input. Headless and on macOS for now. */
@@ -563,10 +578,6 @@ export declare class App {
   failImages(url: string): Promise<void>;
   /** The URLs the app opens that match `url` fail to open from now on: `openUrl` resolves `{ opened: false }`, as on a device with no app for the URL, so a test checks what the app shows then. `url` is matched whole and `*` in it matches anything (`"https://example.com/*"`), as `open`'s `network` routes are. They are still listed by `openedUrls`. Then waits until the app is quiet. Headless only. */
   failOpenUrls(url: string): Promise<void>;
-  /** The platform shows a share sheet from now on (`Share.available()` resolves `true`), and the user answers every one the app shows (`Share.show`) as `answer` says: shared, to its `target` if it names one, or dismissed. What the app shares is listed by `shares`. Then waits until the app is quiet. Headless only: a real platform shows its own sheet. */
-  onShare(answer: ShareAnswer): Promise<void>;
-  /** What the app shared (`Share.show`), in order: recorded, never shared, and answered as `onShare` says. Headless only. */
-  shares(): (SharedContent)[];
   /** Moves the app to `state`, as the system does when the user leaves it (`"background"`), switches to another app or window (`"inactive"`) and comes back (`"active"`); `lifecycle()` follows. Headless only. */
   setLifecycle(state: Lifecycle): Promise<void>;
   /** Wakes the system from sleep, as when the user opens a laptop's lid: `wakeCount()` counts one more, and `lifecycle()` stays as it was. Headless only. */

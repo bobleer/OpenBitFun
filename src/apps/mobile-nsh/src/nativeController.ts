@@ -9,6 +9,7 @@
 // port's types. A device connection is the generic JSON wire the desktop's
 // in-process backend also speaks, so the UI cannot tell the two apart.
 
+import { Share } from "nsh-extra";
 import { Controller } from "openbitfun/mobile";
 import { readAccountIdentity } from "../../../nsh-ui/src/accountIdentity";
 import { errorMessageOf } from "../../../nsh-ui/src/backendConnection";
@@ -210,6 +211,6 @@ export const nativeController: ControllerPort = {
     : {}),
 };
 
-installWindowShell(createMobileShell());
+installWindowShell(createMobileShell({ share: Share }));
 installBackendConnection(createIdleConnection());
 installControllerPort(nativeController);

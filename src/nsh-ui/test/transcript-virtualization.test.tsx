@@ -64,7 +64,12 @@ test("an open group of 120 steps mounts only the rows near the viewport, also af
     while (count < TOOLS_PER_TURN && app.shows(`label:tool-card-ExecCommand >> nth=${count}`)) count += 1;
     return count;
   };
-  expect(mountedSteps()).toBeLessThan(TOOLS_PER_TURN / 2);
+  // NSH 0.8.0 shifts unused above-start overscan below the viewport near the
+  // start of the list so the cell pool stays ~3 viewports (~71 compact rows),
+  // well below the full 120-step group.
+  const MAX_MOUNTED_STEPS = Math.round(TOOLS_PER_TURN * 0.75);
+  expect(mountedSteps()).toBeGreaterThan(0);
+  expect(mountedSteps()).toBeLessThan(MAX_MOUNTED_STEPS);
   // The steps past the viewport are not mounted until scrolled to.
   expect(app.shows(step(TOOLS_PER_TURN))).toBe(false);
 
@@ -73,7 +78,7 @@ test("an open group of 120 steps mounts only the rows near the viewport, also af
   await app.press("turn-jump-2");
   await app.waitFor("Question 2");
   await app.waitFor(step(1));
-  expect(mountedSteps()).toBeLessThan(TOOLS_PER_TURN / 2);
+  expect(mountedSteps()).toBeLessThan(MAX_MOUNTED_STEPS);
 
   await app.waitFor("label:Latest");
   const latestBox = app.layout("label:Latest");

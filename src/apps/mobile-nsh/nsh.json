@@ -11,8 +11,16 @@
     "picker": true,
     "share": true,
     "fs": {
-      "read": ["${dataDir}/markdown-exports", "${dataDir}/image-exports", "${dataDir}/pdf-exports"],
-      "write": ["${dataDir}/markdown-exports", "${dataDir}/image-exports", "${dataDir}/pdf-exports"]
+      "read": [
+        "${dataDir}/markdown-exports",
+        "${dataDir}/image-exports",
+        "${dataDir}/pdf-exports"
+      ],
+      "write": [
+        "${dataDir}/markdown-exports",
+        "${dataDir}/image-exports",
+        "${dataDir}/pdf-exports"
+      ]
     },
     "statusBar": true,
     "network": {
@@ -50,6 +58,12 @@
       "github": "huacnlee/nsh-platform-harmonyos",
       "tag": "v0.7.0",
       "version": "^0.7.0"
+    },
+    "nsh-extra": {
+      "version": "^0.8.0",
+      "features": [
+        "share"
+      ]
     }
   }
 }

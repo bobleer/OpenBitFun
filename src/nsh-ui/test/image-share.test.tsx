@@ -27,7 +27,17 @@ test("a phone shares original image bytes locally after reading them from the wo
   const shares: { title: string; path: string; bytes?: number[] }[] = [];
   let action = "dismissed";
   const app = await open("./fixtures/imageShareApp.tsx", {
-    platform: "android", width: 390, height: 820, host: { handlers: host.handlers },
+    platform: "android", width: 390, height: 820,
+    host: {
+      handlers: {
+        ...host.handlers,
+        "openbitfun.shareAvailable": () => true,
+        "openbitfun.shareShow": ({ title, files: paths }: { title: string; files: string[] }) => {
+          shares.push({ title, path: paths[0], bytes: files.get(paths[0]) });
+          return { action };
+        },
+      },
+    },
     modules: {
       "fs/promises": {
         readdir: () => [],
@@ -35,13 +45,6 @@ test("a phone shares original image bytes locally after reading them from the wo
         writeFile: (path: string, data: Record<string, number>) => { files.set(path, Object.values(data)); },
         unlink: (path: string) => { files.delete(path); },
         rmdir: () => null,
-      },
-      nsh: {
-        "Share.available": () => true,
-        "Share.show": ({ title, files: paths }: { title: string; files: string[] }) => {
-          shares.push({ title, path: paths[0], bytes: files.get(paths[0]) });
-          return { action };
-        },
       },
     },
   });

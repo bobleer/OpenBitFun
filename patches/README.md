@@ -52,7 +52,7 @@ selection and heavy-output verification are documented in
 [`tests/e2e/AGENTS.md`](../tests/e2e/AGENTS.md); results and outstanding work are
 tracked in the [workload report](../docs/performance/06-workload-residency-baseline-2026-11-05.md).
 
-## NSH 0.7.2 platform animation settings
+## NSH 0.8.0 platform animation settings
 
 OpenBitFun plays its authored transitions on every platform. NSH also controls
 native navigation, layout and widget animations below the shared UI. The
@@ -69,23 +69,3 @@ the mobile app's `nsh.lock`. Update these patches together with the NSH pin.
 
 Run `pnpm run nsh-ui:dev` for web hot reload. To verify the release bundle,
 run `pnpm run desktop-nsh:web` followed by `node scripts/test-nsh-web-motion.mjs`.
-
-## NSH 0.7.2 streaming Markdown tables
-
-`nsh-0.7.2/streaming-table.patch` lets the Rust `TextView` reuse completed
-Markdown rows and their mounted cells as a reply grows. The patch applies to
-the published `nsh-base` crate. Desktop and mobile builds select that crate
-through Cargo. The browser build links the same code into its WebAssembly
-runtime and includes the patch in the bundle fingerprint.
-
-The first web build for each patch revision and runtime variant needs the Rust
-`wasm32-unknown-unknown` target and LLVM clang with WebAssembly support.
-Set `CC_wasm32_unknown_unknown` if clang is outside the tool search paths.
-Subsequent builds reuse the staged runtime in `target/nsh-runtime`.
-
-
-`nsh-0.7.2/history-list.patch` adds the opt-in `deferListItems` prop to the same
-crate. FlowChat enables it for settled replies. A long list of text paragraphs
-mounts its styled items in runs as the reader approaches them. Each unvisited
-run supplies its complete selectable text. The original Markdown remains the
-source for copying, numbering and search.
