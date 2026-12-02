@@ -134,11 +134,16 @@ export function readEntryCandidates(value: unknown): string[] {
 
 async function connect(deviceId: string, options?: ControllerConnectOptions): Promise<ControllerConnection> {
   let handle: number;
+  if (options?.signal?.aborted) throw new ControllerError("unreachable", "The connection attempt was cancelled");
   try {
     // The fleet entry walker passes its vector cursor; the module sends it in the hello.
     handle = await Controller.connect(deviceId, options?.fleet ? JSON.stringify({ fleet: options.fleet }) : null);
   } catch (reason) {
     throw nativePortError(reason);
+  }
+  if (options?.signal?.aborted) {
+    void Controller.disconnect(handle).catch(() => undefined);
+    throw new ControllerError("unreachable", "The connection attempt was cancelled");
   }
   let closed = false;
   const wire = createJsonWireConnection(

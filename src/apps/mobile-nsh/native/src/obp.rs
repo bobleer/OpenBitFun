@@ -28,6 +28,7 @@ pub(crate) use openbitfun_obp::MeshInfo;
 pub(crate) use openbitfun_obp::MeshIo as Io;
 
 /// `GET /obp/mesh/info` over `stream`.
+#[cfg(test)]
 pub(crate) async fn probe_info(stream: Box<dyn Io>, host: &str) -> Result<MeshInfo, String> {
     client::probe_info(stream, host).await
 }
@@ -138,8 +139,6 @@ impl Connection {
 
 /// How long one dial may take before it is reported.
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
-/// How long a port probe may take.
-pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 
 #[cfg(test)]
 #[allow(clippy::result_large_err)]

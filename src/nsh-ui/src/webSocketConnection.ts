@@ -53,6 +53,8 @@ export interface WebSocketConnectionOptions {
    * upgrade (browsers hide the HTTP answer of a failed upgrade).
    */
   probeSession?: () => Promise<{ authorized: boolean } | null>;
+  /** A permanent close reason from this transport, such as a revoked account session. */
+  terminalClose?: (code: number, reason: string) => Error | null;
   /** Client name sent in `hello`. */
   client?: string;
   /** Event window in bytes the client asks for (1 MiB). */
@@ -409,6 +411,15 @@ export function createWebSocketConnection(options: WebSocketConnectionOptions): 
       failPending("The connection to the backend closed");
       if (closedByUser || fatal !== null) return;
       const reason = event?.reason ? `${event.reason} (${event.code ?? "-"})` : `closed (${event?.code ?? "-"})`;
+      const terminal = options.terminalClose?.(event?.code ?? 1006, event?.reason ?? "");
+      if (terminal) {
+        fatal = terminal.message;
+        error.set(terminal.message);
+        state.set("failed");
+        rejectReady?.(terminal);
+        settleWaiters(terminal);
+        return;
+      }
       if (event?.code === 4003) {
         error.set("This device's pairing was revoked on the desktop. Pair it again to reconnect.");
         state.set("failed");

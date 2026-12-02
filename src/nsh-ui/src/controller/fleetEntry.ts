@@ -31,14 +31,14 @@ import {
   type FleetHello,
   type FleetHelloAnswer,
 } from "../fleetTypes";
-import type { ControllerConnection, ControllerPort } from "./controllerPort";
+import { ACTIVE_RETRY_CAP_MS, controllerErrorCode, type ControllerConnection, type ControllerPort } from "./controllerPort";
 
 /** Reason of the `events-dropped` the walker reports for an origin the new entry dropped. */
 export const ENTRY_CHANGED_REASON = "entry_changed";
 
 const DEFAULT_MIN_RETRY_MS = 500;
 const DEFAULT_MAX_RETRY_MS = 15_000;
-const DEFAULT_MAX_AUTO_RETRIES = 6;
+const BACKUP_DELAY_MS = 2_000;
 
 export interface FleetEntryOptions {
   /** Device ids to try, best first, as the backend ranked them. */
@@ -48,7 +48,7 @@ export interface FleetEntryOptions {
    * (the cursor object is shared: the connection advances it as it delivers).
    * Resolves once the device answered its hello.
    */
-  connect(deviceId: string, hello: { fleet: FleetHello }): Promise<ControllerConnection>;
+  connect(deviceId: string, hello: { fleet: FleetHello; signal: AbortSignal }): Promise<ControllerConnection>;
   /** A cursor to resume from (a page reload keeps none; a handoff may). */
   cursor?: FleetCursor;
   /** Re-reads ranked entry candidates on failover so newly online devices are tried. */
@@ -57,7 +57,9 @@ export interface FleetEntryOptions {
   minRetryMs?: number;
   /** Maximum backoff delay in ms (15000). */
   maxRetryMs?: number;
-  /** Bounded automatic retry passes after a drop before settling in `failed` (6). */
+  /** Delay before trying a second entry alongside a slow first choice. */
+  backupDelayMs?: number;
+  /** Optional limit on automatic retry passes after a transient drop. */
   maxAutoRetries?: number;
 }
 
@@ -88,11 +90,11 @@ function entryLost(command: string, entry: string | null, reason: string): Error
 }
 
 export function createFleetEntryConnection(options: FleetEntryOptions): FleetEntryConnection {
-  const cursor: FleetCursor = options.cursor ?? {};
+  let cursor: FleetCursor = options.cursor ?? {};
   let candidates = [...options.candidates];
   const minRetryMs = options.minRetryMs ?? DEFAULT_MIN_RETRY_MS;
   const maxRetryMs = options.maxRetryMs ?? DEFAULT_MAX_RETRY_MS;
-  const maxAutoRetries = options.maxAutoRetries ?? DEFAULT_MAX_AUTO_RETRIES;
+  const maxAutoRetries = options.maxAutoRetries ?? Infinity;
   const state = signal<ConnectionState>("connecting");
   const error = signal("");
   const failedAll = signal(false);
@@ -108,11 +110,15 @@ export function createFleetEntryConnection(options: FleetEntryOptions): FleetEnt
   let closed = false;
   let walking = false;
   let everConnected = false;
+  const dialing = new Set<string>();
+  let cancelPass: (() => void) | null = null;
+  let refreshing: Promise<void> | null = null;
   let autoRetries = 0;
   let retryDelayMs = minRetryMs;
   /** Where the next walk starts in `candidates`. */
   let nextIndex = 0;
   let lastLostDevice: string | null = null;
+  let retryOnWake = true;
 
   let resolveReady: ((info: BackendInfo) => void) | null = null;
   let rejectReady: ((error: Error) => void) | null = null;
@@ -194,6 +200,7 @@ export function createFleetEntryConnection(options: FleetEntryOptions): FleetEnt
     cancelRetryTimer();
     autoRetries = 0;
     retryDelayMs = minRetryMs;
+    retryOnWake = true;
     everConnected = true;
     lastLostDevice = null;
     stopInner = next.subscribe(deliver);
@@ -237,7 +244,7 @@ export function createFleetEntryConnection(options: FleetEntryOptions): FleetEnt
 
   function scheduleBackoffRetry(): void {
     if (closed || retryTimer !== null) return;
-    const delay = retryDelayMs;
+    const delay = lifecycle() === "active" ? Math.min(ACTIVE_RETRY_CAP_MS, retryDelayMs) : retryDelayMs;
     retryDelayMs = Math.min(maxRetryMs, retryDelayMs * 2);
     autoRetries += 1;
     retryTimer = setTimeout(() => {
@@ -248,52 +255,119 @@ export function createFleetEntryConnection(options: FleetEntryOptions): FleetEnt
     }, delay);
   }
 
+  type DialResult =
+    | { connection: ControllerConnection; info: BackendInfo; cursor: FleetCursor }
+    | { message: string; transient: boolean };
+
+  function copyCursor(value: FleetCursor): FleetCursor {
+    return Object.fromEntries(Object.entries(value).map(([id, position]) => [id, { ...position }]));
+  }
+
+  function dialCandidates(ordered: string[]): Promise<DialResult> {
+    const resume = copyCursor(cursor);
+    return new Promise(resolve => {
+      const attempts = new Set<AbortController>();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let index = 0;
+      let done = false;
+      let transient = ordered.length === 0;
+      let message = ordered.length ? "No device answered" : "No device can be the entry now";
+
+      function finish(result: DialResult): void {
+        if (done) return;
+        done = true;
+        cancelPass = null;
+        if (timer !== undefined) clearTimeout(timer);
+        for (const attempt of attempts) attempt.abort();
+        resolve(result);
+      }
+
+      async function startNext(): Promise<void> {
+        if (done) return;
+        while (index < ordered.length && dialing.has(ordered[index]!)) {
+          index++;
+          transient = true;
+        }
+        if (index === ordered.length || dialing.size >= 2) {
+          if (attempts.size === 0) finish({ message, transient: transient || dialing.size >= 2 });
+          return;
+        }
+        const deviceId = ordered[index++]!;
+        // A pre-opened first entry already writes to the supplied cursor.
+        const candidateCursor = !everConnected && index === 1 && options.cursor ? options.cursor : copyCursor(resume);
+        const attempt = new AbortController();
+        attempts.add(attempt);
+        dialing.add(deviceId);
+        let opened: ControllerConnection | undefined;
+        try {
+          opened = await options.connect(deviceId, {
+            fleet: { protocol: FLEET_PROTOCOL_VERSION, cursor: candidateCursor },
+            signal: attempt.signal,
+          });
+          if (done) return;
+          const info = await opened.ready();
+          if (done) return;
+          if (opened.state() !== "connected") throw new Error(opened.error() || "The entry closed during its handshake");
+          attempts.delete(attempt);
+          const winner = opened;
+          opened = undefined;
+          finish({ connection: winner, info, cursor: candidateCursor });
+        } catch (reason) {
+          if (done) return;
+          message = errorMessageOf(reason);
+          const code = controllerErrorCode(reason);
+          if (code === "signed_out" || code === "rate_limited") {
+            finish({ message, transient: false });
+          } else {
+            transient ||= code === "network" || code === "unreachable" || code === "unavailable";
+          }
+        } finally {
+          opened?.close();
+          attempts.delete(attempt);
+          dialing.delete(deviceId);
+        }
+        if (!done) void startNext();
+      }
+      cancelPass = () => finish({ message: "The fleet entry is closed", transient: false });
+      if (ordered.length > 1) timer = setTimeout(() => void startNext(), options.backupDelayMs ?? BACKUP_DELAY_MS);
+      void startNext();
+    });
+  }
+
   async function walk(): Promise<void> {
     if (walking || closed) return;
     walking = true;
     cancelRetryTimer();
-    let lastError = "";
     try {
-      if (everConnected) await refreshCandidateList();
-      if (closed) return;
-      for (let tried = 0; tried < candidates.length && !closed; tried += 1) {
-        const deviceId = candidates[(nextIndex + tried) % candidates.length]!;
-        let opened: ControllerConnection;
+      if (everConnected && options.refreshCandidates) {
+        // A slow directory must not block a handshake to a known device.
+        refreshing ??= refreshCandidateList().finally(() => { refreshing = null; });
+        let timer: ReturnType<typeof setTimeout> | undefined;
         try {
-          opened = await options.connect(deviceId, { fleet: { protocol: FLEET_PROTOCOL_VERSION, cursor } });
-        } catch (reason) {
-          lastError = errorMessageOf(reason);
-          console.warn(`Fleet entry candidate failed: device=${deviceId}, reason=${lastError}`);
-          continue;
+          await Promise.race([refreshing, new Promise<void>(resolve => { timer = setTimeout(resolve, 300); })]);
+        } finally {
+          if (timer !== undefined) clearTimeout(timer);
         }
-        if (closed) {
-          opened.close();
-          return;
-        }
-        nextIndex = (nextIndex + tried) % candidates.length;
-        let info: BackendInfo | null = null;
-        try {
-          info = await opened.ready();
-        } catch (reason) {
-          lastError = errorMessageOf(reason);
-          opened.close();
-          continue;
-        }
-        if (closed) {
-          opened.close();
-          return;
-        }
-        adopt(opened);
-        resolveReady?.(info);
-        return;
       }
       if (closed) return;
-      const message = candidates.length === 0 ? "No device can be the entry now" : lastError || "No device answered";
+      const ordered = [...candidates.slice(nextIndex), ...candidates.slice(0, nextIndex)];
+      const result = await dialCandidates([...new Set(ordered)]);
+      if (closed) {
+        if ("connection" in result) result.connection.close();
+        return;
+      }
+      if ("connection" in result) {
+        cursor = result.cursor;
+        adopt(result.connection);
+        resolveReady?.(result.info);
+        return;
+      }
+      retryOnWake = result.transient;
+      const message = result.message;
       const failure = new Error(message);
       error.set(message);
-      if (everConnected && autoRetries < maxAutoRetries) {
-        // Transient drop across all candidates: stay in `reconnecting` with bounded backoff
-        // instead of permanently bricking the client.
+      if (everConnected && result.transient && autoRetries < maxAutoRetries) {
+        // A later pass may reach a recovered or newly discovered entry.
         failedAll.set(false);
         state.set("reconnecting");
         settleWaiters(null, failure);
@@ -357,7 +431,7 @@ export function createFleetEntryConnection(options: FleetEntryOptions): FleetEnt
       if (live.state() !== "connected") live.retry?.();
       return;
     }
-    if (state() === "reconnecting" || state() === "failed") {
+    if (retryOnWake && (state() === "reconnecting" || state() === "failed")) {
       entry.retry();
     }
   }
@@ -500,6 +574,8 @@ export function createFleetEntryConnection(options: FleetEntryOptions): FleetEnt
     },
     close() {
       closed = true;
+      cancelPass?.();
+      rejectReady?.(new Error("The fleet entry is closed"));
       cancelRetryTimer();
       for (const stop of cleanups.splice(0)) stop();
       stopInner?.();
@@ -542,7 +618,7 @@ export async function connectFleetEntry(port: ControllerPort): Promise<FleetEntr
   return createFleetEntryConnection({
     candidates,
     refreshCandidates: () => fleetEntryCandidates(port),
-    connect: (deviceId, hello) => port.connect(deviceId, { fleet: hello.fleet }),
+    connect: (deviceId, hello) => port.connect(deviceId, hello),
   });
 }
 
@@ -575,7 +651,7 @@ export async function withFleetFailover(
         first = null;
         return reused;
       }
-      return port.connect(id, { fleet: hello.fleet });
+      return port.connect(id, hello);
     },
   });
   await entry.ready();
