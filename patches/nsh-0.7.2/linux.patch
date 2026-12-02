@@ -42,3 +42,52 @@
      env.rtl = appearance.rtl;
      env.screen_reader = appearance.screen_reader;
      env.pixel_ratio = crate::window::primary(surface)
+--- a/src/keymap.rs
++++ b/src/keymap.rs
+@@ -161,6 +161,7 @@
+                 let held = &surface.keymap.held;
+                 if repeat || held.get() != Some(id) {
+                     held.set(Some(id));
++                    crate::text_input::flush_focused_change(widget);
+                     surface.event(
+                         ROOT_ID,
+                         EventKind::KeyCommand,
+@@ -219,6 +220,7 @@
+             && fires(surface, root.upcast_ref(), b.in_text, gives_way(b))
+     });
+     if let Some(binding) = fired {
++        crate::text_input::flush_focused_change(root.upcast_ref());
+         surface.event(
+             ROOT_ID,
+             EventKind::KeyCommand,
+@@ -321,6 +323,7 @@
+         watch_releases(surface, &window);
+     }
+     surface.keymap.held.set(Some(binding.id));
++    crate::text_input::flush_focused_change(root.upcast_ref());
+     surface.event(
+         ROOT_ID,
+         EventKind::KeyCommand,
+--- a/src/text_input.rs
++++ b/src/text_input.rs
+@@ -1645,4 +1645,20 @@
+ /// keyboard to show it over on the desktop, so it stays unmounted.
+ pub(crate) fn accessory(_surface: &Rc<Surface>, _parent: &NshView, child: &NshView) {
+     log::debug!("input accessory {} is not shown on Linux", child.id());
++}
++
++/// Reports text already typed before a shortcut acts on the focused input.
++pub(crate) fn flush_focused_change(widget: &gtk::Widget) {
++    let Some(input) = widget
++        .root()
++        .and_then(|root| root.focus())
++        .and_then(|focus| focus.ancestor(NshView::static_type()))
++        .and_downcast::<NshView>()
++        .and_then(|view| view.state().input.clone())
++    else {
++        return;
++    };
++    if let Some(cx) = input.cx.get() {
++        cx.flush_change();
++    }
+ }

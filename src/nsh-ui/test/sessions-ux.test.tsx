@@ -1079,6 +1079,52 @@ test("the host decides whether a mid-turn message steers or queues", async () =>
   expect(app.storage()["openbitfun.nsh.pending-queue.v1"]).toBeUndefined();
 });
 
+test("each running split composer shows the send policy of its own device", async () => {
+  const host = fleetObpHost(createBackend(), {
+    fleet: { protocol: 1, cursorState: {}, deviceId: "dev-a" },
+    navigator: { revision: 1, full: true, removedDeviceIds: [], devices: [
+      fleetDeviceRow("dev-a", "Entry", [{ workspaceId: "ws-a", name: "Entry project", rootPath: "/entry",
+        sessions: [fleetSessionRow("dev-a", "ws-a", "s-a1", "Entry session")] }], { isClientDevice: true }),
+      fleetDeviceRow("dev-b", "Peer", [{ workspaceId: "ws-b", name: "Peer project", rootPath: "/peer",
+        sessions: [fleetSessionRow("dev-b", "ws-b", "s-b1", "Peer session")] }]),
+    ] },
+  });
+  const send = host.handlers["openbitfun.obpSend"];
+  const policies: Record<string, string> = { "dev-a": "immediate", "dev-b": "queue" };
+  host.handlers["openbitfun.obpSend"] = data => {
+    const reply = send!(data);
+    const frame = JSON.parse((data as { frame: string }).frame);
+    const request = frame.params?.args?.request;
+    if (request?.command !== "get_config" || request.args?.request?.path !== "app.flow_chat.send_during_turn") return reply;
+    return [JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: policies[request.target] })];
+  };
+  const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, host: { handlers: host.handlers } });
+  await app.press("id:sidebar-session-s-a1");
+  await app.press("id:session-split-toggle");
+  await app.press("id:sidebar-session-s-b1");
+  await app.waitFor("id:secondary-composer-draft");
+  const running = (origin: string, sessionId: string) => JSON.stringify({
+    jsonrpc: "2.0", method: "event",
+    params: { seq: 1, origin, event: "agentic://dialog-turn-started", payload: { sessionId, turnId: "turn-1" } },
+  });
+  await app.host.send("openbitfun.obpFrames", [running("dev-a", "s-a1"), running("dev-b", "s-b1")]);
+  await app.waitFor("id:primary-session-pane >> label:Steer this session");
+  await app.waitFor("id:secondary-session-pane >> label:Queue follow-up…");
+
+  await app.hover("id:split-divider-proximity-left");
+  await app.press("split-divider-swap");
+  await app.waitFor("id:primary-session-pane >> label:Queue follow-up…");
+  await app.waitFor("id:secondary-session-pane >> label:Steer this session");
+
+  policies["dev-a"] = "queue";
+  await app.host.send("openbitfun.obpFrames", [JSON.stringify({
+    jsonrpc: "2.0", method: "event",
+    params: { seq: 2, origin: "dev-a", event: "agentic://openbitfun-control-applied",
+      payload: { capabilityId: "setting.application.input", optionId: "send-during-turn" } },
+  })]);
+  await app.waitFor("id:secondary-session-pane >> label:Queue follow-up…");
+});
+
 test("stop goes through the host's stop, which picks interrupt or cancel", async () => {
   const backend = createBackend();
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });

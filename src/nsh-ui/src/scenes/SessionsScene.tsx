@@ -25,7 +25,7 @@ import type {
 } from "nsh";
 import { DiffView, Input, TextView } from "nsh/base";
 import { CaptionActionStrip, SceneAtWindowTop, SceneCaptionInset } from "../ui/titleBar";
-import { fleetActive, invokeCommand } from "../bridge";
+import { fleetActive, fleetDeviceContext, invokeCommand } from "../bridge";
 import { bindShortcutById } from "../shortcutsStore";
 import { primaryComposerDraft, secondaryComposerDraft, stageComposerChange, type ComposerDraftTarget } from "../composerDraftStore";
 import {
@@ -269,7 +269,7 @@ import {
   modelPickerOpen,
 } from "../modelStore";
 import { remoteWorkspaceAliasOf } from "../sshRemoteStore";
-import { midTurnSendPolicy } from "../sendPolicyStore";
+import { ensureSendPolicy, midTurnSendPolicy } from "../sendPolicyStore";
 import {
   type AgentChoice,
   agentAgents,
@@ -6985,6 +6985,18 @@ function SessionComposer(props: SessionComposerProps) {
   const isCompact = () => Boolean(props.compact?.());
   const collapseInline = () => isCompact() || (paneWidth() > 0 && paneWidth() < 420);
   const isDisabled = () => Boolean(props.disabled?.());
+  const policyDevice = () => props.deviceId?.() || fleetDeviceContext();
+  const placeholder = () => {
+    if (props.pane === "btw" || !props.running() || isDisabled()) return props.placeholder();
+    const policy = midTurnSendPolicy(policyDevice());
+    if (props.references?.().length || policy === "queue") return tr("sessions.composerQueuePlaceholder");
+    return tr(policy === "immediate" ? "session.placeholderRunning" : "session.placeholder");
+  };
+  effect(() => {
+    if (props.pane === "btw" || !props.sessionId()) return;
+    const device = policyDevice();
+    untracked(() => ensureSendPolicy(device));
+  });
   const touch = () => isCompact() || compactLayout();
   const editorFontSize = () => touch() ? Math.max(16, textSize(chatComposerMetrics.textSize)) : textSize(chatComposerMetrics.textSize);
   const editorLineHeight = () => Math.round(editorFontSize() * 1.5);
@@ -7070,7 +7082,7 @@ function SessionComposer(props: SessionComposerProps) {
           editor={
             <View
               testID={props.inputAccessibilityLabel + "-draft"}
-              accessibilityLabel={props.placeholder()}
+              accessibilityLabel={placeholder()}
               accessibilityState={{ disabled: isDisabled() }}
               accessibilityValue={{ text: props.draft() }}
               style={{ flexDirection: "row", alignItems: "flex-start", gap: space.sm }}
@@ -7084,7 +7096,7 @@ function SessionComposer(props: SessionComposerProps) {
                       draft={props.draft}
                       inputLabel={props.inputAccessibilityLabel}
                       labelPrefix={props.pane === 1 ? "secondary-composer-prompt-reference" : undefined}
-                      placeholder={props.placeholder()}
+                      placeholder={placeholder()}
                       disabled={isDisabled()}
                       fontSize={editorFontSize()}
                       lineHeight={editorLineHeight()}
@@ -7560,13 +7572,9 @@ function ComposerDock() {
       placeholder={() =>
         composerDisabled()
           ? offlineNoticeText() || tr("sessions.noSessionSelected")
-          : runningTurnId()
-            ? midTurnSendPolicy() === "queue" || sessionReferenceAttachments().length > 0
-              ? tr("sessions.composerQueuePlaceholder")
-              : tr("session.placeholderRunning")
-            : followed()
-              ? tr("sessions.externalHistoryComposer")
-              : attachedMiniAppClaim()?.placeholder || activePromptSuggestion() || tr("session.placeholder")
+          : followed()
+            ? tr("sessions.externalHistoryComposer")
+            : attachedMiniAppClaim()?.placeholder || activePromptSuggestion() || tr("session.placeholder")
       }
       disabled={() => composerDisabled() || creating()}
       running={() => Boolean(runningTurnId())}
@@ -10980,11 +10988,7 @@ function SecondaryComposerDock() {
       deviceId={secondarySessionDevice}
       workspaceId={secondaryWorkspaceId}
       draft={secondaryComposerText}
-      placeholder={() =>
-        secondaryRunningTurnId()
-          ? tr("session.placeholderRunning")
-          : tr(followed() ? "sessions.externalHistoryComposer" : "session.placeholder")
-      }
+      placeholder={() => tr(followed() ? "sessions.externalHistoryComposer" : "session.placeholder")}
       disabled={creating}
       running={() => Boolean(secondaryRunningTurnId())}
       canSend={canSend}
