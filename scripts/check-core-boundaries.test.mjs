@@ -1488,15 +1488,12 @@ test('Core Agent Runtime baseline excludes concrete capability unions', () => {
   }
 });
 
-test('Core optional document and subscription capabilities have independent modifiers', () => {
+test('Core optional document and AI runtime capabilities have independent owners', () => {
   const ruleByFeature = new Map(
     coreClosedFeatureProfileRules.map((rule) => [rule.featureName, rule]),
   );
   assert.deepEqual(ruleByFeature.get('document-read')?.requiredFeatureRefs, [
     'tool-runtime?/document-read',
-  ]);
-  assert.deepEqual(ruleByFeature.get('subscription-auth')?.requiredFeatureRefs, [
-    'openbitfun-ai-adapters?/subscription-auth',
   ]);
   assert.deepEqual(ruleByFeature.get('ai-adapter-runtime')?.requiredFeatureRefs, [
     'dep:openbitfun-ai-adapters',
@@ -1513,7 +1510,7 @@ test('Core optional document and subscription capabilities have independent modi
 test('Core product-full explicitly assembles service and tool capability owners', () => {
   for (const required of [
     'document-read',
-    'subscription-auth',
+
     'i18n-runtime',
     'model-catalog',
     'mcp-runtime',
@@ -1895,7 +1892,7 @@ test('target, dev, and build ACP consumers must still register their role select
 const SDK_HOST_REVIEWED_CORE_FEATURES = [
   'agent-runtime',
   'document-read',
-  'subscription-auth',
+
   'external-sources',
   'tools-basic',
   'tools-git',
@@ -3125,7 +3122,7 @@ test('direct Reqwest clients reject extra decoded dependency and package feature
 test('AI adapters Reqwest profile owns SOCKS and scopes image formats to image generation', () => {
   const baseFeatures = ['http2', 'json', 'stream'];
   const packageFeatures = {
-    'subscription-auth': ['reqwest/form'],
+
     'image-generation': ['reqwest/form', 'reqwest/multipart'],
   };
   const valid = {
@@ -3178,11 +3175,11 @@ test('AI adapters Reqwest profile owns SOCKS and scopes image formats to image g
   const misplacedMultipart = findReqwestDependencyFeatureViolations([{
     ...valid,
     features: {
-      'subscription-auth': ['reqwest/form', 'reqwest/multipart'],
+      'local-tokenizer': ['reqwest/multipart'],
       'image-generation': ['reqwest/form'],
     },
   }]).map((violation) => violation.message).join('\n');
-  assert.match(misplacedMultipart, /subscription-auth.*unreviewed Reqwest feature reference reqwest\/multipart/);
+  assert.match(misplacedMultipart, /local-tokenizer.*unreviewed Reqwest feature reference reqwest\/multipart/);
   assert.match(misplacedMultipart, /image-generation.*missing Reqwest feature reference reqwest\/multipart/);
 });
 

@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context, Result};
 use openbitfun_core::infrastructure::ai::AIClientFactory;
-use openbitfun_core::service::config::{AuthConfig, GlobalConfig};
+use openbitfun_core::service::config::GlobalConfig;
 use openbitfun_core::service::git::trust;
 use serde::de::DeserializeOwned;
 
@@ -284,13 +284,6 @@ async fn probe(request: DispatchProbeRequest) -> Result<DispatchProbeResponse> {
             .iter()
             .map(|capability| capability.to_string())
             .collect();
-    // This CLI assembles native Agent Runtime and subscription-auth. These
-    // runtime facts do not advertise unsupported account-management handlers.
-    capabilities.extend(
-        openbitfun_services_core::dispatch_contract::DISPATCH_SUBSCRIPTION_ACCOUNT_CAPABILITIES
-            .iter()
-            .map(|capability| capability.to_string()),
-    );
     capabilities.push(
         openbitfun_services_core::dispatch_contract::DISPATCH_MODEL_CHANNEL_ROUTING_CAPABILITY
             .into(),
@@ -1088,12 +1081,21 @@ async fn inspect_model_readiness() -> Result<ModelReadiness> {
     let mut available_models = Vec::new();
     let mut unavailable = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    for model in config.ai.models.iter().filter(|model| model.enabled) {
+    for model in config
+        .ai
+        .models
+        .iter()
+        .filter(|model| model.enabled && !model.uses_retired_subscription())
+    {
         if model.id.trim().is_empty() || !seen.insert(model.id.clone()) {
             unavailable.push("an enabled model has an empty or duplicate id".to_string());
             continue;
         }
-        if matches!(model.auth, AuthConfig::ApiKey) && model.api_key.trim().is_empty() {
+        if let Err(reason) = model.validate_api_auth() {
+            unavailable.push(format!("model '{}': {reason}", model.id));
+            continue;
+        }
+        if model.api_key.trim().is_empty() {
             unavailable.push(format!("model '{}' has no configured credential", model.id));
             continue;
         }

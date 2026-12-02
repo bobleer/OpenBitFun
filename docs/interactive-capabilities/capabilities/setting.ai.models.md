@@ -11,18 +11,18 @@ title_en: "Models & providers"
 
 > 设置 / Setting
 
-一站式管理 AI 供应商与订阅账号，分配主模型、快速模型与经济模型等默认槽位，并配置智能路由、模型池、独立生图、网络代理与流式超时。
+一站式管理 AI 供应商，分配主模型、快速模型与经济模型等默认槽位，并配置智能路由、模型池、独立生图、网络代理与流式超时。
 
-Manage AI providers and subscription accounts in one place, assign Primary, Fast, and Economy default slots, and configure Smart Mode routing, model pools, standalone image generation, proxies, and streaming timeouts.
+Manage AI providers, assign Primary, Fast, and Economy default slots, and configure Smart Mode routing, model pools, standalone image generation, proxies, and streaming timeouts.
 
 ## 适用场景 / When to use it
 
-- 第一次打开 OpenBitFun 准备写代码：先登录订阅账号（如 Codex、ZCode、OpenCode、Grok）或填入供应商 API Key 测试连通，再把主力编程模型设为主模型、轻量低延迟模型设为快速模型与经济模型。
-  - Getting started on day one: sign in to a subscription account (Codex, ZCode, OpenCode, Grok) or paste a provider API key, run a quick connectivity test, and assign your flagship coder to Primary and a snappy lightweight model to Fast and Economy.
+- 第一次打开 OpenBitFun 准备写代码：先填入供应商 API Key 测试连通，再把主力编程模型设为主模型、轻量低延迟模型设为快速模型与经济模型。
+  - Getting started on day one: paste a provider API key, run a quick connectivity test, and assign your flagship coder to Primary and a snappy lightweight model to Fast and Economy.
 - 接入企业内网网关或第三方中转站遇到 404：在供应商表单切换请求格式（如 OpenAI chat/completions、OpenAI responses、Anthropic messages、Gemini generateContent），直接核对输入框下方的实时派生请求地址预览。
   - Debugging a 404 on a custom gateway or relay: switch the API format (OpenAI chat/completions, OpenAI responses, Anthropic messages, Gemini generateContent) and check the live derived request URL preview right below the Base URL field.
-- 高频并行任务容易撞上限流：将多个同平台账号加入订阅池自动轮换，或把不同供应商的同档模型编入模型池并配置备用通道路由，出现抖动时自动平滑切换。
-  - Staying productive under rate limits: combine multiple accounts in a subscription pool for automatic rotation, or group cross-provider models into a model pool with per-model fallback channel routing.
+- 高频并行任务容易撞上限流：把不同供应商的同档模型编入模型池并配置备用通道路由，出现抖动时自动平滑切换。
+  - Staying productive under rate limits: group cross-provider models into a model pool with per-model fallback channel routing.
 
 ## 完整功能清单 / Everything included
 
@@ -34,10 +34,6 @@ Manage AI providers and subscription accounts in one place, assign Primary, Fast
   - Configure API keys, base URLs, API formats with live derived URL preview, and fallback channels
   - 说明：切换 chat/completions、responses、Anthropic messages、Gemini generateContent 或 Gemini Code Assist 时可实时查看最终请求路径，一键拉取远端模型清单，并为单模型绑定备用通道路由。
   - Why & how: See the exact derived request URL update live as you switch between chat/completions, responses, Anthropic messages, Gemini generateContent, or Gemini Code Assist, fetch remote model lists, and bind fallback channel routing.
-- **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 登录 Codex、ZCode、OpenCode、Grok、Hermes 等订阅账号与多号订阅池
-  - Sign in to Codex, ZCode, OpenCode, Grok, Hermes, and multi-account subscription pools
-  - 说明：支持浏览器或设备码授权登录（含智谱国内版与 Z.ai 国际版 ZCode），可在卡片上直观查看 OpenCode 与 Grok 实时额度面板，并将多个账号编成订阅池在限流时自动故障轮换。
-  - Why & how: Sign in via browser or device code (including ZCode CN and Z.ai Intl), view live OpenCode and Grok quota panels, and group multiple accounts into a subscription pool that rotates automatically on rate limits.
 - **智能体可直接控制 / Direct Agent control** · 选择主模型、快速模型、经济模型以及图像理解、图像生成和语音识别默认模型
   - Choose Primary, Fast, Economy, image-understanding, image-generation, and speech-recognition defaults
   - 说明：主模型承担主力编码与推理，快速模型负责自动标题与即时交互，经济模型承接轻量后台或智能路由分流；主模型不含对应多模态能力时，可单独指定视觉、生图与语音模型。
@@ -83,8 +79,8 @@ Manage AI providers and subscription accounts in one place, assign Primary, Fast
 
 1. 按 ⌘,（Windows / Linux 按 Ctrl+,）打开设置，进入“模型与智能体 → 模型”
    Press ⌘, (Ctrl+, on Windows/Linux) to open Settings, then go to Models & Agents → Models
-2. 登录订阅账号（或配置多号订阅池），或添加内置/自定义供应商、Magpie 网关并点击“测试”确认连通
-   Sign in to a subscription account (or pool), or add a built-in/custom provider or Magpie gateway and click Test to verify connectivity
+2. 添加内置/自定义供应商、Magpie 网关并点击“测试”确认连通
+   Add a built-in/custom provider or Magpie gateway and click Test to verify connectivity
 3. 在默认模型区指定主模型、快速模型与经济模型，按需绑定图像理解、独立图像生成或语音识别服务
    Assign your Primary, Fast, and Economy default models, plus optional vision, standalone image-generation, or speech services
 4. 需要自动分流或高可用时，配置“智能模式”路由或新建多成员模型池；若调整了“更多设置”中的代理、首次响应超时或响应间隔超时，记得点击对应项的保存按钮（“保存”、“保存首次响应超时”或“保存响应超时”）

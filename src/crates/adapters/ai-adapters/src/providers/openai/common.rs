@@ -10,7 +10,7 @@ use crate::providers::shared;
 use crate::types::{
     ReasoningPresetAction, ReasoningPresetDescriptor, RemoteModelInfo, ToolDefinition,
 };
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, Result};
 use reqwest::RequestBuilder;
 use serde::Deserialize;
 
@@ -236,15 +236,6 @@ pub(crate) fn resolve_models_url(client: &AIClient) -> String {
 pub(crate) async fn list_models(client: &AIClient) -> Result<Vec<RemoteModelInfo>> {
     let url = resolve_models_url(client);
 
-    // Codex CLI's ChatGPT backend (`chatgpt.com/backend-api/codex`) hosts a
-    // private, non-OpenAI-shaped `/models` endpoint that returns
-    // `{ "models": [{ "slug": "...", "display_name": "..." }, ...] }`. Detect
-    // and route it through a dedicated parser instead of the public OpenAI
-    // schema (which would yield zero models because of the envelope mismatch).
-    if url.contains("chatgpt.com/backend-api/codex") {
-        return list_codex_chatgpt_models(client, &url).await;
-    }
-
     let response = apply_headers(client, client.client.get(&url))
         .send()
         .await?
@@ -262,90 +253,6 @@ pub(crate) async fn list_models(client: &AIClient) -> Result<Vec<RemoteModelInfo
             })
             .collect(),
     ))
-}
-
-#[derive(Debug, Deserialize)]
-struct CodexBackendModelsResponse {
-    #[serde(default)]
-    models: Vec<CodexBackendModelEntry>,
-}
-
-#[derive(Debug, Deserialize)]
-struct CodexBackendModelEntry {
-    slug: String,
-    #[serde(default)]
-    display_name: Option<String>,
-    /// Codex backend marks deprecated/internal slugs with `visibility = "hide"`.
-    /// We only surface entries the CLI itself shows (`list`).
-    #[serde(default)]
-    visibility: Option<String>,
-    #[serde(default)]
-    priority: Option<i64>,
-}
-
-fn codex_models_from_entries(mut entries: Vec<CodexBackendModelEntry>) -> Vec<RemoteModelInfo> {
-    entries.retain(|model| {
-        !model.slug.trim().is_empty()
-            && !model.visibility.as_deref().is_some_and(|value| {
-                matches!(
-                    value.trim().to_ascii_lowercase().as_str(),
-                    "hide" | "hidden"
-                )
-            })
-    });
-    entries.sort_by(|a, b| {
-        a.priority
-            .unwrap_or(10_000)
-            .cmp(&b.priority.unwrap_or(10_000))
-            .then_with(|| a.slug.cmp(&b.slug))
-    });
-    dedupe_remote_models(
-        entries
-            .into_iter()
-            .map(|model| RemoteModelInfo {
-                routing: None,
-                id: model.slug,
-                display_name: model.display_name,
-            })
-            .collect(),
-    )
-}
-
-/// `chatgpt.com/backend-api/codex/models` returns each model's
-/// `minimal_client_version`, and only emits entries whose minimum is satisfied
-/// by the `client_version` query param. Hermes-agent uses `client_version=1.0.0`
-/// for discovery, which avoids accidentally hiding newer models when the local
-/// CLI binary is old or unavailable.
-fn codex_models_url(base_models_url: &str) -> String {
-    let separator = if base_models_url.contains('?') {
-        '&'
-    } else {
-        '?'
-    };
-    format!("{base_models_url}{separator}client_version=1.0.0")
-}
-
-async fn list_codex_chatgpt_models(
-    client: &AIClient,
-    base_models_url: &str,
-) -> Result<Vec<RemoteModelInfo>> {
-    let url = codex_models_url(base_models_url);
-
-    let response = apply_headers(client, client.client.get(&url))
-        .send()
-        .await
-        .context("fetch Codex subscription models")?
-        .error_for_status()
-        .context("Codex subscription model discovery failed")?;
-    let payload: CodexBackendModelsResponse = response
-        .json()
-        .await
-        .context("parse Codex subscription models")?;
-    let models = codex_models_from_entries(payload.models);
-    if models.is_empty() {
-        return Err(anyhow!("Codex returned no visible models for this account"));
-    }
-    Ok(models)
 }
 
 pub(crate) fn extract_tool_name(tool: &serde_json::Value) -> String {
@@ -470,38 +377,6 @@ mod tests {
         codex_subscription_model_allowed, is_known_codex_reasoning_model,
     };
     use serde_json::json;
-
-    #[test]
-    fn live_codex_catalog_keeps_subscription_only_and_new_models() {
-        let payload: super::CodexBackendModelsResponse = serde_json::from_value(json!({
-            "models": [
-                {"slug": "gpt-5.3-codex-spark", "supported_in_api": false, "priority": 1,
-                 "display_name": "GPT-5.3 Codex Spark", "visibility": "list"},
-                {"slug": "future-subscription-model", "priority": 2},
-                {"slug": "gpt-5.5-pro", "priority": 3},
-                {"slug": "internal", "visibility": "hidden"},
-                {"slug": "  "},
-                {"slug": "gpt-5.3-codex-spark", "priority": 8}
-            ]
-        }))
-        .unwrap();
-        let models = super::codex_models_from_entries(payload.models);
-        assert_eq!(
-            models
-                .iter()
-                .map(|model| model.id.as_str())
-                .collect::<Vec<_>>(),
-            [
-                "gpt-5.3-codex-spark",
-                "future-subscription-model",
-                "gpt-5.5-pro"
-            ]
-        );
-        assert_eq!(
-            models[0].display_name.as_deref(),
-            Some("GPT-5.3 Codex Spark")
-        );
-    }
 
     #[test]
     fn attach_tools_removes_tool_choice_without_tools() {

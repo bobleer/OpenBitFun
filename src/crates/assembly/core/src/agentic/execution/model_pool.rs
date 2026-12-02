@@ -218,9 +218,12 @@ impl ModelPoolRuntime {
         use crate::service::config::types::ModelCapability;
         member_ids
             .iter()
-            .map(|id| {
+            .filter_map(|id| {
                 let model = config.models.iter().find(|model| &model.id == id);
-                Candidate {
+                if model.is_some_and(|model| model.uses_retired_subscription()) {
+                    return None;
+                }
+                Some(Candidate {
                     model_id: id.clone(),
                     fingerprint: model
                         .map(model_runtime_binding_fingerprint)
@@ -236,7 +239,7 @@ impl ModelPoolRuntime {
                                     .contains(&ModelCapability::FunctionCalling))
                             && image_requirement.validate(config, &model.id).is_ok()
                     }),
-                }
+                })
             })
             .collect()
     }

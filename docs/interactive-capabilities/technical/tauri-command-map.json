@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
   "generatedFrom": "src/shared/interactive-capabilities/catalog.json",
-  "catalogDigest": "56e678f432338c49252b3e21fe6eefdadd172ea284267c9888ade81ba4c16a75",
-  "commandCount": 743,
+  "catalogDigest": "51c94479392b5b1f7c274e0a6d391447558421a77dabb52e606b423027b59b17",
+  "commandCount": 731,
   "coverage": {
-    "commandCount": 743,
-    "documentedCommandCount": 647,
-    "implementationCommandCount": 96,
-    "implementationDigest": "119ba041903970c4d424de698e8d202c0a647aa5fb1b4b25b76ea0b6ae2549b8"
+    "commandCount": 731,
+    "documentedCommandCount": 641,
+    "implementationCommandCount": 90,
+    "implementationDigest": "36b30a0ba82401058507d54bb05d73ae5002e8db61d3aaec6f452826a3fb75dc"
   },
   "commands": [
     {
@@ -1076,22 +1076,6 @@
       "sourceFile": "src/apps/desktop/src/api/agentic_api.rs",
       "signature": "fn cancel_session( runtime: State<'_, DesktopRuntimeContext>, request: CancelSessionRequest, ) -> Result<CancelSessionResponse, String>",
       "remoteWorkspacePolicy": "LegacyUnaudited"
-    },
-    {
-      "id": "cancel_subscription_login",
-      "moduleId": "commands",
-      "capabilityId": "setting.ai.models",
-      "capabilityIds": [
-        "setting.ai.models"
-      ],
-      "documentedItemIds": [
-        "setting.ai.models:subscription-auth"
-      ],
-      "visibility": "documented",
-      "rustPath": "cancel_subscription_login",
-      "sourceFile": "src/apps/desktop/src/api/commands.rs",
-      "signature": "fn cancel_subscription_login(request: SubscriptionLoginRequest) -> Result<(), String>",
-      "remoteWorkspacePolicy": "LocalOnly"
     },
     {
       "id": "cancel_tool",
@@ -4653,36 +4637,6 @@
       "remoteWorkspacePolicy": "LegacyUnaudited"
     },
     {
-      "id": "get_subscription_account_quota",
-      "moduleId": "commands",
-      "capabilityId": "feature.projects",
-      "capabilityIds": [
-        "feature.projects"
-      ],
-      "documentedItemIds": [],
-      "visibility": "implementation",
-      "rustPath": "get_subscription_account_quota",
-      "sourceFile": "src/apps/desktop/src/api/commands.rs",
-      "signature": "fn get_subscription_account_quota( state: State<'_, AppState>, request: SubscriptionAccountQuotaRequest, ) -> Result<openbitfun_core_types::subscription::SubscriptionQuotaSnapshot, String>",
-      "remoteWorkspacePolicy": "LocalOnly"
-    },
-    {
-      "id": "get_subscription_login_status",
-      "moduleId": "commands",
-      "capabilityId": "setting.ai.models",
-      "capabilityIds": [
-        "setting.ai.models"
-      ],
-      "documentedItemIds": [
-        "setting.ai.models:subscription-auth"
-      ],
-      "visibility": "documented",
-      "rustPath": "get_subscription_login_status",
-      "sourceFile": "src/apps/desktop/src/api/commands.rs",
-      "signature": "fn get_subscription_login_status( request: SubscriptionLoginRequest, ) -> Result<openbitfun_core::infrastructure::subscription_auth::LoginSessionSnapshot, String>",
-      "remoteWorkspacePolicy": "LocalOnly"
-    },
-    {
       "id": "get_system_info",
       "moduleId": "system",
       "capabilityId": "setting.data.diagnostics",
@@ -6231,36 +6185,6 @@
       "remoteWorkspacePolicy": "RemoteRouted"
     },
     {
-      "id": "list_subscription_account_instances",
-      "moduleId": "commands",
-      "capabilityId": "feature.projects",
-      "capabilityIds": [
-        "feature.projects"
-      ],
-      "documentedItemIds": [],
-      "visibility": "implementation",
-      "rustPath": "list_subscription_account_instances",
-      "sourceFile": "src/apps/desktop/src/api/commands.rs",
-      "signature": "fn list_subscription_account_instances() -> Result< Vec<openbitfun_core::infrastructure::subscription_auth::SubscriptionAccountInstance>, String, >",
-      "remoteWorkspacePolicy": "LocalOnly"
-    },
-    {
-      "id": "list_subscription_accounts",
-      "moduleId": "commands",
-      "capabilityId": "setting.ai.models",
-      "capabilityIds": [
-        "setting.ai.models"
-      ],
-      "documentedItemIds": [
-        "setting.ai.models:subscription-auth"
-      ],
-      "visibility": "documented",
-      "rustPath": "list_subscription_accounts",
-      "sourceFile": "src/apps/desktop/src/api/commands.rs",
-      "signature": "fn list_subscription_accounts( ) -> Result<Vec<openbitfun_core::infrastructure::subscription_auth::SubscriptionAccount>, String>",
-      "remoteWorkspacePolicy": "LocalOnly"
-    },
-    {
       "id": "list_visible_subagents",
       "moduleId": "subagent",
       "capabilityId": "feature.agents",
@@ -6447,36 +6371,6 @@
       "sourceFile": "src/apps/desktop/src/api/session_api.rs",
       "signature": "fn load_session_turns( request: LoadSessionTurnsRequest, runtime: State<'_, DesktopRuntimeContext>, startup_trace: State<'_, DesktopStartupTrace>, ) -> Result<Vec<DialogTurnData>, String>",
       "remoteWorkspacePolicy": "LegacyUnaudited"
-    },
-    {
-      "id": "logout_subscription_account",
-      "moduleId": "commands",
-      "capabilityId": "setting.ai.models",
-      "capabilityIds": [
-        "setting.ai.models"
-      ],
-      "documentedItemIds": [
-        "setting.ai.models:subscription-auth"
-      ],
-      "visibility": "documented",
-      "rustPath": "logout_subscription_account",
-      "sourceFile": "src/apps/desktop/src/api/commands.rs",
-      "signature": "fn logout_subscription_account( request: SubscriptionProviderRequest, ) -> Result<openbitfun_core::infrastructure::subscription_auth::SubscriptionLogoutResult, String>",
-      "remoteWorkspacePolicy": "LocalOnly"
-    },
-    {
-      "id": "logout_subscription_account_instance",
-      "moduleId": "commands",
-      "capabilityId": "feature.projects",
-      "capabilityIds": [
-        "feature.projects"
-      ],
-      "documentedItemIds": [],
-      "visibility": "implementation",
-      "rustPath": "logout_subscription_account_instance",
-      "sourceFile": "src/apps/desktop/src/api/commands.rs",
-      "signature": "fn logout_subscription_account_instance( request: SubscriptionAccountInstanceRequest, ) -> Result<openbitfun_core::infrastructure::subscription_auth::SubscriptionLogoutResult, String>",
-      "remoteWorkspacePolicy": "LocalOnly"
     },
     {
       "id": "manage_dialog_queue",
@@ -7803,36 +7697,6 @@
       "rustPath": "refresh_models_dev_catalog_now",
       "sourceFile": "src/apps/desktop/src/api/commands.rs",
       "signature": "fn refresh_models_dev_catalog_now( ) -> Result<openbitfun_core_types::ModelsDevRefreshResult, String>",
-      "remoteWorkspacePolicy": "LocalOnly"
-    },
-    {
-      "id": "refresh_subscription_account",
-      "moduleId": "commands",
-      "capabilityId": "setting.ai.models",
-      "capabilityIds": [
-        "setting.ai.models"
-      ],
-      "documentedItemIds": [
-        "setting.ai.models:subscription-auth"
-      ],
-      "visibility": "documented",
-      "rustPath": "refresh_subscription_account",
-      "sourceFile": "src/apps/desktop/src/api/commands.rs",
-      "signature": "fn refresh_subscription_account( state: State<'_, AppState>, request: SubscriptionProviderRequest, ) -> Result<openbitfun_core::infrastructure::subscription_auth::SubscriptionAccount, String>",
-      "remoteWorkspacePolicy": "LocalOnly"
-    },
-    {
-      "id": "refresh_subscription_account_instance",
-      "moduleId": "commands",
-      "capabilityId": "feature.projects",
-      "capabilityIds": [
-        "feature.projects"
-      ],
-      "documentedItemIds": [],
-      "visibility": "implementation",
-      "rustPath": "refresh_subscription_account_instance",
-      "sourceFile": "src/apps/desktop/src/api/commands.rs",
-      "signature": "fn refresh_subscription_account_instance( state: State<'_, AppState>, request: SubscriptionAccountInstanceRequest, ) -> Result<openbitfun_core::infrastructure::subscription_auth::SubscriptionAccountInstance, String>",
       "remoteWorkspacePolicy": "LocalOnly"
     },
     {
@@ -10049,20 +9913,6 @@
       "remoteWorkspacePolicy": "LegacyUnaudited"
     },
     {
-      "id": "set_subscription_account_enabled",
-      "moduleId": "commands",
-      "capabilityId": "feature.projects",
-      "capabilityIds": [
-        "feature.projects"
-      ],
-      "documentedItemIds": [],
-      "visibility": "implementation",
-      "rustPath": "set_subscription_account_enabled",
-      "sourceFile": "src/apps/desktop/src/api/commands.rs",
-      "signature": "fn set_subscription_account_enabled( request: SubscriptionAccountEnabledRequest, ) -> Result<openbitfun_core::infrastructure::subscription_auth::SubscriptionAccountInstance, String>",
-      "remoteWorkspacePolicy": "LocalOnly"
-    },
-    {
       "id": "set_superagent_settings",
       "moduleId": "settings_mutation",
       "capabilityId": "setting.ai.permissions",
@@ -10713,36 +10563,6 @@
       "sourceFile": "src/apps/desktop/src/api/commands.rs",
       "signature": "fn start_search_filenames_stream( app_handle: HostHandle, state: State<'_, AppState>, mut request: SearchFilenamesRequest, ) -> Result<serde_json::Value, String>",
       "remoteWorkspacePolicy": "RemoteRouted"
-    },
-    {
-      "id": "start_subscription_account_login",
-      "moduleId": "commands",
-      "capabilityId": "feature.projects",
-      "capabilityIds": [
-        "feature.projects"
-      ],
-      "documentedItemIds": [],
-      "visibility": "implementation",
-      "rustPath": "start_subscription_account_login",
-      "sourceFile": "src/apps/desktop/src/api/commands.rs",
-      "signature": "fn start_subscription_account_login( state: State<'_, AppState>, request: SubscriptionAccountLoginRequest, ) -> Result<openbitfun_core::infrastructure::subscription_auth::LoginStartResult, String>",
-      "remoteWorkspacePolicy": "LocalOnly"
-    },
-    {
-      "id": "start_subscription_login",
-      "moduleId": "commands",
-      "capabilityId": "setting.ai.models",
-      "capabilityIds": [
-        "setting.ai.models"
-      ],
-      "documentedItemIds": [
-        "setting.ai.models:subscription-auth"
-      ],
-      "visibility": "documented",
-      "rustPath": "start_subscription_login",
-      "sourceFile": "src/apps/desktop/src/api/commands.rs",
-      "signature": "fn start_subscription_login( state: State<'_, AppState>, request: SubscriptionLoginRequest, ) -> Result<openbitfun_core::infrastructure::subscription_auth::LoginStartResult, String>",
-      "remoteWorkspacePolicy": "LocalOnly"
     },
     {
       "id": "start_user_question_interaction",

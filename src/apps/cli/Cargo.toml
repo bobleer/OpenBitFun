@@ -37,7 +37,6 @@ openbitfun-core = { path = "../../crates/assembly/core", features = [
     "workspace-icons",
     "product-search",
     "document-read",
-    "subscription-auth",
     "remote-connect",
     "external-sources",
     "file-watch",

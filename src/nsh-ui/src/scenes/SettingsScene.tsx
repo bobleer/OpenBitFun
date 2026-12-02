@@ -54,7 +54,6 @@ import { AccountDevicesPage } from "./AccountDevicesPage";
 import { WebSearchProtocol } from "./WebSearchProtocol";
 import { ExternalAppHooks, ExternalAppSkills, externalSkillRows, type ExternalAppHookBatchState } from "./ExternalAppAssets";
 import { ExternalAppBatchActions } from "./ExternalAppBatch";
-import { ExternalAppAccount, type ExternalSubscriptionProvider } from "./ExternalAppAccount";
 import { ExternalAppInstructions } from "./ExternalAppInstructions";
 import { ExternalResourceOverview, externalResourceCategoryLabel, matchesExternalResource,
   type ExternalResourceCategory, type ExternalResourceDetail, type ExternalResourceStatus } from "./ExternalResourceOverview";
@@ -190,7 +189,6 @@ import {
   formatDate,
   formatBucket,
   formatCount,
-  formatDuration,
   formatPercent,
   formatPlural,
   formatTokens,
@@ -202,7 +200,6 @@ import {
   currentLocale,
   localeMeta,
   localizeHostError,
-  localizeQuotaWindowLabel,
   tr,
   type AppLocale,
   type MessageKey,
@@ -280,31 +277,18 @@ import {
   detectModelsForConfig,
   discoverySearchQuery,
   draftTestOutcome,
-  loadSubscriptions,
   mergedDiscoveredOptions,
   modelTestOutcomes,
   previewRequestUrl,
-  quotaMeters,
   remoteDiscoveredModels,
   remoteDiscoveryError,
   remoteDiscoveryFetched,
   remoteDiscoveryLoading,
   resetRemoteDiscovery,
   selectedDiscoveredIds,
-  subscriptionAccounts,
-  subscriptionQuotas,
-  subscriptionsLoading,
   testDraftConnection,
   testSavedModelConnection,
   toggleDiscoveredModel,
-  cancelSubscriptionSignIn,
-  copySubscriptionLoginUrl,
-  signOutSubscriptionAccount,
-  startSubscriptionSignIn,
-  subscriptionLogin,
-  subscriptionSigningOut,
-  type QuotaMeterRow,
-  type SubscriptionQuotaSummary,
 } from "../modelDiscoveryStore";
 import {
   canExpandCatalog,
@@ -818,11 +802,10 @@ export const SETTINGS_PAGE_GROUPS: readonly SettingsPageGroup[] = [
         labelKey: "settings.page.models",
         descriptionKey: "settings.page.modelsDesc",
         icon: "cpu",
-        keywords: ["model", "provider", "api key", "base url", "proxy", "subscription", "pool", "default", "primary", "fast"],
+        keywords: ["model", "provider", "api key", "base url", "proxy", "pool", "default", "primary", "fast"],
         anchors: [
           { id: "default-models", labelKey: "settings.defaultModels.title" },
           { id: "models", labelKey: "settings.models.title" },
-          { id: "subscriptions", labelKey: "settings.subscriptions.title" },
           { id: "pools", labelKey: "settings.pools.title" },
           { id: "network", labelKey: "settings.section.network" },
         ],
@@ -1103,13 +1086,12 @@ function registerSectionAnchor(id: string, ref: ViewRef | null): void {
   }
 }
 
-/** Sub-tab active inside `Settings › Models` so providers, subscriptions, pools and network stay compact. */
-type ModelsPageTab = "models" | "subscriptions" | "pools" | "network";
+/** Sub-tab active inside `Settings › Models` so providers, pools and network stay compact. */
+type ModelsPageTab = "models" | "pools" | "network";
 const modelsPageTab = signal<ModelsPageTab>("models");
 
 function syncModelsTabForAnchor(id: string): void {
   if (id === "models" || id === "default-models") modelsPageTab.set("models");
-  else if (id === "subscriptions") modelsPageTab.set("subscriptions");
   else if (id === "pools") modelsPageTab.set("pools");
   else if (id === "network") modelsPageTab.set("network");
 }
@@ -2618,32 +2600,6 @@ function SelectableChip(props: {
       </Text>
     </View>
   );
-}
-
-function formatResetAt(raw: string | number): string {
-  const text = String(raw).trim();
-  if (!text) return "";
-  const isIso = /^\d{4}-\d{2}-\d{2}T/.test(text);
-  const numeric = /^\d+(\.\d+)?$/.test(text) ? Number(text) : Number.NaN;
-  const isEpoch = Number.isFinite(numeric) && numeric >= 1_000_000_000;
-  if (!isIso && !isEpoch) {
-    return tr("settings.subscriptions.resetsAt", { time: text });
-  }
-  const ms = isEpoch ? (numeric < 10_000_000_000 ? numeric * 1000 : numeric) : Date.parse(text);
-  if (!Number.isFinite(ms)) {
-    return tr("settings.subscriptions.resetsAt", { time: text });
-  }
-  const diffMs = ms - Date.now();
-  if (diffMs > 0 && diffMs < 48 * 3_600_000) {
-    if (diffMs < 60_000) return tr("settings.subscriptions.resetsSoon");
-    // Strict carry policy via `formatDuration`: rounds seconds/minutes cleanly so `1h 60m` never renders.
-    const formatted = formatDuration(Math.round(diffMs / 60_000) * 60_000);
-    return tr("settings.subscriptions.resetsIn", { time: formatted });
-  }
-  const d = new Date(ms);
-  const pad2 = (n: number) => String(n).padStart(2, "0");
-  const stamp = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-  return tr("settings.subscriptions.resetsAt", { time: stamp });
 }
 
 /** A choice drawn as a list row with a trailing check when it is the current one. */
@@ -5361,470 +5317,6 @@ function LogFilesSection() {
         </If>
       </View>
     </SettingsSection>
-  );
-}
-
-function quotaPeriodLabel(seconds: number | undefined): string {
-  if (!seconds) return "";
-  if (seconds === 7 * 86400) return tr("settings.subscriptions.windowWeekly");
-  if (seconds === 30 * 86400) return tr("settings.subscriptions.windowMonthly");
-  if (seconds === 86400) return tr("settings.subscriptions.windowDaily");
-  if (seconds === 5 * 3600) return tr("settings.subscriptions.window5h");
-  if (seconds < 3600) return tr("settings.subscriptions.periodMinutes", { count: Math.round(seconds / 60) });
-  if (seconds < 86400) return tr("settings.subscriptions.periodHours", { count: Math.round(seconds / 3600) });
-  return tr("settings.subscriptions.periodDays", { count: Math.round(seconds / 86400) });
-}
-
-/** One meter as the desktop's quota panel names it: vendor name, period, percent left, reset. */
-function formatQuotaMeter(meter: QuotaMeterRow): string {
-  const period = quotaPeriodLabel(meter.durationSeconds);
-  const vendorName =
-    meter.id === "on-demand"
-      ? tr("settings.subscriptions.onDemand")
-      : currentLocale() === "en-US" || !meter.name
-        ? meter.name
-        : localizeQuotaWindowLabel(meter.name, "settings.subscriptions.primaryWindow");
-  const name =
-    vendorName ||
-    (meter.secondary ? tr("settings.subscriptions.mcp") : period ? "" : tr("settings.subscriptions.allowance"));
-  const parts: string[] = [[name, period].filter(Boolean).join(" · ")];
-  if (meter.unlimited) {
-    parts.push(tr("settings.subscriptions.unlimited"));
-  } else if (meter.remainingPercent !== null) {
-    parts.push(tr("settings.subscriptions.percentLeft", { percent: meter.remainingPercent }));
-  }
-  if (meter.resetsAt !== null && String(meter.resetsAt).trim()) {
-    parts.push(formatResetAt(meter.resetsAt));
-  }
-  return parts.filter(Boolean).join(" · ");
-}
-
-/** Why a connected account shows no meter: the host's own state, never a zero. */
-function quotaUnknownText(quota: SubscriptionQuotaSummary | null): string {
-  if (!quota) return "";
-  if (quota.state === "unsupported") return tr("settings.subscriptions.quotaUnsupported");
-  if (quota.state === "query_failed") return tr("settings.subscriptions.quotaFailed");
-  return tr("settings.subscriptions.quotaUnknown");
-}
-
-function quotaBarColor(percent: number): string {
-  if (percent < 15) return stateColor("failed");
-  if (percent < 40) return stateColor("needs_you");
-  return palette().accent;
-}
-
-/**
- * The sign-in in progress for one provider: what to do in the browser, the
- * device code when the provider uses one, the address when it could not be
- * opened here, and a way to stop it.
- */
-function SubscriptionLoginPanel() {
-  const login = () => subscriptionLogin();
-  const statusText = (): string => {
-    const current = login();
-    if (!current) return "";
-    if (current.status === "starting") return tr("settings.subscriptions.loginStarting");
-    if (current.status === "pending") return current.instructions || tr("settings.subscriptions.loginPending");
-    if (current.status === "authorized") return tr("settings.subscriptions.loginAuthorized");
-    if (current.status === "cancelled") return tr("settings.subscriptions.loginCancelled");
-    return current.error ? localizeHostError(current.error) : tr("settings.subscriptions.loginFailed");
-  };
-  return (
-    <View
-      style={{
-        gap: space.sm,
-        paddingLeft: space.lg,
-      }}
-    >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-        <If when={login()?.status === "pending" || login()?.status === "starting"}>
-          <Spinner size={12} color={palette().accent} />
-        </If>
-        <Text style={[textStyle("caption"), { flex: 1, minWidth: 0 }]}>{statusText()}</Text>
-        <If when={login()?.status === "pending" || login()?.status === "starting"}>
-          <Button
-            label={tr("common.cancel")}
-            variant="ghost"
-            size="sm"
-            accessibilityLabel="subscription-login-cancel"
-            onPress={() => void cancelSubscriptionSignIn()}
-          />
-        </If>
-        <If when={login()?.status !== "pending" && login()?.status !== "starting"}>
-          <IconButton
-            icon="close"
-            size="sm"
-            tooltip={tr("common.close")}
-            accessibilityLabel="subscription-login-dismiss"
-            onPress={() => void cancelSubscriptionSignIn()}
-          />
-        </If>
-      </View>
-      <If when={login()?.userCode ?? ""}>
-        {code => (
-          <Text style={[textStyle("mono"), { fontSize: textSize(15), letterSpacing: 2 }]}>
-            {tr("settings.subscriptions.loginCode", { code: code() })}
-          </Text>
-        )}
-      </If>
-      <If when={login()?.urlUnopened && login()?.authorizationUrl ? login()!.authorizationUrl! : ""}>
-        {url => (
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-            <Text
-              style={[textStyle("mono"), { flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis-middle" }]}
-            >
-              {url()}
-            </Text>
-            <Button
-              label={tr("settings.subscriptions.copyAddress")}
-              variant="secondary"
-              size="sm"
-              accessibilityLabel="subscription-login-copy"
-              onPress={() => copySubscriptionLoginUrl()}
-            />
-          </View>
-        )}
-      </If>
-    </View>
-  );
-}
-
-const subscriptionSearchQuery = signal("");
-const expandedSubscriptionMeters = signal<Record<string, boolean>>({});
-
-function SubscriptionsSection() {
-  useDeviceScopedLoad("subscriptions", () => void loadSubscriptions(), () => void loadSubscriptions(true));
-  const filteredAccounts = () => {
-    const query = subscriptionSearchQuery().trim().toLowerCase();
-    const list = subscriptionAccounts();
-    if (!query) return list;
-    return list.filter(
-      item =>
-        (item.display_label || "").toLowerCase().includes(query) ||
-        (item.provider || "").toLowerCase().includes(query) ||
-        (item.account || "").toLowerCase().includes(query),
-    );
-  };
-  const connectedAccounts = () => filteredAccounts().filter(item => item.connected);
-  const availableAccounts = () => filteredAccounts().filter(item => !item.connected);
-  const totalConnected = () => subscriptionAccounts().filter(item => item.connected).length;
-
-  return (
-    <If when={true}>
-      <SettingsSection
-        flush={true}
-        title={tr("settings.subscriptions.title")}
-        subtitle={tr("settings.subscriptions.subtitle")}
-        extra={
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-            <If when={subscriptionAccounts().length > 0}>
-              <Text style={textStyle("caption", { color: palette().textMuted, tabular: true })}>
-                {`${totalConnected()} / ${subscriptionAccounts().length}`}
-              </Text>
-            </If>
-            <If when={subscriptionsLoading()}>
-              <Spinner size={13} color={palette().accent} />
-            </If>
-            <IconButton
-              icon="refresh"
-              size="sm"
-              tooltip={tr("settings.subscriptions.refresh")}
-              accessibilityLabel="subscriptions-refresh"
-              onPress={() => void loadSubscriptions(true)}
-            />
-          </View>
-        }
-      >
-        <View style={{ padding: SETTINGS_ROW_INSET, gap: space.md }}>
-          <If when={subscriptionAccounts().length > 4}>
-            <SearchInput
-              value={subscriptionSearchQuery()}
-              placeholder={tr("settings.subscriptions.searchPlaceholder")}
-              accessibilityLabel="subscriptions-filter-search"
-              onChange={value => subscriptionSearchQuery.set(value)}
-            />
-          </If>
-
-          <If when={Boolean(subscriptionLogin())}>
-            <SubscriptionLoginPanel />
-          </If>
-
-          <If when={!subscriptionsLoading() && subscriptionAccounts().length === 0}>
-            <View style={{ paddingVertical: space.sm, minHeight: SETTINGS_ROW_MIN, justifyContent: "center" }}>
-              <Text style={textStyle("caption")}>{tr("settings.subscriptions.none")}</Text>
-            </View>
-          </If>
-
-          <If when={subscriptionAccounts().length > 0 && filteredAccounts().length === 0}>
-            <View style={{ paddingVertical: space.md }}>
-              <Text style={textStyle("caption")}>{tr("settings.subscriptions.noFilterMatches")}</Text>
-            </View>
-          </If>
-
-          {/* Connected subscriptions: compact cards with 2-column quota meters */}
-          <If when={connectedAccounts().length > 0}>
-            <View style={{ gap: space.sm }}>
-              <Text style={{ ...textStyle("micro", { color: palette().textMuted }), fontWeight: "600" }}>
-                {tr("settings.subscriptions.connectedGroup", { count: connectedAccounts().length })}
-              </Text>
-              <View style={{ gap: space.sm }}>
-                <Each of={connectedAccounts()} key={item => item.account_id}>
-                  {item => {
-                    const quota = () => subscriptionQuotas()[item().account_id] ?? null;
-                    const meters = () => quotaMeters(quota());
-                    const showAllMeters = () => expandedSubscriptionMeters()[item().account_id] === true;
-                    const visibleMeters = () => (showAllMeters() ? meters() : meters().slice(0, 2));
-                    const hiddenMeterCount = () => Math.max(0, meters().length - 2);
-                    return (
-                      <View
-                        style={{
-                          gap: space.sm,
-                          paddingHorizontal: space.md,
-                          paddingVertical: space.md,
-                          borderRadius: radii.md,
-                          borderCurve: "continuous",
-                          borderWidth: 1,
-                          borderColor: item().reauthentication_required
-                            ? palette().borderStrong
-                            : palette().borderSubtle,
-                          backgroundColor: palette().surfaceTertiary,
-                          ...paintTransition(MOTION_DURATION.fast),
-                        }}
-                      >
-                        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }}>
-                          <If
-                            when={Boolean(item().reauthentication_required)}
-                            else={<StatusDot kind="success" />}
-                          >
-                            <StateMark state="needs_you" size={12} />
-                          </If>
-                          <View style={{ flex: 1, minWidth: 140, gap: space.hair }}>
-                            <Text
-                              style={{
-                                ...textStyle("body"),
-                                fontWeight: "500",
-                                numberOfLines: 1,
-                                textOverflow: "ellipsis",
-                              }}
-                            >
-                              {item().display_label || item().provider}
-                            </Text>
-                            <If when={item().account || quota()?.plan}>
-                              <Text
-                                style={{
-                                  ...textStyle("caption"),
-                                  numberOfLines: 1,
-                                  textOverflow: "ellipsis",
-                                }}
-                              >
-                                {[item().account, quota()?.plan].filter(Boolean).join(" · ")}
-                              </Text>
-                            </If>
-                          </View>
-                          <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 0 }}>
-                            <If when={Boolean(item().reauthentication_required)}>
-                              <Text style={textStyle("caption", { color: stateColor("needs_you") })}>
-                                {tr("settings.subscriptions.reauthNeeded")}
-                              </Text>
-                              <Button
-                                label={tr("settings.subscriptions.signInAgain")}
-                                variant="secondary"
-                                size="xs"
-                                leadingIcon="log-in"
-                                disabled={
-                                  (subscriptionLogin()?.accountId === (item().account_id || item().provider)) &&
-                                  (subscriptionLogin()?.status === "pending" || subscriptionLogin()?.status === "starting")
-                                }
-                                accessibilityLabel={`subscription-connect-${item().account_id || item().provider}`}
-                                onPress={() =>
-                                  void startSubscriptionSignIn(
-                                    item().provider,
-                                    isRemotePeerContext(),
-                                    item().login_methods ?? [],
-                                    item().account_id || item().provider,
-                                  )
-                                }
-                              />
-                            </If>
-                            <Button
-                              label={tr("devices.signOut")}
-                              variant="ghost"
-                              size="xs"
-                              loading={subscriptionSigningOut() === (item().account_id || item().provider)}
-                              disabled={subscriptionSigningOut() === (item().account_id || item().provider)}
-                              accessibilityLabel={`subscription-signout-${item().account_id || item().provider}`}
-                              onPress={() =>
-                                void signOutSubscriptionAccount(item().provider, item().account_id || undefined)
-                              }
-                            />
-                          </View>
-                        </View>
-
-                        <If when={visibleMeters().length > 0}>
-                          <View
-                            style={{
-                              display: "grid",
-                              gridTemplateColumns:
-                                settingsCompact() || visibleMeters().length === 1
-                                  ? "minmax(0, 1fr)"
-                                  : "repeat(2, minmax(0, 1fr))",
-                              gap: space.md,
-                              paddingTop: space.xs,
-                            }}
-                          >
-                            <Each of={visibleMeters()} key={meter => meter.id}>
-                              {meter => (
-                                <View style={{ gap: space.xs, minWidth: 0 }}>
-                                  <Text
-                                    style={{
-                                      ...textStyle("caption", { color: palette().textSecondary, tabular: true }),
-                                      fontWeight: "500",
-                                      numberOfLines: 1,
-                                      textOverflow: "ellipsis",
-                                    }}
-                                  >
-                                    {formatQuotaMeter(meter())}
-                                  </Text>
-                                  <If when={meter().remainingPercent !== null}>
-                                    <View
-                                      style={{
-                                        height: 4,
-                                        borderRadius: radii.pill,
-                                        backgroundColor: palette().segmentedTrackBg,
-                                        overflow: "hidden",
-                                      }}
-                                    >
-                                      <View
-                                        style={{
-                                          height: "100%",
-                                          width: `${meter().remainingPercent ?? 0}%`,
-                                          borderRadius: radii.pill,
-                                          backgroundColor: quotaBarColor(meter().remainingPercent ?? 0),
-                                        }}
-                                      />
-                                    </View>
-                                  </If>
-                                </View>
-                              )}
-                            </Each>
-                          </View>
-                        </If>
-
-                        <If when={hiddenMeterCount() > 0}>
-                          <View style={{ flexDirection: "row" }}>
-                            <Button
-                              label={
-                                showAllMeters()
-                                  ? tr("settings.subscriptions.fewerMeters")
-                                  : tr("settings.subscriptions.moreMeters", { count: hiddenMeterCount() })
-                              }
-                              variant="ghost"
-                              size="xs"
-                              onPress={() =>
-                                expandedSubscriptionMeters.update(curr => ({
-                                  ...curr,
-                                  [item().account_id]: !showAllMeters(),
-                                }))
-                              }
-                            />
-                          </View>
-                        </If>
-
-                        <If when={quota() && meters().length === 0 ? quotaUnknownText(quota()) : ""}>
-                          {text => <Text style={textStyle("caption")}>{text()}</Text>}
-                        </If>
-                      </View>
-                    );
-                  }}
-                </Each>
-              </View>
-            </View>
-          </If>
-
-          {/* Disconnected / available providers: compact 2-column card grid so 10+ providers stay scannable */}
-          <If when={availableAccounts().length > 0}>
-            <View style={{ gap: space.sm }}>
-              <Text style={{ ...textStyle("micro", { color: palette().textMuted }), fontWeight: "600" }}>
-                {tr("settings.subscriptions.availableGroup", { count: availableAccounts().length })}
-              </Text>
-              <View
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: settingsCompact() ? "minmax(0, 1fr)" : "repeat(2, minmax(0, 1fr))",
-                  gap: space.sm,
-                }}
-              >
-                <Each of={availableAccounts()} key={item => item.account_id}>
-                  {item => (
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: space.sm,
-                        paddingHorizontal: space.md,
-                        paddingVertical: space.sm,
-                        minHeight: 54,
-                        borderRadius: radii.md,
-                        borderCurve: "continuous",
-                        borderWidth: 1,
-                        borderColor: palette().borderSubtle,
-                        backgroundColor: palette().surfaceTertiary,
-                        ...paintTransition(MOTION_DURATION.fast),
-                      }}
-                      hoverStyle={{
-                        backgroundColor: palette().surfaceSubtle,
-                        borderColor: palette().borderStrong,
-                      }}
-                    >
-                      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                        <Text
-                          style={{
-                            ...textStyle("body"),
-                            fontWeight: "500",
-                            numberOfLines: 1,
-                            textOverflow: "ellipsis",
-                          }}
-                        >
-                          {item().display_label || item().provider}
-                        </Text>
-                        <Text
-                          style={{
-                            ...textStyle("caption"),
-                            numberOfLines: 1,
-                            textOverflow: "ellipsis",
-                          }}
-                        >
-                          {tr("common.disconnected")}
-                        </Text>
-                      </View>
-                      <Button
-                        label={tr("settings.subscriptions.signIn")}
-                        variant="secondary"
-                        size="xs"
-                        leadingIcon="log-in"
-                        disabled={
-                          (subscriptionLogin()?.accountId === (item().account_id || item().provider)) &&
-                          (subscriptionLogin()?.status === "pending" || subscriptionLogin()?.status === "starting")
-                        }
-                        accessibilityLabel={`subscription-connect-${item().account_id || item().provider}`}
-                        onPress={() =>
-                          void startSubscriptionSignIn(
-                            item().provider,
-                            isRemotePeerContext(),
-                            item().login_methods ?? [],
-                            item().account_id || item().provider,
-                          )
-                        }
-                      />
-                    </View>
-                  )}
-                </Each>
-              </View>
-            </View>
-          </If>
-        </View>
-      </SettingsSection>
-    </If>
   );
 }
 
@@ -9134,7 +8626,6 @@ function ExternalImportSection() {
   const detail = signal<ExternalResourceDetail | null>(null);
   const search = signal("");
   const query = computed(() => search().trim().toLowerCase());
-  const accountExpanded = signal(false);
   const petBusy = signal(false);
   const petSummary = signal<ExternalPetCatalogSummary | null>(null);
   const assetsRefreshVersion = signal(0);
@@ -9160,7 +8651,6 @@ function ExternalImportSection() {
       column.set("sessions");
       detail.set(null);
       search.set("");
-      accountExpanded.set(false);
       petBusy.set(false);
       petSummary.set(null);
       instructionSummary.set(null);
@@ -9179,10 +8669,6 @@ function ExternalImportSection() {
   const sessionApp = computed(() => sessionApps().find(choice => choice.id === selectedAppId()) ?? sessionApps()[0] ?? null);
   const app = computed(() => assetApps().find(choice => choice.id === selectedAppId()) ?? assetApps()[0] ?? null);
   const appId = () => app()?.id ?? "";
-  const accountProvider = (): ExternalSubscriptionProvider | null => {
-    const id = appId();
-    return id === "codex" || id === "opencode" ? id : null;
-  };
   const hasRuntimeCatalog = () => !app()?.sessionOnly && app()?.resourceTabs === undefined;
   const hasSkills = () => app()?.resourceTabs?.includes("skills") || Boolean(app() && hasRuntimeCatalog());
   const hasHooks = () => app()?.resourceTabs?.includes("hooks") || Boolean(app() && hasRuntimeCatalog());
@@ -9203,7 +8689,6 @@ function ExternalImportSection() {
     if (locked() || column() === next) return;
     detail.set(null);
     search.set("");
-    accountExpanded.set(false);
     petSummary.set(null);
     hookBatchState.set(null);
     instructionSummary.set(null);
@@ -9215,7 +8700,6 @@ function ExternalImportSection() {
     externalMcpNotice.set(null);
     detail.set(null);
     search.set("");
-    accountExpanded.set(false);
     petSummary.set(null);
     selectedAppId.set(id);
   }
@@ -9262,7 +8746,6 @@ function ExternalImportSection() {
   }
   function categoryStatus(kind: ExternalResourceCategory): string | null {
     switch (kind) {
-      case "account": return accountProvider() ? tr("common.loading") : null;
       case "preferences":
       case "memory":
       case "plugin": return null;
@@ -9297,13 +8780,8 @@ function ExternalImportSection() {
   function openCategory(kind: ExternalResourceCategory) {
     if (locked() || categoryStatus(kind) === null) return;
     if (kind === "preferences" || kind === "memory" || kind === "plugin") return;
-    if (kind === "account") {
-      accountExpanded.update(expanded => !expanded);
-    } else {
-      accountExpanded.set(false);
-      search.set("");
-      detail.set(kind);
-    }
+    search.set("");
+    detail.set(kind);
   }
   const notice = () => {
     const value = externalMcpNotice();
@@ -9316,9 +8794,8 @@ function ExternalImportSection() {
   </If>;
   const manageMcp = () => { closeCategory(); requestSettingsPage("mcp"); };
   const managePets = () => { closeCategory(); requestSettingsPage("pet"); };
-  const overview = (accountStatus?: () => string, accountContent?: JSX.Element) => <ExternalResourceOverview
-    ecosystemId={appId()} locked={locked()} onOpen={openCategory} accountExpanded={accountExpanded()} accountContent={accountContent}
-    status={kind => kind === "account" && accountStatus ? accountStatus() : categoryStatus(kind)} />;
+  const overview = () => <ExternalResourceOverview ecosystemId={appId()} locked={locked()}
+    onOpen={openCategory} status={categoryStatus} />;
   function canSearch(id: ExternalResourceDetail) {
     switch (id) {
       case "pets": return false;
@@ -9436,11 +8913,7 @@ function ExternalImportSection() {
             <If when={externalDiscoveryError()}>{err => <FloatingNotice tone="danger" accessibilityLabel="external-discovery-error"
               message={[tr("settings.externalImports.discoverySaveFailed"), localizeHostError(err())].join(" ")} />}</If>
             <If when={externalSnapshot()}>
-              <If when={accountProvider()} else={overview()}>{provider =>
-                <ExternalAppAccount provider={provider()} expanded={accountExpanded()} refreshVersion={assetsRefreshVersion()}
-                  renderOverview={overview}
-                  onManage={() => { accountExpanded.set(false); requestSettingsPage("models", "subscriptions"); }} />
-              }</If>
+              {overview()}
               <If when={hasHooks()}>
                 <ExternalAppHooks ecosystemId={appId()} refreshVersion={assetsRefreshVersion()} query={query()}
                   searchControl={canSearch("hooks") ? resourceSearch() : undefined}
@@ -9488,7 +8961,6 @@ function Anchor(props: { id: string; children?: JSX.Element }) {
 }
 
 function ModelsPage() {
-  useDeviceScopedLoad("models-subscriptions-preload", () => void loadSubscriptions(), () => void loadSubscriptions(true));
   useDeviceScopedLoad("models-pools-preload", ensurePools, ensurePools);
 
   let tabMounts = 0;
@@ -9499,10 +8971,6 @@ function ModelsPage() {
   };
 
   const tabOptions = () => {
-    const connectedSubs = subscriptionAccounts().filter(item => item.connected).length;
-    const totalSubs = subscriptionAccounts().length;
-    const subBadge =
-      totalSubs > 0 ? (connectedSubs > 0 ? `${connectedSubs}/${totalSubs}` : totalSubs) : undefined;
     const showIcons = !settingsCompact();
     const options: Array<{
       value: ModelsPageTab;
@@ -9517,13 +8985,6 @@ function ModelsPage() {
         icon: showIcons ? "cpu" : undefined,
         badge: storedModels().length > 0 ? storedModels().length : undefined,
         accessibilityLabel: "models-tab-models",
-      },
-      {
-        value: "subscriptions",
-        label: tr("settings.subscriptions.tabLabel"),
-        icon: showIcons ? "key" : undefined,
-        badge: subBadge,
-        accessibilityLabel: "models-tab-subscriptions",
       },
     ];
     if (poolsSupported() !== false) {
@@ -9587,11 +9048,6 @@ function ModelsPage() {
                 <Each of={[deviceContext()]} key={device => device}>
                   {device => <ImageGenerationSettings device={device()} />}
                 </Each>
-              </If>
-              <If when={tab() === "subscriptions"}>
-                <Anchor id="subscriptions">
-                  <SubscriptionsSection />
-                </Anchor>
               </If>
               <If when={tab() === "pools"}>
                 <Anchor id="pools">

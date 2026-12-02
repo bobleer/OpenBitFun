@@ -27,7 +27,6 @@ server = [
     "dep:sha2",
     "openbitfun-core/agent-runtime",
     "openbitfun-core/document-read",
-    "openbitfun-core/subscription-auth",
     "openbitfun-core/external-sources",
     "openbitfun-core/tools-basic",
     "openbitfun-core/tools-git",

@@ -1228,7 +1228,7 @@ test("Zcode shows the main resource overview and only its instruction reader ope
   await app.press("id:external-import-tab-resources");
   await app.press("id:external-app-zcode");
   await app.waitFor("id:external-import-resource-overview >> No content found");
-  const categories = ["instruction", "account", "preferences", "command", "subagent", "skills", "mcp", "hooks", "memory", "plugin"];
+  const categories = ["instruction", "preferences", "command", "subagent", "skills", "mcp", "hooks", "memory", "plugin"];
   for (const kind of categories) expect(app.enabled("id:external-import-options-" + kind)).toBe(kind === "instruction");
   expect(app.shows("id:external-import-options-tool")).toBe(false);
   expect(app.shows("id:external-import-options-pets")).toBe(false);
@@ -1240,32 +1240,19 @@ test("Zcode shows the main resource overview and only its instruction reader ope
   await app.waitFor("id:external-import-resource-overview");
 });
 
-test("subscription accounts expand in the overview and collapse when opening a category", async () => {
-  const { backend } = withExternalHost({}, action => {
+test("external resources do not expose model subscription accounts", async () => {
+  const { backend, recorded } = withExternalHost({}, action => {
     if (action === "get_external_source_discovery_snapshot") return { ...discoverySnapshot(true, 1), catalog: catalogWithCodex() };
     if (action === "plan_external_mcp_import_command") return PLAN;
     if (action === "list_removed_external_sessions") return [];
-    if (action === "list_subscription_accounts") return [{ provider: "codex", account: "fixture@example.test", connected: true }];
-    throw new Error(`unknown command ${action}`);
+    throw new Error('unknown command ' + action);
   }, ["list_subscription_accounts"]);
   const app = await openExternalImport(backend.handlers);
   await app.press("id:external-import-tab-resources");
   await app.press("id:external-app-codex");
-  const account = "id:external-import-options-account";
-  const panel = "id:external-import-account-panel";
-  await app.waitUntil(() => app.enabled(account));
-  expect(app.shows(panel)).toBe(false);
-  await app.press(account);
-  await app.waitFor(`${panel} >> fixture@example.test`);
-  expect(app.shows("id:external-import-resource-overview")).toBe(true);
-  expect(app.shows("id:external-resource-catalog")).toBe(false);
-  await app.press(account);
-  await app.waitFor(panel, { state: "gone" });
-  await app.press(account);
-  await openExternalOptions(app, "pets");
-  await app.waitFor("Codex · Pets");
-  await closeResourceCatalog(app);
-  expect(app.shows(panel)).toBe(false);
+  await app.waitFor("id:external-import-resource-overview");
+  expect(app.shows("id:external-import-options-account")).toBe(false);
+  expect(recorded.some(call => call.action === "list_subscription_accounts")).toBe(false);
 });
 
 test("resources include the host's independent Cursor skills and Pi hooks", async () => {

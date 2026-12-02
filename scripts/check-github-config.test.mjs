@@ -548,8 +548,8 @@ test('keeps Rust CI independent, restore-only on PRs, and target-focused', () =>
     'CI must validate the committed Cargo.lock before the workspace check',
   );
   assert.equal(
-    commandByStep.get('Run subscription authentication tests'),
-    'cargo test --locked -p openbitfun-ai-adapters --features subscription-auth --lib subscription_auth',
+    commandByStep.get('Test model connection diagnostics'),
+    'cargo test --locked -p openbitfun-ai-adapters --lib client::healthcheck',
   );
   const coreLibraryTests = rustJob.steps.find(
     (step) => step.name === 'Run core library tests',

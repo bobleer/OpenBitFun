@@ -433,17 +433,6 @@ where
         {
             authorization.validate().await?;
         }
-        #[cfg(feature = "subscription-auth")]
-        if let Some((client, identity)) = account_client.and_then(|client| {
-            client
-                .account_identity
-                .as_ref()
-                .map(|identity| (client, identity))
-        }) {
-            // Queueing may outlive logout, disable, refresh or seat replacement.
-            identity.validate(client).await?;
-        }
-        #[cfg(not(feature = "subscription-auth"))]
         let _ = account_client;
         let queue_wait_ms = elapsed_ms_u64(queue_started_at);
         if queue_wait_ms > 0 {

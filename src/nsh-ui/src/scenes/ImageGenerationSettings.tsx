@@ -1,9 +1,9 @@
 import { Image, Text, View, cleanup, signal, type Signal } from "nsh";
 import {
-  getConfig, getImageGenerationProviders, setImageGenerationConfig, testImageGenerationService,
+  getConfig, getModelApiSettings, getImageGenerationProviders, setImageGenerationConfig, testImageGenerationService,
   type ImageProviderPreset, type ImageServiceConfig, type MediaConfig,
 } from "../api";
-import { backendConnection, invokeRawCommand } from "../bridge";
+import { backendConnection } from "../bridge";
 import { isCommandUnavailable } from "../hostCommands";
 import { localizeHostError, tr } from "../i18n";
 import { parseHeaderLines } from "../modelSettingsStore";
@@ -19,25 +19,19 @@ type Params = NonNullable<ImageServiceConfig["params"]>;
 const PROTOCOLS = [
   { value: "openai_images", label: "OpenAI Images", baseUrl: "https://api.openai.com/v1", model: "gpt-image-1" },
   { value: "dashscope_native", label: "DashScope", baseUrl: "https://dashscope.aliyuncs.com/api/v1", model: "qwen-image-plus" },
-  { value: "chatgpt_codex", label: "ChatGPT (Codex)", baseUrl: "", model: "" },
 ] as const;
 
 function serviceLabel(service: ImageServiceConfig): string {
   return service.name || service.model_name || service.provider?.id || PROTOCOLS.find(protocol => protocol.value === service.dialect)?.label || service.id;
 }
 
-async function readMedia(target: string): Promise<MediaConfig> {
-  const value = await getConfig("media", false, { target: target || undefined }) as MediaConfig | null;
+async function readMedia(target: string, settings = false): Promise<MediaConfig> {
+  const route = { target: target || undefined };
+  const value = (settings ? await getModelApiSettings("media", route) : await getConfig("media", false, route)) as MediaConfig | null;
   if (!value || !Array.isArray(value.image_services)) {
     throw new Error(tr("settings.imageGeneration.configUnavailable"));
   }
   return value;
-}
-
-interface CodexAccount {
-  account_id: string;
-  enabled?: boolean;
-  account?: { provider: string; account?: string | null; connected: boolean };
 }
 
 export function ImageGenerationSettings(props: { device: string }) {
@@ -59,7 +53,7 @@ export function ImageGenerationSettings(props: { device: string }) {
     loading.set(true);
     notice.set("");
     try {
-      const value = await readMedia(target);
+      const value = await readMedia(target, true);
       if (isCurrent(connection)) media.set(value);
     } catch (error) {
       if (isCurrent(connection)) notice.set(errorMessageOf(error, tr("settings.imageGeneration.configUnavailable")));
@@ -75,7 +69,6 @@ export function ImageGenerationSettings(props: { device: string }) {
     try {
       const current = await readMedia(target);
       if (!isCurrent(connection)) return;
-      media.set(current);
       const next = edit(current);
       try {
         await setImageGenerationConfig(next, current, route);
@@ -85,7 +78,7 @@ export function ImageGenerationSettings(props: { device: string }) {
         throw new Error(tr("settings.imageGeneration.configChanged"));
       }
       if (!isCurrent(connection)) return;
-      const stored = await readMedia(target);
+      const stored = await readMedia(target, true);
       if (!isCurrent(connection)) return;
       media.set(stored);
       notice.set("");
@@ -235,7 +228,6 @@ function ImageServiceEditor(props: {
   const seed = signal(props.initial.params?.seed?.toString() ?? "");
   const steps = signal(props.initial.params?.num_inference_steps?.toString() ?? "");
   const scale = signal(props.initial.params?.guidance_scale?.toString() ?? "");
-  const accounts = signal<CodexAccount[]>([]);
   const providers = signal<ImageProviderPreset[]>([]);
   const status = signal("");
   const preview = signal("");
@@ -244,11 +236,9 @@ function ImageServiceEditor(props: {
   let mounted = true;
   cleanup(() => { mounted = false; });
 
-  const subscription = () => draft().auth?.type === "subscription" && draft().auth?.provider === "codex";
-  const protocol = () => subscription() ? "chatgpt_codex" : draft().dialect;
   const binding = () => draft().provider;
   const provider = () => providers().find(entry => entry.id === binding()?.id);
-  const choice = () => binding()?.id ?? protocol();
+  const choice = () => binding()?.id ?? draft().dialect;
   const choices = () => [
     ...PROTOCOLS,
     ...providers().map(entry => ({
@@ -274,7 +264,6 @@ function ImageServiceEditor(props: {
     field.set(value);
   };
   const patchParams = (update: Partial<Params>) => patch({ params: { ...draft().params, ...update } });
-  const codex = () => protocol() === "chatgpt_codex";
   const supports = (field: keyof Params) => Boolean(provider()?.fields.includes(field));
 
   void getImageGenerationProviders(props.route).then(entries => {
@@ -285,15 +274,8 @@ function ImageServiceEditor(props: {
     }
   });
 
-  void invokeRawCommand<CodexAccount[]>("list_subscription_account_instances", {}, props.route)
-    .then(items => {
-      if (mounted && Array.isArray(items)) {
-        accounts.set(items.filter(item => item.enabled !== false && item.account?.provider === "codex" && item.account.connected));
-      }
-    }, () => { /* Older hosts support the default Codex account. */ });
-
   function changeProtocol(value: string) {
-    if (value === choice()) return;
+    if (value === choice() && (!draft().auth || draft().auth?.type === "api_key")) return;
     const preset = providers().find(entry => entry.id === value && entry.available);
     const legacy = PROTOCOLS.find(entry => entry.value === value);
     if (!preset && !legacy) return;
@@ -308,8 +290,7 @@ function ImageServiceEditor(props: {
       provider: preset ? { id: preset.id } : undefined,
       params: undefined,
       dialect,
-      auth: dialect === "chatgpt_codex"
-        ? { type: "subscription", provider: "codex" } : { type: "api_key" },
+      auth: { type: "api_key" },
       base_url: legacy?.baseUrl ?? "",
       request_url: undefined,
       model_name: preset?.model_example ?? legacy?.model ?? "",
@@ -333,7 +314,7 @@ function ImageServiceEditor(props: {
         || (preset.client_id_required && !value.provider.client_id?.trim()) || !value.api_key.trim()) {
         throw new Error(tr("settings.imageGeneration.providerRequired"));
       }
-    } else if (!codex() && (!model || (!base && !request) || !value.api_key.trim())) {
+    } else if (!model || (!base && !request) || !value.api_key.trim()) {
       throw new Error(tr("settings.imageGeneration.required"));
     }
     if (typeof parsedHeaders === "string") {
@@ -349,7 +330,7 @@ function ImageServiceEditor(props: {
     };
     return {
       ...value,
-      name: value.name.trim() || preset?.label || model || PROTOCOLS[2].label,
+      name: value.name.trim() || preset?.label || model,
       base_url: value.provider ? "" : base,
       request_url: value.provider ? undefined : request,
       model_name: model,
@@ -419,13 +400,6 @@ function ImageServiceEditor(props: {
       status.set(errorMessageOf(error, tr("settings.imageGeneration.testFailed")));
     }
   }
-  const storedAccount = () => draft().auth?.account_id ?? "";
-  const accountOptions = () => [
-    { value: "", label: tr("settings.imageGeneration.defaultAccount") },
-    ...accounts().map(item => ({ value: item.account_id, label: item.account?.account || item.account_id })),
-    ...(storedAccount() && !accounts().some(item => item.account_id === storedAccount())
-      ? [{ value: storedAccount(), label: storedAccount() }] : []),
-  ];
 
   return (
     <ModalDialog open title={tr(props.editing ? "settings.imageGeneration.edit" : "settings.imageGeneration.add")}
@@ -452,35 +426,27 @@ function ImageServiceEditor(props: {
             testID="image-service-provider"
             accessibilityLabel={tr("settings.models.providerFormat")} onChange={changeProtocol} fullWidth />
         </View>
-        <If when={codex()} else={
-          <>
-            <If when={!binding()}>
-              <TextField label={tr("settings.models.baseUrl")} value={draft().request_url ?? draft().base_url}
-                disabled={Boolean(busy())} testID="image-service-base-url"
-                onChange={url => patch(draft().request_url == null ? { base_url: url } : { request_url: url })} />
-            </If>
-            <If when={Boolean(provider()?.endpoint_required)}>
-              <TextField label={tr("settings.imageGeneration.providerEndpoint")} value={binding()?.endpoint ?? ""}
-                disabled={Boolean(busy())} onChange={endpoint => patch({ provider: { ...binding()!, endpoint } })} />
-            </If>
-            <If when={!binding() || Boolean(provider()?.model_required)}>
-              <TextField label={tr("settings.models.modelName")} value={draft().model_name} disabled={Boolean(busy())}
-                testID="image-service-model" onChange={model_name => patch({ model_name })} />
-            </If>
-            <If when={Boolean(provider()?.client_id_required)}>
-              <TextField label={tr("settings.imageGeneration.clientId")} value={binding()?.client_id ?? ""}
-                disabled={Boolean(busy())} onChange={client_id => patch({ provider: { ...binding()!, client_id } })} />
-            </If>
-            <TextField label={tr(provider()?.client_id_required ? "settings.imageGeneration.clientSecret"
-              : provider()?.access_token_required ? "settings.imageGeneration.accessToken" : "settings.models.apiKey")}
-              value={draft().api_key} masked disabled={Boolean(busy())} testID="image-service-api-key"
-              onChange={api_key => patch({ api_key })} />
-          </>
-        }>
-          <SelectDropdown options={accountOptions()} value={storedAccount()} fullWidth disabled={Boolean(busy())}
-            accessibilityLabel={tr("settings.imageGeneration.codexAccount")}
-            onChange={value => patch({ auth: { type: "subscription", provider: "codex", account_id: value || undefined } })} />
+        <If when={!binding()}>
+          <TextField label={tr("settings.models.baseUrl")} value={draft().request_url ?? draft().base_url}
+            disabled={Boolean(busy())} testID="image-service-base-url"
+            onChange={url => patch(draft().request_url == null ? { base_url: url } : { request_url: url })} />
         </If>
+        <If when={Boolean(provider()?.endpoint_required)}>
+          <TextField label={tr("settings.imageGeneration.providerEndpoint")} value={binding()?.endpoint ?? ""}
+            disabled={Boolean(busy())} onChange={endpoint => patch({ provider: { ...binding()!, endpoint } })} />
+        </If>
+        <If when={!binding() || Boolean(provider()?.model_required)}>
+          <TextField label={tr("settings.models.modelName")} value={draft().model_name} disabled={Boolean(busy())}
+            testID="image-service-model" onChange={model_name => patch({ model_name })} />
+        </If>
+        <If when={Boolean(provider()?.client_id_required)}>
+          <TextField label={tr("settings.imageGeneration.clientId")} value={binding()?.client_id ?? ""}
+            disabled={Boolean(busy())} onChange={client_id => patch({ provider: { ...binding()!, client_id } })} />
+        </If>
+        <TextField label={tr(provider()?.client_id_required ? "settings.imageGeneration.clientSecret"
+          : provider()?.access_token_required ? "settings.imageGeneration.accessToken" : "settings.models.apiKey")}
+          value={draft().api_key} masked disabled={Boolean(busy())} testID="image-service-api-key"
+          onChange={api_key => patch({ api_key })} />
         <If when={Boolean(provider()?.available)}>
           <Button label={tr("settings.models.advanced")} size="sm" testID="image-service-advanced"
             disabled={Boolean(busy())} onPress={() => advanced.set(!advanced())} />

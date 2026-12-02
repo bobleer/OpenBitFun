@@ -42,7 +42,6 @@ pub fn create_native_host() -> Arc<NativeHost> {
 /// multi-thread Tokio runtime; returns the protocol endpoint once every
 /// startup step has run, or the fatal startup error.
 pub async fn start_native_backend(host: Arc<NativeHost>) -> Result<BackendService, String> {
-    crate::apply_e2e_storage_guard()?;
     let BackendCore {
         startup_started,
         startup_timings,

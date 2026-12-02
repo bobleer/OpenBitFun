@@ -14,6 +14,9 @@ use std::time::Instant;
 pub async fn test_configured_router_connection(
     candidate: &AIModelConfig,
 ) -> OpenBitFunResult<Option<ConnectionTestResult>> {
+    candidate
+        .validate_api_auth()
+        .map_err(crate::util::errors::OpenBitFunError::Validation)?;
     if candidate.id.is_empty() {
         return Ok(None);
     }

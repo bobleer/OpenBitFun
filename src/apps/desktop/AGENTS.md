@@ -136,14 +136,6 @@ the [Core factory-backed acceptance paths](../../crates/assembly/core/src/agenti
 whose process fixture uses the production round constructor and host service
 registration rather than assigning the executor's private usage field.
 
-Guarded E2E startup (`OPENBITFUN_E2E_STORAGE_GUARD=1` with
-`OPENBITFUN_E2E_USER_ROOT` and `OPENBITFUN_E2E_HOME`) also isolates
-subscription metadata and secrets under the guarded PathManager user-data root,
-using the existing encrypted fixture vault instead of any native credential store.
-Debug-only subscription mock TLS may add the CA from
-`OPENBITFUN_E2E_SUBSCRIPTION_CA_FILE` under that same guard; it does not turn off
-certificate verification.
-
 For session storage directory access, run
 `cargo test -p openbitfun-desktop --lib api::session_storage_directory::tests`
 for session storage directory resolution (these tests do not launch a file manager),
@@ -230,12 +222,7 @@ main-queue dispatcher; do not run this test through libtest or bypass that
 dispatcher. It requires local Accessibility and Screen Recording permission.
 To reuse the compiled harness, set `OPENBITFUN_TEST_BINARY` to its absolute path.
 
-For the additive saved-model quota request and legacy account-request round trip:
-`cargo test --locked -p openbitfun-desktop --lib quota_request_compatibility_tests`.
-The host resolves the saved model, rejects non-API authentication and custom auth,
-and rechecks its authorization binding before publishing the result. Model-scoped
-requests require the separately advertised `subscription_model_quota_v1` capability;
-legacy requests retain the exact account-slot path. These tests do not contact billing.
+Model connection tests use the shared API adapter probe for both text and image input. Old subscription commands are retired in the operation registry.
 
 For workspace HTML gateway authentication, chunking, cancellation, site-root
 entry URLs, document-route fallback, owner-error preservation, peer capability

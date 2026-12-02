@@ -174,7 +174,7 @@ export const optionalDependencyFeatureOwnerRules = [
         depName: 'openbitfun-ai-adapters',
         // Agent Runtime selects its local Router tokenizer independently of
         // protocol clients, subscription credentials and image-generation tools.
-        ownerFeatures: ['ai-adapter-runtime', 'subscription-auth', 'agent-runtime', 'tools-image-generation'],
+        ownerFeatures: ['ai-adapter-runtime', 'agent-runtime', 'tools-image-generation'],
       },
       { depName: 'openbitfun-agent-runtime', ownerFeatures: ['agent-runtime', 'ai-adapter-runtime'] },
       { depName: 'openbitfun-agent-workflows', ownerFeatures: ['deep-research'] },
@@ -748,7 +748,7 @@ export const coreProductFullFeatureAssemblyRule = {
     'diagnostics',
     'diff',
     'document-read',
-    'subscription-auth',
+
     'i18n-runtime',
     'browser-control',
     'deep-research',
@@ -800,7 +800,7 @@ export const acpClientCoreFeatures = [
 export const acpServerCoreFeatures = [
   'agent-runtime',
   'document-read',
-  'subscription-auth',
+
   'external-sources',
   'tools-basic',
   'tools-git',
@@ -1316,14 +1316,6 @@ export const coreClosedFeatureProfileRules = [
     exact: true,
     reason:
       'document-read must add conversion only when the Agent tool runtime owner is selected',
-  },
-  {
-    manifestPath: 'src/crates/assembly/core/Cargo.toml',
-    featureName: 'subscription-auth',
-    requiredFeatureRefs: ['openbitfun-ai-adapters?/subscription-auth'],
-    exact: true,
-    reason:
-      'subscription-auth must add local credential resolution only when the AI adapter runtime owner is selected',
   },
   {
     manifestPath: 'src/crates/assembly/core/Cargo.toml',

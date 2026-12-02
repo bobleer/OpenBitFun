@@ -308,9 +308,7 @@ switcher in the main flow.
   discovery (`list_ai_models_by_config`; transient configs carry no
   `request_url`, the host derives it) with stale-reply coordination, batch
   import as one `ai_model_upsert` intent (the host mints ids and clamps each
-  output limit), endpoint testing (`test_ai_config_connection`), and
-  subscription account/quota loading (`list_subscription_accounts`,
-  `get_subscription_account_quota`).
+  output limit), and endpoint testing (`test_ai_config_connection`).
 - Settings writes are typed intents (`src/settingsMutations.ts`): models
   (`ai_model_upsert` / `ai_model_delete`), task models (`set_task_model`),
   permissions (`set_permission_mode`, `upsert_permission_rule` /

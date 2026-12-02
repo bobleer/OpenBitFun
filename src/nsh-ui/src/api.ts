@@ -421,6 +421,9 @@ export const getConfig = (path: string, optional = false, route?: InvokeCommandO
     ...(optional ? { skipRetryOnNotFound: true } : {}),
   }, route);
 
+export const getModelApiSettings = (path: "media" | "ai.default_models", route?: InvokeCommandOptions) =>
+  invokeCommand<unknown>("get_config", { path, modelApiSettings: true }, route);
+
 export const setConfig = (path: string, value: unknown, route?: InvokeCommandOptions) =>
   invokeCommand<unknown>("set_config", { path, value }, route);
 

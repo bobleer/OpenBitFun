@@ -39,22 +39,14 @@ pub fn model_summary(model: &AIModelConfig) -> ModelSummary {
         provider: model.provider.clone(),
         model_name: model.model_name.clone(),
         base_url: model.base_url.clone(),
-        enabled: model.enabled,
+        enabled: model.enabled && model.validate_api_auth().is_ok(),
         context_window: model.context_window,
         max_tokens: model.max_tokens,
         max_images_per_request: model.max_images_per_request,
         api_key_configured: !model.api_key.is_empty(),
         custom_header_names,
         custom_request_body_configured: model.custom_request_body.is_some(),
-        auth_source: Some(match model.auth {
-            AuthConfig::ApiKey => "api_key".to_string(),
-            AuthConfig::Subscription { provider, .. } => {
-                format!("subscription:{provider:?}").to_ascii_lowercase()
-            }
-            AuthConfig::SubscriptionPool { provider, .. } => {
-                format!("subscription_pool:{provider:?}").to_ascii_lowercase()
-            }
-        }),
+        auth_source: matches!(model.auth, AuthConfig::ApiKey).then(|| "api_key".to_string()),
     }
 }
 
@@ -113,11 +105,25 @@ pub fn model_list_projection(
     models: &[AIModelConfig],
     config: &GlobalConfig,
 ) -> ModelListProjection {
+    let visible = |id: Option<String>| {
+        id.filter(|id| {
+            models
+                .iter()
+                .any(|model| model.id == *id && !model.uses_retired_subscription())
+        })
+    };
     ModelListProjection {
-        models: models.iter().map(model_summary).collect(),
-        primary_model_id: resolve_selector(&config.ai, &config.ai.default_models.primary),
-        fast_model_id: resolve_selector(&config.ai, &config.ai.default_models.fast),
-        mode_default_model_id: effective_new_session_model_id(config, &config.ai),
+        models: models
+            .iter()
+            .filter(|model| !model.uses_retired_subscription())
+            .map(model_summary)
+            .collect(),
+        primary_model_id: visible(resolve_selector(
+            &config.ai,
+            &config.ai.default_models.primary,
+        )),
+        fast_model_id: visible(resolve_selector(&config.ai, &config.ai.default_models.fast)),
+        mode_default_model_id: visible(effective_new_session_model_id(config, &config.ai)),
     }
 }
 

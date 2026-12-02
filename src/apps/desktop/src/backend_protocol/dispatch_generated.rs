@@ -93,7 +93,6 @@ pub const NATIVE_COMMANDS: &[(&str, NativeCommandSupport)] = &[
     ("cancel_mcp_remote_oauth", NativeCommandSupport::Native),
     ("cancel_search", NativeCommandSupport::Native),
     ("cancel_session", NativeCommandSupport::Native),
-    ("cancel_subscription_login", NativeCommandSupport::Native),
     ("cancel_tool", NativeCommandSupport::Native),
     ("cancel_transfer", NativeCommandSupport::Native),
     ("canonicalize_agent_profile_configs", NativeCommandSupport::Native),
@@ -318,8 +317,6 @@ pub const NATIVE_COMMANDS: &[(&str, NativeCommandSupport)] = &[
     ("get_startup_native_trace", NativeCommandSupport::Native),
     ("get_statistics", NativeCommandSupport::Native),
     ("get_subagent_detail", NativeCommandSupport::Native),
-    ("get_subscription_account_quota", NativeCommandSupport::Native),
-    ("get_subscription_login_status", NativeCommandSupport::Native),
     ("get_system_info", NativeCommandSupport::Native),
     ("get_terminal_profiles", NativeCommandSupport::Native),
     ("get_token_usage_activity", NativeCommandSupport::Native),
@@ -417,8 +414,6 @@ pub const NATIVE_COMMANDS: &[(&str, NativeCommandSupport)] = &[
     ("list_sessions", NativeCommandSupport::Native),
     ("list_skill_market", NativeCommandSupport::Native),
     ("list_subagents", NativeCommandSupport::Native),
-    ("list_subscription_account_instances", NativeCommandSupport::Native),
-    ("list_subscription_accounts", NativeCommandSupport::Native),
     ("list_visible_subagents", NativeCommandSupport::Native),
     ("load_acp_json_config", NativeCommandSupport::Native),
     ("load_agent_companion_pet_spritesheet", NativeCommandSupport::Native),
@@ -431,8 +426,6 @@ pub const NATIVE_COMMANDS: &[(&str, NativeCommandSupport)] = &[
     ("load_session_trajectory", NativeCommandSupport::Native),
     ("load_session_turn_window", NativeCommandSupport::Native),
     ("load_session_turns", NativeCommandSupport::Native),
-    ("logout_subscription_account", NativeCommandSupport::Native),
-    ("logout_subscription_account_instance", NativeCommandSupport::Native),
     ("manage_dialog_queue", NativeCommandSupport::Native),
     ("mark_miniapp_web_surface_ready", NativeCommandSupport::Native),
     ("mark_openbitfun_control_surface_ready", NativeCommandSupport::Native),
@@ -517,8 +510,6 @@ pub const NATIVE_COMMANDS: &[(&str, NativeCommandSupport)] = &[
     ("recover_interrupted_dialog_turn", NativeCommandSupport::Native),
     ("refresh_model_client", NativeCommandSupport::Native),
     ("refresh_models_dev_catalog_now", NativeCommandSupport::Native),
-    ("refresh_subscription_account", NativeCommandSupport::Native),
-    ("refresh_subscription_account_instance", NativeCommandSupport::Native),
     ("reject_file", NativeCommandSupport::Native),
     ("reject_operation", NativeCommandSupport::Native),
     ("reload_config", NativeCommandSupport::Native),
@@ -658,7 +649,6 @@ pub const NATIVE_COMMANDS: &[(&str, NativeCommandSupport)] = &[
     ("set_session_memory_mode", NativeCommandSupport::Native),
     ("set_session_thread_goal_status", NativeCommandSupport::Native),
     ("set_subagent_timeout", NativeCommandSupport::Native),
-    ("set_subscription_account_enabled", NativeCommandSupport::Native),
     ("set_superagent_settings", NativeCommandSupport::Native),
     ("set_task_model", NativeCommandSupport::Native),
     ("set_tray_unread_count", NativeCommandSupport::Adapter),
@@ -700,8 +690,6 @@ pub const NATIVE_COMMANDS: &[(&str, NativeCommandSupport)] = &[
     ("start_mcp_server", NativeCommandSupport::Native),
     ("start_search_file_contents_stream", NativeCommandSupport::Native),
     ("start_search_filenames_stream", NativeCommandSupport::Native),
-    ("start_subscription_account_login", NativeCommandSupport::Native),
-    ("start_subscription_login", NativeCommandSupport::Native),
     ("start_user_question_interaction", NativeCommandSupport::Native),
     ("steer_dialog_turn", NativeCommandSupport::Native),
     ("stop_acp_client", NativeCommandSupport::Native),
@@ -848,7 +836,6 @@ pub(super) fn dispatch<'a>(
         "cancel_mcp_remote_oauth" => command_cancel_mcp_remote_oauth(host, args),
         "cancel_search" => command_cancel_search(host, args),
         "cancel_session" => command_cancel_session(host, args),
-        "cancel_subscription_login" => command_cancel_subscription_login(host, args),
         "cancel_tool" => command_cancel_tool(host, args),
         "cancel_transfer" => command_cancel_transfer(host, args),
         "canonicalize_agent_profile_configs" => command_canonicalize_agent_profile_configs(host, args),
@@ -1073,8 +1060,6 @@ pub(super) fn dispatch<'a>(
         "get_startup_native_trace" => command_get_startup_native_trace(host, args),
         "get_statistics" => command_get_statistics(host, args),
         "get_subagent_detail" => command_get_subagent_detail(host, args),
-        "get_subscription_account_quota" => command_get_subscription_account_quota(host, args),
-        "get_subscription_login_status" => command_get_subscription_login_status(host, args),
         "get_system_info" => command_get_system_info(host, args),
         "get_terminal_profiles" => command_get_terminal_profiles(host, args),
         "get_token_usage_activity" => command_get_token_usage_activity(host, args),
@@ -1172,8 +1157,6 @@ pub(super) fn dispatch<'a>(
         "list_sessions" => command_list_sessions(host, args),
         "list_skill_market" => command_list_skill_market(host, args),
         "list_subagents" => command_list_subagents(host, args),
-        "list_subscription_account_instances" => command_list_subscription_account_instances(host, args),
-        "list_subscription_accounts" => command_list_subscription_accounts(host, args),
         "list_visible_subagents" => command_list_visible_subagents(host, args),
         "load_acp_json_config" => command_load_acp_json_config(host, args),
         "load_agent_companion_pet_spritesheet" => command_load_agent_companion_pet_spritesheet(host, args),
@@ -1186,8 +1169,6 @@ pub(super) fn dispatch<'a>(
         "load_session_trajectory" => command_load_session_trajectory(host, args),
         "load_session_turn_window" => command_load_session_turn_window(host, args),
         "load_session_turns" => command_load_session_turns(host, args),
-        "logout_subscription_account" => command_logout_subscription_account(host, args),
-        "logout_subscription_account_instance" => command_logout_subscription_account_instance(host, args),
         "manage_dialog_queue" => command_manage_dialog_queue(host, args),
         "mark_miniapp_web_surface_ready" => command_mark_miniapp_web_surface_ready(host, args),
         "mark_openbitfun_control_surface_ready" => command_mark_openbitfun_control_surface_ready(host, args),
@@ -1272,8 +1253,6 @@ pub(super) fn dispatch<'a>(
         "recover_interrupted_dialog_turn" => command_recover_interrupted_dialog_turn(host, args),
         "refresh_model_client" => command_refresh_model_client(host, args),
         "refresh_models_dev_catalog_now" => command_refresh_models_dev_catalog_now(host, args),
-        "refresh_subscription_account" => command_refresh_subscription_account(host, args),
-        "refresh_subscription_account_instance" => command_refresh_subscription_account_instance(host, args),
         "reject_file" => command_reject_file(host, args),
         "reject_operation" => command_reject_operation(host, args),
         "reload_config" => command_reload_config(host, args),
@@ -1413,7 +1392,6 @@ pub(super) fn dispatch<'a>(
         "set_session_memory_mode" => command_set_session_memory_mode(host, args),
         "set_session_thread_goal_status" => command_set_session_thread_goal_status(host, args),
         "set_subagent_timeout" => command_set_subagent_timeout(host, args),
-        "set_subscription_account_enabled" => command_set_subscription_account_enabled(host, args),
         "set_superagent_settings" => command_set_superagent_settings(host, args),
         "set_task_model" => command_set_task_model(host, args),
         "set_tray_unread_count" => super::native_commands::set_tray_unread_count(host, args),
@@ -1455,8 +1433,6 @@ pub(super) fn dispatch<'a>(
         "start_mcp_server" => command_start_mcp_server(host, args),
         "start_search_file_contents_stream" => command_start_search_file_contents_stream(host, args),
         "start_search_filenames_stream" => command_start_search_filenames_stream(host, args),
-        "start_subscription_account_login" => command_start_subscription_account_login(host, args),
-        "start_subscription_login" => command_start_subscription_login(host, args),
         "start_user_question_interaction" => command_start_user_question_interaction(host, args),
         "steer_dialog_turn" => command_steer_dialog_turn(host, args),
         "stop_acp_client" => command_stop_acp_client(host, args),
@@ -2137,16 +2113,6 @@ fn command_cancel_session(host: &Arc<NativeHost>, args: Value) -> DispatchFuture
         let result = crate::api::agentic_api::cancel_session(
             host.command_state("cancel_session")?,
             arg(&args, "request", "cancel_session")?,
-        ).await;
-        CommandResponse(result).finish()
-    })
-}
-
-#[inline(never)]
-fn command_cancel_subscription_login(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
-    Box::pin(async move {
-        let result = crate::cancel_subscription_login(
-            arg(&args, "request", "cancel_subscription_login")?,
         ).await;
         CommandResponse(result).finish()
     })
@@ -4497,27 +4463,6 @@ fn command_get_subagent_detail(host: &Arc<NativeHost>, args: Value) -> DispatchF
 }
 
 #[inline(never)]
-fn command_get_subscription_account_quota(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
-    Box::pin(async move {
-        let result = crate::get_subscription_account_quota(
-            host.command_state("get_subscription_account_quota")?,
-            arg(&args, "request", "get_subscription_account_quota")?,
-        ).await;
-        CommandResponse(result).finish()
-    })
-}
-
-#[inline(never)]
-fn command_get_subscription_login_status(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
-    Box::pin(async move {
-        let result = crate::get_subscription_login_status(
-            arg(&args, "request", "get_subscription_login_status")?,
-        ).await;
-        CommandResponse(result).finish()
-    })
-}
-
-#[inline(never)]
 fn command_get_system_info(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
     Box::pin(async move {
         let result = crate::get_system_info().await;
@@ -5537,22 +5482,6 @@ fn command_list_subagents(host: &Arc<NativeHost>, args: Value) -> DispatchFuture
 }
 
 #[inline(never)]
-fn command_list_subscription_account_instances(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
-    Box::pin(async move {
-        let result = crate::list_subscription_account_instances().await;
-        CommandResponse(result).finish()
-    })
-}
-
-#[inline(never)]
-fn command_list_subscription_accounts(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
-    Box::pin(async move {
-        let result = crate::list_subscription_accounts().await;
-        CommandResponse(result).finish()
-    })
-}
-
-#[inline(never)]
 fn command_list_visible_subagents(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
     Box::pin(async move {
         let result = crate::list_visible_subagents(
@@ -5678,26 +5607,6 @@ fn command_load_session_turns(host: &Arc<NativeHost>, args: Value) -> DispatchFu
             arg(&args, "request", "load_session_turns")?,
             host.command_state("load_session_turns")?,
             host.command_state("load_session_turns")?,
-        ).await;
-        CommandResponse(result).finish()
-    })
-}
-
-#[inline(never)]
-fn command_logout_subscription_account(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
-    Box::pin(async move {
-        let result = crate::logout_subscription_account(
-            arg(&args, "request", "logout_subscription_account")?,
-        ).await;
-        CommandResponse(result).finish()
-    })
-}
-
-#[inline(never)]
-fn command_logout_subscription_account_instance(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
-    Box::pin(async move {
-        let result = crate::logout_subscription_account_instance(
-            arg(&args, "request", "logout_subscription_account_instance")?,
         ).await;
         CommandResponse(result).finish()
     })
@@ -6547,28 +6456,6 @@ fn command_refresh_model_client(host: &Arc<NativeHost>, args: Value) -> Dispatch
 fn command_refresh_models_dev_catalog_now(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
     Box::pin(async move {
         let result = crate::refresh_models_dev_catalog_now().await;
-        CommandResponse(result).finish()
-    })
-}
-
-#[inline(never)]
-fn command_refresh_subscription_account(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
-    Box::pin(async move {
-        let result = crate::refresh_subscription_account(
-            host.command_state("refresh_subscription_account")?,
-            arg(&args, "request", "refresh_subscription_account")?,
-        ).await;
-        CommandResponse(result).finish()
-    })
-}
-
-#[inline(never)]
-fn command_refresh_subscription_account_instance(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
-    Box::pin(async move {
-        let result = crate::refresh_subscription_account_instance(
-            host.command_state("refresh_subscription_account_instance")?,
-            arg(&args, "request", "refresh_subscription_account_instance")?,
-        ).await;
         CommandResponse(result).finish()
     })
 }
@@ -8064,16 +7951,6 @@ fn command_set_subagent_timeout(host: &Arc<NativeHost>, args: Value) -> Dispatch
 }
 
 #[inline(never)]
-fn command_set_subscription_account_enabled(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
-    Box::pin(async move {
-        let result = crate::set_subscription_account_enabled(
-            arg(&args, "request", "set_subscription_account_enabled")?,
-        ).await;
-        CommandResponse(result).finish()
-    })
-}
-
-#[inline(never)]
 fn command_set_superagent_settings(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
     Box::pin(async move {
         let result = crate::api::settings_mutation_api::set_superagent_settings(
@@ -8490,28 +8367,6 @@ fn command_start_search_filenames_stream(host: &Arc<NativeHost>, args: Value) ->
             HostHandle::new(Arc::clone(host)),
             host.command_state("start_search_filenames_stream")?,
             arg(&args, "request", "start_search_filenames_stream")?,
-        ).await;
-        CommandResponse(result).finish()
-    })
-}
-
-#[inline(never)]
-fn command_start_subscription_account_login(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
-    Box::pin(async move {
-        let result = crate::start_subscription_account_login(
-            host.command_state("start_subscription_account_login")?,
-            arg(&args, "request", "start_subscription_account_login")?,
-        ).await;
-        CommandResponse(result).finish()
-    })
-}
-
-#[inline(never)]
-fn command_start_subscription_login(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
-    Box::pin(async move {
-        let result = crate::start_subscription_login(
-            host.command_state("start_subscription_login")?,
-            arg(&args, "request", "start_subscription_login")?,
         ).await;
         CommandResponse(result).finish()
     })

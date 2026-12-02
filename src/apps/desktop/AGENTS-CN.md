@@ -108,3 +108,5 @@ node --test scripts/generate-desktop-native-dispatch.test.mjs
 其余聚焦测试（ACP、token 用量、Relay 路由、账号身份、Pages、快照、技能、宠物包、搜索、
 配额、HTML 预览、LaTeX、上下文估算、macOS ComputerUse 往返）与英文版 [AGENTS.md](AGENTS.md)
 的“Verification”章节一致。
+
+模型连接测试通过共享 API 适配器验证文字与图片输入。旧版模型订阅命令在操作注册表中保留停用记录。

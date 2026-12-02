@@ -77,6 +77,8 @@ pub enum OperationSurface {
     /// reach it with `fleet_call {target: "cloud-…"}`, and desktop and CLI
     /// hosts answer it unsupported.
     CloudNode,
+    /// Inventory record for an operation removed from command registration.
+    Retired,
 }
 
 /// How Peer Device Mode treats the operation.
@@ -196,6 +198,7 @@ impl OperationDefinition {
             PeerHostKind::Cli => self.cli_peer,
             PeerHostKind::Cloud => self.cloud_peer,
             PeerHostKind::Desktop => match (self.surface, self.peer) {
+                (OperationSurface::Retired, _) => self.cli_peer,
                 (OperationSurface::CloudNode, _) => HostSupport::Unsupported {
                     reason: CLOUD_NODE_ONLY_REASON,
                 },
@@ -241,6 +244,7 @@ pub fn operation(id: &str) -> Option<&'static OperationDefinition> {
         .binary_search_by(|definition| definition.id.cmp(id))
         .ok()
         .map(|index| &table[index])
+        .filter(|op| op.surface != OperationSurface::Retired)
 }
 
 /// The Peer Device stance for a command name.
@@ -510,7 +514,10 @@ mod tests {
     #[test]
     fn lookup_matches_linear_scan() {
         for op in operations() {
-            assert_eq!(operation(op.id).map(|found| found.id), Some(op.id));
+            assert_eq!(
+                operation(op.id).map(|found| found.id),
+                (op.surface != OperationSurface::Retired).then_some(op.id)
+            );
         }
         assert!(operation("definitely_not_a_command").is_none());
         assert!(operation("").is_none());

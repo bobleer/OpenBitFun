@@ -5,7 +5,6 @@ import { Icon, type IconName } from "../ui/icons";
 import { Badge, ConfigFormCompactContext, ConfigSection, configInlineRowStyle, configRowInset, focusRingStyle } from "../ui/primitives";
 
 const categories = {
-  account: { label: "settings.externalImports.catalog.account", icon: "key" },
   preferences: { label: "settings.externalImports.catalog.preferences", icon: "sliders" },
   command: { label: "settings.externalImports.catalog.commands", icon: "command" },
   tool: { label: "settings.externalImports.catalog.tools", icon: "wrench" },
@@ -20,7 +19,7 @@ const categories = {
 } as const satisfies Record<string, { label: MessageKey; icon: IconName }>;
 
 export type ExternalResourceCategory = keyof typeof categories;
-export type ExternalResourceDetail = Exclude<ExternalResourceCategory, "account" | "preferences" | "memory" | "plugin">;
+export type ExternalResourceDetail = Exclude<ExternalResourceCategory, "preferences" | "memory" | "plugin">;
 export type ExternalResourceStatus = { state: "ready"; count: number } | { state: "loading" | "failed" | "unsupported" };
 
 /** Search only the text projected into the resource list. Reviewed candidates stay host-owned. */
@@ -58,8 +57,6 @@ function applicableCategories(ecosystemId: string, hasTools: boolean): ExternalR
 export function ExternalResourceOverview(props: {
   ecosystemId: string;
   locked: boolean;
-  accountExpanded: boolean;
-  accountContent?: JSX.Element;
   status: (kind: ExternalResourceCategory) => string | null;
   onOpen: (kind: ExternalResourceCategory) => void;
 }) {
@@ -82,10 +79,9 @@ export function ExternalResourceOverview(props: {
         const status = () => props.status(kind);
         const supported = () => status() !== null;
         const color = () => supported() ? palette().text : (designControlColors()?.contentDisabled ?? palette().textMuted);
-        const accountRow = kind === "account";
-        return <><View role={supported() ? "button" : "group"} testID={"external-import-options-" + kind}
+        return <View role={supported() ? "button" : "group"} testID={"external-import-options-" + kind}
           accessibilityLabel={externalResourceCategoryLabel(kind)}
-          accessibilityState={supported() ? { disabled: props.locked, expanded: accountRow ? props.accountExpanded : undefined } : undefined}
+          accessibilityState={supported() ? { disabled: props.locked } : undefined}
           disabled={props.locked || !supported()}
           onPress={() => { if (supported() && !props.locked) props.onOpen(kind); }}
           style={{
@@ -108,10 +104,9 @@ export function ExternalResourceOverview(props: {
             {status => <Badge label={status()} size="sm" />}
           </If>
           <View style={{ ...configInlineRowStyle, width: space.lg, justifyContent: "center" }}>
-            <If when={supported()}><Icon name={accountRow && props.accountExpanded ? "chevron-down" : "chevron-right"} size={14} color={palette().textSecondary} /></If>
+            <If when={supported()}><Icon name="chevron-right" size={14} color={palette().textSecondary} /></If>
           </View>
-        </View>
-        {accountRow ? props.accountContent : null}</>;
+        </View>;
       }}</Each>
     </View>
   </ConfigSection>;

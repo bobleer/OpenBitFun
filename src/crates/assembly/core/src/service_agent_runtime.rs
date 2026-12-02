@@ -2683,13 +2683,14 @@ impl CoreServiceAgentRuntime {
         let effective_ai = config_service
             .get_effective_ai_config()
             .await
-            .unwrap_or_else(|_| global_config.ai.clone());
+            .map_err(|e| format!("Failed to load effective AI config: {e}"))?;
         let mode_default_model_id =
             crate::service::config::model_projection::effective_new_session_model_id(
                 &global_config,
                 &effective_ai,
             );
         let ai_config: AIConfig = global_config.ai;
+        let defaults = ai_config.api_default_models();
         let models_dev = load_models_dev_reasoning_catalog().await;
         let models_dev_reasoning_catalog =
             remote_models_dev_reasoning_catalog(&models_dev, include_host_catalogs);
@@ -2698,6 +2699,7 @@ impl CoreServiceAgentRuntime {
         let models: Vec<RemoteModelFacts> = ai_config
             .models
             .into_iter()
+            .filter(|model| !model.uses_retired_subscription())
             .map(|model| {
                 let reasoning =
                     project_model_reasoning_catalog(&model, models_dev.catalog.as_deref());
@@ -2737,7 +2739,7 @@ impl CoreServiceAgentRuntime {
             models,
             provider_catalog,
             models_dev_reasoning_catalog,
-            default_models: remote_default_models_config(&ai_config.default_models),
+            default_models: remote_default_models_config(&defaults),
             session_model_id,
             session_reasoning_preset,
         });
@@ -2774,7 +2776,7 @@ impl CoreServiceAgentRuntime {
                 .map_err(|_| "Config service not available".to_string())?;
             Some(
                 config_service
-                    .get_config::<AIConfig>(Some("ai"))
+                    .get_effective_ai_config()
                     .await
                     .map_err(|e| format!("Failed to load AI config: {e}"))?,
             )

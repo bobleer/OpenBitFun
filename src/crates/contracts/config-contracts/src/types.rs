@@ -1203,7 +1203,25 @@ pub struct MediaConfig {
     pub default_image_service: Option<String>,
 }
 
+impl ImageServiceConfig {
+    pub fn uses_retired_subscription(&self) -> bool {
+        !matches!(self.auth, AuthConfig::ApiKey) || self.dialect.requires_subscription()
+    }
+}
+
 impl MediaConfig {
+    pub fn into_api_settings(mut self) -> Self {
+        if self.image_services.iter().any(|service| {
+            service.uses_retired_subscription()
+                && Some(&service.id) == self.default_image_service.as_ref()
+        }) {
+            self.default_image_service = None;
+        }
+        self.image_services
+            .retain(|service| !service.uses_retired_subscription());
+        self
+    }
+
     pub fn enabled_image_service(&self, id: &str) -> Option<&ImageServiceConfig> {
         self.image_services
             .iter()
@@ -1216,11 +1234,15 @@ impl MediaConfig {
             .default_image_service
             .as_deref()
             .and_then(|id| self.enabled_image_service(id))
+            .filter(|service| !service.uses_retired_subscription())
         {
             return Some(service);
         }
 
-        let mut enabled = self.image_services.iter().filter(|service| service.enabled);
+        let mut enabled = self
+            .image_services
+            .iter()
+            .filter(|service| service.enabled && !service.uses_retired_subscription());
         let first = enabled.next()?;
         enabled.next().is_none().then_some(first)
     }
@@ -1869,6 +1891,50 @@ pub struct MemoriesConfig {
 }
 
 impl AIConfig {
+    pub fn api_model_pools(&self) -> crate::model_pool::ModelPoolDocument {
+        let mut pools = self.model_pools.clone();
+        let retired: std::collections::HashSet<_> = self
+            .models
+            .iter()
+            .filter(|model| model.uses_retired_subscription())
+            .map(|model| model.id.as_str())
+            .collect();
+        if !retired.is_empty() {
+            for pool in &mut pools.pools {
+                if let Some(ids) = pool
+                    .get_mut("member_model_ids")
+                    .and_then(serde_json::Value::as_array_mut)
+                {
+                    ids.retain(|id| !id.as_str().is_some_and(|id| retired.contains(id)));
+                }
+            }
+        }
+        pools
+    }
+
+    /// Hide references to retired bindings in settings without changing stored routing decisions.
+    pub fn api_default_models(&self) -> DefaultModelsConfig {
+        let mut defaults = self.default_models.clone();
+        for slot in [
+            &mut defaults.primary,
+            &mut defaults.fast,
+            &mut defaults.economy,
+            &mut defaults.search,
+            &mut defaults.image_understanding,
+            &mut defaults.image_generation,
+            &mut defaults.speech_recognition,
+        ] {
+            if slot.as_ref().is_some_and(|id| {
+                self.models
+                    .iter()
+                    .any(|model| model.id == *id && model.uses_retired_subscription())
+            }) {
+                *slot = None;
+            }
+        }
+        defaults
+    }
+
     /// Resolves a canonical configured model ID.
     ///
     /// Returns the model id only when the matched model is `enabled`. This is the
@@ -2709,6 +2775,28 @@ impl AIModelConfig {
         } else {
             self.capabilities.contains(&capability)
         }
+    }
+    pub fn uses_retired_subscription(&self) -> bool {
+        !matches!(self.auth, AuthConfig::ApiKey)
+            || openbitfun_core_types::ai::is_retired_subscription_format(&self.provider)
+            || self
+                .metadata
+                .as_ref()
+                .and_then(|metadata| {
+                    metadata.get(crate::protected_account_models::ACCOUNT_MODEL_GUARD_KEY)
+                })
+                .is_some_and(crate::protected_account_models::guarded_subscription)
+    }
+
+    /// Older configuration stays readable, including guarded account bindings.
+    pub fn validate_api_auth(&self) -> Result<(), String> {
+        if crate::protected_account_models::is_guarded_account_model(self) {
+            return Err("The saved model binding could not be restored. Check its configuration before using this model.".into());
+        }
+        if self.uses_retired_subscription() {
+            return Err(openbitfun_core_types::ai::UNSUPPORTED_MODEL_AUTH.into());
+        }
+        Ok(())
     }
 
     pub fn supports_text_generation(&self) -> bool {

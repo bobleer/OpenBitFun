@@ -18,6 +18,8 @@ use std::time::Instant;
 pub struct GetConfigRequest {
     pub path: Option<String>,
     #[serde(default)]
+    pub model_api_settings: bool,
+    #[serde(default)]
     pub skip_retry_on_not_found: bool,
 }
 
@@ -95,10 +97,16 @@ pub async fn get_config(
     let trace_started = Instant::now();
     let trace_target = request.path.clone();
 
-    let result = match config_service
-        .get_config::<Value>(request.path.as_deref())
-        .await
-    {
+    let read = if request.model_api_settings {
+        config_service
+            .model_api_settings(request.path.as_deref().unwrap_or_default())
+            .await
+    } else {
+        config_service
+            .get_config::<Value>(request.path.as_deref())
+            .await
+    };
+    let result = match read {
         Ok(config) => Ok(config),
         Err(e) => {
             if request.skip_retry_on_not_found

@@ -193,10 +193,14 @@ impl ConfigService {
         super::settings_mutations::permission_page_view(
             &serde_json::to_value(&config.tool_permissions)?,
             &serde_json::to_value(&config.ai.models)?,
-            &serde_json::to_value(&config.ai.default_models)?,
+            &serde_json::to_value(config.ai.api_default_models())?,
             &config.app.flow_chat.show_permission_mode_control.into(),
         )
         .map_err(OpenBitFunError::config)
+    }
+
+    pub(super) async fn api_model_pools(&self) -> super::model_pool_store::ModelPoolDocument {
+        self.manager.read().await.get_config().ai.api_model_pools()
     }
 
     pub async fn model_pool_store(&self) -> super::model_pool_store::ModelPoolStore<'_> {
@@ -221,7 +225,8 @@ impl ConfigService {
         self.runtime_ai_models.read().await.get(model_id).cloned()
     }
 
-    pub async fn get_effective_ai_config(&self) -> OpenBitFunResult<AIConfig> {
+    /// Preserve explicitly selected bindings for execution diagnostics, including unavailable ones.
+    pub(crate) async fn ai_config_with_runtime_models(&self) -> OpenBitFunResult<AIConfig> {
         let mut ai: AIConfig = self.get_config(Some("ai")).await?;
         for runtime_model in self.runtime_ai_models.read().await.values() {
             if let Some(model) = ai
@@ -232,6 +237,17 @@ impl ConfigService {
                 *model = runtime_model.clone();
             } else {
                 ai.models.push(runtime_model.clone());
+            }
+        }
+        Ok(ai)
+    }
+
+    pub async fn get_effective_ai_config(&self) -> OpenBitFunResult<AIConfig> {
+        let mut ai = self.ai_config_with_runtime_models().await?;
+        ai.models.retain(|model| !model.uses_retired_subscription());
+        for model in &mut ai.models {
+            if model.validate_api_auth().is_err() {
+                model.enabled = false;
             }
         }
         Ok(ai)
@@ -710,10 +726,23 @@ impl ConfigService {
         manager.register_provider(provider);
     }
 
-    /// Returns all AI model configurations.
+    pub async fn model_api_settings(&self, path: &str) -> OpenBitFunResult<serde_json::Value> {
+        let manager = self.manager.read().await;
+        let config = manager.get_config();
+        match path {
+            "media" => Ok(serde_json::to_value(
+                config.media.clone().into_api_settings(),
+            )?),
+            "ai.default_models" => Ok(serde_json::to_value(config.ai.api_default_models())?),
+            _ => Err(OpenBitFunError::validation("Unknown model settings path")),
+        }
+    }
+
+    /// Models exposed to configuration clients. Raw config remains available for atomic edits.
     pub async fn get_ai_models(&self) -> OpenBitFunResult<Vec<AIModelConfig>> {
-        let config: GlobalConfig = self.get_config(None).await?;
-        Ok(config.ai.models)
+        let mut models: Vec<AIModelConfig> = self.get_config(Some("ai.models")).await?;
+        models.retain(|model| !model.uses_retired_subscription());
+        Ok(models)
     }
 
     /// Adds an AI model configuration.
@@ -1511,6 +1540,59 @@ mod tests {
         .await;
         drop(manager);
         tokio::join!(first, second)
+    }
+
+    #[tokio::test]
+    async fn restart_with_retired_models_exposes_only_api_models_and_saves_current_pool_members() {
+        let (service, dir) = test_service("retired-api-settings").await;
+        let mut ai: AIConfig = service.get_config(Some("ai")).await.unwrap();
+        let mut retired = runtime_model("retired", "");
+        retired.auth = AuthConfig::Subscription {
+            provider: SubscriptionProvider::Codex,
+            account_id: None,
+            plan: None,
+        };
+        ai.models = vec![retired.clone(), runtime_model("api", "fixture")];
+        ai.default_models.primary = Some("retired".into());
+        ai.model_pools.pools.push(serde_json::json!({"id":"mixed","name":"Mixed","strategy":"ordered","member_model_ids":["retired","api"]}));
+        service.set_config("ai", ai).await.unwrap();
+        let service = restart_test_service(&dir, "retired-api-settings").await;
+        assert_eq!(service.get_ai_models().await.unwrap().len(), 1);
+        assert_eq!(
+            service.get_effective_ai_config().await.unwrap().models[0].id,
+            "api"
+        );
+        assert!(service
+            .model_api_settings("ai.default_models")
+            .await
+            .unwrap()["primary"]
+            .is_null());
+        let permissions = service.permission_settings().await.unwrap();
+        assert!(!permissions["approvalModels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|option| option["modelId"] == "retired"));
+        let store = service.model_pool_store().await;
+        let mut pool = store.get("mixed").await.unwrap();
+        assert_eq!(pool.member_model_ids, ["api"]);
+        pool.name = "Renamed".into();
+        assert_eq!(
+            store
+                .save(pool)
+                .await
+                .unwrap()
+                .get("mixed")
+                .unwrap()
+                .member_model_ids,
+            ["api"]
+        );
+        let saved: AIConfig = service.get_config(Some("ai")).await.unwrap();
+        assert_eq!(saved.models[0].auth, retired.auth);
+        assert_eq!(
+            saved.model_pools.get("mixed").unwrap().member_model_ids,
+            ["api"]
+        );
     }
 
     #[tokio::test]

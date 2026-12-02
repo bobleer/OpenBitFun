@@ -3,7 +3,6 @@ import type { BackendConnection } from "../src/backendConnection";
 import { backendConnection, installBackendConnection } from "../src/bridge";
 import { activeSessionId, activeWorkspaceKey, clearError, lastError, loadTurns } from "../src/state";
 import { newWorkspaceError, setNewWorkspaceSource, workspaceDockerScan } from "../src/sshRemoteStore";
-import { cancelSubscriptionSignIn, startSubscriptionSignIn, subscriptionLogin } from "../src/modelDiscoveryStore";
 
 function holdCommand(command: string) {
   const previous = backendConnection();
@@ -16,7 +15,6 @@ function holdCommand(command: string) {
       arrived();
       return response;
     }
-    if (name === "start_subscription_login") return { method: "device" };
     return [];
   };
   installBackendConnection({
@@ -49,23 +47,6 @@ test("only the selected session reports a transcript read error", async () => {
     host.restore();
   }
 });
-
-for (const command of ["start_subscription_login", "get_subscription_login_status"]) {
-  test(`cancelling sign-in ignores a late failure from ${command}`, async () => {
-    const host = holdCommand(command);
-    try {
-      const start = startSubscriptionSignIn("codex", false, ["device"]);
-      await host.requested;
-      await cancelSubscriptionSignIn();
-      host.fail();
-      await start;
-      await new Promise(resolve => setTimeout(resolve, 0));
-      expect(subscriptionLogin()).toBe(null);
-    } finally {
-      host.restore();
-    }
-  });
-}
 
 test("a Docker scan that finishes after leaving the container picker cannot publish an error", async () => {
   const host = holdCommand("ssh_list_docker_containers");

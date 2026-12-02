@@ -66,9 +66,12 @@ impl SetDefaultModelsRequest {
             if name.is_empty() {
                 return Err(format!("The {slot} model is empty"));
             }
-            let eligible = |m: &AIModelConfig| m.enabled && m.supports_text_generation();
+            let eligible = |m: &AIModelConfig| {
+                m.enabled && m.validate_api_auth().is_ok() && m.supports_text_generation()
+            };
             let model = if let Some(exact) = ai.models.iter().find(|m| m.id == name) {
-                if !eligible(exact) {
+                exact.validate_api_auth()?;
+                if !exact.enabled || !exact.supports_text_generation() {
                     return Err(format!(
                         "Model '{name}' must be enabled and support text chat to serve as {slot}"
                     ));
@@ -632,6 +635,9 @@ pub fn permission_page_view(
         .map(|entries| {
             entries
                 .iter()
+                .filter(|entry| {
+                    !crate::protected_account_models::is_retired_subscription_model(entry)
+                })
                 .filter_map(|entry| {
                     let id = entry.get("id")?.as_str()?.trim();
                     (!id.is_empty()).then(|| {
