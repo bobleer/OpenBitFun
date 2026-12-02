@@ -35,7 +35,7 @@ export function McpJsonEditor(props: { onClose: () => void; onReload: () => void
       <FloatingNotice tone="warning" message={tr("settings.mcp.jsonUnavailable")}
         actionLabel={tr("settings.mcp.jsonReload")} onAction={props.onReload} />
     </If>
-    <If when={mcpJsonNotice()}>{notice => <FloatingNotice tone="danger" message={localizeHostError(notice())} />}</If>
+    <If when={mcpJsonNotice()}>{notice => <FloatingNotice tone="danger" message={localizeHostError(notice(), "mcp")} />}</If>
     <InputBox multiline monospace minHeight={300} value={mcpJsonText()} accessibilityLabel="mcp-json"
       readonly={!mcpJsonWritable() || saving()} error={validationMessage()} onChange={updateMcpJson}
       onKeyPress={event => { if (event.key === "Escape") props.onClose(); }} />

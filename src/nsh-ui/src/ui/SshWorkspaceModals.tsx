@@ -261,7 +261,7 @@ function ModalAlertBanner(props: {
       {msg => (
         <FloatingNotice
           tone={props.tone ?? "danger"}
-          message={localizeHostError(msg())}
+          message={localizeHostError(msg(), "ssh")}
           onDismiss={props.onDismiss}
         />
       )}
@@ -720,7 +720,7 @@ function NewWorkspaceModal() {
         <If when={isEnvSource()}>
           <FieldSection
             label={source() === "wsl" ? tr("ssh.wslDistribution") : tr("ssh.container")}
-            hint={source() === "wsl" ? localizeHostError(wslError()) : workspaceDockerScan.hint()}
+            hint={source() === "wsl" ? localizeHostError(wslError(), "ssh") : workspaceDockerScan.hint()}
             right={source() === "remoteDocker" && newWorkspaceDockerHost() ? (
               <Button
                 label={tr("ssh.discover")}
@@ -1152,7 +1152,7 @@ function SshConnectionModal() {
         <ModalAlertBanner message={sshError()} onDismiss={() => sshError.set("")} />
       }>
         <If when={sshError()}>
-          {error => <InlineBanner tone="danger" message={localizeHostError(error())} />}
+          {error => <InlineBanner tone="danger" message={localizeHostError(error(), "ssh")} />}
         </If>
       </If>
       <ModalAlertBanner
@@ -1484,7 +1484,7 @@ function SshConnectionModal() {
             <View style={{ gap: space.sm }}>
               <FieldSection
                 label={tr("ssh.wslDistribution")}
-                hint={wslError() ? localizeHostError(wslError()) : wslUnsupportedOnHost() ? tr("ssh.wslUnavailable") : ""}
+                hint={wslError() ? localizeHostError(wslError(), "ssh") : wslUnsupportedOnHost() ? tr("ssh.wslUnavailable") : ""}
                 right={
                   <IconButton
                     icon="refresh"
@@ -2041,7 +2041,7 @@ function SshConnectionModal() {
                         lineHeight: textLineHeight(12, 1.45),
                       }}
                     >
-                      {localizeHostError(err())}
+                      {localizeHostError(err(), "ssh")}
                     </Text>
                   )}
                 </If>
@@ -2144,7 +2144,7 @@ function SshConnectionModal() {
                                     lineHeight: textLineHeight(12, 1.4),
                                   }}
                                 >
-                                  {localizeHostError(stErr())}
+                                  {localizeHostError(stErr(), "ssh")}
                                 </Text>
                               )}
                             </If>
@@ -2961,7 +2961,7 @@ function PortForwardModal() {
       <ConfigSection
         flush
         title={tr("ssh.detectedPorts")}
-        subtitle={localizeHostError(listeningPortsError())}
+        subtitle={localizeHostError(listeningPortsError(), "ssh")}
         extra={
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
             <If when={listeningPorts().length > 0}>
@@ -3100,7 +3100,7 @@ function PortForwardModal() {
       <ConfigSection
         flush
         title={tr("ssh.activeForwards")}
-        subtitle={localizeHostError(portForwardListError())}
+        subtitle={localizeHostError(portForwardListError(), "ssh")}
         extra={
           <If when={portForwards().length > 0}>
             <Badge label={String(portForwards().length)} size="xs" tone="accent" />

@@ -455,21 +455,21 @@ function extractRawErrorMessage(raw: unknown): string {
   return String(raw).trim();
 }
 
-const AUTH_REQUIRED_TEXT_RE =
-  /\b(?:not logged in|not signed in|unauthorized|unauthenticated|authentication required|auth required|login required|sign[- ]?in required|requires authentication|requires login|account session missing)\b/i;
+// Legacy hosts return diagnostics as text. A number inside a path, token count,
+// or identifier is not evidence of an HTTP response.
+function hasHttpStatus(text: string, status: number): boolean {
+  const match = /\b(?:HTTP(?:\/\d(?:\.\d)?)?\s+|status(?:\s+code)?\s*[:=]?\s*)([45]\d\d)\b/i.exec(text)
+    ?? /^\s*([45]\d\d)(?=\s|$|:)/.exec(text);
+  return match?.[1] === String(status);
+}
 
-const AUTH_REQUIRED_401_RE =
-  /(?:^|[\s(\[])(?:http\s+|status\s*:?\s*)?401(?:$|[\s)\],.;])/i;
-
-/**
- * Returns `true` when a raw host/backend error indicates the user is not signed
- * in or their account session requires authentication.
- */
 export function isAuthRequiredError(raw: unknown): boolean {
   const text = extractRawErrorMessage(raw);
-  if (!text) return false;
-  return AUTH_REQUIRED_TEXT_RE.test(text) || AUTH_REQUIRED_401_RE.test(text);
+  if (hasHttpStatus(text, 403) || hasHttpStatus(text, 407)) return false;
+  return hasHttpStatus(text, 401) || /\b(?:not logged in|not signed in|unauthori[sz]ed|unauthenticated|authentication (?:required|failed)|auth required|login required|sign[- ]?in required|requires authentication|requires login|account session missing|invalid[ _]api[ _]key|incorrect api key|invalid_token)\b/i.test(text);
 }
+
+type ErrorSource = "service" | "account" | "model" | "mcp" | "ssh";
 
 interface HostErrorRule {
   readonly key: MessageKey;
@@ -526,14 +526,14 @@ const HOST_ERROR_RULES: ReadonlyArray<HostErrorRule> = [
   {
     key: "error.rateLimited",
     match:
-      /\b(?:rate limit(?:ed| exceeded)?|too many requests)\b|(?:^|[\s(\[])(?:http\s+|status\s*:?\s*)?429(?:$|[\s)\],.;])/i,
+      /\b(?:rate limit(?:ed| exceeded)?|too many requests)\b/i,
     stripGeneric:
       /(?:^|\b)(?:error|failed|http|status|429|rate limit(?:ed| exceeded)?|too many requests)(?:\b|$)/gi,
   },
   {
     key: "error.serviceUnavailable",
     match:
-      /\b(?:service unavailable|bad gateway|gateway timeout)\b|(?:^|[\s(\[])(?:http\s+|status\s*:?\s*)?(?:502|503|504)(?:$|[\s)\],.;])/i,
+      /\b(?:service unavailable|bad gateway|gateway timeout)\b/i,
     stripGeneric:
       /(?:^|\b)(?:error|failed|http|status|502|503|504|service unavailable|bad gateway|gateway timeout)(?:\b|$)/gi,
   },
@@ -554,6 +554,7 @@ function hasConcreteErrorDetail(text: string, stripGeneric: RegExp): boolean {
 }
 
 const EXACT_STORE_MESSAGE_KEYS: Readonly<Record<string, MessageKey>> = {
+  "the saved model binding could not be restored. check its configuration before using this model.": "settings.models.bindingUnavailable",
   "enter a telegram bot token first": "error.connectorTelegramTokenRequired",
   "telegram bot configured and connected": "error.connectorTelegramConnected",
   "enter both feishu app id and app secret": "error.connectorFeishuCredentialsRequired",
@@ -702,7 +703,7 @@ function localizeDockerError(locale: AppLocale, text: string): string | null {
   return null;
 }
 
-function localizeHostErrorForLocale(locale: AppLocale, raw: unknown): string {
+function localizeHostErrorForLocale(locale: AppLocale, raw: unknown, source: ErrorSource): string {
   const text = extractRawErrorMessage(raw);
   if (!text) return "";
 
@@ -720,10 +721,29 @@ function localizeHostErrorForLocale(locale: AppLocale, raw: unknown): string {
     return storeTranslated;
   }
 
-  if (isAuthRequiredError(text)) {
-    return trForLocale(locale, "error.authRequired");
+  if (hasHttpStatus(text, 407) || /\bproxy authentication required\b/i.test(text)) {
+    return trForLocale(locale, "error.proxyAuth");
   }
+  if (hasHttpStatus(text, 403) || /\bforbidden\b/i.test(text)) {
+    return trForLocale(locale, source === "model" ? "review.recovery.permission" : "error.serviceForbidden");
+  }
+  if (source === "ssh" && /permission denied\s*\((?:publickey|password|keyboard-interactive)/i.test(text)) {
+    return trForLocale(locale, "error.sshAuth");
+  }
+  if (text.includes("This model uses an unsupported authentication method")) return trForLocale(locale, "settings.models.unsupportedAuth");
+  if (isAuthRequiredError(text)) {
+    if (source === "service" && /^authentication failed\s+\S/i.test(text)) return text;
+    const key: MessageKey = source === "account" ? "error.authRequired"
+      : source === "model" ? "settings.models.providerAuthFailed"
+      : source === "mcp" ? "settings.mcp.remoteAuthRequired"
+      : source === "ssh" ? "error.sshAuth" : "error.serviceAuth";
+    return trForLocale(locale, key);
+  }
+  if (source === "model" && hasHttpStatus(text, 402)) return trForLocale(locale, "review.recovery.billing");
+  if (source === "model" && hasHttpStatus(text, 404)) return trForLocale(locale, "settings.models.endpointNotFound");
+  if (hasHttpStatus(text, 429)) return trForLocale(locale, "error.rateLimited");
 
+  if ([502, 503, 504].some(status => hasHttpStatus(text, status))) return trForLocale(locale, "error.serviceUnavailable");
   for (const rule of HOST_ERROR_RULES) {
     if (!rule.match.test(text)) continue;
     const summary = trForLocale(locale, rule.key);
@@ -745,8 +765,8 @@ function localizeHostErrorForLocale(locale: AppLocale, raw: unknown): string {
  * diagnostics (hostnames, file paths, command names, or unrecognized errors).
  * Reactive inside JSX bindings.
  */
-export function localizeHostError(raw: unknown): string {
-  return localizeHostErrorForLocale(currentLocale(), raw);
+export function localizeHostError(raw: unknown, source: ErrorSource = "service"): string {
+  return localizeHostErrorForLocale(currentLocale(), raw, source);
 }
 
 const QUOTA_WINDOW_KEYS: Readonly<Record<string, MessageKey>> = {

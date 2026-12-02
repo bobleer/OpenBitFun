@@ -344,6 +344,7 @@ import {
   modelEditorError,
   revealModelProvider,
   storedProviderGroups,
+  modelUnavailableReason,
   type StoredModel,
   loadModelCatalog,
   modelSettingsLoaded,
@@ -3972,7 +3973,7 @@ function McpSection() {
                 />
               </View>
               <If when={mcpOAuthNotice()}>
-                {notice => <FloatingNotice tone="info" message={localizeHostError(notice())} />}
+                {notice => <FloatingNotice tone="info" message={localizeHostError(notice(), "mcp")} />}
               </If>
             </View>
           </View>
@@ -4018,7 +4019,7 @@ function McpSection() {
             <Text style={textStyle("caption")}>{tr("settings.mcp.readingResources")}</Text>
           </If>
           <If when={mcpResourcesNotice()}>
-            {notice => <FloatingNotice tone="danger" message={localizeHostError(notice())} />}
+            {notice => <FloatingNotice tone="danger" message={localizeHostError(notice(), "mcp")} />}
           </If>
           <If
             when={
@@ -5036,8 +5037,9 @@ function ModelRow(props: { providerLabel?: string; lastInProvider?: boolean; mod
       .filter(slot => defaultModels()[slot] === id)
       .map(slot => tr(DEFAULT_MODEL_SLOT_KEYS[slot].labelKey));
   };
-  const outcome = () => modelTestOutcomes()[props.model().id] ?? { status: "idle" as const };
-  const disabled = () => props.model().enabled === false;
+  const outcome = () => modelTestOutcomes()[JSON.stringify([deviceContext(), props.model().id])] ?? { status: "idle" as const };
+  const unavailable = () => modelUnavailableReason(props.model());
+  const disabled = () => Boolean(unavailable()) || props.model().enabled === false;
   const menuKey = () => `model-${props.model().id}`;
   // What the delete also changes, so the confirm is not a surprise.
   const removeHint = (): string | undefined => {
@@ -5100,8 +5102,9 @@ function ModelRow(props: { providerLabel?: string; lastInProvider?: boolean; mod
               </Text>
             )}
           </If>
+          <If when={unavailable()}>{reason => <Text style={textStyle("caption")}>{reason()}</Text>}</If>
           <If when={outcome().status === "error" && outcome().errorDetails ? outcome().errorDetails! : ""}>
-            {detail => <Text style={textStyle("caption", { color: stateColor("failed") })}>{localizeHostError(detail())}</Text>}
+            {detail => <Text style={textStyle("caption", { color: stateColor("failed") })}>{detail()}</Text>}
           </If>
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 0, gap: space.sm }}>
@@ -5116,6 +5119,7 @@ function ModelRow(props: { providerLabel?: string; lastInProvider?: boolean; mod
           </View>
           <ToggleSwitch
             checked={!disabled()}
+            disabled={Boolean(unavailable())}
             accessibilityLabel={`model-enabled-${props.model().id}`}
             onChange={next => void setModelEnabled(props.model().id, next)}
           />
@@ -5129,7 +5133,7 @@ function ModelRow(props: { providerLabel?: string; lastInProvider?: boolean; mod
               id: "test",
               label: tr("settings.models.testConnection"),
               icon: "activity",
-              disabled: outcome().status === "testing",
+              disabled: Boolean(unavailable()) || outcome().status === "testing",
               accessibilityLabel: `model-test-${props.model().id}`,
               onSelect: () => {
                 rowMenuId.set(null);
@@ -5140,6 +5144,7 @@ function ModelRow(props: { providerLabel?: string; lastInProvider?: boolean; mod
               id: "edit",
               label: tr("common.edit"),
               icon: "edit",
+              disabled: Boolean(unavailable()),
               accessibilityLabel: `model-edit-${props.model().id}`,
               onSelect: () => {
                 rowMenuId.set(null);
@@ -6224,6 +6229,7 @@ function ModelSection() {
         <Each of={groups()} key={group => group.key}>
           {(group, groupIndex) => {
             const expanded = () => isGroupExpanded(group().key);
+            const unavailable = () => Boolean(modelUnavailableReason(group().models[0]));
             const openGroupEditor = (action: "update" | "addModels") => {
               const { sourceId, label, format, baseUrl } = group();
               resetRemoteDiscovery();
@@ -6327,6 +6333,7 @@ function ModelSection() {
                   </View>
                   <If when={group().sourceId}>
                     <IconButton icon="settings" size="sm" tooltip={tr("settings.models.providerSettings")}
+                      disabled={unavailable()}
                       accessibilityLabel={`provider-settings-${group().key}`}
                       onPress={() => openGroupEditor("update")} />
                   </If>
@@ -6334,6 +6341,7 @@ function ModelSection() {
                     icon="plus"
                     size="sm"
                     tooltip={tr("settings.models.addInProvider", { provider: group().label })}
+                    disabled={unavailable()}
                     accessibilityLabel={`provider-add-model-${group().key}`}
                     onPress={() => openGroupEditor("addModels")}
                   />
@@ -6438,7 +6446,7 @@ function ModelSection() {
         >
           <View style={{ gap: space.lg }}>
             <If when={testStatus().status === "error" && testStatus().errorDetails ? testStatus().errorDetails! : ""}>
-              {err => <FloatingNotice tone="danger" message={localizeHostError(err())} />}
+              {err => <FloatingNotice tone="danger" message={err()} />}
             </If>
             <If when={modelEditorError()}>{message => <FloatingNotice tone="danger" message={localizeHostError(message())} />}</If>
             {/* Presets: a provider fills the endpoint and protocol; models are typed or discovered remotely. */}
@@ -6600,7 +6608,7 @@ function ModelSection() {
                   />
                 </View>
                 <If when={remoteDiscoveryError()}>
-                  {err => <FloatingNotice tone="danger" message={localizeHostError(err())} />}
+                  {err => <FloatingNotice tone="danger" message={err()} />}
                 </If>
                 <View
                   style={{
@@ -8048,7 +8056,7 @@ function AccountSyncSection() {
         <FloatingNotice
           tone="danger"
           accessibilityLabel="account-sync-load-failed"
-          message={localizeHostError(accountSyncNote())}
+          message={localizeHostError(accountSyncNote(), "account")}
           actionLabel={tr("common.retry")}
           onAction={() => void loadAccountSync()}
         />

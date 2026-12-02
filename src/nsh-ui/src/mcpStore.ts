@@ -12,7 +12,7 @@
 import { isCommandUnavailable } from "./hostCommands";
 import { Clipboard, computed, lifecycle as appLifecycle, openUrl, Picker, signal } from "nsh";
 import { fleetDeviceContext, invokeCommand, invokeRawCommand } from "./bridge";
-import { tr, type MessageKey } from "./i18n";
+import { isAuthRequiredError, tr, type MessageKey } from "./i18n";
 import { mcpConfigSavedWithRuntimeError, readMcpConfig, writeMcpConfig, type McpConfigSnapshot } from "./mcpConfigAccess";
 import {
   draftFromEntry, entryFromDraft, isMcpEntry as isEntry, McpFormError, newMcpDraft,
@@ -750,8 +750,7 @@ async function lifecycle(id: string, action: "start" | "stop" | "restart"): Prom
 
 // Lifecycle failures from older and current hosts carry an error string.
 function isRemoteAuthError(message: string): boolean {
-  return /\b(?:unauthorized|forbidden|(?:auth|authorization|authentication) required|authentication failed|www-authenticate|(?:invalid|expired) token|(?:invalid_token|insufficient_scope)|insufficient scope|(?:token|session) expired|token refresh failed)\b/i.test(message)
-    || /\b(?:https?(?: status)?|status(?: code)?)[\s:]+(?:401|403)\b/i.test(message);
+  return isAuthRequiredError(message) || /\b(?:www-authenticate|(?:invalid|expired) token|(?:token|session) expired|token refresh failed)\b/i.test(message);
 }
 
 export function startMcpServer(id: string): Promise<void> {

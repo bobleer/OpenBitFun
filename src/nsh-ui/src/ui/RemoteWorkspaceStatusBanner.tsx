@@ -59,7 +59,7 @@ export function RemoteWorkspaceStatusBanner(props: {
         accessibilityLabel={`remote-link-${state()}`}
         title={state() === "reconnecting" ? undefined : headline()}
         message={state() === "reconnecting" ? headline() : state() === "host-outdated"
-          ? tr("ssh.link.hostOutdatedHint") : detail() ? localizeHostError(detail()) : tr("ssh.link.offlineHint")}
+          ? tr("ssh.link.hostOutdatedHint") : detail() ? localizeHostError(detail(), "ssh") : tr("ssh.link.offlineHint")}
         action={<If when={state() !== "reconnecting" && state() !== "host-outdated"}>
           <Button label={state() === "auth-required" ? tr("ssh.link.signIn") : tr("ssh.link.reconnect")}
             accessibilityLabel="remote-link-reconnect" variant="secondary" size={compactLayout() ? "sm" : "xs"}

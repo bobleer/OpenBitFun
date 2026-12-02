@@ -8,7 +8,7 @@ import { signal } from "nsh";
 import newModelDefaults from "../../shared/ai-provider-catalog/new-model-defaults.json";
 import { getConfig, getModelCatalog, setConfig } from "./api";
 import { invokeCommand, type InvokeCommandOptions } from "./bridge";
-import { tr } from "./i18n";
+import { localizeHostError, tr } from "./i18n";
 import { errorText, invokeSettingsMutation, isMissingCommand } from "./settingsMutations";
 import { deviceContext, runStep } from "./state";
 
@@ -26,10 +26,16 @@ export interface StoredModel {
   temperature?: number | null;
   top_p?: number | null;
   enabled: boolean;
+  unavailableReason?: string;
+  auth?: { type: string; [key: string]: unknown };
   category: string;
   capabilities: string[];
   recommended_for?: string[];
   [key: string]: unknown;
+}
+
+export function modelUnavailableReason(model: StoredModel | undefined): string {
+  return model?.unavailableReason ? localizeHostError(model.unavailableReason, "model") : "";
 }
 
 export interface StoredProviderGroup {
@@ -178,14 +184,14 @@ export interface ModelDraft {
 /** `Name: value` lines into the header map the host stores; a malformed line is reported. */
 export function parseHeaderLines(text: string): Record<string, string> | string {
   const headers: Record<string, string> = {};
-  for (const raw of text.split("\n")) {
+  for (const [index, raw] of text.split("\n").entries()) {
     const line = raw.trim();
     if (!line) continue;
     const colon = line.indexOf(":");
-    if (colon <= 0) return line;
+    if (colon <= 0) return tr("settings.models.invalidHeader", { line: index + 1 });
     const name = line.slice(0, colon).trim();
     const value = line.slice(colon + 1).trim();
-    if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name)) return line;
+    if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name)) return tr("settings.models.invalidHeader", { line: index + 1 });
     headers[name] = value;
   }
   return headers;
@@ -655,7 +661,7 @@ export async function saveProviderModels(draft: ModelDraft, models: ProviderMode
   } else {
     const headers = parseHeaderLines(draft.customHeaders);
     if (typeof headers === "string") {
-      modelEditorError.set(tr("settings.models.invalidHeader", { header: headers }));
+      modelEditorError.set(headers);
       return false;
     }
     const connection = connectionPatch(draft, headers);
@@ -721,7 +727,7 @@ export async function saveModelDraft(): Promise<void> {
   }
   const headers = parseHeaderLines(draft.customHeaders);
   if (typeof headers === "string") {
-    modelSettingsNotice.set(`A header is one "Name: value" per line; this line is not: ${headers}`);
+    modelSettingsNotice.set(headers);
     return;
   }
   const hasHeaders = Object.keys(headers).length > 0;

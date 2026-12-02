@@ -484,6 +484,7 @@ export const testImageGenerationService = (service: ImageServiceConfig, route?: 
     message?: string | null;
     mime?: string | null;
     image_base64?: string | null;
+    error_kind?: string | null;
   }>("test_image_generation_service", { service }, route);
 
 async function withEntryConfig(readOrWrite: (route?: InvokeCommandOptions) => Promise<unknown>): Promise<unknown> {
