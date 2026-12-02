@@ -8,6 +8,7 @@
 import { signal } from "nsh";
 import { fleetActive, invokeCommand, listenEvent } from "./bridge";
 import { activeSessionDevice, activeSessionId, deviceContext, reportError } from "./state";
+import { runAfterInitialHydration } from "./startupScheduler";
 
 export interface PermissionRequestView {
   requestId: string;
@@ -102,16 +103,20 @@ export async function startPermissionPrompts(): Promise<void> {
     const requestId = payload?.requestId;
     if (requestId && (payload?.event === "replied" || payload?.event === "cancelled")) drop(requestId, meta.origin);
   });
-  try {
-    const device = readDevice();
-    const views = await readPending(device);
-    if (views.length > 0) {
-      pendingPermissions.update(current => [...current.filter(item => item.deviceId !== device), ...views]);
-    }
-  } catch {
-    // A host without permission plumbing still runs; it simply never asks. The
-    // prompt area stays empty instead of claiming an error on every launch.
-  }
+  runAfterInitialHydration(() => {
+    void (async () => {
+      try {
+        const device = readDevice();
+        const views = await readPending(device);
+        if (views.length > 0) {
+          pendingPermissions.update(current => [...current.filter(item => item.deviceId !== device), ...views]);
+        }
+      } catch {
+        // A host without permission plumbing still runs; it simply never asks. The
+        // prompt area stays empty instead of claiming an error on every launch.
+      }
+    })();
+  });
 }
 
 /**

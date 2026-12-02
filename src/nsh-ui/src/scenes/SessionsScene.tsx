@@ -275,6 +275,7 @@ import {
 } from "../modelStore";
 import { remoteWorkspaceAliasOf } from "../sshRemoteStore";
 import { ensureSendPolicy, midTurnSendPolicy } from "../sendPolicyStore";
+import { runAfterInitialHydration } from "../startupScheduler";
 import {
   type AgentChoice,
   agentCatalogNotice,
@@ -7083,7 +7084,7 @@ function SessionComposer(props: SessionComposerProps) {
   effect(() => {
     if (props.pane === "btw" || !props.sessionId()) return;
     const device = policyDevice();
-    untracked(() => ensureSendPolicy(device));
+    return untracked(() => runAfterInitialHydration(() => ensureSendPolicy(device)));
   });
   const touch = () => isCompact() || compactLayout();
   const editorFontSize = () => touch() ? Math.max(16, textSize(chatComposerMetrics.textSize)) : textSize(chatComposerMetrics.textSize);
@@ -7592,29 +7593,39 @@ function ComposerDock() {
   effect(() => {
     if (agentPickerLocked()) agentPickerOpen.set(false);
   });
-  ensureModelsLoaded();
-  ensureQuickActions();
-  ensurePromptSuggestionSettingLoaded();
+  cleanup(runAfterInitialHydration(() => {
+    ensureModelsLoaded();
+    ensureQuickActions();
+    ensurePromptSuggestionSettingLoaded();
+  }));
   subscribeContextUsage();
   effect(() => {
     const id = activeSessionId();
     activeWorkspaceId();
-    if (id) void loadSessionPermissionMode(id);
+    if (id) {
+      return untracked(() => runAfterInitialHydration(() => {
+        if (activeSessionId() === id) void loadSessionPermissionMode(id);
+      }));
+    }
   });
   effect(() => {
     const id = activeSessionId();
     activeSessionDevice();
-    if (id) void loadQueueForSession(id);
+    if (id) {
+      return untracked(() => runAfterInitialHydration(() => {
+        if (activeSessionId() === id) void loadQueueForSession(id);
+      }));
+    }
   });
   effect(() => {
     activeSessionId();
     activeWorkspaceId();
-    ensureAgentModes();
+    return untracked(() => runAfterInitialHydration(() => ensureAgentModes()));
   });
   effect(() => {
     activeSessionId();
     activeModelId();
-    void ensureReasoningLoaded();
+    return untracked(() => runAfterInitialHydration(() => void ensureReasoningLoaded()));
   });
   effect(() => {
     const seq = composerFocusRequest();

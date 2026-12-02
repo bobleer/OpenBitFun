@@ -22,6 +22,7 @@ import {
 } from "./fleetTypes";
 import { tr } from "./i18n";
 import { superAgentUi } from "./productGates"; // wave23-E
+import { runAfterInitialHydration } from "./startupScheduler";
 
 /** How long an answered item holds before it leaves (spec §2.6). */
 export const ANSWERED_HOLD_MS = 1600;
@@ -162,7 +163,9 @@ export function startAttentionStore(): void {
     wasActive = active;
     untracked(() => {
       if (active) {
-        void refreshAttention();
+        runAfterInitialHydration(() => {
+          if (fleetActive()) void refreshAttention();
+        });
       } else {
         attentionReceivedAt.set(0);
         attentionView.set(null);

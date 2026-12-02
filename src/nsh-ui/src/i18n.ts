@@ -51,8 +51,66 @@ const CONTENT_FALLBACKS: Record<AppLocale, ReadonlyArray<AppLocale>> = {
   "zh-TW": ["zh-TW", "zh-CN", "en-US"],
 };
 
+/**
+ * Synchronously seeds the starting locale in browser realms from URL `?lang=`,
+ * persisted `localStorage` (`openbitfun.nsh.locale.v1` or NSH-prefixed key), or
+ * `navigator.languages`, eliminating the English-to-localized flash on frame 0.
+ * Non-DOM headless test runtimes keep the deterministic `"en-US"` default.
+ */
+function readSyncInitialLocale(): AppLocale {
+  const fromUrl = readUrlLocaleOverride();
+  if (fromUrl) return fromUrl;
+  const scope = globalThis as {
+    window?: unknown;
+    document?: unknown;
+    localStorage?: {
+      length?: number;
+      getItem?(key: string): string | null;
+      key?(index: number): string | null;
+    };
+    navigator?: { languages?: ReadonlyArray<string>; language?: string };
+  };
+  if (typeof scope.window === "undefined" || typeof scope.document === "undefined") {
+    return "en-US";
+  }
+  try {
+    const ls = scope.localStorage;
+    if (ls && typeof ls.getItem === "function") {
+      const direct = normalizeLocale(ls.getItem(LOCALE_STORAGE_KEY));
+      if (direct) return direct;
+      if (typeof ls.length === "number" && typeof ls.key === "function") {
+        const suffix = `:${LOCALE_STORAGE_KEY}`;
+        for (let i = 0; i < ls.length; i += 1) {
+          const key = ls.key(i);
+          if (key && key.endsWith(suffix)) {
+            const parsed = normalizeLocale(ls.getItem(key));
+            if (parsed) return parsed;
+          }
+        }
+      }
+    }
+  } catch {
+    // Restricted storage access: fall back to navigator language.
+  }
+  try {
+    const nav = scope.navigator;
+    const candidates = Array.isArray(nav?.languages) && nav.languages.length > 0
+      ? nav.languages
+      : nav?.language
+        ? [nav.language]
+        : [];
+    for (const candidate of candidates) {
+      const parsed = normalizeLocale(candidate);
+      if (parsed) return parsed;
+    }
+  } catch {
+    // Restricted navigator access.
+  }
+  return "en-US";
+}
+
 /** Reactive active locale. Reading `tr(...)` inside JSX subscribes to this signal. */
-export const currentLocale: Signal<AppLocale> = signal<AppLocale>("en-US");
+export const currentLocale: Signal<AppLocale> = signal<AppLocale>(readSyncInitialLocale());
 
 export type LocalePersistedListener = (
   locale: AppLocale,
@@ -221,6 +279,12 @@ let localeStorageWrite = Promise.resolve();
 export const appLocaleSaving = signal(false);
 
 function storeLocale(locale: AppLocale): Promise<void> {
+  try {
+    const ls = (globalThis as { localStorage?: { setItem?(k: string, v: string): void } }).localStorage;
+    ls?.setItem?.(LOCALE_STORAGE_KEY, locale);
+  } catch {
+    // Restricted browser storage; NSH Storage below still persists.
+  }
   localeStorageWrite = localeStorageWrite
     .then(() => Storage.setItem(LOCALE_STORAGE_KEY, locale))
     .catch(() => undefined);
@@ -313,9 +377,7 @@ export async function loadAppLocale(opts?: { forceHost?: boolean }): Promise<App
   if (hostLocale) {
     currentLocale.set(hostLocale);
     applyNativeLocale(hostLocale);
-    if (opts?.forceHost) {
-      void storeLocale(hostLocale);
-    }
+    void storeLocale(hostLocale);
     return hostLocale;
   }
 

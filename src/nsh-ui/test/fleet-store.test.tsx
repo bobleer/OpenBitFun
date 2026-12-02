@@ -265,3 +265,32 @@ test("a hint ahead of the entry does not repeatedly pull the same navigator revi
   await refreshFleetNavigator({ minRevision: 11 });
   expect(fleetNavigator()?.revision).toBe(11);
 });
+
+test("join shares an in-flight full navigator read without queuing a second round trip", async () => {
+  const gate: { release: (() => void) | null } = { release: null };
+  const entry = scriptedEntry(ENTRY, (command, request) => {
+    if (command !== "fleet_navigator") return { revision: 0, prompts: [] };
+    if (request.sinceRevision === undefined) {
+      return new Promise<FleetNavigator>(resolve => {
+        gate.release = () => resolve(view(5, [device("dev-a", "Studio", ["s1"])]));
+      });
+    }
+    return view(Number(request.sinceRevision), [], false);
+  });
+  installBackendConnection(entry);
+  await entry.ready();
+  resetFleetStore();
+  startFleetStore();
+  entry.requests.length = 0;
+
+  const first = refreshFleetNavigator({ full: true });
+  const joined = refreshFleetNavigator({ join: true });
+  const joinedFull = refreshFleetNavigator({ full: true, join: true });
+  await tick(5);
+  gate.release?.();
+  await Promise.all([first, joined, joinedFull]);
+  await tick();
+
+  expect(navigatorReads(entry)).toEqual([{}]);
+  expect(fleetNavigator()?.revision).toBe(5);
+});

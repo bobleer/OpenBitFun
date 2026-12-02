@@ -4,6 +4,9 @@ import { transferComposerDraft } from "./composerDraftStore";
 // the loaders below; a change re-runs only the bindings that read that signal.
 
 import { batch, computed, effect, signal, Storage, untracked } from "nsh";
+import { controllerAccount, controllerDevices } from "./controller/controllerStore";
+import { readSessionHint, rememberSessionHint, type SessionHint } from "./controller/sessionHint";
+import { markInitialHydrationReady, runAfterInitialHydration } from "./startupScheduler";
 import { reconcilePlanBuildTurns } from "./planBuildStore";
 import { onAccountSettingsApplied } from "./accountSyncStore";
 import {
@@ -1082,6 +1085,7 @@ export async function loadWorkspaces(options?: { autoOpenRecent?: boolean }): Pr
       }
     } finally {
       workspacesLoaded.set(true);
+      if (!activeSessionId()) markInitialHydrationReady();
     }
   });
   if (reopen) await openRecentWorkspace(reopen);
@@ -1466,10 +1470,15 @@ export function selectSession(
     device,
     resolvedWs,
   );
+  const accountId = controllerAccount()?.accountId;
+  if (accountId && device && resolvedWs) rememberSessionHint(accountId, { deviceId: device, workspaceId: resolvedWs, sessionId });
   void loadTurns(sessionId, { silent: true, refreshExternalHistory: true });
   // A question asked before this surface looked at the session has no event left
-  // to replay, so the host's mailbox is read on every open.
-  void loadQuestionMailbox(sessionId);
+  // to replay, so the host's mailbox is read on every open (deferred during initial
+  // boot so it never contends with the active session's first transcript fetch).
+  runAfterInitialHydration(() => {
+    if (activeSessionId() === sessionId) void loadQuestionMailbox(sessionId);
+  });
 }
 
 /**
@@ -1825,6 +1834,45 @@ let transcriptCursor: { sessionKey: string; cursor: string } | null = null;
 /** Monotonic sequence for transcript view loads so an older overlapping response never overwrites newer state. */
 let turnsLoadSeq = 0;
 
+let prefetchedTranscript: {
+  connection: ReturnType<typeof backendConnection>;
+  hint: SessionHint;
+  accountId: string;
+  promise: Promise<SessionTranscriptView>;
+} | null = null;
+
+/**
+ * Pipelines `get_session_transcript_view` for the browser's last opened session
+ * in parallel with the initial `fleet_navigator` read. The result is only used
+ * if the backend's navigator confirms the exact same `(deviceId, workspaceId, sessionId)`.
+ */
+async function prefetchLastSessionTranscript(): Promise<void> {
+  const accountId = controllerAccount()?.accountId;
+  if (!accountId) return;
+  const connection = backendConnection();
+  const hint = await readSessionHint(accountId);
+  if (!hint || activeSessionId() || backendConnection() !== connection || controllerAccount()?.accountId !== accountId) return;
+  if (hint.deviceId !== entryDeviceId() && !controllerDevices()?.some(d => d.deviceId === hint.deviceId && d.online)) return;
+  if (matchingTranscript(hint.deviceId, hint.workspaceId, hint.sessionId)) return;
+  const promise = getSessionTranscriptView(
+    hint.sessionId,
+    hint.workspaceId,
+    INITIAL_FAST_TURN_COUNT,
+    undefined,
+    undefined,
+    { target: hint.deviceId, refreshExternalHistory: true },
+  );
+  promise.catch(() => undefined);
+  prefetchedTranscript = { connection, accountId, hint, promise };
+}
+
+function matchingTranscript(deviceId: string, workspaceId: string, sessionId: string): Promise<SessionTranscriptView> | null {
+  const cached = prefetchedTranscript;
+  if (!cached || cached.accountId !== controllerAccount()?.accountId || cached.connection !== backendConnection()) return null;
+  const hint = cached.hint;
+  return hint.deviceId === deviceId && hint.workspaceId === workspaceId && hint.sessionId === sessionId ? cached.promise : null;
+}
+
 /**
  * Re-reads the open session's transcript view. On initial open it asks for only
  * the newest `INITIAL_FAST_TURN_COUNT` turns for instant paint, then lazily
@@ -1854,10 +1902,14 @@ export async function loadTurns(
         ? Math.max(TAIL_REFRESH_MIN_LIMIT, INITIAL_FAST_TURN_COUNT)
         : INITIAL_FAST_TURN_COUNT;
       let view: SessionTranscriptView | null = null;
+      const matchedPrefetch = cursor ? null : matchingTranscript(deviceIdOfKey(key) ?? "", workspaceId, sessionId);
+      prefetchedTranscript = null;
       try {
-        view = await getSessionTranscriptView(sessionId, workspaceId, limit, cursor, undefined, {
-          ...route, refreshExternalHistory: options?.refreshExternalHistory,
-        });
+        view = matchedPrefetch
+          ? await matchedPrefetch
+          : await getSessionTranscriptView(sessionId, workspaceId, limit, cursor, undefined, {
+              ...route, refreshExternalHistory: options?.refreshExternalHistory,
+            });
         if (seq !== turnsLoadSeq || activeSessionKey() !== key) return;
         if (view.mode === "after" && !held.some(turn => turn.turnIndex === view!.keptThroughIndex)) {
           // The turns this surface holds are not the ones the cursor named.
@@ -1922,6 +1974,7 @@ export async function loadTurns(
     },
     options?.silent ? { trackBusy: false, clearError: false } : undefined,
   );
+  markInitialHydrationReady();
   return loaded;
 }
 
@@ -2858,11 +2911,12 @@ followFleetRows();
  * its device still lists it, else selects the device context's current
  * workspace (the host's own `isHostCurrent`), else its first one.
  */
-async function loadFleetWorkspaces(): Promise<void> {
+async function loadFleetWorkspaces(options?: { join?: boolean }): Promise<void> {
   followFleetRows();
+  if (!activeSessionId()) void prefetchLastSessionTranscript();
   await runStep(async () => {
     try {
-      await refreshFleetNavigator();
+      await refreshFleetNavigator(options?.join ? { join: true } : undefined);
       if (reconcileStaleFleetDevice(fleetNavigator())) return;
       applyFleetWorkspaceRows();
       const key = activeWorkspaceKey();
@@ -2874,6 +2928,7 @@ async function loadFleetWorkspaces(): Promise<void> {
       else if (key) clearWorkspaceSelection();
     } finally {
       workspacesLoaded.set(true);
+      if (!activeSessionId()) markInitialHydrationReady();
     }
   });
 }
@@ -2908,7 +2963,7 @@ effect(() => {
     fleetModeSeen = active;
     if (!active) return;
     startFleetStore();
-    void loadFleetWorkspaces();
+    void loadFleetWorkspaces({ join: true });
   });
 });
 

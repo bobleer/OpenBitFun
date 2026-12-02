@@ -5,7 +5,7 @@
 // and `custom` takes 12–20. This surface reads the same document and writes it the
 // same way, so a size picked in either frontend is the size the other draws.
 
-import { signal } from "nsh";
+import { Storage, signal } from "nsh";
 import { getEntryConfig, setEntryConfig } from "./api";
 import { backendConnection } from "./bridge";
 import { tr } from "./i18n";
@@ -15,6 +15,7 @@ export type FontLevel = "compact" | "small" | "default" | "medium" | "large" | "
 
 /** Where both surfaces keep it. */
 const CONFIG_PATH = "font";
+const FONT_STORAGE_KEY = "openbitfun.nsh.font.v1";
 
 export const MIN_FONT_PX = 12;
 export const MAX_FONT_PX = 20;
@@ -60,9 +61,29 @@ function apply(level: FontLevel, px: number): void {
   uiFontBasePx.set(px);
 }
 
+function persistLocalFont(level: FontLevel, px: number): void {
+  const payload = level === "custom" ? { level, customPx: px } : { level };
+  void Storage.setItem(FONT_STORAGE_KEY, JSON.stringify(payload)).catch(() => undefined);
+}
+
+/** Fast local read from NSH `Storage` so frame 0 uses the remembered baseline without waiting on the host. */
+export async function loadLocalFontPreference(): Promise<void> {
+  const before = revision;
+  try {
+    const raw = await Storage.getItem(FONT_STORAGE_KEY);
+    if (before !== revision || !raw) return;
+    const parsed = JSON.parse(raw) as { level?: unknown; customPx?: unknown };
+    if (!isLevel(parsed?.level)) return;
+    const customPx = typeof parsed.customPx === "number" && Number.isFinite(parsed.customPx)
+      ? parsed.customPx : undefined;
+    apply(parsed.level, pxOfLevel(parsed.level, customPx));
+  } catch {
+    // Unreadable cache keeps default until host reconciliation runs.
+  }
+}
+
 /**
- * Reads the stored preference. A host that stores nothing keeps this surface at
- * the default, which is what the desktop's own default is.
+ * Reads the stored preference from the host and updates the local cache.
  */
 export async function loadFontPreference(): Promise<void> {
   const read = ++latestRead;
@@ -79,7 +100,9 @@ export async function loadFontPreference(): Promise<void> {
     const level = isLevel(stored?.uiSize?.level) ? stored.uiSize.level : "default";
     const customPx = typeof stored?.uiSize?.customPx === "number" && Number.isFinite(stored.uiSize.customPx)
       ? stored.uiSize.customPx : undefined;
-    apply(level, pxOfLevel(level, customPx));
+    const px = pxOfLevel(level, customPx);
+    apply(level, px);
+    persistLocalFont(level, px);
   } catch {
     // A transient read failure keeps the known baseline.
   }
@@ -92,6 +115,7 @@ async function store(level: FontLevel, px: number): Promise<void> {
   const connection = backendConnection();
   needsRetry = false;
   apply(level, px);
+  persistLocalFont(level, px);
   fontNotice.set("");
   writeQueue = writeQueue.then(async () => {
     if (backendConnection() !== connection) return;
