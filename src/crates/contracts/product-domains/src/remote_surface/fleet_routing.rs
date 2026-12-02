@@ -639,6 +639,7 @@ const FLEET_ROUTES: &[FleetRouting] = &[
     target("open_html_file_in_browser"),
     target("open_remote_workspace"),
     target_because("open_workspace",                                            OPENS_ON_CHOSEN_DEVICE),
+    local("paste_controller_files"),
     owner("paste_files",                                               Workspace, "request.workspaceId"),
     owner("plan_external_hook_import_command",                         Workspace, "request.workspaceId"),
     owner("plan_external_mcp_import_command",                          Workspace, "request.workspaceId"),

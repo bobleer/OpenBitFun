@@ -4,8 +4,8 @@
   "title": "OpenBitFun Playbook",
   "origin": "https://playbook.openbitfun.com",
   "source": "src/shared/interactive-capabilities/catalog.json",
-  "digest": "60a7b96830cc55a915b936a8fb58eb9617b14350911db68580829df1fd18ab15",
-  "ownerDigest": "9f05cf1003feb5292bffb31dba5a28f4f7eaefa6cadb0b1b57d7659f872a05dd",
+  "digest": "56e678f432338c49252b3e21fe6eefdadd172ea284267c9888ade81ba4c16a75",
+  "ownerDigest": "54cec0cb5bc5ccc27831ec950dac19a65ff211b18a4c497d43dcae82fbb4819a",
   "searchAcceptance": [
     {
       "id": "native-office-generation",
@@ -178,11 +178,11 @@
     "features": 24,
     "settings": 24,
     "userFacing": 48,
-    "documentedItems": 366,
+    "documentedItems": 355,
     "controlCoverage": {
-      "direct": 139,
-      "delegated": 67,
-      "interactive": 160,
+      "direct": 136,
+      "delegated": 68,
+      "interactive": 151,
       "unsupported": 0
     }
   },
@@ -504,6 +504,7 @@
         "selection-annotations-sideask",
         "turn-control",
         "permission-mailbox",
+        "conversation-whiteboard",
         "goals",
         "goal-maintenance",
         "working-plan",
@@ -921,6 +922,77 @@
         "additionalProperties": true
       },
       "openReason": "unstructuredInteraction",
+      "presentationTarget": {
+        "kind": "scene",
+        "sceneId": "session"
+      }
+    },
+    {
+      "id": "feature.ai-assistant:delegate:conversation-whiteboard",
+      "capabilityId": "feature.ai-assistant",
+      "itemIds": [
+        "conversation-whiteboard"
+      ],
+      "kind": "delegate",
+      "risk": "execute",
+      "executionHost": "workspaceHost",
+      "availability": {
+        "desktop": {
+          "available": true
+        },
+        "cli": {
+          "available": true
+        },
+        "peer": {
+          "available": true,
+          "requiredCapabilities": [
+            "product_control_v1"
+          ]
+        },
+        "remoteControl": {
+          "available": true
+        },
+        "detachedDispatch": {
+          "available": true
+        }
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "delegateTools": [
+        "list_scenes",
+        "get_scene",
+        "search_scene_content",
+        "get_scene_content",
+        "edit_scene_content",
+        "read_freeform_format",
+        "read_diagram_format",
+        "read_presentation_format",
+        "create_mermaid_diagram",
+        "create_diagram",
+        "get_diagram",
+        "create_sticky_notes",
+        "transform_elements",
+        "create_chart",
+        "create_table",
+        "add_image",
+        "check_scene_layout",
+        "take_screenshot",
+        "list_slides",
+        "create_slide",
+        "compose_slide",
+        "compose_slides",
+        "update_slide",
+        "duplicate_slide",
+        "delete_slide",
+        "set_slide_animations",
+        "ProposeWhiteboardChanges"
+      ],
       "presentationTarget": {
         "kind": "scene",
         "sceneId": "session"
@@ -16138,15 +16210,8 @@
       "id": "feature.voice-input:query",
       "capabilityId": "feature.voice-input",
       "itemIds": [
-        "composer-recording",
-        "stream-audio",
         "realtime-assistant-call",
-        "realtime-assistant-config",
-        "local-models",
-        "cancel-download",
-        "language-microphone",
-        "diagnostic-test",
-        "edit-transcript"
+        "realtime-assistant-config"
       ],
       "kind": "query",
       "risk": "read",
@@ -16182,98 +16247,6 @@
       "valueSource": {
         "kind": "static"
       },
-      "presentationTarget": {
-        "kind": "settings",
-        "pageId": "application.voice"
-      }
-    },
-    {
-      "id": "feature.voice-input:open:composer-recording",
-      "capabilityId": "feature.voice-input",
-      "itemIds": [
-        "composer-recording"
-      ],
-      "kind": "open",
-      "risk": "ui",
-      "executionHost": "presentationSurface",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": false,
-          "reason": "This delivery profile has no live presentation surface"
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1",
-            "product_control_presentation_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": false,
-          "reason": "This delivery profile has no live presentation surface"
-        }
-      },
-      "inputSchema": {
-        "type": "object",
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "openReason": "unstructuredInteraction",
-      "presentationTarget": {
-        "kind": "settings",
-        "pageId": "application.voice"
-      }
-    },
-    {
-      "id": "feature.voice-input:open:stream-audio",
-      "capabilityId": "feature.voice-input",
-      "itemIds": [
-        "stream-audio"
-      ],
-      "kind": "open",
-      "risk": "ui",
-      "executionHost": "presentationSurface",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": false,
-          "reason": "This delivery profile has no live presentation surface"
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1",
-            "product_control_presentation_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": false,
-          "reason": "This delivery profile has no live presentation surface"
-        }
-      },
-      "inputSchema": {
-        "type": "object",
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "openReason": "unstructuredInteraction",
       "presentationTarget": {
         "kind": "settings",
         "pageId": "application.voice"
@@ -16330,236 +16303,6 @@
       "capabilityId": "feature.voice-input",
       "itemIds": [
         "realtime-assistant-config"
-      ],
-      "kind": "open",
-      "risk": "ui",
-      "executionHost": "presentationSurface",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": false,
-          "reason": "This delivery profile has no live presentation surface"
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1",
-            "product_control_presentation_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": false,
-          "reason": "This delivery profile has no live presentation surface"
-        }
-      },
-      "inputSchema": {
-        "type": "object",
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "openReason": "unstructuredInteraction",
-      "presentationTarget": {
-        "kind": "settings",
-        "pageId": "application.voice"
-      }
-    },
-    {
-      "id": "feature.voice-input:open:local-models",
-      "capabilityId": "feature.voice-input",
-      "itemIds": [
-        "local-models"
-      ],
-      "kind": "open",
-      "risk": "ui",
-      "executionHost": "presentationSurface",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": false,
-          "reason": "This delivery profile has no live presentation surface"
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1",
-            "product_control_presentation_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": false,
-          "reason": "This delivery profile has no live presentation surface"
-        }
-      },
-      "inputSchema": {
-        "type": "object",
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "openReason": "unstructuredInteraction",
-      "presentationTarget": {
-        "kind": "settings",
-        "pageId": "application.voice"
-      }
-    },
-    {
-      "id": "feature.voice-input:open:cancel-download",
-      "capabilityId": "feature.voice-input",
-      "itemIds": [
-        "cancel-download"
-      ],
-      "kind": "open",
-      "risk": "ui",
-      "executionHost": "presentationSurface",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": false,
-          "reason": "This delivery profile has no live presentation surface"
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1",
-            "product_control_presentation_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": false,
-          "reason": "This delivery profile has no live presentation surface"
-        }
-      },
-      "inputSchema": {
-        "type": "object",
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "openReason": "unstructuredInteraction",
-      "presentationTarget": {
-        "kind": "settings",
-        "pageId": "application.voice"
-      }
-    },
-    {
-      "id": "feature.voice-input:open:language-microphone",
-      "capabilityId": "feature.voice-input",
-      "itemIds": [
-        "language-microphone"
-      ],
-      "kind": "open",
-      "risk": "ui",
-      "executionHost": "presentationSurface",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": false,
-          "reason": "This delivery profile has no live presentation surface"
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1",
-            "product_control_presentation_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": false,
-          "reason": "This delivery profile has no live presentation surface"
-        }
-      },
-      "inputSchema": {
-        "type": "object",
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "openReason": "unstructuredInteraction",
-      "presentationTarget": {
-        "kind": "settings",
-        "pageId": "application.voice"
-      }
-    },
-    {
-      "id": "feature.voice-input:open:diagnostic-test",
-      "capabilityId": "feature.voice-input",
-      "itemIds": [
-        "diagnostic-test"
-      ],
-      "kind": "open",
-      "risk": "ui",
-      "executionHost": "presentationSurface",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": false,
-          "reason": "This delivery profile has no live presentation surface"
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1",
-            "product_control_presentation_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": false,
-          "reason": "This delivery profile has no live presentation surface"
-        }
-      },
-      "inputSchema": {
-        "type": "object",
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "openReason": "unstructuredInteraction",
-      "presentationTarget": {
-        "kind": "settings",
-        "pageId": "application.voice"
-      }
-    },
-    {
-      "id": "feature.voice-input:open:edit-transcript",
-      "capabilityId": "feature.voice-input",
-      "itemIds": [
-        "edit-transcript"
       ],
       "kind": "open",
       "risk": "ui",
@@ -17928,11 +17671,6 @@
       "id": "setting.application.input:query",
       "capabilityId": "setting.application.input",
       "itemIds": [
-        "voice-enabled",
-        "local-models",
-        "language",
-        "recording-limit",
-        "microphone-test",
         "message-sending",
         "auto-show-selection-toolbar"
       ],
@@ -18020,147 +17758,6 @@
       }
     },
     {
-      "id": "setting.application.input:option:voice-enabled",
-      "capabilityId": "setting.application.input",
-      "itemIds": [
-        "voice-enabled"
-      ],
-      "kind": "option",
-      "risk": "write",
-      "executionHost": "productHost",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": true
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": true
-        }
-      },
-      "inputSchema": {
-        "type": "boolean"
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "valueSource": {
-        "kind": "static"
-      },
-      "presentationTarget": {
-        "kind": "settings",
-        "pageId": "application.voice"
-      }
-    },
-    {
-      "id": "setting.application.input:option:voice-language",
-      "capabilityId": "setting.application.input",
-      "itemIds": [
-        "language"
-      ],
-      "kind": "option",
-      "risk": "write",
-      "executionHost": "productHost",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": true
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": true
-        }
-      },
-      "inputSchema": {
-        "type": "string",
-        "enum": [
-          "auto",
-          "zh",
-          "en",
-          "ja",
-          "yue"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "valueSource": {
-        "kind": "static"
-      },
-      "presentationTarget": {
-        "kind": "settings",
-        "pageId": "application.voice"
-      }
-    },
-    {
-      "id": "setting.application.input:option:max-recording-seconds",
-      "capabilityId": "setting.application.input",
-      "itemIds": [
-        "recording-limit"
-      ],
-      "kind": "option",
-      "risk": "write",
-      "executionHost": "productHost",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": true
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": true
-        }
-      },
-      "inputSchema": {
-        "type": "integer",
-        "minimum": 10,
-        "maximum": 600
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "valueSource": {
-        "kind": "static"
-      },
-      "presentationTarget": {
-        "kind": "settings",
-        "pageId": "application.voice"
-      }
-    },
-    {
       "id": "setting.application.input:option:send-during-turn",
       "capabilityId": "setting.application.input",
       "itemIds": [
@@ -18203,98 +17800,6 @@
       "valueSource": {
         "kind": "static"
       },
-      "presentationTarget": {
-        "kind": "settings",
-        "pageId": "application.voice"
-      }
-    },
-    {
-      "id": "setting.application.input:open:local-models",
-      "capabilityId": "setting.application.input",
-      "itemIds": [
-        "local-models"
-      ],
-      "kind": "open",
-      "risk": "ui",
-      "executionHost": "presentationSurface",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": false,
-          "reason": "This delivery profile has no live presentation surface"
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1",
-            "product_control_presentation_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": false,
-          "reason": "This delivery profile has no live presentation surface"
-        }
-      },
-      "inputSchema": {
-        "type": "object",
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "openReason": "unstructuredInteraction",
-      "presentationTarget": {
-        "kind": "settings",
-        "pageId": "application.voice"
-      }
-    },
-    {
-      "id": "setting.application.input:open:microphone-test",
-      "capabilityId": "setting.application.input",
-      "itemIds": [
-        "microphone-test"
-      ],
-      "kind": "open",
-      "risk": "ui",
-      "executionHost": "presentationSurface",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": false,
-          "reason": "This delivery profile has no live presentation surface"
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1",
-            "product_control_presentation_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": false,
-          "reason": "This delivery profile has no live presentation surface"
-        }
-      },
-      "inputSchema": {
-        "type": "object",
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "openReason": "unstructuredInteraction",
       "presentationTarget": {
         "kind": "settings",
         "pageId": "application.voice"
@@ -28122,6 +27627,53 @@
           }
         },
         {
+          "id": "conversation-whiteboard",
+          "titleZh": "在会话中编辑白板",
+          "titleEn": "Edit a conversation whiteboard",
+          "descriptionZh": "让智能体查看当前白板，绘制图表、便签或幻灯片，再审阅并应用修改。",
+          "descriptionEn": "Ask the agent to inspect the attached board, draw diagrams or build slides, then review and apply the changes.",
+          "control": {
+            "kind": "delegate",
+            "tools": [
+              "list_scenes",
+              "get_scene",
+              "search_scene_content",
+              "get_scene_content",
+              "edit_scene_content",
+              "read_freeform_format",
+              "read_diagram_format",
+              "read_presentation_format",
+              "create_mermaid_diagram",
+              "create_diagram",
+              "get_diagram",
+              "create_sticky_notes",
+              "transform_elements",
+              "create_chart",
+              "create_table",
+              "add_image",
+              "check_scene_layout",
+              "take_screenshot",
+              "list_slides",
+              "create_slide",
+              "compose_slide",
+              "compose_slides",
+              "update_slide",
+              "duplicate_slide",
+              "delete_slide",
+              "set_slide_animations",
+              "ProposeWhiteboardChanges"
+            ],
+            "workflowZh": [
+              "附加白板或选区并说明修改内容。",
+              "检查草稿并选择「应用到白板」。"
+            ],
+            "workflowEn": [
+              "Attach a board or selection and describe the changes.",
+              "Review the draft and choose Apply to whiteboard."
+            ]
+          }
+        },
+        {
           "id": "goals",
           "titleZh": "用 /goal 创建跨轮次持久会话目标，让智能体自主推进直到真正达成",
           "titleEn": "Set a persistent multi-turn session goal with /goal so the agent keeps driving until completion",
@@ -28463,6 +28015,8 @@
         "Steer a running turn mid-flight, manage queued follow-up messages, interrupt with Esc, or recover interrupted turns",
         "审阅工具与命令权限请求：支持允许一次、记住项目范围、批量放行或附理由拒绝",
         "Answer tool and command permission prompts once, remember scoped project grants, batch-approve, or reject with feedback",
+        "在会话中编辑白板",
+        "Edit a conversation whiteboard",
         "用 /goal 创建跨轮次持久会话目标，让智能体自主推进直到真正达成",
         "Set a persistent multi-turn session goal with /goal so the agent keeps driving until completion",
         "在会话顶部目标条随时修改目标描述或清除当前目标",
@@ -28495,6 +28049,37 @@
         "/goal Add unit tests for the auth module and iterate until the whole suite passes",
         "Create a clean .xlsx test matrix and a .pptx review deck from this API spec",
         "Search my session history from last week on cache redesign and summarize the key naming rules we agreed on",
+        "list_scenes",
+        "get_scene",
+        "search_scene_content",
+        "get_scene_content",
+        "edit_scene_content",
+        "read_freeform_format",
+        "read_diagram_format",
+        "read_presentation_format",
+        "create_mermaid_diagram",
+        "create_diagram",
+        "get_diagram",
+        "create_sticky_notes",
+        "transform_elements",
+        "create_chart",
+        "create_table",
+        "add_image",
+        "check_scene_layout",
+        "take_screenshot",
+        "list_slides",
+        "create_slide",
+        "compose_slide",
+        "compose_slides",
+        "update_slide",
+        "duplicate_slide",
+        "delete_slide",
+        "set_slide_animations",
+        "ProposeWhiteboardChanges",
+        "附加白板或选区并说明修改内容。",
+        "检查草稿并选择「应用到白板」。",
+        "Attach a board or selection and describe the changes.",
+        "Review the draft and choose Apply to whiteboard.",
         "get_goal",
         "create_goal",
         "update_goal",
@@ -38697,19 +38282,11 @@
       "id": "feature.voice-input",
       "kind": "feature",
       "categoryId": "application",
-      "titleZh": "语音输入与实时通话",
-      "titleEn": "Voice Input & Realtime Calls",
-      "summaryZh": "提供两套互补的语音体验：平时在聊天框点一下麦克风，用本机离线模型（轻量默认的 SenseVoice 支持自动识别中英粤日韩，或下载 Qwen3-ASR 解锁 30+ 语言，录音不上传）快速把口述转成可编辑文字；想彻底解放双手时，在非会话视图点右下角 Hi 打开悬浮对话窗（或开启悬浮窗模式）并点顶部电话图标「切换到实时语音」，像打电话一样让助手跨项目跑任务并播报进展。",
-      "summaryEn": "Two complementary ways to work by voice: click the composer mic for fast, private on-device dictation (lightweight SenseVoice for Auto/ZH/Yue/EN/JA/KO, or Qwen3-ASR for 30+ languages—audio never leaves your machine), or open the floating conversation dock from the bottom-right Hi launcher on non-session views (or Floating Window mode) and click the header phone icon (Switch to realtime voice) to run project tasks hands-free.",
+      "titleZh": "实时语音通话",
+      "titleEn": "Realtime Voice Calls",
+      "summaryZh": "通过客户端级实时语音通话，让助手跨项目执行或停止任务并播报进展。",
+      "summaryEn": "Use client-wide realtime voice calls to run or stop project tasks and hear concise spoken progress.",
       "keywordsZh": [
-        "语音输入",
-        "录音",
-        "转写",
-        "麦克风",
-        "语音模型",
-        "SenseVoice",
-        "Qwen3-ASR",
-        "听写",
         "实时通话",
         "实时语音通话",
         "Hi",
@@ -38717,14 +38294,6 @@
         "语音助手"
       ],
       "keywordsEn": [
-        "voice input",
-        "recording",
-        "transcription",
-        "microphone",
-        "speech model",
-        "SenseVoice",
-        "Qwen3-ASR",
-        "dictation",
         "realtime voice",
         "voice call",
         "Hi",
@@ -38732,44 +38301,12 @@
         "voice assistant"
       ],
       "highlightsZh": [
-        "本地离线听写：提供轻量 SenseVoice（中英粤日韩）与多语种 Qwen3-ASR（30+ 语言）两款本地模型，录音不出本机",
-        "转写文字自动填入输入框草稿，发送前可从容补充代码路径或修正术语",
-        "设置页内置麦克风选择与一键试录测速，直观查看推理耗时与识别效果",
         "客户端级实时语音通话（右下角 Hi 悬浮窗或悬浮窗模式 → 顶部电话图标）：口述即可让助手进入项目启动/停止任务并语音播报进展"
       ],
       "highlightsEn": [
-        "Private on-device dictation: choose lightweight SenseVoice (ZH/Yue/EN/JA/KO) or Qwen3-ASR (30+ languages) so audio never uploads",
-        "Transcribed text lands right in your chat draft so you can review or tweak terms before hitting send",
-        "Built-in microphone picker and live recognition test in Settings showing exact inference timing",
         "Client-wide realtime voice calls (bottom-right Hi dock or Floating Window mode → header phone icon): talk naturally to launch or stop project tasks and hear spoken updates"
       ],
       "items": [
-        {
-          "id": "composer-recording",
-          "titleZh": "在聊天输入框一键开始、完成或取消语音听写录音",
-          "titleEn": "Start, finish, or cancel voice dictation right from the chat composer",
-          "descriptionZh": "点一下麦克风开口就说，说错了或不想发了可随时取消，不会误触发消息发送。",
-          "descriptionEn": "Click the mic icon in the chat input to speak—finish to transcribe into your draft, or cancel anytime without sending.",
-          "control": {
-            "kind": "open",
-            "reasonCode": "unstructuredInteraction",
-            "reasonZh": "「在聊天输入框一键开始、完成或取消语音听写录音」需要你亲自对着麦克风说话并控制录音起止；智能体会为你打开语音设置或引导使用输入框麦克风按钮。",
-            "reasonEn": "\"Start, finish, or cancel voice dictation right from the chat composer\" requires live microphone speaking and user-timed start/stop control; the Agent opens Voice settings so you can enable and use the composer mic."
-          }
-        },
-        {
-          "id": "stream-audio",
-          "titleZh": "录音期间实时分块采集音频并直观展示准备与识别状态",
-          "titleEn": "Stream audio chunks during recording with live preparation and transcription status",
-          "descriptionZh": "边说边处理音频流，结束录音瞬间即可快速出字，状态提示清楚不卡顿。",
-          "descriptionEn": "Audio feeds smoothly while you speak so transcription finishes briskly with clear visual status.",
-          "control": {
-            "kind": "open",
-            "reasonCode": "unstructuredInteraction",
-            "reasonZh": "「录音期间实时分块采集音频并直观展示准备与识别状态」随聊天输入框的实时录音会话自动工作；智能体会打开语音配置入口方便你检查麦克风与模型就绪状态。",
-            "reasonEn": "\"Stream audio chunks during recording with live preparation and transcription status\" runs automatically during an active composer recording; the Agent opens Voice settings so you can verify model and mic readiness."
-          }
-        },
         {
           "id": "realtime-assistant-call",
           "titleZh": "从右下角 Hi 悬浮窗或悬浮窗模式切换到实时语音通话，边聊边让助手跨项目执行或停止任务",
@@ -38795,89 +38332,20 @@
             "reasonZh": "「在「宠物与助手」页配置实时语音开关、火山引擎 API Key 与音色角色」包含私密 API Key 凭据与音色选择，必须由你在设置界面亲自填写，不会经过大模型上下文。",
             "reasonEn": "\"Configure the realtime voice assistant toggle, Volcengine API Key, and voice persona\" includes private API Key credentials and voice selection that you enter directly in Settings outside model context."
           }
-        },
-        {
-          "id": "local-models",
-          "titleZh": "浏览、下载、校验、修复或清理 SenseVoice 与 Qwen3-ASR 本机离线语音模型",
-          "titleEn": "Browse, download, verify, repair, or delete local SenseVoice and Qwen3-ASR speech models",
-          "descriptionZh": "SenseVoice Small 轻快覆盖中英粤日韩，Qwen3-ASR 0.6B 解锁 30+ 语言；均支持完整性校验与修复，确保口述音频 100% 在本机识别。",
-          "descriptionEn": "Choose lightweight SenseVoice Small (Auto + ZH/Yue/EN/JA/KO) or Qwen3-ASR 0.6B (30+ languages), with local integrity verification so dictation stays 100% offline.",
-          "control": {
-            "kind": "open",
-            "reasonCode": "unstructuredInteraction",
-            "reasonZh": "「浏览、下载、校验、修复或清理 SenseVoice 与 Qwen3-ASR 本机离线语音模型」涉及磁盘空间占用、模型下载进度与删除确认；智能体会为你打开「输入与交互 → 语音」设置页操作。",
-            "reasonEn": "\"Browse, download, verify, repair, or delete local SenseVoice and Qwen3-ASR speech models\" involves disk space, live download progress, and deletion confirmation; the Agent opens Input & Interaction → Voice settings for you."
-          }
-        },
-        {
-          "id": "cancel-download",
-          "titleZh": "随时取消正在下载中的本地语音模型任务",
-          "titleEn": "Cancel an in-progress local speech-model download anytime",
-          "descriptionZh": "网络慢或临时不想下了，点一下即可干净中断下载，不会留下损坏的半成品影响使用。",
-          "descriptionEn": "On a slow connection or picked the wrong model? Stop an active download cleanly in one click.",
-          "control": {
-            "kind": "open",
-            "reasonCode": "unstructuredInteraction",
-            "reasonZh": "「随时取消正在下载中的本地语音模型任务」仅在模型下载进行中触发；智能体会打开语音模型管理页供你查看实时进度或点击取消。",
-            "reasonEn": "\"Cancel an in-progress local speech-model download anytime\" applies while a model download is actively running; the Agent opens the Voice settings section where you can cancel it."
-          }
-        },
-        {
-          "id": "language-microphone",
-          "titleZh": "选择「自动」或指定识别语言，并切换当前使用的系统麦克风",
-          "titleEn": "Choose Auto or an explicit recognition language and pick your active system microphone",
-          "descriptionZh": "SenseVoice 支持自动与中英粤日韩，安装 Qwen3-ASR 后更可指定德、法、西、阿等 30+ 种语言，外接多只麦克风时也能精准选定收音设备。",
-          "descriptionEn": "Use Auto or ZH/Yue/EN/JA/KO with SenseVoice—or unlock 30+ selectable languages with Qwen3-ASR—alongside explicit input-device selection.",
-          "control": {
-            "kind": "open",
-            "reasonCode": "unstructuredInteraction",
-            "reasonZh": "「选择「自动」或指定识别语言，并切换当前使用的系统麦克风」需要结合你当前插拔的音频输入硬件与口述语种偏好在界面点选；智能体会打开语音设置供你切换。",
-            "reasonEn": "\"Choose Auto or an explicit recognition language and pick your active system microphone\" depends on your connected audio hardware and language preference; the Agent opens Voice settings so you can pick the right mic and language."
-          }
-        },
-        {
-          "id": "diagnostic-test",
-          "titleZh": "在设置页直接试录一段话，测试麦克风收音并查看毫秒级推理耗时",
-          "titleEn": "Run a quick mic and recognition test in Settings with millisecond timing feedback",
-          "descriptionZh": "不用先去会话里发消息试错——在设置页说句话就能当场看到转写结果、推理耗时（ms）或设备报错。",
-          "descriptionEn": "Speak a short test phrase right in Settings to verify your mic, preview transcription accuracy, and see exact inference latency in ms.",
-          "control": {
-            "kind": "open",
-            "reasonCode": "unstructuredInteraction",
-            "reasonZh": "「在设置页直接试录一段话，测试麦克风收音并查看毫秒级推理耗时」需要你现场开口试录并核对识别文本；智能体会直接定位到语音测试面板交由你体验。",
-            "reasonEn": "\"Run a quick mic and recognition test in Settings with millisecond timing feedback\" requires speaking a live test phrase and checking the transcribed output; the Agent opens the Voice diagnostics section for you."
-          }
-        },
-        {
-          "id": "edit-transcript",
-          "titleZh": "识别完成后将文字放回聊天输入框，方便补充修改后再发送",
-          "titleEn": "Place transcribed text into the chat composer so you can edit before sending",
-          "descriptionZh": "口述难免有口头禅或函数名大小写想微调，转写结果总是先落在输入框里等你过目确认，绝不抢跑乱发。",
-          "descriptionEn": "Transcriptions always land safely in your composer draft—tweak variable names, add `@file` tags, and send only when you’re ready.",
-          "control": {
-            "kind": "open",
-            "reasonCode": "unstructuredInteraction",
-            "reasonZh": "「识别完成后将文字放回聊天输入框，方便补充修改后再发送」在当前聊天输入框草稿中直接完成；录音结束后你可自由增删文字或附加文件，满意后再按发送。",
-            "reasonEn": "\"Place transcribed text into the chat composer so you can edit before sending\" takes place directly inside your live chat composer draft so you can refine wording or attach files before sending."
-          }
         }
       ],
       "stepsZh": [
-        "配置本地语音听写：打开「设置 (⌘, / Ctrl+,) → 应用与界面 → 输入与交互 → 语音」，按语种需求下载 SenseVoice 或 Qwen3-ASR 本地模型并开启输入框语音按钮，随后在聊天框点麦克风即可口述转文字",
         "配置实时语音通话：打开「设置 → 应用与界面 → 宠物与助手 → 实时语音通话」，开启客户端语音助手并填写火山引擎实时语音 API Key 与音色 ID（默认 Jupiter，修改后自动生效）",
         "发起实时通话：在首页、设置等非会话页面点击右下角的 `Hi` 按钮打开悬浮对话窗（或从左下角齿轮菜单进入「悬浮窗模式」），再点击窗口顶部电话图标「切换到实时语音」即可开口指挥，随时可静音或切回文字聊天"
       ],
       "stepsEn": [
-        "Set up local dictation: go to Settings (⌘, / Ctrl+,) → Application & Interface → Input & Interaction → Voice, download SenseVoice or Qwen3-ASR, enable the composer mic button, and click the mic in chat to dictate",
         "Set up realtime voice calls: go to Settings → Application & Interface → Pet & assistant → Real-time voice calls, enable the client voice assistant, and enter your Volcengine Realtime API Key and voice ID (defaults to Jupiter; changes save automatically)",
         "Start talking: on non-session views like Home or Settings, click the bottom-right `Hi` button to open the floating dock (or enter Floating window mode from the bottom-left menu), then click the header phone icon (Switch to realtime voice) to talk, trigger or stop tasks, mute, or switch back to text chat"
       ],
       "agentExamplesZh": [
-        "打开语音输入设置，我想下载本地听写模型",
         "帮我打开宠物与助手设置，我想配一下实时语音通话"
       ],
       "agentExamplesEn": [
-        "Open voice-input settings so I can download a local dictation model",
         "Take me to Pet & assistant settings to configure realtime voice calls"
       ],
       "destination": {
@@ -38887,8 +38355,8 @@
       "operations": [],
       "directoryGroupId": "creative-companion",
       "order": 63,
-      "entryPathZh": "语音输入：设置 (⌘, / Ctrl+,) → 应用与界面 → 输入与交互 → 语音；实时语音通话：设置 → 应用与界面 → 宠物与助手 → 实时语音通话（开启后在首页/设置等非会话页点右下角 Hi 或进入悬浮窗模式 → 顶部电话图标「切换到实时语音」）",
-      "entryPathEn": "Voice dictation: Settings (⌘, / Ctrl+,) → Application & Interface → Input & Interaction → Voice; Realtime calls: Settings → Application & Interface → Pet & assistant → Real-time voice calls (then click bottom-right Hi on non-session views or enter Floating Window mode → header phone icon \"Switch to realtime voice\")",
+      "entryPathZh": "设置 → 应用与界面 → 宠物与助手 → 实时语音通话",
+      "entryPathEn": "Settings → Application & Interface → Pet & assistant → Realtime voice calls",
       "shortcut": "⌘, / Ctrl+,",
       "scenariosZh": [
         "要给 AI 交代一大段业务背景、复现步骤或架构想法时，懒得敲几百字——点聊天框麦克风口述完再顺手补个 `@文件` 发送，省时省力",
@@ -38919,61 +38387,24 @@
       "options": [],
       "searchTerms": [
         "feature.voice-input",
-        "语音输入与实时通话",
-        "Voice Input & Realtime Calls",
+        "实时语音通话",
+        "Realtime Voice Calls",
         "应用设置",
         "Application settings",
-        "语音输入",
-        "录音",
-        "转写",
-        "麦克风",
-        "语音模型",
-        "SenseVoice",
-        "Qwen3-ASR",
-        "听写",
         "实时通话",
-        "实时语音通话",
         "Hi",
         "Hello",
         "语音助手",
-        "voice input",
-        "recording",
-        "transcription",
-        "microphone",
-        "speech model",
-        "dictation",
         "realtime voice",
         "voice call",
         "voice assistant",
-        "本地离线听写：提供轻量 SenseVoice（中英粤日韩）与多语种 Qwen3-ASR（30+ 语言）两款本地模型，录音不出本机",
-        "转写文字自动填入输入框草稿，发送前可从容补充代码路径或修正术语",
-        "设置页内置麦克风选择与一键试录测速，直观查看推理耗时与识别效果",
         "客户端级实时语音通话（右下角 Hi 悬浮窗或悬浮窗模式 → 顶部电话图标）：口述即可让助手进入项目启动/停止任务并语音播报进展",
-        "Private on-device dictation: choose lightweight SenseVoice (ZH/Yue/EN/JA/KO) or Qwen3-ASR (30+ languages) so audio never uploads",
-        "Transcribed text lands right in your chat draft so you can review or tweak terms before hitting send",
-        "Built-in microphone picker and live recognition test in Settings showing exact inference timing",
         "Client-wide realtime voice calls (bottom-right Hi dock or Floating Window mode → header phone icon): talk naturally to launch or stop project tasks and hear spoken updates",
-        "在聊天输入框一键开始、完成或取消语音听写录音",
-        "Start, finish, or cancel voice dictation right from the chat composer",
-        "录音期间实时分块采集音频并直观展示准备与识别状态",
-        "Stream audio chunks during recording with live preparation and transcription status",
         "从右下角 Hi 悬浮窗或悬浮窗模式切换到实时语音通话，边聊边让助手跨项目执行或停止任务",
         "Switch to a client-wide realtime voice call from the Hi dock or Floating Window mode to run or stop project tasks",
         "在「宠物与助手」页配置实时语音开关、火山引擎 API Key 与音色角色",
         "Configure the realtime voice assistant toggle, Volcengine API Key, and voice persona",
-        "浏览、下载、校验、修复或清理 SenseVoice 与 Qwen3-ASR 本机离线语音模型",
-        "Browse, download, verify, repair, or delete local SenseVoice and Qwen3-ASR speech models",
-        "随时取消正在下载中的本地语音模型任务",
-        "Cancel an in-progress local speech-model download anytime",
-        "选择「自动」或指定识别语言，并切换当前使用的系统麦克风",
-        "Choose Auto or an explicit recognition language and pick your active system microphone",
-        "在设置页直接试录一段话，测试麦克风收音并查看毫秒级推理耗时",
-        "Run a quick mic and recognition test in Settings with millisecond timing feedback",
-        "识别完成后将文字放回聊天输入框，方便补充修改后再发送",
-        "Place transcribed text into the chat composer so you can edit before sending",
-        "打开语音输入设置，我想下载本地听写模型",
         "帮我打开宠物与助手设置，我想配一下实时语音通话",
-        "Open voice-input settings so I can download a local dictation model",
         "Take me to Pet & assistant settings to configure realtime voice calls"
       ],
       "docsUrl": "https://playbook.openbitfun.com/capabilities/feature.voice-input/"
@@ -40209,11 +39640,6 @@
       "keywordsZh": [
         "输入与交互",
         "语音设置",
-        "语音输入",
-        "听写",
-        "麦克风",
-        "SenseVoice",
-        "Qwen3-ASR",
         "消息发送",
         "排队发送",
         "立即发送",
@@ -40224,11 +39650,6 @@
       "keywordsEn": [
         "input & interaction",
         "voice settings",
-        "voice input",
-        "dictation",
-        "microphone",
-        "SenseVoice",
-        "Qwen3-ASR",
         "message sending",
         "queue message",
         "send immediately",
@@ -40259,100 +39680,6 @@
         "Highlight paragraphs in a long agent proposal to annotate or spin up a quick side question from the selection toolbar — or turn off auto-popup and trigger it via right-click whenever you want."
       ],
       "items": [
-        {
-          "id": "voice-enabled",
-          "titleZh": "为支持听写的客户端配置语音输入",
-          "titleEn": "Configure voice input for clients with dictation support",
-          "descriptionZh": "宿主为提供麦克风输入的客户端保留听写偏好。",
-          "descriptionEn": "The host preserves the dictation preference for clients that provide microphone input.",
-          "destination": {
-            "kind": "settings",
-            "pageId": "application.voice"
-          },
-          "control": {
-            "kind": "direct",
-            "operations": [],
-            "options": [
-              {
-                "id": "voice-enabled"
-              }
-            ]
-          }
-        },
-        {
-          "id": "local-models",
-          "titleZh": "下载、选择、验证、修复或删除本地语音模型（SenseVoice Small 与 Qwen3-ASR）",
-          "titleEn": "Download, select, verify, repair, or delete local speech models (SenseVoice Small & Qwen3-ASR)",
-          "descriptionZh": "提供两款纯本地模型：默认轻量的 `SenseVoice Small INT8`（支持自动检测及中、粤、英、日、韩）与更高精度的 `Qwen3-ASR 0.6B INT8`（支持 30+ 语言），均可在此一键校验修复或删除释放空间。",
-          "descriptionEn": "Choose between lightweight `SenseVoice Small INT8` (default: `auto`, Chinese, Cantonese, English, Japanese, Korean) and higher-accuracy `Qwen3-ASR 0.6B INT8` (unlocking 30+ languages), with built-in verify, repair, and delete controls.",
-          "destination": {
-            "kind": "settings",
-            "pageId": "application.voice"
-          },
-          "control": {
-            "kind": "open",
-            "reasonCode": "unstructuredInteraction",
-            "reasonZh": "“下载、选择、验证、修复或删除本地语音模型（SenseVoice Small 与 Qwen3-ASR）”涉及本地模型体积对照、实时下载进度与完整性校验；智能体会为你打开语音模型管理区。",
-            "reasonEn": "“Download, select, verify, repair, or delete local speech models (SenseVoice Small & Qwen3-ASR)” involves model size review, live download progress, and integrity verification; the Agent opens the local speech-model section for you."
-          }
-        },
-        {
-          "id": "language",
-          "titleZh": "设置默认语音识别语言（自动检测或按所选模型指定语种）",
-          "titleEn": "Choose automatic language detection or a fixed recognition language supported by the active model",
-          "descriptionZh": "为支持听写的客户端设置识别语言。直接控制支持 auto、zh、en、ja 和 yue。",
-          "descriptionEn": "Set the saved recognition language for clients with dictation support. Direct control accepts auto, zh, en, ja and yue.",
-          "destination": {
-            "kind": "settings",
-            "pageId": "application.voice"
-          },
-          "control": {
-            "kind": "direct",
-            "operations": [],
-            "options": [
-              {
-                "id": "voice-language"
-              }
-            ]
-          }
-        },
-        {
-          "id": "recording-limit",
-          "titleZh": "设置单次语音输入允许的最长录音秒数（10–600 秒）",
-          "titleEn": "Set the maximum duration of a single voice recording (10–600 seconds)",
-          "descriptionZh": "默认上限为 60 秒，既防忘关麦克风空录太久，也允许你在口述长段背景思路时调高到最多 600 秒（10 分钟）。",
-          "descriptionEn": "Defaults to 60 seconds to prevent accidental open-mic recordings, and can be raised up to 600 seconds (10 minutes) when dictating detailed specs.",
-          "destination": {
-            "kind": "settings",
-            "pageId": "application.voice"
-          },
-          "control": {
-            "kind": "direct",
-            "operations": [],
-            "options": [
-              {
-                "id": "max-recording-seconds"
-              }
-            ]
-          }
-        },
-        {
-          "id": "microphone-test",
-          "titleZh": "在支持麦克风输入的客户端测试转写",
-          "titleEn": "Test transcription on a client with microphone input",
-          "descriptionZh": "支持录音的客户端向桌面语音服务发送音频并接收转写结果。原生 NSH 桌面未提供录音入口。",
-          "descriptionEn": "A recording client supplies audio to the desktop speech service and receives the transcript. The native NSH desktop has no recording control.",
-          "destination": {
-            "kind": "settings",
-            "pageId": "application.voice"
-          },
-          "control": {
-            "kind": "open",
-            "reasonCode": "unstructuredInteraction",
-            "reasonZh": "“在支持麦克风输入的客户端测试转写”需要用户选择输入设备并录制一段用于测试的音频。",
-            "reasonEn": "Test transcription on a client with microphone input by choosing a device and recording a short sample in that client."
-          }
-        },
         {
           "id": "message-sending",
           "titleZh": "配置智能体执行期间发送消息的默认行为（立即发送纠偏 vs 排队等待）",
@@ -40451,45 +39778,6 @@
           }
         },
         {
-          "id": "voice-enabled",
-          "titleZh": "启用语音输入",
-          "titleEn": "Enable voice input",
-          "descriptionZh": "在聊天输入框显示麦克风按钮并启用本机离线语音转文字。",
-          "descriptionEn": "Show the microphone button in the chat composer for local speech-to-text dictation.",
-          "valueSchema": {
-            "type": "boolean"
-          }
-        },
-        {
-          "id": "voice-language",
-          "titleZh": "默认识别语言",
-          "titleEn": "Default recognition language",
-          "descriptionZh": "通过智能体快速设为自动检测（auto）或中文（zh）、英文（en）、日文（ja）、粤语（yue）；若在界面启用 Qwen3-ASR 模型还可选 30+ 种语言。",
-          "descriptionEn": "Set via Agent to `auto`, Chinese (`zh`), English (`en`), Japanese (`ja`), or Cantonese (`yue`), with 30+ languages selectable in the UI when using `Qwen3-ASR`.",
-          "valueSchema": {
-            "type": "string",
-            "enum": [
-              "auto",
-              "zh",
-              "en",
-              "ja",
-              "yue"
-            ]
-          }
-        },
-        {
-          "id": "max-recording-seconds",
-          "titleZh": "最长录音时间",
-          "titleEn": "Maximum recording duration",
-          "descriptionZh": "单次语音输入允许录音的最长秒数（10–600 秒，默认 60 秒）。",
-          "descriptionEn": "Maximum seconds allowed for a single voice-input recording (10–600 s, default 60 s).",
-          "valueSchema": {
-            "type": "integer",
-            "minimum": 10,
-            "maximum": 600
-          }
-        },
-        {
           "id": "send-during-turn",
           "titleZh": "发送进行中消息的方式",
           "titleEn": "Messages during a turn",
@@ -40511,11 +39799,6 @@
         "应用设置",
         "Application settings",
         "语音设置",
-        "语音输入",
-        "听写",
-        "麦克风",
-        "SenseVoice",
-        "Qwen3-ASR",
         "消息发送",
         "排队发送",
         "立即发送",
@@ -40524,9 +39807,6 @@
         "批注",
         "input & interaction",
         "voice settings",
-        "voice input",
-        "dictation",
-        "microphone",
         "message sending",
         "queue message",
         "send immediately",
@@ -40541,16 +39821,6 @@
         "Mid-turn message policy: Send Immediately (default live steering) vs Queue Until Turn Finishes",
         "Confirmation prompt before closing a `/btw` side question whose messages are not saved",
         "Automatic floating action bar (Annotate & Ask in Side Panel) on text selection, plus the Keyboard Shortcuts section at the bottom of the same page",
-        "为支持听写的客户端配置语音输入",
-        "Configure voice input for clients with dictation support",
-        "下载、选择、验证、修复或删除本地语音模型（SenseVoice Small 与 Qwen3-ASR）",
-        "Download, select, verify, repair, or delete local speech models (SenseVoice Small & Qwen3-ASR)",
-        "设置默认语音识别语言（自动检测或按所选模型指定语种）",
-        "Choose automatic language detection or a fixed recognition language supported by the active model",
-        "设置单次语音输入允许的最长录音秒数（10–600 秒）",
-        "Set the maximum duration of a single voice recording (10–600 seconds)",
-        "在支持麦克风输入的客户端测试转写",
-        "Test transcription on a client with microphone input",
         "配置智能体执行期间发送消息的默认行为（立即发送纠偏 vs 排队等待）",
         "Choose whether messages sent during an active turn steer immediately or wait in queue",
         "开启或关闭在对话中划选文字后自动弹出快捷操作栏",

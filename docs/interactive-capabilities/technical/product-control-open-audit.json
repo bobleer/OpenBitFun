@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "generatedFrom": "src/shared/interactive-capabilities/catalog.json",
-  "catalogDigest": "60a7b96830cc55a915b936a8fb58eb9617b14350911db68580829df1fd18ab15",
-  "count": 160,
+  "catalogDigest": "56e678f432338c49252b3e21fe6eefdadd172ea284267c9888ade81ba4c16a75",
+  "count": 151,
   "reasonCounts": {
     "externalAuth": 4,
     "secretEntry": 6,
-    "unstructuredInteraction": 124,
+    "unstructuredInteraction": 115,
     "visualSelection": 26
   },
   "entries": [
@@ -1603,40 +1603,6 @@
     },
     {
       "capabilityId": "feature.voice-input",
-      "itemId": "composer-recording",
-      "titleZh": "在聊天输入框一键开始、完成或取消语音听写录音",
-      "titleEn": "Start, finish, or cancel voice dictation right from the chat composer",
-      "reasonCode": "unstructuredInteraction",
-      "reasonZh": "「在聊天输入框一键开始、完成或取消语音听写录音」需要你亲自对着麦克风说话并控制录音起止；智能体会为你打开语音设置或引导使用输入框麦克风按钮。",
-      "reasonEn": "\"Start, finish, or cancel voice dictation right from the chat composer\" requires live microphone speaking and user-timed start/stop control; the Agent opens Voice settings so you can enable and use the composer mic.",
-      "presentationTarget": {
-        "kind": "settings",
-        "pageId": "application.voice"
-      },
-      "evidence": [
-        "command:speech_start_input_session",
-        "command:speech_finish_input_session",
-        "command:speech_cancel_input_session"
-      ]
-    },
-    {
-      "capabilityId": "feature.voice-input",
-      "itemId": "stream-audio",
-      "titleZh": "录音期间实时分块采集音频并直观展示准备与识别状态",
-      "titleEn": "Stream audio chunks during recording with live preparation and transcription status",
-      "reasonCode": "unstructuredInteraction",
-      "reasonZh": "「录音期间实时分块采集音频并直观展示准备与识别状态」随聊天输入框的实时录音会话自动工作；智能体会打开语音配置入口方便你检查麦克风与模型就绪状态。",
-      "reasonEn": "\"Stream audio chunks during recording with live preparation and transcription status\" runs automatically during an active composer recording; the Agent opens Voice settings so you can verify model and mic readiness.",
-      "presentationTarget": {
-        "kind": "settings",
-        "pageId": "application.voice"
-      },
-      "evidence": [
-        "command:speech_append_audio_chunk"
-      ]
-    },
-    {
-      "capabilityId": "feature.voice-input",
       "itemId": "realtime-assistant-call",
       "titleZh": "从右下角 Hi 悬浮窗或悬浮窗模式切换到实时语音通话，边聊边让助手跨项目执行或停止任务",
       "titleEn": "Switch to a client-wide realtime voice call from the Hi dock or Floating Window mode to run or stop project tasks",
@@ -1672,89 +1638,6 @@
       "evidence": [
         "command:speech_get_realtime_config",
         "command:speech_save_realtime_config"
-      ]
-    },
-    {
-      "capabilityId": "feature.voice-input",
-      "itemId": "local-models",
-      "titleZh": "浏览、下载、校验、修复或清理 SenseVoice 与 Qwen3-ASR 本机离线语音模型",
-      "titleEn": "Browse, download, verify, repair, or delete local SenseVoice and Qwen3-ASR speech models",
-      "reasonCode": "unstructuredInteraction",
-      "reasonZh": "「浏览、下载、校验、修复或清理 SenseVoice 与 Qwen3-ASR 本机离线语音模型」涉及磁盘空间占用、模型下载进度与删除确认；智能体会为你打开「输入与交互 → 语音」设置页操作。",
-      "reasonEn": "\"Browse, download, verify, repair, or delete local SenseVoice and Qwen3-ASR speech models\" involves disk space, live download progress, and deletion confirmation; the Agent opens Input & Interaction → Voice settings for you.",
-      "presentationTarget": {
-        "kind": "settings",
-        "pageId": "application.voice"
-      },
-      "evidence": [
-        "command:speech_list_models",
-        "command:speech_download_model",
-        "command:speech_verify_model",
-        "command:speech_delete_model"
-      ]
-    },
-    {
-      "capabilityId": "feature.voice-input",
-      "itemId": "cancel-download",
-      "titleZh": "随时取消正在下载中的本地语音模型任务",
-      "titleEn": "Cancel an in-progress local speech-model download anytime",
-      "reasonCode": "unstructuredInteraction",
-      "reasonZh": "「随时取消正在下载中的本地语音模型任务」仅在模型下载进行中触发；智能体会打开语音模型管理页供你查看实时进度或点击取消。",
-      "reasonEn": "\"Cancel an in-progress local speech-model download anytime\" applies while a model download is actively running; the Agent opens the Voice settings section where you can cancel it.",
-      "presentationTarget": {
-        "kind": "settings",
-        "pageId": "application.voice"
-      },
-      "evidence": [
-        "command:speech_cancel_model_download"
-      ]
-    },
-    {
-      "capabilityId": "feature.voice-input",
-      "itemId": "language-microphone",
-      "titleZh": "选择「自动」或指定识别语言，并切换当前使用的系统麦克风",
-      "titleEn": "Choose Auto or an explicit recognition language and pick your active system microphone",
-      "reasonCode": "unstructuredInteraction",
-      "reasonZh": "「选择「自动」或指定识别语言，并切换当前使用的系统麦克风」需要结合你当前插拔的音频输入硬件与口述语种偏好在界面点选；智能体会打开语音设置供你切换。",
-      "reasonEn": "\"Choose Auto or an explicit recognition language and pick your active system microphone\" depends on your connected audio hardware and language preference; the Agent opens Voice settings so you can pick the right mic and language.",
-      "presentationTarget": {
-        "kind": "settings",
-        "pageId": "application.voice"
-      },
-      "evidence": [
-        "command:save_cloud_speech_config"
-      ]
-    },
-    {
-      "capabilityId": "feature.voice-input",
-      "itemId": "diagnostic-test",
-      "titleZh": "在设置页直接试录一段话，测试麦克风收音并查看毫秒级推理耗时",
-      "titleEn": "Run a quick mic and recognition test in Settings with millisecond timing feedback",
-      "reasonCode": "unstructuredInteraction",
-      "reasonZh": "「在设置页直接试录一段话，测试麦克风收音并查看毫秒级推理耗时」需要你现场开口试录并核对识别文本；智能体会直接定位到语音测试面板交由你体验。",
-      "reasonEn": "\"Run a quick mic and recognition test in Settings with millisecond timing feedback\" requires speaking a live test phrase and checking the transcribed output; the Agent opens the Voice diagnostics section for you.",
-      "presentationTarget": {
-        "kind": "settings",
-        "pageId": "application.voice"
-      },
-      "evidence": [
-        "source:src/nsh-ui/src/scenes/SettingsScene.tsx#recognition"
-      ]
-    },
-    {
-      "capabilityId": "feature.voice-input",
-      "itemId": "edit-transcript",
-      "titleZh": "识别完成后将文字放回聊天输入框，方便补充修改后再发送",
-      "titleEn": "Place transcribed text into the chat composer so you can edit before sending",
-      "reasonCode": "unstructuredInteraction",
-      "reasonZh": "「识别完成后将文字放回聊天输入框，方便补充修改后再发送」在当前聊天输入框草稿中直接完成；录音结束后你可自由增删文字或附加文件，满意后再按发送。",
-      "reasonEn": "\"Place transcribed text into the chat composer so you can edit before sending\" takes place directly inside your live chat composer draft so you can refine wording or attach files before sending.",
-      "presentationTarget": {
-        "kind": "settings",
-        "pageId": "application.voice"
-      },
-      "evidence": [
-        "command:speech_finish_input_session"
       ]
     },
     {
@@ -1862,41 +1745,6 @@
       "evidence": [
         "command:speech_get_realtime_config",
         "command:speech_save_realtime_config"
-      ]
-    },
-    {
-      "capabilityId": "setting.application.input",
-      "itemId": "local-models",
-      "titleZh": "下载、选择、验证、修复或删除本地语音模型（SenseVoice Small 与 Qwen3-ASR）",
-      "titleEn": "Download, select, verify, repair, or delete local speech models (SenseVoice Small & Qwen3-ASR)",
-      "reasonCode": "unstructuredInteraction",
-      "reasonZh": "“下载、选择、验证、修复或删除本地语音模型（SenseVoice Small 与 Qwen3-ASR）”涉及本地模型体积对照、实时下载进度与完整性校验；智能体会为你打开语音模型管理区。",
-      "reasonEn": "“Download, select, verify, repair, or delete local speech models (SenseVoice Small & Qwen3-ASR)” involves model size review, live download progress, and integrity verification; the Agent opens the local speech-model section for you.",
-      "presentationTarget": {
-        "kind": "settings",
-        "pageId": "application.voice"
-      },
-      "evidence": [
-        "command:speech_download_model",
-        "command:speech_verify_model",
-        "command:speech_delete_model"
-      ]
-    },
-    {
-      "capabilityId": "setting.application.input",
-      "itemId": "microphone-test",
-      "titleZh": "在支持麦克风输入的客户端测试转写",
-      "titleEn": "Test transcription on a client with microphone input",
-      "reasonCode": "unstructuredInteraction",
-      "reasonZh": "“在支持麦克风输入的客户端测试转写”需要用户选择输入设备并录制一段用于测试的音频。",
-      "reasonEn": "Test transcription on a client with microphone input by choosing a device and recording a short sample in that client.",
-      "presentationTarget": {
-        "kind": "settings",
-        "pageId": "application.voice"
-      },
-      "evidence": [
-        "command:speech_start_input_session",
-        "command:speech_finish_input_session"
       ]
     },
     {

@@ -1064,6 +1064,57 @@
           ]
         },
         {
+          "id": "conversation-whiteboard",
+          "titleZh": "在会话中编辑白板",
+          "titleEn": "Edit a conversation whiteboard",
+          "descriptionZh": "让智能体查看当前白板，绘制图表、便签或幻灯片，再审阅并应用修改。",
+          "descriptionEn": "Ask the agent to inspect the attached board, draw diagrams or build slides, then review and apply the changes.",
+          "control": {
+            "kind": "delegate",
+            "tools": [
+              "list_scenes",
+              "get_scene",
+              "search_scene_content",
+              "get_scene_content",
+              "edit_scene_content",
+              "read_freeform_format",
+              "read_diagram_format",
+              "read_presentation_format",
+              "create_mermaid_diagram",
+              "create_diagram",
+              "get_diagram",
+              "create_sticky_notes",
+              "transform_elements",
+              "create_chart",
+              "create_table",
+              "add_image",
+              "check_scene_layout",
+              "take_screenshot",
+              "list_slides",
+              "create_slide",
+              "compose_slide",
+              "compose_slides",
+              "update_slide",
+              "duplicate_slide",
+              "delete_slide",
+              "set_slide_animations",
+              "ProposeWhiteboardChanges"
+            ],
+            "workflowZh": [
+              "附加白板或选区并说明修改内容。",
+              "检查草稿并选择「应用到白板」。"
+            ],
+            "workflowEn": [
+              "Attach a board or selection and describe the changes.",
+              "Review the draft and choose Apply to whiteboard."
+            ]
+          },
+          "evidence": [
+            "source:src/crates/execution/tool-provider-groups/src/lib.rs#ProposeWhiteboardChanges",
+            "source:src/apps/desktop/README.md#Conversation whiteboard"
+          ]
+        },
+        {
           "id": "goals",
           "titleZh": "用 /goal 创建跨轮次持久会话目标，让智能体自主推进直到真正达成",
           "titleEn": "Set a persistent multi-turn session goal with /goal so the agent keeps driving until completion",
