@@ -283,7 +283,7 @@ switcher in the main flow.
   full-bleed `<Overlay>` wrapping `ModalHeader`, bounded scrollable `ModalBody`
   `<Scroll style={{ flexShrink: 1, minHeight: 0, maxHeight: 540 }}>`, and
   `ModalFooter`; anchored `DropdownMenu`, `ContextMenuOverlay`, searchable
-  `SelectDropdown`, and `ToastHost` / `pushToast`).
+  `SelectDropdown`, and `ToastHost` / unified `pushToast` (10 s auto-dismiss, with `FloatingNotice` as its scene-scoped adapter)).
 - `src/ui/primitives.tsx`: reusable OpenBitFun Tauri UI primitives (`Button`,
   `IconButton`, `ActionButton`, `PillChip`, `SegmentedTabs`, `ToggleSwitch`,
   `SectionCard`, `ConfigSection`, `ConfigRow`, `Badge`, `KbdHint`, `StatusDot`,

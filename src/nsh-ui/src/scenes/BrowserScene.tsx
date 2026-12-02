@@ -570,6 +570,7 @@ function NativeBody(props: { compact: boolean }) {
         <Toolbar compact={props.compact} />
         <If when={browserPicking() ? "picking" : ""}>
           <FloatingNotice
+            persistent
             tone="info"
             icon="compass"
             message={tr("browser.picking")}

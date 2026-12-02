@@ -277,8 +277,8 @@ test("cross-platform font stacks guarantee sans-serif CJK fallbacks and keep Win
     expect(fontMono()).toContain('"Noto Sans CJK SC"');
     expect(fontMono().endsWith("monospace")).toBe(true);
 
-    // Unified toast auto-dismiss duration is 6 seconds.
-    expect(DEFAULT_TOAST_DURATION_MS).toBe(6000);
+    // Unified toast auto-dismiss duration is 10 seconds.
+    expect(DEFAULT_TOAST_DURATION_MS).toBe(10_000);
   } finally {
     currentLocale.set(before);
   }

@@ -2813,7 +2813,7 @@ function BranchSwitchBlockerBar() {
   return (
     <If when={branchSwitchBlocker()}>
       {blocker => (
-        <FloatingNotice tone="warning" accessibilityLabel="git-switch-blocker" group="git-switch-blocker"
+        <FloatingNotice persistent tone="warning" accessibilityLabel="git-switch-blocker" group="git-switch-blocker"
           message={blocker().kind === "untracked"
             ? tr("git.switchBlockedUntracked", { branch: blocker().targetBranch })
             : tr("git.switchBlocked", { branch: blocker().targetBranch })}
