@@ -914,6 +914,8 @@ export const zhTWMessages: Record<MessageKey, string> = {
 
   // ── 檔案場景 ──
   "files.explorer": "檔案總管",
+  "files.hiddenFolders": "查看摺疊的資料夾",
+  "files.emptyFolder": "此資料夾是空的。",
   "files.toggleExplorer": "展開或收合檔案樹",
   "files.refreshExplorer": "重新整理檔案樹",
   "files.fileActions": "檔案操作",
