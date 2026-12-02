@@ -1,5 +1,5 @@
 import { ToolPaneHeader } from "../ui/toolPane";
-import { cleanup, computed, effect, pixelRatio, Scroll, signal, Text, untracked, View, type Point, type ViewRef } from "nsh";
+import { cleanup, computed, effect, fontScale, pixelRatio, Scroll, signal, Text, untracked, View, type Point, type TextStyle, type ViewRef, type ViewStyle } from "nsh";
 import { Terminal, type TerminalRef } from "nsh/base";
 import { fleetDeviceById } from "../fleetStore";
 import { formatCount } from "../format";
@@ -438,11 +438,47 @@ function quickProfileOptions(): SelectDropdownOption<string>[] {
   }));
 }
 
-interface TerminalGrid {
+export interface TerminalGrid {
   fontFamily: string;
+  /** Unscaled base size inherited by `<Text>` inside `<Terminal>`, which NSH multiplies by `fontScale()`. */
   fontSize: number;
+  /** Drawn glyph size (`fontSize * fontScale()`) passed to `<Terminal>` so cell metrics match drawn glyphs. */
+  drawnFontSize: number;
   lineHeight: number;
   scrollback: number;
+}
+
+/**
+ * Resolves `<Terminal>` grid metrics for the active display density and OS text scale.
+ *
+ * NSH 0.7.2's `<Terminal>` measures cell width, wide-glyph advances, and row height from
+ * `props.fontSize` / `props.lineHeight` without multiplying by `fontScale()` (unlike
+ * `Editor` and `DiffView`), while `nsh-core` still scales every `<Text>` node inside its
+ * rows by `fontScale()` (e.g. Windows Accessibility `TextScaleFactor`). Passing
+ * `drawnFontSize = fontSize * textScale` to `<Terminal>` while overriding the host view's
+ * inherited `style.fontSize = fontSize` keeps measured cells, cursor, backgrounds, PTY
+ * columns, and drawn glyphs identical at every text scale.
+ */
+export function resolveTerminalGrid(options: {
+  fontFamily?: string | null;
+  fontSize: number;
+  scrollback?: number;
+  pixelRatio: number;
+  fontScale: number;
+}): TerminalGrid {
+  const scale = Number.isFinite(options.pixelRatio) && options.pixelRatio > 0 ? options.pixelRatio : 1;
+  const textScale = Number.isFinite(options.fontScale) && options.fontScale > 0 ? options.fontScale : 1;
+  const baseLineHeight = Math.round(options.fontSize * (18 / 13));
+  return {
+    fontFamily: terminalFontFamily(options.fontFamily),
+    fontSize: options.fontSize,
+    drawnFontSize: options.fontSize * textScale,
+    // NSH lays out each rendered row on whole device pixels. Its grid and
+    // cursor must use that same height, including on fractional displays and
+    // non-100% OS text scales.
+    lineHeight: Math.round(baseLineHeight * textScale * scale) / scale,
+    scrollback: options.scrollback ?? 10_000,
+  };
 }
 
 function TerminalViewport(props: TerminalGrid) {
@@ -493,6 +529,11 @@ function TerminalViewport(props: TerminalGrid) {
     terminalFocused.set(mountedTerminals.size > 0);
   });
 
+  // `nsh-core` inherits `fontSize` on component host views so descendant `<Text>`
+  // scales from the base size (`props.fontSize * fontScale() === props.drawnFontSize`),
+  // even though generated `ComponentHostProps.style` narrows to `ViewStyle`.
+  const hostStyle: TextStyle = { flex: 1, minHeight: 0, minWidth: 0, fontSize: props.fontSize };
+
   return (
     // The keyboard going into a view makes its size the shell's.
     <View style={{ flex: 1, minHeight: 0, minWidth: 0 }} onFocusIn={() => viewport.focus()}>
@@ -511,9 +552,13 @@ function TerminalViewport(props: TerminalGrid) {
             mountedTerminals.add(renderer);
           });
         }}
-        style={{ flex: 1, minHeight: 0, minWidth: 0 }}
+        // A VT row is already wrapped to the emulator's columns; disallowing
+        // soft-wrap stops any overflow during resize settle from wrapping
+        // inside a centered fixed-height row and colliding with adjacent rows.
+        class="whitespace-nowrap"
+        style={hostStyle as ViewStyle}
         fontFamily={props.fontFamily}
-        fontSize={props.fontSize}
+        fontSize={props.drawnFontSize}
         lineHeight={props.lineHeight}
         cursorStyle={cursorStyle()}
         accessibilityLabel="terminal-viewport"
@@ -536,17 +581,13 @@ export function TerminalScene(props: { compact?: boolean } = {}) {
   attachTerminalWriter(writeToMountedTerminals, resetMountedTerminals);
   const grid = computed<TerminalGrid>(() => {
     const prefs = terminalPreferences();
-    const fontSize = prefs?.fontSize ?? textSize(13);
-    const lineHeight = Math.round(fontSize * (18 / 13));
-    const scale = pixelRatio();
-    // NSH lays out each rendered row on whole device pixels. Its grid and
-    // cursor must use that same height, including on fractional displays.
-    return {
-      fontFamily: terminalFontFamily(prefs?.fontFamily),
-      fontSize,
-      lineHeight: Math.round(lineHeight * scale) / scale,
-      scrollback: prefs?.scrollback ?? 10_000,
-    };
+    return resolveTerminalGrid({
+      fontFamily: prefs?.fontFamily,
+      fontSize: prefs?.fontSize ?? textSize(13),
+      scrollback: prefs?.scrollback,
+      pixelRatio: pixelRatio(),
+      fontScale: fontScale(),
+    });
   });
   const sceneWidth = createSceneWidth();
   const tabStrip = createSceneWidth();
