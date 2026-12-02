@@ -83,6 +83,7 @@ test("a followed history refreshes on open and submits once against the viewed t
   await app.type("composer", "Continue debugging");
   await app.press("label:Send");
   await app.waitFor("Branched from Codex");
+  expect(requests.some(call => call.action === "fork_session")).toBe(false);
   const writes = requests.filter(call => call.action === "submit_user_message");
   expect(writes.length).toBe(1);
   expect(writes[0]?.request).toMatchObject({
