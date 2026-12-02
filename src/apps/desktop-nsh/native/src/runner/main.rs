@@ -33,6 +33,8 @@ mod miniapp_launch;
 mod panel_context_menu;
 #[cfg(target_os = "macos")]
 mod panel_drag;
+#[cfg(all(test, any(target_os = "macos", windows, target_os = "linux")))]
+mod terminal_scaling_tests;
 
 use std::process::ExitCode;
 
@@ -54,7 +56,9 @@ mod platform {
     /// embedded engine in one process in the wrong place, so a card would
     /// show as an empty area. The UI then shows the card's source instead.
     pub(crate) fn register_native_cards() -> bool {
-        if std::env::var_os("OPENBITFUN_NATIVE_UI_CARDS").as_deref() != Some(std::ffi::OsStr::new("1")) {
+        if std::env::var_os("OPENBITFUN_NATIVE_UI_CARDS").as_deref()
+            != Some(std::ffi::OsStr::new("1"))
+        {
             return false;
         }
         nsh_platform_macos::set_components(super::genui_card::register);
