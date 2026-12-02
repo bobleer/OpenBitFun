@@ -258,8 +258,14 @@
     };
   }
 
-  function writeHandoff(storage, deviceId, now = Date.now()) {
+  function writeHandoff(storage, deviceId, now = Date.now(), extra = null) {
     const handoff = { v: 1, deviceId, at: now };
+    if (extra && typeof extra === "object") {
+      if (extra.session && typeof extra.session === "object") handoff.session = extra.session;
+      if (typeof extra.bundleId === "string" && BUNDLE_ID_RE.test(extra.bundleId)) handoff.bundleId = extra.bundleId;
+      if (typeof extra.bundleVersion === "string" && extra.bundleVersion) handoff.bundleVersion = extra.bundleVersion;
+      if (typeof extra.ownerDeviceId === "string" && extra.ownerDeviceId) handoff.ownerDeviceId = extra.ownerDeviceId;
+    }
     storage.setItem(HANDOFF_KEY, JSON.stringify(handoff));
     return handoff;
   }
@@ -1074,6 +1080,8 @@
       resendAt: null,
       devices: [],
       entryCandidates: [],
+      sessionSnapshot: null,
+      sessionFetchedAt: 0,
       connectingId: null,
       warmProgress: null,
       busy: false,
@@ -1236,7 +1244,14 @@
       }
 
       try {
-        writeHandoff(window.sessionStorage, device.deviceId);
+        const bundleVersion =
+          resolved.manifest && typeof resolved.manifest.version === "string" ? resolved.manifest.version : null;
+        writeHandoff(window.sessionStorage, device.deviceId, Date.now(), {
+          session: freshSessionSnapshot(),
+          bundleId: answer.bundleId,
+          bundleVersion,
+          ownerDeviceId: resolved.ownerDeviceId,
+        });
       } catch {
         throw new LauncherError(
           "unsupported",
@@ -1273,7 +1288,12 @@
         return false;
       }
       try {
-        writeHandoff(window.sessionStorage, device.deviceId);
+        writeHandoff(window.sessionStorage, device.deviceId, Date.now(), {
+          session: freshSessionSnapshot(),
+          bundleId: lookup.bundleId,
+          bundleVersion: lookup.version || null,
+          ownerDeviceId: lookup.ownerDeviceId || null,
+        });
       } catch {
         return false;
       }
@@ -1281,6 +1301,10 @@
       target.hash = `device=${encodeURIComponent(device.deviceId)}`;
       window.location.replace(target.href);
       return true;
+    }
+
+    function freshSessionSnapshot() {
+      return Date.now() - state.sessionFetchedAt <= 30_000 ? state.sessionSnapshot : null;
     }
 
     async function loadDevicesAndConnect(showListOnly, initialFailure, preloadedPayload = null) {
@@ -1310,7 +1334,6 @@
       state.entryCandidates = Array.isArray(payload.entryCandidates)
         ? payload.entryCandidates.filter(id => typeof id === "string" && id.length > 0)
         : [];
-
       if (showListOnly) {
         state.failure = initialFailure || null;
         state.phase = "devices";
@@ -1435,7 +1458,7 @@
           state.github = null;
           state.account = answer.account;
           state.busy = false;
-          await loadDevicesAndConnect(false, null);
+          await boot(false);
           return;
         }
         if (answer.status === "expired") flow.expired = true;
@@ -1501,7 +1524,7 @@
         state.code = "";
         state.busy = false;
         stopResendTicker();
-        await loadDevicesAndConnect(false, null);
+        await boot(false);
         return;
       } catch (err) {
         state.failure = err instanceof LauncherError ? err : new LauncherError("unavailable", String(err));
@@ -1524,6 +1547,7 @@
         state.account = null;
         state.devices = [];
         state.entryCandidates = [];
+        state.sessionSnapshot = null;
         state.challenge = null;
         state.code = "";
         state.connectingId = null;
@@ -1991,10 +2015,9 @@
         state.githubAvailable = Array.isArray(session.signInMethods) && session.signInMethods.includes("github");
         if (session.signedIn === true) {
           state.account = session.account || { signedIn: true };
-          const preloaded = Array.isArray(session.devices)
-            ? { devices: session.devices, entryCandidates: session.entryCandidates, cloudNode: session.cloudNode }
-            : null;
-          await loadDevicesAndConnect(fragment.showDevices, fragment.failure, preloaded);
+          state.sessionSnapshot = session;
+          state.sessionFetchedAt = Date.now();
+          await loadDevicesAndConnect(fragment.showDevices, fragment.failure, Array.isArray(session.devices) ? session : null);
           return;
         }
         state.account = null;

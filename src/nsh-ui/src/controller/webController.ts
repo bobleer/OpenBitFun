@@ -177,10 +177,20 @@ export function uiPrepareError(error: unknown): ControllerError {
 }
 
 interface PageLaunchState {
-  handoff?: { deviceId?: unknown } | null;
+  handoff?: {
+    deviceId?: unknown;
+    at?: unknown;
+    session?: unknown;
+    bundleId?: unknown;
+    bundleVersion?: unknown;
+    ownerDeviceId?: unknown;
+  } | null;
   showDevices?: unknown;
   uiError?: { reason?: unknown; file?: unknown } | null;
 }
+
+/** Max age for reusing the launcher's `/session?include=devices` snapshot on `/b/` handoff. */
+const HANDOFF_SESSION_MAX_AGE_MS = 30_000;
 
 /** The launch state for what the page realm read (`openbitfun.controller.page`). */
 export function launchStateOf(page: PageLaunchState | null | undefined): ControllerLaunchState {
@@ -255,12 +265,12 @@ export interface UiUpdateDecisionInput {
 export function shouldOfferUiUpdate(input: UiUpdateDecisionInput): boolean {
   if (!input.runningBundleId || !input.candidateBundleId) return false;
   if (input.candidateBundleId === input.runningBundleId) return false;
-  const versionCmp = compareManifestVersions(input.candidateVersion, input.runningVersion);
-  if (versionCmp !== null) {
-    if (versionCmp < 0) return false;
-    if (versionCmp > 0) return true;
-  }
-  return Boolean(input.runningOwnerDeviceId) && input.candidateOwnerDeviceId === input.runningOwnerDeviceId;
+  return isUiUpgrade(input.runningVersion, input.runningOwnerDeviceId, input.candidateVersion, input.candidateOwnerDeviceId);
+}
+
+function isUiUpgrade(currentVersion: string | null, currentOwner: string | null, version: string | null, owner: string): boolean {
+  const order = compareManifestVersions(version, currentVersion);
+  return order === null || order === 0 ? currentOwner === owner : order > 0;
 }
 
 export function createWebController(options: WebControllerOptions): ControllerPort {
@@ -276,9 +286,11 @@ export function createWebController(options: WebControllerOptions): ControllerPo
   let devicesInFlight: Promise<Record<string, unknown>> | null = null;
   /** Device X25519 public keys supplied inline by `/devices` (avoids a separate `/devices/:id/key` RTT). */
   const deviceKeys = new Map<string, string>();
-  /** The running page's manifest version and bundle owner, captured when `placeUi` stays here. */
+  /** The running page's manifest version and bundle owner, captured from handoff or `placeUi`. */
   let runningVersion: string | null = null;
   let runningOwnerDeviceId: string | null = null;
+  /** One-shot fresh `/session?include=devices` snapshot carried from the launcher handoff. */
+  let handoffSession: Record<string, unknown> | null = null;
 
   function ingestDevicesPayload(answer: Record<string, unknown>): void {
     rememberCloudNode(answer.cloudNode);
@@ -374,17 +386,13 @@ export function createWebController(options: WebControllerOptions): ControllerPo
     kind: "web",
     get github() { return githubAvailable ? github : undefined; },
     async restore() {
-      const answer = await request("/session?include=devices");
+      const answer = handoffSession ?? (await request("/session?include=devices"));
+      handoffSession = null;
       githubAvailable = Array.isArray(answer.signInMethods) && answer.signInMethods.includes("github");
       if (answer.signedIn !== true) return null;
       if (Array.isArray(answer.devices)) {
-        const preloaded: Record<string, unknown> = {
-          devices: answer.devices,
-          entryCandidates: answer.entryCandidates,
-          cloudNode: answer.cloudNode,
-        };
-        ingestDevicesPayload(preloaded);
-        prefetchedDevices = preloaded;
+        ingestDevicesPayload(answer);
+        prefetchedDevices = answer;
       }
       return accountOf(answer.account);
     },
@@ -484,12 +492,36 @@ export function createWebController(options: WebControllerOptions): ControllerPo
     },
     async launchState() {
       try {
-        return launchStateOf(await callController<PageLaunchState>("page"));
+        const page = await callController<PageLaunchState>("page");
+        const handoff = page?.handoff;
+        if (handoff && typeof handoff === "object") {
+          const version = asString(handoff.bundleVersion);
+          const owner = asString(handoff.ownerDeviceId);
+          if (handoff.bundleId === options.uiBundleId && options.uiBundleId) {
+            runningVersion = version;
+            runningOwnerDeviceId = owner;
+          }
+          const at = typeof handoff.at === "number" ? handoff.at : null;
+          const fresh = at !== null && Math.abs(Date.now() - at) <= HANDOFF_SESSION_MAX_AGE_MS;
+          const session = handoff.session && typeof handoff.session === "object" && !Array.isArray(handoff.session)
+            ? (handoff.session as Record<string, unknown>)
+            : null;
+          if (fresh && session && session.signedIn === true && session.account) {
+            handoffSession = session;
+          }
+        }
+        return launchStateOf(page);
       } catch {
         return launchStateOf(null);
       }
     },
     async placeUi(connection): Promise<ControllerUiPlacement> {
+      // Already running inside a Service-Worker-verified `/b/<bundleId>/` page
+      // placed by the launcher: mount immediately without blocking on a second
+      // `fleet_ui_bundle` round-trip, and run update verification in the background.
+      if (options.bundlePage && options.uiBundleId) {
+        return { kind: "here", checkInBackground: true };
+      }
       const resolved = await resolveUiBundle(connection, { allowTransientFallback: true });
       const prepared = await prepareBundleOnLoader(resolved, connection.deviceId);
       if (options.uiBundleId && prepared.bundleId === options.uiBundleId) {
@@ -518,31 +550,25 @@ export function createWebController(options: WebControllerOptions): ControllerPo
       // its current banner state rather than falling back to a single host's older manifest.
       const resolved = await resolveUiBundle(connection, { allowTransientFallback: false });
       const version = asString((resolved.manifest as Record<string, unknown>)?.version);
-      const versionCmp = compareManifestVersions(version, runningVersion);
-      if (versionCmp !== null) {
-        if (versionCmp < 0) return null;
-        if (versionCmp === 0 && (!runningOwnerDeviceId || resolved.ownerDeviceId !== runningOwnerDeviceId)) {
-          return null;
-        }
-      } else if (!runningOwnerDeviceId || resolved.ownerDeviceId !== runningOwnerDeviceId) {
-        return null;
-      }
       if (resolved.statedBundleId && resolved.statedBundleId === options.uiBundleId) {
+        if (!runningVersion && version) runningVersion = version;
+        if (!runningOwnerDeviceId) runningOwnerDeviceId = resolved.ownerDeviceId;
         return null;
       }
+      if (options.bundlePage && (!runningVersion || !runningOwnerDeviceId)) {
+        const current = await callController<{ bundleId: string; version?: string; ownerDeviceId?: string } | null>("runningBundle")
+          .catch(() => null);
+        if (current?.bundleId === options.uiBundleId) {
+          runningVersion = asString(current.version);
+          runningOwnerDeviceId = asString(current.ownerDeviceId);
+        }
+      }
+      if (!isUiUpgrade(runningVersion, runningOwnerDeviceId, version, resolved.ownerDeviceId)) return null;
       const prepared = await prepareBundleOnLoader(resolved, connection.deviceId);
-      if (
-        !shouldOfferUiUpdate({
-          runningBundleId: options.uiBundleId,
-          runningVersion,
-          runningOwnerDeviceId,
-          candidateBundleId: prepared.bundleId,
-          candidateVersion: version,
-          candidateOwnerDeviceId: resolved.ownerDeviceId,
-        })
-      ) {
-        return null;
-      }
+      if (!shouldOfferUiUpdate({
+        runningBundleId: options.uiBundleId, runningVersion, runningOwnerDeviceId,
+        candidateBundleId: prepared.bundleId, candidateVersion: version, candidateOwnerDeviceId: resolved.ownerDeviceId,
+      })) return null;
       const deviceId = connection.deviceId;
       return {
         bundleId: prepared.bundleId,

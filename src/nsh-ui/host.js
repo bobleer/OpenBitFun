@@ -5036,13 +5036,13 @@ function uiLoaderWorker(registration) {
   });
 }
 
-function askUiLoader(worker, message) {
+function askUiLoader(worker, message, timeout = UI_LOADER_TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
     const channel = new MessageChannel();
     const timer = setTimeout(() => {
       channel.port1.close();
       reject(new Error("the UI loader did not answer"));
-    }, UI_LOADER_TIMEOUT_MS);
+    }, timeout);
     channel.port1.onmessage = event => {
       clearTimeout(timer);
       channel.port1.close();
@@ -5130,221 +5130,265 @@ function readControllerPage() {
   return state;
 }
 
-function createController(player) {
-  const sockets = new Map();
+const PREWARM_HANDOFF_MAX_AGE_MS = 30000;
+const PREWARM_IDLE_TIMEOUT_MS = 15000;
 
-  function emit(id, payload) {
-    player.hostEvent("openbitfun.controller.socket", { id, ...payload });
+let prewarmedSocket = null;
+
+function emitSocketEvent(socket, payload) {
+  if (socket.pendingEvents !== null) {
+    socket.pendingEvents.push(payload);
+    return;
   }
+  if (socket.player && socket.id) {
+    socket.player.hostEvent("openbitfun.controller.socket", { id: socket.id, ...payload });
+  }
+}
 
-  function finish(socket, code, reason) {
-    if (socket.finished) return;
-    socket.finished = true;
-    if (socket.timer) clearTimeout(socket.timer);
-    socket.timer = null;
-    // Drop queued chunks immediately so large ArrayBuffers are never retained after close.
+function finishE2eSocket(socket, code, reason) {
+  if (socket.finished) return;
+  socket.finished = true;
+  if (socket.timer) clearTimeout(socket.timer);
+  socket.timer = null;
+  if (socket.idleTimer) clearTimeout(socket.idleTimer);
+  socket.idleTimer = null;
+  // Drop queued chunks immediately so large ArrayBuffers are never retained after close.
+  socket.chunks = [];
+  socket.chunkOffset = 0;
+  socket.bufferedBytes = 0;
+  if (socket.onFinish) socket.onFinish(socket);
+  const ws = socket.ws;
+  socket.ws = null;
+  if (ws) {
+    ws.onopen = null;
+    ws.onmessage = null;
+    ws.onerror = null;
+    ws.onclose = null;
+    try {
+      if (ws.readyState <= 1) ws.close(1000, "closed");
+    } catch {
+      // Already closing.
+    }
+  }
+  emitSocketEvent(socket, { type: "close", code, reason });
+}
+
+function sendE2eBytes(socket, bytes) {
+  for (let offset = 0; offset < bytes.length; offset += E2E_WS_CHUNK) {
+    socket.ws.send(bytes.subarray(offset, Math.min(bytes.length, offset + E2E_WS_CHUNK)));
+  }
+}
+
+async function sealE2eRecord(socket, type, payload) {
+  const subtle = controllerSubtle();
+  const plaintext = concatBytes(new Uint8Array([type]), payload);
+  const nonce = e2eNonce(socket.sendCounter);
+  socket.sendCounter += 1;
+  const sealed = new Uint8Array(await subtle.encrypt({ name: "AES-GCM", iv: nonce }, socket.sendKey, plaintext));
+  return lengthPrefixed(sealed);
+}
+
+/** Queues one encrypted record; records leave in order. */
+function queueE2eRecord(socket, type, payload) {
+  socket.outbound = socket.outbound
+    .then(async () => {
+      if (socket.finished || !socket.sendKey) return;
+      const framed = await sealE2eRecord(socket, type, payload);
+      if (!socket.finished) sendE2eBytes(socket, framed);
+    })
+    .catch(error => finishE2eSocket(socket, 4500, `channel_failed: ${error && error.message ? error.message : error}`));
+}
+
+async function handleE2eServerHello(socket, body) {
+  const subtle = controllerSubtle();
+  await socket.handshakeReady;
+  if (socket.finished) return;
+  let answer;
+  try {
+    answer = JSON.parse(fromUtf8.decode(body));
+  } catch {
+    throw new Error("unsupported: the device answered something other than the browser channel; update OpenBitFun there");
+  }
+  if (answer && typeof answer.error === "string") {
+    const code = answer.error === "not_account_device" ? 4403 : answer.error === "mesh_signed_out" ? 4404 : 4401;
+    finishE2eSocket(socket, code, `${answer.error}: ${answer.message || "the device refused the connection"}`);
+    return;
+  }
+  const serverClaims = {
+    ...socket.claims,
+    fingerprint: `${E2E_FINGERPRINT_PREFIX}${socket.eph}:${answer.eph}`,
+  };
+  const expected = await meshProof(subtle, socket.handshakeKey, "server", serverClaims);
+  if (typeof answer.proof !== "string" || answer.proof !== expected) {
+    finishE2eSocket(socket, 4403, "impostor: the device could not prove it is your device");
+    return;
+  }
+  const shared = await x25519Shared(subtle, socket.ephemeral.privateKey, base64ToBytes(answer.eph));
+  const okm = await hkdfSha256(
+    subtle,
+    shared,
+    socket.handshakeKey,
+    utf8.encode(`${E2E_KEYS_INFO}\n${socket.proof}\n${answer.proof}`),
+    512,
+  );
+  socket.sendKey = await subtle.importKey("raw", okm.slice(0, 32), "AES-GCM", false, ["encrypt"]);
+  socket.receiveKey = await subtle.importKey("raw", okm.slice(32, 64), "AES-GCM", false, ["decrypt"]);
+  okm.fill(0);
+  shared.fill(0);
+  socket.ready = true;
+  if (socket.timer) clearTimeout(socket.timer);
+  socket.timer = null;
+  emitSocketEvent(socket, {
+    type: "open",
+    protocol: typeof answer.protocol === "number" ? answer.protocol : null,
+    capabilities: Array.isArray(answer.capabilities) ? answer.capabilities : [],
+  });
+}
+
+async function handleE2eRecord(socket, body) {
+  if (!socket.ready) {
+    await handleE2eServerHello(socket, body);
+    return;
+  }
+  const subtle = controllerSubtle();
+  const nonce = e2eNonce(socket.receiveCounter);
+  socket.receiveCounter += 1;
+  const plaintext = new Uint8Array(await subtle.decrypt({ name: "AES-GCM", iv: nonce }, socket.receiveKey, body));
+  const type = plaintext[0];
+  const payload = plaintext.subarray(1);
+  if (type === 1) {
+    emitSocketEvent(socket, { type: "message", data: fromUtf8.decode(payload) });
+  } else if (type === 3) {
+    queueE2eRecord(socket, 4, payload.slice());
+  } else if (type === 5) {
+    const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+    const code = payload.length >= 2 ? view.getUint16(0) : 1000;
+    finishE2eSocket(socket, code, payload.length > 2 ? fromUtf8.decode(payload.subarray(2)) : "closed by the device");
+  }
+}
+
+/** Reads the leading big-endian uint32 record length across queued chunks in O(1). */
+function peekE2eRecordLength(socket) {
+  const first = socket.chunks[0];
+  if (first && first.length - socket.chunkOffset >= 4) {
+    return new DataView(first.buffer, first.byteOffset + socket.chunkOffset, 4).getUint32(0);
+  }
+  const header = new Uint8Array(4);
+  let written = 0;
+  let idx = 0;
+  let offset = socket.chunkOffset;
+  while (written < 4 && idx < socket.chunks.length) {
+    const chunk = socket.chunks[idx];
+    const take = Math.min(4 - written, chunk.length - offset);
+    header.set(chunk.subarray(offset, offset + take), written);
+    written += take;
+    idx += 1;
+    offset = 0;
+  }
+  return new DataView(header.buffer).getUint32(0);
+}
+
+/** Consumes `count` bytes from the front of the chunk queue into one fresh Uint8Array in O(count). */
+function takeE2eBytes(socket, skip, length) {
+  let remainingSkip = skip;
+  while (remainingSkip > 0 && socket.chunks.length > 0) {
+    const head = socket.chunks[0];
+    const avail = head.length - socket.chunkOffset;
+    if (remainingSkip < avail) {
+      socket.chunkOffset += remainingSkip;
+      socket.bufferedBytes -= remainingSkip;
+      remainingSkip = 0;
+    } else {
+      socket.chunks.shift();
+      socket.chunkOffset = 0;
+      socket.bufferedBytes -= avail;
+      remainingSkip -= avail;
+    }
+  }
+  const out = new Uint8Array(length);
+  let written = 0;
+  while (written < length && socket.chunks.length > 0) {
+    const head = socket.chunks[0];
+    const avail = head.length - socket.chunkOffset;
+    const take = Math.min(length - written, avail);
+    out.set(head.subarray(socket.chunkOffset, socket.chunkOffset + take), written);
+    written += take;
+    socket.bufferedBytes -= take;
+    if (take === avail) {
+      socket.chunks.shift();
+      socket.chunkOffset = 0;
+    } else {
+      socket.chunkOffset += take;
+    }
+  }
+  if (socket.bufferedBytes === 0) {
     socket.chunks = [];
     socket.chunkOffset = 0;
-    socket.bufferedBytes = 0;
-    sockets.delete(socket.id);
-    const ws = socket.ws;
-    socket.ws = null;
-    if (ws) {
-      ws.onopen = null;
-      ws.onmessage = null;
-      ws.onerror = null;
-      ws.onclose = null;
-      try {
-        if (ws.readyState <= 1) ws.close(1000, "closed");
-      } catch {
-        // Already closing.
-      }
-    }
-    emit(socket.id, { type: "close", code, reason });
   }
+  return out;
+}
 
-  function sendBytes(socket, bytes) {
-    for (let offset = 0; offset < bytes.length; offset += E2E_WS_CHUNK) {
-      socket.ws.send(bytes.subarray(offset, Math.min(bytes.length, offset + E2E_WS_CHUNK)));
-    }
+/** Splits the byte stream into records in O(N) without retaining consumed ArrayBuffers. */
+function receiveE2eBytes(socket, chunk) {
+  if (chunk.length > 0) {
+    socket.chunks.push(chunk);
+    socket.bufferedBytes += chunk.length;
   }
-
-  async function sealRecord(socket, type, payload) {
-    const subtle = controllerSubtle();
-    const plaintext = concatBytes(new Uint8Array([type]), payload);
-    const nonce = e2eNonce(socket.sendCounter);
-    socket.sendCounter += 1;
-    const sealed = new Uint8Array(await subtle.encrypt({ name: "AES-GCM", iv: nonce }, socket.sendKey, plaintext));
-    return lengthPrefixed(sealed);
-  }
-
-  /** Queues one encrypted record; records leave in order. */
-  function queueRecord(socket, type, payload) {
-    socket.outbound = socket.outbound
-      .then(async () => {
-        if (socket.finished || !socket.sendKey) return;
-        const framed = await sealRecord(socket, type, payload);
-        if (!socket.finished) sendBytes(socket, framed);
-      })
-      .catch(error => finish(socket, 4500, `channel_failed: ${error && error.message ? error.message : error}`));
-  }
-
-  async function handleServerHello(socket, body) {
-    const subtle = controllerSubtle();
-    let answer;
-    try {
-      answer = JSON.parse(fromUtf8.decode(body));
-    } catch {
-      throw new Error("unsupported: the device answered something other than the browser channel; update OpenBitFun there");
-    }
-    if (answer && typeof answer.error === "string") {
-      const code = answer.error === "not_account_device" ? 4403 : answer.error === "mesh_signed_out" ? 4404 : 4401;
-      finish(socket, code, `${answer.error}: ${answer.message || "the device refused the connection"}`);
+  for (;;) {
+    if (socket.bufferedBytes < 4) return;
+    const length = peekE2eRecordLength(socket);
+    if (length > E2E_RECORD_MAX) {
+      finishE2eSocket(socket, 4500, "channel_failed: an oversized record");
       return;
     }
-    const serverClaims = {
-      ...socket.claims,
-      fingerprint: `${E2E_FINGERPRINT_PREFIX}${socket.eph}:${answer.eph}`,
-    };
-    const expected = await meshProof(subtle, socket.handshakeKey, "server", serverClaims);
-    if (typeof answer.proof !== "string" || answer.proof !== expected) {
-      finish(socket, 4403, "impostor: the device could not prove it is your device");
-      return;
-    }
-    const shared = await x25519Shared(subtle, socket.ephemeral.privateKey, base64ToBytes(answer.eph));
-    const okm = await hkdfSha256(
-      subtle,
-      shared,
-      socket.handshakeKey,
-      utf8.encode(`${E2E_KEYS_INFO}\n${socket.proof}\n${answer.proof}`),
-      512,
-    );
-    socket.sendKey = await subtle.importKey("raw", okm.slice(0, 32), "AES-GCM", false, ["encrypt"]);
-    socket.receiveKey = await subtle.importKey("raw", okm.slice(32, 64), "AES-GCM", false, ["decrypt"]);
-    okm.fill(0);
-    shared.fill(0);
-    socket.ready = true;
-    if (socket.timer) clearTimeout(socket.timer);
-    socket.timer = null;
-    emit(socket.id, {
-      type: "open",
-      protocol: typeof answer.protocol === "number" ? answer.protocol : null,
-      capabilities: Array.isArray(answer.capabilities) ? answer.capabilities : [],
-    });
+    if (socket.bufferedBytes < 4 + length) return;
+    const body = takeE2eBytes(socket, 4, length);
+    socket.inbound = socket.inbound
+      .then(() => (socket.finished ? undefined : handleE2eRecord(socket, body)))
+      .catch(error =>
+        finishE2eSocket(socket, 4500, `channel_failed: ${error && error.message ? error.message : error}`),
+      );
   }
+}
 
-  async function handleRecord(socket, body) {
-    if (!socket.ready) {
-      await handleServerHello(socket, body);
-      return;
-    }
-    const subtle = controllerSubtle();
-    const nonce = e2eNonce(socket.receiveCounter);
-    socket.receiveCounter += 1;
-    const plaintext = new Uint8Array(await subtle.decrypt({ name: "AES-GCM", iv: nonce }, socket.receiveKey, body));
-    const type = plaintext[0];
-    const payload = plaintext.subarray(1);
-    if (type === 1) {
-      emit(socket.id, { type: "message", data: fromUtf8.decode(payload) });
-    } else if (type === 3) {
-      queueRecord(socket, 4, payload.slice());
-    } else if (type === 5) {
-      const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
-      const code = payload.length >= 2 ? view.getUint16(0) : 1000;
-      finish(socket, code, payload.length > 2 ? fromUtf8.decode(payload.subarray(2)) : "closed by the device");
-    }
-  }
+/**
+ * Opens an `obp-e2e-v1` WebSocket immediately while deriving the X25519
+ * handshake material in parallel. When `id` is `null` (speculative prewarm),
+ * events buffer in `pendingEvents` until `controller.open` claims the socket.
+ */
+function startE2eSocket({ id, player, url, target, targetPublicKey, onFinish }) {
+  const subtle = controllerSubtle();
+  const socket = {
+    id,
+    player,
+    url,
+    target,
+    targetPublicKey,
+    ws: null,
+    finished: false,
+    ready: false,
+    pendingEvents: id === null ? [] : null,
+    chunks: [],
+    chunkOffset: 0,
+    bufferedBytes: 0,
+    inbound: Promise.resolve(),
+    outbound: Promise.resolve(),
+    sendCounter: 0,
+    receiveCounter: 0,
+    sendKey: null,
+    receiveKey: null,
+    handshakeKey: null,
+    ephemeral: null,
+    eph: null,
+    claims: null,
+    proof: null,
+    handshakeReady: null,
+    timer: null,
+    idleTimer: null,
+    onFinish,
+  };
 
-  /** Reads the leading big-endian uint32 record length across queued chunks in O(1). */
-  function peekRecordLength(socket) {
-    const first = socket.chunks[0];
-    if (first && first.length - socket.chunkOffset >= 4) {
-      return new DataView(first.buffer, first.byteOffset + socket.chunkOffset, 4).getUint32(0);
-    }
-    const header = new Uint8Array(4);
-    let written = 0;
-    let idx = 0;
-    let offset = socket.chunkOffset;
-    while (written < 4 && idx < socket.chunks.length) {
-      const chunk = socket.chunks[idx];
-      const take = Math.min(4 - written, chunk.length - offset);
-      header.set(chunk.subarray(offset, offset + take), written);
-      written += take;
-      idx += 1;
-      offset = 0;
-    }
-    return new DataView(header.buffer).getUint32(0);
-  }
-
-  /** Consumes `count` bytes from the front of the chunk queue into one fresh Uint8Array in O(count). */
-  function takeBytes(socket, skip, length) {
-    let remainingSkip = skip;
-    while (remainingSkip > 0 && socket.chunks.length > 0) {
-      const head = socket.chunks[0];
-      const avail = head.length - socket.chunkOffset;
-      if (remainingSkip < avail) {
-        socket.chunkOffset += remainingSkip;
-        socket.bufferedBytes -= remainingSkip;
-        remainingSkip = 0;
-      } else {
-        socket.chunks.shift();
-        socket.chunkOffset = 0;
-        socket.bufferedBytes -= avail;
-        remainingSkip -= avail;
-      }
-    }
-    const out = new Uint8Array(length);
-    let written = 0;
-    while (written < length && socket.chunks.length > 0) {
-      const head = socket.chunks[0];
-      const avail = head.length - socket.chunkOffset;
-      const take = Math.min(length - written, avail);
-      out.set(head.subarray(socket.chunkOffset, socket.chunkOffset + take), written);
-      written += take;
-      socket.bufferedBytes -= take;
-      if (take === avail) {
-        socket.chunks.shift();
-        socket.chunkOffset = 0;
-      } else {
-        socket.chunkOffset += take;
-      }
-    }
-    if (socket.bufferedBytes === 0) {
-      socket.chunks = [];
-      socket.chunkOffset = 0;
-    }
-    return out;
-  }
-
-  /** Splits the byte stream into records in O(N) without retaining consumed ArrayBuffers. */
-  function receiveBytes(socket, chunk) {
-    if (chunk.length > 0) {
-      socket.chunks.push(chunk);
-      socket.bufferedBytes += chunk.length;
-    }
-    for (;;) {
-      if (socket.bufferedBytes < 4) return;
-      const length = peekRecordLength(socket);
-      if (length > E2E_RECORD_MAX) {
-        finish(socket, 4500, "channel_failed: an oversized record");
-        return;
-      }
-      if (socket.bufferedBytes < 4 + length) return;
-      const body = takeBytes(socket, 4, length);
-      socket.inbound = socket.inbound
-        .then(() => (socket.finished ? undefined : handleRecord(socket, body)))
-        .catch(error =>
-          finish(socket, 4500, `channel_failed: ${error && error.message ? error.message : error}`),
-        );
-    }
-  }
-
-  async function open(args) {
-    const { id, url, target, targetPublicKey } = args || {};
-    if (typeof id !== "string" || typeof url !== "string" || typeof target !== "string") {
-      throw new Error("openbitfun.controller.open needs id, url and target");
-    }
-    const subtle = controllerSubtle();
+  socket.handshakeReady = (async () => {
     const key = await controllerDeviceKey();
     const pair = await devicePairKey(subtle, key, targetPublicKey);
     const handshakeKey = await hmacSha256(subtle, pair, utf8.encode(HANDSHAKE_KEY_DOMAIN));
@@ -5361,65 +5405,187 @@ function createController(player) {
       nonce: bytesToBase64Url(nonceBytes),
     };
     const proof = await meshProof(subtle, handshakeKey, "client", claims);
-    const socket = {
-      id,
-      ws: null,
-      finished: false,
-      ready: false,
-      chunks: [],
-      chunkOffset: 0,
-      bufferedBytes: 0,
-      inbound: Promise.resolve(),
-      outbound: Promise.resolve(),
-      sendCounter: 0,
-      receiveCounter: 0,
-      sendKey: null,
-      receiveKey: null,
-      handshakeKey,
-      ephemeral,
-      eph,
-      claims,
-      proof,
-      timer: null,
-    };
-    sockets.set(id, socket);
-    const ws = new WebSocket(url);
-    ws.binaryType = "arraybuffer";
-    socket.ws = ws;
-    socket.timer = setTimeout(
-      () => finish(socket, 4408, "timeout: the device did not answer in time"),
-      E2E_HANDSHAKE_TIMEOUT_MS,
-    );
-    ws.onopen = () => {
-      const hello = utf8.encode(
-        JSON.stringify({
-          v: 1,
-          device: claims.client,
-          target: claims.server,
-          time: claims.time,
-          nonce: claims.nonce,
-          eph,
-          proof,
-        }),
-      );
-      sendBytes(socket, concatBytes(utf8.encode(E2E_MAGIC), lengthPrefixed(hello)));
-    };
-    ws.onmessage = event => {
-      if (socket.finished) return;
-      if (event.data instanceof ArrayBuffer) receiveBytes(socket, new Uint8Array(event.data));
-    };
-    ws.onerror = () => undefined;
-    ws.onclose = event => {
-      if (socket.finished) return;
-      if (!socket.ready && event.code === 1000) {
-        // The pipe opened and the device hung up without the browser
-        // channel's answer: a device on a build before it.
-        finish(socket, 4426, "unsupported: OpenBitFun on that device is too old for browser control; update it");
-        return;
-      }
-      finish(socket, event.code || 1006, event.reason || "the connection to the gateway closed");
-    };
+    socket.handshakeKey = handshakeKey;
+    socket.ephemeral = ephemeral;
+    socket.eph = eph;
+    socket.claims = claims;
+    socket.proof = proof;
     return { deviceId: key.deviceId };
+  })();
+  socket.handshakeReady.catch(error => finishE2eSocket(socket, 4500, `channel_failed: ${error?.message || error}`));
+
+  const ws = new WebSocket(url);
+  ws.binaryType = "arraybuffer";
+  socket.ws = ws;
+  socket.timer = setTimeout(
+    () => finishE2eSocket(socket, 4408, "timeout: the device did not answer in time"),
+    E2E_HANDSHAKE_TIMEOUT_MS,
+  );
+  ws.onopen = () => {
+    void socket.handshakeReady.then(
+      () => {
+        if (socket.finished || !socket.ws) return;
+        const hello = utf8.encode(
+          JSON.stringify({
+            v: 1,
+            device: socket.claims.client,
+            target: socket.claims.server,
+            time: socket.claims.time,
+            nonce: socket.claims.nonce,
+            eph: socket.eph,
+            proof: socket.proof,
+          }),
+        );
+        sendE2eBytes(socket, concatBytes(utf8.encode(E2E_MAGIC), lengthPrefixed(hello)));
+      },
+      error => finishE2eSocket(socket, 4500, `channel_failed: ${error && error.message ? error.message : error}`),
+    );
+  };
+  ws.onmessage = event => {
+    if (socket.finished) return;
+    if (event.data instanceof ArrayBuffer) receiveE2eBytes(socket, new Uint8Array(event.data));
+  };
+  ws.onerror = () => undefined;
+  ws.onclose = event => {
+    if (socket.finished) return;
+    if (!socket.ready && event.code === 1000) {
+      // The pipe opened and the device hung up without the browser
+      // channel's answer: a device on a build before it.
+      finishE2eSocket(socket, 4426, "unsupported: OpenBitFun on that device is too old for browser control; update it");
+      return;
+    }
+    finishE2eSocket(socket, event.code || 1006, event.reason || "the connection to the gateway closed");
+  };
+  return socket;
+}
+
+/**
+ * Resolves the speculative WebSocket target from a fresh launcher handoff on
+ * `/b/<bundleId>/` pages, or `null` when unavailable/stale.
+ */
+export function prewarmTargetFromPage(location, storage, now = Date.now()) {
+  const params = bundlePageParams(location);
+  if (!params) return null;
+  const { handoff } = controllerPageState(location, storage);
+  if (!handoff || typeof handoff.deviceId !== "string" || !handoff.deviceId) return null;
+  if (typeof handoff.at !== "number" || Math.abs(now - handoff.at) > PREWARM_HANDOFF_MAX_AGE_MS) return null;
+  const session = handoff.session;
+  if (!session || typeof session !== "object" || session.signedIn !== true || !Array.isArray(session.devices)) {
+    return null;
+  }
+  const device = session.devices.find(item => item && item.deviceId === handoff.deviceId);
+  const targetPublicKey = device && typeof device.publicKey === "string" && device.publicKey ? device.publicKey : null;
+  if (!targetPublicKey) return null;
+  const cloudNode = session.cloudNode && typeof session.cloudNode === "object" ? session.cloudNode : null;
+  let url;
+  if (
+    cloudNode &&
+    cloudNode.deviceId === handoff.deviceId &&
+    typeof cloudNode.path === "string" &&
+    cloudNode.path.startsWith("/")
+  ) {
+    const wsProto = location.protocol === "http:" ? "ws:" : "wss:";
+    url = `${wsProto}//${location.host}${cloudNode.path}`.replace(/\/$/, "");
+  } else {
+    url = `${params.controller.gateway}/${encodeURIComponent(handoff.deviceId)}`;
+  }
+  return { url, target: handoff.deviceId, targetPublicKey };
+}
+
+/**
+ * Starts the gateway WebSocket + E2E handshake the instant `host.js` evaluates
+ * on a `/b/<bundleId>/` page, overlapping network RTT with WASM compilation and
+ * `app.js` evaluation.
+ */
+function maybePrewarmControllerSocket() {
+  if (
+    prewarmedSocket ||
+    typeof location === "undefined" ||
+    typeof sessionStorage === "undefined" ||
+    typeof WebSocket !== "function"
+  ) {
+    return;
+  }
+  const spec = prewarmTargetFromPage(location, sessionStorage);
+  if (!spec) return;
+  try {
+    const socket = startE2eSocket({
+      id: null,
+      player: null,
+      url: spec.url,
+      target: spec.target,
+      targetPublicKey: spec.targetPublicKey,
+      onFinish: () => {
+        if (prewarmedSocket === socket) prewarmedSocket = null;
+      },
+    });
+    socket.idleTimer = setTimeout(() => {
+      if (prewarmedSocket === socket) {
+        prewarmedSocket = null;
+        finishE2eSocket(socket, 1000, "prewarm expired");
+      }
+    }, PREWARM_IDLE_TIMEOUT_MS);
+    if (typeof socket.idleTimer?.unref === "function") socket.idleTimer.unref();
+    prewarmedSocket = socket;
+  } catch {
+    // Speculative prewarm is best-effort; normal `open()` handles errors cleanly.
+  }
+}
+
+maybePrewarmControllerSocket();
+
+function createController(player) {
+  const sockets = new Map();
+
+  async function open(args) {
+    const { id, url, target, targetPublicKey } = args || {};
+    if (typeof id !== "string" || typeof url !== "string" || typeof target !== "string") {
+      throw new Error("openbitfun.controller.open needs id, url and target");
+    }
+    if (prewarmedSocket) {
+      const candidate = prewarmedSocket;
+      prewarmedSocket = null;
+      if (candidate.idleTimer) clearTimeout(candidate.idleTimer);
+      candidate.idleTimer = null;
+      if (
+        !candidate.finished &&
+        candidate.url === url &&
+        candidate.target === target &&
+        candidate.targetPublicKey === targetPublicKey
+      ) {
+        const info = await candidate.handshakeReady.catch(() => null);
+        if (info && !candidate.finished) {
+          candidate.id = id;
+          candidate.player = player;
+          candidate.onFinish = () => sockets.delete(id);
+          sockets.set(id, candidate);
+          queueMicrotask(() => {
+            const queued = candidate.pendingEvents;
+            candidate.pendingEvents = null;
+            for (const ev of queued || []) {
+              player.hostEvent("openbitfun.controller.socket", { id, ...ev });
+            }
+          });
+          return info;
+        }
+      }
+      finishE2eSocket(candidate, 1000, "prewarm replaced");
+    }
+    const socket = startE2eSocket({
+      id,
+      player,
+      url,
+      target,
+      targetPublicKey,
+      onFinish: () => sockets.delete(id),
+    });
+    sockets.set(id, socket);
+    try {
+      return await socket.handshakeReady;
+    } catch (error) {
+      finishE2eSocket(socket, 4500, `channel_failed: ${error && error.message ? error.message : error}`);
+      throw error;
+    }
   }
 
   return {
@@ -5432,11 +5598,18 @@ function createController(player) {
     launch: launchUiBundle,
     leave: leaveUiBundle,
     page: readControllerPage,
+    async runningBundle() {
+      const page = bundlePageOf(location);
+      const worker = navigator.serviceWorker?.controller;
+      if (!page || !worker) return null;
+      const answer = await askUiLoader(worker, { type: "obf-ui-lookup", bundleId: page.bundleId }, 500);
+      return answer.ok && answer.bundleId === page.bundleId ? answer : null;
+    },
     open,
     send(args) {
       const socket = args && sockets.get(args.id);
       if (!socket || !socket.ready) return false;
-      queueRecord(socket, 1, utf8.encode(String(args.text)));
+      queueE2eRecord(socket, 1, utf8.encode(String(args.text)));
       return true;
     },
     close(args) {
@@ -5448,10 +5621,10 @@ function createController(player) {
         const payload = new Uint8Array(2 + reason.length);
         new DataView(payload.buffer).setUint16(0, code);
         payload.set(reason, 2);
-        queueRecord(socket, 5, payload);
-        socket.outbound.then(() => finish(socket, code, args.reason || "closed"));
+        queueE2eRecord(socket, 5, payload);
+        socket.outbound.then(() => finishE2eSocket(socket, code, args.reason || "closed"));
       } else {
-        finish(socket, code, args.reason || "closed");
+        finishE2eSocket(socket, code, args.reason || "closed");
       }
       return true;
     },
@@ -6354,6 +6527,7 @@ export async function createHost(player) {
         case "openbitfun.controller.prepareBundle":
         case "openbitfun.controller.launch":
         case "openbitfun.controller.leave":
+        case "openbitfun.controller.runningBundle":
         case "openbitfun.controller.page": {
           const operation = name.slice("openbitfun.controller.".length);
           try {

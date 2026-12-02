@@ -11,6 +11,7 @@ import {
   bundlePageOf,
   bundlePageParams,
   controllerPageState,
+  prewarmTargetFromPage,
   readControllerHandoff,
   writeControllerHandoff,
 } from '../host.js';
@@ -123,4 +124,43 @@ test('page state: the handoff names the device; the fragment covers a new tab; l
   assert.equal(launcher.handoff, null);
   assert.deepEqual(launcher.uiError, { reason: 'verification', file: 'app.1234567890.js', bundleId: ID });
   assert.equal(controllerPageState(place('https://super.openbitfun.com/#switch=1'), storage()).showDevices, true);
+});
+
+test('prewarmTargetFromPage resolves gateway URL from fresh handoff session and rejects stale or non-bundle pages', () => {
+  const page = place(`https://super.openbitfun.com/b/${ID}/index.html#device=desk-1`);
+  const now = 1_700_000_010_000;
+  const freshHandoff = JSON.stringify({
+    v: 1,
+    deviceId: 'desk-1',
+    at: now - 5_000,
+    session: {
+      signedIn: true,
+      devices: [{ deviceId: 'desk-1', publicKey: 'ZGVzay1rZXk=' }],
+    },
+  });
+  assert.deepEqual(prewarmTargetFromPage(page, storage({ [KEY]: freshHandoff }), now), {
+    url: 'wss://super.openbitfun.com/obp/desk-1',
+    target: 'desk-1',
+    targetPublicKey: 'ZGVzay1rZXk=',
+  });
+  // Cloud node target uses its dedicated gateway path.
+  const cloudPage = place(`https://super.openbitfun.com/b/${ID}/index.html#device=cloud-1`);
+  const cloudHandoff = JSON.stringify({
+    v: 1,
+    deviceId: 'cloud-1',
+    at: now - 1_000,
+    session: {
+      signedIn: true,
+      cloudNode: { deviceId: 'cloud-1', path: '/agent/obp' },
+      devices: [{ deviceId: 'cloud-1', publicKey: 'Y2xvdWQta2V5' }],
+    },
+  });
+  assert.deepEqual(prewarmTargetFromPage(cloudPage, storage({ [KEY]: cloudHandoff }), now), {
+    url: 'wss://super.openbitfun.com/agent/obp',
+    target: 'cloud-1',
+    targetPublicKey: 'Y2xvdWQta2V5',
+  });
+  // Stale handoff (> 30s) or launcher page does not prewarm.
+  assert.equal(prewarmTargetFromPage(page, storage({ [KEY]: freshHandoff }), now + 40_000), null);
+  assert.equal(prewarmTargetFromPage(place('https://super.openbitfun.com/'), storage({ [KEY]: freshHandoff }), now), null);
 });

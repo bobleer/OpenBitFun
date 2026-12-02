@@ -9,6 +9,7 @@
 // every one too old) or when the user asks for it (Switch device).
 
 import { openUrl, signal } from "nsh";
+import { forgetSessionHint } from "./sessionHint";
 import { installBackendConnection } from "../bridge";
 import {
   EVENTS_DROPPED_EVENT,
@@ -29,6 +30,7 @@ import {
   type ControllerConnection,
   type ControllerDevice,
   type ControllerErrorCode,
+  type ControllerUiPlacement,
   type ControllerUiUpdate,
 } from "./controllerPort";
 
@@ -48,6 +50,12 @@ export interface ControllerFailure {
 
 export const controllerPhase = signal<ControllerPhase>("starting");
 export const controllerAccount = signal<ControllerAccount | null>(null);
+function setControllerAccount(account: ControllerAccount | null): void {
+  const previous = controllerAccount()?.accountId;
+  if (previous && previous !== account?.accountId) forgetSessionHint(previous);
+  controllerAccount.set(account);
+}
+
 export const controllerChallenge = signal<ControllerCodeChallenge | null>(null);
 export const controllerGitHub = signal<ControllerGitHubChallenge | null>(null);
 export const controllerGitHubExpired = signal(false);
@@ -160,7 +168,7 @@ async function run<T>(work: () => Promise<T>): Promise<T | undefined> {
     const reason = failure(error);
     controllerFailure.set(reason);
     if (reason.code === "signed_out" && controllerPhase() !== "email" && controllerPhase() !== "code") {
-      controllerAccount.set(null);
+      setControllerAccount(null);
       controllerPhase.set("email");
     }
     return undefined;
@@ -180,7 +188,7 @@ export async function startController(): Promise<void> {
     launchShowsDevices = launch?.showDevices === true || launch?.failure != null;
     launchFailure = launch?.failure ? failure(launch.failure) : null;
     const account = await port.restore();
-    controllerAccount.set(account);
+    setControllerAccount(account);
     if (account) {
       await openUiSourceDevice();
     } else {
@@ -263,7 +271,7 @@ export async function verifyControllerCode(code: string): Promise<void> {
   if (!port || !challenge) return;
   const account = await run(() => port.verifyCode(challenge, code.replace(/\s+/g, "")));
   if (account) {
-    controllerAccount.set(account);
+    setControllerAccount(account);
     controllerChallenge.set(null);
     await openUiSourceDevice();
   }
@@ -301,7 +309,7 @@ export async function pollControllerGitHub(): Promise<void> {
   if (result.status === "expired") controllerGitHubExpired.set(true);
   if (result.status === "authorized") {
     controllerGitHub.set(null);
-    controllerAccount.set(result.account);
+    setControllerAccount(result.account);
     await openUiSourceDevice();
   }
 }
@@ -391,7 +399,7 @@ export async function applyControllerUiUpdate(): Promise<void> {
     const reason = failure(error);
     controllerFailure.set(reason);
     if (reason.code === "signed_out") {
-      controllerAccount.set(null);
+      setControllerAccount(null);
       controllerPhase.set("email");
     }
   }
@@ -437,7 +445,7 @@ export async function connectControllerDevice(
     // A fleet hello with a cursor the entry walker keeps if this device is lost.
     const cursor: FleetCursor = {};
     opened = await port.connect(device.deviceId, { fleet: { protocol: FLEET_PROTOCOL_VERSION, cursor } });
-    const placement = port.placeUi ? await port.placeUi(opened) : ({ kind: "here" } as const);
+    const placement: ControllerUiPlacement = port.placeUi ? await port.placeUi(opened) : { kind: "here" };
     if (placement.kind === "away") {
       // This page leaves for the device's own UI, which connects again.
       opened.close();
@@ -451,6 +459,9 @@ export async function connectControllerDevice(
     connection?.close();
     connection = await withFleetFailover(port, device.deviceId, opened, cursor, options.rankedCandidates);
     startUiUpdateWatch(connection);
+    if (placement.checkInBackground) {
+      scheduleControllerUiUpdateCheck(2500);
+    }
     controllerConnectMs.set(Date.now() - started);
     installBackendConnection(connection);
     controllerDevice.set(device);
@@ -461,7 +472,7 @@ export async function connectControllerDevice(
     const reason = failure(error);
     controllerFailure.set(reason);
     if (reason.code === "signed_out") {
-      controllerAccount.set(null);
+      setControllerAccount(null);
       controllerPhase.set("email");
     } else if (fromList) {
       controllerPhase.set("devices");
@@ -498,7 +509,7 @@ export async function signOutController(): Promise<void> {
   connection = null;
   installBackendConnection(createIdleConnection());
   await run(() => port.signOut());
-  controllerAccount.set(null);
+  setControllerAccount(null);
   controllerDevices.set(null);
   controllerDevice.set(null);
   // A device's UI page goes back to the launcher, which asks for sign-in.
