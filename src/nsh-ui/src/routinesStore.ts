@@ -6,7 +6,7 @@ import { formatMonthYear, formatTimestamp } from "./format";
 import { tr } from "./i18n";
 import { isCommandUnavailable } from "./hostCommands";
 import { currentDeviceScopeKey } from "./shared/deviceScope";
-import { basenameOfPath, isRemoteWorkspace } from "./shared/workspaceUtils";
+import { basenameOfPath, isAssistantWorkspace, isRemoteWorkspace } from "./shared/workspaceUtils";
 import { activeWorkspace, activeWorkspaceId, deviceContext, workspaces } from "./state";
 import { pushToast } from "./ui/overlays";
 
@@ -136,6 +136,11 @@ function defaultAtIso(): string {
   return future.toISOString().slice(0, 16) + ":00Z";
 }
 
+function isAssistantWorkspaceId(workspaceId: string | null | undefined): boolean {
+  if (!workspaceId) return false;
+  return isAssistantWorkspace(workspaces().find(w => w.id === workspaceId));
+}
+
 function makeEmptyDraft(): RoutineDraft {
   const ws = activeWorkspace() ?? workspaces()[0] ?? null;
   return {
@@ -148,7 +153,7 @@ function makeEmptyDraft(): RoutineDraft {
     atIso: defaultAtIso(),
     prompt: "",
     workspaceId: ws?.id ?? "",
-    agentType: "Standard",
+    agentType: isAssistantWorkspace(ws) ? "Claw" : "Standard",
     reportPolicy: "inherit",
     enabled: true,
     preservedTarget: null,
@@ -317,10 +322,12 @@ export function routineTargetLabel(job: CronJobRecord): string {
   }
   const path = job.target.workspace.workspacePath;
   const isRemote = Boolean(job.target.workspace.remoteConnectionId || job.target.workspace.remoteSshHost);
+  const ws = workspaces().find(w => w.id === job.target.workspace.workspaceId);
   const wsName =
-    workspaces().find(w => w.id === job.target.workspace.workspaceId)?.name ||
+    ws?.name ||
     (path ? basenameOfPath(path, isRemote) || path : tr("nav.workspaceFallback"));
-  return `${wsName} / ${job.target.launch.agentType || "Standard"}`;
+  const agentLabel = isAssistantWorkspace(ws) ? "Claw" : job.target.launch.agentType || "Standard";
+  return `${wsName} / ${agentLabel}`;
 }
 
 // --- Run previews: the host's scheduler answers, this surface only lays them out ---
@@ -737,9 +744,12 @@ export function openEditRoutineDraft(job: CronJobRecord, assistantWorkspace?: Cr
     workspaces().find(w => w.rootPath === job.target.workspace.workspacePath)?.id ||
     activeWorkspaceId() ||
     "";
-  const agentType = job.target.kind === "workspace"
-    ? job.target.launch.agentType || "Standard"
-    : assistantWorkspace ? "Claw" : "Standard";
+  const targetIsAssistant = Boolean(assistantWorkspace) || isAssistantWorkspaceId(wsId);
+  const agentType = targetIsAssistant
+    ? "Claw"
+    : job.target.kind === "workspace"
+      ? job.target.launch.agentType || "Standard"
+      : "Standard";
   const rawPolicy = job.reportPolicy;
   const reportPolicy: RoutineReportPolicy =
     rawPolicy === "always" || rawPolicy === "conditional" ? rawPolicy : "inherit";
@@ -779,14 +789,27 @@ const SCHEDULE_DRAFT_FIELDS: ReadonlyArray<keyof RoutineDraft> = [
 
 export function updateRoutineDraft(patch: Partial<RoutineDraft>): void {
   const scheduleChanged = SCHEDULE_DRAFT_FIELDS.some(field => field in patch);
-  routineDraft.update(current => ({
-    ...current,
-    ...(scheduleChanged ? { originalSchedule: undefined } : {}),
-    ...(current.assistantWorkspace && ("targetKind" in patch || "sessionId" in patch)
-      ? { preservedTarget: null }
-      : {}),
-    ...patch,
-  }));
+  routineDraft.update(current => {
+    const nextWorkspaceId = "workspaceId" in patch ? (patch.workspaceId ?? "") : current.workspaceId;
+    const nextIsAssistant = Boolean(current.assistantWorkspace) || isAssistantWorkspaceId(nextWorkspaceId);
+    let nextAgentType = "agentType" in patch && patch.agentType !== undefined
+      ? patch.agentType
+      : current.agentType;
+    if (nextIsAssistant) {
+      nextAgentType = "Claw";
+    } else if ("workspaceId" in patch && !("agentType" in patch) && current.agentType.trim().toLowerCase() === "claw") {
+      nextAgentType = "Standard";
+    }
+    return {
+      ...current,
+      ...(scheduleChanged ? { originalSchedule: undefined } : {}),
+      ...(current.assistantWorkspace && ("targetKind" in patch || "sessionId" in patch)
+        ? { preservedTarget: null }
+        : {}),
+      ...patch,
+      agentType: nextAgentType,
+    };
+  });
   if (scheduleChanged) scheduleDraftPreview();
 }
 
@@ -835,6 +858,7 @@ export async function saveRoutineDraft(): Promise<void> {
       }
     : null);
 
+  const targetIsAssistant = Boolean(draft.assistantWorkspace) || isAssistantWorkspace(wsRecord);
   const target: CronJobTarget = draft.preservedTarget
     ? draft.preservedTarget
     : draft.targetKind === "session"
@@ -847,7 +871,7 @@ export async function saveRoutineDraft(): Promise<void> {
           kind: "workspace",
           workspace: workspaceRef!,
           launch: {
-            agentType: draft.agentType.trim() || "Standard",
+            agentType: targetIsAssistant ? "Claw" : draft.agentType.trim() || "Standard",
             modelId: null,
           },
         };

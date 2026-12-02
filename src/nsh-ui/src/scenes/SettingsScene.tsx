@@ -310,6 +310,7 @@ import {
   canExpandCatalog,
   catalogProviders,
   chooseCatalogProvider,
+  chooseCustomCatalogProvider,
   closeModelForm,
   chooseDefaultModel,
   defaultModelReferences,
@@ -353,6 +354,7 @@ import {
   setCatalogQuery,
   setModelEnabled,
   storedModels,
+  syncCatalogProviderForBaseUrl,
   updateDraft,
 } from "../modelSettingsStore";
 import {
@@ -618,6 +620,7 @@ import {
   SegmentedTabs,
   StatusDot,
   ToggleSwitch,
+  TooltipBubble,
   focusRingStyle,
 } from "../ui/primitives";
 import {
@@ -5883,7 +5886,6 @@ function providerLabelFor(format: string, host: string): string {
 }
 
 const modelSearchQuery = signal("");
-const providerGroupExpanded = signal<Record<string, boolean>>({});
 
 function groupModelsByProvider(
   models: ReturnType<typeof storedModels>,
@@ -5932,6 +5934,7 @@ function groupCountText(group: ModelProviderGroup): string {
 
 function ModelSection() {
   void loadModels();
+  const providerGroupExpanded = signal<Record<string, boolean>>({});
   const firstModelStep = signal(false);
   const providerDeleteArmed = signal(false);
   const providerDeleting = signal(false);
@@ -6115,9 +6118,9 @@ function ModelSection() {
   const hasActiveSearch = () => modelSearchQuery().trim().length > 0;
   const filterControlSize = () => compactLayout() ? "md" : "sm";
 
-  // A short list opens by itself; once the user folds or unfolds a group, that choice stays.
+  // Provider groups start collapsed; search opens matching groups and newly added providers reveal themselves.
   const isGroupExpanded = (key: string): boolean =>
-    hasActiveSearch() || (providerGroupExpanded()[key] ?? groups().length <= 3);
+    hasActiveSearch() || (providerGroupExpanded()[key] ?? false);
 
   const allGroupsExpanded = () => {
     const list = groups();
@@ -6279,6 +6282,35 @@ function ModelSection() {
                     >
                       {group().label}
                     </Text>
+                    <View
+                      accessibilityLabel={`provider-model-count-${group().key}`}
+                      tooltip={<TooltipBubble text={groupCountText(group())} />}
+                      style={{
+                        flexShrink: 0,
+                        minWidth: 18,
+                        height: 18,
+                        paddingHorizontal: 5,
+                        borderRadius: radii.pill,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        backgroundColor: palette().surfaceSubtle,
+                        borderWidth: 1,
+                        borderColor: palette().borderSubtle,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: palette().textMuted,
+                          fontSize: textSize(11),
+                          lineHeight: textLineHeight(11, 1),
+                          fontWeight: "500",
+                          fontVariant: ["tabular-nums"],
+                          numberOfLines: 1,
+                        }}
+                      >
+                        {String(group().total ?? group().models.length)}
+                      </Text>
+                    </View>
                     <If when={Boolean(group().host) && (Boolean(group().sourceId) || group().host !== group().label)}>
                       <Text
                         style={{
@@ -6293,22 +6325,18 @@ function ModelSection() {
                       </Text>
                     </If>
                   </View>
-                  <Text style={textStyle("caption", { color: palette().textMuted, tabular: true })}>
-                    {groupCountText(group())}
-                  </Text>
                   <If when={group().sourceId}>
                     <IconButton icon="settings" size="sm" tooltip={tr("settings.models.providerSettings")}
                       accessibilityLabel={`provider-settings-${group().key}`}
                       onPress={() => openGroupEditor("update")} />
                   </If>
-                  <If when={group().sourceId && !settingsCompact()} else={
-                    <IconButton icon="plus" size="sm" tooltip={tr("settings.models.addInProvider", { provider: group().label })}
-                      accessibilityLabel={`provider-add-model-${group().key}`} onPress={() => openGroupEditor("addModels")} />
-                  }>
-                    <Button label={tr("settings.models.addModel")} leadingIcon="plus" variant="ghost" size="xs"
-                      tooltip={tr("settings.models.addInProvider", { provider: group().label })}
-                      accessibilityLabel={`provider-add-model-${group().key}`} onPress={() => openGroupEditor("addModels")} />
-                  </If>
+                  <IconButton
+                    icon="plus"
+                    size="sm"
+                    tooltip={tr("settings.models.addInProvider", { provider: group().label })}
+                    accessibilityLabel={`provider-add-model-${group().key}`}
+                    onPress={() => openGroupEditor("addModels")}
+                  />
                 </View>
                 <If when={expanded()}>
                   <View style={{ position: "relative" }}>
@@ -6428,6 +6456,20 @@ function ModelSection() {
                   />
                 </View>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
+                  <If when={(() => {
+                    const query = modelCatalogQuery().trim().toLowerCase();
+                    return !query || "custom".includes(query) || tr("common.custom").toLowerCase().includes(query);
+                  })()}>
+                    <SelectableChip
+                      label={tr("common.custom")}
+                      active={modelCatalogProvider() === null}
+                      accessibilityLabel="model-catalog-provider-custom"
+                      onPress={() => {
+                        resetRemoteDiscovery();
+                        chooseCustomCatalogProvider();
+                      }}
+                    />
+                  </If>
                   <Each of={catalogProviders()} key={provider => provider.id}>
                     {provider => (
                       <SelectableChip
@@ -6453,7 +6495,11 @@ function ModelSection() {
                     />
                   </If>
                 </View>
-                <If when={catalogProviders().length === 0}>
+                <If when={(() => {
+                  const query = modelCatalogQuery().trim().toLowerCase();
+                  const matchesCustom = !query || "custom".includes(query) || tr("common.custom").toLowerCase().includes(query);
+                  return !matchesCustom && catalogProviders().length === 0;
+                })()}>
                   <Text style={textStyle("caption")}>{tr("common.noMatchingOptions")}</Text>
                 </If>
                 <If when={modelCatalogNotice() !== ""}>
@@ -6480,6 +6526,7 @@ function ModelSection() {
                   accessibilityLabel="model-base-url"
                   onChange={value => {
                     resetRemoteDiscovery();
+                    syncCatalogProviderForBaseUrl(value);
                     updateDraft({ baseUrl: value });
                   }}
                 />

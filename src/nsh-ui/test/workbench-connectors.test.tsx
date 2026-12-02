@@ -1276,6 +1276,12 @@ test("settings scene resolves model URL preview, tests connections, discovers re
   await app.press("nav-settings-page-models");
   await app.waitFor("AI models");
 
+  // Provider groups start collapsed; expand to reach a saved model's actions menu.
+  await app.waitFor("provider-group-toggle-openai-api.openai.com");
+  expect(app.shows("model-actions-model-1")).toBe(false);
+  await app.press("provider-group-toggle-openai-api.openai.com");
+  await app.waitFor("model-actions-model-1");
+
   // Test an existing saved model from its row menu; the row says it is testing meanwhile.
   await app.press("model-actions-model-1");
   {

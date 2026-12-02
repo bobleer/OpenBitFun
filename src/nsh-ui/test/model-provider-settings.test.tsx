@@ -151,16 +151,23 @@ test("provider presets expand, collapse and search the full catalog", async () =
   await app.press("nav-settings-page-models");
   await app.press("add-model");
   await app.waitFor("model-catalog-toggle");
+  expect(app.shows("model-catalog-provider-custom")).toBe(true);
   expect(app.shows("model-catalog-provider-volcengine")).toBe(true);
   expect(app.shows("model-catalog-provider-openai")).toBe(false);
   await app.press("model-catalog-toggle");
   for (const provider of catalog.providers) expect(app.shows(`model-catalog-provider-${provider.id}`)).toBe(true);
   await app.press("model-catalog-provider-anthropic");
   const endpoint = app.value("model-base-url");
+  expect(endpoint).not.toBe("");
   await app.press("model-catalog-toggle");
   expect(app.shows("model-catalog-provider-openai")).toBe(false);
   expect(app.shows("model-catalog-provider-anthropic")).toBe(true);
   expect(app.value("model-base-url")).toBe(endpoint);
+  // Switching back to Custom clears the preset endpoint so the user can enter their own URL.
+  await app.press("model-catalog-provider-custom");
+  expect(app.value("model-base-url")).toBe("");
+  await app.type("model-base-url", "https://custom.example/v1");
+  expect(app.value("model-base-url")).toBe("https://custom.example/v1");
   await app.type("model-filter", "o");
   for (const provider of catalog.providers.filter(p => /o/i.test(p.name) || /o/i.test(p.id))) {
     expect(app.shows(`model-catalog-provider-${provider.id}`)).toBe(true);
@@ -201,6 +208,9 @@ test("adding offers the provider's catalog when the endpoint lists nothing, and 
   const app = await open("../App.tsx", { width: 1440, height: 1000, platform: "macos", host: { handlers } });
   await app.press("Settings");
   await app.press("nav-settings-page-models");
+  await app.waitFor("provider-group-toggle-one");
+  expect(app.shows("model-actions-two")).toBe(false);
+  await app.press("provider-group-toggle-one");
   await app.waitFor("model-actions-two");
 
   await app.press("provider-add-model-one");

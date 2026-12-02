@@ -374,8 +374,12 @@ test("layered 3-band chat input dock supports attachments, agent selector, unifi
 
   await app.press("agent-picker");
   expect(app.shows("id:model-config-side-panel")).toBe(false);
-  await app.waitFor("Profiles");
-  await app.waitFor("Agents");
+  await app.waitFor("agent-option-Standard");
+  expect(app.shows("agent-option-Minimal")).toBe(true);
+  expect(app.shows("agent-option-Ultimate")).toBe(true);
+  expect(app.shows("agent-option-Creative")).toBe(true);
+  expect(app.texts()).not.toContain("Agents");
+  expect(app.texts()).not.toContain("The next turn in this session runs with your selected agent.");
 
   // Rarely used controls live in the composer's "+" menu.
   await app.press("composer-plus");

@@ -50,6 +50,7 @@ import {
   type RoutineScheduleKind,
 } from "../routinesStore";
 import { activeWorkspaceId, deviceContext, sessions, workspaces } from "../state";
+import { isAssistantWorkspace } from "../shared/workspaceUtils";
 import {
   compactLayout,
   layout,
@@ -120,7 +121,10 @@ import {
   type SegmentedTabOption,
 } from "../ui/primitives";
 
-function agentOptions(): ReadonlyArray<SelectDropdownOption<string>> {
+function agentOptions(isAssistant = false): ReadonlyArray<SelectDropdownOption<string>> {
+  if (isAssistant) {
+    return [{ value: "Claw", label: "Claw" }];
+  }
   return [
     { value: "Standard", label: tr("agents.modeStandard"), description: tr("agents.modeStandardDesc") },
     { value: "Minimal", label: tr("agents.modeMinimal"), description: tr("agents.modeMinimalDesc") },
@@ -1014,6 +1018,9 @@ function RoutineEditorModal(props: { assistantSessions?: () => SessionSummary[] 
   const everyCheck = () => schedulePreviewLine("every");
   const cronCheck = () => schedulePreviewLine("cron");
   const atCheck = () => schedulePreviewLine("at");
+  const targetIsAssistant = () =>
+    Boolean(routineDraft().assistantWorkspace) ||
+    isAssistantWorkspace(workspaces().find(w => w.id === routineDraft().workspaceId));
   const canSave = () => !routinesBusy() && Boolean(routineDraft().name.trim()) && Boolean(routineDraft().prompt.trim());
 
   return (
@@ -1257,8 +1264,9 @@ function RoutineEditorModal(props: { assistantSessions?: () => SessionSummary[] 
                         else={
                           <SelectDropdown
                             size="md"
-                            options={agentOptions()}
-                            value={routineDraft().agentType}
+                            options={agentOptions(targetIsAssistant())}
+                            value={targetIsAssistant() ? "Claw" : routineDraft().agentType}
+                            disabled={targetIsAssistant()}
                             accessibilityLabel="routine-agent-select"
                             style={{ width: "100%" }}
                             onChange={agentType => updateRoutineDraft({ agentType })}
