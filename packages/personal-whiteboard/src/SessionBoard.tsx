@@ -255,12 +255,21 @@ async function showPreview(id: string, elements: readonly ExcalidrawElement[], f
 
 async function runReview(review: SceneProposal, preview: boolean, label: string) {
   if (!editor || editor.getAppState().viewModeEnabled || applying) throw new Error("Unavailable");
-  if (applied.has(review.id)) throw new Error("stale");
   applying = true;
   try {
     const source = review.proposal.boardCreates?.mermaid;
     const diagram = source ? await mermaidElements(source, { x: 0, y: 0 }) : [];
-    const elements = applySceneProposal(editor.getSceneElements(), review, diagram);
+    const previouslyApplied = applied.has(review.id);
+    const current = editor.getSceneElements();
+    const elements = applySceneProposal(current, review, diagram, previouslyApplied);
+    if (elements === null) {
+      if (preview) await showPreview(review.id, current, editor.getFiles(), label);
+      else {
+        previewDialog?.close();
+        post("alreadyExists", { id: review.id });
+      }
+      return;
+    }
     const additions = review.proposal.scenePatch?.files ?? {};
     const files = Object.values(additions);
     for (const file of files) {
@@ -276,10 +285,15 @@ async function runReview(review: SceneProposal, preview: boolean, label: string)
       if (files.length) editor.addFiles(files);
       editor.updateScene({ elements, captureUpdate: CaptureUpdateAction.IMMEDIATELY });
     } catch (error) {
-      applied.delete(review.id);
+      if (!previouslyApplied) applied.delete(review.id);
       throw error;
     }
     previewDialog?.close();
+    if (previouslyApplied) {
+      const existing = new Set(current.map(el => el.id));
+      const added = elements.filter(el => !existing.has(el.id));
+      if (added.length) editor.scrollToContent(added, { fitToContent: true });
+    }
     // Even a no-op label edit must persist the receipt alongside the scene.
     post("applied", {
       id: review.id,

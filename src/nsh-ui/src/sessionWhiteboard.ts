@@ -147,9 +147,12 @@ export function boardReviewSummary(review: BoardReview) {
   if (!patch) return review.proposal.summary;
   const captured = new Set(review.revisions.map(([id]) => id));
   const updated = patch.upsert.filter(el => captured.has(el.id)).length;
-  return tr("board.changeCount", {
-    added: formatCount(patch.upsert.length - updated), updated: formatCount(updated), deleted: formatCount(patch.delete.length),
-  });
+  const added = patch.upsert.length - updated;
+  const parts: string[] = [];
+  if (added) parts.push(tr("board.addedCount", { count: formatCount(added) }));
+  if (updated) parts.push(tr("board.updatedCount", { count: formatCount(updated) }));
+  if (patch.delete.length) parts.push(tr("board.deletedCount", { count: formatCount(patch.delete.length) }));
+  return parts.join(" · ");
 }
 export type ReviewAction = "preview" | "apply" | "view";
 export interface BoardReviewRequest { owner: BoardOwner; turnId: string; reviewId: string; action: ReviewAction }
@@ -401,10 +404,10 @@ export class SessionBoardFile {
 
 // All visible turn footers share one directory listing per pane, including
 // drafts made through a deferred tool or RunCode whose transcript is abbreviated.
-type BoardReviewIndex = { doc: SessionBoardFile; files?: Promise<Set<string>>; applied?: Promise<Set<string>> };
+type BoardReviewIndex = { doc: SessionBoardFile; files?: Promise<Set<string>> };
 const paneReviewIndexes = [signal<BoardReviewIndex | null>(null), signal<BoardReviewIndex | null>(null)];
 
-export function invalidateBoardReceipts(owner: BoardOwner) {
+export function invalidateBoardReviews(owner: BoardOwner) {
   for (const slot of paneReviewIndexes) {
     const indexed = slot()?.doc.owner;
     if (indexed?.key === owner.key && indexed.connection === owner.connection) slot.set(null);
@@ -427,9 +430,7 @@ export async function chatBoardReview(owner: BoardOwner, pane: 0 | 1, turnId: st
   }
   const review = await index.doc.reviewForTurn(turnId);
   if (!review) return null;
-  index.applied ??= index.doc.read().then(scene =>
-    new Set<string>(scene ? JSON.parse(scene).openbitfunAppliedProposals ?? [] : []));
-  return { id: review.id, summary: boardReviewSummary(review), applied: (await index.applied).has(review.id) };
+  return { id: review.id, summary: boardReviewSummary(review) };
 }
 
 const documents = new WeakMap<BackendConnection, Map<string, { doc: SessionBoardFile; users: number }>>();

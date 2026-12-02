@@ -300,7 +300,7 @@ test('a sticky note keeps its editable bound text in a selection', async t => {
   assert.equal(text.originalText,'Clarify the launch criteria');
 });
 
-test('confirmed proposals preserve labels and reverse bindings, support undo and reject stale and repeated requests', async t => {
+test('edits to existing elements preserve labels and reverse bindings, support undo and reject stale revisions', async t => {
   const page = await board(t,null);
   await send(page,'mermaid',{id:'initial',source:'flowchart LR\n A[Start] --> B[Design]\n C[Other]'});
   await next(page,'inserted');
@@ -360,6 +360,34 @@ test('creates editable notes and bound arrows on an empty board in one proposal'
   assert.ok(scene.elements.find(el => el.id === arrow.startBinding.elementId).boundElements.some(ref => ref.id === arrow.id));
 });
 
+test('a legacy Mermaid proposal can be previewed and added again after keyboard deletion', async t => {
+  const review={id:'legacy-mermaid',revisions:[],proposal:{summary:'Ideas',boardCreates:{mermaid:'flowchart LR\n A[First] --> B[Next]'}}};
+  const page=await board(t,null);
+  await send(page,'applyProposal',{review});
+  const original=JSON.parse((await next(page,'applied')).scene);
+  await send(page,'applyProposal',{review});
+  await next(page,'alreadyExists');
+  // Historical legacy receipts generated random element IDs and did not tag the drawing.
+  const untagged=original.elements.map(el=>({...el,customData:{},x:el.x+100}));
+  const legacy=await board(t,JSON.stringify({...original,elements:untagged}));
+  await send(legacy,'previewProposal',{review,label:'Preview'});
+  await next(legacy,'previewed');
+  await send(legacy,'applyProposal',{review});
+  await next(legacy,'alreadyExists');
+  await page.locator('.excalidraw').focus();
+  await page.keyboard.press(process.platform==='darwin'?'Meta+a':'Control+a');
+  await page.keyboard.press('Backspace');
+  await send(page,'attach',{scope:'board'});
+  assert.deepEqual(JSON.parse((await next(page,'attachment')).scene).elements,[]);
+  await send(page,'previewProposal',{review,label:'Preview'});
+  await next(page,'previewed');
+  await send(page,'applyProposal',{review});
+  const recovered=JSON.parse((await next(page,'applied')).scene);
+  assert.equal(recovered.elements.length,original.elements.length);
+  assert.ok(recovered.elements.some(el=>el.originalText==='Next'));
+  assert.ok(recovered.elements.some(el=>el.startBinding && el.endBinding));
+});
+
 async function sceneWorker(t) {
   const {gunzipSync}=await import('node:zlib');
   const loader=readFileSync(new URL('../../../src/crates/contracts/product-domains/src/miniapp/builtin/assets/mind-map/dist/ui.bundle.js',import.meta.url),'utf8');
@@ -379,7 +407,7 @@ async function sceneWorker(t) {
   };
 }
 
-test('local scene tools share editable IDs, render their draft and apply once in the live editor',async t=>{
+test('an existing chat drawing can be previewed and repeated application reports its presence without writing',async t=>{
   const run=await sceneWorker(t), page=await board(t,null);
   const original={elements:[],files:{}};
   const edit=await run('edit_scene_content',{add:[
@@ -405,7 +433,69 @@ test('local scene tools share editable IDs, render their draft and apply once in
   assert.deepEqual(saved.elements.map(e=>e.id),result.scene.elements.map(e=>e.id));
   assert.ok(saved.elements.find(e=>e.id===box.id).boundElements.some(ref=>ref.id===arrow.id));
   assert.ok((await run('get_diagram',{diagramId:result.data.diagramId},saved)).data.mermaid.includes('Host'));
-  await send(page,'applyProposal',{review});await next(page,'stale');
+  await send(page,'previewProposal',{review,label:'Preview'});
+  await next(page,'previewed');
+  await send(page,'attach',{scope:'board'});
+  assert.deepEqual(JSON.parse((await next(page,'attachment')).scene).elements,saved.elements);
+  await page.evaluate(()=>{window.receipts=[];});
+  await send(page,'applyProposal',{review});
+  assert.equal((await next(page,'alreadyExists')).id,review.id);
+  assert.equal(await page.evaluate(()=>window.receipts.some(r=>r.type==='change'||r.type==='applied')),false);
+  await send(page,'attach',{scope:'board'});
+  assert.deepEqual(JSON.parse((await next(page,'attachment')).scene).elements,saved.elements);
+  const survivor={...saved.elements.find(el=>el.id===box.id),x:315,boundElements:[]};
+  const partial=await board(t,JSON.stringify({...saved,elements:[survivor]}));
+  await send(partial,'applyProposal',{review});
+  await next(partial,'alreadyExists');
+  await send(partial,'attach',{scope:'board'});
+  const remaining=JSON.parse((await next(partial,'attachment')).scene).elements;
+  assert.deepEqual(remaining.map(el=>[el.id,el.x]),[[survivor.id,survivor.x]]);
+});
+
+test('a historical drawing can be restored after deletion and clearing a board that originally had other content',async t=>{
+  const page=await board(t,null);
+  await send(page,'note');
+  await next(page,'change');
+  await send(page,'attach',{scope:'board'});
+  const [base]=JSON.parse((await next(page,'attachment')).scene).elements;
+  const element={...base,id:'from-chat',x:base.x+360};
+  const review={id:'restore-drawing',revisions:[[base.id,base.version,base.versionNonce]],proposal:{
+    summary:'Draw a module',scenePatch:{upsert:[element],fields:{},delete:[],order:[base.id,element.id],files:{}},
+  }};
+  await send(page,'applyProposal',{review});
+  const first=JSON.parse((await next(page,'applied')).scene);
+  assert.equal(first.elements.length,2);
+  // Reopen a saved canvas with the chat drawing manually deleted and the original note edited.
+  const retained={...base,x:base.x+15,version:base.version+1};
+  const reopened=await board(t,JSON.stringify({...first,elements:[retained]}));
+  await send(reopened,'previewProposal',{review,label:'Preview'});
+  await next(reopened,'previewed');
+  await send(reopened,'applyProposal',{review});
+  const restored=JSON.parse((await next(reopened,'applied')).scene);
+  assert.equal(restored.elements.length,2);
+  assert.equal(restored.elements.find(el=>el.id===base.id).x,retained.x);
+  assert.ok(restored.elements.some(el=>el.id===element.id));
+  await reopened.getByTestId('main-menu-trigger').click();
+  await reopened.getByTestId('clear-canvas-button').click();
+  await reopened.locator('.Dialog .Dialog__action-button--danger, .Dialog button[type=submit]').first().click({timeout:2500});
+  await send(reopened,'attach',{scope:'board'});
+  assert.deepEqual(JSON.parse((await next(reopened,'attachment')).scene).elements,[]);
+  await send(reopened,'previewProposal',{review,label:'Preview'});
+  await next(reopened,'previewed');
+  await send(reopened,'applyProposal',{review});
+  const afterClear=JSON.parse((await next(reopened,'applied')).scene);
+  assert.equal(afterClear.elements.length,1);
+  assert.equal(afterClear.elements[0].id,element.id);
+  // The drawing remains usable even if the saved canvas and its applied receipt are both gone.
+  const blank=await board(t,null);
+  await send(blank,'applyProposal',{review});
+  assert.equal(JSON.parse((await next(blank,'applied')).scene).elements.length,1);
+  // An actual edit to that lost base element still needs its original revision.
+  const edit={...review,id:'edit-base',proposal:{summary:'Move note',scenePatch:{
+    upsert:[retained],fields:{[base.id]:['x']},delete:[],order:[base.id],files:{},
+  }}};
+  await send(blank,'applyProposal',{review:edit});
+  await next(blank,'stale');
 });
 
 test('local generator tools create, transform, inspect and remove real editable content',async t=>{

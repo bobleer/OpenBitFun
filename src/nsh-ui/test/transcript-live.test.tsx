@@ -274,7 +274,7 @@ test("a whiteboard proposal appears in its conversation and opens its drawing in
   await openSession(app, "NSH skeleton");
   await app.waitFor(proposal.proposal.summary);
   await app.waitFor("Preview on whiteboard");
-  await app.press("Apply preview");
+  await app.press("Apply to whiteboard");
   await app.waitFor("Attach selection");
 });
 

@@ -1,6 +1,6 @@
 import { convertToExcalidrawElements, newElementWith } from "@excalidraw/excalidraw";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
-import { arrowElements, boundsOf, planLayout } from "./boardCompose";
+import { arrowElements, boundsOf, clearSpot, planLayout } from "./boardCompose";
 import { planDrawingChanges, validateEdits } from "./drawingEdits";
 import type { AssistResult } from "./types";
 
@@ -65,23 +65,99 @@ function applyPatch(current: readonly ExcalidrawElement[], captured: Map<string,
   return sorted;
 }
 
+// An independent drawing can be inserted again even after its original canvas was cleared.
+// Edits, deletions, layer moves and bindings to existing objects still need their captured revisions.
+function independentDrawing(patch: ScenePatch, revisions: SceneProposal["revisions"]) {
+  if (!patch.upsert.length || patch.delete.length || Object.keys(patch.fields).length) return null;
+  const added = new Map(patch.upsert.map(el => [el.id, el]));
+  if (revisions.some(([id]) => added.has(id))) return null;
+  for (const el of added.values()) {
+    if ((el.frameId && !added.has(el.frameId)) ||
+        (el.type === "text" && el.containerId && !added.has(el.containerId)) ||
+        ("startBinding" in el && [el.startBinding, el.endBinding].some(b => b && !added.has(b.elementId))) ||
+        el.boundElements?.some(ref => !added.has(ref.id))) return null;
+  }
+  const originalOrder = patch.order.filter(id => !added.has(id));
+  if (originalOrder.length !== revisions.length || originalOrder.some((id, i) => id !== revisions[i][0])) return null;
+  const ordered = patch.order.filter(id => added.has(id));
+  if (ordered.length !== added.size || new Set(ordered).size !== added.size) throw new Error("Invalid layer order");
+  return ordered.map(id => added.get(id)!);
+}
+
+// Older note/Mermaid receipts recorded only the proposal ID. When element IDs were generated
+// locally, recognize an intact drawing by its shapes, labels, and connected endpoints.
+function containsLegacyDrawing(current: readonly ExcalidrawElement[], created: ExcalidrawElement[], base: Set<string>) {
+  function counts(elements: readonly ExcalidrawElement[], candidates: readonly ExcalidrawElement[]) {
+    const byId = new Map(elements.map(el => [el.id, el]));
+    const label = (el?: ExcalidrawElement) => {
+      const text = el?.type === "text" ? el : byId.get(el?.boundElements?.find(ref => ref.type === "text")?.id ?? "");
+      return text?.type === "text" ? text.originalText : "";
+    };
+    const endpoint = (id?: string | null) => {
+      const owner = id ? byId.get(id) : undefined;
+      return owner && [owner.type, label(owner)];
+    };
+    const result = new Map<string, number>();
+    for (const el of candidates) {
+      const text = label(el);
+      // The editor remeasures labels and reroutes arrows on load.
+      const size = text || el.type === "arrow" ? null : [Math.round(el.width), Math.round(el.height)];
+      const key = JSON.stringify([el.type, text, size,
+        el.type === "text" && endpoint(el.containerId),
+        el.type === "arrow" && endpoint(el.startBinding?.elementId),
+        el.type === "arrow" && endpoint(el.endBinding?.elementId)]);
+      result.set(key, (result.get(key) ?? 0) + 1);
+    }
+    return result;
+  }
+  const live = current.filter(el => !base.has(el.id) && !el.customData?.openbitfunProposalId);
+  if (!created.length || live.length < created.length) return false;
+  const actual = counts(current, live);
+  const expected = counts([...current, ...created], created);
+  return [...expected].every(([key, n]) => (actual.get(key) ?? 0) >= n);
+}
+
 /** Build a single undoable scene update against the current editor after any async Mermaid conversion. */
 export function applySceneProposal(
   current: readonly ExcalidrawElement[],
   review: SceneProposal,
   diagram: ExcalidrawElement[],
+  previouslyApplied: boolean,
 ) {
   const existing = new Map(current.map((el) => [el.id, el]));
-  const captured = new Map(
-    review.revisions.map(([id, version, nonce]) => {
-      const el = existing.get(id);
-      if (!el || el.version !== version || el.versionNonce !== nonce) throw new Error("stale");
-      return [id, el] as const;
-    }),
-  );
-  if (review.proposal.scenePatch) return applyPatch(current, captured, review.proposal.scenePatch);
   const proposal = review.proposal,
     creates = proposal.boardCreates;
+  const baseIds = new Set(review.revisions.map(([id]) => id));
+  const patch = proposal.scenePatch;
+  // Moving or editing a placed drawing does not change its identity. Even a partial
+  // drawing belongs to the user; replaying the whole proposal would duplicate it.
+  if (patch?.upsert.some(el => !baseIds.has(el.id) && existing.has(el.id)) ||
+      (!patch && current.some(el => el.customData?.openbitfunProposalId === review.id))) return null;
+  const captured = new Map<string, ExcalidrawElement>();
+  for (const [id, version, nonce] of review.revisions) {
+    const el = existing.get(id);
+    if (el?.version === version && el.versionNonce === nonce) captured.set(id, el);
+  }
+  const stale = captured.size !== review.revisions.length;
+  if (patch) {
+    if (previouslyApplied || stale) {
+      const drawing = independentDrawing(patch, review.revisions);
+      if (drawing) {
+        const box = boundsOf(drawing)!;
+        const spot = clearSpot(box, current);
+        const dx = spot.x - box.x, dy = spot.y - box.y;
+        // Recover the original IDs so later chat edits can still address the restored drawing.
+        return [...current, ...drawing.map(el => ({ ...el, x: el.x + dx, y: el.y + dy, index: null }))];
+      }
+    }
+    if (stale) throw new Error("stale");
+    return applyPatch(current, captured, patch);
+  }
+  if (stale) {
+    const newNotes = new Set(creates?.notes?.map(note => note.ref));
+    if (!creates || proposal.drawingEdits?.length ||
+        creates.arrows?.some(arrow => !newNotes.has(arrow.from) || !newNotes.has(arrow.to))) throw new Error("stale");
+  }
   if (proposal.boardEdits?.length) throw new Error("Unsupported native note edit");
   const edits = validateEdits(proposal.drawingEdits ?? [], {
     documentId: "",
@@ -176,6 +252,11 @@ export function applySceneProposal(
         }),
       );
     }
+  }
+  if (creates) {
+    const created = [...scene.values()].filter(el => !existing.has(el.id));
+    if (previouslyApplied && containsLegacyDrawing(current, created, baseIds)) return null;
+    for (const el of created) scene.set(el.id, { ...el, customData: { ...el.customData, openbitfunProposalId: review.id } });
   }
   return [...scene.values()];
 }
