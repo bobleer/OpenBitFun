@@ -2,7 +2,7 @@
 
 import type { TranscriptItemView, TranscriptToolView, TranscriptTurnView } from "./api";
 import { currentLocale, tr, type AppLocale, type MessageKey } from "./i18n";
-import { effectiveToolInvocation } from "./toolPresentation";
+import { effectiveToolInvocation, normalizeToolName } from "./toolPresentation";
 
 /**
  * Readers over the host's transcript view (`get_session_transcript_view`).
@@ -60,6 +60,8 @@ export interface ToolCallView {
   id?: string;
   name: string;
   detail: string;
+  ptcParentId?: string;
+  ptcToolCounts?: TranscriptToolView["ptcToolCounts"];
   /** The arguments as they were, so a card can read the ones it understands. */
   input?: unknown;
   /** Persisted execution status (e.g. `completed`, `error`, `running`, `cancelled`). */
@@ -143,6 +145,7 @@ export function toolCallOf(tool: TranscriptToolView, turn?: TranscriptTurnView):
     ...(tool.result === undefined || tool.result === null ? {} : { result: tool.result }),
     ...(tool.resultForAssistant ? { resultForAssistant: tool.resultForAssistant } : {}),
     ...(tool.detailOmitted && turn ? { detailOmitted: true, detailTurn: turn } : {}),
+    ...(tool.ptcToolCounts ? { ptcToolCounts: tool.ptcToolCounts } : {}),
     ...(tool.diffStats ? { diffStats: tool.diffStats } : {}),
     ...(tool.plan ? { plan: tool.plan } : {}),
     ...(typeof tool.durationMs === "number" ? { durationMs: tool.durationMs } : {}),
@@ -294,7 +297,7 @@ export interface ActivityCounts {
 
 const READ_TOOL_NAMES = new Set(["read", "readfile", "webfetch", "viewimage"]);
 const SEARCH_TOOL_NAMES = new Set(["grep", "glob", "ls", "listdir", "listdirectory", "findfiles", "searchfiles", "codebasesearch", "websearch"]);
-const COMMAND_TOOL_NAMES = new Set(["bash", "execcommand", "runcode", "runcommand", "shell", "exec", "terminal", "writestdin", "execcontrol"]);
+const COMMAND_TOOL_NAMES = new Set(["bash", "execcommand", "runcommand", "shell", "exec", "terminal", "writestdin", "execcontrol"]);
 const EDIT_TOOL_NAMES = new Set(["edit", "editfile", "multiedit", "strreplace", "strreplaceeditor", "searchreplace", "applypatch", "write", "writefile", "createfile", "delete", "deletefile"]);
 const OTHER_STEP_TOOL_NAMES = new Set([
   "skill", "loadskill", "useskill", "invokeskill",
@@ -305,43 +308,50 @@ const OTHER_STEP_TOOL_NAMES = new Set([
   "generativeui", "genui", "nativeui",
 ]);
 
-/** Breaks down a folded non-text activity group by operation category. */
+type ToolActivityCategory = Exclude<keyof ActivityCounts, "thinkings" | "totalTools">;
+
+function toolActivityCategory(name: string, input?: unknown): ToolActivityCategory {
+  if (name.startsWith("mcp__")) return "otherTools";
+  const normalized = normalizeToolName(name);
+  if (READ_TOOL_NAMES.has(normalized)) return "reads";
+  if (SEARCH_TOOL_NAMES.has(normalized)) return "searches";
+  if (COMMAND_TOOL_NAMES.has(normalized)) return "commands";
+  if (EDIT_TOOL_NAMES.has(normalized)) return "edits";
+  if (OTHER_STEP_TOOL_NAMES.has(normalized)) return "otherTools";
+  if (diffOf(input) !== null) return "edits";
+  if (commandOf(input)) return "commands";
+  return "otherTools";
+}
+
+/** Live PTC dispatches have their own rows. History holds their counts on RunCode instead. */
 export function activityCounts(items: readonly FoldedProcessItem[]): ActivityCounts {
-  let reads = 0;
-  let searches = 0;
-  let commands = 0;
-  let edits = 0;
-  let otherTools = 0;
-  let thinkings = 0;
+  const counts: ActivityCounts = {
+    reads: 0, searches: 0, commands: 0, edits: 0, otherTools: 0, thinkings: 0, totalTools: 0,
+  };
+  const parentsWithLiveDispatches = new Set<string>();
+  for (const item of items) {
+    if (item.kind === "tool" && item.call.ptcParentId) parentsWithLiveDispatches.add(item.call.ptcParentId);
+  }
   for (const item of items) {
     if (item.kind === "thinking") {
-      thinkings += 1;
+      counts.thinkings += 1;
       continue;
     }
     const call = item.call;
-    if (call.name.startsWith("mcp__")) {
-      otherTools += 1;
-      continue;
+    if (normalizeToolName(call.name) === "runcode") {
+      if (call.id && parentsWithLiveDispatches.has(call.id)) continue;
+      const nested = Object.entries(call.ptcToolCounts ?? {});
+      if (nested.length === 0) counts.otherTools += 1;
+      for (const [name, count] of nested) {
+        counts[toolActivityCategory(name)] += count;
+      }
+    } else {
+      // PTC persists dispatches by SDK tool name, so use the same category live.
+      counts[toolActivityCategory(call.name, call.ptcParentId ? undefined : call.input)] += 1;
     }
-    const normalized = call.name.toLowerCase().replace(/[^a-z]/g, "");
-    if (READ_TOOL_NAMES.has(normalized)) reads += 1;
-    else if (SEARCH_TOOL_NAMES.has(normalized)) searches += 1;
-    else if (COMMAND_TOOL_NAMES.has(normalized)) commands += 1;
-    else if (EDIT_TOOL_NAMES.has(normalized)) edits += 1;
-    else if (OTHER_STEP_TOOL_NAMES.has(normalized)) otherTools += 1;
-    else if (diffOf(call.input) !== null) edits += 1;
-    else if (commandOf(call.input)) commands += 1;
-    else otherTools += 1;
   }
-  return {
-    reads,
-    searches,
-    commands,
-    edits,
-    otherTools,
-    thinkings,
-    totalTools: reads + searches + commands + edits + otherTools,
-  };
+  counts.totalTools = counts.reads + counts.searches + counts.commands + counts.edits + counts.otherTools;
+  return counts;
 }
 
 /** Why a persisted turn did not finish, when the host recorded it. */

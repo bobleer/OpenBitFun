@@ -528,6 +528,9 @@ pub struct TranscriptToolView {
     /// a client counts from the input it holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diff_stats: Option<TranscriptDiffStats>,
+    /// Tool dispatches inside RunCode. Older records have only the wrapper.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ptc_tool_counts: Option<std::collections::BTreeMap<String, u64>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<u64>,
     pub start_ms: u64,
@@ -876,10 +879,19 @@ fn transcript_turn_view(turn: RemoteChatHistoryTurn) -> TranscriptTurnView {
             });
             sequence += 1;
         }
-        for item in round.tool_items {
+        for mut item in round.tool_items {
             let status = tool_status(item.status.as_deref(), item.has_result);
             let plan =
                 project_remote_plan_tool(&item.name, Some(&item.call.input), item.result.as_ref());
+            let ptc_tool_counts = if item.name == "RunCode" {
+                item.result
+                    .as_mut()
+                    .and_then(serde_json::Value::as_object_mut)
+                    .and_then(|object| object.remove("__ptc_tool_counts"))
+                    .and_then(|counts| serde_json::from_value(counts).ok())
+            } else {
+                None
+            };
             let preserve_full_result = GENUI_TOOL_NAMES.contains(&item.name.as_str());
             let bounded_result = if preserve_full_result {
                 item.result
@@ -926,6 +938,7 @@ fn transcript_turn_view(turn: RemoteChatHistoryTurn) -> TranscriptTurnView {
                         result_for_assistant: bounded_result_for_assistant,
                         detail_omitted: false,
                         diff_stats: None,
+                        ptc_tool_counts,
                         duration_ms: item.duration_ms,
                         start_ms: item.start_ms,
                         plan,
@@ -1415,6 +1428,37 @@ mod tests {
     }
 
     #[test]
+    fn ptc_counts_survive_transcript_summary_and_legacy_records() {
+        for counts in [None, Some(serde_json::json!({"ExecCommand": 2, "Read": 1}))] {
+            let mut history = history_turn(0, false);
+            let item = &mut history.rounds[0].tool_items[0];
+            item.name = "RunCode".into();
+            let mut result = serde_json::json!({"output": "x".repeat(4000)});
+            if let Some(counts) = &counts {
+                result["__ptc_tool_counts"] = counts.clone();
+            }
+            item.result = Some(result);
+            let mut turn = build_transcript_view(vec![history]).remove(0);
+            let tool = turn
+                .items
+                .iter_mut()
+                .find_map(|item| match item {
+                    TranscriptItemView::Tool { tool, .. } => Some(tool),
+                    _ => None,
+                })
+                .unwrap();
+            summarize_tool(tool);
+            let wire = serde_json::to_value(&*tool).unwrap();
+            assert_eq!(wire.get("ptcToolCounts"), counts.as_ref());
+            assert!(wire["result"].get("__ptc_tool_counts").is_none());
+            assert_eq!(
+                serde_json::from_value::<TranscriptToolView>(wire).unwrap(),
+                *tool
+            );
+        }
+    }
+
+    #[test]
     fn transcript_user_presentation_survives_projection_and_old_wire_payloads() {
         let legacy = build_transcript_view(vec![history_turn(0, false)]).remove(0);
         let legacy_wire = serde_json::to_value(&legacy.user).unwrap();
@@ -1794,6 +1838,7 @@ mod tests {
                     result_for_assistant: assistant.map(str::to_string),
                     detail_omitted: false,
                     diff_stats: None,
+                    ptc_tool_counts: None,
                     duration_ms: None,
                     start_ms: 1,
                     plan: None,
@@ -1984,6 +2029,7 @@ mod tests {
             result_for_assistant: None,
             detail_omitted: false,
             diff_stats: None,
+            ptc_tool_counts: None,
             duration_ms: None,
             start_ms: 1,
             plan: None,
