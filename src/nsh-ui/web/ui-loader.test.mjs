@@ -12,6 +12,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import { gzipSync } from 'node:zlib';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..', '..', '..');
@@ -22,6 +23,7 @@ function loadLoader() {
     URL,
     URLSearchParams,
     TextEncoder,
+    TextDecoder,
     Response,
     Headers,
     Request,
@@ -542,9 +544,12 @@ test('realm page permits same-origin base-uri while bundle entry keeps base-uri 
   const realm = await ui.handle(navigate(`${SCOPE}${bundleId}/${loader.REALM_PAGE}`), 'c1');
   assert.match(realm.headers.get('Content-Security-Policy'), /frame-ancestors 'self'/);
   assert.match(realm.headers.get('Content-Security-Policy'), /base-uri 'self'/);
+  assert.match(realm.headers.get('Content-Security-Policy'), /(?:^|; )script-src 'self' 'wasm-unsafe-eval' blob: 'unsafe-inline';/);
+  assert.equal(await realm.text(), '<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>');
   const entry = await ui.handle(navigate(`${SCOPE}${bundleId}/index.html`), 'c1');
   assert.match(entry.headers.get('Content-Security-Policy'), /frame-ancestors 'none'/);
   assert.match(entry.headers.get('Content-Security-Policy'), /base-uri 'none'/);
+  assert.match(entry.headers.get('Content-Security-Policy'), /(?:^|; )script-src 'self' 'wasm-unsafe-eval';/);
 });
 
 test('fleet holders are stored alongside deviceId and forwarded as &holders= on CAS pulls', async () => {
@@ -581,15 +586,264 @@ test('lookupBundle returns cached bundle only when all boot files are in CAS cac
     entryDeviceId: 'mac-entry',
   });
 
+  assert.deepEqual(
+    { ...(await ui.lookupBundleId(stored.bundleId)) },
+    { bundleId: stored.bundleId, version: '1.0.11', ownerDeviceId: 'cli-owner' },
+  );
   // Before warming, boot files are not in CAS cache -> lookup returns null.
-  assert.deepEqual({ ...(await ui.lookupBundle('mac-entry')) }, { bundleId: null, version: null });
+  assert.deepEqual({ ...(await ui.lookupBundle('mac-entry')) }, { bundleId: null, version: null, ownerDeviceId: null });
 
   // Warm the critical boot files into obf-ui-cas-v1.
   await ui.warmBundle(stored.bundleId);
 
   // Matches both owner deviceId and entryDeviceId.
-  assert.deepEqual({ ...(await ui.lookupBundle('cli-owner')) }, { bundleId: stored.bundleId, version: '1.0.11' });
-  assert.deepEqual({ ...(await ui.lookupBundle('mac-entry')) }, { bundleId: stored.bundleId, version: '1.0.11' });
+  assert.deepEqual(
+    { ...(await ui.lookupBundle('cli-owner')) },
+    { bundleId: stored.bundleId, version: '1.0.11', ownerDeviceId: 'cli-owner' },
+  );
+  assert.deepEqual(
+    { ...(await ui.lookupBundle('mac-entry')) },
+    { bundleId: stored.bundleId, version: '1.0.11', ownerDeviceId: 'cli-owner' },
+  );
   // Unrelated device never matches.
-  assert.deepEqual({ ...(await ui.lookupBundle('other-device')) }, { bundleId: null, version: null });
+  assert.deepEqual({ ...(await ui.lookupBundle('other-device')) }, { bundleId: null, version: null, ownerDeviceId: null });
+});
+
+test('large boot files stream across parallel WebSocket ranges, decompress gzip, report progress, and support pre-manifest prefetch', async () => {
+  // Build a 900 KiB incompressible payload so its gzip form (~900 KiB) spans multiple 384 KiB WS ranges.
+  const rawWasm = Buffer.alloc(900 * 1024);
+  let seed = 0x12345678;
+  for (let i = 0; i < rawWasm.length; i += 1) {
+    seed ^= seed << 13;
+    seed ^= seed >>> 17;
+    seed ^= seed << 5;
+    rawWasm[i] = seed & 0xff;
+  }
+  const gzWasm = gzipSync(rawWasm, { level: 6 });
+  // Use a distinct synthetic `.br` hash key to represent the server's `.br` pool entry transcoded to `.gz`.
+  const brKeyBytes = Buffer.from('synthetic-br-header-' + sha(rawWasm));
+  const brHash = sha(brKeyBytes);
+
+  const indexBytes = Buffer.from('<!doctype html><title>ok</title>');
+  const manifest = {
+    schema: 1,
+    version: '2.0.0',
+    entry: 'index.html',
+    files: [file('index.html', indexBytes), file('nsh.deadbeef01.wasm', rawWasm, brKeyBytes)],
+  };
+
+  let wsCreated = 0;
+  let wsRangeRequests = 0;
+  class FakeCasWebSocket {
+    constructor(url) {
+      this.url = url;
+      this.readyState = 0;
+      this.binaryType = 'arraybuffer';
+      this._listeners = new Map();
+      wsCreated += 1;
+      setTimeout(() => {
+        if (this.readyState !== 0) return;
+        this.readyState = 1;
+        this._emit('open', {});
+      }, 0);
+    }
+    addEventListener(type, fn) {
+      if (!this._listeners.has(type)) this._listeners.set(type, new Set());
+      this._listeners.get(type).add(fn);
+    }
+    removeEventListener(type, fn) {
+      this._listeners.get(type)?.delete(fn);
+    }
+    _emit(type, evt) {
+      for (const fn of [...(this._listeners.get(type) || [])]) fn(evt);
+    }
+    send(text) {
+      const req = JSON.parse(text);
+      wsRangeRequests += 1;
+      if (req.hash !== brHash) {
+        setTimeout(() => this._emit('message', { data: JSON.stringify({ ok: false, status: 404, error: 'not_found' }) }), 0);
+        return;
+      }
+      const start = Math.min(req.offset || 0, gzWasm.length);
+      const maxRem = gzWasm.length - start;
+      const len = req.length != null ? Math.min(req.length, maxRem) : maxRem;
+      const slice = gzWasm.subarray(start, start + len);
+      setTimeout(() => {
+        this._emit('message', {
+          data: JSON.stringify({
+            ok: true,
+            hash: req.hash,
+            totalSize: gzWasm.length,
+            offset: start,
+            length: len,
+            encoding: 'gzip',
+          }),
+        });
+        // Stream in 64 KiB binary frames just like the Rust gateway.
+        for (let off = 0; off < slice.length; off += 64 * 1024) {
+          const piece = slice.subarray(off, Math.min(slice.length, off + 64 * 1024));
+          const copy = piece.buffer.slice(piece.byteOffset, piece.byteOffset + piece.byteLength);
+          this._emit('message', { data: copy });
+        }
+        this._emit('message', { data: JSON.stringify({ done: true, sent: len }) });
+      }, 1);
+    }
+    close() {
+      if (this.readyState === 3) return;
+      this.readyState = 3;
+      this._emit('close', {});
+    }
+  }
+
+  const world = environment();
+  world.pool.set(sha(indexBytes), indexBytes);
+  const ui = loader.createUiLoader({
+    ...world.env,
+    casWsUrl: 'wss://super.openbitfun.com/cas/ws',
+    WebSocket: FakeCasWebSocket,
+    DecompressionStream: globalThis.DecompressionStream,
+  });
+
+  // Trigger pre-manifest prefetch first: must NOT write to Cache Storage before verification.
+  ui.prefetchHints({
+    deviceId: 'desk-1',
+    hints: [{ hash: brHash, size: gzWasm.length, br: true }],
+  });
+  // Give prefetch a tick to begin over WebSocket.
+  await new Promise(r => setTimeout(r, 15));
+  const casCache = await world.env.caches.open(loader.CAS_CACHE);
+  assert.equal(await casCache.match(`${CAS}verified/${sha(rawWasm)}`), undefined);
+
+  const stored = await ui.storeManifest({ manifest, deviceId: 'desk-1' });
+  const snapshots = [];
+  const result = await ui.warmBundle(stored.bundleId, snap => snapshots.push(snap));
+  assert.equal(result.ok, true);
+  assert.equal(result.doneFiles, 2);
+  assert.equal(result.totalFiles, 2);
+  assert.ok(snapshots.length >= 2, 'expected progress updates');
+  assert.ok(wsCreated >= 2, `expected parallel WebSocket workers, got ${wsCreated}`);
+  assert.ok(wsRangeRequests >= 2, `expected multi-range WS pulls, got ${wsRangeRequests}`);
+  // Only index.html should have used HTTP fetch; nsh.wasm came via WS prefetch.
+  assert.equal(world.fetched.length, 1);
+
+  // Verified bytes are now served cleanly from CAS cache.
+  const served = await ui.handle(new Request(`${SCOPE}${stored.bundleId}/nsh.deadbeef01.wasm`));
+  assert.equal(served.status, 200);
+  const servedBytes = Buffer.from(await served.arrayBuffer());
+  assert.equal(servedBytes.length, rawWasm.length);
+  assert.equal(sha(servedBytes), sha(rawWasm));
+});
+
+test('large file falls back cleanly to HTTP fetch when WebSocket CAS fails', async () => {
+  const rawApp = Buffer.alloc(300 * 1024, 0x61);
+  const manifest = {
+    schema: 1,
+    entry: 'app.1122334455.js',
+    files: [file('app.1122334455.js', rawApp)],
+  };
+  class FailingWebSocket {
+    constructor() {
+      this.readyState = 0;
+      this._listeners = new Map();
+      setTimeout(() => {
+        this.readyState = 3;
+        for (const fn of this._listeners.get('error') || []) fn({});
+      }, 0);
+    }
+    addEventListener(type, fn) {
+      if (!this._listeners.has(type)) this._listeners.set(type, new Set());
+      this._listeners.get(type).add(fn);
+    }
+    removeEventListener(type, fn) {
+      this._listeners.get(type)?.delete(fn);
+    }
+    close() {
+      this.readyState = 3;
+    }
+  }
+  const world = environment();
+  world.pool.set(sha(rawApp), rawApp);
+  const ui = loader.createUiLoader({
+    ...world.env,
+    casWsUrl: 'wss://super.openbitfun.com/cas/ws',
+    WebSocket: FailingWebSocket,
+    DecompressionStream: globalThis.DecompressionStream,
+  });
+  const stored = await ui.storeManifest({ manifest, deviceId: 'desk-1' });
+  const warm = await ui.warmBundle(stored.bundleId);
+  assert.equal(warm.ok, true);
+  assert.equal(world.fetched.length, 1);
+  const served = await ui.handle(new Request(`${SCOPE}${stored.bundleId}/app.1122334455.js`));
+  assert.equal(served.status, 200);
+  assert.equal(Buffer.from(await served.arrayBuffer()).length, rawApp.length);
+});
+
+test('warmBundle reads entryChunks from #nsh-app and skips lazy scene chunks and side WASMs', async () => {
+  const index = Buffer.from(
+    '<!doctype html><script type="application/json" id="nsh-app">' +
+      JSON.stringify({
+        wasm: 'nsh.aaaaaaaaaa.wasm',
+        code: 'app.bbbbbbbbbb.js',
+        host: './host.cccccccccc.js',
+        runtime: './nsh.dddddddddd.js',
+        chunks: {
+          'i18n.js': 'i18n.1111111111.js',
+          'SettingsScene.js': 'SettingsScene.2222222222.js',
+        },
+        entryChunks: ['i18n.js'],
+      }) +
+      '</script>',
+  );
+  const app = Buffer.from('console.log("app");');
+  const wasm = Buffer.from([0, 97, 115, 109]);
+  const i18nChunk = Buffer.from('export const tr = () => "ok";');
+  const lazySettings = Buffer.from('export function SettingsScene() {}');
+  const sideWasm = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
+  const manifest = {
+    schema: 1,
+    product: 'openbitfun',
+    version: '2.0.0',
+    nsh: '0.8.0',
+    entry: 'index.html',
+    files: [
+      { path: 'index.html', sha256: sha(index), size: index.length },
+      { path: 'app.bbbbbbbbbb.js', sha256: sha(app), size: app.length },
+      { path: 'nsh.aaaaaaaaaa.wasm', sha256: sha(wasm), size: wasm.length },
+      { path: 'i18n.1111111111.js', sha256: sha(i18nChunk), size: i18nChunk.length },
+      { path: 'SettingsScene.2222222222.js', sha256: sha(lazySettings), size: lazySettings.length },
+      { path: 'nsh-editor.3333333333.wasm', sha256: sha(sideWasm), size: sideWasm.length },
+    ],
+  };
+  const world = environment();
+  for (const buf of [index, app, wasm, i18nChunk, lazySettings, sideWasm]) {
+    world.pool.set(sha(buf), buf);
+  }
+  const ui = loader.createUiLoader(world.env);
+  const stored = await ui.storeManifest({ manifest, deviceId: 'desk-1' });
+  const warm = await ui.warmBundle(stored.bundleId);
+  assert.equal(warm.ok, true);
+  const fetchedHashes = new Set(world.fetched.map(req => new URL(req.url).pathname.split('/').pop()));
+  // Entry files + `#nsh-app` `entryChunks` warmed.
+  assert.equal(fetchedHashes.has(sha(index)), true);
+  assert.equal(fetchedHashes.has(sha(app)), true);
+  assert.equal(fetchedHashes.has(sha(wasm)), true);
+  assert.equal(fetchedHashes.has(sha(i18nChunk)), true);
+  // Lazy scene chunk and on-demand side WASM skipped during warm!
+  assert.equal(fetchedHashes.has(sha(lazySettings)), false);
+  assert.equal(fetchedHashes.has(sha(sideWasm)), false);
+  // Fast-path lookup succeeds with only boot files + entryChunks cached.
+  assert.equal((await ui.lookupBundle('desk-1')).bundleId, stored.bundleId);
+  // Lazy scene chunk is still verified and served on demand when opened later.
+  const lazyResp = await ui.handle(new Request(`${SCOPE}${stored.bundleId}/SettingsScene.2222222222.js`));
+  assert.equal(lazyResp.status, 200);
+  assert.equal(Buffer.from(await lazyResp.arrayBuffer()).toString(), lazySettings.toString());
+});
+
+test('explicit boot flags select arbitrary entry chunks without warming name matches', () => {
+  const manifest = { entry: 'index.html', files: [
+    { path: 'index.html', boot: true, size: 10 },
+    { path: 'chunks/changed-name.js', boot: true, size: 20 },
+    { path: 'app.old.js', size: 10 },
+  ] };
+  assert.deepEqual(Array.from(loader.bootFilesOf(manifest), file => file.path), ['index.html', 'chunks/changed-name.js']);
 });

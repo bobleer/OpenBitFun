@@ -35,6 +35,14 @@
   const CACHE_PREFIX = "obf-ui-";
   const CAS_CACHE = "obf-ui-cas-v1";
   const PREFETCH_CONCURRENCY = 6;
+  const WS_CAS_MIN_BYTES = 256 * 1024;
+  const WS_CAS_WORKERS = 12;
+  const WS_CAS_CHUNK_BYTES = 192 * 1024;
+  const WS_CAS_CONNECT_TIMEOUT_MS = 8000;
+  const WS_CAS_STALL_TIMEOUT_MS = 20000;
+  const WS_CAS_IDLE_CLOSE_MS = 2500;
+  const PREFETCH_RAW_TTL_MS = 60 * 1000;
+  const PREFETCH_RAW_MAX = 4;
   const MANIFEST_SCHEMA = 1;
   const MAX_FILE_BYTES = 64 * 1024 * 1024;
   const UNUSED_MS = 30 * 24 * 60 * 60 * 1000;
@@ -44,6 +52,8 @@
   const HEX64 = /^[0-9a-f]{64}$/;
   const STORE_MESSAGE = "obf-ui-store";
   const LOOKUP_MESSAGE = "obf-ui-lookup";
+  const PREFETCH_MESSAGE = "obf-ui-prefetch";
+  const WARM_MESSAGE = "obf-ui-warm";
   // The blank page a device UI page runs the NSH realm in (`host.js`,
   // `prepareBundleRealm`). A dot-file, so no manifest can list it.
   const REALM_PAGE = ".obf-realm.html";
@@ -241,21 +251,70 @@
     return { bundleId, path };
   }
 
-  /** Whether `path` belongs to the critical startup waterfall (not a lazy vendor/data asset). */
+  /** Whether `path` belongs to the critical startup waterfall (not a lazy chunk, side WASM, or vendor/data asset). */
   function isBootFile(path, entry) {
     if (path === entry) return true;
     if (path.startsWith("assets/")) return false;
     if (path.startsWith("facades/")) return /\.js$/i.test(path);
     if (/^browser\.[^/]+\/(?:runtime|page|bootstrap|realm|loader)\.js$/i.test(path)) return true;
     if (path.includes("/")) return false;
-    if (/^nsh-math\./i.test(path) || /^nsh-syntaxes\./i.test(path)) return false;
-    return /\.(?:js|css|wasm)$/i.test(path);
+    if (/^nsh\.[^/]+\.wasm$/i.test(path)) return true;
+    if (/^(?:app|host|nsh|nsh-start|nsh-prefetch)\.[^/]+\.js$/i.test(path)) return true;
+    return /\.css$/i.test(path);
+  }
+
+  /** Extracts `entryChunks` and core module paths from `#nsh-app` inside verified `index.html`. */
+  function parseEntryBootPaths(htmlBytes) {
+    if (!htmlBytes || htmlBytes.byteLength === 0) return [];
+    let text;
+    try {
+      text = new TextDecoder().decode(htmlBytes);
+    } catch {
+      return [];
+    }
+    const match = /<script[^>]+id=["']nsh-app["'][^>]*>([\s\S]*?)<\/script>/i.exec(text);
+    if (!match) return [];
+    let app;
+    try {
+      app = JSON.parse(match[1]);
+    } catch {
+      return [];
+    }
+    if (!app || typeof app !== "object") return [];
+    const out = new Set();
+    const add = raw => {
+      if (typeof raw !== "string" || !raw) return;
+      const clean = raw.replace(/^\.\//, "");
+      if (clean) out.add(clean);
+    };
+    add(app.wasm);
+    add(app.code);
+    add(app.host);
+    add(app.runtime);
+    const chunks = app.chunks && typeof app.chunks === "object" ? app.chunks : null;
+    if (chunks && Array.isArray(app.entryChunks)) {
+      for (const name of app.entryChunks) {
+        if (typeof name === "string" && typeof chunks[name] === "string") {
+          add(chunks[name]);
+        }
+      }
+    }
+    return [...out];
+  }
+
+  // Writers that declare boot files always mark the entry. Older manifests are
+  // content-addressed and immutable, so keep reading their NSH entry metadata.
+  function declaresBootFiles(manifest) {
+    return manifest.files.some(file => file.path === manifest.entry && file.boot === true);
   }
 
   /** Priority order for critical boot prefetch: entry, large streaming binaries, then small scripts. */
-  function bootFilesOf(manifest) {
+  function bootFilesOf(manifest, extraPaths = null) {
     const entry = manifest.entry;
-    const files = manifest.files.filter(file => isBootFile(file.path, entry));
+    const extras = Array.isArray(extraPaths) && extraPaths.length > 0 ? new Set(extraPaths) : null;
+    const files = declaresBootFiles(manifest)
+      ? manifest.files.filter(file => file.boot === true)
+      : manifest.files.filter(file => isBootFile(file.path, entry) || extras?.has(file.path));
     const rank = file => {
       if (file.path === entry) return 0;
       if (/^nsh\.[^/]+\.wasm$/i.test(file.path)) return 1;
@@ -276,6 +335,407 @@
   function createUiLoader(env) {
     const verified = new Map();
     const inFlight = new Map();
+    const activeWarms = new Map();
+    const prefetchedRaw = new Map();
+
+    // ── Multi-TCP WebSocket CAS range pool ──
+    const WsCtor = env.WebSocket;
+    const DecompCtor = env.DecompressionStream;
+    const canUseWsCas = Boolean(env.casWsUrl && typeof WsCtor === "function" && typeof DecompCtor === "function");
+    const idleWsSockets = [];
+    const sharedWsQueue = [];
+    let activeWsWorkers = 0;
+    let openingWsSockets = 0;
+    let wsIdleTimer = null;
+
+    function closeIdleWsSockets() {
+      if (wsIdleTimer !== null) {
+        clearTimeout(wsIdleTimer);
+        wsIdleTimer = null;
+      }
+      while (idleWsSockets.length > 0) {
+        const sock = idleWsSockets.pop();
+        try {
+          if (sock && (sock.readyState === 0 || sock.readyState === 1)) sock.close(1000, "idle");
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    function scheduleIdleWsClose() {
+      if (wsIdleTimer !== null) clearTimeout(wsIdleTimer);
+      wsIdleTimer = setTimeout(closeIdleWsSockets, WS_CAS_IDLE_CLOSE_MS);
+      if (wsIdleTimer && typeof wsIdleTimer.unref === "function") wsIdleTimer.unref();
+    }
+
+    function openWsSocket() {
+      openingWsSockets += 1;
+      return new Promise((resolve, reject) => {
+        let sock;
+        try {
+          sock = new WsCtor(env.casWsUrl);
+          sock.binaryType = "arraybuffer";
+        } catch (err) {
+          openingWsSockets = Math.max(0, openingWsSockets - 1);
+          reject(err);
+          return;
+        }
+        let settled = false;
+        const doneOpening = () => {
+          openingWsSockets = Math.max(0, openingWsSockets - 1);
+        };
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          doneOpening();
+          try {
+            sock.close();
+          } catch {}
+          reject(new Error("cas_ws_connect_timeout"));
+        }, WS_CAS_CONNECT_TIMEOUT_MS);
+        const onOpen = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          doneOpening();
+          sock.removeEventListener("open", onOpen);
+          sock.removeEventListener("error", onFail);
+          sock.removeEventListener("close", onFail);
+          resolve(sock);
+        };
+        const onFail = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          doneOpening();
+          sock.removeEventListener("open", onOpen);
+          sock.removeEventListener("error", onFail);
+          sock.removeEventListener("close", onFail);
+          reject(new Error("cas_ws_connect_failed"));
+        };
+        sock.addEventListener("open", onOpen);
+        sock.addEventListener("error", onFail);
+        sock.addEventListener("close", onFail);
+      });
+    }
+
+    async function acquireWsSocket() {
+      while (idleWsSockets.length > 0) {
+        const sock = idleWsSockets.pop();
+        if (sock && sock.readyState === 1) return sock;
+      }
+      return openWsSocket();
+    }
+
+    function releaseWsSocket(sock) {
+      if (!sock || sock.readyState !== 1 || idleWsSockets.length >= WS_CAS_WORKERS) {
+        try {
+          if (sock && (sock.readyState === 0 || sock.readyState === 1)) sock.close(1000, "done");
+        } catch {}
+        return;
+      }
+      idleWsSockets.push(sock);
+      scheduleIdleWsClose();
+    }
+
+    function prewarmWsSockets(targetCount) {
+      const total = activeWsWorkers + idleWsSockets.length + openingWsSockets;
+      const needed = Math.max(0, Math.min(WS_CAS_WORKERS, targetCount) - total);
+      for (let i = 0; i < needed; i += 1) {
+        openWsSocket()
+          .then(sock => {
+            releaseWsSocket(sock);
+            pumpWsWorkers();
+          })
+          .catch(() => undefined);
+      }
+    }
+
+    function requestRangeOnSocket(sock, req, onHeader, onBinary) {
+      return new Promise((resolve, reject) => {
+        let header = null;
+        let out = null;
+        let received = 0;
+        let settled = false;
+        let stallTimer = null;
+
+        const cleanup = () => {
+          if (stallTimer !== null) clearTimeout(stallTimer);
+          sock.removeEventListener("message", onMessage);
+          sock.removeEventListener("error", onError);
+          sock.removeEventListener("close", onClose);
+        };
+        const fail = err => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(err);
+        };
+        const bumpStall = () => {
+          if (stallTimer !== null) clearTimeout(stallTimer);
+          stallTimer = setTimeout(() => fail(new Error("cas_ws_stall")), WS_CAS_STALL_TIMEOUT_MS);
+        };
+        const onError = () => fail(new Error("cas_ws_error"));
+        const onClose = () => fail(new Error("cas_ws_closed"));
+        const onMessage = event => {
+          bumpStall();
+          const data = event.data;
+          if (typeof data === "string") {
+            let parsed;
+            try {
+              parsed = JSON.parse(data);
+            } catch {
+              fail(new Error("cas_ws_bad_json"));
+              return;
+            }
+            if (!header) {
+              if (!parsed || parsed.ok !== true) {
+                const err = new Error((parsed && parsed.message) || "cas_ws_rejected");
+                err.status = parsed && typeof parsed.status === "number" ? parsed.status : 502;
+                err.code = parsed && parsed.error ? String(parsed.error) : "cas_ws_rejected";
+                fail(err);
+                return;
+              }
+              header = parsed;
+              out = new Uint8Array(header.length || 0);
+              if (onHeader) {
+                try {
+                  onHeader(header);
+                } catch {}
+              }
+              return;
+            }
+            if (parsed && parsed.done === true) {
+              if (received !== (header.length || 0)) {
+                fail(new Error("cas_ws_truncated"));
+                return;
+              }
+              settled = true;
+              cleanup();
+              resolve({ header, data: out });
+              return;
+            }
+            fail(new Error("cas_ws_unexpected_text"));
+            return;
+          }
+          if (!header || !out) {
+            fail(new Error("cas_ws_binary_before_header"));
+            return;
+          }
+          const bytes =
+            data instanceof Uint8Array
+              ? data
+              : ArrayBuffer.isView(data)
+                ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+                : data && typeof data.byteLength === "number"
+                  ? new Uint8Array(data)
+                  : null;
+          if (!bytes) {
+            fail(new Error("cas_ws_bad_binary"));
+            return;
+          }
+          if (received + bytes.byteLength > out.byteLength) {
+            fail(new Error("cas_ws_overflow"));
+            return;
+          }
+          out.set(bytes, received);
+          received += bytes.byteLength;
+          if (onBinary) onBinary(bytes.byteLength);
+        };
+
+        sock.addEventListener("message", onMessage);
+        sock.addEventListener("error", onError);
+        sock.addEventListener("close", onClose);
+        bumpStall();
+        try {
+          sock.send(JSON.stringify(req));
+        } catch (err) {
+          fail(err);
+        }
+      });
+    }
+
+    async function gunzipBytes(bytes) {
+      const stream = new DecompCtor("gzip");
+      const writer = stream.writable.getWriter();
+      const writeDone = writer.write(bytes).then(() => writer.close());
+      const reader = stream.readable.getReader();
+      const parts = [];
+      let total = 0;
+      for (;;) {
+        const next = await reader.read();
+        if (next.done) break;
+        const view = ArrayBuffer.isView(next.value)
+          ? new Uint8Array(next.value.buffer, next.value.byteOffset, next.value.byteLength)
+          : new Uint8Array(next.value);
+        parts.push(view);
+        total += view.byteLength;
+      }
+      await writeDone;
+      const out = new Uint8Array(total);
+      let pos = 0;
+      for (const part of parts) {
+        out.set(part, pos);
+        pos += part.byteLength;
+      }
+      return out;
+    }
+
+    function pumpWsWorkers() {
+      while (sharedWsQueue.length > 0 && activeWsWorkers < WS_CAS_WORKERS) {
+        activeWsWorkers += 1;
+        void (async () => {
+          let sock = null;
+          try {
+            while (sharedWsQueue.length > 0) {
+              const task = sharedWsQueue.shift();
+              if (!task || task.job.aborted) continue;
+              let attempt = 0;
+              for (;;) {
+                if (task.job.aborted) break;
+                let reportedInAttempt = 0;
+                try {
+                  if (!sock || sock.readyState !== 1) sock = await acquireWsSocket();
+                  const res = await requestRangeOnSocket(
+                    sock,
+                    { ...task.job.baseReq, offset: task.offset, length: task.length },
+                    null,
+                    delta => {
+                      reportedInAttempt += delta;
+                      if (task.job.onDelta) task.job.onDelta(delta, task.job.totalSize);
+                    },
+                  );
+                  if (!task.job.aborted) {
+                    task.job.assembled.set(res.data, task.offset);
+                    task.job.pending -= 1;
+                    if (task.job.pending === 0) task.job.resolve();
+                  }
+                  break;
+                } catch (err) {
+                  if (reportedInAttempt > 0 && task.job.onDelta) {
+                    task.job.onDelta(-reportedInAttempt, task.job.totalSize);
+                  }
+                  try {
+                    if (sock) sock.close();
+                  } catch {}
+                  sock = null;
+                  attempt += 1;
+                  if (task.job.aborted) break;
+                  if ((err && err.status === 401) || attempt >= 2) {
+                    task.job.fail(err);
+                    break;
+                  }
+                }
+              }
+            }
+          } finally {
+            activeWsWorkers -= 1;
+            if (sock) releaseWsSocket(sock);
+            if (sharedWsQueue.length > 0) pumpWsWorkers();
+          }
+        })();
+      }
+    }
+
+    /**
+     * Downloads `sourceHash` across the shared multi-TCP WebSocket worker pool
+     * using dynamic 192 KiB work-stealing range slices (`encoding: "gzip"`),
+     * so multiple large files (e.g. `nsh.wasm` + `app.js`) saturate every TCP
+     * socket with zero idle tail gap between files.
+     */
+    async function downloadOverWs(sourceHash, device, holders, onDelta) {
+      if (!canUseWsCas) throw new Error("cas_ws_unavailable");
+      prewarmWsSockets(WS_CAS_WORKERS);
+      activeWsWorkers += 1;
+      let firstSock = null;
+      const baseReq = {
+        hash: sourceHash,
+        device,
+        ...(holders && holders.length > 0 ? { holders } : {}),
+        encoding: "gzip",
+      };
+      let job = null;
+      let jobDone = null;
+      let encoding = "identity";
+      let firstReported = 0;
+
+      try {
+        firstSock = await acquireWsSocket();
+        const firstResult = await requestRangeOnSocket(
+          firstSock,
+          { ...baseReq, offset: 0, length: WS_CAS_CHUNK_BYTES },
+          header => {
+            const totalSize = header.totalSize || 0;
+            encoding = header.encoding || "identity";
+            if (totalSize > MAX_FILE_BYTES) return;
+            const assembled = new Uint8Array(totalSize);
+            if (onDelta) onDelta(0, totalSize);
+            const startNext = header.length || 0;
+            const ranges = [];
+            for (let off = startNext; off < totalSize; off += WS_CAS_CHUNK_BYTES) {
+              ranges.push({ offset: off, length: Math.min(WS_CAS_CHUNK_BYTES, totalSize - off) });
+            }
+            let resolveJob;
+            let rejectJob;
+            jobDone = new Promise((res, rej) => {
+              resolveJob = res;
+              rejectJob = rej;
+            });
+            job = {
+              baseReq,
+              assembled,
+              totalSize,
+              onDelta,
+              pending: ranges.length + 1,
+              aborted: false,
+              resolve: () => resolveJob(),
+              fail: err => {
+                if (job.aborted) return;
+                job.aborted = true;
+                rejectJob(err);
+              },
+            };
+            for (const r of ranges) {
+              sharedWsQueue.push({ job, offset: r.offset, length: r.length });
+            }
+            pumpWsWorkers();
+          },
+          delta => {
+            firstReported += delta;
+            if (onDelta) onDelta(delta, job ? job.totalSize : 0);
+          },
+        );
+        if (!job) {
+          throw new Error("cas_ws_no_header");
+        }
+        job.assembled.set(firstResult.data, 0);
+        job.pending -= 1;
+        if (job.pending === 0) job.resolve();
+      } catch (err) {
+        if (firstReported > 0 && onDelta) onDelta(-firstReported, job ? job.totalSize : 0);
+        if (job) job.fail(err);
+        try {
+          if (firstSock) firstSock.close();
+        } catch {}
+        firstSock = null;
+        if (jobDone) await jobDone.catch(() => undefined);
+        throw err;
+      } finally {
+        activeWsWorkers -= 1;
+        if (firstSock) releaseWsSocket(firstSock);
+        pumpWsWorkers();
+      }
+
+      await jobDone;
+      if (encoding === "gzip") {
+        return gunzipBytes(job.assembled);
+      }
+      if (encoding === "identity") {
+        return job.assembled;
+      }
+      throw new Error(`cas_ws_unsupported_encoding:${encoding}`);
+    }
 
     function casCacheKey(sha256) {
       return `${env.casUrl}verified/${sha256}`;
@@ -359,13 +819,21 @@
       return { bundleId };
     }
 
+    function bundleMetadata(record) {
+      return { bundleId: record?.bundleId ?? null, version: record?.manifest.version ?? null, ownerDeviceId: record?.deviceId ?? null };
+    }
+
+    async function lookupBundleId(bundleId) {
+      return bundleMetadata(await recordOf(bundleId));
+    }
+
     /**
      * Returns the newest verified bundle for `deviceId` whose critical boot files
      * are all already present in `CAS_CACHE`, enabling the launcher to jump straight
      * into `/b/<bundleId>/` without an extra E2EE manifest round-trip.
      */
     async function lookupBundle(deviceId) {
-      if (typeof deviceId !== "string" || !deviceId) return { bundleId: null, version: null };
+      if (typeof deviceId !== "string" || !deviceId) return bundleMetadata(null);
       const all = await env.records.all().catch(() => []);
       const matching = all
         .filter(
@@ -377,9 +845,9 @@
               (Array.isArray(record.entryDevices) && record.entryDevices.includes(deviceId))),
         )
         .sort((a, b) => (typeof b.usedAt === "number" ? b.usedAt : 0) - (typeof a.usedAt === "number" ? a.usedAt : 0));
-      if (matching.length === 0) return { bundleId: null, version: null };
+      if (matching.length === 0) return bundleMetadata(null);
       const cache = await env.caches.open(CAS_CACHE).catch(() => null);
-      if (!cache) return { bundleId: null, version: null };
+      if (!cache) return bundleMetadata(null);
       for (const candidate of matching) {
         let valid;
         try {
@@ -388,19 +856,16 @@
           valid = null;
         }
         if (!valid) continue;
-        const bootFiles = bootFilesOf(valid.manifest);
+        const bootFiles = bootFilesOf(valid.manifest, valid.bootPaths);
         if (bootFiles.length === 0) continue;
         const hits = await Promise.all(
           bootFiles.map(file => cache.match(casCacheKey(file.sha256)).catch(() => undefined)),
         );
         if (hits.every(Boolean)) {
-          return {
-            bundleId: valid.bundleId,
-            version: typeof valid.manifest.version === "string" ? valid.manifest.version : null,
-          };
+          return bundleMetadata(valid);
         }
       }
-      return { bundleId: null, version: null };
+      return bundleMetadata(null);
     }
 
     /**
@@ -512,10 +977,14 @@
         headers["Content-Length"] = String(size);
       }
       if (/\.html?$/i.test(path)) {
-        // The realm page is framed by its own bundle page and sets a same-origin `<base>`.
+        // The realm page is framed by its own bundle page, sets a same-origin `<base>`,
+        // and (on NSH 0.8+) injects an inline importmap + blob module facades for native exports.
         headers["Content-Security-Policy"] =
           path === REALM_PAGE
-            ? PAGE_CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'").replace("base-uri 'none'", "base-uri 'self'")
+            ? PAGE_CSP
+                .replace("script-src 'self' 'wasm-unsafe-eval'", "script-src 'self' 'wasm-unsafe-eval' blob: 'unsafe-inline'")
+                .replace("frame-ancestors 'none'", "frame-ancestors 'self'")
+                .replace("base-uri 'none'", "base-uri 'self'")
             : PAGE_CSP;
         headers["Referrer-Policy"] = "no-referrer";
         headers["Cross-Origin-Opener-Policy"] = "same-origin";
@@ -532,10 +1001,125 @@
       }
     }
 
+    /**
+     * Starts an untrusted, in-memory pre-download of large pool hashes hinted by
+     * `/obp/api/v1/session?include=devices` so CAS transfer overlaps with the
+     * first E2E manifest handshake. Nothing is written to Cache Storage until
+     * verified against the E2E manifest inside `pull()`.
+     */
+    function prefetchHints(message) {
+      if (!canUseWsCas || !message || typeof message.deviceId !== "string" || !message.deviceId) return;
+      const hints = Array.isArray(message.hints) ? message.hints : [];
+      const deviceId = message.deviceId;
+      const holders = Array.isArray(message.holders)
+        ? message.holders.filter(id => typeof id === "string" && id.length > 0 && id !== deviceId)
+        : [];
+      const valid = hints
+        .filter(
+          h =>
+            h &&
+            typeof h.hash === "string" &&
+            HEX64.test(h.hash) &&
+            typeof h.size === "number" &&
+            h.size >= 128 * 1024 &&
+            !prefetchedRaw.has(h.hash),
+        )
+        .slice(0, 2);
+      if (valid.length === 0) return;
+
+      // Launch hinted large files concurrently into the shared 12-socket WS
+      // chunk queue so `nsh.wasm` and `app.js` saturate all sockets without an
+      // idle tail barrier between files.
+      for (const hint of valid) {
+        if (prefetchedRaw.size >= PREFETCH_RAW_MAX) break;
+        const hash = hint.hash;
+        const entry = {
+          hash,
+          loaded: 0,
+          total: hint.size,
+          listeners: new Set(),
+          timer: null,
+          promise: null,
+        };
+        const run = downloadOverWs(hash, deviceId, holders, (delta, knownTotal) => {
+          if (knownTotal > 0) entry.total = knownTotal;
+          entry.loaded = Math.max(0, entry.loaded + delta);
+          for (const fn of entry.listeners) {
+            try {
+              fn(delta, entry.total);
+            } catch {}
+          }
+        });
+        // Prevent unhandled rejection if a hint is never claimed.
+        run.catch(() => undefined);
+        entry.promise = run;
+        entry.timer = setTimeout(() => {
+          prefetchedRaw.delete(hash);
+        }, PREFETCH_RAW_TTL_MS);
+        if (entry.timer && typeof entry.timer.unref === "function") entry.timer.unref();
+        prefetchedRaw.set(hash, entry);
+      }
+    }
+
     /** The verified bytes of `file`, from the pool. */
-    async function pull(record, file) {
+    async function pull(record, file, onProgress) {
       const hashes = file.br ? [file.br.sha256, file.sha256] : [file.sha256];
       const devices = record.devices && record.devices.length ? record.devices : [record.deviceId];
+      const estWire = file.br ? file.br.size : file.size;
+
+      // 1. Claim an in-memory pre-manifest prefetch if it matches a source hash.
+      for (const hash of hashes) {
+        const prefetched = prefetchedRaw.get(hash);
+        if (!prefetched) continue;
+        prefetchedRaw.delete(hash);
+        if (prefetched.timer !== null) clearTimeout(prefetched.timer);
+        if (onProgress) {
+          if (prefetched.loaded > 0 || prefetched.total > 0) {
+            onProgress(prefetched.loaded, prefetched.total);
+          }
+          prefetched.listeners.add(onProgress);
+        }
+        try {
+          const body = await prefetched.promise;
+          if (onProgress) prefetched.listeners.delete(onProgress);
+          if (body.length !== file.size || (await sha256Hex(env.subtle, body)) !== file.sha256) {
+            throw new LoadFailure("verification", file.path, `${file.path} does not match the device's manifest`);
+          }
+          return body;
+        } catch (err) {
+          if (onProgress) prefetched.listeners.delete(onProgress);
+          if (err instanceof LoadFailure) throw err;
+          if (err && err.status === 401) throw new LoadFailure("signed_out", file.path, "the session ended");
+          // Prefetch failed over WS: reset reported progress and fall through.
+          if (onProgress && prefetched.loaded > 0) onProgress(-prefetched.loaded, estWire);
+        }
+      }
+
+      // 2. For large files (>= 256 KiB), stream ranges over parallel WebSockets.
+      if (canUseWsCas && file.size >= WS_CAS_MIN_BYTES) {
+        const primaryDevice = devices[0];
+        const others = devices.filter(id => id !== primaryDevice);
+        for (const hash of hashes) {
+          let reported = 0;
+          try {
+            const body = await downloadOverWs(hash, primaryDevice, others, (delta, knownTotal) => {
+              reported += delta;
+              if (onProgress) onProgress(delta, knownTotal || estWire);
+            });
+            if (body.length !== file.size || (await sha256Hex(env.subtle, body)) !== file.sha256) {
+              throw new LoadFailure("verification", file.path, `${file.path} does not match the device's manifest`);
+            }
+            return body;
+          } catch (err) {
+            if (err instanceof LoadFailure) throw err;
+            if (err && err.status === 401) throw new LoadFailure("signed_out", file.path, "the session ended");
+            if (reported > 0 && onProgress) onProgress(-reported, estWire);
+            // Fall through to standard HTTP fetch for maximum compatibility.
+          }
+        }
+      }
+
+      // 3. Standard HTTP fetch path (small files over clean HTTP/2, or fallback).
       let lastStatus = "network";
       for (const device of devices) {
         const others = devices.filter(id => id !== device);
@@ -561,6 +1145,7 @@
           if (body.length !== file.size || (await sha256Hex(env.subtle, body)) !== file.sha256) {
             throw new LoadFailure("verification", file.path, `${file.path} does not match the device's manifest`);
           }
+          if (onProgress) onProgress(estWire, estWire);
           return body;
         }
       }
@@ -568,16 +1153,28 @@
     }
 
     /** Pulls `file` with in-flight deduplication by verified SHA-256 and stores it in CAS Cache Storage. */
-    function pullAndCache(record, file, cache) {
+    function pullAndCache(record, file, cache, onProgress) {
       const existing = inFlight.get(file.sha256);
-      if (existing) return existing;
+      if (existing) {
+        if (onProgress) existing.listeners.add(onProgress);
+        return existing.promise;
+      }
+      const listeners = new Set();
+      if (onProgress) listeners.add(onProgress);
+      const notify = (delta, total) => {
+        for (const fn of listeners) {
+          try {
+            fn(delta, total);
+          } catch {}
+        }
+      };
       const promise = (async () => {
-        const body = await pull(record, file);
+        const body = await pull(record, file, notify);
         const targetCache = cache || (await env.caches.open(CAS_CACHE).catch(() => null));
         await putCached(targetCache, record.bundleId, casCacheKey(file.sha256), body);
         return body;
       })();
-      inFlight.set(file.sha256, promise);
+      inFlight.set(file.sha256, { promise, listeners });
       promise.then(
         () => inFlight.delete(file.sha256),
         () => inFlight.delete(file.sha256),
@@ -586,39 +1183,162 @@
     }
 
     /**
-     * Warms the critical boot files of `bundleId` into CAS Cache Storage in parallel
-     * so the runtime waterfall (host.js, browser.*, facades/*) hits local cache.
-     * Background errors are swallowed; foreground `handle()` still enforces every check.
+     * Warms the critical boot files of `bundleId` into CAS Cache Storage in parallel:
+     * large files stream across parallel WebSocket TCP sockets while small files
+     * run over an uncongested HTTP/2 connection. Concurrent calls share one run
+     * and receive live byte progress updates.
      */
-    async function warmBundle(bundleId) {
-      let record;
-      try {
-        record = await recordOf(bundleId);
-      } catch {
-        return;
-      }
-      if (!record) return;
-      const cache = await env.caches.open(CAS_CACHE).catch(() => null);
-      const queue = bootFilesOf(record.manifest);
-      let cursor = 0;
-      async function workerLoop() {
-        while (cursor < queue.length) {
-          const file = queue[cursor];
-          cursor += 1;
-          const key = casCacheKey(file.sha256);
-          const hit = cache ? await cache.match(key).catch(() => undefined) : undefined;
-          if (hit) continue;
+    function warmBundle(bundleId, onProgress) {
+      const existing = activeWarms.get(bundleId);
+      if (existing) {
+        if (onProgress) {
+          existing.listeners.add(onProgress);
           try {
-            await pullAndCache(record, file, cache);
-          } catch {
-            // Foreground fetch will retry or fail loudly if needed.
+            onProgress(existing.snapshot());
+          } catch {}
+        }
+        return existing.promise;
+      }
+
+      const listeners = new Set();
+      if (onProgress) listeners.add(onProgress);
+      const state = { loadedBytes: 0, totalBytes: 0, doneFiles: 0, totalFiles: 0 };
+      const snapshot = () => ({ ...state });
+      const emit = () => {
+        const snap = snapshot();
+        for (const fn of listeners) {
+          try {
+            fn(snap);
+          } catch {}
+        }
+      };
+
+      const promise = (async () => {
+        let record;
+        try {
+          record = await recordOf(bundleId);
+        } catch {
+          return { ok: false, ...state };
+        }
+        if (!record) return { ok: false, ...state };
+        const cache = await env.caches.open(CAS_CACHE).catch(() => null);
+        // Resolve exact entryChunks from verified `index.html` (`#nsh-app`) so code-split
+        // entry chunks are warmed alongside `app.js` while lazy scene chunks stay on-demand.
+        let extraBootPaths = Array.isArray(record.bootPaths) ? record.bootPaths : null;
+        let preloadedEntrySize = 0;
+        let preloadedEntryCount = 0;
+        if (!declaresBootFiles(record.manifest) && extraBootPaths === null) {
+          const entryFile = record.manifest.files.find(f => f.path === record.manifest.entry);
+          if (entryFile) {
+            let entryBytes = null;
+            const entryHit = cache ? await cache.match(casCacheKey(entryFile.sha256)).catch(() => undefined) : undefined;
+            if (entryHit) {
+              try {
+                entryBytes = new Uint8Array(await entryHit.arrayBuffer());
+              } catch {
+                entryBytes = null;
+              }
+            } else {
+              try {
+                entryBytes = await pullAndCache(record, entryFile, cache);
+                preloadedEntrySize = entryFile.br ? entryFile.br.size : entryFile.size;
+                preloadedEntryCount = 1;
+              } catch {
+                entryBytes = null;
+              }
+            }
+            if (entryBytes) {
+              extraBootPaths = parseEntryBootPaths(entryBytes);
+              if (extraBootPaths.length > 0) {
+                record.bootPaths = extraBootPaths;
+                await env.records.put(record).catch(() => undefined);
+              }
+            }
           }
         }
-      }
-      const workers = [];
-      const count = Math.min(PREFETCH_CONCURRENCY, queue.length);
-      for (let i = 0; i < count; i += 1) workers.push(workerLoop());
-      await Promise.all(workers);
+        const bootFiles = bootFilesOf(record.manifest, extraBootPaths);
+        const missing = [];
+        for (const file of bootFiles) {
+          const hit = cache ? await cache.match(casCacheKey(file.sha256)).catch(() => undefined) : undefined;
+          if (!hit) missing.push(file);
+        }
+        state.totalFiles = missing.length + preloadedEntryCount;
+        state.doneFiles = preloadedEntryCount;
+        state.totalBytes = preloadedEntrySize;
+        state.loadedBytes = preloadedEntrySize;
+        if (missing.length === 0) {
+          emit();
+          return { ok: true, ...state };
+        }
+
+        const fileEstimates = new Map();
+        for (const file of missing) {
+          const est = file.br ? file.br.size : file.size;
+          fileEstimates.set(file.sha256, { est, loaded: 0 });
+          state.totalBytes += est;
+        }
+        emit();
+
+        let failed = 0;
+        const trackFile = async file => {
+          const tracker = fileEstimates.get(file.sha256);
+          try {
+            await pullAndCache(record, file, cache, (delta, knownTotal) => {
+              if (knownTotal > 0 && knownTotal !== tracker.est) {
+                state.totalBytes += knownTotal - tracker.est;
+                tracker.est = knownTotal;
+              }
+              if (delta !== 0) {
+                const nextLoaded = Math.max(0, tracker.loaded + delta);
+                state.loadedBytes = Math.max(0, state.loadedBytes + (nextLoaded - tracker.loaded));
+                tracker.loaded = nextLoaded;
+              }
+              emit();
+            });
+            // Ensure completed file accounts for its full estimate.
+            if (tracker.loaded < tracker.est) {
+              state.loadedBytes += tracker.est - tracker.loaded;
+              tracker.loaded = tracker.est;
+            }
+            state.doneFiles += 1;
+            emit();
+          } catch {
+            failed += 1;
+          }
+        };
+
+        const largeFiles = canUseWsCas ? missing.filter(f => f.size >= WS_CAS_MIN_BYTES) : [];
+        const smallFiles = canUseWsCas ? missing.filter(f => f.size < WS_CAS_MIN_BYTES) : missing;
+
+        const runLarge = async () => {
+          await Promise.all(largeFiles.map(file => trackFile(file)));
+        };
+
+        const runSmall = async () => {
+          let cursor = 0;
+          async function workerLoop() {
+            while (cursor < smallFiles.length) {
+              const file = smallFiles[cursor];
+              cursor += 1;
+              await trackFile(file);
+            }
+          }
+          const workers = [];
+          const count = Math.min(PREFETCH_CONCURRENCY, smallFiles.length);
+          for (let i = 0; i < count; i += 1) workers.push(workerLoop());
+          await Promise.all(workers);
+        };
+
+        await Promise.all([runLarge(), runSmall()]);
+        return { ok: failed === 0, ...state };
+      })();
+
+      activeWarms.set(bundleId, { promise, listeners, snapshot });
+      promise.then(
+        () => activeWarms.delete(bundleId),
+        () => activeWarms.delete(bundleId),
+      );
+      return promise;
     }
 
     function failureUrl(failure, bundleId) {
@@ -682,7 +1402,7 @@
       }
     }
 
-    return { storeManifest, lookupBundle, handle, prune, warmBundle };
+    return { storeManifest, lookupBundle, lookupBundleId, handle, prune, warmBundle, prefetchHints };
   }
 
   // ── IndexedDB records (worker) ──
@@ -723,6 +1443,9 @@
   function installWorker(worker) {
     const scopeUrl = worker.registration.scope;
     const launcherUrl = new URL("..", scopeUrl).href;
+    const casWsTarget = new URL("cas/ws", launcherUrl);
+    if (casWsTarget.protocol === "https:") casWsTarget.protocol = "wss:";
+    else if (casWsTarget.protocol === "http:") casWsTarget.protocol = "ws:";
     const loader = createUiLoader({
       subtle: worker.crypto.subtle,
       caches: worker.caches,
@@ -731,6 +1454,9 @@
       now: () => Date.now(),
       scopeUrl,
       casUrl: new URL("cas/", launcherUrl).href,
+      casWsUrl: casWsTarget.href,
+      WebSocket: worker.WebSocket,
+      DecompressionStream: worker.DecompressionStream,
       launcherUrl,
       // The page itself leaves, also when its NSH realm iframe asked.
       navigateClient: async (clientId, url, bundleId) => {
@@ -769,13 +1495,36 @@
     });
     worker.addEventListener("message", event => {
       const data = event.data;
+      if (!data) return;
+      if (data.type === PREFETCH_MESSAGE) {
+        loader.prefetchHints(data);
+        return;
+      }
       const port = event.ports && event.ports[0];
-      if (!data || !port) return;
+      if (!port) return;
       if (data.type === LOOKUP_MESSAGE) {
         event.waitUntil(
-          loader.lookupBundle(data.deviceId).then(
-            answer => port.postMessage({ ok: true, bundleId: answer.bundleId, version: answer.version }),
+          (data.bundleId ? loader.lookupBundleId(data.bundleId) : loader.lookupBundle(data.deviceId)).then(
+            answer => port.postMessage({ ok: true, ...answer }),
             error => port.postMessage({ ok: false, error: String((error && error.message) || error) }),
+          ),
+        );
+        return;
+      }
+      if (data.type === WARM_MESSAGE) {
+        let lastSent = 0;
+        const onProgress = snap => {
+          const now = Date.now();
+          if (now - lastSent < 60 && snap.doneFiles < snap.totalFiles) return;
+          lastSent = now;
+          try {
+            port.postMessage({ type: "progress", ...snap });
+          } catch {}
+        };
+        event.waitUntil(
+          loader.warmBundle(data.bundleId, onProgress).then(
+            result => port.postMessage({ type: "done", ...result }),
+            error => port.postMessage({ type: "done", ok: false, error: String((error && error.message) || error) }),
           ),
         );
         return;
@@ -784,7 +1533,7 @@
       event.waitUntil(
         loader.storeManifest(data).then(
           answer => {
-            port.postMessage({ ok: true, bundleId: answer.bundleId });
+            port.postMessage({ ok: true, bundleId: answer.bundleId, supportsWarm: true });
             if (data.prefetch !== false) {
               return loader.warmBundle(answer.bundleId).catch(() => undefined);
             }
@@ -884,6 +1633,8 @@
     MANIFEST_SCHEMA,
     STORE_MESSAGE,
     LOOKUP_MESSAGE,
+    PREFETCH_MESSAGE,
+    WARM_MESSAGE,
     REALM_PAGE,
     CAS_CACHE,
     canonicalJson,

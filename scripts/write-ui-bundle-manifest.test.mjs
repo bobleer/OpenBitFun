@@ -113,3 +113,15 @@ test('a directory without a bundle is an error, not an empty manifest', () => {
   const empty = mkdtempSync(join(tmpdir(), 'ui-bundle-empty-'));
   assert.throws(() => writeUiBundleManifest(empty), /no web bundle/);
 });
+
+test('records declared entry chunks and document resources, leaving lazy chunks on demand', () => {
+  const app = { code: './main.js', wasm: 'core.wasm', chunks: { shared: 'deps/shared.js', settings: 'deps/settings.js' }, entryChunks: ['shared'] };
+  const { dir } = bundle({
+    'index.html': `<link href="shell.css" rel="stylesheet"><script id="nsh-app" type="application/json">${JSON.stringify(app)}</script><script src="start.js"></script>`,
+    'core.wasm': '', 'main.js': '', 'start.js': '', 'shell.css': '', 'deps/shared.js': '', 'deps/settings.js': '',
+  });
+  const { manifest } = writeUiBundleManifest(dir, { version: '2.0.0', nsh: '0.8.0' });
+  assert.deepEqual(manifest.files.filter(f => f.boot).map(f => f.path),
+    ['core.wasm', 'deps/shared.js', 'index.html', 'main.js', 'shell.css', 'start.js']);
+  assert.equal(readUiBundleManifest(dir).bundleId, bundleIdOf(manifest));
+});

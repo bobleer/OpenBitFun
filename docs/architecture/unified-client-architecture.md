@@ -565,10 +565,11 @@ Device side:
 
 - **Manifest.** Every web package (`pnpm run desktop-nsh:web`, the desktop packages' `nsh-web`, the CLI's embedded
   copy, the web controller build) carries `ui-bundle.json`, schema 1: `{schema, product, version, nsh, entry,
-  files: [{path, sha256, size, br?: {sha256, size}}]}`, written by `scripts/write-ui-bundle-manifest.mjs` over the
+  files: [{path, sha256, size, boot?: true, br?: {sha256, size}}]}`, written by `scripts/write-ui-bundle-manifest.mjs` over the
   untouched `nsh package` output (the device injects `#nsh-params` only when it serves `/`). `files` lists every
   runtime file except `.br`/`.gz` siblings, sorted by path; paths are POSIX and relative, with no `.`/`..`/empty
-  segments, backslash, colon or control character. The **bundleId** is the lowercase hex SHA-256 of the canonical
+  segments, backslash, colon or control character. The packager marks the entry and its startup files with
+  `boot: true` for parallel prefetch. Earlier schema-1 bundles keep their entry-based discovery. The **bundleId** is the lowercase hex SHA-256 of the canonical
   manifest (keys sorted by UTF-16 code units, no whitespace, `JSON.stringify` string escapes, safe integers
   only), recomputed by every party. The JavaScript writer and the Rust reader (`openbitfun_obp::ui_bundle`) are
   checked against one fixture (`src/crates/adapters/obp/src/ui_bundle_fixture.json`).
