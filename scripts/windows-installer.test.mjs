@@ -49,6 +49,15 @@ test("Inno Setup script exists and buildIsccArgs passes expected defines", () =>
   assert.equal(args.at(-1), INNO_SCRIPT_PATH);
 });
 
+test("desktop and Start menu shortcuts use the installed product icon", () => {
+  const script = readFileSync(INNO_SCRIPT_PATH, "utf8");
+  assert.match(script, /#ifdef AppIcon\s+#define ShortcutIcon "nsh\\icon\.ico"/);
+  for (const folder of ["{autodesktop}", "{autoprograms}"]) {
+    const shortcut = script.split(/\r?\n/).find(line => line.startsWith('Name: "' + folder));
+    assert.ok(shortcut?.includes('IconFilename: "{app}\\{#ShortcutIcon}"'), folder);
+  }
+});
+
 test("findIscc checks ISCC_PATH and standard Inno Setup 6 directories", () => {
   const expected = "C:\\Program Files (x86)\\Inno Setup 6\\ISCC.exe";
   assert.equal(
