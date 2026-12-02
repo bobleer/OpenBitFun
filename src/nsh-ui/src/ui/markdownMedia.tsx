@@ -25,7 +25,8 @@ import type { TextViewImage } from "nsh/base";
 import { readFileContent } from "../api";
 import { BoundedLruCache } from "../boundedCache";
 import { invokeCommand } from "../bridge";
-import { extensionOf, formatBytes } from "../format";
+import { mediaMimeOf, MEDIA_PREVIEW_LIMIT_BYTES } from "../mediaFormats";
+import { formatBytes } from "../format";
 import { tr } from "../i18n";
 import {
   basenameOfPath,
@@ -47,39 +48,9 @@ export const MARKDOWN_MEDIA_EXTENSION = {
   language: "openbitfun-media",
 } as const;
 
-/** Above this, embedded local media is not read into a base64 data URL. */
-const EMBEDDED_MEDIA_LIMIT_BYTES = 32 * 1024 * 1024;
 const MAX_MEDIA_CACHE_ENTRIES = 64;
 const MAX_MEDIA_CACHE_BYTES = 48 * 1024 * 1024;
 const MAX_REMOTE_IMAGE_SIZE_ENTRIES = 512;
-
-const MEDIA_MIME_BY_EXT: Readonly<Record<string, string>> = {
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  gif: "image/gif",
-  webp: "image/webp",
-  bmp: "image/bmp",
-  ico: "image/x-icon",
-  svg: "image/svg+xml",
-  avif: "image/avif",
-  heic: "image/heic",
-  tif: "image/tiff",
-  tiff: "image/tiff",
-  mp4: "video/mp4",
-  m4v: "video/mp4",
-  mov: "video/quicktime",
-  webm: "video/webm",
-  ogv: "video/ogg",
-  avi: "video/x-msvideo",
-  mkv: "video/x-matroska",
-  mp3: "audio/mpeg",
-  wav: "audio/wav",
-  ogg: "audio/ogg",
-  m4a: "audio/mp4",
-  aac: "audio/aac",
-  flac: "audio/flac",
-};
 
 export interface MediaDimensions {
   width: number;
@@ -521,11 +492,6 @@ export function invalidateMarkdownMediaCache(path?: string): void {
   });
 }
 
-function mimeForPath(path: string, fallback: string): string {
-  const ext = extensionOf(path);
-  return MEDIA_MIME_BY_EXT[ext] ?? fallback;
-}
-
 async function readWorkspaceMediaCandidate(
   workspaceId: string,
   path: string,
@@ -534,7 +500,7 @@ async function readWorkspaceMediaCandidate(
   try {
     const meta = await invokeCommand<Record<string, unknown> | null>("get_file_metadata", { workspaceId, path });
     const size = Number(meta?.size ?? Number.NaN);
-    if (Number.isFinite(size) && size > EMBEDDED_MEDIA_LIMIT_BYTES) {
+    if (Number.isFinite(size) && size > MEDIA_PREVIEW_LIMIT_BYTES) {
       return { status: "too_large", sizeBytes: size, resolvedPath: path };
     }
   } catch {
@@ -544,7 +510,7 @@ async function readWorkspaceMediaCandidate(
     const encoded = await readFileContent(workspaceId, path, "base64");
     if (!encoded) return null;
     const defaultMime = kind === "video" ? "video/mp4" : kind === "audio" ? "audio/mpeg" : "image/png";
-    const mime = mimeForPath(path, defaultMime);
+    const mime = mediaMimeOf(path, defaultMime);
     const natural = kind === "image" ? sniffBase64ImageDimensions(encoded, mime) : null;
     return {
       status: "ready",

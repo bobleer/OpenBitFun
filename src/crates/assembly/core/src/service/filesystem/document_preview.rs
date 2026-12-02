@@ -3,23 +3,34 @@
 //! Word, PowerPoint, Excel (OOXML, legacy binary and OpenDocument), RTF and
 //! EPUB are converted to Markdown with the same converter the Read tool uses,
 //! on the device that owns the workspace, so the UI only renders the result.
+//! Delimited text returns literal cells and archives return entry names.
 //! PDFs keep their own page viewer and are not handled here.
 
 use serde::Serialize;
+use tool_runtime::fs::document::archive::{ArchiveFormat, ArchiveListing};
+use tool_runtime::fs::document::table_preview::{self, TablePreview};
 use tool_runtime::fs::document::{convert_document_to_markdown, MAX_DOCUMENT_INPUT_BYTES};
 
 /// Markdown a preview returns at most; the rest is cut at a line boundary.
 pub const MAX_PREVIEW_MARKDOWN_BYTES: usize = 4 * 1024 * 1024;
 
-/// Extensions the explorer previews through this module.
+/// Office, ebook and delimited text extensions. ArchiveFormat recognizes archive suffixes.
 pub const PREVIEW_DOCUMENT_EXTENSIONS: &[&str] = &[
     "doc", "docx", "docm", "odt", "rtf", "epub", "ppt", "pptx", "pptm", "pps", "ppsx", "ppsm",
-    "pot", "odp", "xls", "xlsx", "xlsm", "xlsb", "ods",
+    "pot", "odp", "xls", "xlsx", "xlsm", "xlsb", "ods", "csv", "tsv",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum DocumentPreview {
+    Archive(ArchiveListing),
+    Table(TablePreview),
+    Markdown(MarkdownPreview),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct DocumentPreview {
+pub struct MarkdownPreview {
     pub markdown: String,
     /// The converter's name for the format (`docx`, `pptx`, `excel`, ...).
     pub source_format: String,
@@ -32,14 +43,15 @@ pub struct DocumentPreview {
 
 /// Whether `path` names a format [`render_document_preview`] converts.
 pub fn is_preview_document_path(path: &str) -> bool {
-    path.rsplit_once('.').is_some_and(|(_, extension)| {
-        PREVIEW_DOCUMENT_EXTENSIONS
-            .iter()
-            .any(|supported| extension.eq_ignore_ascii_case(supported))
-    })
+    ArchiveFormat::from_path(path).is_some()
+        || path.rsplit_once('.').is_some_and(|(_, extension)| {
+            PREVIEW_DOCUMENT_EXTENSIONS
+                .iter()
+                .any(|supported| extension.eq_ignore_ascii_case(supported))
+        })
 }
 
-/// Converts a document's bytes into preview Markdown.
+/// Projects document bytes into Markdown, a table or an archive directory.
 pub async fn render_document_preview(
     bytes: Vec<u8>,
     path: &str,
@@ -53,17 +65,36 @@ pub async fn render_document_preview(
             MAX_DOCUMENT_INPUT_BYTES / (1024 * 1024)
         ));
     }
+    if let Some(format) = ArchiveFormat::from_path(path) {
+        return format
+            .list(bytes)
+            .await
+            .map(DocumentPreview::Archive)
+            .map_err(|e| format!("Cannot preview this archive: {e}"));
+    }
+    let extension = path.rsplit_once('.').map(|(_, ext)| ext).unwrap_or("");
+    if extension.eq_ignore_ascii_case("csv") || extension.eq_ignore_ascii_case("tsv") {
+        let delimiter = if extension.eq_ignore_ascii_case("tsv") {
+            b'\t'
+        } else {
+            b','
+        };
+        return tokio::task::spawn_blocking(move || table_preview::read(&bytes, delimiter))
+            .await
+            .map_err(|e| e.to_string())?
+            .map(DocumentPreview::Table);
+    }
     let converted = convert_document_to_markdown(bytes, path.to_string())
         .await
         .map_err(|error| format!("Cannot preview this document ({}): {error}", error.code()))?;
     let (markdown, truncated) = cut_markdown(&converted.markdown, MAX_PREVIEW_MARKDOWN_BYTES);
-    Ok(DocumentPreview {
+    Ok(DocumentPreview::Markdown(MarkdownPreview {
         markdown,
         source_format: converted.source_format.to_string(),
         page_kind: converted.pagination.page_kind.to_string(),
         page_count: converted.pagination.page_count,
         truncated,
-    })
+    }))
 }
 
 /// The first `limit` bytes of `markdown`, ending at a line break when one is near.
@@ -93,6 +124,20 @@ mod tests {
         assert!(!is_preview_document_path("manual.pdf"));
         assert!(!is_preview_document_path("notes.md"));
         assert!(!is_preview_document_path("docx"));
+    }
+
+    #[tokio::test]
+    async fn projects_delimited_tables_as_literal_cells() {
+        for (path, input) in [
+            ("report.CSV", &b"name,count\n\"North, Inc.\",42\n"[..]),
+            ("report.TSV", &b"name\tcount\nNorth, Inc.\t42\n"[..]),
+        ] {
+            let preview = render_document_preview(input.to_vec(), path).await.unwrap();
+            let wire = serde_json::to_value(preview).unwrap();
+            assert_eq!(wire["rows"][1], serde_json::json!(["North, Inc.", "42"]));
+            assert_eq!(wire["columnCount"], 2);
+            assert_eq!(wire["truncated"], false);
+        }
     }
 
     #[test]

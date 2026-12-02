@@ -12,6 +12,7 @@
 //   resources/{worker_host.js,ext-host/extension-host.js,dsh-profile/}
 //   flashgrep/flashgrep-<triple>-musl    workspace search daemon
 //   <productId>.desktop, <productId>.png desktop entry and icon for an installer
+//   <productId>-nsh.apparmor             WebKit sandbox profile for /opt/<productId>
 //
 // Usage: node scripts/package-desktop-nsh-linux.mjs [--profile release|release-fast]
 //          [--target x86_64-unknown-linux-gnu] [--skip-build] [--product-config <product.jsonc>]
@@ -91,6 +92,15 @@ Categories=Development;
 StartupWMClass=${identity.bundleId}
 `,
 );
+
+// Ubuntu 24.04 restricts the user namespaces WebKitGTK uses to sandbox media pages.
+// Administrators can load this profile for a root-owned installation at the named path.
+writeFileSync(join(app, `${identity.productId}-nsh.apparmor`), `abi <abi/4.0>,
+include <tunables/global>
+profile ${identity.productId}-nsh /opt/${identity.productId}/openbitfun-nsh flags=(unconfined) {
+  userns,
+}
+`);
 
 const arch = (options.target ?? process.arch).includes("aarch64") || process.arch === "arm64" ? "aarch64" : "x86_64";
 writePackageInfo(app, { ...options, identity, version: pkg.version, executable: "openbitfun-nsh" });

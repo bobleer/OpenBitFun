@@ -1,4 +1,5 @@
 import { PopupOverlay, PopupPresence } from "../ui/popupPresence";
+import { FileMediaPlayer } from "../ui/FileMediaPlayer";
 import { FileBreadcrumbs } from "../ui/FileBreadcrumbs";
 import { ToolPaneHeader } from "../ui/toolPane";
 import {
@@ -7,12 +8,13 @@ import {
   computed,
   effect,
   keymap,
+  List,
   openUrl,
+  platform,
   untracked,
   Scroll,
   signal,
   Text,
-  Video,
   View,
   WebView,
   type InputRef,
@@ -21,6 +23,7 @@ import {
   type ViewRef,
 } from "nsh";
 import {
+  DataTable,
   DiffView,
   Editor,
   Tree,
@@ -73,6 +76,10 @@ import {
   holdFilesStatusWatch,
   ensureWorkspaceWatch,
   isDirtyPath,
+  isTableFile,
+  readTablePreview,
+  type TablePreview,
+  previewKindOf,
   joinPath,
   keepDraftOverDisk,
   loadRoot,
@@ -391,9 +398,14 @@ const htmlPreviewing = computed(() => {
   return Boolean(file && file.kind === "code" && isHtmlFile(file.path) && htmlPreviewPaths()[file.path]);
 });
 
+const tablePreviewing = computed(() => {
+  const file = openFile();
+  return Boolean(file && (file.kind === "text" || file.kind === "binary") && isTableFile(file.path) && activeFileEditorOptions()?.tablePreview);
+});
+
 const hasSourceEditor = computed(() => {
   const file = openFile();
-  if (!file) return false;
+  if (!file || tablePreviewing()) return false;
   if (file.kind === "code") return !htmlPreviewing();
   if (file.kind === "text") return editingContent() !== null;
   if (file.kind === "markdown") {
@@ -565,37 +577,17 @@ function pdfDocumentHtml(base64: string, background: string): string {
   );
 }
 
-const CODE_EXTENSIONS = new Set([
-  "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "rs", "py", "pyi",
-  "go", "java", "kt", "kts", "swift", "c", "h", "cc", "cpp", "cxx", "hpp",
-  "hh", "cs", "rb", "php", "sh", "bash", "zsh", "fish", "ps1", "sql",
-  "json", "jsonc", "jsonl", "toml", "yaml", "yml", "xml", "html", "htm",
-  "css", "scss", "sass", "less", "graphql", "gql", "proto", "lua", "zig",
-  "dart", "vue", "svelte", "nix", "tf", "hcl", "ex", "exs", "erl", "hs",
-  "scala", "groovy", "gradle", "ini", "conf", "cfg", "tex",
-]);
-
-const TEXT_EXTENSIONS = new Set(["md", "mdx", "markdown", "txt", "log", "csv", "rst"]);
-
-const IMAGE_EXTENSIONS = new Set([
-  "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg", "avif", "heic",
-]);
-
-const CODE_BASENAMES = new Set([
-  "dockerfile", "makefile", "gnumakefile", "justfile", "gemfile", "rakefile",
-  "podfile", "cmakelists.txt", ".gitignore", ".gitattributes", ".dockerignore",
-  ".env", ".zshrc", ".bashrc",
-]);
-
 function fileIconForPath(path: string, isDir: boolean, isExpanded: boolean): IconName {
   if (isDir) return isExpanded ? "folder-open" : "folder";
-  const base = basename(path).toLowerCase();
-  if (CODE_BASENAMES.has(base) || base.startsWith("dockerfile.")) return "file-code";
-  const ext = extensionOf(path);
-  if (IMAGE_EXTENSIONS.has(ext)) return "image";
-  if (TEXT_EXTENSIONS.has(ext)) return "file-text";
-  if (CODE_EXTENSIONS.has(ext)) return "file-code";
-  return "file";
+  switch (previewKindOf(path)) {
+    case "image": return "image";
+    case "audio": return "waveform";
+    case "video": return "play";
+    case "archive": return "package";
+    case "code": return "file-code";
+    case "document": case "pdf": case "markdown": return "file-text";
+    default: return isTableFile(path) || ["txt", "log", "rst"].includes(extensionOf(path)) ? "file-text" : "file";
+  }
 }
 
 function fileIconColor(_path: string, isDir: boolean, selected: boolean): string {
@@ -3457,7 +3449,7 @@ function PreviewBody(props: { compact?: boolean }) {
             when={
               (file().kind === "code" && !htmlPreviewing()) ||
               markdownMode() === "source" ||
-              file().kind === "text"
+              (file().kind === "text" && !tablePreviewing())
             }
           >
             <SourceEditorPane file={file()} compact={props.compact} showNotice={markdownMode() === "source"} />
@@ -3492,10 +3484,22 @@ function PreviewBody(props: { compact?: boolean }) {
               </Each>
             </View>
           </If>
-          <If when={file().kind === "video"}>
-            <View style={{ flex: 1, minHeight: 0, minWidth: 0, padding: props.compact ? space.md : space.xxl }}>
-              <Video src={file().content} controls={true} muted={true} style={{ flex: 1 }} />
-            </View>
+          <If when={file().kind === "video" || file().kind === "audio"}>
+            <Each of={[`${editorDocumentKey()}::${file().previewRevision}`]} key={key => key}>{() => {
+              const failure = signal<"failed" | "unsupported" | null>(null);
+              const unsupportedKey = platform.os === "windows" ? "files.mediaUnsupportedWindows" :
+                platform.os === "linux" ? "files.mediaUnsupportedLinux" : "files.mediaUnsupported";
+              return <View style={{ flex: 1, minHeight: 0, minWidth: 0, justifyContent: "center", padding: props.compact ? space.md : space.xl }}>
+                <If when={!failure()} else={
+                  <QuietEmptyPrompt icon={file().kind === "audio" ? "waveform" : "play"} title={file().name}
+                    subtitle={failure() === "unsupported" ? tr(unsupportedKey) :
+                      tr(file().kind === "audio" ? "doc.audioUnavailable" : "doc.videoUnavailable", { name: file().name })} />
+                }>
+                  <FileMediaPlayer kind={file().kind === "audio" ? "audio" : "video"} path={file().path}
+                    src={file().content} blockInput={splitDragging()} onError={reason => failure.set(reason ?? "failed")} />
+                </If>
+              </View>;
+            }}</Each>
           </If>
           <If when={file().kind === "document"}>
             <View style={{ flex: 1, minHeight: 0, minWidth: 0, flexDirection: "column" }}>
@@ -3540,7 +3544,21 @@ function PreviewBody(props: { compact?: boolean }) {
               </If>
             </View>
           </If>
-          <If when={file().kind === "binary"}>
+          <If when={tablePreviewing()}>
+            <SavedTablePreview file={file()} />
+          </If>
+          <If when={file().kind === "archive"}>
+            <View style={{ flex: 1, minHeight: 0, padding: space.md, gap: space.sm }}>
+              <If when={file().note}>{note => <Text style={textStyle("caption")}>{note()}</Text>}</If>
+              <If when={file().archiveEntries?.length} else={<If when={!file().note}><Text>{tr("files.archiveEmpty")}</Text></If>}>
+                <List<string> each={file().archiveEntries ?? []} estimatedItemSize={32} smoothWheel
+                  accessibilityLabel="file-archive-entries" style={{ flex: 1 }}>
+                  {name => <Text style={{ ...textStyle("body"), fontFamily: fontMono(), paddingVertical: space.xs }}>{name()}</Text>}
+                </List>
+              </If>
+            </View>
+          </If>
+          <If when={file().kind === "binary" && !tablePreviewing()}>
             <View
               style={{
                 flex: 1,
@@ -3562,6 +3580,46 @@ function PreviewBody(props: { compact?: boolean }) {
       )}
     </If>
   );
+}
+
+function SavedTablePreview(props: { file: OpenFile }) {
+  const reply = signal<TablePreview | null>(null);
+  const error = signal("");
+  let revision = 0;
+  cleanup(() => { revision++; });
+  effect(() => {
+    const file = props.file;
+    const workspaceId = activeWorkspaceId();
+    const target = deviceContext();
+    const request = ++revision;
+    reply.set(null);
+    error.set("");
+    if (!workspaceId) return;
+    // Refresh when a save or watch replaces the disk snapshot. Keystrokes live in editingContent.
+    void readTablePreview(workspaceId, file.path, target).then(result => {
+      if (request === revision) reply.set(result);
+    }).catch(reason => {
+      if (request === revision) error.set(localizeHostError(reason instanceof Error ? reason.message : String(reason)));
+    });
+  });
+  return <View style={{ flex: 1, minHeight: 0 }}>
+    <If when={hasUnsavedEdit()}><Text style={textStyle("caption")}>{tr("files.htmlPreviewSavedVersion")}</Text></If>
+    <If when={error()}>{message => <Text style={textStyle("body")}>{message()}</Text>}</If>
+    <If when={reply()} else={<If when={!error()}><Spinner size={16} /></If>}>
+      {result => <>
+        <If when={result().truncated}><Text style={textStyle("caption")}>{tr("files.tableTruncated")}</Text></If>
+        <If when={result().columnCount > 0} else={
+          <Text>{tr(result().truncated ? "files.tableRowTooLarge" : "files.documentPreviewEmpty")}</Text>
+        }>
+          <DataTable accessibilityLabel="file-table-grid" style={{ flex: 1, minHeight: 0 }}
+            columns={Array.from({ length: result().columnCount }, (_, index) => ({
+              key: String(index), title: formatCount(index + 1), resizable: true,
+            }))}
+            data={result().rows} cellSelectable cellRangeSelectable />
+        </If>
+      </>}
+    </If>
+  </View>;
 }
 
 /**
@@ -3599,6 +3657,14 @@ function DocumentModeTabs(props: { narrow?: boolean }) {
                 accessibilityLabel="file-copy-markdown"
                 onPress={() => void copyDocumentMarkdown(editingContent() ?? file().content)} />
             </View>
+          </If>
+          <If when={(file().kind === "text" || file().kind === "binary") && isTableFile(file().path)}>
+            <SegmentedTabs size="sm" value={tablePreviewing() ? "preview" : "source"}
+              options={[
+                { value: "preview", label: tr("files.preview"), accessibilityLabel: "file-table-preview" },
+                { value: "source", label: tr("doc.source"), accessibilityLabel: "file-table-source" },
+              ]}
+              onChange={value => setActiveFileEditorOptions({ tablePreview: value === "preview" })} />
           </If>
           <If when={file().kind === "code" && isHtmlFile(file().path) && documentWebViewsAvailable() === true}>
             <SegmentedTabs
@@ -3913,7 +3979,7 @@ function Preview(props: { compact?: boolean; stacked?: boolean; onBack?: () => v
                 onPress={() => void copyText(file().path)}
               />
               <If
-                when={narrow() && (file().kind === "markdown" || (file().kind === "code" && isHtmlFile(file().path)))}
+                when={narrow() && (file().kind === "markdown" || isTableFile(file().path) || (file().kind === "code" && isHtmlFile(file().path)))}
                 else={
                   <Text
                     style={{
@@ -3937,7 +4003,7 @@ function Preview(props: { compact?: boolean; stacked?: boolean; onBack?: () => v
 
       <FileAttentionNotices />
       <PreviewBody compact={narrow()} />
-      <If when={openFile() && openFile()?.kind !== "image" && openFile()?.kind !== "pdf" && openFile()?.kind !== "document" && !latexPreviewOnly() &&
+      <If when={openFile() && (isEditableKind(openFile()!.kind) || openFile()?.kind === "diff" || canReopenWithEncoding()) && !tablePreviewing() && !latexPreviewOnly() &&
         (!narrow() || editorRef() || canReopenWithEncoding())}>
         <EditorStatusBar compact={narrow()} />
       </If>
@@ -4046,6 +4112,10 @@ export function FilesScene(props: { compact?: boolean } = {}) {
         return;
       }
       if (mode === "visual") return;
+    }
+    if (tablePreviewing()) {
+      untracked(() => setActiveFileEditorOptions({ tablePreview: false }));
+      return;
     }
     if (htmlPreviewing()) {
       untracked(() => setHtmlPreview(file.path, false));

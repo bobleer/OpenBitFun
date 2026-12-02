@@ -10808,8 +10808,10 @@ name = "tool-runtime"
 version = "2.0.0"
 dependencies = [
  "anydoc",
+ "csv",
  "dashmap",
  "dunce",
+ "flate2",
  "futures",
  "globset",
  "grep-regex",
@@ -10829,6 +10831,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tar",
  "tokio",
  "tokio-util",
  "vte",

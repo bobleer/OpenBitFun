@@ -11,6 +11,8 @@ import { fleetDeviceById } from "./fleetStore";
 import { holdGitStatusLive } from "./gitStatusLive";
 import { currentDeviceScopeKey, isDesktopLocalShell, isRemotePeerContext } from "./shared/deviceScope";
 import { errorMessageOf, isTransferCancelled } from "./shared/errorUtils";
+import { inferCodeLanguage } from "./fileSyntax";
+import { mediaMimeOf, MEDIA_PREVIEW_LIMIT_BYTES } from "./mediaFormats";
 import { invalidateMarkdownMediaCache } from "./ui/markdownMedia";
 import { readFileWithEncoding, type EditorFileByteIdentity, type EditorFileEncoding } from "./editorFileEncoding";
 import { localizeHostError, tr } from "./i18n";
@@ -50,13 +52,13 @@ import {
   reportError,
   runStep,
 } from "./state";
-import { basename, extensionOf, formatBytes, formatCount, formatPlural } from "./format";
+import { basename, extensionOf, formatBytes, formatCount, formatPlural, isMarkdownFile } from "./format";
 import type { EditorIndentation } from "./ui/editorIndentation";
 import { readFileEditorConfig } from "./ui/editorPreferences";
 import type { LatexTabView } from "./latexDocument";
 import type { PdfReviewSession } from "./pdfReviewSession";
 
-export type PreviewKind = "markdown" | "code" | "text" | "image" | "video" | "pdf" | "document" | "diff" | "binary";
+export type PreviewKind = "markdown" | "code" | "text" | "image" | "video" | "audio" | "archive" | "pdf" | "document" | "diff" | "binary";
 
 export interface OpenFile {
   path: string;
@@ -65,9 +67,10 @@ export interface OpenFile {
   language: string;
   content: string;
   byteIdentity?: EditorFileByteIdentity;
-  /** A fresh PDF byte snapshot may replace the same path. */
+  /** A fresh preview byte snapshot may replace the same path. */
   previewRevision?: number;
   note?: string;
+  archiveEntries?: string[];
   /** Past `LARGE_FILE_BYTES`: shown without colouring, editable on request. */
   large?: boolean;
 }
@@ -156,6 +159,7 @@ export interface FileEditorOptions {
   language?: string;
   indentation?: EditorIndentation;
   encoding?: EditorFileEncoding;
+  tablePreview?: boolean;
   latex?: LatexTabView;
   pdfReviews?: Record<string, PdfReviewSession>;
 }
@@ -172,7 +176,7 @@ export function setActiveFileEditorOptions(patch: Partial<FileEditorOptions>): v
   if (!path || !openFilePaths().includes(path)) return;
   editorOptionsByPath.update(current => {
     const next = { ...current, [path]: { ...current[path], ...patch } };
-    if (!next[path].language && !next[path].indentation && !next[path].encoding && !next[path].latex && !next[path].pdfReviews) {
+    if (!next[path].language && !next[path].indentation && !next[path].encoding && !next[path].tablePreview && !next[path].latex && !next[path].pdfReviews) {
       delete next[path];
     }
     return next;
@@ -264,37 +268,9 @@ function statusLetter(status: string | undefined, detail: string | null | undefi
   return "MADRUC".includes(first) ? first : "M";
 }
 
-const MARKDOWN_EXTENSIONS = new Set(["md", "markdown", "mdx"]);
-
-const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg", "avif", "heic"]);
-
-const VIDEO_EXTENSIONS = new Set(["mp4", "mov", "m4v", "webm", "avi", "mkv"]);
-
-/** Above this, a media file is not read into a base64 string for a preview. */
-const MEDIA_PREVIEW_LIMIT_BYTES = 32 * 1024 * 1024;
-
-const MEDIA_MIME: Record<string, string> = {
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  gif: "image/gif",
-  webp: "image/webp",
-  bmp: "image/bmp",
-  ico: "image/x-icon",
-  svg: "image/svg+xml",
-  avif: "image/avif",
-  heic: "image/heic",
-  mp4: "video/mp4",
-  m4v: "video/mp4",
-  mov: "video/quicktime",
-  webm: "video/webm",
-  avi: "video/x-msvideo",
-  mkv: "video/x-matroska",
-};
-
 /**
  * Office and other documents the owning device converts to readable Markdown
- * (`preview_document`); mirrors `PREVIEW_DOCUMENT_EXTENSIONS` in core.
+ * (`preview_document`). CSV and TSV keep their editable source and request a table on demand.
  */
 const DOCUMENT_EXTENSIONS = new Set([
   "doc", "docx", "docm", "odt", "rtf", "epub", "ppt", "pptx", "pptm", "pps", "ppsx", "ppsm",
@@ -305,72 +281,39 @@ const DOCUMENT_EXTENSIONS = new Set([
 const DOCUMENT_PREVIEW_LIMIT_BYTES = 64 * 1024 * 1024;
 
 interface DocumentPreviewReply {
+  entries?: string[];
   markdown?: string;
   truncated?: boolean;
 }
 
-const BINARY_EXTENSIONS = new Set([
-  "pdf", "zip", "gz", "tgz", "bz2", "xz", "7z", "rar", "tar",
-  "mp3", "wav", "flac", "m4a", "aac", "ogg",
-  "woff", "woff2", "ttf", "otf", "wasm", "so", "dylib", "dll", "exe", "bin",
-  "class", "jar", "o", "a", "pyc", "lock",
-]);
+export interface TablePreview {
+  columnCount: number;
+  rows: string[][];
+  truncated: boolean;
+}
 
-/** Editor language ids for the extensions an editor is expected to colour. */
-const LANGUAGE_BY_EXTENSION: Record<string, string> = {
-  ts: "typescript",
-  tsx: "tsx",
-  js: "javascript",
-  jsx: "jsx",
-  mjs: "javascript",
-  cjs: "javascript",
-  rs: "rust",
-  py: "python",
-  go: "go",
-  java: "java",
-  c: "c",
-  h: "c",
-  cc: "cpp",
-  cpp: "cpp",
-  hpp: "cpp",
-  cs: "csharp",
-  rb: "ruby",
-  php: "php",
-  swift: "swift",
-  kt: "kotlin",
-  scala: "scala",
-  sh: "bash",
-  bash: "bash",
-  zsh: "bash",
-  fish: "bash",
-  ps1: "powershell",
-  json: "json",
-  jsonc: "json",
-  yaml: "yaml",
-  yml: "yaml",
-  toml: "toml",
-  ini: "ini",
-  css: "css",
-  scss: "scss",
-  less: "less",
-  html: "html",
-  htm: "html",
-  xml: "xml",
-  tex: "latex",
-  svg: "xml",
-  sql: "sql",
-  md: "markdown",
-  markdown: "markdown",
-  mdx: "markdown",
-  lua: "lua",
-  dart: "dart",
-  vue: "vue",
-  svelte: "svelte",
-  graphql: "graphql",
-  proto: "protobuf",
-  dockerfile: "dockerfile",
-  makefile: "makefile",
-};
+export async function readTablePreview(workspaceId: string, path: string, target: string): Promise<TablePreview> {
+  const size = diskVersions.get(path)?.size ?? knownSizeOf(path);
+  if (size !== undefined && size > DOCUMENT_PREVIEW_LIMIT_BYTES) {
+    throw new Error(tr("files.tooLargeToPreview", { size: formatBytes(size) }));
+  }
+  const reply = await invokeCommand<TablePreview>("preview_document", { workspaceId, path }, target ? { target } : undefined)
+    .catch(error => {
+      if (errorMessageOf(error).includes("No document preview for '")) throw new Error(tr("files.tableUnavailable"));
+      throw error;
+    });
+  if (!Array.isArray(reply?.rows) || !Number.isSafeInteger(reply.columnCount) || reply.columnCount < 0) {
+    throw new Error(tr("files.tableUnavailable"));
+  }
+  return reply;
+}
+
+const BINARY_EXTENSIONS = new Set([
+  "gz", "bz2", "xz", "7z", "rar",
+  "zst", "br", "dmg", "iso", "deb", "rpm", "msi", "sqlite", "sqlite3", "parquet", "feather", "psd", "ai", "lockb",
+  "woff", "woff2", "ttf", "otf", "wasm", "so", "dylib", "dll", "exe", "bin",
+  "class", "o", "a", "pyc", "lock",
+]);
 
 function activeIsRemote(): boolean {
   return isRemoteWorkspace(activeWorkspace());
@@ -388,20 +331,27 @@ export function joinPath(parent: string, name: string): string {
   return joinWorkspacePath(parent, name, activeIsRemote());
 }
 
-function previewKindOf(path: string): PreviewKind {
+const ZIP_EXTENSIONS = new Set(["zip", "jar", "war", "apk", "aab", "whl", "vsix", "cbz"]);
+
+export function isTableFile(path: string): boolean {
   const extension = extensionOf(path);
-  if (MARKDOWN_EXTENSIONS.has(extension)) return "markdown";
-  if (IMAGE_EXTENSIONS.has(extension)) return "image";
-  if (VIDEO_EXTENSIONS.has(extension)) return "video";
-  if (extension === "pdf") return "pdf";
-  if (DOCUMENT_EXTENSIONS.has(extension)) return "document";
-  if (BINARY_EXTENSIONS.has(extension)) return "binary";
-  if (LANGUAGE_BY_EXTENSION[extension]) return "code";
-  return "text";
+  return extension === "csv" || extension === "tsv";
 }
 
-function mediaMimeOf(path: string): string {
-  return MEDIA_MIME[extensionOf(path)] ?? "application/octet-stream";
+export function previewKindOf(path: string): PreviewKind {
+  const extension = extensionOf(path);
+  if (isMarkdownFile(path)) return "markdown";
+  const mime = mediaMimeOf(path);
+  if (mime.startsWith("image/")) return "image";
+  if (mime.startsWith("video/")) return "video";
+  if (mime.startsWith("audio/")) return "audio";
+  if (ZIP_EXTENSIONS.has(extension) || extension === "tar" || extension === "tgz" || path.toLowerCase().endsWith(".tar.gz")) return "archive";
+  if (extension === "pdf") return "pdf";
+  if (DOCUMENT_EXTENSIONS.has(extension)) return "document";
+  const language = inferCodeLanguage(path);
+  if (language) return language === "text" ? "text" : "code";
+  if (BINARY_EXTENSIONS.has(extension)) return "binary";
+  return "text";
 }
 
 /** The size a directory listing already reported, when it listed this path. */
@@ -412,10 +362,7 @@ function knownSizeOf(path: string): number | undefined {
 }
 
 function languageOf(path: string): string {
-  const name = basename(path).toLowerCase();
-  if (name === "dockerfile") return "dockerfile";
-  if (name === "makefile") return "makefile";
-  return LANGUAGE_BY_EXTENSION[extensionOf(path)] ?? "text";
+  return inferCodeLanguage(path) ?? "text";
 }
 
 function sortEntries(entries: ReadonlyArray<WorkspaceEntry>): WorkspaceEntry[] {
@@ -739,38 +686,33 @@ async function readFileForTab(workspaceId: string, path: string, ticket: number)
   ensureTab(path);
   const kind = previewKindOf(path);
   const name = basename(path);
-  if (kind === "image" || kind === "video") {
+  if (kind === "image" || kind === "video" || kind === "audio") {
     // Media travels as base64 inside the command result, so always enforce the
     // byte limit even when the file was opened outside a cached directory listing.
-    let size = knownSizeOf(path);
-    if (size === undefined) {
-      const meta = await readDiskVersion(workspaceId, path);
-      if (ticket !== openTicket) return;
-      size = meta?.size;
-    }
-    if (size !== undefined && size > MEDIA_PREVIEW_LIMIT_BYTES) {
-      openFile.set({
-        path,
-        name,
-        kind: "binary",
-        language: "",
-        content: "",
-        note: `${formatBytes(size)} is too large to preview here: open it in an external app.`,
-      });
-      return;
-    }
-    // Shown from a data URL: the same command the React surface reads bytes with,
-    // so it works for a local and a remote workspace alike.
     await runStep(async () => {
       try {
+        let size = knownSizeOf(path);
+        if (size === undefined) {
+          const meta = await invokeCommand<{ size?: number }>("get_file_metadata", { workspaceId, path });
+          if (ticket !== openTicket) return;
+          size = meta?.size;
+        }
+        if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 0) {
+          throw new Error(tr("files.mediaSizeUnknown"));
+        }
+        if (size > MEDIA_PREVIEW_LIMIT_BYTES) throw new Error(tr("files.tooLargeToPreview", { size: formatBytes(size) }));
         const encoded = await readFileContent(workspaceId, path, "base64");
         if (ticket !== openTicket) return;
+        if (!encoded) throw new Error(tr("files.emptyMedia"));
+        const bytes = encoded.length / 4 * 3 - (encoded.endsWith("==") ? 2 : encoded.endsWith("=") ? 1 : 0);
+        if (bytes > MEDIA_PREVIEW_LIMIT_BYTES) throw new Error(tr("files.tooLargeToPreview", { size: formatBytes(bytes) }));
         openFile.set({
           path,
           name,
           kind,
           language: "",
-          content: `data:${mediaMimeOf(path)};base64,${encoded ?? ""}`,
+          content: `data:${mediaMimeOf(path)};base64,${encoded}`,
+          previewRevision: ticket,
         });
       } catch (error) {
         if (ticket !== openTicket) return;
@@ -798,7 +740,7 @@ async function readFileForTab(workspaceId: string, path: string, ticket: number)
         kind: "binary",
         language: "",
         content: "",
-        note: `${formatBytes(size)} is too large to preview here: open it in an external app.`,
+        note: tr("files.tooLargeToPreview", { size: formatBytes(size) }),
       });
       return;
     }
@@ -816,7 +758,7 @@ async function readFileForTab(workspaceId: string, path: string, ticket: number)
     });
     return;
   }
-  if (kind === "document") {
+  if (kind === "document" || kind === "archive") {
     let size = knownSizeOf(path);
     if (size === undefined) {
       const meta = await readDiskVersion(workspaceId, path);
@@ -830,20 +772,29 @@ async function readFileForTab(workspaceId: string, path: string, ticket: number)
         kind: "binary",
         language: "",
         content: "",
-        note: `${formatBytes(size)} is too large to preview here: open it in an external app.`,
+        note: tr("files.tooLargeToPreview", { size: formatBytes(size) }),
       });
       return;
     }
-    // Converted on the device that owns the workspace (local, SSH host or peer); only Markdown comes back.
+    // The workspace owner sends a directory listing or converted Markdown.
     await runStep(async () => {
       try {
         const reply = await invokeCommand<DocumentPreviewReply | null>("preview_document", { workspaceId, path });
         if (ticket !== openTicket) return;
-        const note = reply?.truncated ? tr("files.documentPreviewTruncated") : undefined;
-        openFile.set({ path, name, kind, language: "", content: reply?.markdown ?? "", ...(note ? { note } : {}) });
+        if (kind === "archive") {
+          if (!Array.isArray(reply?.entries)) throw new Error(tr("files.binaryNoPreview"));
+          openFile.set({ path, name, kind, language: "", content: "", archiveEntries: reply.entries,
+            note: reply.truncated ? tr("files.archiveTruncated") : undefined });
+        } else {
+          if (typeof reply?.markdown !== "string") throw new Error(tr("files.binaryNoPreview"));
+          openFile.set({ path, name, kind, language: "", content: reply.markdown,
+            note: reply.truncated ? tr("files.documentPreviewTruncated") : undefined });
+        }
       } catch (error) {
         if (ticket !== openTicket) return;
-        openFile.set({ path, name, kind: "binary", language: "", content: "", note: errorMessageOf(error) });
+        const message = errorMessageOf(error);
+        openFile.set({ path, name, kind: "binary", language: "", content: "",
+          note: kind === "archive" && message.includes("No document preview for '") ? tr("files.binaryNoPreview") : message });
       }
     });
     return;
@@ -855,7 +806,6 @@ async function readFileForTab(workspaceId: string, path: string, ticket: number)
       kind,
       language: "",
       content: "",
-      note: "Binary file: no preview for this format.",
     });
     return;
   }
