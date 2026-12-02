@@ -10,6 +10,25 @@ to the native shell (AppKit on macOS, Win32 on Windows, GTK on Linux) and the UI
 is laid out natively, with no WebView to resize. The backend runs in the same
 process and is reached through the `openbitfun/native` module.
 
+## Workspace file previews
+
+Open a video or audio file in Files to play up to 32 MiB using the viewing device’s codecs. Local and remote workspaces use the same player. On Windows it uses WebView2. Windows N editions may also need the [Media Feature Pack](https://support.microsoft.com/en-us/windows/experience/platform-variants/media-feature-pack-list-for-windows-n-editions).
+
+On Linux, playback uses WebKitGTK and GStreamer. If an H.264 MP4 fails to play on Ubuntu 24.04, install the demuxer, parser and decoder plugins on the machine running the desktop UI, then restart the app.
+
+```sh
+sudo apt install gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
+```
+
+If WebKit exits with `bwrap: setting up uid map: Permission denied` on Ubuntu 24.04, AppArmor is blocking its sandbox from starting. The Linux tarball includes an application profile for this case. For a root-owned installation under `/opt/openbitfun`, load the profile and restart OpenBitFun. It applies to this executable path and lets WebKit keep its sandbox enabled. [Ubuntu user namespace restrictions](https://documentation.ubuntu.com/release-notes/24.04/)
+
+```sh
+sudo install -m 0644 /opt/openbitfun/openbitfun-nsh.apparmor /etc/apparmor.d/openbitfun-nsh
+sudo apparmor_parser -r /etc/apparmor.d/openbitfun-nsh
+```
+
+CSV and TSV open in the source editor. Choose **Preview** to read the saved UTF-8 file as a table. ZIP, TAR and TAR.GZ archives open as read-only lists of entry names.
+
 ## Model selection and smart routing
 
 **Release availability:** smart mode is not available in this release. The GUI
