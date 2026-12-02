@@ -1896,6 +1896,10 @@ impl ConversationCoordinator {
             .filter(|schema| schema.is_object())
         {
             context.insert(OUTPUT_SCHEMA_CONTEXT_KEY.to_string(), schema.to_string());
+            let key = openbitfun_runtime_ports::OUTPUT_RETRIES_CONTEXT_KEY;
+            if let Some(retries) = metadata.and_then(|m| m.get(key)).and_then(|v| v.as_u64()) {
+                context.insert(key.to_owned(), retries.to_string());
+            }
         }
     }
 

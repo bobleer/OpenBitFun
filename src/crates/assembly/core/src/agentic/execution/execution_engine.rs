@@ -3627,6 +3627,19 @@ impl ExecutionEngine {
             &context.context,
         );
         model_request_context.conversation_scope = Some(session.model_conversation_scope.clone());
+        let output_schema = model_request_context
+            .output_schema
+            .as_ref()
+            .map(openbitfun_agent_runtime::structured_output::OutputSchema::compile)
+            .transpose()
+            .map_err(|error| OpenBitFunError::Validation(error.to_string()))?;
+        let mut output_retries = context
+            .context
+            .get(openbitfun_runtime_ports::OUTPUT_RETRIES_CONTEXT_KEY)
+            .map(|value| value.parse::<u32>())
+            .transpose()
+            .map_err(|_| OpenBitFunError::Validation("Invalid output correction budget".into()))?
+            .unwrap_or_default();
         let initialization_cancel = self.round_executor.ensure_cancel_token(&dialog_turn_id);
         let initialization_binding = if matches!(
             session.config.model_binding_policy,
@@ -5508,6 +5521,11 @@ impl ExecutionEngine {
         let mut has_final_response = finalization_reason.is_none();
         let mut used_local_final_response_synthesis = false;
 
+        if output_schema.is_some() && finalization_reason.is_some() {
+            return Err(OpenBitFunError::Validation(format!(
+                "Structured turn ended without a complete answer: {effective_finish_reason}"
+            )));
+        }
         if let Some(reason) = finalization_reason {
             let finalize_reminder = match reason {
                 "repeated_tool_failures" => {
@@ -5612,6 +5630,80 @@ impl ExecutionEngine {
                 }
             } else if reason == "partial_truncated" {
                 has_final_response = true;
+            }
+        }
+
+        if let Some(schema) = output_schema {
+            loop {
+                if self
+                    .round_executor
+                    .is_dialog_turn_cancelled(&dialog_turn_id)
+                {
+                    return Err(OpenBitFunError::cancelled("Structured turn cancelled"));
+                }
+                let candidate = messages.iter().rev().find(|m| {
+                    m.role == MessageRole::Assistant
+                        && m.metadata.turn_id.as_deref() == Some(&context.dialog_turn_id)
+                });
+                let text = candidate
+                    .and_then(|m| match &m.content {
+                        MessageContent::Text(text) | MessageContent::Mixed { text, .. } => {
+                            Some(text.as_str())
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_default();
+                let Err(error) = schema.parse(text) else {
+                    break;
+                };
+                let feedback = error
+                    .correction(&mut output_retries)
+                    .ok_or_else(|| OpenBitFunError::Validation(error.to_string()))?;
+                let correction_messages = super::model_pool::replay_safe_messages(
+                    &messages,
+                    &model_fingerprint,
+                    selected_pool.is_some(),
+                );
+                let result = self
+                    .run_finalize_round(FinalizeRoundInput {
+                        permission_constraints: tool_policy.permission_constraints.clone(),
+                        ai_client: ai_client.clone(),
+                        account_client_source: account_client_source.clone(),
+                        channel_client_source: channel_client_source.clone(),
+                        context: &context,
+                        agent_type: agent_type.clone(),
+                        round_number: completed_rounds,
+                        round_group_id: None,
+                        execution_context_vars: &execution_context_vars,
+                        primary_model_facts: &primary_model_facts,
+                        model_request_context: &model_request_context,
+                        prepended_reminders: &turn_prompt_scaffold
+                            .prepended_prompt_reminders
+                            .ordered_reminders(),
+                        messages: &correction_messages,
+                        reminder_text: &feedback,
+                        current_turn_hint: turn_prompt_scaffold.current_turn_hint,
+                        tool_definitions: None,
+                        context_window: compression_trigger_budget.context_window,
+                    })
+                    .await?;
+                completed_rounds += 1;
+                last_usage = result.usage.or(last_usage);
+                for message in
+                    Self::build_finalize_cache_anchor_messages(&context.dialog_turn_id, &feedback)
+                        .into_iter()
+                        .chain(std::iter::once(result.assistant_message))
+                {
+                    self.session_manager
+                        .add_message(&context.session_id, message.clone())
+                        .await?;
+                    self.remember_generation_message(
+                        &context.session_id,
+                        &context.dialog_turn_id,
+                        &message,
+                    );
+                    messages.push(message);
+                }
             }
         }
 

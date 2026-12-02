@@ -139,7 +139,7 @@ export const optionalDependencyFeatureOwnerRules = [
     crateName: 'agent-runtime',
     reviewedAggregateFeatures: ['native-hook-runtime'],
     reason:
-      'agent-runtime optional dependencies must stay behind the full runtime or native-hook owner slice',
+      'agent-runtime optional dependencies must stay behind their exact runtime capability',
     dependencies: [
       { depName: 'async-trait', ownerFeatures: ['agent-runtime', 'native-hook-runtime'] },
       { depName: 'openbitfun-agent-stream', ownerFeatures: ['agent-runtime'] },
@@ -149,14 +149,15 @@ export const optionalDependencyFeatureOwnerRules = [
       { depName: 'openbitfun-runtime-ports', ownerFeatures: ['agent-runtime'] },
       { depName: 'openbitfun-runtime-services', ownerFeatures: ['agent-runtime'] },
       { depName: 'dashmap', ownerFeatures: ['agent-runtime'] },
+      { depName: 'jsonschema', ownerFeatures: ['structured-output'] },
       { depName: 'hex', ownerFeatures: ['agent-runtime'] },
       { depName: 'log', ownerFeatures: ['agent-runtime', 'native-hook-runtime'] },
       { depName: 'regex', ownerFeatures: ['agent-runtime', 'definition-contracts', 'native-hook-settings'] },
       { depName: 'serde', ownerFeatures: ['agent-runtime', 'definition-contracts', 'native-hook-runtime'] },
-      { depName: 'serde_json', ownerFeatures: ['agent-runtime', 'definition-contracts', 'native-hook-runtime', 'native-hook-settings'] },
+      { depName: 'serde_json', ownerFeatures: ['agent-runtime', 'definition-contracts', 'native-hook-runtime', 'native-hook-settings', 'structured-output'] },
       { depName: 'serde_yaml', ownerFeatures: ['agent-runtime', 'definition-contracts'] },
       { depName: 'sha2', ownerFeatures: ['agent-runtime'] },
-      { depName: 'thiserror', ownerFeatures: ['agent-runtime', 'definition-contracts', 'native-hook-runtime'] },
+      { depName: 'thiserror', ownerFeatures: ['agent-runtime', 'definition-contracts', 'native-hook-runtime', 'structured-output'] },
       { depName: 'tokio', ownerFeatures: ['agent-runtime', 'native-hook-runtime'] },
       { depName: 'tokio-util', ownerFeatures: ['agent-runtime'] },
       { depName: 'uuid', ownerFeatures: ['agent-runtime'] },
@@ -623,6 +624,7 @@ export const capabilityContractDependencyRules = [
     manifestPath: 'src/crates/execution/agent-runtime/Cargo.toml',
     featureProfiles: {
       default: [],
+      'structured-output': ['dep:jsonschema', 'dep:serde_json', 'dep:thiserror'],
       'account-routing': ['dep:openbitfun-core-types'],
       'definition-contracts': [
         // Skill declarations reuse pure hook validation without process support.
@@ -682,7 +684,10 @@ export const capabilityContractDependencyRules = [
       ],
     },
     consumers: new Map([
-      ['openbitfun-agent', capabilityConsumer([capabilityEdge(['agent-runtime'])])],
+      ['openbitfun-agent', capabilityConsumer(
+        [capabilityEdge(['agent-runtime'])],
+        [capabilityForwarder('in-process', 'structured-output')],
+      )],
       ['openbitfun-legacy-migration-adapters', capabilityConsumer([capabilityEdge(['definition-contracts'])])],
       ['openbitfun-acp', capabilityConsumer(
         [capabilityEdge([], { optional: true })],
@@ -700,6 +705,7 @@ export const capabilityContractDependencyRules = [
         [capabilityEdge([], { optional: true })],
         [
           capabilityForwarder('agent-runtime', 'agent-runtime'),
+          capabilityForwarder('agent-runtime', 'structured-output'),
           capabilityForwarder('ai-adapter-runtime', 'account-routing'),
         ],
         ['agent-runtime', 'ai-adapter-runtime'],
@@ -712,7 +718,7 @@ export const capabilityContractDependencyRules = [
         capabilityEdge(['agent-runtime'], { kind: 'dev' }),
       ])],
       ['openbitfun-sdk-host', capabilityConsumer([
-        capabilityEdge(['agent-runtime']),
+        capabilityEdge(['agent-runtime', 'structured-output']),
       ])],
       ['openbitfun-sdk-host-app', capabilityConsumer([
         capabilityEdge(['agent-runtime']),
@@ -903,6 +909,7 @@ export const coreClosedFeatureProfileRules = [
       'openbitfun-ai-adapters/vision-input',
       'dep:openbitfun-agent-runtime',
       'openbitfun-agent-runtime/agent-runtime',
+      'openbitfun-agent-runtime/structured-output',
       'dep:openbitfun-agent-content',
       'dep:openbitfun-agent-stream',
       'dep:openbitfun-agent-tools',

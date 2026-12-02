@@ -61,6 +61,41 @@ pub async fn check_text_recovery(session: &Session, id: &str) -> Result<()> {
 
 pub async fn exercise(session: &Session, workspace: &Path, request: &Value) -> Result<()> {
     let cancel = CancellationToken::new();
+    if request["mode"] == "typed-parity" {
+        let prompt = request["prompt"].as_str().context("prompt")?;
+        let options = openbitfun_agent::TypedTurnOptions {
+            max_output_retries: serde_json::from_value(request["retries"].clone())?,
+        };
+        let mut handle = session
+            .start_typed_turn_with_options::<Report>(prompt, cancel, options)
+            .await;
+        let mut approvals = 0;
+        while let Some(event) = handle.next_event().await {
+            match event {
+                TurnEvent::PermissionRequested(request) => {
+                    approvals += 1;
+                    handle
+                        .reply(&request.request_id, PermissionReply::Once)
+                        .await?;
+                }
+                TurnEvent::TextDelta { text, .. } if text == "cancel-now" => handle.cancel(),
+                _ => {}
+            }
+        }
+        let result = handle.wait().await;
+        let (status, line) = match result.outcome {
+            TurnOutcome::Completed(report) => ("completed", Some(report.finding.line)),
+            TurnOutcome::Failed(_) => ("failed", None),
+            TurnOutcome::Cancelled => ("cancelled", None),
+            other => bail!("unexpected outcome {other:?}"),
+        };
+        println!(
+            "{}",
+            serde_json::json!({"status":status,"line":line,"approvals":approvals,
+            "total":result.usage.map(|u|u.total_tokens),"turn":result.turn_id})
+        );
+        return Ok(());
+    }
     if request["mode"] == "typed-suite" {
         let invalid = session
             .run_typed::<External>("external ref", cancel.clone())
@@ -145,7 +180,13 @@ pub async fn exercise(session: &Session, workspace: &Path, request: &Value) -> R
     } else {
         ensure!(request["mode"] == "typed-crash");
         session
-            .start_typed_turn::<Report>("typed-batch", cancel)
+            .start_typed_turn_with_options::<Report>(
+                "typed-batch",
+                cancel,
+                openbitfun_agent::TypedTurnOptions {
+                    max_output_retries: u32::from(cut == Some("saved")),
+                },
+            )
             .await
     };
     let mut approvals = 0;
@@ -161,7 +202,14 @@ pub async fn exercise(session: &Session, workspace: &Path, request: &Value) -> R
     let result = handle.wait().await;
     let recovery = interrupted.context("expected process termination during initial run")?;
     ensure!(result.turn_id == recovery.turn_id && result.session_id == session.id());
-    ensure!(result.usage.context("missing usage")?.total_tokens == 22);
+    ensure!(
+        result.usage.context("missing usage")?.total_tokens
+            == if request["mode"] == "typed-recover-correct" {
+                33
+            } else {
+                22
+            }
+    );
     ensure!(matches!(result.outcome, TurnOutcome::Completed(report) if report.finding.line == 4));
     ensure!(session.tool_recovery().await?.is_none());
     println!("{approvals}");

@@ -221,6 +221,7 @@ agent-runtime = [
     "openbitfun-ai-adapters/vision-input",
     "dep:openbitfun-agent-runtime",
     "openbitfun-agent-runtime/agent-runtime",
+    "openbitfun-agent-runtime/structured-output",
     "dep:openbitfun-agent-content",
     "dep:openbitfun-agent-stream",
     "dep:openbitfun-agent-tools",

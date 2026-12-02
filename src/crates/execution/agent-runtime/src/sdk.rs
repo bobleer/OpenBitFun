@@ -719,6 +719,11 @@ impl AgentRuntime {
         self.inner.supports_native_tool_batch_recovery()
     }
 
+    /// Whether this execution owner can correct final output without tool execution.
+    pub fn supports_output_corrections(&self) -> bool {
+        self.inner.supports_output_corrections()
+    }
+
     pub async fn native_tool_recovery(
         &self,
         session_id: &str,

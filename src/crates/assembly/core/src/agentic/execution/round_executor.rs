@@ -1049,7 +1049,14 @@ impl RoundExecutor {
         let max_attempts = Self::MAX_STREAM_ATTEMPTS;
         let mut retry_reason = None;
         let mut attempts = ModelAttempts::new(max_attempts);
-        let (stream_result, send_to_stream_ms, stream_processing_ms, ttft_ms, final_trace_handle) = loop {
+        let (
+            stream_result,
+            send_to_stream_ms,
+            stream_processing_ms,
+            ttft_ms,
+            final_trace_handle,
+            structured_stream_error,
+        ) = loop {
             let source = account_source.as_ref();
             let (attempt_number, local_attempt_index) = attempts.start(lifecycle);
             let attempt_id = format!("{round_id}:attempt:{attempt_number}");
@@ -1399,7 +1406,25 @@ impl RoundExecutor {
                     );
                     usage_context.response_model = result.response_model.clone();
                     self.record_attempt_usage(&context, &usage_context, result.usage.as_ref(), if result.partial_recovery_reason.is_some() { openbitfun_services_core::token_usage::types::ModelRequestOutcome::Failed } else { openbitfun_services_core::token_usage::types::ModelRequestOutcome::Completed }, context_window, is_subagent).await;
+                    let structured_stream_error = if context
+                        .model_request_context
+                        .output_schema
+                        .is_none()
+                    {
+                        None
+                    } else if let Some(reason) = &result.partial_recovery_reason {
+                        Some(format!("Structured output stream was incomplete: {reason}"))
+                    } else if tool_definitions.as_ref().is_none_or(Vec::is_empty)
+                        && !result.tool_calls.is_empty()
+                    {
+                        Some("Tool calls are forbidden during structured answer generation without tools".to_string())
+                    } else {
+                        None
+                    };
                     match disposition {
+                        // Report this round's usage before failing, without replaying the model
+                        // request or dispatching even well-formed tool calls from it.
+                        _ if structured_stream_error.is_some() => {}
                         StreamDisposition::Accept => {}
                         StreamDisposition::Retry { partial: true, .. }
                             if result.tool_calls.is_empty()
@@ -1496,6 +1521,7 @@ impl RoundExecutor {
                         stream_processing_ms,
                         ttft_ms,
                         trace_handle,
+                        structured_stream_error,
                     );
                 }
                 Err(stream_err) => {
@@ -1798,6 +1824,9 @@ impl RoundExecutor {
 
         debug!("ModelRoundCompleted event sent");
 
+        if let Some(error) = structured_stream_error {
+            return Err(OpenBitFunError::Validation(error));
+        }
         let mut tool_calls = stream_result.tool_calls.clone();
         normalize_deferred_tool_calls_for_replay(&mut tool_calls);
 

@@ -213,6 +213,12 @@ pub enum TurnOutcome<T = String> {
     OutcomeUnknown(anyhow::Error),
 }
 
+/// Additional model requests allowed for correcting an invalid final answer.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TypedTurnOptions {
+    pub max_output_retries: u32,
+}
+
 pub struct Session {
     id: String,
     agent: Agent,
@@ -268,6 +274,7 @@ impl Session {
             cancel,
             false,
             OutputContract::text,
+            0,
         )
         .wait()
         .await
@@ -299,6 +306,7 @@ impl Session {
             cancel,
             false,
             OutputContract::text,
+            0,
         )
         .wait()
         .await
@@ -316,6 +324,7 @@ impl Session {
             cancel,
             true,
             OutputContract::text,
+            0,
         )
     }
 
@@ -325,7 +334,14 @@ impl Session {
         turn_id: &str,
         cancel: CancellationToken,
     ) -> TurnHandle {
-        self.spawn_turn(turn_id.to_owned(), None, cancel, true, OutputContract::text)
+        self.spawn_turn(
+            turn_id.to_owned(),
+            None,
+            cancel,
+            true,
+            OutputContract::text,
+            0,
+        )
     }
 
     /// Run with a per-turn output contract. Only a validated, durably settled answer completes.
@@ -337,12 +353,27 @@ impl Session {
     where
         T: schemars::JsonSchema + serde::de::DeserializeOwned + Send + 'static,
     {
+        self.run_typed_with_options(prompt, cancel, TypedTurnOptions::default())
+            .await
+    }
+
+    /// Configure the correction budget for this turn.
+    pub async fn run_typed_with_options<T>(
+        &self,
+        prompt: impl Into<String>,
+        cancel: CancellationToken,
+        options: TypedTurnOptions,
+    ) -> TurnResult<T>
+    where
+        T: schemars::JsonSchema + serde::de::DeserializeOwned + Send + 'static,
+    {
         self.spawn_turn(
             Uuid::new_v4().to_string(),
             Some(prompt.into()),
             cancel,
             false,
             OutputContract::typed,
+            options.max_output_retries,
         )
         .wait()
         .await
@@ -357,12 +388,27 @@ impl Session {
     where
         T: schemars::JsonSchema + serde::de::DeserializeOwned + Send + 'static,
     {
+        self.start_typed_turn_with_options(prompt, cancel, TypedTurnOptions::default())
+            .await
+    }
+
+    /// Configure the correction budget for this turn.
+    pub async fn start_typed_turn_with_options<T>(
+        &self,
+        prompt: impl Into<String>,
+        cancel: CancellationToken,
+        options: TypedTurnOptions,
+    ) -> TurnHandle<T>
+    where
+        T: schemars::JsonSchema + serde::de::DeserializeOwned + Send + 'static,
+    {
         self.spawn_turn(
             Uuid::new_v4().to_string(),
             Some(prompt.into()),
             cancel,
             true,
             OutputContract::typed,
+            options.max_output_retries,
         )
     }
 
@@ -381,6 +427,7 @@ impl Session {
             cancel,
             true,
             OutputContract::typed,
+            0,
         )
     }
 
@@ -391,6 +438,7 @@ impl Session {
         cancel: CancellationToken,
         observe: bool,
         contract: fn() -> Result<OutputContract<T>>,
+        mut max_output_retries: u32,
     ) -> TurnHandle<T> {
         let providers = self.agent.0.clone();
         let records = self.records.clone();
@@ -457,6 +505,7 @@ impl Session {
                     "restore the original model before resuming"
                 );
                 usage = record.usage.clone();
+                max_output_retries = record.max_output_retries;
                 let status = record.status();
                 if let Some(call) = status.reconciliation_required {
                     if let Some(observer) = &output.observer {
@@ -509,10 +558,11 @@ impl Session {
                     pending,
                     &output,
                     model,
+                    &contract,
+                    max_output_retries,
                 )
                 .await
-                .and_then(|text| {
-                    let value = (contract.finish)(text)?;
+                .and_then(|value| {
                     ensure!(!token.is_cancelled(), "turn cancelled");
                     Ok(value)
                 });
@@ -563,7 +613,7 @@ impl Session {
 }
 
 impl AgentInner {
-    async fn execute_turn(
+    async fn execute_turn<T>(
         &self,
         records: &mut Records,
         turn: &DialogTurnData,
@@ -572,7 +622,9 @@ impl AgentInner {
         pending: Option<RoundRecord>,
         output: &TurnOutput,
         model: TurnModel<'_>,
-    ) -> Result<String> {
+        contract: &OutputContract<T>,
+        mut retries: u32,
+    ) -> Result<T> {
         if let Some(record) = pending {
             let saved = record.checkpointed_results(&records.messages)?;
             let calls = record.calls.clone();
@@ -588,7 +640,8 @@ impl AgentInner {
         }
         records.checkpoint(turn).await?;
         let mut lifecycle = TurnExecution::new(0, 0);
-        let mut final_text = String::new();
+        let mut answer = None;
+        let mut correcting = false;
         openbitfun_agent_runtime::drive_turn_rounds!(
             lifecycle,
             || if token.is_cancelled() {
@@ -598,10 +651,38 @@ impl AgentInner {
             },
             |_round_index| {
                 let (boundary, text) = self
-                    .execute_round(records, turn, token, &mut lifecycle, usage, output, model)
+                    .execute_round(
+                        records,
+                        turn,
+                        token,
+                        &mut lifecycle,
+                        usage,
+                        output,
+                        model,
+                        correcting,
+                        retries,
+                    )
                     .await?;
-                final_text = text;
-                boundary
+                if matches!(boundary, TurnBoundary::Finish(None)) {
+                    match (contract.finish)(text) {
+                        Ok(value) => {
+                            answer = Some(value);
+                            boundary
+                        }
+                        Err(error) => {
+                            let feedback = error
+                                .downcast_ref::<StructuredOutputError>()
+                                .and_then(|error| error.correction(&mut retries));
+                            let Some(feedback) = feedback else {
+                                return Err(error);
+                            };
+                            correcting = true;
+                            TurnBoundary::OutputCorrection(feedback)
+                        }
+                    }
+                } else {
+                    boundary
+                }
             },
             |kind, text| {
                 records.messages.push(
@@ -616,7 +697,7 @@ impl AgentInner {
         if let Some(reason) = reason {
             bail!("turn ended: {reason}")
         }
-        Ok(final_text)
+        answer.context("turn ended without a final answer")
     }
 
     fn tool_batch<'a>(
@@ -654,6 +735,8 @@ impl AgentInner {
         usage: &mut Option<TurnTokenUsage>,
         turn_output: &TurnOutput,
         model: TurnModel<'_>,
+        correcting: bool,
+        retries: u32,
     ) -> Result<(TurnBoundary, String)> {
         let mut round = ModelRoundLifecycle::new();
         let mut attempts = ModelAttempts::new(1);
@@ -670,9 +753,13 @@ impl AgentInner {
                     .map(openbitfun_core_types::Message::from),
             )
             .collect();
-        let definitions = std::iter::once(read_definition())
-            .chain(self.tools.values().map(|t| t.definition.clone()))
-            .collect();
+        let definitions = if correcting {
+            Vec::new()
+        } else {
+            std::iter::once(read_definition())
+                .chain(self.tools.values().map(|t| t.definition.clone()))
+                .collect()
+        };
         let stream = run_model_attempt(token, model.stream(input, definitions), |response| {
             let response = response.0;
             turn_output.stream.process_stream(
@@ -718,6 +805,10 @@ impl AgentInner {
                 return Err(StructuredOutputError::Incomplete(reason.clone()).into());
             }
         }
+        ensure!(
+            !correcting || output.tool_calls.is_empty(),
+            "tool calls are forbidden during output correction"
+        );
         let text = !output.full_text.trim().is_empty();
         let thinking = !output.full_thinking.is_empty();
         let disposition = attempts.resolve_stream(
@@ -762,7 +853,7 @@ impl AgentInner {
                 &calls,
                 usage.clone(),
             )
-            .with_output_schema(model.schema()),
+            .with_output_schema(model.schema(), retries),
         );
         let batch = self.tool_batch(&calls, &journal, turn, &round.round_id, token, turn_output);
         let phase = run_round_tools(
@@ -810,6 +901,9 @@ impl AgentInner {
         records.checkpoint(turn).await?;
         ensure!(!token.is_cancelled(), "turn cancelled");
         lifecycle.round_completed();
+        if correcting {
+            return Ok((TurnBoundary::Finish(None), output.full_text));
+        }
         let boundary = lifecycle
             .after_round(
                 RoundOutput {

@@ -6,6 +6,8 @@ pub const CONTINUE_PARTIAL_TEXT_KEY: &str = "continue_partial_text";
 /// Reserved turn metadata/context key used to carry a provider-neutral JSON
 /// output schema through persistence and interrupted-turn recovery.
 pub const OUTPUT_SCHEMA_CONTEXT_KEY: &str = "openbitfun_output_schema";
+/// Number of tool-free model corrections requested for this structured turn.
+pub const OUTPUT_RETRIES_CONTEXT_KEY: &str = "openbitfun_output_retries";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -2025,6 +2027,11 @@ pub trait AgentDialogTurnPort: Send + Sync {
 
     /// Ordered, journaled Read/ExecCommand batches in durable local text turns.
     fn supports_native_tool_batch_recovery(&self) -> bool {
+        false
+    }
+
+    /// Whether this execution owner can correct final output without tool execution.
+    fn supports_output_corrections(&self) -> bool {
         false
     }
 

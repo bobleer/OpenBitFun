@@ -30,6 +30,11 @@ function typedReply(body) {
   const schema = format.json_schema.schema;
   assert.equal(schema.properties.finding.$ref, "#/$defs/Finding");
   assert.equal(schema.$defs.Finding.properties.line.minimum, 2);
+  if (mode === "typed-recover-correct" && requests === 2) {
+    assert.equal(body.tools?.length ?? 0, 0);
+    assert.ok(body.messages.some(m => m.role === "tool" && m.tool_call_id === callId));
+    return [{ content: '{"finding":{"line":4}}' }, "stop"];
+  }
   assert.ok(body.tools.some(t => t.function.name === "Read"));
   if (prompt === "typed-batch") {
     const result = body.messages.at(-1);
@@ -41,6 +46,7 @@ function typedReply(body) {
     assert.equal(result.tool_call_id, callId);
     assert.ok(result.content.includes(ticket));
     stopAfterCheckpoint?.();
+    if (mode === "typed-recover-correct") return [{ content: '{"finding":{"line":3}}' }, "stop"];
   }
   if (prompt === "duplicate-field") return [{ content: '{"finding":{"line":2,"line":4}}' }, "stop"];
   if (prompt === "invalid-json") return [{ content: "not JSON" }, "stop"];
@@ -244,11 +250,11 @@ try {
       assert.equal(await readFile(ticketLog, "utf8"), "");
     }
     await checkProductHandoff(data, model, restore, true);
-    mode = "typed-recover";
+    mode = cut === "saved" ? "typed-recover-correct" : "typed-recover";
     requests = 0;
     const approvals = await runConsumer({ model, workspace, data, mode, ticket, restore });
     assert.equal(Number(approvals.trim()), cut === "awaiting" ? 1 : 0);
-    assert.equal(requests, 1);
+    assert.equal(requests, cut === "saved" ? 2 : 1);
     assert.equal(await readFile(ticketLog, "utf8"), `${callId} ${ticket}\n`);
     await checkProductHandoff(data, model, restore, false);
     console.log(`export consumer (typed tool recovery: ${cut}): PASS`);

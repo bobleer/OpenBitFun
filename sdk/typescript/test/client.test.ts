@@ -62,6 +62,9 @@ test("a Query streams tool and permission events before the terminal Result", as
 
   assert.ok(client instanceof AgentClient);
   assert.equal(await client.supportsNativeToolBatchRecovery(), false);
+  assert.deepEqual(await client.getStructuredOutputCapabilities(), { schemaValidation: false, outputCorrections: false });
+  await assert.rejects(client.query({ prompt: "repair", outputSchema: {}, maxOutputRetries: 1 }),
+    /does not support structured output corrections/);
   assert.equal(initializeRequests.length, 1);
   assert.deepEqual(initializeRequests[0], {
     protocolVersion: 6,
@@ -617,7 +620,7 @@ async function runFixtureHost(
       });
       continue;
     }
-    if (request.method === "capabilities/recovery") {
+    if (request.method === "capabilities/recovery" || request.method === "capabilities/structuredOutput") {
       // The original v6 Host rejects unknown methods after initialization.
       write(responses, {
         jsonrpc: "2.0",

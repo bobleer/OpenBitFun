@@ -63,6 +63,7 @@ export const agentRuntimeRootPublicModules = [
   'side_question',
   'skill_agent_snapshot',
   'skills',
+  'structured_output',
   'subagent_task',
   'thread_goal',
   'thread_goal_tools',
