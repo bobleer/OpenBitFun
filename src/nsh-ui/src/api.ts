@@ -240,6 +240,7 @@ export interface TranscriptImage {
 }
 
 export interface TranscriptToolView {
+  ptcToolCounts?: Record<string, number>;
   id: string;
   name: string;
   input?: unknown;

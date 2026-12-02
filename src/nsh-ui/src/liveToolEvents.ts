@@ -34,7 +34,10 @@ export interface LiveToolItem {
 }
 
 export function liveToolToCallView(tool: LiveToolItem): ToolCallView {
+  // The pipeline identifies a PTC dispatch as <RunCode id>:nested:<operation id>.
+  const nested = tool.toolId.lastIndexOf(":nested:");
   return {
+    ...(nested > 0 ? { ptcParentId: tool.toolId.slice(0, nested) } : {}),
     id: tool.toolId,
     name: tool.effectiveToolName || tool.toolName,
     detail: tool.progressMessage || tool.detail,

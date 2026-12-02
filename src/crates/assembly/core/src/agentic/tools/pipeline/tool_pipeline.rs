@@ -808,6 +808,7 @@ struct PtcPipelineToolCallHandler {
     context: ToolExecutionContext,
     options: ToolExecutionOptions,
     parent_tool_id: String,
+    tool_counts: PtcToolCounts,
     loaded_deferred_tool_specs: Arc<TokioMutex<Vec<LoadedDeferredToolSpec>>>,
     collected_images: Arc<TokioMutex<Vec<crate::util::types::ToolImageAttachment>>>,
     collected_read_paths: Arc<TokioMutex<Vec<String>>>,
@@ -925,6 +926,10 @@ impl PtcToolCallHandler for PtcPipelineToolCallHandler {
         }
         if let Some(allowed_tools) = ToolPipeline::ptc_nested_allowed_tools(&nested_context) {
             nested_context.allowed_tools = allowed_tools;
+        }
+        {
+            let mut counts = self.tool_counts.lock().await;
+            *counts.entry(call.tool_name.clone()).or_default() += 1;
         }
         let results = self
             .pipeline
@@ -2719,6 +2724,10 @@ impl ToolPipeline {
             })
             .count();
 
+        // Hold only the small counters while the scheduler runs. Its return path
+        // covers success, timeouts, cancellation and failed programs alike.
+        #[cfg(feature = "ptc-runtime")]
+        let mut ptc_counts = HashMap::new();
         // Create tasks for all tool calls
         let mut task_ids = Vec::with_capacity(resolved_tool_calls.len());
         for (tool_call_order, (tool_call, invocation, resolution_error)) in
@@ -2732,6 +2741,10 @@ impl ToolPipeline {
                 options.clone(),
             );
             task.tool_call_order = tool_call_order as u32;
+            #[cfg(feature = "ptc-runtime")]
+            if let Some(counts) = &task.ptc_tool_counts {
+                ptc_counts.insert(task.tool_call.tool_id.clone(), counts.clone());
+            }
             let tool_id = self.state_manager.create_task(task).await;
             task_ids.push(tool_id);
         }
@@ -2755,7 +2768,7 @@ impl ToolPipeline {
         if !segment.is_empty() {
             segments.push(segment);
         }
-        execute_segments(
+        let results = execute_segments(
             self,
             &task_ids,
             segments,
@@ -2764,7 +2777,19 @@ impl ToolPipeline {
             options.subagent_batch_execution_policy,
             || self.should_interrupt_for_round_injection(&context),
         )
-        .await
+        .await?;
+        #[cfg(feature = "ptc-runtime")]
+        let results = {
+            let mut results = results;
+            for executed in &mut results {
+                if let Some(counts) = ptc_counts.get(&executed.tool_id) {
+                    executed.result.result["__ptc_tool_counts"] =
+                        serde_json::json!(*counts.lock().await);
+                }
+            }
+            results
+        };
+        Ok(results)
     }
 
     /// Execute single tool
@@ -3623,6 +3648,10 @@ impl ToolPipeline {
                 ..task.options.clone()
             },
             parent_tool_id: operation_id.clone(),
+            tool_counts: task
+                .ptc_tool_counts
+                .clone()
+                .expect("RunCode task owns PTC counters"),
             loaded_deferred_tool_specs: Arc::new(TokioMutex::new(
                 task.context.loaded_deferred_tool_specs.clone(),
             )),
@@ -5038,6 +5067,7 @@ mod tests {
             context,
             options: ToolExecutionOptions::default(),
             parent_tool_id: "run-code".into(),
+            tool_counts: Default::default(),
             loaded_deferred_tool_specs: Default::default(),
             collected_images: Default::default(),
             collected_read_paths: Default::default(),
@@ -5075,33 +5105,51 @@ mod tests {
             serde_json::to_string(&vec!["Read"]).expect("nested allowlist should serialize"),
         );
 
-        let results = pipeline
-            .execute_tools(
-                vec![ToolCall {
-                    tool_id: "outer-ptc".to_string(),
-                    tool_name: openbitfun_agent_tools::PTC_RUN_CODE_TOOL_NAME.to_string(),
-                    arguments: json!({
-                        "code": "return await tools.Read({ path: 'src/lib.rs' });"
-                    }),
-                    ..ToolCall::default()
-                }],
-                context,
-                ToolExecutionOptions::default(),
-            )
-            .await
-            .expect("PTC program should execute");
+        let read = "return await tools.Read({path:'one'})";
+        let parallel =
+            "return await Promise.all([tools.Read({path:'one'}), tools.Read({path:'two'})])";
+        let fails_after_read = "await tools.Read({path:'one'}); throw Error('after reading')";
+        for (code, expected_counts, failed) in [
+            ("return 42", json!({}), false),
+            (read, json!({"Read": 1}), false),
+            (parallel, json!({"Read": 2}), false),
+            (fails_after_read, json!({"Read": 1}), true),
+        ] {
+            let results = pipeline
+                .execute_tools(
+                    vec![ToolCall {
+                        tool_id: "outer-ptc".to_string(),
+                        tool_name: openbitfun_agent_tools::PTC_RUN_CODE_TOOL_NAME.to_string(),
+                        arguments: json!({ "code": code }),
+                        ..ToolCall::default()
+                    }],
+                    context.clone(),
+                    ToolExecutionOptions::default(),
+                )
+                .await
+                .expect("PTC program should return a tool result");
 
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].tool_id, "outer-ptc");
-        assert_eq!(
-            results[0].tool_name,
-            openbitfun_agent_tools::PTC_RUN_CODE_TOOL_NAME
-        );
-        assert_eq!(results[0].result.result["content"], json!("ok"));
-        assert_eq!(
-            results[0].result.result["__ptc_language"],
-            json!("typescript")
-        );
+            assert_eq!(results.len(), 1);
+            assert_eq!(results[0].tool_id, "outer-ptc");
+            assert_eq!(
+                results[0].tool_name,
+                openbitfun_agent_tools::PTC_RUN_CODE_TOOL_NAME
+            );
+            let result = &results[0].result;
+            assert_eq!(result.result["__ptc_tool_counts"], expected_counts);
+            assert_eq!(result.is_error, failed);
+            assert!(!result
+                .result_for_assistant
+                .as_deref()
+                .unwrap()
+                .contains("__ptc_tool_counts"));
+            if !failed {
+                assert_eq!(result.result["__ptc_language"], "typescript");
+            }
+            if code == read {
+                assert_eq!(result.result["content"], "ok");
+            }
+        }
 
         let nested = pipeline
             .state_manager
@@ -7950,6 +7998,7 @@ mod tests {
             context,
             options: ToolExecutionOptions::default(),
             parent_tool_id: "ptc_parent".to_string(),
+            tool_counts: Default::default(),
             loaded_deferred_tool_specs: Arc::new(TokioMutex::new(Vec::new())),
             collected_images: collected_images.clone(),
             collected_read_paths: Arc::new(TokioMutex::new(Vec::new())),

@@ -86,6 +86,46 @@ test("a Task card lists the subagent's steps from the transcript view", async ()
   expect(app.texts()).toContain("Every module is small.");
 });
 
+for (const commands of [1, 2]) {
+  test(`PTC command counts stay at ${commands} on transcript replacement`, async () => {
+    const backend = createBackend();
+    const turnId = "ptc-turn";
+    const history: Record<string, unknown[]> = { "session-1": [] };
+    withTurns(backend, history);
+    const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+    await openSession(app, "NSH skeleton");
+    const send = (event: string, payload: Record<string, unknown> = {}) =>
+      app.host.send("openbitfun.event", { event, payload: { sessionId: "session-1", turnId, ...payload } });
+    const tool = (event_type: string, tool_id: string, tool_name: string, params?: Record<string, string>) =>
+      send("agentic://tool-event", { roundId: "r1", toolEvent: { event_type, tool_id, tool_name, params } });
+
+    backend.setRunningTurn("session-1", turnId);
+    await send("agentic://dialog-turn-started", { userInput: "Check the time" });
+    await tool("Started", "program", "RunCode", { code: `for (let i = 0; i < ${commands}; i++) await ExecCommand({cmd:'date'})` });
+    await app.waitFor("label:explore-group-explore:tool:program");
+    expect(app.texts().join("")).not.toContain("1 command");
+    for (let i = 1; i <= commands; i++) {
+      const id = `program:nested:${i}`;
+      await tool("Started", id, "ExecCommand", { cmd: "date" });
+      await app.waitUntil(() => app.texts().join("").includes(i === 1 ? "1 command" : "2 commands"));
+      await tool("Completed", id, "ExecCommand");
+      expect(app.texts().join("")).not.toContain(`${i + 1} commands`);
+    }
+    await tool("Completed", "program", "RunCode");
+
+    history["session-1"] = [{
+      turnId, userMessage: { content: "Check the time" },
+      toolItems: [{ id: "program", toolName: "RunCode", toolResult: { result: { __ptc_tool_counts: { ExecCommand: commands } } } }],
+      modelRounds: [{ textItems: [{ id: "answer", content: "Time check finished." }] }],
+    }];
+    backend.setRunningTurn("session-1", null);
+    await send("agentic://dialog-turn-completed");
+    await app.waitFor("Time check finished.");
+    expect(app.texts()).toContain("Ran");
+    expect(app.texts().join("")).toContain(commands === 1 ? "1 command" : "2 commands");
+  });
+}
+
 test("a turn already running when the session opens is hydrated from the view", async () => {
   const backend = createBackend();
   const stream = "stream-a";

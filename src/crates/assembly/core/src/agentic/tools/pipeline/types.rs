@@ -151,6 +151,9 @@ pub struct ToolExecutionContext {
     pub remote_exec_port: Option<Arc<dyn RemoteExecPort>>,
 }
 
+#[cfg(feature = "ptc-runtime")]
+pub(super) type PtcToolCounts = Arc<tokio::sync::Mutex<std::collections::BTreeMap<String, u64>>>;
+
 /// Tool execution task
 #[derive(Debug, Clone)]
 pub struct ToolTask {
@@ -158,6 +161,9 @@ pub struct ToolTask {
     /// Position of this call in the model's tool-call array for the current
     /// round. Permission requests inherit this value as their order key.
     pub tool_call_order: u32,
+    /// Shared across attempts of this RunCode invocation, including failed attempts.
+    #[cfg(feature = "ptc-runtime")]
+    pub(super) ptc_tool_counts: Option<PtcToolCounts>,
     pub invocation: ResolvedToolInvocation,
     /// Effective arguments before any Native PreToolUse hook rewrite. This
     /// remains immutable so validation and audit can compare both inputs.
@@ -201,6 +207,10 @@ impl ToolTask {
         Self {
             tool_call,
             tool_call_order: 0,
+            #[cfg(feature = "ptc-runtime")]
+            ptc_tool_counts: (invocation.effective_tool_name
+                == openbitfun_agent_tools::PTC_RUN_CODE_TOOL_NAME)
+                .then(PtcToolCounts::default),
             invocation,
             original_effective_arguments,
             input_rewrite_rejection: None,
