@@ -75,6 +75,8 @@ import {
   onSecondaryRunningTurnSnapshot,
   onSecondarySessionSwitch,
   onSessionSwitch,
+  onSplitPaneTransfer,
+  onSplitPaneTransferSettled,
   onStreamCleared,
   patchSessionTitle,
   pendingTurnState,
@@ -176,7 +178,7 @@ interface LivePaneSlot {
   readonly liveTurn: Signal<LiveTurnState | null>;
   readonly hasText: Signal<boolean>;
   readonly hasThinking: Signal<boolean>;
-  readonly roundStreams: Map<string, RoundStreamEntry>;
+  roundStreams: Map<string, RoundStreamEntry>;
   isActive(sessionId: string, origin: string): boolean;
   stillViewing(sessionId: string, origin: string): boolean;
   getSessionId(): string | null;
@@ -947,7 +949,7 @@ function slotForSession(sessionId: string, origin: string = eventOrigin): LivePa
 // ── Cross-session parked turns, turn timing & replay state ───────────────────
 
 const supersededAttempts = new Set<string>();
-const settlingTurns = new Map<string, { turnId: string | null }>();
+const settlingTurns = new Map<string, { turnId: string | null; afterPersist: boolean }>();
 const parkedTurns = new Map<string, ParkedTurn>();
 const turnStarts = new Map<string, number>();
 
@@ -1090,6 +1092,82 @@ function restoreSlotTurn(slot: LivePaneSlot, sessionId: string | null, key: stri
       );
     }
   });
+}
+
+/** Swaps Pane 0 and Pane 1 live streaming slots in place with zero buffer loss. */
+function swapLiveSlots(): void {
+  const pLive = untracked(primarySlot.liveTurn);
+  const sLive = untracked(secondarySlot.liveTurn);
+  const pHasText = untracked(primarySlot.hasText);
+  const sHasText = untracked(secondarySlot.hasText);
+  const pHasThinking = untracked(primarySlot.hasThinking);
+  const sHasThinking = untracked(secondarySlot.hasThinking);
+  const pStreams = primarySlot.roundStreams;
+  const sStreams = secondarySlot.roundStreams;
+
+  primarySlot.roundStreams = sStreams;
+  secondarySlot.roundStreams = pStreams;
+
+  for (const info of pendingChannels.values()) {
+    if (info.slot === primarySlot) info.slot = secondarySlot;
+    else if (info.slot === secondarySlot) info.slot = primarySlot;
+  }
+
+  batch(() => {
+    primarySlot.hasText.set(sHasText);
+    primarySlot.hasThinking.set(sHasThinking);
+    primarySlot.liveTurn.set(sLive);
+    secondarySlot.hasText.set(pHasText);
+    secondarySlot.hasThinking.set(pHasThinking);
+    secondarySlot.liveTurn.set(pLive);
+  });
+}
+
+/** Parks Pane 0's live turn and promotes Pane 1's live slot into Pane 0 in place. */
+function promoteSecondaryLiveSlot(previousPrimaryId: string | null, previousPrimaryKey: string | null): void {
+  parkSlotTurn(primarySlot, previousPrimaryId, previousPrimaryKey, false);
+
+  const sLive = untracked(secondarySlot.liveTurn);
+  const sHasText = untracked(secondarySlot.hasText);
+  const sHasThinking = untracked(secondarySlot.hasThinking);
+  const sStreams = secondarySlot.roundStreams;
+
+  clearSlotStreams(primarySlot);
+  primarySlot.roundStreams = sStreams;
+  secondarySlot.roundStreams = new Map<string, RoundStreamEntry>();
+
+  for (const info of pendingChannels.values()) {
+    if (info.slot === secondarySlot) info.slot = primarySlot;
+  }
+
+  batch(() => {
+    primarySlot.hasText.set(sHasText);
+    primarySlot.hasThinking.set(sHasThinking);
+    primarySlot.liveTurn.set(sLive);
+    secondarySlot.hasText.set(false);
+    secondarySlot.hasThinking.set(false);
+    secondarySlot.liveTurn.set(null);
+  });
+}
+
+function resumeSettlingSlot(slot: LivePaneSlot): void {
+  const live = untracked(slot.liveTurn);
+  const sessionId = live?.sessionId ?? slot.getSessionId();
+  if (!sessionId) return;
+  const origin = live ? (live.deviceId ?? "") : slot.getDeviceId();
+  const key = keyOf(sessionId, origin);
+  const settlingEntry = settlingTurns.get(key);
+  if (!live?.settling && !settlingEntry) return;
+  if (!slot.isActive(sessionId, origin)) return;
+  const effectiveTurnId = settlingEntry?.turnId ?? live?.turnId ?? null;
+  const afterPersist = settlingEntry?.afterPersist ?? false;
+  const prevOrigin = eventOrigin;
+  eventOrigin = origin;
+  try {
+    void settleSlotCompletedTurn(slot, sessionId, effectiveTurnId, afterPersist);
+  } finally {
+    eventOrigin = prevOrigin;
+  }
 }
 
 function parkEvent(
@@ -1757,6 +1835,16 @@ export function subscribeAgentEvents(): void {
     else if (phase === "enter") restoreSlotTurn(secondarySlot, sessionId, key);
   });
 
+  onSplitPaneTransfer(event => {
+    if (event.kind === "swap") swapLiveSlots();
+    else promoteSecondaryLiveSlot(event.previousPrimaryId, event.previousPrimaryKey);
+  });
+
+  onSplitPaneTransferSettled(event => {
+    resumeSettlingSlot(primarySlot);
+    if (event.kind === "swap") resumeSettlingSlot(secondarySlot);
+  });
+
   onRunningTurnSnapshot(hydrateRunningTurn);
   onSecondaryRunningTurnSnapshot(hydrateSecondaryRunningTurn);
 
@@ -1998,7 +2086,7 @@ export function subscribeAgentEvents(): void {
     });
 
     if (sessionId) {
-      settlingTurns.set(keyOf(sessionId), { turnId: effectiveTurnId });
+      settlingTurns.set(keyOf(sessionId), { turnId: effectiveTurnId, afterPersist: kind !== "completed" });
       void settleSlotCompletedTurn(slot, sessionId, effectiveTurnId, kind !== "completed");
       if (drainQueue) void loadQueueForSession(sessionId, true);
     } else {
@@ -2038,6 +2126,11 @@ export function subscribeAgentEvents(): void {
       const origin = eventOrigin;
       const key = keyOf(sessionId);
       if (settlingTurns.has(key) || slot.liveTurn()?.settling) {
+        const existing = settlingTurns.get(key);
+        settlingTurns.set(key, {
+          turnId: settledTurnId ?? existing?.turnId ?? slot.liveTurn()?.turnId ?? null,
+          afterPersist: true,
+        });
         void settleSlotCompletedTurn(slot, sessionId, settledTurnId, true);
       } else if (!slot.getRunningTurnId(key)) {
         void slot.loadTurns(sessionId, { silent: true }).then(loaded => {

@@ -155,7 +155,6 @@ test("a timed-out split question retains its draft on failure and sends from the
   await app.press("split-divider-swap");
   expect(composerValue(app)).toBe("Owner composer draft");
   expect(composerValue(app, "secondary-composer")).toBe("Entry composer draft");
-  await app.press(`${primary} >> label:explore-group-explore:tool:shared-question`);
   await app.press(`${primary} >> id:question-result-shared-question`);
   await app.press(`${primary} >> id:question-next-followup-shared-question`);
   expect(app.value(`${primary} >> id:question-followup-shared-question-1-text`)).toBe("Verify signatures");

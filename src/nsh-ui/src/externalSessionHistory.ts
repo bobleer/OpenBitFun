@@ -1,4 +1,4 @@
-import { computed, signal } from "nsh";
+import { batch, computed, signal, untracked } from "nsh";
 import type { ExternalTranscriptHistory } from "./api";
 import type { ComposerDraft } from "./composerDraftStore";
 import { backendConnection } from "./bridge";
@@ -14,12 +14,14 @@ export const EXTERNAL_SESSION_NAMES: Readonly<Record<string, string>> = {
   "deepseek-harness": "DeepSeek Harness",
 };
 
+type HistoryEntry = {
+  key: string;
+  connection: ReturnType<typeof backendConnection>;
+  history: ExternalTranscriptHistory;
+} | null;
+
 function historyFor(sessionKey: () => string | null) {
-  const entry = signal<{
-    key: string;
-    connection: ReturnType<typeof backendConnection>;
-    history: ExternalTranscriptHistory;
-  } | null>(null);
+  const entry = signal<HistoryEntry>(null);
   const creating = signal<string | null>(null);
   const history = computed(() => {
     const current = entry();
@@ -28,16 +30,48 @@ function historyFor(sessionKey: () => string | null) {
       : null;
   });
   return {
-    history,
-    creating,
-    update: (key: string, data?: ExternalTranscriptHistory) =>
-      entry.set(data ? { key, connection: backendConnection(), history: data } : null),
-    clear: () => entry.set(null),
+    entry,
+    publicApi: {
+      history,
+      creating,
+      update: (key: string, data?: ExternalTranscriptHistory) =>
+        entry.set(data ? { key, connection: backendConnection(), history: data } : null),
+      clear: () => entry.set(null),
+    },
   };
 }
 
-export const primaryExternalHistory = historyFor(activeSessionKey);
-export const secondaryExternalHistory = historyFor(secondarySessionKey);
+const primaryHistorySlot = historyFor(activeSessionKey);
+const secondaryHistorySlot = historyFor(secondarySessionKey);
+
+export const primaryExternalHistory = primaryHistorySlot.publicApi;
+export const secondaryExternalHistory = secondaryHistorySlot.publicApi;
+
+/** Exchanges primary and secondary external-history banners in place on split swap. */
+export function swapExternalHistory(): void {
+  batch(() => {
+    const pEntry = untracked(primaryHistorySlot.entry);
+    const sEntry = untracked(secondaryHistorySlot.entry);
+    const pCreating = untracked(primaryHistorySlot.publicApi.creating);
+    const sCreating = untracked(secondaryHistorySlot.publicApi.creating);
+    primaryHistorySlot.entry.set(sEntry);
+    secondaryHistorySlot.entry.set(pEntry);
+    primaryHistorySlot.publicApi.creating.set(sCreating);
+    secondaryHistorySlot.publicApi.creating.set(pCreating);
+  });
+}
+
+/** Moves the secondary pane's external-history banner into the primary pane on Pane 0 close. */
+export function promoteSecondaryExternalHistory(): void {
+  batch(() => {
+    const sEntry = untracked(secondaryHistorySlot.entry);
+    const sCreating = untracked(secondaryHistorySlot.publicApi.creating);
+    primaryHistorySlot.entry.set(sEntry);
+    primaryHistorySlot.publicApi.creating.set(sCreating);
+    secondaryHistorySlot.entry.set(null);
+    secondaryHistorySlot.publicApi.creating.set(null);
+  });
+}
 
 // An RPC can fail after the owner creates the branch. Keep the submission ID
 // for the same recovered draft and viewed turn so Retry reuses that branch.

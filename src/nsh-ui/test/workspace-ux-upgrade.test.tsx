@@ -754,14 +754,12 @@ test("centered split divider swap button exchanges left and right sessions and z
   await app.hover("id:split-divider-proximity-left");
   await app.waitFor("split-divider-swap");
 
-  // Pressing the divider swap button exchanges Primary and Secondary sessions cleanly.
+  // Pressing the divider swap button exchanges Primary and Secondary sessions cleanly without reloading.
+  const transcriptReadsBeforeSwap = backend.calls.filter(c => c.action === "get_session_transcript_view").length;
   await app.press("split-divider-swap");
-  await app.waitUntil(() => {
-    const calls = backend.calls.filter(c => c.action === "get_session_transcript_view");
-    return calls.length >= 4;
-  });
-  await app.waitFor("Port the terminal.");
-  await app.waitFor("Port the session list.");
+  await app.waitFor("id:primary-session-pane >> text:Port the terminal.");
+  await app.waitFor("id:secondary-session-pane >> text:Port the session list.");
+  expect(backend.calls.filter(c => c.action === "get_session_transcript_view").length).toBe(transcriptReadsBeforeSwap);
 });
 
 test("primary, split, and BTW composers paste text via controlled selection insertion without InputRef.insertText", async () => {

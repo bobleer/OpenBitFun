@@ -782,6 +782,76 @@ export function notifySecondarySessionSwitch(
   }
 }
 
+export type SplitPaneTransferKind = "swap" | "promote";
+
+export interface SplitPaneTransferEvent {
+  kind: SplitPaneTransferKind;
+  previousPrimaryId: string | null;
+  previousPrimaryKey: string | null;
+  previousSecondaryId: string | null;
+  previousSecondaryKey: string | null;
+}
+
+export interface PaneTranscriptSnapshot {
+  sessionId: string | null;
+  deviceId: string;
+  workspaceId: string | null;
+  turns: TranscriptTurnView[];
+  turnsLoading: boolean;
+  cursor: { sessionKey: string; cursor: string } | null;
+  hasEarlier: boolean;
+  transcriptNotice: string;
+  turnError: string;
+  sendNotice: string;
+  pendingTurn: PendingTurnState | null;
+}
+
+const splitPaneTransferHandlers = new Set<(event: SplitPaneTransferEvent) => void>();
+const splitPaneTransferSettledHandlers = new Set<(event: SplitPaneTransferEvent) => void>();
+
+/**
+ * Fires inside the atomic `batch()` right before pane identities swap or Pane 1
+ * promotes into Pane 0, letting `agentEvents` and `SessionsScene` move live
+ * slots, scroll offsets, and pane-prefixed UI state in place.
+ */
+export function onSplitPaneTransfer(handler: (event: SplitPaneTransferEvent) => void): () => void {
+  splitPaneTransferHandlers.add(handler);
+  return () => {
+    splitPaneTransferHandlers.delete(handler);
+  };
+}
+
+/**
+ * Fires immediately after the pane transfer `batch()` commits so listeners can
+ * resume any settling turn handoff on its new owning slot.
+ */
+export function onSplitPaneTransferSettled(handler: (event: SplitPaneTransferEvent) => void): () => void {
+  splitPaneTransferSettledHandlers.add(handler);
+  return () => {
+    splitPaneTransferSettledHandlers.delete(handler);
+  };
+}
+
+function notifySplitPaneTransfer(event: SplitPaneTransferEvent): void {
+  for (const handler of [...splitPaneTransferHandlers]) {
+    try {
+      handler(event);
+    } catch {
+      // Never block split pane transfer.
+    }
+  }
+}
+
+function notifySplitPaneTransferSettled(event: SplitPaneTransferEvent): void {
+  for (const handler of [...splitPaneTransferSettledHandlers]) {
+    try {
+      handler(event);
+    } catch {
+      // Never block post-transfer recovery.
+    }
+  }
+}
+
 const secondaryRunningTurnHandlers = new Set<
   (sessionId: string, deviceId: string, snapshot: RunningTurnSnapshot) => void
 >();
@@ -1411,23 +1481,148 @@ const RECENT_TAIL_SESSIONS = 4;
 const RECENT_TAIL_MAX_ITEMS = 160;
 const recentTails = new Map<string, TranscriptTurnView[]>();
 
+function stashRecentTail(
+  leaving: string | null,
+  turns: ReadonlyArray<TranscriptTurnView>,
+  cursor: { sessionKey: string; cursor: string } | null,
+  loading: boolean,
+): void {
+  if (!leaving || cursor?.sessionKey !== leaving || loading) return;
+  const tail = turns.slice(-INITIAL_FAST_TURN_COUNT);
+  recentTails.delete(leaving);
+  if (tail.length > 0 && countTranscriptItems(tail) <= RECENT_TAIL_MAX_ITEMS) {
+    recentTails.set(leaving, tail);
+    if (recentTails.size > RECENT_TAIL_SESSIONS) {
+      recentTails.delete(recentTails.keys().next().value!);
+    }
+  }
+}
+
 /**
  * Keeps the tail of the transcript being left and answers the one being entered,
  * so going back to a session does not pass through an empty view. It is a first
  * paint, not a truth: the read that follows is the full one and replaces it.
  */
 function swapRecentTail(leaving: string | null, entering: string): TranscriptTurnView[] {
-  if (leaving && transcriptCursor?.sessionKey === leaving && !untracked(turnsLoading)) {
-    const tail = untracked(sessionTurns).slice(-INITIAL_FAST_TURN_COUNT);
-    recentTails.delete(leaving);
-    if (tail.length > 0 && countTranscriptItems(tail) <= RECENT_TAIL_MAX_ITEMS) {
-      recentTails.set(leaving, tail);
-      if (recentTails.size > RECENT_TAIL_SESSIONS) {
-        recentTails.delete(recentTails.keys().next().value!);
-      }
+  stashRecentTail(leaving, untracked(sessionTurns), transcriptCursor, untracked(turnsLoading));
+  return recentTails.get(entering) ?? [];
+}
+
+/**
+ * Transfers an already-live pane snapshot into Pane 0 in place (used by
+ * `swapSplitPanes` and `closeSplitPane(0)` promotion) without wiping loaded
+ * turns, flashing a loading spinner, or firing a redundant transcript fetch.
+ */
+export function replacePrimaryPaneFromTransfer(
+  incoming: PaneTranscriptSnapshot,
+  transfer: SplitPaneTransferEvent,
+  options?: {
+    applySecondary?: (previousPrimary: PaneTranscriptSnapshot) => void;
+    stashLeavingPrimaryTail?: boolean;
+  },
+): {
+  previousPrimary: PaneTranscriptSnapshot;
+  workspaceChanged: boolean;
+  targetWorkspaceId: string | null;
+  targetDeviceId: string;
+} {
+  const prevId = untracked(activeSessionId);
+  const prevDev = untracked(activeSessionDevice);
+  const prevKey = untracked(activeSessionKey);
+  const prevWs = untracked(activeSession)?.workspaceId || untracked(activeWorkspaceId) || null;
+
+  const previousPrimary: PaneTranscriptSnapshot = {
+    sessionId: prevId,
+    deviceId: prevDev,
+    workspaceId: prevWs,
+    turns: untracked(sessionTurns),
+    turnsLoading: untracked(turnsLoading),
+    cursor: transcriptCursor,
+    hasEarlier: untracked(transcriptHasEarlier),
+    transcriptNotice: untracked(transcriptNotice),
+    turnError: untracked(turnError),
+    sendNotice: untracked(sendNotice),
+    pendingTurn: untracked(pendingTurnState),
+  };
+
+  const nextDevice = fleetActive() ? incoming.deviceId : "";
+  const currentWs = untracked(activeWorkspaceKey);
+  const ownerWs =
+    incoming.workspaceId ||
+    (incoming.sessionId && fleetActive() ? fleetSessionRow(nextDevice, incoming.sessionId)?.workspaceId : undefined) ||
+    (currentWs?.deviceId === nextDevice ? currentWs.workspaceId : null);
+  const canSwitchLocalWorkspace =
+    fleetActive() || !ownerWs || untracked(workspaces).some(item => item.id === ownerWs);
+  const workspaceChanged = Boolean(
+    ownerWs &&
+    canSwitchLocalWorkspace &&
+    (!currentWs || currentWs.workspaceId !== ownerWs || currentWs.deviceId !== nextDevice),
+  );
+
+  if (options?.stashLeavingPrimaryTail && prevKey) {
+    stashRecentTail(prevKey, previousPrimary.turns, previousPrimary.cursor, previousPrimary.turnsLoading);
+  }
+
+  cancelPendingTranscriptBackfill();
+  turnsLoadSeq += 1;
+  earlierLoadSeq += 1;
+  earlierLoadInFlight = false;
+
+  batch(() => {
+    notifySplitPaneTransfer(transfer);
+
+    if (workspaceChanged && ownerWs) {
+      setActiveWorkspaceKey(ownerWs, nextDevice);
+      sessions.set([]);
+      sessionCursor.set(null);
+      sessionHasMore.set(false);
+      sessionTotal.set(0);
+    }
+
+    activeSessionDevice.set(incoming.sessionId ? nextDevice : "");
+    activeSessionId.set(incoming.sessionId);
+    transcriptCursor = incoming.cursor;
+    transcriptHasEarlier.set(incoming.hasEarlier);
+    sessionTurns.set(incoming.turns);
+    turnsLoading.set(incoming.turnsLoading);
+    transcriptNotice.set(incoming.transcriptNotice);
+    turnError.set(incoming.turnError);
+    sendNotice.set(incoming.sendNotice);
+    attachmentNotice.set("");
+    pendingTurnState.set(incoming.pendingTurn);
+    const nextKey = incoming.sessionId ? `${nextDevice}/${incoming.sessionId}` : null;
+    runningTurnId.set(nextKey ? (runningTurns()[nextKey] ?? null) : null);
+
+    options?.applySecondary?.(previousPrimary);
+
+    if (workspaceChanged && ownerWs) {
+      if (fleetActive()) applyFleetWorkspaceRows();
+      notifyWorkspaceChanged();
+    }
+  });
+
+  notifySplitPaneTransferSettled(transfer);
+
+  if (workspaceChanged && ownerWs && !fleetActive()) {
+    void setActiveWorkspace(ownerWs).catch(reportError);
+    void loadSessions({ autoSelect: false, background: true });
+  }
+
+  if (incoming.sessionId) {
+    const nextKey = `${nextDevice}/${incoming.sessionId}`;
+    if (incoming.turnsLoading) {
+      void loadTurns(incoming.sessionId, { silent: true, refreshExternalHistory: true });
+    } else if (incoming.hasEarlier && shouldAutoBackfillTurns(incoming.turns)) {
+      scheduleTranscriptBackfill(incoming.sessionId, nextKey, turnsLoadSeq);
     }
   }
-  return recentTails.get(entering) ?? [];
+
+  return {
+    previousPrimary,
+    workspaceChanged,
+    targetWorkspaceId: ownerWs,
+    targetDeviceId: nextDevice,
+  };
 }
 
 /** Forgets kept tails: one session's, or all when the machine being read changes. */
