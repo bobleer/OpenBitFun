@@ -3232,8 +3232,7 @@ function ApprovalSection() {
 function SendPolicySection() {
   useDeviceScopedLoad("send-policy", ensureSendPolicy, () => void loadSendPolicy());
   const currentHint = (): string => {
-    const entry = MID_TURN_KEYS[midTurnSendPolicy()];
-    return entry ? tr(entry.hintKey) : tr("settings.sendPolicy.queueHint");
+    return tr(MID_TURN_KEYS[midTurnSendPolicy() ?? "queue"].hintKey);
   };
   return (
     <SettingsSection
@@ -3250,7 +3249,7 @@ function SendPolicySection() {
       >
         <SegmentedTabs
           size="sm"
-          value={midTurnSendPolicy()}
+          value={midTurnSendPolicy() ?? "queue"}
           options={MID_TURN_POLICIES.map(entry => ({
             value: entry.value,
             label: tr(MID_TURN_KEYS[entry.value].labelKey),

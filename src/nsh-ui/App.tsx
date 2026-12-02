@@ -216,7 +216,6 @@ import {
   terminalFocused,
 } from "./src/shortcutsStore"; // wave22-p5
 import { closeSpacePage, installSpaceAgentSurface } from "./src/spaceViewStore"; // wave22-p4
-import { ensureSendPolicy } from "./src/sendPolicyStore";
 import { ensureQuickActions } from "./src/quickActionStore";
 import { statusOfSession } from "./src/sessionStatusStore";
 
@@ -3048,7 +3047,6 @@ function StudioApp() {
   void loadContentWidth().then(() => syncContentWidthFromHost());
   initAccountSync();
   initAccountRecords();
-  ensureSendPolicy();
   ensureQuickActions();
   void loadAccountState();
   void loadShellLayout();

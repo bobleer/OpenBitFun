@@ -2,6 +2,56 @@ import { expect, open, test } from "nsh/test";
 import { createTerminalColorOutput, TERMINAL_PALETTES } from "../src/ui/terminalColors";
 import { createBackend, openSession, openSessionToolTab, openToolScene } from "./support";
 
+test("terminal input keeps Enter behind a pending write without blocking other shells", async () => {
+  const { backendConnection, installBackendConnection } = await import("../src/bridge");
+  const { sendTerminalInput, terminalId, terminalTabs } = await import("../src/terminalStore");
+  const connection = backendConnection();
+  const tabs = terminalTabs();
+  const selected = terminalId();
+  const writes: Array<{ sessionId: string; data: string }> = [];
+  let finishFirst = () => {};
+  let firstStarted = () => {};
+  let followUpStarted = () => {};
+  const firstWrite = new Promise<void>(resolve => { finishFirst = resolve; });
+  const started = new Promise<void>(resolve => { firstStarted = resolve; });
+  const followUp = new Promise<void>(resolve => { followUpStarted = resolve; });
+  installBackendConnection({ ...connection, async invoke(command, args) {
+    if (command !== "terminal_write") return null;
+    const request = args?.request as (typeof writes)[number];
+    writes.push(request);
+    if (request.sessionId === "shell-a" && request.data === "pri") {
+      firstStarted();
+      await firstWrite;
+    } else if (request.sessionId === "shell-a") {
+      followUpStarted();
+    }
+    return null;
+  } });
+  try {
+    terminalTabs.set(["shell-a", "shell-b"].map(id => ({ id, title: id, status: "running", buffer: "", named: false })));
+    terminalId.set("shell-a");
+    sendTerminalInput("pri");
+    await started;
+    sendTerminalInput("nt");
+    sendTerminalInput("\r");
+    terminalId.set("shell-b");
+    sendTerminalInput("\x03");
+    await Promise.resolve();
+    expect(writes).toEqual([
+      { sessionId: "shell-a", data: "pri" },
+      { sessionId: "shell-b", data: "\x03" },
+    ]);
+    finishFirst();
+    await followUp;
+    expect(writes.at(-1)).toEqual({ sessionId: "shell-a", data: "nt\r" });
+  } finally {
+    finishFirst();
+    terminalTabs.set(tabs);
+    terminalId.set(selected);
+    installBackendConnection(connection);
+  }
+});
+
 test("a full terminal history remains available after a small PTY delta and a tab replay", async () => {
   const { backendConnection, installBackendConnection } = await import("../src/bridge");
   const { getTerminalScrollback, resyncTerminal, selectTerminal, terminalTabs, terminalId } = await import("../src/terminalStore");

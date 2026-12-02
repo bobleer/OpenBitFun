@@ -30,7 +30,7 @@ import { loadPools } from "./poolStore";
 import { loadWebSearch } from "./webSearchStore";
 import { loadPermissions } from "./permissionPolicyStore";
 import { loadPromptSuggestionSetting } from "./promptSuggestionStore";
-import { loadSendPolicy } from "./sendPolicyStore";
+import { refreshSendPolicy } from "./sendPolicyStore";
 import { loadTerminalPreferences } from "./terminalStore";
 import { refreshLoadedMcpConfig } from "./mcpStore";
 import { loadAcpClients } from "./acpStore";
@@ -337,8 +337,15 @@ async function refreshAppliedSetting(change: AppliedSetting, origin: string): Pr
     if (change.optionId === "theme") await syncAppearanceFromHost();
     if (change.optionId === "language") await loadAppLocale({ forceHost: true });
   }
-  if (origin && origin !== fleetDeviceContext()) return;
+  const sendPolicyUpdate = change.capabilityId === "setting.application.input" && change.optionId === "send-during-turn"
+    ? refreshSendPolicy(origin || undefined)
+    : undefined;
+  if (origin && origin !== fleetDeviceContext()) {
+    await sendPolicyUpdate;
+    return;
+  }
   const reads = [refreshLoadedSettingsValues()];
+  if (sendPolicyUpdate) reads.push(sendPolicyUpdate);
   switch (change.capabilityId) {
     case "setting.ai.models":
       if (change.operationId === "set-default-models") reads.push(loadDefaultModels(), loadModels());
@@ -350,9 +357,6 @@ async function refreshAppliedSetting(change: AppliedSetting, origin: string): Pr
       break;
     case "setting.application.general":
       reads.push(refreshLoadedGeneralControl());
-      break;
-    case "setting.application.input":
-      if (change.optionId === "send-during-turn") reads.push(loadSendPolicy());
       break;
     case "setting.application.terminal":
       reads.push(loadTerminalPreferences(true));

@@ -814,6 +814,7 @@ export function renameTerminalTab(id: string, title: string): void {
 }
 
 const closingTerminals = new Set<string>();
+const pendingTerminalInput = new Map<string, string[]>();
 
 let lastSize = { cols: 120, rows: 32 };
 let lastSizeKnown = false;
@@ -836,6 +837,7 @@ export async function closeTerminalTab(id: string): Promise<void> {
   scrollbackRings.delete(key);
   resyncAgain.delete(key);
   sentSizes.delete(key);
+  pendingTerminalInput.delete(key);
   const remaining = terminalTabs().filter(tab => !(tab.id === id && (tab.deviceId ?? "") === tabDevice));
   terminalTabs.set(remaining);
   if (deviceContext() !== tabDevice || terminalId() !== id) return;
@@ -864,6 +866,7 @@ export function forgetTerminals(): void {
   scrollbackRings.clear();
   resyncAgain.clear();
   sentSizes.clear();
+  pendingTerminalInput.clear();
   attachedWorkspaces.clear();
   terminalTabs.set([]);
   terminalId.set(null);
@@ -874,10 +877,37 @@ export function forgetTerminals(): void {
 
 export function sendTerminalInput(data: string): void {
   const id = terminalId();
-  if (!id || !visibleTerminalTabs().some(tab => tab.id === id)) return;
-  void writeTerminal(id, data).catch(error => {
-    terminalMessage.set(error instanceof Error ? error.message : String(error));
-  });
+  if (!id || !data || !visibleTerminalTabs().some(tab => tab.id === id)) return;
+  const device = deviceContext();
+  const key = terminalTabKey(device, id);
+  const pending = pendingTerminalInput.get(key);
+  if (pending) {
+    pending.push(data);
+    return;
+  }
+  const queue = [data];
+  pendingTerminalInput.set(key, queue);
+  queueMicrotask(() => void flushTerminalInput(device, id, key, queue));
+}
+
+async function flushTerminalInput(device: string, id: string, key: string, queue: string[]): Promise<void> {
+  try {
+    // At most one write per shell may be in flight. Enter and other control
+    // bytes stay behind any text already accepted from this viewport.
+    while (pendingTerminalInput.get(key) === queue && queue.length > 0) {
+      const data = queue.join("");
+      queue.length = 0;
+      await writeTerminal(id, data, { target: device || null });
+    }
+  } catch (error) {
+    // Discard unsent input after a failed write so an Enter in that batch
+    // cannot submit an incomplete command.
+    if (pendingTerminalInput.get(key) === queue && deviceContext() === device && terminalId() === id) {
+      terminalMessage.set(errorMessageOf(error));
+    }
+  } finally {
+    if (pendingTerminalInput.get(key) === queue) pendingTerminalInput.delete(key);
+  }
 }
 
 /**
