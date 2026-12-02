@@ -304,8 +304,8 @@ test("slash keyboard navigation keeps commands and skills visible across scroll 
     expectVisible(`slash-skill-${skill}`);
   }
   await app.submit("composer");
-  expect(app.value("composer")).toBe("[$test-skill-5] ");
-  expect(app.shows("id:slash-command-list")).toBe(false);
+  await app.waitFor("composer-prompt-reference-skill-test-skill-5");
+  await app.waitFor("id:slash-command-list", { state: "gone" });
   expect(backend.actions()).not.toContain("submit_user_message");
 });
 

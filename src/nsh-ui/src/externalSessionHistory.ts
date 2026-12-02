@@ -20,9 +20,32 @@ type HistoryEntry = {
   history: ExternalTranscriptHistory;
 } | null;
 
+// A continuation belongs to its source session even when that session moves panes.
+type Connection = ReturnType<typeof backendConnection>;
+const continuing = signal<ReadonlyMap<Connection, ReadonlySet<string>>>(new Map());
+
+export function beginExternalContinuation(key: string): (() => void) | null {
+  const connection = backendConnection();
+  const current = untracked(continuing);
+  const keys = current.get(connection);
+  if (keys?.has(key)) return null;
+  continuing.set(new Map(current).set(connection, new Set(keys).add(key)));
+  return () => continuing.update(active => {
+    const next = new Map(active);
+    const remaining = new Set(active.get(connection));
+    remaining.delete(key);
+    if (remaining.size) next.set(connection, remaining);
+    else next.delete(connection);
+    return next;
+  });
+}
+
 function historyFor(sessionKey: () => string | null) {
   const entry = signal<HistoryEntry>(null);
-  const creating = signal<string | null>(null);
+  const creating = computed(() => {
+    const key = sessionKey();
+    return key && continuing().get(backendConnection())?.has(key) ? key : null;
+  });
   const history = computed(() => {
     const current = entry();
     return current && current.key === sessionKey() && current.connection === backendConnection()
@@ -52,12 +75,8 @@ export function swapExternalHistory(): void {
   batch(() => {
     const pEntry = untracked(primaryHistorySlot.entry);
     const sEntry = untracked(secondaryHistorySlot.entry);
-    const pCreating = untracked(primaryHistorySlot.publicApi.creating);
-    const sCreating = untracked(secondaryHistorySlot.publicApi.creating);
     primaryHistorySlot.entry.set(sEntry);
     secondaryHistorySlot.entry.set(pEntry);
-    primaryHistorySlot.publicApi.creating.set(sCreating);
-    secondaryHistorySlot.publicApi.creating.set(pCreating);
   });
 }
 
@@ -65,11 +84,8 @@ export function swapExternalHistory(): void {
 export function promoteSecondaryExternalHistory(): void {
   batch(() => {
     const sEntry = untracked(secondaryHistorySlot.entry);
-    const sCreating = untracked(secondaryHistorySlot.publicApi.creating);
     primaryHistorySlot.entry.set(sEntry);
-    primaryHistorySlot.publicApi.creating.set(sCreating);
     secondaryHistorySlot.entry.set(null);
-    secondaryHistorySlot.publicApi.creating.set(null);
   });
 }
 
