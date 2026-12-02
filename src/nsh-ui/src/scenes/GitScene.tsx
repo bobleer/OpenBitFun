@@ -174,6 +174,13 @@ export interface GitSceneProps {
 
 const GIT_SIDEBAR_MIN = 200;
 const GIT_SIDEBAR_MAX = 520;
+const HISTORY_SPLIT_DEFAULT_RATIO = 0.55;
+const HISTORY_SPLIT_MIN_RATIO = 0.22;
+const HISTORY_SPLIT_MAX_RATIO = 0.78;
+const HISTORY_LIST_MIN_WIDTH = 220;
+const HISTORY_DETAIL_MIN_WIDTH = 260;
+/** Layout gutter occupied by the split handle (9px hit target overlapped by 4px on each side leaves a flush 1px seam). */
+const HISTORY_SPLIT_HANDLE_WIDTH = 1;
 const LANE_STEP = 14;
 const LANE_PAD = 11;
 /** Lanes past this share the last column, so a very wide graph cannot crowd out the messages. */
@@ -182,7 +189,19 @@ const MAX_DRAWN_LANES_COMPACT = 6;
 const HISTORY_ROW_HEIGHT = 38;
 
 const gitSidebarWidth = signal(260);
+const gitHistorySplitRatio = signal(HISTORY_SPLIT_DEFAULT_RATIO);
 const gitDiffLayout = signal<"unified" | "split">("unified");
+
+function clampHistorySplitRatio(ratio: number, containerWidth: number): number {
+  if (!Number.isFinite(ratio)) return HISTORY_SPLIT_DEFAULT_RATIO;
+  const usable = containerWidth - HISTORY_SPLIT_HANDLE_WIDTH;
+  if (usable > HISTORY_LIST_MIN_WIDTH + HISTORY_DETAIL_MIN_WIDTH) {
+    const minRatio = HISTORY_LIST_MIN_WIDTH / usable;
+    const maxRatio = (usable - HISTORY_DETAIL_MIN_WIDTH) / usable;
+    return Math.max(minRatio, Math.min(maxRatio, ratio));
+  }
+  return Math.max(HISTORY_SPLIT_MIN_RATIO, Math.min(HISTORY_SPLIT_MAX_RATIO, ratio));
+}
 
 const gitTabs = computed<ReadonlyArray<SegmentedTabOption<GitTab>>>(() => [
   { value: "working", label: tr("git.tabWorkingCopy"), badge: totalWorkingChanges() },
@@ -2034,9 +2053,19 @@ function HistoryRow(props: {
   railWidth: number;
   maxLanes: number;
   compact?: boolean;
+  /** Laid-out width of the commit list pane (0 before first layout). */
+  paneWidth?: number;
 }) {
   const selected = () => selectedCommit()?.hash === props.commit.hash;
   const subject = () => props.commit.message.split("\n")[0] || tr("git.noCommitMessage");
+  const availableWidth = () => {
+    const w = props.paneWidth ?? 0;
+    return w > 0 ? Math.max(0, w - props.railWidth) : 0;
+  };
+  const hideAuthor = () => Boolean(props.compact) || (availableWidth() > 0 && availableWidth() < 400);
+  const hideDate = () => !props.compact && availableWidth() > 0 && availableWidth() < 300;
+  const hideRefs = () => availableWidth() > 0 && availableWidth() < 260;
+  const narrowRow = () => Boolean(props.compact) || (availableWidth() > 0 && availableWidth() < 360);
   return (
     <View
       role="button"
@@ -2047,8 +2076,9 @@ function HistoryRow(props: {
       style={{
         flexDirection: "row",
         alignItems: "stretch",
+        overflow: "hidden",
         minHeight: compactLayout() ? WORKBENCH_TOUCH_MIN : HISTORY_ROW_HEIGHT,
-        paddingRight: props.compact ? space.md : space.lg,
+        paddingRight: narrowRow() ? space.md : space.lg,
         backgroundColor: selected() ? palette().accentSoft : "transparent",
         cursor: "pointer",
         userSelect: "none",
@@ -2078,7 +2108,7 @@ function HistoryRow(props: {
         <Text
           style={{
             flexShrink: 1,
-            minWidth: props.compact ? 84 : 120,
+            minWidth: hideDate() ? 0 : narrowRow() ? 84 : 120,
             ...textStyle("label", {
               color: palette().text,
             }),
@@ -2089,13 +2119,15 @@ function HistoryRow(props: {
         >
           {subject()}
         </Text>
-        <QuietStatusText
-          shrink
-          maxWidth={props.compact ? 84 : 168}
-          parts={(gitGraphByHash()[props.commit.hash]?.refs ?? []).map(refItem => refItem.name)}
-        />
+        <If when={!hideRefs()}>
+          <QuietStatusText
+            shrink
+            maxWidth={hideDate() ? 64 : narrowRow() ? 84 : 168}
+            parts={(gitGraphByHash()[props.commit.hash]?.refs ?? []).map(refItem => refItem.name)}
+          />
+        </If>
         <View style={{ flex: 1, minWidth: 0 }} />
-        <If when={!props.compact}>
+        <If when={!hideAuthor()}>
           <Text
             style={{
               maxWidth: 140,
@@ -2108,17 +2140,19 @@ function HistoryRow(props: {
             {props.commit.author}
           </Text>
         </If>
-        <Text
-          style={{
-            minWidth: props.compact ? 0 : 72,
-            ...textStyle("caption", { color: palette().textMuted, tabular: true }),
-            textAlign: "right",
-            numberOfLines: 1,
-            flexShrink: 0,
-          }}
-        >
-          {commitRelativeDate(props.commit.date)}
-        </Text>
+        <If when={!hideDate()}>
+          <Text
+            style={{
+              minWidth: narrowRow() ? 0 : 72,
+              ...textStyle("caption", { color: palette().textMuted, tabular: true }),
+              textAlign: "right",
+              numberOfLines: 1,
+              flexShrink: 0,
+            }}
+          >
+            {commitRelativeDate(props.commit.date)}
+          </Text>
+        </If>
         <Text
           style={{
             width: 58,
@@ -2135,20 +2169,24 @@ function HistoryRow(props: {
 }
 
 /** The selected commit: message, identity, actions, its files and the diff of one. */
-function CommitDetailsPane(props: { compact?: boolean; stacked?: boolean }) {
+function CommitDetailsPane(props: { compact?: boolean; stacked?: boolean; flexGrow?: number }) {
   const resetMenuOpen = signal(false);
   const resetMenuAnchor = signal<ViewRef | null>(null);
   return (
     <If when={selectedCommit()}>
       {commit => (
         <View
+          testID="git-history-details-pane"
           accessibilityLabel="git-commit-details"
           style={{
-            flex: 1,
+            flexGrow: props.flexGrow ?? 1,
+            flexShrink: 1,
+            flexBasis: 0,
             minWidth: 0,
             minHeight: 0,
+            overflow: "hidden",
             flexDirection: "column",
-            borderLeftWidth: props.compact ? 0 : 1,
+            borderLeftWidth: 0,
             borderTopWidth: props.compact && !props.stacked ? 1 : 0,
             borderColor: palette().borderSubtle,
             backgroundColor: palette().canvas,
@@ -2362,7 +2400,7 @@ function CommitDetailsPane(props: { compact?: boolean; stacked?: boolean }) {
                 </Each>
               </View>
             </Scroll>
-            <View style={{ flex: 1, minHeight: 0, minWidth: 0, borderTopWidth: 1, borderColor: palette().borderSubtle }}>
+            <View style={{ flex: 1, minHeight: 0, minWidth: 0, overflow: "hidden", borderTopWidth: 1, borderColor: palette().borderSubtle }}>
               <If
                 when={!commitFileDiffLoading() && commitFileDiff().trim()}
                 else={
@@ -2388,7 +2426,7 @@ function CommitDetailsPane(props: { compact?: boolean; stacked?: boolean }) {
                   fontSize={textSize(12)}
                   lineHeight={textLineHeight(12, 1.55)}
                   styles={createDiffViewStyles()}
-                  style={{ flex: 1, minWidth: 0, minHeight: 0 }}
+                  style={{ flex: 1, minWidth: 0, minHeight: 0, overflow: "hidden" }}
                 />
               </If>
             </View>
@@ -2400,7 +2438,22 @@ function CommitDetailsPane(props: { compact?: boolean; stacked?: boolean }) {
 }
 
 function HistoryView(props: { compact?: boolean; stacked?: boolean }) {
-  const maxLanes = () => (props.compact || compactLayout() ? MAX_DRAWN_LANES_COMPACT : MAX_DRAWN_LANES);
+  const containerWidth = signal(0);
+  let dragRatio: number | null = null;
+  const sideBySide = () => !props.compact && !props.stacked && Boolean(selectedCommit());
+  const effectiveRatio = computed(() =>
+    clampHistorySplitRatio(gitHistorySplitRatio(), containerWidth()),
+  );
+  const listPaneWidth = computed(() => {
+    const total = containerWidth();
+    if (total <= 0) return 0;
+    if (!sideBySide()) return total;
+    return Math.round((total - HISTORY_SPLIT_HANDLE_WIDTH) * effectiveRatio());
+  });
+  const maxLanes = () =>
+    props.compact || compactLayout() || (listPaneWidth() > 0 && listPaneWidth() < 400)
+      ? MAX_DRAWN_LANES_COMPACT
+      : MAX_DRAWN_LANES;
   const graphRailWidth = computed(() => {
     const laneCount = Math.max(1, Math.min(maxLanes(), (gitGraphMaxLane() || 0) + 1));
     return LANE_PAD * 2 + Math.max(0, laneCount - 1) * LANE_STEP;
@@ -2408,10 +2461,17 @@ function HistoryView(props: { compact?: boolean; stacked?: boolean }) {
 
   return (
     <View
+      onLayout={event => {
+        const next = Math.round(event.bounds.size.width);
+        if (next > 0 && next !== untracked(() => containerWidth())) {
+          containerWidth.set(next);
+        }
+      }}
       style={{
         flex: 1,
         minHeight: 0,
         minWidth: 0,
+        overflow: "hidden",
         flexDirection: props.compact ? "column" : "row",
         backgroundColor: palette().canvas,
       }}
@@ -2419,10 +2479,14 @@ function HistoryView(props: { compact?: boolean; stacked?: boolean }) {
       {/* Stacked: a selected commit is pushed over the list (back clears the selection). */}
       <If when={!props.stacked || !selectedCommit()}>
       <View
+        testID="git-history-list-pane"
         style={{
-          flex: selectedCommit() && !props.compact ? 1.25 : 1,
+          flexGrow: sideBySide() ? effectiveRatio() : 1,
+          flexShrink: 1,
+          flexBasis: 0,
           minHeight: 0,
           minWidth: 0,
+          overflow: "hidden",
           flexDirection: "column",
         }}
       >
@@ -2514,6 +2578,7 @@ function HistoryView(props: { compact?: boolean; stacked?: boolean }) {
                 railWidth={graphRailWidth()}
                 maxLanes={maxLanes()}
                 compact={props.compact}
+                paneWidth={listPaneWidth()}
               />
             )}
           </Each>
@@ -2532,7 +2597,31 @@ function HistoryView(props: { compact?: boolean; stacked?: boolean }) {
         </Scroll>
       </View>
       </If>
-      <CommitDetailsPane compact={props.compact} stacked={props.stacked} />
+      <If when={sideBySide()}>
+        <SplitHandle
+          accessibilityLabel="git-history-split-handle"
+          style={{ marginHorizontal: -4, zIndex: 2 }}
+          onDragStateChange={dragging => {
+            dragRatio = dragging ? effectiveRatio() : null;
+          }}
+          onReset={() => gitHistorySplitRatio.set(HISTORY_SPLIT_DEFAULT_RATIO)}
+          onDelta={dx => {
+            const total = containerWidth();
+            const usable = Math.max(
+              HISTORY_LIST_MIN_WIDTH + HISTORY_DETAIL_MIN_WIDTH,
+              total - HISTORY_SPLIT_HANDLE_WIDTH,
+            );
+            const next = clampHistorySplitRatio((dragRatio ?? effectiveRatio()) + dx / usable, total);
+            dragRatio = next;
+            gitHistorySplitRatio.set(next);
+          }}
+        />
+      </If>
+      <CommitDetailsPane
+        compact={props.compact}
+        stacked={props.stacked}
+        flexGrow={sideBySide() ? 1 - effectiveRatio() : 1}
+      />
     </View>
   );
 }
