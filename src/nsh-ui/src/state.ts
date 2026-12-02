@@ -2192,39 +2192,35 @@ export async function sendTurn(
   const origin = activeSessionKey();
   const device = activeSessionDevice();
   const route = fleetActive() && device ? { target: device } : undefined;
+  const target = primaryComposerDraft.capture();
   let sessionRow = sessionSummaryOnDevice(sessionId, device);
-  // Fleet navigator rows intentionally carry only display facts. A local
-  // imported row therefore needs one owner metadata read to recover the
-  // follow/native-branch distinction before submission.
-  if (sessionId && sessionRow?.importedSource && !sessionRow.customMetadata
-    && (!fleetActive() || device === entryDeviceId())) {
+  const localOwner = !fleetActive() || device === entryDeviceId();
+  // Older transcripts omit externalHistory. On those hosts a fleet row may
+  // also omit the follow/branch distinction, so read the owner's metadata.
+  if (sessionId && localOwner && !primaryExternalHistory.history()
+    && sessionRow?.importedSource && !sessionRow.customMetadata) {
     const ownerWorkspaceId = sessionRow.workspaceId || activeWorkspaceId();
     if (ownerWorkspaceId) {
-      try {
-        const metadata = await loadPersistedSessionMetadata(sessionId, ownerWorkspaceId);
-        if (metadata?.customMetadata) {
-          const merged = normalizeSessionSummary({ ...sessionRow, ...metadata, sessionId });
-          sessions.update(current => current.map(row =>
-            row.sessionId === sessionId && (row.deviceId ?? deviceContext()) === device
-              ? merged : row));
-          sessionRow = merged;
-        }
-      } catch {
-        // Let the owner return its normal validation error if metadata is unavailable.
+      // If metadata is unavailable, the owner still validates the submission.
+      const metadata = await loadPersistedSessionMetadata(sessionId, ownerWorkspaceId).catch(() => null);
+      if (!target.isVisible()) return null;
+      if (metadata?.customMetadata) {
+        const merged = normalizeSessionSummary({ ...sessionRow, ...metadata, sessionId });
+        sessions.update(current => current.map(row =>
+          row.sessionId === sessionId && (row.deviceId ?? deviceContext()) === device
+            ? merged : row));
+        sessionRow = merged;
       }
     }
   }
-  // External history is a read-only view. On the local owner, match the Web UI
-  // behavior: fork the viewed last turn before the first message and continue
-  // on the native branch. Remote/peer views remain read-only and are rejected
-  // by the owning host with its explicit validation error.
-  if (sessionId && followsExternalSource(sessionRow)
-    && (!fleetActive() || device === entryDeviceId())) {
+  const history = primaryExternalHistory.history();
+  // A projected source continues from its viewed turn in one idempotent
+  // submit. Only a local source without that projection needs an explicit fork.
+  if (sessionId && localOwner && !history && followsExternalSource(sessionRow)) {
     const branchId = await forkExternalSourceForSend(sessionId, device);
     if (!branchId) return null;
     return sendTurn(text, sendDuringTurn, options);
   }
-  const target = primaryComposerDraft.capture();
   const draft = target.read();
   const usesExplicitAttachments = options?.attachments !== undefined;
   const usesExplicitFiles = options?.files !== undefined;
@@ -2279,7 +2275,6 @@ export async function sendTurn(
     sendNotice.set(tr("chat.externalSlash.freshContext"));
     return null;
   }
-  const history = primaryExternalHistory.history();
   const source = history?.kind === "source" ? history : null;
   if (source && (!source.viewedTurnId || external)) {
     turnError.set(tr("sessions.externalHistoryOpenBeforeSend"));
