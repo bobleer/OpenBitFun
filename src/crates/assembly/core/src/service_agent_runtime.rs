@@ -441,6 +441,11 @@ impl AgentDialogTurnPort for ConfiguredPluginDialogTurnPort {
         self.inner.supports_native_tool_batch_recovery()
     }
 
+    /// Whether this execution owner can correct final output without tool execution.
+    fn supports_output_corrections(&self) -> bool {
+        self.inner.supports_output_corrections()
+    }
+
     async fn native_tool_recovery(
         &self,
         session_id: &str,
@@ -1956,6 +1961,11 @@ impl AgentDialogTurnPort for RejectBusyAgentDialogTurnPort {
 
     fn supports_native_tool_batch_recovery(&self) -> bool {
         self.0.supports_native_tool_batch_recovery()
+    }
+
+    /// Whether this execution owner can correct final output without tool execution.
+    fn supports_output_corrections(&self) -> bool {
+        self.0.supports_output_corrections()
     }
 
     async fn native_tool_recovery(

@@ -24,7 +24,7 @@ mod tool_batch;
 #[cfg(feature = "in-process")]
 mod turn_handle;
 #[cfg(feature = "in-process")]
-pub use agent::{Agent, AgentBuilder, Session, TurnOutcome, TurnResult};
+pub use agent::{Agent, AgentBuilder, Session, TurnOutcome, TurnResult, TypedTurnOptions};
 #[cfg(feature = "in-process")]
 pub use embedding::{ModelProvider, ModelStream, StructuredOutputProvider, Tool, ToolContext};
 #[cfg(feature = "in-process")]

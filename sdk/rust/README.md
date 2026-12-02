@@ -101,8 +101,7 @@ if let TurnOutcome::Completed(report) = result.outcome {
 Use `start_typed_turn::<ReviewReport>(prompt, cancel)` to stream text, reasoning,
 tool and approval events while the turn runs. Answer pending approvals as for
 `start_turn`. Its `TurnHandle<ReviewReport>::wait()` yields the authoritative
-result even if the receiver lags. Each model round receives the output schema
-and available tools. Validation uses the final answer from a complete round.
+result even if the receiver lags. Each model round receives the output schema. Ordinary rounds retain their available tools. Validation uses the final answer from a complete round.
 The next ordinary turn requests plain text.
 
 Before admission the SDK compiles the schema with external retrieval disabled.
@@ -115,12 +114,18 @@ require closed objects and required properties. The SDK propagates endpoint
 errors.
 
 The SDK checks JSON syntax, JSON Schema constraints, and Serde decoding before
-persisting a successful turn. A malformed or truncated answer settles as a
-failed turn and retains reported usage. Match `error.downcast_ref::<StructuredOutputError>()`
+persisting a successful turn. By default an invalid answer settles as a failed turn and retains reported usage. Match `error.downcast_ref::<StructuredOutputError>()`
 inside `TurnOutcome::Failed(error)` for schema compilation, unsupported
 transport, recovery mismatch, interrupted stream, JSON, schema validation or
 deserialization errors. A failed persistence operation can still yield
-`OutcomeUnknown`. Output validation never resubmits a model request.
+`OutcomeUnknown`. To allow correction, pass `TypedTurnOptions { max_output_retries: 1 }` as the
+third argument to `run_typed_with_options::<T>` or
+`start_typed_turn_with_options::<T>`. The default is zero. Each correction
+receives the preceding answer, validation error, and existing history in the
+same turn. It advertises zero tools and rejects unsolicited calls before
+dispatch. Reported usage accumulates across attempts. An interrupted stream,
+cancellation or storage error ends the turn. Typed tool recovery restores the
+original budget from the batch journal (older journals default to zero).
 
 ## Build the independent consumer
 
@@ -211,3 +216,5 @@ The crash fixtures reopen interrupted embedded sessions in a separate process, c
 The parity test runs the same scripted model against independent Rust consumer and product Host processes. It cancels a pending approval, then exercises a separate turn where the ticket write succeeds and the tool result cannot be saved. It checks the SDK outcome, persisted turn, model requests, and external ticket count before and after reopening.
 
 The same parity test drops an SSE connection after the caller observes a text prefix. Both SDKs continue from that prefix and preserve it in the reopened transcript. Within one model round, a repeated tool-call ID yields one execution. Two distinct IDs with identical arguments yield two executions. The test checks provider-reported usage across both model requests.
+
+Structured-output parity cases send the same JSON Schema and model responses to both SDKs. They check durable outcomes, usage, bounded correction, cancellation and truncation, and verify that a correction cannot repeat a tool side effect.

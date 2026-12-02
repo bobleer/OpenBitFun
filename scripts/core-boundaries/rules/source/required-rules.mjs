@@ -5171,8 +5171,12 @@ export const requiredContentRules = [
         regex: /#\[cfg\(feature = "native-hook-settings"\)\]\r?\npub mod native_hooks;/,
         message: 'native-hook-settings must gate the portable hook facade',
       },
+      {
+        regex: /#\[cfg\(feature = "structured-output"\)\]\r?\npub mod structured_output;/,
+        message: 'structured-output must gate the offline output schema validator',
+      },
       ...agentRuntimeRootPublicModules
-        .filter((moduleName) => moduleName !== 'native_hooks')
+        .filter((moduleName) => !['native_hooks', 'structured_output'].includes(moduleName))
         .map((moduleName) => ({
           regex: new RegExp(
             ['account_routing', 'channel_routing'].includes(moduleName)

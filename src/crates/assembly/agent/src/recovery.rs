@@ -21,6 +21,8 @@ pub struct RoundRecord {
     version: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     output_schema: Option<Value>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(crate) max_output_retries: u32,
     #[serde(default)]
     pub usage: Option<TurnTokenUsage>,
     pub session_id: String,
@@ -29,6 +31,10 @@ pub struct RoundRecord {
     pub calls: Vec<ToolCall>,
     results: Vec<Message>,
     dispatching: Option<String>,
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 impl RoundRecord {
@@ -42,6 +48,7 @@ impl RoundRecord {
         Self {
             version: 1,
             output_schema: None,
+            max_output_retries: 0,
             usage,
             session_id: session.into(),
             turn_id: turn.into(),
@@ -53,8 +60,13 @@ impl RoundRecord {
     }
 
     #[cfg(feature = "in-process")]
-    pub(crate) fn with_output_schema(mut self, schema: Option<&Value>) -> Self {
+    pub(crate) fn with_output_schema(
+        mut self,
+        schema: Option<&Value>,
+        max_output_retries: u32,
+    ) -> Self {
         if let Some(schema) = schema {
+            self.max_output_retries = max_output_retries;
             self.version = 2;
             self.output_schema = Some(schema.clone());
         }

@@ -1724,6 +1724,13 @@ impl AgentRuntime {
             .is_some_and(|port| port.supports_native_tool_batch_recovery())
     }
 
+    /// Whether this execution owner can correct final output without tool execution.
+    pub fn supports_output_corrections(&self) -> bool {
+        self.dialog_turn
+            .as_ref()
+            .is_some_and(|port| port.supports_output_corrections())
+    }
+
     pub async fn native_tool_recovery(
         &self,
         session_id: &str,

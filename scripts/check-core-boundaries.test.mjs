@@ -325,6 +325,7 @@ test('Agent Runtime leaf capabilities have one managed feature and source contra
     'definition-contracts',
     'native-hook-runtime',
     'native-hook-settings',
+    'structured-output',
   ]);
   assert.equal(rule.consumers.size, 12);
   assert.ok(rule.consumers.has('openbitfun-agent'));

@@ -3269,6 +3269,11 @@ impl AgentDialogTurnPort for DialogScheduler {
         true
     }
 
+    /// Whether this execution owner can correct final output without tool execution.
+    fn supports_output_corrections(&self) -> bool {
+        true
+    }
+
     async fn native_tool_recovery(
         &self,
         session_id: &str,

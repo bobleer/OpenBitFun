@@ -20,7 +20,7 @@ The slice validates the intended public object model:
 - a terminal `Result` reports aggregate token usage when the provider supplied
   usage for that Turn;
 - a Turn may request JSON output with `outputSchema`; its terminal `Result`
-  keeps the raw text and exposes the parsed value as `structuredOutput`;
+  exposes the validated value as `structuredOutput` on success;
 - the same stream reports safe Tool lifecycle facts and permission requests;
   `Query.respondPermission()` supports allow once, allow always, or reject;
 - protocol and process failures use `SdkError`, including outcome certainty.
@@ -145,9 +145,22 @@ const result = await (
 console.log(result.structuredOutput);
 ```
 
-The Host requires an object schema and maps it to the selected OpenAI Chat,
-OpenAI Responses, Anthropic, or Gemini protocol. It parses the final response
-as JSON; invalid JSON produces a failed Result while preserving `outputText`.
+The Host compiles the supplied object schema before starting a Query and maps
+it to the selected OpenAI Chat, OpenAI Responses, Anthropic, or Gemini
+protocol. Internal references are supported and external file or network
+retrieval is disabled. The product
+runtime validates the final answer before persisting success. The Host also
+checks the authoritative settled text before returning `structuredOutput`.
+Earlier protocol-v6 Hosts may only parse JSON. Check
+`await client.getStructuredOutputCapabilities()` for `schemaValidation` and
+`outputCorrections` when connecting to independently upgraded Hosts.
+
+On `query` and `startTurn`, set `maxOutputRetries: 1` alongside `outputSchema`
+to allow one correction. The default is zero. A correction stays in the same
+Turn, uses the preceding answer and tool results, and cannot execute tools.
+The terminal result includes usage reported across attempts. Exhaustion yields
+a failed result and cancellation stops correction. The SDK checks Host support
+before submitting a request with a positive correction budget.
 
 `local_image` accepts local PNG, JPEG, GIF, and WebP paths. Image bytes and
 remote URLs are intentionally outside this local Host protocol.
