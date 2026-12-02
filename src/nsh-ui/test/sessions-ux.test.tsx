@@ -752,7 +752,7 @@ test("a turn footer forks from that turn and opens the fork", async () => {
   );
 });
 
-test("the first message in a followed external session forks before sending", async () => {
+test("a followed external session keeps the draft until the owner reports the viewed turn", async () => {
   const backend = createBackend({
     sessions: [{
       sessionId: "session-external",
@@ -781,17 +781,9 @@ test("the first message in a followed external session forks before sending", as
   await app.waitFor("The repository is ready.");
   await app.type("composer", "Continue from the imported history.");
   await app.press("Send");
-  await app.waitUntil(() => backend.calls.some(call =>
-    call.action === "submit_user_message"
-    && (call.request as { sessionId?: string })?.sessionId === "session-fork"));
-  expect(backend.calls.some(call =>
-    call.action === "submit_user_message"
-    && (call.request as { sessionId?: string })?.sessionId === "session-external")).toBe(false);
-  expect(backend.calls.find(call => call.action === "fork_session")?.request).toMatchObject({
-    source_session_id: "session-external",
-    source_turn_id: "external-turn-1",
-    workspace_id: "workspace-1",
-  });
+  await app.waitFor("Open the source history before continuing.");
+  expect(composerValue(app)).toBe("Continue from the imported history.");
+  expect(backend.calls.some(call => call.action === "submit_user_message" || call.action === "fork_session")).toBe(false);
 });
 
 test("a browser composer honors the runtime's saved permission selector setting", async () => {

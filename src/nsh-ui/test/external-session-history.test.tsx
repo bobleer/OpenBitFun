@@ -81,15 +81,25 @@ test("a followed history refreshes on open and submits once against the viewed t
     call.request.session_id === sourceRow.sessionId && call.request.refresh_external_history === true)).toBe(true);
   expect(app.shows("edit-rerun-codex-source-v1-turn-0")).toBe(false);
   await app.type("composer", "Continue debugging");
+  await app.paste("composer", { uris: ["file:///tmp/continuation.png", "file:///tmp/continuation.txt"] });
+  await app.waitFor("attachment-preview-attachment-drop-1");
+  await app.waitFor("file-attachment-continuation.txt");
   await app.press("label:Send");
   await app.waitFor("Branched from Codex");
   const writes = requests.filter(call => call.action === "submit_user_message");
   expect(writes.length).toBe(1);
+  expect(requests.some(call => call.action === "fork_session")).toBe(false);
   expect(writes[0]?.request).toMatchObject({
     sessionId: sourceRow.sessionId, workspaceId: "workspace-1",
-    continueFromTurnId: "codex-source-v1-turn-0", text: "Continue debugging",
+    continueFromTurnId: "codex-source-v1-turn-0", attachments: [{ image_name: "continuation.png" }],
   });
-  expect((composerValue(app) ?? "").includes("Continue debugging")).toBe(false);
+  expect(String(writes[0]?.request.text)).toContain("Continue debugging");
+  expect(String(writes[0]?.request.text)).toContain("continuation.txt");
+  await app.press("external-history-open-source");
+  await app.waitFor("external-history-fork");
+  expect(composerValue(app)).toBe("");
+  expect(app.shows("file-attachment-continuation.txt")).toBe(false);
+  expect(app.shows("attachment-preview-attachment-drop-1")).toBe(false);
 });
 
 test("a branch retains the draft if its first message fails", async () => {
@@ -98,9 +108,12 @@ test("a branch retains the draft if its first message fails", async () => {
   await openSession(app, sourceRow.sessionName);
   await app.waitFor("Codex history · Sending creates a new branch");
   await app.type("composer", "Keep this draft");
+  await app.paste("composer", { uris: ["file:///tmp/keep-this-draft.txt"] });
+  await app.waitFor("file-attachment-keep-this-draft.txt");
   await app.press("label:Send");
   await app.waitFor("Branched from Codex");
   await app.waitUntil(() => (composerValue(app) ?? "").includes("Keep this draft"));
+  await app.waitFor("file-attachment-keep-this-draft.txt");
   await app.waitFor("Model unavailable");
 });
 
@@ -150,6 +163,37 @@ test("a recovered draft retries the continuation with the same submission ID", a
   const writes = requests.filter(call => call.action === "submit_user_message");
   expect(writes.length).toBe(2);
   expect(writes[0]?.request.turnId).toBe(writes[1]?.request.turnId);
+});
+
+test("a lost continuation reply can be retried after its source moves to the other pane", async () => {
+  const { backend, requests } = fixture({ withBranch: true, dropFirstReply: true });
+  const invoke = backend.handlers["openbitfun.invoke"];
+  let releaseFirstReply: (() => void) | undefined;
+  backend.handlers["openbitfun.invoke"] = payload => {
+    const reply = invoke(payload);
+    if ((payload as { action?: string }).action !== "submit_user_message" || releaseFirstReply) return reply;
+    return new Promise(resolve => { releaseFirstReply = () => resolve(reply); });
+  };
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, sourceRow.sessionName);
+  await app.waitFor("external-history-fork");
+  await app.type("composer", "Retry after switching panes");
+  await app.press("id:session-split-toggle");
+  await openSession(app, branchRow.sessionName);
+  await app.waitFor("secondary-session-pane >> external-history-open-source");
+
+  const firstSend = app.press("label:Send");
+  await app.waitUntil(() => releaseFirstReply !== undefined);
+  await app.hover("id:split-divider-proximity-left");
+  await app.press("split-divider-swap");
+  await app.waitFor("secondary-session-pane >> external-history-fork");
+  releaseFirstReply!();
+  await firstSend;
+  await app.waitUntil(() => composerValue(app, "secondary-composer") === "Retry after switching panes");
+  await app.press("secondary-send-turn");
+  const writes = requests.filter(call => call.action === "submit_user_message");
+  expect(writes.length).toBe(2);
+  expect(writes[1]?.request.turnId).toBe(writes[0]?.request.turnId);
 });
 
 test("a split continuation reads and sends on its owner device", async () => {
