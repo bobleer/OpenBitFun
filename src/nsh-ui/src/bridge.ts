@@ -111,6 +111,12 @@ export function backendConnection(): BackendConnection {
 const readyFleet = signal<FleetHelloAnswer | null>(null);
 /** The entry device id other code learned (the navigator's own row, the entry candidate). */
 const entryDeviceHint = signal<string | null>(null);
+/**
+ * Reconciled entry device id when the native host adopted a new account device id
+ * after `ready()` resolved. Keyed to the hello's original id so failover to a new
+ * entry invalidates it immediately.
+ */
+const adoptedEntryOverride = signal<{ forHelloId: string; deviceId: string } | null>(null);
 
 /** The fleet answer of the installed connection, or `null` (an older backend). */
 export const fleetHello = computed<FleetHelloAnswer | null>(() => {
@@ -121,12 +127,35 @@ export const fleetHello = computed<FleetHelloAnswer | null>(() => {
 /** True while the installed connection is a fleet entry. */
 export const fleetActive = computed<boolean>(() => fleetHello() !== null);
 
-/** The entry's own device id: its hello's, else what the fleet index or the entry walker said. */
-export const entryDeviceId = computed<string | null>(() => fleetHello()?.deviceId ?? entryDeviceHint());
+/** The entry's own device id: its hello's (reconciled if adopted on native), else what the fleet index or entry walker said. */
+export const entryDeviceId = computed<string | null>(() => {
+  const helloId = fleetHello()?.deviceId ?? null;
+  if (helloId) {
+    const override = adoptedEntryOverride();
+    if (override && override.forHelloId === helloId) return override.deviceId;
+    return helloId;
+  }
+  return entryDeviceHint();
+});
 
 /** Records the entry's device id when the handshake did not name it (fleet store, entry walker). */
 export function noteFleetEntryDevice(deviceId: string | null): void {
   if (entryDeviceHint() !== deviceId) entryDeviceHint.set(deviceId);
+}
+
+/**
+ * Reconciles the native host's entry device id when the backend adopted a new
+ * device id after `ready()` (for example restoring an account session on startup).
+ */
+export function noteAdoptedEntryDevice(deviceId: string | null): void {
+  const helloId = fleetHello()?.deviceId ?? null;
+  if (!helloId || !deviceId || deviceId === helloId) {
+    if (adoptedEntryOverride() !== null) adoptedEntryOverride.set(null);
+    return;
+  }
+  const current = adoptedEntryOverride();
+  if (current?.forHelloId === helloId && current.deviceId === deviceId) return;
+  adoptedEntryOverride.set({ forHelloId: helloId, deviceId });
 }
 
 let readDeviceContext: () => string | null = () => null;
@@ -219,6 +248,7 @@ export function installBackendConnection(connection: BackendConnection): void {
   for (const event of eventListeners.keys()) previous.unwatch?.(event);
   activeConnection.set(connection);
   entryDeviceHint.set(null);
+  adoptedEntryOverride.set(null);
   watchReadyFleet(connection);
   clearTextChunks();
   if (channelOpen) {

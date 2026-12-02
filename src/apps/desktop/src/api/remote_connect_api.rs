@@ -726,6 +726,7 @@ pub fn init_on_startup() {
                             log::warn!("Failed to adopt migrating account device id: {error}");
                             return;
                         }
+                        crate::fleet::on_local_device_id_changed();
                     }
                     if let Err(error) = ensure_service().await {
                         log::warn!("Remote connect startup init failed: {error}");
@@ -759,6 +760,8 @@ pub fn init_on_startup() {
                 if let Some(device_id) = loaded.device_id.as_deref() {
                     if let Err(e) = DeviceIdentity::adopt_account_device_id(device_id) {
                         log::warn!("Failed to adopt restored session device_id: {e}");
+                    } else {
+                        crate::fleet::on_local_device_id_changed();
                     }
                 }
                 let session = AccountSession::new(loaded.token, user_id.clone(), loaded.master_key);
