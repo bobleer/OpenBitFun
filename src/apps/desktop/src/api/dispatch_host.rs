@@ -182,8 +182,7 @@ const PENDING_PROMPTS_POLL: Duration = Duration::from_secs(15);
 const IDLE_PROMPTS_RECHECK: Duration = Duration::from_secs(300);
 
 static PROMPTS_WAKE: std::sync::OnceLock<tokio::sync::Notify> = std::sync::OnceLock::new();
-static CACHED_CLI_PATH: std::sync::OnceLock<std::sync::Mutex<Option<PathBuf>>> =
-    std::sync::OnceLock::new();
+static CACHED_CLI_PATH: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
 
 pub(crate) fn wake_prompts_poller() {
     if let Some(notify) = PROMPTS_WAKE.get() {
@@ -358,23 +357,24 @@ fn job_dir_is_live(job_dir: &Path) -> bool {
 }
 
 async fn discover_cli_cached() -> Option<PathBuf> {
-    let cache = CACHED_CLI_PATH.get_or_init(|| std::sync::Mutex::new(None));
-    let cached = cache.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    if let Some(path) = cached {
-        let still_exists = tokio::fs::try_exists(&path).await.unwrap_or(false);
-        if still_exists {
-            return Some(path);
-        }
-        *cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    }
-    let discovered = tokio::task::spawn_blocking(discover_cli)
-        .await
-        .ok()
-        .flatten();
-    if let Some(ref path) = discovered {
-        *cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.clone());
-    }
-    discovered
+    tokio::task::spawn_blocking(|| {
+        let desktop = std::env::current_exe().ok()?;
+        let cached = CACHED_CLI_PATH
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let found = discover_cli(
+            &desktop,
+            cached,
+            dirs::home_dir().as_deref(),
+            std::env::var_os("PATH").as_deref(),
+        );
+        *CACHED_CLI_PATH.lock().unwrap_or_else(|e| e.into_inner()) = found.clone();
+        found
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 /// One read of the CLI dispatch store's pending permissions and questions.
@@ -509,33 +509,48 @@ fn parse_pending_prompts(
         .collect())
 }
 
-fn discover_cli() -> Option<PathBuf> {
+fn discover_cli(
+    desktop: &Path,
+    cached: Option<PathBuf>,
+    home: Option<&Path>,
+    path: Option<&std::ffi::OsStr>,
+) -> Option<PathBuf> {
     let executable_name = if cfg!(windows) {
         "openbitfun.exe"
     } else {
         "openbitfun"
     };
-    let mut candidates = Vec::new();
-    if let Some(home) = dirs::home_dir() {
-        candidates.push(home.join(".local").join("bin").join(executable_name));
-    }
-    if let Ok(current) = std::env::current_exe() {
-        if let Some(parent) = current.parent() {
-            candidates.push(parent.join(executable_name));
-        }
-    }
-    if let Some(path) = std::env::var_os("PATH") {
-        candidates
-            .extend(std::env::split_paths(&path).map(|directory| directory.join(executable_name)));
-    }
-    candidates.into_iter().find_map(resolve_cli_candidate)
+    let user_cli = home.map(|home| home.join(".local").join("bin").join(executable_name));
+    let sibling_cli = desktop.parent().map(|parent| parent.join(executable_name));
+    let path_candidates = path
+        .into_iter()
+        .flat_map(std::env::split_paths)
+        .map(|directory| directory.join(executable_name));
+    cached
+        .into_iter()
+        .chain(user_cli)
+        .chain(sibling_cli)
+        .chain(path_candidates)
+        .find_map(|candidate| resolve_cli_candidate(candidate, desktop))
 }
 
-fn resolve_cli_candidate(candidate: PathBuf) -> Option<PathBuf> {
+fn resolve_cli_candidate(candidate: PathBuf, desktop: &Path) -> Option<PathBuf> {
     let canonical = candidate.canonicalize().ok()?;
-    std::fs::symlink_metadata(&canonical)
-        .is_ok_and(|metadata| !metadata.file_type().is_symlink() && metadata.is_file())
-        .then_some(canonical)
+    let metadata = std::fs::symlink_metadata(&canonical).ok()?;
+    if !metadata.is_file() {
+        return None;
+    }
+    // On a case-insensitive volume the sibling `openbitfun` can be the GUI
+    // `OpenBitFun` itself. File identity also catches hard links and aliases on PATH.
+    #[cfg(unix)]
+    let is_desktop = {
+        use std::os::unix::fs::MetadataExt;
+        let running = std::fs::metadata(desktop).ok()?;
+        (metadata.dev(), metadata.ino()) == (running.dev(), running.ino())
+    };
+    #[cfg(windows)]
+    let is_desktop = same_file::is_same_file(&canonical, desktop).ok()?;
+    (!is_desktop).then_some(canonical)
 }
 
 fn bounded_text(value: &str) -> String {
@@ -646,21 +661,58 @@ mod tests {
         assert!(parse_pending_prompts(&serde_json::json!({"error": "x"})).is_err());
     }
 
+    #[test]
+    fn cli_discovery_skips_the_desktop_and_falls_through_to_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let bundle = temp.path().join("OpenBitFun.app/Contents/MacOS");
+        let bin = temp.path().join("bin");
+        std::fs::create_dir_all(&bundle).unwrap();
+        std::fs::create_dir(&bin).unwrap();
+        let suffix = std::env::consts::EXE_SUFFIX;
+        let desktop = bundle.join(format!("OpenBitFun{suffix}"));
+        let cli_name = format!("openbitfun{suffix}");
+        std::fs::write(&desktop, b"GUI").unwrap();
+        let sibling = bundle.join(&cli_name);
+        if !sibling.exists() {
+            // Exercise the same file identity on case-sensitive CI volumes.
+            std::fs::hard_link(&desktop, &sibling).unwrap();
+        }
+        let path = Some(bin.as_os_str());
+        assert_eq!(discover_cli(&desktop, None, None, path), None);
+
+        let cli = bin.join(&cli_name);
+        std::fs::write(&cli, b"CLI").unwrap();
+        let found = discover_cli(&desktop, None, None, path);
+        assert_eq!(found, Some(cli.canonicalize().unwrap()));
+
+        // An installer can replace a previously cached file while the app is running.
+        std::fs::remove_file(&cli).unwrap();
+        std::fs::hard_link(&desktop, &cli).unwrap();
+        assert_eq!(discover_cli(&desktop, found, None, path), None);
+    }
+
     #[cfg(unix)]
     #[test]
-    fn cli_discovery_accepts_a_symlink_to_a_regular_binary() {
+    fn cli_discovery_follows_user_symlinks_only_to_a_separate_binary() {
         use std::os::unix::fs::symlink;
 
         let temp = tempfile::tempdir().expect("tempdir");
+        let desktop = temp.path().join("desktop");
+        std::fs::write(&desktop, b"GUI").unwrap();
         let binary = temp.path().join("openbitfun-real");
         std::fs::write(&binary, b"binary").expect("binary");
-        let link = temp.path().join("openbitfun");
+        let bin = temp.path().join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let link = bin.join("openbitfun");
         symlink(&binary, &link).expect("symlink");
 
         assert_eq!(
-            resolve_cli_candidate(link),
+            discover_cli(&desktop, None, Some(temp.path()), None),
             Some(binary.canonicalize().expect("canonical binary"))
         );
+        std::fs::remove_file(&link).unwrap();
+        symlink(&desktop, link).unwrap();
+        assert_eq!(discover_cli(&desktop, None, Some(temp.path()), None), None);
     }
 
     #[test]

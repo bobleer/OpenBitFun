@@ -6144,6 +6144,7 @@ dependencies = [
  "regex",
  "reqwest",
  "resvg",
+ "same-file",
  "semver",
  "serde",
  "serde_json",

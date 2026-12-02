@@ -170,6 +170,7 @@ tower-http = "0.6.11"
 # File system
 glob = "0.3"
 ignore = "0.4"
+same-file = "1.0.6"
 mime_guess = "2.0"
 notify = "8.2"
 dirs = "6.0"
