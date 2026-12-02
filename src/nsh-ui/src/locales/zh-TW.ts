@@ -31,6 +31,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "common.forward": "前進",
   "common.refresh": "重新整理",
   "common.reload": "重新載入",
+  "common.sceneLoadFailed": "這個頁面載入失敗。",
   "common.retry": "重試",
   "common.reset": "重設",
   "common.escapeAgainToDiscard": "再按一次 Esc 放棄已輸入的內容",

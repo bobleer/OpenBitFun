@@ -5,7 +5,7 @@ import { formatCount, formatDuration, formatPlural } from "../format";
 import { localizeHostError, tr, type MessageKey } from "../i18n";
 import { reviewQueueFor, type ReviewQueueSample } from "../reviewQueueStore";
 import type { ReviewTarget } from "../reviewStore";
-import { openDeviceSettings } from "../scenes/SettingsScene";
+import { openDeviceSettings } from "../settingsNav";
 import { sessionKey } from "../state";
 import { space, textStyle } from "../theme";
 import { pushToast } from "./overlays";

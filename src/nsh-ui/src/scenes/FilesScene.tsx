@@ -216,7 +216,7 @@ import {
   splitDragging,
   TooltipBubble,
 } from "../ui/primitives";
-import { RemoteWorkspaceStatusBanner } from "../ui/SshWorkspaceModals";
+import { RemoteWorkspaceStatusBanner } from "../ui/RemoteWorkspaceStatusBanner";
 import {
   createSceneWidth,
   StackBackButton,

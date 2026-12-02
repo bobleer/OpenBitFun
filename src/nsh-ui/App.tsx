@@ -63,7 +63,7 @@ import { subscribeAgentEvents } from "./src/agentEvents";
 import { installBackendResync } from "./src/backendResync";
 import { installControlPresenter, presentControlTarget, resolveControlDestination,
   type ControlDestination, type ControlPresenterActions } from "./src/controlPresenter";
-import { capabilitySearchItems } from "./src/capabilitySearch";
+import { capabilitySearchItems, ensureCapabilityCatalogLoaded } from "./src/capabilitySearch";
 import { installServedBackend } from "./src/servedBackend";
 import { controllerPort } from "./src/controller/controllerPort";
 import { SessionActionDialogs } from "./src/ui/sessionActions";
@@ -235,10 +235,15 @@ import {
 } from "./src/globalSearchStore";
 import {
   activeRemoteWorkspace,
+  authPromptOpen,
   loadSavedConnections,
+  newWorkspaceModalOpen,
   openNewWorkspaceModal,
+  portForwardModalOpen,
   quickConnectSavedConnection,
+  remoteFileBrowserOpen,
   savedConnections,
+  sshConnectionModalOpen,
 } from "./src/sshRemoteStore";
 import { Icon, type IconName } from "./src/ui/icons";
 import { GlobalSearchPanel } from "./src/ui/GlobalSearchPanel";
@@ -279,7 +284,7 @@ import {
   openAccountAuthModal,
 } from "./src/ui/AccountAuthModal";
 import { RemoteDisclaimerModal } from "./src/ui/RemoteDisclaimerModal";
-import { SshWorkspaceModals } from "./src/ui/SshWorkspaceModals";
+import { createLazyScene } from "./src/ui/lazyScene";
 import { AboutDialog, openAboutDialog } from "./src/ui/AboutDialog";
 import {
   clearNotifications,
@@ -288,7 +293,6 @@ import {
   startNotifications,
   unreadNotificationCount,
 } from "./src/notificationStore";
-import { OpenBitFunScene } from "./src/scenes/OpenBitFunScene";
 import { SessionsScene, SideQuestionCloseDialog } from "./src/scenes/SessionsScene";
 import { MiniAppAuxPane } from "./src/ui/miniAppFrame";
 import { expandAuxSpaceToPage, openSpace } from "./src/spaceViewStore";
@@ -296,7 +300,7 @@ import { COMPACT_CHAT_WIDTH, CompactChatWebOverlay } from "./src/compactChatWind
 import { closeCompactChat, compactChatNativeAvailable, compactChatOpen, openCompactChat } from "./src/miniAppChatBridge";
 import { SessionListScene } from "./src/scenes/SessionListScene";
 import { DeviceActionDialogs } from "./src/deviceActions";
-import { LibraryScene, LibraryScopeChip } from "./src/scenes/LibraryScene";
+import { LibraryScopeChip } from "./src/scenes/LibraryChrome";
 import { ConversationHistory, BitMatrixGlyph } from "./src/ui/jobs";
 import {
   activeConversationId,
@@ -309,18 +313,30 @@ import {
 import { startAttentionStore } from "./src/attentionStore";
 import { fleetUnavailable } from "./src/fleetStore";
 import { PhoneTabBar, type PhoneTab } from "./src/ui/fleet";
-import { FilesScene } from "./src/scenes/FilesScene";
-import { GitScene } from "./src/scenes/GitScene";
-import { TerminalScene } from "./src/scenes/TerminalScene";
 import { WhiteboardRenderer } from "./src/ui/WhiteboardRenderer";
 import { BrowserPageLayer, BrowserScene } from "./src/scenes/BrowserScene";
-import {
-  canOpenSettingsSearchTarget,
-  findSettingsHits,
-  requestSettingsPage,
-  SettingsScene,
-} from "./src/scenes/SettingsScene";
 import type { SettingsPageId } from "./src/settingsStore";
+import { ensureSettingsModule, openSettingsPage as openSettingsPageLazy, settingsModule } from "./src/settingsNav";
+
+const LazyOpenBitFunScene = createLazyScene(() => import("./src/scenes/OpenBitFunScene").then(m => m.OpenBitFunScene)).Component;
+const LazyLibraryScene = createLazyScene(() => import("./src/scenes/LibraryScene").then(m => m.LibraryScene)).Component;
+const LazyFilesScene = createLazyScene<{ compact?: boolean }>(() => import("./src/scenes/FilesScene").then(m => m.FilesScene)).Component;
+const LazyGitScene = createLazyScene<{ compact?: boolean }>(() => import("./src/scenes/GitScene").then(m => m.GitScene)).Component;
+const LazyTerminalScene = createLazyScene<{ compact?: boolean }>(() => import("./src/scenes/TerminalScene").then(m => m.TerminalScene)).Component;
+const LazySettingsScene = createLazyScene(() => ensureSettingsModule().then(m => {
+  if (!m) throw new Error("SettingsScene chunk unavailable");
+  return m.SettingsScene;
+})).Component;
+const LazySshWorkspaceModals = createLazyScene(() => import("./src/ui/SshWorkspaceModals").then(m => m.SshWorkspaceModals)).Component;
+
+const sshModalsEverOpened = signal(false);
+const anySshModalOpen = computed(() =>
+  newWorkspaceModalOpen() ||
+  sshConnectionModalOpen() ||
+  authPromptOpen() ||
+  remoteFileBrowserOpen() ||
+  portForwardModalOpen(),
+);
 // wave23-E: Super Agent gated off; the sidebar is the account's device → workspace → session tree.
 import { superAgentUi } from "./src/productGates";
 import { DeviceSidebarTree } from "./src/ui/deviceSidebar";
@@ -693,19 +709,19 @@ function sceneGroupKey(): string {
 function sceneElementForGroup(group: string) {
   switch (group) {
     case "openbitfun":
-      return <OpenBitFunScene />;
+      return <LazyOpenBitFunScene />;
     case "all-sessions":
       return <SessionListScene />;
     case "library":
-      return <LibraryScene />;
+      return <LazyLibraryScene />;
     case "files":
-      return <FilesScene />;
+      return <LazyFilesScene />;
     case "git":
-      return <GitScene />;
+      return <LazyGitScene />;
     case "terminal":
-      return <TerminalScene />;
+      return <LazyTerminalScene />;
     case "settings":
-      return <SettingsScene />;
+      return <LazySettingsScene />;
     case "browser":
       return <BrowserScene />;
     default:
@@ -749,15 +765,15 @@ function auxElementForTab(tab: string) {
   switch (tab) {
     case "whiteboard": return <SessionWhiteboard />;
     case "git":
-      return <GitScene compact />;
+      return <LazyGitScene compact />;
     case "terminal":
-      return <TerminalScene compact />;
+      return <LazyTerminalScene compact />;
     case "browser":
       return <BrowserScene compact />;
     case "space":
       return <MiniAppAuxPane />;
     default:
-      return <FilesScene compact />;
+      return <LazyFilesScene compact />;
   }
 }
 
@@ -2103,7 +2119,12 @@ function ErrorBanner() {
 }
 
 function settingsSearchItems(query: string): SearchItem[] {
-  return findSettingsHits(query, 8).map(hit => ({
+  const mod = settingsModule();
+  if (!mod) {
+    void ensureSettingsModule();
+    return [];
+  }
+  return mod.findSettingsHits(query, 8).map(hit => ({
     id: "setting:" + (hit.anchor ? hit.key : hit.pageId),
     kind: "setting", label: hit.label, detail: hit.anchor ? hit.context : hit.detail,
     target: hit.pageId, settingsAnchor: hit.anchor,
@@ -2111,7 +2132,7 @@ function settingsSearchItems(query: string): SearchItem[] {
 }
 
 const shellControlActions: ControlPresenterActions = {
-  openSettingsPage: requestSettingsPage,
+  openSettingsPage: openSettingsPageLazy,
   openFolder: () => void pickAndOpenWorkspaceFolder(),
   newWorkspace: () => void openNewWorkspaceModal({ step: "project" }),
   newSession: () => runShellShortcut("chat.newSession"),
@@ -2126,7 +2147,9 @@ function canPickSearchWorkspace(): boolean {
 function resolveSearchCapability(destination: ControlDestination) {
   const target = resolveControlDestination(destination, true);
   if (target?.kind === "settings") {
-    if (!canOpenSettingsSearchTarget(target.page, target.anchor)) return null;
+    const mod = settingsModule();
+    if (mod && !mod.canOpenSettingsSearchTarget(target.page, target.anchor)) return null;
+    if (!mod) void ensureSettingsModule();
   }
   if (target?.kind === "action" && target.action === "project.open" && !canPickSearchWorkspace()) return null;
   return target;
@@ -2169,7 +2192,7 @@ function runShellSearchItem(item: SearchItem): void {
   if (item.kind === "setting") {
     closeGlobalSearch();
     navigateScene("settings");
-    requestSettingsPage(item.target as SettingsPageId, item.settingsAnchor);
+    openSettingsPageLazy(item.target as SettingsPageId, item.settingsAnchor);
     return;
   }
   void runSearchItem(item);
@@ -3153,7 +3176,7 @@ function StudioApp() {
     },
     openPetSettings: () => {
       navigateScene("settings");
-      requestSettingsPage("pet", undefined, true);
+      openSettingsPageLazy("pet", undefined, true);
     },
   });
   cleanup(() => stopShellIntegration());
@@ -3163,6 +3186,17 @@ function StudioApp() {
   cleanup(() => stopControlPresenter());
 
   bindShellShortcuts();
+
+  // Preload search catalogs on Global Search open and mount SSH modals lazily on first open.
+  effect(() => {
+    if (searchOpen()) {
+      ensureCapabilityCatalogLoaded();
+      void ensureSettingsModule();
+    }
+  });
+  effect(() => {
+    if (anySshModalOpen() && !sshModalsEverOpened()) sshModalsEverOpened.set(true);
+  });
 
   // Set first: routing to the session list reads it (a phone page, else the sidebar).
   effect(() => compactLayout.set(compactShell()));
@@ -3440,7 +3474,9 @@ function StudioApp() {
         <GlobalSearchPanel commands={localizedCommandItems} settings={settingsSearchItems} capabilities={searchCapabilities}
           activate={runShellSearchItem} icon={searchItemIcon} shortcut={shortcutLabelFor("search.global")} />
       </If>
-      <SshWorkspaceModals />
+      <If when={sshModalsEverOpened()}>
+        <LazySshWorkspaceModals />
+      </If>
       <AccountAuthModal />
       <RemoteDisclaimerModal />
       <SessionActionDialogs />

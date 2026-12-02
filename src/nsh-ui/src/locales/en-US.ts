@@ -32,6 +32,7 @@ export const enUSMessages = {
   "common.forward": "Forward",
   "common.refresh": "Refresh",
   "common.reload": "Reload",
+  "common.sceneLoadFailed": "Couldn’t load this view.",
   "common.retry": "Retry",
   "common.reset": "Reset",
   "common.escapeAgainToDiscard": "Press Esc again to discard what you entered",

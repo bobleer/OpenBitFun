@@ -31,6 +31,7 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "common.forward": "前进",
   "common.refresh": "刷新",
   "common.reload": "重新加载",
+  "common.sceneLoadFailed": "这个页面加载失败。",
   "common.retry": "重试",
   "common.reset": "重置",
   "common.escapeAgainToDiscard": "再按一次 Esc 放弃已输入的内容",
