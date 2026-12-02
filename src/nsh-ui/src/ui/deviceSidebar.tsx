@@ -33,6 +33,7 @@ import {
   secondarySessionId,
   splitPaneOpen,
   workspacesLoaded,
+  workspaceNavigatorOutdated,
 } from "../state";
 import {
   SESSION_PAGE,
@@ -1110,6 +1111,11 @@ export function DeviceSidebarTree(props: { onNavigate?: () => void }): JSX.Eleme
             </View>
           }
         />
+        <If when={!fleetActive() && workspaceNavigatorOutdated()}>
+          <Text style={{ ...textStyle("caption", { color: palette().chromeTextMuted }), paddingHorizontal: space.sm }}>
+            {tr("viewModels.workspaceNavigatorOutdated")}
+          </Text>
+        </If>
         <If when={nodes()[0]}>{node => <WorkspaceList node={node()} indent={0} single={true} onNavigate={props.onNavigate} />}</If>
       </If>
     </View>

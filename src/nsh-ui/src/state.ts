@@ -1059,7 +1059,7 @@ export async function loadWorkspaces(options?: { autoOpenRecent?: boolean }): Pr
         workspaceNavigatorOutdated.set(true);
         workspaces.set([]);
         recentWorkspaces.set([]);
-        throw new Error(tr("viewModels.workspaceNavigatorOutdated"));
+        return;
       }
       workspaceNavigatorOutdated.set(false);
       const opened = Array.isArray(view?.opened) ? view.opened : [];
