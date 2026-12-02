@@ -621,6 +621,7 @@ function MiniAppWindowView(props: {
                 }}
                 accessibilityLabel={`miniapp-window-webview-${props.request.appId}`}
                 html={boot().html}
+                baseUrl={boot().baseUrl}
                 incognito
                 injectedJavaScriptBeforeContentLoaded={SPACE_FRAME_SHIM}
                 onDownload={session.appId === "builtin-mind-map" ? event => session.sendEvent("whiteboard:download", { state: event.state, filename: event.filename }) : undefined}
