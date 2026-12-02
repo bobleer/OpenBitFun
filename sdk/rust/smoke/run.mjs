@@ -66,7 +66,9 @@ const server = createServer(async (req, res) => {
     for await (const chunk of req) wire += chunk;
     const [delta, finish] = modelReply(JSON.parse(wire));
     res.writeHead(200, { "Content-Type": "text/event-stream" });
-    for (const [part, reason] of [[delta, null], [{}, finish]]) {
+    const chunks = [];
+    if (mode === "custom-allow" && requests === 1) chunks.push([{ reasoning_content: "fixture reasoning" }, null]);
+    for (const [part, reason] of [...chunks, [delta, null], [{}, finish]]) {
       const chunk = {
         id: "reply", object: "chat.completion.chunk", model: "local-fixture",
         choices: [{ index: 0, delta: part, finish_reason: reason }],
@@ -170,6 +172,8 @@ try {
   }
   await runConsumer({ model, workspace, data: join(root, "injected-data"), mode: "injected" });
   console.log("export consumer (injected model and settlement failures): PASS");
+  await runConsumer({ model, workspace, data: join(root, "handle-data"), mode: "handle" });
+  console.log("export consumer (turn handle isolation, cancellation, argument snapshots and lag): PASS");
   const ticketLog = join(workspace, "ticket-log");
   await writeFile(ticketLog, "");
   let firstTurn;
@@ -186,6 +190,13 @@ try {
     assert.equal(reply.answer, mode === "custom-cancel" ? "" : `verified ${mode}`);
     assert.equal(requests, resume || mode === "custom-cancel" ? 1 : 2);
     assert.equal(reply.usage.total_tokens, requests * 11);
+    if (mode === "custom-allow") {
+      assert.ok(reply.trace.includes("thinking-end"));
+      assert.deepEqual(reply.trace.filter(x => x !== "thinking-end"),
+        ["thinking", "detected", "arguments", "asked", "resolved", "started", "progress", "completed", "text"]);
+    }
+    if (mode === "custom-reject") assert.deepEqual(reply.trace,
+      ["detected", "arguments", "asked", "resolved", "rejected", "text"]);
     if (mode === "custom-allow") { previous = reply.session; firstTurn = reply.turn; }
     if (resume) { assert.equal(reply.session, previous); assert.notEqual(reply.turn, firstTurn); }
     console.log(`export consumer (${mode}): PASS`);
@@ -224,6 +235,8 @@ try {
     assert.equal(requests, 1);
     assert.equal(reply.asked, ["awaiting", "approved", "prefix"].includes(cut) ? 1 : 0);
     assert.equal(reply.answer, "verified custom-recover");
+    assert.equal(reply.trace.filter(e => e === "started").length, reply.asked);
+    assert.equal(reply.trace.filter(e => e === "recorded").length, ["saved", "after-effect", "prefix"].includes(cut) ? 1 : 0);
     const expected = `${callId} ${ticket}\n` + (batch ? `second-ticket ${ticket}\n` : "");
     assert.equal(await readFile(ticketLog, "utf8"), expected);
     await checkProductHandoff(data, model, restore, false);

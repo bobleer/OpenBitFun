@@ -3,7 +3,8 @@ use crate::{
     recovery::{BatchJournal, InterruptedCall, RoundRecord, ToolRecovery},
     storage::Records,
     tool_batch::{read_definition, ToolBatch},
-    ModelProvider, Tool, TurnTokenUsage,
+    turn_handle::{TurnOutput, TurnPublisher},
+    ModelProvider, Tool, TurnHandle, TurnTokenUsage,
 };
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use openbitfun_agent_runtime::{
@@ -61,7 +62,6 @@ struct AgentInner {
     model: Box<dyn ModelProvider>,
     instructions: Option<String>,
     tools: BTreeMap<String, Tool>,
-    stream: StreamProcessor,
     events: Arc<EventQueue>,
     reader: openbitfun_services_core::workspace_reader::WorkspaceReader,
     permissions: Arc<PermissionRequestManager>,
@@ -122,7 +122,6 @@ impl AgentBuilder {
             model: self.model,
             tools: self.tools,
             instructions: self.instructions,
-            stream: StreamProcessor::new(events.clone()),
             events,
             reader,
             permissions: permissions::request_manager(data_root.join("permissions")),
@@ -130,6 +129,17 @@ impl AgentBuilder {
             residents: Arc::new(SessionResidency::new(tokio::sync::Semaphore::MAX_PERMITS)),
         })))
     }
+}
+
+pub(crate) fn validate_reply(reply: &PermissionReply) -> Result<()> {
+    ensure!(
+        matches!(
+            reply,
+            PermissionReply::Once | PermissionReply::Reject { .. }
+        ),
+        "local tools support one-time approval or rejection"
+    );
+    Ok(())
 }
 
 impl Agent {
@@ -142,13 +152,7 @@ impl Agent {
     }
 
     pub async fn reply(&self, request_id: &str, reply: PermissionReply) -> Result<()> {
-        ensure!(
-            matches!(
-                reply,
-                PermissionReply::Once | PermissionReply::Reject { .. }
-            ),
-            "local tools support one-time approval or rejection"
-        );
+        validate_reply(&reply)?;
         self.0
             .permissions
             .reply(request_id, reply, PermissionReplySource::User)
@@ -256,7 +260,9 @@ impl Session {
     /// Continue the original turn. Unstarted calls return through one-time approval;
     /// an ambiguous invocation stays blocked until its result has been reconciled.
     pub async fn recover_tool_turn(&self, turn_id: &str, cancel: CancellationToken) -> TurnResult {
-        self.drive(turn_id.to_owned(), None, cancel).await
+        self.spawn_turn(turn_id.to_owned(), None, cancel, false)
+            .wait()
+            .await
     }
 
     /// Dropping this future cancels the turn. The task retains the session's
@@ -279,21 +285,54 @@ impl Session {
         prompt: impl Into<String>,
         cancel: CancellationToken,
     ) -> TurnResult {
-        self.drive(Uuid::new_v4().to_string(), Some(prompt.into()), cancel)
-            .await
+        self.spawn_turn(
+            Uuid::new_v4().to_string(),
+            Some(prompt.into()),
+            cancel,
+            false,
+        )
+        .wait()
+        .await
     }
 
-    async fn drive(
+    /// Start observing before the first model request or approval. Admission may still be pending.
+    pub async fn start_turn(
+        &self,
+        prompt: impl Into<String>,
+        cancel: CancellationToken,
+    ) -> TurnHandle {
+        self.spawn_turn(
+            Uuid::new_v4().to_string(),
+            Some(prompt.into()),
+            cancel,
+            true,
+        )
+    }
+
+    /// Observe recovery of an existing turn, with a fresh stream and permission scope.
+    pub async fn start_tool_recovery(
+        &self,
+        turn_id: &str,
+        cancel: CancellationToken,
+    ) -> TurnHandle {
+        self.spawn_turn(turn_id.to_owned(), None, cancel, true)
+    }
+
+    fn spawn_turn(
         &self,
         turn_id: String,
         prompt: Option<String>,
         cancel: CancellationToken,
-    ) -> TurnResult {
+        observe: bool,
+    ) -> TurnHandle {
         let providers = self.agent.0.clone();
         let records = self.records.clone();
         let id = self.id.clone();
         let token = cancel.child_token();
-        let _on_drop = token.clone().drop_guard();
+        let handle_token = token.clone();
+        let (observer, receiver) = observe.then(TurnPublisher::channel).unzip();
+        let publisher = observer.as_ref().map(Arc::downgrade).unwrap_or_default();
+        let output = TurnOutput::new(providers.events.clone(), observer);
         let worker_id = turn_id.clone();
         let task = tokio::spawn(async move {
             let turn_id = worker_id;
@@ -347,6 +386,16 @@ impl Session {
                 usage = record.usage.clone();
                 let status = record.status();
                 if let Some(call) = status.reconciliation_required {
+                    if let Some(observer) = &output.observer {
+                        observer.finish(
+                            crate::ToolInvocation {
+                                round_id: call.round_id.clone(),
+                                tool_call_id: call.tool_call_id.clone(),
+                                tool_name: call.tool_name.clone(),
+                            },
+                            crate::ToolOutcome::OutcomeUnknown,
+                        );
+                    }
                     return Ok((
                         TurnOutcome::OutcomeUnknown(anyhow!(
                             "tool {} ({}) requires reconciliation",
@@ -379,7 +428,7 @@ impl Session {
                 ),
             );
             let result = providers
-                .execute_turn(&mut records, &turn, &token, &mut usage, pending)
+                .execute_turn(&mut records, &turn, &token, &mut usage, pending, &output)
                 .await;
             let mut outcome = match result {
                 Ok(text) => {
@@ -415,16 +464,14 @@ impl Session {
             admission.disarm();
             Ok((outcome, usage))
         });
-        let (outcome, usage) = match task.await {
-            Ok(Ok(settled)) => settled,
-            Ok(Err(error)) => (TurnOutcome::Failed(error), None),
-            Err(error) => (TurnOutcome::OutcomeUnknown(error.into()), None),
-        };
-        TurnResult {
+        TurnHandle {
+            id: turn_id,
             session_id: self.id.clone(),
-            turn_id,
-            usage,
-            outcome,
+            task,
+            cancel: handle_token,
+            receiver,
+            publisher,
+            permissions: self.agent.0.permissions.clone(),
         }
     }
 }
@@ -437,13 +484,14 @@ impl AgentInner {
         token: &CancellationToken,
         usage: &mut Option<TurnTokenUsage>,
         pending: Option<RoundRecord>,
+        output: &TurnOutput,
     ) -> Result<String> {
         if let Some(record) = pending {
             let saved = record.checkpointed_results(&records.messages)?;
             let calls = record.calls.clone();
             let round_id = record.round_id.clone();
             let journal = BatchJournal::new(records.journal_path(), record);
-            let batch = self.tool_batch(&calls, &journal, turn, &round_id, token);
+            let batch = self.tool_batch(&calls, &journal, turn, &round_id, token, output);
             let result = batch.execute().await;
             if journal.unsettled().await {
                 records.write_failed = true;
@@ -463,7 +511,7 @@ impl AgentInner {
             },
             |_round_index| {
                 let (boundary, text) = self
-                    .execute_round(records, turn, token, &mut lifecycle, usage)
+                    .execute_round(records, turn, token, &mut lifecycle, usage, output)
                     .await?;
                 final_text = text;
                 boundary
@@ -491,6 +539,7 @@ impl AgentInner {
         turn: &'a DialogTurnData,
         round: &'a str,
         token: &'a CancellationToken,
+        output: &'a TurnOutput,
     ) -> ToolBatch<'a> {
         ToolBatch {
             journal,
@@ -505,6 +554,7 @@ impl AgentInner {
             round,
             permissions: &self.permissions,
             cancel: token,
+            observer: output.observer.as_ref(),
         }
     }
 
@@ -515,6 +565,7 @@ impl AgentInner {
         token: &CancellationToken,
         lifecycle: &mut TurnExecution,
         usage: &mut Option<TurnTokenUsage>,
+        turn_output: &TurnOutput,
     ) -> Result<(TurnBoundary, String)> {
         let mut round = ModelRoundLifecycle::new();
         let mut attempts = ModelAttempts::new(1);
@@ -536,7 +587,7 @@ impl AgentInner {
             .collect();
         let stream = run_model_attempt(token, self.model.stream(input, definitions), |response| {
             let response = response.0;
-            self.stream.process_stream(
+            turn_output.stream.process_stream(
                 response.stream,
                 StreamProcessor::derive_watchdog_timeout(self.model.stream_idle_timeout()),
                 response.raw_sse_rx,
@@ -619,7 +670,7 @@ impl AgentInner {
                 usage.clone(),
             ),
         );
-        let batch = self.tool_batch(&calls, &journal, turn, &round.round_id, token);
+        let batch = self.tool_batch(&calls, &journal, turn, &round.round_id, token, turn_output);
         let phase = run_round_tools(
             !calls.is_empty(),
             token,
