@@ -114,6 +114,9 @@ export interface ControllerDevice {
   route: string | null;
 }
 
+/** Maximum foreground backoff between account-device handshake attempts. */
+export const ACTIVE_RETRY_CAP_MS = 5_000;
+
 /** How `connect` opens the connection. */
 export interface ControllerConnectOptions {
   /**
@@ -121,6 +124,8 @@ export interface ControllerConnectOptions {
    * advances it). A port that cannot pass it connects plainly.
    */
   fleet?: FleetHello;
+  /** Cancels a pending handshake when another fleet entry wins. */
+  signal?: AbortSignal;
 }
 
 /** A live backend connection to one device. */

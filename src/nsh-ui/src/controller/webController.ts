@@ -24,6 +24,7 @@ import { readAccountIdentity } from "../accountIdentity";
 import { createWebSocketConnection } from "../webSocketConnection";
 import { callController, controllerSocketFactory } from "./controllerSocket";
 import {
+  ACTIVE_RETRY_CAP_MS,
   ControllerError,
   readGitHubChallenge,
   readGitHubPoll,
@@ -284,6 +285,7 @@ export function createWebController(options: WebControllerOptions): ControllerPo
   /** One-shot devices payload preloaded by `GET /session?include=devices` for the first `listDevices()`. */
   let prefetchedDevices: Record<string, unknown> | null = null;
   let devicesInFlight: Promise<Record<string, unknown>> | null = null;
+  let devicesLookup: AbortController | null = null;
   /** Device X25519 public keys supplied inline by `/devices` (avoids a separate `/devices/:id/key` RTT). */
   const deviceKeys = new Map<string, string>();
   /** The running page's manifest version and bundle owner, captured from handoff or `placeUi`. */
@@ -316,13 +318,23 @@ export function createWebController(options: WebControllerOptions): ControllerPo
       return Promise.resolve(recentDevices.answer);
     }
     if (!devicesInFlight) {
-      devicesInFlight = request("/devices")
+      // Ranking refreshes share this request. Release it on a stalled network
+      // so the next pass can discover devices that came online meanwhile.
+      const lookup = new AbortController();
+      devicesLookup = lookup;
+      const timer = setTimeout(() => lookup.abort(), connectTimeoutMs);
+      devicesInFlight = request("/devices", { signal: lookup.signal })
         .then(answer => {
+          if (lookup.signal.aborted) throw new ControllerError("network", "The device list request was cancelled");
           ingestDevicesPayload(answer);
           return answer;
         })
         .finally(() => {
-          devicesInFlight = null;
+          clearTimeout(timer);
+          if (devicesLookup === lookup) {
+            devicesLookup = null;
+            devicesInFlight = null;
+          }
         });
     }
     return devicesInFlight;
@@ -335,7 +347,7 @@ export function createWebController(options: WebControllerOptions): ControllerPo
     cloudNode = deviceId && path.startsWith("/") ? { deviceId, path } : null;
   }
 
-  async function request(path: string, init: { method?: string; body?: unknown } = {}): Promise<Record<string, unknown>> {
+  async function request(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<Record<string, unknown>> {
     const fetcher = options.fetch ?? (globalThis as { fetch?: Fetcher }).fetch;
     if (typeof fetcher !== "function") throw new ControllerError("network", "This page cannot make requests");
     let response: FetchResponse;
@@ -344,6 +356,7 @@ export function createWebController(options: WebControllerOptions): ControllerPo
         method: init.method ?? "GET",
         credentials: "same-origin",
         cache: "no-store",
+        ...(init.signal ? { signal: init.signal } : {}),
         headers: init.body === undefined ? { Accept: "application/json" } : { "Content-Type": "application/json", Accept: "application/json" },
         body: init.body === undefined ? undefined : JSON.stringify(init.body),
       });
@@ -418,6 +431,9 @@ export function createWebController(options: WebControllerOptions): ControllerPo
       return accountOf(answer.account);
     },
     async signOut() {
+      devicesLookup?.abort();
+      devicesLookup = null;
+      devicesInFlight = null;
       cloudNode = null;
       recentDevices = null;
       prefetchedDevices = null;
@@ -440,55 +456,58 @@ export function createWebController(options: WebControllerOptions): ControllerPo
         : [];
     },
     async connect(deviceId, connectOptions) {
-      let devicePublicKey = deviceKeys.get(deviceId) ?? null;
-      if (!devicePublicKey) {
-        const key = await request(`/devices/${encodeURIComponent(deviceId)}/key`);
-        devicePublicKey = asString(key.publicKey);
-        if (devicePublicKey) deviceKeys.set(deviceId, devicePublicKey);
-      }
-      if (!devicePublicKey) throw new ControllerError("unreachable", "This device has no key in your account");
-      let settled = false;
-      let refuse: (error: ControllerError) => void = () => undefined;
-      const refused = new Promise<never>((_, reject) => {
-        refuse = reject;
-      });
+      const signal = connectOptions?.signal;
+      const lookup = new AbortController();
+      let refuse!: (reason: ControllerError) => void;
+      const refused = new Promise<never>((_, reject) => { refuse = reject; });
       refused.catch(() => undefined);
-      const connection = createWebSocketConnection({
-        // The account's cloud node is reached at its own path (`cloudNode.path`,
-        // `/agent/obp`), not through the device pipe under `/obp/<id>`.
-        url:
-          cloudNode && cloudNode.deviceId === deviceId
+      const cancel = (message: string) => {
+        refuse(new ControllerError("unreachable", message));
+        lookup.abort();
+      };
+      const onAbort = () => cancel("The connection attempt was cancelled");
+      let connection: ReturnType<typeof createWebSocketConnection> | undefined;
+      let settled = false;
+      const timer = setTimeout(() => cancel("The device did not answer in time"), connectTimeoutMs);
+      try {
+        if (signal?.aborted) throw new ControllerError("unreachable", "The connection attempt was cancelled");
+        signal?.addEventListener("abort", onAbort, { once: true });
+        let devicePublicKey = deviceKeys.get(deviceId) ?? null;
+        if (!devicePublicKey) {
+          const key = await Promise.race([
+            request(`/devices/${encodeURIComponent(deviceId)}/key`, { signal: lookup.signal }), refused,
+          ]);
+          devicePublicKey = asString(key.publicKey);
+          if (devicePublicKey) deviceKeys.set(deviceId, devicePublicKey);
+        }
+        if (!devicePublicKey) throw new ControllerError("unreachable", "This device has no key in your account");
+        const opened = createWebSocketConnection({
+          url: cloudNode?.deviceId === deviceId
             ? resolveControllerUrl(cloudNode.path, true)
             : `${gateway}/${encodeURIComponent(deviceId)}`,
-        client: "openbitfun-web-controller",
-        // The fleet entry walker shares its vector cursor across entries.
-        ...(connectOptions?.fleet ? { fleet: { cursor: connectOptions.fleet.cursor } } : {}),
-        createSocket: controllerSocketFactory({
-          deviceId,
-          devicePublicKey,
-          onRefused: (code, reason) => {
-            if (!settled) refuse(refusalError(code, reason));
-          },
-        }),
-      });
-      let timer: ReturnType<typeof setTimeout> | null = null;
-      const timedOut = new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new ControllerError("unreachable", "The device did not answer in time")),
-          connectTimeoutMs,
-        );
-      });
-      try {
-        await Promise.race([connection.ready(), refused, timedOut]);
+          client: "openbitfun-web-controller",
+          maxBackoffMs: ACTIVE_RETRY_CAP_MS,
+          terminalClose: (code, reason) => code === 4401 || code === 4426 ? refusalError(code, reason) : null,
+          ...(connectOptions?.fleet ? { fleet: { cursor: connectOptions.fleet.cursor } } : {}),
+          createSocket: controllerSocketFactory({
+            deviceId,
+            devicePublicKey,
+            onRefused: (code, reason) => {
+              if (!settled) refuse(refusalError(code, reason));
+            },
+          }),
+        });
+        connection = opened;
+        await Promise.race([opened.ready(), refused]);
+        return { ...opened, deviceId, close: () => opened.close() };
       } catch (error) {
-        connection.close();
+        connection?.close();
         throw error instanceof ControllerError ? error : new ControllerError("unavailable", String(error));
       } finally {
         settled = true;
-        if (timer !== null) clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        clearTimeout(timer);
       }
-      const controllerConnection: ControllerConnection = { ...connection, deviceId, close: () => connection.close() };
-      return controllerConnection;
     },
     async launchState() {
       try {

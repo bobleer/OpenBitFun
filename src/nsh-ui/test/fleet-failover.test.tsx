@@ -10,9 +10,10 @@ import type { BackendEvent, ConnectionState } from "../src/backendConnection";
 import { fleetActive, installBackendConnection, entryDeviceId } from "../src/bridge";
 import { installBackendResync } from "../src/backendResync";
 import { createJsonWireConnection } from "../src/jsonWireConnection";
-import type { ControllerConnection } from "../src/controller/controllerPort";
+import { ControllerError, type ControllerConnection } from "../src/controller/controllerPort";
 import { createFleetEntryConnection, ENTRY_CHANGED_REASON, withFleetFailover } from "../src/controller/fleetEntry";
 import type { ControllerPort } from "../src/controller/controllerPort";
+import { createWebController } from "../src/controller/webController";
 import {
   advanceFleetCursor,
   fleetErrorKind,
@@ -292,6 +293,92 @@ test("transient disconnect across all candidates retries with backoff, refreshes
   expect(connection.state()).toBe("connected");
   expect(connection.allFailed()).toBe(false);
   connection.close();
+});
+
+test("a stalled handshake does not block the backup or change the winning cursor", async () => {
+  const answer = { protocol: 1, cursorState: {} };
+  let first!: FakeEntry;
+  let slow!: FakeEntry;
+  let finishSlow!: () => void;
+  let cancelled = false;
+  const tried: string[] = [];
+  const entry = createFleetEntryConnection({
+    candidates: ["first", "slow", "backup"],
+    backupDelayMs: 15,
+    connect: async (id, { fleet, signal }) => {
+      tried.push(id);
+      const opened = fakeEntry(id, fleet, answer);
+      if (id === "first") first = opened;
+      if (id === "slow") {
+        slow = opened;
+        signal.addEventListener("abort", () => { cancelled = true; });
+        await new Promise<void>(resolve => { finishSlow = resolve; });
+      }
+      return opened;
+    },
+  });
+  try {
+    await entry.ready();
+    first.emit([{ origin: "first", originInstance: "v1", seq: 3, event: "seen" }]);
+    first.drop();
+    await tick(70);
+    expect(tried).toEqual(["first", "slow", "backup"]);
+    expect(entry.entryDeviceId()).toBe("backup");
+    expect(cancelled).toBe(true);
+    slow.emit([{ origin: "first", originInstance: "v1", seq: 42, event: "late" }]);
+    finishSlow();
+    await tick(5);
+    expect(slow.closed).toBe(true);
+    expect(entry.cursor().first?.seq).toBe(3);
+  } finally {
+    entry.close();
+  }
+});
+
+test("persistent transient failures can recover after six rounds, and sign-out stops dialing", async () => {
+  let attempts = 0;
+  let opened!: FakeEntry;
+  let signedOut = false;
+  const entry = createFleetEntryConnection({
+    candidates: ["a", "b"],
+    minRetryMs: 2,
+    maxRetryMs: 3,
+    connect: async (id, { fleet }) => {
+      attempts++;
+      if (signedOut) throw new ControllerError("signed_out", "Session revoked");
+      if (attempts > 1 && attempts < 18) throw new ControllerError("network", "Offline");
+      opened = fakeEntry(id, fleet, { protocol: 1, cursorState: {} });
+      return opened;
+    },
+  });
+  try {
+    await entry.ready();
+    opened.drop();
+    await tick(140);
+    expect(attempts).toBe(18);
+    expect(entry.state()).toBe("connected");
+    signedOut = true;
+    opened.drop();
+    await tick(40);
+    expect(attempts).toBe(19);
+    expect(entry.state()).toBe("failed");
+  } finally {
+    entry.close();
+  }
+});
+
+test("the browser dial deadline includes an unresponsive device key lookup", async () => {
+  let cancelled = false;
+  const port = createWebController({
+    api: "https://example.test/api", gateway: "wss://example.test/obp", connectTimeoutMs: 15,
+    fetch: async (_, init) => {
+      (init?.signal as AbortSignal).addEventListener("abort", () => { cancelled = true; });
+      return new Promise<never>(() => undefined);
+    },
+  });
+  const failure = await port.connect("dev-slow").then(() => null, error => error as ControllerError);
+  expect(failure?.code).toBe("unreachable");
+  expect(cancelled).toBe(true);
 });
 
 test("single-candidate transient drop preserves the underlying connection reconnect loop", async () => {

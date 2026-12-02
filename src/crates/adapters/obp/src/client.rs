@@ -410,11 +410,7 @@ impl MeshCallError {
     }
 }
 
-impl MeshDialer {
-    async fn open(&self, ip: Ipv4Addr, port: u16) -> Result<Box<dyn MeshIo>, String> {
-        self.connector.open(ip, port).await
-    }
-
+impl dyn MeshConnector {
     /// `GET /obp/mesh/info` on one port.
     pub async fn probe_info(&self, ip: Ipv4Addr, port: u16) -> Result<MeshInfo, String> {
         let probe = async {
@@ -497,6 +493,20 @@ impl MeshDialer {
         }
         Err(last_error)
     }
+}
+
+impl MeshDialer {
+    async fn open(&self, ip: Ipv4Addr, port: u16) -> Result<Box<dyn MeshIo>, String> {
+        self.connector.open(ip, port).await
+    }
+
+    pub async fn probe_info(&self, ip: Ipv4Addr, port: u16) -> Result<MeshInfo, String> {
+        self.connector.probe_info(ip, port).await
+    }
+
+    pub async fn locate(&self, target: &MeshTarget) -> Result<(u16, MeshInfo), String> {
+        self.connector.locate(target).await
+    }
 
     /// Opens an authenticated OBP connection to `target`.
     pub async fn connect(
@@ -554,6 +564,7 @@ impl MeshDialer {
             Err(error) if target.port.is_none() && should_scan_other_ports(&error) => {
                 let wrong_device = is_wrong_device_error(&error);
                 let (port, _) = match self
+                    .connector
                     .locate_in_ports(
                         target,
                         (MESH_OBP_PORT_FIRST + 1)..=MESH_OBP_PORT_LAST,

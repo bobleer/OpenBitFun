@@ -15,9 +15,8 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use openbitfun_link::session::{AccountIdentity, AccountSession, BoxFuture, Link, LinkOptions};
-use openbitfun_link::{
-    LinkNode, MeshState, MeshStatus, NodeRole, MESH_OBP_PORT_FIRST, MESH_OBP_PORT_LAST,
-};
+use openbitfun_link::{LinkNode, MeshState, MeshStatus, NodeRole};
+use openbitfun_obp::client::{MeshConnector, MeshOpenFuture, MeshTarget};
 use openbitfun_product_domains::account::AccountIdentityView;
 use openbitfun_product_domains::fleet::{
     rank_entry_candidates, FleetCursor, FleetEntryCandidate, FleetHello, FLEET_V1_CAPABILITY,
@@ -147,10 +146,8 @@ pub(crate) struct Controller {
     link: Mutex<Option<Arc<Link>>>,
     connections: Mutex<HashMap<u32, Arc<DeviceLink>>>,
     next_connection: AtomicU32,
-    /// Known OBP ports per device (`(virtual ip, port)`).
-    ports: Mutex<HashMap<String, (Ipv4Addr, u16)>>,
-    /// What each device's `/obp/mesh/info` said lately (entry ranking).
-    infos: Mutex<HashMap<String, InfoFacts>>,
+    /// Replaced on account changes so outstanding probes cannot repopulate the next session.
+    discovery: Mutex<Arc<DeviceDiscovery>>,
     /// This phone's name in the account's device lists (directory and Link).
     device_name: String,
     /// When Link last reached `Running` (its first route sync follows).
@@ -279,8 +276,7 @@ impl Controller {
             link: Mutex::new(None),
             connections: Mutex::new(HashMap::new()),
             next_connection: AtomicU32::new(1),
-            ports: Mutex::new(HashMap::new()),
-            infos: Mutex::new(HashMap::new()),
+            discovery: Mutex::default(),
             device_name: crate::device::display_name(),
             joined_at: Arc::new(Mutex::new(None)),
         }))
@@ -522,9 +518,9 @@ impl Controller {
             return Err(error);
         }
         *lock(&self.unreadable) = None;
-        drop(record);
+        *lock(&self.discovery) = Arc::default();
         self.close_all();
-        lock(&self.ports).clear();
+        drop(record);
         if let Some(link) = self.link() {
             link.wake();
         }
@@ -535,15 +531,15 @@ impl Controller {
     /// Signs out: leaves the network, closes every device connection and
     /// forgets the account (the device id stays).
     pub(crate) async fn sign_out(&self) -> Result<(), String> {
-        self.close_all();
         *self.pending.lock().await = None;
         let mut record = self.record.lock().await;
         let Some(account) = record.account.take() else {
             return Ok(());
         };
         self.save(&record).await?;
+        *lock(&self.discovery) = Arc::default();
+        self.close_all();
         drop(record);
-        lock(&self.ports).clear();
         if let Some(link) = self.link() {
             link.wake();
         }
@@ -692,6 +688,7 @@ impl Controller {
         if !openbitfun_link::handshake::valid_device_id(&device_id) {
             return Err("invalid device id".to_string());
         }
+        let discovery = lock(&self.discovery).clone();
         let link = Arc::new(DeviceLink::new(
             device_id,
             LinkDialer::Controller(Arc::downgrade(self)),
@@ -722,6 +719,11 @@ impl Controller {
             started.elapsed().as_millis(),
             route
         );
+        let current = lock(&self.discovery);
+        if !Arc::ptr_eq(&current, &discovery) {
+            link.close();
+            return Err("signed_out: the account changed during the handshake".into());
+        }
         let handle = self.next_connection.fetch_add(1, Ordering::Relaxed);
         lock(&self.connections).insert(handle, link);
         Ok(handle)
@@ -743,6 +745,7 @@ impl Controller {
     /// Dials `device_id` once: resolve its virtual address, find its OBP
     /// port, derive the pair key, handshake.
     async fn dial(&self, device_id: &str, resume: obp::Resume) -> Result<obp::Connection, String> {
+        let discovery = lock(&self.discovery).clone();
         let (local_device_id, account) = self.signed_in().await?;
         let link = self
             .link()
@@ -766,7 +769,7 @@ impl Controller {
                 "mesh_controller: {device_id} is a phone or browser and serves no backend"
             ));
         }
-        let port = self.locate(&node, ip, device_id).await?;
+        let port = discovery.locate(&node, ip, device_id).await?;
         let public = self
             .with_directory(|directory, token| {
                 let device_id = device_id.to_string();
@@ -779,7 +782,7 @@ impl Controller {
         let stream = match open_stream(&node, ip, port).await {
             Ok(stream) => stream,
             Err(error) => {
-                lock(&self.ports).remove(device_id);
+                lock(&discovery.ports).remove(device_id);
                 return Err(error);
             }
         };
@@ -792,17 +795,28 @@ impl Controller {
         match tokio::time::timeout(obp::CONNECT_TIMEOUT, obp::connect(stream, dial, resume)).await {
             Ok(Ok(connection)) => Ok(connection),
             Ok(Err(error)) => {
-                lock(&self.ports).remove(device_id);
+                lock(&discovery.ports).remove(device_id);
                 Err(error)
             }
-            Err(_) => Err(format!(
-                "mesh_unreachable: connecting to device {device_id} timed out"
-            )),
+            Err(_) => {
+                lock(&discovery.ports).remove(device_id);
+                Err(format!(
+                    "mesh_unreachable: connecting to device {device_id} timed out"
+                ))
+            }
         }
     }
 }
 
-impl Controller {
+#[derive(Default)]
+struct DeviceDiscovery {
+    /// Known OBP ports per device (`(virtual ip, port)`).
+    ports: Mutex<HashMap<String, (Ipv4Addr, u16)>>,
+    /// What each device's `/obp/mesh/info` said lately (entry ranking).
+    infos: Mutex<HashMap<String, InfoFacts>>,
+}
+
+impl DeviceDiscovery {
     /// The OBP port of `device_id` at `ip`: the one it answered on before,
     /// else the first port of the range whose `/obp/mesh/info` names it
     /// (its facts are kept for the entry ranking).
@@ -819,21 +833,16 @@ impl Controller {
         if let Some(port) = known {
             return Ok(port);
         }
-        let mut last_error = format!("mesh_unreachable: device {device_id} has no OBP listener");
-        for port in MESH_OBP_PORT_FIRST..=MESH_OBP_PORT_LAST {
-            match probe_port(node, ip, port).await {
-                Ok(info) if info.device_id == device_id => {
-                    lock(&self.ports).insert(device_id.to_string(), (ip, port));
-                    lock(&self.infos).insert(device_id.to_string(), InfoFacts::of(&info));
-                    return Ok(port);
-                }
-                Ok(info) => {
-                    last_error = format!("port {port} at {ip} belongs to device {}", info.device_id)
-                }
-                Err(error) => last_error = error,
-            }
-        }
-        Err(last_error)
+        let streams = PhoneStreams(Arc::clone(node));
+        let target = MeshTarget {
+            device_id: device_id.to_owned(),
+            virtual_ip: ip,
+            port: None,
+        };
+        let (port, info) = (&streams as &dyn MeshConnector).locate(&target).await?;
+        lock(&self.ports).insert(device_id.to_owned(), (ip, port));
+        lock(&self.infos).insert(device_id.to_owned(), InfoFacts::of(&info));
+        Ok(port)
     }
 
     /// `device_id`'s `/obp/mesh/info` facts, reused for [`INFO_TTL`];
@@ -854,7 +863,10 @@ impl Controller {
             .filter(|(known_ip, _)| *known_ip == ip)
             .map(|(_, port)| *port);
         match known {
-            Some(port) => match probe_port(node, ip, port).await {
+            Some(port) => match (&PhoneStreams(Arc::clone(node)) as &dyn MeshConnector)
+                .probe_info(ip, port)
+                .await
+            {
                 Ok(info) if info.device_id == device_id => {
                     lock(&self.infos).insert(device_id.to_string(), InfoFacts::of(&info));
                 }
@@ -869,7 +881,9 @@ impl Controller {
         }
         lock(&self.infos).get(device_id).cloned()
     }
+}
 
+impl Controller {
     /// The account's runtime hosts this phone may enter the fleet through,
     /// best first (`rank_entry_candidates`, the ranking the gateway applies
     /// for browsers): `{ entryCandidates: [deviceId], candidates: [...] }`.
@@ -877,6 +891,7 @@ impl Controller {
     /// `fleetLoad` and the backend version come from each device's
     /// `/obp/mesh/info` (probed at most every 30 s).
     pub(crate) async fn entry_candidates(&self) -> Result<Value, String> {
+        let discovery = lock(&self.discovery).clone();
         let (own_device_id, _) = self.signed_in().await?;
         let devices = self
             .with_directory(|directory, token| async move { directory.devices(&token).await })
@@ -887,14 +902,16 @@ impl Controller {
         let status = link.refresh().await;
         let routed = entry_rows(&own_device_id, &devices, &status);
         let facts: Vec<Option<InfoFacts>> = match link.node() {
-            Some(node) => {
-                futures::future::join_all(
-                    routed
-                        .iter()
-                        .map(|candidate| self.info_facts(&node, &candidate.device_id)),
+            Some(node) => futures::future::join_all(routed.iter().map(|candidate| {
+                tokio::time::timeout(
+                    ENTRY_PROBE_BUDGET,
+                    discovery.info_facts(&node, &candidate.device_id),
                 )
-                .await
-            }
+            }))
+            .await
+            .into_iter()
+            .map(|result| result.ok().flatten())
+            .collect(),
             None => vec![None; routed.len()],
         };
         let candidates = routed
@@ -905,12 +922,17 @@ impl Controller {
                 None => candidate,
             })
             .collect::<Vec<_>>();
+        if !Arc::ptr_eq(&lock(&self.discovery), &discovery) {
+            return Err("signed_out: the account changed during entry discovery".into());
+        }
         Ok(entry_answer(rank_entry_candidates(&candidates)))
     }
 }
 
 /// How long a device's `/obp/mesh/info` facts are reused for the ranking.
 const INFO_TTL: Duration = Duration::from_secs(30);
+/// Slow metadata probes may not hold up connections to already routed hosts.
+const ENTRY_PROBE_BUDGET: Duration = Duration::from_secs(2);
 
 /// What a device's `/obp/mesh/info` says about it as a fleet entry.
 #[derive(Debug, Clone)]
@@ -1009,19 +1031,12 @@ async fn open_stream(
         .map(|stream| Box::new(stream) as Box<dyn obp::Io>)
 }
 
-/// `/obp/mesh/info` of `ip:port`, bounded by the probe timeout.
-async fn probe_port(
-    node: &Arc<LinkNode>,
-    ip: Ipv4Addr,
-    port: u16,
-) -> Result<obp::MeshInfo, String> {
-    let probe = async {
-        let stream = open_stream(node, ip, port).await?;
-        obp::probe_info(stream, &format!("{ip}:{port}")).await
-    };
-    tokio::time::timeout(obp::PROBE_TIMEOUT, probe)
-        .await
-        .map_err(|_| format!("mesh_unreachable: {ip}:{port} did not answer"))?
+struct PhoneStreams(Arc<LinkNode>);
+
+impl MeshConnector for PhoneStreams {
+    fn open(&self, ip: Ipv4Addr, port: u16) -> MeshOpenFuture<'_> {
+        Box::pin(open_stream(&self.0, ip, port))
+    }
 }
 
 /// How `connect` opens a device connection (`optionsJson` of the module's
