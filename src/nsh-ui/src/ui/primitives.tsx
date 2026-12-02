@@ -3310,7 +3310,8 @@ function bannerStyleTokens(tone: InlineBannerTone): {
 
 /**
  * Context that belongs to the document or form, such as a capability constraint.
- * Report operation results through pushToast or FloatingNotice in the window overlay.
+ * Report operation results through the unified `pushToast` notification interface
+ * (or its scene-scoped `FloatingNotice` adapter) in the window overlay.
  */
 export function InlineBanner(props: InlineBannerProps) {
   return (

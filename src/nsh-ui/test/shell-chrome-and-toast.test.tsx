@@ -1,5 +1,5 @@
 // Bottom-left Settings button toggle/borderless behavior and unified
-// bottom-left 6-second auto-dismissing ToastHost.
+// bottom-left 10-second auto-dismissing ToastHost.
 import { expect, open, test } from "nsh/test";
 import { getAppearancePreset } from "../src/theme";
 import { createBackend, fleetDeviceRow, fleetObpHost, openSession } from "./support";
@@ -44,7 +44,7 @@ for (const setting of [
   });
 }
 
-test("ToastHost appears at the bottom-left on desktop and auto-dismisses after 6s", async () => {
+test("ToastHost appears at the bottom-left on desktop and auto-dismisses all notifications after 10s", async () => {
   const app = await open("./fixtures/toastFixture.tsx", { ...DESKTOP, clock: {} });
 
   await app.press("label:push-success");
@@ -54,43 +54,75 @@ test("ToastHost appears at the bottom-left on desktop and auto-dismisses after 6
   expect(pos!.x).toBeLessThan(DESKTOP.width / 3);
   expect(pos!.y).toBeGreaterThan(DESKTOP.height / 2);
 
-  // Still visible just before 6s, then auto-dismisses once 6s elapses.
-  await app.wait(5500);
+  // Still visible just before 10s, then auto-dismisses once 10s elapses.
+  await app.wait(9500);
   expect(app.shows("text:Saved settings")).toBe(true);
   await app.wait(1000);
   expect(app.shows("text:Saved settings")).toBe(false);
 
-  // Error toasts use the same unified 6s auto-dismiss timer.
+  // Error toasts, unified option-object toasts, and FloatingNotice share the same 10s timer.
   await app.press("label:push-error");
+  await app.press("label:push-options");
+  await app.press("label:show-deleted-notice");
   await app.waitFor("text:Action failed");
-  await app.wait(5500);
+  await app.waitFor("text:Deleted item via options");
+  await app.waitFor("text:Deleted item via notice");
+  await app.wait(8500);
   expect(app.shows("text:Action failed")).toBe(true);
-  await app.wait(1000);
+  expect(app.shows("text:Deleted item via options")).toBe(true);
+  expect(app.shows("text:Deleted item via notice")).toBe(true);
+  await app.wait(2000);
   expect(app.shows("text:Action failed")).toBe(false);
+  expect(app.shows("text:Deleted item via options")).toBe(false);
+  expect(app.shows("text:Deleted item via notice")).toBe(false);
+
+  // FloatingNotice with action={undefined} or actionLabel (non-persistent) also auto-dismisses after 10s,
+  // while explicit persistent notices stay until closed.
+  await app.press("label:show-undefined-action");
+  await app.press("label:show-scoped");
+  await app.press("label:show-persistent");
+  await app.waitFor("undefined-action-notice");
+  await app.waitFor("scoped-notice");
+  await app.waitFor("persistent-notice");
+  await app.wait(10500);
+  expect(app.shows("undefined-action-notice")).toBe(false);
+  expect(app.shows("scoped-notice")).toBe(false);
+  expect(app.shows("persistent-notice")).toBe(true);
 });
 
-test("plain success toasts expire while the app reports background, and still pause on hover", async () => {
+test("unified notifications expire after 10s even when inactive/background, and pause only on active hover", async () => {
   const app = await open("./fixtures/toastFixture.tsx", { ...DESKTOP, clock: {} });
 
   await app.setLifecycle("background");
   await app.press("label:push-success");
   await app.press("label:push-error");
+  await app.press("label:show-deleted-notice");
   await app.waitFor("text:Saved settings");
-  await app.wait(6500);
+  await app.waitFor("text:Action failed");
+  await app.waitFor("text:Deleted item via notice");
+  await app.wait(10500);
   expect(app.shows("text:Saved settings")).toBe(false);
-  expect(app.shows("text:Action failed")).toBe(true);
+  expect(app.shows("text:Action failed")).toBe(false);
+  expect(app.shows("text:Deleted item via notice")).toBe(false);
 
   await app.setLifecycle("active");
-  await app.wait(6500);
-  expect(app.shows("text:Action failed")).toBe(false);
-
   await app.press("label:push-success");
   await app.hover("text:Saved settings");
-  await app.wait(6500);
+  await app.wait(10500);
   expect(app.shows("text:Saved settings")).toBe(true);
   await app.hover("label:push-success");
-  await app.wait(6500);
+  await app.wait(10500);
   expect(app.shows("text:Saved settings")).toBe(false);
+
+  // Losing active lifecycle while hovered clears the hover pause so the toast still expires.
+  await app.press("label:show-deleted-notice");
+  await app.waitFor("text:Deleted item via notice");
+  await app.hover("text:Deleted item via notice");
+  await app.wait(5000);
+  expect(app.shows("text:Deleted item via notice")).toBe(true);
+  await app.setLifecycle("inactive");
+  await app.wait(10500);
+  expect(app.shows("text:Deleted item via notice")).toBe(false);
 });
 
 test("ToastHost stays anchored at the bottom-left on compact viewports too", async () => {
