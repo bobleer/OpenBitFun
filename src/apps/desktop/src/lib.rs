@@ -518,6 +518,25 @@ pub(crate) async fn bootstrap_backend_core() -> Result<BackendCore, StartupFailu
     startup_timings.record_elapsed("initialize_app_state", step_started);
     startup_trace.record_elapsed_step("native_bootstrap", "initialize_app_state", step_started);
 
+    // Initialize CronService after AppState registers the global WorkspaceService
+    // so persisted pre-ID scheduled job targets upgrade synchronously on startup.
+    let step_started = Instant::now();
+    if let Err(e) = init_cron_service(
+        get_path_manager_arc(),
+        coordinator.clone(),
+        scheduler.clone(),
+        event_router.clone(),
+    )
+    .await
+    {
+        log::error!("Failed to initialize cron service: {}", e);
+        return Err(StartupFailure::new(format!(
+            "Failed to initialize cron service: {e}"
+        )));
+    }
+    startup_timings.record_elapsed("init_cron_service", step_started);
+    startup_trace.record_elapsed_step("native_bootstrap", "init_cron_service", step_started);
+
     // A Turn that is still executing exists nowhere durable but this log: the
     // persisted Session record stores a running Turn as idle so a restart never
     // revives work. Without it, a client returning to this device after the
@@ -1572,13 +1591,28 @@ async fn init_agentic_system() -> anyhow::Result<(
 
     coordination::set_global_scheduler(scheduler.clone());
 
-    let cron_service = openbitfun_core::service::cron::CronService::new(
-        path_manager.clone(),
-        coordinator.clone(),
-        scheduler.clone(),
-    )
-    .await
-    .map_err(|e| anyhow::anyhow!("Failed to initialize cron service: {}", e))?;
+    spawn_allocator_reclaim_task();
+    log::info!("Agentic system initialized");
+    Ok((
+        coordinator,
+        scheduler,
+        event_queue,
+        event_router,
+        ai_client_factory,
+        token_usage_service,
+    ))
+}
+
+async fn init_cron_service(
+    path_manager: Arc<openbitfun_core::infrastructure::PathManager>,
+    coordinator: Arc<openbitfun_core::agentic::coordination::ConversationCoordinator>,
+    scheduler: Arc<openbitfun_core::agentic::coordination::DialogScheduler>,
+    event_router: Arc<openbitfun_core::agentic::events::EventRouter>,
+) -> anyhow::Result<()> {
+    let cron_service =
+        openbitfun_core::service::cron::CronService::new(path_manager, coordinator, scheduler)
+            .await
+            .map_err(|e| anyhow::anyhow!("Failed to initialize cron service: {}", e))?;
     openbitfun_core::service::cron::set_global_cron_service(cron_service.clone());
     let cron_subscriber = Arc::new(openbitfun_core::service::cron::CronEventSubscriber::new(
         cron_service.clone(),
@@ -1600,16 +1634,7 @@ async fn init_agentic_system() -> anyhow::Result<(
     }
 
     log::info!("Cron service initialized and waiting for desktop host readiness");
-    spawn_allocator_reclaim_task();
-    log::info!("Agentic system initialized");
-    Ok((
-        coordinator,
-        scheduler,
-        event_queue,
-        event_router,
-        ai_client_factory,
-        token_usage_service,
-    ))
+    Ok(())
 }
 
 async fn init_function_agents(ai_client_factory: Arc<AIClientFactory>) -> anyhow::Result<()> {

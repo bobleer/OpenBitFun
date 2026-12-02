@@ -220,6 +220,93 @@ impl CronService {
         jobs.values().cloned().collect::<Vec<_>>()
     }
 
+    /// Re-runs the one-time legacy workspace-ID upgrade for loaded jobs whose
+    /// target still lacks a `workspace_id` (for example if `CronService` was
+    /// initialized before `WorkspaceService` was registered).
+    pub async fn upgrade_legacy_workspace_targets(&self) -> OpenBitFunResult<usize> {
+        let Some(workspace_service) = crate::service::workspace::get_global_workspace_service()
+        else {
+            return Ok(0);
+        };
+        self.upgrade_legacy_workspace_targets_with_service(&workspace_service)
+            .await
+    }
+
+    pub(crate) async fn upgrade_legacy_workspace_targets_with_service(
+        &self,
+        workspace_service: &crate::service::workspace::WorkspaceService,
+    ) -> OpenBitFunResult<usize> {
+        let _guard = self.mutation_lock.lock().await;
+        let candidates: Vec<(String, CronJobTarget)> = {
+            let jobs = self.jobs.read().await;
+            jobs.iter()
+                .filter(|(_, job)| job.workspace().workspace_id.is_none())
+                .map(|(id, job)| (id.clone(), job.target.clone()))
+                .collect()
+        };
+        if candidates.is_empty() {
+            return Ok(0);
+        }
+
+        let mut upgraded_targets = Vec::new();
+        for (job_id, target) in candidates {
+            match crate::service::workspace::legacy_compat::upgrade_legacy_cron_target_with_service(
+                workspace_service,
+                target.clone(),
+            )
+            .await
+            {
+                Ok(upgraded) if upgraded != target => {
+                    upgraded_targets.push((job_id, upgraded));
+                }
+                Ok(_) => {}
+                Err(error) => warn!(
+                    "Unable to upgrade scheduled job workspace: job_id={}, error={}",
+                    job_id, error
+                ),
+            }
+        }
+
+        if upgraded_targets.is_empty() {
+            return Ok(0);
+        }
+
+        let upgraded_count = {
+            let mut jobs = self.jobs.write().await;
+            let mut count = 0;
+            for (job_id, upgraded) in upgraded_targets {
+                if let Some(job) = jobs.get_mut(&job_id) {
+                    if job.workspace().workspace_id.is_none() {
+                        job.target = upgraded;
+                        count += 1;
+                    }
+                }
+            }
+            if count > 0 {
+                if self.is_scheduling_owner() {
+                    self.persist_jobs_locked(&jobs).await?;
+                } else {
+                    warn!(
+                        "Deferring scheduled job store upgrade to the owning instance: lease={}",
+                        self.scheduling_lease.path().display()
+                    );
+                }
+            }
+            count
+        };
+
+        if upgraded_count > 0 {
+            info!(
+                "Upgraded legacy scheduled job workspace targets: count={}",
+                upgraded_count
+            );
+            self.notify_jobs_changed(CronJobsChangedReason::Updated, None)
+                .await;
+        }
+
+        Ok(upgraded_count)
+    }
+
     /// Broadcast a job-set change hint to product surfaces.
     ///
     /// The event bus is created later than this service during startup, so an
@@ -1867,5 +1954,246 @@ mod tests {
         };
         canonicalize_launch_for_binding(&mut normal_launch, &normal_binding);
         assert_eq!(normal_launch.agent_type, "Creative");
+    }
+
+    fn test_cron_dependencies(
+        path_manager: Arc<PathManager>,
+        root: &Path,
+    ) -> (Arc<ConversationCoordinator>, Arc<DialogScheduler>) {
+        use crate::agentic::events::{EventQueue, EventQueueConfig, EventRouter};
+        use crate::agentic::execution::{
+            ExecutionEngine, ExecutionEngineConfig, RoundExecutor, StreamProcessor,
+        };
+        use crate::agentic::persistence::PersistenceManager;
+        use crate::agentic::session::{
+            compression::ContextCompressor, PromptCachePolicy, SessionContextStore, SessionManager,
+            SessionManagerConfig,
+        };
+        use crate::agentic::tools::registry::ToolRegistry;
+        use crate::agentic::tools::{ToolPipeline, ToolStateManager};
+        use crate::runtime_ownership::CoreRuntimeOwnership;
+
+        let event_queue = Arc::new(EventQueue::new(EventQueueConfig::default()));
+        let session_manager = Arc::new(SessionManager::new(
+            Arc::new(SessionContextStore::new()),
+            Arc::new(PersistenceManager::new(path_manager).expect("persistence manager")),
+            SessionManagerConfig {
+                max_active_sessions: 4,
+                session_idle_timeout: Duration::from_secs(3600),
+                auto_save_interval: Duration::from_secs(300),
+                enable_persistence: false,
+                prompt_cache_policy: PromptCachePolicy::default(),
+            },
+        ));
+        let tool_pipeline = Arc::new(ToolPipeline::new(
+            Arc::new(RwLock::new(ToolRegistry::new())),
+            Arc::new(ToolStateManager::new(event_queue.clone())),
+            None,
+        ));
+        let execution_engine = Arc::new(ExecutionEngine::new(
+            Arc::new(RoundExecutor::new(
+                Arc::new(StreamProcessor::new(event_queue.clone())),
+                event_queue.clone(),
+                tool_pipeline.clone(),
+            )),
+            event_queue.clone(),
+            session_manager.clone(),
+            Arc::new(ContextCompressor::new()),
+            ExecutionEngineConfig::default(),
+        ));
+        let coordinator = Arc::new(ConversationCoordinator::new(
+            session_manager.clone(),
+            execution_engine,
+            tool_pipeline,
+            event_queue,
+            Arc::new(EventRouter::new()),
+            Arc::new(CoreRuntimeOwnership::embedded_with_facts(
+                root.join("ownership"),
+                "openbitfun".to_string(),
+                "test",
+            )),
+        ));
+        let scheduler = DialogScheduler::new(coordinator.clone(), session_manager);
+        (coordinator, scheduler)
+    }
+
+    #[tokio::test]
+    async fn legacy_workspace_targets_upgrade_after_workspace_service_becomes_available() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let path_manager = Arc::new(PathManager::with_user_root_for_tests(
+            root.path().join("user-root"),
+        ));
+        let workspace_dir = root.path().join("project-alpha");
+        std::fs::create_dir_all(&workspace_dir).expect("workspace dir");
+
+        let legacy_path = workspace_dir.to_string_lossy().to_string();
+        let store = CronJobStore::new(path_manager.clone())
+            .await
+            .expect("cron store");
+        let mut legacy_job = sample_job(CronSchedule::Every {
+            every_ms: 60_000,
+            anchor_ms: Some(1_000),
+        });
+        legacy_job.id = "cron_legacy_1".to_string();
+        legacy_job.target = CronJobTarget::Workspace {
+            workspace: CronWorkspaceRef {
+                workspace_id: None,
+                workspace_path: legacy_path.clone(),
+                project_workspace_path: None,
+                execution_target: None,
+                remote_connection_id: None,
+                remote_ssh_host: None,
+            },
+            launch: CronLaunchSpec::default(),
+        };
+
+        let mut unknown_job = sample_job(CronSchedule::Every {
+            every_ms: 60_000,
+            anchor_ms: Some(1_000),
+        });
+        unknown_job.id = "cron_unknown_1".to_string();
+        unknown_job.target = CronJobTarget::Workspace {
+            workspace: CronWorkspaceRef {
+                workspace_id: None,
+                workspace_path: root
+                    .path()
+                    .join("missing-project")
+                    .to_string_lossy()
+                    .to_string(),
+                project_workspace_path: None,
+                execution_target: None,
+                remote_connection_id: None,
+                remote_ssh_host: None,
+            },
+            launch: CronLaunchSpec::default(),
+        };
+        store
+            .save_jobs(vec![legacy_job, unknown_job])
+            .await
+            .expect("seed legacy jobs");
+
+        let (coordinator, scheduler) = test_cron_dependencies(path_manager.clone(), root.path());
+        let cron_service = CronService::new(path_manager.clone(), coordinator, scheduler)
+            .await
+            .expect("cron service");
+
+        // Before workspace service is available, jobs are preserved with workspace_id=None.
+        assert_eq!(cron_service.list_jobs().await.len(), 2);
+
+        let workspace_service =
+            crate::service::workspace::WorkspaceService::new_for_test_path_manager(
+                path_manager.clone(),
+            )
+            .await;
+        let workspace = workspace_service
+            .open_workspace(workspace_dir)
+            .await
+            .expect("register workspace");
+
+        // Before the post-registration upgrade, workspace-scoped filter does not match.
+        assert!(cron_service
+            .list_jobs_filtered(Some(&workspace.id), None, None)
+            .await
+            .is_empty());
+
+        let upgraded = cron_service
+            .upgrade_legacy_workspace_targets_with_service(&workspace_service)
+            .await
+            .expect("upgrade legacy workspace targets");
+        assert_eq!(upgraded, 1);
+
+        // Filtered query now finds the upgraded job, and the unknown job is still preserved.
+        let matched = cron_service
+            .list_jobs_filtered(Some(&workspace.id), None, None)
+            .await;
+        assert_eq!(matched.len(), 1);
+        assert_eq!(matched[0].id, "cron_legacy_1");
+        assert_eq!(
+            matched[0].workspace().workspace_id.as_deref(),
+            Some(workspace.id.as_str())
+        );
+        assert_eq!(cron_service.list_jobs().await.len(), 2);
+
+        // Persisted jobs.json now stores the upgraded workspaceId, and a second run is a no-op.
+        let reloaded = store.load().await.expect("reload jobs.json");
+        let saved_legacy = reloaded
+            .jobs
+            .iter()
+            .find(|job| job.id == "cron_legacy_1")
+            .expect("saved legacy job");
+        assert_eq!(
+            saved_legacy.workspace().workspace_id.as_deref(),
+            Some(workspace.id.as_str())
+        );
+        assert!(reloaded.jobs.iter().any(|job| job.id == "cron_unknown_1"));
+
+        let second_pass = cron_service
+            .upgrade_legacy_workspace_targets_with_service(&workspace_service)
+            .await
+            .expect("idempotent second pass");
+        assert_eq!(second_pass, 0);
+    }
+
+    #[tokio::test]
+    async fn standby_legacy_upgrade_does_not_overwrite_owner_store() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let path_manager = Arc::new(PathManager::with_user_root_for_tests(
+            root.path().join("user-root"),
+        ));
+        let workspace_dir = root.path().join("project-beta");
+        std::fs::create_dir_all(&workspace_dir).expect("workspace dir");
+
+        let store = CronJobStore::new(path_manager.clone())
+            .await
+            .expect("cron store");
+        let mut legacy_job = sample_job(CronSchedule::Every {
+            every_ms: 60_000,
+            anchor_ms: Some(1_000),
+        });
+        legacy_job.id = "cron_standby_1".to_string();
+        legacy_job.target = CronJobTarget::Workspace {
+            workspace: CronWorkspaceRef {
+                workspace_id: None,
+                workspace_path: workspace_dir.to_string_lossy().to_string(),
+                project_workspace_path: None,
+                execution_target: None,
+                remote_connection_id: None,
+                remote_ssh_host: None,
+            },
+            launch: CronLaunchSpec::default(),
+        };
+        store.save_jobs(vec![legacy_job]).await.expect("seed job");
+
+        // Hold the scheduler lease so the constructed CronService runs in standby mode.
+        let owner_lease = SchedulingLease::new(path_manager.cron_scheduler_lease_file());
+        assert!(owner_lease.claim());
+        owner_lease.publish_ownership();
+
+        let (coordinator, scheduler) = test_cron_dependencies(path_manager.clone(), root.path());
+        let standby = CronService::new(path_manager.clone(), coordinator, scheduler)
+            .await
+            .expect("standby cron service");
+        assert!(!standby.is_scheduling_owner());
+
+        let workspace_service =
+            crate::service::workspace::WorkspaceService::new_for_test_path_manager(
+                path_manager.clone(),
+            )
+            .await;
+        let _workspace = workspace_service
+            .open_workspace(workspace_dir)
+            .await
+            .expect("register workspace");
+
+        let upgraded = standby
+            .upgrade_legacy_workspace_targets_with_service(&workspace_service)
+            .await
+            .expect("standby upgrade succeeds without writing");
+        assert_eq!(upgraded, 1);
+
+        // Disk file remains untouched by the standby instance.
+        let persisted = store.load().await.expect("load jobs.json");
+        assert_eq!(persisted.jobs.len(), 1);
+        assert_eq!(persisted.jobs[0].workspace().workspace_id, None);
     }
 }

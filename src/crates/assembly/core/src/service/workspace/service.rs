@@ -2752,6 +2752,20 @@ pub fn set_global_workspace_service(service: Arc<WorkspaceService>) {
                     }
                 });
             }
+            #[cfg(all(feature = "agent-runtime", feature = "scheduled-jobs"))]
+            if let (Some(cron_service), Ok(runtime)) = (
+                crate::service::cron::get_global_cron_service(),
+                tokio::runtime::Handle::try_current(),
+            ) {
+                runtime.spawn(async move {
+                    if let Err(error) = cron_service.upgrade_legacy_workspace_targets().await {
+                        warn!(
+                            "Could not upgrade legacy scheduled job workspace targets after workspace service initialization: {}",
+                            error
+                        );
+                    }
+                });
+            }
         }
         Err(_) => info!("Global workspace service already exists, skipping set"),
     }
