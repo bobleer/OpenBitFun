@@ -59,6 +59,13 @@ test('writeHandoff writes frozen handoff v1 shape and fragment parsing maps erro
   launcher.writeHandoff(storage, 'desk-1', 1700000000123);
   assert.equal(map.get(launcher.HANDOFF_KEY), '{"v":1,"deviceId":"desk-1","at":1700000000123}');
 
+  const bundleId = 'c'.repeat(64);
+  const session = { signedIn: true, account: { accountId: 'a' }, futureField: { value: 42 } };
+  launcher.writeHandoff(storage, 'desk-1', 1700000000123, { bundleId, session, ownerDeviceId: 'peer' });
+  assert.deepEqual(JSON.parse(map.get(launcher.HANDOFF_KEY)), {
+    v: 1, deviceId: 'desk-1', at: 1700000000123, bundleId, session, ownerDeviceId: 'peer',
+  });
+
   const ver = launcher.parseLauncherFragment({ hash: '#ui-error=verification&file=app.js&bundle=' + 'a'.repeat(64) });
   assert.equal(ver.showDevices, true);
   assert.equal(ver.failure.code, 'ui_verification_failed');

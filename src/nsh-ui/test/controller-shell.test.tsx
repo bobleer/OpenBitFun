@@ -9,6 +9,7 @@
 
 import { expect, open, test, type App } from "nsh/test";
 import type { ControllerDevice } from "../src/controller/controllerPort";
+import { forgetSessionHint, readSessionHint, rememberSessionHint } from "../src/controller/sessionHint";
 import { pickUiSourceDevice } from "../src/controller/controllerStore";
 import {
   compareManifestVersions,
@@ -103,6 +104,7 @@ interface HostOptions {
   >;
   /** What the loader counts as the bundleId (default: this page's own). */
   bundleId?: string | ((data: Record<string, unknown>) => string);
+  runningBundle?: { bundleId: string; version: string; ownerDeviceId: string };
   /** The loader's refusal (`ui_bundle_schema: ...`). */
   prepareError?: string;
   /** What the page realm says about how the page started. */
@@ -197,6 +199,7 @@ function controllerHost(options: HostOptions = {}) {
   const handlers: Record<string, (data: unknown) => unknown> = {
     "openbitfun.controller.key": () => ({ ok: true, value: { deviceId: "web-1", publicKey: "d2ViLWtleQ==" } }),
     "openbitfun.controller.forgetKey": () => ({ ok: true, value: null }),
+    "openbitfun.controller.runningBundle": () => ({ ok: true, value: options.runningBundle ?? null }),
     "openbitfun.controller.page": () => ({
       ok: true,
       value: { handoff: null, showDevices: false, uiError: null, ...(options.page ?? {}) },
@@ -430,13 +433,13 @@ test("sign in with the email code; the device opens by itself and runs in place 
   expect(host.calls.length).toBeGreaterThan(1);
   // The account row names the page's own account, never "Sign in".
   await app.waitFor("label:account-row >> text:me@example.com");
-  expect(app.shows("label:account-row >> text:Sign in")).toBe(false);
+  await app.waitFor("label:account-row >> text:Sign in", { state: "gone" });
   // The studio runs on the device's backend only, never on page fixtures.
   expect(host.pageHostCalls).toEqual([]);
 
   // The launcher lands in the UI: no device list and no Switch device (visual spec §4.13).
-  expect(app.shows("label:controller-switch-device")).toBe(false);
-  expect(app.shows("label:controller-devices")).toBe(false);
+  await app.waitFor("label:controller-switch-device", { state: "gone" });
+  await app.waitFor("label:controller-devices", { state: "gone" });
   expect(host.left).toEqual([]);
 });
 
@@ -680,7 +683,7 @@ test("reconnecting to a restarted device with a newer UI shows a Reload notice a
   });
   const app = await start(host);
   await until(app, "label:controller-studio");
-  expect(app.shows("label:web-ui-update-notice")).toBe(false);
+  await app.waitFor("label:web-ui-update-notice", { state: "gone" });
 
   // Simulate `openbitfun update` restarting the CLI daemon: socket drops and reconnects with 2.0.1.
   activeManifest = UPDATED_MANIFEST;
@@ -786,7 +789,7 @@ test("fleet reconnects never show a spurious Reload notice for same-version peer
   });
   const app = await start(host);
   await until(app, "label:controller-studio");
-  expect(app.shows("label:web-ui-update-notice")).toBe(false);
+  await app.waitFor("label:web-ui-update-notice", { state: "gone" });
   const initialFleetCalls = host.calls.filter(name => name === "fleet_ui_bundle").length;
 
   // 1. Routine `fleet://digest-changed` ticks must not poll `fleet_ui_bundle` or show a notice.
@@ -803,14 +806,14 @@ test("fleet reconnects never show a spurious Reload notice for same-version peer
   });
   await app.wait(1000);
   expect(host.calls.filter(name => name === "fleet_ui_bundle").length).toBe(initialFleetCalls);
-  expect(app.shows("label:web-ui-update-notice")).toBe(false);
+  await app.waitFor("label:web-ui-update-notice", { state: "gone" });
 
   // 2. Peer tie-break flap to another 2.0.0 device with a different bundleId must not show Reload.
   fleetManifest["desk-1"] = { manifest: V200_UBUNTU, ownerDeviceId: "cli-2", holders: ["cli-2"] };
   host.push({ id: firstSocketId, type: "close", code: 1006, reason: "blip" });
   await app.waitUntil(() => host.calls.filter(name => name === "fleet_ui_bundle").length > initialFleetCalls);
   await app.wait(200);
-  expect(app.shows("label:web-ui-update-notice")).toBe(false);
+  await app.waitFor("label:web-ui-update-notice", { state: "gone" });
 
   // 3. Transient `fleet_ui_bundle` timeout must not fall back to older `ui_bundle_manifest` (1.9.9).
   const callsBeforeTimeout = host.calls.filter(name => name === "fleet_ui_bundle").length;
@@ -820,7 +823,7 @@ test("fleet reconnects never show a spurious Reload notice for same-version peer
   await app.waitUntil(() => host.calls.filter(name => name === "fleet_ui_bundle").length > callsBeforeTimeout);
   await app.wait(200);
   expect(host.calls.filter(name => name === "ui_bundle_manifest").length).toBe(manifestCallsBefore);
-  expect(app.shows("label:web-ui-update-notice")).toBe(false);
+  await app.waitFor("label:web-ui-update-notice", { state: "gone" });
 
   // 4. Older version (1.9.9) must not offer a downgrade.
   const callsBeforeOld = host.calls.filter(name => name === "fleet_ui_bundle").length;
@@ -828,7 +831,7 @@ test("fleet reconnects never show a spurious Reload notice for same-version peer
   host.push({ id: host.latestSocketId()!, type: "close", code: 1006, reason: "blip" });
   await app.waitUntil(() => host.calls.filter(name => name === "fleet_ui_bundle").length > callsBeforeOld);
   await app.wait(200);
-  expect(app.shows("label:web-ui-update-notice")).toBe(false);
+  await app.waitFor("label:web-ui-update-notice", { state: "gone" });
 
   // 5. Genuine newer release (2.0.1 from peer cli-2) does show the Reload notice.
   fleetManifest["desk-1"] = { manifest: V201_NEW, ownerDeviceId: "cli-2", holders: ["cli-2"] };
@@ -848,4 +851,73 @@ test("inline devices and publicKey in /session?include=devices skip separate /de
   expect(host.deviceFetches).toBe(0);
   expect(host.keyFetches).toBe(0);
   expect(host.opened[0]?.targetPublicKey).toBe("ZGVzay1rZXk=");
+});
+
+test("bundle page with fresh launcher handoff skips duplicate /session and non-blockingly mounts studio without waiting on placeUi", async () => {
+  const host = controllerHost({
+    signedIn: true,
+    fleet: { protocol: 1, deviceId: "desk-1", cursorState: {} },
+    fleetManifest: {
+      "desk-1": { manifest: { ...MANIFEST, version: "2.0.0" }, ownerDeviceId: "desk-1", bundleId: DEVICE_BUNDLE },
+    },
+    bundleId: DEVICE_BUNDLE,
+    page: {
+      handoff: {
+        v: 1,
+        deviceId: "desk-1",
+        at: Date.now(),
+        bundleVersion: "2.0.0",
+        ownerDeviceId: "desk-1",
+        session: {
+          signedIn: true,
+          account: {
+            accountId: "email-1",
+            identity: { provider: "email", accountId: "email-1", displayName: "me@example.com", initial: "M" },
+            deviceId: "web-1",
+          },
+          devices: [{ ...STUDIO_MAC, publicKey: "ZGVzay1rZXk=" }, OLD_LAPTOP],
+          entryCandidates: ["desk-1"],
+        },
+      },
+    },
+  });
+  const app = await start(host, {
+    controller: { ...PARAMS.controller, uiBundleId: DEVICE_BUNDLE, bundlePage: true },
+  });
+  await until(app, "label:controller-studio");
+  // Zero duplicate HTTP calls to /session, /devices, or /devices/:id/key!
+  expect(host.sessionChecks.length).toBe(0);
+  expect(host.deviceFetches).toBe(0);
+  expect(host.keyFetches).toBe(0);
+  // Mounted studio immediately without blocking on fleet_ui_bundle / ui_bundle_manifest / prepareBundle.
+  expect(host.prepared).toEqual([]);
+  expect(host.calls).not.toContain("fleet_ui_bundle");
+  expect(host.calls).not.toContain("ui_bundle_manifest");
+  expect(host.opened[0]?.targetPublicKey).toBe("ZGVzay1rZXk=");
+});
+
+test("a bookmarked bundle uses its own version and owner before offering a reload", async () => {
+  const host = controllerHost({
+    signedIn: true,
+    runningBundle: { bundleId: OWN_BUNDLE, version: "2.0.1", ownerDeviceId: "desk-1" },
+    page: { handoff: { deviceId: "desk-1", bundleId: DEVICE_BUNDLE, bundleVersion: "1.9.0", ownerDeviceId: "desk-1" } },
+    fleet: { protocol: 1, deviceId: "desk-1", cursorState: {} },
+    fleetManifest: { "desk-1": { manifest: { ...MANIFEST, version: "2.0.0" }, ownerDeviceId: "desk-1", bundleId: DEVICE_BUNDLE } },
+    bundleId: DEVICE_BUNDLE,
+  });
+  const app = await start(host, { controller: { ...PARAMS.controller, bundlePage: true } });
+  await until(app, "label:controller-studio");
+  await app.waitUntil(() => host.calls.includes("fleet_ui_bundle"));
+  await app.wait(200);
+  expect(host.prepared).toEqual([]);
+  await app.waitFor("label:web-ui-update-notice", { state: "gone" });
+});
+
+test("last-session hints are private to the controller account and removable at sign-out", async () => {
+  const hint = { deviceId: "desk-1", workspaceId: "ws-1", sessionId: "s-1" };
+  rememberSessionHint("a", hint);
+  expect(await readSessionHint("b")).toBeNull();
+  expect(await readSessionHint("a")).toEqual(hint);
+  forgetSessionHint("a");
+  expect(await readSessionHint("a")).toBeNull();
 });
