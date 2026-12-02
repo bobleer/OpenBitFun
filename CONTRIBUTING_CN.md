@@ -13,7 +13,7 @@
 ### 环境准备
 
 - Node.js 22.12+（建议 LTS 版本）
-- pnpm 10.15.0（建议通过 Corepack 使用）
+- pnpm 12.26.0（运行 `npm install -g pnpm@12.26.0` 安装）
 - Rust toolchain（通过 rustup 安装），原生桌面应用需要 Rust 1.97 或更新版本
 - Linux 构建原生桌面另需 GTK4、libadwaita 和 WebKitGTK 6.0 开发包
 - 锁定版本的 [NSH CLI](docs/architecture/nsh-frontend.md)（`v0.8.0`）会在 `pnpm install` 时自动安装到 `~/.nsh/bin` 并链接至 `node_modules/.bin/nsh`（也可手动执行 `pnpm run nsh:install`，或设置 `OPENBITFUN_SKIP_NSH_INSTALL=1` 跳过）
