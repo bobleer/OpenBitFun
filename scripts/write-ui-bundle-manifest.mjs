@@ -144,10 +144,39 @@ export function nshVersion() {
   return String(result.stdout ?? '').match(/\b(\d+\.\d+\.\d+[^\s]*)/)?.[1] ?? 'unknown';
 }
 
+// Read the NSH packager's generated entry once. Keep this script dependency-free:
+// standalone CLI installs invoke it with only Node and the NSH toolchain.
+function bootPathsOf(html, present) {
+  const paths = new Set(['index.html']);
+  const add = value => {
+    const path = typeof value === 'string' ? value.replace(/^\.\//, '') : '';
+    if (!present.has(path)) throw new Error(`missing boot file in the web package: ${value}`);
+    paths.add(path);
+  };
+  let app;
+  const documentResources = [];
+  for (const tag of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>|<link\b([^>]*)>/gi)) {
+    const attrs = Object.fromEntries(Array.from((tag[1] ?? tag[3]).matchAll(/([\w-]+)\s*=\s*(["'])(.*?)\2/g), m => [m[1], m[3]]));
+    if (attrs.id === 'nsh-app') app = JSON.parse(tag[2]);
+    if (attrs.src) documentResources.push(attrs.src);
+    if (['modulepreload', 'preload', 'stylesheet'].includes(attrs.rel)) documentResources.push(attrs.href);
+  }
+  if (!app) return null; // A pre-NSH entry keeps legacy discovery.
+  for (const path of documentResources) add(path);
+  for (const path of [app.wasm, app.code, app.host, app.runtime]) if (path) add(path);
+  for (const chunk of app.entryChunks ?? []) add(app.chunks?.[chunk]);
+  // NSH loads its realm modules and native facades indirectly.
+  for (const path of present) {
+    if (/^facades\/.*\.js$|^browser\.[^/]+\/(?:runtime|page|bootstrap|realm|loader)\.js$/.test(path)) paths.add(path);
+  }
+  return paths;
+}
+
 /** Builds the manifest of the bundle in `bundleDir` (no write). */
 export function buildUiBundleManifest(bundleDir, { product = 'openbitfun', version, nsh } = {}) {
   const paths = listFiles(bundleDir).filter(path => path !== MANIFEST_FILE);
   const present = new Set(paths);
+  const boot = bootPathsOf(readFileSync(join(bundleDir, 'index.html'), 'utf8'), present);
   const isSibling = path => SIBLING_EXTENSIONS.some(extension => path.endsWith(extension) && present.has(path.slice(0, -extension.length)));
   const files = paths
     .filter(path => !isSibling(path))
@@ -155,6 +184,7 @@ export function buildUiBundleManifest(bundleDir, { product = 'openbitfun', versi
     .map(path => {
       const bytes = readFileSync(join(bundleDir, path));
       const file = { path, sha256: sha256Hex(bytes), size: bytes.length };
+      if (boot?.has(path)) file.boot = true;
       if (present.has(`${path}.br`)) {
         const br = readFileSync(join(bundleDir, `${path}.br`));
         file.br = { sha256: sha256Hex(br), size: br.length };

@@ -30,7 +30,10 @@
   const DISCLAIMER_KEY = "openbitfun:remote-connect:disclaimer-agreed:v1";
   const UI_LOADER_STORE_MESSAGE = "obf-ui-store";
   const UI_LOADER_LOOKUP_MESSAGE = "obf-ui-lookup";
+  const UI_LOADER_PREFETCH_MESSAGE = "obf-ui-prefetch";
+  const UI_LOADER_WARM_MESSAGE = "obf-ui-warm";
   const UI_LOADER_TIMEOUT_MS = 15000;
+  const UI_LOADER_WARM_TIMEOUT_MS = 45000;
   // Fast-path cache lookup should resolve locally in a few ms; a short cap avoids
   // stalling when an older Service Worker ignores `obf-ui-lookup` during upgrades.
   const UI_LOADER_LOOKUP_TIMEOUT_MS = 250;
@@ -972,6 +975,45 @@
     });
   }
 
+  function warmWorkerBundle(worker, bundleId, onProgress, timeoutMs = UI_LOADER_WARM_TIMEOUT_MS) {
+    return new Promise(resolve => {
+      const channel = new MessageChannel();
+      let settled = false;
+      const finish = value => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        channel.port1.close();
+        resolve(value);
+      };
+      const timer = setTimeout(() => finish({ ok: false, timeout: true }), timeoutMs);
+      channel.port1.onmessage = event => {
+        const msg = event.data;
+        if (!msg) return;
+        if (msg.type === "progress") {
+          if (onProgress) {
+            try {
+              onProgress(msg);
+            } catch {}
+          }
+          return;
+        }
+        if (msg.type === "done") {
+          finish(msg);
+        }
+      };
+      try {
+        worker.postMessage({ type: UI_LOADER_WARM_MESSAGE, bundleId }, [channel.port2]);
+      } catch {
+        finish({ ok: false });
+      }
+    });
+  }
+
+  function formatMegabytes(bytes) {
+    return (Math.max(0, bytes) / (1024 * 1024)).toFixed(1);
+  }
+
   // ── Browser runtime controller UI ──
 
   function startApp(window) {
@@ -1033,6 +1075,7 @@
       devices: [],
       entryCandidates: [],
       connectingId: null,
+      warmProgress: null,
       busy: false,
       failure: null,
       disclaimerOpen: false,
@@ -1108,16 +1151,50 @@
       return parsed;
     }
 
+    function updateOpeningProgressDom() {
+      const wrap = doc.getElementById("opening-progress");
+      const fill = doc.getElementById("opening-progress-fill");
+      const meta = doc.getElementById("opening-progress-meta");
+      if (!wrap || !fill || !meta) return;
+      const p = state.warmProgress;
+      if (!p || !(p.totalBytes > 0)) {
+        wrap.hidden = true;
+        return;
+      }
+      const clamped = Math.min(p.totalBytes, Math.max(0, p.loadedBytes || 0));
+      const pct = Math.min(100, Math.round((clamped / p.totalBytes) * 100));
+      wrap.hidden = false;
+      fill.style.width = `${pct}%`;
+      meta.textContent = `${pct}% · ${formatMegabytes(clamped)} / ${formatMegabytes(p.totalBytes)} MB`;
+    }
+
     async function openDeviceBundle(device) {
       state.connectingId = device.deviceId;
+      state.warmProgress = null;
       render();
       const inlineKey = typeof device.publicKey === "string" && device.publicKey.length > 0 ? device.publicKey : null;
+      const workerPromise = ensureUiWorker().catch(err => {
+        throw uiPrepareError(err);
+      });
+      // If the gateway returned untrusted prefetch hints for this device, start
+      // downloading the largest blobs in parallel with the E2E manifest handshake.
+      if (Array.isArray(device.uiPrefetch) && device.uiPrefetch.length > 0) {
+        void workerPromise
+          .then(worker => {
+            try {
+              worker.postMessage({
+                type: UI_LOADER_PREFETCH_MESSAGE,
+                deviceId: device.deviceId,
+                hints: device.uiPrefetch,
+              });
+            } catch {}
+          })
+          .catch(() => undefined);
+      }
       const [keyAnswer, key, worker] = await Promise.all([
         inlineKey ? Promise.resolve({ publicKey: inlineKey }) : apiRequest(`/devices/${encodeURIComponent(device.deviceId)}/key`),
         getDeviceKey(),
-        ensureUiWorker().catch(err => {
-          throw uiPrepareError(err);
-        }),
+        workerPromise,
       ]);
       const devicePublicKey = typeof keyAnswer.publicKey === "string" ? keyAnswer.publicKey : "";
       if (!devicePublicKey) throw new LauncherError("unreachable", "This device has no key in your account");
@@ -1147,6 +1224,15 @@
       }
       if (!answer.ok || typeof answer.bundleId !== "string" || !BUNDLE_ID_RE.test(answer.bundleId)) {
         throw uiPrepareError(new Error(answer.error || "ui_bundle_invalid: no bundle id"));
+      }
+
+      // Keep the Launcher progress screen visible until boot assets finish
+      // caching in `obf-ui-cas-v1`, avoiding a blank black page during cold download.
+      if (answer.supportsWarm === true) {
+        await warmWorkerBundle(worker, answer.bundleId, snap => {
+          state.warmProgress = snap;
+          updateOpeningProgressDom();
+        });
       }
 
       try {
@@ -1593,6 +1679,23 @@
     function renderMain() {
       if (state.phase === "starting" || state.phase === "opening") {
         const label = state.phase === "starting" ? tr("launcher.checking") : tr("launcher.opening");
+        const p = state.phase === "opening" ? state.warmProgress : null;
+        const hasProgress = Boolean(p && p.totalBytes > 0);
+        const clamped = hasProgress ? Math.min(p.totalBytes, Math.max(0, p.loadedBytes || 0)) : 0;
+        const pct = hasProgress ? Math.min(100, Math.round((clamped / p.totalBytes) * 100)) : 0;
+        const fill = el("div", { id: "opening-progress-fill", className: "opening-progress-fill" });
+        fill.style.width = `${pct}%`;
+        const meta = el(
+          "div",
+          { id: "opening-progress-meta", className: "opening-meta" },
+          hasProgress ? `${pct}% · ${formatMegabytes(clamped)} / ${formatMegabytes(p.totalBytes)} MB` : "",
+        );
+        const progressWrap = el(
+          "div",
+          { id: "opening-progress", className: "opening-progress", hidden: !hasProgress },
+          el("div", { className: "opening-progress-track" }, fill),
+          meta,
+        );
         return el(
           "div",
           {
@@ -1603,6 +1706,7 @@
           },
           el("div", { className: "spinner", "aria-label": "Loading" }),
           el("div", { className: "opening-label" }, label),
+          state.phase === "opening" ? progressWrap : null,
         );
       }
 
