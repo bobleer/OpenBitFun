@@ -18,7 +18,7 @@ import { syncContentWidthFromHost } from "./contentWidthStore";
 import { loadFontPreference } from "./fontPreferenceStore";
 import { isCommandUnavailable } from "./hostCommands";
 import { loadPermissions } from "./permissionPolicyStore";
-import { loadSendPolicy } from "./sendPolicyStore";
+import { refreshSendPolicy } from "./sendPolicyStore";
 import { refreshLoadedGeneralControl, refreshLoadedSettingsValues } from "./settingsStore";
 import { loadKeybindings } from "./shortcutsStore";
 import { syncAppearanceFromHost } from "./themeStore";
@@ -89,10 +89,12 @@ function subscribe(): void {
   });
   listenEvent<{ keys?: unknown }>(SETTINGS_APPLIED_EVENT, (payload, meta) => {
     const keys = Array.isArray(payload?.keys) ? payload.keys.map(String) : [];
+    if (!keys.length || keys.includes("app.flow_chat.send_during_turn")) {
+      void refreshSendPolicy(meta.origin || undefined);
+    }
     if (!meta.origin || meta.origin === fleetDeviceContext()) {
       void refreshLoadedSettingsValues();
       if (!keys.length || keys.includes("app.auto_update")) void refreshLoadedGeneralControl();
-      if (!keys.length || keys.includes("app.flow_chat.send_during_turn")) void loadSendPolicy();
       if (!keys.length || keys.some(key => key === "app.flow_chat.show_permission_mode_control" || key.startsWith("tool_permissions."))) {
         void loadPermissions();
       }

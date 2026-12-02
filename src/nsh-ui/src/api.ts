@@ -658,8 +658,8 @@ export const createTerminal = (request: {
   rows?: number;
 }, options?: InvokeCommandOptions) => invokeCommand<TerminalSession>("terminal_create", request, options);
 
-export const writeTerminal = (sessionId: string, data: string) =>
-  invokeCommand<unknown>("terminal_write", { sessionId, data });
+export const writeTerminal = (sessionId: string, data: string, options?: InvokeCommandOptions) =>
+  invokeCommand<unknown>("terminal_write", { sessionId, data }, options);
 
 export const resizeTerminal = (sessionId: string, cols: number, rows: number) =>
   invokeCommand<unknown>("terminal_resize", { sessionId, cols, rows });
