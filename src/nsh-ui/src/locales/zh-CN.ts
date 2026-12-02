@@ -914,6 +914,8 @@ export const zhCNMessages: Record<MessageKey, string> = {
 
   // ── 文件场景 ──
   "files.explorer": "资源管理器",
+  "files.hiddenFolders": "查看折叠的目录",
+  "files.emptyFolder": "此目录为空。",
   "files.toggleExplorer": "展开或收起文件树",
   "files.refreshExplorer": "刷新文件树",
   "files.fileActions": "文件操作",

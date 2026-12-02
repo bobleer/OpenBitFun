@@ -915,6 +915,8 @@ export const enUSMessages = {
 
   // ── Files Scene ──
   "files.explorer": "Explorer",
+  "files.hiddenFolders": "Show hidden folders",
+  "files.emptyFolder": "This folder is empty.",
   "files.toggleExplorer": "Toggle explorer",
   "files.refreshExplorer": "Refresh explorer",
   "files.fileActions": "File actions",

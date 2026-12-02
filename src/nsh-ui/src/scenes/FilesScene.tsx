@@ -1,4 +1,5 @@
 import { PopupOverlay, PopupPresence } from "../ui/popupPresence";
+import { FileBreadcrumbs } from "../ui/FileBreadcrumbs";
 import { ToolPaneHeader } from "../ui/toolPane";
 import {
   cleanup,
@@ -37,9 +38,7 @@ import { isDesktopLocalShell, isRemotePeerContext } from "../shared/deviceScope"
 import {
   basenameOfPath,
   dirnameOfPath,
-  isPathAtOrUnder,
   isRemoteWorkspace as isRemoteWorkspaceRecord,
-  joinWorkspacePath,
   resolveWorkspaceMarkdownLink,
 } from "../shared/workspaceUtils";
 import {
@@ -653,62 +652,6 @@ const knownDirectoryPaths = computed(() => {
   for (const entries of Object.values(dirChildren())) visit(entries);
   return directories;
 });
-
-interface BreadcrumbSegment {
-  label: string;
-  path: string;
-  isLast: boolean;
-}
-
-function buildBreadcrumbs(filePath: string, rootPath: string): BreadcrumbSegment[] {
-  const remote = isRemoteWorkspace();
-  const normalizedRoot = remote
-    ? rootPath === "/"
-      ? "/"
-      : rootPath.replace(/\/+$/, "")
-    : /^[A-Za-z]:[\\/]+$/.test(rootPath)
-      ? rootPath.slice(0, 3)
-      : rootPath === "/"
-        ? "/"
-        : rootPath.replace(/[\\/]+$/, "");
-  if (normalizedRoot && isPathAtOrUnder(filePath, normalizedRoot, remote)) {
-    const restRaw =
-      normalizedRoot === "/" || /^[A-Za-z]:[\\/]$/.test(normalizedRoot)
-        ? filePath.slice(normalizedRoot.length)
-        : filePath.slice(normalizedRoot.length);
-    const rest = remote ? restRaw.replace(/^\/+/, "") : restRaw.replace(/^[\\/]+/, "");
-    const parts = rest ? rest.split(remote ? /\/+/ : /[\\/]+/).filter(Boolean) : [];
-    const segments: BreadcrumbSegment[] = [
-      {
-        label: basenameOfPath(normalizedRoot, remote) || normalizedRoot,
-        path: normalizedRoot,
-        isLast: parts.length === 0,
-      },
-    ];
-    let current = normalizedRoot;
-    parts.forEach((part, index) => {
-      current = joinWorkspacePath(current, part, remote);
-      segments.push({
-        label: part,
-        path: current,
-        isLast: index === parts.length - 1,
-      });
-    });
-    return segments;
-  }
-  const parts = filePath.split(remote ? /\/+/ : /[\\/]+/).filter(Boolean);
-  if (parts.length === 0) return [{ label: filePath, path: filePath, isLast: true }];
-  const prefix = filePath.startsWith("/") ? "/" : "";
-  let current = "";
-  return parts.map((part, index) => {
-    current = current ? joinWorkspacePath(current, part, remote) : `${prefix}${part}`;
-    return {
-      label: part,
-      path: current,
-      isLast: index === parts.length - 1,
-    };
-  });
-}
 
 async function copyText(text: string): Promise<void> {
   try {
@@ -3923,67 +3866,10 @@ function Preview(props: { compact?: boolean; stacked?: boolean; onBack?: () => v
               ...paintTransition(MOTION_DURATION.fast),
             }}
           >
-            <Scroll smoothWheel horizontal style={{ flex: 1, minWidth: 120 }} scrollbar={false}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
-                <Each of={buildBreadcrumbs(file().path, activeWorkspaceRoot())} key={seg => seg.path}>
-                  {(seg, index) => (
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 0 }}>
-                      <If when={index() > 0}>
-                        <Icon name="chevron-right" size={12} color={palette().textMuted} />
-                      </If>
-                      <View
-                        role={seg().isLast ? undefined : "button"}
-                        tooltip={
-                          relativeDisplayPath(seg().path, activeWorkspaceRoot()) !== seg().label ? (
-                            <TooltipBubble
-                              text={relativeDisplayPath(seg().path, activeWorkspaceRoot())}
-                            />
-                          ) : undefined
-                        }
-                        hitSlop={seg().isLast ? undefined : touchSlop(24)}
-                        onPress={
-                          seg().isLast
-                            ? undefined
-                            : () => {
-                                selectedPath.set(seg().path);
-                                void setExpanded(seg().path, true);
-                              }
-                        }
-                        style={{
-                          paddingHorizontal: space.xs,
-                          paddingVertical: 2,
-                          borderRadius: radii.xs,
-                          borderCurve: "continuous",
-                          backgroundColor: seg().isLast ? palette().surfaceSubtle : "transparent",
-                          cursor: seg().isLast ? "default" : "pointer",
-                          userSelect: "none",
-                          ...pressTransition(MOTION_DURATION.fast),
-                        }}
-                        hoverStyle={
-                          seg().isLast ? undefined : { backgroundColor: palette().panelHover }
-                        }
-                        activeStyle={seg().isLast ? undefined : tactileActiveStyle(0.97)}
-                        focusVisibleStyle={seg().isLast ? undefined : focusRingStyle()}
-                      >
-                        <Text
-                          style={{
-                            maxWidth: props.compact ? 110 : 180,
-                            ...textStyle("caption", {
-                              color: seg().isLast ? palette().text : palette().textMuted,
-                            }),
-                            fontWeight: seg().isLast ? "600" : "400",
-                            numberOfLines: 1,
-                            textOverflow: "ellipsis-middle",
-                          }}
-                        >
-                          {seg().label}
-                        </Text>
-                      </View>
-                    </View>
-                  )}
-                </Each>
-              </View>
-            </Scroll>
+            <Each of={[editorDocumentKey()]} key={key => key}>
+              {() => <FileBreadcrumbs path={file().path} root={activeWorkspaceRoot()} remote={isRemoteWorkspace()}
+                workspaceId={activeWorkspaceId()} onOpen={path => void openFileAt(path)} />}
+            </Each>
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, flexShrink: 0 }}>
               <If when={hasUnsavedEdit()}>
                 <Text
