@@ -1,11 +1,11 @@
 [package]
-name = "nsh-app-openbitfun-mobile-native-android"
+name = "nsh-app-openbitfun-mobile-native-2c6bb152-android"
 version = "0.0.0"
 edition = "2024"
 publish = false
 
 [lib]
-name = "nsh_app_openbitfun_mobile_native_android"
+name = "nsh_app_openbitfun_mobile_native_2c6bb152_android"
 path = "lib.rs"
 crate-type = ["cdylib"]
 
@@ -28,7 +28,8 @@ updater = ["nsh-platform-android/updater"]
 svg = ["nsh-platform-android/svg"]
 
 [dependencies]
-nsh-core = { version = "=0.7.2" }
-nsh-platform-android = { version = "=0.7.2", default-features = false }
-nsh-base = { version = "=0.7.2", default-features = false }
+nsh-core = { version = "=0.8.0" }
+nsh-platform-android = { version = "=0.8.0", default-features = false }
+nsh-base = { version = "=0.8.0", default-features = false }
 app_openbitfun_mobile_native = { package = "openbitfun-mobile-native", path = "/Users/liwenbo/ide_dev/repo/OpenBitFun/src/apps/mobile-nsh/native" }
+app_nsh_extra = { package = "nsh-extra", version = "=0.8.0", features = ["share"] }

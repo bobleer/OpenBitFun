@@ -1,6 +1,6 @@
 --- a/src/system.rs
 +++ b/src/system.rs
-@@ -178,7 +178,6 @@
+@@ -181,7 +181,6 @@ window.nsh-window.nsh-transparent.csd, window.nsh-window.nsh-transparent.solid-c
  struct Appearance {
      dark: bool,
      font_scale: f32,
@@ -8,7 +8,7 @@
      rtl: bool,
      screen_reader: bool,
  }
-@@ -327,13 +326,13 @@
+@@ -330,13 +329,13 @@ fn install() {
      sync_composited(&display);
      display.connect_composited_notify(sync_composited);
      let settings = gtk::Settings::for_display(&display);
@@ -23,7 +23,7 @@
      watch_portal();
      watch_screen_reader();
      watch_time_zone();
-@@ -362,9 +361,6 @@
+@@ -365,9 +364,6 @@ fn appearance() -> Appearance {
          font_scale: settings
              .as_ref()
              .map_or(1.0, |s| font_scale(s.gtk_xft_dpi())),
@@ -33,7 +33,7 @@
          rtl: gtk::Widget::default_direction() == gtk::TextDirection::Rtl,
          screen_reader,
      }
-@@ -468,7 +464,7 @@
+@@ -475,7 +471,7 @@ fn update(surface: &Surface, appearance: Appearance) {
      env.locale = LOCALE.with(|l| *l);
      env.locale_settings = locale_settings();
      env.font_scale = appearance.font_scale;
@@ -44,7 +44,7 @@
      env.pixel_ratio = crate::window::primary(surface)
 --- a/src/keymap.rs
 +++ b/src/keymap.rs
-@@ -161,6 +161,7 @@
+@@ -152,6 +152,7 @@ pub(crate) fn attach(surface: &Rc<Surface>, root: &NshView) {
                  let held = &surface.keymap.held;
                  if repeat || held.get() != Some(id) {
                      held.set(Some(id));
@@ -52,15 +52,15 @@
                      surface.event(
                          ROOT_ID,
                          EventKind::KeyCommand,
-@@ -219,6 +220,7 @@
-             && fires(surface, root.upcast_ref(), b.in_text, gives_way(b))
-     });
+@@ -211,6 +212,7 @@ pub(crate) fn press(surface: &Surface, stroke: Keystroke) -> bool {
+         .rev()
+         .find(|b| b.keystroke == stroke && fires(b));
      if let Some(binding) = fired {
 +        crate::text_input::flush_focused_change(root.upcast_ref());
          surface.event(
              ROOT_ID,
              EventKind::KeyCommand,
-@@ -321,6 +323,7 @@
+@@ -314,6 +316,7 @@ pub(crate) fn raw(surface: &Surface, event: &gtk::gdk::Event, repeat: bool) -> R
          watch_releases(surface, &window);
      }
      surface.keymap.held.set(Some(binding.id));
@@ -70,12 +70,10 @@
          EventKind::KeyCommand,
 --- a/src/text_input.rs
 +++ b/src/text_input.rs
-@@ -1645,4 +1645,20 @@
- /// keyboard to show it over on the desktop, so it stays unmounted.
- pub(crate) fn accessory(_surface: &Rc<Surface>, _parent: &NshView, child: &NshView) {
+@@ -1667,6 +1667,22 @@ pub(crate) fn accessory(_surface: &Rc<Surface>, _parent: &NshView, child: &NshVi
      log::debug!("input accessory {} is not shown on Linux", child.id());
-+}
-+
+ }
+ 
 +/// Reports text already typed before a shortcut acts on the focused input.
 +pub(crate) fn flush_focused_change(widget: &gtk::Widget) {
 +    let Some(input) = widget
@@ -90,4 +88,8 @@
 +    if let Some(cx) = input.cx.get() {
 +        cx.flush_change();
 +    }
- }
++}
++
+ /// `focus()`.
+ pub(crate) fn focus(view: &NshView) {
+     let input = view.state().input.clone();

@@ -1,6 +1,6 @@
 --- a/src/system.rs
 +++ b/src/system.rs
-@@ -123,7 +123,7 @@
+@@ -123,7 +123,7 @@ use windows::{
              Shell::{SetCurrentProcessExplicitAppUserModelID, ShellExecuteW},
              WindowsAndMessaging::{
                  GA_ROOT, GetAncestor, GetForegroundWindow, GetWindowThreadProcessId, IsIconic,
@@ -9,7 +9,7 @@
                  SW_SHOWNORMAL, SYSTEM_PARAMETERS_INFO_ACTION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
                  SystemParametersInfoW, WM_CLOSE,
              },
-@@ -176,7 +176,6 @@
+@@ -176,7 +176,6 @@ thread_local! {
  struct Settings {
      dark: bool,
      font_scale: f32,
@@ -17,7 +17,7 @@
      rtl: bool,
      screen_reader: bool,
      locale: Locale,
-@@ -288,8 +287,6 @@
+@@ -290,8 +289,6 @@ fn settings() -> Settings {
              w!("Software\\Microsoft\\Accessibility"),
              w!("TextScaleFactor"),
          )),
@@ -26,7 +26,7 @@
          rtl: ui_language_rtl(),
          screen_reader: spi_bool(SPI_GETSCREENREADER) == Some(true),
          locale,
-@@ -463,7 +460,7 @@
+@@ -490,7 +487,7 @@ fn update(surface: &Surface, settings: Settings) {
      env.locale_settings = settings.locale_settings;
      env.locale_settings.time_zone = time_zone();
      env.font_scale = settings.font_scale;

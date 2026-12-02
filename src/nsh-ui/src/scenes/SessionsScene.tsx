@@ -3168,9 +3168,6 @@ function fullReplySignal(key: string): Signal<boolean> {
 const SESSION_MARKDOWN_EXTENSIONS = [MARKDOWN_MEDIA_EXTENSION];
 const COMPLETED_MARKDOWN_EXTENSIONS = [...SESSION_MARKDOWN_EXTENSIONS, ...MERMAID_MARKDOWN_EXTENSIONS];
 const EMPTY_FIGURES: InlineFigureDirective[] = [];
-// The packaged NSH TextView supports this additional prop; SDK declarations
-// still describe the stock release used by the standalone development CLI.
-const deferredListPresentation = { deferListItems: true };
 
 function MarkdownBody(props: { text: string; live?: boolean; itemKey?: string; turn?: TranscriptTurnView; fullText?: string; pane?: 0 | 1; sessionKey?: string | null; searchKey?: string }) {
   const selection = useTranscriptSelectionSource(() => props.itemKey);
@@ -3201,7 +3198,6 @@ function MarkdownBody(props: { text: string; live?: boolean; itemKey?: string; t
     <View style={{ width: "100%", gap: space.sm }}>
       <If when={Boolean(preparedText())}>
         <TextView
-          {...deferredListPresentation}
           markdown={searchDocument() ? null : preparedText()}
           document={searchDocument()}
           ref={selection.textViewRef}

@@ -22,6 +22,7 @@
   "files": [
     "./types/nsh/globals.d.ts",
     "./types/nsh/assets.d.ts",
-    "./types/nsh/tokens.d.ts"
+    "./types/nsh/tokens.d.ts",
+    "./types/nsh/translations.d.ts"
   ]
 }

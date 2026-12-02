@@ -16,6 +16,14 @@ codegen-units = 1
 strip = true
 panic = "abort"
 
+# The release runners `nsh package` builds, as nsh builds its own (nsh's
+# `Cargo.toml`): fat LTO over one codegen unit, for size. A profile of
+# their own, so `nsh run --release` keeps building its host without LTO.
+[profile.runner]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+
 # The development web runtime (`nsh run --target web`): built again on
 # every change to the app's Rust code, so incremental and without LTO; the
 # app's crates at -O1, the others for size.

@@ -8,20 +8,22 @@ test("phone shares a local Markdown file and keeps the saved review after sharin
   // together so a shared path must resolve to the bytes written by the phone.
   const app = await open("./fixtures/reviewShareApp.tsx", {
     platform: "android",
+    host: {
+      handlers: {
+        "openbitfun.shareAvailable": () => true,
+        "openbitfun.shareShow": (payload: { title: string; files: string[] }) => {
+          const [path] = payload.files;
+          shared.push({ title: payload.title, path, text: files.get(path) });
+          return { action };
+        },
+      },
+    },
     modules: {
       "fs/promises": {
         readdir: () => [],
         mkdir: () => null,
         writeFile: (path: string, text: string) => { files.set(path, text); },
         unlink: (path: string) => { files.delete(path); },
-      },
-      nsh: {
-        "Share.available": () => true,
-        "Share.show": (payload: { title: string; files: string[] }) => {
-          const [path] = payload.files;
-          shared.push({ title: payload.title, path, text: files.get(path) });
-          return { action };
-        },
       },
     },
   });

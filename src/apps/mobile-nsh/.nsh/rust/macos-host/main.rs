@@ -2,7 +2,7 @@
 
 fn main() -> std::process::ExitCode {
     #[cfg(target_os = "macos")]
-    nsh_platform_macos::set_ui_sets(vec![nsh_base::registry(), set_app_openbitfun_mobile_native()]);
+    nsh_platform_macos::set_ui_sets(vec![nsh_base::registry(), set_app_openbitfun_mobile_native(), set_app_nsh_extra()]);
     #[cfg(target_os = "macos")]
     nsh_platform_macos::set_components(app_components);
     nsh_macos_host::main()
@@ -14,6 +14,14 @@ fn set_app_openbitfun_mobile_native() -> nsh_core::element::Registry {
     #[allow(unused_imports)]
     use app_openbitfun_mobile_native::*;
     __nsh_native_module() // the crate openbitfun-mobile-native (nsh.json "rust")
+}
+
+/// The UI set of the crate nsh-extra: the entry `#[native_module("…")]` makes in it.
+#[cfg(target_os = "macos")]
+fn set_app_nsh_extra() -> nsh_core::element::Registry {
+    #[allow(unused_imports)]
+    use app_nsh_extra::*;
+    __nsh_native_module() // the crate nsh-extra (nsh.json "dependencies", from nsh)
 }
 
 // Without the entry: nsh's stand-in, which fails the build saying what to add.
@@ -28,6 +36,11 @@ fn app_components(__nsh_components: &nsh_platform_macos::Components) {
         #[allow(unused_imports)]
         use app_openbitfun_mobile_native::*;
         __nsh_native_components_macos(__nsh_components); // the crate openbitfun-mobile-native (nsh.json "rust")
+    }
+    {
+        #[allow(unused_imports)]
+        use app_nsh_extra::*;
+        __nsh_native_components_macos(__nsh_components); // the crate nsh-extra (nsh.json "dependencies", from nsh)
     }
 }
 

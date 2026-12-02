@@ -4,7 +4,7 @@
 
 fn main() -> std::process::ExitCode {
     #[cfg(target_os = "windows")]
-    nsh_platform_windows::set_ui_sets(vec![nsh_base::registry(), set_app_openbitfun_mobile_native()]);
+    nsh_platform_windows::set_ui_sets(vec![nsh_base::registry(), set_app_openbitfun_mobile_native(), set_app_nsh_extra()]);
     #[cfg(target_os = "windows")]
     nsh_platform_windows::set_components(app_components);
     nsh_windows_app::main()
@@ -16,6 +16,14 @@ fn set_app_openbitfun_mobile_native() -> nsh_core::element::Registry {
     #[allow(unused_imports)]
     use app_openbitfun_mobile_native::*;
     __nsh_native_module() // the crate openbitfun-mobile-native (nsh.json "rust")
+}
+
+/// The UI set of the crate nsh-extra: the entry `#[native_module("…")]` makes in it.
+#[cfg(target_os = "windows")]
+fn set_app_nsh_extra() -> nsh_core::element::Registry {
+    #[allow(unused_imports)]
+    use app_nsh_extra::*;
+    __nsh_native_module() // the crate nsh-extra (nsh.json "dependencies", from nsh)
 }
 
 // Without the entry: nsh's stand-in, which fails the build saying what to add.
@@ -30,6 +38,11 @@ fn app_components(__nsh_components: &nsh_platform_windows::Components) {
         #[allow(unused_imports)]
         use app_openbitfun_mobile_native::*;
         __nsh_native_components_windows(__nsh_components); // the crate openbitfun-mobile-native (nsh.json "rust")
+    }
+    {
+        #[allow(unused_imports)]
+        use app_nsh_extra::*;
+        __nsh_native_components_windows(__nsh_components); // the crate nsh-extra (nsh.json "dependencies", from nsh)
     }
 }
 
