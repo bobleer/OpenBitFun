@@ -37,12 +37,13 @@ test("ordinary messages target their own whiteboard from either composer", async
   }
 });
 
-for (const applied of [false, true]) test(`a drawing from chat offers ${applied ? "its saved receipt" : "preview and apply"} in that turn`, async () => {
+for (const applied of [false, true]) test(`a drawing from chat offers preview and apply ${applied ? "after" : "before"} the first application`, async () => {
   const sessionId = "session-1";
   const turnId = "draw";
   const directory = "/repo/.openbitfun/whiteboards";
   const name = (await contentHash(sessionId)) + "-scene-review-" + (await contentHash(turnId)) + ".json";
-  const review = { id: "b".repeat(64), sessionId, turnId, revisions: [], proposal: { summary: "Orchard architecture" } };
+  const review = { id: "b".repeat(64), sessionId, turnId, revisions: [],
+    proposal: { summary: "Orchard architecture", scenePatch: { upsert: [{ id: "tree", type: "rectangle" }], delete: [] } } };
   const saved = directory + "/" + sessionId + ".excalidraw";
   const backend = createBackend({ fileContent: {
     [directory + "/" + name]: JSON.stringify(review),
@@ -62,11 +63,12 @@ for (const applied of [false, true]) test(`a drawing from chat offers ${applied 
   };
   const app = await open("../WebApp.tsx", { width: 1440, height: 900, platform: "macos", host: { handlers: backend.handlers } });
   await openSession(app, "NSH skeleton");
-  const label = applied ? "View whiteboard" : "Preview on whiteboard";
-  await app.waitFor(label);
-  expect(app.shows("Apply preview")).toBe(!applied);
-  expect(app.shows("Applied to whiteboard")).toBe(applied);
-  await app.press(label);
+  await app.waitFor("Preview on whiteboard");
+  expect(app.shows("text:1 added")).toBe(true);
+  expect(app.shows("Apply to whiteboard")).toBe(true);
+  expect(app.shows("View whiteboard")).toBe(true);
+  expect(app.shows("Applied to whiteboard")).toBe(false);
+  await app.press(applied ? "Apply to whiteboard" : "Preview on whiteboard");
   await app.waitFor("id:whiteboard-actions-session-1");
 });
 

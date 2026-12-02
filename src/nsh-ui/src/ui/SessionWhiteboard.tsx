@@ -18,7 +18,7 @@ import { currentLocale, tr } from "../i18n";
 import {
   attachBoardSnapshot,
   boardDocument,
-  invalidateBoardReceipts,
+  invalidateBoardReviews,
   pendingBoardDiagram,
   requestedBoardReview,
   type BoardReviewRequest,
@@ -142,7 +142,7 @@ function BoardPane(props: { owner: BoardOwner }) {
       else await doc.save();
     }
     await open();
-    invalidateBoardReceipts(props.owner);
+    invalidateBoardReviews(props.owner);
   }
   const stop = listenEvent<{ sessionId?: string; session_id?: string }>(
     "agentic://dialog-turn-completed",
@@ -215,13 +215,6 @@ function BoardPane(props: { owner: BoardOwner }) {
       if (disposed || requestedBoardReview() !== request) return;
       if (latest?.id !== request.reviewId || runningTurnOf(props.owner.sessionId, props.owner.device) === request.turnId)
         throw new Error(tr("board.stale"));
-      if (doc.scene && JSON.parse(doc.scene).openbitfunAppliedProposals?.includes(latest.id)) {
-        await doc.save();
-        invalidateBoardReceipts(props.owner);
-        finishRequest(request);
-        busy.set(false);
-        return;
-      }
       send(request.action === "apply" ? "applyProposal" : "previewProposal", { review: latest, label: tr("board.preview") });
     } catch (e) {
       finishRequest(request);
@@ -297,6 +290,11 @@ function BoardPane(props: { owner: BoardOwner }) {
       busy.set(false);
     }
     if (m.type === "previewClosed" && m.id === previewId()) previewId.set("");
+    if (m.type === "alreadyExists" && inFlight?.reviewId === m.id) {
+      finishRequest(inFlight);
+      busy.set(false);
+      pushToast(tr("board.alreadyExists"), "info");
+    }
     if (m.type === "stale") {
       finishRequest(inFlight);
       error(tr("board.stale"));
@@ -305,7 +303,6 @@ function BoardPane(props: { owner: BoardOwner }) {
       doc.change(m.scene);
       try {
         await doc.save();
-        invalidateBoardReceipts(props.owner);
         if (!disposed) pushToast(tr("board.applied"), "info");
       } catch (e) {
         error(String(e));

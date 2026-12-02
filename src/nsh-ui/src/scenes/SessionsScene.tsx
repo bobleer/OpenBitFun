@@ -3773,18 +3773,24 @@ function WhiteboardTurnReview(props: { turnId: () => string; sessionKey: () => s
     if (review) openSessionReview(props.turnId(), props.sessionKey(), review.id, action);
   };
   return <If when={receipt()} else={<If when={unavailable()}><Text style={textStyle("caption")}>{tr("board.unavailable")}</Text></If>}>
-    {review => <View style={{gap:space.xs,alignItems:"flex-start",paddingVertical:space.xs}}>
-      <Text style={textStyle("body")}>{review().summary}</Text>
-      <View style={{flexDirection:"row",flexWrap:"wrap",gap:space.xs,alignItems:"center"}}>
-        <If when={review().applied} else={<>
-          <Button size="sm" variant="secondary" label={tr("board.preview")} disabled={Boolean(requestedBoardReview())}
-            onPress={() => open("preview")} />
-          <Button size="sm" variant="primary" label={tr("board.apply")} disabled={Boolean(requestedBoardReview())}
-            onPress={() => open("apply")} />
-        </>}>
-          <Text style={textStyle("caption")}>{tr("board.applied")}</Text>
-          <Button size="sm" variant="ghost" label={tr("board.openReview")} onPress={() => open("view")} />
-        </If>
+    {review => <View style={{ gap: space.xs, alignItems: "flex-start", paddingVertical: space.xs, maxWidth: "100%" }}>
+      <If when={review().summary}>{summary => <Text style={textStyle("caption")}>{summary()}</Text>}</If>
+      <View style={{
+        flexDirection: "row", flexWrap: "wrap", alignItems: "center", maxWidth: "100%",
+        padding: space.hair, borderRadius: radii.md, borderCurve: "continuous",
+        borderWidth: 1, borderColor: palette().borderSubtle, backgroundColor: palette().panelRaised,
+      }}>
+        <Button size="sm" variant="ghost" leadingIcon="eye" label={tr("common.preview")}
+          accessibilityLabel={tr("board.preview")} tooltip={tr("board.preview")}
+          style={{ paddingHorizontal: space.sm }} disabled={Boolean(requestedBoardReview())}
+          onPress={() => open("preview")} />
+        <Button size="sm" variant="ghost" leadingIcon="plus" label={tr("board.apply")}
+          style={{ paddingHorizontal: space.sm }} disabled={Boolean(requestedBoardReview())}
+          onPress={() => open("apply")} />
+        <View style={{ paddingLeft: space.hair, borderLeftWidth: 1, borderColor: palette().borderSubtle }}>
+          <IconButton size="sm" icon="panel-right" accessibilityLabel={tr("board.openReview")}
+            tooltip={tr("board.openReview")} disabled={Boolean(requestedBoardReview())} onPress={() => open("view")} />
+        </View>
       </View>
     </View>}
   </If>;
