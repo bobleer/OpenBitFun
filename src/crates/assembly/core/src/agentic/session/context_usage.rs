@@ -33,6 +33,7 @@ fn usage_from_event(event: &AgenticEvent) -> Option<(&str, SessionContextUsage)>
             input_tokens,
             output_tokens,
             total_tokens,
+            is_subagent: false,
             ..
         } => Some((
             session_id,

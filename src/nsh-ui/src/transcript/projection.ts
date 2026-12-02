@@ -417,6 +417,7 @@ export function turnSignature(turn: unknown): string {
     String(view.error ?? ""),
     `${userText.length}:${userText.slice(0, 24)}:${userText.slice(-16)}:${userImages}`,
     String(view.tokenUsage?.totalTokens ?? ""),
+    String(view.tokenUsage?.cachedTokens ?? ""),
     `${view.recovery?.status ?? ""}:${view.recovery?.executionGeneration ?? ""}`,
     Array.isArray(figures) ? figures.map(f => `${f?.uri}:${f?.contentBytes}`).join("|") : "",
     String(items.length),

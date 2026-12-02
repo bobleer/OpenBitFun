@@ -7,6 +7,7 @@ import { batch, computed, effect, signal, Storage, untracked } from "nsh";
 import { controllerAccount, controllerDevices } from "./controller/controllerStore";
 import { readSessionHint, rememberSessionHint, type SessionHint } from "./controller/sessionHint";
 import { markInitialHydrationReady, runAfterInitialHydration } from "./startupScheduler";
+import { contextUsage, restoreContextUsage } from "./composerStatusStore";
 import { reconcilePlanBuildTurns } from "./planBuildStore";
 import { onAccountSettingsApplied } from "./accountSyncStore";
 import {
@@ -1887,6 +1888,7 @@ export async function loadTurns(
   if (!workspaceId) return null;
   const key = activeSessionId() === sessionId && activeSessionKey() ? activeSessionKey()! : sessionKey(sessionId);
   const seq = ++turnsLoadSeq;
+  const usageAtReadStart = untracked(() => contextUsage()[key]);
   const route = { target: deviceIdOfKey(key) };
   let loaded: TranscriptTurnView[] | null = null;
   await runStep(
@@ -1946,6 +1948,7 @@ export async function loadTurns(
       reconcilePlanBuildTurns(key, view.turns);
       transcriptCursor = view.cursor ? { sessionKey: key, cursor: view.cursor } : null;
       batch(() => {
+        restoreContextUsage(key, view!.contextUsage, usageAtReadStart);
         primaryExternalHistory.update(key, view!.externalHistory);
         transcriptNotice.set("");
         turnsLoading.set(false);

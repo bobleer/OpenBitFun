@@ -320,7 +320,14 @@ export type ExternalTranscriptHistory =
   | { kind: "source"; ecosystemId: string; sourceStatus?: string; viewedTurnId?: string; incomplete: boolean }
   | { kind: "branch"; ecosystemId: string; sourceSessionId: string };
 
+export interface TranscriptContextUsage {
+  used: number;
+  max: number | null;
+}
+
 export interface SessionTranscriptView {
+  /** Last measured context size, when the session owner has a persisted reading. */
+  contextUsage?: TranscriptContextUsage;
   externalHistory?: ExternalTranscriptHistory;
   sessionId: string;
   /**
