@@ -417,8 +417,14 @@ test("a phone shows the session device's page as a read-only live view, polled o
   );
   const app = await open("../App.tsx", { ...PHONE, host: { handlers: backend.handlers } });
   await openSession(app, "NSH skeleton");
+  // Phone uses the same right-sidebar Browser tab as desktop; no Browser entry in the overflow menu.
   await app.press("thread-actions-trigger");
-  await app.press("session-browser-live");
+  await app.waitFor("session-delete-trigger");
+  expect(app.shows("session-browser-live")).toBe(false);
+  await app.press("thread-actions-trigger");
+  await app.press("id:session-tools-toggle");
+  await app.waitFor("aux-tab-browser");
+  await app.press("aux-tab-browser");
   await app.waitFor("browser-live-view");
   await app.waitFor("browser-live-frame");
   // The copy of the session's page, with its address and a way out to a real browser.
@@ -434,8 +440,8 @@ test("a phone shows the session device's page as a read-only live view, polled o
   // About every 2 s while visible.
   await app.waitUntil(() => captures.length >= 2, { timeout: 6000 });
 
-  // Leaving the view stops the reads.
-  await app.press("phone-back");
+  // Leaving the inspector stops the reads.
+  await app.press("aux-close");
   await app.waitUntil(() => !app.shows("browser-live-view"));
   const seen = captures.length;
   await new Promise(resolve => setTimeout(resolve, 2600));

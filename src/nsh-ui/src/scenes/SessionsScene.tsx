@@ -1785,7 +1785,8 @@ function ThreadMenuTrigger() {
  * The session header (spec §3, §4.5). Desktop: 44 (64 with the origin line),
  * padding 0 24; title 16/600, the device › workspace breadcrumb, then on the
  * right the pane controls and ⋯.
- * Phone: 48, ‹ back, the title 15/600 over the device badge, ⋯.
+ * Phone: 56, ‹ back, the title 15/600 over the device badge, right sidebar
+ * toggle, and ⋯ (split view stays desktop-only).
  */
 function ConversationHeader(props: { paneToRight: () => boolean }) {
   const toggleSplit = () => {
@@ -1945,9 +1946,19 @@ function ConversationHeader(props: { paneToRight: () => boolean }) {
             </View>
           </View>
           <BackgroundCommandsButton />
-          <If when={activeSession()}>
-            <ThreadMenuTrigger />
-          </If>
+          <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 0 }}>
+            <TouchTargetButton
+              icon="panel-right"
+              tone={auxPaneOpen() ? "active" : "ghost"}
+              testID="session-tools-toggle"
+              accessibilityLabel={toolsLabel()}
+              expanded={auxPaneOpen()}
+              onPress={toggleAuxPane}
+            />
+            <If when={activeSession()}>
+              <ThreadMenuTrigger />
+            </If>
+          </View>
         </View>
       </If>
 
@@ -2079,17 +2090,6 @@ function ThreadActionsSurface(props: { placement: Placement }) {
                 void archiveSessionRow(session().sessionId, !isArchived(session()));
               }}
             />
-            <If when={sessionsCompact()}>
-              <ThreadMenuAction
-                icon="globe"
-                label={tr("browser.live.menu")}
-                accessibilityLabel="session-browser-live"
-                onPress={() => {
-                  closeThreadMenu();
-                  navigateScene("browser");
-                }}
-              />
-            </If>
 
             <ThreadMenuDivider />
 
@@ -6208,13 +6208,20 @@ function TouchTargetButton(props: {
   icon: IconName;
   tone: "ghost" | "active" | "primary" | "subtle";
   accessibilityLabel: string;
+  testID?: string;
+  expanded?: boolean;
   disabled?: boolean;
   onPress: () => void;
 }) {
   return (
     <View
       role="button"
+      testID={props.testID}
       accessibilityLabel={props.accessibilityLabel}
+      accessibilityState={{
+        disabled: Boolean(props.disabled),
+        expanded: props.expanded,
+      }}
       onPress={() => {
         if (!props.disabled) props.onPress();
       }}

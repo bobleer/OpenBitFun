@@ -110,15 +110,24 @@ test("review notes are sent to the session's agent on its device as one message"
   await app.waitFor("review-notes-bar", { state: "gone" });
 });
 
-test("a phone shows a 48 back header with the title over the device", async () => {
+test("a phone shows a back header with the title over the device, inspector toggle, and unified overflow menu", async () => {
   const host = sessionHost();
   const app = await open(APP, { ...PHONE, host: { handlers: host.handlers } });
   await openSession(app);
   expect(app.shows("label:session-back")).toBe(true);
   expect(app.shows("id:session-header >> text:linux-box")).toBe(true);
-  expect(app.shows("id:session-tools-toggle")).toBe(false);
+  expect(app.shows("id:session-tools-toggle")).toBe(true);
   expect(app.shows("id:session-split-toggle")).toBe(false);
   expect(app.shows("label:session-breadcrumb-workspace")).toBe(false);
+  // The right-sidebar button toggles the inspector on phone just like desktop.
+  await app.press("id:session-tools-toggle");
+  await app.waitFor("text:aux:files");
+  await app.press("id:session-tools-toggle");
+  await app.waitFor("text:aux:closed");
+  // Overflow menu matches desktop: no phone-only Browser shortcut.
+  await app.press("thread-actions-trigger");
+  await app.waitFor("session-delete-trigger");
+  expect(app.shows("session-browser-live")).toBe(false);
 });
 
 test("an offline device's session says what it shows and disables the composer with that reason", async () => {
