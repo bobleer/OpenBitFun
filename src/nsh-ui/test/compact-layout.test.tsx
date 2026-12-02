@@ -103,6 +103,49 @@ test("a session opened on a phone is a pushed page without the tab bar", async (
   expect(app.shows("phone-top-bar")).toBe(false);
 });
 
+test("a phone session exposes the right sidebar beside ⋯ with touch-friendly inspector chrome and no split-only entries", async () => {
+  const entry = host();
+  const app = await open("./fixtures/obpApp.tsx", { ...PHONE, host: { handlers: entry.handlers } });
+  await app.waitFor("label:session-list-scene");
+  await app.waitFor("NSH skeleton");
+
+  // Session list overflow menu omits desktop-only split view on phone.
+  await app.press("sidebar-session-actions-session-1");
+  await app.waitFor("session-menu-rename-session-1");
+  expect(app.shows("session-menu-split-session-1")).toBe(false);
+  await app.press("sidebar-session-actions-session-1");
+
+  // Open the session: right sidebar sits to the left of ⋯; split button stays hidden.
+  await app.press("label:NSH skeleton");
+  await app.waitFor("id:session-tools-toggle");
+  await app.waitFor("thread-actions-trigger");
+  expect(app.shows("id:session-split-toggle")).toBe(false);
+  const toolsBox = app.layout("id:session-tools-toggle")!;
+  const moreBox = app.layout("thread-actions-trigger")!;
+  expect(toolsBox.width).toBeGreaterThanOrEqual(44);
+  expect(toolsBox.height).toBeGreaterThanOrEqual(44);
+  expect(toolsBox.x + toolsBox.width).toBeLessThanOrEqual(moreBox.x + 1);
+
+  // Opening the right sidebar fills the phone canvas without desktop dock/expand controls.
+  await app.press("id:session-tools-toggle");
+  await app.waitFor("id:aux-pane-header");
+  expect(app.shows("aux-dock-toggle")).toBe(false);
+  expect(app.shows("aux-expand")).toBe(false);
+  expect(app.shows("aux-dock-drag-handle")).toBe(false);
+  const auxHeader = app.layout("id:aux-pane-header")!;
+  const closeBox = app.layout("aux-close")!;
+  expect(auxHeader.height).toBe(56);
+  expect(closeBox.width).toBeGreaterThanOrEqual(44);
+  expect(closeBox.height).toBeGreaterThanOrEqual(44);
+
+  // Tabs are reachable and closing returns directly to the session header.
+  await app.press("aux-tab-git");
+  expect(app.accessibility("aux-tab-git")?.selected).toBe(true);
+  await app.press("aux-close");
+  await app.waitUntil(() => !app.shows("id:aux-pane-header"));
+  await app.waitFor("id:session-tools-toggle");
+});
+
 test("between 720 and 959 the sidebar is an overlay drawer; at 1200 and above it docks", async () => {
   const medium = await open("./fixtures/obpApp.tsx", { ...MEDIUM, host: { handlers: host().handlers } });
   await medium.waitFor("toggle-drawer");

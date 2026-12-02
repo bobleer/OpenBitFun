@@ -4652,7 +4652,6 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "browser.preview.close": "关闭预览",
   "browser.preview.readFailed": "无法读取文件：{{error}}",
   "browser.preview.tooLarge": "{{name}} 太大，无法在此预览。",
-  "browser.live.menu": "浏览器",
   "browser.live.from": "来自{{device}}的实时画面",
   "browser.live.thisDevice": "你的桌面设备",
   "browser.live.noPage": "{{device}}上没有打开的页面",

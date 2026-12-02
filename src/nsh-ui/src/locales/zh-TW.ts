@@ -4652,7 +4652,6 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "browser.preview.close": "關閉預覽",
   "browser.preview.readFailed": "無法讀取檔案：{{error}}",
   "browser.preview.tooLarge": "{{name}} 太大，無法在此預覽。",
-  "browser.live.menu": "瀏覽器",
   "browser.live.from": "來自 {{device}} 的即時畫面",
   "browser.live.thisDevice": "你的桌面裝置",
   "browser.live.noPage": "{{device}} 上沒有開啟的頁面",

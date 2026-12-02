@@ -4653,7 +4653,6 @@ export const enUSMessages = {
   "browser.preview.close": "Close preview",
   "browser.preview.readFailed": "Couldn't read the file: {{error}}",
   "browser.preview.tooLarge": "{{name}} is too large to preview here.",
-  "browser.live.menu": "Browser",
   "browser.live.from": "Live view from {{device}}",
   "browser.live.thisDevice": "your desktop",
   "browser.live.noPage": "No page is open on {{device}}",

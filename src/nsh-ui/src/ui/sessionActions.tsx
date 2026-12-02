@@ -32,7 +32,7 @@ import {
   sessions,
 } from "../state";
 import { openSplitPane } from "../splitSessionStore";
-import { palette, space, textStyle } from "../theme";
+import { compactLayout, palette, space, textStyle } from "../theme";
 import { FloatingNotice, ModalDialog, pushToast, type DropdownMenuItem } from "./overlays";
 import { notifyExternalSessionPreferencesChanged } from "../externalSessionHistory";
 import { Button, TextField } from "./primitives";
@@ -210,7 +210,7 @@ export function sessionMenuItems(
   const key = target.sessionId;
   const local = sessionIsOnThisMachine(target);
   const items: DropdownMenuItem[] = [];
-  if (!omit.has("split")) {
+  if (!omit.has("split") && !compactLayout()) {
     items.push({
       id: `session-split-${key}`,
       label: tr("sessions.openInSplit"),

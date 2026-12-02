@@ -1830,29 +1830,89 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
       style={{ flexDirection: controlsLead() ? "row-reverse" : "row", alignItems: "center", gap: space.hair, flexShrink: 0 }}
     >
       <If when={!compactShell()}>
-        <IconButton
-          icon={auxPaneSide() === "bottom" ? "panel-right" : "panel-bottom"}
-          size="xs"
-          accessibilityLabel="aux-dock-toggle"
-          tooltip={auxPaneSide() === "bottom" ? tr("nav.dockRight") : tr("nav.dockBottom")}
-          onPress={toggleAuxDockBottom}
-        />
+        <>
+          <IconButton
+            icon={auxPaneSide() === "bottom" ? "panel-right" : "panel-bottom"}
+            size="xs"
+            accessibilityLabel="aux-dock-toggle"
+            tooltip={auxPaneSide() === "bottom" ? tr("nav.dockRight") : tr("nav.dockBottom")}
+            onPress={toggleAuxDockBottom}
+          />
+          <IconButton
+            icon="maximize"
+            size="xs"
+            accessibilityLabel="aux-expand"
+            tooltip={tr("shell.openFullWidth")}
+            onPress={expand}
+          />
+        </>
       </If>
       <IconButton
-        icon="maximize"
-        size="xs"
-        accessibilityLabel="aux-expand"
-        tooltip={tr("shell.openFullWidth")}
-        onPress={expand}
-      />
-      <IconButton
         icon="close"
-        size="xs"
+        size={compactShell() ? "md" : "xs"}
+        iconSize={compactShell() ? 18 : undefined}
         accessibilityLabel="aux-close"
         tooltip={<TooltipBubble text={tr("nav.closeAuxPane")} shortcut={shortcutLabelFor("panel.toggleRight")} />}
+        style={compactShell() ? { width: layout.touchTarget, height: layout.touchTarget, borderRadius: radii.pill } : undefined}
         onPress={toggleAuxPane}
       />
     </View>
+  );
+  const auxTabItems = () => (
+    <Each of={AUX_TABS} key={tab => tab.id}>
+      {tab => {
+        const active = () => auxPaneTab() === tab().id;
+        const hovered = signal(false);
+        return (
+          <View
+            role="tab"
+            accessibilityLabel={`aux-tab-${tab().id}`}
+            accessibilityState={{ selected: active() }}
+            onMouseEnter={() => hovered.set(true)}
+            onMouseLeave={() => hovered.set(false)}
+            onPress={() => auxPaneTab.set(tab().id)}
+            style={{
+              position: "relative",
+              flexShrink: compactShell() ? 0 : 1,
+              minWidth: compactShell() ? undefined : 0,
+              paddingHorizontal: space.xs,
+              justifyContent: "center",
+              cursor: "pointer",
+              userSelect: "none",
+              ...paintTransition(MOTION_DURATION.fast),
+            }}
+            focusVisibleStyle={{ outlineWidth: 2, outlineColor: palette().borderFocus, outlineOffset: -2 }}
+          >
+            <Text
+              style={{
+                ...textStyle("label", {
+                  color: active() || hovered() ? palette().text : palette().textSecondary,
+                }),
+                fontWeight: active() ? "600" : "500",
+                numberOfLines: 1,
+                textOverflow: "ellipsis",
+              }}
+            >
+              {tr(tab().labelKey)}
+            </Text>
+            <If when={active()}>
+              <View
+                style={{
+                  position: "absolute",
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: 2,
+                  borderRadius: radii.pill,
+                  backgroundColor: palette().accent,
+                  pointerEvents: "none",
+                }}
+              />
+            </If>
+          </View>
+        );
+      }}
+    </Each>
   );
   const headerDragResponder = PanResponder.create({
     onStartShouldSetPanResponder: () => false,
@@ -1891,15 +1951,16 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
         minWidth: 0,
         minHeight: 0,
         flexDirection: "column",
+        paddingBottom: compactShell() && !phoneTabScenes().includes(activeScene()) ? safeArea().bottom : 0,
         backgroundColor: palette().canvas,
       }}
     >
       <View
         testID="aux-pane-header"
         style={{
-          height: compactShell() ? layout.touchTarget : layout.topBarHeight,
-          paddingLeft: space.sm,
-          paddingRight: (props.captionInset?.() ?? 0) + space.md,
+          height: compactShell() ? layout.phoneTopBarHeight : layout.topBarHeight,
+          paddingLeft: compactShell() ? space.md : space.sm,
+          paddingRight: compactShell() ? space.xs : (props.captionInset?.() ?? 0) + space.md,
           flexDirection: "row",
           alignItems: "stretch",
           gap: space.sm,
@@ -1910,87 +1971,52 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
         }}
       >
         <If when={controlsLead()}>{controls}</If>
-        <CaptionActionStrip role="tablist" inset={props.captionInset?.() ?? 0} gap={space.md}>
-          <Each of={AUX_TABS} key={tab => tab.id}>
-            {tab => {
-              const active = () => auxPaneTab() === tab().id;
-              const hovered = signal(false);
-              return (
-                <View
-                  role="tab"
-                  accessibilityLabel={`aux-tab-${tab().id}`}
-                  accessibilityState={{ selected: active() }}
-                  onMouseEnter={() => hovered.set(true)}
-                  onMouseLeave={() => hovered.set(false)}
-                  onPress={() => auxPaneTab.set(tab().id)}
-                  style={{
-                    position: "relative",
-                    flexShrink: 1,
-                    minWidth: 0,
-                    paddingHorizontal: space.xs,
-                    justifyContent: "center",
-                    cursor: "pointer",
-                    userSelect: "none",
-                    ...paintTransition(MOTION_DURATION.fast),
-                  }}
-                  focusVisibleStyle={{ outlineWidth: 2, outlineColor: palette().borderFocus, outlineOffset: -2 }}
-                >
-                  <Text
-                    style={{
-                      ...textStyle("label", {
-                        color: active() || hovered() ? palette().text : palette().textSecondary,
-                      }),
-                      fontWeight: active() ? "600" : "500",
-                      numberOfLines: 1,
-                      textOverflow: "ellipsis",
-                    }}
-                  >
-                    {tr(tab().labelKey)}
-                  </Text>
-                  <If when={active()}>
-                    <View
-                      style={{
-                        position: "absolute",
-                        left: 0,
-                        right: 0,
-                        bottom: 0,
-                        height: 2,
-                        borderRadius: radii.pill,
-                        backgroundColor: palette().accent,
-                        pointerEvents: "none",
-                      }}
-                    />
-                  </If>
-                </View>
-              );
-            }}
-          </Each>
-        </CaptionActionStrip>
-        {/* Draggable header bar: pull downwards to dock at bottom, or left/right to move sides. */}
-        <View
-          {...headerDragResponder.panHandlers}
-          accessibilityLabel="aux-dock-drag-handle"
-          tooltip={<TooltipBubble text={tr("nav.dragToDock")} />}
-          style={{
-            flex: 1,
-            minWidth: 24,
-            alignItems: "center",
-            justifyContent: "center",
-            cursor: draggingHeader() ? "grabbing" : "grab",
-            userSelect: "none",
-          }}
+        <If
+          when={compactShell()}
+          else={
+            <CaptionActionStrip role="tablist" inset={props.captionInset?.() ?? 0} gap={space.md}>
+              {auxTabItems()}
+            </CaptionActionStrip>
+          }
         >
+          <Scroll
+            horizontal
+            smoothWheel
+            scrollbar={false}
+            role="tablist"
+            style={{ flex: 1, minWidth: 0 }}
+            contentStyle={{ flexDirection: "row", alignItems: "stretch", gap: space.md }}
+          >
+            {auxTabItems()}
+          </Scroll>
+        </If>
+        {/* Draggable header bar: pull downwards to dock at bottom, or left/right to move sides. */}
+        <If when={!compactShell()}>
           <View
+            {...headerDragResponder.panHandlers}
+            accessibilityLabel="aux-dock-drag-handle"
+            tooltip={<TooltipBubble text={tr("nav.dragToDock")} />}
             style={{
-              width: 28,
-              height: 3,
-              borderRadius: radii.pill,
-              backgroundColor: draggingHeader() ? palette().accent : palette().borderSubtle,
-              opacity: draggingHeader() ? 1 : 0.7,
-              ...paintTransition(MOTION_DURATION.fast),
+              flex: 1,
+              minWidth: 24,
+              alignItems: "center",
+              justifyContent: "center",
+              cursor: draggingHeader() ? "grabbing" : "grab",
+              userSelect: "none",
             }}
-          />
-        </View>
+          >
+            <View
+              style={{
+                width: 28,
+                height: 3,
+                borderRadius: radii.pill,
+                backgroundColor: draggingHeader() ? palette().accent : palette().borderSubtle,
+                opacity: draggingHeader() ? 1 : 0.7,
+                ...paintTransition(MOTION_DURATION.fast),
+              }}
+            />
+          </View>
+        </If>
         <If when={!controlsLead()}>{controls}</If>
       </View>
 
@@ -2685,6 +2711,10 @@ function PhoneTopBar() {
 }
 
 function PhoneTabs() {
+  const openTab = (scene: SceneId) => {
+    if (auxPaneOpen()) auxPaneOpen.set(false);
+    navigateScene(scene);
+  };
   const tabs = (): PhoneTab[] => (superAgentUi() ? superAgentTabs() : deviceTabs());
   // Sessions (the account's device → workspace → session tree) and Library.
   const deviceTabs = (): PhoneTab[] => [
@@ -2693,14 +2723,14 @@ function PhoneTabs() {
       label: tr("nav.sessions"),
       icon: "layers",
       active: activeScene() === "all-sessions",
-      onPress: () => navigateScene("all-sessions"),
+      onPress: () => openTab("all-sessions"),
     },
     {
       id: "library",
       label: tr("nav.library"),
       icon: "package",
       active: activeScene() === "library",
-      onPress: () => navigateScene("library"),
+      onPress: () => openTab("library"),
     },
   ];
   const superAgentTabs = (): PhoneTab[] => [
@@ -2709,21 +2739,21 @@ function PhoneTabs() {
       label: tr("nav.superAgent"),
       icon: "matrix",
       active: activeScene() === "openbitfun",
-      onPress: () => navigateScene("openbitfun"),
+      onPress: () => openTab("openbitfun"),
     },
     {
       id: "all-sessions",
       label: tr("nav.sessions"),
       icon: "layers",
       active: activeScene() === "all-sessions",
-      onPress: () => navigateScene("all-sessions"),
+      onPress: () => openTab("all-sessions"),
     },
     {
       id: "library",
       label: tr("nav.library"),
       icon: "package",
       active: activeScene() === "library",
-      onPress: () => navigateScene("library"),
+      onPress: () => openTab("library"),
     },
   ];
   return <PhoneTabBar tabs={tabs()} bottomInset={safeArea().bottom} />;
@@ -3161,11 +3191,16 @@ function StudioApp() {
     if (overlay && !wasOverlay) untracked(() => drawerOpen.set(false));
     wasOverlay = overlay;
   });
+  let lastScene = activeScene();
   effect(() => {
-    activeScene();
+    const scene = activeScene();
     activeSessionId();
     activeConversationId();
     if (untracked(() => compactShell() || overlayNav())) untracked(() => drawerOpen.set(false));
+    if (scene !== lastScene && scene !== "sessions" && untracked(() => compactShell() && auxPaneOpen())) {
+      untracked(() => auxPaneOpen.set(false));
+    }
+    lastScene = scene;
   });
 
   let auxDragHeight: number | null = null;
