@@ -10,7 +10,7 @@ import { startDesktopPresence } from "./desktopPresence";
 import { startMiniAppWindows } from "./miniAppWindows";
 import { startCompactChatWindow } from "./compactChatWindow";
 import { tr } from "./i18n";
-import { effectiveKeystroke, keystrokeReservedHere, SHORTCUT_DEFINITIONS } from "./shortcutsStore";
+import { effectiveKeystroke, isCaretShortcut, keystrokeReservedHere, SHORTCUT_DEFINITIONS } from "./shortcutsStore";
 import type { FileDialogOptions, ShellActions, WindowChromeSink, WindowShell } from "./windowShell";
 
 export interface NshDesktopShellDeps {
@@ -77,7 +77,9 @@ export function createNshDesktopShell(deps: NshDesktopShellDeps = {}): WindowShe
   function menuShortcut(id: string, fallback: string): string | undefined {
     const def = SHORTCUT_DEFINITIONS.find(item => item.id === id);
     const chord = def ? effectiveKeystroke(def) : fallback;
-    return chord && !keystrokeReservedHere(chord) ? chord : undefined;
+    // Native menu accelerators can run before the field editor. Route navigation
+    // remaps through the focus-aware keymap, keeping the menu action clickable.
+    return chord && !isCaretShortcut(chord) && !keystrokeReservedHere(chord) ? chord : undefined;
   }
 
   function buildApplicationMenu(actions: ShellActions): MenuItem[] {

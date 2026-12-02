@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, keymap, Scroll, signal, Text, untracked, View, type InputRef, type ScrollRef, type ViewRef } from "nsh";
+import { cleanup, computed, effect, Scroll, signal, Text, untracked, View, type InputRef, type ScrollRef, type ViewRef } from "nsh";
 import { Dialog, Input } from "nsh/base";
 import { formatPlural } from "../format";
 import { designTokens } from "../generated/designTokens";
@@ -15,6 +15,7 @@ import { pressTransition, Spinner } from "./motion";
 import { FloatingNotice, registerEscapeDismiss, ToastHost } from "./overlays";
 import { Button, focusRingStyle, IconButton, KbdHint } from "./primitives";
 import { TabGroup } from "./TabGroup";
+import { bindPickerNavigation } from "./pickerNavigation";
 import { Toolbar } from "./Toolbar";
 
 const metrics = designTokens.metrics.searchDialog;
@@ -181,12 +182,9 @@ export function GlobalSearchPanel(props: {
       case "end": highlight(rows.at(-1), true); break;
     }
   };
-  effect(() => {
-    if (!inputFocused() || composing()) return;
-    const navigate = ({ keystroke }: { keystroke: string }) => move(keystroke);
-    return keymap.bind({ up: navigate, down: navigate, home: navigate, end: navigate },
-      { when: "always", overFocused: true, repeat: true });
-  });
+  const navigate = ({ keystroke }: { keystroke: string }) => move(keystroke);
+  bindPickerNavigation(inputFocused, composing, () => results().length > 0,
+    { up: navigate, down: navigate, home: navigate, end: navigate });
   const submit = () => {
     if (composing()) return;
     const rows = results();

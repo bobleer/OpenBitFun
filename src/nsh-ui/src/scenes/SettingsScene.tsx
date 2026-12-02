@@ -560,6 +560,7 @@ import {
 import { ExternalBrowserSection } from "../ui/externalBrowser";
 // wave22-p5 settings parity: shortcut remapping, desktop control permissions, settings export/import.
 import { keymap } from "nsh";
+import { bindPickerNavigation } from "../ui/pickerNavigation";
 import { resolveTooltip, EmptyStateCard, TextField } from "../ui/primitives";
 import {
   effectiveKeystroke,
@@ -10259,20 +10260,20 @@ function SettingsNavigationPanel(props: { compact?: boolean }) {
     if (hit) openSettingsSearchHit(hit);
   };
 
-  effect(() => {
-    if (!focused() || composing() || !searchMode() || pendingNavigation()) return;
-    const move = ({ keystroke }: { keystroke: string }) => {
-      const hits = settingsSearchResults();
-      if (!hits.length) return;
-      const at = hits.findIndex(hit => hit.key === highlighted());
-      if (keystroke === "home") highlight(hits[0], true);
-      else if (keystroke === "end") highlight(hits.at(-1), true);
-      else if (keystroke === "down") highlight(hits[Math.min(hits.length - 1, at + 1)], true);
-      else highlight(at > 0 ? hits[at - 1] : undefined, true);
-    };
-    return keymap.bind({ up: move, down: move, home: move, end: move, escape: clear },
-      { when: "always", overFocused: true });
-  });
+  const move = ({ keystroke }: { keystroke: string }) => {
+    const hits = settingsSearchResults();
+    const at = hits.findIndex(hit => hit.key === highlighted());
+    if (keystroke === "home") highlight(hits[0], true);
+    else if (keystroke === "end") highlight(hits.at(-1), true);
+    else if (keystroke === "down") highlight(hits[Math.min(hits.length - 1, at + 1)], true);
+    else highlight(at > 0 ? hits[at - 1] : undefined, true);
+  };
+  const searching = () => searchMode() && !pendingNavigation();
+  bindPickerNavigation(focused, composing, () => searching() && settingsSearchResults().length > 0,
+    { up: move, down: move, home: move, end: move });
+  effect(() => focused() && !composing() && searching()
+    ? keymap.bind("escape", clear, { when: "always", overFocused: true })
+    : undefined);
   cleanup(() => {
     focused.set(false);
     composing.set(false);

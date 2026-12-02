@@ -3,6 +3,7 @@
 // Built with origin-aware popover transitions, transparent outside-press targets,
 // flex-bounded scrolling, pause-on-hover toasts, and Break-UI overflow guards.
 
+import { bindPickerNavigation } from "./pickerNavigation";
 import { PopupOverlay, PopupPresence, usePopupOpen } from "./popupPresence";
 import {
   Clipboard,
@@ -759,13 +760,13 @@ function MenuSurface(props: {
     const unbindArrows = keymap.bind({
       up: () => move(-1),
       down: () => move(1),
-    }, { when: "always", forFocus: true, overFocused: true, repeat: true });
+    }, { when: "notEditing", forFocus: true, overFocused: true, repeat: true });
     const unbindActions = keymap.bind({
       home: () => highlight(enabledItems()[0]?.id ?? null, true),
       end: () => highlight(enabledItems().at(-1)?.id ?? null, true),
       enter: pick,
       space: pick,
-    }, { when: "always", forFocus: true, overFocused: true });
+    }, { when: "notEditing", forFocus: true, overFocused: true });
     return () => {
       unbindArrows();
       unbindActions();
@@ -1183,6 +1184,8 @@ function SelectPopoverSurface<T extends string>(props: {
 }) {
   const open = usePopupOpen();
   let searchInput: InputRef | undefined;
+  const queryFocused = signal(false);
+  const composing = signal(false);
   effect(() => open() ? registerEscapeDismiss(props.onClose) : undefined);
   const motion = popoverEnterMotion(props.placement, props.align, MOTION_DURATION.popover);
 
@@ -1231,22 +1234,24 @@ function SelectPopoverSurface<T extends string>(props: {
     if (!open()) return;
     untracked(() => highlight(startValue(enabledOptions())));
     searchInput?.focus();
-    try {
-      cleanup(keymap.bind({ down: () => moveHighlight(1), up: () => moveHighlight(-1) }, { when: "always", overFocused: true, repeat: true }));
-      if (props.searchable) {
-        // Re-anchor tab navigation before the portalled input is removed.
-        cleanup(keymap.bind({ tab: props.onClose, "shift+tab": props.onClose }, { when: "always", overFocused: true, passThrough: true }));
-      } else {
-        cleanup(keymap.bind({
-          home: () => highlight(enabledOptions()[0]?.value ?? null, true),
-          end: () => highlight(enabledOptions().at(-1)?.value ?? null, true),
-          enter: pickHighlighted,
-          space: pickHighlighted,
-        }, { forFocus: true, when: "always", overFocused: true }));
-      }
-    } catch {
-      // Touch targets still offer the pointer and the filter.
+  });
+  const arrows = { down: () => moveHighlight(1), up: () => moveHighlight(-1) };
+  bindPickerNavigation(queryFocused, composing, () => open() && enabledOptions().length > 0, arrows);
+  effect(() => {
+    if (!open()) return;
+    if (props.searchable) {
+      if (!queryFocused() || composing()) return;
+      // Re-anchor tab navigation before the portalled input is removed.
+      return keymap.bind({ tab: props.onClose, "shift+tab": props.onClose },
+        { when: "always", overFocused: true, passThrough: true });
     }
+    cleanup(keymap.bind(arrows, { when: "notEditing", repeat: true, forFocus: true }));
+    return keymap.bind({
+      home: () => highlight(enabledOptions()[0]?.value ?? null, true),
+      end: () => highlight(enabledOptions().at(-1)?.value ?? null, true),
+      enter: pickHighlighted,
+      space: pickHighlighted,
+    }, { when: "notEditing", forFocus: true });
   });
 
   const listMaxHeight = () =>
@@ -1309,7 +1314,10 @@ function SelectPopoverSurface<T extends string>(props: {
               fontSize: compactLayout() ? Math.max(16, textSize(14)) : textSize(12),
             }}
             onChange={e => props.onQueryChange(e.value)}
-            onSubmit={() => pickHighlighted()}
+            onFocus={() => queryFocused.set(true)}
+            onBlur={() => { queryFocused.set(false); composing.set(false); }}
+            onCompositionChange={event => composing.set(event.composing)}
+            onSubmit={() => { if (!composing()) pickHighlighted(); }}
             onKeyPress={e => {
               if (e.key === "Escape") props.onClose();
             }}

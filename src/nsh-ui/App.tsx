@@ -4,7 +4,6 @@ import {
   computed,
   effect,
   ErrorBoundary,
-  keymap,
   lifecycle,
   mount,
   PanResponder,
@@ -202,17 +201,17 @@ import { initAccountSync } from "./src/accountSyncStore";
 // wave24-replica: account records (agents, skills, routines, cards, pets, ...).
 import { initAccountRecords } from "./src/accountRecordsStore";
 import {
+  bindAppShortcut,
   codeEditorFocused,
   dispatchShortcutAction,
   effectiveKeystroke,
+  isCaretShortcut,
   keybindingOverrides,
-  keystrokeReservedHere,
   loadKeybindings,
   markdownVisualFocused,
   registerShortcutAction,
   shortcutDefinition,
   shortcutLabelFor,
-  shortcutNeedsOverFocused,
   shortcutRecording,
   terminalFocused,
 } from "./src/shortcutsStore"; // wave22-p5
@@ -2300,17 +2299,6 @@ const SHELL_SHORTCUTS: ReadonlyArray<{ id: string; keystroke: string; run: () =>
   { id: "chat.newSession", keystroke: "mod+n", run: () => startNewConversation() },
 ];
 
-function bindShortcut(id: string, keystroke: string, run: () => void): (() => void) | null {
-  if (keystrokeReservedHere(keystroke)) return null;
-  const overFocused = shortcutNeedsOverFocused(id, keystroke);
-  try {
-    return keymap.bind(keystroke, () => run(), { when: "always", overFocused });
-  } catch (error) {
-    console.warn(`Shortcut ${keystroke} cannot be bound here`, error);
-    return null;
-  }
-}
-
 function runShellShortcut(id: string): void {
   SHELL_SHORTCUTS.find(shortcut => shortcut.id === id)?.run();
 }
@@ -2332,7 +2320,6 @@ function bindShellShortcuts(): void {
   // suspend while `shortcutRecording()` is active so `ShortcutRecorder` can capture
   // keys that are already bound.
   for (const shortcut of SHELL_SHORTCUTS) {
-    if (menuOwned.has(shortcut.id)) continue;
     effect(() => {
       if (shortcutRecording()) return;
       // Track overrides and focus context so `overFocused` adapts cleanly for Terminal & Markdown.
@@ -2342,7 +2329,8 @@ function bindShellShortcuts(): void {
       markdownVisualFocused();
       const def = shortcutDefinition(shortcut.id);
       const keystroke = def ? effectiveKeystroke(def) : shortcut.keystroke;
-      return bindShortcut(shortcut.id, keystroke, shortcut.run) ?? undefined;
+      if (menuOwned.has(shortcut.id) && !isCaretShortcut(keystroke)) return;
+      return bindAppShortcut(shortcut.id, keystroke, shortcut.run);
     });
   }
   cleanup(runAfterInitialHydration(() => void loadKeybindings()));

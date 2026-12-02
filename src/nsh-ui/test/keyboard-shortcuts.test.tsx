@@ -284,3 +284,20 @@ test("Windows Ctrl+S saves edited Assistants persona Markdown document", async (
   await app.waitUntil(() => writes.some(entry => entry.filePath === personaPath));
   expect(writes[writes.length - 1]?.content).toContain("tuned");
 });
+
+for (const platform of ["macos", "windows", "linux", "web"] as const) {
+  test(`${platform}: a saved arrow shortcut yields to the explorer input and still works outside it`, async () => {
+    const backend = createBackend({ configs: {
+      "app.keybindings": { __version__: 1, overrides: { "search.global": { key: "left" } } },
+    } });
+    const app = await open("../App.tsx", { width: 1280, height: 820, platform, host: { handlers: backend.handlers } });
+    await openToolScene(app, "files");
+    await app.type("file-search", ".mp4");
+    await app.keyboard.press("left");
+    expect(app.shows("global-search-dialog")).toBe(false);
+
+    await app.keyboard.press("tab");
+    await app.keyboard.press("left");
+    await app.waitFor("global-search-dialog");
+  });
+}

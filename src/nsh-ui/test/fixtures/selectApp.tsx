@@ -14,7 +14,7 @@ function App() {
   const choice = signal("alpha");
   return (
     <View style={{ flex: 1, maxWidth: 360, padding: 24, gap: 20 }}>
-      <Input autoFocus testID="before-select" style={{ height: 32 }} />
+      <Input autoFocus testID="before-select" multiline style={{ height: 80 }} />
       <SelectDropdown
         testID="plain-select"
         accessibilityLabel="Plain choice"

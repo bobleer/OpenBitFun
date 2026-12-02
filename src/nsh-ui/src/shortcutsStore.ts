@@ -512,6 +512,13 @@ const PM_NAMED_KEYS: Record<string, string> = {
   pagedown: "PageDown",
 };
 
+// A remap onto a navigation key remains usable outside an editor. While editing,
+// the platform owns character, word, line and selection movement.
+export function isCaretShortcut(keystroke: string): boolean {
+  const key = keystroke.trim().toLowerCase().split("+").at(-1) ?? "";
+  return /^(?:arrow)?(?:left|right|up|down)$|^(?:home|end|pageup|pagedown)$/.test(key);
+}
+
 /** Text-editing chords that a focused RichEditor must always keep for itself. */
 const TEXT_EDITING_PM_KEYS = new Set([
   "Mod-a",
@@ -581,7 +588,7 @@ export function richEditorForwardKeys(options: {
   for (const def of SHORTCUT_DEFINITIONS) {
     if (allowed && !allowed.has(def.id)) continue;
     const chord = effectiveKeystroke(def);
-    if (!chord || keystrokeReservedHere(chord) || !isRichEditorSwallowedKeystroke(chord)) continue;
+    if (!chord || isCaretShortcut(chord) || keystrokeReservedHere(chord) || !isRichEditorSwallowedKeystroke(chord)) continue;
     const pm = nshKeystrokeToProseMirror(chord);
     if (!pm || blocked.has(pm)) continue;
     keys.add(pm);
@@ -600,7 +607,7 @@ export function dispatchRichEditorKey(
   for (const def of SHORTCUT_DEFINITIONS) {
     if (allowed && !allowed.has(def.id)) continue;
     const chord = effectiveKeystroke(def);
-    if (!chord || keystrokeReservedHere(chord)) continue;
+    if (!chord || isCaretShortcut(chord) || keystrokeReservedHere(chord)) continue;
     if (nshKeystrokeToProseMirror(chord) === pmKey) {
       return dispatchShortcutAction(def.id);
     }
@@ -631,6 +638,25 @@ export function shortcutNeedsOverFocused(id: string, keystroke: string): boolean
   return true;
 }
 
+export function bindAppShortcut(
+  id: string,
+  keystroke: string,
+  handler: () => void,
+  overFocused = shortcutNeedsOverFocused(id, keystroke),
+): (() => void) | undefined {
+  if (!keystroke || keystrokeReservedHere(keystroke)) return;
+  const caret = isCaretShortcut(keystroke);
+  try {
+    return keymap.bind(keystroke, handler, {
+      when: caret ? "notEditing" : "always",
+      overFocused: !caret && overFocused,
+    });
+  } catch (error) {
+    console.warn(`Shortcut ${keystroke} for ${id} cannot be bound here`, error);
+    return undefined;
+  }
+}
+
 /**
  * Registers a contextual shortcut handler on the LIFO action stack and binds
  * its effective keystroke reactively with `keymap.bind`. Automatically follows
@@ -648,19 +674,6 @@ export function bindShortcutById(
     if (shortcutRecording()) return;
     if (options.active && !options.active()) return;
     const keystroke = effectiveKeystrokeById(id);
-    if (!keystroke || keystrokeReservedHere(keystroke)) return;
-    const overFocused = options.overFocused ?? shortcutNeedsOverFocused(id, keystroke);
-    try {
-      return keymap.bind(
-        keystroke,
-        () => {
-          dispatchShortcutAction(id);
-        },
-        { when: "always", overFocused },
-      );
-    } catch (error) {
-      console.warn(`Shortcut ${keystroke} for ${id} cannot be bound here`, error);
-      return undefined;
-    }
+    return bindAppShortcut(id, keystroke, () => { dispatchShortcutAction(id); }, options.overFocused);
   });
 }
