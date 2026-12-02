@@ -203,8 +203,8 @@ impl FleetPresenceSource for Listed {
         Box::pin(async move { presence })
     }
 
-    fn lists_every_device(&self) -> bool {
-        self.complete
+    fn presence_snapshot(&self) -> FleetFuture<'_, (Vec<FleetPeerPresence>, bool)> {
+        Box::pin(async move { (self.presence().await, self.complete) })
     }
 }
 
@@ -309,10 +309,14 @@ fn self_directory_name_overrides_local_facts_and_survives_refresh() {
 struct MutableDirectory {
     rows: Mutex<Vec<FleetDirectoryDevice>>,
     reads: std::sync::atomic::AtomicUsize,
+    unavailable: std::sync::atomic::AtomicBool,
 }
 
 impl FleetDirectory for MutableDirectory {
     fn devices(&self) -> FleetFuture<'_, Result<Vec<FleetDirectoryDevice>, String>> {
+        if self.unavailable.load(std::sync::atomic::Ordering::Relaxed) {
+            return Box::pin(async { Err("directory unavailable".into()) });
+        }
         self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let rows = self.rows.lock().unwrap_or_else(|p| p.into_inner()).clone();
         Box::pin(async move { Ok(rows) })
@@ -344,6 +348,7 @@ async fn link_presence_exposes_self_name_and_refreshes_after_invalidation() {
             row("peer-1", "ecs-box", Some("cli"), true),
         ]),
         reads: std::sync::atomic::AtomicUsize::new(0),
+        unavailable: false.into(),
     });
     let temp = tempfile::tempdir().unwrap();
     let link = Link::start(
@@ -365,7 +370,8 @@ async fn link_presence_exposes_self_name_and_refreshes_after_invalidation() {
         row("self-dev", "Renamed Mac", Some("desktop"), true),
         row("peer-1", "Renamed ECS", Some("cli"), true),
     ];
-    let cached = presence.presence().await;
+    let (cached, authoritative) = presence.presence_snapshot().await;
+    assert!(!authoritative);
     assert_eq!(dir.reads.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert_eq!(
         cached
@@ -378,11 +384,25 @@ async fn link_presence_exposes_self_name_and_refreshes_after_invalidation() {
 
     // Invalidating the directory cache forces the next read to pick up both aliases immediately.
     presence.invalidate_directory();
-    let fresh = presence.presence().await;
+    let (fresh, authoritative) = presence.presence_snapshot().await;
+    assert!(authoritative);
     assert_eq!(dir.reads.load(std::sync::atomic::Ordering::SeqCst), 2);
     assert_eq!(presence.self_display_name().as_deref(), Some("Renamed Mac"));
     assert_eq!(
         fresh.iter().find(|p| p.device_id == "peer-1").unwrap().name,
+        "Renamed ECS"
+    );
+    dir.unavailable
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    presence.invalidate_directory();
+    let (fallback, authoritative) = presence.presence_snapshot().await;
+    assert!(!authoritative);
+    assert_eq!(
+        fallback
+            .iter()
+            .find(|p| p.device_id == "peer-1")
+            .unwrap()
+            .name,
         "Renamed ECS"
     );
     link.shutdown().await;
@@ -409,9 +429,9 @@ async fn link_presence_bounds_hung_directory_without_stalling() {
         Duration::from_millis(80),
     );
     let started = Instant::now();
-    let rows = presence.presence().await;
+    let (rows, authoritative) = presence.presence_snapshot().await;
     assert!(rows.is_empty());
-    assert!(!presence.lists_every_device());
+    assert!(!authoritative);
     assert!(
         started.elapsed() < Duration::from_secs(2),
         "hung directory stalled presence read: {:?}",

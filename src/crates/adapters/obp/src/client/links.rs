@@ -63,6 +63,7 @@ const IDLE_CLOSE: Duration = Duration::from_secs(5 * 60);
 const BACKOFF_FIRST: Duration = Duration::from_millis(300);
 /// The longest a replaced connection stays open for the calls it carries.
 const DRAIN_MAX: Duration = Duration::from_secs(120);
+pub(crate) const ACTIVE_RETRY_MAX: Duration = Duration::from_secs(5);
 const BACKOFF_MAX: Duration = Duration::from_secs(10);
 
 /// A boxed connect future.
@@ -73,6 +74,13 @@ pub type ConnectFuture =
 /// tests).
 pub trait PeerConnector: Send + Sync + 'static {
     fn connect(&self, device_id: String, options: MeshConnectOptions) -> ConnectFuture;
+    /// Link topology notifications while reconnecting to a mesh device.
+    fn route_updates(
+        &self,
+        _device_id: &str,
+    ) -> Option<watch::Receiver<openbitfun_link::MeshStatus>> {
+        None
+    }
     /// `(path, latency_ms)` of the device in the mesh route table.
     fn route(&self, device_id: &str) -> Option<(String, Option<f64>)>;
 }
@@ -548,7 +556,7 @@ pub struct PeerLinks {
     links: tokio::sync::Mutex<HashMap<String, PeerLink>>,
     arrivals: Arc<watch::Sender<u64>>,
     /// Devices a fleet client follows (applied when their link opens).
-    followed: Mutex<HashSet<String>>,
+    followed: watch::Sender<HashSet<String>>,
 }
 
 fn map_call_error(device_id: &str, error: MeshCallError) -> String {
@@ -573,14 +581,71 @@ enum Ended {
     Interest,
 }
 
+#[derive(PartialEq)]
+struct DialRoute {
+    local_ip: String,
+    peer_ip: String,
+    path: openbitfun_link::MeshPath,
+    route: Option<openbitfun_link::MeshRoute>,
+    relay: Option<String>,
+    tunnel: Option<String>,
+    restarts: u32,
+}
+
+fn dial_route(status: &openbitfun_link::MeshStatus, device_id: &str) -> Option<DialRoute> {
+    let local_ip = status.virtual_ip.as_ref()?;
+    let peer = status.peer(device_id)?;
+    if status.state != openbitfun_link::MeshState::Running
+        || peer.role.is_controller()
+        || peer.virtual_ip.is_empty()
+        || &peer.virtual_ip == local_ip
+    {
+        return None;
+    }
+    Some(DialRoute {
+        local_ip: local_ip.clone(),
+        peer_ip: peer.virtual_ip.clone(),
+        path: peer.path,
+        route: peer.route,
+        relay: peer.relay_via.clone(),
+        tunnel: peer.tunnel.clone(),
+        restarts: status.restarts,
+    })
+}
+
+async fn wait_for_route(
+    updates: &mut Option<watch::Receiver<openbitfun_link::MeshStatus>>,
+    device_id: &str,
+    mut previous: Option<DialRoute>,
+) {
+    if let Some(updates) = updates {
+        while updates.changed().await.is_ok() {
+            let route = dial_route(&updates.borrow_and_update(), device_id);
+            if route.is_some() && route != previous {
+                return;
+            }
+            previous = route;
+        }
+    }
+    std::future::pending().await
+}
+
 async fn pump(
     shared: Arc<LinkShared>,
     connector: Arc<dyn PeerConnector>,
     mut connection: MeshObpConnection,
+    connection_interest: LinkInterest,
 ) {
     let mut closing = shared.closing.subscribe();
+    if *closing.borrow() {
+        connection.close().await;
+        shared.set_state(LinkState::Closed, None);
+        return;
+    }
     let mut interest = shared.interest.subscribe();
-    interest.borrow_and_update();
+    if *interest.borrow() != connection_interest {
+        interest.mark_changed();
+    }
     loop {
         // Read the current connection until it ends, the link closes, or
         // what it should carry changes.
@@ -657,14 +722,22 @@ async fn pump(
         );
         // Reconnect with the resume cursor until it works or the link closes.
         let mut backoff = BACKOFF_FIRST;
+        let mut routes = connector.route_updates(&shared.device_id);
         let (adopted, wanted, resumed_after) = loop {
+            let previous_route = routes
+                .as_mut()
+                .and_then(|rx| dial_route(&rx.borrow_and_update(), &shared.device_id));
+            let attempted_at = tokio::time::Instant::now();
             let wanted = *interest.borrow_and_update();
             let options = options_for(wanted, &lock(&shared.ring));
             let resumed_after = options.last_seq;
-            let attempt = connector.connect(shared.device_id.clone(), options);
-            tokio::select! {
-                result = attempt => match result {
-                    Ok(connection) => break (connection, wanted, resumed_after),
+            let cap = match wanted {
+                LinkInterest::Full => ACTIVE_RETRY_MAX,
+                LinkInterest::Index => BACKOFF_MAX,
+            };
+            let attempt = async {
+                match connector.connect(shared.device_id.clone(), options).await {
+                    Ok(connection) => Some(connection),
                     Err(error) => {
                         log::warn!(
                             "Peer link reconnect failed: device={}, error={}",
@@ -672,21 +745,31 @@ async fn pump(
                             error
                         );
                         shared.set_state(LinkState::Reconnecting, Some(error));
+                        tokio::time::sleep(backoff.min(cap)).await;
+                        None
                     }
-                },
-                _ = closing.changed() => {
-                    shared.set_state(LinkState::Closed, None);
-                    return;
                 }
-            }
+            };
             tokio::select! {
-                _ = tokio::time::sleep(backoff) => {}
+                result = attempt => {
+                    if let Some(connection) = result { break (connection, wanted, resumed_after); }
+                    backoff = (backoff * 2).min(cap);
+                }
+                _ = wait_for_route(&mut routes, &shared.device_id, previous_route) => backoff = BACKOFF_FIRST,
+                _ = interest.changed() => backoff = BACKOFF_FIRST,
                 _ = closing.changed() => {
                     shared.set_state(LinkState::Closed, None);
                     return;
                 }
             }
-            backoff = (backoff * 2).min(BACKOFF_MAX);
+            // Coalesce flapping routes without delaying a recovery after a long sleep.
+            tokio::select! {
+                _ = tokio::time::sleep_until(attempted_at + BACKOFF_FIRST) => {}
+                _ = closing.changed() => {
+                    shared.set_state(LinkState::Closed, None);
+                    return;
+                }
+            }
         };
         connection = adopted;
         shared.adopt(&connection, wanted, resumed_after);
@@ -747,7 +830,7 @@ impl PeerLinks {
             connector,
             links: tokio::sync::Mutex::new(HashMap::new()),
             arrivals: Arc::new(watch::channel(0).0),
-            followed: Mutex::new(HashSet::new()),
+            followed: watch::channel(HashSet::new()).0,
         });
         let weak = Arc::downgrade(&links);
         tokio::spawn(async move {
@@ -860,7 +943,7 @@ impl PeerLinks {
             }
         }
         let mut holds = Holds {
-            followed: lock(&self.followed).contains(device_id),
+            followed: self.followed.borrow().contains(device_id),
             ..Holds::default()
         };
         apply(&mut holds);
@@ -898,10 +981,13 @@ impl PeerLinks {
                 return Ok(info);
             }
         }
+        // Selection can change while the initial dial is in flight.
+        shared.update_holds(|holds| holds.followed = self.followed.borrow().contains(device_id));
         let task = tokio::spawn(pump(
             Arc::clone(&shared),
             Arc::clone(&self.connector),
             connection,
+            interest,
         ));
         log::info!(
             "Peer link opened over the mesh: device={}, interest={:?}",
@@ -935,12 +1021,14 @@ impl PeerLinks {
     /// fleet client follows the device. A device without a link keeps the
     /// intent for when its link opens (the fleet index opens it).
     pub async fn set_followed(&self, device_id: &str, followed: bool) {
-        if followed {
-            lock(&self.followed).insert(device_id.to_string());
-        } else {
-            lock(&self.followed).remove(device_id);
-        }
         let mut links = self.links.lock().await;
+        self.followed.send_if_modified(|devices| {
+            if followed {
+                devices.insert(device_id.to_owned())
+            } else {
+                devices.remove(device_id)
+            }
+        });
         let Some(link) = links.get(device_id) else {
             return;
         };
@@ -950,6 +1038,11 @@ impl PeerLinks {
         if let Some(link) = links.remove(device_id) {
             link.shared.closing.send_replace(true);
         }
+    }
+
+    #[cfg(feature = "fleet")]
+    pub(crate) fn follow_updates(&self) -> watch::Receiver<HashSet<String>> {
+        self.followed.subscribe()
     }
 
     /// The devices with an open link.
@@ -1164,6 +1257,34 @@ impl PeerLinks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn reconnect_wakes_for_target_route_changes_but_not_telemetry() {
+        use openbitfun_link::{MeshState, MeshStatus};
+        let mut status = MeshStatus::new(MeshState::Running, None);
+        status.virtual_ip = Some("10.0.0.1".into());
+        status.peers.push(
+            serde_json::from_value(json!({
+                "peerId":"b", "hostname":"dev-b", "virtualIp":"10.0.0.2", "path":"relayed", "hops":2
+            }))
+            .unwrap(),
+        );
+        let baseline = dial_route(&status, "dev-b");
+        let (tx, rx) = watch::channel(status);
+        let waiter =
+            tokio::spawn(async move { wait_for_route(&mut Some(rx), "dev-b", baseline).await });
+        tx.send_modify(|status| status.peers[0].latency_ms = Some(120.0));
+        tokio::task::yield_now().await;
+        assert!(!waiter.is_finished());
+        tx.send_modify(|status| status.peers[0].virtual_ip.clear());
+        tokio::task::yield_now().await;
+        assert!(!waiter.is_finished());
+        tx.send_modify(|status| status.peers[0].virtual_ip = "10.0.0.2".into());
+        tokio::time::timeout(Duration::from_millis(500), waiter)
+            .await
+            .unwrap()
+            .unwrap();
+    }
 
     fn event(seq: u64) -> MeshObpEvent {
         MeshObpEvent {

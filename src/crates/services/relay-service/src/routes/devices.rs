@@ -172,59 +172,56 @@ async fn list_devices(
     // Get all registered devices from the DB (online + offline)
     let mut devices = Vec::new();
     let mut hidden_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
-    {
-        let db = &state.db;
-        if let Ok(db_devices) = crate::db::DeviceRow::list_by_user(db, &user_id).await {
-            for row in db_devices {
-                if include_cloud_agent
-                    && crate::db::device_kind_is_cloud_agent(row.device_kind.as_deref())
-                {
-                    // The cloud agent is a server-side node: no socket
-                    // presence, and no client build to compare.
-                    hidden_ids.insert(row.device_id.clone());
-                    devices.push(DeviceListEntry {
-                        device_id: row.device_id,
-                        device_name: row.device_name.unwrap_or_default(),
-                        device_kind: row.device_kind,
-                        device_alias: row.device_alias,
-                        device_model: row.device_model,
-                        device_os: row.device_os,
-                        device_os_version: row.device_os_version,
-                        client_version: row.client_version,
-                        client_protocol: None,
-                        compatible: true,
-                        online: false,
-                        last_seen_at: row.last_seen_at,
-                        public_key: row.public_key.filter(|key| !key.is_empty()),
-                    });
-                    continue;
-                }
-                if !crate::db::device_kind_is_host(row.device_kind.as_deref()) {
-                    hidden_ids.insert(row.device_id);
-                    continue;
-                }
-                let is_online = online_ids.contains(&row.device_id);
-                let target_protocol = row.client_protocol_u32();
-                devices.push(DeviceListEntry {
-                    device_id: row.device_id,
-                    device_name: row.device_name.unwrap_or_default(),
-                    device_kind: row.device_kind,
-                    device_alias: row.device_alias,
-                    device_model: row.device_model,
-                    device_os: row.device_os,
-                    device_os_version: row.device_os_version,
-                    client_version: row.client_version,
-                    client_protocol: target_protocol,
-                    compatible: crate::db::client_builds_compatible(
-                        caller_protocol,
-                        target_protocol,
-                    ),
-                    online: is_online,
-                    last_seen_at: row.last_seen_at,
-                    public_key: row.public_key.filter(|key| !key.is_empty()),
-                });
-            }
+    let db_devices = crate::db::DeviceRow::list_by_user(&state.db, &user_id)
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, "Device directory read failed");
+            StatusCode::SERVICE_UNAVAILABLE
+        })?;
+    for row in db_devices {
+        if include_cloud_agent && crate::db::device_kind_is_cloud_agent(row.device_kind.as_deref())
+        {
+            // The cloud agent is a server-side node: no socket
+            // presence, and no client build to compare.
+            hidden_ids.insert(row.device_id.clone());
+            devices.push(DeviceListEntry {
+                device_id: row.device_id,
+                device_name: row.device_name.unwrap_or_default(),
+                device_kind: row.device_kind,
+                device_alias: row.device_alias,
+                device_model: row.device_model,
+                device_os: row.device_os,
+                device_os_version: row.device_os_version,
+                client_version: row.client_version,
+                client_protocol: None,
+                compatible: true,
+                online: false,
+                last_seen_at: row.last_seen_at,
+                public_key: row.public_key.filter(|key| !key.is_empty()),
+            });
+            continue;
         }
+        if !crate::db::device_kind_is_host(row.device_kind.as_deref()) {
+            hidden_ids.insert(row.device_id);
+            continue;
+        }
+        let is_online = online_ids.contains(&row.device_id);
+        let target_protocol = row.client_protocol_u32();
+        devices.push(DeviceListEntry {
+            device_id: row.device_id,
+            device_name: row.device_name.unwrap_or_default(),
+            device_kind: row.device_kind,
+            device_alias: row.device_alias,
+            device_model: row.device_model,
+            device_os: row.device_os,
+            device_os_version: row.device_os_version,
+            client_version: row.client_version,
+            client_protocol: target_protocol,
+            compatible: crate::db::client_builds_compatible(caller_protocol, target_protocol),
+            online: is_online,
+            last_seen_at: row.last_seen_at,
+            public_key: row.public_key.filter(|key| !key.is_empty()),
+        });
     }
 
     // Also include any online-only devices not yet in the DB. The in-memory
@@ -987,6 +984,21 @@ mod tests {
         assert_eq!(target["compatible"], false);
         assert_eq!(target["device_name"], "Target");
         assert_eq!(target["client_protocol"], 6);
+    }
+
+    #[tokio::test]
+    async fn failed_directory_read_never_reports_an_empty_membership() {
+        let ctx = setup_app().await;
+        assert_eq!(list(&ctx.app, &ctx.owner_token).await, StatusCode::OK);
+        // Fail the list query alone in the isolated in-memory database.
+        sqlx::query("ALTER TABLE devices RENAME COLUMN device_os_version TO unavailable_column")
+            .execute(ctx.db.as_ref())
+            .await
+            .unwrap();
+        assert_eq!(
+            list(&ctx.app, &ctx.owner_token).await,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
     }
 
     #[tokio::test]

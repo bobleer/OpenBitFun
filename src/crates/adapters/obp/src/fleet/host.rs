@@ -291,12 +291,10 @@ impl MeshAuthority for LocalOnlyAuthority {
 /// The other devices of the account as the host sees them now.
 pub trait FleetPresenceSource: Send + Sync + 'static {
     fn presence(&self) -> FleetFuture<'_, Vec<FleetPeerPresence>>;
-    /// Whether the last [`Self::presence`] listed every runtime host of the
-    /// account (the account directory was read), so a device missing from
-    /// it has left the account and is dropped from the index. `false` (the
-    /// default) never drops anything.
-    fn lists_every_device(&self) -> bool {
-        false
+    /// Presence and whether this particular read can prove that a missing
+    /// account member was removed. Cached rows can name devices but cannot prune.
+    fn presence_snapshot(&self) -> FleetFuture<'_, (Vec<FleetPeerPresence>, bool)> {
+        Box::pin(async move { (self.presence().await, false) })
     }
     /// This host's own display name from the account directory (alias first,
     /// else reported name), if the last [`Self::presence`] read one.
@@ -320,8 +318,8 @@ struct DepartedDevices {
 impl FleetPresenceSource for DepartedDevices {
     fn presence(&self) -> FleetFuture<'_, Vec<FleetPeerPresence>> {
         Box::pin(async move {
-            let presence = self.inner.presence().await;
-            if self.inner.lists_every_device() {
+            let (presence, authoritative) = self.inner.presence_snapshot().await;
+            if authoritative {
                 let listed: std::collections::BTreeSet<&str> = presence
                     .iter()
                     .map(|peer| peer.device_id.as_str())
@@ -339,10 +337,6 @@ impl FleetPresenceSource for DepartedDevices {
             }
             presence
         })
-    }
-
-    fn lists_every_device(&self) -> bool {
-        self.inner.lists_every_device()
     }
 
     fn self_display_name(&self) -> Option<String> {
@@ -533,6 +527,13 @@ fn merge_device_presence(
     presence
 }
 
+#[derive(Default)]
+struct CachedDirectory {
+    rows: Option<Vec<FleetDirectoryDevice>>,
+    checked_at: Option<Instant>,
+    generation: u64,
+}
+
 /// Presence from a Link node and the account directory.
 pub struct LinkPresence {
     link: Arc<Link>,
@@ -541,11 +542,10 @@ pub struct LinkPresence {
     /// The host's links can reach the account's cloud node.
     dials_cloud_node: bool,
     directory_timeout: Duration,
-    cache: Mutex<Option<(Instant, Vec<FleetDirectoryDevice>)>>,
+    cache: Mutex<CachedDirectory>,
+    refresh: tokio::sync::Mutex<()>,
     /// This host's own display name from the latest successful directory read.
     self_name: Mutex<Option<String>>,
-    /// The last read had a directory (fresh or the last good one).
-    complete: std::sync::atomic::AtomicBool,
 }
 
 impl LinkPresence {
@@ -567,9 +567,9 @@ impl LinkPresence {
             directory,
             dials_cloud_node,
             directory_timeout: DIRECTORY_TIMEOUT,
-            cache: Mutex::new(None),
+            cache: Mutex::default(),
             self_name: Mutex::new(None),
-            complete: std::sync::atomic::AtomicBool::new(false),
+            refresh: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -586,57 +586,60 @@ impl LinkPresence {
             directory,
             dials_cloud_node: false,
             directory_timeout,
-            cache: Mutex::new(None),
+            cache: Mutex::default(),
             self_name: Mutex::new(None),
-            complete: std::sync::atomic::AtomicBool::new(false),
+            refresh: tokio::sync::Mutex::new(()),
         })
     }
 
-    async fn directory(&self) -> Option<Vec<FleetDirectoryDevice>> {
-        let cached = self
-            .cache
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .as_ref()
-            .filter(|(at, _)| at.elapsed() < DIRECTORY_TTL)
-            .map(|(_, rows)| rows.clone());
-        if cached.is_some() {
-            return cached;
-        }
+    async fn directory(&self) -> (Option<Vec<FleetDirectoryDevice>>, bool) {
+        let _refresh = self.refresh.lock().await;
+        let generation = {
+            let cache = self.cache.lock().unwrap_or_else(|p| p.into_inner());
+            if cache
+                .checked_at
+                .is_some_and(|at| at.elapsed() < DIRECTORY_TTL)
+            {
+                return (cache.rows.clone(), false);
+            }
+            cache.generation
+        };
         match tokio::time::timeout(self.directory_timeout, self.directory.devices()).await {
             Ok(Ok(rows)) => {
-                *self.cache.lock().unwrap_or_else(|p| p.into_inner()) =
-                    Some((Instant::now(), rows.clone()));
-                Some(rows)
+                let mut cache = self.cache.lock().unwrap_or_else(|p| p.into_inner());
+                if cache.generation == generation {
+                    cache.rows = Some(rows.clone());
+                    cache.checked_at = Some(Instant::now());
+                    return (Some(rows), true);
+                }
+                // An invalidation arrived while reading. The queued refresh
+                // will observe the new membership; this response cannot prune.
             }
-            Ok(Err(error)) => {
-                log::debug!("Fleet presence without the account directory: {error}");
-                // An older read is better than none.
-                self.cache
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .as_ref()
-                    .map(|(_, rows)| rows.clone())
-            }
-            Err(_) => {
-                log::debug!(
-                    "Fleet presence account directory timed out after {:?}",
-                    self.directory_timeout
-                );
-                self.cache
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .as_ref()
-                    .map(|(_, rows)| rows.clone())
-            }
+            Ok(Err(error)) => log::debug!("Fleet account directory unavailable: {error}"),
+            Err(_) => log::debug!(
+                "Fleet account directory timed out after {:?}",
+                self.directory_timeout
+            ),
         }
+        (
+            self.cache
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .rows
+                .clone(),
+            false,
+        )
     }
 }
 
 impl FleetPresenceSource for LinkPresence {
     fn presence(&self) -> FleetFuture<'_, Vec<FleetPeerPresence>> {
+        Box::pin(async move { self.presence_snapshot().await.0 })
+    }
+
+    fn presence_snapshot(&self) -> FleetFuture<'_, (Vec<FleetPeerPresence>, bool)> {
         Box::pin(async move {
-            let directory = self.directory().await;
+            let (directory, authoritative) = self.directory().await;
             // Read Link status after the directory call completes so any peers
             // discovered while the HTTP request was in flight are visible now.
             let status = self.link.status();
@@ -648,20 +651,15 @@ impl FleetPresenceSource for LinkPresence {
                     .filter(|name| !name.is_empty());
                 *self.self_name.lock().unwrap_or_else(|p| p.into_inner()) = own_name;
             }
-            self.complete
-                .store(directory.is_some(), std::sync::atomic::Ordering::SeqCst);
-            merge_presence_with(
+            let rows = merge_presence_with(
                 &self.self_id,
                 &status.peers,
                 directory.as_deref(),
                 crate::now_ms(),
                 self.dials_cloud_node,
-            )
+            );
+            (rows, authoritative)
         })
-    }
-
-    fn lists_every_device(&self) -> bool {
-        self.complete.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     fn self_display_name(&self) -> Option<String> {
@@ -672,7 +670,9 @@ impl FleetPresenceSource for LinkPresence {
     }
 
     fn invalidate_directory(&self) {
-        *self.cache.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        let mut cache = self.cache.lock().unwrap_or_else(|p| p.into_inner());
+        cache.checked_at = None;
+        cache.generation = cache.generation.wrapping_add(1);
     }
 }
 
@@ -778,6 +778,12 @@ async fn pump_index_events(
 }
 
 impl FleetPeerTransport for LinksPeerTransport {
+    fn follow_updates(
+        &self,
+    ) -> Option<tokio::sync::watch::Receiver<std::collections::HashSet<String>>> {
+        Some(self.links.follow_updates())
+    }
+
     fn presence(&self) -> FleetFuture<'_, Vec<FleetPeerPresence>> {
         self.presence.presence()
     }
@@ -875,6 +881,13 @@ impl LinkPeerConnector {
 }
 
 impl PeerConnector for LinkPeerConnector {
+    fn route_updates(
+        &self,
+        _device_id: &str,
+    ) -> Option<tokio::sync::watch::Receiver<openbitfun_link::MeshStatus>> {
+        Some(self.link.subscribe())
+    }
+
     fn connect(&self, device_id: String, options: MeshConnectOptions) -> ConnectFuture {
         let link = Arc::clone(&self.link);
         let authority = Arc::clone(&self.authority);

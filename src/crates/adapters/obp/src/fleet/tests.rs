@@ -187,6 +187,7 @@ struct FakeTransport {
     unreachable: Mutex<HashSet<String>>,
     signals: Mutex<HashMap<String, mpsc::UnboundedSender<FleetPeerSignal>>>,
     subscribes: Mutex<Vec<String>>,
+    followed: Option<tokio::sync::watch::Sender<HashSet<String>>>,
     calls: Mutex<Vec<(String, String, Value)>>,
 }
 
@@ -232,6 +233,9 @@ fn echo(device_id: &str, command: &str, args: &Value) -> Value {
 }
 
 impl FleetPeerTransport for FakeTransport {
+    fn follow_updates(&self) -> Option<tokio::sync::watch::Receiver<HashSet<String>>> {
+        self.followed.as_ref().map(|tx| tx.subscribe())
+    }
     fn presence(&self) -> FleetFuture<'_, Vec<FleetPeerPresence>> {
         let presence = self.presence.lock().unwrap().clone();
         Box::pin(async move { presence })
@@ -351,7 +355,10 @@ struct Fleet {
 }
 
 fn fleet_with(cache: Option<std::path::PathBuf>, config: FleetSyncConfig) -> Fleet {
-    let transport = Arc::new(FakeTransport::default());
+    let transport = Arc::new(FakeTransport {
+        followed: Some(tokio::sync::watch::channel(HashSet::new()).0),
+        ..Default::default()
+    });
     let local = FakeOwner::new("dev-a", "a-1");
     local.put_workspace(workspace("ws-a", "alpha"));
     let backend = Arc::new(FakeBackend {
@@ -1195,6 +1202,81 @@ async fn presence_change_wakes_failing_peer_loop_out_of_backoff() {
         "presence_changed wake took too long: {:?}",
         started.elapsed()
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn following_a_device_wakes_its_retry_and_caps_the_next_wait() {
+    let fleet = fleet_with(
+        None,
+        FleetSyncConfig {
+            retry_min: Duration::from_secs(20),
+            retry_max: Duration::from_secs(60),
+            ..Default::default()
+        },
+    );
+    let remote = FakeOwner::new("dev-b", "b-1");
+    fleet.transport.add(
+        presence("dev-b", "Remote", FleetHostKind::Desktop),
+        Some(FakePeer::Fleet(remote)),
+    );
+    fleet
+        .transport
+        .unreachable
+        .lock()
+        .unwrap()
+        .insert("dev-b".into());
+    fleet.sync.refresh_presence().await;
+    tokio::task::yield_now().await;
+    assert_eq!(fleet.transport.subscribes.lock().unwrap().len(), 1);
+    let followed = fleet.transport.followed.as_ref().unwrap();
+    followed.send_replace(HashSet::from(["dev-b".into()]));
+    tokio::task::yield_now().await;
+    assert_eq!(fleet.transport.subscribes.lock().unwrap().len(), 2);
+    fleet.transport.unreachable.lock().unwrap().clear();
+    tokio::time::advance(Duration::from_millis(4999)).await;
+    tokio::task::yield_now().await;
+    assert!(fleet.index.partition("dev-b").is_none());
+    tokio::time::advance(Duration::from_millis(1)).await;
+    tokio::task::yield_now().await;
+    assert!(fleet.index.partition("dev-b").is_some());
+    fleet.sync.shutdown();
+}
+
+#[test]
+fn unchanged_digest_after_route_recovery_publishes_online_delta() {
+    let index = FleetIndex::new("dev-a".into(), None, None);
+    let mut peer = presence("dev-b", "Peer", FleetHostKind::Desktop);
+    index.set_presence(std::slice::from_ref(&peer));
+    index.set_link("dev-b", link("b-1"));
+    let digest = FleetDigest {
+        revision: 1,
+        instance_id: "b-1".into(),
+        full: true,
+        ..Default::default()
+    };
+    index.apply_digest("dev-b", None, digest.clone());
+    peer.online = false;
+    index.set_presence(std::slice::from_ref(&peer));
+    peer.online = true;
+    index.set_presence(&[peer]);
+    index.set_link("dev-b", link("b-1"));
+    assert_eq!(
+        index.device_facts("dev-b").unwrap().state,
+        FleetDeviceState::Stale
+    );
+    let before = index.revision();
+    index.apply_digest(
+        "dev-b",
+        Some(1),
+        FleetDigest {
+            full: false,
+            ..digest
+        },
+    );
+    let delta = index.navigator(Some(before));
+    assert!(!delta.full);
+    assert!(delta.revision > before);
+    assert_eq!(device(&delta, "dev-b").state, FleetDeviceState::Online);
 }
 
 #[test]

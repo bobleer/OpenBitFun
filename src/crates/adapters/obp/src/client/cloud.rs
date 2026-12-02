@@ -520,6 +520,16 @@ impl WithCloudNode {
 }
 
 impl PeerConnector for WithCloudNode {
+    fn route_updates(
+        &self,
+        device_id: &str,
+    ) -> Option<tokio::sync::watch::Receiver<openbitfun_link::MeshStatus>> {
+        if is_cloud_device_id(device_id) {
+            return None;
+        }
+        self.devices.route_updates(device_id)
+    }
+
     fn connect(&self, device_id: String, options: MeshConnectOptions) -> ConnectFuture {
         if !is_cloud_device_id(&device_id) {
             return self.devices.connect(device_id, options);
