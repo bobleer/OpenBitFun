@@ -21,6 +21,16 @@ pub use openbitfun_obp::client::links::{
 struct RuntimeConnector;
 
 impl PeerConnector for RuntimeConnector {
+    fn route_updates(
+        &self,
+        device_id: &str,
+    ) -> Option<tokio::sync::watch::Receiver<openbitfun_link::MeshStatus>> {
+        if openbitfun_obp::client::cloud::is_cloud_device_id(device_id) {
+            return None;
+        }
+        Some(super::global()?.link.subscribe())
+    }
+
     fn connect(&self, device_id: String, options: MeshConnectOptions) -> ConnectFuture {
         if openbitfun_obp::client::cloud::is_cloud_device_id(&device_id) {
             return Box::pin(async move { super::connect_cloud_node(&device_id, options).await });

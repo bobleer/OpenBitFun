@@ -600,7 +600,9 @@ impl MeshRuntime {
         options: MeshConnectOptions,
     ) -> Result<MeshObpConnection, String> {
         let dialer = self.dialer().await?;
-        let mut status = self.status();
+        // Use the same Link snapshot that wakes the peer pool. The desktop
+        // publishes its UI copy after reconciling the listener.
+        let mut status = self.link.status();
         let needs_refresh = status.virtual_ip.is_none()
             || status.peer(device_id).is_none_or(|peer| {
                 peer.virtual_ip.is_empty()

@@ -632,15 +632,15 @@ impl FleetIndex {
             normalize_partition(&mut next);
             bound_partition(&mut next);
             next.full = true;
+            let previous_state = entry.state().0;
             let before = entry.partition.take();
             let changed = before.as_ref().map(content_of) != Some(content_of(&next));
             let prompts_changed = before.as_ref().map(|p| &p.prompts) != Some(&next.prompts);
-            let state_before = entry.facts(device_id);
             entry.partition = Some(next);
             entry.fresh_at_ms = crate::now_ms();
             entry.health = LinkHealth::Synced;
             entry.health_reason = None;
-            let facts_changed = state_before.state != entry.facts(device_id).state;
+            let facts_changed = previous_state != entry.state().0;
             let is_self = entry.is_self;
             if changed || prompts_changed || facts_changed {
                 state.dirty = true;

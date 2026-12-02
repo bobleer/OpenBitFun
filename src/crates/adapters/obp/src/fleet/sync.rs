@@ -14,7 +14,7 @@
 //! [`FleetSync::local_changed`]. Losing a link keeps the partition (shown
 //! stale) and reconnects with backoff.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -89,6 +89,10 @@ pub struct FleetPeerSubscription {
 /// Links to the other devices of the account (the host wraps its
 /// `PeerLinks` and Link runtime).
 pub trait FleetPeerTransport: Send + Sync + 'static {
+    /// The devices currently selected by a fleet client.
+    fn follow_updates(&self) -> Option<watch::Receiver<HashSet<String>>> {
+        None
+    }
     /// The other devices of the account with their presence (never this
     /// host itself).
     fn presence(&self) -> FleetFuture<'_, Vec<FleetPeerPresence>>;
@@ -358,6 +362,7 @@ impl FleetSync {
         mut retry_rx: watch::Receiver<u64>,
     ) {
         let mut stop = self.stop.subscribe();
+        let mut followed = self.peers.follow_updates();
         let mut backoff = self.config.retry_min;
         loop {
             // Snapshot the retry generation before dialing so a Link presence
@@ -381,8 +386,22 @@ impl FleetSync {
                 }
             }
             let _ = self.index.flush();
+            let active = followed
+                .as_mut()
+                .is_some_and(|rx| rx.borrow_and_update().contains(&device_id));
+            let delay = if active {
+                backoff.min(crate::client::links::ACTIVE_RETRY_MAX)
+            } else {
+                backoff
+            };
             tokio::select! {
-                _ = tokio::time::sleep(backoff) => {
+                _ = async {
+                    if let Some(rx) = &mut followed {
+                        if rx.wait_for(|devices| devices.contains(&device_id)).await.is_ok() { return; }
+                    }
+                    std::future::pending::<()>().await
+                }, if !active => { backoff = self.config.retry_min; }
+                _ = tokio::time::sleep(delay) => {
                     backoff = (backoff * 2).min(self.config.retry_max);
                 }
                 changed = retry_rx.changed() => {
@@ -451,6 +470,10 @@ impl FleetSync {
                 tokio::select! {
                     signal = subscription.signals.recv() => match signal {
                         Some(FleetPeerSignal::Event { event, .. }) => {
+                            if fleet && event == crate::events::EVENTS_DROPPED_EVENT {
+                                force_full = true;
+                                break;
+                            }
                             if fleet && event == FLEET_DIGEST_CHANGED_EVENT {
                                 break;
                             }

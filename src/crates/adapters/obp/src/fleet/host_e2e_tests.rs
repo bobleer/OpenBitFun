@@ -468,6 +468,94 @@ async fn follow(connection: &MeshObpConnection, device_id: &str) {
     assert_eq!(answer["applied"], true);
 }
 
+/// Losing a real authenticated session can leave the next handshake stuck
+/// on the old route. A new route should start another dial without waiting for
+/// the transport timeout, even when there were no fleet events.
+#[tokio::test]
+async fn new_route_recovers_a_stalled_authenticated_link() {
+    use openbitfun_link::{MeshState, MeshStatus};
+    use tokio::sync::watch;
+
+    struct ChangingRoute {
+        inner: PortConnector,
+        status: watch::Sender<MeshStatus>,
+        attempts: watch::Sender<u32>,
+    }
+    impl PeerConnector for ChangingRoute {
+        fn connect(&self, device_id: String, options: MeshConnectOptions) -> ConnectFuture {
+            self.attempts.send_modify(|n| *n += 1);
+            if *self.attempts.borrow() == 2 {
+                return Box::pin(std::future::pending());
+            }
+            self.inner.connect(device_id, options)
+        }
+
+        fn route_updates(&self, _: &str) -> Option<watch::Receiver<MeshStatus>> {
+            Some(self.status.subscribe())
+        }
+
+        fn route(&self, id: &str) -> Option<(String, Option<f64>)> {
+            self.inner.route(id)
+        }
+    }
+    let ports: Ports = Arc::default();
+    let old = host_with("route-peer", vec![], None, &ports).await;
+    let mut status = MeshStatus::new(MeshState::Running, None);
+    status.virtual_ip = Some("10.0.0.1".into());
+    let (attempts, mut observed) = watch::channel(0);
+    let connector = Arc::new(ChangingRoute {
+        inner: PortConnector {
+            dialer: MeshDialer {
+                connector: Arc::new(LoopbackConnector),
+                authority: Arc::new(SharedKey("route-client".into())),
+            },
+            ports: Arc::clone(&ports),
+        },
+        status: watch::channel(status).0,
+        attempts,
+    });
+    let links = PeerLinks::new(connector.clone());
+    links.connect("route-peer").await.unwrap();
+    old.fleet.shutdown();
+    old.server.shutdown();
+    tokio::time::timeout(Duration::from_secs(3), observed.wait_for(|n| *n == 2))
+        .await
+        .unwrap()
+        .unwrap();
+    let new = host_with("route-peer", vec![], None, &ports).await;
+    connector.status.send_modify(|status| {
+        status.peers.push(serde_json::from_value(json!({
+        "peerId":"r", "hostname":"route-peer", "virtualIp":"10.0.0.2", "path":"relayed", "hops":2
+    })).unwrap())
+    });
+    tokio::time::timeout(Duration::from_millis(500), observed.wait_for(|n| *n >= 3))
+        .await
+        .unwrap()
+        .unwrap();
+    let mut arrivals = links.arrivals();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while links.state_of("route-peer").await.unwrap().0 != LinkState::Connected {
+            arrivals.changed().await.unwrap();
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        links
+            .call(
+                "route-peer",
+                "list_miniapps",
+                json!({"request":{"count":1}})
+            )
+            .await
+            .unwrap(),
+        json!({"published":1})
+    );
+    links.disconnect_all().await;
+    new.fleet.shutdown();
+    new.server.shutdown();
+}
+
 /// A client on `A` sees both hosts in one navigator (the same workspace id on
 /// two devices stays two rows), a `fleet_call` aimed at `B` runs on `B` and
 /// its events reach the client tagged with origin `B`, and owner errors and
