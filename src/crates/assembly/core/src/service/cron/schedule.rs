@@ -216,7 +216,7 @@ fn translate_unix_day_of_week(field: &str) -> Option<String> {
                 Some(Err(())) => return None,
                 None => None,
             };
-            let end_is_sunday = end == "7";
+            let end_is_sunday = end == "7" || end == "0";
             let end_value = match unix_to_crate(end) {
                 Some(Ok(value)) => Some(value),
                 Some(Err(())) => return None,
@@ -226,12 +226,22 @@ fn translate_unix_day_of_week(field: &str) -> Option<String> {
                 .map(|value| value.to_string())
                 .unwrap_or_else(|| start.to_string());
             if end_is_sunday {
-                // `a-7` ends on Sunday, which the crate numbers 1: keep the
-                // weekday run to Saturday and add Sunday when the step lands on it.
-                if start_value == Some(1) {
+                if start == "0" && end == "7" {
+                    // `0-7` covers the whole week (Sunday through Sunday).
                     parts.push(format!("1-7{suffix}"));
                     continue;
                 }
+                if start_value == Some(1) {
+                    // `0-0`, `7-7`, and `7-0` denote Sunday only.
+                    parts.push(if suffix.is_empty() {
+                        "1".to_string()
+                    } else {
+                        format!("1-1{suffix}")
+                    });
+                    continue;
+                }
+                // `a-7` and `a-0` end on Sunday, which the crate numbers 1: keep
+                // the weekday run to Saturday and add Sunday when the step lands on it.
                 parts.push(format!("{start_text}-7{suffix}"));
                 let start_unix: u32 = start.parse().unwrap_or(0);
                 let step_value: u32 = step.and_then(|step| step.parse().ok()).unwrap_or(1);
@@ -339,5 +349,60 @@ mod tests {
             .timestamp_millis();
 
         assert_eq!(next, Some(expected));
+    }
+
+    #[test]
+    fn unix_day_of_week_ranges_ending_on_sunday_translate_and_parse() {
+        assert_eq!(translate_unix_day_of_week("5-0").as_deref(), Some("6-7,1"));
+        assert_eq!(translate_unix_day_of_week("6-0").as_deref(), Some("7-7,1"));
+        assert_eq!(translate_unix_day_of_week("5-7").as_deref(), Some("6-7,1"));
+        assert_eq!(translate_unix_day_of_week("0-0").as_deref(), Some("1"));
+        assert_eq!(translate_unix_day_of_week("7-7").as_deref(), Some("1"));
+        assert_eq!(translate_unix_day_of_week("0-7").as_deref(), Some("1-7"));
+        assert_eq!(translate_unix_day_of_week("1-5").as_deref(), Some("2-6"));
+
+        // Verify the parsed schedules match the expected calendar weekdays.
+        // 2026-03-20 is Friday, 2026-03-21 is Saturday, 2026-03-22 is Sunday.
+        let fri_morning = Utc
+            .with_ymd_and_hms(2026, 3, 20, 7, 0, 0)
+            .single()
+            .unwrap()
+            .timestamp_millis();
+        let fri_eight = Utc
+            .with_ymd_and_hms(2026, 3, 20, 8, 0, 0)
+            .single()
+            .unwrap()
+            .timestamp_millis();
+        let sun_eight = Utc
+            .with_ymd_and_hms(2026, 3, 22, 8, 0, 0)
+            .single()
+            .unwrap()
+            .timestamp_millis();
+
+        assert_eq!(
+            compute_next_run_after_ms(
+                &CronSchedule::Cron {
+                    expr: "0 8 * * 5-0".to_string(),
+                    tz: Some("UTC".to_string()),
+                },
+                fri_morning,
+                fri_morning,
+            )
+            .expect("5-0 schedule"),
+            Some(fri_eight)
+        );
+
+        assert_eq!(
+            compute_next_run_after_ms(
+                &CronSchedule::Cron {
+                    expr: "0 8 * * 7-7".to_string(),
+                    tz: Some("UTC".to_string()),
+                },
+                fri_morning,
+                fri_morning,
+            )
+            .expect("7-7 schedule"),
+            Some(sun_eight)
+        );
     }
 }
