@@ -64,3 +64,20 @@ test("a searchable select reopened during dismissal keeps focus and survives the
   await app.waitFor("Saved: beta");
   await app.waitFor(filter, { state: "gone" });
 });
+
+test("a filter releases its arrow keys when another field gains focus", async () => {
+  const app = await open(FIXTURE, WINDOW);
+  await app.press("id:filtered-select");
+  await app.waitFor("role:option[Alpha]");
+  await app.type("id:before-select", "draft");
+  await app.keyboard.press("down");
+
+  // Some hosts dismiss on the outside press. If the popup stays mounted,
+  // submit its existing highlight without changing the query.
+  if (app.shows("label:Filter choices")) {
+    await app.submit("label:Filter choices");
+    await app.waitFor("label:Filter choices", { state: "gone" });
+  }
+  await app.waitFor("Saved: alpha");
+  expect(app.value("id:before-select")).toBe("draft");
+});

@@ -26,6 +26,7 @@ import type {
 import { DiffView, Input, TextView } from "nsh/base";
 import { CaptionActionStrip, SceneAtWindowTop, SceneCaptionInset } from "../ui/titleBar";
 import { fleetActive, fleetDeviceContext, invokeCommand } from "../bridge";
+import { bindPickerNavigation } from "../ui/pickerNavigation";
 import { bindShortcutById } from "../shortcutsStore";
 import { primaryComposerDraft, secondaryComposerDraft, stageComposerChange, type ComposerDraftTarget } from "../composerDraftStore";
 import {
@@ -617,7 +618,6 @@ const copiedTranscript = signal(false);
 const quickActionMenuOpen = signal(false);
 const queueCollapsed = signal(false);
 const composerFileDragActive = signal(false);
-const composerComposing = signal(false);
 const primaryComposerFocused = signal(false);
 const secondaryComposerFocused = signal(false);
 const composerCaretBounds = signal<Bounds | null>(null);
@@ -5948,6 +5948,10 @@ function insertHighlightedMention(): boolean {
 
 function handleMentionKeyNavigation(key: string): void {
   if (!mentionOpen()) return;
+  if (key === "Tab" && mentionInline()) {
+    insertHighlightedMention();
+    return;
+  }
   const hits = mentionHits();
   const sourceList = mentionResultSource() === "sources";
   const count = sourceList ? mentionSourceRows.length : hits.length;
@@ -7022,7 +7026,6 @@ interface SessionComposerProps {
   onStop: () => void;
   onFocusPane?: () => void;
   onFocusChange?: (focused: boolean) => void;
-  onComposingChange?: (composing: boolean) => void;
   onPaste?: (event: ComposerPaste, insertText: (text: string) => void) => void;
   dragActive?: Signal<boolean>;
   onFileDrop?: (event: { uris: string[]; mimeTypes: string[] }) => void;
@@ -7094,9 +7097,9 @@ function SessionComposer(props: SessionComposerProps) {
   const editorOwner = computed(() => JSON.stringify([props.deviceId?.(), props.sessionId(), props.workspaceId?.()]));
   let inputHandle: ComposerInputHandle | undefined;
   const slash = props.pane === 0 ? primarySlash : props.pane === 1 ? secondarySlash : undefined;
-  const pickerOpen = () => Boolean(slash && (
+  const pickerOpen = () => Boolean(slash && !localComposing() && (
     (slash.visible() && slash.rows().length) ||
-    (mentionOpen() && mentionInline() && mentionPane() === (props.pane === 1 ? "secondary" : "primary"))
+    (mentionOpen() && mentionInline() && mentionHits().length > 0 && mentionPane() === (props.pane === 1 ? "secondary" : "primary"))
   ));
   const suggestionActive = () => Boolean(props.promptSuggestion?.()) && !isDisabled()
     && !localComposing() && !props.draft();
@@ -7209,13 +7212,11 @@ function SessionComposer(props: SessionComposerProps) {
                       onBlur={() => {
                         if (!isActiveInstance()) return;
                         localComposing.set(false);
-                        props.onComposingChange?.(false);
                         props.onFocusChange?.(false);
                       }}
                       onComposition={composing => {
                         if (!isActiveInstance()) return;
                         localComposing.set(composing);
-                        props.onComposingChange?.(composing);
                       }}
                       onMount={handle => {
                         if (handle) {
@@ -7735,7 +7736,6 @@ function ComposerDock() {
         composerCaretPos.set(caret);
         syncInlineMention(next, caret);
       }}
-      onComposingChange={composing => composerComposing.set(composing)}
       onFocusChange={focused => primaryComposerFocused.set(focused)}
       onSelectionChange={end => {
         composerCaretPos.set(end);
@@ -8294,8 +8294,8 @@ function MentionPopoverSurface(props: { placement: Placement }) {
   // Inline completions use the shared opacity fade without moving away from the caret.
   const open = usePopupOpen();
   const inline = computed<boolean>(previous => open() ? mentionInline() : previous ?? false);
+  const queryFocused = signal(false);
   const queryComposing = signal(false);
-  cleanup(() => queryComposing.set(false));
   let motion: Motion | null = null;
   if (inline()) {
     effect(() => open() ? registerEscapeDismiss(closeMentionPopover) : undefined);
@@ -8313,26 +8313,23 @@ function MentionPopoverSurface(props: { placement: Placement }) {
       insertHighlightedMention();
     }
   };
-  // Hardware arrow / Tab keys are not delivered by Input.onKeyPress across desktop & web.
+  // The inline picker receives keys from its own RichEditor plugin. A detached
+  // picker navigates from its query field only while that field owns the focus.
+  const hasOptions = () => source() === "sources" || mentionHits().length > 0;
+  const queryActive = () => open() && !inline() && queryFocused();
+  bindPickerNavigation(queryActive, queryComposing, hasOptions, {
+    up: () => handleMentionKeyNavigation("ArrowUp"),
+    down: () => handleMentionKeyNavigation("ArrowDown"),
+  });
   effect(() => {
-    if (!mentionOpen() || composerComposing() || queryComposing()) return;
-    const isInline = inline();
-    const emptyQuery = !mentionQuery().trim();
-    try {
-      const unbindArrows = keymap.bind({
-        down: () => handleMentionKeyNavigation("ArrowDown"),
-        up: () => handleMentionKeyNavigation("ArrowUp"),
-      }, { when: "always", overFocused: true, repeat: true });
-      const unbindActions = keymap.bind({
-        tab: confirmHighlighted,
-        ...(!isInline && emptyQuery ? { left: () => handleMentionKeyNavigation("ArrowLeft") } : {}),
-      }, { when: "always", overFocused: true });
-      return () => {
-        unbindArrows();
-        unbindActions();
-      };
-    } catch {
-      return undefined;
+    if (!queryActive() || queryComposing()) return;
+    if (hasOptions()) cleanup(keymap.bind("tab", confirmHighlighted, { when: "always", overFocused: true }));
+    if (mentionQuery()) return;
+    if (mentionBrowseDir() || source() !== "sources") {
+      cleanup(keymap.bind("left", () => handleMentionKeyNavigation("ArrowLeft"), { when: "always", overFocused: true }));
+    }
+    if (source() !== "sources" && mentionHits()[mentionHitIndex()]?.directory) {
+      cleanup(keymap.bind("right", () => handleMentionKeyNavigation("ArrowRight"), { when: "always", overFocused: true }));
     }
   });
   return (
@@ -8356,9 +8353,10 @@ function MentionPopoverSurface(props: { placement: Placement }) {
           placeholder={tr("sessions.mentionSearchReferences")}
           accessibilityLabel="mention-query"
           onChange={value => setMentionQuery(value)}
-          onBlur={() => queryComposing.set(false)}
+          onFocus={() => queryFocused.set(true)}
+          onBlur={() => { queryFocused.set(false); queryComposing.set(false); }}
           onCompositionChange={active => queryComposing.set(active)}
-          onKeyPress={event => handleMentionKeyNavigation(event.key)}
+          onKeyPress={event => { if (event.key === "Escape") closeMentionPopover(); }}
           onSubmit={() => {
             if (queryComposing()) return;
             confirmHighlighted();
@@ -8960,10 +8958,9 @@ function ModelPickerSurface(props: {
     highlighted.set(next.ref);
     rowRefs.get(next.ref)?.reveal({ vertical: "nearest", animated: false });
   };
-  effect(() => {
-    if (!open() || !inputFocused() || composing() || props.filterOpen || savingModel()) return;
-    return keymap.bind({ down: () => move(1), up: () => move(-1) }, { when: "always", overFocused: true, repeat: true });
-  });
+  bindPickerNavigation(inputFocused, composing,
+    () => open() && !props.filterOpen && !savingModel() && selectable().length > 0,
+    { down: () => move(1), up: () => move(-1) });
   cleanup(() => {
     inputFocused.set(false);
     composing.set(false);
