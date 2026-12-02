@@ -159,7 +159,7 @@ import {
   TooltipBubble,
   type SegmentedTabOption,
 } from "../ui/primitives";
-import { RemoteWorkspaceStatusBanner } from "../ui/SshWorkspaceModals";
+import { RemoteWorkspaceStatusBanner } from "../ui/RemoteWorkspaceStatusBanner";
 import { Toolbar, ToolbarSeparator } from "../ui/Toolbar";
 import { ReviewPlatformView } from "./ReviewPlatformView";
 import {

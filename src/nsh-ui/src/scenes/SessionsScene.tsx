@@ -448,7 +448,7 @@ import {
 import { designTokens } from "../generated/designTokens";
 import { searchOpen, searchRevealTurn } from "../globalSearchStore";
 import { openAccountAuthModal } from "../ui/AccountAuthModal";
-import { RemoteWorkspaceStatusBanner } from "../ui/SshWorkspaceModals";
+import { RemoteWorkspaceStatusBanner } from "../ui/RemoteWorkspaceStatusBanner";
 import { agentModeIcon, Icon, type IconName } from "../ui/icons";
 import { CHAT_COMPOSER_MAX_LINES, ChatComposer, chatComposerMetrics } from "../ui/ChatComposer";
 import { SessionReferenceChip } from "../ui/SessionReferenceChip";
@@ -549,7 +549,7 @@ import { ReviewLauncherDialog } from "../ui/ReviewLauncher";
 import { ReviewProgress } from "../ui/ReviewProgress";
 import { ReviewQueue } from "../ui/ReviewQueue";
 import { reviewRecoveryPresentation } from "../reviewRecovery";
-import { openDeviceSettings } from "./SettingsScene";
+import { openDeviceSettings } from "../settingsNav";
 import { SessionReviewRecords } from "../ui/SessionReviewRecords";
 import {
   TurnChangesDiffModal,

@@ -1,5 +1,5 @@
+import { signal } from "nsh";
 import { isRetiredVoiceDestination, type ControlDestination, type ControlSurfaceTarget } from "./controlPresenter";
-import catalog from "./generated/interactiveCapabilities.json";
 import type { SearchItem } from "./globalSearchStore";
 import { currentLocale } from "./i18n";
 
@@ -28,8 +28,8 @@ function fieldsFor(values: string[]) {
   });
 }
 
-function buildIndex() {
-  return (catalog.capabilities as CatalogEntry[]).flatMap(entry => {
+function buildIndex(capabilities: CatalogEntry[]) {
+  return capabilities.flatMap(entry => {
     const destination = isRetiredVoiceDestination(entry.destination) ? undefined : entry.destination;
     const available = entry.items.filter(item => !isRetiredVoiceDestination(item.destination ?? entry.destination));
     if (!destination && available.length === 0) return [];
@@ -50,7 +50,23 @@ function buildIndex() {
   });
 }
 
-let index: ReturnType<typeof buildIndex> | undefined;
+const capabilityIndex = signal<ReturnType<typeof buildIndex> | null>(null);
+let catalogLoad: Promise<void> | null = null;
+
+/** Loads the 329 KB capability search catalog lazily on first Global Search open. */
+export function ensureCapabilityCatalogLoaded(): void {
+  if (capabilityIndex() || catalogLoad) return;
+  catalogLoad = import("./generated/interactiveCapabilities.json")
+    .then(mod => {
+      const data = (mod as { default?: { capabilities?: CatalogEntry[] }; capabilities?: CatalogEntry[] });
+      const entries = data.default?.capabilities ?? data.capabilities ?? [];
+      capabilityIndex.set(buildIndex(entries));
+    })
+    .catch(error => {
+      catalogLoad = null;
+      console.warn("Failed to load capability search catalog:", error);
+    });
+}
 
 function scoreTerm(term: string, field: ReturnType<typeof fieldsFor>[number]): number {
   if (term === field.text) return 100;
@@ -80,9 +96,14 @@ export function capabilitySearchItems(
   const tokens = query.split(wordBoundary).filter(token => token.length >= 2 || cjk.test(token));
   const chinese = currentLocale().startsWith("zh");
   const title = (titles: Titles) => chinese ? titles.titleZh : titles.titleEn;
+  const indexed = capabilityIndex();
+  if (!indexed) {
+    ensureCapabilityCatalogLoaded();
+    return [];
+  }
   const hits: Array<{ item: SearchItem; score: number; titleScore: number; itemScore: number }> = [];
 
-  for (const { entry, destination: page, hasRetiredOptions, fields, titles, items } of index ??= buildIndex()) {
+  for (const { entry, destination: page, hasRetiredOptions, fields, titles, items } of indexed) {
     const score = scoreFields(query, tokens, fields);
     if (!score) continue;
     const titleScore = scoreFields(query, tokens, titles);

@@ -90,7 +90,7 @@ import {
   TooltipBubble,
   type InlineBannerTone,
 } from "../ui/primitives";
-import { RemoteWorkspaceStatusBanner } from "../ui/SshWorkspaceModals";
+import { RemoteWorkspaceStatusBanner } from "../ui/RemoteWorkspaceStatusBanner";
 import { createSceneWidth, WORKBENCH_TOUCH_MIN } from "../ui/workbenchLayout";
 import { ToolbarSeparator } from "../ui/Toolbar";
 import { createTerminalColorOutput } from "../ui/terminalColors";
