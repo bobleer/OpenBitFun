@@ -9221,6 +9221,7 @@ impl SessionManager {
         error: String,
         generation_messages: &[Message],
     ) -> OpenBitFunResult<()> {
+        let token_usage = self.load_turn_token_usage(session_id, turn_id).await?;
         let _mutation_guard = self.acquire_session_mutation(session_id).await?;
         if !self.should_persist_session_id(session_id)
             && !self.transient_turns.contains_key(session_id)
@@ -9259,6 +9260,7 @@ impl SessionManager {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
+        super::turn_usage::reconcile_turn_token_usage(&mut turn, token_usage);
         Self::append_generation_rounds(&mut turn, turn_id, generation_messages, now);
         turn.status = TurnStatus::Error;
         turn.recovery = None;
@@ -9317,6 +9319,7 @@ impl SessionManager {
         turn_id: &str,
         generation_messages: &[Message],
     ) -> OpenBitFunResult<()> {
+        let token_usage = self.load_turn_token_usage(session_id, turn_id).await?;
         let _mutation_guard = self.acquire_session_mutation(session_id).await?;
         if !self.should_persist_session_id(session_id)
             && !self.transient_turns.contains_key(session_id)
@@ -9355,6 +9358,7 @@ impl SessionManager {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
+        super::turn_usage::reconcile_turn_token_usage(&mut turn, token_usage);
         Self::append_generation_rounds(&mut turn, turn_id, generation_messages, now);
         turn.status = TurnStatus::Cancelled;
         turn.recovery = None;
@@ -9552,6 +9556,7 @@ impl SessionManager {
         .await
         .map_err(|e| OpenBitFunError::OutcomeUnknown(e.to_string()))?;
         if let Some(record) = &native {
+            Self::validate_native_output_contract(record, &turn)?;
             if record.session_id != session_id
                 || record.turn_id != turn_id
                 || !Self::supports_native_tool_batch(&record.calls)

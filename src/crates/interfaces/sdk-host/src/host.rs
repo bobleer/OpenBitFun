@@ -252,6 +252,12 @@ impl SessionLease {
 
 use openbitfun_agent_runtime::structured_output::OutputSchema;
 
+struct SubmittedQuery {
+    outcome: DialogSubmitOutcome,
+    output_schema: Option<OutputSchema>,
+    prior_usage: Option<TurnTokenUsage>,
+}
+
 struct QueryLease {
     query_id: String,
     session_id: String,
@@ -493,7 +499,10 @@ impl SdkHostConnection {
                     .await;
                 }
             }
-            crate::protocol::METHOD_RECOVERY_CAPABILITIES => {
+            crate::protocol::METHOD_RECOVERY_CAPABILITIES
+            | crate::protocol::METHOD_STRUCTURED_RECOVERY_CAPABILITIES => {
+                let structured =
+                    request.method == crate::protocol::METHOD_STRUCTURED_RECOVERY_CAPABILITIES;
                 if self
                     .parse_params::<crate::protocol::CapabilityQueryParams>(
                         &request,
@@ -505,10 +514,11 @@ impl SdkHostConnection {
                     self.send_success(
                         request.id,
                         crate::protocol::RecoveryCapabilities {
-                            native_tool_batch_recovery: self
-                                .inner
-                                .runtime
-                                .supports_native_tool_batch_recovery(),
+                            native_tool_batch_recovery: if structured {
+                                self.inner.runtime.supports_structured_tool_recovery()
+                            } else {
+                                self.inner.runtime.supports_native_tool_batch_recovery()
+                            },
                         },
                     )
                     .await;
@@ -1230,7 +1240,7 @@ impl SdkHostConnection {
         &self,
         r: crate::protocol::NativeRecoveryParams,
         lease: &SessionLease,
-    ) -> Result<DialogSubmitOutcome, RuntimeError> {
+    ) -> Result<SubmittedQuery, RuntimeError> {
         let invalid = |msg| {
             RuntimeError::from(openbitfun_runtime_ports::PortError::new(
                 PortErrorKind::OutcomeUnknown,
@@ -1259,6 +1269,22 @@ impl SdkHostConnection {
         if status.round.reconciliation_required.is_some() {
             return Err(invalid("Native tool outcome requires reconciliation"));
         }
+        let output_schema = status
+            .output_schema
+            .as_ref()
+            .map(OutputSchema::compile)
+            .transpose()
+            .map_err(|e| PortError::new(PortErrorKind::OutcomeUnknown, e.to_string()))?;
+        let prior_usage = status.prior_usage.map(|usage| {
+            // Saturate if a 64-bit persisted counter exceeds this host's usize.
+            let tokens = |n| usize::try_from(n).unwrap_or(usize::MAX);
+            TurnTokenUsage {
+                input_tokens: tokens(usage.input_tokens),
+                output_tokens: usage.output_tokens.map(tokens),
+                total_tokens: tokens(usage.total_tokens),
+                cached_tokens: usage.cached_tokens.map(tokens),
+            }
+        });
         let result = self
             .inner
             .runtime
@@ -1272,9 +1298,13 @@ impl SdkHostConnection {
                 remote_ssh_host: lease.remote_ssh_host.clone(),
             })
             .await?;
-        Ok(DialogSubmitOutcome::Started {
-            session_id: result.session_id,
-            turn_id: result.turn_id,
+        Ok(SubmittedQuery {
+            outcome: DialogSubmitOutcome::Started {
+                session_id: result.session_id,
+                turn_id: result.turn_id,
+            },
+            output_schema,
+            prior_usage,
         })
     }
 
@@ -1551,7 +1581,10 @@ impl SdkHostConnection {
                 true.into(),
             );
         }
-        if session_lifetime == SessionLifetime::Durable && params.output_schema.is_none() {
+        if session_lifetime == SessionLifetime::Durable
+            && (params.output_schema.is_none()
+                || self.inner.runtime.supports_structured_tool_recovery())
+        {
             submission_metadata.insert(
                 openbitfun_runtime_ports::NATIVE_TOOL_RECOVERY_KEY.into(),
                 true.into(),
@@ -1586,6 +1619,11 @@ impl SdkHostConnection {
                     metadata: submission_metadata,
                 })
                 .await
+                .map(|outcome| SubmittedQuery {
+                    outcome,
+                    output_schema,
+                    prior_usage: None,
+                })
         };
         let submitted = match submission {
             Ok(outcome) => outcome,
@@ -1601,7 +1639,7 @@ impl SdkHostConnection {
                 return;
             }
         };
-        let (submitted_session_id, turn_id) = match submitted {
+        let (submitted_session_id, turn_id) = match submitted.outcome {
             DialogSubmitOutcome::Started {
                 session_id,
                 turn_id,
@@ -1619,8 +1657,8 @@ impl SdkHostConnection {
             turn_id: turn_id.clone(),
             operation_id: operation_id.clone(),
             event_budget: StdMutex::new(QueryEventBudget::default()),
-            output_schema,
-            usage: StdMutex::new(None),
+            output_schema: submitted.output_schema,
+            usage: StdMutex::new(submitted.prior_usage),
             terminal: AtomicBool::new(false),
             stop_forwarding: CancellationToken::new(),
             emit_output,

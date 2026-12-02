@@ -1731,6 +1731,13 @@ impl AgentRuntime {
             .is_some_and(|port| port.supports_output_corrections())
     }
 
+    /// Whether this execution owner can resume a journaled native tool batch with its original output schema.
+    pub fn supports_structured_tool_recovery(&self) -> bool {
+        self.dialog_turn
+            .as_ref()
+            .is_some_and(|port| port.supports_structured_tool_recovery())
+    }
+
     pub async fn native_tool_recovery(
         &self,
         session_id: &str,

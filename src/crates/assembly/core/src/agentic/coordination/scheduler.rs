@@ -3274,6 +3274,11 @@ impl AgentDialogTurnPort for DialogScheduler {
         true
     }
 
+    /// Whether this execution owner can resume a journaled native tool batch with its original output schema.
+    fn supports_structured_tool_recovery(&self) -> bool {
+        true
+    }
+
     async fn native_tool_recovery(
         &self,
         session_id: &str,

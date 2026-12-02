@@ -724,6 +724,11 @@ impl AgentRuntime {
         self.inner.supports_output_corrections()
     }
 
+    /// Whether this execution owner can resume a journaled native tool batch with its original output schema.
+    pub fn supports_structured_tool_recovery(&self) -> bool {
+        self.inner.supports_structured_tool_recovery()
+    }
+
     pub async fn native_tool_recovery(
         &self,
         session_id: &str,

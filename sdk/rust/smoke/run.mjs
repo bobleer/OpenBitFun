@@ -245,7 +245,7 @@ try {
       delete record.output_schema;
       await writeFile(journal, JSON.stringify(record));
       await assert.rejects(runConsumer({ model, workspace, data, mode: "typed-recover", ticket, restore }),
-        /unsupported embedded tool recovery version/);
+        /unsupported tool recovery version/);
       await writeFile(journal, bytes);
       assert.equal(await readFile(ticketLog, "utf8"), "");
     }

@@ -43,6 +43,7 @@ export function validateResponseResult<T>(method: string, value: unknown): T {
       return validateSessionCreateResult(value) as T;
     case "capabilities/structuredOutput":
       return validateWireValue(isStructuredOutputCapabilities, value, "structured output capabilities") as T;
+    case "capabilities/structuredToolRecovery":
     case "capabilities/recovery":
       return validateWireValue(isRecoveryCapabilities, value, "recovery capabilities") as T;
     case "session/toolRecovery":
