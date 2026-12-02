@@ -129,17 +129,6 @@ async function reveal(target: WorkspaceActionTarget): Promise<void> {
   }
 }
 
-async function revealStorage(target: WorkspaceActionTarget): Promise<void> {
-  try {
-    await invokeCommand<unknown>(
-      "reveal_session_storage_directory",
-      { workspace_id: target.workspaceId },
-    );
-  } catch (error) {
-    pushToast(tr("shell.session.openStorageFailed", { error: errorText(error) }), "error");
-  }
-}
-
 async function rename(target: WorkspaceActionTarget, name: string): Promise<boolean> {
   const next = name.trim();
   if (!next || next === target.name) return true;
@@ -219,10 +208,7 @@ async function runAssistantAction(): Promise<void> {
  * SSH connection (workspaces of this machine's SSH connections), the assistant
  * reset/delete, then batch session management and Close last.
  */
-export function workspaceMenuItems(
-  target: WorkspaceActionTarget,
-  options: { onNewSession: () => void },
-): DropdownMenuItem[] {
+export function workspaceMenuItems(target: WorkspaceActionTarget): DropdownMenuItem[] {
   const key = target.workspaceId;
   const assistant = isAssistant(target);
   const closeItem: DropdownMenuItem = {
@@ -237,15 +223,7 @@ export function workspaceMenuItems(
 
   const record = loadedRecord(target);
   const remote = isRemoteKind(target.kind, record);
-  const local = sessionIsOnThisMachine(target) && !remote;
   const items: DropdownMenuItem[] = [
-    {
-      id: `workspace-new-session-${key}`,
-      label: tr("workspace.newSession"),
-      icon: "plus",
-      accessibilityLabel: `workspace-menu-new-session-${key}`,
-      onSelect: options.onNewSession,
-    },
     {
       id: `workspace-new-terminal-${key}`,
       label: tr("shell.ws.newTerminal"),
@@ -255,16 +233,6 @@ export function workspaceMenuItems(
         focus(target);
         navigateScene("terminal");
         void openTerminal(target.workspaceId, target.rootPath);
-      },
-    },
-    {
-      id: `workspace-open-files-${key}`,
-      label: tr("shell.ws.openFiles"),
-      icon: "folder-open",
-      accessibilityLabel: `workspace-menu-open-files-${key}`,
-      onSelect: () => {
-        focus(target);
-        navigateScene("files");
       },
     },
     {
@@ -298,25 +266,16 @@ export function workspaceMenuItems(
       accessibilityLabel: `workspace-menu-copy-path-${key}`,
       onSelect: () => void copyPath(target.rootPath),
     },
-    {
+  ];
+  if (!remote && sessionIsOnThisMachine(target)) {
+    items.push({
       id: `workspace-reveal-${key}`,
       label: tr("workspace.reveal"),
       icon: "external-link",
-      disabled: !local,
-      hint: local ? undefined : tr("workspace.revealOnlyHere"),
       accessibilityLabel: `workspace-menu-reveal-${key}`,
       onSelect: () => void reveal(target),
-    },
-    {
-      id: `workspace-storage-${key}`,
-      label: tr("shell.ws.openSessionStorage"),
-      icon: "folder-open",
-      disabled: !sessionIsOnThisMachine(target),
-      hint: sessionIsOnThisMachine(target) ? undefined : tr("workspace.revealOnlyHere"),
-      accessibilityLabel: `workspace-menu-storage-${key}`,
-      onSelect: () => void revealStorage(target),
-    },
-  ];
+    });
+  }
   const connectionId = record?.connectionId ?? target.connectionId;
   if (connectionId) {
     const host = (record?.sshHost ?? target.sshHost ?? "").trim() || undefined;

@@ -4263,7 +4263,7 @@ export async function showDevices(app: ShellNavigator): Promise<void> {
 
 /**
  * Makes a workspace the current one from the session tree the way a user does:
- * its ⋯ › Open files (which switches even while a conversation is open).
+ * its ⋯ › Browse files (which switches even while a conversation is open).
  */
 export async function selectTreeWorkspace(
   app: ShellNavigator & { hover(target: string): Promise<unknown> },
@@ -4274,7 +4274,9 @@ export async function selectTreeWorkspace(
   // A pointer reveals the row's ⋯ on hover; a phone shows it already (and has no hover).
   if (!app.shows(`sidebar-workspace-actions-${workspaceId}`)) await app.hover(`id:sidebar-workspace-row-${workspaceId}`);
   await app.press(`sidebar-workspace-actions-${workspaceId}`);
-  await app.press(`workspace-menu-open-files-${workspaceId}`);
+  await app.press(`workspace-menu-browse-files-${workspaceId}`);
+  // Wide layouts open an inspector first. Expand it to the full Files view.
+  if (app.shows("aux-expand")) await app.press("aux-expand");
 }
 
 /** Opens a workspace tool full width through ⌘K's commands (Files, Git, Terminal, Browser). */

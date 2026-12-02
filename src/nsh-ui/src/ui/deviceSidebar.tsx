@@ -525,7 +525,7 @@ function WorkspaceBranch(props: { node: DeviceTreeNode; workspace: TreeWorkspace
         disabledReason={unavailable() ? tr("workspace.directoryUnavailable") : undefined}
         expanded={open()}
         onHover={value => hovered.set(value)}
-        contextMenuItems={() => workspaceMenuItems(workspaceTarget(props.node, props.workspace), { onNewSession: newSession })}
+        contextMenuItems={() => workspaceMenuItems(workspaceTarget(props.node, props.workspace))}
         onContextMenuOpenChange={value => menuOpen.set(value)}
         onPress={() => {
           const unfolding = !open();
@@ -573,7 +573,7 @@ function WorkspaceBranch(props: { node: DeviceTreeNode; workspace: TreeWorkspace
               />
             </If>
             <RowMenuButton
-              items={() => workspaceMenuItems(workspaceTarget(props.node, props.workspace), { onNewSession: newSession })}
+              items={() => workspaceMenuItems(workspaceTarget(props.node, props.workspace))}
               accessibilityLabel={`sidebar-workspace-actions-${props.workspace.workspaceId}`}
               tooltip={tr("workspace.actions")}
               onOpenChange={value => menuOpen.set(value)}

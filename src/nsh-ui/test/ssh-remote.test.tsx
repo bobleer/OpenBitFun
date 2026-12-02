@@ -985,6 +985,7 @@ test("Remote File Browser handles POSIX navigation, mkdir, rename, delete, and r
   await app.hover("id:sidebar-workspace-row-ws-remote-1");
   await app.press("sidebar-workspace-actions-ws-remote-1");
   await app.waitFor("Disconnect SSH");
+  expect(app.shows("workspace-menu-reveal-ws-remote-1")).toBe(false);
   await app.press("Disconnect SSH");
   await app.waitUntil(() => ssh.callsFor("ssh_disconnect").length === 1);
   expect(ssh.callsFor("ssh_disconnect")[0]).toMatchObject({

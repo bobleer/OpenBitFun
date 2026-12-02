@@ -11,8 +11,9 @@ test("right-clicking a sidebar workspace opens its ⋯ menu, whose Browse files 
 
   await app.rightClick("id:sidebar-workspace-row-workspace-1");
   await app.waitFor("workspace-menu-browse-files-workspace-1");
-  // The same items as the row's ⋯ button.
-  expect(app.shows("workspace-menu-open-files-workspace-1")).toBe(true);
+  expect(app.shows("workspace-menu-new-session-workspace-1")).toBe(false);
+  expect(app.shows("workspace-menu-open-files-workspace-1")).toBe(false);
+  expect(app.shows("workspace-menu-storage-workspace-1")).toBe(false);
   expect(app.shows("workspace-menu-close-workspace-1")).toBe(true);
 
   await app.press("workspace-menu-browse-files-workspace-1");

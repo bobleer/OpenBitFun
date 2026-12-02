@@ -63,23 +63,14 @@ function mutations(backend: ReturnType<typeof createBackend>, action: string) {
   return backend.calls.filter(call => call.action === action).map(call => call.request);
 }
 
-test("workspace storage opens the owner-managed root, including an empty workspace; assistant menus keep their scope", async () => {
+test("batch management from an empty assistant workspace stays scoped to that workspace", async () => {
   const { backend, queryReads } = backendWithCatalogue();
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
   await showDevices(app);
   await workspaceMenu(app, "assistant-1");
   expect(app.shows("workspace-menu-manage-sessions-assistant-1")).toBe(true);
   expect(app.texts().indexOf("Close workspace")).toBe(app.texts().indexOf("Batch manage sessions") + 1);
-  expect(app.enabled("workspace-menu-storage-assistant-1")).toBe(true);
-  await app.press("workspace-menu-storage-assistant-1");
-  await app.waitUntil(() => mutations(backend, "reveal_session_storage_directory").length === 1);
-  expect(mutations(backend, "reveal_session_storage_directory")[0]).toEqual({ workspace_id: "assistant-1" });
-  await workspaceMenu(app);
-  await app.press("workspace-menu-storage-workspace-1");
-  await app.waitUntil(() => mutations(backend, "reveal_session_storage_directory").length === 2);
-  expect(mutations(backend, "reveal_session_storage_directory")[1]).toEqual({ workspace_id: "workspace-1" });
-
-  await workspaceMenu(app, "assistant-1");
+  expect(app.shows("workspace-menu-storage-assistant-1")).toBe(false);
   await app.press("workspace-menu-manage-sessions-assistant-1");
   await app.waitFor("text:No sessions to manage in this workspace.");
   expect(queryReads.at(-1)).toMatchObject({ workspace_id: "assistant-1", query: { workspaceId: "assistant-1" } });
@@ -170,7 +161,7 @@ test("a failed catalogue read cannot select or mutate a partial page and can be 
   expect(app.shows("id:sidebar-session-session-1")).toBe(true);
 });
 
-test("browser fleet management routes reads and writes to the owner and disables file-manager access", async () => {
+test("browser fleet management routes reads and writes to the owner and hides file-manager access", async () => {
   const { backend } = backendWithCatalogue();
   const host = fleetObpHost(backend, {
     fleet: { protocol: 1, cursorState: {}, deviceId: "dev-a" },
@@ -186,10 +177,10 @@ test("browser fleet management routes reads and writes to the owner and disables
   const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, host: { handlers: host.handlers } });
   await showDevices(app);
   await workspaceMenu(app);
-  expect(app.enabled("workspace-menu-storage-workspace-1")).toBe(false);
+  expect(app.shows("workspace-menu-reveal-workspace-1")).toBe(false);
   await app.keyboard.press("Escape");
   await workspaceMenu(app, "workspace-2");
-  expect(app.enabled("workspace-menu-storage-workspace-2")).toBe(false);
+  expect(app.shows("workspace-menu-reveal-workspace-2")).toBe(false);
   await app.press("workspace-menu-manage-sessions-workspace-2");
   await app.waitFor("session-batch-row-other-session");
   await app.press("session-batch-select-all");
