@@ -143,7 +143,7 @@ OpenBitFun 仍在演进，我们希望继续探索三个方向：
 **数据迁移提醒：** OpenBitFun 1.0.0 与 0.2.x 旧版数据不互通。需要迁移旧版数据时，请使用
 [OpenBitFun 数据工具](src/apps/data-tools/README.zh-CN.md)，当前支持 0.2.17～0.2.19 正式版。
 
-从源码运行需准备 [Node.js](https://nodejs.org/) 22.12+、[pnpm](https://pnpm.io/) 10.15.0 和 [Rust 工具链](https://rustup.rs/)（原生桌面应用需要 Rust 1.97 或更新版本）。Linux 另需 GTK4、libadwaita 和 WebKitGTK 6.0 开发包。克隆本仓库后运行：
+从源码运行需准备 [Node.js](https://nodejs.org/) 22.12+、[pnpm](https://pnpm.io/) 12.26.0 和 [Rust 工具链](https://rustup.rs/)（原生桌面应用需要 Rust 1.97 或更新版本）。Linux 另需 GTK4、libadwaita 和 WebKitGTK 6.0 开发包。克隆本仓库后运行：
 
 ```bash
 pnpm install

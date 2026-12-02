@@ -144,7 +144,7 @@ OpenBitFun はまだ進化の途中です。探っていきたい 3 つの方向
 [OpenBitFun Data Tools](src/apps/data-tools/README.md) を使ってください。現在、安定版のリリース 0.2.17〜0.2.19 で
 使えます。
 
-ソースから実行するには、[Node.js](https://nodejs.org/) 22.12+、[pnpm](https://pnpm.io/) 10.15.0、[Rust のツールチェーン](https://rustup.rs/)（ネイティブデスクトップアプリには Rust 1.97 以降が必要です）をインストールしてください。Linux では GTK4、libadwaita、WebKitGTK 6.0 の開発パッケージも必要です。リポジトリをクローンしてから、次を実行します：
+ソースから実行するには、[Node.js](https://nodejs.org/) 22.12+、[pnpm](https://pnpm.io/) 12.26.0、[Rust のツールチェーン](https://rustup.rs/)（ネイティブデスクトップアプリには Rust 1.97 以降が必要です）をインストールしてください。Linux では GTK4、libadwaita、WebKitGTK 6.0 の開発パッケージも必要です。リポジトリをクローンしてから、次を実行します：
 
 ```bash
 pnpm install

@@ -9,6 +9,20 @@ packages:
   - "src/miniapp-market-web"
   - "website"
 
+shamefullyHoist: false
+strictPeerDependencies: false
+autoInstallPeers: true
+
+allowBuilds:
+  "@parcel/watcher": false
+  esbuild: false
+  sharp: false
+
+# Reusing the patched Excalidraw build applies its appended locale exports twice in pnpm 12.26.0.
+sideEffectsCache:
+  exclude:
+    - "@excalidraw/excalidraw@0.18.1"
+
 patchedDependencies:
   "@excalidraw/excalidraw@0.18.1": patches/@excalidraw__excalidraw@0.18.1.patch
   "@xterm/xterm@6.1.0-beta.141": patches/@xterm__xterm@6.1.0-beta.141.patch

@@ -13,7 +13,7 @@ Be respectful, kind, and constructive. We welcome contributors of all background
 ### Prerequisites
 
 - Node.js 22.12+ (LTS recommended)
-- pnpm 10.15.0 via Corepack
+- pnpm 12.26.0 (install with `npm install -g pnpm@12.26.0`)
 - Rust toolchain (install via [rustup](https://rustup.rs/)). The native desktop app requires Rust 1.97 or newer.
 - Linux desktop builds also require GTK4, libadwaita, and WebKitGTK 6.0 development packages
 - The pinned [NSH CLI](docs/architecture/nsh-frontend.md) (`v0.8.0`) is installed automatically during `pnpm install` into `~/.nsh/bin` and linked into `node_modules/.bin/nsh` (run `pnpm run nsh:install` manually if needed, or set `OPENBITFUN_SKIP_NSH_INSTALL=1` to opt out)

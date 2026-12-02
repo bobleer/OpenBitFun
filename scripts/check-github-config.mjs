@@ -18,7 +18,7 @@ const minimumNode24ActionMajors = new Map([
   ['actions/setup-node', 5],
   ['actions/upload-artifact', 6],
   ['actions/download-artifact', 7],
-  ['pnpm/action-setup', 5],
+  ['pnpm/action-setup', 6],
   ['softprops/action-gh-release', 3],
 ]);
 
