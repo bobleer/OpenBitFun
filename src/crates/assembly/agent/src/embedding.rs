@@ -1,4 +1,5 @@
 //! Application-supplied models and one-time-approved tools for the local host.
+use crate::{turn_handle::TurnPublisher, ToolInvocation};
 use anyhow::{ensure, Result};
 use openbitfun_ai_adapters::{AIClient, Message, StreamResponse, ToolDefinition, UnifiedResponse};
 use schemars::JsonSchema;
@@ -64,6 +65,19 @@ pub struct ToolContext {
     pub round_id: String,
     pub tool_call_id: String,
     pub cancellation: CancellationToken,
+    pub(crate) progress: Option<(std::sync::Weak<TurnPublisher>, ToolInvocation)>,
+}
+
+impl ToolContext {
+    /// Publish progress while this callback is active on an observed turn.
+    pub fn report_progress(&self, message: impl Into<String>) {
+        if let Some((publisher, call)) = &self.progress {
+            let message = message.into();
+            if let Some(publisher) = publisher.upgrade() {
+                publisher.progress(call, message);
+            }
+        }
+    }
 }
 
 type ToolFuture = Pin<Box<dyn Future<Output = Result<Value>> + Send>>;

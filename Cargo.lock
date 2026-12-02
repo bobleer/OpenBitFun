@@ -5530,6 +5530,7 @@ dependencies = [
  "openbitfun-agent-stream",
  "openbitfun-ai-adapters",
  "openbitfun-core-types",
+ "openbitfun-events",
  "openbitfun-runtime-ports",
  "openbitfun-services-core",
  "schemars 1.2.2",
