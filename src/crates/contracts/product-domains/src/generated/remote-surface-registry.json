@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "digest": "fnv1a64:dfaabac83b890fab",
+  "digest": "fnv1a64:dcad08795c89e11b",
   "capabilities": {
     "ids": [
       "model_routing_v1",
@@ -7833,43 +7833,7 @@
       }
     },
     {
-      "id": "speech_append_audio_chunk",
-      "surface": "tauri_command",
-      "remoteWorkspace": "LocalOnly",
-      "peer": {
-        "kind": "controller_local"
-      },
-      "cliPeer": {
-        "kind": "unsupported",
-        "reason": "the controller keeps this command; peer hosts refuse it before dispatch"
-      }
-    },
-    {
       "id": "speech_append_realtime_audio",
-      "surface": "tauri_command",
-      "remoteWorkspace": "LocalOnly",
-      "peer": {
-        "kind": "controller_local"
-      },
-      "cliPeer": {
-        "kind": "unsupported",
-        "reason": "the controller keeps this command; peer hosts refuse it before dispatch"
-      }
-    },
-    {
-      "id": "speech_cancel_input_session",
-      "surface": "tauri_command",
-      "remoteWorkspace": "LocalOnly",
-      "peer": {
-        "kind": "controller_local"
-      },
-      "cliPeer": {
-        "kind": "unsupported",
-        "reason": "the controller keeps this command; peer hosts refuse it before dispatch"
-      }
-    },
-    {
-      "id": "speech_cancel_model_download",
       "surface": "tauri_command",
       "remoteWorkspace": "LocalOnly",
       "peer": {
@@ -7917,55 +7881,7 @@
       }
     },
     {
-      "id": "speech_delete_model",
-      "surface": "tauri_command",
-      "remoteWorkspace": "LocalOnly",
-      "peer": {
-        "kind": "controller_local"
-      },
-      "cliPeer": {
-        "kind": "unsupported",
-        "reason": "the controller keeps this command; peer hosts refuse it before dispatch"
-      }
-    },
-    {
-      "id": "speech_download_model",
-      "surface": "tauri_command",
-      "remoteWorkspace": "LocalOnly",
-      "peer": {
-        "kind": "controller_local"
-      },
-      "cliPeer": {
-        "kind": "unsupported",
-        "reason": "the controller keeps this command; peer hosts refuse it before dispatch"
-      }
-    },
-    {
-      "id": "speech_finish_input_session",
-      "surface": "tauri_command",
-      "remoteWorkspace": "LocalOnly",
-      "peer": {
-        "kind": "controller_local"
-      },
-      "cliPeer": {
-        "kind": "unsupported",
-        "reason": "the controller keeps this command; peer hosts refuse it before dispatch"
-      }
-    },
-    {
       "id": "speech_get_realtime_config",
-      "surface": "tauri_command",
-      "remoteWorkspace": "LocalOnly",
-      "peer": {
-        "kind": "controller_local"
-      },
-      "cliPeer": {
-        "kind": "unsupported",
-        "reason": "the controller keeps this command; peer hosts refuse it before dispatch"
-      }
-    },
-    {
-      "id": "speech_list_models",
       "surface": "tauri_command",
       "remoteWorkspace": "LocalOnly",
       "peer": {
@@ -8013,31 +7929,7 @@
       }
     },
     {
-      "id": "speech_start_input_session",
-      "surface": "tauri_command",
-      "remoteWorkspace": "LocalOnly",
-      "peer": {
-        "kind": "controller_local"
-      },
-      "cliPeer": {
-        "kind": "unsupported",
-        "reason": "the controller keeps this command; peer hosts refuse it before dispatch"
-      }
-    },
-    {
       "id": "speech_start_realtime_session",
-      "surface": "tauri_command",
-      "remoteWorkspace": "LocalOnly",
-      "peer": {
-        "kind": "controller_local"
-      },
-      "cliPeer": {
-        "kind": "unsupported",
-        "reason": "the controller keeps this command; peer hosts refuse it before dispatch"
-      }
-    },
-    {
-      "id": "speech_verify_model",
       "surface": "tauri_command",
       "remoteWorkspace": "LocalOnly",
       "peer": {
@@ -12369,6 +12261,12 @@
       }
     },
     {
+      "id": "paste_controller_files",
+      "route": {
+        "kind": "entry_local"
+      }
+    },
+    {
       "id": "paste_files",
       "route": {
         "kind": "by_owner",
@@ -13531,25 +13429,7 @@
       }
     },
     {
-      "id": "speech_append_audio_chunk",
-      "route": {
-        "kind": "entry_local"
-      }
-    },
-    {
       "id": "speech_append_realtime_audio",
-      "route": {
-        "kind": "entry_local"
-      }
-    },
-    {
-      "id": "speech_cancel_input_session",
-      "route": {
-        "kind": "entry_local"
-      }
-    },
-    {
-      "id": "speech_cancel_model_download",
       "route": {
         "kind": "entry_local"
       }
@@ -13573,31 +13453,7 @@
       }
     },
     {
-      "id": "speech_delete_model",
-      "route": {
-        "kind": "entry_local"
-      }
-    },
-    {
-      "id": "speech_download_model",
-      "route": {
-        "kind": "entry_local"
-      }
-    },
-    {
-      "id": "speech_finish_input_session",
-      "route": {
-        "kind": "entry_local"
-      }
-    },
-    {
       "id": "speech_get_realtime_config",
-      "route": {
-        "kind": "entry_local"
-      }
-    },
-    {
-      "id": "speech_list_models",
       "route": {
         "kind": "entry_local"
       }
@@ -13621,19 +13477,7 @@
       }
     },
     {
-      "id": "speech_start_input_session",
-      "route": {
-        "kind": "entry_local"
-      }
-    },
-    {
       "id": "speech_start_realtime_session",
-      "route": {
-        "kind": "entry_local"
-      }
-    },
-    {
-      "id": "speech_verify_model",
       "route": {
         "kind": "entry_local"
       }

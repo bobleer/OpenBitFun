@@ -58,6 +58,10 @@ Collaborate in durable project sessions: switch between Standard, Ultimate, Deep
   - Answer tool and command permission prompts once, remember scoped project grants, batch-approve, or reject with feedback
   - 说明：当智能体准备执行敏感命令或改写受保护范围时，你可以选「允许一次」「始终允许此范围 / 此精确命令」，或输入修改意见点「附理由拒绝」让它换一种安全做法；远控手机也能同步收到并审批。
   - Why & how: Approve once, remember exact command or path grants for the current project, approve all pending requests in a batch, or reject with a reason so the Agent adjusts course — locally or from Mobile Web.
+- **由专用智能体工具控制 / Delegated Agent tool** · `list_scenes` / `get_scene` / `search_scene_content` / `get_scene_content` / `edit_scene_content` / `read_freeform_format` / `read_diagram_format` / `read_presentation_format` / `create_mermaid_diagram` / `create_diagram` / `get_diagram` / `create_sticky_notes` / `transform_elements` / `create_chart` / `create_table` / `add_image` / `check_scene_layout` / `take_screenshot` / `list_slides` / `create_slide` / `compose_slide` / `compose_slides` / `update_slide` / `duplicate_slide` / `delete_slide` / `set_slide_animations` / `ProposeWhiteboardChanges` · 在会话中编辑白板
+  - Edit a conversation whiteboard
+  - 说明：让智能体查看当前白板，绘制图表、便签或幻灯片，再审阅并应用修改。
+  - Why & how: Ask the agent to inspect the attached board, draw diagrams or build slides, then review and apply the changes.
 - **由专用智能体工具控制 / Delegated Agent tool** · `get_goal` / `create_goal` / `update_goal` · 用 /goal 创建跨轮次持久会话目标，让智能体自主推进直到真正达成
   - Set a persistent multi-turn session goal with /goal so the agent keeps driving until completion
   - 说明：适合「全量测试修绿」「逐模块迁移接口」等长线任务：智能体会围绕目标自动衔接后续轮次，直到验证达标标记完成，或遇到真实外部阻碍时清晰汇报。

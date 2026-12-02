@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
   "generatedFrom": "src/shared/interactive-capabilities/catalog.json",
-  "catalogDigest": "60a7b96830cc55a915b936a8fb58eb9617b14350911db68580829df1fd18ab15",
-  "commandCount": 752,
+  "catalogDigest": "56e678f432338c49252b3e21fe6eefdadd172ea284267c9888ade81ba4c16a75",
+  "commandCount": 743,
   "coverage": {
-    "commandCount": 752,
-    "documentedCommandCount": 657,
-    "implementationCommandCount": 95,
-    "implementationDigest": "b760413277092cff6d2f7293e4fe6a829617b17c6cccf212a838a02a0bd79fce"
+    "commandCount": 743,
+    "documentedCommandCount": 647,
+    "implementationCommandCount": 96,
+    "implementationDigest": "119ba041903970c4d424de698e8d202c0a647aa5fb1b4b25b76ea0b6ae2549b8"
   },
   "commands": [
     {
@@ -9195,14 +9195,12 @@
     {
       "id": "save_cloud_speech_config",
       "moduleId": "config",
-      "capabilityId": "feature.voice-input",
+      "capabilityId": "setting.application.general",
       "capabilityIds": [
-        "feature.voice-input"
+        "setting.application.general"
       ],
-      "documentedItemIds": [
-        "feature.voice-input:language-microphone"
-      ],
-      "visibility": "documented",
+      "documentedItemIds": [],
+      "visibility": "implementation",
       "rustPath": "save_cloud_speech_config",
       "sourceFile": "src/apps/desktop/src/api/config_api.rs",
       "signature": "fn save_cloud_speech_config( state: State<'_, AppState>, request: SaveCloudSpeechConfigRequest, ) -> Result<SaveCloudSpeechConfigResult, String>",
@@ -10167,22 +10165,6 @@
       "remoteWorkspacePolicy": "LocalOnly"
     },
     {
-      "id": "speech_append_audio_chunk",
-      "moduleId": "speech",
-      "capabilityId": "feature.voice-input",
-      "capabilityIds": [
-        "feature.voice-input"
-      ],
-      "documentedItemIds": [
-        "feature.voice-input:stream-audio"
-      ],
-      "visibility": "documented",
-      "rustPath": "speech_append_audio_chunk",
-      "sourceFile": "src/apps/desktop/src/api/speech_api.rs",
-      "signature": "fn speech_append_audio_chunk( state: State<'_, AppState>, request: SpeechAppendAudioChunkRequest, ) -> Result<SpeechAppendAudioChunkResponse, String>",
-      "remoteWorkspacePolicy": "LocalOnly"
-    },
-    {
       "id": "speech_append_realtime_audio",
       "moduleId": "speech",
       "capabilityId": "feature.voice-input",
@@ -10196,38 +10178,6 @@
       "rustPath": "speech_append_realtime_audio",
       "sourceFile": "src/apps/desktop/src/api/speech_api.rs",
       "signature": "fn speech_append_realtime_audio( state: State<'_, AppState>, request: SpeechAppendRealtimeAudioRequest, ) -> Result<(), String>",
-      "remoteWorkspacePolicy": "LocalOnly"
-    },
-    {
-      "id": "speech_cancel_input_session",
-      "moduleId": "speech",
-      "capabilityId": "feature.voice-input",
-      "capabilityIds": [
-        "feature.voice-input"
-      ],
-      "documentedItemIds": [
-        "feature.voice-input:composer-recording"
-      ],
-      "visibility": "documented",
-      "rustPath": "speech_cancel_input_session",
-      "sourceFile": "src/apps/desktop/src/api/speech_api.rs",
-      "signature": "fn speech_cancel_input_session( state: State<'_, AppState>, request: SpeechCancelInputSessionRequest, ) -> Result<(), String>",
-      "remoteWorkspacePolicy": "LocalOnly"
-    },
-    {
-      "id": "speech_cancel_model_download",
-      "moduleId": "speech",
-      "capabilityId": "feature.voice-input",
-      "capabilityIds": [
-        "feature.voice-input"
-      ],
-      "documentedItemIds": [
-        "feature.voice-input:cancel-download"
-      ],
-      "visibility": "documented",
-      "rustPath": "speech_cancel_model_download",
-      "sourceFile": "src/apps/desktop/src/api/speech_api.rs",
-      "signature": "fn speech_cancel_model_download( state: State<'_, AppState>, app: HostHandle, request: SpeechCancelModelDownloadRequest, ) -> Result<SpeechModelStatus, String>",
       "remoteWorkspacePolicy": "LocalOnly"
     },
     {
@@ -10279,61 +10229,6 @@
       "remoteWorkspacePolicy": "LocalOnly"
     },
     {
-      "id": "speech_delete_model",
-      "moduleId": "speech",
-      "capabilityId": null,
-      "capabilityIds": [
-        "feature.voice-input",
-        "setting.application.input"
-      ],
-      "documentedItemIds": [
-        "feature.voice-input:local-models",
-        "setting.application.input:local-models"
-      ],
-      "visibility": "documented",
-      "rustPath": "speech_delete_model",
-      "sourceFile": "src/apps/desktop/src/api/speech_api.rs",
-      "signature": "fn speech_delete_model( state: State<'_, AppState>, app: HostHandle, request: SpeechDeleteModelRequest, ) -> Result<SpeechModelStatus, String>",
-      "remoteWorkspacePolicy": "LocalOnly"
-    },
-    {
-      "id": "speech_download_model",
-      "moduleId": "speech",
-      "capabilityId": null,
-      "capabilityIds": [
-        "feature.voice-input",
-        "setting.application.input"
-      ],
-      "documentedItemIds": [
-        "feature.voice-input:local-models",
-        "setting.application.input:local-models"
-      ],
-      "visibility": "documented",
-      "rustPath": "speech_download_model",
-      "sourceFile": "src/apps/desktop/src/api/speech_api.rs",
-      "signature": "fn speech_download_model( state: State<'_, AppState>, app: HostHandle, request: SpeechDownloadModelRequest, ) -> Result<SpeechModelStatus, String>",
-      "remoteWorkspacePolicy": "LocalOnly"
-    },
-    {
-      "id": "speech_finish_input_session",
-      "moduleId": "speech",
-      "capabilityId": null,
-      "capabilityIds": [
-        "feature.voice-input",
-        "setting.application.input"
-      ],
-      "documentedItemIds": [
-        "feature.voice-input:composer-recording",
-        "feature.voice-input:edit-transcript",
-        "setting.application.input:microphone-test"
-      ],
-      "visibility": "documented",
-      "rustPath": "speech_finish_input_session",
-      "sourceFile": "src/apps/desktop/src/api/speech_api.rs",
-      "signature": "fn speech_finish_input_session( state: State<'_, AppState>, request: SpeechFinishInputSessionRequest, ) -> Result<SpeechTranscriptionResult, String>",
-      "remoteWorkspacePolicy": "LocalOnly"
-    },
-    {
       "id": "speech_get_realtime_config",
       "moduleId": "speech",
       "capabilityId": null,
@@ -10349,22 +10244,6 @@
       "rustPath": "speech_get_realtime_config",
       "sourceFile": "src/apps/desktop/src/api/speech_api.rs",
       "signature": "fn speech_get_realtime_config( state: State<'_, AppState>, request: SpeechGetRealtimeConfigRequest, ) -> Result<SpeechRealtimeConfig, String>",
-      "remoteWorkspacePolicy": "LocalOnly"
-    },
-    {
-      "id": "speech_list_models",
-      "moduleId": "speech",
-      "capabilityId": "feature.voice-input",
-      "capabilityIds": [
-        "feature.voice-input"
-      ],
-      "documentedItemIds": [
-        "feature.voice-input:local-models"
-      ],
-      "visibility": "documented",
-      "rustPath": "speech_list_models",
-      "sourceFile": "src/apps/desktop/src/api/speech_api.rs",
-      "signature": "fn speech_list_models( state: State<'_, AppState>, ) -> Result<SpeechListModelsResponse, String>",
       "remoteWorkspacePolicy": "LocalOnly"
     },
     {
@@ -10418,24 +10297,6 @@
       "remoteWorkspacePolicy": "LocalOnly"
     },
     {
-      "id": "speech_start_input_session",
-      "moduleId": "speech",
-      "capabilityId": null,
-      "capabilityIds": [
-        "feature.voice-input",
-        "setting.application.input"
-      ],
-      "documentedItemIds": [
-        "feature.voice-input:composer-recording",
-        "setting.application.input:microphone-test"
-      ],
-      "visibility": "documented",
-      "rustPath": "speech_start_input_session",
-      "sourceFile": "src/apps/desktop/src/api/speech_api.rs",
-      "signature": "fn speech_start_input_session( state: State<'_, AppState>, request: SpeechStartInputSessionRequest, ) -> Result<SpeechInputSession, String>",
-      "remoteWorkspacePolicy": "LocalOnly"
-    },
-    {
       "id": "speech_start_realtime_session",
       "moduleId": "speech",
       "capabilityId": "feature.voice-input",
@@ -10449,24 +10310,6 @@
       "rustPath": "speech_start_realtime_session",
       "sourceFile": "src/apps/desktop/src/api/speech_api.rs",
       "signature": "fn speech_start_realtime_session( state: State<'_, AppState>, app: HostHandle, request: SpeechStartRealtimeSessionRequest, ) -> Result<SpeechRealtimeSession, String>",
-      "remoteWorkspacePolicy": "LocalOnly"
-    },
-    {
-      "id": "speech_verify_model",
-      "moduleId": "speech",
-      "capabilityId": null,
-      "capabilityIds": [
-        "feature.voice-input",
-        "setting.application.input"
-      ],
-      "documentedItemIds": [
-        "feature.voice-input:local-models",
-        "setting.application.input:local-models"
-      ],
-      "visibility": "documented",
-      "rustPath": "speech_verify_model",
-      "sourceFile": "src/apps/desktop/src/api/speech_api.rs",
-      "signature": "fn speech_verify_model( state: State<'_, AppState>, app: HostHandle, request: SpeechVerifyModelRequest, ) -> Result<SpeechModelStatus, String>",
       "remoteWorkspacePolicy": "LocalOnly"
     },
     {
