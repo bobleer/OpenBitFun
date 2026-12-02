@@ -93,6 +93,7 @@ objc2-app-kit = { workspace = true, features = ["std", "NSApplication", "NSGraph
 dispatch = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
+same-file = { workspace = true }
 # MiniApp desktop shortcuts and Start menu entries (Shell links, AppUserModelID).
 windows = { workspace = true, features = [
   "Win32_Foundation",
