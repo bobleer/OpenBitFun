@@ -16,13 +16,17 @@ pub mod recovery;
 #[cfg(feature = "in-process")]
 mod storage;
 #[cfg(feature = "in-process")]
+mod structured_output;
+#[cfg(feature = "in-process")]
+pub use structured_output::StructuredOutputError;
+#[cfg(feature = "in-process")]
 mod tool_batch;
 #[cfg(feature = "in-process")]
 mod turn_handle;
 #[cfg(feature = "in-process")]
 pub use agent::{Agent, AgentBuilder, Session, TurnOutcome, TurnResult};
 #[cfg(feature = "in-process")]
-pub use embedding::{ModelProvider, ModelStream, Tool, ToolContext};
+pub use embedding::{ModelProvider, ModelStream, StructuredOutputProvider, Tool, ToolContext};
 #[cfg(feature = "in-process")]
 pub use openbitfun_agent_runtime::dialog_turn::TurnTokenUsage;
 #[cfg(feature = "in-process")]

@@ -95,17 +95,17 @@ pub enum TurnEvent {
 
 /// One process-local execution. A recovery creates a new handle even for the same turn ID.
 #[must_use = "dropping the handle requests cancellation"]
-pub struct TurnHandle {
+pub struct TurnHandle<T = String> {
     pub(crate) id: String,
     pub(crate) session_id: String,
     pub(crate) cancel: CancellationToken,
-    pub(crate) task: JoinHandle<Result<(TurnOutcome, Option<TurnTokenUsage>)>>,
+    pub(crate) task: JoinHandle<Result<(TurnOutcome<T>, Option<TurnTokenUsage>)>>,
     pub(crate) receiver: Option<broadcast::Receiver<TurnEvent>>,
     pub(crate) publisher: Weak<TurnPublisher>,
     pub(crate) permissions: Arc<PermissionRequestManager>,
 }
 
-impl TurnHandle {
+impl<T> TurnHandle<T> {
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -152,7 +152,7 @@ impl TurnHandle {
     }
     /// Wait for settlement. A separate approval handler is needed if this
     /// execution may still request permission. Dropping this future cancels it.
-    pub async fn wait(mut self) -> TurnResult {
+    pub async fn wait(mut self) -> TurnResult<T> {
         self.receiver.take();
         let (outcome, usage) = match (&mut self.task).await {
             Ok(Ok(settled)) => settled,
@@ -168,7 +168,7 @@ impl TurnHandle {
     }
 }
 
-impl Drop for TurnHandle {
+impl<T> Drop for TurnHandle<T> {
     fn drop(&mut self) {
         self.cancel();
     }

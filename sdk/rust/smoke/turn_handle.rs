@@ -3,8 +3,9 @@ use super::TicketArgs;
 use anyhow::{ensure, Context, Result};
 use openbitfun_agent::{
     Agent, AgentBuilder, CancellationToken, ModelMessage, ModelProvider, ModelStream,
-    PermissionReply, PermissionRequest, ReasoningContentKind, Session, SessionWriteLockError, Tool,
-    ToolDefinition, TurnEvent, TurnHandle, TurnOutcome, UnifiedResponse,
+    PermissionReply, PermissionRequest, ReasoningContentKind, Session, SessionWriteLockError,
+    StructuredOutputProvider, Tool, ToolDefinition, TurnEvent, TurnHandle, TurnOutcome,
+    UnifiedResponse,
 };
 use std::{
     path::Path,
@@ -17,7 +18,32 @@ use std::{
 struct Model;
 
 #[async_trait::async_trait]
+impl StructuredOutputProvider for Model {
+    async fn stream_structured(
+        &self,
+        messages: Vec<ModelMessage>,
+        tools: Vec<ToolDefinition>,
+        schema: &serde_json::Value,
+    ) -> Result<ModelStream> {
+        ensure!(schema["type"] == "string");
+        if messages.last().is_some_and(|m| m.tool_call_id.is_some()) {
+            return Ok(ModelStream::new(futures::stream::iter([Ok(
+                UnifiedResponse {
+                    text: Some(r#""done""#.into()),
+                    finish_reason: Some("stop".into()),
+                    ..Default::default()
+                },
+            )])));
+        }
+        self.stream(messages, tools).await
+    }
+}
+
+#[async_trait::async_trait]
 impl ModelProvider for Model {
+    fn structured_output_with_tools(&self) -> Option<&dyn StructuredOutputProvider> {
+        Some(self)
+    }
     fn model_id(&self) -> &str {
         "handle-fixture"
     }
@@ -167,7 +193,9 @@ pub async fn exercise(workspace: &Path, data: &Path) -> Result<()> {
         .is_err());
 
     // Do not consume model events until the whole burst and approval are buffered.
-    let mut burst = first.start_turn("burst", CancellationToken::new()).await;
+    let mut burst = first
+        .start_typed_turn::<String>("burst", CancellationToken::new())
+        .await;
     let pending = loop {
         if let Some(request) = burst.pending_permissions().await.pop() {
             break request;
@@ -180,7 +208,7 @@ pub async fn exercise(workspace: &Path, data: &Path) -> Result<()> {
         .await?;
     ensure!(matches!(
         burst.wait().await.outcome,
-        TurnOutcome::Completed(_)
+        TurnOutcome::Completed(answer) if answer == "done"
     ));
     ensure!(writes.load(Ordering::SeqCst) == 2);
     Ok(())

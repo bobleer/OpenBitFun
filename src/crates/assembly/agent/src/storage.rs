@@ -107,7 +107,7 @@ impl Records {
             "session requires native tool recovery in the product host"
         );
         let journal_path = layout.embedded_tool_journal(id);
-        let mut journal = RoundRecord::load(&journal_path).await?;
+        let mut journal = RoundRecord::load_embedded(&journal_path).await?;
         if let Some(record) = &journal {
             let last = turns.last().context("tool journal has no matching turn")?;
             ensure!(
@@ -186,7 +186,7 @@ impl Records {
     }
 
     pub(crate) async fn pending_round(&self) -> Result<Option<RoundRecord>> {
-        let record = RoundRecord::load(&self.journal_path()).await?;
+        let record = RoundRecord::load_embedded(&self.journal_path()).await?;
         if let Some(record) = &record {
             ensure!(
                 record.session_id == self.metadata.session_id
