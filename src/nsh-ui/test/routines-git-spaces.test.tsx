@@ -1490,3 +1490,59 @@ test("routines: the editor previews and validates through the host scheduler", a
     schedule: { kind: "cron", expr: "0 9 * * 1-5" },
   });
 });
+
+test("git: commit history split handle resizes list and details panes, clamps to min widths, and hides when stacked", async () => {
+  const backend = createWorkbenchBackend();
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+
+  await openToolScene(app, "git");
+  await app.waitFor("Working Copy");
+  await app.press("History");
+  await app.waitFor("label:git-commit-row-abc1234");
+  expect(app.shows("label:git-history-split-handle")).toBe(false);
+
+  // Selecting a commit opens the side-by-side split with a draggable handle.
+  await app.press("label:git-commit-row-abc1234");
+  await app.waitFor("label:git-history-split-handle");
+  const initialList = app.layout("id:git-history-list-pane")!.width;
+  const initialDetails = app.layout("id:git-history-details-pane")!.width;
+  expect(initialList).toBeGreaterThan(220);
+  expect(initialDetails).toBeGreaterThan(260);
+
+  // Drag left to narrow the commit list and widen the commit details pane.
+  await app.drag("label:git-history-split-handle", { x: -160 });
+  await app.waitUntil(() => app.layout("id:git-history-list-pane")!.width < initialList - 100);
+  const narrowedList = app.layout("id:git-history-list-pane")!.width;
+  const widenedDetails = app.layout("id:git-history-details-pane")!.width;
+  expect(widenedDetails).toBeGreaterThan(initialDetails + 100);
+
+  // Drag right to widen the commit list and narrow the details pane.
+  await app.drag("label:git-history-split-handle", { x: 260 });
+  await app.waitUntil(() => app.layout("id:git-history-list-pane")!.width > narrowedList + 180);
+  const widenedList = app.layout("id:git-history-list-pane")!.width;
+  expect(app.layout("id:git-history-details-pane")!.width).toBeLessThan(widenedDetails - 180);
+
+  // Dragging past the minimum clamp keeps both panes usable (never collapsed).
+  await app.drag("label:git-history-split-handle", { x: -1200 });
+  await app.waitUntil(() => app.layout("id:git-history-list-pane")!.width < widenedList - 200);
+  const minListWidth = app.layout("id:git-history-list-pane")!.width;
+  expect(minListWidth).toBeGreaterThanOrEqual(219);
+  expect(app.layout("id:git-history-details-pane")!.width).toBeGreaterThan(260);
+
+  await app.drag("label:git-history-split-handle", { x: 1200 });
+  await app.waitUntil(() => app.layout("id:git-history-list-pane")!.width > minListWidth + 200);
+  const maxListWidth = app.layout("id:git-history-list-pane")!.width;
+  expect(app.layout("id:git-history-details-pane")!.width).toBeGreaterThanOrEqual(259);
+
+  // Re-opening commit details keeps the adjusted split width.
+  await app.press("label:git-commit-details-close");
+  await app.waitFor("label:git-history-split-handle", { state: "gone" });
+  await app.press("label:git-commit-row-abc1234");
+  await app.waitFor("label:git-history-split-handle");
+  expect(Math.abs(app.layout("id:git-history-list-pane")!.width - maxListWidth)).toBeLessThanOrEqual(2);
+
+  // Narrow viewport switches to stacked detail view without a split handle.
+  await app.setViewport(500, 800);
+  await app.waitFor("label:git-stack-back");
+  expect(app.shows("label:git-history-split-handle")).toBe(false);
+});
