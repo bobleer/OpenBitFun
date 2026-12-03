@@ -326,6 +326,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "sessions.imageCopyFailed": "無法複製該圖片。",
   "sessions.pastedLines": "{{count}} 行",
   "sessions.pastedSaveFailed": "無法將貼上文字儲存到工作區，已改為直接插入。",
+  "sessions.pasteUnavailable": "未能讀取可貼上的內容，請試試 {{shortcut}}。",
   "sessions.fileChipOpenHint": "在檔案中開啟",
   "sessions.slashGoalDesc": "設定、暫停、恢復或清除會話目標",
   "sessions.slashBtwDesc": "臨時插問一句，不中斷目前對話",

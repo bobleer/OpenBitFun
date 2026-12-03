@@ -1,11 +1,13 @@
-import { cleanup, Clipboard, effect, signal, type Bounds, type PasteEvent } from "nsh";
+import { cleanup, Clipboard, effect, keymap as keyboard, signal, type Bounds, type PasteEvent, type Point } from "nsh";
 import {
   createRichEditor, defineExtension, Document, HardBreak, Paragraph, RichEditor, RichEditorPlugin,
   history, keymap, setTextSelection, type RichEditorRef, type RichNodeJSON, type RichStepJSON,
 } from "nsh/base";
+import { tr } from "../i18n";
 import { promptReferenceParts, promptReferencesIn } from "../promptReferences";
 import { dispatchRichEditorKey, richEditorForwardKeys, shortcutRecording } from "../shortcutsStore";
 import { inputFontSans, palette } from "../theme";
+import { ContextMenuOverlay, pushToast, type DropdownMenuItem } from "./overlays";
 import { PromptReferenceCapsule } from "./PromptReferenceText";
 
 const referenceNode = "promptReference";
@@ -103,6 +105,21 @@ export interface ComposerSelection {
 
 export type ComposerPaste = Pick<PasteEvent, "text" | "files" | "uris">;
 
+async function readComposerClipboard(allowAttachments: boolean): Promise<ComposerPaste> {
+  const text = await Clipboard.readText();
+  if (text || !allowAttachments) return { text, files: [], uris: [] };
+  const uris = await Clipboard.readFiles();
+  if (uris.length) return { text, files: [], uris };
+  const image = await Clipboard.readImage();
+  if (!image) return { text, files: [], uris: [] };
+  if (image.url.startsWith("file://")) return { text, files: [], uris: [image.url] };
+  const response = await fetch(image.url);
+  if (!response.ok) throw new Error("Could not read clipboard image");
+  const blob = await response.blob();
+  const file = new File([blob], "pasted-image", { type: blob.type || "image/png" });
+  return { text, files: [file], uris: [] };
+}
+
 export interface ComposerInputHandle {
   focus(): void;
   setSelection(start: number, end?: number): void;
@@ -137,6 +154,7 @@ export function PromptReferenceEditor(props: {
   onPaste?: (event: ComposerPaste) => void;
 }) {
   let ref: RichEditorRef | undefined;
+  const menuPosition = signal<Point | null>(null);
   const contentHeight = signal(props.minHeight);
   let composition = false;
   let mounted = true;
@@ -174,30 +192,13 @@ export function PromptReferenceEditor(props: {
     .handlePaste((_slice, data) => {
       if (!mounted || props.disabled) return true;
       if (!data.text) return false;
-      if (!props.onPaste) {
-        insertText(data.text);
-        return true;
-      }
-      props.onPaste({ text: data.text, files: [], uris: [] });
+      receivePaste({ text: data.text, files: [], uris: [] });
       return true;
     });
   // Only capture Mod-c / Mod-x while the composer itself holds a non-empty selection
   // so copying highlighted text in the transcript above still works seamlessly.
   const copyKeys = new RichEditorPlugin("composer-copy")
-    .captureKeys(["Mod-c", "Mod-x"], key => {
-      if (!mounted) return;
-      const selection = currentSelection();
-      if (selection.end === selection.start) return;
-      const version = editor.revision;
-      void Clipboard.writeText(selection.text.slice(selection.start, selection.end)).then(() => {
-        if (!mounted) return;
-        const current = currentSelection();
-        if (key.toLowerCase().endsWith("x") && !props.disabled && editor.revision === version &&
-          current?.start === selection.start && current.end === selection.end) {
-          editor.run({ command: "deleteSelection" });
-        }
-      }).catch(error => console.warn("Could not copy the composer selection", error));
-    });
+    .captureKeys(["Mod-c", "Mod-x"], key => void copySelection(key.toLowerCase().endsWith("x")));
   const behavior = defineExtension({
     name: "composerBehavior",
     priority: 1000,
@@ -241,6 +242,68 @@ export function PromptReferenceEditor(props: {
     const anchor = typeof selection.anchor === "number" ? selection.anchor : 1;
     const head = typeof selection.head === "number" ? selection.head : selection.type === "node" ? anchor + 1 : anchor;
     return { text: snapshot.text, start: snapshot.offsetAt(Math.min(anchor, head)), end: snapshot.offsetAt(Math.max(anchor, head)) };
+  }
+  async function copySelection(cut: boolean) {
+    if (!mounted || (cut && props.disabled)) return;
+    const selection = currentSelection();
+    if (selection.end === selection.start) return;
+    const revision = editor.revision;
+    try {
+      const result = await Clipboard.writeText(selection.text.slice(selection.start, selection.end));
+      if (result === "failed") {
+        pushToast(tr("common.copyFailed"), "error");
+        return;
+      }
+      if (cut && mounted && !props.disabled && editor.revision === revision) {
+        const current = currentSelection();
+        if (current.start === selection.start && current.end === selection.end) {
+          editor.dispatch({ steps: [], meta: { "closeHistory$": true } });
+          editor.run({ command: "deleteSelection" });
+          editor.dispatch({ steps: [], meta: { "closeHistory$": true } });
+        }
+      }
+    } catch {
+      pushToast(tr("common.copyFailed"), "error");
+    }
+  }
+  function receivePaste(paste: ComposerPaste) {
+    if (!mounted || props.disabled) return;
+    if (props.onPaste) props.onPaste(paste);
+    else insertText(paste.text);
+  }
+  async function pasteFromMenu() {
+    if (!mounted || props.disabled) return;
+    const revision = editor.revision;
+    try {
+      const paste = await readComposerClipboard(Boolean(props.onPaste));
+      if (!mounted || props.disabled || editor.revision !== revision) return;
+      if (paste.text || paste.files.length || paste.uris.length) {
+        receivePaste(paste);
+        return;
+      }
+    } catch {
+      // Browsers can refuse a clipboard read outside a system paste gesture.
+    }
+    if (mounted) pushToast(tr("sessions.pasteUnavailable", { shortcut: keyboard.label("mod+v") }), "warning");
+  }
+  function editMenuItems(): DropdownMenuItem[] {
+    const { start, end, text } = currentSelection();
+    return [
+      { id: "undo", label: tr("shell.menu.undo"), shortcut: keyboard.label("mod+z"),
+        disabled: props.disabled || !editor.can({ command: "undo" }),
+        onSelect: () => editor.run({ command: "undo" }) },
+      { id: "redo", label: tr("shell.menu.redo"), shortcut: keyboard.label("mod+shift+z"),
+        disabled: props.disabled || !editor.can({ command: "redo" }),
+        onSelect: () => editor.run({ command: "redo" }) },
+      { id: "cut", label: tr("shell.menu.cut"), shortcut: keyboard.label("mod+x"), separator: true,
+        disabled: props.disabled || start === end, onSelect: () => void copySelection(true) },
+      { id: "copy", label: tr("common.copy"), shortcut: keyboard.label("mod+c"),
+        disabled: start === end, onSelect: () => void copySelection(false) },
+      { id: "paste", label: tr("common.paste"), shortcut: keyboard.label("mod+v"),
+        disabled: props.disabled, onSelect: () => void pasteFromMenu() },
+      { id: "select-all", label: tr("shell.menu.selectAll"), shortcut: keyboard.label("mod+a"), separator: true,
+        disabled: !text, onSelect: () => editor.run({ command: "selectAll" }) },
+    ];
   }
   function insertText(rawText: string) {
     if (!mounted || props.disabled) return;
@@ -323,7 +386,7 @@ export function PromptReferenceEditor(props: {
     pastePlugin.dispose();
     copyKeys.dispose();
   });
-  return (
+  return <>
     <RichEditor
       ref={value => {
         ref = value;
@@ -335,6 +398,10 @@ export function PromptReferenceEditor(props: {
       placeholder={props.placeholder}
       autoFocus={props.autoFocus}
       editable={!props.disabled}
+      onContextMenu={event => {
+        ref?.focus();
+        menuPosition.set(event.pagePosition);
+      }}
       onContentSizeChange={({ contentSize }) => contentHeight.set(contentSize.height)}
       style={{ flex: 1, minWidth: 0, height: Math.min(props.maxHeight, Math.max(props.minHeight, contentHeight())) }}
       styles={{
@@ -358,7 +425,7 @@ export function PromptReferenceEditor(props: {
           if (rect) props.onCaretMove({ origin: { x: rect.x, y: rect.y }, size: { width: rect.width, height: rect.height } });
         }
       }}
-      onPasteFiles={props.onPaste ? ({ paste }) => props.onPaste?.({
+      onPasteFiles={props.onPaste ? ({ paste }) => receivePaste({
         text: "", uris: paste.uris,
         files: paste.files.map(file => new File([file.data], file.name, { type: file.mime })),
       }) : undefined}
@@ -373,5 +440,12 @@ export function PromptReferenceEditor(props: {
         if (mounted && !composition) emitChange();
       }}
     />
-  );
+    <ContextMenuOverlay open={menuPosition() !== null} position={menuPosition()}
+      items={menuPosition() ? editMenuItems() : []}
+      onClose={() => {
+        menuPosition.set(null);
+        ref?.focus();
+      }}
+    />
+  </>;
 }

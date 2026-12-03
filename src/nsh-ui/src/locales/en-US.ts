@@ -326,6 +326,7 @@ export const enUSMessages = {
   "sessions.imageCopied": "Image copied to clipboard.",
   "sessions.imageCopyFailed": "Unable to copy this image.",
   "sessions.pastedLines": "{{count}} lines",
+  "sessions.pasteUnavailable": "Couldn’t read anything to paste. Try {{shortcut}}.",
   "sessions.pastedSaveFailed": "Could not save pasted text to workspace; inserted inline instead.",
   "sessions.fileChipOpenHint": "Open in Files",
   "sessions.slashGoalDesc": "Set, pause, resume, or clear the session goal",

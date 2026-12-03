@@ -1,6 +1,38 @@
 import { expect, open, test } from "nsh/test";
 import { clearComposer, composerValue, openSession } from "./support";
 
+test("composer context menu edits the selection and keeps the editor focused", async () => {
+  const app = await open("./fixtures/composerApp.tsx", { width: 1440, height: 900, platform: "macos" });
+  await openSession(app, "NSH skeleton");
+  const menu = () => app.rightClick("composer-editor");
+  const choose = async (action: string) => {
+    await menu();
+    await app.press("label:" + action);
+  };
+
+  await menu();
+  expect(app.accessibility("label:Cut")?.disabled).toBe(true);
+  expect(app.accessibility("label:Copy")?.disabled).toBe(true);
+  await app.keyboard.press("escape");
+  await app.type("composer", "[$probe] 你好");
+  await app.keyboard.press("shift+left");
+  await choose("Cut");
+  expect(composerValue(app)).toBe("[$probe] 你");
+  await choose("Undo");
+  expect(composerValue(app)).toBe("[$probe] 你好");
+  await choose("Redo");
+  expect(composerValue(app)).toBe("[$probe] 你");
+  await choose("Select All");
+  await choose("Copy");
+  expect(app.clipboard()).toBe("[$probe] 你");
+  await app.keyboard.press("x");
+  expect(composerValue(app)).toBe("x");
+  await choose("Select All");
+  await choose("Paste");
+  expect(composerValue(app)).toBe("[$probe] 你");
+  await app.waitFor("composer-prompt-reference-skill-probe");
+});
+
 test("skill selection and deletion keep the same keyboard target", async () => {
   const app = await open("./fixtures/composerApp.tsx", { width: 1440, height: 900, platform: "macos" });
   await openSession(app, "NSH skeleton");
