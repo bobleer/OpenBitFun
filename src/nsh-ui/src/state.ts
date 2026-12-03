@@ -3,7 +3,7 @@ import { transferComposerDraft } from "./composerDraftStore";
 // Application state. NSH components run once, so the store is plain signals and
 // the loaders below; a change re-runs only the bindings that read that signal.
 
-import { batch, computed, effect, signal, Storage, untracked } from "nsh";
+import { batch, computed, effect, signal, Storage, untracked, type Signal } from "nsh";
 import { controllerAccount, controllerDevices } from "./controller/controllerStore";
 import { readSessionHint, rememberSessionHint, type SessionHint } from "./controller/sessionHint";
 import { markInitialHydrationReady, runAfterInitialHydration } from "./startupScheduler";
@@ -578,10 +578,56 @@ export function rememberReviewSession(header: SessionSummary): void {
   });
 }
 
+const workspaceSessionSummaryCaches = new WeakMap<
+  ReturnType<typeof backendConnection>,
+  Signal<Record<string, SessionSummary>>
+>();
+
+function workspaceSessionSummaryCacheFor(
+  connection: ReturnType<typeof backendConnection>,
+): Signal<Record<string, SessionSummary>> {
+  let cache = workspaceSessionSummaryCaches.get(connection);
+  if (!cache) {
+    cache = signal<Record<string, SessionSummary>>({});
+    workspaceSessionSummaryCaches.set(connection, cache);
+  }
+  return cache;
+}
+
+/**
+ * Indexes session summaries loaded for non-active workspaces (e.g. sidebar tree pages)
+ * so cross-workspace split panes and AuxPane scope labels show real titles instead of raw IDs.
+ */
+export function rememberWorkspaceSessionSummaries(
+  deviceId: string,
+  rows: SessionSummary[],
+  connection: ReturnType<typeof backendConnection> = backendConnection(),
+): void {
+  if (rows.length === 0) return;
+  const cache = workspaceSessionSummaryCacheFor(connection);
+  cache.update(current => {
+    let changed = false;
+    const next = { ...current };
+    for (const row of rows) {
+      const dev = fleetActive() ? (row.deviceId ?? deviceId) : "";
+      const key = `${dev}/${row.sessionId}`;
+      const existing = next[key];
+      if (!existing || existing.sessionName !== row.sessionName || existing.lastUpdated !== row.lastUpdated || existing.workspaceId !== row.workspaceId) {
+        next[key] = row;
+        changed = true;
+      }
+    }
+    return changed ? next : current;
+  });
+}
+
 export function sessionSummaryOnDevice(sessionId: string | null, deviceId: string): SessionSummary | null {
   if (!sessionId) return null;
+  const effectiveDevice = fleetActive() ? deviceId : "";
   return sessions().find(row => row.sessionId === sessionId && (!fleetActive() || (row.deviceId ?? deviceContext()) === deviceId))
-    ?? reviewSessionHeaders()[`${deviceId}/${sessionId}`] ?? null;
+    ?? reviewSessionHeaders()[`${deviceId}/${sessionId}`]
+    ?? workspaceSessionSummaryCacheFor(backendConnection())()[`${effectiveDevice}/${sessionId}`]
+    ?? null;
 }
 /** O(1) lookup of the listed rows by session id (the first row of an id wins, as `find` would). */
 const sessionRowsById = computed<Map<string, SessionSummary>>(() => {
