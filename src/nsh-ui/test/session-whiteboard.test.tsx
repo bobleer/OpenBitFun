@@ -93,6 +93,60 @@ test("the session toolbar opens its drawing inspector alongside the existing com
   expect(backend.actions().includes("submit_user_message")).toBe(false);
 });
 
+for (const mode of ["split", "overlay"] as const) test(`a whiteboard stays open through resizing and full width in ${mode} mode`, async () => {
+  const path = "/repo/.openbitfun/whiteboards/session-1.excalidraw";
+  const backend = createBackend({ fileContent: { [path]: drawing("My diagram") } });
+  const invoke = backend.handlers["openbitfun.invoke"]!;
+  const reads = () => backend.calls.filter(call =>
+    call.action === "read_file_content" && (call.request as { filePath?: string }).filePath === path,
+  ).length;
+  backend.handlers["openbitfun.invoke"] = (data: unknown) => {
+    const { action, request } = data as { action: string; request: { path?: string } };
+    if (action === "check_path_exists" && request.path === path) {
+      return { ok: true, value: true };
+    }
+    return invoke(data);
+  };
+  const app = await open("./fixtures/whiteboardLayoutApp.tsx", {
+    width: 1440, height: 900, platform: "windows", host: { handlers: backend.handlers },
+    storage: { "openbitfun:sessionPaneDisplayMode": mode },
+  });
+  const pane = "id:session-whiteboard-pane";
+  const geometry = () => {
+    const board = app.layout(pane)!;
+    const header = app.layout("id:aux-pane-header")!;
+    expect(Math.abs(board.x - header.x)).toBeLessThan(2);
+    expect(Math.abs(board.y - header.y - header.height)).toBeLessThan(2);
+    expect(Math.abs(board.width - header.width)).toBeLessThan(2);
+    return board;
+  };
+  async function roundTrip(axis: "width" | "height") {
+    const before = geometry();
+    await app.press("aux-expand");
+    expect(geometry()[axis]).toBeGreaterThan(before[axis]);
+    expect(reads()).toBe(1);
+    await app.press("aux-expand");
+    expect(geometry()).toEqual(before);
+    expect(reads()).toBe(1);
+  }
+  await openSession(app, "NSH skeleton");
+  await app.press("id:session-tools-toggle");
+  await app.press("aux-tab-whiteboard");
+  await app.waitUntil(() => reads() === 1);
+  const beforeDrag = geometry();
+  await app.drag(mode === "split" ? "aux-split-handle-right" : "aux-overlay-split-handle-right", { x: -50 });
+  expect(geometry().width).toBeGreaterThan(beforeDrag.width);
+  await roundTrip("width");
+  await app.press("aux-dock-toggle");
+  await roundTrip("height");
+  await app.press("aux-dock-toggle");
+  await app.setViewport(1000, 800);
+  if (mode === "split") await app.waitFor("aux-pane-sheet");
+  await roundTrip("width");
+  await app.press("whiteboard-reload");
+  await app.waitUntil(() => reads() === 2);
+});
+
 function drawing(label: string) {
   return JSON.stringify({
     type: "excalidraw",
