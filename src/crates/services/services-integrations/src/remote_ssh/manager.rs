@@ -2998,7 +2998,6 @@ impl SSHConnectionManager {
             return Ok(Vec::new());
         }
         let content = tokio::fs::read_to_string(&self.config_path).await?;
-        log::info!("load_saved_connections: content={}", content);
         serde_json::from_str(&content).context("Failed to parse saved SSH connections")
     }
 
@@ -3044,7 +3043,6 @@ impl SSHConnectionManager {
             .iter()
             .partition(|connection| requires_extended_store(&connection.auth_type));
         let content = serde_json::to_string_pretty(&primary)?;
-        log::info!("save_connections: content={}", content);
 
         // Ensure parent directory exists
         if let Some(parent) = self.config_path.parent() {
