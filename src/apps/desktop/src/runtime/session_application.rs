@@ -101,6 +101,9 @@ fn desktop_core_session_error(error: OpenBitFunError) -> DesktopSessionApplicati
 
 fn desktop_runtime_session_error(error: RuntimeError) -> DesktopSessionApplicationError {
     match error {
+        RuntimeError::Port(port_error) if port_error.kind == PortErrorKind::SessionInUse => {
+            DesktopSessionApplicationError::SessionInUse(port_error.message)
+        }
         RuntimeError::Port(port_error) if port_error.kind == PortErrorKind::OutcomeUnknown => {
             DesktopSessionApplicationError::OutcomeUnknown(port_error.message)
         }
@@ -1327,7 +1330,7 @@ async fn delete_session_with_host_effects(
             remote_ssh_host: scope.resolved_remote_ssh_host,
         })
         .await
-        .map_err(|error| DesktopSessionApplicationError::Runtime(error.into_message()))?;
+        .map_err(desktop_runtime_session_error)?;
     host_effects.forget_session_recovery(&session_id);
     Ok(())
 }

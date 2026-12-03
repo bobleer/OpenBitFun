@@ -2,12 +2,12 @@
   "schemaVersion": 2,
   "generatedFrom": "src/shared/interactive-capabilities/catalog.json",
   "catalogDigest": "51c94479392b5b1f7c274e0a6d391447558421a77dabb52e606b423027b59b17",
-  "commandCount": 731,
+  "commandCount": 732,
   "coverage": {
-    "commandCount": 731,
+    "commandCount": 732,
     "documentedCommandCount": 641,
-    "implementationCommandCount": 90,
-    "implementationDigest": "36b30a0ba82401058507d54bb05d73ae5002e8db61d3aaec6f452826a3fb75dc"
+    "implementationCommandCount": 91,
+    "implementationDigest": "a5fbb2632dd778b0e8d7b0ab7b218f668498dc4947d2f09520cc2b51f9174de7"
   },
   "commands": [
     {
@@ -329,6 +329,20 @@
       "sourceFile": "src/apps/desktop/src/api/agentic_api.rs",
       "signature": "fn activate_session_goal( coordinator: State<'_, Arc<ConversationCoordinator>>, request: ActivateSessionGoalRequest, ) -> Result<ActivateSessionGoalResponse, String>",
       "remoteWorkspacePolicy": "LegacyUnaudited"
+    },
+    {
+      "id": "add_acp_client_preset",
+      "moduleId": "acp_client",
+      "capabilityId": "setting.tools.acp",
+      "capabilityIds": [
+        "setting.tools.acp"
+      ],
+      "documentedItemIds": [],
+      "visibility": "implementation",
+      "rustPath": "add_acp_client_preset",
+      "sourceFile": "src/apps/desktop/src/api/acp_client_api.rs",
+      "signature": "fn add_acp_client_preset( state: State<'_, AppState>, request: AcpClientIdRequest, ) -> Result<(), String>",
+      "remoteWorkspacePolicy": "WorkspaceAgnostic"
     },
     {
       "id": "add_skill",

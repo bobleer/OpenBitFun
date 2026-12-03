@@ -1090,7 +1090,7 @@ pub(crate) async fn delete_session(state: &PeerHostState, args: &Value) -> Resul
             remote_ssh_host: optional_string(request, "remoteSshHost"),
         })
         .await
-        .map_err(|error| format!("Failed to delete session: {}", error.into_message()))?;
+        .map_err(|error| peer_runtime_session_error("Failed to delete session", error))?;
     if let Some(acp_service) = crate::get_acp_client_service() {
         acp_service.forget_session_recovery(&session_id);
         acp_service.release_openbitfun_session(&session_id).await;
@@ -1316,7 +1316,7 @@ pub(crate) async fn delete_all_archived_sessions(
                 remote_ssh_host: optional_string(request, "remoteSshHost"),
             })
             .await
-            .map_err(|error| format!("Failed to delete session: {}", error.into_message()))?;
+            .map_err(|error| peer_runtime_session_error("Failed to delete session", error))?;
         deleted += 1;
     }
     if deleted > 0 {

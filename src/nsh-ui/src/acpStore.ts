@@ -9,17 +9,18 @@
 // draw is still edited). Per-connection install state is not drawn; the probe
 // and the list report this machine only.
 
-import { signal } from "nsh";
+import { tr } from "./i18n";
+import { computed, signal } from "nsh";
 import { fleetActive, invokeCommand, invokeRawCommand } from "./bridge";
+import { reloadAgentModes } from "./agentModeStore";
 import { refreshFleetNavigator } from "./fleetStore";
-import { errorText, invokeSettingsMutation } from "./settingsMutations";
+import { errorText, invokeSettingsMutation, isMissingCommand } from "./settingsMutations";
 import { errorMessageOf } from "./shared/errorUtils";
 import {
   activeSessionDevice,
   activeSessionId,
   activeWorkspaceId,
   deviceContext,
-  runStep,
   sessionTurns,
   sessions,
 } from "./state";
@@ -50,6 +51,8 @@ export interface AcpRequirement {
 
 /** What a probe reported for one client. */
 export interface AcpProbe {
+  presetName: string;
+  cliInstallable: boolean;
   id: string;
   tool: AcpRequirement | null;
   adapter: AcpRequirement | null;
@@ -59,7 +62,12 @@ export interface AcpProbe {
 
 export const acpClients = signal<AcpClient[]>([]);
 export const acpProbes = signal<Record<string, AcpProbe>>({});
+export const availableAcpPresets = computed(() => {
+  const configured = new Set(acpClients().map(client => client.id));
+  return Object.values(acpProbes()).filter(probe => probe.presetName && !configured.has(probe.id));
+});
 export const acpSupported = signal<boolean | null>(null);
+export const acpListError = signal("");
 export const acpNotice = signal("");
 export const acpBusy = signal("");
 export const acpProbing = signal(false);
@@ -69,8 +77,15 @@ export const acpJsonOpen = signal(false);
 export const acpJsonNotice = signal("");
 export const acpJsonDirty = signal(false);
 
-let loaded = false;
-let jsonLoaded = false;
+export const acpJsonReady = signal(false);
+export const acpJsonSaving = signal(false);
+export const canSaveAcpJson = computed(() =>
+  acpJsonReady() && acpJsonDirty() && !acpJsonSaving());
+
+let listRead = 0;
+let probeRead = 0;
+let editorGeneration = 0;
+let editorDevice = "";
 
 function readString(record: Record<string, unknown>, keys: string[]): string {
   for (const key of keys) {
@@ -118,6 +133,8 @@ function readProbe(entry: unknown): AcpProbe | null {
   if (!id) return null;
   return {
     id,
+    presetName: readString(record, ["presetName"]),
+    cliInstallable: record.cliInstallable === true,
     tool: readRequirement(record.tool),
     adapter: readRequirement(record.adapter),
     runnable: record.runnable === true,
@@ -125,26 +142,36 @@ function readProbe(entry: unknown): AcpProbe | null {
   };
 }
 
-/** Reads the client list once; a host without the ACP commands hides the section. */
-export function ensureAcp(): void {
-  if (loaded) return;
-  loaded = true;
+/** The settings page is keyed by device. Re-read on every visit. */
+export function enterAcpSettings(): void {
+  closeAcpJson();
+  acpClients.set([]);
+  acpProbes.set({});
+  acpSupported.set(null);
+  acpNotice.set("");
+  acpBusy.set("");
   void loadAcpClients();
+  void probeAcpClients();
 }
 
 export async function loadAcpClients(): Promise<void> {
-  await runStep(async () => {
-    try {
-      const rows = await invokeCommand<unknown>("get_acp_clients");
-      const list = Array.isArray(rows) ? rows : [];
-      acpClients.set(list.map(readClient).filter((client): client is AcpClient => client !== null));
-      acpSupported.set(true);
-      if (!acpNotice()) acpNotice.set("");
-    } catch {
+  const read = ++listRead;
+  const device = deviceContext();
+  const current = () => read === listRead && device === deviceContext();
+  acpListError.set("");
+  try {
+    const rows = await invokeCommand<unknown[]>("get_acp_clients", undefined, { target: device });
+    if (!current()) return;
+    acpClients.set(rows.map(readClient).filter((client): client is AcpClient => client !== null));
+    acpSupported.set(true);
+  } catch (error) {
+    if (!current()) return;
+    if (isMissingCommand(error, "get_acp_clients") || /ACP client service not initialized/i.test(errorText(error))) {
       acpSupported.set(false);
-      acpClients.set([]);
+    } else {
+      acpListError.set(errorText(error));
     }
-  });
+  }
 }
 
 /**
@@ -153,57 +180,57 @@ export async function loadAcpClients(): Promise<void> {
  * passes it.
  */
 export async function probeAcpClients(force = false): Promise<void> {
+  const read = ++probeRead;
+  const device = deviceContext();
+  const current = () => read === probeRead && device === deviceContext();
   acpProbing.set(true);
   try {
     const rows = await invokeCommand<unknown>("probe_acp_client_requirements", {
       ...(force ? { forceRefresh: true } : {}),
-    });
+    }, { target: device });
     const list = Array.isArray(rows) ? rows : [];
     const byId: Record<string, AcpProbe> = {};
     for (const entry of list) {
       const probe = readProbe(entry);
       if (probe) byId[probe.id] = probe;
     }
-    acpProbes.set(byId);
-    acpNotice.set("");
+    if (current()) acpProbes.set(byId);
   } catch (error) {
+    if (!current()) return;
     acpProbes.set({});
-    acpNotice.set(error instanceof Error ? error.message : String(error));
+    acpNotice.set(errorText(error));
   } finally {
-    acpProbing.set(false);
+    if (current()) acpProbing.set(false);
   }
 }
 
 /** Reads the stored document for the JSON editor. */
 export async function openAcpJson(): Promise<void> {
+  if (acpJsonOpen()) return;
+  const generation = ++editorGeneration;
+  editorDevice = deviceContext();
   acpJsonOpen.set(true);
-  acpJsonNotice.set("");
-  if (jsonLoaded) return;
-  await runStep(async () => {
-    try {
-      // A positionless command: the host takes no arguments at all here.
-      const text = await invokeCommand<string>("load_acp_json_config");
-      acpJsonText.set(typeof text === "string" ? text : "");
-      acpJsonDirty.set(false);
-      jsonLoaded = true;
-    } catch (error) {
-      acpJsonNotice.set(error instanceof Error ? error.message : String(error));
-    }
-  });
+  try {
+    const text = await invokeCommand<string>("load_acp_json_config", undefined, { target: editorDevice });
+    if (generation !== editorGeneration || editorDevice !== deviceContext()) return;
+    acpJsonText.set(text);
+    acpJsonReady.set(true);
+  } catch (error) {
+    if (generation === editorGeneration) acpJsonNotice.set(errorText(error));
+  }
 }
 
 export function closeAcpJson(): void {
+  ++editorGeneration;
   acpJsonOpen.set(false);
-  acpJsonNotice.set("");
+  acpJsonReady.set(false);
+  acpJsonSaving.set(false);
   acpJsonDirty.set(false);
-  // Closing discards what was typed: the next open reads the stored document
-  // again instead of showing the abandoned edit as if it were stored.
+  acpJsonNotice.set("");
   acpJsonText.set("");
-  jsonLoaded = false;
 }
 
-/** The permission modes a client's tool requests can run under (`ask` or `allow_once`). */
-export const ACP_PERMISSION_MODES = ["ask", "allow_once"] as const;
+export const ACP_PERMISSION_MODES = ["ask", "allow_once", "reject_once"] as const;
 
 /**
  * Sets one configured client's permission mode through
@@ -213,67 +240,82 @@ export const ACP_PERMISSION_MODES = ["ask", "allow_once"] as const;
  * editor below stays available for it.
  */
 export async function setAcpPermissionMode(clientId: string, mode: string): Promise<void> {
+  const device = deviceContext();
   acpBusy.set(clientId);
   acpNotice.set("");
   try {
-    const rows = await invokeSettingsMutation<unknown>("set_acp_client_permission_mode", {
+    await invokeSettingsMutation("set_acp_client_permission_mode", {
       clientId,
       permissionMode: mode,
-    });
-    const list = Array.isArray(rows) ? rows : [];
-    acpClients.set(list.map(readClient).filter((client): client is AcpClient => client !== null));
-    jsonLoaded = false;
+    }, { target: device });
+    if (device !== deviceContext()) return;
+    await loadAcpClients();
+    if (device !== deviceContext()) return;
     acpNotice.set(`Saved ${clientId}`);
   } catch (error) {
-    acpNotice.set(errorText(error));
+    if (device === deviceContext()) acpNotice.set(errorText(error));
   } finally {
-    acpBusy.set("");
+    if (device === deviceContext()) acpBusy.set("");
   }
 }
 
 export function editAcpJson(text: string): void {
+  if (!acpJsonReady() || acpJsonSaving()) return;
   acpJsonText.set(text);
+  acpJsonNotice.set("");
   acpJsonDirty.set(true);
 }
 
-/**
- * Writes the document back. `save_acp_json_config` takes the text as a
- * positional argument, so it goes through the raw path; it has no fingerprint,
- * which is why the editor says the write is whole rather than merged.
- */
-export async function saveAcpJson(): Promise<void> {
+export async function saveAcpJson(): Promise<boolean> {
+  if (!canSaveAcpJson() || editorDevice !== deviceContext()) return false;
+  const generation = editorGeneration;
+  const device = editorDevice;
+  acpJsonSaving.set(true);
   acpJsonNotice.set("");
-  await runStep(async () => {
-    try {
-      await invokeRawCommand("save_acp_json_config", { jsonConfig: acpJsonText() });
-      acpJsonDirty.set(false);
-      acpJsonNotice.set("Saved");
-      await loadAcpClients();
-      await probeAcpClients(true);
-    } catch (error) {
-      // A refused write must not read as saved.
-      acpJsonNotice.set(error instanceof Error ? error.message : String(error));
-    }
-  });
+  try {
+    await invokeRawCommand("save_acp_json_config", { jsonConfig: acpJsonText() }, { target: device });
+    if (device !== deviceContext()) return true;
+    reloadAgentModes();
+    void probeAcpClients(true);
+    await loadAcpClients();
+    if (generation === editorGeneration) closeAcpJson();
+    return true;
+  } catch (error) {
+    if (generation === editorGeneration) acpJsonNotice.set(errorText(error));
+    return false;
+  } finally {
+    if (generation === editorGeneration) acpJsonSaving.set(false);
+  }
 }
 
 async function clientAction(
-  action: "stop_acp_client" | "install_acp_client_cli",
+  action: "stop_acp_client" | "install_acp_client_cli" | "predownload_acp_client_adapter" | "add_acp_client_preset",
   clientId: string,
   label: string,
 ): Promise<void> {
+  const device = deviceContext();
   acpBusy.set(clientId);
   acpNotice.set("");
   try {
-    await invokeCommand<unknown>(action, { clientId });
+    await invokeSettingsMutation(action, { clientId }, { target: device });
+    if (device !== deviceContext()) return;
+    if (action === "add_acp_client_preset") reloadAgentModes();
     acpNotice.set(`${label} ${clientId}`);
     await loadAcpClients();
-    await probeAcpClients(true);
+    if (device === deviceContext()) await probeAcpClients(true);
   } catch (error) {
-    acpNotice.set(error instanceof Error ? error.message : String(error));
+    if (device === deviceContext()) acpNotice.set(errorText(error));
   } finally {
-    acpBusy.set("");
+    if (device === deviceContext()) acpBusy.set("");
   }
+}
+
+export async function addAcpPreset(clientId: string): Promise<void> {
+  await clientAction("add_acp_client_preset", clientId, tr("settings.acp.presetAdded"));
+}
+
+export async function downloadAcpAdapter(clientId: string): Promise<void> {
+  await clientAction("predownload_acp_client_adapter", clientId, tr("settings.acp.adapterReady"));
 }
 
 /** Stops a running client process. */

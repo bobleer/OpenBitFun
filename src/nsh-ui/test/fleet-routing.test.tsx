@@ -726,3 +726,64 @@ test("native host reconciles entryDeviceId, active workspace, and cron routing w
   });
   activeWorkspaceKey.set(null);
 });
+
+test("ACP settings ignore superseded list and document reads and save to the device that opened the editor", async () => {
+  const { acpClients, acpJsonText, closeAcpJson, editAcpJson, loadAcpClients, openAcpJson, saveAcpJson } =
+    await import("../src/acpStore");
+  const { backendConnection } = await import("../src/bridge");
+  const previous = backendConnection();
+  const workspace = activeWorkspaceKey();
+  const connection = fakeConnection(ENTRY);
+  let listReads = 0;
+  let documentReads = 0;
+  let releaseList!: (value: unknown) => void;
+  let releaseDocument!: (value: string) => void;
+  const staleList = new Promise(resolve => { releaseList = resolve; });
+  const staleDocument = new Promise<string>(resolve => { releaseDocument = resolve; });
+  const writes: unknown[] = [];
+  const empty = '{"acpClients":{}}';
+  const baseInvoke = connection.invoke.bind(connection);
+  connection.invoke = async (command, args) => {
+    const call = args?.request as { target: string; command: string; args: unknown } | undefined;
+    if (command !== "fleet_call") return baseInvoke(command, args);
+    switch (call?.command) {
+      case "get_acp_clients": return ++listReads === 1 ? staleList : [];
+      case "load_acp_json_config": return ++documentReads === 1 ? staleDocument : empty;
+      case "save_acp_json_config": writes.push(call); return null;
+      default: return [];
+    }
+  };
+  try {
+    installBackendConnection(connection);
+    await refreshFleetNavigator({ full: true });
+    activeWorkspaceKey.set({ workspaceId: "ws-1", deviceId: "dev-b" });
+    const olderList = loadAcpClients();
+    await loadAcpClients();
+    releaseList([{ id: "removed" }]);
+    await olderList;
+    expect(acpClients()).toEqual([]);
+
+    expect(listReads).toBe(2);
+    expect(deviceContext()).toBe("dev-b");
+    const olderDocument = openAcpJson();
+    closeAcpJson();
+    await openAcpJson();
+    expect(documentReads).toBe(2);
+    expect(acpJsonText()).toBe(empty);
+    const draft = '{"acpClients":{"example":{"command":"example"}}}';
+    editAcpJson(draft);
+    releaseDocument(empty);
+    await olderDocument;
+    expect(acpJsonText()).toBe(draft);
+    activeWorkspaceKey.set({ workspaceId: "ws-1", deviceId: "dev-a" });
+    expect(await saveAcpJson()).toBe(false);
+    expect(writes).toEqual([]);
+    activeWorkspaceKey.set({ workspaceId: "ws-1", deviceId: "dev-b" });
+    expect(await saveAcpJson()).toBe(true);
+    expect(writes).toEqual([{ target: "dev-b", command: "save_acp_json_config", args: { jsonConfig: draft } }]);
+  } finally {
+    closeAcpJson();
+    activeWorkspaceKey.set(workspace);
+    installBackendConnection(previous);
+  }
+});

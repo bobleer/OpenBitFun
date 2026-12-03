@@ -726,6 +726,17 @@ test("the composer references workspaces, devices, models, and enabled ACP agent
   expect(app.shows("composer-prompt-reference-acp-OpenCode")).toBe(false);
 });
 
+test("the composer plus menu opens the ACP picker directly", async () => {
+  const { backend } = promptReferenceBackend();
+  const app = await open("../App.tsx", { ...desktop, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.press("composer-plus");
+  await app.press("composer-acp");
+  await app.waitFor("mention-option-OpenCode");
+  await app.press("mention-option-OpenCode");
+  await app.waitFor("composer-prompt-reference-acp-OpenCode");
+});
+
 test("model and ACP mention sources distinguish retryable errors from unavailable hosts", async () => {
   const { backend } = promptReferenceBackend();
   const base = backend.handlers["openbitfun.invoke"];

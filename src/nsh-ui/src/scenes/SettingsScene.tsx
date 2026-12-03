@@ -15,7 +15,7 @@ import {
   type ScrollRef,
   type ViewRef,
 } from "nsh";
-import { Input, TextView } from "nsh/base";
+import { Editor, Input, TextView } from "nsh/base";
 // wave22-p3: Settings › Pet (desktop pet and desktop cards)
 import { Picker } from "nsh";
 import { Buffer } from "buffer";
@@ -63,6 +63,7 @@ import { ExternalAppPets, type ExternalPetCatalogSummary } from "./ExternalAppPe
 import { ExternalRuntimeReviewSections } from "./ExternalRuntimeReview";
 import { ExternalRuntimeInventory } from "./ExternalRuntimeInventory";
 import { McpServerList } from "./McpServerList";
+import { createEditorStyles } from "../ui/markdown";
 import { McpJsonEditor } from "./McpJsonEditor";
 import { McpServerEditor } from "./McpServerEditor";
 import { McpImportDialog } from "./McpImportDialog";
@@ -138,14 +139,21 @@ import {
   acpJsonNotice,
   acpJsonOpen,
   acpJsonText,
+  acpJsonReady,
+  acpJsonSaving,
+  canSaveAcpJson,
+  acpListError,
   acpNotice,
   acpProbing,
   acpProbes,
   acpRowStatus,
+  availableAcpPresets,
+  addAcpPreset,
+  downloadAcpAdapter,
   acpSupported,
   closeAcpJson,
   editAcpJson,
-  ensureAcp,
+  enterAcpSettings,
   installAcpClient,
   loadAcpClients,
   openAcpJson,
@@ -548,6 +556,7 @@ import { keymap } from "nsh";
 import { bindPickerNavigation } from "../ui/pickerNavigation";
 import { resolveTooltip, EmptyStateCard, TextField } from "../ui/primitives";
 import {
+  bindShortcutById,
   effectiveKeystroke,
   keystrokeReservedReason,
   keybindingOverrides,
@@ -1115,6 +1124,7 @@ type PendingSettingsNavigation =
   | { kind: "models-tab"; tab: ModelsPageTab }
   | { kind: "device"; deviceId: string }
   | { kind: "device-page"; deviceId: string; pageId: SettingsPageId; anchor?: string }
+  | { kind: "acp-close" }
   | { kind: "mcp-list" }
   | { kind: "mcp-reload" }
   | { kind: "mcp-form-close" }
@@ -1209,12 +1219,13 @@ function applyDeviceScope(deviceId: string): void {
 }
 
 function transitionFields(pending: PendingSettingsNavigation): FieldSpec[] {
-  return pending.kind.startsWith("mcp-") ? [] : dirtyFields();
+  return (pending.kind.startsWith("mcp-") || pending.kind === "acp-close") ? [] : dirtyFields();
 }
 
 function requestSettingsTransition(next: PendingSettingsNavigation): boolean {
-  if (poolBusy() || mcpBusy() === "mcp-json" || mcpBusy() === "mcp-save" || mcpBusy() === "mcp-import" || mcpImportReading()) return false;
-  if (poolDraftDirty() || mcpJsonDirty() || mcpDraftDirty() || mcpImportDirty() || transitionFields(next).length > 0) {
+  if (acpJsonSaving() || poolBusy() || mcpBusy() === "mcp-json" || mcpBusy() === "mcp-save" || mcpBusy() === "mcp-import" || mcpImportReading()) return false;
+  const otherDrafts = next.kind !== "acp-close" && (poolDraftDirty() || mcpJsonDirty() || mcpDraftDirty() || mcpImportDirty());
+  if (acpJsonDirty() || otherDrafts || transitionFields(next).length > 0) {
     pendingNavigation.set(next);
     return false;
   }
@@ -1224,6 +1235,8 @@ function requestSettingsTransition(next: PendingSettingsNavigation): boolean {
 
 function applyPendingNavigation(pending: PendingSettingsNavigation): void {
   pendingNavigation.set(null);
+  if (acpJsonOpen()) closeAcpJson();
+  if (pending.kind === "acp-close") return;
   if (mcpJsonOpen()) closeMcpJson();
   if (mcpDraft()) closeMcpDraft();
   if (mcpImportOpen()) closeMcpImport();
@@ -4061,18 +4074,20 @@ function McpSection() {
   );
 }
 
+function AcpEditor() {
+  bindShortcutById("file.save", () => {
+    void saveAcpJson();
+    return true;
+  });
+  return <Editor language="JSON" highlighting lineNumbers tabSize={2}
+    value={acpJsonText()} onChange={event => editAcpJson(event.value)}
+    readOnly={acpJsonSaving()} styles={createEditorStyles()}
+    accessibilityLabel="acp-json" style={{ height: 300, minWidth: 0 }} />;
+}
+
 function AcpSection() {
-  useDeviceScopedLoad(
-    "acp",
-    () => {
-      ensureAcp();
-      void probeAcpClients();
-    },
-    () => {
-      void loadAcpClients();
-      void probeAcpClients(true);
-    },
-  );
+  enterAcpSettings();
+  cleanup(closeAcpJson);
   return (
     <If when={acpSupported() !== false}>
       <SettingsSection
@@ -4111,7 +4126,10 @@ function AcpSection() {
             )}
           </If>
 
-          <If when={acpClients().length === 0}>
+          <If when={acpListError()}>
+            {message => <FloatingNotice tone="danger" message={localizeHostError(message())} />}
+          </If>
+          <If when={acpSupported() === true && !acpListError() && acpClients().length === 0}>
             <SettingsEmptyState icon="bot" message={tr("settings.acp.empty")} />
           </If>
           <Each of={acpClients()} key={client => client.id}>
@@ -4169,10 +4187,11 @@ function AcpSection() {
                   </Text>
                   <SelectDropdown
                     size="sm"
-                    value={client().permissionMode === "allow_once" ? "allow_once" : "ask"}
+                    value={client().permissionMode || "ask"}
                     options={ACP_PERMISSION_MODES.map(mode => ({
                       value: mode,
-                      label: mode === "allow_once" ? tr("settings.acp.permissionAllowOnce") : tr("settings.acp.permissionAsk"),
+                      label: mode === "allow_once" ? tr("settings.acp.permissionAllowOnce")
+                        : mode === "reject_once" ? tr("settings.acp.permissionRejectOnce") : tr("settings.acp.permissionAsk"),
                       accessibilityLabel: `acp-permission-${client().id}-${mode}`,
                     }))}
                     accessibilityLabel={`acp-permission-${client().id}`}
@@ -4190,7 +4209,7 @@ function AcpSection() {
                       onPress={() => void stopAcpClient(client().id)}
                     />
                   </If>
-                  <If when={acpProbes()[client().id] && !acpProbes()[client().id].runnable}>
+                  <If when={acpProbes()[client().id]?.cliInstallable && !acpProbes()[client().id]?.tool?.installed}>
                     <Button
                       label={
                         acpBusy() === client().id
@@ -4203,10 +4222,28 @@ function AcpSection() {
                       onPress={() => void installAcpClient(client().id)}
                     />
                   </If>
+                  <If when={acpProbes()[client().id]?.adapter?.installed === false}>
+                    <Button label={tr("settings.acp.downloadAdapter")} size="sm" variant="secondary"
+                      disabled={!!acpBusy()} onPress={() => void downloadAcpAdapter(client().id)} />
+                  </If>
                 </View>
               </View>
             )}
           </Each>
+          <If when={acpSupported() === true && !acpListError() && availableAcpPresets().length > 0}>
+            <View style={{ paddingHorizontal: SETTINGS_ROW_INSET, paddingVertical: space.md, gap: space.sm }}>
+              <Text style={textStyle("caption")}>{tr("settings.acp.availablePresets")}</Text>
+              <Each of={availableAcpPresets()} key={preset => preset.id}>
+                {preset => (
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+                    <Text style={{ ...textStyle("body"), flex: 1 }}>{preset().presetName}</Text>
+                    <Button label={tr("common.add")} size="sm" variant="secondary" disabled={!!acpBusy()}
+                      accessibilityLabel={"acp-add-" + preset().id} onPress={() => void addAcpPreset(preset().id)} />
+                  </View>
+                )}
+              </Each>
+            </View>
+          </If>
         </View>
 
         <ModalDialog
@@ -4215,21 +4252,23 @@ function AcpSection() {
           subtitle={tr("settings.acp.jsonSubtitle")}
           size="lg"
           accessibilityLabel="acp-json-modal"
-          onClose={() => closeAcpJson()}
+          keepOpenOnBackdrop={acpJsonDirty() || acpJsonSaving()}
+          onClose={() => { if (!acpJsonSaving()) requestSettingsTransition({ kind: "acp-close" }); }}
           footer={
             <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm, flex: 1 }}>
               <Text style={[textStyle("caption"), { flex: 1, minWidth: 0 }]}>
                 {acpJsonDirty()
                   ? tr("settings.acp.unsavedChanges")
-                  : acpJsonText()
+                  : acpJsonReady()
                     ? tr("settings.acp.loaded")
-                    : tr("common.loading")}
+                    : acpJsonNotice() ? "" : tr("common.loading")}
               </Text>
               <Button
                 label={tr("common.discard")}
                 variant="secondary"
                 size="md"
                 accessibilityLabel="acp-json-discard"
+                disabled={acpJsonSaving()}
                 onPress={() => closeAcpJson()}
               />
               <Button
@@ -4237,6 +4276,8 @@ function AcpSection() {
                 variant="primary"
                 size="md"
                 accessibilityLabel="acp-json-save"
+                disabled={!canSaveAcpJson()}
+                loading={acpJsonSaving()}
                 onPress={() => void saveAcpJson()}
               />
             </View>
@@ -4246,14 +4287,7 @@ function AcpSection() {
             <If when={acpJsonNotice()}>
               {notice => <FloatingNotice tone="danger" message={localizeHostError(notice())} />}
             </If>
-            <InputBox
-              multiline
-              monospace
-              minHeight={220}
-              value={acpJsonText()}
-              accessibilityLabel="acp-json"
-              onChange={val => editAcpJson(val)}
-            />
+            <If when={acpJsonReady()}><AcpEditor /></If>
           </View>
         </ModalDialog>
       </SettingsSection>
@@ -9220,7 +9254,7 @@ function UnsavedChangesDialog() {
     const target = pendingNavigation();
     return target ? transitionFields(target) : [];
   };
-  const canSave = () => !saving() && (!mcpJsonDirty() || canSaveMcpJson()) && (!mcpDraftDirty() || canSaveMcpDraft())
+  const canSave = () => !saving() && (!acpJsonDirty() || canSaveAcpJson()) && (!mcpJsonDirty() || canSaveMcpJson()) && (!mcpDraftDirty() || canSaveMcpDraft())
     && (!mcpImportDirty() || canImportMcpServers()) && (!poolDraftDirty() || canSavePoolDraft());
   const keepEditing = () => { if (!saving()) pendingNavigation.set(null); };
   const saveAll = async (): Promise<void> => {
@@ -9232,6 +9266,7 @@ function UnsavedChangesDialog() {
       for (const spec of fields()) {
         if (!(await commitDraft(spec))) ok = false;
       }
+      if (ok && acpJsonDirty()) ok = await saveAcpJson();
       if (ok && mcpJsonDirty()) ok = await commitMcpJson();
       if (ok && mcpDraftDirty()) ok = await commitMcpDraft();
       if (ok && mcpImportDirty()) ok = await commitMcpImport();
@@ -9297,6 +9332,9 @@ function UnsavedChangesDialog() {
             </Text>
           )}
         </Each>
+        <If when={acpJsonDirty()}>
+          <Text style={textStyle("caption")}>{tr("settings.acp.jsonTitle")}</Text>
+        </If>
         <If when={mcpJsonDirty()}>
           <Text style={textStyle("caption")}>{tr("settings.mcp.jsonEditorTitle")}</Text>
         </If>
@@ -9695,7 +9733,7 @@ function SettingsNavigationPanel(props: { compact?: boolean }) {
       const section = sectionOfField(field);
       return section ? [resolveSettingsPage(section.page)] : [];
     }));
-    if (mcpJsonDirty() || mcpDraftDirty() || mcpImportDirty()) pages.add("mcp");
+    if (acpJsonDirty() || mcpJsonDirty() || mcpDraftDirty() || mcpImportDirty()) pages.add("mcp");
     return pages;
   });
   const searchMode = () => settingsSearchQuery().trim().length > 0;

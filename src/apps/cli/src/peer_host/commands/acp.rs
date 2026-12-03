@@ -289,6 +289,17 @@ pub(crate) async fn probe_acp_client_requirements(args: &Value) -> Result<Value,
     serde_json::to_value(probes).map_err(|e| format!("Failed to serialize ACP probes: {e}"))
 }
 
+pub(crate) async fn add_acp_client_preset(args: &Value) -> Result<Value, String> {
+    let service = acp_service().await?;
+    let request: AcpClientIdRequest = serde_json::from_value(request_value(args).clone())
+        .map_err(|e| format!("Invalid ACP client request: {e}"))?;
+    service
+        .add_client_preset(&request.client_id)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(Value::Null)
+}
+
 pub(crate) async fn predownload_acp_client_adapter(args: &Value) -> Result<Value, String> {
     let service = acp_service().await?;
     let request: AcpClientIdRequest = serde_json::from_value(request_value(args).clone())

@@ -979,6 +979,21 @@ pub async fn set_acp_session_config_option(
 }
 
 // @backend-command
+pub async fn add_acp_client_preset(
+    state: State<'_, AppState>,
+    request: AcpClientIdRequest,
+) -> Result<(), String> {
+    let service = state
+        .acp_client_service
+        .as_ref()
+        .ok_or_else(|| "ACP client service not initialized".to_string())?;
+    service
+        .add_client_preset(&request.client_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+// @backend-command
 pub async fn stop_acp_client(
     state: State<'_, AppState>,
     request: AcpClientIdRequest,

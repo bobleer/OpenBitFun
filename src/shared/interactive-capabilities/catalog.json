@@ -543,6 +543,7 @@
       "canonicalize_agent_profile_configs"
     ],
     "typedSettingsMutations": [
+      "add_acp_client_preset",
       "ai_model_delete",
       "ai_model_upsert",
       "delete_permission_rule",
