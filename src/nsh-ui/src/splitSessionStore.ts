@@ -50,6 +50,8 @@ import {
   activeSessionKey,
   activeWorkspaceId,
   activeWorkspaceKey,
+  auxOwnerPane,
+  auxPaneOpen,
   agentTypeOf,
   chosenAgentType,
   createClientTurnId,
@@ -495,6 +497,7 @@ export function closeSplitPane(paneToClose: 0 | 1 = 1): void {
         promoteSecondaryExternalHistory();
         splitPaneOpen.set(false);
         focusedPane.set(0);
+        auxOwnerPane.set(0);
         secondarySessionId.set(null);
         secondarySessionDevice.set("");
         secondaryWorkspaceId.set(null);
@@ -508,6 +511,7 @@ export function closeSplitPane(paneToClose: 0 | 1 = 1): void {
     notifySecondarySessionSwitch("close", secId, secKey);
     splitPaneOpen.set(false);
     focusedPane.set(0);
+    auxOwnerPane.set(0);
     secondarySessionId.set(null);
     secondarySessionDevice.set("");
     secondaryWorkspaceId.set(null);
@@ -561,6 +565,9 @@ export function swapSplitPanes(): void {
   const { previousPrimary } = replacePrimaryPaneFromTransfer(incomingForPrimary, transfer, {
     applySecondary: prev => {
       swapExternalHistory();
+      if (untracked(auxPaneOpen)) {
+        auxOwnerPane.update(owner => (owner === 1 ? 0 : 1));
+      }
       secondarySessionDevice.set(prev.deviceId);
       secondaryWorkspaceId.set(prev.workspaceId);
       secondarySessionId.set(prev.sessionId);

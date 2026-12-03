@@ -104,6 +104,7 @@ import {
   AUX_MAX_WIDTH,
   AUX_MIN_HEIGHT,
   AUX_MIN_WIDTH,
+  auxOwnerPane,
   auxPaneDisplayMode,
   auxPaneHeight,
   auxPaneMaximized,
@@ -146,6 +147,7 @@ import {
   sessionHasMore,
   sessionTotal,
   splitPaneOpen,
+  setAuxOwnerPane,
   setAuxPaneHeight,
   setAuxPaneMaximized,
   setAuxPaneOverlayWidth,
@@ -315,7 +317,13 @@ import {
 } from "./src/superagentStore";
 import { startAttentionStore } from "./src/attentionStore";
 import { fleetUnavailable } from "./src/fleetStore";
-import { PhoneTabBar, type PhoneTab } from "./src/ui/fleet";
+import {
+  auxPaneScopeInfo,
+  auxShowScopeSwitcher,
+  splitPanesHaveDifferentWorkspaces,
+  type AuxPaneScopeInfo,
+} from "./src/auxScope";
+import { PhoneTabBar, deviceGlyphIcon, type PhoneTab } from "./src/ui/fleet";
 import { WhiteboardRenderer } from "./src/ui/WhiteboardRenderer";
 import { BrowserPageLayer, BrowserScene } from "./src/scenes/BrowserScene";
 import type { SettingsPageId } from "./src/settingsStore";
@@ -1823,8 +1831,12 @@ function resolveAuxDockTarget(dx: number, dy: number, pos: PanPoint | null): Aux
 
 function AuxPane(props: { captionInset?: () => number } = {}) {
   const headerWidth = signal(0);
-  // Only the labels grow with the font preference. The tabs' spacing, drag handle and actions stay fixed.
-  const useTabPicker = () => headerWidth() - (props.captionInset?.() ?? 0) < 240 + 320 * uiFontScale();
+  const scopeMenuOpen = signal(false);
+  const scopeAnchor = signal<ViewRef | null>(null);
+  const showScope = () => !compactShell() && auxShowScopeSwitcher();
+  // Only the labels grow with the font preference. Reserve space when the split scope chip is shown.
+  const useTabPicker = () =>
+    headerWidth() - (props.captionInset?.() ?? 0) - (showScope() ? 160 : 0) < 240 + 320 * uiFontScale();
   const draggingHeader = signal(false);
   let lastDragPos: PanPoint | null = null;
   cleanup(() => {
@@ -1834,6 +1846,121 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
     }
     lastDragPos = null;
   });
+
+  const auxScopeChip = () => {
+    const info0 = () => auxPaneScopeInfo(0);
+    const info1 = () => auxPaneScopeInfo(1);
+    const activeInfo = () => (auxOwnerPane() === 1 ? info1() : info0());
+    const diffWorkspaces = () => splitPanesHaveDifferentWorkspaces();
+    const diffDevices = () => {
+      const a = info0();
+      const b = info1();
+      return Boolean(a.deviceId && b.deviceId && a.deviceId !== b.deviceId);
+    };
+    const labelFor = (info: AuxPaneScopeInfo) => {
+      if (diffWorkspaces()) {
+        const ws = info.workspaceName || info.sessionTitle;
+        if (diffDevices() && info.deviceName) return `${info.deviceName} · ${ws}`;
+        return ws;
+      }
+      return info.sessionTitle || info.workspaceName;
+    };
+    const hintFor = (info: AuxPaneScopeInfo) => {
+      if (diffWorkspaces()) {
+        return info.sessionTitle && info.sessionTitle !== info.workspaceName ? info.sessionTitle : undefined;
+      }
+      return info.workspaceName || undefined;
+    };
+    const menuItems = (): DropdownMenuItem[] => [
+      {
+        id: "aux-scope-pane-0",
+        accessibilityLabel: "aux-scope-pane-0",
+        label: labelFor(info0()),
+        hint: hintFor(info0()),
+        icon: diffDevices() ? deviceGlyphIcon(info0().deviceKind) : undefined,
+        active: auxOwnerPane() === 0,
+        onSelect: () => {
+          scopeMenuOpen.set(false);
+          setAuxOwnerPane(0);
+        },
+      },
+      {
+        id: "aux-scope-pane-1",
+        accessibilityLabel: "aux-scope-pane-1",
+        label: labelFor(info1()),
+        hint: hintFor(info1()),
+        icon: diffDevices() ? deviceGlyphIcon(info1().deviceKind) : undefined,
+        active: auxOwnerPane() === 1,
+        onSelect: () => {
+          scopeMenuOpen.set(false);
+          setAuxOwnerPane(1);
+        },
+      },
+    ];
+    return (
+      <If when={showScope()}>
+        <View
+          ref={el => scopeAnchor.set(el)}
+          style={{ flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 1, minWidth: 0 }}
+        >
+          <View
+            focusable={false}
+            style={{ width: 1, height: 12, backgroundColor: palette().borderSubtle, flexShrink: 0 }}
+          />
+          <View
+            testID="aux-scope-switcher"
+            role="button"
+            accessibilityLabel="aux-scope-switcher"
+            accessibilityState={{ expanded: scopeMenuOpen() }}
+            onPress={() => scopeMenuOpen.update(open => !open)}
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: space.xs,
+              height: controlHeight.xs,
+              paddingHorizontal: space.xs,
+              borderRadius: radii.sm,
+              borderCurve: "continuous",
+              minWidth: 0,
+              maxWidth: 164,
+              flexShrink: 1,
+              cursor: "pointer",
+              userSelect: "none",
+              backgroundColor: scopeMenuOpen() ? palette().panelHover : "transparent",
+              ...pressTransition(MOTION_DURATION.fast),
+            }}
+            hoverStyle={{ backgroundColor: palette().panelHover }}
+            activeStyle={tactileActiveStyle(0.97)}
+            focusVisibleStyle={focusRingStyle()}
+          >
+            <If when={diffDevices()}>
+              <Icon name={deviceGlyphIcon(activeInfo().deviceKind)} size={11} color={palette().textMuted} />
+            </If>
+            <Text
+              style={{
+                ...textStyle("caption", { color: palette().textSecondary }),
+                fontWeight: "500",
+                minWidth: 0,
+                flexShrink: 1,
+                numberOfLines: 1,
+                textOverflow: "ellipsis",
+              }}
+            >
+              {labelFor(activeInfo())}
+            </Text>
+            <Icon name="chevron-down" size={11} color={palette().textMuted} />
+          </View>
+          <DropdownMenu
+            open={scopeMenuOpen()}
+            anchor={scopeAnchor()}
+            align="start"
+            items={menuItems()}
+            onClose={() => scopeMenuOpen.set(false)}
+          />
+        </View>
+      </If>
+    );
+  };
   const expand = () => {
     if (auxPaneTab() === "space" && openSpace()) {
       expandAuxSpaceToPage();
@@ -2035,6 +2162,7 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
             {auxTabItems()}
           </Scroll>
         </If>
+        {auxScopeChip()}
         {/* Draggable header bar: pull downwards to dock at bottom, or left/right to move sides. */}
         <If when={!compactShell()}>
           <View

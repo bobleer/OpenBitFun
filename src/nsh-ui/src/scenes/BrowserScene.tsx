@@ -86,6 +86,7 @@ import {
   remoteFileBrowserOpen,
   sshConnectionModalOpen,
 } from "../sshRemoteStore";
+import { toolSessionDevice, toolSessionId } from "../auxScope";
 import {
   activeSessionDevice,
   activeSessionId,
@@ -885,9 +886,10 @@ function LiveView(props: { source: () => LiveViewSource; compact: boolean }) {
 /** The device whose pages a live view shows, and the conversation that owns them. */
 function liveSource(compact: boolean): LiveViewSource {
   const ctx = deviceContext();
-  const sessionDevice = activeSessionDevice();
+  const sessionDevice = compact ? toolSessionDevice() : activeSessionDevice();
+  const sessionId = compact ? toolSessionId() : activeSessionId();
   const deviceId = (compact ? sessionDevice : ctx) || sessionDevice || activeWorkspaceKey()?.deviceId || ctx || null;
-  const conversationId = compact || !fleetActive() || !deviceId || deviceId === sessionDevice ? activeSessionId() : null;
+  const conversationId = compact || !fleetActive() || !deviceId || deviceId === sessionDevice ? sessionId : null;
   return { deviceId, conversationId };
 }
 
@@ -905,8 +907,8 @@ export function BrowserScene(props: { compact?: boolean }) {
   const targetElsewhere = () => {
     const entry = entryDeviceId();
     if (compact()) {
-      if (!activeSessionId()) return false;
-      const device = activeSessionDevice();
+      if (!toolSessionId()) return false;
+      const device = toolSessionDevice();
       return Boolean(device) && Boolean(entry) && device !== entry;
     }
     const ctx = deviceContext();
@@ -920,7 +922,7 @@ export function BrowserScene(props: { compact?: boolean }) {
     if (availability === "available") return targetElsewhere() ? "live" : "native";
     if (availability === "noWebView") return "unavailable";
     // A phone or a browser: the page of the device in context, live.
-    return source().deviceId || activeSessionId() ? "live" : "unavailable";
+    return source().deviceId || (compact() ? toolSessionId() : activeSessionId()) ? "live" : "unavailable";
   });
 
   return (

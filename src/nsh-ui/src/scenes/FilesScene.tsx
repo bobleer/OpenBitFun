@@ -136,14 +136,16 @@ import {
 import { editorFileEncodings, type EditorFileEncoding } from "../editorFileEncoding";
 import { fleetDeviceById } from "../fleetStore";
 import {
+  toolDeviceId as deviceContext,
+  toolWorkspace as activeWorkspace,
+  toolWorkspaceId as activeWorkspaceId,
+  toolWorkspaceRoot as activeWorkspaceRoot,
+} from "../auxScope";
+import {
   activeSession,
   activeSessionDevice,
-  activeWorkspace,
-  activeWorkspaceId,
-  activeWorkspaceRoot,
   auxSelectedFilePath,
   composerText,
-  deviceContext,
   focusedPane,
   navigateScene,
   secondarySessionDevice,
@@ -462,7 +464,7 @@ function closeHtmlGateway(): void {
 async function openHtmlGateway(path: string): Promise<void> {
   const workspaceId = activeWorkspaceId();
   const device = deviceContext();
-  const peer = isRemotePeerContext();
+  const peer = isRemotePeerContext(device);
   const key = `${device}|${workspaceId}|${path}`;
   if (untracked(htmlGateway)?.key === key) return;
   closeHtmlGateway();
@@ -667,7 +669,7 @@ function isRemoteWorkspace(): boolean {
 }
 
 function revealInExplorerDisabled(): boolean {
-  return isRemoteWorkspace() || isRemotePeerContext() || !isDesktopLocalShell();
+  return isRemoteWorkspace() || isRemotePeerContext(deviceContext()) || !isDesktopLocalShell();
 }
 
 function revealInExplorerDisabledLabel(): string {
@@ -4060,6 +4062,8 @@ export function FilesScene(props: { compact?: boolean } = {}) {
     if (treeLocateRequest()) untracked(() => filesStackDetail.set(false));
   });
   effect(() => {
+    deviceContext();
+    activeWorkspaceId();
     const root = activeWorkspaceRoot();
     if (!root || dirChildren()[root]) return;
     void loadRoot();
@@ -4073,6 +4077,7 @@ export function FilesScene(props: { compact?: boolean } = {}) {
   // Live updates: the host watcher for this root, and the Git decorations the
   // host pushes while this scene is on screen.
   effect(() => {
+    deviceContext();
     if (!activeWorkspace()) return;
     untracked(() => ensureWorkspaceWatch());
   });

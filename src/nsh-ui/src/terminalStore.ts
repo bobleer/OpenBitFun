@@ -17,10 +17,16 @@ import {
 import { fleetActive, invokeCommand, listenEvent, setFleetOwnerLookup } from "./bridge";
 import { fleetDeviceById } from "./fleetStore";
 import { Storage } from "nsh";
-import { currentDeviceScopeKey, isDeviceOnThisMachine } from "./shared/deviceScope";
+import { isDeviceOnThisMachine } from "./shared/deviceScope";
 import { isRemoteWorkspace } from "./shared/workspaceUtils";
 import { errorMessageOf } from "./shared/errorUtils";
-import { activeWorkspace, activeWorkspaceId, deviceContext } from "./state";
+import {
+  toolDeviceId as deviceContext,
+  toolDeviceScopeKey as currentDeviceScopeKey,
+  toolFleetRoute,
+  toolWorkspace as activeWorkspace,
+  toolWorkspaceId as activeWorkspaceId,
+} from "./auxScope";
 
 /**
  * The host emits `terminal_event` with `{ type, payload }`: `Data` carries the
@@ -519,7 +525,7 @@ export async function openProfile(
   if (!opened) return;
   const command = profile.startupCommand.trim();
   if (!command) return;
-  await invokeCommand<unknown>("terminal_send_command", { sessionId: opened, command });
+  await invokeCommand<unknown>("terminal_send_command", { sessionId: opened, command }, toolFleetRoute());
 }
 
 /** Opens one more shell for the workspace and puts it on screen. */
@@ -643,7 +649,7 @@ async function readShells(deviceKey: string, device: string, storageKey: string)
 }
 
 function shellStorageKey(deviceKey: string): string {
-  return isDeviceOnThisMachine() ? SHELL_STORAGE_KEY : `${SHELL_STORAGE_KEY}:${deviceKey}`;
+  return isDeviceOnThisMachine(deviceContext()) ? SHELL_STORAGE_KEY : `${SHELL_STORAGE_KEY}:${deviceKey}`;
 }
 
 async function readStoredShellId(key: string): Promise<string | null> {
@@ -722,7 +728,7 @@ export async function reattachTerminals(workspaceId: string | null): Promise<voi
   subscribeOutput();
   let sessions: Array<Record<string, unknown>>;
   try {
-    const raw = await invokeCommand<Array<Record<string, unknown>>>("terminal_list");
+    const raw = await invokeCommand<Array<Record<string, unknown>>>("terminal_list", undefined, toolFleetRoute(device));
     sessions = Array.isArray(raw) ? raw : [];
   } catch {
     // An older host without the list keeps the shells this surface opens.
@@ -840,7 +846,7 @@ export async function closeTerminalTab(id: string): Promise<void> {
   closingTerminals.add(key);
   terminalMessage.set("");
   try {
-    await closeTerminal(id);
+    await closeTerminal(id, toolFleetRoute(tabDevice));
   } catch (error) {
     if (deviceContext() === tabDevice) terminalMessage.set(errorMessageOf(error));
     return;
@@ -993,7 +999,7 @@ function assertTerminalSize(id: string | null, force: boolean): void {
   const now = Date.now();
   if (!force && sent && sent.cols === lastSize.cols && sent.rows === lastSize.rows) return;
   sentSizes.set(key, { ...lastSize, at: now });
-  void resizeTerminal(id, lastSize.cols, lastSize.rows).catch(() => {
+  void resizeTerminal(id, lastSize.cols, lastSize.rows, toolFleetRoute(tab.deviceId ?? "")).catch(() => {
     // Let the next resize, focus or input try again.
     if (sentSizes.get(key)?.at === now) sentSizes.delete(key);
   });

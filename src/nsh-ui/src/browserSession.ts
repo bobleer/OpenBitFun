@@ -20,12 +20,16 @@ import {
   activeScene,
   activeSessionDevice,
   activeSessionId,
-  activeWorkspaceKey,
   composerText,
   navigateScene,
   openInAuxPane,
+  secondarySessionDevice,
+  secondarySessionId,
+  splitPaneOpen,
   workspaces,
 } from "./state";
+import { secondaryComposerText } from "./splitSessionStore";
+import { auxUsingSecondary, toolDeviceId, toolFleetRoute, toolWorkspaceId } from "./auxScope";
 import { compactLayout } from "./theme";
 
 function errorText(error: unknown): string {
@@ -33,16 +37,28 @@ function errorText(error: unknown): string {
   return typeof error === "string" ? error : JSON.stringify(error);
 }
 
+/** Which pane owns an agent page opened by `sessionId`, or `null` when not shown here. */
+function agentPageOwnerPane(sessionId: string | null): 0 | 1 | null {
+  if (!sessionId || compactLayout() || activeScene() !== "sessions") return null;
+  if (activeSessionId() === sessionId) {
+    const device = activeSessionDevice();
+    return !device || device === entryDeviceId() ? 0 : null;
+  }
+  if (splitPaneOpen() && secondarySessionId() === sessionId) {
+    const device = secondarySessionDevice();
+    return !device || device === entryDeviceId() ? 1 : null;
+  }
+  return null;
+}
+
 /** Whether a page the agent of `sessionId` opened belongs in the inspector now. */
 export function sessionShowsAgentPage(sessionId: string | null): boolean {
-  if (!sessionId || compactLayout() || activeScene() !== "sessions") return false;
-  if (activeSessionId() !== sessionId) return false;
-  const device = activeSessionDevice();
-  return !device || device === entryDeviceId();
+  return agentPageOwnerPane(sessionId) !== null;
 }
 
 function insertIntoComposer(text: string): void {
-  composerText.update(current => `${current}${current && !/\s$/.test(current) ? " " : ""}${text} `);
+  const target = auxUsingSecondary() ? secondaryComposerText : composerText;
+  target.update(current => `${current}${current && !/\s$/.test(current) ? " " : ""}${text} `);
 }
 
 /** Whether a workspace file lives on this desktop (not a remote host or another device). */
@@ -61,15 +77,15 @@ export async function openHtmlPreview(options: {
   deviceId?: string | null;
   inInspector?: boolean;
 }): Promise<void> {
-  const workspaceId = options.workspaceId ?? activeWorkspaceKey()?.workspaceId ?? null;
-  const deviceId = options.deviceId ?? activeWorkspaceKey()?.deviceId ?? null;
+  const workspaceId = options.workspaceId ?? toolWorkspaceId() ?? null;
+  const deviceId = options.deviceId ?? (toolDeviceId() || null);
   const name = options.path.replace(/\\/g, "/").split("/").pop() || options.path;
   htmlPreviewNotice.set(null);
   if (options.inInspector && !compactLayout()) openInAuxPane("browser");
   else navigateScene("browser");
   let html: string;
   try {
-    html = (await readFileContent(workspaceId ?? "", options.path)) ?? "";
+    html = (await readFileContent(workspaceId ?? "", options.path, undefined, toolFleetRoute(deviceId ?? undefined))) ?? "";
   } catch (error) {
     htmlPreview.set(null);
     htmlPreviewNotice.set(tr("browser.preview.readFailed", { error: localizeHostError(errorText(error)) }));
@@ -100,7 +116,8 @@ function workspaceIsRemote(workspaceId: string | null): boolean {
 
 installBrowserSessionHooks({
   agentPageOpened: sessionId => {
-    if (sessionShowsAgentPage(sessionId)) openInAuxPane("browser");
+    const pane = agentPageOwnerPane(sessionId);
+    if (pane !== null) openInAuxPane("browser", undefined, pane);
   },
   insertIntoComposer,
   previewLocalHtml: path => openHtmlPreview({ path, inInspector: activeScene() !== "browser" }),

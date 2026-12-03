@@ -509,27 +509,27 @@ export function setEntryConfig(path: string, value: unknown): Promise<unknown> {
   return withEntryConfig(route => setConfig(path, value, route));
 }
 
-export const getFileTree = (workspaceId: string, path: string, maxDepth: number) =>
-  invokeCommand<WorkspaceEntry[]>("get_file_tree", { workspaceId, path, max_depth: maxDepth });
+export const getFileTree = (workspaceId: string, path: string, maxDepth: number, route?: InvokeCommandOptions) =>
+  invokeCommand<WorkspaceEntry[]>("get_file_tree", { workspaceId, path, max_depth: maxDepth }, route);
 
 /** One directory's children, the call the file explorer makes while the tree grows. */
 export const getDirectoryChildren = (workspaceId: string, path: string, route?: InvokeCommandOptions) =>
   invokeCommand<WorkspaceEntry[]>("explorer_get_children", { workspaceId, path }, route);
 
-export const createWorkspaceFile = (workspaceId: string, path: string) =>
-  invokeCommand<unknown>("create_file", { workspaceId, path });
+export const createWorkspaceFile = (workspaceId: string, path: string, route?: InvokeCommandOptions) =>
+  invokeCommand<unknown>("create_file", { workspaceId, path }, route);
 
 export const createWorkspaceDirectory = (workspaceId: string, path: string, route?: InvokeCommandOptions) =>
   invokeCommand<unknown>("create_directory", { workspaceId, path }, route);
 
-export const deleteWorkspaceFile = (workspaceId: string, path: string) =>
-  invokeCommand<unknown>("delete_file", { workspaceId, path });
+export const deleteWorkspaceFile = (workspaceId: string, path: string, route?: InvokeCommandOptions) =>
+  invokeCommand<unknown>("delete_file", { workspaceId, path }, route);
 
-export const deleteWorkspaceDirectory = (workspaceId: string, path: string, recursive = true) =>
-  invokeCommand<unknown>("delete_directory", { workspaceId, path, recursive });
+export const deleteWorkspaceDirectory = (workspaceId: string, path: string, recursive = true, route?: InvokeCommandOptions) =>
+  invokeCommand<unknown>("delete_directory", { workspaceId, path, recursive }, route);
 
-export const renameWorkspaceFile = (workspaceId: string, oldPath: string, newPath: string) =>
-  invokeCommand<unknown>("rename_file", { workspaceId, oldPath, newPath });
+export const renameWorkspaceFile = (workspaceId: string, oldPath: string, newPath: string, route?: InvokeCommandOptions) =>
+  invokeCommand<unknown>("rename_file", { workspaceId, oldPath, newPath }, route);
 
 /** A native clipboard intent always enters through the captured controller. */
 export function pasteWorkspaceFiles(
@@ -622,15 +622,16 @@ export function sameGitStatus(a: GitStatus | null | undefined, b: GitStatus | nu
 }
 
 /** The repository state under the workspace root; a plain directory answers `null`. */
-export const getGitStatus = (workspaceId: string, repositoryPath: string) =>
-  invokeCommand<GitStatus | null>("git_get_status", { workspaceId, repositoryPath });
+export const getGitStatus = (workspaceId: string, repositoryPath: string, route?: InvokeCommandOptions) =>
+  invokeCommand<GitStatus | null>("git_get_status", { workspaceId, repositoryPath }, route);
 
 /** A unified diff for one file (or the whole tree when `files` is absent). */
 export const getGitDiff = (
   workspaceId: string,
   repositoryPath: string,
   params: { files?: string[]; staged?: boolean; reviewSafe?: boolean },
-) => invokeCommand<string>("git_get_diff", { workspaceId, repositoryPath, params });
+  route?: InvokeCommandOptions,
+) => invokeCommand<string>("git_get_diff", { workspaceId, repositoryPath, params }, route);
 
 /**
  * A shell the host discovered. `type` is the host's debug name for its shell enum
@@ -673,10 +674,11 @@ export const createTerminal = (request: {
 export const writeTerminal = (sessionId: string, data: string, options?: InvokeCommandOptions) =>
   invokeCommand<unknown>("terminal_write", { sessionId, data }, options);
 
-export const resizeTerminal = (sessionId: string, cols: number, rows: number) =>
-  invokeCommand<unknown>("terminal_resize", { sessionId, cols, rows });
+export const resizeTerminal = (sessionId: string, cols: number, rows: number, options?: InvokeCommandOptions) =>
+  invokeCommand<unknown>("terminal_resize", { sessionId, cols, rows }, options);
 
-export const closeTerminal = (sessionId: string) => invokeCommand<unknown>("terminal_close", { sessionId });
+export const closeTerminal = (sessionId: string, options?: InvokeCommandOptions) =>
+  invokeCommand<unknown>("terminal_close", { sessionId }, options);
 
 export interface TerminalHistory {
   data: string;

@@ -2,14 +2,22 @@
 
 import { computed, effect, lifecycle, signal } from "nsh";
 import { sameGitStatus, type GitFileStatus, type GitStatus, type WorkspaceRecord } from "./api";
-import { invokeCommand, invokeRawCommand } from "./bridge";
+import { invokeCommand as invokeBackendCommand, invokeRawCommand } from "./bridge";
 import { subscribeWorkspaceFileChanges } from "./fileStore";
 import { gitLiveMode, holdGitStatusLive, renewGitStatusLive, type GitStatusChange } from "./gitStatusLive";
 import { isCommandUnavailable } from "./hostCommands";
 import { tr } from "./i18n";
-import { currentDeviceScopeKey } from "./shared/deviceScope";
+import {
+  toolDeviceScopeKey as currentDeviceScopeKey,
+  toolFleetRoute,
+  toolWorkspace as activeWorkspace,
+} from "./auxScope";
 import { isRemoteWorkspace } from "./shared/workspaceUtils";
-import { activeWorkspace, startQuickPromptInSession } from "./state";
+import { startQuickPromptInSession } from "./state";
+
+function invokeCommand<T>(action: string, request?: Record<string, unknown>): Promise<T> {
+  return invokeBackendCommand<T>(action, request, toolFleetRoute());
+}
 
 export type GitRepoState = "idle" | "probing" | "trust_required" | "not_a_repository" | "trusted" | "error";
 export type GitTab = "working" | "branches" | "history" | "worktrees" | "pull-requests";
@@ -1146,7 +1154,7 @@ async function loadGitHistory(ws: WorkspaceRecord, ticket: number, append = fals
       workspaceId: ws.id,
       maxCount: Math.max(HISTORY_PAGE_SIZE, gitCommits().length),
       branchName: null,
-    });
+    }, toolFleetRoute());
     if (ticket !== probeTicket) return;
     const map: Record<string, GitGraphNodeInfo> = {};
     for (const rawNode of Array.isArray(graphRaw?.nodes) ? graphRaw.nodes : []) {

@@ -211,6 +211,7 @@ import {
 } from "../permissionStore";
 import type { PromptAnswer } from "../attentionStore";
 import { fleetDeviceById, fleetDevices, fleetSessionRow, fleetWorkspaceByKey } from "../fleetStore";
+import { pendingAuxOpenTargetInfo, splitPanesHaveDifferentWorkspaces } from "../auxScope";
 import type { FleetPrompt } from "../fleetTypes";
 import { activeConversationId } from "../superagentStore";
 import { AskUser } from "../ui/AskUser";
@@ -1681,9 +1682,18 @@ function HeaderActionDivider() {
   );
 }
 
-/** Right-edge canvas toggle for the right side pane. */
+/** Right-edge canvas toggle that opens AuxPane bound to the currently focused session pane. */
 function SessionToolsToggleButton() {
   const toolsLabel = () => tr(auxPaneOpen() ? "nav.closeAuxPane" : "nav.openAuxPane");
+  const toolsTooltip = () => {
+    if (auxPaneOpen()) return toolsLabel();
+    const target = pendingAuxOpenTargetInfo();
+    if (!target || !splitPanesHaveDifferentWorkspaces()) return toolsLabel();
+    const scope = target.deviceName && target.isRemoteDevice
+      ? `${target.deviceName} · ${target.workspaceName}`
+      : target.workspaceName || target.sessionTitle;
+    return scope ? `${toolsLabel()} · ${scope}` : toolsLabel();
+  };
   return (
     <IconButton
       icon={`panel-${auxPaneSide()}`}
@@ -1692,7 +1702,7 @@ function SessionToolsToggleButton() {
       expanded={auxPaneOpen()}
       testID="session-tools-toggle"
       accessibilityLabel={toolsLabel()}
-      tooltip={toolsLabel()}
+      tooltip={toolsTooltip()}
       onPress={() => toggleAuxPane()}
     />
   );
@@ -2747,9 +2757,9 @@ function UserBubble(props: {
                 tooltip={<TooltipBubble text={`${item().ref} · ${tr("sessions.fileChipOpenHint")}`} />}
                 onPress={() => {
                   if (item().kind === "file") {
-                    openInAuxPane("files", resolveUserTagPath(item().ref));
+                    openInAuxPane("files", resolveUserTagPath(item().ref), focusedPane());
                   } else {
-                    openInAuxPane("files");
+                    openInAuxPane("files", undefined, focusedPane());
                   }
                 }}
                 style={{
@@ -3373,7 +3383,7 @@ function handleMarkdownLink(event: { url: string }): void {
     return;
   }
   if (resolved.kind === "workspace") {
-    openInAuxPane("files", resolved.path);
+    openInAuxPane("files", resolved.path, focusedPane());
   }
 }
 
@@ -3421,7 +3431,7 @@ function InlineFigure(props: {
 }
 
 function openFigurePath(path: string) {
-  openInAuxPane("files", path);
+  openInAuxPane("files", path, focusedPane());
 }
 
 function captureFigureSession(pane: 0 | 1, sessionKey: string | null | undefined) {
@@ -6958,9 +6968,9 @@ function ComposerAttachmentStrip(props: {
                   accessibilityLabel={`${prefix}file-attachment-open-${entry().id}`}
                   onPress={() => {
                     if (!entry().isDirectory && entry().path) {
-                      openInAuxPane("files", entry().path);
+                      openInAuxPane("files", entry().path, focusedPane());
                     } else {
-                      openInAuxPane("files");
+                      openInAuxPane("files", undefined, focusedPane());
                     }
                   }}
                   style={{
