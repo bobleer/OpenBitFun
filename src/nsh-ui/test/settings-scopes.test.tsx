@@ -173,12 +173,13 @@ test("MCP ignores delayed catalog and config responses from the previous device"
   await app.waitUntil(() => delayed.length === 2);
   await app.press("settings-scope-chip");
   await app.press("settings-scope-device-dev-b");
-  await app.waitFor("mcp-edit-fs-server");
+  await app.waitFor("mcp-add");
   await app.host.send("openbitfun.obpFrames", delayed);
   expect(app.shows("Previous device server")).toBe(false);
   await app.press("mcp-stop-fs-server");
   await app.waitUntil(() => host.fleetCalls.some(call => call.target === "dev-b" && call.command === "stop_mcp_server"));
   await app.waitFor("mcp-start-fs-server");
+  await app.press("mcp-actions-fs-server");
   await app.press("mcp-edit-fs-server");
   await app.waitFor("mcp-draft-save");
   await app.clear("mcp-draft-name");
@@ -456,11 +457,12 @@ test("MCP reopens authorization for an expired credential on the owning device",
 
   const app = await open(HARNESS, { ...DESKTOP, host: { handlers: host.handlers } });
   await app.press("nav-settings-page-mcp");
-  await app.waitFor("mcp-restart-remote-docs");
+  await app.press("mcp-actions-remote-docs");
   await app.press("mcp-restart-remote-docs");
   await app.waitUntil(() => delayed.length === 1);
   await app.press("settings-scope-chip");
   await app.press("settings-scope-device-dev-b");
+  await app.press("mcp-actions-remote-docs");
   await app.waitUntil(() => app.enabled("mcp-restart-remote-docs"));
   await app.host.send("openbitfun.obpFrames", delayed);
   expect(app.shows("mcp-auth-modal")).toBe(false);
@@ -478,6 +480,7 @@ test("MCP reopens authorization for an expired credential on the owning device",
     ]);
 
   backend.setMcpOAuthSession({ serverId: "remote-docs", status: "awaitingCallback" });
+  await app.press("mcp-actions-remote-docs");
   await app.press("mcp-auth-remote-docs");
   await app.waitFor("OAuth status: waiting for the provider to redirect back");
   backend.setMcpOAuthSession({ serverId: "remote-docs", status: "authorized" });
@@ -591,7 +594,8 @@ test("a picked MCP file is read on the controller and imported only on the selec
   await app.press("settings-scope-chip");
   await app.press("settings-scope-device-dev-b");
   await app.waitUntil(() => host.fleetCalls.some(call => call.target === "dev-b" && call.command === "load_mcp_json_config"));
-  await app.waitFor("mcp-import");
+  await app.waitFor("mcp-add");
+  await app.press("mcp-page-actions");
   await app.press("mcp-import");
   app.onPick(() => [{ name: "controller-only.json", data: new TextEncoder().encode(JSON.stringify({
     mcpServers: { "fleet-fixture": { command: "fixture-only-command" } },

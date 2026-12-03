@@ -26,18 +26,18 @@ Connect external CLI coding agents into OpenBitFun over Agent Client Protocol (A
 
 ## 完整功能清单 / Everything included
 
-- **智能体可直接控制 / Direct Agent control** · 在“本机”页签启用原生 ACP CLI（opencode、dsh、omp）或 npx 桥接预设（Claude Code、Codex）
-  - Enable native ACP CLIs (opencode, dsh, omp) or npx-bridged presets (Claude Code, Codex) on the Local tab
-  - 说明：OpenCode、DeepSeek Harness（dsh）与 Oh My Pi（omp）直接通过自身原生 ACP 命令通信；Claude Code 与 Codex 则通过官方 `npx` ACP 适配器桥接接入，并支持为每个智能体选择工具调用“询问”或“自动通过”。
-  - Why & how: OpenCode, DeepSeek Harness (`dsh`), and Oh My Pi (`omp`) speak ACP natively, while Claude Code and Codex connect via official `npx` ACP adapters—with per-agent Ask or Auto-approve tool posture.
+- **智能体可直接控制 / Direct Agent control** · 启用 OpenCode、DeepSeek Harness、Antigravity CLI、Pi、Claude Code 或 Codex 预设
+  - Enable an OpenCode, DeepSeek Harness, Antigravity CLI, Pi, Claude Code, or Codex preset
+  - 说明：OpenCode 和 Antigravity CLI 原生支持 ACP，DeepSeek Harness 使用 OpenBitFun 随附的 ACP 配置。Pi 通过 `pi-acp` 接入，Claude Code 和 Codex 使用各自的 ACP 适配器。
+  - Why & how: OpenCode and Antigravity CLI speak ACP natively. DeepSeek Harness uses the bundled ACP profile. Pi connects through `pi-acp`, and Claude Code and Codex use their own ACP adapters.
 - **智能体可直接控制 / Direct Agent control** · 一键探测 CLI 可执行路径、版本号、适配器状态与连接就绪度
   - Probe CLI binary paths, versions, adapter cache status, and connection readiness
   - 说明：不确定为什么某个外部智能体置灰不可选？点一下探测即可逐项看清是缺 CLI、缺 Node/`npx` 适配器，还是尚未在对应终端完成账号登录。
   - Why & how: Run a probe whenever an external agent appears unavailable to pinpoint missing binaries, missing Node/`npx` adapters, or unauthenticated CLI accounts.
 - **智能体可直接控制 / Direct Agent control** · 一键安装受支持的外部智能体 CLI 或点击“预下载 ACP”缓存适配器
   - Install supported external-agent CLIs or click Predownload ACP to cache adapters
-  - 说明：对支持应用内安装的预设可直接触发 CLI 安装，并通过“预下载 ACP”为 Claude Code / Codex 预热适配器缓存；注意 `Oh My Pi (omp)` 需你在系统终端手动安装并加入 `PATH` 后再回来探测。
-  - Why & how: Install supported preset CLIs and click Predownload ACP to warm `npx` adapter caches right from Settings; note that `Oh My Pi (omp)` must be installed manually in your system `PATH` before probing.
+  - 说明：可从设置安装受支持的智能体 CLI，并提前下载 Pi、Claude Code 和 Codex 的 ACP 适配器。
+  - Why & how: Install supported agent CLIs and predownload the ACP adapters for Pi, Claude Code, and Codex from Settings.
 - **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 在“SSH”页签探测远程工作区服务器上的可用 ACP 智能体并查看不支持原因
   - Detect available ACP agents on SSH remote hosts on the SSH tab with explicit unsupported reasons
   - 说明：连接 SSH 远程工作区时直接检测远端机器环境，支持刷新探测与按需隐藏条目，绝不拿本机安装的 CLI 冒充远端能力。
@@ -63,8 +63,8 @@ Connect external CLI coding agents into OpenBitFun over Agent Client Protocol (A
 
 1. 按 ⌘,（Windows / Linux 按 Ctrl+,）打开设置，进入“工具与集成 → ACP”
    Press ⌘, (Ctrl+, on Windows/Linux) to open Settings, then go to Tools & Integrations → ACP
-2. 本机使用选“本机”页签：从预设中启用 OpenCode、dsh、omp、Claude Code 或 Codex，按提示安装 CLI 或点击“预下载 ACP”（`omp` 需自行在终端安装并加入 `PATH`）
-   On the Local tab, enable a preset (`opencode`, `dsh`, `omp`, `Claude Code`, or `Codex`) and install the CLI or click Predownload ACP (`omp` requires manual CLI installation in `PATH`)
+2. 从预设中添加 OpenCode、DeepSeek Harness、Antigravity CLI、Pi、Claude Code 或 Codex，按提示安装 CLI 或下载适配器
+   Add an OpenCode, DeepSeek Harness, Antigravity CLI, Pi, Claude Code, or Codex preset and install its CLI or download its adapter as prompted
 3. 点击探测确认可执行文件与登录状态就绪，并按习惯将该智能体的工具确认设为“询问”或“自动通过”
    Run Probe to confirm the binary and account login are ready, then pick Ask or Auto-approve for that agent’s tool calls
 4. 连接 SSH 远程项目时可切到“SSH”页签刷新远端可用智能体；自定义命令参数则切到“高级 JSON”页签保存
@@ -76,7 +76,7 @@ Connect external CLI coding agents into OpenBitFun over Agent Client Protocol (A
 
 | 操作 / Action | 中文说明 | English description |
 | --- | --- | --- |
-| 列出外部 ACP 智能体客户端 / List ACP external agent clients | 查看已配置的 Claude Code、Codex、Gemini CLI 等 ACP 客户端及其状态。 | List configured external ACP agent clients and their status. |
+| 列出外部 ACP 智能体客户端 / List ACP external agent clients | 查看已配置的 Claude Code、Codex、Antigravity CLI 等 ACP 客户端及其状态。 | List configured external ACP agent clients and their status. |
 | 探测 ACP 客户端依赖状态 / Probe ACP client requirements | 检测本机或指定远程连接上各 ACP CLI 与适配器的安装就绪状态。 | Probe installation readiness of ACP CLIs and adapters locally or on a remote connection. |
 | 安装 ACP 客户端或适配器 / Install ACP client CLI or adapter | 自动安装指定 ACP 客户端 CLI 或预下载其适配器。 | Install an ACP client CLI or predownload its adapter. |
 | 设置 ACP 客户端权限模式 / Set ACP client permission mode | 更新指定 ACP 客户端的默认权限模式。 | Set the default permission mode for one configured ACP client. |
@@ -98,8 +98,8 @@ Connect external CLI coding agents into OpenBitFun over Agent Client Protocol (A
 
 - `Claude Code` 与 `Codex` 并非其 CLI 本身直接监听 ACP，而是通过官方 `npx` ACP 客户端适配器桥接，因此机器上需要可用的 Node.js / `npx` 环境，首次使用前点一下“预下载 ACP”体验最流畅。
   - `Claude Code` and `Codex` connect via official `npx` ACP adapter packages rather than built-in native flags, so Node.js/`npx` is required—clicking Predownload ACP avoids first-session startup lag.
-- `Oh My Pi (omp)` 不提供应用内自动安装脚本，需你先在外部终端自行安装并确保 `omp` 在系统 `PATH` 可执行后再回来启用探测。
-  - `Oh My Pi (omp)` does not offer one-click in-app CLI installation; install `omp` in your system `PATH` manually first, then probe it on the Local tab.
+- 在实际运行 Pi 的设备上打开 `pi` 并通过 `/login` 配置模型凭据。
+  - On the device that runs Pi, open `pi` and use `/login` to configure model credentials.
 - 只是想把之前在 Codex 或 ZCode 里聊到一半的历史会话接过来用 OpenBitFun 继续聊，或者导入 Claude Code 的 Skills / MCP / Hooks？请去隔壁的“工具与集成 → 外部导入”。
   - Want to continue past Codex/ZCode conversation histories or import Claude Code Skills, MCP servers, and Hooks instead? Head to Tools & Integrations → External import.
 

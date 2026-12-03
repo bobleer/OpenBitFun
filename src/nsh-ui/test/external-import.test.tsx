@@ -1109,7 +1109,7 @@ test("external MCP undo compares the reviewed config fingerprint and removes onl
 
   await app.waitFor("external-mcp-manage-mcp-2");
   await app.press("external-mcp-manage-mcp-2");
-  await app.waitFor("mcp-import");
+  await app.waitFor("mcp-add");
 });
 
 test("application session discovery writes only its preference and requires a supported importer", async () => {

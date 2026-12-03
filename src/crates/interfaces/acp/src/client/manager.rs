@@ -43,7 +43,7 @@ use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 
 use super::builtin_clients::{
     builtin_acp_client_preset, builtin_client_ids, default_config_for_builtin_client,
-    migrate_legacy_builtin_client_configs,
+    default_config_for_remote_client, migrate_legacy_builtin_client_configs,
 };
 use super::config::{
     AcpClientConfig, AcpClientConfigFile, AcpClientInfo, AcpClientPermissionMode,
@@ -2867,7 +2867,7 @@ fn resolve_config_for_client(
         .acp_clients
         .get(client_id)
         .cloned()
-        .or_else(|| remote_connection_id.and_then(|_| default_config_for_builtin_client(client_id)))
+        .or_else(|| remote_connection_id.and_then(|_| default_config_for_remote_client(client_id)))
 }
 
 fn ensure_remote_client_supported(
@@ -4037,6 +4037,47 @@ mod tests {
         );
         assert_eq!(resolved.env.get("BASE").map(String::as_str), Some("1"));
         assert!(resolved.enabled);
+    }
+
+    #[test]
+    fn preserves_legacy_omp_config_and_remote_session_command() {
+        let legacy = json!({
+            "acpClients": {
+                "omp": { "command": "omp", "args": ["acp", "--custom"], "enabled": false }
+            }
+        });
+        let config = parse_config_value(legacy).expect("legacy Oh My Pi config");
+        let stored = serde_json::to_value(&config).expect("serialize ACP config");
+        let config = parse_config_value(stored).expect("reload ACP config");
+        for remote in [None, Some("remote-host")] {
+            let resolved = resolve_config_for_client(&config, "omp", remote).expect("saved config");
+            assert_eq!(resolved.command, "omp");
+            assert_eq!(resolved.args, vec!["acp", "--custom"]);
+            assert!(!resolved.enabled);
+        }
+
+        let empty = AcpClientConfigFile::default();
+        let legacy_gemini = resolve_config_for_client(&empty, "gemini", Some("remote-host"))
+            .expect("legacy remote Gemini session command");
+        assert_eq!(legacy_gemini.command, "gemini");
+        assert_eq!(legacy_gemini.args, vec!["--acp"]);
+        assert!(resolve_config_for_client(&empty, "gemini", None).is_none());
+
+        let remote = resolve_config_for_client(&empty, "omp", Some("remote-host"))
+            .expect("legacy remote session command");
+        assert_eq!(remote.command, "omp");
+        assert_eq!(remote.args, vec!["acp"]);
+        assert!(resolve_config_for_client(&empty, "omp", None).is_none());
+
+        let pi =
+            resolve_config_for_client(&empty, "pi", Some("remote-host")).expect("Pi remote preset");
+        assert_eq!(
+            pi.args,
+            default_config_for_builtin_client("pi").unwrap().args
+        );
+        let command =
+            render_remote_client_command(&pi, Some("/srv/project")).expect("remote command");
+        assert!(command.contains("npx --yes pi-acp@0.0.35"));
     }
 
     #[test]

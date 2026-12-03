@@ -2203,6 +2203,7 @@ test("a connected MCP server's resources are browsed and read through the host",
   await app.press("Settings");
   await app.press("nav-settings-page-mcp");
   await app.waitFor("mcp-row-status-fs-server");
+  await app.press("mcp-actions-fs-server");
   await app.press("mcp-resources-fs-server");
   await app.waitFor("Resources of fs-server");
   await app.waitFor("Team notes");
@@ -3746,6 +3747,7 @@ test("the MCP server form guards edits, masks stored values, and shares its draf
   const app = await open("./App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
   await app.press("Settings");
   await app.press("nav-settings-page-mcp");
+  await app.press("mcp-actions-fs-server");
   await app.press("mcp-edit-fs-server");
   expect(app.enabled("mcp-draft-save")).toBe(false);
   expect(app.value("mcp-draft-env-value-0") ?? "").toBe("");
@@ -3790,6 +3792,7 @@ test("the MCP server editor opens advanced entries as JSON and reloads after a f
   const app = await open("./App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
   await app.press("Settings");
   await app.press("nav-settings-page-mcp");
+  await app.press("mcp-actions-fs-server");
   await app.press("mcp-edit-fs-server");
   const raw = JSON.parse(app.value("mcp-draft-json")!);
   expect(raw.env).toEqual({ FIXTURE_SETTING: 1 });
@@ -3853,7 +3856,7 @@ test("the MCP JSON editor guards draft exits and blocks stale saves until the st
   await app.press("mcp-json-toggle");
   await app.waitUntil(() => (app.value("mcp-json") ?? "").includes("fs-server"));
   expect(app.enabled("mcp-json-save")).toBe(false);
-  expect(app.shows("mcp-row-status-fs-server")).toBe(false);
+  expect(app.shows("mcp-json-editor")).toBe(true);
 
   const stored = JSON.parse(app.value("mcp-json")!);
   await app.clear("mcp-json");
@@ -3948,19 +3951,32 @@ test("the MCP collection shows runtime details and disables actions while its st
   const app = await open("./App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
   await app.press("Settings");
   await app.press("nav-settings-page-mcp");
+  await app.waitFor("mcp-row-status-fs-server");
+  await app.waitFor("mcp-row-status-remote-docs");
+  expect(app.shows("/runtimes/node/bin/npx")).toBe(false);
+  expect(app.shows("Not configured")).toBe(false);
+  expect(app.layout("mcp-row-status-fs-server")?.x).toBe(app.layout("mcp-row-status-remote-docs")?.x);
+  expect(app.layout("mcp-actions-fs-server")?.x).toBe(app.layout("mcp-actions-remote-docs")?.x);
+  await app.press("id:mcp-details-remote-docs");
+  await app.waitFor("Not configured");
+  await app.press("modal-close");
+  await app.press("id:mcp-details-fs-server");
   await app.waitFor("Managed by OpenBitFun");
   await app.waitFor("/runtimes/node/bin/npx");
-  await app.waitFor("Not configured");
-  await app.waitUntil(() => app.enabled("mcp-edit-fs-server"));
+  await app.press("modal-close");
   expect(app.enabled("mcp-stop-fs-server")).toBe(true);
   failList = true;
+  await app.press("mcp-page-actions");
   await app.press("mcp-reload");
   await app.waitFor("Server status could not be refreshed. The last loaded details are shown.");
-  expect(app.shows("/runtimes/node/bin/npx")).toBe(true);
   expect(app.enabled("mcp-stop-fs-server")).toBe(false);
+  await app.press("id:mcp-details-fs-server");
+  await app.waitFor("/runtimes/node/bin/npx");
+  await app.press("modal-close");
   failList = false;
   await app.press("Retry");
   await app.waitUntil(() => app.enabled("mcp-stop-fs-server"));
+  await app.press("mcp-actions-fs-server");
   await app.press("mcp-edit-fs-server");
   await app.waitFor("mcp-draft-save");
   expect(backend.mcpSaves).toHaveLength(0);
@@ -3973,8 +3989,10 @@ test("starting an unauthorized remote MCP server opens the host's browser flow f
   await app.press("Settings");
   await app.press("nav-settings-page-mcp");
   await app.waitFor("mcp-row-status-remote-docs");
-  // Only a server with an address has an authorization entry.
+  await app.press("mcp-actions-fs-server");
+  await app.waitFor("mcp-resources-fs-server");
   expect(app.shows("mcp-auth-fs-server")).toBe(false);
+  await app.press("mcp-actions-fs-server");
 
   await app.press("mcp-start-remote-docs");
   await app.waitFor("Authorize remote-docs");
@@ -4003,6 +4021,7 @@ test("an OAuth flow can be cancelled, and a typed authorization value reaches th
   await app.press("Settings");
   await app.press("nav-settings-page-mcp");
   await app.waitFor("mcp-row-status-remote-docs");
+  await app.press("mcp-actions-remote-docs");
   await app.press("mcp-auth-remote-docs");
   await app.waitUntil(() => app.enabled("mcp-auth-start"));
   await app.press("mcp-auth-start");
@@ -4020,9 +4039,11 @@ test("an OAuth flow can be cancelled, and a typed authorization value reaches th
   expect(backend.mcpAuthWrites).toEqual([
     { serverId: "remote-docs", authorizationValue: "secret-token" },
   ]);
-  // The row reports the authorization the host now holds.
+  await app.press("id:mcp-details-remote-docs");
   await app.waitFor("Configured");
+  await app.press("modal-close");
 
+  await app.press("mcp-actions-remote-docs");
   await app.press("mcp-auth-remote-docs");
   await app.waitUntil(() => app.enabled("mcp-auth-clear"));
   await app.press("mcp-auth-clear");
@@ -4048,6 +4069,7 @@ test("MCP connection failures offer manual authorization only for remote authent
   await app.press("nav-settings-page-mcp");
   await app.waitFor("mcp-start-remote-docs");
 
+  await app.press("mcp-actions-fs-server");
   await app.press("mcp-restart-fs-server");
   await app.waitFor("Authentication failed in local fixture");
   expect(app.shows("mcp-auth-modal")).toBe(false);
@@ -4070,6 +4092,7 @@ test("a pasted MCP configuration imports only the entries this form can express"
   await app.press("Settings");
   await app.press("nav-settings-page-mcp");
   await app.waitFor("mcp-row-status-remote-docs");
+  await app.press("mcp-page-actions");
   await app.press("mcp-import");
   await app.waitFor("Import servers");
 
@@ -4109,6 +4132,7 @@ test("a picked MCP configuration keeps its review on cancellation and rechecks I
   const app = await open("./App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
   await app.press("Settings");
   await app.press("nav-settings-page-mcp");
+  await app.press("mcp-page-actions");
   await app.press("mcp-import");
   const contents = JSON.stringify({ mcpServers: {
     "file-alpha": { command: "fixture-command", enabled: true, _openbitfunImport: { sourceId: "untrusted-fixture" } },
