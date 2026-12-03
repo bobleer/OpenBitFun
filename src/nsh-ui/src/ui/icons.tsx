@@ -137,6 +137,7 @@ export type IconName =
   | "languages"
   | "arrow-up-right"
   | "panel-left-close"
+  | "panel-right-close"
   | "circle-dot"
   | "inbox"
   | "user"
@@ -291,6 +292,7 @@ const PATH_MAP: Partial<Record<IconName, string>> = {
     "M4.0 6.5 H13.0 M8.5 4.0 V6.5 M11.5 6.5 C10.6 10.2 8.2 13.0 4.5 14.8 M6.2 9.5 C7.6 11.8 9.8 13.7 12.2 14.8 M13.2 20.0 L16.6 11.5 L20.0 20.0 M14.4 17.2 H18.8",
   "arrow-up-right": "M7.0 17.0 L17.0 7.0 M9.0 7.0 H17.0 V15.0",
   "panel-left-close": "M9.5 4.5 V19.5 M15.5 9.5 L13.0 12.0 L15.5 14.5",
+  "panel-right-close": "M14.5 4.5 V19.5 M8.5 9.5 L11.0 12.0 L8.5 14.5",
   inbox:
     "M4.2 13.0 L6.4 5.5 C6.7 4.6 7.5 4.0 8.5 4.0 H15.5 C16.5 4.0 17.3 4.6 17.6 5.5 L19.8 13.0 M4.2 13.0 V17.5 C4.2 18.9 5.3 20.0 6.7 20.0 H17.3 C18.7 20.0 19.8 18.9 19.8 17.5 V13.0 H15.2 L13.8 15.5 H10.2 L8.8 13.0 Z",
   user: "M5.2 20.0 C5.2 16.6 8.2 14.5 12.0 14.5 C15.8 14.5 18.8 16.6 18.8 20.0",
@@ -407,6 +409,7 @@ function drawIconGlyph(cx: CanvasRenderingContext2D, name: IconName): void {
     case "panel-bottom":
     case "columns":
     case "panel-left-close":
+    case "panel-right-close":
       strokeRoundRect(cx, 3.5, 4.5, 17, 15, 3);
       break;
     case "circle-dot":

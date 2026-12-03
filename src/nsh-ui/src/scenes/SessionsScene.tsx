@@ -210,7 +210,7 @@ import {
   type PermissionRequestView,
 } from "../permissionStore";
 import type { PromptAnswer } from "../attentionStore";
-import { fleetDeviceById, fleetSessionRow, fleetWorkspaceByKey } from "../fleetStore";
+import { fleetDeviceById, fleetDevices, fleetSessionRow, fleetWorkspaceByKey } from "../fleetStore";
 import type { FleetPrompt } from "../fleetTypes";
 import { activeConversationId } from "../superagentStore";
 import { AskUser } from "../ui/AskUser";
@@ -447,6 +447,7 @@ import {
   textStyle,
   textTracking,
   touchSlop,
+  uiFontScale,
 } from "../theme";
 import { designTokens } from "../generated/designTokens";
 import { searchOpen, searchRevealTurn } from "../globalSearchStore";
@@ -1512,6 +1513,23 @@ function sessionWorkspaceName(): string {
 }
 
 /**
+ * Whether the header breadcrumb should display the device badge for `deviceId`.
+ * Remote peers and devices with exceptions always show. A healthy local client
+ * device stays quiet in stacked/narrow panes unless dual split compares two
+ * different devices side by side, and stays quiet in single-device setups.
+ */
+function shouldShowBreadcrumbDevice(deviceId: string, compact: boolean): boolean {
+  const device = fleetDeviceById(deviceId);
+  if (!device) return false;
+  if (deviceException(device.state)) return true;
+  if (!device.isClientDevice) return true;
+  if (compact) {
+    return splitPaneOpen() && activeSessionDevice() !== secondarySessionDevice();
+  }
+  return fleetDevices().length > 1;
+}
+
+/**
  * The permission mode, only when this session deviates from the device's
  * default (spec §4.5): 20 high, radius 6, `chip`, 12 `textSecondary`.
  * Shared across Primary and Split sessions.
@@ -1519,6 +1537,7 @@ function sessionWorkspaceName(): string {
 function DeviationChip(props: {
   sessionId?: () => string | null;
   accessibilityLabel?: string;
+  compact?: () => boolean;
 } = {}) {
   const mode = () => {
     const id = (props.sessionId ?? activeSessionId)();
@@ -1532,16 +1551,16 @@ function DeviationChip(props: {
         <View
           accessibilityLabel={props.accessibilityLabel ?? "session-permission-deviation"}
           style={{
-            height: 20,
+            height: props.compact?.() ? 15 : 20,
             justifyContent: "center",
-            paddingHorizontal: space.chip,
-            borderRadius: radii.sm,
+            paddingHorizontal: props.compact?.() ? space.xs : space.chip,
+            borderRadius: props.compact?.() ? radii.xs : radii.sm,
             borderCurve: "continuous",
             backgroundColor: palette().chip,
             flexShrink: 0,
           }}
         >
-          <Text style={textStyle("caption", { color: palette().textSecondary })}>
+          <Text style={textStyle(props.compact?.() ? "micro" : "caption", { color: palette().textSecondary })}>
             {current() === "ask" ? tr("session.askFirst") : permissionModeLabel(current())}
           </Text>
         </View>
@@ -1553,21 +1572,46 @@ function DeviationChip(props: {
 /** Device › workspace, each segment pressable (spec §3 Session header). Shared across Primary and Split. */
 function SessionBreadcrumb(props: {
   device?: () => AttentionDevice | null;
+  deviceId?: () => string;
   workspaceName?: () => string;
   deviceTestID?: string;
   workspaceAccessibilityLabel?: string;
+  compact?: () => boolean;
 } = {}) {
   const deviceFn = props.device ?? sessionDeviceLabel;
+  const deviceIdFn = props.deviceId ?? activeSessionDevice;
   const workspaceFn = props.workspaceName ?? sessionWorkspaceName;
+  const isCompact = () => Boolean(props.compact?.());
+  const visibleDevice = () => {
+    const dev = deviceFn();
+    if (!dev) return null;
+    return shouldShowBreadcrumbDevice(deviceIdFn(), isCompact()) ? dev : null;
+  };
+  const workspaceTooltip = () => {
+    const ws = workspaceFn();
+    const dev = deviceFn();
+    if (!ws) return undefined;
+    return dev && !visibleDevice() ? `${dev.name} › ${ws}` : undefined;
+  };
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, minWidth: 0, flexShrink: 1 }}>
-      <If when={deviceFn()}>
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: isCompact() ? space.hair : space.xs,
+        minWidth: 0,
+        flexShrink: isCompact() ? 1 : 2,
+        maxWidth: isCompact() ? undefined : "46%",
+      }}
+    >
+      <If when={visibleDevice()}>
         {device => (
           <DeviceBadge
             testID={props.deviceTestID}
             name={device().name}
             kind={device().kind}
             exception={device().exception}
+            size={isCompact() ? "xs" : "sm"}
             onPress={device().onPress}
           />
         )}
@@ -1575,21 +1619,22 @@ function SessionBreadcrumb(props: {
       <If when={!compactLayout() ? workspaceFn() : ""}>
         {name => (
           <>
-            <If
-              when={deviceFn()}
-              else={<Text style={textStyle("caption", { color: palette().textMuted })}>·</Text>}
-            >
-              <Icon name="chevron-right" size={12} color={palette().textMuted} />
+            <If when={visibleDevice()}>
+              <Icon name="chevron-right" size={isCompact() ? 10 : 12} color={palette().textMuted} />
+            </If>
+            <If when={!visibleDevice() && !isCompact()}>
+              <Text style={textStyle("caption", { color: palette().textMuted })}>·</Text>
             </If>
             <View
               role="button"
               accessibilityLabel={props.workspaceAccessibilityLabel}
+              tooltip={resolveTooltip(workspaceTooltip())}
               onPress={() => openSessionList()}
               style={{
                 minWidth: 0,
                 flexShrink: 1,
                 borderRadius: radii.xs,
-                paddingHorizontal: space.hair,
+                paddingHorizontal: isCompact() ? 0 : space.hair,
                 cursor: "pointer",
                 userSelect: "none",
                 ...pressTransition(MOTION_DURATION.fast),
@@ -1600,8 +1645,11 @@ function SessionBreadcrumb(props: {
             >
               <Text
                 style={{
-                  ...textStyle("caption", { color: palette().textSecondary }),
-                  fontWeight: "500",
+                  ...textStyle(isCompact() ? "micro" : "caption", {
+                    color: isCompact() ? palette().textMuted : palette().textSecondary,
+                  }),
+                  fontWeight: isCompact() ? "400" : "500",
+                  ...(isCompact() ? { lineHeight: textLineHeight(11, 1.15), opacity: 0.85 } : {}),
                   minWidth: 0,
                   numberOfLines: 1,
                   textOverflow: "ellipsis",
@@ -1617,9 +1665,43 @@ function SessionBreadcrumb(props: {
   );
 }
 
+/** Subtle vertical hairline separating pane-local actions from canvas layout toggles. */
+function HeaderActionDivider() {
+  return (
+    <View
+      focusable={false}
+      style={{
+        width: 1,
+        height: 14,
+        marginHorizontal: space.hair,
+        backgroundColor: palette().borderSubtle,
+        flexShrink: 0,
+      }}
+    />
+  );
+}
+
+/** Right-edge canvas toggle for the right side pane. */
+function SessionToolsToggleButton() {
+  const toolsLabel = () => tr(auxPaneOpen() ? "nav.closeAuxPane" : "nav.openAuxPane");
+  return (
+    <IconButton
+      icon={`panel-${auxPaneSide()}`}
+      size="xs"
+      active={auxPaneOpen()}
+      expanded={auxPaneOpen()}
+      testID="session-tools-toggle"
+      accessibilityLabel={toolsLabel()}
+      tooltip={toolsLabel()}
+      onPress={() => toggleAuxPane()}
+    />
+  );
+}
+
 /**
  * Single unified desktop header bar shared by Primary, Secondary Split, and BTW panes.
  * Guarantees pixel-identical height (`layout.topBarHeight`), borders, typography, and focus indicator.
+ * Adapts automatically to narrow/split widths via a compact 2-line stack within the same 44 px bar.
  */
 function SessionHeaderBar(props: {
   paneToRight?: () => boolean;
@@ -1628,36 +1710,60 @@ function SessionHeaderBar(props: {
   title: () => string;
   subtitle?: () => string;
   focused?: () => boolean;
+  inactive?: () => boolean;
+  stacked?: () => boolean;
   bordered?: () => boolean;
   tall?: () => boolean;
   leadingIcon?: IconName;
   leadingIconColor?: () => string;
-  breadcrumb?: JSX.Element;
-  deviation?: JSX.Element;
+  breadcrumb?: (compact: () => boolean) => JSX.Element;
+  deviation?: (compact: () => boolean) => JSX.Element;
+  hasMeta?: () => boolean;
   focusAccessibilityLabel?: string | (() => string | undefined);
   focusIndicatorTestID?: string;
   onFocus?: () => void;
   actions?: JSX.Element;
   subline?: JSX.Element;
 }) {
+  const headerWidth = signal(0);
   const sceneInset = SceneCaptionInset();
   const atWindowTop = SceneAtWindowTop();
-  const captionInset = () => props.paneToRight?.() ? 0 : sceneInset();
+  const captionInset = () => (props.paneToRight?.() ? 0 : sceneInset());
   const focusLabel = () =>
     typeof props.focusAccessibilityLabel === "function"
       ? props.focusAccessibilityLabel()
       : props.focusAccessibilityLabel;
   const focusActive = () => Boolean(props.onFocus) && (props.focusAccessibilityLabel === undefined || Boolean(focusLabel()));
+  const hasSecondaryMeta = () =>
+    props.hasMeta ? props.hasMeta() : Boolean(props.breadcrumb || props.subtitle?.() || props.deviation);
+  const isStacked = () =>
+    !compactLayout() &&
+    !props.tall?.() &&
+    hasSecondaryMeta() &&
+    (Boolean(props.stacked?.()) ||
+      (headerWidth() > 0 && headerWidth() - captionInset() < Math.round(480 * uiFontScale())));
+  const barHeight = () => {
+    if (props.tall?.()) return 64;
+    if (isStacked() && uiFontScale() > 1.18) return Math.max(layout.topBarHeight, Math.round(44 * uiFontScale()));
+    return layout.topBarHeight;
+  };
+  const titleColor = () => (props.inactive?.() ? palette().textSecondary : palette().text);
+  const titleWeight = () => (props.inactive?.() ? "500" : "600");
+
   return (
     <View
       testID={props.testID}
       desktop={atWindowTop() ? { windowDrag: true } : undefined}
+      onLayout={event => {
+        const w = event.bounds.size.width;
+        if (w > 0 && Math.abs(w - headerWidth()) > 1) headerWidth.set(w);
+      }}
       style={{
         position: "relative",
-        height: props.tall?.() ? 64 : layout.topBarHeight,
-        minHeight: props.tall?.() ? 64 : layout.topBarHeight,
-        paddingLeft: sessionsPadX(),
-        paddingRight: captionInset() > 0 ? captionInset() + space.sm : sessionsPadX(),
+        height: barHeight(),
+        minHeight: barHeight(),
+        paddingLeft: isStacked() ? space.md : sessionsPadX(),
+        paddingRight: captionInset() > 0 ? captionInset() + space.sm : space.md,
         justifyContent: "center",
         gap: space.hair,
         backgroundColor: palette().canvas,
@@ -1671,7 +1777,7 @@ function SessionHeaderBar(props: {
         style={{
           flexDirection: "row",
           alignItems: "center",
-          gap: space.md,
+          gap: isStacked() ? space.sm : space.md,
           minHeight: layout.topBarHeight - space.lg,
         }}
       >
@@ -1683,80 +1789,122 @@ function SessionHeaderBar(props: {
           style={{
             flex: 1,
             minWidth: 0,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: space.sm,
+            flexDirection: isStacked() ? "column" : "row",
+            alignItems: isStacked() ? "stretch" : "center",
+            justifyContent: isStacked() ? "center" : "flex-start",
+            gap: isStacked() ? 1 : space.sm,
             overflow: captionInset() > 0 ? "hidden" : "visible",
             ...(focusActive() ? { cursor: "pointer", userSelect: "none" } : {}),
           }}
         >
-          <If when={Boolean(props.leadingIcon)}>
-            <Icon
-              name={props.leadingIcon!}
-              size={14}
-              color={props.leadingIconColor ? props.leadingIconColor() : palette().accent}
-            />
-          </If>
           <View
             style={{
-              position: "relative",
+              flexDirection: "row",
+              alignItems: "center",
+              gap: space.xs,
               minWidth: 0,
-              flexShrink: props.subtitle ? 0 : 1,
-              justifyContent: "center",
+              flexShrink: isStacked() ? 0 : props.subtitle ? 0 : 1,
             }}
           >
-            <MorphSlot morphKey={props.title} mode="rise" duration={170} style={{ minWidth: 0 }}>
+            <If when={Boolean(props.leadingIcon)}>
+              <Icon
+                name={props.leadingIcon!}
+                size={isStacked() ? 12 : 14}
+                color={props.leadingIconColor ? props.leadingIconColor() : palette().accent}
+              />
+            </If>
+            <MorphSlot morphKey={props.title} mode="rise" duration={170} style={{ minWidth: 0, flexShrink: 1 }}>
               <Text
                 testID={props.titleTestID}
                 style={{
-                  ...textStyle("sectionTitle", { color: palette().text }),
+                  ...textStyle(isStacked() ? "caption" : "sectionTitle", { color: titleColor() }),
+                  fontWeight: titleWeight(),
+                  ...(isStacked() ? { lineHeight: textLineHeight(12, 1.25) } : {}),
                   minWidth: 0,
                   numberOfLines: 1,
                   textOverflow: "ellipsis",
+                  ...paintTransition(MOTION_DURATION.fast),
                 }}
               >
                 {props.title()}
               </Text>
             </MorphSlot>
-            <If when={Boolean(props.focused?.())}>
-              <View
-                testID={props.focusIndicatorTestID}
-                style={{
-                  position: "absolute",
-                  left: 0,
-                  right: 0,
-                  bottom: -3,
-                  height: 2,
-                  borderRadius: radii.pill,
-                  backgroundColor: palette().accent,
-                  pointerEvents: "none",
-                }}
-              />
-            </If>
           </View>
-          <If when={props.subtitle?.() ?? ""}>
-            {sub => (
-              <Text
-                style={{
-                  ...textStyle("caption", { color: palette().textMuted }),
-                  flex: 1,
-                  minWidth: 0,
-                  numberOfLines: 1,
-                  textOverflow: "ellipsis",
-                }}
-              >
-                {`· ${sub()}`}
-              </Text>
-            )}
+          <If
+            when={isStacked()}
+            else={
+              <>
+                <If when={props.subtitle?.() ?? ""}>
+                  {sub => (
+                    <Text
+                      style={{
+                        ...textStyle("caption", { color: palette().textMuted }),
+                        flex: 1,
+                        minWidth: 0,
+                        numberOfLines: 1,
+                        textOverflow: "ellipsis",
+                      }}
+                    >
+                      {`· ${sub()}`}
+                    </Text>
+                  )}
+                </If>
+                {props.breadcrumb?.(isStacked)}
+                {props.deviation?.(isStacked)}
+              </>
+            }
+          >
+            <View
+              testID={props.testID ? `${props.testID}-meta` : undefined}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: space.xs,
+                minWidth: 0,
+              }}
+            >
+              <If when={props.subtitle?.() ?? ""}>
+                {sub => (
+                  <Text
+                    style={{
+                      ...textStyle("micro", { color: palette().textMuted }),
+                      fontWeight: "400",
+                      lineHeight: textLineHeight(11, 1.15),
+                      opacity: 0.85,
+                      flex: 1,
+                      minWidth: 0,
+                      numberOfLines: 1,
+                      textOverflow: "ellipsis",
+                    }}
+                  >
+                    {sub()}
+                  </Text>
+                )}
+              </If>
+              {props.breadcrumb?.(isStacked)}
+              {props.deviation?.(isStacked)}
+            </View>
           </If>
-          {props.breadcrumb}
-          {props.deviation}
         </View>
-        <CaptionActionStrip inset={captionInset()} gap={space.xs}>
+        <CaptionActionStrip inset={captionInset()} gap={space.hair}>
           {props.actions}
         </CaptionActionStrip>
       </View>
       {props.subline}
+      <If when={Boolean(props.focused?.())}>
+        <View
+          testID={props.focusIndicatorTestID}
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: 2,
+            backgroundColor: palette().accent,
+            pointerEvents: "none",
+          }}
+        />
+      </If>
     </View>
   );
 }
@@ -1779,7 +1927,7 @@ function ThreadMenuTrigger() {
         else={
           <IconButton
             icon="more"
-            size="sm"
+            size="xs"
             active={threadMenuOpen()}
             accessibilityLabel="thread-actions-trigger"
             tooltip={tr("nav.threadActions")}
@@ -1800,18 +1948,22 @@ function ThreadMenuTrigger() {
 
 /**
  * The session header (spec §3, §4.5). Desktop: 44 (64 with the origin line),
- * padding 0 24; title 16/600, the device › workspace breadcrumb, then on the
- * right the pane controls and ⋯.
+ * adaptive single-row (wide) or 2-line stacked (split / narrow) inside the same
+ * 44 px rail; pane-local actions (⋯, ×) stay separated from canvas layout toggles.
  * Phone: 56, ‹ back, the title 15/600 over the device badge, right sidebar
  * toggle, and ⋯ (split view stays desktop-only).
  */
-function ConversationHeader(props: { paneToRight: () => boolean }) {
+function ConversationHeader(props: { paneToRight: () => boolean; auxPaneHosted?: boolean }) {
   const toggleSplit = () => {
     if (splitPaneOpen()) closeSplitPane(1);
     else openSplitPane();
   };
   const splitLabel = () => tr(splitPaneOpen() ? "sessions.splitClose" : "sessions.splitOpen");
   const toolsLabel = () => tr(auxPaneOpen() ? "nav.closeAuxPane" : "nav.openAuxPane");
+  const showSplitToggle = () => !splitPaneOpen() && Boolean(activeSessionId());
+  const showAuxToggle = () => !props.paneToRight() && !(props.auxPaneHosted && auxPaneOpen());
+  const hasSessionActions = () => Boolean(activeSession()) || splitPaneOpen();
+  const hasLayoutActions = () => showSplitToggle() || showAuxToggle();
   return (
     <View>
       <If
@@ -1823,97 +1975,100 @@ function ConversationHeader(props: { paneToRight: () => boolean }) {
             titleTestID="session-title"
             title={headerTitle}
             focused={() => splitPaneOpen() && focusedPane() === 0}
+            inactive={() => splitPaneOpen() && focusedPane() !== 0}
+            stacked={() => anyRightSplitOpen()}
             bordered={() => anyRightSplitOpen() || transcriptScrolled()}
             tall={() => Boolean(sessionOrigin() || sessionImportedSource())}
+            hasMeta={() => Boolean(sessionWorkspaceName() || sessionDeviceLabel())}
             focusAccessibilityLabel={() => (splitPaneOpen() ? "primary-pane-focus" : undefined)}
             focusIndicatorTestID="primary-pane-active-indicator"
             onFocus={() => {
               if (splitPaneOpen()) focusPane(0);
             }}
-            breadcrumb={
+            breadcrumb={compact => (
               <SessionBreadcrumb
                 device={sessionDeviceLabel}
+                deviceId={activeSessionDevice}
                 workspaceName={sessionWorkspaceName}
                 deviceTestID="session-breadcrumb-device"
                 workspaceAccessibilityLabel="session-breadcrumb-workspace"
+                compact={compact}
               />
-            }
-            deviation={
+            )}
+            deviation={compact => (
               <DeviationChip
                 sessionId={activeSessionId}
                 accessibilityLabel="session-permission-deviation"
+                compact={compact}
               />
-            }
+            )}
             actions={
               <>
                 <BackgroundCommandsButton />
-                <If when={Boolean(activeSessionId())}>
-                  <IconButton
-                    icon="columns"
-                    active={splitPaneOpen()}
-                    expanded={splitPaneOpen()}
-                    testID="session-split-toggle"
-                    accessibilityLabel={splitLabel()}
-                    tooltip={splitLabel()}
-                    onPress={toggleSplit}
-                  />
-                </If>
-                <IconButton
-                  icon={`panel-${auxPaneSide()}`}
-                  active={auxPaneOpen()}
-                  expanded={auxPaneOpen()}
-                  testID="session-tools-toggle"
-                  accessibilityLabel={toolsLabel()}
-                  tooltip={toolsLabel()}
-                  onPress={() => {
-                    if (splitPaneOpen()) focusPane(0);
-                    toggleAuxPane();
-                  }}
-                />
                 <If when={activeSession()}>
                   <ThreadMenuTrigger />
                 </If>
                 <If when={splitPaneOpen()}>
                   <IconButton
                     icon="close"
-                    size="sm"
+                    size="xs"
                     accessibilityLabel="session-pane-close-0"
                     tooltip={tr("sessions.splitClosePane")}
                     onPress={() => closeSplitPane(0)}
                   />
                 </If>
+                <If when={hasSessionActions() && hasLayoutActions()}>
+                  <HeaderActionDivider />
+                </If>
+                <If when={showSplitToggle()}>
+                  <IconButton
+                    icon="columns"
+                    size="xs"
+                    active={false}
+                    expanded={false}
+                    testID="session-split-toggle"
+                    accessibilityLabel={splitLabel()}
+                    tooltip={splitLabel()}
+                    onPress={toggleSplit}
+                  />
+                </If>
+                <If when={showAuxToggle()}>
+                  <SessionToolsToggleButton />
+                </If>
               </>
             }
             subline={
-              <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
-                <If when={Boolean(sessionImportedSource())}>
-                  <Badge label={externalSessionSourceLabel(sessionImportedSource())} size="xs"
-                    accessibilityLabel={tr("session.importedSource", { source: externalSessionSourceLabel(sessionImportedSource()) })} />
-                </If>
-                <If when={sessionOrigin()}>
-                  {origin => (
-                    <View
-                      role="button"
-                      accessibilityLabel="session-origin"
-                      onPress={() => openOrigin(origin())}
-                      style={{
-                        alignSelf: "flex-start",
-                        borderRadius: radii.xs,
-                        cursor: "pointer",
-                        userSelect: "none",
-                        ...pressTransition(MOTION_DURATION.fast),
-                      }}
-                      hoverStyle={{ backgroundColor: palette().panelHover }}
-                      activeStyle={tactileActiveStyle(0.98)}
-                      focusVisibleStyle={focusRingStyle()}
-                    >
-                      <Text style={textStyle("caption")}>
-                        {`${origin().title ? tr("session.origin", { title: origin().title }) : tr("session.originPlain")} ›`}
-                      </Text>
-                    </View>
-                  )}
-                </If>
-              </View>
+              <If when={Boolean(sessionOrigin() || sessionImportedSource())}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
+                  <If when={Boolean(sessionImportedSource())}>
+                    <Badge label={externalSessionSourceLabel(sessionImportedSource())} size="xs"
+                      accessibilityLabel={tr("session.importedSource", { source: externalSessionSourceLabel(sessionImportedSource()) })} />
+                  </If>
+                  <If when={sessionOrigin()}>
+                    {origin => (
+                      <View
+                        role="button"
+                        accessibilityLabel="session-origin"
+                        onPress={() => openOrigin(origin())}
+                        style={{
+                          alignSelf: "flex-start",
+                          borderRadius: radii.xs,
+                          cursor: "pointer",
+                          userSelect: "none",
+                          ...pressTransition(MOTION_DURATION.fast),
+                        }}
+                        hoverStyle={{ backgroundColor: palette().panelHover }}
+                        activeStyle={tactileActiveStyle(0.98)}
+                        focusVisibleStyle={focusRingStyle()}
+                      >
+                        <Text style={textStyle("caption")}>
+                          {`${origin().title ? tr("session.origin", { title: origin().title }) : tr("session.originPlain")} ›`}
+                        </Text>
+                      </View>
+                    )}
+                  </If>
+                </View>
+              </If>
             }
           />
         }
@@ -7714,11 +7869,6 @@ function SessionPaneShell(props: {
       testID={props.testID}
       accessibilityLabel={props.accessibilityLabel}
       focusable={false}
-      onTouchStartCapture={active() ? props.onInteract : undefined}
-      onPressDown={active() ? props.onInteract : undefined}
-      onPress={active() && props.onPress ? props.onPress() : undefined}
-      onMouseUp={active() ? props.onInteract : undefined}
-      onKeyDown={active() ? props.onInteract : undefined}
       style={{
         minHeight: 0,
         flexDirection: "column",
@@ -7728,13 +7878,25 @@ function SessionPaneShell(props: {
     >
       <View style={props.controlInsets?.()}>
         {props.header}
-        {props.banners}
       </View>
-      {props.transcript}
-      <View testID={props.testID === "primary-session-pane" ? "primary-session-controls" : undefined}
-        style={props.controlInsets?.()}>
-        {props.preComposer}
-        {props.composer}
+      <View
+        focusable={false}
+        onTouchStartCapture={active() ? props.onInteract : undefined}
+        onPressDown={active() ? props.onInteract : undefined}
+        onPress={active() && props.onPress ? props.onPress() : undefined}
+        onMouseUp={active() ? props.onInteract : undefined}
+        onKeyDown={active() ? props.onInteract : undefined}
+        style={{ flex: 1, minHeight: 0, flexDirection: "column" }}
+      >
+        <View style={props.controlInsets?.()}>
+          {props.banners}
+        </View>
+        {props.transcript}
+        <View testID={props.testID === "primary-session-pane" ? "primary-session-controls" : undefined}
+          style={props.controlInsets?.()}>
+          {props.preComposer}
+          {props.composer}
+        </View>
       </View>
     </View>
   );
@@ -10724,9 +10886,16 @@ const secondaryVisibleTurnRows = computed<TurnRow[]>(() => {
 
 const secondaryDeviceLabel = computed(() => sessionAttentionDevice(secondarySessionDevice()));
 
-function SecondaryHeader() {
+function SecondaryHeader(props?: { auxPaneHosted?: boolean }) {
   const menuOpen = signal(false);
   const menuAnchor = signal<ViewRef | null>(null);
+  const showAuxToggle = () => !(props?.auxPaneHosted && auxPaneOpen());
+  const secondaryWorkspaceLabel = () => {
+    const name = secondaryWorkspaceName();
+    if (!name) return "";
+    const alias = remoteWorkspaceAliasOf(secondaryWorkspaceRecord());
+    return alias ? `${name} · ${alias}` : name;
+  };
   const menuItems = computed<DropdownMenuItem[]>(() => {
     const id = secondarySessionId();
     const items: DropdownMenuItem[] = [];
@@ -10758,34 +10927,35 @@ function SecondaryHeader() {
       titleTestID="secondary-session-title"
       title={secondarySessionTitle}
       focused={() => focusedPane() === 1}
+      inactive={() => focusedPane() !== 1}
+      stacked={() => Boolean(secondarySessionId())}
       bordered={() => true}
+      hasMeta={() => Boolean(secondarySessionId()) && Boolean(secondaryWorkspaceLabel() || secondaryDeviceLabel())}
       focusAccessibilityLabel="secondary-pane-focus"
       focusIndicatorTestID="secondary-pane-active-indicator"
       onFocus={() => focusPane(1)}
-      breadcrumb={
+      breadcrumb={compact => (
         <SessionBreadcrumb
           device={secondaryDeviceLabel}
-          workspaceName={() => {
-            const name = secondaryWorkspaceName();
-            if (!name) return "";
-            const alias = remoteWorkspaceAliasOf(secondaryWorkspaceRecord());
-            return alias ? `${name} · ${alias}` : name;
-          }}
+          deviceId={secondarySessionDevice}
+          workspaceName={secondaryWorkspaceLabel}
+          compact={compact}
         />
-      }
-      deviation={
+      )}
+      deviation={compact => (
         <DeviationChip
           sessionId={secondarySessionId}
           accessibilityLabel="secondary-session-permission-deviation"
+          compact={compact}
         />
-      }
+      )}
       actions={
         <>
           <If when={menuItems().length > 0}>
             <View ref={el => menuAnchor.set(el)} style={{ flexShrink: 0 }}>
               <IconButton
                 icon="more"
-                size="sm"
+                size="xs"
                 active={menuOpen()}
                 accessibilityLabel="secondary-thread-actions-trigger"
                 tooltip={tr("nav.threadActions")}
@@ -10805,11 +10975,17 @@ function SecondaryHeader() {
           </If>
           <IconButton
             icon="close"
-            size="sm"
+            size="xs"
             accessibilityLabel="session-pane-close-1"
             tooltip={tr("sessions.splitClosePane")}
             onPress={() => closeSplitPane(1)}
           />
+          <If when={showAuxToggle()}>
+            <>
+              <HeaderActionDivider />
+              <SessionToolsToggleButton />
+            </>
+          </If>
         </>
       }
     />
@@ -11433,7 +11609,7 @@ function ReviewProgressInPane(props: { pane: 0 | 1 }) {
     liveTools={() => live()?.reviewTools} padding={props.pane === 1 ? secondaryColumnPadX : primaryColumnPadX} width={contentWidth} />;
 }
 
-function SecondarySessionPane() {
+function SecondarySessionPane(props?: { auxPaneHosted?: boolean }) {
   const activateSecondary = () => {
     if (splitPaneOpen()) focusPane(1);
   };
@@ -11447,7 +11623,7 @@ function SecondarySessionPane() {
         flexBasis: 0,
         minWidth: SESSION_PANE_MIN_WIDTH,
       })}
-      header={<SecondaryHeader />}
+      header={<SecondaryHeader auxPaneHosted={props?.auxPaneHosted} />}
       banners={<>
         <RemoteWorkspaceStatusBanner compact={true} workspace={secondaryWorkspaceRecord} />
         <GoalStrip prefix="secondary-" target={() => {
@@ -11593,7 +11769,7 @@ function quoteInSideQuestion(text: string): void {
   btwComposerInputRef?.focus();
 }
 
-function BtwSessionPane(props?: { compact?: boolean }) {
+function BtwSessionPane(props?: { compact?: boolean; auxPaneHosted?: boolean }) {
   const selection = useTranscriptSelection(() => currentSideQuestionParent()?.deviceId ?? "");
   let lastBtwContentHeight = 0;
   const btwActiveRailKey = signal("");
@@ -11720,6 +11896,7 @@ function BtwSessionPane(props?: { compact?: boolean }) {
   };
 
   const isCompact = Boolean(props?.compact);
+  const showAuxToggle = () => !isCompact && !(props?.auxPaneHosted && auxPaneOpen());
   const btwColumnPadX = () => (isCompact ? space.lg : paneColumnPadX(history().length >= 2));
 
   return (
@@ -11741,6 +11918,8 @@ function BtwSessionPane(props?: { compact?: boolean }) {
             testID="side-question-header"
             title={() => tr("btw.title")}
             subtitle={firstSubtitle}
+            stacked={() => Boolean(firstSubtitle())}
+            hasMeta={() => Boolean(firstSubtitle())}
             leadingIcon="sparkles"
             bordered={() => true}
             actions={
@@ -11748,7 +11927,7 @@ function BtwSessionPane(props?: { compact?: boolean }) {
                 <If when={history().length > 0}>
                   <IconButton
                     icon="plus"
-                    size="sm"
+                    size="xs"
                     accessibilityLabel="side-question-new"
                     tooltip={tr("nav.newSession")}
                     onPress={() => requestSideQuestionClose(undefined, "reset")}
@@ -11756,11 +11935,17 @@ function BtwSessionPane(props?: { compact?: boolean }) {
                 </If>
                 <IconButton
                   icon="close"
-                  size="sm"
+                  size="xs"
                   accessibilityLabel="side-question-close"
                   tooltip={tr("common.close")}
                   onPress={() => requestSideQuestionClose()}
                 />
+                <If when={showAuxToggle()}>
+                  <>
+                    <HeaderActionDivider />
+                    <SessionToolsToggleButton />
+                  </>
+                </If>
               </>
             }
           />
@@ -12002,7 +12187,10 @@ function BtwSessionPane(props?: { compact?: boolean }) {
   );
 }
 
-export function SessionsScene(props?: { overlayInset?: () => { side: "left" | "right"; width: number } | null }) {
+export function SessionsScene(props?: {
+  overlayInset?: () => { side: "left" | "right"; width: number } | null;
+  auxPaneHosted?: boolean;
+}) {
   followSearchRevealRequests();
   useSessionExtras(); // wave22-p5
   bindShortcutById(
@@ -12098,7 +12286,7 @@ export function SessionsScene(props?: { overlayInset?: () => { side: "left" | "r
           flexBasis: showSplit() ? 0 : undefined,
           minWidth: showSplit() ? SESSION_PANE_MIN_WIDTH : 0,
         })}
-        header={<ConversationHeader paneToRight={showSplit} />}
+        header={<ConversationHeader paneToRight={showSplit} auxPaneHosted={props?.auxPaneHosted} />}
         banners={
           <>
             <RemoteWorkspaceStatusBanner />
@@ -12226,8 +12414,8 @@ export function SessionsScene(props?: { overlayInset?: () => { side: "left" | "r
             </View>
           </If>
         </View>
-        <If when={showSecondarySplit()} else={<BtwSessionPane />}>
-          <SecondarySessionPane />
+        <If when={showSecondarySplit()} else={<BtwSessionPane auxPaneHosted={props?.auxPaneHosted} />}>
+          <SecondarySessionPane auxPaneHosted={props?.auxPaneHosted} />
         </If>
       </If>
 

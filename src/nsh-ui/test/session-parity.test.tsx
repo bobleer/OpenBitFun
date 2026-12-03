@@ -314,7 +314,7 @@ for (const width of [1440, 800, 375]) {
       if (width === 800 && count === 2) {
         const header = app.layout("id:session-header")!;
         let right = header.x;
-        for (const selector of [button, "id:session-split-toggle", "id:session-tools-toggle", "thread-actions-trigger"]) {
+        for (const selector of [button, "thread-actions-trigger", "id:session-split-toggle", "id:session-tools-toggle"]) {
           const box = app.layout(selector)!;
           expect(box.width).toBeGreaterThan(0);
           expect(box.x).toBeGreaterThanOrEqual(right);

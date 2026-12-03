@@ -411,7 +411,7 @@ export function BackgroundCommandsButton(): JSX.Element {
         tooltip={description()}
         accessibilityLabel={description()}
         variant="secondary"
-        size="sm"
+        size={compactLayout() ? "sm" : "xs"}
         style={compactLayout() ? { minWidth: layout.touchTarget, height: layout.touchTarget } : undefined}
         onPress={() => {
           const target = goalTarget();
