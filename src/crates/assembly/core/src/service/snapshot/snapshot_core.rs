@@ -116,6 +116,17 @@ impl SnapshotCore {
     }
 
     pub async fn initialize(&mut self) -> SnapshotResult<()> {
+        self.initialize_inner(false).await
+    }
+
+    /// Initializes persisted snapshot history for read-only views, dropping
+    /// large write-only `tool_input` JSON blobs after deserialization so
+    /// browsing historical transcripts does not pin full file contents in RAM.
+    pub(crate) async fn initialize_for_view(&mut self) -> SnapshotResult<()> {
+        self.initialize_inner(true).await
+    }
+
+    async fn initialize_inner(&mut self, strip_write_only_inputs: bool) -> SnapshotResult<()> {
         let total_started_at = Instant::now();
         info!("Initializing operation history system");
 
@@ -127,7 +138,7 @@ impl SnapshotCore {
         );
 
         let sessions_started_at = Instant::now();
-        self.load_all_sessions().await?;
+        self.load_all_sessions(strip_write_only_inputs).await?;
         debug!(
             "Operation history initialize step completed: step=load_sessions duration_ms={}",
             sessions_started_at.elapsed().as_millis()
@@ -1458,7 +1469,7 @@ impl SnapshotCore {
         self.snapshot_system.read_workspace_text(path).await
     }
 
-    async fn load_all_sessions(&mut self) -> SnapshotResult<()> {
+    async fn load_all_sessions(&mut self, strip_write_only_inputs: bool) -> SnapshotResult<()> {
         let started_at = Instant::now();
         if !self.sessions_dir.exists() {
             return Ok(());
@@ -1474,7 +1485,12 @@ impl SnapshotCore {
             }
             match tokio::fs::read_to_string(&path).await {
                 Ok(content) => match serde_json::from_str::<SessionHistory>(&content) {
-                    Ok(session) => {
+                    Ok(mut session) => {
+                        if strip_write_only_inputs {
+                            for op in session.all_operations_iter_mut() {
+                                op.tool_context.tool_input = serde_json::Value::Null;
+                            }
+                        }
                         self.sessions.insert(session.session_id.clone(), session);
                         loaded += 1;
                     }

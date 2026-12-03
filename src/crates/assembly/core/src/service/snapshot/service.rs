@@ -151,7 +151,11 @@ impl SnapshotService {
             return Ok(());
         }
         if self.runtime_context.snapshot_operations_dir.exists() {
-            self.snapshot_core.write().await.initialize().await?;
+            self.snapshot_core
+                .write()
+                .await
+                .initialize_for_view()
+                .await?;
         }
         self.initialized = true;
         self.read_only = true;

@@ -18,6 +18,9 @@ use std::time::{Instant, SystemTime};
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
+/// Maximum path entries cached in `BaselineCache` before clearing stale entries.
+const MAX_BASELINE_CACHE_ENTRIES: usize = 2_048;
+
 /// Baseline snapshot cache
 pub struct BaselineCache {
     /// In-memory cache: exact path spelling -> snapshot_id. Raw OS strings
@@ -64,6 +67,9 @@ impl BaselineCache {
 
             {
                 let mut cache = self.cache.write().await;
+                if cache.len() >= MAX_BASELINE_CACHE_ENTRIES {
+                    cache.clear();
+                }
                 cache.insert(
                     file_path.as_os_str().to_os_string(),
                     Some(snapshot_id.clone()),
@@ -76,6 +82,9 @@ impl BaselineCache {
         debug!("Baseline snapshot not found: file_path={:?}", file_path);
         {
             let mut cache = self.cache.write().await;
+            if cache.len() >= MAX_BASELINE_CACHE_ENTRIES {
+                cache.clear();
+            }
             cache.insert(file_path.as_os_str().to_os_string(), None);
         }
         None
