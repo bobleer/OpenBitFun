@@ -7,6 +7,28 @@ import { createBackend, fleetDeviceRow, fleetObpHost, openSession } from "./supp
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
 const PHONE = { width: 375, height: 812, platform: "macos" as const };
 
+test("a failed turn sends one system notification for both terminal events", async () => {
+  const backend = createBackend();
+  backend.handlers["openbitfun.windowFocused"] = () => ({ ok: true, value: false });
+  const app = await open("../App.tsx", { ...DESKTOP, platform: "windows", host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  const send = (event: string, turnId: string, success?: boolean) => app.host.send("openbitfun.event", {
+    event: `agentic://dialog-turn-${event}`,
+    payload: { sessionId: "session-1", turnId, success },
+  });
+  await send("failed", "turn-a");
+  await send("completed", "turn-a", false);
+  await send("completed", "turn-b", false);
+  await send("failed", "turn-b");
+  // A following successful turn still notifies, including on hosts that omit success.
+  await send("completed", "turn-c");
+
+  const titles = () => backend.calls.filter(call => call.action === "send_system_notification")
+    .map(call => (call.request as { title: string }).title);
+  await app.waitUntil(() => titles().includes("OpenBitFun task finished"));
+  expect(titles()).toEqual(["OpenBitFun task stopped", "OpenBitFun task stopped", "OpenBitFun task finished"]);
+});
+
 for (const setting of [
   { page: "permissions", control: "permission-mode-control",
     notice: "Permission mode selector disabled in the composer.",
