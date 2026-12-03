@@ -671,7 +671,6 @@ impl TelegramBot {
                 self.persist_chat_state(chat_id, &state).await;
                 drop(states);
                 self.send_handle_result(chat_id, &result).await;
-                self.set_bot_commands().await.ok();
                 true
             }
             UnpairedDecision::Reply(reply) => {
@@ -764,7 +763,17 @@ impl TelegramBot {
     /// Continuously polls for messages and routes them through the command router.
     pub async fn run_message_loop(self: Arc<Self>, stop_rx: tokio::sync::watch::Receiver<bool>) {
         info!("Telegram bot message loop started");
-        let mut stop = stop_rx;
+        // Refresh the menu on pairing and restore while polling stays responsive.
+        let mut polling = std::pin::pin!(self.poll_messages(stop_rx));
+        tokio::select! {
+            biased;
+            _ = &mut polling => return,
+            _ = self.set_bot_commands() => {}
+        }
+        polling.await;
+    }
+
+    async fn poll_messages(self: &Arc<Self>, mut stop: tokio::sync::watch::Receiver<bool>) {
         let mut failures = PollFailures::default();
 
         loop {
@@ -1085,6 +1094,7 @@ mod tests {
     struct FakeTelegram {
         sent: StdMutex<Vec<Sent>>,
         updates: StdMutex<VecDeque<Vec<TelegramIncomingMessage>>>,
+        menu_registered: tokio::sync::Notify,
     }
 
     impl FakeTelegram {
@@ -1146,6 +1156,7 @@ mod tests {
         }
 
         async fn set_bot_commands(&self) -> Result<()> {
+            self.menu_registered.notify_one();
             Ok(())
         }
 
@@ -1397,6 +1408,18 @@ mod tests {
             "the pairing code is single use"
         );
         assert!(!fake.sent_to(STRANGER).is_empty());
+    }
+
+    #[tokio::test]
+    async fn restored_bot_refreshes_its_command_menu() {
+        let (fake, bot) = connected_bot().await;
+        let (stop, stopped) = tokio::sync::watch::channel(false);
+        let task = tokio::spawn(bot.run_message_loop(stopped));
+        tokio::time::timeout(Duration::from_secs(5), fake.menu_registered.notified())
+            .await
+            .expect("a restored bot must register the current commands");
+        stop.send(true).unwrap();
+        task.await.unwrap();
     }
 
     #[tokio::test]
