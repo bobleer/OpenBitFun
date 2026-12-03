@@ -69,3 +69,17 @@ the mobile app's `nsh.lock`. Update these patches together with the NSH pin.
 
 Run `pnpm run nsh-ui:dev` for web hot reload. To verify the release bundle,
 run `pnpm run desktop-nsh:web` followed by `node scripts/test-nsh-web-motion.mjs`.
+
+## NSH 0.8.0 Markdown strikethrough
+
+`literal-tilde.patch` applies the parser change proposed in
+[NSH PR #4188](https://github.com/longbridge/nsh/pull/4188) to the pinned
+`nsh-base` crate. TextView preserves estimates and ranges such as `~1.1M`
+and `100~200`. Write `~~obsolete~~` for strikethrough.
+
+Desktop and mobile builds use the patched crate through Cargo. For the web,
+the build compiles the development or linkable release WebAssembly module
+on the first build for that patch digest. This requires the Rust
+`wasm32-unknown-unknown` target and a clang with WebAssembly support.
+Set `CC_wasm32_unknown_unknown` if the compiler is outside the search paths.
+Recheck the patch when upgrading NSH.
