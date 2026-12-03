@@ -1,0 +1,177 @@
+--- a/src/open_url.rs
++++ b/src/open_url.rs
+@@ -15,7 +15,7 @@
+ //!
+ //! Before a link opens, the desktops show where it goes: [`hint_url`] is
+ //! the line `nsh-base`'s link hints show (the scheme and host never cut,
+-//! the host in its ASCII form; paths and anchors as written, escaped), so
++//! the host in its ASCII form; file paths readable and hidden text escaped), so
+ //! a link's text cannot hide its destination. It lives here, `doc(hidden)`,
+ //! because the core already depends on the `url` crate and `nsh-base`
+ //! depends on the core only.
+@@ -108,7 +108,8 @@
+ /// keeps at most 16 characters (`HINT_USERINFO`). A scheme-relative `href`
+ /// (`//cdn.example.com/a`) shows the same with no scheme. Any other `href`
+ /// (a path of the app's, `docs/intro`, `?q=1`, an `#anchor`) shows as it is
+-/// written, with an empty head; a character that is a control, white space,
++/// written, with an empty head. File paths show UTF-8 names and ordinary
++/// spaces before shortening; a character that is a control, other white space,
+ /// or turns or hides text (bidi controls, zero-width marks) shows as its
+ /// percent-escapes, as do all non-ASCII characters of an `href` that looks
+ /// absolute but does not parse.
+@@ -132,6 +133,15 @@
+
+ /// `href`'s head and rest, before any cut ([`hint_url`]).
+ fn hint_parts(href: &str) -> (String, String) {
++    if let Some((prefix, path)) = href.split_once(':')
++        && ((prefix.len() == 1
++            && prefix.as_bytes()[0].is_ascii_alphabetic()
++            && path.starts_with(['/', '\\']))
++            || (prefix.eq_ignore_ascii_case("computer") && path.starts_with("//")))
++    {
++        // These links carry filesystem paths, even on a different controller OS.
++        return (format!("{prefix}:"), file_hint(path));
++    }
+     if href.starts_with("//") {
+         // As a page of a secure site would resolve it: the same host rules
+         // (punycode, ports), with no scheme of its own to show.
+@@ -150,12 +160,50 @@
+             }
+             return (head, rest);
+         }
+-        return (String::new(), escaped(href, true));
++        return (String::new(), escaped(href, HintText::AsciiUrl));
+     }
+     match url::Url::parse(href) {
++        Ok(parsed) if matches!(parsed.scheme(), "file" | "openbitfun") => {
++            let (head, rest) = parsed_parts(&parsed, 0);
++            (head, file_hint(&rest))
++        }
+         Ok(parsed) => parsed_parts(&parsed, 0),
+-        Err(_) => (String::new(), escaped(href, has_scheme(href))),
+-    }
++        Err(_) if has_scheme(href) => (String::new(), escaped(href, HintText::AsciiUrl)),
++        Err(_) => (String::new(), file_hint(href)),
++    }
++}
++
++/// Decode only the pathname. An escaped delimiter stays distinguishable
++/// from one written in the link, and a malformed path stays as supplied.
++fn file_hint(rest: &str) -> String {
++    let (path, suffix) = rest.split_at(rest.find(['?', '#']).unwrap_or(rest.len()));
++    let decoded = decoded_path(path);
++    let mut shown = escaped(decoded.as_deref().unwrap_or(path), HintText::FilePath);
++    shown.push_str(&escaped(suffix, HintText::Url));
++    shown
++}
++
++fn decoded_path(path: &str) -> Option<String> {
++    use percent_encoding::percent_decode_str;
++    if !path.contains('%') {
++        return None;
++    }
++    let mut shown = String::with_capacity(path.len());
++    let mut start = 0;
++    for (at, _) in path.match_indices('%') {
++        let hex = path.get(at + 1..at + 3)?;
++        if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
++            return None;
++        }
++        let byte = u8::from_str_radix(hex, 16).ok()?;
++        if b":/\\?#".contains(&byte) {
++            shown.push_str(&percent_decode_str(&path[start..at]).decode_utf8().ok()?);
++            shown.push_str(&path[at..at + 3]);
++            start = at + 3;
++        }
++    }
++    shown.push_str(&percent_decode_str(&path[start..]).decode_utf8().ok()?);
++    Some(shown)
+ }
+
+ /// Whether the authority of the scheme-relative `href` writes a port
+@@ -240,14 +288,13 @@
+ }
+
+ /// `href` with the characters a hint must not show as they are (controls,
+-/// white space, bidi controls and invisible marks; all non-ASCII ones when
+-/// `ascii`) as percent-escapes of their UTF-8 bytes.
+-fn escaped(href: &str, ascii: bool) -> String {
++/// white space, bidi controls and invisible marks) as percent-escapes.
++fn escaped(href: &str, mode: HintText) -> String {
+     use std::fmt::Write as _;
+     let mut out = String::with_capacity(href.len());
+     for c in href.chars() {
+         let hidden = c.is_control()
+-            || c.is_whitespace()
++            || (c.is_whitespace() && !(matches!(mode, HintText::FilePath) && c == ' '))
+             || matches!(
+                 c,
+                 '\u{061C}'
+@@ -262,7 +309,7 @@
+                     | '\u{FEFF}'
+                     | '\u{FFA0}'
+             )
+-            || (ascii && !c.is_ascii());
++            || (matches!(mode, HintText::AsciiUrl) && !c.is_ascii());
+         if hidden {
+             let mut bytes = [0; 4];
+             for b in c.encode_utf8(&mut bytes).bytes() {
+@@ -273,6 +320,12 @@
+         }
+     }
+     out
++}
++
++enum HintText {
++    FilePath,
++    Url,
++    AsciiUrl,
+ }
+
+ #[cfg(test)]
+@@ -455,6 +508,45 @@
+     }
+
+     #[test]
++    fn file_hints_decode_the_path_before_shortening_it() {
++        let name = "%E7%BC%96%E8%BE%91%E8%8D%89%E7%A8%BF.md";
++        for prefix in [
++            "C:/Users/me/",
++            r"D:\Work\",
++            "/Users/me/",
++            "../",
++            "file:///tmp/",
++            "computer:///tmp/",
++            "openbitfun://current-session/",
++        ] {
++            let href = format!("{prefix}My%20Games/{name}#L7");
++            let expected = format!("{prefix}My Games/编辑草稿.md#L7");
++            assert_eq!(line(&href), expected);
++        }
++        let href = format!("C:/Users/me/{}/My%20Games/{name}", "folder/".repeat(10));
++        let hint = line(&href);
++        assert_eq!(hint.chars().count(), SHOWN);
++        assert!(hint.starts_with("C:/Users/me/") && hint.contains('…'));
++        assert!(hint.ends_with("My Games/编辑草稿.md"));
++    }
++
++    #[test]
++    fn file_hint_decoding_is_limited_to_one_path_and_keeps_hidden_text_escaped() {
++        assert_eq!(line("a+b%2520.md?x=%20#%20"), "a+b%20.md?x=%20#%20");
++        assert_eq!(line("a%2Fb%20c%23d.md#L7"), "a%2Fb c%23d.md#L7");
++        assert_eq!(line("a%20b%0A%E2%80%AE.md"), "a b%0A%E2%80%AE.md");
++        for href in [
++            "bad%FF%20name",
++            "bad%2G%20name",
++            "https://example.com/a%20b",
++            "//host/a%20b",
++            "#a%20b",
++        ] {
++            assert_eq!(line(href), href);
++        }
++    }
++
++    #[test]
+     fn an_absolute_looking_href_that_does_not_parse_shows_in_ascii() {
+         let (head, rest) = parts("https://\u{430}pple.com:99999/");
+         assert!(head.is_empty());

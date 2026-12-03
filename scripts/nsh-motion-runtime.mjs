@@ -17,6 +17,7 @@ const version = NSH_VERSION.slice(1);
 const patches = path.join(root, 'patches', `nsh-${version}`);
 const cache = path.join(root, 'target', 'nsh-runtime', version);
 const checksum = {
+  core: '1b66be38948f3ac337e4caef469810de9eb0b61e58baf2caaf1f4aa5b19ddd3b',
   base: '3b10a3d1c9d55fb34516d7d7d32d0c5b97f4c6822501d53a165f905c691a6631',
   web: 'c218216e2aa8a271c8ef1f5a2812825e5ee5241de0f489e2ef035f6e0621327e',
   macos: 'b216d5cda484c4898a8ff5a0ef6c735840fcece7d53e0b23574c15f56dc54606',
@@ -70,6 +71,7 @@ export function applyPatch(stage, patch) {
 }
 
 const textViewPatch = path.join(patches, 'literal-tilde.patch');
+const linkHintPatch = path.join(patches, 'file-link-hint.patch');
 
 function crateSource(crate, digest, sourcePatches, env) {
   return prepare(crate, sourcePatches, stage => {
@@ -95,6 +97,13 @@ export function platformSource(platform, env = process.env) {
 
 export function baseSource(env = process.env) {
   return crateSource('nsh-base', checksum.base, [textViewPatch], env);
+}
+
+export function sharedSources(env = process.env) {
+  return [
+    baseSource(env),
+    crateSource('nsh-core', checksum.core, [linkHintPatch], env),
+  ];
 }
 
 function pinnedNsh(env) {
@@ -156,7 +165,7 @@ function buildWebModule(web, development, env) {
   run(env.CARGO || 'cargo', ['build', '--lib', '--locked', '--manifest-path', path.join(source, 'Cargo.toml'),
     '--target', target, '--target-dir', targetDir, '--release', '--no-default-features',
     '--features', development ? 'dev' : 'browser,linkable',
-    '--config', `paths = ${JSON.stringify([baseSource(env)])}`,
+    '--config', `paths = ${JSON.stringify(sharedSources(env))}`,
     '--config', 'profile.release.opt-level="z"', '--config', 'profile.release.lto="fat"',
     '--config', 'profile.release.codegen-units=1', '--config', 'profile.release.strip=true',
     '--config', 'profile.release.panic="abort"',
@@ -170,7 +179,7 @@ export function webRuntimeEnv(env, development = false) {
   const source = installedComponent('web', env);
   const patch = path.join(patches, 'web.patch');
   const module = development ? 'nsh-dev.wasm' : 'nsh-browser.wasm';
-  const runtime = prepare(development ? 'web-dev' : 'web', [patch, textViewPatch, path.join(source, 'nsh.js'), path.join(source, module)], stage => {
+  const runtime = prepare(development ? 'web-dev' : 'web', [patch, textViewPatch, linkHintPatch, path.join(source, 'nsh.js'), path.join(source, module)], stage => {
     const web = path.join(stage, 'web');
     cpSync(source, web, { recursive: true });
     applyPatch(web, patch);
@@ -193,7 +202,7 @@ function mobileCargoEnv(env, paths) {
 }
 
 export function iosRuntimeEnv(env) {
-  return mobileCargoEnv(env, [baseSource(env), platformSource('ios', env)]);
+  return mobileCargoEnv(env, [...sharedSources(env), platformSource('ios', env)]);
 }
 
 // The HarmonyOS adapter is a separately locked NSH module. Give this build
@@ -259,8 +268,8 @@ export function androidRuntimeEnv(env) {
 export function runtimeEnv(target, env, development = false) {
   switch (target) {
     case 'web': return webRuntimeEnv(env, development);
-    case 'android': return mobileCargoEnv(androidRuntimeEnv(env), [baseSource(env)]);
-    case 'harmonyos': return mobileCargoEnv(harmonyRuntimeEnv(env), [baseSource(env)]);
+    case 'android': return mobileCargoEnv(androidRuntimeEnv(env), sharedSources(env));
+    case 'harmonyos': return mobileCargoEnv(harmonyRuntimeEnv(env), sharedSources(env));
     case 'ios':
     case 'ios-simulator': return iosRuntimeEnv(env);
     default: throw new Error(`Unsupported NSH target: ${target}`);
