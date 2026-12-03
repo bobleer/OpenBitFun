@@ -545,6 +545,10 @@ const TARGET_LEVELS: &[(&str, log::LevelFilter)] = &[
     // tables and sessions several times a second; keep info and up, and the
     // route sync at warn (same policy as the phone's logger).
     ("easytier_core", log::LevelFilter::Info),
+    (
+        "easytier_core::connectivity::stun::client",
+        log::LevelFilter::Warn,
+    ),
     ("easytier_core::peers::route", log::LevelFilter::Warn),
     ("easytier_core::peers::peer_center", log::LevelFilter::Warn),
     (
