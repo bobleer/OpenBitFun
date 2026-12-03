@@ -416,6 +416,26 @@ fn parse_remote_commits(output: &str) -> Vec<GitCommit> {
         .collect()
 }
 
+fn remote_commit_history(
+    repository_path: &str,
+    output: &RemoteGitOutput,
+) -> Result<Vec<GitCommit>, String> {
+    if output.exit_code == 0 {
+        return Ok(parse_remote_commits(&output.stdout));
+    }
+    // The SSH command pins LC_ALL=C. Git distinguishes an unborn branch
+    // from a broken ref or a missing commit object in its diagnostic.
+    let diagnostic = remote_git_diagnostic(output);
+    if output.exit_code == 128
+        && diagnostic.starts_with("fatal: your current branch '")
+        && diagnostic.ends_with("' does not have any commits yet")
+        && !diagnostic.contains('\n')
+    {
+        return Ok(Vec::new());
+    }
+    Err(remote_git_error_message(repository_path, diagnostic))
+}
+
 fn git_log_args(params: &GitLogParams) -> Vec<String> {
     let mut args = vec![
         "log".to_string(),
@@ -1201,8 +1221,8 @@ pub async fn git_get_commits(
     )
     .await?
     {
-        let output = execute_remote_git_success(&state, &target, &git_log_args(&params)).await?;
-        return Ok(parse_remote_commits(&output));
+        let output = execute_remote_git_command(&state, &target, &git_log_args(&params)).await?;
+        return remote_commit_history(&target.repository_path, &output);
     }
 
     GitService::get_commits(&request.repository_path, params)
@@ -2371,6 +2391,45 @@ mod tests {
             stderr: stderr.to_string(),
             exit_code,
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn remote_commit_history_distinguishes_unborn_and_broken_head() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().to_str().unwrap();
+        let run = |command: String| {
+            let output = openbitfun_services_core::process_manager::create_command("sh")
+                .args(["-c", &command])
+                .output()
+                .unwrap();
+            remote_output(
+                &String::from_utf8_lossy(&output.stdout),
+                &String::from_utf8_lossy(&output.stderr),
+                output.status.code().unwrap(),
+            )
+        };
+        let init = run(build_remote_git_command_shared(
+            path,
+            ["init", "-b", "topic/new"],
+        ));
+        assert_eq!(init.exit_code, 0, "{}", init.stderr);
+
+        let history = || {
+            let output = run(build_remote_git_command(
+                path,
+                &git_log_args(&GitLogParams::default()),
+            ));
+            remote_commit_history(path, &output)
+        };
+        assert!(history().unwrap().is_empty());
+
+        std::fs::write(
+            directory.path().join(".git/HEAD"),
+            format!("{}\n", "1".repeat(40)),
+        )
+        .unwrap();
+        assert!(history().is_err());
     }
 
     #[test]
