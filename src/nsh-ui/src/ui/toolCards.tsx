@@ -1620,6 +1620,7 @@ function toolFilePath(call: ToolCallView): string | null {
  */
 export function ToolCard(props: {
   call: ToolCallView; cardId: string; status?: ToolRunState; reviewTarget?: ReviewTarget | null; live?: boolean;
+  activateFileWorkspace?: () => boolean;
 }) {
   const kind = computed(() => toolKindOf(props.call));
   const state = computed<ToolRunState>(() => props.status ?? persistedToolState(props.call));
@@ -1630,6 +1631,10 @@ export function ToolCard(props: {
     return toolFilePath(detailedToolCall(props.call));
   });
   const openFile: OpenToolFile = (path, base) => {
+    if (props.activateFileWorkspace && !props.activateFileWorkspace()) {
+      pushToast(tr("chat.historyActionNotReady"), "warning");
+      return;
+    }
     const workspace = activeWorkspace();
     if (!workspace?.rootPath) {
       pushToast(tr("git.noWorkspaceTitle"), "warning");

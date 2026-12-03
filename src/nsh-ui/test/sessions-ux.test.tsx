@@ -190,6 +190,35 @@ test("tool file preview fetches a shortened result path before opening it", asyn
     .toMatchObject({ workspaceId: "workspace-1", path: full });
 });
 
+test("tool file preview in a split session reads a relative POSIX filename on its fleet device", async () => {
+  const input = "docs/找茬记录/a\\b#1%20.png";
+  const path = `/srv/repo/${input}`;
+  const backend = createBackend({ fileContent: { [path]: previewPng } });
+  withCustomTurns(backend, { "s-b1": [imageToolTurn(input)] });
+  const host = fleetObpHost(backend, {
+    fleet: { protocol: 1, cursorState: {}, deviceId: "dev-a" },
+    navigator: { revision: 1, full: true, removedDeviceIds: [], totals: { running: 0, waiting: 0, unread: 0 }, devices: [
+      fleetDeviceRow("dev-a", "Controller", [{ workspaceId: "ws-a", name: "Controller project", rootPath: "/controller",
+        sessions: [fleetSessionRow("dev-a", "ws-a", "s-a1", "Controller session")] }], { isClientDevice: true }),
+      fleetDeviceRow("dev-b", "Owner", [{ workspaceId: "ws-b", name: "Project", rootPath: "/srv/repo", kind: "remote_ssh",
+        sessions: [fleetSessionRow("dev-b", "ws-b", "s-b1", "Screenshot")] }], { hostKind: "cli", state: "online" }),
+    ] },
+  });
+  const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, platform: "web", host: { handlers: host.handlers } });
+  await app.press("id:sidebar-session-s-a1");
+  await app.press("id:session-split-toggle");
+  await app.waitFor("id:secondary-session-pane");
+  await app.press("id:sidebar-session-s-b1");
+  await app.press("id:secondary-session-pane >> label:explore-group-explore:tool:view-image");
+  await app.press("id:secondary-session-pane >> label:open-tool-file-view_image");
+  await app.waitFor("image-viewer-toolbar");
+  const reads = host.fleetCalls.filter(call => ["get_file_metadata", "read_file_content"].includes(call.command));
+  expect(reads.map(call => [call.target, call.command, call.args.request])).toEqual([
+    ["dev-b", "get_file_metadata", { workspaceId: "ws-b", path }],
+    ["dev-b", "read_file_content", { workspaceId: "ws-b", filePath: path, encoding: "base64" }],
+  ]);
+});
+
 test("tauri transcript progressively discloses thinking, compact tool strips, checklist, diff, aux file open, and live ambient status", async () => {
   const backend = createBackend({
     sessions: [
