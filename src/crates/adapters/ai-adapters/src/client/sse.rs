@@ -166,7 +166,8 @@ pub(super) fn http_provider_error(
                         | "too_many_concurrent_requests"
                 )
             ));
-    if status == StatusCode::FORBIDDEN && concurrency_limited {
+    if status == StatusCode::FORBIDDEN && (message.contains("request limit") || concurrency_limited)
+    {
         error.category = ErrorCategory::RateLimit;
     }
     (error, concurrency_limited)
@@ -513,7 +514,7 @@ where
                         error_kind,
                         provider_recovery_hint_ms(&headers, &error_text),
                     );
-                    let retry_status = if concurrency_limited {
+                    let retry_status = if provider_error.category == ErrorCategory::RateLimit {
                         StatusCode::TOO_MANY_REQUESTS
                     } else {
                         status
@@ -927,10 +928,16 @@ mod tests {
     }
 
     #[test]
-    fn provider_concurrency_403_is_rate_limit_not_permission() {
+    fn forbidden_request_limits_are_retryable() {
         for (body, expected_code, concurrent) in [
             (CONCURRENCY_ERROR, Some("access_terminated_error"), true),
             (PERMISSION_CONCURRENCY_ERROR, Some("permission_error"), true),
+            (
+                r#"{"error":{"message":"REQUEST LIMIT reached","type":"permission_error"}}"#,
+                Some("permission_error"),
+                false,
+            ),
+            ("Per-minute request limit", None, false),
             (
                 r#"{"error":{"code":"too_many_concurrent_requests"}}"#,
                 Some("too_many_concurrent_requests"),
@@ -953,12 +960,22 @@ mod tests {
     }
 
     #[test]
-    fn concurrency_matching_preserves_other_http_errors() {
+    fn request_limit_matching_preserves_other_http_errors() {
         for (status, body, category) in [
             (
                 StatusCode::FORBIDDEN,
                 r#"{"error":{"message":"Access to this model has been terminated","type":"access_terminated_error"}}"#,
                 ErrorCategory::Permission,
+            ),
+            (
+                StatusCode::FORBIDDEN,
+                r#"{"error":{"message":"Access denied","param":"request limit"}}"#,
+                ErrorCategory::Permission,
+            ),
+            (
+                StatusCode::UNAUTHORIZED,
+                "request limit",
+                ErrorCategory::Auth,
             ),
             (
                 StatusCode::TOO_MANY_REQUESTS,
