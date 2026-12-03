@@ -5,7 +5,7 @@ use openbitfun_core::infrastructure::get_path_manager_arc;
 use serde::Serialize;
 use serde_json::Value;
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{
     atomic::{AtomicU8, Ordering},
@@ -17,7 +17,8 @@ const SESSION_DIR_PATTERN: &str = r"^\d{8}T\d{6}$";
 const MAX_LOG_SESSIONS: usize = 10;
 const FLASHGREP_LOG_TARGET_PREFIX: &str = "flashgrep";
 const FLOW_CHAT_LOG_FILE_NAME: &str = "flowchat.log";
-const FLOW_CHAT_LOG_MAX_FILE_SIZE: u64 = 10 * 1024 * 1024;
+const LOG_MAX_FILE_SIZE: u64 = 10 * 1024 * 1024;
+const MAX_RECORD_BYTES: usize = 32 * 1024;
 const FLOW_CHAT_LOG_MAX_BATCH_ENTRIES: usize = 256;
 const FLOW_CHAT_LOG_MAX_BATCH_BYTES: usize = 1024 * 1024;
 const FLOW_CHAT_LOG_MAX_ENTRY_BYTES: usize = 32 * 1024;
@@ -389,37 +390,110 @@ pub fn get_runtime_logging_info() -> RuntimeLoggingInfo {
     }
 }
 
-fn rotated_flow_chat_log_path(path: &std::path::Path, index: usize) -> PathBuf {
-    PathBuf::from(format!("{}.{}", path.to_string_lossy(), index))
+fn rotated_log_path(path: &Path, index: usize) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(format!(".{index}"));
+    PathBuf::from(name)
+}
+
+fn rotate_log(path: &Path) -> io::Result<()> {
+    let first = rotated_log_path(path, 1);
+    match fs::rename(&first, rotated_log_path(path, 2)) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    fs::rename(path, first)
+}
+
+// fern serializes access and flushes after each formatted record. Keep the
+// record together across its write() calls, even when a formatter emits
+// multiple lines. The cap also protects against oversized third-party logs.
+struct RuntimeLogWriter {
+    path: PathBuf,
+    file: Option<File>,
+    size: u64,
+    limit: u64,
+    record: Vec<u8>,
+    truncated: bool,
+}
+
+impl RuntimeLogWriter {
+    fn open(path: PathBuf, limit: u64) -> io::Result<Self> {
+        let file = OpenOptions::new().create(true).append(true).open(&path)?;
+        let size = file.metadata()?.len();
+        Ok(Self {
+            path,
+            file: Some(file),
+            size,
+            limit,
+            record: Vec::new(),
+            truncated: false,
+        })
+    }
+
+    fn flush_record(&mut self) -> io::Result<()> {
+        if self.size > 0 && self.size.saturating_add(self.record.len() as u64) > self.limit {
+            // Close the active handle before renaming it on Windows.
+            self.file.take();
+            rotate_log(&self.path)?;
+            self.size = 0;
+        }
+        if self.file.is_none() {
+            self.file = Some(
+                OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&self.path)?,
+            );
+        }
+        let file = self.file.as_mut().expect("opened log file");
+        file.write_all(&self.record)?;
+        self.size += self.record.len() as u64;
+        file.flush()
+    }
+}
+
+impl Write for RuntimeLogWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let keep = buf.len().min(MAX_RECORD_BYTES - self.record.len());
+        self.record.extend_from_slice(&buf[..keep]);
+        self.truncated |= keep < buf.len();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if self.record.is_empty() {
+            return Ok(());
+        }
+        if self.truncated {
+            const MARKER: &[u8] = b" [truncated]\n";
+            self.record.truncate(MAX_RECORD_BYTES - MARKER.len());
+            if let Err(error) = std::str::from_utf8(&self.record) {
+                self.record.truncate(error.valid_up_to());
+            }
+            self.record.extend_from_slice(MARKER);
+        }
+        let result = self.flush_record();
+        self.record.clear();
+        self.truncated = false;
+        result
+    }
 }
 
 fn rotate_flow_chat_log_if_needed(
-    path: &std::path::Path,
+    path: &Path,
     incoming_bytes: usize,
     max_file_size: u64,
 ) -> Result<(), String> {
-    let current_size = fs::metadata(path)
-        .map(|metadata| metadata.len())
-        .unwrap_or(0);
-    if current_size + incoming_bytes as u64 <= max_file_size {
-        return Ok(());
+    match fs::metadata(path) {
+        Ok(metadata) if metadata.len().saturating_add(incoming_bytes as u64) > max_file_size => {
+            rotate_log(path).map_err(|error| format!("Failed to rotate Flow Chat log: {error}"))
+        }
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("Failed to inspect Flow Chat log: {error}")),
     }
-
-    let first_backup = rotated_flow_chat_log_path(path, 1);
-    let second_backup = rotated_flow_chat_log_path(path, 2);
-    if second_backup.exists() {
-        fs::remove_file(&second_backup)
-            .map_err(|error| format!("Failed to remove old Flow Chat log backup: {}", error))?;
-    }
-    if first_backup.exists() {
-        fs::rename(&first_backup, &second_backup)
-            .map_err(|error| format!("Failed to rotate Flow Chat log backup: {}", error))?;
-    }
-    if path.exists() {
-        fs::rename(path, &first_backup)
-            .map_err(|error| format!("Failed to rotate Flow Chat log: {}", error))?;
-    }
-    Ok(())
 }
 
 fn serialize_flow_chat_diagnostics(entries: &[Value]) -> Result<Vec<u8>, String> {
@@ -472,7 +546,7 @@ pub fn append_flow_chat_diagnostics(entries: &[Value]) -> Result<usize, String> 
         fs::create_dir_all(parent)
             .map_err(|error| format!("Failed to create Flow Chat log directory: {}", error))?;
     }
-    rotate_flow_chat_log_if_needed(&path, output.len(), FLOW_CHAT_LOG_MAX_FILE_SIZE)?;
+    rotate_flow_chat_log_if_needed(&path, output.len(), LOG_MAX_FILE_SIZE)?;
     let mut file = OpenOptions::new()
         .create(true)
         .append(true)
@@ -569,16 +643,14 @@ fn is_app_log_target(target: &str) -> bool {
 /// The runtime logger: per-target levels and the session files `app.log`,
 /// `ai.log`, `flashgrep.log` and `webview.log` (UI logs), plus stdout in
 /// debug builds.
-/// Files are not rotated within a session; old sessions are pruned by
-/// [`spawn_log_cleanup_task`].
+/// Each file keeps two rotated backups in the same session directory.
 pub fn install_native_runtime_logging(config: &LogConfig) -> Result<(), String> {
     let session_dir = &config.session_log_dir;
-    let file = |name: &str| -> Result<File, String> {
-        OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(session_dir.join(format!("{name}.log")))
-            .map_err(|error| format!("Failed to open {name}.log: {error}"))
+    let file = |name: &str| -> Result<Box<dyn Write + Send>, String> {
+        let writer =
+            RuntimeLogWriter::open(session_dir.join(format!("{name}.log")), LOG_MAX_FILE_SIZE)
+                .map_err(|error| format!("Failed to open {name}.log: {error}"))?;
+        Ok(Box::new(writer))
     };
     let mut dispatch = fern::Dispatch::new().level(log::LevelFilter::Trace);
     for (target, level) in TARGET_LEVELS {
@@ -762,16 +834,51 @@ mod tests {
 
     #[test]
     fn rotates_flow_chat_log_before_the_next_batch_exceeds_the_limit() {
-        let temp_dir = tempfile::tempdir().expect("create temp dir");
-        let path = temp_dir.path().join(FLOW_CHAT_LOG_FILE_NAME);
-        fs::write(&path, b"12345678").expect("write active log");
-
-        rotate_flow_chat_log_if_needed(&path, 4, 10).expect("rotate log");
-
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FLOW_CHAT_LOG_FILE_NAME);
+        fs::write(&path, b"12345678").unwrap();
+        rotate_flow_chat_log_if_needed(&path, 4, 10).unwrap();
         assert!(!path.exists());
+        assert_eq!(fs::read(rotated_log_path(&path, 1)).unwrap(), b"12345678");
+    }
+
+    #[test]
+    fn runtime_log_rotates_complete_records_and_keeps_two_backups() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.log");
+        let mut writer = RuntimeLogWriter::open(path.clone(), 8).unwrap();
+        for record in ["one", "two", "three", "four", "five"] {
+            writer.write_all(record.as_bytes()).unwrap();
+            writer.write_all(b"\n").unwrap();
+            writer.flush().unwrap();
+        }
+        assert_eq!(fs::read_to_string(&path).unwrap(), "five\n");
         assert_eq!(
-            fs::read(rotated_flow_chat_log_path(&path, 1)).expect("read backup"),
-            b"12345678"
+            fs::read_to_string(rotated_log_path(&path, 1)).unwrap(),
+            "four\n"
         );
+        assert_eq!(
+            fs::read_to_string(rotated_log_path(&path, 2)).unwrap(),
+            "three\n"
+        );
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
+    }
+
+    #[test]
+    fn runtime_log_bounds_oversized_multibyte_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ai.log");
+        let writer = RuntimeLogWriter::open(path.clone(), LOG_MAX_FILE_SIZE).unwrap();
+        let (_, logger) = fern::Dispatch::new()
+            .chain(Box::new(writer) as Box<dyn Write + Send>)
+            .into_log();
+        logger.log(
+            &log::Record::builder()
+                .args(format_args!("{}", "测".repeat(100_000)))
+                .build(),
+        );
+        let text = fs::read_to_string(path).unwrap();
+        assert!(text.len() <= MAX_RECORD_BYTES);
+        assert!(text.ends_with(" [truncated]\n"));
     }
 }
