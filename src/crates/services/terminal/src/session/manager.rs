@@ -25,6 +25,35 @@ use super::{SessionSource, SessionStatus, TerminalSession};
 
 const COMMAND_TIMEOUT_INTERRUPT_GRACE_MS: Duration = Duration::from_millis(500);
 
+fn session_working_directory(requested: Option<&str>) -> TerminalResult<String> {
+    let path = match requested {
+        Some(dir) => std::path::absolute(dir).map_err(|err| {
+            TerminalError::InvalidConfig(format!(
+                "Cannot resolve terminal working directory '{dir}': {err}"
+            ))
+        })?,
+        None => std::env::current_dir()?,
+    };
+    // portable-pty substitutes the user's home when its is_dir() check fails.
+    let metadata = std::fs::metadata(&path).map_err(|err| {
+        TerminalError::InvalidConfig(format!(
+            "Cannot access terminal working directory '{}': {err}",
+            path.display()
+        ))
+    })?;
+    if !metadata.is_dir() {
+        return Err(TerminalError::InvalidConfig(format!(
+            "Terminal working directory '{}' is not a directory",
+            path.display()
+        )));
+    }
+    path.into_os_string().into_string().map_err(|path| {
+        TerminalError::InvalidConfig(format!(
+            "Terminal working directory is not valid UTF-8: {path:?}"
+        ))
+    })
+}
+
 async fn prepare_shell_integration_input(
     session_integrations: &Arc<RwLock<HashMap<String, ShellIntegration>>>,
     session_id: &str,
@@ -680,14 +709,8 @@ impl SessionManager {
                 .unwrap_or_else(|| ShellDetector::get_default_shell().shell_type)
         });
 
-        // Determine working directory
-        let cwd = cwd.unwrap_or_else(|| {
-            self.config.default_cwd.clone().unwrap_or_else(|| {
-                std::env::current_dir()
-                    .map(|p| p.to_string_lossy().to_string())
-                    .unwrap_or_else(|_| ".".to_string())
-            })
-        });
+        let requested_cwd = cwd.as_deref().or(self.config.default_cwd.as_deref());
+        let cwd = session_working_directory(requested_cwd)?;
 
         // Generate name
         let name = name.unwrap_or_else(|| {
@@ -729,7 +752,12 @@ impl SessionManager {
 
         // Inject shell integration if enabled and supported
         if enable_integration && shell_type.supports_integration() {
-            self.inject_shell_integration(&mut shell_config, &shell_type, &nonce);
+            self.inject_shell_integration(
+                &mut shell_config,
+                &shell_type,
+                &nonce,
+                requested_cwd.map(|_| cwd.as_str()),
+            );
         }
 
         // Use provided dimensions or fall back to config defaults
@@ -822,6 +850,7 @@ impl SessionManager {
         shell_config: &mut ShellConfig,
         shell_type: &ShellType,
         nonce: &str,
+        initial_directory: Option<&str>,
     ) {
         // Set environment variables for shell integration
         // NOTE: Do NOT set TERMINAL_SHELL_INTEGRATION here! The script checks this
@@ -897,6 +926,10 @@ impl SessionManager {
                 shell_config
                     .args
                     .push(script_path.to_string_lossy().to_string());
+                if let Some(directory) = initial_directory {
+                    shell_config.args.push("-InitialDirectory".to_string());
+                    shell_config.args.push(directory.to_owned());
+                }
             }
             _ => {}
         }
@@ -1693,7 +1726,109 @@ impl Drop for SessionManager {
 
 #[cfg(test)]
 mod tests {
-    use super::{compute_stream_output_delta, CommandCompletionReason};
+    use super::{compute_stream_output_delta, CommandCompletionReason, SessionManager};
+    use crate::config::TerminalConfig;
+    use crate::shell::ShellType;
+
+    fn test_session_manager(root: &std::path::Path) -> SessionManager {
+        let mut config = TerminalConfig::default();
+        config.shell_integration.scripts_dir = Some(root.join("scripts"));
+        SessionManager::new(config)
+    }
+
+    #[tokio::test]
+    async fn unavailable_working_directory_does_not_start_a_session_in_home() {
+        let temp = tempfile::tempdir().unwrap();
+        let manager = test_session_manager(temp.path());
+        let file = temp.path().join("file");
+        std::fs::write(&file, "").unwrap();
+        for path in [temp.path().join("missing"), file] {
+            let shell = if cfg!(windows) {
+                ShellType::Cmd
+            } else {
+                ShellType::Sh
+            };
+            let result = manager
+                .create_session(
+                    Some("cwd-test".into()),
+                    None,
+                    Some(shell),
+                    Some(path.display().to_string()),
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .await;
+            if result.is_ok() {
+                manager.close_session("cwd-test", true).await.unwrap();
+            }
+            assert!(result
+                .unwrap_err()
+                .to_string()
+                .contains(path.to_str().unwrap()));
+            assert!(manager.get_session("cwd-test").await.is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn shell_reads_from_the_requested_working_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let workspace = temp.path().join("project [1]'s files");
+        std::fs::create_dir(&workspace).unwrap();
+        std::fs::write(workspace.join("marker.txt"), "workspace-marker-content").unwrap();
+        let manager = test_session_manager(temp.path());
+        let (shell, command) = if cfg!(windows) {
+            // Simulate a profile that changes location before the integration script runs,
+            // without writing to the user's PowerShell profile.
+            let scripts = manager.scripts_manager.scripts_dir();
+            let startup = scripts.join("powershell.ps1");
+            std::fs::rename(&startup, scripts.join("integration.ps1")).unwrap();
+            std::fs::write(
+                &startup,
+                r#"param([string]$InitialDirectory)
+Set-Location -LiteralPath $PSScriptRoot
+. (Join-Path $PSScriptRoot 'integration.ps1') -InitialDirectory $InitialDirectory
+"#,
+            )
+            .unwrap();
+            (ShellType::PowerShell, "Get-Content -LiteralPath marker.txt")
+        } else {
+            (ShellType::Sh, "cat marker.txt")
+        };
+        let id = "read-cwd";
+        let mut output = manager.subscribe_session_output(id);
+        manager
+            .create_session(
+                Some(id.into()),
+                None,
+                Some(shell),
+                Some(workspace.to_str().unwrap().replace('\\', "/")),
+                None,
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        manager.send_command(id, command).await.unwrap();
+        let read = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+            let mut text = String::new();
+            while let Some(chunk) = output.recv().await {
+                text.push_str(&chunk);
+                if text.contains("workspace-marker-content") {
+                    return true;
+                }
+            }
+            false
+        })
+        .await;
+        manager.close_session(id, true).await.unwrap();
+        assert!(
+            read.unwrap_or(false),
+            "shell could not read the workspace marker"
+        );
+    }
 
     #[test]
     fn stream_output_delta_returns_utf8_suffix_without_cutting_chars() {
