@@ -152,6 +152,7 @@ test("GenUI controls keep their card state and send to their session across a fl
   withTurns(backend, genuiTurn(STEPPER.replace("Pasta night for", "Entry menu for"), { guests: 2 }), "s-a1");
   withTurns(backend, genuiTurn(STEPPER
     .replace("Pasta night for", "Owner menu for")
+    .replace("title, stepper", 'HtmlView("<p>Archived counts</p>"), Chart("heatmap", [{k: "a", v: 1}], "k", ["v"]), title, stepper')
     .replace('"More"', '"More for owner"')
     .replaceAll("Suggest a wine", "Suggest a wine for owner")), "s-b1");
   const host = fleetObpHost(backend, {
@@ -185,6 +186,13 @@ test("GenUI controls keep their card state and send to their session across a fl
   } });
   expect(composerValue(app)).toBe("Entry draft");
   expect(composerValue(app, "secondary-composer")).toBe("Owner draft");
+
+  await app.press("Regenerate native figure");
+  const recoveredDraft = composerValue(app, "secondary-composer") as string;
+  expect(recoveredDraft).toContain("Owner draft\n\n");
+  expect(recoveredDraft).toContain("turn-genui");
+  expect(composerValue(app)).toBe("Entry draft");
+  expect(sent()).toHaveLength(1);
 
   await app.hover("id:split-divider-proximity-left");
   await app.press("split-divider-swap");
@@ -256,4 +264,137 @@ test("a failed GenerativeUI candidate leaves no card; an unknown component is na
   await app.press("label:explore-group-explore:tool:genui-bad");
   expect(app.texts().join("\n")).toContain("Not drawn in this view: Hologram");
   expect(app.texts().join("\n")).not.toContain("invalid source");
+});
+
+test("GenUI Row, Box, Grid, Chart and Svg stay within the transcript column width", async () => {
+  const layoutProgram = [
+    'root = Col([cards, note, badges, wideBox, grid, centeredChart, svgFixed, svgWide])',
+    'cards = Row([Card([Title("01 · Stage one", "md"), Text("Long description that would overflow a horizontal row without CSS-compatible flex shrinking and wrapping across lines.", "sm")]), Card([Title("02 · Stage two", "md"), Text("Second card description that must remain visible inside the transcript column instead of shooting past the right edge.", "sm")])], 3)',
+    'note = Row([Icon("info"), Text("A very long inline status sentence next to an icon and a trailing badge to verify wrapping inside a Row."), Badge("LIVE", "success")], 2)',
+    'badges = Row([Badge("Rust"), Badge("TypeScript"), Badge("MCP Server"), Badge("Linux Sandbox"), Badge("Protocol"), Badge("OpenTelemetry"), Badge("Cloud Tasks"), Badge("App Server"), Badge("Skills"), Badge("Hooks"), Badge("WebSocket"), Badge("Code Mode")], 2)',
+    'wideBox = Box([Text("Oversized box")], "col", 2, 3, null, "md", true, 980)',
+    'grid = Grid([Card([Text("Grid A")]), Card([Text("Grid B")]), Card([Text("Grid C")]), Card([Text("Grid D")])], 4, 240)',
+    'centeredChart = Col([Chart("bar", [{m: "Jan", v: 12}, {m: "Feb", v: 24}], "m", ["v"])], 2, "center")',
+    'svgFixed = Svg([Rect(0, 0, 200, 100, "#3b82f6")], "0 0 200 100", null, 120)',
+    'svgWide = Svg([Rect(0, 0, 1200, 400, "#ef4444")], "0 0 1200 400", 1200, 400)',
+  ].join("\n");
+
+  const backend = createBackend();
+  withTurns(backend, genuiTurn(layoutProgram));
+  const app = await open("../App.tsx", { width: 1024, height: 1600, platform: "macos", host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.press("label:explore-group-explore:tool:genui-1");
+  await app.waitFor("01 · Stage one");
+
+  const rootBox = app.layout("label:genui-explore:tool:genui-1|genui-1")!;
+  expect(rootBox).not.toBeNull();
+  expect(rootBox.width).toBeGreaterThan(400);
+  expect(rootBox.width).toBeLessThanOrEqual(760);
+  const rightEdge = rootBox.x + rootBox.width;
+
+  const card1 = app.layout("text:01 · Stage one")!;
+  const card2 = app.layout("text:02 · Stage two")!;
+  expect(card1.x + card1.width).toBeLessThanOrEqual(rightEdge + 1);
+  expect(card2.x + card2.width).toBeLessThanOrEqual(rightEdge + 1);
+  expect(card2.x).toBeGreaterThan(card1.x);
+
+  const liveBadge = app.layout("text:LIVE")!;
+  expect(liveBadge.x + liveBadge.width).toBeLessThanOrEqual(rightEdge + 1);
+
+  const lastBadge = app.layout("text:Code Mode")!;
+  expect(lastBadge.x + lastBadge.width).toBeLessThanOrEqual(rightEdge + 1);
+
+  const wideBox = app.layout("text:Oversized box")!;
+  expect(wideBox.x + wideBox.width).toBeLessThanOrEqual(rightEdge + 1);
+
+  const chart = app.layout("label:genui-chart-bar")!;
+  expect(chart.width).toBeGreaterThanOrEqual(rootBox.width - 2);
+
+  const svgFixed = app.layout("label:genui-svg-s:svgFixed/Svg")!;
+  expect(svgFixed.width).toBe(240);
+  expect(svgFixed.height).toBe(120);
+
+  const svgWide = app.layout("label:genui-svg-s:svgWide/Svg")!;
+  expect(svgWide.width).toBeLessThanOrEqual(rootBox.width + 1);
+
+  // On a narrow viewport, Grid respects minChildWidth (240px) and drops to 1 column.
+  const narrow = await open("../App.tsx", { width: 390, height: 1600, platform: "macos", host: { handlers: backend.handlers } });
+  await openSession(narrow, "NSH skeleton");
+  await narrow.press("label:explore-group-explore:tool:genui-1");
+  await narrow.waitFor("Grid A");
+  const narrowRoot = narrow.layout("label:genui-explore:tool:genui-1|genui-1")!;
+  const narrowRight = narrowRoot.x + narrowRoot.width;
+  const gridA = narrow.layout("text:Grid A")!;
+  const gridB = narrow.layout("text:Grid B")!;
+  expect(gridB.y).toBeGreaterThan(gridA.y);
+  const narrowCard2 = narrow.layout("text:02 · Stage two")!;
+  expect(narrowCard2.x + narrowCard2.width).toBeLessThanOrEqual(narrowRight + 1);
+});
+
+test("GenUI Row equalizes sibling cards across rows and List(timeline) renders editorial rail", async () => {
+  const program = [
+    "root = Col([row1, row2, timeline])",
+    'row1 = Row([Card([Caption("01"), Title("Short", "sm"), Text("One line.", "sm")]), Card([Caption("02"), Title("Longer card title that wraps onto a second line", "sm"), Text("Several sentences of detail that make this card taller than its sibling in the first row.", "sm")])], 3)',
+    'row2 = Row([Card([Caption("03"), Title("Balanced left", "sm"), Text("Lots of copy on the left side to test whether the column gutter stays aligned.", "sm")]), Card([Caption("04"), Title("Right", "sm"), Text("Brief.", "sm")])], 3)',
+    'timeline = List([ListItem("Foundation", "Single-package TypeScript CLI", "2025-04"), ListItem("Rust rewrite", "Core, exec, and TUI move to Rust", "2025-06")], true)',
+  ].join("\n");
+
+  const backend = createBackend();
+  withTurns(backend, genuiTurn(program));
+  const app = await open("../App.tsx", { width: 1024, height: 1400, platform: "macos", host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.press("label:explore-group-explore:tool:genui-1");
+  await app.waitFor("Foundation");
+
+  // Sibling cards in both rows share the exact same column start X (razor-straight gutter).
+  const c1 = app.layout("text:01")!;
+  const c2 = app.layout("text:02")!;
+  const c3 = app.layout("text:03")!;
+  const c4 = app.layout("text:04")!;
+  expect(Math.abs(c1.x - c3.x)).toBeLessThanOrEqual(2);
+  expect(Math.abs(c2.x - c4.x)).toBeLessThanOrEqual(2);
+  expect(c2.x).toBeGreaterThan(c1.x + 120);
+
+  // Editorial timeline renders markers, titles, and subtitles cleanly.
+  expect(app.shows("text:2025-04")).toBe(true);
+  expect(app.shows("text:2025-06")).toBe(true);
+  expect(app.shows("text:Single-package TypeScript CLI")).toBe(true);
+});
+
+test("GenUI Grid tolerates pixel width in arg 2, wraps 4 cards into 2x2, and keeps badges and index captions intact", async () => {
+  const program = [
+    "root = Col([cards])",
+    "cards = Grid([m1, m2, m3, m4], 380)",
+    'm1 = Card([Row([Caption("01"), Badge("Interfaces & Surface", "info")], 2, "center", "between"), Title("Interfaces", "sm"), Badge("product-capabilities"), Text("**Command** `pnpm run desktop:dev`", "xs")])',
+    'm2 = Card([Row([Caption("02"), Badge("Assembly", "purple")], 2, "center", "between"), Title("Assembly", "sm"), Badge("execution/agent-runtime")])',
+    'm3 = Card([Row([Caption("03"), Badge("Execution", "success")], 2, "center", "between"), Title("Execution", "sm")])',
+    'm4 = Card([Row([Caption("04"), Badge("Services", "warning")], 2, "center", "between"), Title("Services", "sm")])',
+  ].join("\n");
+
+  const backend = createBackend();
+  withTurns(backend, genuiTurn(program));
+  const app = await open("../App.tsx", { width: 1024, height: 1400, platform: "macos", host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.press("label:explore-group-explore:tool:genui-1");
+  await app.waitFor("Interfaces");
+
+  const rootBox = app.layout("label:genui-explore:tool:genui-1|genui-1")!;
+  const rightEdge = rootBox.x + rootBox.width;
+  const c1 = app.layout("text:01")!;
+  const c2 = app.layout("text:02")!;
+  const c3 = app.layout("text:03")!;
+  const c4 = app.layout("text:04")!;
+
+  // 2x2 grid: 01 & 02 share top row; 03 & 04 sit on second row aligned with 01 & 02.
+  expect(Math.abs(c1.y - c2.y)).toBeLessThanOrEqual(4);
+  expect(c3.y).toBeGreaterThan(c1.y + 40);
+  expect(Math.abs(c1.x - c3.x)).toBeLessThanOrEqual(2);
+  expect(Math.abs(c2.x - c4.x)).toBeLessThanOrEqual(2);
+  // Wide columns (~half of root width, not 1/6 skinny strips).
+  expect(c2.x - c1.x).toBeGreaterThan(rootBox.width * 0.42);
+  // Short index caption never wraps onto two lines.
+  expect(c2.height).toBeLessThanOrEqual(24);
+  // Long badge never overflows the card/root right edge.
+  const longBadge = app.layout("text:execution/agent-runtime")!;
+  expect(longBadge.x + longBadge.width).toBeLessThanOrEqual(rightEdge + 1);
 });

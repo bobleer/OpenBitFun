@@ -684,6 +684,11 @@ const VISUALIZE_START = "\uE200visualize\uE202";
 const VISUALIZE_END = "\uE201";
 const VISUALIZE_DIRECTIVE_RE = /\uE200visualize\uE202([\s\S]*?)\uE201/g;
 const VISUALIZE_TRAILING_PARTIAL_RE = /\uE200(?:v(?:i(?:s(?:u(?:a(?:l(?:i(?:z(?:e(?:\uE202[^\uE201]*)?)?)?)?)?)?)?)?)?)?$/;
+// Older model replies sometimes put the reference in a fenced code block as
+// `visualize{"path":"..."}` instead of emitting the private-use marker.
+// Keep accepting that form so an otherwise valid published figure is not
+// reduced to a literal URI in the transcript.
+const LEGACY_VISUALIZE_LINE_RE = /^\s*visualize\s*(?:\(\s*)?(\{.*\})\s*\)?\s*$/;
 
 /** A parsed inline visualization figure reference from assistant prose. */
 export interface InlineFigureDirective {
@@ -692,6 +697,39 @@ export interface InlineFigureDirective {
   title?: string;
   /** The sealed HTML, when the turn carried it (`publishedFigures`). */
   source?: string;
+}
+
+const LEGACY_VISUALIZE_PREFIX = "openbitfun://current-session/artifacts/visualizations/v1/";
+const CANONICAL_VISUALIZE_PREFIX = "openbitfun://current-session/artifacts/visualizations/v2/";
+
+/** Keeps legacy figure references readable while normalizing only the exact v1 URI prefix. */
+export function canonicalVisualizePath(path: string): string {
+  return path.startsWith(LEGACY_VISUALIZE_PREFIX)
+    ? `${CANONICAL_VISUALIZE_PREFIX}${path.slice(LEGACY_VISUALIZE_PREFIX.length)}`
+    : path;
+}
+
+function legacyVisualizeDirective(line: string): { path: string; title?: string; source?: string } | undefined {
+  const match = line.match(LEGACY_VISUALIZE_LINE_RE);
+  if (!match) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(match[1]);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+    const record = parsed as Record<string, unknown>;
+    const path = typeof record.path === "string" ? canonicalVisualizePath(record.path.trim()) : "";
+    if (!path) return undefined;
+    const title = typeof record.title === "string" && record.title.trim() ? record.title.trim() : undefined;
+    const source = typeof record.source === "string" && record.source ? record.source : undefined;
+    return { path, ...(title ? { title } : {}), ...(source ? { source } : {}) };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Returns whether a reply contains either the current or legacy figure marker. */
+export function hasVisualizeDirective(text: string): boolean {
+  if (!text) return false;
+  return text.includes(VISUALIZE_START) || text.split(/\r?\n/).some(line => Boolean(legacyVisualizeDirective(line)));
 }
 
 function slugFromFigurePath(path: string): string {
@@ -710,7 +748,7 @@ export function extractVisualizeDirectives(
   markdown: string,
   options?: { streaming?: boolean },
 ): { text: string; figures: InlineFigureDirective[] } {
-  if (!markdown || !markdown.includes("\uE200")) {
+  if (!markdown || !hasVisualizeDirective(markdown)) {
     return { text: markdown, figures: [] };
   }
   const figures: InlineFigureDirective[] = [];
@@ -720,11 +758,12 @@ export function extractVisualizeDirectives(
       const parsed: unknown = JSON.parse(rawJson.trim());
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
         const record = parsed as Record<string, unknown>;
-        const path = typeof record.path === "string" ? record.path.trim() : "";
+        const path = typeof record.path === "string" ? canonicalVisualizePath(record.path.trim()) : "";
         const title = typeof record.title === "string" && record.title.trim() ? record.title.trim() : undefined;
+        const source = typeof record.source === "string" && record.source ? record.source : undefined;
         if (path && !seen.has(path)) {
           seen.add(path);
-          figures.push({ path, slug: slugFromFigurePath(path), ...(title ? { title } : {}) });
+          figures.push({ path, slug: slugFromFigurePath(path), ...(title ? { title } : {}), ...(source ? { source } : {}) });
         }
       }
     } catch {
@@ -735,6 +774,22 @@ export function extractVisualizeDirectives(
   if (options?.streaming && cleaned.includes("\uE200")) {
     cleaned = cleaned.replace(VISUALIZE_TRAILING_PARTIAL_RE, "");
   }
+  const legacyLines: string[] = [];
+  for (const line of cleaned.split(/\r?\n/)) {
+    const legacy = legacyVisualizeDirective(line);
+    if (!legacy) {
+      legacyLines.push(line);
+      continue;
+    }
+    const { path, title, source } = legacy;
+    if (!seen.has(path)) {
+      seen.add(path);
+      figures.push({ path, slug: slugFromFigurePath(path), ...(title ? { title } : {}), ...(source ? { source } : {}) });
+    }
+  }
+  // A legacy marker is commonly the only line in a fenced block. Remove the
+  // now-empty fence so the transcript does not leave a blank code card.
+  cleaned = legacyLines.join("\n").replace(/(^|\n)[ \t]*```[^\n]*\n[ \t]*```(?=\n|$)/g, "$1");
   if (cleaned !== markdown) {
     cleaned = cleaned.replace(/\n{3,}/g, "\n\n").trim();
   }
@@ -743,7 +798,7 @@ export function extractVisualizeDirectives(
 
 /** Fast helper that removes `visualize{...}` markers from plain text / summaries. */
 export function stripVisualizeDirectives(text: string): string {
-  if (!text || (!text.includes(VISUALIZE_START) && !text.includes(VISUALIZE_END))) return text;
+  if (!text || (!hasVisualizeDirective(text) && !text.includes(VISUALIZE_END))) return text;
   return extractVisualizeDirectives(text, { streaming: true }).text;
 }
 

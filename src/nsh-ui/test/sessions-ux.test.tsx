@@ -1841,6 +1841,13 @@ test("first /model opens above the composer without first pressing the model sel
 
 test("/model switches models locally, bare /goal & /btw open dialogs, and visualize/Skill cards render cleanly", async () => {
   const backend = createBackend();
+  const nativeFigureSource =
+    '<figure data-openbitfun-visualize><figcaption>P99 Latency</figcaption><script type="application/json">{"version":1,"kind":"line","columns":["Region","Milliseconds"],"rows":[["us-east",120],["eu-west",95],["ap-south",140]],"followUp":"Explain the slowest region."}</script></figure>';
+  const nativeOpenUiSource =
+    `<figure data-openbitfun-visualize><figcaption>Native architecture</figcaption><script type="application/json" data-openbitfun-openui>${JSON.stringify({
+      kind: "openui-lang",
+      content: 'root = Col([Title("Native architecture", "md"), Button("Explain", @ToAssistant("Explain the architecture"))])',
+    })}</script></figure>`;
   withCustomTurns(backend, {
     "session-1": [
       {
@@ -1848,6 +1855,20 @@ test("/model switches models locally, bare /goal & /btw open dialogs, and visual
         turnIndex: 0,
         status: "completed",
         userMessage: { id: "u-vis", content: "Plot latency" },
+        publishedFigures: [
+          {
+            uri: "openbitfun://current-session/artifacts/visualizations/v2/p99-latency.html",
+            title: "P99 Latency",
+            source: nativeFigureSource,
+            contentBytes: nativeFigureSource.length,
+          },
+          {
+            uri: "openbitfun://current-session/artifacts/visualizations/v2/native-architecture.html",
+            title: "Native architecture",
+            source: nativeOpenUiSource,
+            contentBytes: nativeOpenUiSource.length,
+          },
+        ],
         modelRounds: [
           {
             toolItems: [
@@ -1878,8 +1899,10 @@ test("/model switches models locally, bare /goal & /btw open dialogs, and visual
   const allText = app.texts().join("\n");
   expect(allText).not.toContain("\uE200visualize");
   expect(allText).not.toContain("openbitfun://current-session/artifacts/visualizations/v2/p99-latency.html\uE201");
-  await app.waitFor("id:inline-figure-p99-latency");
-  expect(app.shows("id:inline-figure-p99-latency >> text:P99 Latency")).toBe(true);
+  await app.waitFor("P99 Latency");
+  expect(app.shows("text:P99 Latency")).toBe(true);
+  await app.waitFor("Native architecture");
+  expect(app.shows("label:genui-button-Explain")).toBe(true);
 
   // Skill({ command: "visualize" }) folds as a step (never misclassified as shell "Ran")
   // and renders as Skills card when expanded.
@@ -1916,6 +1939,105 @@ test("an ambiguous model command opens the same picker with its search already f
   expect(app.value("model-picker-search")).toBe("openai");
   expect(backend.actions()).not.toContain("update_session_model");
   expect(backend.actions()).not.toContain("submit_user_message");
+});
+
+test("visualize native figure paths render layers, variants, data views, maps and native HTML recovery", async () => {
+  const backend = createBackend();
+  const figure = (slug: string, title: string, source: string) => ({
+    uri: `openbitfun://current-session/artifacts/visualizations/v2/${slug}.html`,
+    title,
+    source,
+  });
+  const layers = '<figure data-openbitfun-visualize><figcaption>Layers</figcaption><script type="application/json">{"version":2,"kind":"layers","description":"Downward dependencies","layers":[{"name":"Runtime","summary":"Executes turns","path":"src/execution","modules":["agent-runtime","tool-execution"]},{"name":"Contracts","summary":"Stable facts","path":"src/contracts","modules":["events","runtime-ports"]}]}</script></figure>';
+  const tabs = '<figure data-openbitfun-visualize><figcaption>Modes</figcaption><script type="application/json">{"version":2,"kind":"tabs","panels":[{"title":"Runtime","variants":[{"label":"Local","steps":["Host","Runtime"],"detail":"Runs in process."},{"label":"Remote","steps":["Client","Fleet","Runtime"],"detail":"Routes to the owner device."}]}]}</script></figure>';
+  const table = '<figure data-openbitfun-visualize><figcaption>Table</figcaption><script type="application/json">{"version":1,"kind":"table","columns":["Name","Count"],"rows":[["sessions",3],["turns",8]]}</script></figure>';
+  const calendar = '<figure data-openbitfun-visualize><figcaption>Schedule</figcaption><script type="application/json">{"version":2,"kind":"calendar","anchor":"2026-12-01","timeZone":"Asia/Shanghai","events":[{"title":"Native review","start":"2026-12-01T10:00","end":"2026-12-01T11:00"}]}</script></figure>';
+  const map = `<figure data-openbitfun-visualize><figcaption>Route</figcaption><script type="application/json" data-openbitfun-openui>${JSON.stringify({
+    kind: "openui-lang",
+    content: 'root = Map([MapMarker("Start", 31.2, 121.4), MapMarker("Finish", 31.3, 121.5)], true, null, 220, "Shanghai")',
+  })}</script></figure>`;
+  const html = '<figure data-openbitfun-visualize><figcaption>HTML fallback</figcaption><div>browser document</div></figure>';
+  withCustomTurns(backend, {
+    "session-1": [
+      {
+        id: "turn-native-paths",
+        turnIndex: 0,
+        status: "completed",
+        userMessage: { id: "u-native-paths", content: "Show every native path" },
+        publishedFigures: [
+          figure("layers", "Layers", layers),
+          figure("tabs", "Modes", tabs),
+          figure("table", "Table", table),
+          figure("calendar", "Schedule", calendar),
+          figure("map", "Route", map),
+          figure("html", "HTML fallback", html),
+        ],
+        modelRounds: [{ textItems: [{ id: "native-path-text", content: "Every native path is represented." }] }],
+      },
+    ],
+  });
+  const app = await open("../App.tsx", { width: 1440, height: 900, platform: "macos", host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.waitFor("Layers");
+  const text = app.texts().join("\n");
+  expect(text).toContain("agent-runtime");
+  expect(text).toContain("Remote");
+  expect(text).toContain("Runs in process.");
+  expect(text).toContain("sessions");
+  expect(text).toContain("Native review");
+  expect(text).toContain("Start");
+  expect(text).toContain("Finish");
+  expect(text).toContain("browser document");
+  expect(app.shows("Regenerate native figure")).toBe(true);
+  expect(app.shows("WebView")).toBe(false);
+  await app.press("Remote");
+  await app.waitFor("Routes to the owner device.");
+  await app.press("Contracts");
+  await app.waitFor("Stable facts");
+  expect(app.texts().join("\n")).toContain("events");
+  expect(app.texts().join("\n")).toContain("runtime-ports");
+});
+
+test("native visualize figures hydrate their sealed source from a summary transcript", async () => {
+  const backend = createBackend();
+  const uri = "openbitfun://current-session/artifacts/visualizations/v2/commit-history.html";
+  const source = '<figure data-openbitfun-visualize><figcaption>Commit history</figcaption><script type="application/json">{"version":1,"kind":"line","columns":["Month","Commits"],"rows":[["Jan",12],["Feb",18]]}</script></figure>';
+  withCustomTurns(backend, {
+    "session-1": [{
+      id: "turn-hydrate",
+      turnIndex: 0,
+      status: "completed",
+      userMessage: { id: "u-hydrate", content: "Show commit history" },
+      publishedFigures: [{ uri, title: "Commit history", contentBytes: source.length }],
+      modelRounds: [{ textItems: [{ id: "txt-hydrate", content: `Summary\n\n\`\`\`\nvisualize${JSON.stringify({ path: uri })}\n\`\`\`` }] }],
+    }],
+  });
+  const baseInvoke = backend.handlers["openbitfun.invoke"];
+  backend.handlers["openbitfun.invoke"] = (data: unknown) => {
+    const result = baseInvoke(data) as { ok?: boolean; value?: { turns?: Array<Record<string, unknown>> } };
+    const args = (data ?? {}) as { action?: string; request?: Record<string, unknown> };
+    const figureSource = (args.request?.figure_source ?? args.request?.figureSource) as Record<string, unknown> | undefined;
+    if (args.action !== "get_session_transcript_view" || !result.ok || !figureSource) return result;
+    const turns = result.value?.turns ?? [];
+    return {
+      ...result,
+      value: {
+        ...result.value,
+        turns: turns.map(turn => ({
+          ...turn,
+          publishedFigures: (turn.publishedFigures as Array<Record<string, unknown>> ?? []).map(figure =>
+            figure.uri === uri ? { ...figure, source } : figure,
+          ),
+        })),
+      },
+    };
+  };
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.waitFor("Commit history");
+  expect(app.shows("text:Jan")).toBe(true);
+  expect(backend.calls.some(call => call.action === "get_session_transcript_view" &&
+    Boolean((call.request as Record<string, unknown>)?.figure_source))).toBe(true);
 });
 
 test("assistant workspace exposes only Claw, locks composer switcher, and does not pollute project defaults", async () => {

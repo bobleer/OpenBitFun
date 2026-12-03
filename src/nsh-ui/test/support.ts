@@ -326,6 +326,13 @@ export function fakeTranscriptTurns(rawTurns: unknown[]): FixtureRecord[] {
       startTimeMs,
       assistantTimestampMs: lastRoundTime ?? startTimeMs,
     };
+    const published = pick(turn, "publishedFigures", "published_figures");
+    if (Array.isArray(published)) view.publishedFigures = published;
+    else if (published && typeof published === "object") {
+      view.publishedFigures = Object.entries(published as Record<string, unknown>).map(([uri, entry]) =>
+        entry && typeof entry === "object" ? { uri, ...(entry as Record<string, unknown>) } : { uri },
+      );
+    }
     const error = text(pick(turn, "error")).trim();
     if (error) view.error = error;
     const detail = asRecord(pick(turn, "errorDetail", "error_detail"));

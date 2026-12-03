@@ -24,9 +24,17 @@ const GenuiCard = nativeComponent<Pick<NativeCardProps, "factory" | "theme" | "s
   },
 );
 
-void Backend.nativeCards().then(
-  available => {
-    if (available) installNativeCardHost({ Card: props => <GenuiCard {...props} /> });
-  },
-  () => undefined,
-);
+// Older NSH runtimes can load this module before the optional capability is
+// exposed. Treat the capability as unavailable so a missing method cannot
+// abort the root app before its main window is created.
+const nativeCards = (Backend as typeof Backend & {
+  nativeCards?: () => Promise<boolean>;
+}).nativeCards;
+if (typeof nativeCards === "function") {
+  void nativeCards().then(
+    available => {
+      if (available) installNativeCardHost({ Card: props => <GenuiCard {...props} /> });
+    },
+    () => undefined,
+  );
+}

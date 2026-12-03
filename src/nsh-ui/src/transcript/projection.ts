@@ -3,7 +3,6 @@
 // live streaming -> persisted settle handoff.
 
 import type { TranscriptTurnView } from "../api";
-import { BoundedLruCache } from "../boundedCache";
 import {
   getLiveRoundText,
   getLiveRoundThinking,
@@ -38,7 +37,13 @@ import { sessionReferenceDraft, type SessionReferenceDraft } from "../sessionRef
 import type { PendingTurnState } from "../state";
 import { space } from "../theme";
 import { publishedFigure } from "../toolDetailStore";
-import { extractVisualizeDirectives, stripVisualizeDirectives, type InlineFigureDirective } from "../ui/markdown";
+import {
+  canonicalVisualizePath,
+  extractVisualizeDirectives,
+  hasVisualizeDirective,
+  stripVisualizeDirectives,
+  type InlineFigureDirective,
+} from "../ui/markdown";
 import { isCardExpanded, persistedToolState } from "../ui/toolCards";
 
 /** Gap above every row except the first. `<List>` gap stays 0 so open group steps sit closer. */
@@ -327,25 +332,6 @@ export function turnFileChangesOf(turn: unknown): NonNullable<TranscriptTurnView
   return Array.isArray(changes) ? changes : [];
 }
 
-const MAX_TURN_FIGURE_SOURCE_TURNS = 32;
-const MAX_TURN_FIGURE_SOURCE_BYTES = 16 * 1024 * 1024;
-
-/** Sealed figure sources by turn, for `visualize` references inside that turn's reply. */
-const turnFigureSources = new BoundedLruCache<string, Map<string, string>>({
-  maxEntries: MAX_TURN_FIGURE_SOURCE_TURNS,
-  maxBytes: MAX_TURN_FIGURE_SOURCE_BYTES,
-  sizeOf: sources => {
-    let bytes = 0;
-    for (const [uri, html] of sources) bytes += uri.length + html.length;
-    return bytes;
-  },
-});
-
-/** The sealed source of figure `path` in turn `turnId`, when the turn carried it. */
-export function figureSourceOf(turnId: string | undefined, path: string): string | undefined {
-  return turnId ? turnFigureSources.get(turnId)?.get(path) : undefined;
-}
-
 /** `publishedFigures` as entries: the transcript sends an array; a map (older records) also reads. */
 function publishedFigureEntries(raw: unknown): unknown[] {
   if (Array.isArray(raw)) return raw;
@@ -357,26 +343,25 @@ function publishedFigureEntries(raw: unknown): unknown[] {
   return [];
 }
 
+/** Read the source from this turn object, even if another device reuses its turn ID and URI. */
+export function figureSourceOf(turn: TranscriptTurnView | undefined, path: string): string | undefined {
+  if (!turn) return undefined;
+  const entries = publishedFigureEntries(turn.publishedFigures ?? (turn as { published_figures?: unknown }).published_figures);
+  for (const entry of entries) {
+    const item = entry as { uri?: string; source?: string } | null;
+    if (typeof item?.uri === "string" && canonicalVisualizePath(item.uri.trim()) === path && typeof item.source === "string") return item.source;
+  }
+  return undefined;
+}
+
 /** Reads any backend-projected `publishedFigures` attached to a turn that weren't already emitted inline. */
 export function publishedFiguresOf(turn: unknown): InlineFigureDirective[] {
   if (!turn || typeof turn !== "object") return [];
   const record = turn as Record<string, unknown>;
   const raw = publishedFigureEntries(record.publishedFigures ?? record.published_figures);
-  const turnId = typeof record.turnId === "string" ? record.turnId : "";
-  if (turnId) {
-    const sources = new Map<string, string>();
-    for (const entry of raw) {
-      const item = entry as Record<string, unknown> | null;
-      if (item && typeof item.uri === "string" && typeof item.source === "string" && item.source) {
-        sources.set(item.uri.trim(), item.source);
-      }
-    }
-    if (sources.size > 0) turnFigureSources.set(turnId, sources);
-    else turnFigureSources.delete(turnId);
-  }
   const inlinePaths = new Set<string>();
   for (const part of turnParts(turn)) {
-    if (part.role === "assistant" && part.text.includes("\uE200")) {
+    if (part.role === "assistant" && hasVisualizeDirective(part.text)) {
       for (const fig of extractVisualizeDirectives(part.text).figures) inlinePaths.add(fig.path);
     }
   }
@@ -385,7 +370,11 @@ export function publishedFiguresOf(turn: unknown): InlineFigureDirective[] {
     if (!entry || typeof entry !== "object") continue;
     const item = entry as Record<string, unknown>;
     const path =
-      typeof item.uri === "string" ? item.uri.trim() : typeof item.path === "string" ? item.path.trim() : "";
+      typeof item.uri === "string"
+        ? canonicalVisualizePath(item.uri.trim())
+        : typeof item.path === "string"
+          ? canonicalVisualizePath(item.path.trim())
+          : "";
     if (!path || inlinePaths.has(path)) continue;
     const title = typeof item.title === "string" && item.title.trim() ? item.title.trim() : undefined;
     if (typeof item.uri === "string" && !title && !publishedFigure(turn as TranscriptTurnView, path)) continue;

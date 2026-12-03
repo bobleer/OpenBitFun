@@ -30,6 +30,7 @@ uuid = { workspace = true }
 chrono = { workspace = true }
 chrono-tz = { workspace = true, optional = true }
 cron = { workspace = true, optional = true }
+htmd = { workspace = true, optional = true }
 regex = { workspace = true, optional = true }
 base64 = { workspace = true, optional = true }
 image = { workspace = true, features = ["bmp", "gif", "jpeg", "png", "webp"], optional = true }
@@ -210,6 +211,7 @@ test-support = []
 # owns the existing agent/session/tool lifecycle, not app presentation or
 # external ecosystem discovery.
 agent-runtime = [
+    "dep:htmd",
     "openbitfun-agent/permissions",
     "openbitfun-agent/recovery-records",
     "dep:openbitfun-product-domains",

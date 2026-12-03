@@ -10,6 +10,7 @@ import { Buffer } from "buffer";
 import { signal, untracked } from "nsh";
 import type { SessionTranscriptView, TranscriptItemView, TranscriptToolView, TranscriptTurnView } from "./api";
 import { backendConnection, fleetActive, invokeCommand } from "./bridge";
+import { canonicalVisualizePath } from "./ui/markdown";
 import type { BackendConnection } from "./backendConnection";
 import { toolCallOf, type ToolCallView } from "./format";
 
@@ -88,8 +89,11 @@ const SESSION_FIGURE_URI = /^openbitfun:\/\/current-session\/artifacts\/visualiz
 const MAX_FIGURE_BYTES = 1024 * 1024;
 
 export function publishedFigure(turn: TranscriptTurnView | undefined, uri: string) {
+  uri = canonicalVisualizePath(uri);
   if (!turn?.settled || !SESSION_FIGURE_URI.test(uri) || !Array.isArray(turn.publishedFigures)) return undefined;
-  const figure = turn.publishedFigures.find(entry => entry?.uri === uri);
+  const figure = turn.publishedFigures.find(entry =>
+    typeof entry?.uri === "string" && canonicalVisualizePath(entry.uri) === uri,
+  );
   const size = figure?.contentBytes;
   return typeof size === "number" && Number.isSafeInteger(size) && size > 0 && size <= MAX_FIGURE_BYTES
     ? figure
@@ -100,6 +104,7 @@ export function publishedFigure(turn: TranscriptTurnView | undefined, uri: strin
 export async function readPublishedFigureSource(turn: TranscriptTurnView, uri: string): Promise<{
   source: string; readerKey: string; bindings?: unknown; owner: FigureOwner; bindingRefreshSupported: boolean;
 }> {
+  uri = canonicalVisualizePath(uri);
   const owner = sources.get(turn);
   const summary = publishedFigure(turn, uri);
   if (!owner || !summary || backendConnection() !== owner.connection ||

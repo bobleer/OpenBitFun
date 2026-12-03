@@ -104,7 +104,7 @@ test("figure reading events accept only the current document and bounded state",
   expect(parseFigureReaderEvent(JSON.stringify({ ...event, state: { ...widget, widget: { view: ["week"] } } }), "current")).toBe(null);
 });
 
-test("published figures read and refresh the exact owning turn even when two turns reused the URI", async () => {
+test("published figures recover on the exact owning turn even when two turns reused the URI", async () => {
   const uri = "openbitfun://current-session/artifacts/visualizations/v2/release-totals.html";
   const source = '<!-- vis-bindings\n{"totals":{"type":"tool","tool":"GetTotals","arguments":{},"refreshIntervalSeconds":60}}\n-->\n<h2>发布统计</h2>';
   const figure = { uri, contentBytes: Buffer.byteLength(source, "utf8") };
@@ -122,28 +122,12 @@ test("published figures read and refresh the exact owning turn even when two tur
   let wrongTurn = true;
   backend.handlers["openbitfun.invoke"] = (data: unknown) => {
     const args = data as { action: string; request?: Record<string, unknown> };
-    if (args.action === "get_mcp_servers") return {
-      ok: true, value: [{ id: "metrics", name: "Fixture Metrics", enabled: true, status: "connected" }],
-    };
-    if (args.action === "list_mcp_resources" && args.request?.serverId === "metrics") return {
-      ok: true, value: [{ uri: "metrics://releases", name: "Release totals stream" }],
-    };
-    if (args.action === "read_mcp_resource" && args.request?.resourceUri === "metrics://releases") return {
-      ok: true, value: { contents: [{ uri: "metrics://releases", content: "[3,4]" }] },
-    };
     if (args.action !== "get_session_transcript_view" || args.request?.session_id !== "figure-session") return base(data);
-    const selected = args.request.figure_source as {
-      bindingRefresh?: { name: string; turnId: string; requestToken?: string };
-    } | undefined;
-    const refresh = selected?.bindingRefresh;
-    const origin = turns[wrongTurn ? 0 : 1];
+    const selected = args.request.figure_source as { turnId: string } | undefined;
+    const origin = selected?.turnId === "figure-revised" && !wrongTurn ? turns[1] : turns[0];
     return { ok: true, transport: "dev", value: {
       sessionId: "figure-session", mode: selected ? "before" : "full", cursor: null, hasEarlier: false,
-      turns: selected ? [{ ...origin, publishedFigures: [{
-        ...figure, bindingRefreshSupported: true, ...(refresh
-          ? { bindingRefresh: { name: refresh.name, turnId: refresh.turnId, value: { kind: "json", value: [5, 6] } } }
-          : { source, bindings: { totals: { kind: "json", value: [1, 2] } } }),
-      }] }] : turns,
+      turns: selected ? [{ ...origin, publishedFigures: [{ ...figure, source }] }] : turns,
     } };
   };
   const host = fleetObpHost(backend, {
@@ -162,82 +146,19 @@ test("published figures read and refresh the exact owning turn even when two tur
   const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, host: { handlers: host.handlers } });
   await openSession(app, "Saved figures", { deviceId: "figure-owner" });
   await app.type("composer", "Existing draft");
-  const preview = "label:preview-figure-release-totals";
-  await app.waitFor(`${preview} >> nth=1`);
-  expect(app.shows(`${preview} >> nth=2`)).toBe(false);
-  expect(app.shows("id:inline-figure-release-totals >> text:Original totals")).toBe(true);
-  const sourceReads = () => host.fleetCalls.flatMap(call => {
-    const request = call.args.request as Record<string, unknown> | undefined;
-    return call.command === "get_session_transcript_view" && request?.figure_source ? [[call.target, request]] : [];
-  });
-  expect(sourceReads()).toHaveLength(0);
-
-  await app.press(`${preview} >> nth=1`);
   await app.waitFor("The saved figure could not be displayed.");
   wrongTurn = false;
   await app.press("Try again");
-  await app.waitFor("label:inline-figure-document");
-  await app.press("label:figure-data-sources");
-  await app.waitFor("text:Saved");
-  expect(sourceReads()).toEqual(Array(2).fill(["figure-owner", {
-    session_id: "figure-session", workspace_id: "figure-workspace", limit: 1, before_turn_index: 5,
-    figure_source: { turnId: "figure-revised", uri },
-  }]));
-  const resourceCalls = () => host.fleetCalls.filter(call => /^(list_mcp_resources|read_mcp_resource)$/.test(call.command));
-  expect(resourceCalls()).toHaveLength(0);
-  await app.press("label:figure-resource-connect-totals");
-  await app.waitFor("label:figure-resource-server-totals");
-  await app.press("label:figure-resource-server-totals");
-  await app.press("text:Fixture Metrics");
-  await app.waitFor("label:figure-resource-select-totals");
-  await app.press("label:figure-resource-select-totals");
-  await app.press("text:Release totals stream");
-  await app.waitFor("text:Updated");
-  expect(resourceCalls().map(call => [call.target, call.command, call.args.request])).toEqual([
-    ["figure-owner", "list_mcp_resources", { serverId: "metrics", refresh: true }],
-    ["figure-owner", "read_mcp_resource", { serverId: "metrics", resourceUri: "metrics://releases" }],
-  ]);
-  await app.press("label:figure-resource-disconnect-totals");
-  await app.press("label:figure-refresh-source-totals");
-  await app.waitUntil(() => !app.shows("label:inline-figure-document"));
+  await app.waitUntil(() => app.shows("text:发布统计 >> nth=1"));
+  const reads = host.fleetCalls.filter(call => call.command === "get_session_transcript_view" && (call.args.request as Record<string, unknown>)?.figure_source);
+  expect(reads.every(call => call.target === "figure-owner")).toBe(true);
+  expect(reads.filter(call => (call.args.request as { figure_source: { turnId: string } }).figure_source.turnId === "figure-revised").length).toBeGreaterThanOrEqual(2);
+  await app.press("Regenerate native figure >> nth=1");
   const draft = composerValue(app) as string;
-  const token = draft.match(/\[visualize:[a-f0-9]{32}\]/)?.[0];
-  expect(Boolean(token)).toBe(true);
-  expect(draft.startsWith("Existing draft\n\nRefresh totals using this source")).toBe(true);
+  expect(draft.startsWith("Existing draft\n\n")).toBe(true);
+  expect(draft).toContain("figure-revised");
+  expect(draft).toContain(uri);
   expect(host.fleetCalls.some(call => call.command === "submit_user_message")).toBe(false);
-  await app.press("Send");
-  await app.waitUntil(() => host.fleetCalls.some(call => call.command === "submit_user_message"));
-
-  const receipt = (turnId: string, turnIndex: number, text: string): TranscriptTurnView => ({
-    ...turn("", false), turnId, turnIndex,
-    user: { id: `user-${turnId}`, text, timestampMs: 1 },
-    items: [{ kind: "tool", roundIndex: 0, tool: {
-      id: `tool-${turnId}`, name: "GetTotals", status: "completed", success: true, result: [5, 6],
-    } }],
-  });
-  turns.push(
-    receipt("requested-refresh", 5, draft),
-    receipt("later-result", 6, "A later request"),
-  );
-  await openSession(app, "Other session", { deviceId: "figure-owner" });
-  await openSession(app, "Saved figures", { deviceId: "figure-owner" });
-  await app.waitFor("text:A later request");
-  await app.press(`${preview} >> nth=1`);
-  await app.waitFor("label:inline-figure-document");
-  await app.press("label:figure-data-sources");
-  await app.waitFor("text:Updated");
-  const refreshReads = () => sourceReads().flatMap(([target, request]) => {
-    const figureSource = (request as Record<string, unknown>).figure_source as { bindingRefresh?: unknown };
-    return figureSource.bindingRefresh ? [[target, figureSource]] : [];
-  });
-  expect(refreshReads()).toEqual([["figure-owner", { turnId: "figure-revised", uri,
-    bindingRefresh: { name: "totals", turnId: "requested-refresh", turnIndex: 5, requestToken: token },
-  }]]);
-  await app.press("label:figure-watch-session-totals");
-  await app.waitUntil(() => refreshReads().length === 2);
-  expect(refreshReads()[1]).toEqual(["figure-owner", { turnId: "figure-revised", uri,
-    bindingRefresh: { name: "totals", turnId: "later-result", turnIndex: 6 },
-  }]);
   expect(host.pageHostCalls).toHaveLength(0);
 });
 

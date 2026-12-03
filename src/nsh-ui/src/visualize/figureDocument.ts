@@ -13,9 +13,9 @@ import type { Palette } from "../theme";
 /** Messages the page posts (JSON in `window.nsh.postMessage`). */
 export type FigureMessage =
   | { type: "height"; height: number }
-  | { type: "follow-up"; prompt?: string }
-  | { type: "open-external"; href?: string }
-  | { type: "widget-state"; state?: string }
+  | { type: "follow-up"; prompt: string }
+  | { type: "open-external"; href: string }
+  | { type: "widget-state"; state: string }
   | { type: "error"; message?: string };
 
 const OFFLINE_CSP = [
@@ -44,13 +44,18 @@ function scriptLiteral(value: unknown): string {
 
 /** The CSS variables the visualize skill tells the Agent to use, from the reader's palette. */
 export function figureStyleVariables(p: Palette, dark: boolean, fontFamily: string): Record<string, string> {
-  const series = [p.accent, p.brandWarm, p.success, p.warning, p.danger, p.accentBorder, p.textSecondary];
+  const series = p.gitLanes?.length
+    ? [...p.gitLanes]
+    : [p.accent, p.brandWarm, p.success, p.warning, p.danger, p.accentBorder, p.textSecondary];
   const vars: Record<string, string> = {
     "color-scheme": dark ? "dark" : "light",
     "--background": p.canvas,
     "--foreground": p.text,
     "--card": p.panelRaised,
     "--card-foreground": p.text,
+    "--surface": p.surfaceSubtle,
+    "--surface-subtle": p.surfaceSubtle,
+    "--surface-raised": p.surfaceTertiary,
     "--popover": p.popoverBg,
     "--popover-foreground": p.text,
     "--muted": p.surfaceTertiary,
@@ -60,10 +65,20 @@ export function figureStyleVariables(p: Palette, dark: boolean, fontFamily: stri
     "--primary": p.accent,
     "--primary-foreground": p.actionPrimaryFg,
     "--border": p.border,
+    "--border-subtle": p.borderSubtle,
     "--input": p.border,
     "--ring": p.borderFocus,
     "--blue": p.accent,
+    "--green": p.success,
+    "--red": p.danger,
+    "--orange": p.warning,
+    "--yellow": p.warning,
+    "--viz-success": p.success,
+    "--viz-warning": p.warning,
+    "--viz-danger": p.danger,
+    "--viz-info": series[3 % series.length],
     "--font-sans": fontFamily,
+    "--font-mono": "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
     "--openbitfun-color-action-primary-background": p.actionPrimaryBg,
     "--openbitfun-color-action-primary-hover": p.actionPrimaryHover,
     "--openbitfun-color-action-primary-content": p.actionPrimaryFg,
@@ -73,7 +88,7 @@ export function figureStyleVariables(p: Palette, dark: boolean, fontFamily: stri
 }
 
 const BASE_STYLE = `
-:root{background:transparent!important}
+:root{background:var(--background)}
 html,body{margin:0;padding:0;overflow:hidden}
 body{display:flow-root;color:var(--foreground);font-family:var(--font-sans);font-size:14px;line-height:1.5}
 :where(figure,h1,h2,h3,p){margin:0}
@@ -125,21 +140,45 @@ const GUEST = `(() => {
   window.__openbitfunApplyAppearance = (vars) => {
     const root = document.documentElement;
     for (const [name, value] of Object.entries(vars)) {
-      if (name === 'color-scheme') { root.style.colorScheme = value; root.dataset.theme = value; }
+      if (name === 'color-scheme') { root.style.colorScheme = value; root.dataset.theme = value; root.dataset.scheme = value; }
       else root.style.setProperty(name, value);
     }
     dispatchEvent(new Event('openbitfun:figure-appearance'));
   };
   addEventListener('error', (event) => post({ type: 'error', message: String(event.message || 'error') }));
-  const report = () => api.notifyIntrinsicHeight(document.documentElement.getBoundingClientRect().height);
+  const isViewportStage = () => {
+    const body = document.body;
+    if (!body) return false;
+    const canvas = body.querySelector('canvas');
+    if (!canvas) return false;
+    const flowChildren = [...body.children].filter((el) => {
+      if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE') return false;
+      const pos = getComputedStyle(el).position;
+      return pos !== 'absolute' && pos !== 'fixed';
+    });
+    if (flowChildren.length === 0) return true;
+    const cs = getComputedStyle(canvas);
+    return cs.position === 'absolute' || cs.position === 'fixed' || body.scrollHeight < 80;
+  };
+  const report = () => {
+    if (isViewportStage()) {
+      const target = Math.max(420, Math.min(540, Math.round((window.innerWidth || 720) * 0.62)));
+      api.notifyIntrinsicHeight(target);
+      return;
+    }
+    const body = document.body;
+    const measured = body ? Math.max(body.getBoundingClientRect().height, body.scrollHeight) : document.documentElement.getBoundingClientRect().height;
+    if (measured > 0) api.notifyIntrinsicHeight(measured);
+  };
   new ResizeObserver(report).observe(document.documentElement);
   addEventListener('load', report);
   function tabsFor(tab) { return [...tab.closest('[role=tablist]').querySelectorAll('[role=tab]')]; }
   function select(tab) {
+    const activePanelId = tab.getAttribute('aria-controls');
     for (const item of tabsFor(tab)) {
-      const panel = document.getElementById(item.getAttribute('aria-controls'));
-      if (!panel) continue;
-      panel.hidden = item !== tab;
+      const panelId = item.getAttribute('aria-controls');
+      const panel = panelId ? document.getElementById(panelId) : null;
+      if (panel) panel.hidden = panelId !== activePanelId;
       item.tabIndex = item === tab ? 0 : -1;
       item.setAttribute('aria-selected', String(item === tab));
       item.classList.toggle('active', item === tab);
@@ -222,8 +261,9 @@ export function figureDocument(options: {
     options.echarts && usesEcharts(options.fragment)
       ? `<script>${inlineSafe(options.echarts)}</script><script>${CHART_THEME}</script>`
       : "";
+  const scheme = options.vars["color-scheme"] === "dark" ? "dark" : "light";
   return (
-    `<!doctype html><html lang="${lang}" style="${rootStyle.replace(/"/g, "&quot;")}"><head><meta charset="utf-8">` +
+    `<!doctype html><html lang="${lang}" data-theme="${scheme}" data-scheme="${scheme}" style="${rootStyle.replace(/"/g, "&quot;")}"><head><meta charset="utf-8">` +
     `<meta http-equiv="Content-Security-Policy" content="${OFFLINE_CSP}">` +
     `<meta name="referrer" content="no-referrer">` +
     `<meta name="viewport" content="width=device-width, initial-scale=1">` +
@@ -240,12 +280,54 @@ export function appearanceScript(vars: Record<string, string>): string {
   return `window.__openbitfunApplyAppearance && window.__openbitfunApplyAppearance(${scriptLiteral(vars)}); true;`;
 }
 
+const MAX_MESSAGE_BYTES = 32768;
+const MAX_FOLLOW_UP_CHARS = 4000;
+const MAX_EXTERNAL_URL_CHARS = 2048;
+const MAX_WIDGET_STATE_CHARS = 16384;
+const MAX_ERROR_CHARS = 500;
+
 export function parseFigureMessage(data: unknown): FigureMessage | null {
-  if (typeof data !== "string" || !data.startsWith("{")) return null;
+  if (typeof data !== "string" || !data.startsWith("{") || data.length > MAX_MESSAGE_BYTES) return null;
+  let parsed: unknown;
   try {
-    const value = JSON.parse(data) as FigureMessage;
-    return value && typeof value === "object" && typeof value.type === "string" ? value : null;
+    parsed = JSON.parse(data);
   } catch {
     return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const raw = parsed as Record<string, unknown>;
+  switch (raw.type) {
+    case "height": {
+      const height = Number(raw.height);
+      if (!Number.isFinite(height) || height <= 0) return null;
+      return { type: "height", height };
+    }
+    case "follow-up": {
+      if (typeof raw.prompt !== "string") return null;
+      const prompt = raw.prompt.trim();
+      if (!prompt || prompt.length > MAX_FOLLOW_UP_CHARS) return null;
+      return { type: "follow-up", prompt };
+    }
+    case "open-external": {
+      if (typeof raw.href !== "string") return null;
+      const href = raw.href.trim();
+      if (!href || href.length > MAX_EXTERNAL_URL_CHARS || !/^https?:\/\//i.test(href)) return null;
+      return { type: "open-external", href };
+    }
+    case "widget-state": {
+      if (typeof raw.state !== "string" || raw.state.length > MAX_WIDGET_STATE_CHARS) return null;
+      try {
+        JSON.parse(raw.state);
+      } catch {
+        return null;
+      }
+      return { type: "widget-state", state: raw.state };
+    }
+    case "error": {
+      const message = typeof raw.message === "string" ? raw.message.trim().slice(0, MAX_ERROR_CHARS) : undefined;
+      return { type: "error", ...(message ? { message } : {}) };
+    }
+    default:
+      return null;
   }
 }

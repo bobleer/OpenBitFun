@@ -9,14 +9,30 @@ mod bindings;
 pub(crate) use bindings::{refreshed_figure_binding, sealed_figure_bindings};
 
 const URI_PREFIX: &str = "openbitfun://current-session/artifacts/visualizations/v2/";
+const LEGACY_URI_PREFIX: &str = "openbitfun://current-session/artifacts/visualizations/v1/";
 pub(crate) const MAX_SOURCE_BYTES: usize = 1024 * 1024;
+
+/// New writes use the v2 artifact namespace while reads continue to accept v1.
+pub(crate) fn canonical_figure_write_path(path: &str) -> String {
+    path.strip_prefix(LEGACY_URI_PREFIX)
+        .map(|name| format!("{URI_PREFIX}{name}"))
+        .unwrap_or_else(|| path.to_owned())
+}
 
 pub(crate) fn figure_uri(path: &str, session_dir: Option<&Path>) -> Option<String> {
     let filename = if let Some(name) = path.strip_prefix(URI_PREFIX) {
         name
+    } else if let Some(name) = path.strip_prefix(LEGACY_URI_PREFIX) {
+        name
     } else {
         let path = Path::new(path);
-        if !path.is_absolute() || path.parent()? != session_dir?.join("artifacts/visualizations/v2")
+        if !path.is_absolute() {
+            return None;
+        }
+        let parent = path.parent()?;
+        let session_dir = session_dir?;
+        if parent != session_dir.join("artifacts/visualizations/v2")
+            && parent != session_dir.join("artifacts/visualizations/v1")
         {
             return None;
         }
@@ -42,7 +58,8 @@ pub(super) fn written_figure_uri(
     if path.uses_remote_workspace_backend() {
         return None;
     }
-    if path.logical_path.starts_with(URI_PREFIX) {
+    if path.logical_path.starts_with(URI_PREFIX) || path.logical_path.starts_with(LEGACY_URI_PREFIX)
+    {
         return figure_uri(&path.logical_path, None);
     }
     if !path.logical_path.ends_with(".html") {
@@ -92,6 +109,158 @@ pub fn register_figure_verifier(verifier: FigureVerifier) {
     let _ = VERIFIER.set(verifier);
 }
 
+/// Validate a figure payload under the Native-first + Explicit WebView Escape Hatch contract.
+///
+/// Accepts:
+/// - Native OpenUI JSON (`kind == "openui-lang"`, nonempty `content`, including explicit `HtmlView`)
+/// - Declarative figure JSON (`kind`, `type`, `spec.type`, `charts`, or `renderer == "webview"`)
+/// - `<figure data-openbitfun-visualize>` envelopes with a valid `data-openbitfun-openui` or declarative `application/json` script
+/// - Explicit WebView escape hatch markup (`data-openbitfun-renderer="webview"`, `data-renderer="webview"`, or `<canvas>`)
+///
+/// Rejects empty, malformed JSON, broken OpenUI envelopes, and unmarked generic HTML+CSS pages
+/// that bypass Native OpenUI / declarative widgets.
+pub(super) fn publishable_figure_payload(source: &str) -> bool {
+    fn valid_openui_json(json: &str) -> bool {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
+            return false;
+        };
+        value.is_object()
+            && value["kind"] == "openui-lang"
+            && value["content"]
+                .as_str()
+                .is_some_and(|program| !program.trim().is_empty())
+    }
+    fn valid_direct_json(json: &str) -> bool {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
+            return false;
+        };
+        let Some(obj) = value.as_object() else {
+            return false;
+        };
+        if obj.get("kind").and_then(serde_json::Value::as_str) == Some("openui-lang") {
+            return obj
+                .get("content")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|program| !program.trim().is_empty());
+        }
+        if obj.get("kind").and_then(serde_json::Value::as_str) == Some("html-document") {
+            return obj
+                .get("html")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|html| !html.trim().is_empty());
+        }
+        obj.get("renderer").and_then(serde_json::Value::as_str) == Some("webview")
+            || obj
+                .get("kind")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|k| !k.trim().is_empty())
+            || obj
+                .get("type")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|t| !t.trim().is_empty())
+            || obj
+                .get("spec")
+                .and_then(serde_json::Value::as_object)
+                .and_then(|spec| spec.get("type"))
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|t| !t.trim().is_empty())
+            || obj
+                .get("charts")
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|charts| !charts.is_empty())
+    }
+
+    #[derive(Default)]
+    struct ScanState {
+        saw_openui: bool,
+        saw_declarative_json: bool,
+        saw_explicit_webview: bool,
+        saw_style: bool,
+    }
+
+    fn uses_host_theme_tokens(source: &str) -> bool {
+        let lower = source.to_ascii_lowercase();
+        lower.contains("var(--background)")
+            || lower.contains("var(--foreground)")
+            || lower.contains("var(--card)")
+            || lower.contains("var(--surface)")
+            || lower.contains("var(--muted-foreground)")
+            || lower.contains("var(--border)")
+            || lower.contains("getcomputedstyle")
+    }
+
+    fn scan_markup(node: &htmd::node::Node<'_>, state: &mut ScanState) -> bool {
+        if let Some(tag) = node.tag_name() {
+            if tag == "style" {
+                state.saw_style = true;
+            }
+            if node
+                .attr("data-openbitfun-renderer")
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("webview"))
+                || node
+                    .attr("data-renderer")
+                    .is_some_and(|v| v.trim().eq_ignore_ascii_case("webview"))
+                || tag == "canvas"
+            {
+                state.saw_explicit_webview = true;
+            }
+            if tag == "script" {
+                let is_json = node
+                    .attr("type")
+                    .is_some_and(|v| v.trim().eq_ignore_ascii_case("application/json"));
+                if node.attr("data-openbitfun-openui").is_some() {
+                    state.saw_openui = true;
+                    return is_json
+                        && node
+                            .children()
+                            .first()
+                            .and_then(|n| n.text().map(|t| valid_openui_json(&t)))
+                            .unwrap_or(false);
+                }
+                if is_json
+                    && node
+                        .children()
+                        .first()
+                        .and_then(|n| n.text().map(|t| valid_direct_json(&t)))
+                        .unwrap_or(false)
+                {
+                    state.saw_declarative_json = true;
+                }
+            }
+        }
+        let children = node.children();
+        for child in children.iter() {
+            if !scan_markup(&child, state) {
+                return false;
+            }
+        }
+        true
+    }
+
+    let trimmed = source.trim();
+    if trimmed.is_empty() || source.len() > MAX_SOURCE_BYTES {
+        return false;
+    }
+    if trimmed.starts_with('{') {
+        return valid_direct_json(trimmed);
+    }
+    let Ok(tree) = htmd::HtmlToMarkdown::new().html_to_tree(source) else {
+        return false;
+    };
+    let mut state = ScanState::default();
+    if !scan_markup(&tree.root(), &mut state) {
+        return false;
+    }
+    if state.saw_openui || state.saw_declarative_json {
+        return true;
+    }
+    if state.saw_explicit_webview {
+        // Styled WebView figures must bind to host theme tokens instead of hard-coding dark/light shells.
+        return !state.saw_style || uses_host_theme_tokens(source);
+    }
+    false
+}
+
 pub(super) async fn verify_written_figure(
     context: &ToolUseContext,
     uri: &str,
@@ -112,6 +281,11 @@ pub(super) async fn verify_written_figure(
     if source.trim().is_empty() || source.len() > MAX_SOURCE_BYTES {
         data["visualization_checked"] = false.into();
         message.push_str("\nThis revision cannot be published. Write a nonempty figure of at most 1 MiB before replying.");
+        return;
+    }
+    if !publishable_figure_payload(source) {
+        data["visualization_checked"] = false.into();
+        message.push_str(&format!("\nThis figure was not published. Standard cards, grids, tabs, timelines, charts, and architecture views must use native OpenUI (<script type=\"application/json\" data-openbitfun-openui>) or a declarative JSON figure at {uri} so they render natively and follow the host light/dark theme. Only use raw HTML for browser-runtime <canvas>/animation figures explicitly marked with data-openbitfun-renderer=\"webview\" using host CSS variables (var(--background), var(--card), var(--foreground), var(--border))."));
         return;
     }
     let Some(verifier) = VERIFIER.get() else {
@@ -167,5 +341,101 @@ pub(super) async fn verify_written_figure(
             let issue: String = issue.chars().take(500).collect();
             message.push_str(&format!("\nFlowChat could not publish this revision: {issue}. Fix the fragment using Edit or Write at the same destination. The host repeats the check automatically."));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{canonical_figure_write_path, figure_uri, publishable_figure_payload};
+    use std::path::Path;
+
+    #[test]
+    fn validates_native_openui_declarative_and_explicit_webview_payloads() {
+        assert!(publishable_figure_payload(
+            r#"{"kind":"openui-lang","content":"root = Text(\"ok\")"}"#
+        ));
+        assert!(publishable_figure_payload(
+            r#"{"kind":"openui-lang","content":"root = HtmlView(\"<canvas></canvas>\", 320, \"Sim\")"}"#
+        ));
+        assert!(publishable_figure_payload(
+            r#"<figure data-openbitfun-visualize><script data-openbitfun-openui type="application/json">{"kind":"openui-lang","content":"root = Title(\"Hi\")"}</script></figure>"#
+        ));
+        assert!(publishable_figure_payload(
+            r#"<figure data-openbitfun-renderer="webview"><canvas id="pendulum"></canvas><script>requestAnimationFrame(()=>{})</script></figure>"#
+        ));
+        assert!(publishable_figure_payload(
+            r#"<figure data-openbitfun-renderer="webview"><style>body{background:var(--background);color:var(--foreground)}</style><canvas id="pendulum"></canvas><script>requestAnimationFrame(()=>{})</script></figure>"#
+        ));
+        assert!(publishable_figure_payload(
+            r#"{"kind":"line","rows":[{"x":"A","y":1}]}"#
+        ));
+
+        assert!(!publishable_figure_payload(""));
+        assert!(!publishable_figure_payload("plain text only"));
+        assert!(!publishable_figure_payload(
+            r#"<style>body{background:#0d1117;color:#fff}</style><div class="grid">Unmarked HTML dashboard</div>"#
+        ));
+        assert!(!publishable_figure_payload(
+            r#"<figure data-openbitfun-renderer="webview"><style>body{background:#0d1016;color:#fff}</style><canvas id="pendulum"></canvas></figure>"#
+        ));
+        assert!(!publishable_figure_payload("{broken json"));
+        assert!(!publishable_figure_payload(
+            r#"{"kind":"openui-lang","content":"   "}"#
+        ));
+        assert!(!publishable_figure_payload(
+            r#"<figure data-openbitfun-visualize><script data-openbitfun-openui type="application/json">{"kind":"openui-lang","content":""}</script></figure>"#
+        ));
+    }
+
+    #[test]
+    fn canonicalizes_legacy_and_current_figure_uris() {
+        let session = Path::new("/tmp/session");
+        for path in [
+            "openbitfun://current-session/artifacts/visualizations/v1/legacy.html",
+            "openbitfun://current-session/artifacts/visualizations/v2/current.html",
+        ] {
+            assert_eq!(
+                figure_uri(path, Some(session)),
+                Some(format!(
+                    "openbitfun://current-session/artifacts/visualizations/v2/{}.html",
+                    path.rsplit('/').next().unwrap().trim_end_matches(".html")
+                ))
+            );
+        }
+    }
+
+    #[test]
+    fn canonicalizes_legacy_figure_paths_for_new_writes() {
+        assert_eq!(
+            canonical_figure_write_path(
+                "openbitfun://current-session/artifacts/visualizations/v1/legacy.html"
+            ),
+            "openbitfun://current-session/artifacts/visualizations/v2/legacy.html"
+        );
+        assert_eq!(
+            canonical_figure_write_path(
+                "openbitfun://current-session/artifacts/visualizations/v2/current.html"
+            ),
+            "openbitfun://current-session/artifacts/visualizations/v2/current.html"
+        );
+    }
+
+    #[test]
+    fn accepts_legacy_and_current_artifact_directories() {
+        let session = Path::new("/tmp/session");
+        assert_eq!(
+            figure_uri(
+                "/tmp/session/artifacts/visualizations/v1/legacy.html",
+                Some(session)
+            ),
+            Some("openbitfun://current-session/artifacts/visualizations/v2/legacy.html".into())
+        );
+        assert_eq!(
+            figure_uri(
+                "/tmp/session/artifacts/visualizations/v2/current.html",
+                Some(session)
+            ),
+            Some("openbitfun://current-session/artifacts/visualizations/v2/current.html".into())
+        );
     }
 }
