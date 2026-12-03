@@ -349,7 +349,7 @@ mod tests {
     use super::*;
     use crate::agentic::events::EventQueueConfig;
     use crate::agentic::execution::round_executor::tests::RetryTestServer;
-    use crate::infrastructure::ai::reasoning_catalog::project_model_reasoning_catalog;
+    use crate::infrastructure::ai::reasoning_catalog::project_model_reasoning_catalog_without_gateway;
     use crate::service::config::types::AIModelConfig;
 
     async fn assert_silent_completion(
@@ -527,7 +527,7 @@ mod tests {
                 suggestion_response(text),
             ]);
             let client = server.client();
-            let projection = project_model_reasoning_catalog(
+            let projection = project_model_reasoning_catalog_without_gateway(
                 &AIModelConfig {
                     provider: "openai".into(),
                     model_name: client.config.model.clone(),

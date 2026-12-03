@@ -141,6 +141,14 @@ fn compile_reasoning_action(
     configured_model: &str,
     max_tokens: Option<u32>,
 ) -> Result<bool> {
+    if crate::models_dev::is_gateway_reasoning_preset(preset) {
+        return reasoning::compile_format_fallback(
+            ReasoningApiFormat::Gemini,
+            action,
+            request_body,
+            max_tokens,
+        );
+    }
     let model = preset
         .execution_model
         .as_deref()

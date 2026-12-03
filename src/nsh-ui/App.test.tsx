@@ -1196,6 +1196,34 @@ test("a host that declares no reasoning settings draws no control", async () => 
   expect(app.shows("reasoning-picker")).toBe(false);
 });
 
+test("inferred gateway reasoning stays manual when switching models", async () => {
+  const backend = createBackend({
+    sessionReasoningPreset: "max",
+    reasoningCatalog: {
+      status: "known",
+      manual_only_preset_ids: ["high", "max"],
+      presets: ["high", "max"].map((id, order) => ({
+        id,
+        label: id,
+        order,
+        actions: [{ type: "effort", value: id }],
+        source: "adapter_fallback",
+      })),
+    },
+  });
+  const app = await open("./App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await showAllSessions(app, "NSH skeleton");
+  await openSessionRow(app, "NSH skeleton >> nth=0");
+  await app.waitFor("label:bot-capsule-trigger >> text:Max");
+  await app.press("bot-capsule-trigger");
+  await app.hover("label:model-option-cfg-fast");
+  await app.waitFor("reasoning-option-max");
+  await app.press("label:model-option-cfg-fast");
+  await app.waitFor("label:bot-capsule-trigger >> text:Fast model");
+  const selection = backend.calls.find(call => call.action === "update_session_model");
+  expect(selection?.request).toMatchObject({ modelName: "cfg-fast", reasoningPreset: null });
+});
+
 test("the transcript shows tool cards from a turn", async () => {
   const backend = createBackend();
   const app = await open("./App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });

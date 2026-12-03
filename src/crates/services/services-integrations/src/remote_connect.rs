@@ -2258,13 +2258,28 @@ pub struct RemoteSessionModelSelection {
 }
 
 pub fn build_remote_model_catalog(facts: RemoteModelCatalogFacts) -> RemoteModelCatalog {
-    let version = catalog_version(
+    let mut version = catalog_version(
         facts.last_modified_ms,
         facts.source_version,
         &facts.provider_catalog.revision,
         facts.session_model_id.as_deref(),
         facts.session_reasoning_preset.as_deref(),
     );
+    // Gateway declarations can change independently of config and models.dev.
+    let reasoning = facts
+        .models
+        .iter()
+        .filter_map(|model| {
+            model
+                .reasoning
+                .as_ref()
+                .map(|projection| (&model.id, projection))
+        })
+        .collect::<Vec<_>>();
+    if !reasoning.is_empty() {
+        let snapshot = serde_json::to_string(&reasoning).unwrap_or_default();
+        version ^= stable_selection_hash(Some(&snapshot), None) & ((1_u64 << 53) - 1);
+    }
     let labels = openbitfun_product_domains::fleet::label_configured_models(
         facts.models.iter().map(|model| {
             (

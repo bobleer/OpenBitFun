@@ -202,6 +202,14 @@ fn compile_reasoning_action(
     configured_model: &str,
     max_tokens: u32,
 ) -> Result<bool> {
+    if crate::models_dev::is_gateway_reasoning_preset(preset) {
+        return reasoning::compile_format_fallback(
+            ReasoningApiFormat::Anthropic,
+            action,
+            request_body,
+            Some(max_tokens),
+        );
+    }
     let execution_provider = preset.execution_provider.as_deref().unwrap_or("anthropic");
     let execution_model = preset
         .execution_model

@@ -2673,6 +2673,7 @@ impl CoreServiceAgentRuntime {
         session_id: Option<&str>,
         include_host_catalogs: bool,
     ) -> Result<RemoteModelCatalog, String> {
+        use futures::{stream, StreamExt};
         let config_service = crate::service::config::get_global_config_service()
             .await
             .map_err(|e| format!("Config service not available: {e}"))?;
@@ -2696,30 +2697,35 @@ impl CoreServiceAgentRuntime {
             remote_models_dev_reasoning_catalog(&models_dev, include_host_catalogs);
         let provider_catalog = remote_provider_catalog(&models_dev, include_host_catalogs);
 
-        let models: Vec<RemoteModelFacts> = ai_config
-            .models
-            .into_iter()
-            .filter(|model| !model.uses_retired_subscription())
-            .map(|model| {
-                let reasoning =
-                    project_model_reasoning_catalog(&model, models_dev.catalog.as_deref());
-                RemoteModelFacts {
-                    id: model.id,
-                    name: model.name,
-                    provider: model.provider,
-                    base_url: model.base_url,
-                    model_name: model.model_name,
-                    context_window: model.context_window,
-                    enabled: model.enabled,
-                    capabilities: model
-                        .capabilities
-                        .into_iter()
-                        .map(remote_model_capability_fact)
-                        .collect(),
-                    reasoning: Some(reasoning),
-                }
-            })
-            .collect();
+        let proxy = &effective_ai.proxy;
+        let reasoning_catalog = models_dev.catalog.as_deref();
+        let models: Vec<RemoteModelFacts> = stream::iter(
+            ai_config
+                .models
+                .into_iter()
+                .filter(|model| !model.uses_retired_subscription()),
+        )
+        .map(|model| async move {
+            let reasoning = project_model_reasoning_catalog(&model, reasoning_catalog, proxy).await;
+            RemoteModelFacts {
+                id: model.id,
+                name: model.name,
+                provider: model.provider,
+                base_url: model.base_url,
+                model_name: model.model_name,
+                context_window: model.context_window,
+                enabled: model.enabled,
+                capabilities: model
+                    .capabilities
+                    .into_iter()
+                    .map(remote_model_capability_fact)
+                    .collect(),
+                reasoning: Some(reasoning),
+            }
+        })
+        .buffered(8)
+        .collect()
+        .await;
 
         let (session_model_id, session_reasoning_preset) = if let Some(session_id) = session_id {
             let session = resolve_session_model_selection(session_id).await?;
@@ -2812,7 +2818,12 @@ impl CoreServiceAgentRuntime {
                 .find(|model| model.enabled && model.id == concrete_model_id)
                 .ok_or_else(|| format!("Model is unavailable: {concrete_model_id}"))?;
             let models_dev = load_models_dev_reasoning_catalog().await;
-            let reasoning = project_model_reasoning_catalog(model, models_dev.catalog.as_deref());
+            let reasoning = project_model_reasoning_catalog(
+                model,
+                models_dev.catalog.as_deref(),
+                &ai_config.proxy,
+            )
+            .await;
             if resolve_reasoning_preset(&reasoning, preset_id).is_none() {
                 return Err(format!(
                     "Reasoning preset '{preset_id}' is not available for model '{concrete_model_id}'"

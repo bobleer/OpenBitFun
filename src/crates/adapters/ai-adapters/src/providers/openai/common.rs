@@ -45,6 +45,14 @@ pub(crate) fn compile_chat_reasoning_action(
     url: &str,
     configured_model: &str,
 ) -> Result<bool> {
+    if crate::models_dev::is_gateway_reasoning_preset(preset) {
+        return reasoning::compile_format_fallback(
+            ReasoningApiFormat::OpenAiChat,
+            action,
+            request_body,
+            None,
+        );
+    }
     let execution_provider = preset.execution_provider.as_deref().unwrap_or("openai");
     let execution_model = preset
         .execution_model

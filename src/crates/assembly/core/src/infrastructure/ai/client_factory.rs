@@ -130,9 +130,19 @@ async fn configured_model_in_service(
 pub async fn apply_model_default_reasoning(
     client: AIClient,
     model_config: &AIModelConfig,
+    proxy: &openbitfun_core_types::ai::ProxyConfig,
 ) -> AIClient {
+    if model_config
+        .reasoning
+        .as_ref()
+        .and_then(|config| config.default_preset.as_ref())
+        .is_none()
+    {
+        return client;
+    }
     let models_dev = load_models_dev_reasoning_catalog().await;
-    let projection = project_model_reasoning_catalog(model_config, models_dev.catalog.as_deref());
+    let projection =
+        project_model_reasoning_catalog(model_config, models_dev.catalog.as_deref(), proxy).await;
     apply_default_reasoning_preset(client, &projection)
 }
 
@@ -320,7 +330,9 @@ impl AIClientFactory {
             .find(|model| model.id == model_id)
             .ok_or_else(|| anyhow!("Model configuration not found: {}", model_id))?;
         let models_dev = load_models_dev_reasoning_catalog().await;
-        let projection = project_model_reasoning_catalog(model, models_dev.catalog.as_deref());
+        let projection =
+            project_model_reasoning_catalog(model, models_dev.catalog.as_deref(), &ai_config.proxy)
+                .await;
         let Some(client) = apply_selected_reasoning_preset(&client, &projection, reasoning_preset)
         else {
             warn!(
@@ -469,11 +481,22 @@ impl AIClientFactory {
         let configuration_fingerprint = model_runtime_binding_fingerprint(&model_config);
         let stream_options = build_stream_options_for_model(&global_config.ai, Some(&model_config));
 
-        let models_dev = load_models_dev_reasoning_catalog().await;
-        let reasoning_projection =
-            project_model_reasoning_catalog(&model_config, models_dev.catalog.as_deref());
-        let default_reasoning_preset =
-            resolve_default_reasoning_preset(&reasoning_projection).cloned();
+        let default_reasoning_preset = if model_config
+            .reasoning
+            .as_ref()
+            .is_some_and(|config| config.default_preset.is_some())
+        {
+            let models_dev = load_models_dev_reasoning_catalog().await;
+            let projection = project_model_reasoning_catalog(
+                &model_config,
+                models_dev.catalog.as_deref(),
+                &global_config.ai.proxy,
+            )
+            .await;
+            resolve_default_reasoning_preset(&projection).cloned()
+        } else {
+            None
+        };
         {
             let cache = match self.client_cache.read() {
                 Ok(cache) => cache,
@@ -503,10 +526,11 @@ impl AIClientFactory {
         } else {
             None
         };
-        let client = apply_default_reasoning_preset(
-            AIClient::new_with_runtime_options(ai_config, proxy_config, stream_options),
-            &reasoning_projection,
-        );
+        let mut client =
+            AIClient::new_with_runtime_options(ai_config, proxy_config, stream_options);
+        if let Some(preset) = default_reasoning_preset.as_ref() {
+            client = client.with_model_reasoning_preset(preset);
+        }
         let client = client.with_request_authorization(Arc::new(ApprovedModelRequest {
             config_service: self.config_service.clone(),
             model_id: model_config.id.clone(),
