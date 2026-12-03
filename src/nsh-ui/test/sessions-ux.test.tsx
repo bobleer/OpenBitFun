@@ -105,6 +105,74 @@ test("switching to a blank session keeps the welcome area visible while its tran
   expect(app.layout("id:session-welcome")).toEqual(welcomeBounds);
 });
 
+const previewPng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgaPgPAAIDAYAkYfWXAAAAAElFTkSuQmCC";
+
+function imageToolTurn(input: string, resolved?: string) {
+  return {
+    id: "image-turn", userMessage: { content: "Inspect the screenshot" },
+    toolItems: [{ id: "view-image", toolName: "view_image", arguments: { path: input },
+      result: resolved ? { path: resolved, summary: `Attached image: ${resolved}` } : "Image attached" }],
+  };
+}
+
+for (const { name, root, input, resolved, expected } of [
+  { name: "recorded Windows worktree path", root: "D:\\Work\\repo", input: "docs/images/找茬记录/shot.png",
+    resolved: "D:\\Work\\task-tree\\docs\\images\\找茬记录\\shot.png", expected: "D:\\Work\\task-tree\\docs\\images\\找茬记录\\shot.png" },
+  { name: "legacy relative path with a Windows drive root", root: "D:/Work/repo",
+    input: "docs\\images/找茬记录/shot.png", expected: "D:/Work/repo/docs/images/找茬记录/shot.png", resolved: undefined },
+  { name: "absolute UNC path outside the workspace", root: "D:\\Work\\repo",
+    input: "\\\\server\\share\\references\\图.png", expected: "\\\\server\\share\\references\\图.png", resolved: undefined },
+  { name: "legacy relative path on a Windows share", root: "\\\\server\\share\\repo",
+    input: "docs/./找茬记录\\a#1%20.png", expected: "\\\\server\\share\\repo\\docs\\找茬记录\\a#1%20.png", resolved: undefined },
+]) {
+  test(`tool file preview opens the ${name}`, async () => {
+    const backend = createBackend({
+      openedWorkspaces: [{ id: "workspace-1", name: "Project", rootPath: root }],
+      fileContent: { [expected]: previewPng },
+    });
+    withCustomTurns(backend, { "session-1": [imageToolTurn(input, resolved)] });
+    const app = await open("../App.tsx", { ...DESKTOP, platform: "windows", host: { handlers: backend.handlers } });
+    await openSession(app, "NSH skeleton");
+    await app.press("label:explore-group-explore:tool:view-image");
+    await app.press("open-tool-file-view_image");
+    await app.waitUntil(() => backend.calls.some(call => call.action === "get_file_metadata"));
+    expect(backend.calls.find(call => call.action === "get_file_metadata")?.request)
+      .toMatchObject({ workspaceId: "workspace-1", path: expected });
+    await app.waitFor("image-viewer-toolbar");
+    expect(backend.calls.find(call => call.action === "read_file_content")?.request)
+      .toMatchObject({ workspaceId: "workspace-1", filePath: expected, encoding: "base64" });
+  });
+}
+
+test("tool file preview fetches a shortened result path before opening it", async () => {
+  const relative = "docs/shot.png";
+  const full = `/other-worktree/${"long-dir/".repeat(36)}${relative}`;
+  const backend = createBackend({ fileContent: { [full]: previewPng } });
+  const base = backend.handlers["openbitfun.invoke"];
+  let fullReads = 0;
+  backend.handlers["openbitfun.invoke"] = data => {
+    const { action, request } = data as { action: string; request?: { tool_detail?: string } };
+    if (action !== "get_session_transcript_view") return base(data);
+    const summary = request?.tool_detail === "summary";
+    if (!summary) fullReads++;
+    return { ok: true, value: { sessionId: "session-1", mode: "full", turns: [{
+      turnId: "image-turn", turnIndex: 0, kind: "user_dialog", status: "done", settled: true, startTimeMs: 1,
+      user: { id: "u", text: "Inspect the screenshot", timestampMs: 1 },
+      items: [{ kind: "tool", roundIndex: 0, tool: { id: "view-image", name: "view_image", status: "completed",
+        input: { path: relative }, result: { path: summary ? full.slice(0, 256) + "\n…" : full }, detailOmitted: summary } }],
+    }] } };
+  };
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.press("label:explore-group-explore:tool:view-image");
+  expect(fullReads).toBe(0);
+  await app.press("open-tool-file-view_image");
+  await app.waitFor("image-viewer-toolbar");
+  expect(fullReads).toBe(1);
+  expect(backend.calls.find(call => call.action === "get_file_metadata")?.request)
+    .toMatchObject({ workspaceId: "workspace-1", path: full });
+});
+
 test("tauri transcript progressively discloses thinking, compact tool strips, checklist, diff, aux file open, and live ambient status", async () => {
   const backend = createBackend({
     sessions: [
@@ -157,7 +225,7 @@ test("tauri transcript progressively discloses thinking, compact tool strips, ch
                 {
                   toolName: "edit",
                   arguments: {
-                    file_path: "/repo/main.rs",
+                    file_path: "main.rs",
                     old_string: "fn main() {\n    println!(\"hello\");\n}",
                     new_string: "fn main() {\n    println!(\"hello, world\");\n}",
                   },
@@ -209,6 +277,9 @@ test("tauri transcript progressively discloses thinking, compact tool strips, ch
   expect(app.shows("open-tool-file-edit")).toBe(true);
   await app.press("open-tool-file-edit");
   await app.waitFor("Explorer");
+  await app.waitFor("file-editor");
+  expect(backend.calls.find(call => call.action === "read_file_content")?.request)
+    .toMatchObject({ workspaceId: "workspace-1", filePath: "/repo/main.rs" });
 
   // Live streaming turn switches composer to Stop and renders live thinking block without a header status badge.
   await app.host.send("openbitfun.event", {
