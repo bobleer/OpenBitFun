@@ -3445,7 +3445,7 @@ function SessionToolCard(props: {
   const owner = computed<PlanArtifactOwner | null>(() => {
     const secondary = props.pane === 1;
     const sessionKey = secondary ? secondarySessionKey() : activeSessionKey();
-    const workspaceId = secondary ? secondaryWorkspaceId() : activeSession()?.workspaceId;
+    const workspaceId = secondary ? secondaryWorkspaceId() : activeSession()?.workspaceId ?? activeWorkspaceId();
     const deviceId = secondary ? secondarySessionDevice() : activeSessionDevice();
     const record = secondary ? secondaryWorkspaceRecord() : activeWorkspace();
     if (!sessionKey || !workspaceId || record?.id !== workspaceId) return null;
@@ -3461,6 +3461,10 @@ function SessionToolCard(props: {
     return activeSessionKey() === target.sessionKey && workspace?.workspaceId === target.workspace.workspaceId
       && workspace?.deviceId === target.workspace.deviceId;
   };
+  const activateFileWorkspace = () => {
+    const current = owner();
+    return !!current && (!props.sessionKey || current.sessionKey === props.sessionKey) && activate(current);
+  };
   const reportTarget = () => {
     if (state() !== "completed" || toolKindOf(props.call) !== "review") return null;
     const target = reviewParentTarget(props.pane);
@@ -3469,7 +3473,7 @@ function SessionToolCard(props: {
   };
   return <If when={artifact()} else={
     <If when={toolKindOf(props.call) === "question" && state() !== "running" && state() !== "confirmation"}
-      else={<ToolCard call={props.call} cardId={props.cardId} status={state()} reviewTarget={reportTarget()} live={props.live} />}>
+      else={<ToolCard call={props.call} cardId={props.cardId} status={state()} reviewTarget={reportTarget()} live={props.live} activateFileWorkspace={activateFileWorkspace} />}>
       <QuestionOutcomeCard call={props.call} id={props.call.id ?? props.cardId} sessionKey={props.sessionKey}
         turnId={props.turnId} send={(origin, message) => sendSessionCardMessage(origin, message, "immediate")}
         fallback={<ToolCard call={props.call} cardId={props.cardId} status={state()} live={props.live} />} />
