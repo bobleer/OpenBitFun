@@ -290,11 +290,11 @@ const STRINGS_ZH: BotStrings = BotStrings {
     footer_question_single: "回复单个选项编号；发送 /menu 退出",
     footer_question_multi: "回复一个或多个选项编号（如 1,3）；发送 /menu 退出",
     footer_question_custom: "请输入你的自定义答案；发送 /menu 退出",
-    footer_processing_cancel_hint: "如需中止，回复 /cancel 或点击「取消任务」",
+    footer_processing_cancel_hint: "如需中止，回复 /stop 或点击「取消任务」",
 
     welcome_body: "当前未配对。",
     paired_body_intro: "可以直接发送消息开始对话。",
-    help_body: "直接发消息即可对话，或回复菜单编号操作。\n常用命令：/menu 主菜单 · /new 新建会话 · /resume 恢复会话 · /switch 切换助理或工作区 · /model 切换模型 · /devices 切换设备 · /cancel 取消任务",
+    help_body: "直接发消息即可对话，或回复菜单编号操作。\n常用命令：/menu 主菜单 · /new 新建会话 · /resume 恢复会话 · /switch 切换助理或工作区 · /model 切换模型 · /devices 切换设备 · /stop 取消任务",
 
     switch_pick_workspace: "请选择要切换的工作区：",
     switch_pick_assistant: "请选择要切换的助理：",
@@ -481,11 +481,11 @@ const STRINGS_ZH_TW: BotStrings = BotStrings {
     footer_question_single: "回覆單個選項編號；發送 /menu 退出",
     footer_question_multi: "回覆一個或多個選項編號（如 1,3）；發送 /menu 退出",
     footer_question_custom: "請輸入你的自定義答案；發送 /menu 退出",
-    footer_processing_cancel_hint: "如需中止，回覆 /cancel 或點擊「取消任務」",
+    footer_processing_cancel_hint: "如需中止，回覆 /stop 或點擊「取消任務」",
 
     welcome_body: "當前未配對。",
     paired_body_intro: "可以直接發送消息開始對話。",
-    help_body: "直接傳送訊息即可對話，或回覆選單編號操作。\n常用指令：/menu 主選單 · /new 新建會話 · /resume 恢復會話 · /switch 切換助理或工作區 · /model 切換模型 · /devices 切換裝置 · /cancel 取消任務",
+    help_body: "直接傳送訊息即可對話，或回覆選單編號操作。\n常用指令：/menu 主選單 · /new 新建會話 · /resume 恢復會話 · /switch 切換助理或工作區 · /model 切換模型 · /devices 切換裝置 · /stop 取消任務",
 
     switch_pick_workspace: "請選擇要切換的工作區：",
     switch_pick_assistant: "請選擇要切換的助理：",
@@ -673,11 +673,11 @@ Open Remote Connect in OpenBitFun Desktop and send the 6-digit pairing code here
     footer_question_single: "Reply with one option number; send /menu to exit.",
     footer_question_multi: "Reply with one or more option numbers (e.g. 1,3); send /menu to exit.",
     footer_question_custom: "Type your custom answer; send /menu to exit.",
-    footer_processing_cancel_hint: "To stop, reply /cancel or tap Cancel Task.",
+    footer_processing_cancel_hint: "To stop, reply /stop or tap Cancel Task.",
 
     welcome_body: "Not paired yet.",
     paired_body_intro: "Send a message to start the conversation.",
-    help_body: "Send a message to start chatting, or reply with a menu number.\nCommands: /menu · /new · /resume · /switch · /model · /devices · /cancel",
+    help_body: "Send a message to start chatting, or reply with a menu number.\nCommands: /menu · /new · /resume · /switch · /model · /devices · /stop",
 
     switch_pick_workspace: "Pick a workspace to switch to:",
     switch_pick_assistant: "Pick an assistant to switch to:",
