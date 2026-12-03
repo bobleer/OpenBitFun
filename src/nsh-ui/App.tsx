@@ -763,7 +763,7 @@ function sceneElementForGroup(group: string) {
 
 function auxElementForTab(tab: string) {
   switch (tab) {
-    case "whiteboard": return <SessionWhiteboard />;
+    case "whiteboard": return <WhiteboardSlot />;
     case "git":
       return <LazyGitScene compact />;
     case "terminal":
@@ -1855,10 +1855,10 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
             onPress={toggleAuxDockBottom}
           />
           <IconButton
-            icon="maximize"
+            icon={auxPaneTab() === "whiteboard" && auxPaneMaximized() ? "minimize" : "maximize"}
             size="xs"
             accessibilityLabel="aux-expand"
-            tooltip={tr("shell.openFullWidth")}
+            tooltip={tr(auxPaneTab() === "whiteboard" && auxPaneMaximized() ? "shell.window.restore" : "shell.openFullWidth")}
             onPress={expand}
           />
         </>
@@ -3028,6 +3028,77 @@ function SideAuxPane() {
   );
 }
 
+// Inspector layouts can replace their slot. Keep the Excalidraw document and its
+// native WebView mounted in the shell, and move its frame to the current slot.
+const whiteboardSlot = signal<ViewRef | null>(null, { equals: false });
+
+function WhiteboardSlot() {
+  let view: ViewRef;
+  cleanup(() => {
+    if (whiteboardSlot() === view) whiteboardSlot.set(null);
+  });
+  return (
+    <View
+      ref={node => {
+        if (!node) return;
+        view = node;
+        whiteboardSlot.set(view);
+      }}
+      onLayout={() => {
+        if (whiteboardSlot() === view) whiteboardSlot.set(view);
+      }}
+      style={{ flex: 1, minHeight: 0, minWidth: 0 }}
+    />
+  );
+}
+
+function WhiteboardLayer() {
+  const root = signal<ViewRef | null>(null);
+  const frame = signal<{ left: number; top: number; width: number; height: number } | null>(null);
+  effect(() => {
+    const slot = whiteboardSlot();
+    const layer = root();
+    // Keep the last frame while the old inspector hands off to the new one.
+    if (!slot || !layer) return;
+    // A sidebar drag or window resize can move the slot without changing its local bounds.
+    sidebarDocked();
+    dockedNavWidth();
+    shellWidth();
+    shellHeight();
+    auxPaneSide();
+    showSceneTopBar();
+    let current = true;
+    void Promise.all([slot.measure(), layer.measure()]).then(([box, origin]) => {
+      if (!current || !box || !origin) return;
+      frame.set({
+        left: box.pagePosition.x - origin.pagePosition.x,
+        top: box.pagePosition.y - origin.pagePosition.y,
+        width: box.bounds.size.width,
+        height: box.bounds.size.height,
+      });
+    });
+    return () => { current = false; };
+  });
+  return (
+    <View
+      ref={node => root.set(node)}
+      style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, pointerEvents: "box-none" }}
+    >
+      <View style={{
+        position: "absolute",
+        ...frame(),
+        visibility: frame() ? "visible" : "hidden",
+        overflow: "hidden",
+        backgroundColor: palette().canvas,
+      }}>
+        <ErrorBoundary fallback={(error, reset) => <SceneErrorCard error={error} reset={reset} area="aux" />}>
+          <SessionWhiteboard />
+        </ErrorBoundary>
+      </View>
+    </View>
+  );
+}
+
 /** The device answered without the fleet layer: its other devices need it updated. */
 function FleetUpdateNotice() {
   return (
@@ -3441,6 +3512,9 @@ function StudioApp() {
       <BrowserPageLayer
         overlayOccluded={Boolean((overlayNav() && drawerOpen()) || (compactShell() && drawerOpen() && superAgentUi()))}
       />
+      <If when={auxPaneOpen() && auxPaneTab() === "whiteboard"}>
+        <WhiteboardLayer />
+      </If>
       <If when={compactShell() && drawerOpen() && superAgentUi()}>
         <CompactDrawer />
       </If>
