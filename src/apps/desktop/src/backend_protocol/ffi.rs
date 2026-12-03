@@ -335,12 +335,17 @@ impl FfiBackend {
                     tokio::spawn(service.dispatch_owned(command.clone(), args))
                 }
                 .await;
-                log::debug!(
-                    "Native backend command finished: command={}, ok={}, duration_ms={}",
-                    command,
-                    matches!(outcome, Ok(Ok(_))),
-                    started.elapsed().as_millis()
-                );
+                let elapsed = started.elapsed();
+                let ok = matches!(outcome, Ok(Ok(_)));
+                // The fleet event long poll normally spends its wait budget idle.
+                if !ok || (command != "fleet_events" && elapsed >= Duration::from_secs(1)) {
+                    log::debug!(
+                        "Native backend command finished: command={}, ok={}, duration_ms={}",
+                        command,
+                        ok,
+                        elapsed.as_millis()
+                    );
+                }
                 let value = outcome.map_err(|error| {
                     log::error!(
                         "Backend command task failed: command={}, error={}",
