@@ -283,8 +283,7 @@ test("the inspector's Browser tab sits beside the session and an agent page of t
 
   // Select Browser in the session's inspector.
   await openSessionToolTab(app, "browser");
-  await app.waitFor("aux-tab-browser");
-  expect(app.shows("aux-tab-changes") || app.shows("aux-tab-git")).toBe(true);
+  await app.waitFor("id:aux-tab-picker >> text:Browser");
   const sessionHeaderBox = app.layout("id:session-header");
   const auxHeaderBox = app.layout("id:aux-pane-header");
   expect(sessionHeaderBox).toBeTruthy();
@@ -300,7 +299,7 @@ test("the inspector's Browser tab sits beside the session and an agent page of t
 
   // Closing the inspector, then the session's agent opens a page: it presents beside the session.
   await app.press("aux-close");
-  await app.waitUntil(() => !app.shows("aux-tab-browser"));
+  await app.waitUntil(() => !app.shows("id:aux-pane-header"));
   const agent = "embedded-browser-panel-view-builtin-browser-open-2-1";
   await ask(app, wire, [
     { op: "browser.create", args: { label: agent, url: "https://example.org/", conversationId: "session-1", width: 1024, height: 768 } },
@@ -309,7 +308,7 @@ test("the inspector's Browser tab sits beside the session and an agent page of t
     "openbitfun.wireEvents",
     wire.event("agentic://open-built-in-browser", { targetId: agent, sessionId: "session-1" }),
   );
-  await app.waitFor("aux-tab-browser");
+  await app.waitFor("id:aux-tab-picker >> text:Browser");
   await app.waitFor("browser-toolbar");
   await app.waitUntil(() => app.value("browser-address") === "https://example.org/");
   const [state] = await ask(app, wire, [{ op: "browser.state", args: { label: agent } }]);
@@ -326,7 +325,7 @@ test("the inspector's Browser tab sits beside the session and an agent page of t
     wire.event("agentic://open-built-in-browser", { targetId: other, sessionId: "session-2" }),
   );
   await app.waitUntil(() => app.texts().length > 0);
-  expect(app.shows("aux-tab-browser")).toBe(false);
+  expect(app.shows("id:aux-pane-header")).toBe(false);
 });
 
 test("the element picker puts the clicked element into the composer as a reference", async () => {

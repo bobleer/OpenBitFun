@@ -192,6 +192,7 @@ import {
   space,
   textStyle,
   touchSlop,
+  uiFontScale,
 } from "./src/theme";
 import { applyAppearance, loadAppearance, syncAppearanceFromHost } from "./src/themeStore";
 import { loadFontPreference, loadLocalFontPreference } from "./src/fontPreferenceStore";
@@ -261,6 +262,7 @@ import {
   FloatingNotice,
   ContextMenuOverlay,
   DropdownMenu,
+  SelectDropdown,
   ModalDialog,
   ToastHost,
   pushToast,
@@ -1819,6 +1821,9 @@ function resolveAuxDockTarget(dx: number, dy: number, pos: PanPoint | null): Aux
 }
 
 function AuxPane(props: { captionInset?: () => number } = {}) {
+  const headerWidth = signal(0);
+  // Only the labels grow with the font preference. The tabs' spacing, drag handle and actions stay fixed.
+  const useTabPicker = () => headerWidth() - (props.captionInset?.() ?? 0) < 240 + 320 * uiFontScale();
   const draggingHeader = signal(false);
   let lastDragPos: PanPoint | null = null;
   cleanup(() => {
@@ -1973,6 +1978,7 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
     >
       <View
         testID="aux-pane-header"
+        onLayout={event => headerWidth.set(event.bounds.size.width)}
         style={{
           height: compactShell() ? layout.phoneTopBarHeight : layout.topBarHeight,
           paddingLeft: compactShell() ? space.md : space.sm,
@@ -1990,9 +1996,24 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
         <If
           when={compactShell()}
           else={
-            <CaptionActionStrip role="tablist" inset={props.captionInset?.() ?? 0} gap={space.md}>
-              {auxTabItems()}
-            </CaptionActionStrip>
+            <If
+              when={useTabPicker()}
+              else={
+                <CaptionActionStrip role="tablist" inset={props.captionInset?.() ?? 0} gap={space.md}>
+                  {auxTabItems()}
+                </CaptionActionStrip>
+              }
+            >
+              <SelectDropdown
+                testID="aux-tab-picker"
+                variant="ghost"
+                size="sm"
+                style={{ alignSelf: "center" }}
+                options={AUX_TABS.map(tab => ({ value: tab.id, label: tr(tab.labelKey) }))}
+                value={auxPaneTab()}
+                onChange={tab => auxPaneTab.set(tab)}
+              />
+            </If>
           }
         >
           <Scroll
