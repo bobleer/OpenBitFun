@@ -9409,7 +9409,7 @@ function ModelPickerList(props: {
                         flexDirection: "row",
                         alignItems: "center",
                         gap: space.chip,
-                        minHeight: group().collapsible && compactLayout() ? layout.touchTarget : POPOVER_MENU.headingHeight,
+                        minHeight: POPOVER_MENU.headingHeight,
                         paddingHorizontal: POPOVER_ROW_PADDING_X,
                         borderRadius: POPOVER_ROW_RADIUS,
                         cursor: group().collapsible ? "pointer" : "default",

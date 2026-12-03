@@ -458,9 +458,13 @@ test("mobile composer keeps model selector outside the + menu and opens inline c
   // Tapping the inline model selector opens the picker; tapping a model opens the inline config tray.
   await app.press("bot-capsule-trigger");
   await app.waitFor("label:model-option-cfg-fast");
+  const headingHeight = app.layout("id:model-device-toggle-dev-a")!.height;
+  expect(app.layout("id:model-device-toggle-dev-b")!.height).toBe(headingHeight);
+  expect(app.layout("id:model-device-toggle-dev-c")!.height).toBe(headingHeight);
   expect(app.shows("label:model-option-fleet:dev-b/big")).toBe(false);
   await app.press("id:model-device-toggle-dev-b");
   await app.waitFor("label:model-option-fleet:dev-b/big");
+  expect(app.layout("id:model-device-toggle-dev-b")!.height).toBe(headingHeight);
   await app.press("label:model-option-cfg-fast");
   await app.waitFor("id:model-config-inline-panel");
   await app.waitFor("context-option-500000");
