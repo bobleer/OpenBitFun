@@ -2822,8 +2822,23 @@ test("external agents report why a client cannot run, and the document is writte
   const empty = '{"acpClients":{}}';
   const initial = '{"acpClients":{"opencode":{"name":"OpenCode","command":"opencode"},"codex":{"command":"npx"}}}';
   let stored = initial;
+  const adapterDownloads: unknown[] = [];
   backend.handlers["openbitfun.invoke"] = data => {
-    const { action, raw } = data as { action?: string; raw?: { jsonConfig?: string } };
+    const { action, request, raw } = data as {
+      action?: string;
+      request?: Record<string, unknown>;
+      raw?: { jsonConfig?: string };
+    };
+    if (action === "predownload_acp_client_adapter") {
+      adapterDownloads.push(request);
+      return { ok: true, value: null };
+    }
+    if (action === "probe_acp_client_requirements" && request?.forceRefresh === true && adapterDownloads.length > 0) {
+      return { ok: true, value: [
+        { id: "opencode", runnable: true },
+        { id: "codex", adapter: { name: "codex-acp", installed: true }, runnable: true },
+      ] };
+    }
     if (action === "load_acp_json_config") return { ok: true, value: stored };
     if (action === "save_acp_json_config") {
       if (raw?.jsonConfig !== empty) return { ok: false, error: "Invalid ACP configuration" };
@@ -2848,10 +2863,11 @@ test("external agents report why a client cannot run, and the document is writte
   await app.waitFor("npx --yes @agentclientprotocol/codex-acp@latest · missing codex-acp");
   await app.waitFor("The codex-acp adapter is not installed");
 
-  // The install action goes through the raw path's command, and the probe is
-  // re-read afterwards so the row can change.
-  await app.press("acp-install-codex");
-  expect(backend.acpInstalls).toEqual(["codex"]);
+  // The adapter download refreshes the requirements before updating the row.
+  await app.press("Download adapter");
+  expect(adapterDownloads).toEqual([{ clientId: "codex" }]);
+  await app.waitFor("npx --yes @agentclientprotocol/codex-acp@latest · runnable");
+  await app.waitFor("text:Download adapter", { state: "gone" });
 
   await app.press("acp-json-toggle");
   await app.waitFor("acp-json");
