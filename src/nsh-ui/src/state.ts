@@ -272,6 +272,8 @@ export function navigateScene(requested: SceneId): void {
   requestSceneChange(requested, () => commitSceneNavigation(requested));
 }
 
+const MAX_NAV_HISTORY = 100;
+
 function commitSceneNavigation(requested: SceneId): void {
   const scene = resolveSceneAlias(requested);
   batch(() => {
@@ -279,7 +281,8 @@ function commitSceneNavigation(requested: SceneId): void {
     const history = navHistory();
     const idx = navIndex();
     if (history[idx] === scene) return;
-    const next = [...history.slice(0, idx + 1), scene];
+    const raw = [...history.slice(0, idx + 1), scene];
+    const next = raw.length > MAX_NAV_HISTORY ? raw.slice(raw.length - MAX_NAV_HISTORY) : raw;
     navHistory.set(next);
     navIndex.set(next.length - 1);
   });

@@ -3131,7 +3131,15 @@ function ThinkingBlock(props: {
         role="button"
         accessibilityLabel={`thinking-${props.partKey}`}
         onPress={() => {
-          thinkingOverrides.update(current => ({ ...current, [props.partKey]: !expanded() }));
+          thinkingOverrides.update(current => {
+            const nextVal = !expanded();
+            const keys = Object.keys(current);
+            if (keys.length >= 256 && !(props.partKey in current)) {
+              const trimmed = Object.fromEntries(keys.slice(keys.length - 255).map(k => [k, current[k]!]));
+              return { ...trimmed, [props.partKey]: nextVal };
+            }
+            return { ...current, [props.partKey]: nextVal };
+          });
         }}
         style={{
           alignSelf: "flex-start",

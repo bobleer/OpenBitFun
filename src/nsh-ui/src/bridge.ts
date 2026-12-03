@@ -382,16 +382,31 @@ function dispatchEvent(event: string, payload: unknown, item?: Omit<BackendEvent
 
 // Wires that deliver every chunk as emitted get the same per-frame merge `host.js`
 // does, one merge per origin (a fleet stream has no order across origins).
+const MAX_TEXT_CHUNK_ORIGINS = 32;
 const textChunksByOrigin = new Map<string, TextChunkCoalescer>();
 
 function textChunksFor(origin: string, originInstance: string | undefined): TextChunkCoalescer {
   const key = `${origin}\u0000${originInstance ?? ""}`;
   let coalescer = textChunksByOrigin.get(key);
   if (!coalescer) {
+    // Evict stale coalescers from earlier instances of the same origin.
+    const prefix = `${origin}\u0000`;
+    for (const [existingKey, existing] of textChunksByOrigin) {
+      if (existingKey.startsWith(prefix)) {
+        existing.clear();
+        textChunksByOrigin.delete(existingKey);
+      }
+    }
     coalescer = createTextChunkCoalescer((event, payload) =>
       dispatchEvent(event, payload, origin ? { origin, ...(originInstance ? { originInstance } : {}) } : undefined),
     );
     textChunksByOrigin.set(key, coalescer);
+    while (textChunksByOrigin.size > MAX_TEXT_CHUNK_ORIGINS) {
+      const oldestKey = textChunksByOrigin.keys().next().value;
+      if (oldestKey === undefined) break;
+      textChunksByOrigin.get(oldestKey)?.clear();
+      textChunksByOrigin.delete(oldestKey);
+    }
   }
   return coalescer;
 }

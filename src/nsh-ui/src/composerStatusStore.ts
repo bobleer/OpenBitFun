@@ -46,13 +46,13 @@ function modeOf(value: unknown): PermissionMode | null {
 
 function adopt(sessionId: string, reply: unknown): void {
   const record = (reply && typeof reply === "object" ? reply : {}) as Record<string, unknown>;
-  sessionPermissionModes.update(current => ({
-    ...current,
-    [sessionId]: {
-      mode: modeOf(record.mode),
-      turnMode: modeOf(record.turnMode ?? record.turn_mode),
-    },
-  }));
+  const mode = modeOf(record.mode);
+  const turnMode = modeOf(record.turnMode ?? record.turn_mode);
+  sessionPermissionModes.update(current => {
+    const prev = current[sessionId];
+    if (prev && prev.mode === mode && prev.turnMode === turnMode) return current;
+    return setBoundedRecord(current, sessionId, { mode, turnMode });
+  });
 }
 
 function scope(options?: { workspaceId?: string | null; workspacePath?: string | null }): Record<string, unknown> {
@@ -133,6 +133,18 @@ export async function chooseSessionPermissionMode(
   }
 }
 
+const MAX_TRACKED_CONTEXT_SESSIONS = 128;
+
+function setBoundedRecord<T>(current: Record<string, T>, key: string, value: T, max = MAX_TRACKED_CONTEXT_SESSIONS): Record<string, T> {
+  if (current[key] === value) return current;
+  const keys = Object.keys(current);
+  if (keys.length >= max && !(key in current)) {
+    const trimmed = Object.fromEntries(keys.slice(keys.length - max + 1).map(k => [k, current[k]!]));
+    return { ...trimmed, [key]: value };
+  }
+  return { ...current, [key]: value };
+}
+
 /** Device/session key → the last context reading its owner sent. */
 export const contextUsage = signal<Record<string, TranscriptContextUsage>>({});
 
@@ -157,10 +169,12 @@ export function subscribeContextUsage(): void {
     const used = num(payload, "inputTokens", "input_tokens");
     if (used === undefined) return;
     const max = num(payload, "maxContextTokens", "max_context_tokens") ?? null;
-    contextUsage.update(current => ({
-      ...current,
-      [sessionKey(sessionId, meta.origin)]: { used, max },
-    }));
+    const key = sessionKey(sessionId, meta.origin);
+    contextUsage.update(current => {
+      const prev = current[key];
+      if (prev && prev.used === used && prev.max === max) return current;
+      return setBoundedRecord(current, key, { used, max });
+    });
   });
   listenEvent<Record<string, unknown>>("agentic://acp-context-usage-updated", (payload, meta) => {
     if (!payload) return;
@@ -168,7 +182,13 @@ export function subscribeContextUsage(): void {
     const used = num(payload, "used");
     if (!sessionId || used === undefined) return;
     const size = num(payload, "size");
-    contextUsage.update(current => ({ ...current, [sessionKey(sessionId, meta.origin)]: { used, max: size && size > 0 ? size : null } }));
+    const max = size && size > 0 ? size : null;
+    const key = sessionKey(sessionId, meta.origin);
+    contextUsage.update(current => {
+      const prev = current[key];
+      if (prev && prev.used === used && prev.max === max) return current;
+      return setBoundedRecord(current, key, { used, max });
+    });
   });
 }
 
@@ -179,6 +199,10 @@ export function restoreContextUsage(
   atReadStart: TranscriptContextUsage | undefined,
 ): void {
   if (persisted && contextUsage()[key] === atReadStart) {
-    contextUsage.update(current => ({ ...current, [key]: persisted }));
+    contextUsage.update(current => {
+      const prev = current[key];
+      if (prev && prev.used === persisted.used && prev.max === persisted.max) return current;
+      return setBoundedRecord(current, key, persisted);
+    });
   }
 }

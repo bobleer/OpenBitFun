@@ -51,6 +51,7 @@ import {
   type ReviewQueueSample,
 } from "./reviewQueueStore";
 import {
+  forgetQueueForSession,
   hasPendingSteeringForSession,
   loadQueueForSession,
   markQueuedTurnStarted,
@@ -948,10 +949,41 @@ function slotForSession(sessionId: string, origin: string = eventOrigin): LivePa
 
 // ── Cross-session parked turns, turn timing & replay state ───────────────────
 
+const MAX_PARKED_TURNS = 16;
+const MAX_PARKED_TEXT_CHARS = 512_000;
+const MAX_SUPERSEDED_ATTEMPTS = 256;
+const MAX_REPLAY_FLOORS = 64;
+
 const supersededAttempts = new Set<string>();
 const settlingTurns = new Map<string, { turnId: string | null; afterPersist: boolean }>();
 const parkedTurns = new Map<string, ParkedTurn>();
 const turnStarts = new Map<string, number>();
+
+function appendBoundedParked(current: string, chunk: string): string {
+  const combined = current + chunk;
+  return combined.length > MAX_PARKED_TEXT_CHARS
+    ? combined.slice(combined.length - MAX_PARKED_TEXT_CHARS)
+    : combined;
+}
+
+function recordSupersededAttempt(attemptId: string): void {
+  supersededAttempts.add(attemptId);
+  while (supersededAttempts.size > MAX_SUPERSEDED_ATTEMPTS) {
+    const oldest = supersededAttempts.values().next().value;
+    if (oldest === undefined) break;
+    supersededAttempts.delete(oldest);
+  }
+}
+
+function setReplayFloor(key: string, floor: { streamId: string; cursor: number }): void {
+  if (replayFloors.has(key)) replayFloors.delete(key);
+  replayFloors.set(key, floor);
+  while (replayFloors.size > MAX_REPLAY_FLOORS) {
+    const oldest = replayFloors.keys().next().value;
+    if (oldest === undefined) break;
+    replayFloors.delete(oldest);
+  }
+}
 
 export function turnStartedAt(sessionId: string): number | undefined {
   return turnStarts.get(sessionKey(sessionId));
@@ -975,10 +1007,19 @@ function parkedTurnFor(sessionId: string, turnId: string | null): ParkedTurn {
   const existing = parkedTurns.get(key);
   if (existing && (!turnId || !existing.turnId || existing.turnId === turnId)) {
     if (turnId && !existing.turnId) existing.turnId = turnId;
+    // Refresh LRU order.
+    parkedTurns.delete(key);
+    parkedTurns.set(key, existing);
     return existing;
   }
   const created: ParkedTurn = { sessionId, turnId, userText: "", rounds: [] };
+  if (parkedTurns.has(key)) parkedTurns.delete(key);
   parkedTurns.set(key, created);
+  while (parkedTurns.size > MAX_PARKED_TURNS) {
+    const oldest = parkedTurns.keys().next().value;
+    if (oldest === undefined) break;
+    parkedTurns.delete(oldest);
+  }
   return created;
 }
 
@@ -1186,7 +1227,7 @@ function parkEvent(
       if (!chunk) return;
       const round = parkedRoundFor(turn, roundId, { attemptId: attemptOf(chunkPayload) });
       if (chunkPayload.contentType === "thinking") {
-        round.thinking += chunk;
+        round.thinking = appendBoundedParked(round.thinking, chunk);
         if (chunkPayload.reasoningKind || chunkPayload.isThinkingEnd === true) {
           round.meta = {
             ...round.meta,
@@ -1195,7 +1236,7 @@ function parkEvent(
           };
         }
       } else {
-        round.text += chunk;
+        round.text = appendBoundedParked(round.text, chunk);
       }
       return;
     }
@@ -1328,7 +1369,12 @@ async function settleSlotCompletedTurn(
   const loaded = await slot.loadTurns(sessionId, {
     silent: true,
     onCommit: list => {
-      if (!slot.stillViewing(sessionId, origin)) return;
+      if (!slot.stillViewing(sessionId, origin)) {
+        if (!effectiveTurnId || settlingTurns.get(key)?.turnId === effectiveTurnId) {
+          settlingTurns.delete(key);
+        }
+        return;
+      }
       const currentLive = slot.liveTurn();
       const currentRunning = slot.getRunningTurnId(key);
       const currentPending = slot.getPendingTurn();
@@ -1444,6 +1490,8 @@ function onAgentEvent<T>(event: string, handler: (payload: T) => void): void {
 
 export function forgetFollowedTurns(): void {
   followedTurns.clear();
+  parkedTurns.clear();
+  settlingTurns.clear();
 }
 
 function hydrateSlotSnapshot(
@@ -1500,7 +1548,7 @@ function hydrateSlotSnapshot(
     replayingSnapshot = false;
     eventOrigin = previousOrigin;
   }
-  replayFloors.set(keyOf(sessionId, device), { streamId: snapshot.streamId, cursor: snapshot.cursor });
+  setReplayFloor(keyOf(sessionId, device), { streamId: snapshot.streamId, cursor: snapshot.cursor });
   followedTurns.add(turnId);
 }
 
@@ -1895,7 +1943,7 @@ export function subscribeAgentEvents(): void {
   onAgentEvent<ModelRoundEventPayload>("agentic://model-round-attempt-superseded", payload => {
     if (!payload) return;
     const failedAttempt = payload.diagnostic?.attemptId ?? payload.diagnostic?.attempt_id;
-    if (typeof failedAttempt === "string" && failedAttempt) supersededAttempts.add(failedAttempt);
+    if (typeof failedAttempt === "string" && failedAttempt) recordSupersededAttempt(failedAttempt);
     const explicitSession = sessionOf(payload);
     const slot = explicitSession ? slotForSession(explicitSession) : primarySlot;
     if (slot) {
@@ -2208,9 +2256,15 @@ export function subscribeAgentEvents(): void {
   onAgentEvent<TurnEventPayload>("agentic://session-deleted", payload => {
     const sessionId = sessionOf(payload);
     if (!sessionId) return;
+    const key = keyOf(sessionId);
+    parkedTurns.delete(key);
+    settlingTurns.delete(key);
+    replayFloors.delete(key);
+    turnStarts.delete(sessionKey(sessionId, eventOrigin));
     clearPromptSuggestion(sessionId, eventOrigin);
     forgetComposerDraft(sessionKey(sessionId, eventOrigin));
-    clearReviewQueue(keyOf(sessionId));
+    forgetQueueForSession(sessionId);
+    clearReviewQueue(key);
     removeSessionFromEvent(sessionId, eventOrigin);
   });
 }
