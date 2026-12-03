@@ -58,24 +58,15 @@ impl ToolStateManager {
     /// Update task state
     pub async fn update_state(&self, tool_id: &str, new_state: ToolExecutionState) {
         let task_for_event = if let Some(mut task) = self.tasks.get_mut(tool_id) {
-            let old_state = task.state.clone();
-            task.state = new_state.clone();
-
             // Update timestamp
             let new_state_kind = tool_task_state_kind(&new_state);
+            task.state = new_state;
             if new_state_kind.starts_execution_timer() {
                 task.started_at = Some(std::time::SystemTime::now());
             }
             if new_state_kind.completes_execution_timer() {
                 task.completed_at = Some(std::time::SystemTime::now());
             }
-
-            debug!(
-                "Tool state changed: tool_id={}, old_state={:?}, new_state={:?}",
-                tool_id,
-                format!("{:?}", old_state).split('{').next().unwrap_or(""),
-                format!("{:?}", new_state).split('{').next().unwrap_or("")
-            );
 
             Some(task.clone())
         } else {
