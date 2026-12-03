@@ -76,6 +76,11 @@ export function setPromptSuggestion(
     if (existing && existing.sourceTurnId === turnId && existing.suggestion === suggestion) {
       return current;
     }
+    const keys = Object.keys(current);
+    if (keys.length >= 64 && !(key in current)) {
+      const trimmed = Object.fromEntries(keys.slice(keys.length - 63).map(k => [k, current[k]!]));
+      return { ...trimmed, [key]: { sourceTurnId: turnId, suggestion } };
+    }
     return {
       ...current,
       [key]: { sourceTurnId: turnId, suggestion },

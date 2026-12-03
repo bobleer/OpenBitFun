@@ -21,7 +21,15 @@ export function beginPlanBuild(key: string, sessionKey: string): string | null {
   if (previous && previous.status !== "failed") return null;
   const nonce = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2);
   const turnId = `dialog_${Date.now()}_${nonce}`;
-  builds.update(current => ({ ...current, [key]: { sessionKey, turnId, status: "sending" } }));
+  builds.update(current => {
+    const entries = Object.entries(current);
+    if (entries.length >= 32 && !(key in current)) {
+      const pruned = entries.filter(([, b]) => b.status !== "built" && b.status !== "failed");
+      const kept = pruned.length >= 32 ? pruned.slice(pruned.length - 31) : pruned;
+      return { ...Object.fromEntries(kept), [key]: { sessionKey, turnId, status: "sending" } };
+    }
+    return { ...current, [key]: { sessionKey, turnId, status: "sending" } };
+  });
   return turnId;
 }
 

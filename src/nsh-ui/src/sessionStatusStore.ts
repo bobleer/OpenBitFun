@@ -228,19 +228,6 @@ export function markSessionSeen(
   // Cover remote host clock skew: acknowledging a row with `rowActivity`
   // ahead of our local clock must still mark that activity as read.
   const stamp = Math.max(Date.now(), rowActivity);
-  acknowledgedAt.update(current => {
-    const held = current[key] ?? 0;
-    if (held >= stamp) return current;
-    return { ...current, [key]: stamp };
-  });
-  failedAt.update(current => {
-    if (!(key in current) && !(sessionId in current)) return current;
-    const next = { ...current };
-    delete next[key];
-    if (!fleetActive()) delete next[sessionId];
-    return next;
-  });
-
   const fleetRow = fleetActive() ? fleetSessionRow(device, sessionId) : null;
   const localRow = sessions().find(
     row => row.sessionId === sessionId && (!fleetActive() || !row.deviceId || row.deviceId === device),
@@ -253,7 +240,34 @@ export function markSessionSeen(
       localRow?.unread ||
       localRow?.failed,
   );
+  // Only mutate `acknowledgedAt` when the row is actually unread/failed or was
+  // previously acknowledged — avoids triggering a full sidebar `deviceTree`
+  // rebuild and unbounded map growth on every read-only historical session click.
+  if (currentlyUnread || key in acknowledgedAt()) {
+    acknowledgedAt.update(current => {
+      const held = current[key] ?? 0;
+      if (held >= stamp) return current;
+      const keys = Object.keys(current);
+      if (keys.length >= 256 && !(key in current)) {
+        const trimmed = Object.fromEntries(keys.slice(keys.length - 255).map(k => [k, current[k]!]));
+        return { ...trimmed, [key]: stamp };
+      }
+      return { ...current, [key]: stamp };
+    });
+  }
+  failedAt.update(current => {
+    if (!(key in current) && !(sessionId in current)) return current;
+    const next = { ...current };
+    delete next[key];
+    if (!fleetActive()) delete next[sessionId];
+    return next;
+  });
+
   if (currentlyUnread) {
+    if (unreadAckAttemptedActivity.size >= 256 && !unreadAckAttemptedActivity.has(key)) {
+      const oldest = unreadAckAttemptedActivity.keys().next().value;
+      if (oldest !== undefined) unreadAckAttemptedActivity.delete(oldest);
+    }
     unreadAckAttemptedActivity.set(key, rowActivity);
   }
 
@@ -265,6 +279,10 @@ export function markSessionSeen(
   )
     .then(result => {
       if (result?.changed) {
+        if (hostClearedActivity.size >= 256 && !hostClearedActivity.has(key)) {
+          const oldest = hostClearedActivity.keys().next().value;
+          if (oldest !== undefined) hostClearedActivity.delete(oldest);
+        }
         hostClearedActivity.set(key, Math.max(hostClearedActivity.get(key) ?? 0, rowActivity));
       }
     })

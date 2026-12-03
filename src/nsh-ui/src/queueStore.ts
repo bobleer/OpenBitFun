@@ -81,10 +81,49 @@ const startedTurnsBySession = new Map<string, Set<string>>();
 /** Per-row image attachments cached client-side (keyed by `idFor(sessionId, turnId)`). */
 const queuedAttachmentsById = new Map<string, ImageAttachment[]>();
 
+const MAX_TRACKED_QUEUE_SESSIONS = 128;
+
+function setBounded<K, V>(map: Map<K, V>, key: K, value: V, max = MAX_TRACKED_QUEUE_SESSIONS): void {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  while (map.size > max) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+function setQueuedCount(sessionId: string, count: number): void {
+  queuedCounts.update(current => {
+    if (count <= 0) {
+      if (!(sessionId in current)) return current;
+      const next = { ...current };
+      delete next[sessionId];
+      return next;
+    }
+    if (current[sessionId] === count) return current;
+    return { ...current, [sessionId]: count };
+  });
+}
+
 function bumpSessionSeq(sessionId: string): number {
   const next = (listSeqBySession.get(sessionId) ?? 0) + 1;
-  listSeqBySession.set(sessionId, next);
+  setBounded(listSeqBySession, sessionId, next);
   return next;
+}
+
+export function forgetQueueForSession(sessionId: string): void {
+  listSeqBySession.delete(sessionId);
+  sessionRevisionBySession.delete(sessionId);
+  startedTurnsBySession.delete(sessionId);
+  for (const key of [...queuedAttachmentsById.keys()]) {
+    if (key.startsWith(`${sessionId}\u0000`)) queuedAttachmentsById.delete(key);
+  }
+  queuedMessages.update(current => {
+    const filtered = current.filter(item => !item.id.startsWith(`${sessionId}\u0000`));
+    return filtered.length === current.length ? current : filtered;
+  });
+  setQueuedCount(sessionId, 0);
 }
 
 /** The queue for one session, oldest first. */
@@ -284,13 +323,13 @@ function adoptSnapshot(
     if (started.size === 0) startedTurnsBySession.delete(sessionId);
   }
   queuedMessages.set([...others, ...rows]);
-  queuedCounts.update(current => ({ ...current, [sessionId]: rows.length }));
+  setQueuedCount(sessionId, rows.length);
 }
 
 function markQueueUnavailable(sessionId: string): void {
   hostQueueAvailable.set(false);
   queuedMessages.update(current => current.filter(item => !item.id.startsWith(`${sessionId}\u0000`)));
-  queuedCounts.update(current => ({ ...current, [sessionId]: 0 }));
+  setQueuedCount(sessionId, 0);
   hostSessionId = sessionId;
   queueFallbackReason.set(tr("chat.queue.hostUpdateRequired"));
 }
@@ -323,10 +362,7 @@ export async function removeQueued(id: string): Promise<void> {
   const next = previous.filter(item => item !== row);
   const seq = bumpSessionSeq(sessionId);
   queuedMessages.set(next);
-  queuedCounts.update(counts => ({
-    ...counts,
-    [sessionId]: next.filter(item => item.id.startsWith(`${sessionId}\u0000`)).length,
-  }));
+  setQueuedCount(sessionId, next.filter(item => item.id.startsWith(`${sessionId}\u0000`)).length);
   try {
     adoptSnapshot(sessionId, await callQueue(sessionId, {
       action: "cancel",
@@ -378,10 +414,7 @@ export async function sendQueuedNow(id: string): Promise<void> {
   const next = previous.filter(item => item !== row);
   const seq = bumpSessionSeq(sessionId);
   queuedMessages.set(next);
-  queuedCounts.update(counts => ({
-    ...counts,
-    [sessionId]: next.filter(item => item.id.startsWith(`${sessionId}\u0000`)).length,
-  }));
+  setQueuedCount(sessionId, next.filter(item => item.id.startsWith(`${sessionId}\u0000`)).length);
   try {
     adoptSnapshot(sessionId, await callQueue(sessionId, {
       action: "promote",
