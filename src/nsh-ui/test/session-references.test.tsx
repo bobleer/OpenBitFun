@@ -111,8 +111,9 @@ async function openHistoricReference() {
 
 test("rolling back a saved message restores its session reference without resending", async () => {
   const { app, backend } = await openHistoricReference();
-  await app.press("rollback-historic-reference");
-  await app.press("text:Roll back to here");
+  await app.press("id:message-actions-historic-reference");
+  await app.press("Rollback to before this turn");
+  await app.press("id:message-history-confirm");
   await app.waitFor("session-reference-Archive review");
   expect(backend.actions()).toContain("rollback_session_to_turn");
   expect(backend.actions()).not.toContain("submit_user_message");
@@ -120,12 +121,15 @@ test("rolling back a saved message restores its session reference without resend
 
 test("a persisted transcript reference remains structured when editing and rerunning", async () => {
   const { app, backend } = await openHistoricReference();
-  await app.press("edit-rerun-historic-reference");
+  await app.press("id:message-actions-historic-reference");
+  await app.press("Edit Message");
   await app.waitFor("rerun-session-reference-Archive review");
-  await app.press("Roll back and rerun");
+  await app.type("rerun-input", " today");
+  await app.press("id:message-edit-save");
+  await app.press("id:message-history-confirm");
   await app.waitUntil(() => backend.actions().includes("submit_user_message"));
   expect(backend.calls.find(call => call.action === "submit_user_message")?.request).toMatchObject({
-    sessionId: "session-1", text: "Review the earlier decision [session-ref:1]",
+    sessionId: "session-1", text: "Review the earlier decision today [session-ref:1]",
     userMessageMetadata: { sessionReferences: [{ sessionId: archive.sessionId, workspacePath: archive.workspacePath }] },
   });
 });
@@ -510,11 +514,13 @@ test("a saved prompt capsule is restored in Edit and rerun and reuses the owner'
   await openSession(app, "NSH skeleton");
   await app.waitFor('user-prompt-reference-mcp-Team "Docs"');
   await app.waitFor("user-prompt-reference-skill-release-notes");
-  await app.press("edit-rerun-prompt-history");
+  await app.press("id:message-actions-prompt-history");
+  await app.press("Edit Message");
   await app.waitFor("rerun-prompt-reference-skill-release-notes");
   await app.waitFor('rerun-prompt-reference-mcp-Team "Docs"');
   await app.type("rerun-input", " today");
-  await app.press("Roll back and rerun");
+  await app.press("id:message-edit-save");
+  await app.press("id:message-history-confirm");
   await app.waitUntil(() => backend.actions().includes("submit_user_message"));
   expect(backend.calls.find(call => call.action === "submit_user_message")?.request).toMatchObject({
     sessionId: "session-1", text: `Check [$release-notes] with ${docsToken} today`,
@@ -600,16 +606,21 @@ test("main-format Mermaid diagram and node references survive transcript re-edit
   await openSession(app, "NSH skeleton");
   await app.waitFor("user-prompt-reference-mermaid-diagram-Delivery");
   await app.waitFor("user-prompt-reference-mermaid-node-Check");
-  await app.press("edit-rerun-mermaid-history");
+  await app.press("id:message-actions-mermaid-history");
+  await app.press("Edit Message");
   await app.waitFor("rerun-prompt-reference-mermaid-diagram-Delivery");
   await app.waitFor("rerun-prompt-reference-mermaid-node-Check");
-  await app.press("Roll back and rerun");
+  await app.type("rerun-input", " today");
+  await app.press("id:message-edit-save");
+  await app.press("id:message-history-confirm");
   await app.waitUntil(() => backend.actions().includes("submit_user_message"));
   expect(backend.calls.find(call => call.action === "submit_user_message")?.request).toMatchObject({
     sessionId: "session-1",
     text: "[Mermaid Diagram: Delivery]\n" + "\`\`\`\`mermaid\n" + diagramCode + "\n\`\`\`\`\n" +
-      "[Mermaid Node: Check]\n\nReview #mermaid:Delivery at #chart:Check",
-    userMessageMetadata: { composerPresentation: presentation },
+      "[Mermaid Node: Check]\n\nReview #mermaid:Delivery at #chart:Check today",
+    userMessageMetadata: { composerPresentation: { ...presentation, segments: [
+      ...presentation.segments, { kind: "text", text: " today" },
+    ] } },
   });
 });
 

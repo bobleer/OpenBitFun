@@ -1011,19 +1011,25 @@ export const saveSessionName = (metadata: Record<string, unknown>, workspaceId: 
     workspace_id: workspaceId,
   }, route);
 
+export type SessionRollbackOutcome =
+  | {
+      status?: "completed";
+      composer?: { kind: "replace"; text: string } | { kind: "preserve" | "clear" };
+    }
+  | { status: "recovery_required"; reason: string };
+
 /**
- * Drops `targetTurnId` and every turn after it (and restores the files those
- * turns changed), which is the first half of the desktop's edit-and-rerun.
- * `requireIdle` asks the host to refuse while a turn runs instead of cancelling
- * it; `workspacePath` is the path older hosts resolve the workspace from.
+ * Drops `targetTurnId` and all later turns and restores the files they changed.
+ * The host checks that the session is idle and the storage index still matches.
  */
 export const rollbackSessionToTurn = (request: {
   sessionId: string;
   targetTurnId: string;
   workspaceId: string;
   workspacePath?: string;
+  expectedStorageTurnIndex: number;
 }, options?: InvokeCommandOptions) =>
-  invokeCommand<{ status?: string; retiredTurnIds?: string[]; restoredFiles?: string[] }>(
+  invokeCommand<SessionRollbackOutcome>(
     "rollback_session_to_turn",
     {
       sessionId: request.sessionId,
@@ -1031,6 +1037,7 @@ export const rollbackSessionToTurn = (request: {
       workspaceId: request.workspaceId,
       workspacePath: request.workspacePath ?? "",
       requireIdle: true,
+      expectedStorageTurnIndex: request.expectedStorageTurnIndex,
     },
     options,
   );

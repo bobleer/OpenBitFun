@@ -88,9 +88,9 @@ function bumpSessionSeq(sessionId: string): number {
 }
 
 /** The queue for one session, oldest first. */
-export function queueForSession(sessionId: string | null): QueuedMessage[] {
+export function queueForSession(sessionId: string | null, deviceId?: string): QueuedMessage[] {
   if (!sessionId) return [];
-  const device = deviceOfSession(sessionId);
+  const device = deviceId ?? deviceOfSession(sessionId);
   return queuedMessages().filter(item => item.id.startsWith(`${sessionId}\u0000`) && (item.ownerDevice ?? "") === device)
     .map(item => ({ ...item, id: item.id.slice(sessionId.length + 1) }));
 }
