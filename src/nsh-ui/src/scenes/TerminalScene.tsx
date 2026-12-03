@@ -5,7 +5,12 @@ import { fleetDeviceById } from "../fleetStore";
 import { formatCount } from "../format";
 import { localizeHostError, tr } from "../i18n";
 import { terminalFocused } from "../shortcutsStore";
-import { activeWorkspace, activeWorkspaceId, activeWorkspaceRoot, deviceContext } from "../state";
+import {
+  toolDeviceId as deviceContext,
+  toolWorkspace as activeWorkspace,
+  toolWorkspaceId as activeWorkspaceId,
+  toolWorkspaceRoot as activeWorkspaceRoot,
+} from "../auxScope";
 import { settingsValues } from "../settingsStore";
 import { isRemoteWorkspace } from "../shared/workspaceUtils";
 import {

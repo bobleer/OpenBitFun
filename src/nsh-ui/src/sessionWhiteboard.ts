@@ -12,6 +12,7 @@ import {
   activeSessionKey,
   activeWorkspace,
   activeWorkspaceKey,
+  auxOwnerPane,
   auxPaneOpen,
   auxPaneTab,
   openInAuxPane,
@@ -60,18 +61,28 @@ export function bindWhiteboardInspector() {
     for (const index of paneReviewIndexes) index.set(null);
   });
   let lastPrimary: string | null = null, lastSecondary: string | null = null;
+  let lastAuxOwner: 0 | 1 = auxOwnerPane();
   effect(() => {
     const primary = activeSessionKey(), secondary = secondarySessionKey();
+    const ownerPane = auxOwnerPane();
     const previousPrimary = lastPrimary, previousSecondary = lastSecondary;
+    const previousAuxOwner = lastAuxOwner;
     lastPrimary = primary;
     lastSecondary = secondary;
+    lastAuxOwner = ownerPane;
     if (!auxPaneOpen() || auxPaneTab() !== "whiteboard") {
       inspectorBoardOwner.set(null);
       return;
     }
     const pinned = inspectorBoardOwner();
     if (!pinned || pinned.connection !== backendConnection() || (!primary && !secondary)) {
-      inspectorBoardOwner.set(sessionBoardOwner());
+      inspectorBoardOwner.set(boardOwnerForPane(splitPaneOpen() && ownerPane === 1 ? 1 : 0) ?? sessionBoardOwner());
+      return;
+    }
+    // An explicit AuxPane scope switch from the header switches the displayed board.
+    if (splitPaneOpen() && ownerPane !== previousAuxOwner && primary === previousPrimary && secondary === previousSecondary) {
+      const nextBoard = boardOwnerForPane(ownerPane);
+      if (nextBoard) inspectorBoardOwner.set(nextBoard);
       return;
     }
     // A newly selected conversation replaces the board in its pane. Removing
@@ -88,9 +99,12 @@ export function bindWhiteboardInspector() {
 }
 
 export function openSessionWhiteboard(owner = sessionBoardOwner()) {
+  const pane: 0 | 1 | undefined = owner
+    ? (splitPaneOpen() && owner.key === secondarySessionKey() ? 1 : 0)
+    : undefined;
   batch(() => {
     inspectorBoardOwner.set(owner);
-    openInAuxPane("whiteboard");
+    openInAuxPane("whiteboard", undefined, pane);
   });
 }
 export function boardOwnerForPane(pane: 0 | 1): BoardOwner | null {

@@ -10,6 +10,7 @@ import { cleanup, Clipboard, effect, platform, Scroll, signal, Text, View, WebVi
 import { localizeHostError, tr } from "../i18n";
 import { fleetActive } from "../bridge";
 import { fleetDeviceById } from "../fleetStore";
+import { toolDeviceId } from "../auxScope";
 import { deviceContext, openLibrary, showDevice } from "../state";
 import {
   compactLayout,
@@ -948,7 +949,7 @@ export function MiniAppAuxPane() {
         label: copy.name,
         icon: "layout-grid",
         accessibilityLabel: `aux-space-pick-${item.id}`,
-        onSelect: () => openSpaceInAuxPane({ appId: item.id, name: copy.name, deviceId: deviceContext() }),
+        onSelect: () => openSpaceInAuxPane({ appId: item.id, name: copy.name, deviceId: toolDeviceId() }),
       };
     });
 
@@ -985,7 +986,7 @@ export function MiniAppAuxPane() {
                         <View
                           role="button"
                           accessibilityLabel={`aux-space-open-${item().id}`}
-                          onPress={() => openSpaceInAuxPane({ appId: item().id, name: copy().name, deviceId: deviceContext() })}
+                          onPress={() => openSpaceInAuxPane({ appId: item().id, name: copy().name, deviceId: toolDeviceId() })}
                           style={{
                             position: "relative",
                             flexDirection: "row",

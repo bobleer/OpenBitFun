@@ -109,7 +109,8 @@ import {
   switchCommitMessage,
 } from "../gitWorkbenchStore";
 import { fleetDeviceById } from "../fleetStore";
-import { activeWorkspace, deviceContext, navigateScene, openInAuxPane } from "../state";
+import { toolDeviceId as deviceContext, toolWorkspace as activeWorkspace } from "../auxScope";
+import { navigateScene, openInAuxPane } from "../state";
 import {
   compactLayout,
   fontMono,
@@ -2948,14 +2949,16 @@ export function GitScene(props: GitSceneProps = {}) {
   const deviceLabel = () => scopeDevice()?.name || tr("device.thisDevice");
 
   effect(() => {
+    deviceContext();
     const ws = activeWorkspace();
-    // Only the workspace re-runs this; the probe's own state does not.
+    // Only the workspace (and device scope) re-runs this; the probe's own state does not.
     untracked(() => void syncGitWorkspace(ws));
   });
   // Live status while the scene is on screen: the host publishes every status
   // change (`git://status-changed`); the explorer watch it registers feeds the
   // working-tree side. Nothing here polls.
   effect(() => {
+    deviceContext();
     if (!activeWorkspace()) return;
     untracked(() => ensureWorkspaceWatch());
   });

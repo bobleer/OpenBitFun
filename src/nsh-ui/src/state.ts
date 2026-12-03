@@ -335,6 +335,13 @@ export const auxPaneHeight = signal(AUX_DEFAULT_HEIGHT);
 export const auxPaneMaximized = signal(false);
 export const auxPaneSide = signal<AuxPaneSide>("right");
 export const auxSelectedFilePath = signal<string | null>(null);
+/** Which split pane (0 = primary/left, 1 = secondary/right) AuxPane is currently pinned to. */
+export const auxOwnerPane = signal<0 | 1>(0);
+
+export function setAuxOwnerPane(pane: 0 | 1): void {
+  const next: 0 | 1 = splitPaneOpen() && pane === 1 && Boolean(secondarySessionId()) ? 1 : 0;
+  if (auxOwnerPane() !== next) auxOwnerPane.set(next);
+}
 
 export function setAuxPaneWidth(width: number): void {
   const clamped = Math.max(AUX_MIN_WIDTH, Math.min(AUX_MAX_WIDTH, Math.round(width)));
@@ -359,18 +366,32 @@ export function toggleAuxDockBottom(): void {
   auxPaneSide.update(side => (side === "bottom" ? "right" : "bottom"));
 }
 
-export function openInAuxPane(tab: AuxPaneTab, filePath?: string | null): void {
-  auxPaneTab.set(tab);
-  if (filePath !== undefined) {
-    auxSelectedFilePath.set(filePath);
-  }
-  auxPaneOpen.set(true);
+export function openInAuxPane(tab: AuxPaneTab, filePath?: string | null, ownerPane?: 0 | 1): void {
+  const wasOpen = auxPaneOpen();
+  batch(() => {
+    if (ownerPane !== undefined) {
+      setAuxOwnerPane(ownerPane);
+    } else if (!wasOpen) {
+      setAuxOwnerPane(focusedPane());
+    }
+    auxPaneTab.set(tab);
+    if (filePath !== undefined) {
+      auxSelectedFilePath.set(filePath);
+    }
+    auxPaneOpen.set(true);
+  });
 }
 
-export function toggleAuxPane(): void {
+export function toggleAuxPane(ownerPane?: 0 | 1): void {
   const next = !auxPaneOpen();
-  auxPaneOpen.set(next);
-  if (!next) auxPaneMaximized.set(false);
+  batch(() => {
+    if (next) {
+      setAuxOwnerPane(ownerPane ?? focusedPane());
+    } else {
+      auxPaneMaximized.set(false);
+    }
+    auxPaneOpen.set(next);
+  });
 }
 
 export function setAuxPaneMaximized(maximized?: boolean): void {

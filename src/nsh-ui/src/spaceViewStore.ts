@@ -16,6 +16,7 @@ import { fleetActive, entryDeviceId } from "./bridge";
 import { tr } from "./i18n";
 import { isDesktopLocalShell, isRemotePeerContext } from "./shared/deviceScope";
 import { isRemoteWorkspace } from "./shared/workspaceUtils";
+import { toolDeviceId, toolWorkspace } from "./auxScope";
 import { activeWorkspace, auxPaneOpen, auxPaneTab, deviceContext, navigateScene, openInAuxPane, openLibrary } from "./state";
 import { resolvedScheme } from "./theme";
 import { pushToast } from "./ui/overlays";
@@ -146,11 +147,12 @@ export function spaceOpenBlockedReason(): string {
   return "";
 }
 
-function workspaceForDevice(deviceId: string): string | null {
-  const workspace = activeWorkspace();
+function workspaceForDevice(deviceId: string, hostMode: "page" | "aux" = "page"): string | null {
+  const workspace = hostMode === "aux" ? toolWorkspace() : activeWorkspace();
+  const scopeDevice = hostMode === "aux" ? toolDeviceId() : deviceContext();
   if (!workspace || (workspace.workspaceKind ?? "").toLowerCase() === "remote") return null;
   // A workspace path is a fact of its device; never hand it to another one.
-  if (fleetActive() && deviceId && deviceId !== deviceContext()) return null;
+  if (fleetActive() && deviceId && deviceId !== scopeDevice) return null;
   return workspace.rootPath || null;
 }
 
@@ -178,8 +180,8 @@ export function openSpacePage(input: {
   needsDevice?: boolean;
   hostMode?: "page" | "aux";
 }): SpaceFrameSession {
-  const deviceId = input.deviceId ?? deviceContext();
   const nextHostMode = input.hostMode ?? "page";
+  const deviceId = input.deviceId ?? (nextHostMode === "aux" ? toolDeviceId() : deviceContext());
   const current = openSpace();
   const existing = spaceSession();
   if (existing && current && current.appId === input.appId && current.deviceId === deviceId && existing.status() !== "closed") {
@@ -197,7 +199,7 @@ export function openSpacePage(input: {
     auxPaneOpen.set(false);
   }
   const devices = input.devices && input.devices.length > 0 ? input.devices : deviceId ? [deviceId] : [];
-  const workspacePath = workspaceForDevice(deviceId);
+  const workspacePath = workspaceForDevice(deviceId, nextHostMode);
   spaceHostMode.set(nextHostMode);
   openSpace.set({
     appId: input.appId,

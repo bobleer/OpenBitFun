@@ -16,8 +16,12 @@ import { signal } from "nsh";
 import type { GitStatus, WorkspaceRecord } from "./api";
 import { fleetActive, invokeCommand, listenEvent } from "./bridge";
 import { isCommandUnavailable } from "./hostCommands";
-import { currentDeviceScopeKey } from "./shared/deviceScope";
-import { activeWorkspace, onWorkspaceChanged } from "./state";
+import {
+  onToolWorkspaceChanged,
+  toolDeviceScopeKey,
+  toolFleetRoute,
+  toolWorkspace,
+} from "./auxScope";
 
 export const GIT_STATUS_CHANGED_EVENT = "git://status-changed";
 
@@ -84,7 +88,7 @@ function install(): void {
     if (revision <= lastRevision) return;
     lastRevision = revision;
     deliver({
-      deviceId: watched?.scopeKey ?? currentDeviceScopeKey(),
+      deviceId: watched?.scopeKey ?? toolDeviceScopeKey(),
       workspaceId: String(payload.workspaceId ?? watched?.workspaceId ?? ""),
       repositoryPath: String(payload.repositoryPath ?? watched?.repositoryPath ?? ""),
       revision,
@@ -100,11 +104,11 @@ function install(): void {
     if (fleetActive() && meta.origin && watched?.deviceId && meta.origin !== watched.deviceId) return;
     watched = null;
     lastRevision = -1;
-    void watchWorkspace(activeWorkspace());
+    void watchWorkspace(toolWorkspace());
   });
-  // A different workspace (or peer) is a different repository.
-  onWorkspaceChanged(() => {
-    if (listeners.size > 0) void watchWorkspace(activeWorkspace());
+  // A different workspace (or peer, or AuxPane split owner) is a different repository.
+  onToolWorkspaceChanged(() => {
+    if (listeners.size > 0) void watchWorkspace(toolWorkspace());
   });
 }
 
@@ -131,7 +135,7 @@ async function unwatchCurrent(): Promise<void> {
 
 async function watchWorkspace(ws: WorkspaceRecord | null): Promise<void> {
   const ticket = ++leaseTicket;
-  const scopeKey = currentDeviceScopeKey();
+  const scopeKey = toolDeviceScopeKey();
   const deviceId = fleetActive() && scopeKey !== "local" ? scopeKey : "";
   if (
     watched &&
@@ -150,11 +154,15 @@ async function watchWorkspace(ws: WorkspaceRecord | null): Promise<void> {
   watched = { deviceId, scopeKey, workspaceId: ws.id, repositoryPath: ws.rootPath };
   let snapshot: WatchSnapshot | null;
   try {
-    snapshot = await invokeCommand<WatchSnapshot>("git_watch_status", {
-      workspaceId: ws.id,
-      repositoryPath: ws.rootPath,
-      watcherId: WATCHER_ID,
-    });
+    snapshot = await invokeCommand<WatchSnapshot>(
+      "git_watch_status",
+      {
+        workspaceId: ws.id,
+        repositoryPath: ws.rootPath,
+        watcherId: WATCHER_ID,
+      },
+      toolFleetRoute(deviceId),
+    );
   } catch (error) {
     if (ticket !== leaseTicket) return;
     if (isCommandUnavailable(error, "git_watch_status")) {
@@ -193,7 +201,7 @@ async function watchWorkspace(ws: WorkspaceRecord | null): Promise<void> {
 export function holdGitStatusLive(listener: Listener): () => void {
   install();
   listeners.add(listener);
-  if (listeners.size === 1 || !watched) void watchWorkspace(activeWorkspace());
+  if (listeners.size === 1 || !watched) void watchWorkspace(toolWorkspace());
   let released = false;
   return () => {
     if (released) return;
@@ -213,5 +221,5 @@ export function renewGitStatusLive(): void {
   if (listeners.size === 0) return;
   if (gitLiveMode() === "live" && watched) return;
   watched = null;
-  void watchWorkspace(activeWorkspace());
+  void watchWorkspace(toolWorkspace());
 }

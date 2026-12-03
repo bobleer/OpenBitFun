@@ -8,7 +8,7 @@
 // 7. `@` immediate workspace files & folders browsing (`explorer_get_children`), folder drill-down, live search, and styled chips
 
 import { expect, open, test } from "nsh/test";
-import { clearComposer, composerValue, createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession } from "./support";
+import { clearComposer, composerValue, createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession, openSessionToolTab } from "./support";
 
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
 
@@ -1039,7 +1039,159 @@ test("split header deduplicates healthy local client device name but reveals bot
   expect(app.shows("id:secondary-session-header >> text:UBUNTU")).toBe(true);
 });
 
-test("non-fleet cross-workspace split resolves real session titles in Pane 1 header", async () => {
+test("AuxPane decouples from Pane 0 in split view: binds to focused pane, routes Files/Git to peer device, preserves across swap, and switches via header scope chip", async () => {
+  const backend = createBackend();
+  const isRemoteReq = (req: Record<string, unknown>) =>
+    req.workspaceId === "ws-b" ||
+    String(req.path ?? req.repositoryPath ?? "").startsWith("/home/u/remote-repo");
+
+  withCommands(backend, {
+    explorer_get_children: req =>
+      isRemoteReq(req)
+        ? [{ name: "ubuntu-only.rs", path: "/home/u/remote-repo/ubuntu-only.rs", isDirectory: false, size: 64 }]
+        : [{ name: "local-only.ts", path: "/repo/local-only.ts", isDirectory: false, size: 64 }],
+    get_file_tree: req =>
+      isRemoteReq(req)
+        ? [{ name: "ubuntu-only.rs", path: "/home/u/remote-repo/ubuntu-only.rs", isDirectory: false, size: 64 }]
+        : [{ name: "local-only.ts", path: "/repo/local-only.ts", isDirectory: false, size: 64 }],
+    git_is_repository: () => true,
+    git_get_repository_trust: req => ({
+      state: "trusted",
+      repositoryPath: String(req.repositoryPath ?? "/repo"),
+      detail: null,
+      manualCommand: null,
+    }),
+    git_get_status: req => ({
+      staged: [],
+      unstaged: [],
+      untracked: [],
+      conflicts: [],
+      current_branch: isRemoteReq(req) ? "ubuntu-main" : "mac-main",
+      ahead: 0,
+      behind: 0,
+    }),
+    git_get_branches: req => [
+      { name: isRemoteReq(req) ? "ubuntu-main" : "mac-main", current: true, remote: false },
+    ],
+    git_get_commits: () => [],
+    git_list_worktrees: () => [],
+  });
+
+  const sLocal = fleetSessionRow("dev-a", "ws-a", "s-a1", "Local refactor");
+  const sRemote = fleetSessionRow("dev-b", "ws-b", "s-b1", "Remote build");
+  const host = fleetObpHost(backend, {
+    fleet: { protocol: 1, cursorState: {}, deviceId: "dev-a" },
+    navigator: {
+      revision: 1,
+      full: true,
+      devices: [
+        fleetDeviceRow(
+          "dev-a",
+          "MacBook",
+          [{ workspaceId: "ws-a", name: "OpenBitFun", rootPath: "/repo", isHostCurrent: true, sessions: [sLocal] }],
+          { isClientDevice: true },
+        ),
+        fleetDeviceRow(
+          "dev-b",
+          "UBUNTU",
+          [{ workspaceId: "ws-b", name: "RemoteRepo", rootPath: "/home/u/remote-repo", sessions: [sRemote] }],
+          { hostKind: "cli", state: "online" },
+        ),
+      ],
+      removedDeviceIds: [],
+      totals: { running: 0, waiting: 0, unread: 0 },
+    },
+  });
+
+  const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, host: { handlers: host.handlers } });
+  await app.waitFor("id:sidebar-session-s-a1");
+  await app.press("id:sidebar-session-s-a1");
+  await app.waitFor("id:session-header >> text:Local refactor");
+
+  // Open split view and load the remote UBUNTU session into Pane 1 (Pane 1 is focused).
+  await app.press("id:session-split-toggle");
+  await app.waitFor("id:secondary-session-header");
+  await app.press("id:sidebar-session-s-b1");
+  await app.waitFor("id:secondary-session-header >> text:Remote build");
+  await app.waitFor("id:secondary-pane-active-indicator");
+
+  // Open AuxPane while Pane 1 is focused -> binds to Pane 1 (UBUNTU / RemoteRepo) and fetches its files!
+  await app.press("id:session-tools-toggle");
+  await app.waitFor("id:aux-scope-switcher");
+  await app.waitFor("explorer-row-ubuntu-only.rs");
+  expect(app.shows("id:aux-scope-switcher >> text:UBUNTU · RemoteRepo")).toBe(true);
+  expect(
+    host.fleetCalls.some(c => c.target === "dev-b" && c.command === "explorer_get_children"),
+  ).toBe(true);
+
+  // Casually focusing Pane 0 does NOT disrupt the pinned AuxPane files!
+  await app.press("primary-pane-focus");
+  await app.waitFor("id:primary-pane-active-indicator");
+  expect(app.shows("explorer-row-ubuntu-only.rs")).toBe(true);
+  expect(app.shows("id:aux-scope-switcher >> text:UBUNTU · RemoteRepo")).toBe(true);
+
+  // Switch AuxPane ownership via the header scope switcher chip to Pane 0 (MacBook / OpenBitFun).
+  await app.press("id:aux-scope-switcher");
+  await app.waitFor("aux-scope-pane-0");
+  await app.press("aux-scope-pane-0");
+  await app.waitFor("explorer-row-local-only.ts");
+  expect(app.shows("id:aux-scope-switcher >> text:MacBook · OpenBitFun")).toBe(true);
+
+  // Switch AuxPane tab to Changes (Git): reads MacBook branch, then flips to UBUNTU branch via scope chip!
+  await openSessionToolTab(app, "git");
+  await app.waitFor("text:mac-main");
+  await app.press("id:aux-scope-switcher");
+  await app.waitFor("aux-scope-pane-1");
+  await app.press("aux-scope-pane-1");
+  await app.waitFor("text:ubuntu-main");
+  expect(
+    host.fleetCalls.some(c => c.target === "dev-b" && c.command === "git_get_status"),
+  ).toBe(true);
+
+  // Swapping split panes preserves the underlying workspace/device pinned in AuxPane (UBUNTU · RemoteRepo stays pinned).
+  await app.hover("id:split-divider-proximity-left");
+  await app.press("split-divider-swap");
+  await app.waitFor("id:session-header >> text:Remote build");
+  await app.waitFor("id:secondary-session-header >> text:Local refactor");
+  expect(app.shows("id:aux-scope-switcher >> text:UBUNTU · RemoteRepo")).toBe(true);
+  expect(app.shows("text:ubuntu-main")).toBe(true);
+
+  // Focus Pane 0 (now UBUNTU · RemoteRepo), switch AuxPane to Pane 1 (now MacBook · OpenBitFun),
+  // close AuxPane, then reopen via top-right toggle on Pane 1 -> Pane 0 stays focused (no focus hijack!)
+  // and AuxPane opens directly on the focused Pane 0 (UBUNTU · RemoteRepo)!
+  await app.press("primary-pane-focus");
+  await app.waitFor("id:primary-pane-active-indicator");
+  await app.press("id:aux-scope-switcher");
+  await app.waitFor("aux-scope-pane-1");
+  await app.press("aux-scope-pane-1");
+  await app.waitFor("text:mac-main");
+  await app.press("id:session-tools-toggle");
+  await app.waitFor("id:aux-pane-header", { state: "gone" });
+  expect(app.shows("id:primary-pane-active-indicator")).toBe(true);
+  await app.press("id:session-tools-toggle");
+  await app.waitFor("id:aux-scope-switcher >> text:UBUNTU · RemoteRepo");
+  expect(app.shows("id:primary-pane-active-indicator")).toBe(true);
+  await app.waitFor("text:ubuntu-main");
+});
+
+test("same-workspace split hides AuxPane scope switcher on Files and shows it on Whiteboard", async () => {
+  const backend = createBackend();
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.press("id:session-split-toggle");
+  await app.waitFor("id:secondary-session-header");
+
+  // Both panes share the same workspace: Files hides the scope switcher (no redundant chip).
+  await app.press("id:session-tools-toggle");
+  await app.waitFor("id:aux-pane-header");
+  expect(app.shows("id:aux-scope-switcher")).toBe(false);
+
+  // Whiteboard is session-scoped: the scope switcher appears to pick between the two sessions.
+  await openSessionToolTab(app, "whiteboard");
+  await app.waitFor("id:aux-scope-switcher");
+});
+
+test("non-fleet cross-workspace split resolves real session titles in Pane 1 header and AuxPane scope menu", async () => {
   const backend = createBackend({
     openedWorkspaces: [
       { id: "ws-openbitfun", name: "OpenBitFun", rootPath: "/repo", workspaceKind: "local" },
@@ -1063,4 +1215,11 @@ test("non-fleet cross-workspace split resolves real session titles in Pane 1 hea
   // Pane 1 must resolve the human title from loaded sidebar workspace pages, never the raw session ID.
   await app.waitFor("id:secondary-session-header >> text:Weekly reading notes");
   expect(app.shows("id:secondary-session-header >> text:s-notes-1")).toBe(false);
+
+  // AuxPane binds to focused Pane 1 ("Personal Notes") and shows the real session title in its scope dropdown.
+  await app.press("id:session-tools-toggle");
+  await app.waitFor("id:aux-scope-switcher >> text:Personal Notes");
+  await app.press("id:aux-scope-switcher");
+  await app.waitFor("aux-scope-pane-1 >> text:Weekly reading notes");
+  expect(app.shows("aux-scope-pane-1 >> text:s-notes-1")).toBe(false);
 });

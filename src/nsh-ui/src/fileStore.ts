@@ -9,7 +9,7 @@ import { Clipboard, computed, signal } from "nsh";
 import { backendConnection, entryDeviceId, fleetActive, invokeCommand, invokeRawCommand, listenEvent, localBinaryFileExport, windowShellId } from "./bridge";
 import { fleetDeviceById } from "./fleetStore";
 import { holdGitStatusLive } from "./gitStatusLive";
-import { currentDeviceScopeKey, isDesktopLocalShell, isRemotePeerContext } from "./shared/deviceScope";
+import { isDesktopLocalShell, isRemotePeerContext } from "./shared/deviceScope";
 import { errorMessageOf, isTransferCancelled } from "./shared/errorUtils";
 import { inferCodeLanguage } from "./fileSyntax";
 import { mediaMimeOf, MEDIA_PREVIEW_LIMIT_BYTES } from "./mediaFormats";
@@ -44,11 +44,15 @@ import {
   type WorkspaceEntry,
 } from "./api";
 import {
-  activeWorkspace,
-  activeWorkspaceId,
-  deviceContext,
-  activeWorkspaceRoot,
-  onWorkspaceChanged,
+  onToolWorkspaceChanged as onWorkspaceChanged,
+  toolDeviceId as deviceContext,
+  toolDeviceScopeKey as currentDeviceScopeKey,
+  toolFleetRoute,
+  toolWorkspace as activeWorkspace,
+  toolWorkspaceId as activeWorkspaceId,
+  toolWorkspaceRoot as activeWorkspaceRoot,
+} from "./auxScope";
+import {
   reportError,
   runStep,
 } from "./state";
@@ -194,7 +198,7 @@ export async function refreshFileEditorConfig(): Promise<void> {
   const device = currentDeviceScopeKey();
   const request = ++editorConfigRequest;
   try {
-    const editor = await invokeCommand<unknown>("get_config", { path: "editor", skipRetryOnNotFound: true });
+    const editor = await invokeCommand<unknown>("get_config", { path: "editor", skipRetryOnNotFound: true }, toolFleetRoute());
     if (request !== editorConfigRequest || device !== currentDeviceScopeKey() || !editor) return;
     editorConfig.set({ device, config: readFileEditorConfig(editor) });
   } catch {
@@ -379,7 +383,7 @@ function parentOf(path: string): string {
 /** The disk identity of `path`, or null when the host cannot say (older peer, deleted file). */
 async function readDiskVersion(workspaceId: string, path: string): Promise<DiskVersion | null> {
   try {
-    const raw = await invokeCommand<Record<string, unknown> | null>("get_file_metadata", { workspaceId, path });
+    const raw = await invokeCommand<Record<string, unknown> | null>("get_file_metadata", { workspaceId, path }, toolFleetRoute());
     const modified = Number(raw?.modified ?? raw?.lastModified ?? Number.NaN);
     if (!Number.isFinite(modified)) return null;
     const size = Number(raw?.size ?? 0);
@@ -500,7 +504,7 @@ export async function loadDirectories(paths: ReadonlyArray<string>): Promise<voi
   const results = await Promise.all(
     unique.map(async path => {
       try {
-        const entries = await getDirectoryChildren(workspaceId, path);
+        const entries = await getDirectoryChildren(workspaceId, path, toolFleetRoute());
         return { path, entries: sortEntries(Array.isArray(entries) ? entries : []), error: null as unknown };
       } catch (error) {
         return { path, entries: null, error };
@@ -550,7 +554,7 @@ export async function loadGitStatus(options: { quiet?: boolean } = {}): Promise<
     return true;
   }
   try {
-    const next = await getGitStatus(workspaceId, root);
+    const next = await getGitStatus(workspaceId, root, toolFleetRoute());
     if (activeWorkspaceId() !== workspaceId) return true;
     // A poll that finds nothing new leaves the tree's decorations untouched.
     if (!sameGitStatus(next ?? null, gitStatus())) gitStatus.set(next ?? null);
@@ -573,7 +577,7 @@ export async function openDiffReview(path: string): Promise<void> {
   ensureTab(path);
   await runStep(async () => {
     try {
-      const patch = await getGitDiff(workspaceId, root, { files: [path] });
+      const patch = await getGitDiff(workspaceId, root, { files: [path] }, toolFleetRoute());
       if (ticket !== openTicket) return;
       openFile.set({
         path,
@@ -616,8 +620,8 @@ export function pdfPreviewSupported(): boolean {
 export const LARGE_FILE_BYTES = 1024 * 1024;
 
 async function readEditorText(workspaceId: string, path: string, encoding?: EditorFileEncoding) {
-  if (encoding) return readFileWithEncoding(workspaceId, path, encoding);
-  return { content: (await readFileContent(workspaceId, path)) ?? "", byteIdentity: undefined };
+  if (encoding) return readFileWithEncoding(workspaceId, path, encoding, deviceContext());
+  return { content: (await readFileContent(workspaceId, path, undefined, toolFleetRoute())) ?? "", byteIdentity: undefined };
 }
 
 export const canReopenWithEncoding = computed(() => {
@@ -645,7 +649,7 @@ export async function reopenWithEncoding(encoding: EditorFileEncoding): Promise<
     !hasUnsavedEdit() && !fileSaving();
   try {
     const [snapshot, version] = await Promise.all([
-      readFileWithEncoding(workspaceId, file.path, encoding),
+      readFileWithEncoding(workspaceId, file.path, encoding, deviceContext()),
       readDiskVersion(workspaceId, file.path),
     ]);
     if (!stillCurrent()) return false;
@@ -693,7 +697,7 @@ async function readFileForTab(workspaceId: string, path: string, ticket: number)
       try {
         let size = knownSizeOf(path);
         if (size === undefined) {
-          const meta = await invokeCommand<{ size?: number }>("get_file_metadata", { workspaceId, path });
+          const meta = await invokeCommand<{ size?: number }>("get_file_metadata", { workspaceId, path }, toolFleetRoute());
           if (ticket !== openTicket) return;
           size = meta?.size;
         }
@@ -701,7 +705,7 @@ async function readFileForTab(workspaceId: string, path: string, ticket: number)
           throw new Error(tr("files.mediaSizeUnknown"));
         }
         if (size > MEDIA_PREVIEW_LIMIT_BYTES) throw new Error(tr("files.tooLargeToPreview", { size: formatBytes(size) }));
-        const encoded = await readFileContent(workspaceId, path, "base64");
+        const encoded = await readFileContent(workspaceId, path, "base64", toolFleetRoute());
         if (ticket !== openTicket) return;
         if (!encoded) throw new Error(tr("files.emptyMedia"));
         const bytes = encoded.length / 4 * 3 - (encoded.endsWith("==") ? 2 : encoded.endsWith("=") ? 1 : 0);
@@ -747,7 +751,7 @@ async function readFileForTab(workspaceId: string, path: string, ticket: number)
     // Read through the host as base64, so a remote workspace's PDF shows too.
     await runStep(async () => {
       try {
-        const encoded = await readFileContent(workspaceId, path, "base64");
+        const encoded = await readFileContent(workspaceId, path, "base64", toolFleetRoute());
         if (ticket !== openTicket) return;
         openFile.set({ path, name, kind, language: "", content: encoded ?? "", previewRevision: ticket });
       } catch (error) {
@@ -779,7 +783,7 @@ async function readFileForTab(workspaceId: string, path: string, ticket: number)
     // The workspace owner sends a directory listing or converted Markdown.
     await runStep(async () => {
       try {
-        const reply = await invokeCommand<DocumentPreviewReply | null>("preview_document", { workspaceId, path });
+        const reply = await invokeCommand<DocumentPreviewReply | null>("preview_document", { workspaceId, path }, toolFleetRoute());
         if (ticket !== openTicket) return;
         if (kind === "archive") {
           if (!Array.isArray(reply?.entries)) throw new Error(tr("files.binaryNoPreview"));
@@ -942,7 +946,7 @@ export async function commitEdit(value: string): Promise<void> {
   await runStep(async () => {
     if (edit.mode === "rename") {
       const next = joinPath(parentOf(edit.base), name);
-      await renameWorkspaceFile(workspaceId, edit.base, next);
+      await renameWorkspaceFile(workspaceId, edit.base, next, toolFleetRoute());
       movePathState(edit.base, next);
       await refreshDirectory(parentOf(edit.base));
       void loadGitStatus();
@@ -951,9 +955,9 @@ export async function commitEdit(value: string): Promise<void> {
     }
     const path = joinPath(edit.base, name);
     if (edit.mode === "file") {
-      await createWorkspaceFile(workspaceId, path);
+      await createWorkspaceFile(workspaceId, path, toolFleetRoute());
     } else {
-      await createWorkspaceDirectory(workspaceId, path);
+      await createWorkspaceDirectory(workspaceId, path, toolFleetRoute());
     }
     await setExpanded(edit.base, true);
     await refreshDirectory(edit.base);
@@ -1153,9 +1157,9 @@ export async function removeSelected(explicitTarget?: string): Promise<void> {
   confirmingDelete.set(null);
   await runStep(async () => {
     if (isDirectory) {
-      await deleteWorkspaceDirectory(workspaceId, target, true);
+      await deleteWorkspaceDirectory(workspaceId, target, true, toolFleetRoute());
     } else {
-      await deleteWorkspaceFile(workspaceId, target);
+      await deleteWorkspaceFile(workspaceId, target, toolFleetRoute());
     }
     dropPathState(target);
     selectedPath.set(null);
@@ -1194,7 +1198,7 @@ export async function runFileSearch(): Promise<void> {
         useRegex: searchRegex(),
         wholeWord: searchWholeWord(),
         maxResults: SEARCH_MAX_RESULTS,
-      });
+      }, toolFleetRoute());
     } catch (error) {
       if (ticket === searchTicket) throw error;
       return;
@@ -1315,7 +1319,7 @@ export async function downloadWorkspaceFile(path: string): Promise<void> {
   }
   const fileName = basename(path) || "download";
   const id = newFileTransferId("download");
-  const direct = mode === "backend" && !isRemotePeerContext();
+  const direct = mode === "backend" && !isRemotePeerContext(deviceContext());
   fileTransfers.update(list => [
     ...list,
     { id, direction: "download", name: fileName, done: 0, total: direct ? knownSizeOf(path) ?? 0 : 0, cancellable: direct },
@@ -1340,7 +1344,7 @@ export async function downloadWorkspaceFile(path: string): Promise<void> {
       return;
     }
     // Read on the device that owns the workspace (one reply, so no byte progress), then saved here.
-    const base64 = (await readFileContent(workspaceId, path, "base64")) ?? "";
+    const base64 = (await readFileContent(workspaceId, path, "base64", toolFleetRoute())) ?? "";
     if (mode === "backend") {
       const saved = await invokeCommand<SavedDownload>("save_file_to_downloads", {
         fileName,
@@ -1507,7 +1511,7 @@ export async function saveEditedFile(options: { force?: boolean; convertEncoding
           filePath: file.path,
           content: diskContent,
           ...(expectedHash !== null ? { expectedHash } : {}),
-        });
+        }, toolFleetRoute());
       } catch (error) {
         if (isFileConflict(error)) {
           if (ticket === openTicket && workspaceKey === currentWorkspaceKey()) saveConflict.set(file.path);
@@ -1835,7 +1839,7 @@ export function ensureWorkspaceWatch(): void {
     return;
   }
   fileWatchState.set({ kind: "idle" });
-  void invokeCommand<unknown>("start_file_watch", { workspaceId: ws.id, path: ws.rootPath, recursive: true })
+  void invokeCommand<unknown>("start_file_watch", { workspaceId: ws.id, path: ws.rootPath, recursive: true }, toolFleetRoute(deviceId))
     .then(() => {
       if (watchedRoot?.key === key) fileWatchState.set({ kind: "live" });
     })
@@ -1849,7 +1853,7 @@ export function ensureWorkspaceWatch(): void {
 export async function retryFileWatch(): Promise<void> {
   const key = watchedRoot?.key;
   try {
-    await invokeCommand<unknown>("retry_file_watch", {});
+    await invokeCommand<unknown>("retry_file_watch", {}, toolFleetRoute(watchedRoot?.deviceId ?? ""));
     if (key && watchedRoot?.key === key) fileWatchState.set({ kind: "live" });
   } catch (error) {
     if (key && watchedRoot?.key === key) {

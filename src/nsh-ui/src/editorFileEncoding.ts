@@ -23,15 +23,17 @@ export async function readFileWithEncoding(
   workspaceId: string,
   filePath: string,
   encoding: EditorFileEncoding,
+  deviceId?: string | null,
 ): Promise<{ content: string; byteIdentity: EditorFileByteIdentity }> {
+  const owner = deviceId || fleetDeviceContext();
   if (fleetActive()) {
-    const owner = fleetDeviceContext();
     const localNative = transportKind() === "native" && owner === entryDeviceId();
     if (!localNative && !fleetDeviceById(owner)?.hostCapabilities?.includes("file_text_encoding_v1")) {
       throw new Error("FILE_ENCODING_UNSUPPORTED");
     }
   }
-  const reply = await invokeCommand<unknown>("read_file_content", { workspaceId, filePath, textEncoding: encoding });
+  const route = fleetActive() && owner ? { target: owner } : undefined;
+  const reply = await invokeCommand<unknown>("read_file_content", { workspaceId, filePath, textEncoding: encoding }, route);
   const snapshot = reply as Record<string, unknown> | null;
   if (!snapshot || typeof snapshot !== "object" || snapshot.encoding !== encoding ||
       typeof snapshot.content !== "string" || typeof snapshot.hasBom !== "boolean" ||
