@@ -833,6 +833,11 @@ test("the phone lists the scopes first, hides desktop-only Pet, and pushes one p
   expect(app.shows("settings-scope-list")).toBe(false);
   expect(app.shows("settings-compact-page-openbitfun")).toBe(false);
   expect(app.shows("settings-compact-page-pet")).toBe(false);
+  for (const [lastPage, nextScope] of [["shortcuts", "Account"], ["activity", "Device"]]) {
+    const row = app.layout("settings-compact-page-" + lastPage)!;
+    const heading = app.layout("text:" + nextScope)!;
+    expect(heading.y - (row.y + row.height)).toBeGreaterThanOrEqual(32);
+  }
   await app.press("settings-compact-page-permissions");
   await app.waitFor("settings-compact-pages");
   expect(app.shows("settings-compact-back")).toBe(false);

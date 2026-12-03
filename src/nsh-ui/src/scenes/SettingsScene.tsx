@@ -9762,7 +9762,7 @@ function SettingsNavigationPanel(props: { compact?: boolean }) {
         style={{ flex: 1, minHeight: 0 }} keyboardShouldPersistTaps="handled"
         contentStyle={{ paddingHorizontal: inset(), paddingBottom: space.x3l }}>
         <If when={searchMode()} else={
-          <View style={{ gap: metrics.sectionGap }}>
+          <View style={{ gap: props.compact ? layout.sectionGap : metrics.sectionGap }}>
             <Each of={SETTINGS_PAGE_GROUPS} key={group => group.id}>
               {group => {
                 const heading = () => tr(group().labelKey);
