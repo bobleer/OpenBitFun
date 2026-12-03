@@ -2323,6 +2323,14 @@ function ThreadMenuAction(props: {
 /** Which block's "Copy" button just confirmed; key is the turn + block text. */
 const copiedBlock = signal("");
 
+const messageActionRowStyle = {
+  flexDirection: "row",
+  alignItems: "center",
+  height: controlHeight.xs,
+  gap: space.hair,
+} as const;
+const messageActionIcon = { size: "xs", iconSize: 14 } as const;
+
 function CopyChip(props: { partKey: string; text: string; iconOnly?: boolean }) {
   const copied = computed(() => copiedBlock() === props.partKey);
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
@@ -2346,11 +2354,11 @@ function CopyChip(props: { partKey: string; text: string; iconOnly?: boolean }) 
     return (
       <IconButton
         icon={copied() ? "check" : "copy"}
-        size="xs"
+        size={messageActionIcon.size}
+        iconSize={messageActionIcon.iconSize}
         iconColor={copied() ? palette().success : palette().textMuted}
         accessibilityLabel={`copy-user-message-${props.partKey}`}
         tooltip={copied() ? tr("common.copied") : tr("common.copy")}
-        style={compactLayout() ? { width: layout.touchTarget, height: layout.touchTarget } : undefined}
         onPress={copy}
       />
     );
@@ -2710,10 +2718,7 @@ function UserBubble(props: {
       <If when={!edit()}>
         <View
           style={{
-            flexDirection: "row",
-            alignItems: "center",
-            height: compactLayout() ? layout.touchTarget : controlHeight.xs,
-            gap: space.xs,
+            ...messageActionRowStyle,
             paddingHorizontal: space.hair,
             opacity: revealActions() ? 1 : 0,
             ...paintTransition(MOTION_DURATION.fast),
@@ -2721,7 +2726,7 @@ function UserBubble(props: {
           focusWithinStyle={{ opacity: 1 }}
         >
           <If when={props.timestamp ? formatTimestamp(props.timestamp) : ""}>
-            {stamp => <Text style={textStyle("caption", { tabular: true })}>{stamp()}</Text>}
+            {stamp => <Text style={{ ...textStyle("caption", { tabular: true }), marginRight: space.xs }}>{stamp()}</Text>}
           </If>
           <If when={props.showCopy !== false}>
             <CopyChip partKey={props.partKey} text={composerReferenceDisplayText(props.referenceDraft, props.text)} iconOnly={true} />
@@ -2731,14 +2736,14 @@ function UserBubble(props: {
               <>
                 <IconButton
                   icon="edit"
-                  size="xs"
+                  size={messageActionIcon.size}
+                  iconSize={messageActionIcon.iconSize}
                   accessibilityLabel={tr("chat.editAndRollback")}
                   testID={`message-actions-${turnId()}`}
                   buttonRef={actionAnchor.set}
                   expanded={actionMenuOpen()}
                   active={actionMenuOpen()}
                   tooltip={actionMenuOpen() || messageConfirmation() ? undefined : tr("chat.editAndRollback")}
-                  style={compactLayout() ? { width: layout.touchTarget, height: layout.touchTarget } : undefined}
                   onPress={() => actionMenuOpen.update(open => !open)}
                 />
                 <DropdownMenu
@@ -3939,10 +3944,7 @@ function TurnFooter(props: { turn: unknown; visible?: boolean; allowFork?: boole
     <View
       accessibilityLabel={`turn-footer-${turnId()}`}
       style={{
-        flexDirection: "row",
-        alignItems: "center",
-        height: controlHeight.xs,
-        gap: space.hair,
+        ...messageActionRowStyle,
         marginLeft: -space.xs,
         opacity: revealed() ? 1 : 0,
         ...paintTransition(MOTION_DURATION.fast),
@@ -3952,8 +3954,8 @@ function TurnFooter(props: { turn: unknown; visible?: boolean; allowFork?: boole
       <If when={hasAnswer()}>
         <IconButton
           icon={copiedBlock() === `answer-${turnId()}` ? "check" : "copy"}
-          size="xs"
-          iconSize={14}
+          size={messageActionIcon.size}
+          iconSize={messageActionIcon.iconSize}
           accessibilityLabel={`copy-answer-${turnId()}`}
           tooltip={tr("chat.copyAnswer")}
           onPress={() => {
@@ -3975,8 +3977,8 @@ function TurnFooter(props: { turn: unknown; visible?: boolean; allowFork?: boole
         {id => (
           <IconButton
             icon="git-branch"
-            size="xs"
-            iconSize={14}
+            size={messageActionIcon.size}
+            iconSize={messageActionIcon.iconSize}
             accessibilityLabel={`fork-turn-${id()}`}
             tooltip={tr("chat.forkFromHere")}
             onPress={() => void forkActiveSession(id())}

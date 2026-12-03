@@ -103,6 +103,24 @@ test("a session opened on a phone is a pushed page without the tab bar", async (
   expect(app.shows("phone-top-bar")).toBe(false);
 });
 
+test("user and assistant message actions have the same compact spacing on a phone", async () => {
+  const app = await open("./fixtures/obpApp.tsx", { ...PHONE, host: { handlers: host().handlers } });
+  await app.waitFor("label:NSH skeleton");
+  await app.press("label:NSH skeleton");
+  await app.waitFor("fork-turn-turn-2");
+
+  const answerCopy = app.layout("copy-answer-turn-2")!;
+  const fork = app.layout("fork-turn-turn-2")!;
+  const actions = app.layout("id:message-actions-turn-2")!;
+  const userCopy = app.layout("copy-user-message-turn-2|user|Add the plan and fix the imports.")!;
+  for (const button of [userCopy, actions]) {
+    expect(button.width).toBe(answerCopy.width);
+    expect(button.height).toBe(answerCopy.height);
+  }
+  const gap = fork.x - (answerCopy.x + answerCopy.width);
+  expect(actions.x - (userCopy.x + userCopy.width)).toBe(gap);
+});
+
 test("a phone session exposes the right sidebar beside ⋯ with touch-friendly inspector chrome and no split-only entries", async () => {
   const entry = host();
   const app = await open("./fixtures/obpApp.tsx", { ...PHONE, host: { handlers: entry.handlers } });
