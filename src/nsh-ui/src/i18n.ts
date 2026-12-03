@@ -555,6 +555,7 @@ function hasConcreteErrorDetail(text: string, stripGeneric: RegExp): boolean {
 
 const EXACT_STORE_MESSAGE_KEYS: Readonly<Record<string, MessageKey>> = {
   "the saved model binding could not be restored. check its configuration before using this model.": "settings.models.bindingUnavailable",
+  "custom request body must be a valid json object": "settings.models.invalidRequestBody",
   "enter a telegram bot token first": "error.connectorTelegramTokenRequired",
   "telegram bot configured and connected": "error.connectorTelegramConnected",
   "enter both feishu app id and app secret": "error.connectorFeishuCredentialsRequired",

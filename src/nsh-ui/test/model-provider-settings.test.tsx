@@ -21,10 +21,12 @@ test("provider settings, scoped add and model edit expose only the fields each o
   const backend = createBackend();
   const base = backend.handlers["openbitfun.invoke"];
   const model = { id: "alpha", name: "csi", provider: "openai", model_name: "model-alpha", base_url: "https://gateway.example/v1",
-    api_key: "fixture-key", enabled: true, context_window: 128000, max_tokens: 4096, category: "general_chat", capabilities: ["text_chat"] };
+    api_key: "fixture-key", enabled: true, context_window: 128000, max_tokens: 4096, category: "general_chat", capabilities: ["text_chat"],
+    custom_request_body: '{"temperature":0.2}', custom_request_body_mode: "trim" };
   let models = [model, { ...model, id: "hidden", model_name: "model-hidden", enabled: false }];
   const requests: Record<string, unknown>[] = [];
-  const view = () => ({ models, providers: [{ sourceId: "alpha", name: models[0].name, modelIds: models.map(m => m.id), enabledCount: 1 }] });
+  const view = () => ({ models, supportsCustomRequestBody: true,
+    providers: [{ sourceId: "alpha", name: models[0].name, modelIds: models.map(m => m.id), enabledCount: 1 }] });
   const handlers = { ...backend.handlers, "openbitfun.invoke": (data: unknown) => {
     const { action, request } = data as { action: string; request: Record<string, unknown> };
     if (action === "get_ai_model_settings") return { ok: true, value: view(), transport: "dev" };
@@ -68,11 +70,17 @@ test("provider settings, scoped add and model edit expose only the fields each o
   await app.press("provider-settings-alpha");
   expect(app.value("model-name")).toBe("csi");
   expect(app.shows("model-model-name")).toBe(false);
+  await app.press("model-more-options");
+  expect(app.value("model-custom-request-body")).toBe('{"temperature":0.2}');
+  expect(app.shows("model-body-trim")).toBe(true);
+  await app.clear("model-custom-request-body");
+  expect(app.shows("model-body-trim")).toBe(false);
   await app.clear("model-name");
   await app.type("model-name", "Team gateway");
   await app.press("save-model");
   await app.waitFor("text:Team gateway");
-  expect(requests[0]).toEqual({ kind: "update", sourceId: "alpha", connection: { name: "Team gateway" } });
+  expect(requests[0]).toEqual({ kind: "update", sourceId: "alpha",
+    connection: { name: "Team gateway", customRequestBody: null } });
 
   // The endpoint's models are listed in the editor itself, with no second dialog to open.
   await app.press("provider-add-model-alpha");
@@ -101,16 +109,22 @@ test("provider settings, scoped add and model edit expose only the fields each o
   expect(app.value("model-max-output")).toBe("4096");
   expect(app.shows("model-api-key")).toBe(false);
   expect(app.shows("model-skip-ssl")).toBe(false);
+  expect(app.shows("model-custom-request-body")).toBe(false);
 });
 
 test("a new provider keeps its connection across steps and saves discovered models together", async () => {
   const backend = createBackend();
   const base = backend.handlers["openbitfun.invoke"];
   const writes: Record<string, unknown>[] = [];
+  let testedConfig: unknown;
   let rejectFirstSave = true;
   const handlers = { ...backend.handlers, "openbitfun.invoke": (data: unknown) => {
     const { action, request } = data as { action: string; request: Record<string, unknown> };
-    if (action === "get_ai_model_settings") return { ok: true, value: { models: [], providers: [] }, transport: "dev" };
+    if (action === "get_ai_model_settings") return { ok: true, value: { models: [], providers: [], supportsCustomRequestBody: true }, transport: "dev" };
+    if (action === "test_ai_config_connection") {
+      testedConfig = request.config;
+      return { ok: true, value: { success: true }, transport: "dev" };
+    }
     if (action === "list_ai_models_by_config") {
       return { ok: true, value: [{ id: "alpha", max_tokens: 64000 }, { id: "beta", context_window: 128000 }], transport: "dev" };
     }
@@ -133,6 +147,9 @@ test("a new provider keeps its connection across steps and saves discovered mode
   await app.type("model-name", "Lab");
   await app.type("model-base-url", "https://lab.example/v1");
   await app.type("model-api-key", "fixture-only");
+  await app.press("model-more-options");
+  await app.type("model-custom-request-body", '{"temperature":0.2}');
+  await app.press("model-body-trim");
   await app.press("save-model");
   expect(writes).toHaveLength(0);
   await app.press("model-more-options");
@@ -145,6 +162,8 @@ test("a new provider keeps its connection across steps and saves discovered mode
   await app.waitFor("model-discovery-option-alpha");
   await app.press("model-discovery-option-alpha");
   await app.press("model-discovery-option-beta");
+  await app.press("model-draft-test");
+  expect(testedConfig).toMatchObject({ custom_request_body: '{"temperature":0.2}', custom_request_body_mode: "trim" });
   await app.press("save-model");
   await app.waitFor("text:Connection is temporarily offline");
   await app.press("save-model");
@@ -154,7 +173,8 @@ test("a new provider keeps its connection across steps and saves discovered mode
   expect(writes[1]).toEqual(writes[0]);
   expect(writes[1]).toMatchObject({
     kind: "create",
-    connection: { name: "Lab", baseUrl: "https://lab.example/v1", apiKey: "fixture-only" },
+    connection: { name: "Lab", baseUrl: "https://lab.example/v1", apiKey: "fixture-only",
+      customRequestBody: '{"temperature":0.2}', customRequestBodyMode: "trim" },
     models: ["alpha", "beta"].map(modelName => ({ modelName, category: "general_chat", contextWindow: 200000, maxTokens: 8192 })),
   });
 });

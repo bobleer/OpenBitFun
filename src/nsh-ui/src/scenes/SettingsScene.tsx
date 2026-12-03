@@ -334,6 +334,7 @@ import {
   modelFormOpen,
   modelEditorSaving,
   modelEditorError,
+  providerCustomBodySupported,
   revealModelProvider,
   storedProviderGroups,
   modelUnavailableReason,
@@ -6324,6 +6325,34 @@ function ModelSection() {
                         ]}
                         onChange={mode => updateDraft({ customHeadersMode: mode as "merge" | "replace" })}
                       />
+                    </If>
+                    <If when={Boolean(action()) && providerCustomBodySupported()}>
+                      <InputBox
+                        label={tr("settings.models.customRequestBody")}
+                        hint={tr("settings.models.customRequestBodyHint")}
+                        size="md"
+                        multiline={true}
+                        minHeight={space.x6l}
+                        monospace={true}
+                        value={modelDraft().customRequestBody}
+                        placeholder={'{"temperature": 0.2}'}
+                        accessibilityLabel="model-custom-request-body"
+                        onChange={customRequestBody => updateDraft({ customRequestBody })}
+                      />
+                      <If when={modelDraft().customRequestBody.trim() !== ""}>
+                        <SegmentedTabs
+                          size="sm"
+                          value={modelDraft().customRequestBodyMode}
+                          options={[
+                            { value: "merge", label: tr("settings.models.bodyMerge"), accessibilityLabel: "model-body-merge" },
+                            { value: "trim", label: tr("settings.models.bodyTrim"), accessibilityLabel: "model-body-trim" },
+                          ]}
+                          onChange={mode => updateDraft({ customRequestBodyMode: mode === "trim" ? "trim" : "merge" })}
+                        />
+                        <If when={modelDraft().customRequestBodyMode === "trim"}>
+                          <Text style={textStyle("caption", { color: palette().textMuted })}>{tr("settings.models.bodyTrimHint")}</Text>
+                        </If>
+                      </If>
                     </If>
                     <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
                       <View style={{ flex: 1, minWidth: 0, gap: space.hair }}>

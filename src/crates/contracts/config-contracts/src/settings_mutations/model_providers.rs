@@ -128,7 +128,7 @@ pub fn settings_view(models: &Value) -> Result<Value, String> {
         groups[index].model_ids.push(id);
         groups[index].enabled_count += usize::from(model["enabled"].as_bool() != Some(false));
     }
-    Ok(json!({ "models": projected, "providers": groups }))
+    Ok(json!({ "models": projected, "providers": groups, "supportsCustomRequestBody": true }))
 }
 
 /// Both provider-level and individual model saves publish the committed view.
@@ -154,6 +154,10 @@ pub struct ProviderPatch {
     custom_headers: Option<Option<Map<String, Value>>>,
     #[serde(default, deserialize_with = "double_option")]
     custom_headers_mode: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    custom_request_body: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    custom_request_body_mode: Option<Option<String>>,
     skip_ssl_verify: Option<bool>,
 }
 
@@ -166,6 +170,8 @@ impl ProviderPatch {
             api_key: self.api_key.clone(),
             custom_headers: self.custom_headers.clone(),
             custom_headers_mode: self.custom_headers_mode.clone(),
+            custom_request_body: self.custom_request_body.clone(),
+            custom_request_body_mode: self.custom_request_body_mode.clone(),
             skip_ssl_verify: self.skip_ssl_verify,
             ..Default::default()
         }
@@ -434,6 +440,52 @@ mod tests {
     }
 
     #[test]
+    fn provider_request_body_patches_members_and_is_inherited_by_new_models() {
+        let current = change(
+            &json!([]),
+            json!({"kind":"create", "connection":{"name":"Lab","baseUrl":"https://gateway.test/v1",
+                "customRequestBody":"{\"temperature\":0.2}","customRequestBodyMode":"merge"},
+                "models":[{"modelName":"alpha"},{"modelName":"beta"}]}),
+        )
+        .unwrap();
+        let mut current = current.as_array().unwrap().clone();
+        current[1]["enabled"] = json!(false);
+        let mut other = current[0].clone();
+        other["id"] = json!("other");
+        other["metadata"][INSTANCE] = json!("other");
+        current.push(other.clone());
+        let current = json!(current);
+
+        let update = |connection: Value| json!({"kind":"update","sourceId":"model-1","connection":connection});
+        let body = r#"{"temperature":0.4}"#;
+        let updated = change(&current, update(json!({"customRequestBody":body}))).unwrap();
+        let trimmed = change(&updated, update(json!({"customRequestBodyMode":"trim"}))).unwrap();
+        let added = change(
+            &trimmed,
+            json!({"kind":"addModels","sourceId":"model-1","models":[{"modelName":"gamma"}]}),
+        )
+        .unwrap();
+        assert_eq!(added[2], other);
+        for index in [0, 1, 3] {
+            assert_eq!(added[index]["custom_request_body"], body);
+            assert_eq!(added[index]["custom_request_body_mode"], "trim");
+        }
+        assert_eq!(added[1]["enabled"], false);
+
+        for invalid_body in ["{", "[]", "null"] {
+            let error =
+                change(&added, update(json!({"customRequestBody":invalid_body}))).unwrap_err();
+            assert_eq!(error, "Custom request body must be a valid JSON object");
+        }
+        let cleared = change(&added, update(json!({"customRequestBody":null}))).unwrap();
+        assert_eq!(cleared[2], other);
+        for index in [0, 1, 3] {
+            assert!(cleared[index]["custom_request_body"].is_null());
+            assert!(cleared[index]["custom_request_body_mode"].is_null());
+        }
+    }
+
+    #[test]
     fn creating_a_provider_gives_it_a_separate_identity_even_with_the_same_endpoint() {
         let request = json!({"kind":"create", "connection":{"name":"Lab","provider":"openai","baseUrl":"https://gateway.test/v1"},
             "models":[{"modelName":"alpha"},{"modelName":"beta"}]});
@@ -497,7 +549,10 @@ mod tests {
         )
         .unwrap_err();
         let view = settings_view(&current).unwrap();
-        assert_eq!(view, json!({"models": [], "providers": []}));
+        assert_eq!(
+            view,
+            json!({"models": [], "providers": [], "supportsCustomRequestBody": true})
+        );
         assert_eq!(current[0]["auth"]["type"], "subscription");
         assert!(error.contains("unsupported authentication method"));
     }
