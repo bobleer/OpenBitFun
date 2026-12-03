@@ -98,12 +98,37 @@ test("dual 2-session split view streams concurrently, coexists with right AuxPan
   await app.press("id:session-header >> id:session-split-toggle");
   await app.waitFor("id:secondary-session-pane", { state: "gone" });
   expect(app.texts()).not.toContain("Secondary live stream OK");
-  await app.press("aux-tab-git");
+  await app.press("id:aux-tab-picker");
+  await app.press("role:listbox >> label:Changes");
   await app.press("id:session-tools-toggle");
-  await app.waitFor("aux-tab-git", { state: "gone" });
+  await app.waitFor("id:aux-pane-header", { state: "gone" });
   await app.press("id:session-tools-toggle");
-  await app.waitFor("aux-tab-git");
-  expect(app.accessibility("aux-tab-git")?.selected).toBe(true);
+  await app.waitFor("id:aux-tab-picker >> text:Changes");
+});
+
+test("a narrow inspector lists all tools and keeps its selection when resized", async () => {
+  const backend = createBackend({ configs: { app: { language: "zh-CN" } } });
+  const app = await open("../App.tsx", {
+    ...DESKTOP,
+    storage: {
+      "openbitfun.nsh.locale.v1": "zh-CN",
+      "openbitfun.nsh.shell-layout.v1": JSON.stringify({ auxPaneWidth: 400 }),
+    },
+    host: { handlers: backend.handlers },
+  });
+  await openSession(app, "NSH skeleton");
+  await app.press("id:session-tools-toggle");
+  await app.press("id:aux-tab-picker");
+  for (const label of ["更改", "文件", "终端", "浏览器", "白板", "空间"]) {
+    expect(app.shows(`role:listbox >> label:${label}`)).toBe(true);
+  }
+  await app.press("role:listbox >> label:终端");
+  await app.waitFor("id:aux-tab-picker >> text:终端");
+  await app.drag("aux-split-handle-right", { x: -260 });
+  await app.waitFor("aux-tab-terminal");
+  expect(app.accessibility("aux-tab-terminal")?.selected).toBe(true);
+  await app.drag("aux-split-handle-right", { x: 260 });
+  await app.waitFor("id:aux-tab-picker >> text:终端");
 });
 
 test("session panel layout keeps overlay geometry separate from docking and the composer reachable", async () => {

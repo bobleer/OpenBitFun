@@ -8,7 +8,7 @@ import { contentHash } from "../src/fileStore";
 import { activeSessionId, activeSessionDevice, activeWorkspaceKey, sessions, workspaces } from "../src/state";
 import { closeSplitPane, openSplitPane } from "../src/splitSessionStore";
 import { attachBoardSnapshot, boardDocument, SessionBoardFile, sessionBoardOwner, sessionsWithUnsavedBoards } from "../src/sessionWhiteboard";
-import { createBackend, openSession, fleetDeviceRow, fleetSessionRow } from "./support";
+import { createBackend, openSession, openSessionToolTab, fleetDeviceRow, fleetSessionRow } from "./support";
 
 test("ordinary messages target their own whiteboard from either composer", async () => {
   const backend = createBackend();
@@ -82,8 +82,7 @@ test("the session toolbar opens its drawing inspector alongside the existing com
   });
   await openSession(app, "NSH skeleton");
   await app.type("composer", "My first idea");
-  await app.press("id:session-tools-toggle");
-  await app.press("aux-tab-whiteboard");
+  await openSessionToolTab(app, "whiteboard");
   await app.waitFor("Attach selection");
   expect(app.shows("Attach board")).toBe(true);
   expect(app.shows("id:session-whiteboard-pane >> text:NSH skeleton")).toBe(false);
@@ -130,8 +129,7 @@ for (const mode of ["split", "overlay"] as const) test(`a whiteboard stays open 
     expect(reads()).toBe(1);
   }
   await openSession(app, "NSH skeleton");
-  await app.press("id:session-tools-toggle");
-  await app.press("aux-tab-whiteboard");
+  await openSessionToolTab(app, "whiteboard");
   await app.waitUntil(() => reads() === 1);
   const beforeDrag = geometry();
   await app.drag(mode === "split" ? "aux-split-handle-right" : "aux-overlay-split-handle-right", { x: -50 });
@@ -179,7 +177,7 @@ test("closing the middle FlowChat keeps its whiteboard open until another board 
   await app.press("id:session-split-toggle");
   await app.press("session-pane-close-0");
   expect(boardShows("session-1")).toBe(true);
-  await app.press("aux-tab-whiteboard");
+  await openSessionToolTab(app, "whiteboard");
   expect(boardShows("session-1")).toBe(true);
   await app.press("composer-plus");
   await app.press("composer-open-whiteboard");

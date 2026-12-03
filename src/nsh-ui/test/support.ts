@@ -4257,10 +4257,15 @@ export async function openSession(app: ShellNavigator, title: string, options: {
 }
 
 /** Selects one of the tool tabs in the session's side pane. */
-export async function openSessionToolTab(app: ShellNavigator, tab: "files" | "git" | "terminal" | "browser"): Promise<void> {
-  const target = `aux-tab-${tab}`;
-  if (!app.shows(target)) await app.press("id:session-tools-toggle");
-  await app.press(target);
+export async function openSessionToolTab(app: ShellNavigator, tab: "files" | "git" | "terminal" | "browser" | "whiteboard"): Promise<void> {
+  if (!app.shows("id:aux-pane-header")) await app.press("id:session-tools-toggle");
+  if (app.shows("id:aux-tab-picker")) {
+    const labels = { files: "Files", git: "Changes", terminal: "Terminal", browser: "Browser", whiteboard: "Whiteboard" };
+    await app.press("id:aux-tab-picker");
+    await app.press(`role:listbox >> label:${labels[tab]}`);
+  } else {
+    await app.press(`aux-tab-${tab}`);
+  }
 }
 
 /** Shows the account's devices: the session tree, every device row in it. */
