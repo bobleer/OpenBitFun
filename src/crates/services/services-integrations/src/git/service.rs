@@ -706,12 +706,18 @@ impl GitService {
                 .map(|value| resolve_git_approxidate(&path_buf, "--until", value))
                 .transpose()?;
 
+            // Resolve HEAD before starting the walk so an unborn branch has empty history.
+            let head = match repo.head().and_then(|head| head.peel_to_commit()) {
+                Ok(commit) => commit,
+                Err(error) if error.code() == ErrorCode::UnbornBranch => return Ok(Vec::new()),
+                Err(error) => return Err(GitError::CommandFailed(error.to_string())),
+            };
             let mut revwalk = repo
                 .revwalk()
                 .map_err(|e| GitError::CommandFailed(e.to_string()))?;
 
             revwalk
-                .push_head()
+                .push(head.id())
                 .map_err(|e| GitError::CommandFailed(e.to_string()))?;
 
             // Safety valve: maximum revwalk steps for filtered queries.
@@ -1596,6 +1602,54 @@ mod review_path_tests {
             false,
         ));
         assert!(review_path_has_parent_traversal(r"src\..\outside.rs", true,));
+    }
+
+    #[tokio::test]
+    async fn commit_history_follows_head_before_and_after_the_first_commit() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        git(root, &["init", "-b", "master"], None);
+        fs::write(root.join("staged.txt"), "pending").unwrap();
+        git(root, &["add", "staged.txt"], None);
+        assert!(GitService::get_commits(root, GitLogParams::default())
+            .await
+            .unwrap()
+            .is_empty());
+
+        commit_file(root, "first", "first commit", "2025-01-01T00:00:00Z");
+        let history = GitService::get_commits(root, GitLogParams::default())
+            .await
+            .unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].message.trim(), "first commit");
+
+        git(root, &["checkout", "--orphan", "new-history"], None);
+        assert!(GitService::get_commits(root, GitLogParams::default())
+            .await
+            .unwrap()
+            .is_empty());
+
+        git(root, &["checkout", "--detach", "master"], None);
+        let detached = GitService::get_commits(root, GitLogParams::default())
+            .await
+            .unwrap();
+        assert_eq!(detached[0].hash, history[0].hash);
+    }
+
+    #[tokio::test]
+    async fn commit_history_reports_a_missing_commit_object() {
+        let directory = tempfile::tempdir().unwrap();
+        git(directory.path(), &["init"], None);
+        fs::write(
+            directory.path().join(".git/HEAD"),
+            format!("{}\n", "1".repeat(40)),
+        )
+        .unwrap();
+        assert!(
+            GitService::get_commits(directory.path(), GitLogParams::default())
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
