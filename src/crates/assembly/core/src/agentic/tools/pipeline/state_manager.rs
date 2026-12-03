@@ -28,6 +28,11 @@ pub(crate) fn tool_task_state_kind(state: &ToolExecutionState) -> ToolTaskStateK
     }
 }
 
+/// Maximum number of completed/terminal tool tasks retained in memory before
+/// older finished tasks (which carry full arguments, context, and results) are
+/// evicted. Active/running/queued/waiting tasks are never evicted.
+const MAX_RETAINED_TERMINAL_TASKS: usize = 64;
+
 /// Tool state manager
 pub struct ToolStateManager {
     /// Tool task status (by tool ID)
@@ -57,7 +62,8 @@ impl ToolStateManager {
 
     /// Update task state
     pub async fn update_state(&self, tool_id: &str, new_state: ToolExecutionState) {
-        let task_for_event = if let Some(mut task) = self.tasks.get_mut(tool_id) {
+        let mut reached_terminal = false;
+        let event = if let Some(mut task) = self.tasks.get_mut(tool_id) {
             // Update timestamp
             let new_state_kind = tool_task_state_kind(&new_state);
             task.state = new_state;
@@ -66,15 +72,55 @@ impl ToolStateManager {
             }
             if new_state_kind.completes_execution_timer() {
                 task.completed_at = Some(std::time::SystemTime::now());
+                reached_terminal = true;
             }
 
-            Some(task.clone())
+            // Build the wire event directly from `&ToolTask` without cloning the
+            // entire `ToolTask` (execution context, model client, 3x arguments).
+            Some(Self::build_state_change_event(&task))
         } else {
             None
         };
 
-        if let Some(task) = task_for_event {
-            self.emit_state_change_event(task).await;
+        if reached_terminal {
+            self.prune_terminal_tasks(tool_id);
+        }
+
+        if let Some(event) = event {
+            self.event_sink.enqueue(event, None).await;
+        }
+    }
+
+    /// Evict oldest completed/failed/rejected/cancelled tasks past the cap so
+    /// long-running sessions do not pin unbounded tool results and attachments.
+    fn prune_terminal_tasks(&self, keep_tool_id: &str) {
+        let mut terminal: Vec<(String, std::time::SystemTime)> = self
+            .tasks
+            .iter()
+            .filter_map(|entry| {
+                let task = entry.value();
+                if tool_task_state_kind(&task.state).completes_execution_timer()
+                    && entry.key() != keep_tool_id
+                {
+                    let ts = task
+                        .completed_at
+                        .or(task.started_at)
+                        .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                    Some((entry.key().clone(), ts))
+                } else {
+                    None
+                }
+            })
+            .collect();
+
+        if terminal.len() < MAX_RETAINED_TERMINAL_TASKS {
+            return;
+        }
+
+        // Keep the newest (MAX_RETAINED_TERMINAL_TASKS - 1) plus `keep_tool_id`.
+        terminal.sort_unstable_by(|a, b| b.1.cmp(&a.1));
+        for (stale_id, _) in terminal.into_iter().skip(MAX_RETAINED_TERMINAL_TASKS - 1) {
+            self.tasks.remove(&stale_id);
         }
     }
 
@@ -154,8 +200,22 @@ impl ToolStateManager {
         debug!("Cleared session tool tasks: session_id={}", session_id);
     }
 
-    /// Send state change event (full version)
-    async fn emit_state_change_event(&self, task: ToolTask) {
+    /// Clear all tasks of a dialog turn
+    pub fn clear_dialog_turn(&self, dialog_turn_id: &str) {
+        let to_remove: Vec<_> = self
+            .tasks
+            .iter()
+            .filter(|entry| entry.value().context.dialog_turn_id == dialog_turn_id)
+            .map(|entry| entry.key().clone())
+            .collect();
+
+        for tool_id in to_remove {
+            self.tasks.remove(&tool_id);
+        }
+    }
+
+    /// Build state change event without cloning the entire `ToolTask`
+    fn build_state_change_event(task: &ToolTask) -> AgenticEvent {
         let state = match &task.state {
             ToolExecutionState::Queued { position } => ToolStateEventKind::Queued {
                 position: *position,
@@ -245,16 +305,14 @@ impl ToolStateManager {
             state,
         });
 
-        let event = AgenticEvent::ToolEvent {
-            session_id: task.context.session_id,
-            turn_id: task.context.dialog_turn_id,
-            round_id: task.context.round_id,
-            attempt_id: task.context.attempt_id,
+        AgenticEvent::ToolEvent {
+            session_id: task.context.session_id.clone(),
+            turn_id: task.context.dialog_turn_id.clone(),
+            round_id: task.context.round_id.clone(),
+            attempt_id: task.context.attempt_id.clone(),
             attempt_index: task.context.attempt_index,
             tool_event,
-        };
-
-        self.event_sink.enqueue(event, None).await;
+        }
     }
 
     /// Get statistics

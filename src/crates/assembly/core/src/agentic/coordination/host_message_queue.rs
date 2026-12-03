@@ -52,6 +52,23 @@ fn fingerprint(value: &impl serde::Serialize) -> PortResult<String> {
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 impl HostQueueState {
+    /// Prunes idle queue sessions that hold no active or queued work when the
+    /// session table exceeds `MAX_TRACKED_QUEUE_SESSIONS`.
+    pub(super) fn prune_idle_sessions(&mut self, keep_session: &str) {
+        const MAX_TRACKED_QUEUE_SESSIONS: usize = 256;
+        if self.sessions.len() <= MAX_TRACKED_QUEUE_SESSIONS {
+            return;
+        }
+        self.sessions.retain(|id, queue| {
+            id == keep_session
+                || queue.active_turn_id.is_some()
+                || !queue.order.is_empty()
+                || queue.entries.values().any(|entry| {
+                    entry.held.is_some() || entry.view.status == DialogQueueStatus::Queued
+                })
+        });
+    }
+
     pub(super) fn pending_steering_ids(
         &self,
         session: &str,
@@ -306,6 +323,7 @@ impl DialogScheduler {
     }
     fn queue_snapshot(&self, session: &str, receipt_id: Option<&str>) -> DialogQueueSnapshot {
         let mut state = self.queue_state();
+        state.prune_idle_sessions(session);
         let s = state.sessions.entry(session.to_string()).or_default();
         let active_turn_id = self
             .session_manager
