@@ -103,7 +103,7 @@ export function ReviewPlatformAuthDialog(props: {
         pushToast(tr("pullRequests.auth.commandCopied"), "success");
         return;
       }
-      const id = await openTerminal(target.workspaceId, "", {
+      const id = await openTerminal(target.workspaceId, {
         title: tr("pullRequests.auth.github"),
         hostWorkspace: {
           rootPath: target.rootPath, connectionId: target.connectionId, deviceId: target.deviceId,

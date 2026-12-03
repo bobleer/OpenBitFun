@@ -14,7 +14,8 @@ import {
   writeTerminal,
   type TerminalShell,
 } from "./api";
-import { invokeCommand, listenEvent, setFleetOwnerLookup } from "./bridge";
+import { fleetActive, invokeCommand, listenEvent, setFleetOwnerLookup } from "./bridge";
+import { fleetDeviceById } from "./fleetStore";
 import { Storage } from "nsh";
 import { currentDeviceScopeKey, isDeviceOnThisMachine } from "./shared/deviceScope";
 import { isRemoteWorkspace } from "./shared/workspaceUtils";
@@ -498,10 +499,9 @@ export function shellTypeOf(shellId: string | null): string {
  */
 export async function openProfile(
   workspaceId: string | null,
-  workingDirectory: string,
   profile: { name: string; shellId: string; shellType: string; startupCommand: string },
 ): Promise<void> {
-  const opened = await openTerminal(workspaceId, workingDirectory, {
+  const opened = await openTerminal(workspaceId, {
     shellId: profile.shellId || undefined,
     shellType: profile.shellType || undefined,
     title: profile.name,
@@ -515,9 +515,8 @@ export async function openProfile(
 /** Opens one more shell for the workspace and puts it on screen. */
 export async function openTerminal(
   workspaceId: string | null,
-  workingDirectory: string,
   override?: {
-    shellId?: string; shellType?: string; title?: string;
+    shellId?: string; shellType?: string; title?: string; workingDirectory?: string;
     hostWorkspace?: { rootPath: string; connectionId?: string; deviceId: string; isCurrent: () => boolean };
   },
 ): Promise<string | null> {
@@ -539,6 +538,11 @@ export async function openTerminal(
     const shell = host || remote ? undefined
       : findShell(chosen ?? null)
         ?? (override?.shellType ? undefined : findConfiguredTerminalShell(terminalPreferences()?.defaultShell ?? ""));
+    // Only an explicit "Open terminal here" overrides the owner's workspace root.
+    // Older peers still need their path from the navigator.
+    const needsLegacyPath = !host && fleetActive() && workspace?.id === workspaceId
+      && !fleetDeviceById(device)?.hostCapabilities?.includes("workspace_id_references_v1");
+    const workingDirectory = override?.workingDirectory ?? (needsLegacyPath ? workspace?.rootPath : undefined);
     const session = await createTerminal({
       ...(workspaceId ? { workspaceId } : {}),
       ...(workingDirectory ? { workingDirectory } : {}),
@@ -679,7 +683,7 @@ export function selectTerminal(id: string): void {
 }
 
 /** One shell for the workspace, created on first use. */
-export async function ensureTerminal(workspaceId: string | null, workingDirectory: string): Promise<void> {
+export async function ensureTerminal(workspaceId: string | null): Promise<void> {
   const device = deviceContext();
   if (startingWorkspaces.has(JSON.stringify([device, workspaceId, false]))) return;
   await reattachTerminals(workspaceId);
@@ -690,7 +694,7 @@ export async function ensureTerminal(workspaceId: string | null, workingDirector
     return;
   }
   terminalStatus.set("starting");
-  await openTerminal(workspaceId, workingDirectory);
+  await openTerminal(workspaceId);
 }
 
 const attachedWorkspaces = new Set<string>();

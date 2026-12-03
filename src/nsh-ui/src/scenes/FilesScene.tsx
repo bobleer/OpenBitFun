@@ -706,7 +706,7 @@ function addPathToChat(path: string, directory: boolean): void {
 
 function openTerminalAt(path: string): void {
   const directory = isDirectoryPath(path) ? path : dirnameOf(path) || activeWorkspaceRoot();
-  void openTerminal(activeWorkspaceId(), directory);
+  void openTerminal(activeWorkspaceId(), { workingDirectory: directory });
   navigateScene("terminal");
 }
 
