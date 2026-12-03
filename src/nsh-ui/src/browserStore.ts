@@ -131,6 +131,7 @@ export function evictIdleBrowserPages(now = Date.now(), maxPages = MAX_LIVE_BROW
   for (const label of expired) {
     abortEvaluations(label, "the idle page was evicted");
     handles.delete(label);
+    handleWaiters.delete(label);
     pageLastActive.delete(label);
   }
   browserPages.set(remaining);
@@ -318,10 +319,9 @@ function waitForHandle(label: string): Promise<BrowserViewHandle> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       const waiters = handleWaiters.get(label) ?? [];
-      handleWaiters.set(
-        label,
-        waiters.filter(waiter => waiter !== settle),
-      );
+      const remaining = waiters.filter(waiter => waiter !== settle);
+      if (remaining.length === 0) handleWaiters.delete(label);
+      else handleWaiters.set(label, remaining);
       reject(new Error(`The page ${label} has no web view yet`));
     }, HANDLE_WAIT_MS);
     const settle = (handle: BrowserViewHandle) => {
@@ -607,6 +607,7 @@ function closeBrowserPageLocally(label: string): void {
   abortEvaluations(label, "the page was closed");
   browserPages.set(browserPages().filter(page => page.label !== label));
   handles.delete(label);
+  handleWaiters.delete(label);
   pageLastActive.delete(label);
   if (presentedLabel() === label) presentedLabel.set(browserPages()[0]?.label ?? null);
   syncIdleEvictionTimer();
@@ -1159,5 +1160,7 @@ export function startBrowserLiveView(source: () => LiveViewSource): () => void {
     stopped = true;
     if (timer) clearTimeout(timer);
     timer = null;
+    // Release retained screenshot / HTML snapshot payload when the live view unmounts.
+    browserLiveView.set({ status: "loading" });
   };
 }

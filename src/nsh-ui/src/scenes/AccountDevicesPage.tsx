@@ -8,7 +8,7 @@
 // E2E peer migration, and live/offline unbind actions. Older 2.0 hosts fall
 // back cleanly to local status.
 
-import { signal, Text, View } from "nsh";
+import { cleanup, signal, Text, View } from "nsh";
 import {
   connectorBusy,
   connectorError,
@@ -18,6 +18,7 @@ import {
   connectorsSupported,
   defaultBotHostId,
   ensureConnectors,
+  holdFleetBotsWatch,
   feishuAppId,
   feishuAppSecret,
   fleetBots,
@@ -511,6 +512,7 @@ function PageError(props: { owner: "page" | "device" }) {
 
 function ChannelsSection() {
   ensureConnectors();
+  cleanup(holdFleetBotsWatch());
 
   const canConnectOnHost = () => fleetBots() === null || onlineBotHostCandidates().length > 0;
 

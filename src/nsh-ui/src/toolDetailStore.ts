@@ -30,6 +30,20 @@ type FigureRead = { uri: string; bindingRefresh?: FigureBindingRefresh };
 
 /** Opened calls kept whole; the oldest is dropped (and read again if reopened). */
 const MAX_HELD_DETAILS = 48;
+/** Total estimated character budget across all held expanded tool details (~16 MiB). */
+const MAX_HELD_DETAIL_BYTES = 16 * 1024 * 1024;
+const MAX_FAILED_DETAILS = 64;
+
+function estimateToolCallBytes(call: ToolCallView): number {
+  const estimateValue = (v: unknown): number => {
+    if (typeof v === "string") return v.length * 2;
+    if (v && typeof v === "object") {
+      try { return JSON.stringify(v).length * 2; } catch { return 512; }
+    }
+    return 16;
+  };
+  return estimateValue(call.input) + estimateValue(call.result) + estimateValue(call.error) + 256;
+}
 
 const sources = new WeakMap<object, FigureOwner>();
 const held = signal<Record<string, ToolCallView>>({});
@@ -159,14 +173,27 @@ export async function loadToolDetail(call: ToolCallView): Promise<void> {
   try {
     const tool = findTool((await read).items, call.id);
     if (!tool) throw new Error(`Tool call ${call.id} is no longer in the transcript`);
+    const detail = toolCallOf(tool);
     held.update(current => {
-      const entries = Object.entries(current);
-      const kept = entries.length >= MAX_HELD_DETAILS ? Object.fromEntries(entries.slice(entries.length - MAX_HELD_DETAILS + 1)) : current;
-      return { ...kept, [key]: toolCallOf(tool) };
+      const entries = Object.entries(current).filter(([k]) => k !== key);
+      entries.push([key, detail]);
+      let totalBytes = entries.reduce((sum, [, val]) => sum + estimateToolCallBytes(val), 0);
+      while (entries.length > MAX_HELD_DETAILS || (entries.length > 1 && totalBytes > MAX_HELD_DETAIL_BYTES)) {
+        const removed = entries.shift();
+        if (removed) totalBytes -= estimateToolCallBytes(removed[1]);
+      }
+      return Object.fromEntries(entries);
     });
   } catch (error) {
     console.warn(`Tool result could not be read: ${error instanceof Error ? error.message : String(error)}`);
-    failures.update(current => ({ ...current, [key]: true }));
+    failures.update(current => {
+      const keys = Object.keys(current);
+      if (keys.length >= MAX_FAILED_DETAILS && !(key in current)) {
+        const trimmed = Object.fromEntries(keys.slice(keys.length - MAX_FAILED_DETAILS + 1).map(k => [k, true as const]));
+        return { ...trimmed, [key]: true };
+      }
+      return { ...current, [key]: true };
+    });
   }
 }
 

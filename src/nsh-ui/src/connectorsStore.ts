@@ -136,7 +136,6 @@ export const weixinQr = signal<WeixinQrState | null>(null);
 export const weixinVerifyCode = signal("");
 
 let loaded = false;
-let fleetSubscribed = false;
 let fleetBotsUnsupported = false;
 
 const legacyFleetBotsRefusal = /unknown|unsupported|not found|not implemented/i;
@@ -324,18 +323,35 @@ function channelDisplayName(botType: string): string {
   }
 }
 
-function subscribeFleetBots(): void {
-  if (fleetSubscribed) return;
-  fleetSubscribed = true;
-  listenEvent(FLEET_INDEX_CHANGED_EVENT, () => {
-    if (!fleetBotsUnsupported) {
-      void refreshFleetBots();
+let fleetBotWatchers = 0;
+let stopFleetBotListener: (() => void) | null = null;
+
+/**
+ * Ref-counted lease on `fleet://index-changed` bot refreshes so closing the
+ * Settings › Devices page stops background `fleet_bots` RPCs.
+ */
+export function holdFleetBotsWatch(): () => void {
+  fleetBotWatchers += 1;
+  if (fleetBotWatchers === 1 && !stopFleetBotListener) {
+    stopFleetBotListener = listenEvent(FLEET_INDEX_CHANGED_EVENT, () => {
+      if (!fleetBotsUnsupported) {
+        void refreshFleetBots();
+      }
+    });
+  }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    fleetBotWatchers = Math.max(0, fleetBotWatchers - 1);
+    if (fleetBotWatchers === 0 && stopFleetBotListener) {
+      stopFleetBotListener();
+      stopFleetBotListener = null;
     }
-  });
+  };
 }
 
 export function ensureConnectors(): void {
-  subscribeFleetBots();
   if (loaded) return;
   loaded = true;
   void loadConnectors();
@@ -403,7 +419,6 @@ export async function refreshConnectorStatus(): Promise<void> {
 }
 
 export async function loadConnectors(): Promise<void> {
-  subscribeFleetBots();
   if (connectorsLoading()) return;
   connectorsLoading.set(true);
   connectorError.set("");
