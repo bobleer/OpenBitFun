@@ -102,6 +102,7 @@ interface TurnEndPayload {
   session_id?: string;
   turnId?: string;
   turn_id?: string;
+  success?: boolean | null;
 }
 
 function onTurnEnded(payload: TurnEndPayload | null | undefined, failed: boolean): void {
@@ -152,7 +153,7 @@ async function recordPermissionRequests(sessionIds: string[]): Promise<void> {
 export function startNotifications(): void {
   if (started) return;
   started = true;
-  listenEvent<TurnEndPayload>("agentic://dialog-turn-completed", payload => onTurnEnded(payload, false));
+  listenEvent<TurnEndPayload>("agentic://dialog-turn-completed", payload => onTurnEnded(payload, payload?.success === false));
   listenEvent<TurnEndPayload>("agentic://dialog-turn-failed", payload => onTurnEnded(payload, true));
 
   effect(() => {
