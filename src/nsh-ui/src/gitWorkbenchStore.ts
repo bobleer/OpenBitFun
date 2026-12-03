@@ -609,33 +609,51 @@ function scheduleQuietRefresh(delay = 250): void {
   }, delay);
 }
 
-let liveRefreshInstalled = false;
+let liveRefreshHolders = 0;
+let stopWorkspaceFileChanges: (() => void) | null = null;
 
-function installLiveRefresh(): void {
-  if (liveRefreshInstalled) return;
-  liveRefreshInstalled = true;
-  // A host that does not push status still re-reads on a disk change the
-  // explorer watch reports, and returning from background refreshes once.
-  subscribeWorkspaceFileChanges(() => {
-    if (gitLiveMode() === "unsupported") scheduleQuietRefresh();
-  });
+/**
+ * The Git scene's lease on live status: the host publishes every change
+ * (`git://status-changed`), so this surface never polls. Ref-counted so
+ * unmounting all Git panes releases the file-change subscription and pending
+ * timer, while remounting always re-attaches the foreground lifecycle effect.
+ */
+export function holdGitStatusWatch(): () => void {
+  liveRefreshHolders += 1;
+  if (liveRefreshHolders === 1 && !stopWorkspaceFileChanges) {
+    // A host that does not push status still re-reads on a disk change the
+    // explorer watch reports.
+    stopWorkspaceFileChanges = subscribeWorkspaceFileChanges(() => {
+      if (gitLiveMode() === "unsupported") scheduleQuietRefresh();
+    });
+  }
   let lastState = lifecycle();
+  let disposed = false;
   effect(() => {
+    if (disposed) return;
     const nextState = lifecycle();
     if (lastState !== "active" && nextState === "active") {
       scheduleQuietRefresh(0);
     }
     lastState = nextState;
   });
-}
-
-/**
- * The Git scene's lease on live status: the host publishes every change
- * (`git://status-changed`), so this surface never polls.
- */
-export function holdGitStatusWatch(): () => void {
-  installLiveRefresh();
-  return holdGitStatusLive(applyPushedStatus);
+  const releaseLive = holdGitStatusLive(applyPushedStatus);
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    releaseLive();
+    liveRefreshHolders = Math.max(0, liveRefreshHolders - 1);
+    if (liveRefreshHolders === 0) {
+      if (stopWorkspaceFileChanges) {
+        stopWorkspaceFileChanges();
+        stopWorkspaceFileChanges = null;
+      }
+      if (quietRefreshTimer !== null) {
+        clearTimeout(quietRefreshTimer);
+        quietRefreshTimer = null;
+      }
+    }
+  };
 }
 
 /** Why the status on screen is not live, empty when it is. */

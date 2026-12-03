@@ -167,6 +167,14 @@ function findTab(id: string, deviceId?: string): TerminalTab | undefined {
   );
 }
 
+let sharedUtf8Decoder: TextDecoder | null | undefined;
+function utf8Decoder(): TextDecoder | null {
+  if (sharedUtf8Decoder === undefined) {
+    sharedUtf8Decoder = typeof TextDecoder === "function" ? new TextDecoder("utf-8", { fatal: false }) : null;
+  }
+  return sharedUtf8Decoder;
+}
+
 function decodeBinaryPayload(data: unknown): string {
   if (typeof data === "string") {
     if (!data) return "";
@@ -176,7 +184,8 @@ function decodeBinaryPayload(data: unknown): string {
         const binary = atob(data);
         const bytes = new Uint8Array(binary.length);
         for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-        if (typeof TextDecoder === "function") return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+        const decoder = utf8Decoder();
+        if (decoder) return decoder.decode(bytes);
         return binary;
       }
     } catch {
@@ -186,7 +195,8 @@ function decodeBinaryPayload(data: unknown): string {
   }
   if (Array.isArray(data) && data.length > 0) {
     const bytes = new Uint8Array(data.map(v => Number(v) & 0xff));
-    if (typeof TextDecoder === "function") return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+    const decoder = utf8Decoder();
+    if (decoder) return decoder.decode(bytes);
     let out = "";
     for (let i = 0; i < bytes.length; i += 1) out += String.fromCharCode(bytes[i]);
     return out;

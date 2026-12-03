@@ -1877,10 +1877,13 @@ export function holdFilesStatusWatch(): () => void {
   });
 }
 
+const MAX_WORKSPACE_SNAPSHOTS = 4;
+
 onWorkspaceChanged(() => {
   // Park the leaving workspace's tabs and drafts; they come back with it.
   stashActiveDraft();
   if (snapshotKey && (openFilePaths().length > 0 || Object.keys(drafts()).length > 0)) {
+    if (workspaceSnapshots.has(snapshotKey)) workspaceSnapshots.delete(snapshotKey);
     workspaceSnapshots.set(snapshotKey, {
       tabs: openFilePaths(),
       drafts: drafts(),
@@ -1888,6 +1891,11 @@ onWorkspaceChanged(() => {
       versions: [...diskVersions.entries()],
       editorOptions: editorOptionsByPath(),
     });
+    while (workspaceSnapshots.size > MAX_WORKSPACE_SNAPSHOTS) {
+      const oldest = workspaceSnapshots.keys().next().value;
+      if (oldest === undefined) break;
+      workspaceSnapshots.delete(oldest);
+    }
   }
   openTicket += 1;
   diskVersions.clear();
