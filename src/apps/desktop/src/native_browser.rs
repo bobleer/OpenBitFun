@@ -538,7 +538,13 @@ impl NativeBuiltInBrowserHost {
         if let Some(page) = self.pages.read().await.get(target_id).cloned() {
             return Ok(page);
         }
+        let registered_ids: std::collections::HashSet<String> =
+            browser_api::registered_browser_targets()
+                .into_iter()
+                .map(|t| t.id)
+                .collect();
         let mut pages = self.pages.write().await;
+        pages.retain(|id, _| registered_ids.contains(id));
         Ok(pages
             .entry(target_id.to_string())
             .or_insert_with(|| {

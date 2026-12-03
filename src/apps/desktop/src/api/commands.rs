@@ -4972,8 +4972,22 @@ pub async fn search_files(
             .to_owned(),
     );
 
+    struct ActiveSearchGuard<'a> {
+        state: &'a State<'a, AppState>,
+        search_id: Option<String>,
+    }
+    impl Drop for ActiveSearchGuard<'_> {
+        fn drop(&mut self) {
+            unregister_search(self.state, self.search_id.as_deref());
+        }
+    }
+
     let search_id = request.search_id.clone();
     let cancel_flag = register_search(&state, search_id.as_deref());
+    let _search_guard = ActiveSearchGuard {
+        state: &state,
+        search_id: search_id.clone(),
+    };
     let max_results = resolve_search_limit(
         request.max_results,
         if request.search_content {
@@ -5114,7 +5128,7 @@ pub async fn search_files(
             Err(error) => Err(error),
         }
     };
-    unregister_search(&state, search_id.as_deref());
+    drop(_search_guard);
 
     match result {
         Ok(results) => {
@@ -5158,8 +5172,22 @@ pub async fn search_filenames(
             .to_owned(),
     );
 
+    struct ActiveSearchGuard<'a> {
+        state: &'a State<'a, AppState>,
+        search_id: Option<String>,
+    }
+    impl Drop for ActiveSearchGuard<'_> {
+        fn drop(&mut self) {
+            unregister_search(self.state, self.search_id.as_deref());
+        }
+    }
+
     let search_id = request.search_id.clone();
     let cancel_flag = register_search(&state, search_id.as_deref());
+    let _search_guard = ActiveSearchGuard {
+        state: &state,
+        search_id: search_id.clone(),
+    };
     let limit = resolve_search_limit(request.max_results, DEFAULT_FILENAME_SEARCH_RESULTS);
     let options = FileSearchOptions {
         include_content: false,
@@ -5210,7 +5238,7 @@ pub async fn search_filenames(
             error,
         )),
     };
-    unregister_search(&state, search_id.as_deref());
+    drop(_search_guard);
 
     match result {
         Ok(outcome) => {
@@ -5265,8 +5293,22 @@ pub async fn search_file_contents(
         None
     };
 
+    struct ActiveSearchGuard<'a> {
+        state: &'a State<'a, AppState>,
+        search_id: Option<String>,
+    }
+    impl Drop for ActiveSearchGuard<'_> {
+        fn drop(&mut self) {
+            unregister_search(self.state, self.search_id.as_deref());
+        }
+    }
+
     let search_id = request.search_id.clone();
     let cancel_flag = register_search(&state, search_id.as_deref());
+    let _search_guard = ActiveSearchGuard {
+        state: &state,
+        search_id: search_id.clone(),
+    };
     let limit = resolve_search_limit(request.max_results, DEFAULT_CONTENT_SEARCH_RESULTS);
     let options = FileSearchOptions {
         include_content: true,
@@ -5322,7 +5364,7 @@ pub async fn search_file_contents(
             .map(|outcome| (outcome, None))
             .map_err(|error| format!("Failed to search file contents: {}", error))
     };
-    unregister_search(&state, search_id.as_deref());
+    drop(_search_guard);
 
     match result {
         Ok((outcome, search_metadata)) => {

@@ -624,7 +624,7 @@ where
     S: futures::Stream<Item = Result<Message, E>> + Unpin + Send,
 {
     let (outbox, mut outgoing) = mpsc::channel::<Message>(256);
-    let writer = tokio::spawn(async move {
+    let mut writer = tokio::spawn(async move {
         while let Some(message) = outgoing.recv().await {
             let closing = matches!(message, Message::Close(_));
             if sink.send(message).await.is_err() || closing {
@@ -725,9 +725,18 @@ where
         let _ = outbox
             .send(Message::Close(Some(reason.close_frame())))
             .await;
+        drop(outbox);
+        let _ = writer.await;
+    } else {
+        // The peer already closed or disconnected. Send a best-effort Close
+        // sentinel and detach/abort the writer if detached RPC tasks still
+        // hold `outbox` clones so the socket sink, connection entry, and
+        // `fleet_clients` slot are released promptly instead of blocking.
+        let _ = outbox.try_send(Message::Close(None));
+        drop(outbox);
+        let _ = tokio::time::timeout(Duration::from_millis(250), &mut writer).await;
+        writer.abort();
     }
-    drop(outbox);
-    let _ = writer.await;
 }
 
 /// Reads until `hello`, answering anything else with `hello_required`.
