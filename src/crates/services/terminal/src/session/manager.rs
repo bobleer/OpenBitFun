@@ -794,11 +794,22 @@ impl SessionManager {
                 .await;
         }
 
-        // Create the PTY process
-        let pty_id = self
+        // Create the PTY process; roll back inserted session state if spawning fails.
+        let pty_id = match self
             .pty_service
             .create_process(shell_config, shell_type, cols, rows)
-            .await?;
+            .await
+        {
+            Ok(id) => id,
+            Err(error) => {
+                self.sessions.write().await.remove(&session_id);
+                self.session_integrations.write().await.remove(&session_id);
+                self.integration_manager
+                    .unregister_session(&session_id)
+                    .await;
+                return Err(error);
+            }
+        };
 
         // Update session with PTY ID
         {
