@@ -150,7 +150,7 @@ pnpm install
 pnpm run desktop:dev
 ```
 
-`pnpm install` 会自动下载并校验（SHA-256）锁定版本的 NSH CLI（`v0.8.0`）到 `~/.nsh/bin`，并链接至 `node_modules/.bin/nsh` 供所有 `pnpm` 脚本直接使用（可设置 `OPENBITFUN_SKIP_NSH_INSTALL=1` 跳过；详见 [`docs/architecture/nsh-frontend.md`](docs/architecture/nsh-frontend.md)）。`desktop:dev` 会在启动前用当前 Rust 工具链重新构建。跳过重编译直接启动上次构建请用 `pnpm run desktop:preview:debug`，仅迭代前端热更新请用 `pnpm run nsh-ui:dev`。CLI 入口见 [CLI 使用说明](./src/apps/cli/README.md)。
+`pnpm install` 会自动下载并校验（SHA-256）锁定版本的 NSH CLI（`v0.8.0`）到 `~/.nsh/bin`，并链接至 `node_modules/.bin/nsh` 供所有 `pnpm` 脚本直接使用（可设置 `OPENBITFUN_SKIP_NSH_INSTALL=1` 跳过，详见 [`docs/architecture/nsh-frontend.md`](docs/architecture/nsh-frontend.md)）。`desktop:dev` 会在启动前用当前 Rust 工具链构建，保存 TSX 后原生窗口会热重载。修改 Rust 后需要重新运行命令。使用 `pnpm run desktop:dev -- --no-hmr` 可从构建好的 UI bundle 启动，使用 `pnpm run desktop:preview:debug` 可复用上次构建，仅在浏览器中开发 UI 时可运行 `pnpm run nsh-ui:dev`。CLI 入口见 [CLI 使用说明](./src/apps/cli/README.md)。
 
 </details>
 

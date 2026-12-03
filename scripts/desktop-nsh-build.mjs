@@ -51,6 +51,7 @@ export async function runDesktopNshBuild(options = {}) {
     profileDir = profile === 'dev' ? 'debug' : profile,
     target = undefined,
     skipWeb = false,
+    devServer = false,
     force = false,
     env = process.env,
   } = options;
@@ -81,7 +82,7 @@ export async function runDesktopNshBuild(options = {}) {
 
   const runnerTask = () =>
     timed('runner', async () => {
-      await buildDesktopCargo({ runner: true, profile, target, env });
+      await buildDesktopCargo({ runner: true, profile, target, devServer, env });
       stageRunnerBinary({ profileDir, target, env });
     });
 

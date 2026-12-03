@@ -15,6 +15,7 @@
 //! The JS bundle comes from `NSH_APP_DIR`, else the package layout of the
 //! platform: `<App>.app/Contents/Resources/nsh` on macOS, `nsh\` next to
 //! the executable on Windows and `nsh/` next to it on Linux.
+//! `desktop:dev` streams the UI into this same host over NSH's dev connection.
 
 // Launch packaged Windows builds from Explorer without allocating a console.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
@@ -23,6 +24,11 @@
 mod backend_library;
 #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 mod bridge;
+#[cfg(all(
+    feature = "dev-server",
+    any(target_os = "macos", windows, target_os = "linux")
+))]
+mod dev_server;
 #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 mod folder_picker;
 #[cfg(target_os = "macos")]
@@ -123,7 +129,7 @@ fn main() -> ExitCode {
 
     platform::set_ui_sets(vec![nsh_base::registry(), native_registry]);
     openbitfun_nsh_native::set_native_cards_available(platform::register_native_cards());
-    let exit = platform::run();
+    let exit = run_ui();
 
     // Fallback when the runner returned before the NSH engine started; after a
     // normal quit `on_app_quit` already ran and this is an idempotent no-op.
@@ -131,6 +137,15 @@ fn main() -> ExitCode {
         backend.shutdown(SHUTDOWN_TIMEOUT_MS);
     }
     exit
+}
+
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+fn run_ui() -> ExitCode {
+    #[cfg(feature = "dev-server")]
+    if let Ok(url) = std::env::var("OPENBITFUN_NSH_DEV_SERVER") {
+        return dev_server::run(url);
+    }
+    platform::run()
 }
 
 /// Triggers graceful backend shutdown from the NSH app lifecycle before the

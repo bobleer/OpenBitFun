@@ -18,14 +18,33 @@ import {
   productIcon,
   resolvePackageProduct,
   root,
+  runnerCargoArgs,
   runnerTargetDir,
   shouldParallelizeCargo,
   stageRunnerBinary,
   writeWebBundleManifest,
 } from './desktop-nsh-package-common.mjs';
+import { desktopDevServerArgs } from './desktop-nsh-dev.mjs';
 import { bundleIdOf, readUiBundleManifest } from './write-ui-bundle-manifest.mjs';
 
 const ACME = join(root, 'products', 'fixtures', 'acme', 'product.jsonc');
+
+test('desktop hot reload uses a loopback dev server and enables runner support explicitly', () => {
+  const serverOptions = ['--server-only', '--host', '127.0.0.1', '--port', '0'];
+  assert.deepEqual(desktopDevServerArgs('darwin'), ['dev', 'src/apps/desktop-nsh', ...serverOptions]);
+  for (const platform of ['win32', 'linux']) {
+    assert.deepEqual(desktopDevServerArgs(platform), [
+      'dev', 'src/apps/desktop-nsh/BundledFontsApp.tsx', ...serverOptions,
+    ]);
+  }
+  const features = (options) => {
+    const args = runnerCargoArgs(options);
+    return args[args.indexOf('--features') + 1];
+  };
+  assert.equal(features({ profile: 'desktop-dev', devServer: true }), 'runner,dev-server');
+  assert.equal(features({ profile: 'desktop-dev' }), 'runner');
+  assert.equal(features({ profile: 'release' }), 'runner');
+});
 
 test('package arguments carry the product definition and keep the build options', () => {
   const options = parseArgs(['--', '--profile', 'release-fast', '--product-config', ACME, '--skip-build']);
