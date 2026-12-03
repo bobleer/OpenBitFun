@@ -4,7 +4,7 @@ use crate::stream::types::gemini::GeminiSSEData;
 use crate::stream::types::unified::UnifiedResponse;
 use anyhow::{anyhow, Result};
 use eventsource_stream::Eventsource;
-use log::{error, trace};
+use log::error;
 use openbitfun_core_types::errors::AiProviderError;
 use reqwest::Response;
 use serde_json::Value;
@@ -12,8 +12,6 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::sync::mpsc;
-
-const AI_STREAM_RESPONSE_TARGET: &str = "ai::gemini_stream_response";
 
 static GEMINI_STREAM_ID_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -188,8 +186,7 @@ pub async fn handle_gemini_stream(
         };
 
         let raw = sse.data;
-        stats.record_sse_event("data");
-        trace!(target: AI_STREAM_RESPONSE_TARGET, "Gemini SSE: {:?}", raw);
+        stats.record_sse_event();
 
         if let Some(ref tx) = tx_raw_sse {
             let _ = tx.send(raw.clone());
@@ -253,12 +250,6 @@ pub async fn handle_gemini_stream(
                 tool_call_state.on_non_tool_response();
             }
         }
-
-        trace!(
-            target: AI_STREAM_RESPONSE_TARGET,
-            "Gemini unified responses: {:?}",
-            unified_responses
-        );
 
         for unified_response in unified_responses {
             timeout_controller.observe_unified_response(&unified_response);
