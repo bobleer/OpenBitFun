@@ -79,7 +79,10 @@ test("a followed history refreshes on open and submits once against the viewed t
   await app.waitFor("Codex history · Sending creates a new branch");
   expect(requests.some(call => call.action === "get_session_transcript_view" &&
     call.request.session_id === sourceRow.sessionId && call.request.refresh_external_history === true)).toBe(true);
-  expect(app.shows("edit-rerun-codex-source-v1-turn-0")).toBe(false);
+  await app.press("id:message-actions-codex-source-v1-turn-0");
+  expect(app.accessibility("Edit Message")?.disabled).toBe(true);
+  expect(app.accessibility("Rollback to before this turn")?.disabled).toBe(true);
+  await app.press("id:message-actions-codex-source-v1-turn-0");
   await app.type("composer", "Continue debugging");
   await app.paste("composer", { uris: ["file:///tmp/continuation.png", "file:///tmp/continuation.txt"] });
   await app.waitFor("attachment-preview-attachment-drop-1");

@@ -440,13 +440,18 @@ test("a saved main-format PR capsule survives transcript edit and rerun", async 
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
   await openSession(app, "NSH skeleton");
   await app.waitFor(`user-prompt-reference-pull-request-${context.label}`);
-  await app.press("edit-rerun-review-history");
+  await app.press("id:message-actions-review-history");
+  await app.press("Edit Message");
   await app.waitFor(`rerun-prompt-reference-pull-request-${context.label}`);
-  await app.press("Roll back and rerun");
+  await app.type("rerun-input", " today");
+  await app.press("id:message-edit-save");
+  await app.press("id:message-history-confirm");
   await app.waitUntil(() => backend.actions().includes("submit_user_message"));
   const request = backend.calls.find(call => call.action === "submit_user_message")?.request as { text?: string };
-  expect(request.text).toContain(`Section: ci\nRelease validation failed.\n\nExplain ${tag}`);
-  expect(request).toMatchObject({ userMessageMetadata: { composerPresentation: presentation } });
+  expect(request.text).toContain(`Section: ci\nRelease validation failed.\n\nExplain ${tag} today`);
+  expect(request).toMatchObject({ userMessageMetadata: { composerPresentation: { ...presentation, segments: [
+    ...presentation.segments, { kind: "text", text: " today" },
+  ] } } });
 });
 
 function reviewAuthHost(platform: "github" | "gitlab", canOpenHostTerminal = true) {

@@ -882,23 +882,81 @@ test("a user message rolls back without resending", async () => {
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
   await openSession(app, "NSH skeleton");
   await app.waitFor("Add the plan and fix the imports.");
-  await app.press("rollback-turn-2");
+  await app.press("id:message-actions-turn-2");
+  await app.press("Rollback to before this turn");
+  await app.waitFor("Rollback to before turn 2?");
+  expect(app.shows("Undo all file modifications from that turn onwards")).toBe(true);
+  expect(app.shows("Delete that turn and all following dialog records (irreversible)")).toBe(true);
   expect(app.shows("rerun-input")).toBe(false);
   expect(backend.actions()).not.toContain("rollback_session_to_turn");
-  await app.press("Cancel");
+  await app.press("id:message-history-cancel");
   expect(backend.actions()).not.toContain("rollback_session_to_turn");
 
-  await app.press("rollback-turn-2");
-  await app.press("text:Roll back to here");
+  await app.press("id:message-actions-turn-2");
+  await app.press("Rollback to before this turn");
+  await app.press("id:message-history-confirm");
   await app.waitUntil(() => backend.actions().includes("rollback_session_to_turn"));
   expect(backend.calls.find(call => call.action === "rollback_session_to_turn")?.request).toMatchObject({
     sessionId: "session-1",
     targetTurnId: "turn-2",
     workspaceId: "workspace-1",
     requireIdle: true,
+    expectedStorageTurnIndex: 1,
   });
   await app.waitUntil(() => composerValue(app) === "Add the plan and fix the imports.");
   expect(backend.actions()).not.toContain("submit_user_message");
+});
+
+test("rollback from a split pane reloads the owning device and restores only that pane's draft", async () => {
+  const backend = createBackend();
+  const invoke = backend.handlers["openbitfun.invoke"];
+  let committed = false;
+  backend.handlers["openbitfun.invoke"] = data => {
+    const args = data as { action?: string; request?: Record<string, unknown> };
+    if (args.action === "rollback_session_to_turn") {
+      committed = true;
+      return { ok: true, value: { status: "completed", composer: { kind: "replace", text: "Restore from the owner" } } };
+    }
+    if (args.action === "get_session_transcript_view" && args.request?.session_id === "remote-owner-session") {
+      return { ok: true, value: {
+        sessionId: "remote-owner-session", mode: "full", hasEarlier: false,
+        turns: committed ? [] : [{
+          turnId: "remote-turn-1", turnIndex: 0, kind: "user_dialog", status: "done", settled: true,
+          user: { id: "remote-owner-user", text: "Remove only this turn", timestampMs: 1763150000000 },
+          items: [], startTimeMs: 1763150000000, assistantTimestampMs: 1763150001000,
+        }],
+      } };
+    }
+    return invoke(data);
+  };
+  const host = fleetObpHost(backend, {
+    fleet: { protocol: 1, cursorState: {}, deviceId: "dev-a" },
+    navigator: { revision: 1, full: true, removedDeviceIds: [], devices: [
+      fleetDeviceRow("dev-a", "Entry", [{ workspaceId: "workspace-1", name: "Entry project", rootPath: "/entry",
+        sessions: [fleetSessionRow("dev-a", "workspace-1", "session-1", "Entry session")] }], { isClientDevice: true }),
+      fleetDeviceRow("dev-b", "Owner", [{ workspaceId: "owner-workspace", name: "Owner project", rootPath: "/owner",
+        sessions: [fleetSessionRow("dev-b", "owner-workspace", "remote-owner-session", "Owner session")] }]),
+    ] },
+  });
+  const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, platform: "web", host: { handlers: host.handlers } });
+  await app.press("id:sidebar-session-session-1");
+  await app.type("composer", "Keep this primary draft.");
+  await app.press("id:session-split-toggle");
+  await app.waitFor("id:secondary-session-pane");
+  await app.press("id:sidebar-session-remote-owner-session");
+  await app.press("id:secondary-session-pane >> id:message-actions-remote-turn-1");
+  await app.press("Rollback to before this turn");
+  await app.press("id:message-history-confirm");
+  await app.waitUntil(() => composerValue(app, "secondary-composer") === "Restore from the owner");
+  expect(app.shows("Remove only this turn")).toBe(false);
+  expect(composerValue(app)).toBe("Keep this primary draft.");
+  expect(host.fleetCalls.find(call => call.command === "rollback_session_to_turn")).toMatchObject({
+    target: "dev-b",
+    args: { request: {
+      sessionId: "remote-owner-session", targetTurnId: "remote-turn-1", workspaceId: "owner-workspace",
+      expectedStorageTurnIndex: 0, requireIdle: true,
+    } },
+  });
 });
 
 test("a refused user-message rollback keeps the draft and reports the host error", async () => {
@@ -913,9 +971,10 @@ test("a refused user-message rollback keeps the draft and reports the host error
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
   await openSession(app, "NSH skeleton");
   await app.type("composer", "Keep this draft");
-  await app.press("rollback-turn-2");
-  await app.press("text:Roll back to here");
-  await app.waitFor("Rollback is unsupported for this remote workspace");
+  await app.press("id:message-actions-turn-2");
+  await app.press("Rollback to before this turn");
+  await app.press("id:message-history-confirm");
+  await app.waitFor("Rollback failed: Rollback is unsupported for this remote workspace");
   expect(composerValue(app)).toBe("Keep this draft");
   expect(app.shows("Add the plan and fix the imports.")).toBe(true);
   expect(backend.actions()).not.toContain("submit_user_message");
@@ -938,8 +997,9 @@ test("user-message rollback through the fleet runs on the session's device", asy
   });
   const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, host: { handlers: host.handlers } });
   await openSession(app, "NSH skeleton");
-  await app.press("rollback-turn-2");
-  await app.press("text:Roll back to here");
+  await app.press("id:message-actions-turn-2");
+  await app.press("Rollback to before this turn");
+  await app.press("id:message-history-confirm");
   await app.waitUntil(() => composerValue(app) === "Add the plan and fix the imports.");
   expect(host.fleetCalls.find(call => call.command === "rollback_session_to_turn")).toMatchObject({
     target: "dev-b",
@@ -953,20 +1013,70 @@ test("editing a user message rolls back to that turn and reruns it", async () =>
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
   await openSession(app, "NSH skeleton");
   await app.waitFor("Add the plan and fix the imports.");
-  await app.press("edit-rerun-turn-2");
-  await app.waitFor("Roll back and rerun");
-  await app.press("Roll back and rerun");
+  await app.press("id:message-actions-turn-2");
+  await app.press("Edit Message");
+  await app.waitFor("id:user-message-edit");
+  expect(app.shows("id:message-actions-turn-2")).toBe(false);
+  await app.waitFor("text:Add the plan and fix the imports.");
+  await app.press("id:message-edit-save");
+  await app.waitFor("id:user-message-edit", { state: "gone" });
+  expect(backend.actions()).not.toContain("rollback_session_to_turn");
+
+  await app.press("id:message-actions-turn-2");
+  await app.press("Edit Message");
+  await app.type("rerun-input", " Keep the plan short.");
+  await app.keyboard.press("enter");
+  await app.waitFor("Edit and rerun from turn 2?");
+  expect(app.shows("Start a new turn with the edited message")).toBe(true);
+  expect(backend.actions()).not.toContain("rollback_session_to_turn");
+  await app.press("id:message-history-cancel");
+  await app.waitFor("Edit and rerun from turn 2?", { state: "gone" });
+  await app.waitFor("text:Add the plan and fix the imports. Keep the plan short.");
+  expect(backend.actions()).not.toContain("rollback_session_to_turn");
+
+  await app.press("id:message-edit-save");
+  await app.press("id:message-history-confirm");
   expect(backend.calls.find(call => call.action === "rollback_session_to_turn")?.request).toMatchObject({
     sessionId: "session-1",
     targetTurnId: "turn-2",
     workspaceId: "workspace-1",
     requireIdle: true,
+    expectedStorageTurnIndex: 1,
   });
   await app.waitUntil(() => backend.actions().includes("submit_user_message"));
   expect(backend.calls.find(call => call.action === "submit_user_message")?.request).toMatchObject({
     sessionId: "session-1",
-    text: "Add the plan and fix the imports.",
+    text: "Add the plan and fix the imports. Keep the plan short.",
   });
+  expect(backend.actions().filter(action => action === "rollback_session_to_turn")).toHaveLength(1);
+  expect(backend.actions().filter(action => action === "submit_user_message")).toHaveLength(1);
+});
+
+test("edit and rerun reloads the owner's history without sending when rollback needs recovery", async () => {
+  const backend = createBackend();
+  const base = backend.handlers["openbitfun.invoke"];
+  let rollbackRequested = false;
+  let reloaded = false;
+  backend.handlers["openbitfun.invoke"] = data => {
+    const action = (data as { action?: string }).action;
+    if (action === "rollback_session_to_turn") {
+      rollbackRequested = true;
+      return { ok: true, value: { status: "recovery_required", reason: "snapshot recovery pending" } };
+    }
+    if (action === "get_session_transcript_view" && rollbackRequested) reloaded = true;
+    return base(data);
+  };
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.press("id:message-actions-turn-2");
+  await app.press("Edit Message");
+  await app.type("rerun-input", " Keep the plan short.");
+  await app.press("id:message-edit-save");
+  await app.press("id:message-history-confirm");
+  await app.waitFor("Rollback requires recovery: snapshot recovery pending");
+  expect(reloaded).toBe(true);
+  expect(backend.actions()).not.toContain("submit_user_message");
+  await app.waitFor("text:Add the plan and fix the imports. Keep the plan short.");
 });
 
 test("turn footers show reported cache tokens, including zero, and omit unavailable counts", async () => {
@@ -2292,7 +2402,7 @@ test("image attachments render immediately in live bubbles and persist across re
         sessionId: "session-img",
         sessionName: "Image lifecycle",
         lastUpdated: 1763150000000,
-        messageCount: 2,
+        messageCount: 4,
         agentType: "Standard",
       },
     ],
@@ -2310,6 +2420,17 @@ test("image attachments render immediately in live bubbles and persist across re
           metadata: {
             images: [{ name: "bug.png", data_url: sampleDataUrl }],
           },
+        },
+        modelRounds: [],
+      },
+      {
+        id: "turn-completed-img",
+        timestamp: 1763150001000,
+        status: "completed",
+        userMessage: {
+          id: "u-img-2",
+          content: "Document this screenshot",
+          metadata: { images: [{ name: "review.png", data_url: sampleDataUrl }] },
         },
         modelRounds: [],
       },
@@ -2394,20 +2515,24 @@ test("image attachments render immediately in live bubbles and persist across re
   // Sending from composer with an image displays the image in the live UserBubble immediately.
   await app.press("Send");
   await app.waitFor("user-image-pasted-shot.png");
+  const liveRequest = backend.calls.filter(call => call.action === "submit_user_message").at(-1)?.request as { turnId: string };
   await app.host.send("openbitfun.event", {
     event: "agentic://dialog-turn-cancelled",
-    payload: { sessionId: "session-img", turnId: "turn-live-img" },
+    payload: { sessionId: "session-img", turnId: liveRequest.turnId },
   });
   backend.setRunningTurn("session-img", null);
   await app.waitFor("Stop", { state: "gone" });
+  await app.waitFor("user-image-pasted-shot.png", { state: "gone" });
 
-  // 3. Edit & Rerun on a turn with images displays the preserved image chip and sends
-  //    it in `attachments` after rollback.
-  await app.press("edit-rerun-turn-failed-img");
-  await app.waitFor("Roll back and rerun");
-  await app.waitFor("bug.png");
+  // 3. Only the completed message can be edited. Its image remains visible and is resent after rollback.
+  expect(app.shows("id:message-actions-turn-failed-img")).toBe(false);
+  await app.press("id:message-actions-turn-completed-img");
+  await app.press("Edit Message");
+  await app.waitFor("user-image-review.png");
+  await app.type("rerun-input", " in the guide");
   const prevSubmitCount = backend.calls.filter(c => c.action === "submit_user_message").length;
-  await app.press("Roll back and rerun");
+  await app.press("id:message-edit-save");
+  await app.press("id:message-history-confirm");
   await app.waitUntil(
     () => backend.calls.filter(c => c.action === "submit_user_message").length > prevSubmitCount,
   );
@@ -2416,7 +2541,7 @@ test("image attachments render immediately in live bubbles and persist across re
     ?.attachments as Array<Record<string, unknown>> | undefined;
   expect(rerunContexts).toHaveLength(1);
   expect(rerunContexts?.[0]).toMatchObject({
-    image_name: "bug.png",
+    image_name: "review.png",
     data_url: sampleDataUrl,
   });
 });

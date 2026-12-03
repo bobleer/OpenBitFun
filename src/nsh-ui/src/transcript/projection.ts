@@ -99,7 +99,7 @@ export type TranscriptBlockRow =
       timestamp?: number;
       images: UserImage[];
       referenceDraft?: SessionReferenceDraft;
-      showRerunSlot: boolean;
+      historyAction?: { sessionKey: string; turnIndex: number };
       showCopy?: boolean;
       live?: boolean;
       topGap: number;
@@ -677,6 +677,12 @@ export function blocksForSingleTurn(
   const referenceDraft = turnReferenceDraft(turn);
   const images = userImagesOf(turn);
   const timestamp = turnTimestampOf(turn);
+  const view = turn as Partial<TranscriptTurnView> | null;
+  const turnIndex = view?.turnIndex;
+  const historyAction = view?.kind === "user_dialog" && view.settled && view.status !== "failed" &&
+    turnRow.sessionKey && typeof turnIndex === "number" && Number.isSafeInteger(turnIndex) && turnIndex >= 0
+    ? { sessionKey: turnRow.sessionKey, turnIndex }
+    : undefined;
 
   userParts.forEach((part, index) => {
     blocks.push({
@@ -689,7 +695,7 @@ export function blocksForSingleTurn(
       timestamp,
       images,
       ...(index === 0 && referenceDraft ? { referenceDraft } : {}),
-      showRerunSlot: !isSecondary && index === userParts.length - 1,
+      ...(index === 0 && historyAction ? { historyAction } : {}),
       topGap: 0,
     });
   });
@@ -849,7 +855,6 @@ export function blocksForLiveTurn(
       timestamp: createdAt,
       images: userImages,
       ...(referenceDraft ? { referenceDraft } : {}),
-      showRerunSlot: false,
       showCopy: false,
       live: true,
       topGap: 0,
@@ -955,7 +960,6 @@ export function blocksForLiveTurn(
       text: msg.text,
       timestamp: msg.createdAt,
       images: [],
-      showRerunSlot: false,
       showCopy: false,
       live: true,
       topGap: TRANSCRIPT_ROW_GAP + space.xs,
