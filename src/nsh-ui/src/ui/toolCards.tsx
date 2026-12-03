@@ -893,7 +893,9 @@ function pathOfListRow(row: string): string {
   return colon > 0 ? trimmed.slice(0, colon) : trimmed;
 }
 
-function ListBody(props: { call: ToolCallView; cardId: string; openFiles: boolean }) {
+type OpenToolFile = (path: string, base?: string) => void;
+
+function ListBody(props: { call: ToolCallView; cardId: string; openFile?: OpenToolFile }) {
   const rows = computed(() => listRowsOf(props.call));
   const visible = computed(() => rows().slice(0, 60));
   return (
@@ -906,23 +908,31 @@ function ListBody(props: { call: ToolCallView; cardId: string; openFiles: boolea
           <Each of={visible()} key="index">
             {row => (
               <View
-                role={props.openFiles ? "button" : undefined}
+                role={props.openFile ? "button" : undefined}
                 onPress={() => {
-                  if (props.openFiles) openInAuxPane("files", pathOfListRow(row()));
+                  // Glob returns names relative to its search directory. Grep displays workspace-relative names.
+                  if (toolKindOf(props.call) === "glob") {
+                    const result = resultRecord(props.call.result);
+                    const path = Array.isArray(result?.matches) ? row() : pathOfListRow(row());
+                    const base = result && firstStringOf(result, ["matches_relative_to"]);
+                    props.openFile?.(path, base || toolFilePath(props.call) || undefined);
+                  } else {
+                    props.openFile?.(pathOfListRow(row()));
+                  }
                 }}
                 style={{
-                  minHeight: props.openFiles && compactLayout() ? layout.touchTarget : undefined,
+                  minHeight: props.openFile && compactLayout() ? layout.touchTarget : undefined,
                   justifyContent: "center",
                   paddingHorizontal: space.chip,
                   paddingVertical: space.hair,
                   borderRadius: radii.xs,
-                  cursor: props.openFiles ? "pointer" : "default",
-                  userSelect: props.openFiles ? "none" : undefined,
+                  cursor: props.openFile ? "pointer" : "default",
+                  userSelect: props.openFile ? "none" : undefined,
                   ...pressTransition(MOTION_DURATION.fast),
                 }}
-                hoverStyle={props.openFiles ? { backgroundColor: palette().surfaceSubtle } : undefined}
-                activeStyle={props.openFiles ? tactileActiveStyle(0.985) : undefined}
-                focusVisibleStyle={props.openFiles ? focusRingStyle() : undefined}
+                hoverStyle={props.openFile ? { backgroundColor: palette().surfaceSubtle } : undefined}
+                activeStyle={props.openFile ? tactileActiveStyle(0.985) : undefined}
+                focusVisibleStyle={props.openFile ? focusRingStyle() : undefined}
               >
                 <Text
                   style={{
@@ -1272,7 +1282,7 @@ function ToolImagePreview(props: { src: string }) {
   );
 }
 
-function ToolBody(props: { call: ToolCallView; cardId: string; kind: ToolKind; reviewTarget?: ReviewTarget | null }) {
+function ToolBody(props: { call: ToolCallView; cardId: string; kind: ToolKind; reviewTarget?: ReviewTarget | null; openFile: OpenToolFile }) {
   const kind = () => props.kind;
   const fetchedPage = computed(() => {
     if (kind() !== "webfetch") return null;
@@ -1299,7 +1309,7 @@ function ToolBody(props: { call: ToolCallView; cardId: string; kind: ToolKind; r
         )}
       </If>
       <If when={kind() === "grep" || kind() === "glob" || kind() === "ls"}>
-        <ListBody call={props.call} cardId={props.cardId} openFiles={kind() !== "ls"} />
+        <ListBody call={props.call} cardId={props.cardId} openFile={kind() !== "ls" ? props.openFile : undefined} />
       </If>
       <If when={kind() === "websearch" && webResultsOf(props.call).length > 0}>
         <View style={{ gap: space.hair }}>
@@ -1619,14 +1629,15 @@ export function ToolCard(props: {
     if (!["read", "write", "edit", "delete", "image"].includes(kind())) return null;
     return toolFilePath(detailedToolCall(props.call));
   });
-  const openFile = (path: string) => {
+  const openFile: OpenToolFile = (path, base) => {
     const workspace = activeWorkspace();
     if (!workspace?.rootPath) {
       pushToast(tr("git.noWorkspaceTitle"), "warning");
       return;
     }
     const remote = isRemoteWorkspace(workspace);
-    openInAuxPane("files", resolveWorkspaceFilePath(path, workspace.rootPath, remote));
+    const root = base ? resolveWorkspaceFilePath(base, workspace.rootPath, remote) : workspace.rootPath;
+    openInAuxPane("files", resolveWorkspaceFilePath(path, root, remote));
   };
   let disposed = false;
   cleanup(() => { disposed = true; });
@@ -1785,7 +1796,7 @@ export function ToolCard(props: {
       </If>
     </>}
     body={() => <>
-      <ToolBody call={detailedToolCall(props.call)} cardId={props.cardId} kind={kind()} reviewTarget={props.reviewTarget} />
+      <ToolBody call={detailedToolCall(props.call)} cardId={props.cardId} kind={kind()} reviewTarget={props.reviewTarget} openFile={openFile} />
       <ToolDetailNotice call={props.call} cardId={props.cardId} />
     </>}
   />;

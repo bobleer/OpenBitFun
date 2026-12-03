@@ -144,6 +144,23 @@ for (const { name, root, input, resolved, expected } of [
   });
 }
 
+test("tool file preview opens a glob match relative to the search directory", async () => {
+  const name = "图#1%20.png";
+  const full = `/repo/docs/images/${name}`;
+  const backend = createBackend({ fileContent: { [full]: previewPng } });
+  withCustomTurns(backend, { "session-1": [{ id: "glob-turn", userMessage: { content: "Find images" },
+    toolItems: [{ id: "glob-call", toolName: "Glob", arguments: { path: "docs", pattern: "images/*.png" },
+      result: { path: "/repo/docs", matches_relative_to: "/repo/docs/images", matches: [name] } }] }] });
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.press("label:explore-group-explore:tool:glob-call");
+  await app.press("tool-card-Glob");
+  await app.press(name);
+  await app.waitFor("image-viewer-toolbar");
+  expect(backend.calls.find(call => call.action === "read_file_content")?.request)
+    .toMatchObject({ workspaceId: "workspace-1", filePath: full });
+});
+
 test("tool file preview fetches a shortened result path before opening it", async () => {
   const relative = "docs/shot.png";
   const full = `/other-worktree/${"long-dir/".repeat(36)}${relative}`;
