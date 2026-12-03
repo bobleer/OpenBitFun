@@ -1120,6 +1120,7 @@ impl Service {
                     needs_attention: blocked,
                     last_activity_ms: summary.updated_ms,
                     origin: None,
+                    imported_source: None,
                 }
             })
             .collect();
