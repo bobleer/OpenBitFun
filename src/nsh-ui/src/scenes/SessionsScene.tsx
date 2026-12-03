@@ -4102,6 +4102,9 @@ function TurnFailureNotice(props: { turn: unknown; failure: TurnFailure; pane?: 
   });
   const guidance = computed(() => reviewTarget() ? reviewRecoveryPresentation(props.failure) : null);
   const cancelled = computed(() => props.failure.status === "cancelled" || props.failure.status === "interrupted");
+  const titleStyle = computed(() => textStyle(cancelled() ? "label" : "body", {
+    color: cancelled() ? palette().textMuted : palette().text,
+  }));
   const referenceDraft = computed(() => turnReferenceDraft(props.turn));
   const prompt = computed(() => referenceDraft()?.text ?? userPartsOf(props.turn)[0]?.text ?? "");
   const promptImages = computed(() => userImagesOf(props.turn));
@@ -4128,14 +4131,12 @@ function TurnFailureNotice(props: { turn: unknown; failure: TurnFailure; pane?: 
       }}
     >
       <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space.sm }}>
-        <View style={{ height: textLineHeight(14, 20 / 14), justifyContent: "center" }}>
-          <TranscriptRowIconSlot>
-            <Icon name={cancelled() ? "info" : "close"} size={14} color={cancelled() ? palette().textMuted : palette().danger} />
-          </TranscriptRowIconSlot>
-        </View>
+        <TranscriptRowIconSlot style={{ height: titleStyle().lineHeight }}>
+          <Icon name={cancelled() ? "info" : "close"} size={14} color={cancelled() ? palette().textMuted : palette().danger} />
+        </TranscriptRowIconSlot>
         <Text
           style={{
-            ...textStyle(cancelled() ? "label" : "body", { color: cancelled() ? palette().textMuted : palette().text }),
+            ...titleStyle(),
             fontWeight: "400",
             flex: 1,
             minWidth: 0,
