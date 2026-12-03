@@ -352,16 +352,25 @@ impl ModelsDevCatalog {
         Ok(Self { providers: parsed })
     }
 
-    fn model(&self, provider_id: &str, model_id: &str) -> Option<&ModelsDevModel> {
+    fn provider(&self, provider_id: &str) -> Option<&ModelsDevProvider> {
         let provider_id = provider_id.trim().to_ascii_lowercase();
-        self.providers
-            .get(&provider_id)
-            .and_then(|provider| provider.models.get(model_id))
-            .or_else(|| {
-                self.providers.get(&provider_id).and_then(|provider| {
-                    provider.models.values().find(|model| model.id == model_id)
-                })
-            })
+        self.providers.get(&provider_id).or_else(|| {
+            // Older local snapshots and explicit reasoning bindings used the
+            // former provider key for the domestic Kimi Code endpoint.
+            let alias = match provider_id.as_str() {
+                "kimi-code-plan-cn" => "kimi-for-coding",
+                "kimi-for-coding" => "kimi-code-plan-cn",
+                _ => return None,
+            };
+            self.providers.get(alias)
+        })
+    }
+
+    fn model(&self, provider_id: &str, model_id: &str) -> Option<&ModelsDevModel> {
+        let models = &self.provider(provider_id)?.models;
+        models
+            .get(model_id)
+            .or_else(|| models.values().find(|model| model.id == model_id))
     }
 
     fn unique_origin_model(&self, model_id: &str) -> Option<&ModelsDevModel> {
@@ -377,9 +386,7 @@ impl ModelsDevCatalog {
     }
 
     pub fn provider_facts(&self, provider_id: &str) -> Option<ModelsDevProviderFacts> {
-        let provider = self
-            .providers
-            .get(&provider_id.trim().to_ascii_lowercase())?;
+        let provider = self.provider(provider_id)?;
         Some(ModelsDevProviderFacts {
             id: provider.id.clone(),
             name: provider.name.clone(),
@@ -390,7 +397,7 @@ impl ModelsDevCatalog {
     }
 
     pub fn provider_models(&self, provider_id: &str) -> Vec<ModelsDevModelFacts> {
-        let Some(provider) = self.providers.get(&provider_id.trim().to_ascii_lowercase()) else {
+        let Some(provider) = self.provider(provider_id) else {
             return Vec::new();
         };
         provider
