@@ -517,6 +517,11 @@ impl SnapshotManager {
     }
 }
 
+/// Maximum number of read-only snapshot view managers kept cached per map.
+/// Prevents browsing historical sessions across many workspaces from pinning
+/// unbounded snapshot indexes in process memory.
+const MAX_CACHED_VIEW_MANAGERS: usize = 4;
+
 fn snapshot_managers() -> &'static StdRwLock<HashMap<String, Arc<SnapshotManager>>> {
     static SNAPSHOT_MANAGERS: OnceLock<StdRwLock<HashMap<String, Arc<SnapshotManager>>>> =
         OnceLock::new();
@@ -812,6 +817,11 @@ async fn open_bound_snapshot_manager(
     });
     let mut managers = bound_snapshot_managers().lock().await;
     if read_only {
+        if !managers.views.contains_key(&key) && managers.views.len() >= MAX_CACHED_VIEW_MANAGERS {
+            if let Some(evict_key) = managers.views.keys().next().cloned() {
+                managers.views.remove(&evict_key);
+            }
+        }
         managers
             .views
             .insert(key, (manager.clone(), has_filesystem));
@@ -1494,6 +1504,11 @@ pub async fn open_snapshot_manager_for_view(
         snapshot_service: Arc::new(RwLock::new(snapshot_service)),
     });
     if let Ok(mut views) = snapshot_view_managers().write() {
+        if !views.contains_key(&workspace_key) && views.len() >= MAX_CACHED_VIEW_MANAGERS {
+            if let Some(evict_key) = views.keys().next().cloned() {
+                views.remove(&evict_key);
+            }
+        }
         views.insert(workspace_key, view.clone());
     }
     info!(
