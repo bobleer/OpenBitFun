@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 const MAX_PROJECTED_EVENTS_PER_SESSION: usize = 2048;
 const MAX_RETAINED_TERMINAL_SESSION_PROJECTIONS: usize = 64;
+const MAX_RETAINED_TERMINAL_TOMBSTONES: usize = 256;
 
 /// How many raw materialized events stay individually replayable per Session.
 ///
@@ -138,7 +139,9 @@ impl SessionProjection {
 
     fn clear_replay_content(&mut self) {
         self.events.clear();
+        self.events.shrink_to_fit();
         self.tail.clear();
+        self.tail.shrink_to_fit();
         self.active_turn_id = None;
     }
 }
@@ -269,10 +272,7 @@ impl SessionEventJournal {
         let session_id = event.session_id()?.to_string();
         let mut state = lock_state(&self.state);
         if matches!(event, AgenticEvent::SessionDeleted { .. }) {
-            if let Some(projection) = state.sessions.get_mut(&session_id) {
-                projection.clear_replay_content();
-                projection.terminal = true;
-            }
+            state.sessions.remove(&session_id);
             return None;
         }
         if event_turn_id(event).is_none()
@@ -629,18 +629,34 @@ fn prune_terminal_projections(sessions: &mut HashMap<String, SessionProjection>)
                 .then_some((session_id.clone(), projection.last_touched))
         })
         .collect::<Vec<_>>();
-    if retained.len() <= MAX_RETAINED_TERMINAL_SESSION_PROJECTIONS {
-        return;
+    if retained.len() > MAX_RETAINED_TERMINAL_SESSION_PROJECTIONS {
+        retained.sort_unstable_by(|left, right| right.1.cmp(&left.1));
+        for (session_id, _) in retained
+            .into_iter()
+            .skip(MAX_RETAINED_TERMINAL_SESSION_PROJECTIONS)
+        {
+            if let Some(projection) = sessions.get_mut(&session_id) {
+                // Keep the per-Session cursor tombstone monotonic while releasing
+                // replay content that persisted idle history can reconstruct.
+                projection.clear_replay_content();
+            }
+        }
     }
-    retained.sort_unstable_by(|left, right| right.1.cmp(&left.1));
-    for (session_id, _) in retained
-        .into_iter()
-        .skip(MAX_RETAINED_TERMINAL_SESSION_PROJECTIONS)
-    {
-        if let Some(projection) = sessions.get_mut(&session_id) {
-            // Keep the per-Session cursor tombstone monotonic while releasing
-            // replay content that persisted idle history can reconstruct.
-            projection.clear_replay_content();
+
+    let mut tombstones = sessions
+        .iter()
+        .filter_map(|(session_id, projection)| {
+            (projection.terminal && projection.events.is_empty() && projection.tail.is_empty())
+                .then_some((session_id.clone(), projection.last_touched))
+        })
+        .collect::<Vec<_>>();
+    if tombstones.len() > MAX_RETAINED_TERMINAL_TOMBSTONES {
+        tombstones.sort_unstable_by(|left, right| right.1.cmp(&left.1));
+        for (session_id, _) in tombstones
+            .into_iter()
+            .skip(MAX_RETAINED_TERMINAL_TOMBSTONES)
+        {
+            sessions.remove(&session_id);
         }
     }
 }
@@ -733,6 +749,7 @@ mod tests {
         attach_session_event_cursor, lock_state, SessionEventBackfill, SessionEventCursor,
         SessionEventJournal, SessionEventProjectionStore, StoredSessionEvents,
         MAX_REPLAYABLE_TAIL_EVENTS, MAX_RETAINED_TERMINAL_SESSION_PROJECTIONS,
+        MAX_RETAINED_TERMINAL_TOMBSTONES,
     };
     use openbitfun_core_types::ReasoningContentKind;
     use openbitfun_events::{AgenticEvent, ToolEventData, ToolEventIdentity};
@@ -1277,5 +1294,29 @@ mod tests {
             journal.events_since("session", "runtime-b", 9),
             SessionEventBackfill::SnapshotRequired,
         ));
+    }
+
+    #[test]
+    fn deleted_session_is_removed_and_tombstones_stay_bounded() {
+        let journal = SessionEventJournal::with_stream_id("runtime-prune".to_string());
+        journal.record(&turn_started("ephemeral", "t1"));
+        journal.record(&AgenticEvent::SessionDeleted {
+            session_id: "ephemeral".to_string(),
+        });
+        assert!(!lock_state(&journal.state)
+            .sessions
+            .contains_key("ephemeral"));
+
+        let total =
+            MAX_RETAINED_TERMINAL_SESSION_PROJECTIONS + MAX_RETAINED_TERMINAL_TOMBSTONES + 20;
+        for index in 0..total {
+            let sid = format!("session-{index}");
+            journal.record(&turn_started(&sid, "t1"));
+            journal.record(&turn_completed(&sid, "t1"));
+        }
+        assert!(
+            lock_state(&journal.state).sessions.len()
+                <= MAX_RETAINED_TERMINAL_SESSION_PROJECTIONS + MAX_RETAINED_TERMINAL_TOMBSTONES
+        );
     }
 }

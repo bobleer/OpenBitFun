@@ -578,6 +578,7 @@ fn cleanup_evicted_or_deleted_session_external_state(
         Arc<crate::agentic::tools::pipeline::ToolStateManager>,
     >,
 ) {
+    crate::native_hooks::clear_session_hook_state(session_id);
     if let Some(tool_state_manager) = tool_state_manager.get() {
         tool_state_manager.clear_session(session_id);
     }
@@ -6856,22 +6857,21 @@ impl SessionManager {
             .map_err(|error| OpenBitFunError::parse(error.to_string()))?;
 
         let context_replace_started_at = Instant::now();
-        self.context_store
-            .replace_context(session_id, messages.clone());
+        let message_count = messages.len();
+        self.context_store.replace_context(session_id, messages);
         debug!(
             "Session restore phase completed: session_id={}, phase=replace_context, message_count={}, duration_ms={}",
             session_id,
-            messages.len(),
+            message_count,
             elapsed_ms_u64(context_replace_started_at)
         );
-        let context_msg_count = self.context_store.get_context_messages(session_id).len();
 
         debug!(
             "Session restored: session_id={}, session_name={}, messages={}, context_messages={}, turn_count={}, total_duration_ms={}",
             session_id,
             session.session_name,
-            messages.len(),
-            context_msg_count,
+            message_count,
+            message_count,
             persisted_turns.len(),
             elapsed_ms_u64(restore_started_at)
         );
