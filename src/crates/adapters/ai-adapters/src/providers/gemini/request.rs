@@ -484,12 +484,6 @@ pub(crate) fn try_build_request_body_with_context(
     );
 
     if let Some(tools) = gemini_tools {
-        let tool_names = tools
-            .iter()
-            .flat_map(shared::collect_function_declaration_names_or_object_keys)
-            .collect::<Vec<_>>();
-        shared::log_tool_names("ai::gemini_stream_request", tool_names);
-
         if !tools.is_empty() {
             request_body["tools"] = serde_json::Value::Array(tools);
             let has_function_declarations = request_body["tools"]
@@ -588,11 +582,7 @@ pub(crate) fn try_build_request_body_with_context(
         );
     }
 
-    shared::log_request_body(
-        "ai::gemini_stream_request",
-        "Gemini stream request body:",
-        &request_body,
-    );
+    shared::log_request_body("ai::gemini_stream_request", &request_body);
 
     Ok(request_body)
 }

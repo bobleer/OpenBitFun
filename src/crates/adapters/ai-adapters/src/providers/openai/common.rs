@@ -255,15 +255,6 @@ pub(crate) async fn list_models(client: &AIClient) -> Result<Vec<RemoteModelInfo
     ))
 }
 
-pub(crate) fn extract_tool_name(tool: &serde_json::Value) -> String {
-    tool.get("function")
-        .and_then(|function| function.get("name"))
-        .and_then(|name| name.as_str())
-        .or_else(|| tool.get("name").and_then(|name| name.as_str()))
-        .unwrap_or("unknown")
-        .to_string()
-}
-
 pub(crate) const OPENAI_PROMPT_CACHE_KEY_MAX_LEN: usize = 64;
 
 /// Clamps an OpenAI `prompt_cache_key` to the API's 64-character limit while
@@ -327,8 +318,6 @@ pub(crate) fn attach_tools(
 ) {
     match tools {
         Some(tools) if !tools.is_empty() => {
-            let tool_names = tools.iter().map(extract_tool_name).collect::<Vec<_>>();
-            shared::log_tool_names(target, tool_names);
             request_body["tools"] = serde_json::Value::Array(tools);
             let has_tool_choice = request_body
                 .get("tool_choice")
