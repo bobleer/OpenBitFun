@@ -211,6 +211,9 @@ pub struct ReasoningCatalogProjection {
     pub default_preset: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub presets: Vec<ReasoningPresetDescriptor>,
+    /// Presets inferred from a gateway's model ID are available for manual selection.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub manual_only_preset_ids: Vec<String>,
     /// Presets declared by the selected models.dev model that the active
     /// request adapter cannot compile reliably. These are informational only
     /// and must not be offered as selectable presets.
@@ -223,6 +226,8 @@ pub struct ReasoningCatalogProjection {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ReasoningCatalogProjectionRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_id: Option<String>,
     pub provider: String,
     pub model_name: String,
     pub base_url: String,

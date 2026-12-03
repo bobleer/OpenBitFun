@@ -793,6 +793,7 @@ export interface ReasoningCatalogProjection {
   status: string;
   default_preset?: string;
   presets: ReasoningPresetDescriptor[];
+  manual_only_preset_ids?: string[];
   unavailable_presets?: ReasoningPresetDescriptor[];
 }
 
@@ -802,6 +803,7 @@ export interface ReasoningCatalogProjection {
  * because the answer depends on the provider the model runs behind.
  */
 export const projectAiModelReasoningCatalog = (request: {
+  modelId?: string;
   provider: string;
   modelName: string;
   baseUrl: string;

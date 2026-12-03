@@ -864,8 +864,19 @@ impl SessionManager {
                     "Dialog turn model configuration is unavailable: {canonical_model_id}"
                 ))
             })?;
+        if selected_preset.is_none()
+            && model
+                .reasoning
+                .as_ref()
+                .and_then(|config| config.default_preset.as_ref())
+                .is_none()
+        {
+            return Ok((None, reasoning_preset_runtime_fingerprint(None)));
+        }
         let models_dev = load_models_dev_reasoning_catalog_without_refresh().await;
-        let projection = project_model_reasoning_catalog(model, models_dev.catalog.as_deref());
+        let projection =
+            project_model_reasoning_catalog(model, models_dev.catalog.as_deref(), &ai_config.proxy)
+                .await;
         let preset = match selected_preset
             .map(str::trim)
             .filter(|preset| !preset.is_empty())

@@ -3080,7 +3080,7 @@ fn sample_remote_model_catalog(version: u64) -> RemoteModelCatalog {
 
 #[test]
 fn remote_connect_model_catalog_builder_preserves_config_shape() {
-    let catalog = build_remote_model_catalog(RemoteModelCatalogFacts {
+    let mut facts = RemoteModelCatalogFacts {
         last_modified_ms: -7,
         source_version: Some(7),
         models: vec![RemoteModelFacts {
@@ -3111,6 +3111,7 @@ fn remote_connect_model_catalog_builder_preserves_config_shape() {
                     execution_provider: None,
                     execution_model: None,
                 }],
+                manual_only_preset_ids: Vec::new(),
                 unavailable_presets: Vec::new(),
             }),
         }],
@@ -3135,7 +3136,24 @@ fn remote_connect_model_catalog_builder_preserves_config_shape() {
         },
         session_model_id: Some("session-model".to_string()),
         session_reasoning_preset: Some("high".to_string()),
-    });
+    };
+    let catalog = build_remote_model_catalog(facts.clone());
+    facts.models[0]
+        .reasoning
+        .as_mut()
+        .unwrap()
+        .manual_only_preset_ids
+        .push("high".into());
+    let updated = build_remote_model_catalog(facts);
+    assert_ne!(updated.version, catalog.version);
+    assert_eq!(
+        updated.models[0]
+            .reasoning
+            .as_ref()
+            .unwrap()
+            .manual_only_preset_ids,
+        ["high"]
+    );
 
     assert!(catalog.reasoning_preset_selection_supported);
     assert_eq!(catalog.session_model_id.as_deref(), Some("session-model"));

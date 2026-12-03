@@ -9,7 +9,7 @@ use crate::agentic::core::{
 };
 use crate::agentic::persistence::PersistenceManager;
 use crate::infrastructure::ai::reasoning_catalog::{
-    project_model_reasoning_catalog as project_test_model_reasoning_catalog,
+    project_model_reasoning_catalog_without_gateway as project_test_model_reasoning_catalog,
     reasoning_preset_runtime_fingerprint as test_reasoning_preset_runtime_fingerprint,
     resolve_default_reasoning_preset as resolve_test_default_reasoning_preset,
 };

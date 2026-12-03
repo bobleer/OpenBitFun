@@ -54,6 +54,7 @@ async fn build_transient_client(
         openbitfun_core::infrastructure::ai::client_factory::apply_model_default_reasoning(
             client,
             &model_config,
+            &global_config.ai.proxy,
         )
         .await,
     )

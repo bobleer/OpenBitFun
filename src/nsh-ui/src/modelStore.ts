@@ -479,7 +479,12 @@ function projectionToChoices(projection: ReasoningCatalogProjection | null | und
   return (projection.presets ?? [])
     .filter(preset => preset && preset.id)
     .sort((left, right) => (left.order ?? 0) - (right.order ?? 0))
-    .map(preset => ({ ...preset, label: preset.label || preset.id, actions: preset.actions ?? [] }));
+    .map(preset => ({
+      ...preset,
+      label: preset.label || preset.id,
+      actions: preset.actions ?? [],
+      manualOnly: projection.manual_only_preset_ids?.includes(preset.id),
+    }));
 }
 
 /** Loads the catalog once per workspace; the composer asks on mount. */
@@ -591,7 +596,7 @@ export function defaultReasoningPresetFor(
 ): string | null {
   const list = choices ?? cachedReasoningFor(modelId, deviceId);
   if (!Array.isArray(list) || list.length === 0) return null;
-  const high = list.find(choice => choice.id.toLowerCase() === "high");
+  const high = list.find(choice => !choice.manualOnly && choice.id.toLowerCase() === "high");
   return high ? high.id : null;
 }
 
@@ -645,6 +650,8 @@ export async function chooseModel(
   //   apply default `"high"` once known as long as no newer write superseded this pick.
   const explicitReasoning = Boolean(options && "reasoningPreset" in options);
   const knownChoices = cachedReasoningFor(resolved, deviceId);
+  const switchingModel = resolved !== modelIdForSession(sessionId, deviceId);
+  const currentReasoning = reasoningIdForSession(sessionId, deviceId);
   let sendReasoning = false;
   let preset: string | null = null;
   if (explicitReasoning) {
@@ -659,10 +666,10 @@ export async function chooseModel(
       sendReasoning = true;
       preset = defaultHigh;
     } else {
-      const currentReasoning = reasoningIdForSession(sessionId, deviceId);
-      if (reasoningOfferedFor(resolved, deviceId, currentReasoning)) {
+      const currentChoice = knownChoices.find(choice => choice.id === currentReasoning);
+      if (currentChoice) {
         sendReasoning = true;
-        preset = currentReasoning;
+        preset = switchingModel && currentChoice.manualOnly ? null : currentChoice.id;
       }
     }
   }
@@ -722,7 +729,9 @@ export async function chooseModel(
     void ensureReasoningChoicesForModel(resolved, deviceId).then(async loadedChoices => {
       if (scope !== modelScopeRevision || (sessionWriteGen[key] ?? 0) !== write) return;
       const defaultHigh = defaultReasoningPresetFor(resolved, loadedChoices, deviceId);
-      if (defaultHigh === null) return;
+      const clearInferredPreset = switchingModel &&
+        loadedChoices.some(choice => choice.manualOnly && choice.id === currentReasoning);
+      if (defaultHigh === null && !clearInferredPreset) return;
       const followRelease = beginModelSave(key);
       if (!followRelease) return;
       const followGen = bumpWriteGen(key);
@@ -751,7 +760,7 @@ export async function chooseModel(
 }
 
 /** One reasoning setting a model offers, as the composer draws it. */
-export type ReasoningChoice = ReasoningPresetDescriptor;
+export type ReasoningChoice = ReasoningPresetDescriptor & { manualOnly?: boolean };
 
 export function reasoningEffort(preset: ReasoningChoice): string | undefined {
   if (preset.effective_effort) return preset.effective_effort;
@@ -1104,6 +1113,7 @@ async function reasoningChoicesFor(modelId: string, deviceId: string, refreshCat
       if (choices !== null) return choices;
       if (remoteOwner) {
         return projectionToChoices(await projectAiModelReasoningCatalog({
+          modelId: entry.id,
           provider: entry.provider, modelName: entry.model_name, baseUrl: entry.base_url ?? "",
           contextWindow: entry.context_window, reasoning: {},
         }, route)) ?? [];
@@ -1114,6 +1124,7 @@ async function reasoningChoicesFor(modelId: string, deviceId: string, refreshCat
   if (entry) {
     const block = entry.reasoning;
     const projection = await projectAiModelReasoningCatalog({
+      modelId: entry.id,
       provider: entry.provider,
       modelName: entry.model_name,
       baseUrl: entry.base_url ?? "",
