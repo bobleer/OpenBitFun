@@ -620,7 +620,7 @@ export function TerminalScene(props: { compact?: boolean } = {}) {
   effect(() => {
     const workspaceId = activeWorkspaceId();
     if (!workspaceId || deviceOffline()) return;
-    void ensureTerminal(workspaceId, activeWorkspaceRoot());
+    void ensureTerminal(workspaceId);
   });
   effect(() => {
     const next = profileDraft() !== null;
@@ -629,7 +629,7 @@ export function TerminalScene(props: { compact?: boolean } = {}) {
 
   const startNewShell = (shellId?: string) => {
     if (deviceOffline()) return;
-    void openTerminal(activeWorkspaceId(), activeWorkspaceRoot(), { shellId });
+    void openTerminal(activeWorkspaceId(), { shellId });
   };
   const toggleProfileModal = () =>
     profileDraft()
@@ -637,7 +637,7 @@ export function TerminalScene(props: { compact?: boolean } = {}) {
       : openProfileDraft(selectedShellHere() ?? "", shellTypeOf(selectedShellHere()));
   const openQuickProfile = (id: string) => {
     const match = profilesFor(activeWorkspaceRoot()).find(p => p.id === id);
-    if (match) void openProfile(activeWorkspaceId(), activeWorkspaceRoot(), match);
+    if (match) void openProfile(activeWorkspaceId(), match);
   };
   const activeExited = () => {
     const active = activeTerminalTab();
@@ -680,7 +680,7 @@ export function TerminalScene(props: { compact?: boolean } = {}) {
           label: tr("terminal.openProfile", { name: profile.name }),
           icon: "play",
           accessibilityLabel: `profile-quick-${profile.name}`,
-          onSelect: () => void openProfile(activeWorkspaceId(), activeWorkspaceRoot(), profile),
+          onSelect: () => void openProfile(activeWorkspaceId(), profile),
         });
       }
     }
@@ -986,7 +986,7 @@ export function TerminalScene(props: { compact?: boolean } = {}) {
                           style={{ flexShrink: 1, minWidth: 0 }}
                           onPress={() => {
                             closeProfileDraft();
-                            void openProfile(activeWorkspaceId(), activeWorkspaceRoot(), profile());
+                            void openProfile(activeWorkspaceId(), profile());
                           }}
                         />
                         <View style={{ flex: 1 }} />

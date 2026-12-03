@@ -15,7 +15,7 @@ import { controllerPort } from "./controller/controllerPort";
 import type { DeviceTreeNode } from "./deviceTree";
 import { DeviceJobsSheet, deviceJobsAvailable, openDeviceJobs } from "./scenes/DeviceJobsPanel";
 import { openNewWorkspaceModal, openSshConnectionModal } from "./sshRemoteStore";
-import { activeWorkspace, navigateScene, selectDeviceContext } from "./state";
+import { activeWorkspaceId, navigateScene, selectDeviceContext } from "./state";
 import { openTerminal } from "./terminalStore";
 import { compactLayout, layout, palette, radii, space, textStyle } from "./theme";
 import { deviceException, stateColor } from "./ui/fleet";
@@ -62,8 +62,7 @@ export async function newWorkspaceOn(node: DeviceTreeNode): Promise<void> {
 
 async function newTerminalOn(node: DeviceTreeNode): Promise<void> {
   await onDevice(node);
-  const workspace = activeWorkspace();
-  await openTerminal(workspace?.id ?? null, workspace?.rootPath ?? "");
+  await openTerminal(activeWorkspaceId());
   navigateScene("terminal");
 }
 

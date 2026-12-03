@@ -232,7 +232,7 @@ export function workspaceMenuItems(target: WorkspaceActionTarget): DropdownMenuI
       onSelect: () => {
         focus(target);
         navigateScene("terminal");
-        void openTerminal(target.workspaceId, target.rootPath);
+        void openTerminal(target.workspaceId);
       },
     },
     {

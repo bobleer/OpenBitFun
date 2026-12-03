@@ -1507,6 +1507,21 @@ test("terminal follows the saved default shell and changing renderer settings re
   expect(creates()[1]?.request).toMatchObject({ shellId: "shell-zsh", shellType: "Zsh" });
 });
 
+test("opening a terminal from a folder starts there and the next new shell uses the workspace", async () => {
+  const backend = createBackend();
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openToolScene(app, "files");
+  await app.rightClick("explorer-row-docs");
+  await app.press("Open terminal here");
+  const calls = () => backend.calls.filter(call => call.action === "terminal_create");
+  await app.waitFor("terminal-1 %");
+  expect(calls()[0]?.request).toMatchObject({ workspaceId: "workspace-1", workingDirectory: "/repo/docs" });
+  await app.press("New shell");
+  await app.waitUntil(() => calls().length === 2);
+  expect(calls()[1]?.request).toMatchObject({ workspaceId: "workspace-1" });
+  expect(Object.keys(calls()[1]!.request as object)).not.toContain("workingDirectory");
+});
+
 test("terminal defaults use the fleet workspace device and SSH uses the remote login shell", async () => {
   const backend = createBackend({ configs: { terminal: { default_shell: "/bin/bash", font_size: 18 } } });
   const host = fleetObpHost(backend, {
@@ -1514,7 +1529,10 @@ test("terminal defaults use the fleet workspace device and SSH uses the remote l
     navigator: {
       revision: 1, full: true, removedDeviceIds: [], totals: { running: 0, waiting: 0, unread: 0 },
       devices: [
-        fleetDeviceRow("dev-a", "Entry", [], { isClientDevice: true }),
+        fleetDeviceRow("dev-a", "Entry", [{
+          workspaceId: "ws-old", name: "Older workspace", rootPath: "D:/Work/project",
+          sessions: [fleetSessionRow("dev-a", "ws-old", "s-old", "Older host session")],
+        }], { isClientDevice: true }),
         fleetDeviceRow("dev-b", "Owner", [
           {
             workspaceId: "ws-local", name: "Fleet workspace", rootPath: "/repo", kind: "local",
@@ -1524,7 +1542,7 @@ test("terminal defaults use the fleet workspace device and SSH uses the remote l
             workspaceId: "ws-ssh", name: "SSH workspace", rootPath: "/srv/project", kind: "remote_ssh",
             sessions: [fleetSessionRow("dev-b", "ws-ssh", "s-ssh", "SSH session")],
           },
-        ]),
+        ], { hostCapabilities: ["fleet_v1", "workspace_id_references_v1"] }),
       ],
     },
   });
@@ -1534,6 +1552,7 @@ test("terminal defaults use the fleet workspace device and SSH uses the remote l
   const calls = () => host.fleetCalls.filter(call => call.command === "terminal_create");
   await app.waitUntil(() => calls().length === 1);
   expect(calls()[0]).toMatchObject({ target: "dev-b", args: { request: { workspaceId: "ws-local", shellId: "shell-bash" } } });
+  expect(Object.keys(calls()[0]!.args.request as object)).not.toContain("workingDirectory");
   expect(host.fleetCalls.find(call => call.command === "get_config" &&
     (call.args.request as { path?: string })?.path === "terminal")?.target).toBe("dev-b");
 
@@ -1544,6 +1563,14 @@ test("terminal defaults use the fleet workspace device and SSH uses the remote l
   const request = calls()[1]!.args.request as { shellId?: string; shellType?: string };
   expect(request.shellId).toBeUndefined();
   expect(request.shellType).toBeUndefined();
+  expect(Object.keys(request)).not.toContain("workingDirectory");
+
+  await app.press("id:sidebar-session-s-old");
+  await openToolScene(app, "terminal");
+  await app.waitUntil(() => calls().length === 3);
+  expect(calls()[2]).toMatchObject({ target: "dev-a", args: { request: {
+    workspaceId: "ws-old", workingDirectory: "D:/Work/project",
+  } } });
 });
 
 
