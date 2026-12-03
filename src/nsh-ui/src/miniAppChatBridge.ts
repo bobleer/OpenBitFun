@@ -9,7 +9,7 @@
 // 1. The bottom-left account menu's "Compact mode" entry.
 // 2. Standalone Agentic MiniApps invoking `app.chat.open(...)` / `toggle(...)`.
 
-import { signal } from "nsh";
+import { computed, signal } from "nsh";
 import { invokeCommand, listenEvent, fleetActive } from "./bridge";
 import { primaryAssistantId } from "./assistantStore";
 import {
@@ -68,9 +68,9 @@ export const miniAppChatDetached = signal(false);
 export const compactChatOpen = signal(false);
 export const compactChatMode = signal<CompactChatMode | null>(null);
 export const compactChatPinned = signal(true);
-export const compactChatNativeAvailable = signal(false);
+const compactChatHost = signal<CompactChatHostController | null>(null);
+export const compactChatNativeAvailable = computed(() => compactChatHost() !== null);
 
-let compactChatHost: CompactChatHostController | null = null;
 let claimCounter = 0;
 
 interface PendingUserMessage {
@@ -147,13 +147,12 @@ function ensureAgentEventForwarding(): void {
 }
 
 export function installCompactChatHost(controller: CompactChatHostController | null): void {
-  compactChatHost = controller;
-  compactChatNativeAvailable.set(Boolean(controller));
+  compactChatHost.set(controller);
 }
 
 export function setCompactChatPinned(pinned: boolean): void {
   compactChatPinned.set(pinned);
-  compactChatHost?.setPinned(pinned);
+  compactChatHost()?.setPinned(pinned);
 }
 
 export function detachMiniAppChat(): void {
@@ -326,9 +325,7 @@ export async function openCompactChat(
   }
   compactChatMode.set(mode);
   compactChatOpen.set(true);
-  if (compactChatHost) {
-    compactChatHost.open(mode);
-  }
+  compactChatHost()?.open(mode);
   requestComposerFocus();
   return { mode, sessionId: session?.sessionId ?? activeSessionId() };
 }
@@ -354,7 +351,7 @@ export function closeCompactChat(options?: { restoreMain?: boolean }): void {
   const shouldRestore = options?.restoreMain ?? prevMode === "compact";
   compactChatOpen.set(false);
   compactChatMode.set(null);
-  compactChatHost?.close(shouldRestore);
+  compactChatHost()?.close(shouldRestore);
 }
 
 /** Restores the full main window to the Sessions view and closes the compact window. */
@@ -362,7 +359,7 @@ export function expandCompactChatToMainWindow(): void {
   compactChatOpen.set(false);
   compactChatMode.set(null);
   navigateScene("sessions");
-  compactChatHost?.close(true);
+  compactChatHost()?.close(true);
 }
 
 function normalizeIncomingImages(raw: unknown): ImageAttachment[] | undefined {

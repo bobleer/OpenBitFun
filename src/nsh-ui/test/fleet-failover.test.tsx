@@ -476,3 +476,34 @@ test("jsonWireConnection exposes fleet(), advances shared FleetCursor, works wit
   wrapped.close();
   if (resolveWait) resolveWait("[]");
 });
+
+test("a new JSON wire resumes the last delivered event while the retired poll exits", async () => {
+  const polls: Array<{ afterSeq: number | undefined; reply(batch: string): void }> = [];
+  const backend = {
+    invoke: async () => "null",
+    ready: async () => "{}",
+    nextEvents: (afterSeq?: number) => new Promise<string>(reply => polls.push({ afterSeq, reply })),
+  };
+  const events: number[] = [];
+  const receive = (batch: readonly BackendEvent[]) => {
+    for (const event of batch) if (event.seq !== undefined) events.push(event.seq);
+  };
+  const event = (seq: number) => JSON.stringify([{ seq, event: "test:event" }]);
+  const first = createJsonWireConnection(backend, { kind: "native" });
+  const unsubscribe = first.subscribe(receive);
+  polls[0].reply(event(4));
+  await tick(0);
+  unsubscribe();
+  first.close();
+
+  const second = createJsonWireConnection(backend, { kind: "native", afterSeq: first.lastSeq() ?? 0 });
+  second.subscribe(receive);
+  expect(polls.map(poll => poll.afterSeq)).toEqual([undefined, 4, 4]);
+  polls[1].reply(event(5));
+  polls[2].reply(event(5));
+  await tick(0);
+  expect(events).toEqual([4, 5]);
+  expect(polls.map(poll => poll.afterSeq)).toEqual([undefined, 4, 4, 5]);
+  second.close();
+  polls[3].reply("[]");
+});

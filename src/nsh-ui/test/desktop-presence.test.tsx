@@ -160,6 +160,18 @@ function eventFrame(event: string, payload: unknown): string {
   return JSON.stringify({ jsonrpc: "2.0", method: "event", params: { seq: eventSeq, event, payload, origin: "dev-a" } });
 }
 
+test("remounting the desktop shell restores its visible card windows", async () => {
+  const { host, posts } = presenceHost(freshState());
+  const app = await open(PRESENCE, { ...DESKTOP, host: { handlers: host.handlers } });
+  const card = "desktop-card-card-a";
+  await app.waitUntil(() => app.window(card).state()?.visible === true);
+  await app.host.send("openbitfun.presenceMounted", false);
+  await app.waitUntil(() => posts.some(post => post.id === card && post.action === "close"));
+  await app.host.send("openbitfun.presenceMounted", true);
+  await app.waitUntil(() => posts.filter(post => post.id === card && post.action === "open").length === 2);
+  await app.waitUntil(() => app.window(card).state()?.visible === true);
+});
+
 test("a visible card opens its window where the store placed it and a move goes back to desktop_card_set_bounds", async () => {
   const state = freshState();
   const { host, posts } = presenceHost(state);

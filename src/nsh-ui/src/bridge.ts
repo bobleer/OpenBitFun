@@ -536,12 +536,27 @@ let shell: WindowShell = createHostPageShell({
     if (kind === "tauri" || kind === "dev") pageConnection.noteTransport(kind);
   },
 });
+const shellRevision = signal(0);
 let windowChromeProbe: Promise<void> | null = null;
 
-/** Replaces the window shell. Call it before the app mounts. */
+/** Installs the window shell and rebinds any mounted shell integrations. */
 export function installWindowShell(next: WindowShell): void {
+  const rebindNativeShell = shell.id === "nsh-desktop" || next.id === "nsh-desktop";
   shell = next;
   windowChromeProbe = null;
+  if (rebindNativeShell) shellRevision.update(revision => revision + 1);
+}
+
+/** Binds a component's window handlers to the current native shell instance. */
+export function bindWindowShell(bind: () => void): void {
+  if (shell.id === "nsh-desktop") {
+    effect(() => {
+      shellRevision();
+      untracked(bind);
+    });
+  } else {
+    bind();
+  }
 }
 
 /** True only in a native macOS window whose traffic lights sit over the app's bar. */
@@ -591,10 +606,11 @@ const chromeSink: WindowChromeSink = {
 };
 
 /**
- * Probes the window chrome once and keeps it current. Call it while the app
- * renders: a native shell ties its window listeners to the component.
+ * Probes the window chrome while the app renders. Native window listeners
+ * belong to the current component and are recreated when it remounts.
  */
 export function initWindowChrome(): Promise<void> {
+  if (shell.id === "nsh-desktop") return shell.probe(chromeSink).catch(() => undefined);
   if (!windowChromeProbe) windowChromeProbe = shell.probe(chromeSink).catch(() => undefined);
   return windowChromeProbe;
 }

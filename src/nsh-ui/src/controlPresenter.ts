@@ -19,6 +19,7 @@
 // the live UI and acknowledged; non-transactional changes
 // (`openbitfun-control-applied`) re-read the settings values.
 
+import { signal } from "nsh";
 import { entryDeviceId, fleetDeviceContext, invokeCommand, listenEvent, windowShellId } from "./bridge";
 import { loadAppLocale, syncLocaleFromHost } from "./i18n";
 import { servedBackendParams } from "./servedBackend";
@@ -323,7 +324,7 @@ export async function applyControlEffect(effect: ControlEffect): Promise<void> {
   }
 }
 
-let installed: (() => void) | null = null;
+const presentation = signal<{ owner: object | null; update: Promise<void> }>({ owner: null, update: Promise.resolve() });
 
 interface AppliedSetting {
   capabilityId?: string;
@@ -388,28 +389,41 @@ async function refreshAppliedSetting(change: AppliedSetting, origin: string): Pr
  * Controllers observe committed settings. Only the local window presents and acknowledges requests.
  */
 export function installControlPresenter(actions: ControlPresenterActions): () => void {
-  if (installed) return installed;
   // Only the host's own window presents control requests: a browser served by
   // the host, or a phone or browser driving a device as a controller, is not it.
   const presenter = servedBackendParams() === null && controllerPort() === null;
   const stops = [listenEvent<AppliedSetting>(APPLIED_EVENT, (change, meta) => {
     void refreshAppliedSetting(change ?? {}, meta.origin).catch(error => console.warn(`Failed to refresh applied settings: ${errorText(error)}`));
   })];
+  const surface = presentation();
+  const owner = {};
   if (presenter) {
     stops.push(listenEvent<ControlRequest>(REQUEST_EVENT, (request, meta) => {
       if (!meta.origin || meta.origin === entryDeviceId()) void handleControlRequest(request, actions);
     }), listenEvent<ControlEffect>(EFFECT_EVENT, (effect, meta) => {
       if (!meta.origin || meta.origin === entryDeviceId()) void applyControlEffect(effect);
     }));
-    // Omit creationApiVersion because this window does not run the creation bridge.
-    void invokeCommand("mark_openbitfun_control_surface_ready", {}).catch(error => {
-      console.warn(`The host did not accept this window as the presentation surface: ${errorText(error)}`);
-    });
+    if (surface.owner === null) {
+      // This window only presents requests. Creation is owned by the backend.
+      surface.update = surface.update
+        .then(() => invokeCommand("mark_openbitfun_control_surface_ready", {}))
+        .then(() => undefined, error => {
+          console.warn(`The host did not accept this window as the presentation surface: ${errorText(error)}`);
+        });
+    }
+    surface.owner = owner;
   }
-  installed = () => {
+  return () => {
     for (const stop of stops) stop();
-    if (presenter) void invokeCommand("mark_openbitfun_control_surface_unready").catch(() => undefined);
-    installed = null;
+    if (!presenter) return;
+    // A replacement mount in the same update keeps the surface ready and
+    // lets requests already in progress report their results.
+    queueMicrotask(() => {
+      if (surface.owner !== owner) return;
+      surface.owner = null;
+      surface.update = surface.update
+        .then(() => invokeCommand("mark_openbitfun_control_surface_unready"))
+        .then(() => undefined, () => undefined);
+    });
   };
-  return installed;
 }

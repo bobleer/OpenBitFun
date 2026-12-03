@@ -5,7 +5,7 @@ import "./installObpSocket";
 import "./installTestPresence";
 // The shell loads its stores before the scenes (which read `state.ts`); keep that order.
 import "../../src/agentEvents";
-import { host, mount, Text, View } from "nsh";
+import { cleanup, host, mount, signal, Text, View } from "nsh";
 import { startAttentionStore } from "../../src/attentionStore";
 import { openHostEventChannel } from "../../src/bridge";
 import { startDesktopPresence } from "../../src/desktopPresence";
@@ -16,18 +16,25 @@ openHostEventChannel();
 void loadWorkspaces();
 startAttentionStore();
 
-function PresenceHarness() {
-  startDesktopPresence(
+const presenceMounted = signal(true);
+host.on<boolean>("openbitfun.presenceMounted", mounted => presenceMounted.set(mounted));
+
+function Presence() {
+  cleanup(startDesktopPresence(
     {
       openSession: target => host.post("openbitfun.presence", { action: "openSession", target }),
       openPetSettings: () => host.post("openbitfun.presence", { action: "openPetSettings" }),
       showMain: () => host.post("openbitfun.presence", { action: "showMain" }),
     },
     { force: true },
-  );
+  ));
+  return <Text>Presence harness</Text>;
+}
+
+function PresenceHarness() {
   return (
     <View style={{ flex: 1, backgroundColor: palette().canvas }}>
-      <Text>Presence harness</Text>
+      <If when={presenceMounted()}><Presence /></If>
     </View>
   );
 }

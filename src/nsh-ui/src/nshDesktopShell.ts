@@ -37,6 +37,7 @@ export interface NshDesktopShellDeps {
 
 /** The shell shortcuts the application menu carries (ids of `SHELL_SHORTCUTS` in `App.tsx`). */
 const MENU_SHORTCUT_IDS = new Set<string>(["chat.newSession", "scene.openSettings", "panel.toggleLeft"]);
+const trayUnread = signal(0);
 
 /**
  * The app's main window: the one `mount` opens for the root (id `"main"`).
@@ -61,7 +62,6 @@ function showMainWindow(): void {
 export function createNshDesktopShell(deps: NshDesktopShellDeps = {}): WindowShell {
   const os = platform.os;
   const closeHandlers = new Set<() => void>();
-  const trayUnread = signal(0);
   let notificationPermissionAsked = false;
   let stopNotificationPress: (() => void) | null = null;
 
@@ -282,6 +282,12 @@ export function createNshDesktopShell(deps: NshDesktopShellDeps = {}): WindowShe
         hideMain: () => mainWindow()?.hide(),
         mainWindowBounds: () => mainWindow()?.state()?.bounds ?? null,
       });
+      // The secondary windows belong to the application. Its main UI can
+      // remount while they are still open, including when it is hidden.
+      const stopQuit = Application.on("quit", () => {
+        stopCompactChat();
+        stopMiniAppWindows();
+      });
       effect(() => Menu.setApplicationMenu(buildApplicationMenu(actions)));
       const windowVisible = computed(() => mainWindow()?.state()?.visible ?? false);
       effect(() => {
@@ -296,8 +302,7 @@ export function createNshDesktopShell(deps: NshDesktopShellDeps = {}): WindowShe
         });
       });
       return () => {
-        stopCompactChat();
-        stopMiniAppWindows();
+        stopQuit();
         stopPresence();
         stopNotificationPress?.();
         stopNotificationPress = null;
