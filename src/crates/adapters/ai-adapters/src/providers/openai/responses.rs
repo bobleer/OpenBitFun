@@ -244,11 +244,7 @@ fn try_build_request_body_with_context(
         });
     }
 
-    shared::log_request_body(
-        TARGET,
-        "Responses stream request body (excluding tools):",
-        &request_body,
-    );
+    shared::log_request_body(TARGET, &request_body);
 
     common::attach_tools(&mut request_body, openai_tools, TARGET);
     log_prompt_cache_diagnostics(&request_body);

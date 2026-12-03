@@ -524,21 +524,9 @@ fn try_build_request_body_with_context(
     suspend_thinking_for_unsigned_tool_loop(&mut request_body, &model_name);
     sanitize_sampling_params_for_thinking(&mut request_body);
 
-    shared::log_request_body(
-        "ai::anthropic_stream_request",
-        "Anthropic stream request body (excluding tools):",
-        &request_body,
-    );
+    shared::log_request_body("ai::anthropic_stream_request", &request_body);
 
     if let Some(tools) = anthropic_tools {
-        let tool_names = tools
-            .iter()
-            .map(|tool| {
-                shared::extract_top_level_string_field(tool, "name")
-                    .unwrap_or_else(|| "unknown".to_string())
-            })
-            .collect::<Vec<_>>();
-        shared::log_tool_names("ai::anthropic_stream_request", tool_names);
         if !tools.is_empty() {
             request_body["tools"] = serde_json::Value::Array(tools);
         }
