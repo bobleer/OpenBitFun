@@ -1,6 +1,8 @@
 // The OpenBitFunControl presentation surface: the host resolves where an Agent
 // request leads (`destination`), this UI opens that screen and reports back.
 import { expect, open, test } from "nsh/test";
+import { backendConnection, installBackendConnection } from "../src/bridge";
+import { installControlPresenter } from "../src/controlPresenter";
 import { showAllSessions, createBackend, fleetObpHost, fleetDeviceRow } from "./support";
 
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
@@ -8,6 +10,40 @@ const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
 async function request(app: Awaited<ReturnType<typeof open>>, payload: Record<string, unknown>): Promise<void> {
   await app.host.send("openbitfun.event", { event: "agentic://openbitfun-control-request", payload });
 }
+
+test("a replacement presenter keeps the backend attached until the new mount detaches", async () => {
+  const original = backendConnection();
+  const commands: string[] = [];
+  installBackendConnection({
+    ...original,
+    invoke: async command => { commands.push(command); },
+    subscribe: () => () => undefined,
+    ready: async () => ({ version: null, platform: null, dataDir: null }),
+  });
+  const noop = () => undefined;
+  const actions = { openSettingsPage: noop, openFolder: noop, newWorkspace: noop, newSession: noop };
+  const settle = () => new Promise<void>(resolve => setTimeout(resolve, 0));
+  let detach = installControlPresenter(actions);
+  try {
+    await settle();
+    const ready = "mark_openbitfun_control_surface_ready";
+    const unready = "mark_openbitfun_control_surface_unready";
+    expect(commands).toEqual([ready]);
+
+    detach();
+    detach = installControlPresenter(actions);
+    await settle();
+    expect(commands).toEqual([ready]);
+
+    detach();
+    await settle();
+    expect(commands).toEqual([ready, unready]);
+  } finally {
+    detach();
+    await settle();
+    installBackendConnection(original);
+  }
+});
 
 test("an Agent request opens the screen the host resolved and reports it", async () => {
   const backend = createBackend();

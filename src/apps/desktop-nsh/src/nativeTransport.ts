@@ -7,7 +7,7 @@
 
 import { Backend } from "openbitfun/native";
 import { installBackendConnection, installWindowShell, invokeCommand, listenEvent } from "../../../nsh-ui/src/bridge";
-import { createJsonWireConnection } from "../../../nsh-ui/src/jsonWireConnection";
+import { createJsonWireConnection, type JsonWireConnection } from "../../../nsh-ui/src/jsonWireConnection";
 import { createNshDesktopShell } from "../../../nsh-ui/src/nshDesktopShell";
 import { startNshShellRequests } from "../../../nsh-ui/src/nshShellRequests";
 import trayMark from "../assets/tray-mark.svg";
@@ -22,7 +22,31 @@ interface OptionalBackendMembers {
 
 const optional = Backend as unknown as OptionalBackendMembers;
 
-installBackendConnection(createJsonWireConnection(Backend, { kind: "native" }));
+interface NativeInstallation {
+  connection: JsonWireConnection;
+  createConnection: typeof createJsonWireConnection;
+  installConnection: typeof installBackendConnection;
+  stopShellRequests: () => void;
+}
+
+// The installation lives in the JS realm across module replacements.
+// Reuse the stream until its implementation changes, then resume its cursor.
+const installationKey = Symbol.for("openbitfun.nativeTransport");
+const nativeRealm = globalThis as typeof globalThis & { [installationKey]?: NativeInstallation };
+const previous = nativeRealm[installationKey];
+previous?.stopShellRequests();
+
+let connection: JsonWireConnection;
+if (previous?.createConnection === createJsonWireConnection && previous.installConnection === installBackendConnection) {
+  connection = previous.connection;
+} else {
+  previous?.connection.close();
+  connection = createJsonWireConnection(Backend, {
+    kind: "native",
+    afterSeq: previous ? previous.connection.lastSeq() ?? 0 : undefined,
+  });
+}
+installBackendConnection(connection);
 
 const shell = createNshDesktopShell({
   trayIcon: trayMark,
@@ -56,4 +80,9 @@ const shell = createNshDesktopShell({
 installWindowShell(shell);
 // The backend asks this shell for window, tray, notification, clipboard,
 // login-item and lifecycle operations its commands need.
-startNshShellRequests({ shell, invokeCommand, listenEvent });
+nativeRealm[installationKey] = {
+  connection,
+  createConnection: createJsonWireConnection,
+  installConnection: installBackendConnection,
+  stopShellRequests: startNshShellRequests({ shell, invokeCommand, listenEvent }),
+};

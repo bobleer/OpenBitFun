@@ -317,6 +317,8 @@ function initialWindowOrigin(
   return undefined;
 }
 
+const stopCompactChatController = signal<(() => void) | null>(null);
+
 /**
  * Installs the native desktop floating compact chat window controller.
  * Called once from `nshDesktopShell.ts` alongside `startDesktopPresence` and `startMiniAppWindows`.
@@ -326,6 +328,8 @@ export function startCompactChatWindow(
   options: { force?: boolean } = {},
 ): () => void {
   if (!isAvailable && !options.force) return () => undefined;
+  const stop = stopCompactChatController();
+  if (stop) return stop;
   let activeHandle: CompactChatWindowHandle | null = null;
   let closingProgrammatically = false;
 
@@ -412,8 +416,13 @@ export function startCompactChatWindow(
     setPinned: pinned => activeHandle?.setLevel(pinned ? "floating" : "normal"),
   });
 
-  return () => {
+  const stopController = () => {
     closeWindow(false);
     installCompactChatHost(null);
+    compactChatOpen.set(false);
+    compactChatMode.set(null);
+    stopCompactChatController.set(null);
   };
+  stopCompactChatController.set(stopController);
+  return stopController;
 }

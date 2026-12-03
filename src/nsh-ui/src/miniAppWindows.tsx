@@ -168,10 +168,9 @@ interface OpenMiniAppWindow {
   closeRequested: () => void;
 }
 
-let hostDeps: MiniAppWindowsHostDeps | null = null;
-let windowsRunning = false;
-let stopController: (() => void) | null = null;
-const openWindows = new Map<string, OpenMiniAppWindow>();
+const hostDeps = signal<MiniAppWindowsHostDeps | null>(null);
+const windowRegistry = signal(new Map<string, OpenMiniAppWindow>());
+const openWindows = windowRegistry();
 
 function windowKey(appId: string, workspacePath: string | null): string {
   return `${appId}::${workspacePath ?? ""}`;
@@ -852,7 +851,8 @@ function MiniAppWindowView(props: {
 // ── Controller & Shell Operations ───────────────────────────────────────────
 
 function openOrFocusMiniAppWindow(request: OpenWindowRequest): { windowId: string; reused: boolean } {
-  if (!windowsRunning || !hostDeps) {
+  const deps = hostDeps();
+  if (!deps) {
     throw new Error("unsupported_in_native_host: standalone MiniApp windows are not installed in this shell");
   }
   const key = windowKey(request.appId, request.workspacePath);
@@ -864,7 +864,6 @@ function openOrFocusMiniAppWindow(request: OpenWindowRequest): { windowId: strin
   const windowId = windowIdFor(request.appId, request.launchId);
   let handle: MiniAppWindowHandle | null = null;
   let closeRequested: () => void = () => handle?.close();
-  const deps = hostDeps;
 
   handle = windowDriver.open(
     () => (
@@ -942,18 +941,15 @@ export const MINIAPP_WINDOW_SHELL_OPERATIONS: Record<string, (args: Record<strin
 
 /** Installs the standalone MiniApp windows controller on the native desktop shell. */
 export function startMiniAppWindows(deps: MiniAppWindowsHostDeps, options: { force?: boolean } = {}): () => void {
-  if (stopController) return stopController;
   if (!isAvailable && !options.force) return () => undefined;
-  windowsRunning = true;
-  hostDeps = deps;
-  stopController = () => {
-    for (const entry of [...openWindows.values()]) entry.closeRequested();
-    openWindows.clear();
-    windowsRunning = false;
-    hostDeps = null;
-    stopController = null;
-  };
-  return stopController;
+  hostDeps.set(deps);
+  return stopMiniAppWindows;
+}
+
+function stopMiniAppWindows(): void {
+  hostDeps.set(null);
+  for (const entry of [...openWindows.values()]) entry.closeRequested();
+  openWindows.clear();
 }
 
 /** Open MiniApp window ids (tests). */
@@ -963,6 +959,5 @@ export function openMiniAppWindowIds(): string[] {
 
 /** Resets state between headless tests. */
 export function resetMiniAppWindowsForTests(): void {
-  stopController?.();
-  openWindows.clear();
+  stopMiniAppWindows();
 }

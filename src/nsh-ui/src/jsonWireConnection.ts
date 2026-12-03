@@ -32,6 +32,8 @@ export interface JsonWireBackend {
 
 export interface JsonWireConnectionOptions {
   kind: TransportKind;
+  /** Last plain event delivered by an earlier connection to the same backend. */
+  afterSeq?: number;
   /** Longest pause between two failed polls, in ms (5000). */
   maxBackoffMs?: number;
   /**
@@ -88,7 +90,7 @@ export function createJsonWireConnection(
   const fleetAnswer = signal<FleetHelloAnswer | null>(null);
   const subscribers = new Set<(events: readonly BackendEvent[]) => void>();
   const maxBackoffMs = options.maxBackoffMs ?? 5000;
-  let lastSeq: number | null = null;
+  let lastSeq: number | null = options.afterSeq ?? null;
   /** Per-origin cursor for fleet frames, whose `seq` is the origin's own. */
   const originCursor: FleetCursor = options.fleetCursor ?? {};
   let polling = false;

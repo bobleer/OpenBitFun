@@ -36,7 +36,6 @@ export const unreadNotificationCount = computed(
   () => notifications().filter(item => !item.read).length,
 );
 
-let started = false;
 let seq = 0;
 const deliveredTurns = new Map<string, string>();
 const seenPermissionIds = new Set<string>();
@@ -149,12 +148,10 @@ async function recordPermissionRequests(sessionIds: string[]): Promise<void> {
   if (!focused) void sendSystemNotification("app.notifications.permission_request_notify", title, body);
 }
 
-/** Starts the listeners once; the tray count follows the unread rows. */
-export function startNotifications(): void {
-  if (started) return;
-  started = true;
-  listenEvent<TurnEndPayload>("agentic://dialog-turn-completed", payload => onTurnEnded(payload, payload?.success === false));
-  listenEvent<TurnEndPayload>("agentic://dialog-turn-failed", payload => onTurnEnded(payload, true));
+/** Follows notifications for the current shell mount. */
+export function startNotifications(): () => void {
+  const stopCompleted = listenEvent<TurnEndPayload>("agentic://dialog-turn-completed", payload => onTurnEnded(payload, payload?.success === false));
+  const stopFailed = listenEvent<TurnEndPayload>("agentic://dialog-turn-failed", payload => onTurnEnded(payload, true));
 
   effect(() => {
     const fresh = pendingPermissions().filter(item => !seenPermissionIds.has(item.requestId));
@@ -171,15 +168,15 @@ export function startNotifications(): void {
     if (secondaryId && activeScene() === "sessions") markSessionNotificationsRead(secondaryId);
   });
 
-  let lastTrayCount = -1;
   effect(() => {
-    const count = unreadCompletionCount();
-    if (!nativeWindow() || count === lastTrayCount) return;
-    lastTrayCount = count;
+    if (!nativeWindow()) return;
     // The tray is this machine's even while a peer is driven (controller local).
-    void setTrayUnreadCount(count).catch(error => {
-      lastTrayCount = -1;
+    void setTrayUnreadCount(unreadCompletionCount()).catch(error => {
       console.warn("Failed to update tray unread count", error);
     });
   });
+  return () => {
+    stopCompleted();
+    stopFailed();
+  };
 }

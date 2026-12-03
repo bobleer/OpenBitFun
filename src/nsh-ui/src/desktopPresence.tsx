@@ -419,10 +419,6 @@ export interface DesktopPresenceActions {
 
 let presenceRunning = false;
 let stopPresence: (() => void) | null = null;
-/** Gates the reconciling effects, which live as long as their owner (the shell's App). */
-const presenceActive = signal(false);
-let presenceActions: DesktopPresenceActions | null = null;
-let effectsInstalled = false;
 
 const CONTROL_APPLIED_EVENT = "agentic://openbitfun-control-applied";
 
@@ -431,30 +427,23 @@ export function startDesktopPresence(actions: DesktopPresenceActions, options: {
   if (stopPresence) return stopPresence;
   if (!isAvailable && !options.force) return () => undefined;
   presenceRunning = true;
-  presenceActions = actions;
+  const active = signal(true);
   const stopCards = startDesktopCardsStore();
   const device = () => localCardsDevice();
   void loadCompanionSettings();
-  presenceActive.set(true);
 
-  if (!effectsInstalled) {
-    effectsInstalled = true;
-    // This device's cards, read again when its key is known (a fleet entry
-    // names itself in its handshake, after the shell started).
-    effect(() => {
-      if (!presenceActive()) return;
-      const deviceId = device();
-      untracked(() => void loadDeviceCards(deviceId));
-    });
-    effect(() => {
-      if (!presenceActive()) return;
-      reconcileCards(device(), () => presenceActions?.showMain());
-    });
-    effect(() => {
-      if (!presenceActive() || !presenceActions) return;
-      reconcilePet(presenceActions);
-    });
-  }
+  // The fleet entry may learn its device key after the shell starts.
+  effect(() => {
+    if (!active()) return;
+    const deviceId = device();
+    untracked(() => void loadDeviceCards(deviceId));
+  });
+  effect(() => {
+    if (active()) reconcileCards(device(), () => actions.showMain());
+  });
+  effect(() => {
+    if (active()) reconcilePet(actions);
+  });
   const stopFocus = onCardChanged((deviceId, payload) => {
     if (deviceId !== device() || !payload?.attention || !payload.cardId) return;
     cardWindows.get(payload.cardId)?.window.focus();
@@ -469,11 +458,10 @@ export function startDesktopPresence(actions: DesktopPresenceActions, options: {
     stopFocus();
     stopApplied();
     stopCards();
-    presenceActive.set(false);
+    active.set(false);
     for (const cardId of [...cardWindows.keys()]) closeCardWindow(cardId);
     closePetWindow();
     presenceRunning = false;
-    presenceActions = null;
     stopPresence = null;
   };
   return stopPresence;

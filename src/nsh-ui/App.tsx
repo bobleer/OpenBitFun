@@ -22,6 +22,7 @@ import {
 import { Dialog } from "nsh/base";
 import {
   backendConnection,
+  bindWindowShell,
   closeWindow,
   connectionError,
   connectionState,
@@ -3158,8 +3159,12 @@ function StudioApp() {
     untracked(() => syncGlobalNativeTheme(family));
   });
   // Fast local-only reads first (zero network RTT): theme, font, content width, layout, window chrome.
-  void initWindowChrome().then(() => {
-    if (nativeWindow()) void readPendingUpdate();
+  bindWindowShell(() => {
+    let current = true;
+    cleanup(() => { current = false; });
+    void initWindowChrome().then(() => {
+      if (current && nativeWindow()) void readPendingUpdate();
+    });
   });
   const localAppearanceReady = loadAppearance();
   void loadLocalFontPreference();
@@ -3188,7 +3193,7 @@ function StudioApp() {
   // `fleet_navigator` or the active session's `get_session_transcript_view`.
   void startPermissionPrompts();
   void startQuestionPrompts();
-  startNotifications();
+  cleanup(startNotifications());
   startAttentionStore();
   startSuperagentStore();
   cleanup(runAfterInitialHydration(() => {
@@ -3226,16 +3231,17 @@ function StudioApp() {
   // Android's back button and the browser's back move through scenes.
   installSystemBack();
 
-  const unsubCloseRequest = onMainWindowCloseRequest(() => {
-    void flushShellLayout();
-    void handleMainWindowCloseRequest();
+  bindWindowShell(() => {
+    cleanup(onMainWindowCloseRequest(() => {
+      void flushShellLayout();
+      void handleMainWindowCloseRequest();
+    }));
   });
-  cleanup(() => unsubCloseRequest());
 
   // The application menu and the tray are the shell's: the Tauri window builds
   // them natively and asks the page through events, a native NSH window builds
   // them from `nsh/desktop`. Both run the same actions.
-  const stopShellIntegration = startShellIntegration({
+  const shellActions: Parameters<typeof startShellIntegration>[0] = {
     newSession: () => runShellShortcut("chat.newSession"),
     openFolder: () => void pickAndOpenWorkspaceFolder(),
     newWorkspace: () => void openNewWorkspaceModal({ step: "project" }),
@@ -3262,8 +3268,8 @@ function StudioApp() {
       navigateScene("settings");
       openSettingsPageLazy("pet", undefined, true);
     },
-  });
-  cleanup(() => stopShellIntegration());
+  };
+  bindWindowShell(() => cleanup(startShellIntegration(shellActions)));
 
   // Agent requests to open a product surface ("open the MCP settings") land here.
   const stopControlPresenter = installControlPresenter(shellControlActions);
