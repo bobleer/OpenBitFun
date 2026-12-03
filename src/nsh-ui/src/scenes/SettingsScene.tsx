@@ -15,7 +15,7 @@ import {
   type ScrollRef,
   type ViewRef,
 } from "nsh";
-import { Editor, Input, TextView } from "nsh/base";
+import { Input, TextView } from "nsh/base";
 // wave22-p3: Settings › Pet (desktop pet and desktop cards)
 import { Picker } from "nsh";
 import { Buffer } from "buffer";
@@ -63,7 +63,7 @@ import { ExternalAppPets, type ExternalPetCatalogSummary } from "./ExternalAppPe
 import { ExternalRuntimeReviewSections } from "./ExternalRuntimeReview";
 import { ExternalRuntimeInventory } from "./ExternalRuntimeInventory";
 import { McpServerList } from "./McpServerList";
-import { createEditorStyles } from "../ui/markdown";
+import { JsonConfigDialog } from "./JsonConfigDialog";
 import { McpJsonEditor } from "./McpJsonEditor";
 import { McpServerEditor } from "./McpServerEditor";
 import { McpImportDialog } from "./McpImportDialog";
@@ -557,7 +557,6 @@ import { keymap } from "nsh";
 import { bindPickerNavigation } from "../ui/pickerNavigation";
 import { resolveTooltip, EmptyStateCard, TextField } from "../ui/primitives";
 import {
-  bindShortcutById,
   effectiveKeystroke,
   keystrokeReservedReason,
   keybindingOverrides,
@@ -3686,6 +3685,29 @@ async function commitMcpImport(): Promise<boolean> {
   return imported;
 }
 
+function McpPageActions() {
+  const menuOpen = signal(false);
+  const anchor = signal<ViewRef | null>(null);
+  return <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
+    <If when={mcpDocument()}>
+      <Button label={tr("settings.mcp.addServer")} variant="primary" size="md" leadingIcon="plus"
+        accessibilityLabel="mcp-add" disabled={Boolean(mcpBusy())} onPress={() => openMcpDraft()} />
+    </If>
+    <IconButton icon="more" size="md" tooltip={tr("settings.mcp.pageActions")} buttonRef={anchor.set}
+      testID="mcp-page-actions" accessibilityLabel={tr("settings.mcp.pageActions")} active={menuOpen()} expanded={menuOpen()}
+      onPress={() => menuOpen.set(!menuOpen())} />
+    <DropdownMenu open={menuOpen()} anchor={anchor()} align="end" onClose={() => menuOpen.set(false)} items={[
+      ...(mcpDocument() ? [{ id: "import", label: tr("settings.mcp.importTitle"), icon: "file-code" as const,
+        testID: "mcp-import", disabled: Boolean(mcpBusy()), onSelect: openMcpImport }] : []),
+      { id: "refresh", label: tr("settings.mcp.reload"), icon: "refresh", testID: "mcp-reload",
+        disabled: mcpLoading() || Boolean(mcpBusy()), onSelect: () => {
+          void refreshMcpServers();
+          void loadMcpDocument();
+        } },
+    ]} />
+  </View>;
+}
+
 function McpSection() {
   useDeviceScopedLoad("mcp", ensureMcp, () => {
     closeMcpResources();
@@ -3696,56 +3718,8 @@ function McpSection() {
   const mcpIsInitialLoading = (): boolean =>
     mcpAvailable() === null || (mcpLoading() && mcpServerRows().length === 0 && !mcpDocumentLoaded());
   return (
-    <SettingsSection
-      flush={true}
-      title={tr("settings.mcp.title")}
-      subtitle={tr("settings.mcp.subtitle")}
-      extra={
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }}>
-          <If when={!mcpJsonOpen() && mcpDocumentUsable()}>
-            <Button
-              label={tr("settings.mcp.addServer")}
-              variant="primary"
-              size="sm"
-              leadingIcon="plus"
-              accessibilityLabel="mcp-add"
-              onPress={() => openMcpDraft()}
-            />
-          </If>
-          <If when={!mcpJsonOpen() && mcpDocumentUsable()}>
-            <Button
-              label={tr("common.import")}
-              variant="secondary"
-              size="sm"
-              accessibilityLabel="mcp-import"
-              onPress={openMcpImport}
-            />
-          </If>
-          <Button
-            label={tr(mcpJsonOpen() ? "settings.mcp.jsonBackToList" : "settings.mcp.json")}
-            variant="secondary"
-            size="sm"
-            leadingIcon={mcpJsonOpen() ? "arrow-left" : undefined}
-            accessibilityLabel="mcp-json-toggle"
-            disabled={mcpBusy() === "mcp-json"}
-            onPress={() => (mcpJsonOpen() ? requestSettingsTransition({ kind: "mcp-list" }) : openMcpJson())}
-          />
-          <If when={!mcpJsonOpen()}>
-            <IconButton
-              icon="refresh"
-              size="sm"
-              tooltip={tr("settings.mcp.reload")}
-              accessibilityLabel="mcp-reload"
-              onPress={() => {
-                void refreshMcpServers();
-                void loadMcpDocument();
-              }}
-            />
-          </If>
-        </View>
-      }
-    >
-      <If when={mcpJsonOpen()} else={<View>
+    <View>
+      <View style={{ gap: space.md }}>
         <If when={mcpNotice()}>
           {notice => (
             <FloatingNotice tone="info" message={localizeHostError(notice())} />
@@ -3779,6 +3753,15 @@ function McpSection() {
           </View>
         </If>
 
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
+          <If when={mcpAvailable() === true && !mcpIsInitialLoading() && (!mcpListError() || mcpServerRows().length > 0)}>
+            <Text style={textStyle("caption", { tabular: true })}>
+              {tr("settings.mcp.serverCount", { count: formatCount(mcpServerRows().length) })}
+            </Text>
+          </If>
+          <Button label={tr("settings.mcp.json")} variant="ghost" size="sm" leadingIcon="file-code"
+            accessibilityLabel="mcp-json-toggle" style={{ marginLeft: "auto" }} onPress={openMcpJson} />
+        </View>
         <McpServerList />
         <If when={mcpServerRows().length === 0 && mcpAvailable() === true && !mcpLoading() && !mcpListError()}>
           <SettingsEmptyState icon="plug" message={tr("settings.mcp.noServers")} />
@@ -3792,10 +3775,9 @@ function McpSection() {
             </View>
           )}
         </If>
-      </View>}>
-        <McpJsonEditor onClose={() => requestSettingsTransition({ kind: "mcp-list" })}
-          onReload={() => requestSettingsTransition({ kind: "mcp-reload" })} onSave={() => void commitMcpJson()} />
-      </If>
+      </View>
+      <McpJsonEditor onClose={() => requestSettingsTransition({ kind: "mcp-list" })}
+        onReload={() => requestSettingsTransition({ kind: "mcp-reload" })} onSave={() => void commitMcpJson()} />
 
       {/* MCP OAuth Modal */}
       <ModalDialog
@@ -4071,19 +4053,8 @@ function McpSection() {
       <McpServerEditor onClose={() => requestSettingsTransition({ kind: "mcp-form-close" })}
         onReload={() => requestSettingsTransition({ kind: "mcp-form-reload", id: mcpDraft()?.originalId })}
         onSave={() => void commitMcpDraft()} />
-    </SettingsSection>
+    </View>
   );
-}
-
-function AcpEditor() {
-  bindShortcutById("file.save", () => {
-    void saveAcpJson();
-    return true;
-  });
-  return <Editor language="JSON" highlighting lineNumbers tabSize={2}
-    value={acpJsonText()} onChange={event => editAcpJson(event.value)}
-    readOnly={acpJsonSaving()} styles={createEditorStyles()}
-    accessibilityLabel="acp-json" style={{ height: 300, minWidth: 0 }} />;
 }
 
 function AcpSection() {
@@ -4247,50 +4218,19 @@ function AcpSection() {
           </If>
         </View>
 
-        <ModalDialog
-          open={acpJsonOpen()}
-          title={tr("settings.acp.jsonTitle")}
-          subtitle={tr("settings.acp.jsonSubtitle")}
-          size="lg"
-          accessibilityLabel="acp-json-modal"
-          keepOpenOnBackdrop={acpJsonDirty() || acpJsonSaving()}
-          onClose={() => { if (!acpJsonSaving()) requestSettingsTransition({ kind: "acp-close" }); }}
-          footer={
-            <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm, flex: 1 }}>
-              <Text style={[textStyle("caption"), { flex: 1, minWidth: 0 }]}>
-                {acpJsonDirty()
-                  ? tr("settings.acp.unsavedChanges")
-                  : acpJsonReady()
-                    ? tr("settings.acp.loaded")
-                    : acpJsonNotice() ? "" : tr("common.loading")}
-              </Text>
-              <Button
-                label={tr("common.discard")}
-                variant="secondary"
-                size="md"
-                accessibilityLabel="acp-json-discard"
-                disabled={acpJsonSaving()}
-                onPress={() => closeAcpJson()}
-              />
-              <Button
-                label={tr("settings.mcp.saveJson")}
-                variant="primary"
-                size="md"
-                accessibilityLabel="acp-json-save"
-                disabled={!canSaveAcpJson()}
-                loading={acpJsonSaving()}
-                onPress={() => void saveAcpJson()}
-              />
-            </View>
-          }
-        >
-          <View style={{ gap: 10 }}>
-            <If when={acpJsonNotice()}>
-              {notice => <FloatingNotice tone="danger" message={localizeHostError(notice())} />}
-            </If>
-            <If when={acpJsonReady()}><AcpEditor /></If>
-          </View>
-        </ModalDialog>
+        <JsonConfigDialog open={acpJsonOpen()} ready={acpJsonReady()} dirty={acpJsonDirty()} saving={acpJsonSaving()}
+          title={tr("settings.acp.jsonTitle")} subtitle={tr("settings.acp.jsonSubtitle")}
+          dialogLabel="acp-json-modal" inputLabel="acp-json"
+          status={acpJsonDirty() ? tr("settings.acp.unsavedChanges")
+            : acpJsonReady() ? tr("settings.acp.loaded") : acpJsonNotice() ? "" : tr("common.loading")}
+          value={acpJsonText()} readOnly={acpJsonSaving()} canSave={canSaveAcpJson()}
+          cancelLabel={tr("common.discard")} cancelAccessibilityLabel="acp-json-discard" saveAccessibilityLabel="acp-json-save"
+          onChange={editAcpJson} onClose={() => requestSettingsTransition({ kind: "acp-close" })}
+          onCancel={closeAcpJson} onSave={() => void saveAcpJson()}>
+          <If when={acpJsonNotice()}>
+            {notice => <FloatingNotice tone="danger" message={localizeHostError(notice())} />}
+          </If>
+        </JsonConfigDialog>
       </SettingsSection>
     </If>
   );
@@ -9435,11 +9375,14 @@ function SettingsPageViewport(props: { pageId: SettingsPageId; deviceId: string 
         userSelect: "text", width: "100%", maxWidth: SETTINGS_CONTENT_MAX + settingsGutter() * 2, minWidth: 0,
         paddingHorizontal: settingsGutter(),
         paddingTop: captionInset() > 0 ? space.sm : settingsCompact() ? space.lg : space.xl,
-        paddingBottom: space.x5l, gap: settingsCompact() ? space.x3l : space.x3l + space.xs,
+        paddingBottom: space.x5l, gap: pageId === "mcp" ? space.xl : settingsCompact() ? space.x3l : space.x3l + space.xs,
       }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-          <View selectable style={{ flex: 1, minWidth: 0, gap: space.xs }}>
+        <View style={{ flexDirection: "row", flexWrap: pageId === "mcp" ? "wrap" : undefined, alignItems: "center", gap: space.sm }}>
+          <View selectable style={{ flex: 1, flexBasis: pageId === "mcp" ? space.x5l * 3 : undefined, minWidth: 0, gap: space.xs }}>
             <Text role="header" testID="settings-page-title" style={textStyle("pageTitle")}>{tr(page().labelKey)}</Text>
+            <If when={pageId === "mcp"}>
+              <Text style={textStyle("caption")}>{tr("settings.mcp.subtitle")}</Text>
+            </If>
             <If when={settingsScopeOf(pageId) === "preferences" && accountSyncCaptionShown()}>
               <Text accessibilityLabel="settings-synced" style={textStyle("caption", { color: palette().textMuted })}>
                 {tr("settings.synced")}
@@ -9460,6 +9403,9 @@ function SettingsPageViewport(props: { pageId: SettingsPageId; deviceId: string 
             <Button label={tr("common.all")} variant="secondary" size="md" leadingIcon="list"
               accessibilityLabel="settings-compact-pages" style={{ minHeight: layout.touchTarget, flexShrink: 0 }}
               onPress={() => requestSettingsTransition({ kind: "compact-list" })} />
+          </If>
+          <If when={pageId === "mcp" && settingsLoaded()}>
+            <McpPageActions />
           </If>
         </View>
         <If when={settingsNotice()}>

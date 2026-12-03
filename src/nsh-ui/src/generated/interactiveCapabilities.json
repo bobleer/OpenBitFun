@@ -1,5 +1,5 @@
 {
-  "digest": "51c94479392b5b1f7c274e0a6d391447558421a77dabb52e606b423027b59b17",
+  "digest": "5802f4169b1911524388daeabe38c806f22495683344a804de33d32b47ab525e",
   "capabilities": [
     {
       "id": "feature.home-search",
@@ -4905,23 +4905,23 @@
         "Agent Client Protocol",
         "OpenCode",
         "dsh",
-        "OMP",
-        "Oh My Pi",
+        "Pi",
+        "pi-acp",
         "Claude Code",
         "Codex",
         "预下载 ACP",
         "external agent",
         "Predownload ACP",
         "清晰划分“本机”、“SSH”与“高级 JSON”三个页签，兼顾图形向导与底层配置掌控",
-        "内置两类主流预设：原生实现 ACP 的 CLI（opencode、dsh、omp）与基于 npx 官方桥接适配器的 Claude Code、Codex",
+        "包含 OpenCode、DeepSeek Harness 和 Antigravity CLI 预设，以及通过 npx 适配器接入的 Pi、Claude Code 和 Codex",
         "一键探测命令路径、版本、缓存与登录就绪度，支持点击“预下载 ACP”提前缓存适配器，并按智能体设定工具调用“询问”或“自动通过”",
         "在 SSH 远程工作区自动扫描远端主机已安装的 ACP 智能体，不支持项明确说明原因",
         "Organized into Local, SSH, and Advanced JSON tabs for guided setup, remote workspace awareness, and raw config editing",
-        "Covers both native ACP CLIs (`opencode`, `dsh`, `omp`) and official `npx`-bridged ACP adapters (`Claude Code`, `Codex`)",
+        "Includes OpenCode, DeepSeek Harness, and Antigravity CLI presets plus `npx` adapters for Pi, Claude Code, and Codex",
         "One-click readiness probing plus Predownload ACP to warm adapter caches and per-agent Ask vs Auto-approve tool posture",
         "Scans SSH remote workspace hosts for installed ACP agents and explains explicitly whenever an entry is unavailable remotely",
-        "在“本机”页签启用原生 ACP CLI（opencode、dsh、omp）或 npx 桥接预设（Claude Code、Codex）",
-        "Enable native ACP CLIs (opencode, dsh, omp) or npx-bridged presets (Claude Code, Codex) on the Local tab",
+        "启用 OpenCode、DeepSeek Harness、Antigravity CLI、Pi、Claude Code 或 Codex 预设",
+        "Enable an OpenCode, DeepSeek Harness, Antigravity CLI, Pi, Claude Code, or Codex preset",
         "一键探测 CLI 可执行路径、版本号、适配器状态与连接就绪度",
         "Probe CLI binary paths, versions, adapter cache status, and connection readiness",
         "一键安装受支持的外部智能体 CLI 或点击“预下载 ACP”缓存适配器",
@@ -4948,8 +4948,8 @@
       "items": [
         {
           "id": "presets",
-          "titleZh": "在“本机”页签启用原生 ACP CLI（opencode、dsh、omp）或 npx 桥接预设（Claude Code、Codex）",
-          "titleEn": "Enable native ACP CLIs (opencode, dsh, omp) or npx-bridged presets (Claude Code, Codex) on the Local tab",
+          "titleZh": "启用 OpenCode、DeepSeek Harness、Antigravity CLI、Pi、Claude Code 或 Codex 预设",
+          "titleEn": "Enable an OpenCode, DeepSeek Harness, Antigravity CLI, Pi, Claude Code, or Codex preset",
           "destination": {
             "kind": "settings",
             "pageId": "tools.external-agents",

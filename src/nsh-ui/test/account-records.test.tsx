@@ -49,6 +49,7 @@ test("an MCP server from the account asks for its secret on this device", async 
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
   await app.press("Settings");
   await app.press("nav-settings-page-mcp");
+  await app.press("id:mcp-details-fs-server");
   await app.waitFor("label:mcp-needs-secret-fs-server");
   expect(app.texts()).toContain("Needs GITHUB_TOKEN on this device");
   expect(app.shows("label:mcp-needs-secret-remote-docs")).toBe(false);
@@ -63,6 +64,7 @@ test("a host without account records draws nothing extra", async () => {
   expect(app.shows("label:routines-elsewhere")).toBe(false);
   await app.press("Settings");
   await app.press("nav-settings-page-mcp");
-  await app.waitFor("text:MCP servers");
+  await app.press("id:mcp-details-fs-server");
+  await app.waitFor("label:mcp-detail-dialog");
   expect(app.shows("label:mcp-needs-secret-fs-server")).toBe(false);
 });

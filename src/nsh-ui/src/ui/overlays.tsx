@@ -679,6 +679,8 @@ export interface DropdownMenuItem {
   /** Optional accessibilityLabel for the in-place cancel button. */
   cancelAccessibilityLabel?: string;
   accessibilityLabel?: string;
+  testID?: string;
+  confirmTestID?: string;
   onSelect?: () => void;
 }
 
@@ -859,6 +861,7 @@ function MenuSurface(props: {
                           if (id === activeId()) activeDescendant.set(node);
                         }}
                         role="menuitem"
+                        testID={item().testID}
                         focusable={false}
                         disabled={item().disabled}
                         tooltip={item().tooltip && !compactLayout() ? <TooltipBubble text={item().tooltip!} /> : undefined}
@@ -1001,6 +1004,7 @@ function MenuSurface(props: {
                       <View style={{ width: 1, height: 14, backgroundColor: palette().borderSubtle }} />
                       <View
                         role="button"
+                        testID={item().confirmTestID}
                         accessibilityLabel={item().confirmAccessibilityLabel ?? `${item().id}-confirm`}
                         onPress={() => {
                           props.onClose();

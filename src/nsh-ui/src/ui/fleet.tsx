@@ -147,6 +147,8 @@ export function stateWord(state: MarkState, device?: string): string {
 
 export interface StateMarkProps {
   state: MarkState;
+  variant?: "dot";
+  label?: string;
   /** A `done` the user has seen loses its color. */
   seen?: boolean;
   /** Draws the word to the right of the glyph. */
@@ -164,13 +166,14 @@ export interface StateMarkProps {
  */
 export function StateMark(props: StateMarkProps) {
   const visual = () => STATE_VISUALS[markState(props.state)];
+  const glyph = () => props.variant === "dot" ? "dot" : visual().glyph;
   const box = () => props.size ?? 16;
   const dotSize = () => (box() === 12 ? 6 : 8);
   const color = () => stateColor(props.state, props.seen);
   return (
     <View
       testID={props.testID}
-      accessibilityLabel={stateWord(props.state, props.device)}
+      accessibilityLabel={props.label ?? stateWord(props.state, props.device)}
       style={{ flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 0 }}
     >
       <View
@@ -182,23 +185,23 @@ export function StateMark(props: StateMarkProps) {
           justifyContent: "center",
         }}
       >
-        <If when={visual().glyph === "dot"}>
+        <If when={glyph() === "dot"}>
           <StatusDot kind={DOT_KIND[visual().color]} size={dotSize()} pulse={props.state === "working"} />
         </If>
-        <If when={visual().glyph === "half"}>
+        <If when={glyph() === "half"}>
           <StatusDot kind={DOT_KIND[visual().color]} size={dotSize()} variant="half" />
         </If>
-        <If when={visual().glyph === "ring"}>
+        <If when={glyph() === "ring"}>
           <StatusDot kind={DOT_KIND[visual().color]} size={dotSize()} variant="ring" />
         </If>
-        <If when={visual().glyph === "check" || visual().glyph === "close" || visual().glyph === "clock"}>
+        <If when={glyph() === "check" || glyph() === "close" || glyph() === "clock"}>
           <Icon
-            name={visual().glyph === "check" ? "check" : visual().glyph === "close" ? "close" : "clock"}
+            name={glyph() === "check" ? "check" : glyph() === "close" ? "close" : "clock"}
             size={box() === 12 ? 10 : 12}
             color={color()}
           />
         </If>
-        <If when={visual().glyph === "matrix"}>
+        <If when={glyph() === "matrix"}>
           <BrandSpinner variant="matrix" size={box() === 12 ? 10 : 12} color={color()} />
         </If>
       </View>

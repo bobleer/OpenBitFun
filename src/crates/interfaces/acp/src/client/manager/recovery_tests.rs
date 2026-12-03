@@ -1923,13 +1923,14 @@ async fn releasing_while_the_admitted_turn_loads_never_sends_its_prompt() -> Ope
 }
 
 #[tokio::test]
-async fn adding_presets_preserves_custom_entries_and_registers_gemini() -> OpenBitFunResult<()> {
+async fn adding_presets_preserves_custom_entries_and_registers_antigravity() -> OpenBitFunResult<()>
+{
     let fixture = TestSession::new().await?;
     let service = fixture.service;
     service
         .save_json_config(r#"{"claude-code":{"command":"pinned","enabled":false,"future":42}}"#)
         .await?;
-    for id in ["claude-code", "gemini", "gemini"] {
+    for id in ["claude-code", "antigravity", "antigravity"] {
         service.add_client_preset(id).await?;
     }
     let doc: serde_json::Value = serde_json::from_str(&service.load_json_config().await?)?;
@@ -1937,7 +1938,8 @@ async fn adding_presets_preserves_custom_entries_and_registers_gemini() -> OpenB
         doc["acpClients"]["claude-code"],
         json!({"command":"pinned","enabled":false,"future":42})
     );
-    assert_eq!(doc["acpClients"]["gemini"]["args"], json!(["--acp"]));
+    assert_eq!(doc["acpClients"]["antigravity"]["command"], json!("agy"));
+    assert_eq!(doc["acpClients"]["antigravity"]["args"], json!(["acp"]));
     assert!(service.add_client_preset("unknown").await.is_err());
     Ok(())
 }
