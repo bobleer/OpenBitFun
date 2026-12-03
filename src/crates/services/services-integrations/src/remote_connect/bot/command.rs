@@ -62,21 +62,10 @@ fn strip_numeric_reply_suffix(s: &str) -> &str {
 pub fn parse_command(text: &str) -> BotCommand {
     let normalized = normalize_im_command_text(text);
     let trimmed = normalized.trim();
-    if let Some(rest) = trimmed.strip_prefix("/cancel_task") {
-        let arg = rest.trim();
-        return if arg.is_empty() {
-            BotCommand::CancelTask(None)
-        } else {
-            BotCommand::CancelTask(Some(arg.to_string()))
-        };
-    }
-    if let Some(rest) = trimmed.strip_prefix("/cancel") {
-        let arg = rest.trim();
-        return if arg.is_empty() {
-            BotCommand::CancelTask(None)
-        } else {
-            BotCommand::CancelTask(Some(arg.to_string()))
-        };
+    let mut parts = trimmed.splitn(2, char::is_whitespace);
+    if matches!(parts.next(), Some("/stop" | "/cancel" | "/cancel_task")) {
+        let turn_id = parts.next().map(|id| id.trim_start().to_owned());
+        return BotCommand::CancelTask(turn_id);
     }
     let lower = trimmed.to_ascii_lowercase();
     match lower.as_str() {
@@ -166,7 +155,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_mode_verbose_and_cancel_commands() {
+    fn parses_mode_and_verbose_commands() {
         assert!(matches!(
             parse_command("/pro"),
             BotCommand::SwitchMode(BotDisplayMode::Pro)
@@ -183,14 +172,21 @@ mod tests {
             parse_command("/concise"),
             BotCommand::SetVerbose(false)
         ));
-        assert!(matches!(
-            parse_command("/cancel"),
-            BotCommand::CancelTask(None)
-        ));
-        assert!(matches!(
-            parse_command("/cancel_task turn-1"),
-            BotCommand::CancelTask(Some(id)) if id == "turn-1"
-        ));
+    }
+
+    #[test]
+    fn parses_stop_command_and_legacy_aliases() {
+        for command in ["/stop", "/cancel", "/cancel_task"] {
+            assert_eq!(parse_command(command), BotCommand::CancelTask(None));
+            assert_eq!(
+                parse_command(&format!("{command}  turn-1")),
+                BotCommand::CancelTask(Some("turn-1".into()))
+            );
+        }
+        assert_eq!(
+            parse_command("/stopwatch"),
+            BotCommand::ChatMessage("/stopwatch".into())
+        );
     }
 
     #[test]

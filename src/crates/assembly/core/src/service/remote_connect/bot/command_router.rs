@@ -953,7 +953,7 @@ async fn dispatch(
     // Refresh both legacy missing labels and cached names after identity edits.
     refresh_assistant_name(state).await;
 
-    // Handle /cancel as task cancellation when an active session exists.
+    // Handle /stop as task cancellation when an active session exists.
     if let BotCommand::CancelTask(turn_id) = &cmd {
         return handle_cancel_task(state, turn_id.as_deref(), s).await;
     }
@@ -5771,7 +5771,7 @@ mod parse_command_tests {
     #[test]
     fn cancel_aliases() {
         assert!(matches!(
-            parse_command("/cancel"),
+            parse_command("/stop"),
             BotCommand::CancelTask(None)
         ));
         match parse_command("/cancel_task turn_abc") {
