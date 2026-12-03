@@ -326,6 +326,7 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "sessions.imageCopyFailed": "无法复制该图片。",
   "sessions.pastedLines": "{{count}} 行",
   "sessions.pastedSaveFailed": "无法将粘贴文本保存到工作区，已改为直接插入。",
+  "sessions.pasteUnavailable": "未能读到可粘贴的内容，请试试 {{shortcut}}。",
   "sessions.fileChipOpenHint": "在文件中打开",
   "sessions.slashGoalDesc": "设置、暂停、恢复或清除会话目标",
   "sessions.slashBtwDesc": "临时插问一句，不打断当前对话",
