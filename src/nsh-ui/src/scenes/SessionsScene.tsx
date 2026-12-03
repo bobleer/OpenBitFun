@@ -26,9 +26,10 @@ import type {
 import { DiffView, Input, TextView } from "nsh/base";
 import { CaptionActionStrip, SceneAtWindowTop, SceneCaptionInset } from "../ui/titleBar";
 import { fleetActive, fleetDeviceContext, invokeCommand } from "../bridge";
+import { errorMessageOf } from "../backendConnection";
 import { bindPickerNavigation } from "../ui/pickerNavigation";
 import { bindShortcutById } from "../shortcutsStore";
-import { primaryComposerDraft, secondaryComposerDraft, stageComposerChange, type ComposerDraftTarget } from "../composerDraftStore";
+import { captureSessionDraft, primaryComposerDraft, secondaryComposerDraft, stageComposerChange, type ComposerDraft, type ComposerDraftTarget } from "../composerDraftStore";
 import {
   dismissExternalSlashDialog,
   externalSlashDialog,
@@ -591,7 +592,6 @@ import {
   IconButton,
   IconCircleButton,
   InlineBanner,
-  InlineConfirmBar,
   InputBox,
   SearchInput,
   SplitHandle,
@@ -2508,6 +2508,7 @@ function UserBubble(props: {
   timestamp?: number;
   showCopy?: boolean;
   turnId?: string;
+  historyAction?: { sessionKey: string; turnIndex: number };
   images?: UserImage[];
   referenceDraft?: SessionReferenceDraft;
   pane?: 0 | 1;
@@ -2517,11 +2518,28 @@ function UserBubble(props: {
 }) {
   const selection = useTranscriptSelectionSource(() => props.partKey);
   const hovered = signal(false);
+  const actionMenuOpen = signal(false);
+  const actionAnchor = signal<ViewRef | null>(null);
   effect(() => {
     // Reset local hover when a virtualized list cell is recycled for another turn.
     props.partKey;
     hovered.set(false);
+    actionMenuOpen.set(false);
   });
+  const pane = props.pane ?? 0;
+  const edit = computed(() => {
+    const current = messageEdit();
+    return current && current.target.sessionKey === props.historyAction?.sessionKey &&
+      current.target.turnId === props.turnId ? current : null;
+  });
+  const begin = (kind: "edit" | "rollback") => {
+    const { historyAction, turnId, text, images, referenceDraft } = props;
+    if (historyAction && turnId) {
+      beginMessageAction(kind, pane, historyAction, turnId, text, images, referenceDraft);
+    }
+  };
+  const disabledReason = computed(() => props.historyAction
+    ? messageActionDisabledReason(pane, props.historyAction.sessionKey) : "");
   const parsed = computed(() => extractUserMessageFileTags(props.referenceDraft?.text ?? props.text));
   const displayText = computed(() => parsed().text);
   const long = computed(
@@ -2533,7 +2551,7 @@ function UserBubble(props: {
       compactLayout() ||
       hovered() ||
       copiedBlock() === props.partKey ||
-      Boolean(props.turnId && messageActionTarget()?.turnId === props.turnId),
+      actionMenuOpen(),
   );
   return (
     <View
@@ -2544,7 +2562,8 @@ function UserBubble(props: {
       style={{
         alignSelf: "flex-end",
         // Spec §3 User: min(560, 72 %) of the column actually drawn (a phone's is narrower than `contentWidth()`).
-        maxWidth: Math.min(560, Math.round(transcriptColumnWidth() * 0.72)),
+        width: edit() ? "100%" : undefined,
+        maxWidth: edit() ? undefined : Math.min(560, Math.round(transcriptColumnWidth() * 0.72)),
         gap: space.xs,
         alignItems: "flex-end",
       }}
@@ -2552,7 +2571,8 @@ function UserBubble(props: {
       <If when={(props.images?.length ?? 0) > 0}>
         <UserImageStrip images={props.images ?? []} />
       </If>
-      <If when={parsed().files.length > 0}>
+      <If when={edit()}>{current => <UserMessageEditComposer edit={current()} />}</If>
+      <If when={!edit() && parsed().files.length > 0}>
         <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: space.chip }}>
           <Each of={parsed().files} key={item => item.key}>
             {item => (
@@ -2611,7 +2631,7 @@ function UserBubble(props: {
           </Each>
         </View>
       </If>
-      <If when={props.referenceDraft?.references.length}>
+      <If when={!edit() && props.referenceDraft?.references.length}>
         <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: space.chip }}>
           <Each of={props.referenceDraft?.references ?? []} key={sessionReferenceKey}>
             {reference => <SessionReferenceChip reference={reference()}
@@ -2629,7 +2649,8 @@ function UserBubble(props: {
           </Each>
         </View>
       </If>
-      <If when={displayText().length > 0 || (parsed().files.length === 0 && (props.images?.length ?? 0) === 0 && !props.referenceDraft)}>
+      <If when={!edit() && (displayText().length > 0 ||
+        (parsed().files.length === 0 && (props.images?.length ?? 0) === 0 && !props.referenceDraft))}>
       <View
         ref={selection.ref}
         selectable
@@ -2686,251 +2707,354 @@ function UserBubble(props: {
         </If>
       </View>
       </If>
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          height: compactLayout() ? layout.touchTarget : controlHeight.xs,
-          gap: space.xs,
-          paddingHorizontal: space.hair,
-          opacity: revealActions() ? 1 : 0,
-          ...paintTransition(MOTION_DURATION.fast),
-        }}
-        focusWithinStyle={{ opacity: 1 }}
-      >
-        <If when={props.timestamp ? formatTimestamp(props.timestamp) : ""}>
-          {stamp => (
-            <Text style={textStyle("caption", { tabular: true })}>
-              {stamp()}
-            </Text>
-          )}
-        </If>
-        <If when={props.turnId && !runningTurnId() &&
-          (props.pane === 1 ? secondaryExternalHistory.history() : primaryExternalHistory.history())?.kind !== "source"
-          ? props.turnId : ""}>
-          {turnId => (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
-              <IconButton
-                icon="undo"
-                size="xs"
-                accessibilityLabel={`rollback-${turnId()}`}
-                tooltip={tr("chat.rollbackAction")}
-                disabled={messageActionBusy()}
-                style={compactLayout() ? { width: layout.touchTarget, height: layout.touchTarget } : undefined}
-                onPress={() => beginMessageAction("rollback", turnId(), props.text, props.images, props.referenceDraft)}
-              />
-              <IconButton
-                icon="edit"
-                size="xs"
-                accessibilityLabel={`edit-rerun-${turnId()}`}
-                tooltip={tr("chat.editAndRerun")}
-                disabled={messageActionBusy()}
-                style={compactLayout() ? { width: layout.touchTarget, height: layout.touchTarget } : undefined}
-                onPress={() => beginMessageAction("edit", turnId(), props.text, props.images, props.referenceDraft)}
-              />
-            </View>
-          )}
-        </If>
-        <If when={props.showCopy !== false}>
-          <CopyChip partKey={props.partKey} text={composerReferenceDisplayText(props.referenceDraft, props.text)} iconOnly={true} />
-        </If>
-      </View>
+      <If when={!edit()}>
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            height: compactLayout() ? layout.touchTarget : controlHeight.xs,
+            gap: space.xs,
+            paddingHorizontal: space.hair,
+            opacity: revealActions() ? 1 : 0,
+            ...paintTransition(MOTION_DURATION.fast),
+          }}
+          focusWithinStyle={{ opacity: 1 }}
+        >
+          <If when={props.timestamp ? formatTimestamp(props.timestamp) : ""}>
+            {stamp => <Text style={textStyle("caption", { tabular: true })}>{stamp()}</Text>}
+          </If>
+          <If when={props.showCopy !== false}>
+            <CopyChip partKey={props.partKey} text={composerReferenceDisplayText(props.referenceDraft, props.text)} iconOnly={true} />
+          </If>
+          <If when={props.historyAction ? props.turnId : ""}>
+            {turnId => (
+              <>
+                <IconButton
+                  icon="edit"
+                  size="xs"
+                  accessibilityLabel={tr("chat.editAndRollback")}
+                  testID={`message-actions-${turnId()}`}
+                  buttonRef={actionAnchor.set}
+                  expanded={actionMenuOpen()}
+                  active={actionMenuOpen()}
+                  tooltip={actionMenuOpen() || messageConfirmation() ? undefined : tr("chat.editAndRollback")}
+                  style={compactLayout() ? { width: layout.touchTarget, height: layout.touchTarget } : undefined}
+                  onPress={() => actionMenuOpen.update(open => !open)}
+                />
+                <DropdownMenu
+                  open={actionMenuOpen()}
+                  anchor={actionAnchor()}
+                  placement="bottom"
+                  align="end"
+                  items={[
+                    { id: "edit", label: tr("chat.editMessage"), icon: "edit", disabled: !!disabledReason(),
+                      hint: disabledReason() || undefined, onSelect: () => begin("edit") },
+                    { id: "rollback", label: tr("chat.rollbackBeforeTurn"), icon: "undo", disabled: !!disabledReason(),
+                      hint: disabledReason() || undefined, onSelect: () => begin("rollback") },
+                  ]}
+                  onClose={() => actionMenuOpen.set(false)}
+                />
+              </>
+            )}
+          </If>
+        </View>
+      </If>
     </View>
   );
 }
 
-/**
- * Both user-message actions roll back through the host. Rollback restores the
- * original draft; editing sends the edited message as a new turn.
- */
-const messageActionTarget = signal<{
-  kind: "edit" | "rollback";
+type MessageHistoryTarget = {
   sessionKey: string;
+  sessionId: string;
+  deviceId: string;
+  workspaceId: string;
+  workspacePath?: string;
   turnId: string;
-  text: string;
-  images: ImageAttachment[];
-  references: SessionReferenceCandidate[];
-} | null>(null);
+  turnIndex: number;
+  composer: ComposerDraftTarget;
+  original: ComposerDraft;
+  hasPresentation: boolean;
+};
+
+type MessageEdit = {
+  target: MessageHistoryTarget;
+  text: Signal<string>;
+  references: Signal<SessionReferenceCandidate[]>;
+};
+
+type MessageHistoryConfirmation =
+  | { kind: "rollback"; target: MessageHistoryTarget }
+  | { kind: "edit"; target: MessageHistoryTarget; edited: ComposerDraft };
+
+const messageEdit = signal<MessageEdit | null>(null);
+const messageConfirmation = signal<MessageHistoryConfirmation | null>(null);
 const messageActionBusy = signal(false);
+
+function messageActionPane(target: MessageHistoryTarget): 0 | 1 | null {
+  if (!target.composer.isVisible()) return null;
+  if (activeSessionKey() === target.sessionKey) return 0;
+  return splitPaneOpen() && !compactLayout() && secondarySessionKey() === target.sessionKey ? 1 : null;
+}
+
+function messagePaneHasWork(pane: 0 | 1): boolean {
+  const sessionId = pane === 1 ? secondarySessionId() : activeSessionId();
+  const deviceId = pane === 1 ? secondarySessionDevice() : activeSessionDevice();
+  const active = pane === 1 ? secondaryRunningTurnId() || secondaryPendingTurnState()
+    : runningTurnId() || pendingTurnState();
+  return Boolean(active || queueForSession(sessionId, deviceId).length);
+}
+
+function messageActionDisabledReason(pane: 0 | 1, sessionKey: string): string {
+  const secondary = pane === 1;
+  if ((secondary ? secondarySessionKey() : activeSessionKey()) !== sessionKey) return tr("chat.historyActionNotReady");
+  const history = (secondary ? secondaryExternalHistory : primaryExternalHistory).history();
+  const summary = secondary ? secondarySessionSummary() : activeSession();
+  if (history?.kind === "source" || (!history && summary?.customMetadata?.externalHistoryMode === "follow")) {
+    return tr("chat.historyActionFollowed");
+  }
+  if (isRemoteWorkspace(secondary ? secondaryWorkspaceRecord() : activeWorkspace())) return tr("chat.historyActionRemote");
+  if (messageActionBusy() || messagePaneHasWork(pane)) return tr("chat.historyActionBusy");
+  return "";
+}
 
 function beginMessageAction(
   kind: "edit" | "rollback",
+  pane: 0 | 1,
+  row: { sessionKey: string; turnIndex: number },
   turnId: string,
   text: string,
   images?: UserImage[],
   referenceDraft?: SessionReferenceDraft,
 ): void {
-  const key = activeSessionKey();
-  if (!key || messageActionBusy()) return;
-  messageActionTarget.set({
-    kind,
-    sessionKey: key,
-    turnId,
+  if (messageActionDisabledReason(pane, row.sessionKey)) return;
+  const sessionId = pane === 1 ? secondarySessionId() : activeSessionId();
+  const deviceId = pane === 1 ? secondarySessionDevice() : activeSessionDevice();
+  const workspace = pane === 1 ? secondaryWorkspaceRecord() : activeWorkspace();
+  const workspaceId = pane === 1 ? secondaryWorkspaceId() : activeSession()?.workspaceId ?? activeWorkspaceId();
+  if (!sessionId || !workspaceId) return;
+  const original = {
     text: referenceDraft?.text ?? text,
-    images: images?.length ? userImagesToAttachments(images) : [],
+    images: userImagesToAttachments(images ?? []),
+    files: [],
     references: referenceDraft?.references ?? [],
-  });
-}
-
-async function confirmMessageAction(): Promise<void> {
-  const target = messageActionTarget();
-  const sessionId = activeSessionId();
-  const workspaceId = activeSession()?.workspaceId ?? activeWorkspaceId();
-  const device = activeSessionDevice();
-  if (!target || !sessionId || !workspaceId || messageActionBusy() || target.sessionKey !== activeSessionKey()) return;
-  const text = target.text.trim();
-  if (target.kind === "edit" && !text && !target.images.length && !target.references.length) return;
-  const composer = primaryComposerDraft.capture();
-  const draftBefore = composer.read();
-  messageActionBusy.set(true);
-  try {
-    clearPromptSuggestion(sessionId, device);
-    await rollbackSessionToTurn({ sessionId, targetTurnId: target.turnId, workspaceId },
-      fleetActive() && device ? { target: device } : undefined);
-    if (!composer.isVisible()) return;
-    messageActionTarget.set(null);
-    await loadTurns(sessionId);
-    if (!composer.isVisible()) return;
-    jumpToTranscriptEnd();
-    if (target.kind === "rollback") {
-      composer.update(draft => draft === draftBefore
-        ? { text: target.text, images: target.images, files: [], references: target.references }
-        : draft);
-      return;
-    }
-    const outcome = await sendTurn(text, undefined, { attachments: target.images, files: [], references: target.references });
-    if (!outcome && composer.isVisible()) {
-      composer.update(draft => !draft.text.trim() && !draft.references.length
-        ? { ...draft, text, images: [...draft.images, ...target.images], references: target.references }
-        : draft);
-    }
-  } catch (error) {
-    if (composer.isVisible()) turnError.set(error instanceof Error ? error.message : String(error));
-  } finally {
-    messageActionBusy.set(false);
+  };
+  const target: MessageHistoryTarget = {
+    ...row, sessionId, deviceId, workspaceId, turnId, original,
+    workspacePath: workspace?.id === workspaceId ? workspace.rootPath : undefined,
+    composer: captureSessionDraft(row.sessionKey),
+    hasPresentation: Boolean(referenceDraft),
+  };
+  if (kind === "rollback") {
+    messageConfirmation.set({ kind, target });
+  } else {
+    messageEdit.set({ target, text: signal(original.text), references: signal(original.references) });
   }
 }
 
-function UserMessageActionEditor() {
+function requestMessageEdit(edit: MessageEdit): void {
+  const pane = messageActionPane(edit.target);
+  if (pane === null || messageActionDisabledReason(pane, edit.target.sessionKey)) return;
+  const text = edit.text().trim();
+  if (!text) return;
+  const references = edit.references();
+  if (text === edit.target.original.text.trim() && references === edit.target.original.references) {
+    messageEdit.set(null);
+    return;
+  }
+  messageConfirmation.set({ kind: "edit", target: edit.target, edited: { ...edit.target.original, text, references } });
+}
+
+async function reloadMessageHistory(target: MessageHistoryTarget): Promise<boolean> {
+  const pane = messageActionPane(target);
+  if (pane === null) return false;
+  const reload = pane === 1 ? loadSecondaryTurns : loadTurns;
+  return (await reload(target.sessionId, { silent: true })) !== null;
+}
+
+async function confirmMessageAction(): Promise<void> {
+  const action = messageConfirmation();
+  if (!action || messageActionBusy()) return;
+  const { target } = action;
+  const pane = messageActionPane(target);
+  if (pane === null) return;
+  const disabledReason = messageActionDisabledReason(pane, target.sessionKey);
+  if (disabledReason) {
+    messageConfirmation.set(null);
+    pushToast(disabledReason, "warning");
+    return;
+  }
+
+  const draftBefore = target.composer.read();
+  const restoreDraft = (draft: ComposerDraft) =>
+    target.composer.update(current => current === draftBefore ? draft : current);
+  let focusRestoredDraft = false;
+  messageActionBusy.set(true);
+  try {
+    const result = await rollbackSessionToTurn({
+      sessionId: target.sessionId, workspaceId: target.workspaceId, workspacePath: target.workspacePath,
+      targetTurnId: target.turnId, expectedStorageTurnIndex: target.turnIndex,
+    }, { target: target.deviceId });
+    if (result.status === "recovery_required") {
+      await reloadMessageHistory(target);
+      pushToast(tr("chat.rollbackRecovery", { error: localizeHostError(result.reason) }), "error");
+      return;
+    }
+
+    clearPromptSuggestion(target.sessionId, target.deviceId);
+    messageEdit.set(null);
+    const reloaded = await reloadMessageHistory(target);
+    const currentPane = messageActionPane(target);
+    if (action.kind === "rollback") {
+      const update = result.composer;
+      if (update?.kind !== "preserve") {
+        const draft = update?.kind === "clear"
+          ? { text: "", images: [], files: [], references: [] }
+          : update?.kind === "replace" && !target.hasPresentation
+            ? { ...target.original, text: update.text }
+            : target.original;
+        focusRestoredDraft = restoreDraft(draft) === draft;
+      }
+      if (reloaded && currentPane === 0) jumpToTranscriptEnd();
+      pushToast(tr(reloaded || currentPane === null ? "chat.rollbackSuccess" : "chat.rollbackReloadFailed"),
+        reloaded || currentPane === null ? "success" : "warning");
+      return;
+    }
+
+    const context = { attachments: action.edited.images, files: action.edited.files, references: action.edited.references };
+    const send = currentPane === 1 ? sendSecondaryTurn : sendTurn;
+    const canRerun = reloaded && currentPane !== null && !messagePaneHasWork(currentPane);
+    const outcome = canRerun ? await send(action.edited.text, undefined, context) : null;
+    if (outcome && outcome !== "failed") {
+      pushToast(tr("chat.rerunSuccess"), "success");
+    } else {
+      const hasUnsentDraft = draftBefore.text.trim() || draftBefore.images.length ||
+        draftBefore.files.length || draftBefore.references.length;
+      focusRestoredDraft = !hasUnsentDraft && restoreDraft(action.edited) === action.edited;
+      pushToast(tr(focusRestoredDraft ? "chat.rerunDraftRestored" : "chat.rerunFailed"), "warning");
+    }
+  } catch (error) {
+    const reason = errorMessageOf(error);
+    if (reason.startsWith("outcome_unknown:")) {
+      const reloaded = await reloadMessageHistory(target);
+      pushToast(tr(reloaded ? "chat.rollbackOutcomeUnknown" : "chat.rollbackOutcomeUnknownNotReloaded"), "warning");
+    } else {
+      pushToast(tr(action.kind === "edit" ? "chat.historyEditFailed" : "chat.rollbackFailed", {
+        error: localizeHostError(reason),
+      }), "error");
+    }
+  } finally {
+    messageConfirmation.set(null);
+    messageActionBusy.set(false);
+    if (focusRestoredDraft) {
+      queueMicrotask(() => {
+        const current = messageActionPane(target);
+        if (current === 0) composerInputRef?.focus();
+        else if (current === 1) secondaryComposerInputRef?.focus();
+      });
+    }
+  }
+}
+
+function UserMessageEditComposer(props: { edit: MessageEdit }) {
+  const disabled = () => messageActionBusy() || Boolean(messageConfirmation());
+  const cancel = () => { if (!disabled()) messageEdit.set(null); };
+  const request = () => requestMessageEdit(props.edit);
   return (
-    <If when={messageActionTarget()}>
-      {target => (
-        <View style={{ gap: 8, alignSelf: "stretch" }}>
-          <If when={target().kind === "edit"}>
-            <If when={target().references.length > 0}>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.chip }}>
-                <Each of={target().references} key={sessionReferenceKey}>
-                  {reference => <SessionReferenceChip reference={reference()}
-                    label={`rerun-session-reference-${reference().sessionName}`}
-                    onRemove={() => {
-                      const key = sessionReferenceKey(reference());
-                      messageActionTarget.update(current => current && {
-                        ...current, references: current.references.filter(item => sessionReferenceKey(item) !== key),
-                      });
-                    }} />}
-                </Each>
-              </View>
-            </If>
-            <If when={target().images.length > 0}>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
-                <Each of={target().images} key={image => image.id}>
-                  {image => (
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: space.xs,
-                        paddingLeft: space.xs,
-                        paddingRight: space.chip,
-                        paddingVertical: space.hair + 1,
-                        borderRadius: radii.sm,
-                        borderWidth: 1,
-                        borderColor: palette().borderSubtle,
-                        backgroundColor: palette().surfaceTertiary,
-                      }}
-                    >
-                      <If
-                        when={attachmentPreviewSrc(image())}
-                        else={<Icon name="image" size={12} color={palette().textSecondary} />}
-                      >
-                        {src => (
-                          <Image
-                            src={src()}
-                            style={{ width: 20, height: 20, borderRadius: radii.xs }}
-                          />
-                        )}
-                      </If>
-                      <Text
-                        style={{
-                          ...textStyle("caption", { color: palette().textSecondary }),
-                          maxWidth: 140,
-                          numberOfLines: 1,
-                          textOverflow: "ellipsis",
-                        }}
-                      >
-                        {image().name}
-                      </Text>
-                      <IconButton
-                        icon="close"
-                        size="xs"
-                        iconSize={10}
-                        accessibilityLabel={`rerun-remove-image-${image().id}`}
-                        onPress={() => {
-                          const current = messageActionTarget();
-                          if (!current) return;
-                          messageActionTarget.set({
-                            ...current,
-                            images: current.images.filter(entry => entry.id !== image().id),
-                          });
-                        }}
-                      />
-                    </View>
-                  )}
-                </Each>
-              </View>
-            </If>
-            <RerunPromptInput
-              draft={() => target().text}
-              onChange={value => {
-                const current = messageActionTarget();
-                if (current) messageActionTarget.set({ ...current, text: value });
-              }}
-            />
-          </If>
-          <InlineConfirmBar
-            message={target().kind === "rollback" ? tr("chat.rollbackConfirm") : tr("chat.rerunConfirm")}
-            confirmLabel={target().kind === "rollback" ? tr("chat.rollbackAction") : tr("chat.rerunAction")}
-            danger={true}
-            onConfirm={() => void confirmMessageAction()}
-            onCancel={() => {
-              messageActionTarget.set(null);
-            }}
-          />
+    <View
+      testID="user-message-edit"
+      style={{
+        alignSelf: "stretch", minWidth: 0, gap: space.sm,
+        borderWidth: 1, borderColor: palette().border, borderRadius: radii.lg,
+        borderCurve: "continuous", backgroundColor: palette().panelRaised, padding: space.md,
+      }}
+      focusWithinStyle={{ borderColor: palette().borderStrong }}
+    >
+      <If when={props.edit.references().length > 0}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.chip }}>
+          <Each of={props.edit.references()} key={sessionReferenceKey}>
+            {reference => <SessionReferenceChip reference={reference()}
+              label={`rerun-session-reference-${reference().sessionName}`}
+              onRemove={() => {
+                if (disabled()) return;
+                const key = sessionReferenceKey(reference());
+                props.edit.references.update(current => current.filter(item => sessionReferenceKey(item) !== key));
+              }} />}
+          </Each>
         </View>
-      )}
-    </If>
+      </If>
+      <PromptReferenceEditor
+        draft={() => props.edit.text()}
+        inputLabel="rerun-input"
+        labelPrefix="rerun-prompt-reference"
+        placeholder={tr("chat.editMessagePlaceholder")}
+        autoFocus
+        disabled={disabled()}
+        fontSize={textSize(14)}
+        lineHeight={textLineHeight(14, 1.5)}
+        minHeight={controlHeight.sm}
+        maxHeight={textLineHeight(14, 1.5) * 8}
+        onChange={value => props.edit.text.set(value)}
+        onSubmit={request}
+        onEscape={cancel}
+      />
+      <View style={{ flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: space.sm }}>
+        <Button label={tr("common.cancel")} testID="message-edit-cancel" size="sm" variant="secondary"
+          disabled={disabled()} onPress={cancel} />
+        <Button label={tr("chat.saveMessageEdit")} testID="message-edit-save" size="sm" variant="primary"
+          disabled={disabled() || !props.edit.text().trim()} onPress={request} />
+      </View>
+    </View>
   );
 }
 
-function RerunPromptInput(props: { draft: () => string; onChange: (value: string) => void }) {
-  return (
-    <View style={{
-      borderWidth: 1, borderColor: palette().border, borderRadius: radii.md,
-      backgroundColor: palette().panelRaised, padding: space.sm,
-    }}>
-      <PromptReferenceEditor
-        draft={props.draft}
-        inputLabel="rerun-input"
-        labelPrefix="rerun-prompt-reference"
-        placeholder=""
-        disabled={messageActionBusy()}
-        fontSize={textSize(14)}
-        lineHeight={textLineHeight(14, 1.5)}
-        minHeight={controlHeight.md}
-        maxHeight={textLineHeight(14, 1.5) * 5}
-        onChange={props.onChange}
-      />
+function MessageHistoryDialog() {
+  effect(() => {
+    const target = messageConfirmation()?.target ?? messageEdit()?.target;
+    if (target && messageActionPane(target) === null && !messageActionBusy()) {
+      messageConfirmation.set(null);
+      messageEdit.set(null);
+    }
+  });
+  cleanup(() => {
+    messageConfirmation.set(null);
+    messageEdit.set(null);
+  });
+
+  const action = messageConfirmation;
+  const edit = () => action()?.kind === "edit";
+  const index = () => formatCount((action()?.target.turnIndex ?? 0) + 1);
+  const title = () => tr(edit() ? "chat.rerunDialogTitle" : "chat.rollbackDialogTitle", { index: index() });
+  const close = () => { if (!messageActionBusy()) messageConfirmation.set(null); };
+  const bullet = (label: string) => (
+    <View style={{ flexDirection: "row", gap: space.xs, alignItems: "flex-start" }}>
+      <Text style={textStyle("body")}>{"\u2022"}</Text>
+      <Text style={{ ...textStyle("body"), flexShrink: 1 }}>{label}</Text>
     </View>
+  );
+  return (
+    <ModalDialog
+      open={Boolean(action())}
+      title={title()}
+      size="sm"
+      accessibilityLabel={title()}
+      closeOnBackdropPress={!messageActionBusy()}
+      closeOnEscape={!messageActionBusy()}
+      hideCloseButton={messageActionBusy()}
+      onClose={close}
+      footer={<>
+        <Button label={tr("common.cancel")} testID="message-history-cancel" variant="secondary" size="md"
+          disabled={messageActionBusy()} onPress={close} />
+        <Button label={tr("common.confirm")} testID="message-history-confirm" variant="danger" size="md"
+          loading={messageActionBusy()} onPress={() => void confirmMessageAction()} />
+      </>}
+    >
+      <View style={{ gap: space.sm }}>
+        <Text style={textStyle("body")}>{tr("chat.historyDialogIntro")}</Text>
+        {bullet(tr(edit() ? "chat.rerunDialogFiles" : "chat.rollbackDialogFiles"))}
+        {bullet(tr(edit() ? "chat.rerunDialogHistory" : "chat.rollbackDialogHistory"))}
+        <If when={edit()}>{bullet(tr("chat.rerunDialogSend"))}</If>
+      </View>
+    </ModalDialog>
   );
 }
 
@@ -4513,29 +4637,19 @@ function TranscriptBlockCell(props: {
       >
         <If when={userRow()}>
           {r => (
-            <View style={{ gap: space.md }}>
-              <UserBubble
-                partKey={r().partKey}
-                text={r().text}
-                timestamp={r().timestamp}
-                turnId={isSecondary || r().live ? undefined : r().turnId}
-                showCopy={r().showCopy}
-                images={r().images}
-                referenceDraft={r().referenceDraft}
-                pane={props.pane}
-                isScrolling={props.isScrolling}
-                searchKey={searchKey()}
-              />
-              <If
-                when={
-                  !isSecondary &&
-                  r().showRerunSlot &&
-                  Boolean(messageActionTarget() && messageActionTarget()!.turnId === r().turnId)
-                }
-              >
-                <UserMessageActionEditor />
-              </If>
-            </View>
+            <UserBubble
+              partKey={r().partKey}
+              text={r().text}
+              timestamp={r().timestamp}
+              turnId={r().turnId}
+              historyAction={r().historyAction}
+              showCopy={r().showCopy}
+              images={r().images}
+              referenceDraft={r().referenceDraft}
+              pane={props.pane}
+              isScrolling={props.isScrolling}
+              searchKey={searchKey()}
+            />
           )}
         </If>
 
@@ -4955,7 +5069,6 @@ function Transcript() {
   let lastFollowStructureKey = "";
   const stopSplitTransfer = onSplitPaneTransfer(event => {
     skipNextPrimarySessionReset = event.previousSecondaryKey;
-    messageActionTarget.set(null);
     turnChangesReview.set(null);
     hoveredPrimaryTurnKey.set("");
     hoveredSecondaryTurnKey.set("");
@@ -5015,7 +5128,6 @@ function Transcript() {
       } else {
         skipNextPrimarySessionReset = null;
         resetTranscriptScrollTracking();
-        messageActionTarget.set(null);
         turnChangesReview.set(null);
         // The previous transcript's rows are disposed with their keys; drop the
         // per-row state they left behind so a long day of sessions does not grow it.
@@ -12094,6 +12206,7 @@ export function SessionsScene(props?: { overlayInset?: () => { side: "left" | "r
       </ModalDialog>
 
       <ComposerOverlays />
+      <MessageHistoryDialog />
       <SessionExtrasDialogs />
       <SessionUsageDialog />
       <ExternalSlashDialogs />

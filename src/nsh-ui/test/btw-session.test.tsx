@@ -85,8 +85,7 @@ test("BTW shares thinking, tools, streamed answers and hover footer without pers
   await app.hover(`btw-turn-${request.requestId}`);
   await app.waitUntil(() => app.viewStyle(`turn-footer-${turnId}`)?.opacity === 1);
   expect(app.shows(`fork-turn-${turnId}`)).toBe(false);
-  expect(app.shows(`rollback-${turnId}`)).toBe(false);
-  expect(app.shows(`edit-rerun-${turnId}`)).toBe(false);
+  expect(app.shows(`id:message-actions-${turnId}`)).toBe(false);
   await app.press(`copy-answer-${turnId}`);
   expect(app.clipboard()).toBe("Before tool.\n\nFinal answer.");
   expect(fixture.reads[0]).toMatchObject({ session_id: request.childSessionId, workspace_id: "workspace-1" });
