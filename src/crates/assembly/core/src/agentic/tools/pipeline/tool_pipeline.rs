@@ -2796,8 +2796,6 @@ impl ToolPipeline {
     async fn execute_single_tool(&self, tool_id: String) -> OpenBitFunResult<ToolExecutionResult> {
         let start_time = Instant::now();
 
-        debug!("Starting tool execution: tool_id={}", tool_id);
-
         // Get task
         let mut task = self.state_manager.get_task(&tool_id).ok_or_else(|| {
             OpenBitFunError::NotFound(format!("Tool task not found: {}", tool_id))
@@ -3827,7 +3825,7 @@ impl ToolPipeline {
         if tool_task_state_kind(&task.state).is_terminal() {
             debug!(
                     "Ignoring duplicate cancel request for tool in terminal state: tool_id={}, state={:?}",
-                    tool_id, task.state
+                    tool_id, tool_task_state_kind(&task.state)
                 );
             return Ok(());
         }
@@ -3981,7 +3979,6 @@ impl ToolPipeline {
         );
 
         let tasks = self.state_manager.get_dialog_turn_tasks(dialog_turn_id);
-        debug!("Found {} tool tasks for dialog turn", tasks.len());
 
         let summary = summarize_dialog_turn_cancellation(
             tasks.iter().map(|task| tool_task_state_kind(&task.state)),
@@ -3989,17 +3986,8 @@ impl ToolPipeline {
 
         for task in tasks {
             if should_cancel_tool_state(tool_task_state_kind(&task.state)) {
-                debug!(
-                    "Cancelling tool: tool_id={}, state={:?}",
-                    task.tool_call.tool_id, task.state
-                );
                 self.cancel_tool(&task.tool_call.tool_id, "Dialog turn cancelled".to_string())
                     .await?;
-            } else {
-                debug!(
-                    "Skipping tool (state not cancellable): tool_id={}, state={:?}",
-                    task.tool_call.tool_id, task.state
-                );
             }
         }
 

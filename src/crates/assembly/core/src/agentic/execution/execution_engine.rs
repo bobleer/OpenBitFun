@@ -407,7 +407,7 @@ impl ContextHealthSnapshot {
     }
 
     fn log(&self, session_id: &str, turn_id: &str, round_index: usize, stage: &str) {
-        debug!(
+        trace!(
             "Context health snapshot: session_id={}, turn_id={}, round_index={}, stage={}, token_usage={:.3}, full_compression_count={}, compression_failure_count={}, repeated_tool_signature_count={}, consecutive_failed_commands={}",
             session_id,
             turn_id,
@@ -4494,7 +4494,7 @@ impl ExecutionEngine {
                         pressure_prepended_reminder_tokens,
                     );
                 if let Some(details) = anchor_details.as_ref() {
-                    debug!(
+                    trace!(
                     "Token pressure estimate: session_id={}, turn_id={}, round_index={}, source=provider_anchor, anchor_id={}, prefix_messages={}, input_tokens={}, adjusted_anchor_tokens={}, tail_tokens={}, system_tokens_at_anchor={}, current_system_tokens={}, system_delta={}, tool_tokens_at_anchor={}, current_tool_tokens={}, tool_delta={}, prepended_reminder_tokens_at_anchor={}, current_prepended_reminder_tokens={}, prepended_reminder_delta={}, total_tokens={}, system_tokens={}, tool_tokens={}, prepended_reminder_tokens={}, conversation_tokens={}, context_window={}, input_limit={}, output_reserve={}, safety_reserve={}, usage={:.3}",
                     context.session_id,
                     context.dialog_turn_id,
@@ -4526,17 +4526,17 @@ impl ExecutionEngine {
                 );
                     if !token_anchor_selection.skipped.is_empty() {
                         trace!(
-                        "Token anchor selection skipped newer anchors before match: session_id={}, turn_id={}, round_index={}, selected_anchor_id={}, skipped={:?}",
+                        "Token anchor selection skipped newer anchors before match: session_id={}, turn_id={}, round_index={}, selected_anchor_id={}, skipped_count={}",
                         context.session_id,
                         context.dialog_turn_id,
                         round_index,
                         details.anchor_id,
-                        token_anchor_selection.skipped
+                        token_anchor_selection.skipped.len()
                     );
                     }
                 } else {
-                    debug!(
-                    "Token pressure estimate: session_id={}, turn_id={}, round_index={}, source=full_estimate, total_tokens={}, system_tokens={}, tool_tokens={}, prepended_reminder_tokens={}, conversation_tokens={}, context_window={}, input_limit={}, output_reserve={}, safety_reserve={}, usage={:.3}, fallback_reasons={:?}",
+                    trace!(
+                    "Token pressure estimate: session_id={}, turn_id={}, round_index={}, source=full_estimate, total_tokens={}, system_tokens={}, tool_tokens={}, prepended_reminder_tokens={}, conversation_tokens={}, context_window={}, input_limit={}, output_reserve={}, safety_reserve={}, usage={:.3}, skipped_anchor_count={}",
                     context.session_id,
                     context.dialog_turn_id,
                     round_index,
@@ -4550,7 +4550,7 @@ impl ExecutionEngine {
                     token_pressure.output_reserve_tokens,
                     token_pressure.safety_reserve_tokens,
                     token_pressure.usage_ratio,
-                    token_anchor_selection.skipped
+                    token_anchor_selection.skipped.len()
                 );
                 }
                 debug!(
@@ -4642,7 +4642,7 @@ impl ExecutionEngine {
                             ),
                         );
                     }
-                    debug!(
+                    trace!(
                     "No compression needed: session={}, total_tokens={}, input_limit={}, context_window={}, output_reserve={}, safety_reserve={}, usage={:.1}%",
                     context.session_id,
                     token_pressure.total_tokens,

@@ -274,10 +274,6 @@ impl Tool for MCPToolWrapper {
             self.tool_title(),
             self.descriptor.tool_info.server_name
         );
-        debug!(
-            "Input: {}",
-            serde_json::to_string_pretty(input).unwrap_or_else(|_| "invalid json".to_string())
-        );
 
         let start = std::time::Instant::now();
 

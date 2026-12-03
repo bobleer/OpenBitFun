@@ -1723,7 +1723,6 @@ impl RoundExecutor {
             }
         }
 
-        // Model returned successfully (output to AI log file)
         if let Some(ref reason) = stream_result.partial_recovery_reason {
             warn!(
                 "Stream recovered with partial output: session_id={}, round_id={}, reason={}, text_len={}, tool_calls={}",
@@ -1734,23 +1733,6 @@ impl RoundExecutor {
                 stream_result.tool_calls.len()
             );
         }
-
-        let tool_names: Vec<&str> = stream_result
-            .tool_calls
-            .iter()
-            .map(|tc| tc.tool_name.as_str())
-            .collect();
-        debug!(
-            target: "ai::model_response",
-            "Model response received: text_length={}, tool_calls={}, token_usage={:?}, send_to_stream_ms={}, stream_processing_ms={}, first_chunk_ms={:?}, first_visible_output_ms={:?}",
-            stream_result.full_text.len(),
-            if tool_names.is_empty() { "none".to_string() } else { tool_names.join(", ") },
-            stream_result.usage.as_ref().map(|u| format!("input={}, output={}, total={}", u.prompt_token_count, u.candidates_token_count, u.total_token_count)).unwrap_or_else(|| "none".to_string()),
-            send_to_stream_ms,
-            stream_processing_ms,
-            stream_result.first_chunk_ms,
-            stream_result.first_visible_output_ms
-        );
 
         // Attempts, including partial responses, have already been recorded.
         // The final response must not emit the same usage a second time.
@@ -1767,11 +1749,6 @@ impl RoundExecutor {
         }
 
         // Emit model round completed event
-        debug!(
-            "Preparing to send ModelRoundCompleted event: round={}, has_tools={}",
-            round_id,
-            !stream_result.tool_calls.is_empty()
-        );
 
         // The same facts ride on the assistant message so the durable Turn
         // round keeps them even when no client checkpointed this event.
@@ -2496,14 +2473,6 @@ impl RoundExecutor {
         is_subagent: bool,
         request: Option<&openbitfun_services_core::token_usage::types::ModelRequestUsageContext>,
     ) {
-        debug!(
-            "Updating token stats from model response: input={}, output={}, total={}, is_subagent={}",
-            usage.prompt_token_count,
-            usage.candidates_token_count,
-            usage.total_token_count,
-            is_subagent
-        );
-
         let event = AgenticEvent::TokenUsageUpdated {
             session_id: context.session_id.clone(),
             turn_id: context.dialog_turn_id.clone(),
