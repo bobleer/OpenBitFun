@@ -94,9 +94,10 @@ test("dual 2-session split view streams concurrently, coexists with right AuxPan
   await app.press("aux-dock-toggle");
   await app.waitFor("aux-split-handle-right");
 
-  // Press the same header control to return to a single session.
-  await app.press("id:session-header >> id:session-split-toggle");
+  // Close the secondary split pane to return cleanly to a single session; the split toggle reappears.
+  await app.press("session-pane-close-1");
   await app.waitFor("id:secondary-session-pane", { state: "gone" });
+  expect(app.shows("id:session-header >> id:session-split-toggle")).toBe(true);
   expect(app.texts()).not.toContain("Secondary live stream OK");
   await app.press("id:aux-tab-picker");
   await app.press("role:listbox >> label:Changes");
@@ -544,10 +545,12 @@ test("split view keeps TurnJumpRail in both Primary and Secondary panes with uni
   expect(app.shows("turn-jump-rail")).toBe(true);
   expect(app.shows("secondary-turn-jump-rail")).toBe(true);
   expect(app.shows("id:secondary-session-header")).toBe(true);
-  for (const control of ["session-tools-toggle", "session-split-toggle"]) {
-    expect(app.shows(`id:session-header >> id:${control}`)).toBe(true);
-    expect(app.shows(`id:secondary-session-header >> id:${control}`)).toBe(false);
-  }
+  // In split mode, Pane 0 keeps only pane-local actions (no redundant split or middle-anchored right-panel toggle),
+  // while the right-edge canvas toggle anchors to the rightmost session pane until AuxPane opens.
+  expect(app.shows("id:session-header >> id:session-split-toggle")).toBe(false);
+  expect(app.shows("id:session-header >> id:session-tools-toggle")).toBe(false);
+  expect(app.shows("id:secondary-session-header >> id:session-split-toggle")).toBe(false);
+  expect(app.shows("id:secondary-session-header >> id:session-tools-toggle")).toBe(true);
   expect(app.shows("secondary-thread-actions-trigger")).toBe(true);
   expect(app.shows("session-pane-close-1")).toBe(true);
   expect(app.shows("secondary-composer-plus")).toBe(true);
@@ -923,6 +926,117 @@ test("attached file paths with spaces stay intact as a single user-message chip 
   await app.press(`user-file-ref-${fileName}`);
   await app.waitUntil(() => readRequests.length > 0);
   expect(readRequests[0]?.filePath).toBe(fullPath);
+});
+
+test("split + right sidebar keeps 44px 2-line headers aligned, pins the inspector toggle to the top-right corner, and degrades to a sheet on constrained viewports", async () => {
+  const backend = createBackend();
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+
+  await openSession(app, "NSH skeleton");
+  await app.waitFor("Port the session list.");
+
+  // Record the top-right canvas coordinate of the right-panel toggle before opening Split or AuxPane.
+  const toggleSingleX = app.layout("id:session-tools-toggle")!.x;
+
+  // Open dual split: Pane 0 drops layout toggles; right-panel toggle stays pinned at the top-right corner (Pane 1).
+  await app.press("id:session-split-toggle");
+  await app.waitFor("id:secondary-session-pane");
+  expect(app.shows("id:session-header >> id:session-split-toggle")).toBe(false);
+  expect(app.shows("id:session-header >> id:session-tools-toggle")).toBe(false);
+  expect(app.shows("id:secondary-session-header >> id:session-tools-toggle")).toBe(true);
+  expect(Math.abs(app.layout("id:session-tools-toggle")!.x - toggleSingleX)).toBeLessThanOrEqual(2);
+
+  // Open right AuxPane at 1440px -> 4 columns coexist cleanly; toggle stays pinned in AuxPane at the exact same x!
+  await app.press("id:session-tools-toggle");
+  await app.waitFor("aux-split-handle-right");
+  expect(app.shows("id:session-header >> id:session-tools-toggle")).toBe(false);
+  expect(app.shows("id:secondary-session-header >> id:session-tools-toggle")).toBe(false);
+  expect(app.shows("id:aux-pane-header >> id:session-tools-toggle")).toBe(true);
+  expect(Math.abs(app.layout("id:session-tools-toggle")!.x - toggleSingleX)).toBeLessThanOrEqual(2);
+
+  // All 3 canvas headers align on a 44px top rail; stacked meta sits below the title on both panes.
+  const h0 = app.layout("id:session-header")!;
+  const h1 = app.layout("id:secondary-session-header")!;
+  const hAux = app.layout("id:aux-pane-header")!;
+  expect(h0.height).toBe(44);
+  expect(h1.height).toBe(44);
+  expect(hAux.height).toBe(44);
+  expect(h0.y).toBe(h1.y);
+  expect(h0.y).toBe(hAux.y);
+
+  const t0 = app.layout("id:session-title")!;
+  const m0 = app.layout("id:session-header-meta")!;
+  const t1 = app.layout("id:secondary-session-title")!;
+  const m1 = app.layout("id:secondary-session-header-meta")!;
+  expect(m0.y).toBeGreaterThan(t0.y);
+  expect(m1.y).toBeGreaterThan(t1.y);
+  expect(t0.y).toBe(t1.y);
+  expect(m0.y).toBe(m1.y);
+
+  // Active focus bar spans the full pane header width along the bottom hairline (never shrunk to title text width).
+  const focusBar = app.layout("id:secondary-pane-active-indicator")!;
+  expect(Math.abs(focusBar.width - h1.width)).toBeLessThanOrEqual(2);
+
+  // Constrained 1240px laptop viewport with docked sidebar + split -> AuxPane degrades to sheet so panes stay wide!
+  await app.setViewport(1240, 800);
+  await app.waitFor("aux-pane-sheet");
+  expect(app.layout("id:primary-session-pane")!.width).toBeGreaterThanOrEqual(420);
+  expect(app.layout("id:secondary-session-pane")!.width).toBeGreaterThanOrEqual(420);
+
+  // Folding the left sidebar reclaims horizontal space -> AuxPane seamlessly docks side-by-side again!
+  await app.press("toggle-drawer");
+  await app.waitFor("aux-split-handle-right");
+  expect(app.shows("aux-pane-sheet")).toBe(false);
+  expect(app.layout("id:primary-session-pane")!.width).toBeGreaterThanOrEqual(360);
+  expect(app.layout("id:secondary-session-pane")!.width).toBeGreaterThanOrEqual(360);
+});
+
+test("split header deduplicates healthy local client device name but reveals both devices when comparing across fleet peers", async () => {
+  const backend = createBackend();
+  const sLocal1 = fleetSessionRow("dev-a", "ws-a", "s-a1", "Local refactor");
+  const sLocal2 = fleetSessionRow("dev-a", "ws-a", "s-a2", "Local tests");
+  const sRemote = fleetSessionRow("dev-b", "ws-b", "s-b1", "Remote build");
+  const host = fleetObpHost(backend, {
+    fleet: { protocol: 1, cursorState: {}, deviceId: "dev-a" },
+    navigator: {
+      revision: 1,
+      full: true,
+      devices: [
+        fleetDeviceRow(
+          "dev-a",
+          "MacBook",
+          [{ workspaceId: "ws-a", name: "OpenBitFun", rootPath: "/repo", isHostCurrent: true, sessions: [sLocal1, sLocal2] }],
+          { isClientDevice: true },
+        ),
+        fleetDeviceRow(
+          "dev-b",
+          "UBUNTU",
+          [{ workspaceId: "ws-b", name: "OpenBitFun", rootPath: "/home/u/repo", sessions: [sRemote] }],
+          { hostKind: "cli", state: "online" },
+        ),
+      ],
+      removedDeviceIds: [],
+      totals: { running: 0, waiting: 0, unread: 0 },
+    },
+  });
+  const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, host: { handlers: host.handlers } });
+  await app.waitFor("id:sidebar-session-s-a1");
+  await app.press("id:sidebar-session-s-a1");
+  await app.waitFor("id:session-header >> text:Local refactor");
+
+  // Open split with another local session on the same device: redundant local device name stays hidden on Line 2.
+  await app.press("id:session-split-toggle");
+  await app.waitFor("id:secondary-session-header");
+  expect(app.shows("id:session-header >> text:MacBook")).toBe(false);
+  expect(app.shows("id:secondary-session-header >> text:MacBook")).toBe(false);
+  expect(app.shows("id:session-header >> text:OpenBitFun")).toBe(true);
+  expect(app.shows("id:secondary-session-header >> text:OpenBitFun")).toBe(true);
+
+  // Switch the focused secondary pane to the remote UBUNTU session -> BOTH panes now label their device clearly!
+  await app.press("id:sidebar-session-s-b1");
+  await app.waitFor("id:secondary-session-header >> text:Remote build");
+  expect(app.shows("id:session-header >> text:MacBook")).toBe(true);
+  expect(app.shows("id:secondary-session-header >> text:UBUNTU")).toBe(true);
 });
 
 test("non-fleet cross-workspace split resolves real session titles in Pane 1 header", async () => {

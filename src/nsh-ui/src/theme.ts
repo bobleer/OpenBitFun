@@ -1230,8 +1230,10 @@ export const layout = {
   inspectorMinWidth: 360,
   inspectorMaxWidth: 640,
   inspectorSheetWidth: 400,
-  /** The inspector becomes a sheet when the canvas would drop below this. */
+  /** The inspector becomes a sheet when the single-pane canvas would drop below this. */
   canvasMinWidth: 560,
+  /** The inspector becomes a sheet when dual split / BTW panes would drop below this combined width. */
+  splitCanvasMinWidth: 680,
   topBarHeight: 44,
   phoneTopBarHeight: 56,
   /** Left space kept for the macOS traffic lights while the sidebar is hidden. */

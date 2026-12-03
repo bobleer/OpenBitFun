@@ -758,7 +758,7 @@ function sceneElementForGroup(group: string) {
             </View>
           }
         >
-          <SessionsScene overlayInset={sessionPanelOverlayInset} />
+          <SessionsScene overlayInset={sessionPanelOverlayInset} auxPaneHosted />
         </If>
       );
   }
@@ -1844,6 +1844,12 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
     toggleAuxPane();
     navigateScene(tab?.scene ?? "files");
   };
+  const closeIcon = (): IconName => {
+    if (compactShell()) return "close";
+    if (auxPaneSide() === "right") return "panel-right-close";
+    if (auxPaneSide() === "left") return "panel-left-close";
+    return "close";
+  };
   // A host that still overlays its caption on this pane keeps the controls at the leading edge.
   const controlsLead = () => (props.captionInset?.() ?? 0) > 0;
   const controls = () => (
@@ -1870,9 +1876,10 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
         </>
       </If>
       <IconButton
-        icon="close"
+        icon={closeIcon()}
         size={compactShell() ? "md" : "xs"}
         iconSize={compactShell() ? 18 : undefined}
+        testID={!compactShell() && auxPaneOpen() && activeScene() === "sessions" ? "session-tools-toggle" : undefined}
         accessibilityLabel="aux-close"
         tooltip={<TooltipBubble text={tr("nav.closeAuxPane")} shortcut={shortcutLabelFor("panel.toggleRight")} />}
         style={compactShell() ? { width: layout.touchTarget, height: layout.touchTarget, borderRadius: radii.pill } : undefined}
@@ -2433,8 +2440,9 @@ const auxAsSheet = computed(() => {
   if (auxFillsScene() || auxPaneSide() === "bottom" || auxAsOverlay()) return false;
   const width = shellWidth();
   if (width <= 0) return false;
+  const minCanvas = twoSessionPanes() ? layout.splitCanvasMinWidth : layout.canvasMinWidth;
   const canvasAllowance = auxCanvasWidth() - AUX_MIN_WIDTH - AUX_RESIZE_HANDLE_WIDTH;
-  return canvasAllowance < layout.canvasMinWidth;
+  return canvasAllowance < minCanvas;
 });
 
 const auxAtCanvasRight = computed(() =>
@@ -2489,9 +2497,13 @@ const dockedAuxMaxWidth = computed(() => {
   const width = shellWidth();
   if (width <= 0) return AUX_MAX_WIDTH;
   const sceneRowWidth = auxCanvasWidth();
-  const maxShare = splitPaneOpen() ? 0.45 : 0.68;
-  const maxByRow = Math.floor(sceneRowWidth * maxShare) - 9;
-  return Math.max(AUX_MIN_WIDTH, Math.min(AUX_MAX_WIDTH, maxByRow));
+  const maxShare = twoSessionPanes() ? 0.38 : 0.68;
+  const maxByRow = Math.floor(sceneRowWidth * maxShare) - AUX_RESIZE_HANDLE_WIDTH;
+  const minDualSessions = Math.max(SESSION_PANE_MIN_WIDTH * 2 + AUX_RESIZE_HANDLE_WIDTH, 649);
+  const maxBySplit = twoSessionPanes()
+    ? sceneRowWidth - minDualSessions - AUX_RESIZE_HANDLE_WIDTH
+    : AUX_MAX_WIDTH;
+  return Math.max(AUX_MIN_WIDTH, Math.min(AUX_MAX_WIDTH, maxByRow, maxBySplit));
 });
 
 /** Effective docked aux pane width clamped to the current window so reversing drag has no dead zone. */
@@ -2953,9 +2965,9 @@ function AuxPaneSheet() {
         accessibilityElementsHidden={!auxPaneOpen()}
         style={{
           opacity: fade.opacity,
-          pointerEvents: auxPaneOpen() ? "auto" : "none",
+          pointerEvents: auxPaneOpen() ? "box-none" : "none",
           position: "absolute",
-          left: 0,
+          left: !onLeft() && sidebarDocked() ? dockedNavWidth() : 0,
           top: 0,
           right: 0,
           bottom: 0,
@@ -2968,9 +2980,9 @@ function AuxPaneSheet() {
           onPress={() => toggleAuxPane()}
           style={{
             position: "absolute",
-            left: 0,
+            left: onLeft() ? sheetAuxWidth() : 0,
             top: 0,
-            right: 0,
+            right: onLeft() ? 0 : sheetAuxWidth(),
             bottom: 0,
           }}
         />

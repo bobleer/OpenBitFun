@@ -14,6 +14,7 @@ import {
   radii,
   space,
   surfaceWorkingColor,
+  textLineHeight,
   textStyle,
   touchSlop,
   type Palette,
@@ -273,6 +274,8 @@ export interface DeviceBadgeProps {
   exceptionDetail?: string;
   /** Opens the device page. Without it the badge is plain text. */
   onPress?: () => void;
+  /** Compact density (`xs` = 11 px micro text + 10 px glyph for stacked split headers). */
+  size?: "sm" | "xs";
   maxWidth?: number;
   accessibilityLabel?: string;
   testID?: string;
@@ -291,11 +294,12 @@ function exceptionText(props: DeviceBadgeProps): string {
  * exception gets words (" · Offline", " · Update needed").
  */
 export function DeviceBadge(props: DeviceBadgeProps) {
+  const xs = () => props.size === "xs";
   return (
     <View
       testID={props.testID}
       role={props.onPress ? "button" : undefined}
-      hitSlop={props.onPress ? touchSlop(16) : undefined}
+      hitSlop={props.onPress ? touchSlop(xs() ? 14 : 16) : undefined}
       accessibilityLabel={props.accessibilityLabel ?? props.name}
       onPress={props.onPress ? () => props.onPress?.() : undefined}
       focusVisibleStyle={props.onPress ? focusRingStyle() : undefined}
@@ -304,11 +308,11 @@ export function DeviceBadge(props: DeviceBadgeProps) {
         {
           flexDirection: "row",
           alignItems: "center",
-          gap: space.xs,
-          height: 16,
+          gap: xs() ? space.hair : space.xs,
+          height: xs() ? 13 : 16,
           minWidth: 0,
           flexShrink: 1,
-          maxWidth: props.maxWidth ?? 160,
+          maxWidth: props.maxWidth ?? (xs() ? 116 : 160),
           borderRadius: radii.xs,
           cursor: props.onPress ? "pointer" : undefined,
           userSelect: props.onPress ? "none" : undefined,
@@ -317,11 +321,12 @@ export function DeviceBadge(props: DeviceBadgeProps) {
         props.style,
       ]}
     >
-      <Icon name={deviceGlyphIcon(props.kind)} size={12} color={palette().textMuted} />
+      <Icon name={deviceGlyphIcon(props.kind)} size={xs() ? 10 : 12} color={palette().textMuted} />
       <Text
         style={{
-          ...textStyle("caption", { color: palette().textSecondary }),
-          fontWeight: "500",
+          ...textStyle(xs() ? "micro" : "caption", { color: xs() ? palette().textMuted : palette().textSecondary }),
+          fontWeight: xs() ? "400" : "500",
+          ...(xs() ? { lineHeight: textLineHeight(11, 1.15) } : {}),
           flexShrink: 1,
           minWidth: 0,
           numberOfLines: 1,
@@ -336,7 +341,7 @@ export function DeviceBadge(props: DeviceBadgeProps) {
         {text => (
           <Text
             style={{
-              ...textStyle("caption", {
+              ...textStyle(xs() ? "micro" : "caption", {
                 color: props.exception === "update_required" ? palette().warning : palette().textMuted,
                 tabular: true,
               }),
