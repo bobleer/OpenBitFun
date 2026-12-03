@@ -47,8 +47,10 @@ export interface StoredProviderGroup {
 interface ModelSettingsView {
   models: StoredModel[];
   providers: StoredProviderGroup[];
+  supportsCustomRequestBody?: boolean;
 }
 export const storedProviderGroups = signal<StoredProviderGroup[] | null>(null);
+export const providerCustomBodySupported = signal(false);
 export const revealModelProvider = signal<string | null>(null);
 export const modelEditorSaving = signal(false);
 export const modelEditorError = signal("");
@@ -177,6 +179,8 @@ export interface ModelDraft {
   customHeaders: string;
   /** `merge` applies the provider's headers first, `replace` sends only these. */
   customHeadersMode: "merge" | "replace";
+  customRequestBody: string;
+  customRequestBodyMode: "merge" | "trim";
   /** Skip TLS certificate checks (self-signed gateways); off by default. */
   skipSslVerify: boolean;
 }
@@ -219,6 +223,8 @@ const EMPTY_DRAFT: ModelDraft = {
   ...newModelFields,
   customHeaders: "",
   customHeadersMode: "merge",
+  customRequestBody: "",
+  customRequestBodyMode: "merge",
   skipSslVerify: false,
 };
 
@@ -397,6 +403,7 @@ export async function loadModels(): Promise<void> {
     modelSettingsNotice.set("");
     storedModels.set([]);
     storedProviderGroups.set(null);
+    providerCustomBodySupported.set(false);
     closeModelForm();
     modelLabels.set({});
   }
@@ -406,12 +413,14 @@ export async function loadModels(): Promise<void> {
       try {
         const view = await invokeCommand<ModelSettingsView>("get_ai_model_settings", {}, route);
         if (!current()) return;
+        providerCustomBodySupported.set(view.supportsCustomRequestBody === true);
         setStoredModels(view.models, view.providers);
       } catch (error) {
         if (!isMissingCommand(error, "get_ai_model_settings")) throw error;
         const list = await getConfig("ai.models", false, route);
         if (!current()) return;
         storedProviderGroups.set(null);
+        providerCustomBodySupported.set(false);
         setStoredModels(normalizeModels(list));
       }
       modelSettingsLoaded.set(true);
@@ -444,6 +453,8 @@ export interface ModelUpsert {
   enabled?: boolean;
   customHeaders?: Record<string, string> | null;
   customHeadersMode?: string | null;
+  customRequestBody?: string | null;
+  customRequestBodyMode?: ModelDraft["customRequestBodyMode"];
   skipSslVerify?: boolean;
 }
 
@@ -611,6 +622,8 @@ export function openModelEditor(id: string, action: "editModel" | "update" | "ad
     }),
     customHeaders: headerLines(model.custom_headers),
     customHeadersMode: model.custom_headers_mode === "replace" ? "replace" : "merge",
+    customRequestBody: typeof model.custom_request_body === "string" ? model.custom_request_body : "",
+    customRequestBodyMode: model.custom_request_body_mode === "trim" ? "trim" : "merge",
     skipSslVerify: model.skip_ssl_verify === true,
   });
   initialDraft = modelDraft();
@@ -648,6 +661,16 @@ function connectionPatch(draft: ModelDraft, headers: Record<string, string>): Om
   }
   if (!source || patch.customHeaders !== undefined || draft.customHeadersMode !== source.customHeadersMode) {
     patch.customHeadersMode = Object.keys(headers).length ? draft.customHeadersMode : null;
+  }
+  if (providerCustomBodySupported()) {
+    const body = draft.customRequestBody.trim();
+    const previousBody = source?.customRequestBody.trim() ?? "";
+    if (draft.customRequestBody !== (source?.customRequestBody ?? "")) {
+      patch.customRequestBody = body || null;
+    }
+    if (body && (!previousBody || draft.customRequestBodyMode !== source?.customRequestBodyMode)) {
+      patch.customRequestBodyMode = draft.customRequestBodyMode;
+    }
   }
   if (!source || draft.skipSslVerify !== source.skipSslVerify) patch.skipSslVerify = draft.skipSslVerify;
   return patch;

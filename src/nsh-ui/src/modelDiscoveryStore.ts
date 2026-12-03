@@ -515,6 +515,19 @@ function outcomeFromResult(result: ConnectionTestResult | null | undefined): Con
 }
 
 export async function testDraftConnection(draft: ModelDraft): Promise<void> {
+  const customBody = draft.action === "create" ? draft.customRequestBody.trim() : "";
+  if (customBody) {
+    let body: unknown;
+    try {
+      body = JSON.parse(customBody);
+    } catch {
+      body = null;
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      draftTestOutcome.set({ status: "error", success: false, errorDetails: tr("settings.models.invalidRequestBody") });
+      return;
+    }
+  }
   const config = buildTransientModelConfig(draft);
   if (!config || !draft.modelName.trim()) {
     draftTestOutcome.set({
@@ -530,7 +543,9 @@ export async function testDraftConnection(draft: ModelDraft): Promise<void> {
   const current = () => draftTestOutcome() === testing && device === deviceContext();
   try {
     const result = await invokeCommand<ConnectionTestResult>("test_ai_config_connection", {
-      config,
+      config: customBody ? {
+        ...config, custom_request_body: customBody, custom_request_body_mode: draft.customRequestBodyMode,
+      } : config,
     });
     if (current()) draftTestOutcome.set(outcomeFromResult(result));
   } catch (error) {

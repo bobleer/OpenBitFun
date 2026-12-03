@@ -120,6 +120,10 @@ pub struct AiModelUpsertRequest {
     pub custom_headers: Option<Option<Map<String, Value>>>,
     #[serde(deserialize_with = "double_option")]
     pub custom_headers_mode: Option<Option<String>>,
+    #[serde(deserialize_with = "double_option")]
+    pub custom_request_body: Option<Option<String>>,
+    #[serde(deserialize_with = "double_option")]
+    pub custom_request_body_mode: Option<Option<String>>,
     pub skip_ssl_verify: Option<bool>,
 }
 
@@ -355,6 +359,21 @@ fn apply_model_request(
         entry.insert("custom_headers_mode".into(), Value::Null);
     }
 
+    if let Some(body) = &request.custom_request_body {
+        let body = body
+            .as_deref()
+            .map(str::trim)
+            .filter(|body| !body.is_empty());
+        entry.insert("custom_request_body".into(), json!(body));
+    }
+    if let Some(mode) = &request.custom_request_body_mode {
+        let mode = mode.as_deref().map(str::trim);
+        if !matches!(mode, None | Some("merge" | "trim")) {
+            return Err("Custom request body mode must be merge or trim".into());
+        }
+        entry.insert("custom_request_body_mode".into(), json!(mode));
+    }
+
     // Category and capabilities: a new model, or a category change, takes the
     // category's default capabilities unless the request lists its own.
     let stored_category = entry
@@ -456,8 +475,26 @@ fn apply_model_request(
     }
 
     // The entry must still read as the persisted model shape.
-    serde_json::from_value::<AIModelConfig>(Value::Object(entry.clone()))
+    let model = serde_json::from_value::<AIModelConfig>(Value::Object(entry.clone()))
         .map_err(|error| format!("The model entry is invalid: {error}"))?;
+    if request.custom_request_body.is_some() || request.custom_request_body_mode.is_some() {
+        let body = model
+            .custom_request_body
+            .as_deref()
+            .filter(|body| !body.trim().is_empty());
+        if let Some(body) = body {
+            let body = serde_json::from_str::<Value>(body)
+                .ok()
+                .filter(Value::is_object)
+                .ok_or("Custom request body must be a valid JSON object")?;
+            crate::normalization::validate_image_budget_request_body(
+                model.max_images_per_request,
+                Some(&body),
+            )?;
+        } else {
+            entry.insert("custom_request_body_mode".into(), Value::Null);
+        }
+    }
     Ok(clamped)
 }
 
