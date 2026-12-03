@@ -6020,6 +6020,7 @@ dependencies = [
  "fs2",
  "futures",
  "hex",
+ "htmd",
  "image 0.25.10",
  "include_dir",
  "indexmap 2.14.0",

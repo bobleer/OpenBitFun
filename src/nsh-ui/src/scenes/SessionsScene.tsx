@@ -465,7 +465,7 @@ import { composerReferenceDisplayText, mergeSessionReferences, sessionReferenceK
 import { openImageLightbox } from "../ui/ImageLightbox";
 import { OpenBitFunLogoMark } from "../ui/studio";
 import { boardOwnerForPane, requestedBoardReview, openSessionDiagram, openSessionReview, openSessionWhiteboard, chatBoardReview } from "../sessionWhiteboard";
-import { MERMAID_MARKDOWN_EXTENSIONS, renderMarkdownDiagram, documentWebViewsAvailable } from "../ui/markdownEditor";
+import { MERMAID_MARKDOWN_EXTENSIONS, renderMarkdownDiagram } from "../ui/markdownEditor";
 import { externalSessionSourceLabel } from "../externalSession";
 import {
   STATIC_MARKDOWN_OPTIONS,
@@ -474,6 +474,7 @@ import {
   createMarkdownCodeActions,
   createMarkdownStyles,
   extractVisualizeDirectives,
+  hasVisualizeDirective,
   inferCodeLanguage,
   resolveWorkspaceMarkdownLink,
   stripVisualizeDirectives,
@@ -518,7 +519,7 @@ import {
   useTranscriptSelection, useTranscriptSelectionSource,
 } from "../ui/TranscriptSelectionToolbar";
 import { InlineFigureCard } from "../ui/InlineFigureCard";
-import { publishedFigure } from "../toolDetailStore";
+import { publishedFigure, readPublishedFigureSource } from "../toolDetailStore";
 import {
   acceptSideQuestionClose,
   addSideQuestionFileAttachment,
@@ -563,6 +564,7 @@ import { isGenUICall } from "../genui/genuiSource";
 import { NativeUiToolItem } from "../nativeui/NativeUiCard";
 import { isNativeUiCall } from "../nativeui/nativeCardHost";
 import { FigureFrame } from "../visualize/FigureFrame";
+import { regenerateFigure } from "../visualize/LegacyFigure";
 import type { FigureSession } from "../ui/figureSessionBinding";
 import {
   isReviewCommand,
@@ -1122,7 +1124,7 @@ function transcriptRowSearchText(row: TranscriptBlockRow): string {
   if (row.kind === "user") return extractUserMessageFileTags(row.referenceDraft?.text ?? row.text).text;
   if (row.kind === "text" && !row.live) {
     const text = row.text ?? "";
-    return text.includes("\uE200") ? stripVisualizeDirectives(text) : text;
+    return hasVisualizeDirective(text) ? stripVisualizeDirectives(text) : text;
   }
   return "";
 }
@@ -3218,36 +3220,41 @@ function handleMarkdownImagePress(event: { image: { src: string; alt?: string; t
   void openMarkdownImageInLightbox(event.image);
 }
 
-/** Structured summary card for an inline visualization figure (`visualize{...}` or `publishedFigures`). */
-/** An inline visualization figure: draw sealed HTML where this client shows web views, else use its reference card. */
+/** Read the sealed revision from the turn that published it. */
 function InlineFigure(props: {
   figure: InlineFigureDirective;
   turn?: TranscriptTurnView;
   turnId?: string;
+  sessionKey?: string | null;
   onOpenPath: (path: string) => void;
   captureSession: () => FigureSession | undefined;
 }) {
-  const source = () => props.figure.source ?? figureSourceOf(props.turnId, props.figure.path);
-  const unavailable = signal(false);
-  return (
-    <If
-      when={Boolean(source()) && documentWebViewsAvailable() === true && !unavailable()}
-      else={
-        <InlineFigureCard
-          figure={props.figure}
-          turn={props.turn}
-          onOpenPath={props.onOpenPath}
-          captureSession={props.captureSession}
-        />
-      }
-    >
-      <FigureFrame
-        figureKey={`${props.turnId ?? ""}|${props.figure.path}`}
-        source={source()!}
-        onUnavailable={() => unavailable.set(true)}
-      />
-    </If>
-  );
+  const source = signal("");
+  const failed = signal(false);
+  const retry = signal(0);
+  effect(() => {
+    retry();
+    const turn = props.turn;
+    const path = props.figure.path;
+    const direct = props.figure.source ?? figureSourceOf(turn, path);
+    source.set(direct ?? "");
+    failed.set(false);
+    if (direct || !turn || !publishedFigure(turn, path)) return;
+    let current = true;
+    cleanup(() => { current = false; });
+    void readPublishedFigureSource(turn, path).then(
+      result => { if (current) source.set(result.source); },
+      () => { if (current) failed.set(true); },
+    );
+  });
+  const append = (message: string) => props.captureSession()?.appendDraft(message) ?? false;
+  const regenerate = () => regenerateFigure([props.figure.title || props.figure.slug, props.figure.path, props.turnId].filter(Boolean).join(" · "), append);
+  const identity = () => JSON.stringify([props.sessionKey, props.turnId, props.figure.path]);
+  return <If when={source()} else={<InlineFigureCard figure={props.figure} failed={failed()} onOpenPath={props.onOpenPath}
+    onRetry={() => retry.update(n => n + 1)} onRegenerate={regenerate} /> }>
+    <FigureFrame figureKey={identity()} title={props.figure.title || props.figure.slug}
+      source={source()} onFollowUp={append} onRegenerate={regenerate} />
+  </If>;
 }
 
 function openFigurePath(path: string) {
@@ -3301,7 +3308,7 @@ const EMPTY_FIGURES: InlineFigureDirective[] = [];
 function MarkdownBody(props: { text: string; live?: boolean; itemKey?: string; turn?: TranscriptTurnView; fullText?: string; pane?: 0 | 1; sessionKey?: string | null; searchKey?: string }) {
   const selection = useTranscriptSelectionSource(() => props.itemKey);
   const parsed = computed(() =>
-    props.text.includes("\uE200")
+    hasVisualizeDirective(props.text)
       ? extractVisualizeDirectives(props.text, { streaming: props.live })
       : { text: props.text, figures: EMPTY_FIGURES },
   );
@@ -3319,7 +3326,7 @@ function MarkdownBody(props: { text: string; live?: boolean; itemKey?: string; t
   });
   const figures = computed(() => {
     if (props.fullText) {
-      return props.fullText.includes("\uE200") ? extractVisualizeDirectives(props.fullText).figures : EMPTY_FIGURES;
+      return hasVisualizeDirective(props.fullText) ? extractVisualizeDirectives(props.fullText).figures : EMPTY_FIGURES;
     }
     return parsed().figures;
   });
@@ -3354,12 +3361,13 @@ function MarkdownBody(props: { text: string; live?: boolean; itemKey?: string; t
         />
       </If>
       <If when={figures().length > 0}>
-        <View style={{ gap: space.xs }}>
+        <View style={{ width: "100%", minWidth: 0, gap: space.xs }}>
           <Each of={figures()} key={fig => fig.path}>
             {fig => (
               <InlineFigure
                 figure={fig()}
                 turn={props.turn}
+                sessionKey={props.sessionKey}
                 turnId={props.turn?.turnId ?? turnIdOfItemKey(props.itemKey)}
                 onOpenPath={openFigurePath}
                 captureSession={() => captureFigureSession(props.pane ?? 0, props.sessionKey)}
@@ -3414,7 +3422,7 @@ async function sendSessionCardMessage(origin: string, text: string, sendDuringTu
   return false;
 }
 
-function SessionGenUIToolCard(props: { call: ToolCallView; cardId: string; sessionKey: string | null; turnId: string }) {
+function SessionGenUIToolCard(props: { pane: 0 | 1; call: ToolCallView; cardId: string; sessionKey: string | null; turnId: string }) {
   const state = computed(() => persistedToolState(props.call));
   return (
     <GenUIToolItem
@@ -3423,6 +3431,8 @@ function SessionGenUIToolCard(props: { call: ToolCallView; cardId: string; sessi
       status={state()}
       sessionKey={props.sessionKey}
       turnId={props.turnId}
+      onRegenerate={() => regenerateFigure([props.turnId, props.call.id || props.cardId].join(" · "),
+        text => captureFigureSession(props.pane, props.sessionKey)?.appendDraft(text) ?? false)}
       onSubmit={sendSessionCardMessage}
       fallback={<ToolCard call={props.call} cardId={props.cardId} status={state()} />}
     />
@@ -3516,6 +3526,10 @@ function SessionTranscriptTool(props: {
           }
         >
           <NativeUiToolItem
+            stateKey={JSON.stringify([props.sessionKey, props.turnId, props.call.id || props.cardId])}
+            appendDraft={text => captureFigureSession(props.pane, props.sessionKey)?.appendDraft(text) ?? false}
+            onRegenerate={() => regenerateFigure([props.turnId, props.call.id || props.cardId].join(" · "),
+              text => captureFigureSession(props.pane, props.sessionKey)?.appendDraft(text) ?? false)}
             call={props.call}
             cardId={props.cardId}
             status={persistedToolState(props.call)}
@@ -3532,6 +3546,7 @@ function SessionTranscriptTool(props: {
       }
     >
       <SessionGenUIToolCard
+        pane={props.pane}
         call={props.call}
         cardId={props.cardId}
         sessionKey={props.sessionKey}
@@ -4706,11 +4721,12 @@ function TranscriptBlockCell(props: {
 
         <If when={figuresRow()}>
           {r => (
-            <View style={{ gap: space.xs }}>
+            <View style={{ width: "100%", minWidth: 0, gap: space.xs }}>
               <Each of={r().figures} key={fig => fig.path}>
                 {fig => (
                   <InlineFigure
                     figure={fig()}
+                    sessionKey={r().sessionKey}
                     turn={r().transcriptTurn}
                     turnId={r().turnId}
                     onOpenPath={openFigurePath}

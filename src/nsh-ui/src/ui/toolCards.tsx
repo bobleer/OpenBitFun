@@ -47,7 +47,14 @@ import { stateColor } from "./fleet";
 import { pushToast } from "./overlays";
 import { Icon, type IconName } from "./icons";
 import { openImageLightbox } from "./ImageLightbox";
-import { createDiffViewStyles, extractVisualizeDirectives, inferCodeLanguage, stripVisualizeDirectives } from "./markdown";
+import {
+  canonicalVisualizePath,
+  createDiffViewStyles,
+  extractVisualizeDirectives,
+  hasVisualizeDirective,
+  inferCodeLanguage,
+  stripVisualizeDirectives,
+} from "./markdown";
 import {
   ActiveFlowText,
   BrandSpinner,
@@ -261,7 +268,7 @@ export function visualizationFiguresOf(call: ToolCallView): Array<{ path: string
   const figures: Array<{ path: string; slug: string; title?: string }> = [];
   const seen = new Set<string>();
   const add = (path: string, title?: string) => {
-    const trimmed = path.trim();
+    const trimmed = canonicalVisualizePath(path.trim());
     if (!trimmed || seen.has(trimmed)) return;
     seen.add(trimmed);
     const base = trimmed.replace(/\\/g, "/").split("/").filter(Boolean).pop() ?? trimmed;
@@ -269,7 +276,7 @@ export function visualizationFiguresOf(call: ToolCallView): Array<{ path: string
     figures.push({ path: trimmed, slug, ...(title ? { title } : {}) });
   };
   const scanText = (raw: string | undefined) => {
-    if (!raw || !raw.includes("\uE200")) return;
+    if (!raw || !hasVisualizeDirective(raw)) return;
     for (const fig of extractVisualizeDirectives(raw).figures) add(fig.path, fig.title);
   };
   if (typeof call.result === "string") scanText(call.result);

@@ -1,7 +1,9 @@
 use super::plan_artifact_diagnostics::{
     diagnose_plan_artifact, is_plan_artifact_path, PlanArtifactIssue,
 };
-use crate::agentic::inline_figure::{verify_written_figure, written_figure_uri};
+use crate::agentic::inline_figure::{
+    canonical_figure_write_path, verify_written_figure, written_figure_uri,
+};
 use crate::agentic::tools::file_permissions::file_permission_intents_allowing_managed_plan_edits;
 use crate::agentic::tools::file_tool_guidance::is_file_tool_guidance_message;
 use crate::agentic::tools::framework::{
@@ -262,7 +264,7 @@ impl FileWriteTool {
             "properties": {
                 "payload": {
                     "type": "string",
-                    "description": "A path-first Write payload in the format `+++ {file_path}\n{file_content}` (workspace-relative path, absolute path inside the workspace, or exact `openbitfun://...` URI). Content lines do not need a leading `+`."
+                    "description": "A path-first Write payload in the format `+++ {file_path}\n{file_content}` (workspace-relative path, absolute path inside the workspace, or exact `openbitfun://...` URI). New inline figures must use the `openbitfun://current-session/artifacts/visualizations/v2/` namespace, defaulting to native OpenUI JSON (kind openui-lang with nonempty content) and using self-contained HTML only when browser runtime capabilities (Canvas/animations/games) are needed. Content lines do not need a leading `+`."
                 }
             },
             "required": ["payload"],
@@ -276,6 +278,7 @@ impl FileWriteTool {
 Accepts ONLY the single `payload` string in format:
 `+++ {file_path}\n{file_content}`
 - Line 1 must start with `+++ ` followed by a workspace-relative path, an absolute path inside the workspace, or an exact `openbitfun://...` URI; everything after the first newline is written verbatim (do NOT add leading `+` or diff headers; do NOT pass `file_path` or `content` as separate keys).
+- New inline figures must use `openbitfun://current-session/artifacts/visualizations/v2/<slug>.html` (native OpenUI JSON by default, or self-contained HTML for free-form browser simulations/animations). The `v1` namespace is read-compatible only and is normalized to `v2` for new writes.
 - If `+++ {file_path}` is missing, the payload is saved to `__OPENBITFUN_WRITE_FALLBACK_DIRECTORY__/write_{suffix}.tmp`.
 - Prefer `Edit` for existing files; if overwriting an existing file, use the Read tool first.
 - Do not create unsolicited documentation/README files or add emojis unless requested.
@@ -356,7 +359,7 @@ impl Tool for FileWriteTool {
     ) -> OpenBitFunResult<Vec<PermissionIntent>> {
         let parsed = Self::parse_payload(input).map_err(OpenBitFunError::validation)?;
         let file_path = match parsed {
-            ParsedWritePayload::Target { file_path, .. } => file_path.to_string(),
+            ParsedWritePayload::Target { file_path, .. } => canonical_figure_write_path(file_path),
             ParsedWritePayload::MissingPath { .. } => Self::fallback_file_path(context),
         };
         file_permission_intents_allowing_managed_plan_edits("edit", [file_path.as_str()], context)
@@ -396,7 +399,7 @@ impl Tool for FileWriteTool {
                 context,
                 "Write",
                 "write",
-                file_path,
+                &canonical_figure_write_path(file_path),
                 force_requested,
             )
             .await
@@ -408,7 +411,8 @@ impl Tool for FileWriteTool {
         if let Some(ctx) = context {
             let preflight_error = match &parsed {
                 ParsedWritePayload::Target { file_path, .. } => {
-                    Self::preflight_write_error(ctx, file_path).await
+                    let canonical = canonical_figure_write_path(file_path);
+                    Self::preflight_write_error(ctx, &canonical).await
                 }
                 ParsedWritePayload::MissingPath { .. } => {
                     let fallback_path = Self::fallback_file_path(ctx);
@@ -457,9 +461,13 @@ impl Tool for FileWriteTool {
         match Self::parse_payload(input) {
             Ok(ParsedWritePayload::Target { file_path, content }) => {
                 if options.verbose {
-                    format!("Writing {} characters to {}", content.len(), file_path)
+                    format!(
+                        "Writing {} characters to {}",
+                        content.len(),
+                        canonical_figure_write_path(file_path)
+                    )
                 } else {
-                    format!("Write {}", file_path)
+                    format!("Write {}", canonical_figure_write_path(file_path))
                 }
             }
             Ok(ParsedWritePayload::MissingPath { content }) => {
@@ -484,9 +492,11 @@ impl Tool for FileWriteTool {
         let ignored_parameter_names = Self::ignored_top_level_parameter_names(input);
         let parsed = Self::parse_payload(input).map_err(OpenBitFunError::tool)?;
         let (file_path, content, missing_path_fallback) = match parsed {
-            ParsedWritePayload::Target { file_path, content } => {
-                (file_path.to_string(), content.to_string(), false)
-            }
+            ParsedWritePayload::Target { file_path, content } => (
+                canonical_figure_write_path(file_path),
+                content.to_string(),
+                false,
+            ),
             ParsedWritePayload::MissingPath { content } => {
                 (Self::fallback_file_path(context), content.to_string(), true)
             }
@@ -813,7 +823,14 @@ mod tests {
             .insert("__openbitfun_test_runtime_root".into(), json!(root.path()));
         let uri = "openbitfun://current-session/artifacts/visualizations/v2/map.html";
         let write = |content: &str| json!({"payload": format!("+++ {uri}\n{content}")});
-        for body in ["".into(), "x".repeat(1024 * 1024 + 1)] {
+        for body in [
+            "".into(),
+            "x".repeat(1024 * 1024 + 1),
+            "plain text without markup".into(),
+            "{not valid json".into(),
+            json!({"kind":"openui-lang","content":"   "}).to_string(),
+            "<figure data-openbitfun-visualize><script type=\"application/json\" data-openbitfun-openui>{\"kind\":\"openui-lang\",\"content\":\"\"}</script></figure>".into(),
+        ] {
             let result = FileWriteTool::new()
                 .call_impl(&write(&body), &context)
                 .await
@@ -823,6 +840,22 @@ mod tests {
             };
             assert_eq!(data["visualization_uri"], uri);
             assert_eq!(data["visualization_checked"], false);
+        }
+        // Valid native OpenUI (including explicit HtmlView escape hatch) and free-form Canvas HTML publish.
+        for valid_body in [
+            json!({"kind":"openui-lang","content":"root = Text(\"ok\")"}).to_string(),
+            json!({"kind":"openui-lang","content":"root = HtmlView(\"<canvas id='sim'></canvas>\", 300, \"Pendulum\")"}).to_string(),
+            "<figure data-openbitfun-renderer=\"webview\"><canvas id=\"pendulum\"></canvas><script>requestAnimationFrame(() => {})</script></figure>".to_string(),
+        ] {
+            let result = FileWriteTool::new()
+                .call_impl(&write(&valid_body), &context)
+                .await
+                .unwrap();
+            let ToolResult::Result { data, .. } = &result[0] else {
+                panic!("missing receipt")
+            };
+            assert_eq!(data["visualization_uri"], uri);
+            assert_ne!(data["visualization_checked"], false);
         }
         context.custom_data.insert(
             openbitfun_agent_runtime::remote_file_delivery::TOOL_CONTEXT_REMOTE_FILE_DELIVERY_KEY
@@ -876,7 +909,8 @@ mod tests {
             context
                 .custom_data
                 .insert("__openbitfun_test_runtime_root".into(), json!(root.path()));
-            let html = format!("<figure>{session}</figure>");
+            let html = json!({"kind":"openui-lang", "content":format!("root = Text({session:?})")})
+                .to_string();
             let result = FileWriteTool::new()
                 .call_impl(&json!({"payload": format!("+++ {uri}\n{html}")}), &context)
                 .await
@@ -935,7 +969,7 @@ mod tests {
                     panic!("missing absolute edit")
                 };
                 assert_eq!(data["visualization_uri"], uri);
-                assert_eq!(data["visualization_source"], "<figure>tick</figure>");
+                assert_eq!(data["visualization_source"], html.replace(session, "tick"));
             } else {
                 let resolved = context.resolve_tool_path(file.to_str().unwrap()).unwrap();
                 assert!(
@@ -945,6 +979,39 @@ mod tests {
             }
         }
         assert_eq!(remote_fs.writes.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn new_legacy_visual_artifact_writes_are_stored_under_v2() {
+        let root = tempfile::tempdir().expect("temporary runtime root");
+        let mut context = local_context(root.path().join("workspace"));
+        context.session_id = Some("legacy-write".into());
+        context
+            .custom_data
+            .insert("__openbitfun_test_runtime_root".into(), json!(root.path()));
+        let legacy = "openbitfun://current-session/artifacts/visualizations/v1/legacy.html";
+        let canonical = "openbitfun://current-session/artifacts/visualizations/v2/legacy.html";
+
+        let result = FileWriteTool::new()
+            .call_impl(
+                &json!({"payload": format!("+++ {legacy}\n<figure>legacy</figure>")}),
+                &context,
+            )
+            .await
+            .expect("legacy visualization write should be normalized");
+        let ToolResult::Result { data, .. } = &result[0] else {
+            panic!("expected write receipt");
+        };
+        assert_eq!(data["file_path"], canonical);
+        assert_eq!(data["visualization_uri"], canonical);
+        assert!(root
+            .path()
+            .join("sessions/legacy-write/artifacts/visualizations/v2/legacy.html")
+            .is_file());
+        assert!(!root
+            .path()
+            .join("sessions/legacy-write/artifacts/visualizations/v1/legacy.html")
+            .exists());
     }
 
     #[tokio::test]

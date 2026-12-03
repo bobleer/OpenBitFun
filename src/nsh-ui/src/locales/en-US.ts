@@ -3232,6 +3232,9 @@ export const enUSMessages = {
   // end studio polish home/assistants
   // Work polish (round 5) — chat
   "chat.polish.showFullReply": "Show the full reply ({{count}} more lines)",
+  "chat.figures.regenerate": "Regenerate native figure",
+  "chat.figures.savedContent": "This saved view may contain only part of the original figure.",
+  "chat.figures.regeneratePrompt": "Use visualize to regenerate this figure with native OpenUI in this conversation: {{reference}}.",
   "chat.figures.previewUnavailable": "The saved figure could not be displayed.",
   "chat.figures.data": "View data",
   "chat.figures.noData": "No data in this selection.",

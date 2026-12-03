@@ -329,15 +329,6 @@ impl Tool for SkillTool {
         let file_delivery = context.custom_data
             .get(openbitfun_agent_runtime::remote_file_delivery::TOOL_CONTEXT_REMOTE_FILE_DELIVERY_KEY)
             .and_then(Value::as_bool) == Some(true);
-        #[cfg(debug_assertions)]
-        if !file_delivery
-            && !context.is_remote()
-            && skill_data.key == "user::openbitfun-system::visualize"
-        {
-            if let Ok(guide) = std::env::var("OPENBITFUN_VISUALIZE_DEV_GUIDE") {
-                skill_data.content.push_str(&format!("\n\nThe local development renderer supports the extended component API documented in {guide}."));
-            }
-        }
         if file_delivery && skill_data.key == "user::openbitfun-system::visualize" {
             skill_data.content =
                 openbitfun_agent_runtime::remote_file_delivery::remote_file_delivery_reminder()

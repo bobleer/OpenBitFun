@@ -381,16 +381,7 @@ switcher in the main flow.
   on the live tool. State a user changes lives per card for the transcript's
   lifetime; nothing is persisted. Images, maps and HTML are shown without
   network or scripts and say so.
-- `src/visualize/`: visualize-skill figures. The transcript carries each
-  turn's sealed figure HTML (`publishedFigures`, read as an array or the older
-  map); `FigureFrame` shows it in an offline web view (`figureDocument.ts`:
-  strict CSP, the reader's palette as the CSS variables the skill names,
-  `window.openai` over `window.nsh.postMessage`, ECharts when the fragment uses
-  it, registered as `echartsScript` by each entry from `assets/vendor`). A
-  follow-up fills the composer; links open in the system browser; state lives
-  per figure while the window shows the transcript. Without web views, or
-  without a sealed source, the reference card shows. Atlas maps, street
-  basemaps, `viz-calendar` and data bindings are not ported.
+- The shared visualize reader loads sealed sources from the producing turn. `FigureFrame` routes via `resolveFigureRenderer(source, capabilities)` (Native-first + Explicit WebView Escape Hatch): OpenUI programs and supported Stage-1 declarative figures (`line`, `area`, `bar`, `pie`, `donut`, `scatter`, `table`, `tabs`, `layers`, `calendar`) draw with NSH (`GenUIApplication` / `NativeFigure`, with `figureKey`-persisted interactive state); explicit free-form HTML/Canvas/animations and `HtmlView` run in the controlled offline `WebViewFigure` when the host has WebView capability and degrade cleanly to `LegacyFigure` otherwise; unsupported/invalid payloads show a reference card with recoverable text/observations. Follow-ups from every path route only to the owning session draft.
 - `src/nativeui/` and `genui-kit/`: `NativeUI` cards (TSX the Agent writes,
   compiled by `openbitfun-native-ui`). A host that runs them installs
   `installNativeCardHost` (the desktop's `openbitfun.genui-card` native

@@ -11,7 +11,6 @@ import { Clipboard, computed, openUrl, signal, Text, View } from "nsh";
 import type { JSX, Signal } from "nsh";
 import type { ToolCallView } from "../format";
 import { tr } from "../i18n";
-import { composerText } from "../state";
 import { fontMono, palette, radii, space, textLineHeight, textSize, uiFontScale } from "../theme";
 import { Icon } from "../ui/icons";
 import { pushToast } from "../ui/overlays";
@@ -55,7 +54,13 @@ function cardTheme(): Record<string, unknown> {
   };
 }
 
-export function NativeUiToolItem(props: {
+interface CardActions {
+  stateKey: string;
+  appendDraft: (text: string) => boolean;
+  onRegenerate: () => void;
+}
+
+export function NativeUiToolItem(props: CardActions & {
   call: ToolCallView;
   cardId: string;
   status: ToolRunState;
@@ -65,7 +70,7 @@ export function NativeUiToolItem(props: {
   return (
     <If when={props.status !== "failed" && props.status !== "cancelled"} else={props.fallback}>
       <If when={card()?.factory} else={<NativeUiPending title={card()?.title ?? ""} />}>
-        <NativeUiCardView card={card()!} cardId={props.call.id || props.cardId} />
+        <NativeUiCardView stateKey={props.stateKey} appendDraft={props.appendDraft} onRegenerate={props.onRegenerate} card={card()!} cardId={props.call.id || props.cardId} />
       </If>
     </If>
   );
@@ -116,19 +121,19 @@ function NativeUiPending(props: { title: string }) {
   );
 }
 
-function NativeUiCardView(props: { card: NativeUiCall; cardId: string }) {
+function NativeUiCardView(props: CardActions & { card: NativeUiCall; cardId: string }) {
   const failure = signal("");
   const showSource = signal(false);
   const host = computed(() => nativeCardHost());
   const reason = computed(() => unsupportedReason(props.card));
-  const state = cardStates.get(props.cardId) ?? {};
-  cardStates.set(props.cardId, state);
+  const state = cardStates.get(props.stateKey) ?? {};
+  cardStates.set(props.stateKey, state);
 
   const ask = (event: { text?: string }) => {
     const text = String(event.text ?? "").trim();
     if (!text) return;
-    composerText.set(text);
-    pushToast(tr("nativeUi.askReady"), "info");
+    if (props.appendDraft(text)) pushToast(tr("nativeUi.askReady"), "info");
+    else pushToast(tr("chat.figures.draftUnavailable"), "warning");
   };
   const copy = (event: { text?: string }) => {
     void Clipboard.writeText(String(event.text ?? "")).then(
@@ -182,6 +187,9 @@ function NativeUiCardView(props: { card: NativeUiCall; cardId: string }) {
         <Text style={{ color: palette().danger, fontSize: textSize(12), lineHeight: textLineHeight(12, 1.4) }}>
           {tr("nativeUi.failed", { message: failure() })}
         </Text>
+      </If>
+      <If when={!host() || !!reason() || !!failure()}>
+        <Button label={tr("chat.figures.regenerate")} size="sm" variant="ghost" onPress={props.onRegenerate} />
       </If>
       <If when={showSource()}>
         <SourceView source={props.card.source} visible={showSource} />

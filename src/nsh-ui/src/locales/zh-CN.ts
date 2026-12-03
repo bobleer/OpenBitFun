@@ -3231,6 +3231,9 @@ export const zhCNMessages: Record<MessageKey, string> = {
   // end studio polish home/assistants
   // Work polish (round 5) — chat
   "chat.polish.showFullReply": "显示完整回复（还有 {{count}} 行）",
+  "chat.figures.regenerate": "重新生成原生图",
+  "chat.figures.savedContent": "这里显示旧图中可恢复的内容。",
+  "chat.figures.regeneratePrompt": "请使用 visualize 在本会话中用原生 OpenUI 重新生成这张图：{{reference}}。",
   "chat.figures.previewUnavailable": "无法显示已保存的图表。",
   "chat.figures.data": "查看数据",
   "chat.figures.noData": "当前筛选没有数据。",

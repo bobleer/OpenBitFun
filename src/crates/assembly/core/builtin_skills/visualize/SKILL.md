@@ -1,29 +1,51 @@
 ---
 name: visualize
-description: "Show an inline visual or interactive tool in chat (diagrams, charts, spatial explanations, architecture, comparisons, mockups, simulations). Use proactively when a diagram or interactive control clarifies the answer; for an explicit webpage, app, or downloadable file, deliver that file instead."
+description: "Show a visual or an interactive tool in the conversation. Use for diagrams, maps, charts, spatial explanations, project architecture, comparisons, mockups and working simulations such as clocks. Use proactively when an illustration or an adjustable input would make an explanation easier to understand. An explicit request for a webpage, application or downloadable file asks for that deliverable."
 ---
 
 # Visual answers in FlowChat
 
-Choose the format from what the reader needs to see or do.
+## Output contract
 
-- Use a Markdown table for a comparison the reader can understand by scanning rows and columns.
-- When named nodes and labeled links tell the whole story, put a fenced `mermaid` diagram directly in the reply. This works for dependencies, message sequences, processes and state transitions. Explain what the arrows mean. Split distinct views when combining them would make the diagram hard to read. The Markdown reply is the complete deliverable for these diagrams.
-- Use an inline HTML figure when spatial placement matters, something moves, or the reader needs to change an input and see the result. For example, a diagram that lets the reader switch between execution paths can use a selector to update the highlighted path. A request for a working object such as a pendulum calls for an inline simulation.
-- For an explicitly requested standalone webpage, implement it in the workspace and link the entry file.
+Use the current artifact and reference formats in every new response. Write figures under `openbitfun://current-session/artifacts/visualizations/v2/`. Put an inline reference on its own line only as `visualize{"path":"openbitfun://current-session/artifacts/visualizations/v2/<slug>.html"}`. Do not use the legacy `visualizations/v1/` namespace, and do not emit a fenced `visualize{"path":...}` line. Existing v1 figures remain readable when a user asks to revise or reuse one, but new writes and new references must use v2.
 
-For a layered overview, draw the endpoints of the actual edges. If the dependencies are between layers, use one node per layer, for example `Clients["Clients<br/>Desktop · Web"] --> API["Application API"]`. List member packages in the accompanying text. Expand a layer into a subgraph when showing how its members connect. Use the host Mermaid theme so labels and arrows follow the reader's skin.
+Choose the format from what the reader needs to see or do:
 
-## Inline HTML figures
+- **Markdown table**: use for a comparison the reader can understand by scanning rows and columns.
+- **Native declarative figure (preferred for editorial visuals & specialist views)**:
+  - `version: 2, kind: "layers"` — interactive 3D stacked architecture layers with dependency direction, selected-layer path, and representative modules. Use this single figure for a layered system overview.
+  - `version: 2, kind: "tabs"` — illustrated introduction with flow `nodes` (built-in isometric icons or custom `drawing` SVG paths), selectable `variants`, editorial milestone `outline`, tables, progress indicators, and form controls.
+  - `version: 2, kind: "calendar"` — day/week/month schedule with tone-coded events.
+  - Standard chart configurations & specialist widgets (`bar`, `line`, `area`, `pie`, `scatter`, `stackedBar`, `stackedArea`, `heatmap`, `sankey`, `boxPlot`, `waterfall`, `funnel`, `histogram`, `sparkline`, `simulation`, `request-waterfall`, `flame-chart`, `stack-trace`). Simple charts render natively; advanced charts and traces render through the built-in offline renderer automatically.
+- **Native OpenUI figure (`kind: "openui-lang"`)**: default for custom interactive layouts, KPI strips, dashboards, timelines (`List(..., true)`), responsive card grids (`Grid(..., 240)`), forms, pickers, tables, maps, and custom `Svg` schematics. Desktop and mobile readers evaluate OpenUI directly into native NSH components with native theme, layout, and accessibility.
+- **Explicit WebView escape hatch**: use only for free-form content that needs a browser runtime — pendulums, particle/physics simulations, mini-games, complex `requestAnimationFrame` animations, interactive `<canvas>`, or custom DOM/SVG scripting. Emit a self-contained offline HTML fragment with `data-openbitfun-renderer="webview"` (or wrap it in OpenUI `HtmlView(...)`). Never use WebView as a fallback for standard UI.
+- **Fenced `mermaid`**: use only when the user explicitly asks for Mermaid or when a plain text diagram is the complete requested deliverable.
+- **Standalone webpage**: when explicitly requested, implement it in the workspace and link the entry file.
 
-Choose the view around the reader's decision. For today or tonight, verify the current local time at the destination before choosing events. Offer start times the reader can still use today. For a dated day trip or a question about today's plans, build a clean HTML/CSS timeline or schedule with times and durations; if the arrival or departure time is flexible, provide a labeled native `<select>` or `<input>` that recalculates affected stops and return time together. On a follow-up, preserve the places and choices already made.
+## Theme adaptation (mandatory)
 
-Use `Write` with a single patch section. The first line names the session artifact, for example `+++ openbitfun://current-session/artifacts/visualizations/v2/evening-plan.html`. Put the literal HTML fragment below it.
+Every figure MUST adapt seamlessly to both Light and Dark host themes:
 
-For an interactive diagram, chart, mockup, or spatial layout, use readable self-contained HTML, CSS, and SVG (never invent shorelines, roads, or geographic coordinates without sourced geometry; for maps/routes, use sourced SVG coordinates or a clear schematic diagram and label it honestly). Keep labels close to the elements they describe and make each control visibly update the relevant view. Use native buttons, sliders, checkboxes, and selects, explicit axis labels and units, responsive dimensions, and theme variables such as `--foreground`, `--background`, `--muted-foreground`, and `--viz-series-1`. Tabs with `role="tab"` select panels by `aria-controls`. For charts, the frame supplies Apache ECharts when the fragment uses `echarts.init()`. Give the chart a nonzero height and resize it with its container. For a simulation, implement the moving object and keep essential labels visible.
+- **Never hard-code dark or light backgrounds, card fills, or ink hex colors** (no `#0d1117`, `#0f172a`, `#111827`, `#1e293b`, `#ffffff`, `rgba(0,0,0,...)` page shells).
+- **Standard cards, grids, tabs, comparisons, timelines, tables, and charts MUST use Native OpenUI (`data-openbitfun-openui`) or a declarative JSON figure (`layers`, `tabs`, `calendar`, `request-waterfall`, `flame-chart`, `stack-trace`, charts)** — never raw HTML/CSS. Native components automatically inherit the host theme.
+- **Explicit WebView escape hatch (`data-openbitfun-renderer="webview"` / `HtmlView`)**: style exclusively with host CSS variables (`var(--background)`, `var(--card)`, `var(--surface)`, `var(--foreground)`, `var(--muted-foreground)`, `var(--border)`, `var(--primary)`, `var(--viz-series-1..12)`), never set `min-height: 100vh`, and redraw `<canvas>` on `window.addEventListener("openbitfun:figure-appearance", ...)` using `getComputedStyle(document.documentElement)`.
 
-Skip temporary scripts, local servers, and browser previews. Review your HTML/JS carefully before writing, and use `Edit` on the same URI if anything needs repair. Finish with a short reader-facing reply. FlowChat attaches the figure automatically. To position multiple figures in a particular order, copy each exact reference onto its own line:
+## Visual design rules
 
-    visualize{"path":"openbitfun://current-session/artifacts/visualizations/v2/overview.html"}
+Match the visual structure to the content instead of defaulting to a wall of identical text cards:
 
-Add `"mode":"wide"` to the reference for a wide figure. Use `window.openai.setWidgetState({modelContent, privateContent})` for selections that survive replay, keeping reader-only selections in `privateContent`.
+- **Evolution, history, or milestones**: prefer a single editorial vertical timeline (`kind: "tabs"` with `outline`, or OpenUI `List(..., true)` paired with a summary KPI strip and trend `Chart`), rather than stacking 6–10 plain text cards.
+- **Layered architecture**: use `version: 2, kind: "layers"` (2–12 ordered layers, short name, one-sentence summary, optional `path` and representative `modules`).
+- **Workflows & system walkthroughs**: use `version: 2, kind: "tabs"` with `nodes` (2–5 stages with built-in icons or custom 146 × 95 `drawing` paths) and optional `variants` for mode comparison.
+- **Card hierarchy**: when using OpenUI `Card`, keep each card title short (3–6 words) using `Title(..., "sm")` or `Title(..., "md")`. Put step numbers, dates, and tags in `Caption` or `Badge` above the title — never cram `"01 · 2025-04-16  Title..."` into a single oversized heading.
+- **Responsive grids**: use `Grid(items, 2, 260)` (`Grid(children, columns, minChildWidth, gap)`) for 3+ cards so cards sit in a clean 2-column grid on desktop and stack on narrow panes. Reserve `Row([a, b])` for 2 balanced sibling cards or compact horizontal strips.
+- **Charts & diagrams**: use ordered observations, explicit axis units/labels, and theme tokens (`accent`, `surface`, `border`, `foreground`, `muted`, `blue`, `green`, `orange`, `red`) instead of hard-coded hex colors.
+
+## Writing figures
+
+See `references/components.md` for full schemas and examples of:
+1. Native OpenUI (`kind: "openui-lang"`),
+2. Interactive declarative figures v1/v2 (`layers`, illustrated `tabs`, `calendar`, `request-waterfall`, `flame-chart`, `stack-trace`, `simulation`, and standard chart configurations), and
+3. Explicit WebView escape hatch (`data-openbitfun-renderer="webview"` and `window.openai` APIs).
+
+Write the complete artifact with one `Write` payload whose first line is `+++` followed by its v2 URI (`+++ openbitfun://current-session/artifacts/visualizations/v2/<slug>.html`). Read the receipt; if publication fails, repair the same URI before replying. FlowChat attaches the published figure automatically.

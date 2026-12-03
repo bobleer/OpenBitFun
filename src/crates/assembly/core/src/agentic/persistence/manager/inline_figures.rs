@@ -132,31 +132,44 @@ fn completed_figure_source(
 ) -> Option<String> {
     use openbitfun_services_core::bounded_fs::{read_bounded_text, BoundedTextRead};
     let root = session.parent()?.canonicalize().ok()?;
-    let path = root
-        .join(session.file_name()?)
-        .join("artifacts/visualizations/v2")
-        .join(filename);
-    if path.canonicalize().ok()? != path {
-        return None;
-    }
-    let metadata = std::fs::metadata(&path).ok()?;
-    if !metadata.is_file() || metadata.len() > MAX_SOURCE_BYTES as u64 {
-        return None;
-    }
-    if let Some(start) = modified_since {
-        let modified = metadata
-            .modified()
-            .ok()?
-            .duration_since(std::time::UNIX_EPOCH)
-            .ok()?;
-        if modified.as_millis() < start as u128 {
-            return None;
+    for version in ["v2", "v1"] {
+        let path = root
+            .join(session.file_name()?)
+            .join("artifacts/visualizations")
+            .join(version)
+            .join(filename);
+        let Ok(canonical) = path.canonicalize() else {
+            continue;
+        };
+        if canonical != path {
+            continue;
+        }
+        let metadata = match std::fs::metadata(&path) {
+            Ok(metadata) if metadata.is_file() && metadata.len() <= MAX_SOURCE_BYTES as u64 => {
+                metadata
+            }
+            _ => continue,
+        };
+        if let Some(start) = modified_since {
+            let modified = match metadata
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            {
+                Some(modified) => modified,
+                None => continue,
+            };
+            if modified.as_millis() < start as u128 {
+                continue;
+            }
+        }
+        if let Ok(BoundedTextRead::Content(text)) = read_bounded_text(&path, MAX_SOURCE_BYTES) {
+            if !text.is_empty() {
+                return Some(text);
+            }
         }
     }
-    match read_bounded_text(&path, MAX_SOURCE_BYTES).ok()? {
-        BoundedTextRead::Content(text) if !text.is_empty() => Some(text),
-        _ => None,
-    }
+    None
 }
 
 /// Older writers omitted the URI on empty or oversized writes. Recover that
@@ -234,23 +247,41 @@ impl PersistenceManager {
         let mut registered = BTreeSet::new();
         let mut checked = HashMap::new();
         let mut children = BTreeSet::new();
-        let mut used_skill = false;
+        let used_skill = turn
+            .model_rounds
+            .iter()
+            .flat_map(|round| &round.tool_items)
+            .any(|item| {
+                let Some(receipt) = item.tool_result.as_ref().filter(|result| result.success)
+                else {
+                    return false;
+                };
+                let (name, _) = effective_tool_invocation(&item.tool_name, &item.tool_call.input);
+                name == "Skill"
+                    && item.subagent_session_id.is_none()
+                    && item.is_subagent_item != Some(true)
+                    && receipt.result["skill_name"] == "visualize"
+            });
         for item in turn.model_rounds.iter().flat_map(|r| &r.tool_items) {
             let Some(receipt) = item.tool_result.as_ref().filter(|r| r.success) else {
                 continue;
             };
             let (name, _) = effective_tool_invocation(&item.tool_name, &item.tool_call.input);
             let child = item.subagent_session_id.is_some() || item.is_subagent_item == Some(true);
-            if name == "Skill" && !child && receipt.result["skill_name"] == "visualize" {
-                used_skill = true;
-            }
             if !matches!(name, "Write" | "Edit") {
                 continue;
             }
-            if let Some(uri) = receipt.result["visualization_uri"]
+            let uri = receipt.result["visualization_uri"]
                 .as_str()
                 .and_then(|s| figure_uri(s, None))
-            {
+                .or_else(|| {
+                    used_skill.then(|| {
+                        receipt.result["file_path"]
+                            .as_str()
+                            .and_then(|path| figure_uri(path, Some(&root)))
+                    })?
+                });
+            if let Some(uri) = uri {
                 if child {
                     children.insert(uri);
                 } else {
@@ -313,7 +344,9 @@ impl PersistenceManager {
                 exact
             } else {
                 let source = tokio::task::spawn_blocking(move || {
-                    completed_figure_source(&session, &filename, since)
+                    completed_figure_source(&session, &filename, since).filter(|s| {
+                        attested || crate::agentic::inline_figure::publishable_figure_payload(s)
+                    })
                 })
                 .await
                 .ok()
@@ -388,6 +421,13 @@ impl PersistenceManager {
         if let (Some(file), Some(root)) = (&mut file, path.parent().and_then(Path::parent)) {
             if root.file_name().and_then(|s| s.to_str()) == Some(file.turn.session_id.as_str()) {
                 self.restore_figure_receipts(root, &mut file.turn).await;
+                // Display history may contain turns written before figure sealing
+                // was introduced. Reconcile those turns in memory so the reader
+                // receives a source alongside the old visualize reference.
+                if let Some(sessions_root) = root.parent() {
+                    self.seal_completed_figures(sessions_root, &mut file.turn)
+                        .await;
+                }
             }
         }
         Ok(file)
