@@ -35,3 +35,20 @@
      env.rtl = settings.rtl;
      env.screen_reader = settings.screen_reader;
      if !surface.hwnd().is_invalid() {
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -800,9 +800,9 @@
+     nsh_core::restart::run_at_exit();
+     if RESTART.take() {
+-        if cfg!(feature = "dev") {
+-            // `nsh run` ends with its host and stops the dev server: a host
+-            // started again would be cut off from both, so it only quits.
+-            log::warn!("a development host quits on restart; restarting runs in a packaged app");
+-        } else if let Err(err) = nsh_core::restart::spawn_after_exit() {
++        if cfg!(feature = "dev") && std::env::var_os("OPENBITFUN_NSH_DEV_SERVER").is_some() {
++            // The desktop:dev launcher owns the dev server and relaunches the runner.
++            return std::process::ExitCode::from(75);
++        }
++        if let Err(err) = nsh_core::restart::spawn_after_exit() {
+             log::error!("cannot restart the app: {err}");
+         }

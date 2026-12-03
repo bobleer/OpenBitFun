@@ -400,7 +400,7 @@ export async function buildNativeUiAsync({ nshOut, target, release = false, forc
   return { built: true, reason: plan.reason };
 }
 
-export function runnerCargoArgs({ profile, target, env = process.env }) {
+export function runnerCargoArgs({ profile, target, devServer = false, env = process.env }) {
   const targetArgs = target ? ["--target", target] : [];
   const profileArgs = profile && profile !== "dev" ? ["--profile", profile] : [];
   return [
@@ -409,7 +409,7 @@ export function runnerCargoArgs({ profile, target, env = process.env }) {
     "--manifest-path",
     "src/apps/desktop-nsh/native/Cargo.toml",
     "--features",
-    "runner",
+    devServer ? "runner,dev-server" : "runner",
     "--target-dir",
     runnerTargetDir(env),
     ...profileArgs,
@@ -423,10 +423,10 @@ export function backendCargoArgs({ profile, target }) {
   return ["build", "-p", "openbitfun-desktop", "--lib", ...profileArgs, ...targetArgs];
 }
 
-export function buildDesktopCargo({ runner = false, profile, target, env = process.env }) {
+export function buildDesktopCargo({ runner = false, profile, target, devServer = false, env = process.env }) {
   const profileDir = profile === "dev" ? "debug" : profile;
   const outEnv = runner ? { ...env, CARGO_TARGET_DIR: runnerTargetDir(env) } : env;
-  const args = runner ? runnerCargoArgs({ profile, target, env }) : backendCargoArgs({ profile, target });
+  const args = runner ? runnerCargoArgs({ profile, target, devServer, env }) : backendCargoArgs({ profile, target });
   if (runner) {
     const os = target || process.platform;
     const platform = os.includes("darwin") ? "macos" : os.includes("win") ? "windows" : "linux";
