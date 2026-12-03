@@ -374,7 +374,7 @@ export function selectSecondarySession(
 
   const prevId = secondarySessionId();
   const prevKey = secondarySessionKey();
-  const row = sessions().find(item => item.sessionId === sessionId);
+  const row = sessionSummaryOnDevice(sessionId, device);
   const fleetRow = fleetActive() ? fleetSessionRow(device, sessionId) : null;
   const resolvedWs =
     workspaceId ||

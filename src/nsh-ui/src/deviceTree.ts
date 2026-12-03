@@ -34,6 +34,7 @@ import {
   focusedPane,
   isSessionArchived,
   navigateScene,
+  rememberWorkspaceSessionSummaries,
   secondarySessionDevice,
   secondarySessionId,
   secondarySessionKey,
@@ -181,6 +182,7 @@ export function loadWorkspaceSessions(
   count: number,
   query?: { source?: string; refreshExternalDiscovery?: boolean },
 ): Promise<SessionPage | null> {
+  const connection = backendConnection();
   const { pages, inFlight, publishing } = currentCatalogue();
   const key = pageKey(deviceId, workspaceId);
   const requestKey = JSON.stringify([key, query?.source, query?.refreshExternalDiscovery, count]);
@@ -201,6 +203,7 @@ export function loadWorkspaceSessions(
         const rows = (page.sessions ?? []).filter(row => !isSessionArchived(row));
         const total = Math.max(rows.length, page.totalTopLevelCount ?? 0);
         pages.update(all => ({ ...all, [key]: { rows, total, count } }));
+        rememberWorkspaceSessionSummaries(fleetActive() ? deviceId : "", rows, connection);
       }
       return page;
     } catch (error) {

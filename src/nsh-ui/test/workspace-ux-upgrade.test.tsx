@@ -924,3 +924,29 @@ test("attached file paths with spaces stay intact as a single user-message chip 
   await app.waitUntil(() => readRequests.length > 0);
   expect(readRequests[0]?.filePath).toBe(fullPath);
 });
+
+test("non-fleet cross-workspace split resolves real session titles in Pane 1 header", async () => {
+  const backend = createBackend({
+    openedWorkspaces: [
+      { id: "ws-openbitfun", name: "OpenBitFun", rootPath: "/repo", workspaceKind: "local" },
+      { id: "ws-notes", name: "Personal Notes", rootPath: "/notes", workspaceKind: "local" },
+    ],
+    sessions: [
+      { sessionId: "s-main-1", sessionName: "Daily AI digest", workspaceId: "ws-openbitfun", lastUpdated: 1763024000000 },
+      { sessionId: "s-notes-1", sessionName: "Weekly reading notes", workspaceId: "ws-notes", lastUpdated: 1763020000000 },
+    ],
+  });
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await app.waitFor("id:sidebar-session-s-main-1");
+  await app.press("id:sidebar-session-s-main-1");
+  await app.waitFor("id:session-header >> text:Daily AI digest");
+
+  await app.press("id:session-split-toggle");
+  await app.waitFor("id:secondary-session-header");
+  await app.waitFor("id:sidebar-session-s-notes-1");
+  await app.press("id:sidebar-session-s-notes-1");
+
+  // Pane 1 must resolve the human title from loaded sidebar workspace pages, never the raw session ID.
+  await app.waitFor("id:secondary-session-header >> text:Weekly reading notes");
+  expect(app.shows("id:secondary-session-header >> text:s-notes-1")).toBe(false);
+});
