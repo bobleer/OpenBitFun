@@ -9,7 +9,6 @@ import {
   agentsLoading,
   agentsNotice,
   allCatalogAgents,
-  availableModes,
   builderDraft,
   POOL_TOKEN_PREFIX,
   parentSubagents,
@@ -48,7 +47,7 @@ import {
   resetProfileConfig,
   saveBuilderBot,
   saveProfileToolSelection,
-  saveSubagentRuntimeConfig,
+  saveBuiltinSubagentModel,
   selectableToolNames,
   startThreadWithMode,
   toolCatalogError,
@@ -60,7 +59,7 @@ import {
 import { setToolSelection } from "../agentToolGroups";
 import { formatCount, formatPlural } from "../format";
 import { localizeHostError, tr } from "../i18n";
-import { loadModels, modelOptionText, modelSettingsLoaded, storedModels } from "../modelSettingsStore";
+import { loadModels, modelOptionText, storedModels } from "../modelSettingsStore";
 import { ensurePools, pools } from "../poolStore";
 import { activeWorkspace, activeWorkspaceId, deviceContext } from "../state";
 import {
@@ -504,7 +503,7 @@ function AgentBuilderModal() {
     if ((mode === "create" || mode === "edit-custom") && !builderSaving() && !builderLoading()) {
       void saveBuilderBot();
     } else if (mode === "configure-subagent" && !builderSaving()) {
-      void saveSubagentRuntimeConfig();
+      void saveBuiltinSubagentModel();
     }
   };
 
@@ -574,7 +573,7 @@ function AgentBuilderModal() {
                     loading={builderSaving()}
                     disabled={builderSaving()}
                     accessibilityLabel="subagent-config-save"
-                    onPress={() => void saveSubagentRuntimeConfig()}
+                    onPress={() => void saveBuiltinSubagentModel()}
                   />
                 </If>
               </View>
@@ -681,7 +680,7 @@ function AgentBuilderModal() {
                       </LibraryModalField>
                     </If>
 
-                    <LibraryModalField label={tr("agents.botId")} hint={tr("agents.botIdHint")}>
+                    <LibraryModalField label={tr("agents.botId")}>
                       <InputBox
                         size="md"
                         variant="soft"
@@ -701,7 +700,9 @@ function AgentBuilderModal() {
                       size="md"
                       variant="soft"
                       value={builderDraft().name}
-                      placeholder={tr("agents.displayNamePlaceholder")}
+                      placeholder={tr(builderDraft().mode === "create"
+                        ? "agents.createDisplayNamePlaceholder"
+                        : "agents.displayNamePlaceholder")}
                       accessibilityLabel="builder-name-input"
                       onChange={name => updateBuilderDraft({ name })}
                     />
@@ -716,16 +717,9 @@ function AgentBuilderModal() {
                       onChange={description => updateBuilderDraft({ description })}
                     />
                   </LibraryModalField>
-                  <LibraryModalField label={tr("agents.model")} hint={tr("agents.modelHint")}>
-                    <InputBox
-                      size="md"
-                      variant="soft"
-                      value={builderDraft().model}
-                      placeholder={tr("agents.modelPlaceholder")}
-                      accessibilityLabel="builder-model-input"
-                      onChange={model => updateBuilderDraft({ model })}
-                    />
-                  </LibraryModalField>
+                  <If when={builderDraft().kind === "subagent"}>
+                    <SubagentModelField />
+                  </If>
                   <LibraryModalField label={tr("agents.systemPrompt")}>
                     <InputBox
                       variant="soft"
@@ -759,48 +753,6 @@ function AgentBuilderModal() {
                   disabled={builderSaving() || builderLoading() || agentsLoading() || Boolean(toolCatalogError())}
                   onChange={(names, enabled) => updateBuilderDraft({ tools: setToolSelection(builderDraft().tools, names, enabled) })}
                 />
-
-                <If when={builderDraft().mode === "edit-custom" && builderDraft().kind === "subagent"}>
-                  <LibraryModalDivider />
-                  <View style={{ gap: space.md }}>
-                    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
-                      <Text style={{ ...textStyle("label"), fontWeight: "600", color: palette().textSecondary }}>
-                        {tr("agents.runtimeOverride")}
-                      </Text>
-                      <Button
-                        label={builderSaving() ? tr("common.updating") : tr("agents.saveSubagentConfig")}
-                        variant="secondary"
-                        size="xs"
-                        pill={false}
-                        disabled={builderSaving()}
-                        accessibilityLabel="subagent-config-save"
-                        onPress={() => void saveSubagentRuntimeConfig()}
-                      />
-                    </View>
-                    <LibraryModalToggleRow
-                      label={tr("agents.enabledForParent")}
-                      description={tr("agents.enabledForParentHint")}
-                      value={builderDraft().enabled}
-                      accessibilityLabel="subagent-enabled-toggle"
-                      onChange={next => updateBuilderDraft({ enabled: next })}
-                    />
-                    <LibraryModalField label={tr("agents.parentAgentMode")}>
-                      <SelectDropdown
-                        size="md"
-                        fullWidth
-                        options={availableModes().map(mode => ({
-                          value: mode.id,
-                          label: mode.name,
-                          accessibilityLabel: `subagent-parent-${mode.id}`,
-                        }))}
-                        value={builderDraft().parentChosen ? builderDraft().parentAgentType : null}
-                        placeholder={tr("agents.chooseParent")}
-                        accessibilityLabel="subagent-parent-select"
-                        onChange={next => updateBuilderDraft({ parentAgentType: next, parentChosen: true })}
-                      />
-                    </LibraryModalField>
-                  </View>
-                </If>
               </View>
             </If>
 
@@ -827,41 +779,11 @@ function AgentBuilderModal() {
             {/* Built-in Subagent Config — flat clean form */}
             <If when={builderDraft().mode === "configure-subagent"}>
               <View style={{ gap: space.lg }}>
-                <LibraryModalToggleRow
-                  label={tr("agents.enabledForParent")}
-                  description={builderDraft().description || tr("agents.builtinSubagentDesc")}
-                  value={builderDraft().enabled}
-                  accessibilityLabel="subagent-enabled-toggle"
-                  onChange={next => updateBuilderDraft({ enabled: next })}
-                />
+                <Text style={textStyle("smallBody", { color: palette().textSecondary })}>
+                  {builderDraft().description || tr("agents.builtinSubagentDesc")}
+                </Text>
 
-                <LibraryModalField label={tr("agents.parentAgentMode")}>
-                  <SelectDropdown
-                    size="md"
-                    fullWidth
-                    options={availableModes().map(mode => ({
-                      value: mode.id,
-                      label: mode.name,
-                      accessibilityLabel: `subagent-parent-${mode.id}`,
-                    }))}
-                    value={builderDraft().parentChosen ? builderDraft().parentAgentType : null}
-                    placeholder={tr("agents.chooseParent")}
-                    accessibilityLabel="subagent-parent-select"
-                    onChange={next => updateBuilderDraft({ parentAgentType: next, parentChosen: true })}
-                  />
-                </LibraryModalField>
-
-                <LibraryModalField label={tr("agents.modelOverride")}>
-                  <SelectDropdown
-                    size="md"
-                    fullWidth
-                    searchable
-                    options={subagentModelOptions(true)}
-                    value={builderDraft().model}
-                    accessibilityLabel="subagent-model-select"
-                    onChange={model => updateBuilderDraft({ model })}
-                  />
-                </LibraryModalField>
+                <SubagentModelField includePools />
 
                 <LibraryModalDivider />
 
@@ -1103,6 +1025,23 @@ function ParentSubagentsPanel(props: {
   );
 }
 
+function SubagentModelField(props: { includePools?: boolean }) {
+  return (
+    <LibraryModalField label={tr("agents.modelOverride")}>
+      <SelectDropdown
+        size="md"
+        fullWidth
+        searchable
+        options={subagentModelOptions(props.includePools === true)}
+        value={builderDraft().model}
+        disabled={builderLoading() || builderSaving()}
+        accessibilityLabel="subagent-model-select"
+        onChange={model => updateBuilderDraft({ model })}
+      />
+    </LibraryModalField>
+  );
+}
+
 function subagentModelOptions(includePools: boolean): SelectDropdownOption<string>[] {
   const options: SelectDropdownOption<string>[] = [
     { value: "", label: tr("agents.modelDefault"), accessibilityLabel: "subagent-model-default" },
@@ -1139,8 +1078,13 @@ const filteredModeAgents = computed(() => filteredAgents().filter(item => item.k
 const filteredSubagentAgents = computed(() => filteredAgents().filter(item => item.kind === "subagent"));
 
 export function AgentsScene(props: { embedded?: boolean }) {
-  if (!modelSettingsLoaded()) void loadModels();
-  ensurePools();
+  effect(() => {
+    deviceContext();
+    untracked(() => {
+      void loadModels();
+      ensurePools();
+    });
+  });
   let enteredScene = false;
   effect(() => {
     const device = deviceContext();

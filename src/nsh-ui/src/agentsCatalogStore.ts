@@ -33,7 +33,7 @@ export interface AgentCatalogItem {
   defaultTools: string[];
   configProfileId: string;
   model: string | null;
-  modelIsExplicit: boolean;
+  modelIsExplicit?: boolean;
   effectiveEnabled: boolean;
   defaultEnabled?: boolean;
   path?: string;
@@ -55,10 +55,6 @@ export interface AgentBuilderDraft {
   tools: string[];
   readonly: boolean;
   model: string;
-  enabled: boolean;
-  parentAgentType: string;
-  /** Whether the user picked a parent agent; availability is only written for a chosen one. */
-  parentChosen?: boolean;
   source: AgentSource;
   path: string;
 }
@@ -91,8 +87,7 @@ export function modelTokenToSelection(token: string): Record<string, string> | n
   return { kind: "model", model_ref: value };
 }
 
-let initialRuntimeModel = "";
-let initialRuntimeEnabled = true;
+let initialBuiltinSubagentModel = "";
 
 function emptyDraft(): AgentBuilderDraft {
   return {
@@ -106,8 +101,6 @@ function emptyDraft(): AgentBuilderDraft {
     tools: [],
     readonly: false,
     model: "",
-    enabled: true,
-    parentAgentType: "Standard",
     source: "user",
     path: "",
   };
@@ -171,6 +164,7 @@ function normalizeAgentRow(record: Record<string, unknown>, kind: AgentKind): Ag
   const source = normalizeSource(
     record.source ?? record.subagentSource ?? record.subagent_source,
   );
+  const modelIsExplicit = record.modelIsExplicit ?? record.model_is_explicit;
   return {
     uid: `${kind}:${id}`,
     id,
@@ -184,7 +178,7 @@ function normalizeAgentRow(record: Record<string, unknown>, kind: AgentKind): Ag
     defaultTools,
     configProfileId: readString(record, ["configProfileId", "config_profile_id"]) || id,
     model: readOptionalString(record, ["model"]),
-    modelIsExplicit: readBoolean(record, ["modelIsExplicit", "model_is_explicit"], false),
+    modelIsExplicit: typeof modelIsExplicit === "boolean" ? modelIsExplicit : undefined,
     effectiveEnabled: readBoolean(record, ["effectiveEnabled", "effective_enabled", "enabled"], true),
     defaultEnabled: typeof (record.defaultEnabled ?? record.default_enabled) === "boolean"
       ? Boolean(record.defaultEnabled ?? record.default_enabled)
@@ -431,8 +425,6 @@ export function openCreateBotBuilder(defaultKind: AgentKind = "mode"): void {
     tools: initialTools,
     readonly: defaultKind === "subagent",
     model: "",
-    enabled: true,
-    parentAgentType: availableModes()[0]?.id ?? "Standard",
     source: "user",
     path: "",
   });
@@ -456,11 +448,14 @@ export async function openAgentInspector(item: AgentCatalogItem): Promise<void> 
   builderError.set(null);
   builderSaving.set(false);
   builderOpen.set(true);
-  // A primary agent's builder also lists which subagents it may call.
   if (item.kind === "mode" && item.source !== "external") {
-    void loadParentSubagents(item.id);
-    // The desktop reads an agent's skills only when it can call the Skill tool.
-    if (effectiveToolsForAgent(item).includes("Skill")) {
+    const tools = effectiveToolsForAgent(item);
+    if (tools.includes("AgentSpawn")) {
+      void loadParentSubagents(item.id);
+    } else {
+      clearParentSubagents();
+    }
+    if (tools.includes("Skill")) {
       void loadModeSkills(item.id);
     } else {
       modeSkillsFor.set(null);
@@ -469,8 +464,7 @@ export async function openAgentInspector(item: AgentCatalogItem): Promise<void> 
   } else {
     modeSkillsFor.set(null);
     modeSkills.set([]);
-    parentSubagentsFor.set(null);
-    parentSubagents.set([]);
+    clearParentSubagents();
   }
 
   if (item.source === "external") {
@@ -486,8 +480,6 @@ export async function openAgentInspector(item: AgentCatalogItem): Promise<void> 
       tools: [...item.defaultTools],
       readonly: item.isReadonly,
       model: item.model ?? "",
-      enabled: item.effectiveEnabled,
-      parentAgentType: availableModes()[0]?.id ?? "Standard",
       source: item.source,
       path: item.path ?? "",
     });
@@ -508,8 +500,6 @@ export async function openAgentInspector(item: AgentCatalogItem): Promise<void> 
       tools: [...tools],
       readonly: item.isReadonly,
       model: item.model ?? "",
-      enabled: true,
-      parentAgentType: item.id,
       source: "builtin",
       path: item.path ?? "",
     });
@@ -518,15 +508,14 @@ export async function openAgentInspector(item: AgentCatalogItem): Promise<void> 
 
   if (item.kind === "subagent" && item.source === "builtin") {
     builderLoading.set(false);
-    initialRuntimeModel = (item.model ?? "").trim();
-    initialRuntimeEnabled = item.effectiveEnabled;
+    initialBuiltinSubagentModel = (item.model ?? "").trim();
     // The stored selection is the truth for a built-in (a pool has no model string).
     void getConfig(`ai.agent_model_selections.subagents.builtin.${item.id}`, true)
       .then(selection => {
         const draft = builderDraft();
         if (draft.mode !== "configure-subagent" || draft.id !== item.id) return;
         const token = modelSelectionToToken(selection);
-        initialRuntimeModel = token;
+        initialBuiltinSubagentModel = token;
         builderDraft.update(current => ({ ...current, model: token }));
       })
       .catch(() => undefined);
@@ -541,8 +530,6 @@ export async function openAgentInspector(item: AgentCatalogItem): Promise<void> 
       tools: [...item.defaultTools],
       readonly: item.isReadonly,
       model: item.model ?? "",
-      enabled: item.effectiveEnabled,
-      parentAgentType: availableModes()[0]?.id ?? "Standard",
       source: "builtin",
       path: item.path ?? "",
     });
@@ -562,8 +549,6 @@ export async function openAgentInspector(item: AgentCatalogItem): Promise<void> 
       tools: [...item.defaultTools],
       readonly: item.isReadonly,
       model: item.model ?? "",
-      enabled: item.effectiveEnabled,
-      parentAgentType: availableModes()[0]?.id ?? "Standard",
       source: item.source,
       path: item.path ?? "",
     });
@@ -572,9 +557,8 @@ export async function openAgentInspector(item: AgentCatalogItem): Promise<void> 
   }
 
   builderLoading.set(true);
-  initialEditModel = item.kind === "subagent" ? (item.model ?? "").trim() : "";
-  initialRuntimeModel = initialEditModel;
-  initialRuntimeEnabled = item.effectiveEnabled;
+  const model = item.kind === "subagent" && item.modelIsExplicit !== false ? item.model ?? "" : "";
+  initialEditModel = model;
   builderDraft.set({
     mode: "edit-custom",
     kind: item.kind,
@@ -585,9 +569,7 @@ export async function openAgentInspector(item: AgentCatalogItem): Promise<void> 
     prompt: "",
     tools: [...item.defaultTools],
     readonly: item.isReadonly,
-    model: item.model ?? "",
-    enabled: item.effectiveEnabled,
-    parentAgentType: availableModes()[0]?.id ?? "Standard",
+    model,
     source: item.source,
     path: item.path ?? "",
   });
@@ -607,7 +589,6 @@ export async function openAgentInspector(item: AgentCatalogItem): Promise<void> 
         prompt: readString(detail, ["prompt"]),
         tools: tools.length > 0 ? tools : current.tools,
         readonly: readBoolean(detail, ["readonly", "isReadonly"], current.readonly),
-        model: readOptionalString(detail, ["model"]) ?? current.model,
         level: readString(detail, ["level"]) === "project" ? "project" : "user",
         path: readString(detail, ["path"]) || current.path,
       }));
@@ -617,9 +598,8 @@ export async function openAgentInspector(item: AgentCatalogItem): Promise<void> 
         ...(workspaceId ? { workspaceId } : {}),
       });
       const tools = readStringArray(detail, ["tools", "defaultTools"]);
-      const loadedModel = (readOptionalString(detail, ["model"]) ?? item.model ?? "").trim();
+      const loadedModel = item.modelIsExplicit === false ? "" : readOptionalString(detail, ["model"]) ?? model;
       initialEditModel = loadedModel;
-      initialRuntimeModel = loadedModel;
       builderDraft.update(current => ({
         ...current,
         id: readString(detail, ["subagentId", "agentId", "id"]) || current.id,
@@ -629,7 +609,6 @@ export async function openAgentInspector(item: AgentCatalogItem): Promise<void> 
         tools: tools.length > 0 ? tools : current.tools,
         readonly: readBoolean(detail, ["readonly", "isReadonly"], current.readonly),
         model: loadedModel,
-        enabled: readBoolean(detail, ["enabled", "effectiveEnabled"], current.enabled),
         level: readString(detail, ["level"]) === "project" ? "project" : "user",
         path: readString(detail, ["path"]) || current.path,
       }));
@@ -692,7 +671,6 @@ export async function saveBuilderBot(): Promise<void> {
           prompt: trimmedPrompt,
           tools: draft.tools,
           readonly: draft.readonly,
-          model: trimmedModel || null,
           ...(workspaceId ? { workspaceId } : {}),
         });
       } else {
@@ -736,7 +714,6 @@ export async function saveBuilderBot(): Promise<void> {
           prompt: trimmedPrompt,
           tools: draft.tools,
           readonly: draft.readonly,
-          model: trimmedModel || null,
           ...(workspaceId ? { workspaceId } : {}),
         });
       } else {
@@ -792,6 +769,13 @@ async function refreshProfileTools(agentId: string, scope: string): Promise<void
       modeSkillsFor.set(null);
       modeSkills.set([]);
     }
+  }
+  if (builderDraft().tools.includes("AgentSpawn")) {
+    if (parentSubagentsFor() !== agentId || !parentSubagentsScopeCurrent()) {
+      void loadParentSubagents(agentId);
+    }
+  } else {
+    clearParentSubagents();
   }
   reloadAgentModes();
 }
@@ -866,58 +850,26 @@ export async function resetProfileConfig(): Promise<void> {
   }
 }
 
-export async function saveSubagentRuntimeConfig(): Promise<void> {
+export async function saveBuiltinSubagentModel(): Promise<void> {
   const draft = builderDraft();
-  if (draft.kind !== "subagent") return;
-  const workspaceId = activeWorkspaceId() ?? undefined;
+  if (draft.mode !== "configure-subagent") return;
   if (isRemoteAgentWorkspace()) {
     builderError.set(tr("agents.subagentRemoteUnsupported"));
     return;
   }
   const token = draft.model.trim();
-  const modelChanged = token !== initialRuntimeModel;
-  const availabilityChanged = Boolean(draft.parentChosen) || draft.enabled !== initialRuntimeEnabled;
-  if (availabilityChanged && !draft.parentChosen) {
-    // The host scopes availability to one parent agent; it never guesses one.
-    builderError.set(tr("agents.chooseParentFirst"));
-    return;
-  }
-  if (!modelChanged && !availabilityChanged) {
+  if (token === initialBuiltinSubagentModel) {
     agentsNotice.set(tr("agents.runtimeNothingChanged"));
-    return;
-  }
-  const isBuiltin = draft.source === "builtin";
-  if (modelChanged && token.startsWith(POOL_TOKEN_PREFIX) && !isBuiltin) {
-    builderError.set(tr("agents.poolUnsupportedForAgent"));
     return;
   }
   builderError.set(null);
   builderSaving.set(true);
   try {
-    if (availabilityChanged) {
-      await invokeCommand<unknown>("update_subagent_config", {
-        subagentId: draft.id,
-        enabled: draft.enabled,
-        parentAgentType: draft.parentAgentType,
-        ...(workspaceId ? { workspaceId } : {}),
-      });
-      initialRuntimeEnabled = draft.enabled;
-    }
-    if (modelChanged) {
-      if (isBuiltin) {
-        await setConfig(
-          `ai.agent_model_selections.subagents.builtin.${draft.id}`,
-          modelTokenToSelection(token),
-        );
-      } else {
-        await invokeCommand<unknown>("update_subagent_config", {
-          subagentId: draft.id,
-          ...(token ? { model: token } : { clearModelOverride: true }),
-          ...(workspaceId ? { workspaceId } : {}),
-        });
-      }
-      initialRuntimeModel = token;
-    }
+    await setConfig(
+      `ai.agent_model_selections.subagents.builtin.${draft.id}`,
+      modelTokenToSelection(token),
+    );
+    initialBuiltinSubagentModel = token;
     agentsNotice.set(tr("agents.runtimeUpdated", { name: draft.name }));
     await loadAgentsCatalog();
   } catch (error) {
@@ -969,6 +921,14 @@ export const parentSubagentsSaving = signal(false);
 const parentSubagentScope = signal("");
 export const parentSubagentsScopeCurrent = computed(() => parentSubagentScope() === skillsCatalogContextKey());
 let parentSubagentsTicket = 0;
+
+function clearParentSubagents(): void {
+  parentSubagentsTicket++;
+  parentSubagentsFor.set(null);
+  parentSubagents.set([]);
+  parentSubagentsLoading.set(false);
+  parentSubagentsError.set(null);
+}
 
 async function readParentSubagents(parentAgentType: string, workspaceId: string | undefined, target: string | null) {
   const rows = await invokeCommand<Array<Record<string, unknown>>>("list_manageable_subagents", {

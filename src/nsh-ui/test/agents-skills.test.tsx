@@ -2,6 +2,7 @@ import { expect, open, test } from "nsh/test";
 import { showAllSessions, showDevices, createBackend, createDeviceBackend, type Backend, type BackendCall, type BackendOptions } from "./support";
 
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
+const STANDARD_TOOLS = ["Read", "Write", "Grep", "AgentSpawn"];
 
 type OpenApp = Awaited<ReturnType<typeof open>>;
 
@@ -33,8 +34,8 @@ function createAgentsSkillsBackend(options: StudioMockOptions = {}) {
       description: "Balanced default profile.",
       source: "builtin",
       isReadonly: false,
-      toolCount: 3,
-      defaultTools: ["Read", "Write", "Grep"],
+      toolCount: STANDARD_TOOLS.length,
+      defaultTools: STANDARD_TOOLS,
       configProfileId: "Standard",
       model: null,
     },
@@ -131,12 +132,12 @@ function createAgentsSkillsBackend(options: StudioMockOptions = {}) {
     },
   };
 
-  const toolNames = ["Read", "Write", "Edit", "Grep", "Glob", "Bash", "LS"];
+  const toolNames = ["Read", "Write", "Edit", "Grep", "Glob", "Bash", "LS", "AgentSpawn"];
   let profileConfigs: Record<string, Record<string, unknown>> = {
     Standard: {
       profile_id: "Standard",
-      default_tools: ["Read", "Write", "Grep"],
-      enabled_tools: ["Read", "Write", "Grep"],
+      default_tools: STANDARD_TOOLS,
+      enabled_tools: STANDARD_TOOLS,
     },
   };
 
@@ -286,8 +287,8 @@ function createAgentsSkillsBackend(options: StudioMockOptions = {}) {
           ...profileConfigs,
           [agentId]: {
             profile_id: agentId,
-            default_tools: ["Read", "Write", "Grep"],
-            enabled_tools: ["Read", "Write", "Grep"],
+            default_tools: STANDARD_TOOLS,
+            enabled_tools: STANDARD_TOOLS,
           },
         };
         return { handled: true, value: `Reset ${agentId}` };
@@ -389,7 +390,8 @@ function createAgentsSkillsBackend(options: StudioMockOptions = {}) {
           toolCount: tools.length,
           defaultTools: tools,
           effectiveEnabled: true,
-          model: payload.model ?? null,
+          model: "fast",
+          modelIsExplicit: false,
           canEdit: true,
           canDelete: true,
         });
@@ -402,7 +404,7 @@ function createAgentsSkillsBackend(options: StudioMockOptions = {}) {
           readonly: Boolean(payload.readonly ?? true),
           review: false,
           enabled: true,
-          model: String(payload.model ?? ""),
+          model: "fast",
           level,
           path: `/tmp/agents/${id.toLowerCase()}.md`,
         };
@@ -419,7 +421,6 @@ function createAgentsSkillsBackend(options: StudioMockOptions = {}) {
             isReadonly: Boolean(payload.readonly),
             defaultTools: Array.isArray(payload.tools) ? payload.tools : subagents[idx].defaultTools,
             toolCount: Array.isArray(payload.tools) ? payload.tools.length : subagents[idx].toolCount,
-            model: payload.model ?? subagents[idx].model,
           };
         }
         if (customSubagentDetails[subagentId]) {
@@ -430,7 +431,6 @@ function createAgentsSkillsBackend(options: StudioMockOptions = {}) {
             prompt: String(payload.prompt ?? customSubagentDetails[subagentId].prompt),
             tools: Array.isArray(payload.tools) ? payload.tools : customSubagentDetails[subagentId].tools,
             readonly: Boolean(payload.readonly),
-            model: String(payload.model ?? ""),
           };
         }
         return { handled: true, value: null };
@@ -459,12 +459,16 @@ function createAgentsSkillsBackend(options: StudioMockOptions = {}) {
         }
         const subagentId = String(payload.subagentId ?? "");
         const idx = subagents.findIndex(s => s.id === subagentId);
+        const model = payload.clearModelOverride ? "fast" : payload.model;
         if (idx >= 0) {
           subagents[idx] = {
             ...subagents[idx],
             effectiveEnabled: payload.enabled !== undefined ? Boolean(payload.enabled) : subagents[idx].effectiveEnabled,
-            model: payload.model !== undefined ? payload.model : subagents[idx].model,
+            ...(model === undefined ? {} : { model, modelIsExplicit: !payload.clearModelOverride }),
           };
+        }
+        if (model !== undefined && customSubagentDetails[subagentId]) {
+          customSubagentDetails[subagentId] = { ...customSubagentDetails[subagentId], model };
         }
         return { handled: true, value: { availabilityUpdated: true, modelUpdated: true } };
       }
@@ -730,10 +734,16 @@ test("AgentsScene creates, edits, deletes custom mode and configures/resets buil
 
   // Create custom primary mode
   await app.press("agents-create-bot");
+  expect(app.shows("subagent-model-select")).toBe(false);
+  expect(app.shows("builder-model-input")).toBe(false);
+  await app.press("builder-kind-subagent");
+  await app.press("subagent-model-select");
+  await app.press("subagent-model-fast");
+  await app.press("builder-kind-mode");
+  expect(app.shows("subagent-model-select")).toBe(false);
   await app.type("builder-id-input", "architect");
   await app.type("builder-name-input", "Architect");
   await app.type("builder-description-input", "Designs modular systems.");
-  await app.type("builder-model-input", "gpt-4.1");
   await app.type("builder-prompt-input", "Write clean architecture plans.");
   await app.press("builder-readonly-toggle");
   await app.press("builder-tools-clear");
@@ -744,7 +754,7 @@ test("AgentsScene creates, edits, deletes custom mode and configures/resets buil
   await app.waitFor("Architect");
   const createCall = mock.callFor("create_custom_agent")[0];
   expect(createCall?.raw).toBe(false);
-  expect(createCall?.request).toMatchObject({
+  expect(createCall?.request).toEqual({
     kind: "mode",
     level: "user",
     id: "architect",
@@ -753,13 +763,16 @@ test("AgentsScene creates, edits, deletes custom mode and configures/resets buil
     prompt: "Write clean architecture plans.",
     tools: ["Read", "Grep"],
     readonly: true,
-    model: "gpt-4.1",
     workspaceId: "workspace-1",
   });
 
   // Edit custom mode
   await app.press("agent-configure-architect");
   await app.waitFor("Edit Primary Agent · Architect");
+  expect(app.shows("subagent-model-select")).toBe(false);
+  expect(app.shows("builder-model-input")).toBe(false);
+  expect(app.shows("agent-capability-subagents")).toBe(false);
+  expect(mock.callFor("list_manageable_subagents")).toHaveLength(0);
   expect(mock.callFor("get_custom_agent_detail")[0]).toMatchObject({
     raw: false,
     request: { agentId: "architect", workspaceId: "workspace-1" },
@@ -772,10 +785,13 @@ test("AgentsScene creates, edits, deletes custom mode and configures/resets buil
   await app.waitFor("Updated design specialist.");
   const updateCall = mock.callFor("update_custom_agent")[0];
   expect(updateCall?.raw).toBe(false);
-  expect(updateCall?.request).toMatchObject({
+  expect(updateCall?.request).toEqual({
     agentId: "architect",
     name: "Architect",
     description: "Updated design specialist.",
+    prompt: "Write clean architecture plans.",
+    tools: ["Read", "Grep"],
+    readonly: true,
     workspaceId: "workspace-1",
   });
 
@@ -813,6 +829,7 @@ test("AgentsScene creates, edits, deletes custom mode and configures/resets buil
   await app.press("mode-subagents-back");
   await app.press("agent-capability-tools");
   await app.press("builder-tool-Bash");
+  await app.press("builder-tool-AgentSpawn");
   expect(mock.callFor("set_agent_profile_config")).toHaveLength(0);
   await app.press("profile-save");
 
@@ -826,11 +843,15 @@ test("AgentsScene creates, edits, deletes custom mode and configures/resets buil
   });
 
   await app.waitUntil(() => !app.enabled("profile-save"));
+  await app.press("profile-back");
+  expect(app.shows("agent-capability-subagents")).toBe(false);
+  await app.press("agent-capability-tools");
   await app.press("profile-reset");
   const resetProfileCall = mock.callFor("reset_agent_profile_config")[0];
   expect(resetProfileCall?.raw).toBe(true);
   expect(resetProfileCall?.request).toMatchObject({ agentId: "Standard" });
   await app.press("profile-back");
+  await app.waitFor("agent-capability-subagents");
   await app.press("label:modal-close");
 });
 
@@ -925,7 +946,7 @@ test("Agent tool groups keep reusable definitions and profile permissions indepe
   await app.waitUntil(() => !app.enabled("profile-save"));
   expect(mock.callFor("set_agent_profile_config")[0]).toMatchObject({
     raw: true,
-    request: { agentId: "Standard", config: { enabled_tools: ["Read", "Write", "Grep", "Bash"] } },
+    request: { agentId: "Standard", config: { enabled_tools: [...STANDARD_TOOLS, "Bash"] } },
   });
   expect(groupWrites).toHaveLength(4);
   expect(groups).toEqual([{ ...original, name: "Updated on another device" }]);
@@ -998,9 +1019,11 @@ test("AgentsScene creates, edits, configures, reloads, and deletes subagents", a
   await app.press("builder-kind-subagent");
   await app.press("builder-level-project");
   await app.type("builder-id-input", "qa-bot");
-  await app.type("builder-name-input", "qa-bot");
   await app.type("builder-description-input", "Validates test suites.");
   await app.type("builder-prompt-input", "Check edge cases.");
+  await app.waitFor("Default (no override)");
+  await app.press("subagent-model-select");
+  await app.press("subagent-model-fast");
   await app.press("builder-tool-Bash");
   await app.press("builder-save");
 
@@ -1016,10 +1039,16 @@ test("AgentsScene creates, edits, configures, reloads, and deletes subagents", a
     readonly: true,
     workspaceId: "workspace-1",
   });
+  expect(mock.callFor("update_subagent_config")[0]?.request).toEqual({
+    subagentId: "qa-bot", model: "fast", workspaceId: "workspace-1",
+  });
 
   // Edit custom subagent
   await app.press("agent-configure-qa-bot");
   await app.waitFor("Edit Subagent · qa-bot");
+  expect(app.shows("subagent-enabled-toggle")).toBe(false);
+  expect(app.shows("subagent-parent-select")).toBe(false);
+  expect(app.shows("subagent-config-save")).toBe(false);
   expect(mock.callFor("get_subagent_detail")[0]).toMatchObject({
     raw: false,
     request: { subagentId: "qa-bot", workspaceId: "workspace-1" },
@@ -1027,6 +1056,9 @@ test("AgentsScene creates, edits, configures, reloads, and deletes subagents", a
 
   await app.clear("builder-description-input");
   await app.type("builder-description-input", "Runs full regression checks.");
+  await app.press("subagent-model-select");
+  await app.waitFor("subagent-model-model-1");
+  await app.press("subagent-model-model-1");
   await app.press("builder-save");
 
   await app.waitFor("Runs full regression checks.");
@@ -1039,29 +1071,32 @@ test("AgentsScene creates, edits, configures, reloads, and deletes subagents", a
     },
   });
 
-  // Configure built-in subagent enabled/model override
+  expect(mock.callFor("update_subagent_config").map(call => call.request)).toEqual([
+    { subagentId: "qa-bot", model: "fast", workspaceId: "workspace-1" },
+    { subagentId: "qa-bot", model: "model-1", workspaceId: "workspace-1" },
+  ]);
+
+  await app.press("agent-configure-qa-bot");
+  await app.waitFor("Edit Subagent · qa-bot");
+  await app.press("subagent-model-select");
+  await app.press("subagent-model-default");
+  await app.press("builder-save");
+  await app.waitUntil(() => !app.shows("agent-builder-dialog"));
+  expect(mock.callFor("update_subagent_config").at(-1)?.request).toEqual({
+    subagentId: "qa-bot", clearModelOverride: true, workspaceId: "workspace-1",
+  });
+  await app.press("agent-configure-qa-bot");
+  await app.waitFor("Default (no override)");
+  await app.press("agent-builder-close");
+
+  // Configure built-in subagent model override
   await app.press("agent-configure-Explorer");
   await app.waitFor("Configure Subagent · Explorer");
-  await app.press("subagent-enabled-toggle");
-  // Availability is scoped to a parent the user picks; the host never gets a guessed one.
-  await app.press("subagent-config-save");
-  await app.waitFor("Choose the parent agent this availability applies to.");
-  expect(mock.callFor("update_subagent_config").length).toBe(0);
-  await app.press("subagent-parent-select");
-  await app.press("subagent-parent-Reviewer");
+  expect(app.shows("subagent-enabled-toggle")).toBe(false);
+  expect(app.shows("subagent-parent-select")).toBe(false);
   await app.press("subagent-model-select");
   await app.press("subagent-model-fast");
   await app.press("subagent-config-save");
-  await app.waitUntil(() => mock.callFor("update_subagent_config").length > 0);
-
-  const configSub = mock.callFor("update_subagent_config")[0];
-  expect(configSub?.raw).toBe(false);
-  expect(configSub?.request).toMatchObject({
-    subagentId: "Explorer",
-    enabled: false,
-    parentAgentType: "Reviewer",
-  });
-  expect((configSub?.request as Record<string, unknown>).model).toBeUndefined();
   // A built-in's model is the desktop's model selection document, not a model string.
   await app.waitUntil(() =>
     mock.base.settingsWrites.some(w => w.path === "ai.agent_model_selections.subagents.builtin.Explorer"),
@@ -1080,6 +1115,7 @@ test("AgentsScene creates, edits, configures, reloads, and deletes subagents", a
         .length === 2,
   );
   expect(mock.base.settingsWrites.at(-1)?.value).toBe(null);
+  expect(mock.callFor("update_subagent_config")).toHaveLength(3);
   await app.press("agent-builder-close");
 
   // Reload triggers both reload_custom_agents and reload_subagents
