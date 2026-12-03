@@ -16,6 +16,7 @@ import { cleanup, Clipboard, computed, effect, Image, openUrl, Scroll, signal, T
 import type { JSX, Signal, ViewStyle } from "nsh";
 import { DiffView } from "nsh/base";
 import { codeReviewReport } from "../codeReviewReport";
+import { isRemoteWorkspace, resolveWorkspaceFilePath } from "../shared/workspaceUtils";
 import { fleetActive } from "../bridge";
 import { fleetDeviceById } from "../fleetStore";
 import { detailedToolCall, loadToolDetail, toolDetailState } from "../toolDetailStore";
@@ -34,7 +35,7 @@ import {
 } from "../format";
 import { tr, type MessageKey } from "../i18n";
 import { addReviewNote, editingReviewNote, removeReviewNote, reviewNotesFor, updateReviewNote, type ReviewNote } from "../reviewStore";
-import { activeSessionKey, openInAuxPane, selectSession } from "../state";
+import { activeSessionKey, activeWorkspace, openInAuxPane, selectSession } from "../state";
 import { compactLayout, controlHeight, designControlColors, fontMono, layout, palette, radii, space, textLineHeight, textSize } from "../theme";
 import { normalizeToolName, toolAwaitsApproval, toolInputRecord } from "../toolPresentation";
 import { ToolCardFrame, toolCardHeaderHeight, toolCardMetrics } from "./ToolCardFrame";
@@ -43,6 +44,7 @@ import { ReviewCoverageRetry } from "./ReviewCoverageRetry";
 import { ReviewRemediation } from "./ReviewRemediation";
 import type { ReviewTarget } from "../reviewStore";
 import { stateColor } from "./fleet";
+import { pushToast } from "./overlays";
 import { Icon, type IconName } from "./icons";
 import { openImageLightbox } from "./ImageLightbox";
 import { createDiffViewStyles, extractVisualizeDirectives, inferCodeLanguage, stripVisualizeDirectives } from "./markdown";
@@ -1590,6 +1592,18 @@ function ToolDetailNotice(props: { call: ToolCallView; cardId: string }) {
   );
 }
 
+function shortenedFilePath(path: string): boolean {
+  return path === "…" || path.endsWith("\n…");
+}
+
+function toolFilePath(call: ToolCallView): string | null {
+  // Structured results name the actual operand, which may be in a session worktree.
+  // Even a full turn can have a bounded result. Its original input is still available.
+  const resolved = pathOf(call.result);
+  if (resolved && (call.detailOmitted || !shortenedFilePath(resolved))) return resolved;
+  return pathOf(inputRecord(call));
+}
+
 /**
  * One tool call. The summary row is always drawn; the body only once opened, so
  * a long transcript does not build hundreds of diff views it never shows.
@@ -1601,11 +1615,39 @@ export function ToolCard(props: {
   const state = computed<ToolRunState>(() => props.status ?? persistedToolState(props.call));
   const expandable = computed(() => hasBody(props.call, kind()));
   const expanded = computed(() => isCardExpanded(props.cardId));
-  const filePath = computed(() =>
-    kind() === "read" || kind() === "write" || kind() === "edit" || kind() === "delete" || kind() === "image"
-      ? pathOf(inputRecord(props.call))
-      : null,
-  );
+  const filePath = computed(() => {
+    if (!["read", "write", "edit", "delete", "image"].includes(kind())) return null;
+    return toolFilePath(detailedToolCall(props.call));
+  });
+  const openFile = (path: string) => {
+    const workspace = activeWorkspace();
+    if (!workspace?.rootPath) {
+      pushToast(tr("git.noWorkspaceTitle"), "warning");
+      return;
+    }
+    const remote = isRemoteWorkspace(workspace);
+    openInAuxPane("files", resolveWorkspaceFilePath(path, workspace.rootPath, remote));
+  };
+  let disposed = false;
+  cleanup(() => { disposed = true; });
+  const openHeaderFile = async () => {
+    let path = filePath();
+    if (!path) return;
+    const call = props.call;
+    // The host marks truncated strings in a transcript summary. Read this turn on demand
+    // before using a shortened operand for I/O.
+    if (call.detailOmitted && shortenedFilePath(path)) {
+      await loadToolDetail(call);
+      if (disposed || props.call !== call) return;
+      const whole = detailedToolCall(call);
+      if (whole === call) {
+        pushToast(tr("chat.tool.detailFailed"), "warning");
+        return;
+      }
+      path = toolFilePath(whole);
+    }
+    if (path) openFile(path);
+  };
   const stats = computed(() => (kind() === "edit" || kind() === "write" ? diffStatsOf(props.call) : null));
   const exitCode = computed(() => (kind() === "exec" ? exitCodeOf(props.call) : undefined));
   const muted = computed(() => state() === "cancelled");
@@ -1637,11 +1679,11 @@ export function ToolCard(props: {
     muted={muted()} confirmation={state() === "confirmation"} hint={hoverHint() || undefined}
     onToggle={() => toggleCard(props.cardId)}
     actions={<If when={filePath() ?? ""}>
-      {path => <IconButton icon="external-link" size="xs" iconSize={toolCardMetrics.iconSize}
+      {() => <IconButton icon="external-link" size="xs" iconSize={toolCardMetrics.iconSize}
         accessibilityLabel={"open-tool-file-" + props.call.name}
         tooltip={tr("sessions.openInFiles")}
         style={{ alignSelf: "center", width: toolCardHeaderHeight(), height: toolCardHeaderHeight() }}
-        onPress={() => openInAuxPane("files", path())} />}
+        onPress={() => void openHeaderFile()} />}
     </If>}
     leading={
       <If when={activelyRunning()} else={

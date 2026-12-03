@@ -135,6 +135,27 @@ export function joinWorkspacePath(parent: string, child: string, isRemote = fals
   return `${parent}${sep}${normalizedChild}`;
 }
 
+/** File operands are literal paths. Characters such as # and % belong to the filename. */
+export function resolveWorkspaceFilePath(path: string, base: string, remote: boolean): string {
+  if (!path || path.startsWith("openbitfun://")) return path;
+  // Use the workspace host's volume, including the share name for a UNC root.
+  const winBase = base.replace(/\\/g, "/");
+  const volume = !remote && /^(?:[A-Za-z]:(?=\/)|\/\/[^/]+\/[^/]+)/.exec(winBase)?.[0];
+  if (volume) {
+    if (/^\/[A-Za-z]:[\\/]/.test(path)) return path.slice(1);
+    // A drive-qualified operand (including D:name) keeps the tool host's drive semantics.
+    if (/^[A-Za-z]:/.test(path) || path.startsWith("\\\\") || path.startsWith("//")) return path;
+    const tail = path.replace(/\\/g, "/");
+    const joined = tail.startsWith("/") ? tail : joinWorkspacePath(winBase.slice(volume.length) || "/", tail, true);
+    const full = volume + normalizePathSegments(joined, true);
+    return pathSepFor(base) === "\\" ? full.replace(/\//g, "\\") : full;
+  }
+  if (path.startsWith("/")) return path;
+  const joined = joinWorkspacePath(base, path, true);
+  if (base.startsWith("openbitfun://")) return joined;
+  return base ? normalizePathSegments(joined, true) : "";
+}
+
 /**
  * True when `candidate` equals `root` or sits strictly inside `root` on a
  * separator boundary (`/srv/app` matches `/srv/app/a`, never `/srv/app-v2`).
