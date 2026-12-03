@@ -707,6 +707,9 @@ function localizeHostErrorForLocale(locale: AppLocale, raw: unknown, source: Err
   const text = extractRawErrorMessage(raw);
   if (!text) return "";
 
+  if (/Failed to delete (?:persisted )?session: (?:session_in_use: )?Session is already open for writing:/i.test(text)) {
+    return trForLocale(locale, "sessions.deleteWriterBusy");
+  }
   const fleetRefusal = localizeFleetRefusal(locale, text);
   if (fleetRefusal !== null) return fleetRefusal;
 

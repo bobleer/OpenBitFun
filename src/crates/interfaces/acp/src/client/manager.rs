@@ -161,6 +161,7 @@ impl AcpSessionConfigValue {
 
 pub struct AcpClientService {
     executions: AcpExecutions,
+    config_refresh: Mutex<()>,
     turn_writes: DashMap<String, Arc<Mutex<()>>>,
     required_restores: DashMap<String, String>,
     config_service: Arc<ConfigService>,
@@ -293,6 +294,7 @@ impl AcpClientService {
     ) -> OpenBitFunResult<Arc<Self>> {
         Ok(Arc::new(Self {
             executions: AcpExecutions::default(),
+            config_refresh: Mutex::new(()),
             turn_writes: DashMap::new(),
             required_restores: DashMap::new(),
             config_service,
@@ -626,6 +628,9 @@ impl AcpClientService {
     }
 
     pub async fn initialize_all(self: &Arc<Self>) -> OpenBitFunResult<()> {
+        // Startup and saves can overlap. Apply the latest config under one lock
+        // so an older snapshot cannot register tools after their removal.
+        let _refresh = self.config_refresh.lock().await;
         let configs = self.load_configs().await?;
         self.register_configured_tools(&configs).await;
 
@@ -754,6 +759,8 @@ impl AcpClientService {
             );
 
             probes.push(AcpClientRequirementProbe {
+                preset_name: builtin_acp_client_preset(&id).map(|preset| preset.name.to_owned()),
+                cli_installable: spec.install_package.is_some(),
                 id,
                 tool,
                 adapter,
@@ -853,6 +860,8 @@ impl AcpClientService {
             );
 
             probes.push(AcpClientRequirementProbe {
+                preset_name: builtin_acp_client_preset(&id).map(|preset| preset.name.to_owned()),
+                cli_installable: spec.install_package.is_some(),
                 id,
                 tool,
                 adapter,
@@ -1027,12 +1036,23 @@ impl AcpClientService {
             }
         };
         let transport = AcpTransport::new(transport);
+        let status = connection.status.read().await;
+        if *status != AcpClientStatus::Starting {
+            drop(status);
+            if let Some(child) = child {
+                terminate_child_process_tree(connection_id, child).await;
+            }
+            return Err(OpenBitFunError::cancelled(
+                "ACP client stopped during startup",
+            ));
+        }
         *connection.child.lock().await = child;
         let service = self.clone();
         let connection_for_task = connection.clone();
         let (cx_tx, cx_rx) = oneshot::channel();
         let (shutdown_tx, shutdown_rx) = oneshot::channel();
         *connection.shutdown_tx.lock().await = Some(shutdown_tx);
+        drop(status);
 
         let connect_task = tokio::spawn(async move {
             let result = Client
@@ -1116,9 +1136,17 @@ impl AcpClientService {
                 return Err(startup_timeout_error(client_id, "initialize"));
             }
         };
+        let mut status = connection.status.write().await;
+        if *status != AcpClientStatus::Starting {
+            drop(status);
+            self.stop_connection_instance(&connection).await;
+            return Err(OpenBitFunError::cancelled(
+                "ACP client stopped during initialization",
+            ));
+        }
         *connection.connection.write().await = Some(cx);
         *connection.agent_capabilities.write().await = Some(agent_capabilities);
-        *connection.status.write().await = AcpClientStatus::Running;
+        *status = AcpClientStatus::Running;
         info!(
             "ACP client started: id={} remote_connection_id={} duration_ms={}",
             client_id,
@@ -1165,6 +1193,9 @@ impl AcpClientService {
             session.released.store(true, Ordering::Release);
         }
         client.sessions.clear();
+        for handle in client.cancel_handles.iter() {
+            self.session_permission_modes.remove(&handle.session_id);
+        }
         client.cancel_handles.clear();
         *status = AcpClientStatus::Stopped;
         self.clients
@@ -1196,6 +1227,12 @@ impl AcpClientService {
                 .map(|entry| entry.key().clone())
                 .collect::<Vec<_>>();
             if session_keys.is_empty() {
+                if client.id
+                    == session_client_connection_id(&client.client_id, openbitfun_session_id)
+                {
+                    released = true;
+                    idle_clients.push(client);
+                }
                 continue;
             }
 
@@ -1212,7 +1249,17 @@ impl AcpClientService {
                 let active_session_id =
                     if let Some((_, session)) = client.sessions.remove(&session_key) {
                         session.released.store(true, Ordering::Release);
-                        let mut session = session.protocol.lock().await;
+                        // A prompt owns the protocol mutex until it finishes. Wake it
+                        // before waiting, including when the agent ignores cancellation.
+                        let mut session = match session.protocol.try_lock() {
+                            Ok(guard) => guard,
+                            Err(_) => {
+                                if let Some(handle) = client.cancel_handles.get(&session_key) {
+                                    let _ = handle.cancel();
+                                }
+                                session.protocol.lock().await
+                            }
+                        };
                         let session_id = session
                             .active
                             .as_ref()
@@ -1284,8 +1331,9 @@ impl AcpClientService {
     }
 
     pub async fn load_json_config(&self) -> OpenBitFunResult<String> {
-        let config = parse_config_value(self.load_config_value().await?)?;
-        serde_json::to_string_pretty(&config).map_err(|error| {
+        // The editor must be able to open a stored document that needs repair.
+        let document = config_document(self.load_config_value().await?);
+        serde_json::to_string_pretty(&document).map_err(|error| {
             OpenBitFunError::config(format!("Failed to render ACP config: {}", error))
         })
     }
@@ -1294,31 +1342,50 @@ impl AcpClientService {
         let value: serde_json::Value = serde_json::from_str(json_config).map_err(|error| {
             OpenBitFunError::config(format!("Invalid ACP client JSON config: {}", error))
         })?;
-        let config = parse_config_value(value)?;
-        let canonical_value = serde_json::to_value(config).map_err(|error| {
-            OpenBitFunError::config(format!("Failed to render ACP config: {}", error))
-        })?;
+        let document = config_document(value);
+        parse_config_value(document.clone())?;
         self.config_service
-            .set_config(CONFIG_PATH, canonical_value)
+            .set_config(CONFIG_PATH, document)
             .await?;
-        self.remote_capability_store.clear().await?;
-        self.initialize_all().await
+        self.initialize_all().await?;
+        self.remote_capability_store.clear().await
     }
 
-    /// Sets one configured client's permission mode. Only that entry changes;
-    /// the rest of the stored document is kept as it is, and clients are
-    /// re-initialized as a JSON save does so running ones pick the mode up.
+    /// Add a preset without replacing an existing user configuration.
+    pub async fn add_client_preset(self: &Arc<Self>, client_id: &str) -> OpenBitFunResult<()> {
+        let preset = default_config_for_builtin_client(client_id)
+            .ok_or_else(|| OpenBitFunError::NotFound(format!("Unknown ACP preset: {client_id}")))?;
+        self.config_service
+            .update_config_or_insert(
+                CONFIG_PATH,
+                Some(json!({ "acpClients": {} })),
+                |value: &mut serde_json::Value| {
+                    let config = parse_config_value(value.clone())?;
+                    if !config.acp_clients.contains_key(client_id) {
+                        *value = config_document(value.take());
+                        value["acpClients"][client_id] = serde_json::to_value(&preset)?;
+                    }
+                    Ok(())
+                },
+            )
+            .await?;
+        self.initialize_all().await?;
+        self.remote_capability_store.clear().await
+    }
+
+    /// Updates the named client's stored mode and refreshes configured tools.
     pub async fn set_client_permission_mode(
         self: &Arc<Self>,
         client_id: &str,
         mode: AcpClientPermissionMode,
     ) -> OpenBitFunResult<Vec<AcpClientInfo>> {
-        let mut config = self.load_config_file().await?;
-        if set_permission_mode_in_config(&mut config, client_id, mode)? {
-            let value = serde_json::to_value(config).map_err(|error| {
-                OpenBitFunError::config(format!("Failed to render ACP config: {}", error))
-            })?;
-            self.config_service.set_config(CONFIG_PATH, value).await?;
+        let changed = self
+            .config_service
+            .update_config(CONFIG_PATH, |value: &mut serde_json::Value| {
+                set_permission_mode_in_config(value, client_id, mode)
+            })
+            .await?;
+        if changed {
             self.initialize_all().await?;
         }
         self.list_clients().await
@@ -2467,11 +2534,10 @@ impl AcpClientService {
     }
 
     async fn load_config_value(&self) -> OpenBitFunResult<serde_json::Value> {
-        Ok(self
-            .config_service
-            .get_config::<serde_json::Value>(Some(CONFIG_PATH))
-            .await
-            .unwrap_or_else(|_| json!({ "acpClients": {} })))
+        match self.config_service.get_config(Some(CONFIG_PATH)).await {
+            Err(OpenBitFunError::NotFound(_)) => Ok(json!({ "acpClients": {} })),
+            result => result,
+        }
     }
 
     async fn register_configured_tools(
@@ -2914,37 +2980,48 @@ async fn stopped(cancel: &mut Option<watch::Receiver<bool>>) {
     }
 }
 
-fn parse_config_value(value: serde_json::Value) -> OpenBitFunResult<AcpClientConfigFile> {
-    let mut config = if value.get("acpClients").is_some() {
-        serde_json::from_value(value).map_err(|error| {
-            OpenBitFunError::config(format!("Invalid ACP client config: {}", error))
-        })
-    } else if value.is_object() {
-        serde_json::from_value(json!({ "acpClients": value })).map_err(|error| {
-            OpenBitFunError::config(format!("Invalid ACP client config map: {}", error))
-        })
+/// Older installs stored a bare map. Keep unknown fields when editing the document.
+fn config_document(value: serde_json::Value) -> serde_json::Value {
+    if value.is_object() && value.get("acpClients").is_none() {
+        json!({ "acpClients": value })
     } else {
-        Err(OpenBitFunError::config(
-            "ACP client config must be an object".to_string(),
-        ))
-    }?;
+        value
+    }
+}
+
+fn parse_config_value(value: serde_json::Value) -> OpenBitFunResult<AcpClientConfigFile> {
+    if !value.is_object() {
+        return Err(OpenBitFunError::config(
+            "ACP client config must be an object",
+        ));
+    }
+    let mut config = serde_json::from_value(config_document(value)).map_err(|error| {
+        OpenBitFunError::config(format!("Invalid ACP client config: {}", error))
+    })?;
     migrate_legacy_builtin_client_configs(&mut config);
     Ok(config)
 }
 
 /// Returns whether the stored mode changed.
 fn set_permission_mode_in_config(
-    config: &mut AcpClientConfigFile,
+    document: &mut serde_json::Value,
     client_id: &str,
     mode: AcpClientPermissionMode,
 ) -> OpenBitFunResult<bool> {
-    let entry = config.acp_clients.get_mut(client_id).ok_or_else(|| {
+    let config = parse_config_value(document.clone())?;
+    let entry = config.acp_clients.get(client_id).ok_or_else(|| {
         OpenBitFunError::NotFound(format!("ACP client is not configured: {client_id}"))
     })?;
     if entry.permission_mode == mode {
         return Ok(false);
     }
-    entry.permission_mode = mode;
+    *document = config_document(document.take());
+    let fields = document["acpClients"][client_id]
+        .as_object_mut()
+        .ok_or_else(|| {
+            OpenBitFunError::config(format!("ACP client config must be an object: {client_id}"))
+        })?;
+    fields.insert("permissionMode".into(), serde_json::to_value(mode)?);
     Ok(true)
 }
 
@@ -3610,24 +3687,22 @@ mod tests {
 
     #[test]
     fn permission_mode_change_touches_only_the_named_client() {
-        let mut config = parse_config_value(json!({
+        let mut config = json!({
+            "future": 1,
             "acpClients": {
-                "codex": {"command": "codex", "permissionMode": "ask"},
+                "codex": {"command": "codex", "permissionMode": "ask", "extension": true},
                 "other": {"command": "other", "args": ["--x"]}
             }
-        }))
-        .unwrap();
+        });
+        let mut expected = config.clone();
+        expected["acpClients"]["codex"]["permissionMode"] = json!("allow_once");
         assert!(set_permission_mode_in_config(
             &mut config,
             "codex",
             AcpClientPermissionMode::AllowOnce
         )
         .unwrap());
-        assert_eq!(
-            config.acp_clients["codex"].permission_mode,
-            AcpClientPermissionMode::AllowOnce
-        );
-        assert_eq!(config.acp_clients["other"].args, vec!["--x".to_string()]);
+        assert_eq!(config, expected);
         assert!(!set_permission_mode_in_config(
             &mut config,
             "codex",

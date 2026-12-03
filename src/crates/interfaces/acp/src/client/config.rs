@@ -78,6 +78,10 @@ pub struct AcpClientInfo {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcpClientRequirementProbe {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset_name: Option<String>,
+    #[serde(default)]
+    pub cli_installable: bool,
     pub id: String,
     pub tool: AcpRequirementProbeItem,
     #[serde(default)]

@@ -149,6 +149,7 @@ pub(super) const OPERATIONS: &[OperationDefinition] = &[
     op("account_update_device_alias",                                Agnostic,    ControllerLocal,  REFUSED),
     op("acknowledge_external_ecosystems_command",                    Unsupported, Proxied,          HANDLED),
     op("activate_session_goal",                                      Unaudited,   Proxied,          HANDLED),
+    op("add_acp_client_preset",                             Agnostic,    Proxied,          HANDLED),
     op("add_skill",                                                  Unaudited,   Proxied,          HANDLED),
     op("ai_model_delete",                                            Agnostic,    Proxied,          HANDLED),
     op("ai_model_upsert",                                            Agnostic,    Proxied,          HANDLED),

@@ -445,7 +445,13 @@ let devSessions = [
 let devMcpServers = [];
 let devMcpJsonConfig = "{\n  \"mcpServers\": {}\n}";
 let devMcpFingerprint = 1;
-let devAcpJsonConfig = "{\n  \"acpClients\": {}\n}\n";
+let devAcpConfig = { acpClients: {} };
+function devAcpRows() {
+  return Object.entries(devAcpConfig.acpClients).map(([id, config]) => ({
+    ...config, id, name: config.name ?? id, enabled: config.enabled ?? true,
+    permissionMode: config.permissionMode ?? "ask", status: "configured",
+  }));
+}
 
 let devConfigs = {
   "appearance.theme": "dark",
@@ -4136,13 +4142,27 @@ const DEV_FIXTURES = {
   },
   list_mcp_resources: () => [],
   read_mcp_resource: () => ({ contents: [] }),
-  get_acp_clients: () => [],
+  get_acp_clients: devAcpRows,
   probe_acp_client_requirements: () => [],
-  load_acp_json_config: () => devAcpJsonConfig,
+  load_acp_json_config: () => JSON.stringify(devAcpConfig, null, 2),
   save_acp_json_config: args => {
-    const req = payloadOf(args);
-    devAcpJsonConfig = String(req.jsonConfig ?? "{\n  \"acpClients\": {}\n}\n");
-    return { ok: true };
+    const document = JSON.parse(payloadOf(args).jsonConfig);
+    if (!document || typeof document !== "object" || Array.isArray(document)) {
+      throw new Error("ACP client config must be an object");
+    }
+    const clients = "acpClients" in document ? document.acpClients : document;
+    if (!clients || typeof clients !== "object" || Array.isArray(clients) ||
+        Object.values(clients).some(client => typeof client?.command !== "string")) {
+      throw new Error("Invalid ACP client config");
+    }
+    devAcpConfig = "acpClients" in document ? document : { acpClients: clients };
+    return null;
+  },
+  set_acp_client_permission_mode: args => {
+    const { clientId, permissionMode } = payloadOf(args);
+    if (!Object.hasOwn(devAcpConfig.acpClients, clientId)) throw new Error("ACP client is not configured");
+    devAcpConfig.acpClients[clientId].permissionMode = permissionMode;
+    return devAcpRows();
   },
   stop_acp_client: () => ({ ok: true }),
   install_acp_client_cli: () => ({ ok: true }),

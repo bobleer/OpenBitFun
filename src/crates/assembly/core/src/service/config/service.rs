@@ -357,13 +357,32 @@ impl ConfigService {
     where
         T: serde::Serialize + serde::de::DeserializeOwned,
     {
+        self.update_config_or_insert(path, None, update).await
+    }
+
+    pub async fn update_config_or_insert<T, R>(
+        &self,
+        path: &str,
+        initial: Option<T>,
+        update: impl FnOnce(&mut T) -> OpenBitFunResult<R>,
+    ) -> OpenBitFunResult<R>
+    where
+        T: serde::Serialize + serde::de::DeserializeOwned,
+    {
         let (result, changed) = {
             let mut manager = self.manager.write().await;
-            let before: serde_json::Value = manager.get(path)?;
-            let mut value: T = serde_json::from_value(before.clone())?;
+            let before: Option<serde_json::Value> = match manager.get(path) {
+                Ok(value) => Some(value),
+                Err(OpenBitFunError::NotFound(_)) if initial.is_some() => None,
+                Err(error) => return Err(error),
+            };
+            let mut value: T = match before.as_ref() {
+                Some(value) => serde_json::from_value(value.clone())?,
+                None => initial.expect("missing paths require an initial value"),
+            };
             let result = update(&mut value)?;
             let after = serde_json::to_value(value)?;
-            let changed = before != after;
+            let changed = before.as_ref() != Some(&after);
             if changed {
                 manager.set(path, after).await?;
             }

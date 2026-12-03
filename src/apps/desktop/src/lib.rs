@@ -837,6 +837,7 @@ backend_commands![
     api::settings_mutation_api::get_settings_schema,
     // permission page view (wave 4)
     api::settings_mutation_api::get_permission_settings,
+    add_acp_client_preset,
     set_acp_client_permission_mode,
     save_cloud_speech_config,
     get_web_search_credential_status,

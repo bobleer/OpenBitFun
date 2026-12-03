@@ -34,10 +34,11 @@ use crate::agentic::workspace::whiteboard_filename;
 impl ConversationCoordinator {
     /// A saved drawing may be the only work in a session. Probe exact paths on
     /// the workspace provider, without listing or reading the user's board history.
-    async fn first_session_without_board(
+    async fn first_writable_blank_session(
         &self,
         config: &SessionConfig,
         root: &str,
+        storage: &std::path::Path,
         candidates: impl Iterator<Item = AgentSessionCreateResult>,
     ) -> anyhow::Result<Option<AgentSessionCreateResult>> {
         let binding = self.session_manager.build_workspace_binding(config).await;
@@ -49,7 +50,30 @@ impl ConversationCoordinator {
             let path = services
                 .fs
                 .join_path(root, &[".openbitfun", "whiteboards", &file]);
-            if services.fs.metadata(&path, false).await?.is_none() {
+            if services.fs.metadata(&path, false).await?.is_some() {
+                continue;
+            }
+            // Another desktop or CLI may own a pristine session in this index.
+            // Claim cold candidates through normal restore before promising reuse.
+            if !self
+                .session_manager
+                .is_session_loaded_from_storage_path(storage, &candidate.session_id)?
+            {
+                match self
+                    .restore_internal_session_from_storage_path(storage, &candidate.session_id)
+                    .await
+                {
+                    Ok(_) => {}
+                    Err(OpenBitFunError::SessionInUse { .. } | OpenBitFunError::NotFound(_)) => {
+                        continue
+                    }
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            if self
+                .session_manager
+                .resident_allows_blank_reuse(&candidate.session_id, &candidate.agent_type)
+            {
                 return Ok(Some(candidate));
             }
         }
@@ -132,13 +156,13 @@ impl ConversationCoordinator {
             });
             let ordered = candidates.into_iter().rev().map(|(_, result)| result);
             match self
-                .first_session_without_board(&config, path, ordered)
+                .first_writable_blank_session(&config, path, &storage, ordered)
                 .await
             {
                 Ok(Some(result)) => return Ok(result),
                 Ok(None) => {}
                 Err(error) => log::warn!(
-                    "Skipping blank session reuse: cannot inspect workspace whiteboards: {error}"
+                    "Skipping blank session reuse: cannot claim a writable blank session: {error}"
                 ),
             }
         }

@@ -646,6 +646,17 @@ async function main() {
       return `${list.length} sessions`;
     });
 
+    await step('delete a freshly created session', async () => {
+      const created = await session.call('create_session', { request: {
+        sessionName: 'Temporary session', agentType: 'Standard', workspacePath: dirs.workspace, workspaceId: opened.id,
+      } });
+      assert(typeof created.sessionId === 'string', 'created a session in the isolated workspace');
+      await session.call('delete_persisted_session', { request: { session_id: created.sessionId, workspace_id: opened.id } });
+      const rows = await session.call('list_sessions', { request: { workspacePath: dirs.workspace } });
+      assert(!rows.some(row => row.sessionId === created.sessionId || row.session_id === created.sessionId), 'deleted session is absent');
+      return 'created and deleted in one instance';
+    });
+
     await step('terminal integration uses the active profile', async () => {
       const shells = await session.call('terminal_get_shells');
       assert(Array.isArray(shells) && shells.length > 0, 'the backend reports available shells');

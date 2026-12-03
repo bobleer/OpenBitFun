@@ -15502,12 +15502,7 @@ impl openbitfun_runtime_ports::AgentSessionManagementPort for ConversationCoordi
 
         self.delete_session(&effective_storage_path, &request.session_id)
             .await
-            .map_err(|error| {
-                openbitfun_runtime_ports::PortError::new(
-                    openbitfun_runtime_ports::PortErrorKind::Backend,
-                    error.to_string(),
-                )
-            })
+            .map_err(runtime_port_error_from_openbitfun)
     }
 
     async fn rename_session(

@@ -2790,6 +2790,23 @@ test("automatic approval picks a model, its fallbacks, and the decision model ke
 
 test("external agents report why a client cannot run, and the document is written whole", async () => {
   const backend = createBackend();
+  const invoke = backend.handlers["openbitfun.invoke"];
+  const empty = '{"acpClients":{}}';
+  const initial = '{"acpClients":{"opencode":{"name":"OpenCode","command":"opencode"},"codex":{"command":"npx"}}}';
+  let stored = initial;
+  backend.handlers["openbitfun.invoke"] = data => {
+    const { action, raw } = data as { action?: string; raw?: { jsonConfig?: string } };
+    if (action === "load_acp_json_config") return { ok: true, value: stored };
+    if (action === "save_acp_json_config") {
+      if (raw?.jsonConfig !== empty) return { ok: false, error: "Invalid ACP configuration" };
+      stored = raw.jsonConfig;
+    }
+    const result = invoke(data);
+    if (action === "get_acp_clients") {
+      if (stored === empty) return { ok: true, value: [] };
+    }
+    return result;
+  };
   const app = await open("./App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
 
   await app.press("Settings");
@@ -2808,18 +2825,27 @@ test("external agents report why a client cannot run, and the document is writte
   await app.press("acp-install-codex");
   expect(backend.acpInstalls).toEqual(["codex"]);
 
-  // The stored document is written whole, and the write takes the text as a
-  // positional argument (the fixture refuses anything else).
   await app.press("acp-json-toggle");
-  await app.waitFor("Save JSON");
+  await app.waitFor("acp-json");
+  await app.type("acp-json", "");
+  await app.keyboard.press("mod+a");
+  await app.paste("acp-json", { text: "{" });
   await app.press("acp-json-save");
-  await waitForCalls(backend, "save_acp_json_config");
-  expect(backend.acpSaves[0]).toContain("acpClients");
+  await app.waitFor("Invalid ACP configuration");
+  expect(stored).toBe(initial);
 
-  await app.type("acp-json", '{"acpClients":{"codex":{"enabled":true}}}');
+  await app.type("acp-json", "");
+  await app.keyboard.press("mod+a");
+  await app.paste("acp-json", { text: empty });
   await app.press("acp-json-save");
-  await waitForCalls(backend, "save_acp_json_config", 2);
-  expect(backend.acpSaves[1]).toContain("codex");
+  await app.waitFor("No external agent is configured on this machine.");
+  await app.waitFor("acp-json-modal", { state: "gone" });
+  expect(backend.acpSaves).toEqual([empty]);
+  expect(app.shows("OpenCode · opencode")).toBe(false);
+
+  await app.press("acp-json-toggle");
+  await app.waitFor("acp-json");
+  expect(app.value("acp-json")).toBe(empty);
 });
 
 test("a host without ACP commands hides the external-agents section", async () => {

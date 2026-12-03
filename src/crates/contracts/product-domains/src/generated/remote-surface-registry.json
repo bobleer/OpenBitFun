@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "digest": "fnv1a64:518829fd41f11935",
+  "digest": "fnv1a64:53f43edf801e66bc",
   "capabilities": {
     "ids": [
       "model_routing_v1",
@@ -392,6 +392,17 @@
       "id": "activate_session_goal",
       "surface": "tauri_command",
       "remoteWorkspace": "LegacyUnaudited",
+      "peer": {
+        "kind": "proxied"
+      },
+      "cliPeer": {
+        "kind": "handled"
+      }
+    },
+    {
+      "id": "add_acp_client_preset",
+      "surface": "tauri_command",
+      "remoteWorkspace": "WorkspaceAgnostic",
       "peer": {
         "kind": "proxied"
       },
@@ -9306,6 +9317,12 @@
         "kind": "by_owner",
         "entity": "session",
         "path": "request.sessionId"
+      }
+    },
+    {
+      "id": "add_acp_client_preset",
+      "route": {
+        "kind": "by_target"
       }
     },
     {

@@ -181,7 +181,7 @@ function mentionCatalogScope(): string {
   return JSON.stringify([owner.deviceId(), owner.workspaceId(), owner.remoteWorkspace(), mentionMode()]);
 }
 
-export function openMention(target = primaryMentionOwner): void {
+export function openMention(target = primaryMentionOwner, source: MentionSource = "sources"): void {
   closeMention();
   bindMentionOwner(target);
   mentionSource.set("sources");
@@ -194,6 +194,7 @@ export function openMention(target = primaryMentionOwner): void {
   mentionTruncated.set(false);
   mentionInline.set(false);
   mentionOpen.set(true);
+  if (source !== "sources") selectMentionSource(source);
 }
 
 export function closeMention(): void {
@@ -948,7 +949,7 @@ async function readAcpMentionCatalog(
   for (const row of raw) {
     if (!row || typeof row !== "object") continue;
     const record = row as Record<string, unknown>;
-    if (record.enabled !== true) continue;
+    if (record.enabled !== true || (record.subagent as { enabled?: boolean } | null)?.enabled === false) continue;
     const id = readAcpString(record, ["id", "clientId", "client_id"]);
     if (!id) continue;
     const name = readAcpString(record, ["name", "displayName", "display_name"]) || id;
@@ -995,7 +996,9 @@ function readMentionCatalog(source: PromptSource): Promise<MentionCatalog> {
   } else if (source === "models") {
     promise = readModelsMentionCatalog(scope, deviceId);
   } else if (source === "acp") {
-    promise = readAcpMentionCatalog(scope, deviceId, route);
+    promise = remote
+      ? Promise.resolve<MentionCatalog>({ entries: [], notice: "sessions.mentionAcpRemote" })
+      : readAcpMentionCatalog(scope, deviceId, route);
   } else {
     promise = readSlashSkills(current, mode, workspaceId, owner.workspaceRoot(), false, route, true)
       .then(skills => ({

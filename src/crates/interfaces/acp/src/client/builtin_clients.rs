@@ -11,6 +11,7 @@ const LEGACY_CODEX_ACP_ARGS: &[&str] = &["--yes", "@zed-industries/codex-acp@lat
 
 pub(crate) struct BuiltinAcpClientPreset {
     pub(crate) id: &'static str,
+    pub(crate) name: &'static str,
     pub(crate) command: &'static str,
     pub(crate) args: &'static [&'static str],
     pub(crate) tool_command: &'static str,
@@ -33,6 +34,7 @@ pub(crate) const DSH_BUNDLED_PROFILE: &str = "openbitfun-acp";
 const BUILTIN_ACP_CLIENT_PRESETS: &[BuiltinAcpClientPreset] = &[
     BuiltinAcpClientPreset {
         id: "opencode",
+        name: "OpenCode",
         command: "opencode",
         args: &["acp"],
         tool_command: "opencode",
@@ -48,6 +50,7 @@ const BUILTIN_ACP_CLIENT_PRESETS: &[BuiltinAcpClientPreset] = &[
     // from npm like codex, hence install_package; native ACP, hence no adapter.
     BuiltinAcpClientPreset {
         id: "dsh",
+        name: "DeepSeek Harness",
         command: "dsh",
         args: &["--profile", DSH_BUNDLED_PROFILE],
         tool_command: "dsh",
@@ -64,6 +67,7 @@ const BUILTIN_ACP_CLIENT_PRESETS: &[BuiltinAcpClientPreset] = &[
     // detects `omp` on PATH and launches it. https://github.com/can1357/oh-my-pi
     BuiltinAcpClientPreset {
         id: "omp",
+        name: "Oh My Pi",
         command: "omp",
         args: &["acp"],
         tool_command: "omp",
@@ -74,6 +78,7 @@ const BUILTIN_ACP_CLIENT_PRESETS: &[BuiltinAcpClientPreset] = &[
     },
     BuiltinAcpClientPreset {
         id: "claude-code",
+        name: "Claude Code",
         command: "npx",
         args: CLAUDE_ACP_ARGS,
         tool_command: "claude",
@@ -83,7 +88,19 @@ const BUILTIN_ACP_CLIENT_PRESETS: &[BuiltinAcpClientPreset] = &[
         bundled_profile: None,
     },
     BuiltinAcpClientPreset {
+        id: "gemini",
+        name: "Gemini CLI",
+        command: "gemini",
+        args: &["--acp"],
+        tool_command: "gemini",
+        install_package: Some("@google/gemini-cli"),
+        adapter_package: None,
+        adapter_bin: None,
+        bundled_profile: None,
+    },
+    BuiltinAcpClientPreset {
         id: "codex",
+        name: "Codex",
         command: "npx",
         args: CODEX_ACP_ARGS,
         tool_command: "codex",
@@ -109,7 +126,7 @@ pub(crate) fn builtin_acp_client_preset(
 pub(crate) fn default_config_for_builtin_client(client_id: &str) -> Option<AcpClientConfig> {
     let preset = builtin_acp_client_preset(client_id)?;
     Some(AcpClientConfig {
-        name: None,
+        name: Some(preset.name.to_owned()),
         command: preset.command.to_string(),
         args: preset
             .args

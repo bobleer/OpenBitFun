@@ -409,6 +409,20 @@ async fn workspace_blank_session_reuses_one_concurrent_create_and_respects_exclu
         .session_storage_for_reference(Some(&workspace.id), "", None, None)
         .await
         .unwrap();
+    // A second runtime can see the same blank history but cannot write it.
+    manager.evict_loaded_session_for_test(&a.session_id);
+    let foreign_writer =
+        openbitfun_services_core::session::SessionWriteLock::try_acquire(&storage, &a.session_id)
+            .unwrap();
+    assert_eq!(
+        open(preferred.clone()).await.unwrap().session_id,
+        other.session_id
+    );
+    drop(foreign_writer);
+    assert_eq!(
+        open(preferred.clone()).await.unwrap().session_id,
+        a.session_id
+    );
     manager
         .update_session_metadata(&storage, &a.session_id, |m| {
             m.session_name = "My plan".into()

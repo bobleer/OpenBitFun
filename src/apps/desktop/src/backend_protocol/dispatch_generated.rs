@@ -47,6 +47,7 @@ pub const NATIVE_COMMANDS: &[(&str, NativeCommandSupport)] = &[
     ("account_update_device_alias", NativeCommandSupport::Native),
     ("acknowledge_external_ecosystems_command", NativeCommandSupport::Native),
     ("activate_session_goal", NativeCommandSupport::Native),
+    ("add_acp_client_preset", NativeCommandSupport::Native),
     ("add_skill", NativeCommandSupport::Native),
     ("ai_model_delete", NativeCommandSupport::Native),
     ("ai_model_upsert", NativeCommandSupport::Native),
@@ -790,6 +791,7 @@ pub(super) fn dispatch<'a>(
         "account_update_device_alias" => command_account_update_device_alias(host, args),
         "acknowledge_external_ecosystems_command" => command_acknowledge_external_ecosystems_command(host, args),
         "activate_session_goal" => command_activate_session_goal(host, args),
+        "add_acp_client_preset" => command_add_acp_client_preset(host, args),
         "add_skill" => command_add_skill(host, args),
         "ai_model_delete" => command_ai_model_delete(host, args),
         "ai_model_upsert" => command_ai_model_upsert(host, args),
@@ -1700,6 +1702,17 @@ fn command_activate_session_goal(host: &Arc<NativeHost>, args: Value) -> Dispatc
         let result = crate::api::agentic_api::activate_session_goal(
             host.command_state("activate_session_goal")?,
             arg(&args, "request", "activate_session_goal")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
+fn command_add_acp_client_preset(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::add_acp_client_preset(
+            host.command_state("add_acp_client_preset")?,
+            arg(&args, "request", "add_acp_client_preset")?,
         ).await;
         CommandResponse(result).finish()
     })

@@ -1848,7 +1848,8 @@ async fn releasing_before_or_during_worker_startup_never_sends_the_admitted_prom
             // The worker subscribed to this turn, but the agent has not initialized.
             assert!(futures::poll!(worker.as_mut()).is_pending());
         }
-        session.service.release_openbitfun_session(CHAT).await;
+        assert!(session.service.release_openbitfun_session(CHAT).await);
+        assert!(!session.service.clients.contains_key(&client.id));
         *client.connection.write().await = Some(connection.clone());
         *client.agent_capabilities.write().await = Some(AgentCapabilities::new());
         *client.status.write().await = AcpClientStatus::Running;
@@ -1918,5 +1919,53 @@ async fn releasing_while_the_admitted_turn_loads_never_sends_its_prompt() -> Ope
     let next = agent.request().await;
     assert_eq!(next["method"], "session/cancel", "{next}");
     assert_eq!(next["params"]["sessionId"], "wire-fence");
+    Ok(())
+}
+
+#[tokio::test]
+async fn adding_presets_preserves_custom_entries_and_registers_gemini() -> OpenBitFunResult<()> {
+    let fixture = TestSession::new().await?;
+    let service = fixture.service;
+    service
+        .save_json_config(r#"{"claude-code":{"command":"pinned","enabled":false,"future":42}}"#)
+        .await?;
+    for id in ["claude-code", "gemini", "gemini"] {
+        service.add_client_preset(id).await?;
+    }
+    let doc: serde_json::Value = serde_json::from_str(&service.load_json_config().await?)?;
+    assert_eq!(
+        doc["acpClients"]["claude-code"],
+        json!({"command":"pinned","enabled":false,"future":42})
+    );
+    assert_eq!(doc["acpClients"]["gemini"]["args"], json!(["--acp"]));
+    assert!(service.add_client_preset("unknown").await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn config_editor_repairs_and_deletes_without_restart() -> OpenBitFunResult<()> {
+    let fixture = TestSession::new().await?;
+    let service = fixture.service;
+    let broken = json!({"example": {"command": 19, "future": "preserved"}});
+    service
+        .config_service
+        .set_config(CONFIG_PATH, broken)
+        .await?;
+    let mut document: serde_json::Value = serde_json::from_str(&service.load_json_config().await?)?;
+    assert!(service
+        .save_json_config(&document.to_string())
+        .await
+        .is_err());
+    document["acpClients"]["example"]["command"] = json!("example");
+    service.save_json_config(&document.to_string()).await?;
+    assert_eq!(service.list_clients().await?[0].id, "example");
+    let saved: serde_json::Value = serde_json::from_str(&service.load_json_config().await?)?;
+    assert_eq!(saved, document);
+    let registry = get_global_tool_registry();
+    let tool_name = AcpAgentTool::tool_name_for("example");
+    assert!(registry.read().await.get_tool(&tool_name).is_some());
+    service.save_json_config(r#"{"acpClients":{}}"#).await?;
+    assert!(service.list_clients().await?.is_empty());
+    assert!(registry.read().await.get_tool(&tool_name).is_none());
     Ok(())
 }

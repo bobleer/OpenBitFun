@@ -204,6 +204,7 @@ const FLEET_ROUTES: &[FleetRouting] = &[
     local("account_update_device_alias"),
     owner("acknowledge_external_ecosystems_command",                   Workspace, "request.workspaceId"),
     owner("activate_session_goal",                                     Session,   "request.sessionId"),
+    target("add_acp_client_preset"),
     owner("add_skill",                                                 Workspace, "workspaceId"),
     target("ai_model_delete"),
     target("ai_model_upsert"),
