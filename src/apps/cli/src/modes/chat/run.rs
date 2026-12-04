@@ -862,7 +862,9 @@ impl ChatMode {
                 external_source_rx = None;
             }
 
-            if chat_view.login_form_visible() {}
+            if self.poll_github_login_events(&mut chat_view, &mut chat_state, &rt_handle) {
+                needs_redraw = true;
+            }
 
             let mut did_render_this_loop = false;
             if needs_redraw && resize_redraw.can_render() {
