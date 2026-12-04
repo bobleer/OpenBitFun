@@ -9,6 +9,7 @@ It deliberately does not depend on Web UI routes, stores, locale catalogs, Tauri
 - `@openbitfun/design-tokens`: token contract, system scales, density modes, and generated CSS/TypeScript artifacts.
 - `@openbitfun/theme-openbitfun`: replaceable OpenBitFun light, dark, and high-contrast theme values.
 - `@openbitfun/ui`: theme-independent React primitives and components.
+- `@openbitfun/nsh-ui` provides shared NSH controls for workspace applications. Consumers supply the runtime theme.
 - `@openbitfun/token-engine`: private build-time token resolver shared by packages and authoring tools.
 - `@openbitfun/design-lab`: private standalone preview and token-authoring application.
 
