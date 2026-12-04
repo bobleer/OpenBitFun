@@ -954,8 +954,9 @@ test("the permission pill writes the session's mode", async () => {
   expect(app.shows("composer-plus-new-session")).toBe(true);
   await app.press("composer-plus");
 
-  // Pressing the composer shield opens the popover right-aligned over itself.
+  // Pressing the composer shield opens the popover right-aligned over itself, and the button icon follows the active mode.
   await app.waitFor("permission-mode-pill");
+  expect(app.shows("id:permission-mode-icon-shield")).toBe(true);
   await app.press("permission-mode-pill");
   await app.waitFor("label:permission-mode-popover-end");
   await app.press("permission-mode-full_access");
@@ -965,8 +966,9 @@ test("the permission pill writes the session's mode", async () => {
     workspaceId: "workspace-1",
   });
   await app.waitFor("permission-mode-warning");
+  expect(app.shows("id:permission-mode-icon-unlock")).toBe(true);
 
-  // Toggling the warning shield opens and closes right-aligned over itself, and switching back keeps the shield visible.
+  // Toggling the warning button opens and closes right-aligned over itself, and switching across auto / ask updates the icon.
   await app.press("permission-mode-warning");
   await app.waitFor("label:permission-mode-popover-end");
   await app.press("permission-mode-warning");
@@ -974,8 +976,15 @@ test("the permission pill writes the session's mode", async () => {
 
   await app.press("permission-mode-warning");
   await app.waitFor("label:permission-mode-popover-end");
+  await app.press("permission-mode-auto");
+  await app.waitFor("permission-mode-pill");
+  expect(app.shows("id:permission-mode-icon-sparkles")).toBe(true);
+
+  await app.press("permission-mode-pill");
+  await app.waitFor("label:permission-mode-popover-end");
   await app.press("permission-mode-ask");
   await app.waitFor("permission-mode-pill");
+  expect(app.shows("id:permission-mode-icon-shield")).toBe(true);
 });
 
 test("composer + menu creates a new session in the current workspace via the shared workspace handler", async () => {
