@@ -3,8 +3,8 @@
 // rows. Opening a session pushes the session view; the top bar's back returns
 // here. Display only, as the sidebar tree is (`ui/deviceSidebar.tsx`).
 
-import { Scroll, Text, View, type JSX } from "nsh";
-import { openGlobalSearch } from "../globalSearchStore";
+import { Scroll, Text, View, type JSX, type ViewRef } from "nsh";
+import { openGlobalSearchFromRef } from "../globalSearchStore";
 import { tr } from "../i18n";
 import { layout, palette, radii, space, textStyle } from "../theme";
 import { DeviceSidebarTree } from "../ui/deviceSidebar";
@@ -15,11 +15,13 @@ import { focusRingStyle } from "../ui/primitives";
 
 /** A search field look-alike that opens the global search (sessions, files, commands). */
 function SearchEntry(): JSX.Element {
+  let barRef: ViewRef | null = null;
   return (
     <View
+      ref={el => { barRef = el; }}
       role="button"
       accessibilityLabel="session-list-search"
-      onPress={() => openGlobalSearch()}
+      onPress={() => void openGlobalSearchFromRef(barRef)}
       activeStyle={tactileActiveStyle(0.985)}
       focusVisibleStyle={focusRingStyle()}
       style={{

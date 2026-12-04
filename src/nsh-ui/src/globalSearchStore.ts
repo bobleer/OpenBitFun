@@ -18,6 +18,8 @@ import { invokeCommand } from "./bridge";
 import type { ControlDestination } from "./controlPresenter";
 import { tr } from "./i18n";
 import { isRemoteWorkspace } from "./shared/workspaceUtils";
+import { measureViewRect, motionReduced, type MeasuredRect } from "./ui/motion";
+import type { ViewRef } from "nsh";
 import {
   activeWorkspace,
   activeWorkspaceId,
@@ -258,10 +260,33 @@ export function setSearchScope(scope: SearchScope): void {
   refreshGlobalSearch();
 }
 
-export function openGlobalSearch(seed = ""): void {
+export interface SearchTriggerOrigin {
+  trigger: "pointer" | "keyboard";
+  rect: MeasuredRect | null;
+}
+
+export const searchOrigin = signal<SearchTriggerOrigin>({ trigger: "keyboard", rect: null });
+
+export function openGlobalSearch(
+  seed = "",
+  options?: { trigger?: "pointer" | "keyboard"; rect?: MeasuredRect | null },
+): void {
+  searchOrigin.set({
+    trigger: options?.trigger ?? "keyboard",
+    rect: options?.rect ?? null,
+  });
   searchScope.set("all");
   setSearchQuery(seed);
   searchOpen.set(true);
+}
+
+/** Measures `sourceRef` and opens Global Search emerging from that search trigger. */
+export async function openGlobalSearchFromRef(
+  sourceRef?: ViewRef | null,
+  seed = "",
+): Promise<void> {
+  const rect = motionReduced() ? null : await measureViewRect(sourceRef);
+  openGlobalSearch(seed, { trigger: "pointer", rect });
 }
 
 export function closeGlobalSearch(): void {
