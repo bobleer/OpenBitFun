@@ -35,6 +35,12 @@ pub(crate) enum LoginFormAction {
     },
     /// Start the GitHub browser sign-in, or check the running one.
     GitHub(Option<String>),
+    /// Re-open the current GitHub authorization URL in the local browser.
+    OpenBrowser(String),
+    /// Copy the exact full GitHub authorization URL to the clipboard.
+    CopyLink(String),
+    /// Leave the GitHub sign-in screen and cancel the pending transaction.
+    CancelGitHub(Option<String>),
     /// User requested logout from the account page.
     Logout,
 }
@@ -114,6 +120,7 @@ impl LoginFormState {
 
     pub(crate) fn hide(&mut self) {
         self.visible = false;
+        self.authorization = None;
         self.error = None;
         self.status = None;
     }
@@ -144,10 +151,21 @@ impl LoginFormState {
         self.error = None;
     }
 
+    #[cfg(test)]
     pub(crate) fn set_authorization(&mut self, authorization: GitHubAuthStart) {
         self.mode = PanelMode::GitHub;
         self.authorization = Some(authorization);
-        self.set_status("Complete the GitHub sign-in in your browser, then press Enter.");
+        self.set_status("Complete GitHub sign-in in your browser — waiting automatically…");
+    }
+
+    pub(crate) fn set_authorization_with_status(
+        &mut self,
+        authorization: GitHubAuthStart,
+        status: impl Into<String>,
+    ) {
+        self.mode = PanelMode::GitHub;
+        self.authorization = Some(authorization);
+        self.set_status(status);
     }
 
     /// A code was sent: the code field takes over.
@@ -278,17 +296,25 @@ impl LoginFormState {
         match key.code {
             KeyCode::Esc => {
                 self.mode = PanelMode::Email;
-                self.authorization = None;
+                let tx = self.authorization.take().map(|a| a.transaction_id);
                 self.error = None;
                 self.status = None;
-                LoginFormAction::None
+                LoginFormAction::CancelGitHub(tx)
             }
             KeyCode::Enter => LoginFormAction::GitHub(
                 self.authorization
                     .as_ref()
                     .map(|a| a.transaction_id.clone()),
             ),
-            KeyCode::Char('r') => {
+            KeyCode::Char('o') | KeyCode::Char('O') => match self.authorization.as_ref() {
+                Some(auth) => LoginFormAction::OpenBrowser(auth.authorization_url.clone()),
+                None => LoginFormAction::None,
+            },
+            KeyCode::Char('c') | KeyCode::Char('C') => match self.authorization.as_ref() {
+                Some(auth) => LoginFormAction::CopyLink(auth.authorization_url.clone()),
+                None => LoginFormAction::None,
+            },
+            KeyCode::Char('r') | KeyCode::Char('R') => {
                 self.authorization = None;
                 LoginFormAction::GitHub(None)
             }
@@ -339,18 +365,27 @@ impl LoginFormState {
     }
 
     fn render_login(&self, frame: &mut Frame, area: Rect, theme: &Theme) {
+        // Omit left/right side borders in GitHub mode so the long OAuth URL
+        // never gets wrapped inside `│` box-drawing characters (which corrupt
+        // `redirect_uri` when users copy or select text in a terminal).
+        let borders = if self.mode == PanelMode::GitHub {
+            Borders::TOP | Borders::BOTTOM
+        } else {
+            Borders::ALL
+        };
         let outer = Block::default()
-            .borders(Borders::ALL)
+            .borders(borders)
             .border_style(theme.style(StyleKind::Primary))
             .title(" OpenBitFun · Account Sign-in ")
             .title_alignment(Alignment::Center);
         let inner = outer.inner(area);
         frame.render_widget(outer, area);
+        let intro_height = if self.mode == PanelMode::GitHub { 3 } else { 2 };
         let rows = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
-                Constraint::Length(2),
-                Constraint::Min(3),
+                Constraint::Length(intro_height),
+                Constraint::Min(4),
                 Constraint::Length(2),
                 Constraint::Length(1),
             ])
@@ -363,7 +398,17 @@ impl LoginFormState {
                     .map(|challenge| challenge.email.as_str())
                     .unwrap_or_default()
             ),
-            PanelMode::GitHub => "Sign in with GitHub in your browser.".to_string(),
+            PanelMode::GitHub => {
+                let wraps = self
+                    .authorization
+                    .as_ref()
+                    .is_some_and(|a| a.authorization_url.len() > usize::from(inner.width));
+                if wraps {
+                    "Sign in with GitHub in your browser.\nUse O (open browser) or C (copy full link) — do not click a wrapped line below.".to_string()
+                } else {
+                    "Sign in with GitHub in your browser.".to_string()
+                }
+            }
             _ => "Sign in with your email. We'll send you a code; no password needed.".to_string(),
         };
         frame.render_widget(
@@ -393,7 +438,7 @@ impl LoginFormState {
             PanelMode::GitHub => Paragraph::new(
                 self.authorization
                     .as_ref()
-                    .map(|a| format!("Open this link in your browser:\n\n{}", a.authorization_url))
+                    .map(|a| format!("Authorization link:\n\n{}", a.authorization_url))
                     .unwrap_or_default(),
             )
             .style(theme.style(StyleKind::Primary))
@@ -407,7 +452,9 @@ impl LoginFormState {
                 0 => "Enter Sign in   Ctrl+R Send again   Esc Other email".to_string(),
                 wait => format!("Enter Sign in   Send again in {wait}s   Esc Other email"),
             },
-            PanelMode::GitHub => "Enter Check   R Restart   Esc Back".to_string(),
+            PanelMode::GitHub => {
+                "O Open browser   C Copy link   Enter Check now   R Restart   Esc Back".to_string()
+            }
             _ => "Enter Send code   Tab Sign in with GitHub   Esc Close".to_string(),
         };
         self.render_hints(frame, rows[3], &hints, theme);
@@ -711,14 +758,52 @@ mod tests {
         assert!(
             matches!(form.handle_key_event(key(KeyCode::Enter)), LoginFormAction::GitHub(Some(id)) if id == "txn")
         );
-        // Esc goes back to the email sign-in; Esc there closes the panel.
-        assert!(matches!(
-            form.handle_key_event(key(KeyCode::Esc)),
-            LoginFormAction::None
-        ));
+        assert!(
+            matches!(form.handle_key_event(key(KeyCode::Char('o'))), LoginFormAction::OpenBrowser(url) if url == "https://github.com/login/oauth/authorize")
+        );
+        assert!(
+            matches!(form.handle_key_event(key(KeyCode::Char('c'))), LoginFormAction::CopyLink(url) if url == "https://github.com/login/oauth/authorize")
+        );
+        // Esc goes back to the email sign-in and reports the cancelled transaction;
+        // Esc there closes the panel.
+        assert!(
+            matches!(form.handle_key_event(key(KeyCode::Esc)), LoginFormAction::CancelGitHub(Some(id)) if id == "txn")
+        );
         assert!(matches!(
             form.handle_key_event(key(KeyCode::Esc)),
             LoginFormAction::Cancel
         ));
+    }
+
+    #[test]
+    fn github_mode_renders_url_without_side_borders_and_warns_when_wrapped() {
+        let mut form = LoginFormState::new();
+        form.show();
+        let long_url = "https://github.com/login/oauth/authorize?client_id=Ov23liwg8wrxNg1UopOX&redirect_uri=https%3A%2F%2Fauth.openbitfun.com%2Fapi%2Fv1%2Fauth%2Fgithub%2Fcallback&state=abc1234567890&code_challenge=xyz1234567890&code_challenge_method=S256";
+        form.set_authorization(GitHubAuthStart {
+            transaction_id: "txn".into(),
+            authorization_url: long_url.into(),
+            expires_at: 99,
+            poll_interval_seconds: 3,
+        });
+        let backend = ratatui::backend::TestBackend::new(80, 16);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal
+            .draw(|frame| form.render(frame, frame.area(), &Theme::dark()))
+            .unwrap();
+        let shown: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(
+            !shown.contains('│'),
+            "GitHub OAuth panel must not draw vertical borders that corrupt copied URLs: {shown}"
+        );
+        assert!(shown.contains("do not click a wrapped line"), "{shown}");
+        assert!(shown.contains("O Open browser"), "{shown}");
+        assert!(shown.contains("C Copy link"), "{shown}");
     }
 }

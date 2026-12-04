@@ -792,11 +792,13 @@ impl ChatView {
         self.login_form.handle_key_event(key)
     }
 
-    pub(crate) fn login_form_set_authorization(
+    pub(crate) fn login_form_set_authorization_with_status(
         &mut self,
         authorization: openbitfun_product_domains::account::GitHubAuthStart,
+        status: impl Into<String>,
     ) {
-        self.login_form.set_authorization(authorization);
+        self.login_form
+            .set_authorization_with_status(authorization, status);
     }
     pub(crate) fn login_form_set_challenge(
         &mut self,
