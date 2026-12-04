@@ -13,7 +13,7 @@ pub use credentials::{
     StoredMarketCredentials,
 };
 pub use email::{cancel_email_sign_in, start_email_sign_in, verify_email_sign_in};
-pub use flow::{poll_auth_flow, start_auth_flow};
+pub use flow::{cancel_auth_flow, poll_auth_flow, start_auth_flow};
 use openbitfun_product_domains::account::{AccountIdentityView, GitHubUser};
 use reqwest::{RequestBuilder, Response, StatusCode};
 use serde::de::DeserializeOwned;
