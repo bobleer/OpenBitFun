@@ -71,11 +71,31 @@ function sgrColor(prefix: 38 | 48, [r, g, b]: Rgb): string {
 }
 
 /**
+ * Encodes clipboard text for terminal input, normalizing line endings to CR and
+ * wrapping with bracketed-paste markers when the running program enabled DEC
+ * private mode 2004.
+ */
+export function encodeTerminalPaste(text: string, bracketedPaste: boolean): string {
+  const normalized = text.replace(/\r\n/g, "\r").replace(/\n/g, "\r");
+  if (!normalized) return "";
+  if (!bracketedPaste) return normalized;
+  return `\x1b[200~${normalized.replace(/\x1b\[201~/g, "")}\x1b[201~`;
+}
+
+export interface TerminalColorOutputOptions {
+  /** Called whenever DEC private mode 2004 (bracketed paste) toggles or resets. */
+  onBracketedPasteChange?: (enabled: boolean) => void;
+}
+
+/**
  * One projection per renderer: rewrites the 16-color SGR references of `scheme`'s
  * palette, keeping incomplete control sequences across PTY chunks. 256-color
  * indices above 15 and 24-bit colors are the program's own and pass through.
  */
-export function createTerminalColorOutput(scheme: "light" | "dark"): (chunk: string) => string {
+export function createTerminalColorOutput(
+  scheme: "light" | "dark",
+  options?: TerminalColorOutputOptions,
+): (chunk: string) => string {
   const palette = TERMINAL_PALETTES[scheme];
   const csi = /\x1b\[([0-?]*)([ -/]*)([@-~])/y;
   const oscEnd = /\x07|\x18|\x1a|\x1b\\/g;
@@ -85,6 +105,13 @@ export function createTerminalColorOutput(scheme: "light" | "dark"): (chunk: str
   // The 16-color foreground in effect, re-emitted when a background comes or goes.
   let foreground: number | undefined;
   let backgroundSet = false;
+  let bracketedPaste = false;
+
+  const setBracketedPaste = (next: boolean) => {
+    if (bracketedPaste === next) return;
+    bracketedPaste = next;
+    options?.onBracketedPasteChange?.(next);
+  };
 
   const reset = () => {
     foreground = undefined;
@@ -187,6 +214,13 @@ export function createTerminalColorOutput(scheme: "light" | "dark"): (chunk: str
       const match = csi.exec(data);
       if (match) {
         const [sequence, parameters, intermediates, final] = match;
+        if (!intermediates && (final === "h" || final === "l") && parameters?.startsWith("?")) {
+          if (parameters.slice(1).split(";").some(part => Number(part) === 2004)) {
+            setBracketedPaste(final === "h");
+          }
+        } else if (intermediates === "!" && final === "p" && !parameters) {
+          setBracketedPaste(false);
+        }
         result += final === "m" && !intermediates && /^[0-9;:]*$/.test(parameters!)
           ? projectSgr(sequence, parameters!) : sequence;
         offset = csi.lastIndex;
@@ -200,7 +234,10 @@ export function createTerminalColorOutput(scheme: "light" | "dark"): (chunk: str
       const next = data[escape + 1];
       if (next === "]") endOfString = oscEnd;
       else if (next && "PX^_".includes(next)) endOfString = stringEnd;
-      else if (next === "c") reset();
+      else if (next === "c") {
+        reset();
+        setBracketedPaste(false);
+      }
       offset = escape + (next && next !== "\x1b" ? 2 : 1);
       result += data.slice(escape, offset);
     }
