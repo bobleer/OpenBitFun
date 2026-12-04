@@ -87,16 +87,27 @@ pub async fn request(kind: Kind) -> Result<ComputerPermissionReceipt, String> {
 
 #[cfg(target_os = "macos")]
 async fn platform_status() -> Vec<ComputerPermission> {
-    KINDS.iter().map(|&kind| ComputerPermission {
-        kind,
-        state: if macos::granted(kind) { State::Granted } else { State::Required },
-        requestable: true,
-        settings_url: Some(macos::settings_url(kind).into()),
-        detail: match kind {
+    let locked = macos::screen_locked();
+    KINDS.iter().map(|&kind| {
+        let granted = macos::granted(kind);
+        let state = match (kind, granted, locked) {
+            (Kind::ScreenRecording, true, true) => State::Unavailable,
+            (_, true, _) => State::Granted,
+            _ => State::Required,
+        };
+        let detail = match kind {
             Kind::Accessibility => "Required for application accessibility, semantic controls and directed keyboard and mouse input.",
+            Kind::ScreenRecording if granted && locked => "Screen Recording permission is granted, but the macOS display session is currently locked; unlock the Mac to capture or observe windows.",
             Kind::ScreenRecording => "Required for the selected application's window capture.",
             Kind::InputPosting | Kind::InputMonitoring => "",
-        }.into(),
+        };
+        ComputerPermission {
+            kind,
+            state,
+            requestable: !granted,
+            settings_url: Some(macos::settings_url(kind).into()),
+            detail: detail.into(),
+        }
     }).collect()
 }
 
@@ -104,15 +115,78 @@ async fn platform_status() -> Vec<ComputerPermission> {
 async fn platform_status() -> Vec<ComputerPermission> {
     let capture =
         windows::Graphics::Capture::GraphicsCaptureSession::IsSupported().unwrap_or(false);
+    let interactive_desktop = windows_desktop::interactive_desktop_reason();
     KINDS.iter().map(|&kind| ComputerPermission {
         kind, requestable: false, settings_url: None,
-        state: if kind == Kind::ScreenRecording && !capture { State::Unavailable } else { State::NotRequired },
-        detail: if kind == Kind::ScreenRecording {
-            "Windows Graphics Capture availability is a capability probe. A protected window or desktop can still refuse capture."
+        state: if kind == Kind::ScreenRecording && (!capture || interactive_desktop.is_some()) {
+            State::Unavailable
         } else {
-            "Windows has no consent prompt for this route. UIPI, the target's integrity level and session isolation are checked per operation."
-        }.into(),
+            State::NotRequired
+        },
+        detail: if kind == Kind::ScreenRecording {
+            if let Some(reason) = interactive_desktop.as_deref() {
+                reason.to_string()
+            } else {
+                "Windows Graphics Capture availability is a capability probe. A protected window or desktop can still refuse capture.".into()
+            }
+        } else {
+            "Windows has no consent prompt for this route. UIPI, the target's integrity level and session isolation are checked per operation.".into()
+        },
     }).collect()
+}
+
+#[cfg(target_os = "windows")]
+mod windows_desktop {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::StationsAndDesktops::{
+        CloseDesktop, GetUserObjectInformationW, OpenInputDesktop, DESKTOP_CONTROL_FLAGS,
+        DESKTOP_READOBJECTS, UOI_NAME,
+    };
+
+    /// Returns `Some(reason)` when the interactive desktop is locked, disconnected,
+    /// or inaccessible (e.g. lock screen / Winlogon desktop / service session 0).
+    pub(super) fn interactive_desktop_reason() -> Option<String> {
+        if let Err(reason) = crate::host_runtime::availability() {
+            return Some(reason);
+        }
+        let desk = match unsafe {
+            OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS)
+        } {
+            Ok(desk) => desk,
+            Err(_) => {
+                return Some(
+                    "Windows interactive desktop is locked or unavailable (lock screen, disconnected RDP, or session 0); unlock the workstation and keep an interactive session active.".into(),
+                );
+            }
+        };
+        let mut buf = [0u16; 128];
+        let mut needed = 0u32;
+        let query_ok = unsafe {
+            GetUserObjectInformationW(
+                HANDLE(desk.0),
+                UOI_NAME,
+                Some(buf.as_mut_ptr().cast()),
+                (buf.len() * std::mem::size_of::<u16>()) as u32,
+                Some(&mut needed),
+            )
+            .is_ok()
+        };
+        let _ = unsafe { CloseDesktop(desk) };
+        if !query_ok {
+            return Some(
+                "Windows interactive desktop state could not be verified; unlock the workstation if it is locked.".into(),
+            );
+        }
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        let name = String::from_utf16_lossy(&buf[..len]);
+        if name.eq_ignore_ascii_case("Default") {
+            None
+        } else {
+            Some(format!(
+                "Windows interactive desktop is currently '{name}' (lock screen or secure desktop); unlock the workstation and keep an interactive session active."
+            ))
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -163,7 +237,11 @@ async fn platform_status() -> Vec<ComputerPermission> {
 pub(crate) mod macos {
     use super::Kind;
     use core_foundation::{
-        base::TCFType, boolean::CFBoolean, dictionary::CFDictionary, string::CFString,
+        base::{CFGetTypeID, CFRelease, TCFType},
+        boolean::{CFBoolean, CFBooleanGetTypeID, CFBooleanRef},
+        dictionary::{CFDictionary, CFDictionaryGetValue, CFDictionaryRef},
+        number::CFBooleanGetValue,
+        string::CFString,
     };
     #[link(name = "ApplicationServices", kind = "framework")]
     unsafe extern "C" {
@@ -171,6 +249,26 @@ pub(crate) mod macos {
         fn AXIsProcessTrustedWithOptions(options: *const std::ffi::c_void) -> bool;
         fn CGPreflightScreenCaptureAccess() -> bool;
         fn CGRequestScreenCaptureAccess() -> bool;
+    }
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGSessionCopyCurrentDictionary() -> *const std::ffi::c_void;
+    }
+    pub(crate) fn screen_locked() -> bool {
+        unsafe {
+            let session = CGSessionCopyCurrentDictionary();
+            if session.is_null() {
+                return false;
+            }
+            let key = CFString::new("CGSSessionScreenIsLocked");
+            let val =
+                CFDictionaryGetValue(session as CFDictionaryRef, key.as_concrete_TypeRef().cast());
+            let locked = !val.is_null()
+                && CFGetTypeID(val) == CFBooleanGetTypeID()
+                && CFBooleanGetValue(val as CFBooleanRef);
+            CFRelease(session);
+            locked
+        }
     }
     pub(crate) fn granted(kind: Kind) -> bool {
         unsafe {
