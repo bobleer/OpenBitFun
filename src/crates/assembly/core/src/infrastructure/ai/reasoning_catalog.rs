@@ -416,7 +416,7 @@ fn project_model_reasoning(
     model: &AIModelConfig,
     models_dev: Option<&ModelsDevCatalog>,
     trusted_binding: Option<(String, String)>,
-    gateway_model: Option<&openbitfun_core_types::magpie::MagpieModel>,
+    gateway_model: Option<&openbitfun_ai_adapters::types::magpie::MagpieModel>,
 ) -> ReasoningCatalogProjection {
     project_reasoning_catalog_with_gateway(
         &model.provider,

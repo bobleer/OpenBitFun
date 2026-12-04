@@ -2,9 +2,21 @@
 
 import { agentRuntimeRootPublicModules } from './public-api-rules.mjs';
 
+const runtimeModules = agentRuntimeRootPublicModules.join('|');
+const flatRuntimeLines = [
+  String.raw`//.*`,
+  'extern crate self as engine;',
+  String.raw`#\[cfg\(not\(feature = "agent-runtime"\)\)\]`,
+  String.raw`#\[path = "(?:\.\./){5}third_party/agent-sdk/src/crates/runtime/src/engine/(?:account_routing|channel_routing|custom_agent|prompt|structured_output)\.rs"\]`,
+  String.raw`[ \t]*`, String.raw`//!.*`,
+  String.raw`#\[cfg\(feature = "agent-runtime"\)\]`,
+  String.raw`#\[cfg\(all\(not\(feature = "agent-runtime"\), feature = "(?:account-routing|native-hook-settings|structured-output|definition-contracts)"\)\)\]`,
+  `pub mod (?:${runtimeModules});`,
+  `pub use obf_agent_runtime::host::(?:${runtimeModules});`,
+  'pub use obf_agent_runtime::drive_turn_rounds;',
+];
 const agentRuntimeRootUnexpectedLine = new RegExp(
-  `^(?!(?:[ \\t]*|[ \\t]*\\/\\/!.*|[ \\t]*#\\[cfg\\(feature = "(?:agent-runtime|account-routing|deep-research|native-hook-settings|structured-output)"\\)\\][ \\t]*|[ \\t]*#\\[cfg\\(any\\(feature = "agent-runtime", feature = "definition-contracts"\\)\\)\\][ \\t]*|[ \\t]*pub mod (?:${agentRuntimeRootPublicModules.join('|')});[ \\t]*)\\r?$).+$`,
-  'm',
+  '^(?!(?:' + flatRuntimeLines.join('|') + ')\\r?$).+$', 'm',
 );
 
 export const forbiddenContentRules = [
@@ -187,7 +199,7 @@ export const forbiddenContentRules = [
     ],
   },
   {
-    path: 'src/crates/contracts/runtime-ports/src/plugin.rs',
+    path: 'third_party/agent-sdk/src/crates/core/src/ports/plugin.rs',
     patterns: [
       {
         regex: /\bserde_json::Value\b|\bserde_json::Map\b|\bjson!\b/,
@@ -625,7 +637,7 @@ export const forbiddenContentRules = [
     ],
   },
   {
-    path: 'src/crates/contracts/core-types/src/ai.rs',
+    path: 'third_party/agent-sdk/src/crates/core/src/types/ai.rs',
     patterns: [
       {
         regex: /\bresolve_request_url\b/,
@@ -2712,7 +2724,7 @@ export const forbiddenContentRules = [
     ],
   },
   {
-    path: 'src/crates/execution/agent-runtime/src/message.rs',
+    path: 'third_party/agent-sdk/src/crates/runtime/src/engine/message.rs',
     patterns: [
       {
         regex: /\bstruct\s+CompressionContract\b/,
@@ -3995,15 +4007,15 @@ export const rustWebUiSourceBoundaryRule = {
           text: 'target: "pnpm --dir src/web-ui run test:run".to_string(),',
         },
         {
-          path: 'src/crates/execution/agent-runtime/src/deep_review/manifest.rs',
+          path: 'third_party/agent-sdk/src/crates/runtime/src/engine/deep_review/manifest.rs',
           text: '"changed_files": ["src/web-ui/src/locales/en-US/flow-chat.json"],',
         },
         {
-          path: 'src/crates/execution/agent-runtime/src/deep_review/manifest.rs',
+          path: 'third_party/agent-sdk/src/crates/runtime/src/engine/deep_review/manifest.rs',
           text: '"file_path": "src/web-ui/src/locales/en-US/flow-chat.json",',
         },
         {
-          path: 'src/crates/execution/agent-runtime/src/deep_review/manifest.rs',
+          path: 'third_party/agent-sdk/src/crates/runtime/src/engine/deep_review/manifest.rs',
           text: '"src/web-ui/src/locales/en-US/flow-chat.json"',
         },
       ],

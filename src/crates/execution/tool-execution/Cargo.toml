@@ -12,6 +12,7 @@ document-read = ["dep:anydoc", "dep:pdf-inspector", "dep:roxmltree", "dep:sha2",
 web-readable = ["dep:htmd", "dep:legible", "dep:readability-js"]
 
 [dependencies]
+obf-agent-runtime = { workspace = true }
 anydoc = { workspace = true, optional = true }
 csv = { workspace = true, optional = true }
 openbitfun-agent-tools = { version = "2.0.0", path = "../tool-contracts", features = ["computer-use-contract"] }
