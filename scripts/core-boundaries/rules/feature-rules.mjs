@@ -170,6 +170,7 @@ export const optionalDependencyFeatureOwnerRules = [
     dependencies: [
       { depName: 'axum', ownerFeatures: ['mcp-runtime'] },
       { depName: 'base64', ownerFeatures: ['agent-runtime', 'dispatch-store'] },
+      { depName: 'htmd', ownerFeatures: ['agent-runtime'] },
       {
         depName: 'openbitfun-ai-adapters',
         // Agent Runtime selects its local Router tokenizer independently of
@@ -405,21 +406,22 @@ export const capabilityContractDependencyRules = [
     manifestPath: 'src/crates/contracts/runtime-ports/Cargo.toml',
     featureProfiles: {
       default: [],
-      'agent-api': ['dep:openbitfun-core-types'],
-      'git-port': [],
-      'hook-function-runtime': [],
+      'agent-api': ['obf-agent-core/host', 'dep:openbitfun-core-types'],
+      'git-port': ['obf-agent-core/host'],
+      'hook-function-runtime': ['obf-agent-core/host'],
       permission: ['dep:openbitfun-permission-contracts', 'dep:tokio-util'],
-      'plugin-runtime': [],
-      'product-search': ['dep:openbitfun-core-types'],
-      'ptc-runtime': [],
-      'remote-exec-port': ['dep:tokio', 'dep:tokio-util'],
-      'remote-workspace-ports': ['dep:openbitfun-core-types'],
-      'runtime-event-port': [],
-      'script-tool-runtime': [],
-      'terminal-port': ['dep:tokio', 'dep:tokio-util'],
-      'tool-runtime-handles': ['workspace-ports', 'terminal-port', 'remote-exec-port'],
-      'web-search-port': [],
+      'plugin-runtime': ['obf-agent-core/host'],
+      'product-search': ['obf-agent-core/host', 'dep:openbitfun-core-types'],
+      'ptc-runtime': ['obf-agent-core/host'],
+      'remote-exec-port': ['obf-agent-core/host', 'dep:tokio', 'dep:tokio-util'],
+      'remote-workspace-ports': ['obf-agent-core/host', 'dep:openbitfun-core-types'],
+      'runtime-event-port': ['obf-agent-core/host'],
+      'script-tool-runtime': ['obf-agent-core/host'],
+      'terminal-port': ['obf-agent-core/host', 'dep:tokio', 'dep:tokio-util'],
+      'tool-runtime-handles': ['obf-agent-core/host', 'workspace-ports', 'terminal-port', 'remote-exec-port'],
+      'web-search-port': ['obf-agent-core/host'],
       ts: [
+        'obf-agent-core/ts',
         'dep:ts-rs',
         'dep:tokio-util',
         'agent-api',
@@ -427,10 +429,9 @@ export const capabilityContractDependencyRules = [
         'openbitfun-core-types/ts',
         'openbitfun-permission-contracts?/ts',
       ],
-      'workspace-ports': ['dep:anyhow', 'dep:tokio-util', 'dep:tokio', 'tokio/io-util'],
+      'workspace-ports': ['obf-agent-core/host', 'dep:anyhow', 'dep:tokio-util', 'dep:tokio', 'tokio/io-util'],
     },
     consumers: new Map([
-      ['openbitfun-agent', capabilityConsumer([capabilityEdge(['permission'], { optional: true })], [], ['permissions', 'in-process', 'recovery-records'])],
       ['openbitfun-agent-runtime', capabilityConsumer([
         capabilityEdge([
           'agent-api',
@@ -485,9 +486,6 @@ export const capabilityContractDependencyRules = [
       ['openbitfun-opencode-adapter', capabilityConsumer([
         capabilityEdge(['hook-function-runtime', 'plugin-runtime']),
         capabilityEdge(['script-tool-runtime'], { kind: 'dev' }),
-      ])],
-      ['openbitfun-ai-adapters', capabilityConsumer([
-        capabilityEdge(['permission']),
       ])],
       ['openbitfun-opencode-plugin-host', capabilityConsumer([
         capabilityEdge(['hook-function-runtime']),
@@ -557,10 +555,10 @@ export const capabilityContractDependencyRules = [
     manifestPath: 'src/crates/execution/tool-contracts/Cargo.toml',
     featureProfiles: {
       default: [],
-      'acp-bridge': [],
-      'computer-use-contract': [],
-      'element-token': [],
-      'mcp-bridge': [],
+      'acp-bridge': ['obf-agent-runtime/acp-bridge'],
+      'computer-use-contract': ['obf-agent-runtime/computer-use-contract'],
+      'element-token': ['obf-agent-runtime/element-token'],
+      'mcp-bridge': ['obf-agent-runtime/mcp-bridge'],
     },
     consumers: new Map([
       ['openbitfun-acp', capabilityConsumer(
@@ -625,8 +623,9 @@ export const capabilityContractDependencyRules = [
     featureProfiles: {
       default: [],
       'structured-output': ['dep:jsonschema', 'dep:serde_json', 'dep:thiserror'],
-      'account-routing': ['dep:openbitfun-core-types'],
+      'account-routing': ['dep:obf-agent-core', 'dep:openbitfun-core-types'],
       'definition-contracts': [
+        'dep:obf-agent-core',
         // Skill declarations reuse pure hook validation without process support.
         'native-hook-settings',
         'dep:openbitfun-core-types',
@@ -656,6 +655,7 @@ export const capabilityContractDependencyRules = [
         'tokio/time',
       ],
       'agent-runtime': [
+        'dep:obf-agent-runtime',
         'account-routing',
         'definition-contracts',
         'native-hook-runtime',
@@ -684,10 +684,6 @@ export const capabilityContractDependencyRules = [
       ],
     },
     consumers: new Map([
-      ['openbitfun-agent', capabilityConsumer(
-        [capabilityEdge(['agent-runtime'])],
-        [capabilityForwarder('in-process', 'structured-output')],
-      )],
       ['openbitfun-legacy-migration-adapters', capabilityConsumer([capabilityEdge(['definition-contracts'])])],
       ['openbitfun-acp', capabilityConsumer(
         [capabilityEdge([], { optional: true })],
@@ -907,6 +903,7 @@ export const coreClosedFeatureProfileRules = [
       'ai-adapter-runtime',
       'openbitfun-ai-adapters/local-tokenizer',
       'openbitfun-ai-adapters/vision-input',
+      'dep:htmd',
       'dep:openbitfun-agent-runtime',
       'openbitfun-agent-runtime/agent-runtime',
       'openbitfun-agent-runtime/structured-output',
@@ -1594,6 +1591,7 @@ export const coreClosedFeatureProfileRules = [
     manifestPath: 'src/crates/services/services-core/Cargo.toml',
     featureName: 'local-storage',
     requiredFeatureRefs: [
+      'dep:obf-agent-runtime',
       'dep:openbitfun-core-types',
       'dep:openbitfun-events',
       'dep:chrono',
@@ -1624,7 +1622,7 @@ export const coreClosedFeatureProfileRules = [
   {
     manifestPath: 'src/crates/services/services-core/Cargo.toml',
     featureName: 'token-usage-statistics',
-    requiredFeatureRefs: ['local-storage', 'dep:chrono-tz'],
+    requiredFeatureRefs: ['obf-agent-runtime/token-usage-statistics', 'local-storage', 'dep:chrono-tz'],
     exact: true,
     reason: 'services-core token-usage-statistics must add only dashboard aggregation and IANA time-zone support',
   },
@@ -1705,14 +1703,14 @@ export const coreClosedFeatureProfileRules = [
   {
     manifestPath: 'src/crates/services/services-core/Cargo.toml',
     featureName: 'session-git',
-    requiredFeatureRefs: ['local-storage', 'dep:git2'],
+    requiredFeatureRefs: ['obf-agent-runtime/session-git', 'local-storage', 'dep:git2'],
     exact: true,
     reason: 'services-core session-git must own only the libgit2-backed memory workspace capability',
   },
   {
     manifestPath: 'src/crates/services/services-core/Cargo.toml',
     featureName: 'workspace-identity',
-    requiredFeatureRefs: ['dep:dunce', 'dep:sha2'],
+    requiredFeatureRefs: ['dep:obf-agent-core', 'dep:dunce', 'dep:sha2'],
     exact: true,
     reason: 'services-core workspace-identity must own only canonical workspace path identity support',
   },

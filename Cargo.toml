@@ -63,6 +63,7 @@ members = [
 ]
 
 exclude = [
+    "third_party/agent-sdk",
     # The native NSH desktop runner resolves its own graph: NSH's crates need
     # a newer unicode-width than the CLI's ratatui pins.
     "src/apps/desktop-nsh/native",
@@ -102,6 +103,10 @@ undocumented_unsafe_blocks = "warn"
 
 # Shared dependency versions to keep all crates aligned
 [workspace.dependencies]
+obf-agent-core = { path = "third_party/agent-sdk/src/crates/core", default-features = false }
+obf-agent-providers = { path = "third_party/agent-sdk/src/crates/providers", default-features = false }
+obf-agent-runtime = { path = "third_party/agent-sdk/src/crates/runtime", default-features = false }
+
 pkg-config = "0.3"
 x11rb = { version = "0.13", default-features = false }
 # Async runtime

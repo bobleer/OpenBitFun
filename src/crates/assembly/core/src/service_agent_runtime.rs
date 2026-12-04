@@ -3840,7 +3840,7 @@ impl RemoteWorkspaceFileRuntimeHost for CoreRemoteWorkspaceFileRuntimeHost {
 
 #[cfg(feature = "remote-connect")]
 #[async_trait::async_trait]
-impl RemoteWorkspaceRuntimeHost for CoreRemoteWorkspaceRuntimeHost {
+impl openbitfun_runtime_ports::RemoteWorkspaceIconHost for CoreRemoteWorkspaceRuntimeHost {
     fn supports_workspace_icons(&self) -> bool {
         cfg!(feature = "workspace-icons")
     }
@@ -3860,6 +3860,11 @@ impl RemoteWorkspaceRuntimeHost for CoreRemoteWorkspaceRuntimeHost {
             Err("This host does not support workspace icons".into())
         }
     }
+}
+
+#[cfg(feature = "remote-connect")]
+#[async_trait::async_trait]
+impl RemoteWorkspaceRuntimeHost for CoreRemoteWorkspaceRuntimeHost {
     async fn current_workspace(&self) -> Option<RemoteWorkspaceFacts> {
         current_remote_workspace_facts().await
     }
@@ -3984,9 +3989,6 @@ impl RemoteWorkspaceRuntimeHost for CoreRemoteWorkspaceRuntimeHost {
 #[cfg(feature = "remote-connect")]
 #[async_trait::async_trait]
 impl RemoteInitialSyncRuntimeHost for CoreRemoteWorkspaceRuntimeHost {
-    fn supports_workspace_icons(&self) -> bool {
-        cfg!(feature = "workspace-icons")
-    }
     async fn current_workspace(&self) -> Option<RemoteWorkspaceFacts> {
         current_remote_workspace_facts().await
     }

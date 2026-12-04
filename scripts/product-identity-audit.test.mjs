@@ -311,7 +311,7 @@ test('keeps compile-time product identity reads in the canonical contract owner'
   assert.equal(violations.length, 1);
   assert.equal(violations[0].rule, 'duplicate-product-identity-owner');
   assert.deepEqual(
-    violationsFor(source, 'src/crates/contracts/core-types/src/product_identity.rs'),
+    violationsFor(source, 'third_party/agent-sdk/src/crates/core/src/types/product_identity.rs'),
     [],
   );
 });

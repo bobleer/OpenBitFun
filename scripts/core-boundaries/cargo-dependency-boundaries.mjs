@@ -52,7 +52,15 @@ function repositoryPath(root, path) {
 
 // Reviewed crates.io copies remain external dependencies, not product owners.
 // Resolved feature checks still include them and their full dependency closure.
+const EMBEDDED_SDK_PACKAGES = new Map([
+  ['third_party/agent-sdk/src/crates/core/Cargo.toml', { name: 'obf-agent-core', version: '0.1.0' }],
+  ['third_party/agent-sdk/src/crates/providers/Cargo.toml', { name: 'obf-agent-providers', version: '0.1.0' }],
+  ['third_party/agent-sdk/src/crates/runtime/Cargo.toml', { name: 'obf-agent-runtime', version: '0.1.1' }],
+]);
+const EMBEDDED_SDK_NAMES = new Set(Array.from(EMBEDDED_SDK_PACKAGES.values(), (pkg) => pkg.name));
+
 const VENDORED_EXTERNAL_PACKAGES = new Map([
+  ...EMBEDDED_SDK_PACKAGES,
   ['third_party/screenshots/Cargo.toml', { name: 'screenshots', version: '0.8.10' }],
   // OpenBitFun Link: the modified EasyTier v2.7.1 library crates (LGPL-3.0;
   // see third_party/easytier/OPENBITFUN-PATCH.md) and their protobuf codegen tool.
@@ -64,7 +72,7 @@ const VENDORED_EXTERNAL_PACKAGES = new Map([
 
 // Vendored workspaces whose own root manifest has no package (the EasyTier
 // fork keeps upstream's workspace so its members inherit their versions).
-const VENDORED_EXTERNAL_WORKSPACES = new Set(['third_party/easytier/Cargo.toml']);
+const VENDORED_EXTERNAL_WORKSPACES = new Set(['third_party/easytier/Cargo.toml', 'third_party/agent-sdk/Cargo.toml']);
 
 function isVendoredExternalManifest(root, manifestPath) {
   const repoPath = repositoryPath(root, manifestPath);
@@ -342,6 +350,12 @@ const REQWEST_PACKAGE_PROFILES = new Map([
     servicesOwners: true,
   }],
   ['openbitfun-ai-adapters', {
+    dependencyFeatures: ['rustls-no-provider'],
+    kind: 'dev',
+    optional: false,
+    tlsProviderDependency: 'openbitfun-services-core',
+  }],
+  ['obf-agent-providers', {
     dependencyFeatures: ['http2', 'json', 'rustls-no-provider', 'socks', 'stream'],
     optional: false,
     requiredPackageFeatureRefs: new Map([
@@ -349,7 +363,6 @@ const REQWEST_PACKAGE_PROFILES = new Map([
       // Firefly exchanges OAuth credentials as a form. Stable Image requires multipart form data.
       ['image-generation', new Set(['reqwest/form', 'reqwest/multipart'])],
     ]),
-    tlsProviderDependency: 'openbitfun-services-core',
   }],
   ['openbitfun-cli', {
     dependencyFeatures: ['http2', 'rustls-no-provider', 'stream'],
@@ -409,14 +422,14 @@ function findReqwestPackageProfileViolations(pkg, profile) {
     violations.push({
       path: pkg.manifest_path,
       line: 1,
-      message: `${pkg.name} must declare exactly one normal Reqwest dependency`,
+      message: `${pkg.name} must declare exactly one ${profile.kind ?? 'normal'} Reqwest dependency`,
     });
     return violations;
   }
 
   const dependency = dependencies[0];
   if (
-    (dependency.kind ?? null) !== null
+    (dependency.kind ?? null) !== (profile.kind ?? null)
     || (dependency.rename ?? null) !== null
     || (dependency.target ?? null) !== null
   ) {
@@ -424,7 +437,7 @@ function findReqwestPackageProfileViolations(pkg, profile) {
       path: pkg.manifest_path,
       line: 1,
       message:
-        `${pkg.name} Reqwest dependency must be an unrenamed, non-target-specific normal dependency`,
+        `${pkg.name} Reqwest dependency must be an unrenamed, non-target-specific ${profile.kind ?? 'normal'} dependency`,
     });
   }
   if (dependency.uses_default_features !== false) {
@@ -499,7 +512,7 @@ function findReqwestPackageProfileViolations(pkg, profile) {
   if (profile.tlsProviderDependency) {
     const providerDependencies = (pkg.dependencies ?? []).filter(
       (candidate) => candidate.name === profile.tlsProviderDependency
-        && (candidate.kind ?? null) === null
+        && (candidate.kind ?? null) === (profile.kind ?? null)
         && (candidate.target ?? null) === null,
     );
     if (
@@ -562,6 +575,7 @@ const THIRD_PARTY_CAPABILITY_PROFILES = new Map([
     label: 'Axum',
     packages: new Map([
       ['openbitfun-ai-adapters', dependencyProfile(['json'], { kind: 'dev' })],
+      ['obf-agent-providers', dependencyProfile(['json'], { kind: 'dev' })],
       ['openbitfun-core', dependencyProfile(['json'], { optional: true })],
       // Desktop's backend-protocol listener (OBP over WebSocket, loopback and LAN).
       ['openbitfun-desktop', dependencyProfile(['json', 'ws'])],
@@ -596,7 +610,7 @@ const THIRD_PARTY_CAPABILITY_PROFILES = new Map([
   ['image', {
     label: 'Image',
     packages: new Map([
-      ['openbitfun-ai-adapters', dependencyProfile([], {
+      ['obf-agent-providers', dependencyProfile([], {
         optional: true,
         useDefaultFeatures: false,
         ownerFeatureCapabilities: new Map([
@@ -650,7 +664,7 @@ const THIRD_PARTY_CAPABILITY_PROFILES = new Map([
     packages: new Map([
       // Responses upgrades use the existing Reqwest proxy/TLS policy. This owner
       // needs WebSocket framing/handshake, not a second TCP/TLS connector.
-      ['openbitfun-ai-adapters', dependencyProfile(['handshake'], { useDefaultFeatures: false })],
+      ['obf-agent-providers', dependencyProfile(['handshake'], { useDefaultFeatures: false })],
       ['openbitfun-core', { ...dependencyProfile([], { optional: true }),
         devProfile: dependencyProfile([], { kind: 'dev' }),
       }],
@@ -2750,6 +2764,7 @@ export function collectCargoMetadataGraph({
   loadMetadata = (manifestPath, options) => loadCargoMetadata(manifestPath, root, options),
 }) {
   const packagesByManifest = new Map();
+  const embeddedSdkPackages = [];
   const dependenciesByKey = new Map();
   const resolvedPackageFeaturesByKey = new Map();
   const coveredManifests = new Set();
@@ -2775,6 +2790,9 @@ export function collectCargoMetadataGraph({
     });
     const workspaceMemberIds = new Set(metadata.workspace_members ?? []);
     for (const pkg of metadata.packages ?? []) {
+      if (manifestKey === workspaceManifest && EMBEDDED_SDK_NAMES.has(pkg.name)) {
+        embeddedSdkPackages.push(pkg);
+      }
       if (repositoryPath(root, pkg.manifest_path) === null) {
         continue;
       }
@@ -2808,6 +2826,7 @@ export function collectCargoMetadataGraph({
 
   return {
     packages: [...packagesByManifest.values()],
+    embeddedSdkPackages,
     resolvedDependencies: [...dependenciesByKey.values()],
     resolvedPackageFeatures: [...resolvedPackageFeaturesByKey.values()],
   };
@@ -2838,13 +2857,34 @@ export function checkCargoDependencyLayersSafely({ root, crateLayoutRules }) {
   }
 }
 
+export function findEmbeddedSdkSourceViolations(embeddedSdkPackages, root) {
+  const sdkSourceViolations = [];
+  for (const [path, { name, version }] of EMBEDDED_SDK_PACKAGES) {
+    const matches = embeddedSdkPackages.filter((pkg) => pkg.name === name);
+    if (matches.length !== 1 || matches[0].source != null || matches[0].version !== version
+      || repositoryPath(root, matches[0].manifest_path) !== path) {
+      sdkSourceViolations.push({
+        path: 'Cargo.toml',
+        line: 1,
+        message: `Product workspace must resolve exactly one ${name} ${version} from ${path}`,
+      });
+    }
+  }
+  return sdkSourceViolations;
+}
+
 export function checkCargoDependencyBoundaries({ root, crateLayoutRules }) {
   const {
     packages,
+    embeddedSdkPackages,
     resolvedDependencies,
     resolvedPackageFeatures,
   } = collectCargoMetadataGraph({ root });
+  const provider = embeddedSdkPackages.filter((pkg) => pkg.name === 'obf-agent-providers');
   return [
+    ...findEmbeddedSdkSourceViolations(embeddedSdkPackages, root),
+    ...findReqwestDependencyFeatureViolations(provider),
+    ...findThirdPartyCapabilityFeatureViolations(provider),
     ...findCargoLayerViolations(
       packages,
       { root, crateLayoutRules },

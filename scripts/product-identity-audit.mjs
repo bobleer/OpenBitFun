@@ -23,7 +23,7 @@ const repositoryRoot = path.resolve(path.dirname(scriptPath), '..');
 
 const retiredProductToken = `${'bit'}${'fun'}`;
 const shortPrefix = `${'b'}${'f'}`;
-const productIdentityOwner = 'src/crates/contracts/core-types/src/product_identity.rs';
+const productIdentityOwner = 'third_party/agent-sdk/src/crates/core/src/types/product_identity.rs';
 const retiredIdentityDataBoundaryFiles = new Set([
   'OPENBITFUN_LEGACY_DATA_MIGRATION_IMPLEMENTATION_PLAN.md',
   'OPENBITFUN_LEGACY_DATA_MIGRATION_INVENTORY.md',

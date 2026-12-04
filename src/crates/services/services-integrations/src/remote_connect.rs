@@ -1308,7 +1308,7 @@ pub fn remote_initial_sync_response(
 
 pub async fn handle_remote_workspace_command<H>(host: &H, command: &RemoteCommand) -> RemoteResponse
 where
-    H: RemoteWorkspaceRuntimeHost + ?Sized,
+    H: RemoteWorkspaceRuntimeHost + openbitfun_runtime_ports::RemoteWorkspaceIconHost + ?Sized,
 {
     match command {
         RemoteCommand::GetWorkspaceInfo => {
@@ -1369,7 +1369,7 @@ pub async fn generate_remote_initial_sync<H>(
     authenticated_user_id: Option<String>,
 ) -> RemoteResponse
 where
-    H: RemoteInitialSyncRuntimeHost + ?Sized,
+    H: RemoteInitialSyncRuntimeHost + openbitfun_runtime_ports::RemoteWorkspaceIconHost + ?Sized,
 {
     let workspace = host.current_workspace().await;
     let workspace_path = workspace
@@ -4775,10 +4775,12 @@ mod tests {
         }
     }
 
+    impl openbitfun_runtime_ports::RemoteWorkspaceIconHost for FakeWorkspaceHost {}
+
     struct IconWorkspaceHost;
 
     #[async_trait::async_trait]
-    impl RemoteWorkspaceRuntimeHost for IconWorkspaceHost {
+    impl openbitfun_runtime_ports::RemoteWorkspaceIconHost for IconWorkspaceHost {
         fn supports_workspace_icons(&self) -> bool {
             true
         }
@@ -4808,6 +4810,10 @@ mod tests {
                 },
             )
         }
+    }
+
+    #[async_trait::async_trait]
+    impl RemoteWorkspaceRuntimeHost for IconWorkspaceHost {
         async fn current_workspace(&self) -> Option<RemoteWorkspaceFacts> {
             FakeWorkspaceHost.current_workspace().await
         }

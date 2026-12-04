@@ -438,6 +438,7 @@ export function runManifestParserSelfTest({
       servicesCoreManifest,
       'local-storage',
       [
+        'dep:obf-agent-runtime',
         'dep:openbitfun-core-types',
         'dep:openbitfun-events',
         'dep:chrono',
@@ -512,13 +513,13 @@ export function runManifestParserSelfTest({
         'windows/Win32_Storage_FileSystem',
       ],
     ],
-    [servicesCoreManifest, 'session-git', ['local-storage', 'dep:git2']],
+    [servicesCoreManifest, 'session-git', ['obf-agent-runtime/session-git', 'local-storage', 'dep:git2']],
     [
       servicesCoreManifest,
       'token-usage-statistics',
-      ['local-storage', 'dep:chrono-tz'],
+      ['obf-agent-runtime/token-usage-statistics', 'local-storage', 'dep:chrono-tz'],
     ],
-    [servicesCoreManifest, 'workspace-identity', ['dep:dunce', 'dep:sha2']],
+    [servicesCoreManifest, 'workspace-identity', ['dep:obf-agent-core', 'dep:dunce', 'dep:sha2']],
     [
       coreManifest,
       'dispatch-store',
@@ -873,7 +874,7 @@ export function runManifestParserSelfTest({
     }
   }
   const agentToolsFrameworkRule = requiredContentRules.find(
-    (rule) => rule.path === 'src/crates/execution/tool-contracts/src/framework.rs',
+    (rule) => rule.path === 'third_party/agent-sdk/src/crates/runtime/src/tool_contracts/framework.rs',
   );
   if (!agentToolsFrameworkRule) {
     throw new Error('missing agent-tools framework boundary rule');
@@ -1012,7 +1013,7 @@ export function runManifestParserSelfTest({
     }
   }
   const coreMessageRuleText = forbiddenRuleTextForPath(
-    'src/crates/execution/agent-runtime/src/message.rs',
+    'third_party/agent-sdk/src/crates/runtime/src/engine/message.rs',
   );
   if (!coreMessageRuleText) {
     throw new Error('missing core message boundary rule');
@@ -1392,7 +1393,7 @@ export function runManifestParserSelfTest({
     throw new Error('core-types dependency profile must forbid ai-adapter dependencies');
   }
   const coreTypesAiRuleText = forbiddenRuleTextForPath(
-    'src/crates/contracts/core-types/src/ai.rs',
+    'third_party/agent-sdk/src/crates/core/src/types/ai.rs',
   );
   for (const contract of ['resolve_request_url', 'chat\\/completions', 'v1\\/messages']) {
     if (!coreTypesAiRuleText.includes(contract)) {
@@ -1406,7 +1407,7 @@ export function runManifestParserSelfTest({
     throw new Error('runtime-ports dependency profile must forbid service implementations');
   }
   const pluginRuntimeContractRule = requiredContentRules.find(
-    (rule) => rule.path === 'src/crates/contracts/runtime-ports/src/plugin.rs',
+    (rule) => rule.path === 'third_party/agent-sdk/src/crates/core/src/ports/plugin.rs',
   );
   if (!pluginRuntimeContractRule) {
     throw new Error('plugin runtime contracts must have a module-local owner rule');
@@ -1425,7 +1426,7 @@ export function runManifestParserSelfTest({
     }
   }
   const pluginRuntimeForbiddenRuleText = forbiddenRuleTextForPath(
-    'src/crates/contracts/runtime-ports/src/plugin.rs',
+    'third_party/agent-sdk/src/crates/core/src/ports/plugin.rs',
   );
   for (const forbiddenContract of [
     'serde_json::Value',
@@ -1456,7 +1457,7 @@ export function runManifestParserSelfTest({
     }
   }
   const pluginPublicApiRule = publicApiAllowlistRules.find(
-    (rule) => rule.path === 'src/crates/contracts/runtime-ports/src/plugin.rs',
+    (rule) => rule.path === 'third_party/agent-sdk/src/crates/core/src/ports/plugin.rs',
   );
   const agentRuntimePublicApiRule = publicApiAllowlistRules.find(
     (rule) => rule.path === 'src/crates/execution/agent-runtime/src/lib.rs',
@@ -2560,7 +2561,7 @@ export function runManifestParserSelfTest({
 
   const requiredContentContracts = [
     {
-      path: 'src/crates/contracts/runtime-ports/src/agent_api.rs',
+      path: 'third_party/agent-sdk/src/crates/core/src/ports/agent_api.rs',
       contracts: [
         'AgentDialogTurnRequest',
         'AgentDialogPrependedReminder',
@@ -2645,7 +2646,7 @@ export function runManifestParserSelfTest({
       ],
     },
     {
-      path: 'src/crates/execution/runtime-services/src/lib.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/services/mod.rs',
       contracts: [
         'RuntimeServices',
         'RuntimeServicesBuilder',
@@ -2658,7 +2659,7 @@ export function runManifestParserSelfTest({
       ],
     },
     {
-      path: 'src/crates/execution/runtime-services/src/backend_events.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/services/backend_events.rs',
       contracts: [
         'BackendEvent',
         'BackendEventSystem',
@@ -2681,7 +2682,7 @@ export function runManifestParserSelfTest({
       contracts: ['project_agentic_frontend_event', 'projected.event_name.as_str()'],
     },
     {
-      path: 'src/crates/execution/runtime-services/src/runtime_services_contracts.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/services/runtime_services_contracts.rs',
       contracts: [
         'builder_requires_mandatory_runtime_services',
         'fake_provider_registers_required_and_remote_services_through_registry',
@@ -2693,7 +2694,7 @@ export function runManifestParserSelfTest({
       ],
     },
     {
-      path: 'src/crates/execution/agent-runtime/src/runtime.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/engine/runtime.rs',
       contracts: [
         'AgentRuntime',
         'AgentRuntimeBuilder',
@@ -2748,7 +2749,7 @@ export function runManifestParserSelfTest({
       contracts: ['[features]', 'default = []'],
     },
     {
-      path: 'src/crates/execution/agent-runtime/src/session_state.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/engine/session_state.rs',
       contracts: [
         'SessionState',
         'ProcessingPhase',
@@ -2758,7 +2759,7 @@ export function runManifestParserSelfTest({
       ],
     },
     {
-      path: 'src/crates/execution/agent-runtime/src/session.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/engine/session.rs',
       contracts: [
         'Session',
         'SessionConfig',
@@ -2770,11 +2771,11 @@ export function runManifestParserSelfTest({
       ],
     },
     {
-      path: 'src/crates/execution/agent-runtime/src/dialog_turn.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/engine/dialog_turn.rs',
       contracts: ['new_turn_id', 'TurnStats'],
     },
     {
-      path: 'src/crates/execution/agent-runtime/src/side_question.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/engine/side_question.rs',
       contracts: [
         'SideQuestionRuntime',
         'ActiveBtwTurn',
@@ -2801,7 +2802,7 @@ export function runManifestParserSelfTest({
       ],
     },
     {
-      path: 'src/crates/execution/agent-runtime/src/agents.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/engine/agents.rs',
       contracts: [
         'SubagentQueryContext',
         'SubagentListScope',
@@ -2832,7 +2833,7 @@ export function runManifestParserSelfTest({
       ],
     },
     {
-      path: 'src/crates/execution/agent-runtime/src/custom_agent.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/engine/custom_agent.rs',
       contracts: [
         'CustomAgentKind',
         'CustomAgentDiscoveryRoots',
@@ -2853,7 +2854,7 @@ export function runManifestParserSelfTest({
       ],
     },
     {
-      path: 'src/crates/execution/agent-runtime/src/custom_subagent.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/engine/custom_subagent.rs',
       contracts: [
         'pub type CustomSubagentKind = CustomAgentLevel',
         'pub type CustomSubagentDefinition = CustomAgentDefinition',
@@ -2883,11 +2884,11 @@ export function runManifestParserSelfTest({
       ],
     },
     {
-      path: 'src/crates/execution/agent-runtime/src/native_hooks/kind.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/engine/native_hooks/kind.rs',
       contracts: ['RuntimeHookKind', 'SuccessfulToolPostCall'],
     },
     {
-      path: 'src/crates/execution/agent-runtime/src/native_hooks/registry.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/engine/native_hooks/registry.rs',
       contracts: [
         'RuntimeHookErrorPolicy',
         'RuntimeHookPlan',
@@ -2910,7 +2911,7 @@ export function runManifestParserSelfTest({
       contracts: ['successful_tool_post_call_executor_runs_deep_review_measurement_route'],
     },
     {
-      path: 'src/crates/execution/agent-runtime/src/user_questions.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/engine/user_questions.rs',
       contracts: [
         'AskUserQuestionInput',
         'UserInputResponse',
@@ -3046,7 +3047,7 @@ export function runManifestParserSelfTest({
       ],
     },
     {
-      path: 'src/crates/execution/agent-runtime/src/checkpoint.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/engine/checkpoint.rs',
       contracts: [
         'LightCheckpoint',
         'LightCheckpointWorkspaceFacts',
@@ -3055,7 +3056,7 @@ export function runManifestParserSelfTest({
       ],
     },
     {
-      path: 'src/crates/execution/agent-runtime/src/scheduler.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/engine/scheduler.rs',
       contracts: [
         'DEFAULT_MAX_DIALOG_QUEUE_DEPTH',
         'ActiveDialogTurn',
@@ -3108,7 +3109,7 @@ export function runManifestParserSelfTest({
       ],
     },
     {
-      path: 'src/crates/execution/agent-runtime/src/thread_goal.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/engine/thread_goal.rs',
       contracts: [
         'ThreadGoalRuntime',
         'SetThreadGoalRequest',
@@ -3130,7 +3131,7 @@ export function runManifestParserSelfTest({
       ],
     },
     {
-      path: 'src/crates/execution/agent-runtime/src/prompt.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/engine/prompt.rs',
       contracts: [
         'UserContextSection',
         'UserContextPolicy',
@@ -3139,7 +3140,7 @@ export function runManifestParserSelfTest({
       ],
     },
     {
-      path: 'src/crates/execution/agent-runtime/src/prompt_cache.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/engine/prompt_cache.rs',
       contracts: [
         'PROMPT_CACHE_SCHEMA_VERSION',
         'PromptCachePolicy',
@@ -3149,7 +3150,7 @@ export function runManifestParserSelfTest({
       ],
     },
     {
-      path: 'src/crates/execution/agent-runtime/src/skill_agent_snapshot.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/engine/skill_agent_snapshot.rs',
       contracts: [
         'SkillSnapshotEntry',
         'AgentSnapshotEntry',
@@ -3163,7 +3164,7 @@ export function runManifestParserSelfTest({
       ],
     },
     {
-      path: 'src/crates/execution/agent-runtime/src/review_read_receipt.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/engine/review_read_receipt.rs',
       contracts: [
         'FileRevision',
         'ReviewReadCoverage',
@@ -3173,7 +3174,7 @@ export function runManifestParserSelfTest({
       ],
     },
     {
-      path: 'src/crates/execution/agent-runtime/src/evidence_ledger.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/engine/evidence_ledger.rs',
       contracts: [
         'EvidenceLedgerTargetKind',
         'EvidenceLedgerEventStatus',
@@ -3188,7 +3189,7 @@ export function runManifestParserSelfTest({
       ],
     },
     {
-      path: 'src/crates/execution/agent-runtime/src/turn_cancellation.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/engine/turn_cancellation.rs',
       contracts: [
         'DialogTurnCancellationTokenStore',
         'get_or_insert_new',
@@ -3218,7 +3219,7 @@ export function runManifestParserSelfTest({
       ],
     },
     {
-      path: 'src/crates/execution/agent-runtime/src/events.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/engine/events.rs',
       contracts: ['FinishReason', 'session_state_label', 'turn_outcome_kind'],
     },
     {
@@ -3230,11 +3231,11 @@ export function runManifestParserSelfTest({
       ],
     },
     {
-      path: 'src/crates/execution/agent-runtime/src/event_queue.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/engine/event_queue.rs',
       contracts: ['EventQueue', 'impl StreamEventSink for EventQueue', 'clear_session'],
     },
     {
-      path: 'src/crates/execution/agent-runtime/src/session_state_manager.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/engine/session_state_manager.rs',
       contracts: [
         'pub struct SessionStateManager',
         'DashMap<String, SessionState>',
@@ -3251,11 +3252,11 @@ export function runManifestParserSelfTest({
       contracts: ['pub use openbitfun_agent_runtime::session_state_manager::SessionStateManager'],
     },
     {
-      path: 'src/crates/execution/agent-runtime/src/event_router.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/engine/event_router.rs',
       contracts: ['EventSubscriber', 'EventRouter', 'route_batch'],
     },
     {
-      path: 'src/crates/execution/agent-runtime/src/prompt_markup.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/engine/prompt_markup.rs',
       contracts: [
         'PromptEnvelope',
         'render_user_query',
@@ -3264,7 +3265,7 @@ export function runManifestParserSelfTest({
       ],
     },
     {
-      path: 'src/crates/execution/agent-runtime/src/remote_file_delivery.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/engine/remote_file_delivery.rs',
       contracts: [
         'TOOL_CONTEXT_REMOTE_FILE_DELIVERY_KEY',
         'remote_file_delivery_reminder',
@@ -3272,7 +3273,7 @@ export function runManifestParserSelfTest({
       ],
     },
     {
-      path: 'src/crates/execution/agent-runtime/src/scheduled_job.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/engine/scheduled_job.rs',
       contracts: [
         'ScheduledJobRuntimeState',
         'ScheduledJobRunStatus',
@@ -3380,14 +3381,14 @@ export function runManifestParserSelfTest({
       contracts: ['SessionBranchRequest', 'SessionBranchResult', 'build_branched_session_metadata'],
     },
     {
-      path: 'src/crates/services/services-core/src/session/mod.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/local/session/mod.rs',
       contracts: [
         'mod metadata_store',
         'SessionMetadataStore',
       ],
     },
     {
-      path: 'src/crates/services/services-core/src/session/metadata_store.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/local/session/metadata_store.rs',
       contracts: [
         'SessionMetadataStore',
         'SessionMetadataStoreError',
@@ -3528,7 +3529,7 @@ export function runManifestParserSelfTest({
       contracts: ['write_once', 'file\\.flush\\(\\)\\.await'],
     },
     {
-      path: 'src/crates/execution/tool-execution/src/pipeline.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/pipeline.rs',
       contracts: [
         'ToolBatch',
         'partition_tool_batches',
@@ -3574,7 +3575,7 @@ export function runManifestParserSelfTest({
       contracts: ['send_request_with_id', '\\.flush\\(\\)\\s*\\.await'],
     },
     {
-      path: 'src/crates/execution/tool-contracts/src/framework.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/tool_contracts/framework.rs',
       contracts: [
         'GET_TOOL_SPEC_TOOL_NAME',
         'ToolExposure',
@@ -3628,7 +3629,7 @@ export function runManifestParserSelfTest({
       ],
     },
     {
-      path: 'src/crates/execution/tool-contracts/src/file_guidance.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/tool_contracts/file_guidance.rs',
       contracts: [
         'FILE_TOOL_GUIDANCE_PREFIX',
         'file_tool_guidance_message',
@@ -3636,7 +3637,7 @@ export function runManifestParserSelfTest({
       ],
     },
     {
-      path: 'src/crates/execution/tool-contracts/src/tool_result_storage.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/tool_contracts/tool_result_storage.rs',
       contracts: [
         'ToolResultStoragePolicy',
         'PersistedToolOutput',
@@ -3650,7 +3651,7 @@ export function runManifestParserSelfTest({
       ],
     },
     {
-      path: 'src/crates/execution/tool-contracts/src/tool_execution_presentation.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/tool_contracts/tool_execution_presentation.rs',
       contracts: [
         'TOOL_ERROR_ARGUMENTS_PREVIEW_BYTES',
         'USER_STEERING_INTERRUPTED_MESSAGE',
@@ -3726,8 +3727,8 @@ export function runManifestParserSelfTest({
       ],
     },
     {
-      path: 'src/crates/execution/agent-runtime/src/message.rs',
-      contracts: ['openbitfun_runtime_ports', 'CompressionContract', 'CompressionContractItem'],
+      path: 'third_party/agent-sdk/src/crates/runtime/src/engine/message.rs',
+      contracts: ['obf_agent_core::ports', 'CompressionContract', 'CompressionContractItem'],
     },
     {
       path: 'src/crates/assembly/core/src/service/workspace/manager.rs',
@@ -4042,7 +4043,7 @@ export function runManifestParserSelfTest({
       ],
     },
     {
-      path: 'src/crates/execution/tool-contracts/src/framework.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/tool_contracts/framework.rs',
       contracts: [
         'ToolContextFacts',
         'PortableToolContextProvider',
@@ -4076,7 +4077,7 @@ export function runManifestParserSelfTest({
       ],
     },
     {
-      path: 'src/crates/execution/tool-contracts/src/tool_snapshot.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/tool_contracts/tool_snapshot.rs',
       contracts: [
         'MaterializedToolSnapshot',
         'ToolProviderIdentity',
@@ -4089,7 +4090,7 @@ export function runManifestParserSelfTest({
       ],
     },
     {
-      path: 'src/crates/execution/tool-contracts/src/mcp_tool_bridge.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/tool_contracts/mcp_tool_bridge.rs',
       contracts: [
         'build_mcp_tool_bridge_name',
         'McpToolBridgeDefinition',
@@ -4104,7 +4105,7 @@ export function runManifestParserSelfTest({
       ],
     },
     {
-      path: 'src/crates/execution/tool-contracts/src/acp_tool_bridge.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/tool_contracts/acp_tool_bridge.rs',
       contracts: [
         'build_acp_external_agent_tool_name',
         'AcpExternalAgentToolDefinition',
@@ -4329,17 +4330,17 @@ export function runManifestParserSelfTest({
       ],
     },
     {
-      path: 'src/crates/execution/agent-runtime/src/subagent_task.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/engine/subagent_task.rs',
       contracts: [
         'SubagentTaskCompletionResultInput',
         'subagent_task_completion_result',
       ],
     },
     {
-      path: 'src/crates/execution/agent-runtime/src/deep_review/task_execution.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/engine/deep_review/task_execution.rs',
       contracts: [
         'deep_review_task_completion_result',
-        'crate::subagent_task::subagent_task_completion_result',
+        'crate::engine::subagent_task::subagent_task_completion_result',
         'deep_review_cancelled_reviewer_result',
         'should_emit_deep_review_retry_guidance',
         'deep_review_retry_guidance',
@@ -4353,11 +4354,11 @@ export function runManifestParserSelfTest({
       ],
     },
     {
-      path: 'src/crates/execution/agent-runtime/src/deep_review/report.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/engine/deep_review/report.rs',
       contracts: ['fill_deep_review_runtime_tracker_signal'],
     },
     {
-      path: 'src/crates/execution/agent-runtime/src/deep_review/diagnostics.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/engine/deep_review/diagnostics.rs',
       contracts: ['deep_review_runtime_diagnostics_log_line'],
     },
     {
@@ -4802,7 +4803,7 @@ export function runManifestParserSelfTest({
       contracts: ['RemoteTerminalManager', 'PtyCommand', 'channel.window_change'],
     },
     {
-      path: 'src/crates/services/services-core/src/workspace_identity.rs',
+      path: 'third_party/agent-sdk/src/crates/runtime/src/local/workspace_identity.rs',
       contracts: [
         'WorkspaceSessionIdentity',
         'workspace_session_identity',

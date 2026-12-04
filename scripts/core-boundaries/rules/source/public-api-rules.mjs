@@ -1490,10 +1490,10 @@ export const publicApiAllowlistRules = [
     path: 'src/crates/execution/agent-runtime/src/lib.rs',
     reason:
       'Agent Runtime root must expose only the reviewed feature-owned capability modules',
-    allowedSymbols: agentRuntimeRootPublicModules,
+    allowedSymbols: [...agentRuntimeRootPublicModules, 'drive_turn_rounds'],
   },
   {
-    path: 'src/crates/contracts/runtime-ports/src/plugin.rs',
+    path: 'third_party/agent-sdk/src/crates/core/src/ports/plugin.rs',
     reason:
       'plugin runtime public contract symbols must stay explicitly budgeted and consumer-backed',
     allowedSymbolEntries: pluginRuntimePublicApiEntries,

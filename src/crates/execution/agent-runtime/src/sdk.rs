@@ -363,9 +363,7 @@ impl AgentRuntime {
         request_id: &str,
         reply: PermissionReply,
     ) -> Result<(), RuntimeError> {
-        self.inner
-            .respond_permission(request_id, reply, PermissionReplySource::User)
-            .await
+        self.inner.respond_permission(request_id, reply).await
     }
 
     pub async fn respond_permission_with_source(
@@ -375,7 +373,7 @@ impl AgentRuntime {
         source: PermissionReplySource,
     ) -> Result<(), RuntimeError> {
         self.inner
-            .respond_permission(request_id, reply, source)
+            .respond_permission_with_source(request_id, reply, source)
             .await
     }
 
@@ -384,9 +382,7 @@ impl AgentRuntime {
         request_id: &str,
         reply: PermissionReply,
     ) -> Result<Vec<String>, RuntimeError> {
-        self.inner
-            .respond_permission_batch(request_id, reply, PermissionReplySource::User)
-            .await
+        self.inner.respond_permission_batch(request_id, reply).await
     }
 
     pub async fn list_project_permission_grants(
