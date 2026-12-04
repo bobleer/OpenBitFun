@@ -1,17 +1,27 @@
-import { cleanup, computed, effect, Scroll, signal, Text, untracked, View, type InputRef, type ScrollRef, type ViewRef } from "nsh";
+import { Animated, cleanup, computed, createAnimatedValue, effect, Scroll, signal, Text, untracked, View, windowSize, type AnimatedNode, type CompositeAnimation, type InputRef, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
 import { Dialog, Input } from "nsh/base";
 import { formatPlural } from "../format";
 import { designTokens } from "../generated/designTokens";
 import {
   closeGlobalSearch, effectiveSearchScope, refreshGlobalSearch, searchActionPrefix, searchBusy, searchItems,
-  searchNotice, searchQuery, searchText, searchWorkspaceItems, setSearchQuery, setSearchScope,
+  searchNotice, searchOrigin, searchQuery, searchText, searchWorkspaceItems, setSearchQuery, setSearchScope,
   type SearchItem, type SearchScope,
 } from "../globalSearchStore";
 import { localizeHostError, tr, type MessageKey } from "../i18n";
 import { activeWorkspaceId, deviceContext } from "../state";
 import { compactLayout, controlHeight, designControlColors, palette, radii, space, textSize, textStyle } from "../theme";
 import { Icon, type IconName } from "./icons";
-import { pressTransition, Spinner } from "./motion";
+import {
+  MOTION_DURATION,
+  MOTION_EASE_DRAWER_BEZIER,
+  MOTION_EASE_STANDARD_BEZIER,
+  REDUCED_MOTION_FADE_MS,
+  isHeadlessMotionSync,
+  motionDuration,
+  motionReduced,
+  pressTransition,
+  Spinner,
+} from "./motion";
 import { FloatingNotice, registerEscapeDismiss, ToastHost } from "./overlays";
 import { Button, focusRingStyle, IconButton, KbdHint } from "./primitives";
 import { TabGroup } from "./TabGroup";
@@ -94,12 +104,146 @@ function SearchRow(props: {
 }
 
 export function GlobalSearchPanel(props: {
+  open?: () => boolean;
   commands: (query: string) => SearchItem[];
   settings: (query: string) => SearchItem[];
   capabilities: (query: string) => SearchItem[];
   activate: (item: SearchItem) => void;
   icon: (item: SearchItem, fallback: IconName) => IconName;
   shortcut: string;
+}) {
+  const isOpen = () => (props.open ? props.open() : true);
+  const present = signal(untracked(isOpen));
+  const progress = createAnimatedValue(untracked(isOpen) ? 1 : 0);
+  let activeAnim: CompositeAnimation | null = null;
+
+  cleanup(() => {
+    activeAnim?.stop();
+  });
+
+  effect(() => {
+    const openNow = isOpen();
+    if (openNow) {
+      if (!untracked(present)) present.set(true);
+      activeAnim?.stop();
+      const origin = untracked(searchOrigin);
+      const enterMs = motionReduced()
+        ? REDUCED_MOTION_FADE_MS
+        : motionDuration(360, {
+            desktopMs: origin.trigger === "keyboard" ? 135 : MOTION_DURATION.menuIn,
+            trigger: origin.trigger,
+          });
+      activeAnim = Animated.timing(progress, {
+        toValue: 1,
+        duration: enterMs,
+        easing: motionReduced() || origin.trigger === "keyboard"
+          ? MOTION_EASE_STANDARD_BEZIER
+          : MOTION_EASE_DRAWER_BEZIER,
+      });
+      void activeAnim.start();
+      return;
+    }
+
+    if (!untracked(present)) return;
+    if (isHeadlessMotionSync()) {
+      activeAnim?.stop();
+      progress.set(0);
+      present.set(false);
+      return;
+    }
+    activeAnim?.stop();
+    const exitMs = motionReduced() ? REDUCED_MOTION_FADE_MS : MOTION_DURATION.menuOut;
+    activeAnim = Animated.timing(progress, {
+      toValue: 0,
+      duration: exitMs,
+      easing: motionReduced() ? MOTION_EASE_STANDARD_BEZIER : MOTION_EASE_DRAWER_BEZIER,
+    });
+    void activeAnim.start(({ finished }) => {
+      if (finished && !isOpen()) present.set(false);
+    });
+  });
+
+  const panelTransform = (): ViewStyle["transform"] | undefined => {
+    if (motionReduced()) return undefined;
+    const origin = searchOrigin();
+    const win = windowSize();
+    if (compactLayout()) {
+      // Mobile: glide upward from the tapped search bar into the top bar.
+      const startDy = origin.rect
+        ? Math.max(-40, Math.min(120, Math.round(origin.rect.y - space.md)))
+        : 24;
+      return [
+        { translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [startDy, 0] }) },
+        { scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.97, 1] }) },
+      ];
+    }
+    if (origin.trigger === "pointer" && origin.rect && win.width > 0 && win.height > 0) {
+      const targetCenterX = win.width / 2;
+      const targetTopY = Math.max(metrics.viewportGutter, (win.height - metrics.height) / 2);
+      const dx = Math.max(-96, Math.min(96, Math.round((origin.rect.x + origin.rect.width / 2 - targetCenterX) * 0.28)));
+      const dy = Math.max(-64, Math.min(64, Math.round((origin.rect.y - targetTopY) * 0.28)));
+      return [
+        { translateX: progress.interpolate({ inputRange: [0, 1], outputRange: [dx, 0] }) },
+        { translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [dy, 0] }) },
+        { scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.94, 1] }) },
+      ];
+    }
+    // Keyboard ⌘K: ultra-crisp minimal nudge so rapid power-user invocations stay instant.
+    return [
+      { translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [-4, 0] }) },
+      { scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.98, 1] }) },
+    ];
+  };
+
+  const panelOpacity = () => {
+    if (motionReduced()) {
+      return progress.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: "clamp" });
+    }
+    return progress.interpolate({ inputRange: [0, 0.32, 1], outputRange: [0, 1, 1], extrapolate: "clamp" });
+  };
+
+  const bodyOpacity = () => {
+    if (motionReduced() || searchOrigin().trigger === "keyboard") return 1;
+    // Destination results fade in cleanly past ~42% of the search bar lift.
+    return progress.interpolate({ inputRange: [0, 0.42, 1], outputRange: [0, 0, 1], extrapolate: "clamp" });
+  };
+
+  const closeBtnTransform = (): ViewStyle["transform"] | undefined => {
+    if (motionReduced() || !compactLayout()) return undefined;
+    return [{ translateX: progress.interpolate({ inputRange: [0, 1], outputRange: [12, 0] }) }];
+  };
+
+  const backdropOpacity = () =>
+    progress.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: "clamp" });
+
+  return (
+    <If when={present()}>
+      <GlobalSearchDialogContent
+        {...props}
+        open={isOpen}
+        backdropOpacity={backdropOpacity}
+        panelOpacity={panelOpacity}
+        panelTransform={panelTransform}
+        bodyOpacity={bodyOpacity}
+        closeBtnTransform={closeBtnTransform}
+      />
+    </If>
+  );
+}
+
+function GlobalSearchDialogContent(props: {
+  open: () => boolean;
+  commands: (query: string) => SearchItem[];
+  settings: (query: string) => SearchItem[];
+  capabilities: (query: string) => SearchItem[];
+  activate: (item: SearchItem) => void;
+  icon: (item: SearchItem, fallback: IconName) => IconName;
+  shortcut: string;
+  backdropOpacity: () => AnimatedNode | number;
+  panelOpacity: () => AnimatedNode | number;
+  panelTransform: () => ViewStyle["transform"] | undefined;
+  bodyOpacity: () => AnimatedNode | number;
+  closeBtnTransform: () => ViewStyle["transform"] | undefined;
 }) {
   const selected = signal<string | null>(null);
   const selectedNode = signal<ViewRef | null>(null);
@@ -170,7 +314,7 @@ export function GlobalSearchPanel(props: {
     inputFocused.set(false);
     composing.set(false);
   });
-  cleanup(registerEscapeDismiss(dismiss));
+  effect(() => (props.open() ? registerEscapeDismiss(dismiss) : undefined));
 
   const move = (key: string) => {
     const rows = results();
@@ -201,20 +345,41 @@ export function GlobalSearchPanel(props: {
 
   return (
     <Dialog
-      animation="fade"
+      open={true}
+      animation="none"
       accessibilityLabel={tr("nav.search")}
+      closeOnBackdropPress={false}
       closeOnEscape={false}
       closeOnSwipe={false}
       onCancel={dismiss}
-      style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, alignItems: "center",
-        justifyContent: "center", padding: compactLayout() ? space.md : metrics.viewportGutter }}
+      backdropTestID="global-search-backdrop"
+      backdropStyle={{
+        position: "absolute",
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+        opacity: props.backdropOpacity(),
+        backgroundColor: palette().scrimBg,
+        backdropFilter: "blur(16px)",
+        pointerEvents: "none",
+      }}
+      style={{
+        position: "absolute", left: 0, top: 0, right: 0, bottom: 0, alignItems: "center",
+        justifyContent: "center", padding: compactLayout() ? space.md : metrics.viewportGutter,
+        pointerEvents: props.open() ? "box-none" : "none",
+      }}
     >
-      <View focusable={false} onPress={closeGlobalSearch} style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }} />
-      <View role="dialog" accessibilityLabel="global-search-dialog" style={{
+      <View focusable={false} onPress={props.open() ? closeGlobalSearch : undefined}
+        style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, pointerEvents: props.open() ? "auto" : "none" }} />
+      <View role="dialog" accessibilityLabel="global-search-dialog" accessibilityElementsHidden={!props.open()} style={{
         width: "100%", maxWidth: metrics.width, height: metrics.height, maxHeight: "100%",
         minHeight: 0, flexShrink: 1, borderWidth: 1, borderColor: palette().borderSubtle,
         borderRadius: metrics.radius, borderCurve: "continuous", overflow: "hidden",
         backgroundColor: palette().surfaceElevated, boxShadow: palette().shadowOverlay,
+        opacity: props.panelOpacity(),
+        transform: props.panelTransform(),
+        pointerEvents: props.open() ? "auto" : "none",
       }}>
         <Toolbar size="md" style={{ paddingLeft: horizontalInset(), paddingRight: horizontalInset(), backgroundColor: "transparent" }}
           leading={<>
@@ -238,16 +403,20 @@ export function GlobalSearchPanel(props: {
                 tooltip={tr("common.clearSearch")} onPress={() => { edit(""); input?.focus(); }} />
             </If>
           </>}
-          trailing={<IconButton icon="close" size="sm" accessibilityLabel="global-search-close"
-            tooltip={tr("common.closeEsc")} onPress={closeGlobalSearch} />} />
-        <Scroll smoothWheel horizontal scrollbar={false} style={{ flexShrink: 0 }} contentStyle={{
+          trailing={
+            <View style={{ transform: props.closeBtnTransform() }}>
+              <IconButton icon="close" size="sm" accessibilityLabel="global-search-close"
+                tooltip={tr("common.closeEsc")} onPress={closeGlobalSearch} />
+            </View>
+          } />
+        <Scroll smoothWheel horizontal scrollbar={false} style={{ flexShrink: 0, opacity: props.bodyOpacity() }} contentStyle={{
           paddingHorizontal: horizontalInset(), paddingTop: space.sm, paddingBottom: space.sm,
         }}>
           <TabGroup size="sm" value={effectiveSearchScope()} onChange={chooseScope}
             items={scopes.map(([value, label]) => ({ value, label: tr(label),
               disabled: searchActionPrefix() && value !== "actions", testID: `global-search-scope-${value}` }))} />
         </Scroll>
-        <Scroll smoothWheel ref={node => { scroll = node; }} role="listbox" scrollbar={true} style={{ flex: 1, minHeight: 0 }}
+        <Scroll smoothWheel ref={node => { scroll = node; }} role="listbox" scrollbar={true} style={{ flex: 1, minHeight: 0, opacity: props.bodyOpacity() }}
           contentStyle={{ paddingHorizontal: listInset(), paddingTop: space.xs, paddingBottom: space.md, gap: space.md }}>
           <If when={searchNotice()}>
             {notice => <FloatingNotice tone="warning" message={localizeHostError(notice())} />}

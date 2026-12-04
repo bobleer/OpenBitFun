@@ -233,6 +233,7 @@ import {
 import {
   closeGlobalSearch,
   openGlobalSearch,
+  openGlobalSearchFromRef,
   runSearchItem,
   searchOpen,
   type SearchItem,
@@ -1115,17 +1116,24 @@ function DeviceNavPanel(props: { onNavigate?: () => void }) {
   return (
     <View style={{ flex: 1, minHeight: 0, flexDirection: "column" }}>
       <View style={{ paddingHorizontal: space.sm, gap: layout.navItemGap, flexShrink: 0 }}>
-        <SidebarRow
-          label={tr("nav.search")}
-          icon="search"
-          active={false}
-          accessibilityLabel="global-search-trigger"
-          onPress={() => {
-            props.onNavigate?.();
-            openGlobalSearch();
-          }}
-          trailing={<KbdHint keys={shortcutLabelFor("search.global")} surface="chrome" />}
-        />
+        {(() => {
+          let searchRowRef: ViewRef | null = null;
+          return (
+            <View ref={el => { searchRowRef = el; }}>
+              <SidebarRow
+                label={tr("nav.search")}
+                icon="search"
+                active={false}
+                accessibilityLabel="global-search-trigger"
+                onPress={() => {
+                  props.onNavigate?.();
+                  void openGlobalSearchFromRef(searchRowRef);
+                }}
+                trailing={<KbdHint keys={shortcutLabelFor("search.global")} surface="chrome" />}
+              />
+            </View>
+          );
+        })()}
         <SidebarRow
           label={tr("nav.library")}
           icon="package"
@@ -1193,17 +1201,24 @@ function SuperAgentNavPanel(props: { onNavigate?: () => void }) {
             />
           }
         />
-        <SidebarRow
-          label={tr("nav.search")}
-          icon="search"
-          active={false}
-          accessibilityLabel="global-search-trigger"
-          onPress={() => {
-            props.onNavigate?.();
-            openGlobalSearch();
-          }}
-          trailing={<KbdHint keys={shortcutLabelFor("search.global")} surface="chrome" />}
-        />
+        {(() => {
+          let searchRowRef: ViewRef | null = null;
+          return (
+            <View ref={el => { searchRowRef = el; }}>
+              <SidebarRow
+                label={tr("nav.search")}
+                icon="search"
+                active={false}
+                accessibilityLabel="global-search-trigger"
+                onPress={() => {
+                  props.onNavigate?.();
+                  void openGlobalSearchFromRef(searchRowRef);
+                }}
+                trailing={<KbdHint keys={shortcutLabelFor("search.global")} surface="chrome" />}
+              />
+            </View>
+          );
+        })()}
       </View>
       <Scroll
         smoothWheel
@@ -2486,7 +2501,7 @@ function closeActiveTab(): void {
  * NSH does not let an app bind, so it is offered as a command instead.
  */
 const SHELL_SHORTCUTS: ReadonlyArray<{ id: string; keystroke: string; run: () => void }> = [
-  { id: "search.global", keystroke: "mod+k", run: () => openGlobalSearch() },
+  { id: "search.global", keystroke: "mod+k", run: () => openGlobalSearch("", { trigger: "keyboard" }) },
   { id: "panel.toggleLeft", keystroke: "mod+b", run: () => toggleDrawer() },
   { id: "panel.toggleRight", keystroke: "mod+j", run: () => toggleAuxPane() },
   { id: "panel.toggleTerminal", keystroke: "ctrl+`", run: () => toggleTerminalPanel() },
@@ -3798,10 +3813,8 @@ function StudioApp() {
           }}
         />
       </If>
-      <If when={searchOpen()}>
-        <GlobalSearchPanel commands={localizedCommandItems} settings={settingsSearchItems} capabilities={searchCapabilities}
-          activate={runShellSearchItem} icon={searchItemIcon} shortcut={shortcutLabelFor("search.global")} />
-      </If>
+      <GlobalSearchPanel open={searchOpen} commands={localizedCommandItems} settings={settingsSearchItems} capabilities={searchCapabilities}
+        activate={runShellSearchItem} icon={searchItemIcon} shortcut={shortcutLabelFor("search.global")} />
       <If when={sshModalsEverOpened()}>
         <LazySshWorkspaceModals />
       </If>
