@@ -553,6 +553,11 @@ impl DirectorySessions {
     }
 
     fn ensure_in_background(&self, account_id: &str) {
+        // Super Agent 能力暂未开放。
+        if true {
+            let _ = account_id;
+            return;
+        }
         {
             let mut ensured = self
                 .ensured
