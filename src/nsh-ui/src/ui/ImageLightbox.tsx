@@ -30,7 +30,7 @@ import { IconButton, TooltipBubble, focusRingStyle } from "./primitives";
 import { Toolbar, ToolbarSeparator } from "./Toolbar";
 
 export interface LightboxImage {
-  src: string;
+  src: string | (() => string);
   title?: string;
   fileName?: string;
   view?: ImageViewState;
@@ -55,9 +55,13 @@ const ZOOM_MAX = 5.0;
 export const lightboxImage = signal<LightboxImage | null>(null);
 
 export function openImageLightbox(image: LightboxImage): void {
-  const src = image.src.trim();
-  if (!src) return;
-  lightboxImage.set({ ...image, src, title: image.title?.trim() || undefined });
+  const initial = (typeof image.src === "function" ? image.src() : image.src).trim();
+  if (!initial) return;
+  lightboxImage.set({
+    ...image,
+    src: typeof image.src === "function" ? image.src : initial,
+    title: image.title?.trim() || undefined,
+  });
 }
 
 /** Measures `sourceRef` (when mounted) so the lightbox morphs directly from the thumbnail rect. */
@@ -660,7 +664,7 @@ function ImageLightboxView(props: {
       }}
     >
       <ImageViewerSurface
-        src={() => props.image.src}
+        src={() => (typeof props.image.src === "function" ? props.image.src() : props.image.src)}
         view={view}
         fileName={props.image.fileName}
         showClose={true}

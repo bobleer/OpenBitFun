@@ -35,7 +35,7 @@ import {
 } from "../format";
 import { tr, type MessageKey } from "../i18n";
 import { addReviewNote, editingReviewNote, removeReviewNote, reviewNotesFor, updateReviewNote, type ReviewNote } from "../reviewStore";
-import { activeSessionKey, activeWorkspace, openInAuxPane, selectSession } from "../state";
+import { activeSessionId, activeSessionKey, activeWorkspace, openInAuxPane, selectSession } from "../state";
 import { compactLayout, controlHeight, designControlColors, fontMono, layout, palette, radii, space, textLineHeight, textSize } from "../theme";
 import { normalizeToolName, toolAwaitsApproval, toolInputRecord } from "../toolPresentation";
 import { ToolCardFrame, toolCardHeaderHeight, toolCardMetrics } from "./ToolCardFrame";
@@ -53,6 +53,7 @@ import {
   extractVisualizeDirectives,
   hasVisualizeDirective,
   inferCodeLanguage,
+  resolveOpenBitFunFileUri,
   stripVisualizeDirectives,
 } from "./markdown";
 import {
@@ -1634,6 +1635,8 @@ function toolFilePath(call: ToolCallView): string | null {
 export function ToolCard(props: {
   call: ToolCallView; cardId: string; status?: ToolRunState; reviewTarget?: ReviewTarget | null; live?: boolean;
   activateFileWorkspace?: () => boolean;
+  sessionId?: string | null;
+  workspaceId?: string | null;
 }) {
   const kind = computed(() => toolKindOf(props.call));
   const state = computed<ToolRunState>(() => props.status ?? persistedToolState(props.call));
@@ -1651,6 +1654,15 @@ export function ToolCard(props: {
     const workspace = activeWorkspace();
     if (!workspace?.rootPath) {
       pushToast(tr("git.noWorkspaceTitle"), "warning");
+      return;
+    }
+    if (/^openbitfun:\/\//i.test(path.trim())) {
+      const resolvedUri = resolveOpenBitFunFileUri(path, {
+        workspaceId: props.workspaceId ?? workspace.id,
+        sessionId: props.sessionId ?? activeSessionId(),
+      });
+      if (!resolvedUri) return;
+      openInAuxPane("files", resolvedUri.path);
       return;
     }
     const remote = isRemoteWorkspace(workspace);

@@ -710,6 +710,44 @@ test("upstream parity helpers: visualize directives, relative links, Skill alias
     kind: "external",
     url: "https://openbitfun.com",
   });
+  expect(
+    resolveWorkspaceMarkdownLink(
+      "openbitfun://current-session/artifacts/visualizations/v2/pelican-bicycle-wuling.html#L12-L20",
+      "/repo",
+      false,
+      { workspaceId: "ws-1", sessionId: "session-42" },
+    ),
+  ).toEqual({
+    kind: "workspace",
+    path: "openbitfun://runtime/ws-1/sessions/session-42/artifacts/visualizations/v2/pelican-bicycle-wuling.html",
+    line: 12,
+    endLine: 20,
+  });
+  expect(
+    resolveWorkspaceMarkdownLink(
+      "openbitfun://current-session/artifacts/visualizations/v2/pelican-bicycle-wuling.html",
+      "/repo",
+      false,
+    ),
+  ).toEqual({ kind: "ignore" });
+  expect(
+    resolveWorkspaceMarkdownLink(
+      "openbitfun://current-session/artifacts/../../etc/passwd",
+      "/repo",
+      false,
+      { workspaceId: "ws-1", sessionId: "session-42" },
+    ),
+  ).toEqual({ kind: "ignore" });
+  expect(
+    resolveWorkspaceMarkdownLink(
+      "openbitfun://runtime/ws-1/plans/demo.plan.md",
+      "/repo",
+      false,
+    ),
+  ).toEqual({
+    kind: "workspace",
+    path: "openbitfun://runtime/ws-1/plans/demo.plan.md",
+  });
 
   // 3. Skill({ command }) is classified as "skill", never shell "exec".
   const skillByCommand = { name: "Skill", detail: "", input: { command: "visualize" } };
