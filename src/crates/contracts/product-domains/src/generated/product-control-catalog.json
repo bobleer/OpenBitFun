@@ -4,8 +4,8 @@
   "title": "OpenBitFun Playbook",
   "origin": "https://playbook.openbitfun.com",
   "source": "src/shared/interactive-capabilities/catalog.json",
-  "digest": "b398b1e3bf83b649389d39f4006cbe4c7e8ddd4ba399c7d564ff1c4801ce9d31",
-  "ownerDigest": "54cec0cb5bc5ccc27831ec950dac19a65ff211b18a4c497d43dcae82fbb4819a",
+  "digest": "5edecd2244baea7a18851af30b5a7c0d232a25a2598662c0072d2fce670cb30d",
+  "ownerDigest": "5a19cc69ac9488e1a66367d8ab75ac52b97f49bbaeca43d2aae64a32e13993e9",
   "searchAcceptance": [
     {
       "id": "native-office-generation",
@@ -13499,7 +13499,7 @@
         "additionalProperties": false,
         "properties": {
           "includeCapabilities": {
-            "description": "Include full per-device hostCapabilities arrays (defaults to false for compact output)",
+            "description": "Include raw per-device hostCapabilities arrays (defaults to false; readable capabilities are always included)",
             "type": "boolean"
           },
           "maxSessionsPerWorkspace": {
@@ -13510,6 +13510,124 @@
           },
           "target": {
             "description": "Optional device filter ('self', 'local', 'all', deviceId, device:<id>, or device name/alias)",
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "valueSource": {
+        "kind": "provider",
+        "providerId": "fleet"
+      },
+      "presentationTarget": {
+        "kind": "event",
+        "eventName": "openbitfun:open-remote-connect",
+        "detail": {
+          "group": "account"
+        }
+      }
+    },
+    {
+      "id": "feature.fleet:operation:device-detail",
+      "capabilityId": "feature.fleet",
+      "itemIds": [
+        "topology-and-models"
+      ],
+      "kind": "operation",
+      "risk": "read",
+      "executionHost": "productHost",
+      "availability": {
+        "desktop": {
+          "available": true
+        },
+        "cli": {
+          "available": true
+        },
+        "peer": {
+          "available": true,
+          "requiredCapabilities": [
+            "product_control_v1",
+            "product_control_native_v1"
+          ]
+        },
+        "remoteControl": {
+          "available": true
+        },
+        "detachedDispatch": {
+          "available": true
+        }
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "description": "Target device selector; defaults to 'self' (this device)",
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "valueSource": {
+        "kind": "provider",
+        "providerId": "fleet"
+      },
+      "presentationTarget": {
+        "kind": "event",
+        "eventName": "openbitfun:open-remote-connect",
+        "detail": {
+          "group": "account"
+        }
+      }
+    },
+    {
+      "id": "feature.fleet:operation:list-models",
+      "capabilityId": "feature.fleet",
+      "itemIds": [
+        "topology-and-models"
+      ],
+      "kind": "operation",
+      "risk": "read",
+      "executionHost": "productHost",
+      "availability": {
+        "desktop": {
+          "available": true
+        },
+        "cli": {
+          "available": true
+        },
+        "peer": {
+          "available": true,
+          "requiredCapabilities": [
+            "product_control_v1",
+            "product_control_native_v1"
+          ]
+        },
+        "remoteControl": {
+          "available": true
+        },
+        "detachedDispatch": {
+          "available": true
+        }
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "description": "Device perspective for model grouping; defaults to 'self'",
             "maxLength": 512,
             "minLength": 1,
             "type": "string"
@@ -13656,19 +13774,19 @@
         "additionalProperties": false,
         "properties": {
           "command": {
-            "description": "Shell command to run directly on the target device (no remote LLM session spawned)",
+            "description": "One-shot non-PTY shell command to execute on the remote peer (primary way to run remote commands)",
             "maxLength": 16384,
             "minLength": 1,
             "type": "string"
           },
           "cwd": {
-            "description": "Optional working directory (relative to workspace root or absolute)",
+            "description": "Optional working directory (workspace-relative or absolute path on the peer)",
             "maxLength": 2048,
             "minLength": 1,
             "type": "string"
           },
           "target": {
-            "description": "Target device selector; defaults to 'self' (this device)",
+            "description": "Required remote online peer selector (deviceId, device:<id>, or exact name). For THIS device, use built-in ExecCommand.",
             "maxLength": 512,
             "minLength": 1,
             "type": "string"
@@ -13691,6 +13809,7 @@
           }
         },
         "required": [
+          "target",
           "command"
         ],
         "type": "object"
@@ -13746,7 +13865,7 @@
         "additionalProperties": false,
         "properties": {
           "action": {
-            "description": "Direct PTY terminal control on the target device (same capability as the UI terminal panel)",
+            "description": "Persistent/interactive PTY terminal control on a remote peer (use run-command for simple one-shot commands)",
             "enum": [
               "list",
               "create",
@@ -13786,7 +13905,7 @@
             "type": "boolean"
           },
           "maxChars": {
-            "description": "Max characters returned (tails most recent output on read; defaults to 16000)",
+            "description": "Max characters returned (defaults to 16000)",
             "maximum": 131072,
             "minimum": 1,
             "type": "integer"
@@ -13804,7 +13923,7 @@
             "type": "string"
           },
           "target": {
-            "description": "Target device selector; defaults to 'self' (this device)",
+            "description": "Required remote online peer selector. For THIS device, use built-in ExecCommand/WriteStdin/ExecControl.",
             "maxLength": 512,
             "minLength": 1,
             "type": "string"
@@ -13820,6 +13939,473 @@
             "maximum": 300000,
             "minimum": 1000,
             "type": "integer"
+          },
+          "workspaceId": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "workspacePath": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "action"
+        ],
+        "type": "object"
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "valueSource": {
+        "kind": "provider",
+        "providerId": "fleet"
+      },
+      "presentationTarget": {
+        "kind": "event",
+        "eventName": "openbitfun:open-remote-connect",
+        "detail": {
+          "group": "account"
+        }
+      }
+    },
+    {
+      "id": "feature.fleet:operation:inspect-files",
+      "capabilityId": "feature.fleet",
+      "itemIds": [
+        "direct-file-management"
+      ],
+      "kind": "operation",
+      "risk": "read",
+      "executionHost": "productHost",
+      "availability": {
+        "desktop": {
+          "available": true
+        },
+        "cli": {
+          "available": true
+        },
+        "peer": {
+          "available": true,
+          "requiredCapabilities": [
+            "product_control_v1",
+            "product_control_native_v1"
+          ]
+        },
+        "remoteControl": {
+          "available": true
+        },
+        "detachedDispatch": {
+          "available": true
+        }
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "description": "Read-only remote filesystem operation: read text file, list directory, search filenames/content, or stat/exists",
+            "enum": [
+              "read",
+              "list",
+              "search",
+              "stat"
+            ],
+            "type": "string"
+          },
+          "caseSensitive": {
+            "type": "boolean"
+          },
+          "endLine": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "limit": {
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "maxChars": {
+            "maximum": 131072,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "maxResults": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "path": {
+            "description": "Workspace-relative or absolute path on the peer (required for read/stat; optional subdir for list)",
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          },
+          "pattern": {
+            "description": "Required for action=search",
+            "maxLength": 1024,
+            "minLength": 1,
+            "type": "string"
+          },
+          "searchContent": {
+            "description": "For action=search: search inside file contents when true, or filenames when false (default)",
+            "type": "boolean"
+          },
+          "startLine": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "target": {
+            "description": "Required remote online peer selector. For THIS device, use built-in Read/Glob/Grep/LS.",
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "useRegex": {
+            "type": "boolean"
+          },
+          "workspaceId": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "workspacePath": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "action"
+        ],
+        "type": "object"
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "valueSource": {
+        "kind": "provider",
+        "providerId": "fleet"
+      },
+      "presentationTarget": {
+        "kind": "event",
+        "eventName": "openbitfun:open-remote-connect",
+        "detail": {
+          "group": "account"
+        }
+      }
+    },
+    {
+      "id": "feature.fleet:operation:mutate-file",
+      "capabilityId": "feature.fleet",
+      "itemIds": [
+        "direct-file-management"
+      ],
+      "kind": "operation",
+      "risk": "write",
+      "executionHost": "productHost",
+      "availability": {
+        "desktop": {
+          "available": true
+        },
+        "cli": {
+          "available": true
+        },
+        "peer": {
+          "available": true,
+          "requiredCapabilities": [
+            "product_control_v1",
+            "product_control_native_v1"
+          ]
+        },
+        "remoteControl": {
+          "available": true
+        },
+        "detachedDispatch": {
+          "available": false,
+          "reason": "A detached dispatch job may inspect the fleet but cannot execute mutating fleet operations"
+        }
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "description": "Direct remote filesystem mutation",
+            "enum": [
+              "write",
+              "mkdir",
+              "rename",
+              "delete"
+            ],
+            "type": "string"
+          },
+          "content": {
+            "description": "Full UTF-8 text content for action=write (use transfer-file for large/binary files)",
+            "maxLength": 4194304,
+            "type": "string"
+          },
+          "expectedHash": {
+            "description": "Optional SHA-256 optimistic concurrency guard for action=write",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "isDirectory": {
+            "description": "Set true when deleting a directory with action=delete",
+            "type": "boolean"
+          },
+          "newPath": {
+            "description": "Destination path required for action=rename",
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          },
+          "path": {
+            "description": "Workspace-relative or absolute path on the peer",
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          },
+          "recursive": {
+            "description": "Delete directory contents recursively when action=delete and isDirectory=true",
+            "type": "boolean"
+          },
+          "target": {
+            "description": "Required remote online peer selector. For THIS device, use built-in Write/Edit/DeleteFile.",
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "workspaceId": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "workspacePath": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "action",
+          "path"
+        ],
+        "type": "object"
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "valueSource": {
+        "kind": "provider",
+        "providerId": "fleet"
+      },
+      "presentationTarget": {
+        "kind": "event",
+        "eventName": "openbitfun:open-remote-connect",
+        "detail": {
+          "group": "account"
+        }
+      }
+    },
+    {
+      "id": "feature.fleet:operation:transfer-file",
+      "capabilityId": "feature.fleet",
+      "itemIds": [
+        "direct-file-management"
+      ],
+      "kind": "operation",
+      "risk": "write",
+      "executionHost": "productHost",
+      "availability": {
+        "desktop": {
+          "available": true
+        },
+        "cli": {
+          "available": true
+        },
+        "peer": {
+          "available": true,
+          "requiredCapabilities": [
+            "product_control_v1",
+            "product_control_native_v1"
+          ]
+        },
+        "remoteControl": {
+          "available": true
+        },
+        "detachedDispatch": {
+          "available": false,
+          "reason": "A detached dispatch job may inspect the fleet but cannot execute mutating fleet operations"
+        }
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "direction": {
+            "description": "pull (peer remotePath -> localPath on this host) or push (localPath on this host -> peer remotePath)",
+            "enum": [
+              "pull",
+              "push"
+            ],
+            "type": "string"
+          },
+          "expectedHash": {
+            "description": "Optional target SHA-256 guard on direction=push",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "localPath": {
+            "description": "Absolute file path on this executing host",
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxBytes": {
+            "maximum": 134217728,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "overwrite": {
+            "description": "Allow replacing existing localPath on direction=pull",
+            "type": "boolean"
+          },
+          "remotePath": {
+            "description": "File path on the peer (workspace-relative or absolute; never unexpanded ~ or %VAR%)",
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          },
+          "target": {
+            "description": "Required remote online peer selector",
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "workspaceId": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "workspacePath": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "direction",
+          "remotePath",
+          "localPath"
+        ],
+        "type": "object"
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "valueSource": {
+        "kind": "provider",
+        "providerId": "fleet"
+      },
+      "presentationTarget": {
+        "kind": "event",
+        "eventName": "openbitfun:open-remote-connect",
+        "detail": {
+          "group": "account"
+        }
+      }
+    },
+    {
+      "id": "feature.fleet:operation:inspect-sessions",
+      "capabilityId": "feature.fleet",
+      "itemIds": [
+        "cross-device-sessions"
+      ],
+      "kind": "operation",
+      "risk": "read",
+      "executionHost": "productHost",
+      "availability": {
+        "desktop": {
+          "available": true
+        },
+        "cli": {
+          "available": true
+        },
+        "peer": {
+          "available": true,
+          "requiredCapabilities": [
+            "product_control_v1",
+            "product_control_native_v1"
+          ]
+        },
+        "remoteControl": {
+          "available": true
+        },
+        "detachedDispatch": {
+          "available": true
+        }
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "description": "Read-only session inspection: list workspace sessions, read latest turns/state, list recent fleet sessions, or full-text search",
+            "enum": [
+              "list",
+              "read",
+              "recent",
+              "search"
+            ],
+            "type": "string"
+          },
+          "cursor": {
+            "description": "Pagination cursor for action=recent",
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "limit": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "query": {
+            "description": "Required for action=search",
+            "maxLength": 1024,
+            "minLength": 1,
+            "type": "string"
+          },
+          "sessionId": {
+            "description": "Required for action=read",
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "tailTurnCount": {
+            "description": "Turns returned for action=read (defaults to 4)",
+            "maximum": 16,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "target": {
+            "description": "'self' (default for list/read/search), 'all' (for search), or a peer selector",
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
           },
           "workspaceId": {
             "maxLength": 256,
@@ -13854,193 +14440,13 @@
       }
     },
     {
-      "id": "feature.fleet:operation:read-file",
+      "id": "feature.fleet:operation:remote-session",
       "capabilityId": "feature.fleet",
       "itemIds": [
-        "direct-file-management"
+        "cross-device-sessions"
       ],
       "kind": "operation",
-      "risk": "read",
-      "executionHost": "productHost",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": true
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1",
-            "product_control_native_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": true
-        }
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "endLine": {
-            "minimum": 1,
-            "type": "integer"
-          },
-          "maxChars": {
-            "maximum": 131072,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "path": {
-            "description": "File path on the target device (workspace-relative or absolute)",
-            "maxLength": 2048,
-            "minLength": 1,
-            "type": "string"
-          },
-          "startLine": {
-            "minimum": 1,
-            "type": "integer"
-          },
-          "target": {
-            "description": "Target device selector; defaults to 'self' (this device)",
-            "maxLength": 512,
-            "minLength": 1,
-            "type": "string"
-          },
-          "workspaceId": {
-            "maxLength": 256,
-            "minLength": 1,
-            "type": "string"
-          },
-          "workspacePath": {
-            "maxLength": 2048,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "path"
-        ],
-        "type": "object"
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "valueSource": {
-        "kind": "provider",
-        "providerId": "fleet"
-      },
-      "presentationTarget": {
-        "kind": "event",
-        "eventName": "openbitfun:open-remote-connect",
-        "detail": {
-          "group": "account"
-        }
-      }
-    },
-    {
-      "id": "feature.fleet:operation:write-file",
-      "capabilityId": "feature.fleet",
-      "itemIds": [
-        "direct-file-management"
-      ],
-      "kind": "operation",
-      "risk": "write",
-      "executionHost": "productHost",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": true
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1",
-            "product_control_native_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": false,
-          "reason": "A detached dispatch job may inspect the fleet but cannot execute mutating fleet operations"
-        }
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "content": {
-            "description": "Full UTF-8 text content to write (for large or binary files use push-file)",
-            "maxLength": 4194304,
-            "type": "string"
-          },
-          "expectedHash": {
-            "description": "Optional optimistic concurrency SHA-256 hash",
-            "maxLength": 128,
-            "minLength": 1,
-            "type": "string"
-          },
-          "path": {
-            "description": "Destination file path on the target device (workspace-relative or absolute)",
-            "maxLength": 2048,
-            "minLength": 1,
-            "type": "string"
-          },
-          "target": {
-            "description": "Target device selector; defaults to 'self' (this device)",
-            "maxLength": 512,
-            "minLength": 1,
-            "type": "string"
-          },
-          "workspaceId": {
-            "maxLength": 256,
-            "minLength": 1,
-            "type": "string"
-          },
-          "workspacePath": {
-            "maxLength": 2048,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "path",
-          "content"
-        ],
-        "type": "object"
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "valueSource": {
-        "kind": "provider",
-        "providerId": "fleet"
-      },
-      "presentationTarget": {
-        "kind": "event",
-        "eventName": "openbitfun:open-remote-connect",
-        "detail": {
-          "group": "account"
-        }
-      }
-    },
-    {
-      "id": "feature.fleet:operation:manage-file",
-      "capabilityId": "feature.fleet",
-      "itemIds": [
-        "direct-file-management"
-      ],
-      "kind": "operation",
-      "risk": "write",
+      "risk": "execute",
       "executionHost": "productHost",
       "availability": {
         "desktop": {
@@ -14068,664 +14474,57 @@
         "additionalProperties": false,
         "properties": {
           "action": {
-            "description": "Direct filesystem operation on the target device",
+            "description": "Last-resort autonomous remote AI session control (prefer direct run-command/inspect-files/mutate-file/git-inspect first)",
             "enum": [
-              "stat",
-              "exists",
-              "mkdir",
-              "rename",
-              "delete"
+              "create",
+              "send",
+              "cancel"
             ],
             "type": "string"
           },
-          "isDirectory": {
-            "description": "Set true when deleting a directory with action=delete",
-            "type": "boolean"
-          },
-          "newPath": {
-            "description": "Destination path required for action=rename (workspace-relative or absolute)",
-            "maxLength": 2048,
-            "minLength": 1,
-            "type": "string"
-          },
-          "path": {
-            "description": "Target path (workspace-relative or absolute)",
-            "maxLength": 2048,
-            "minLength": 1,
-            "type": "string"
-          },
-          "recursive": {
-            "description": "Delete directory contents recursively when action=delete and isDirectory=true",
-            "type": "boolean"
-          },
-          "target": {
-            "description": "Target device selector; defaults to 'self' (this device)",
-            "maxLength": 512,
-            "minLength": 1,
-            "type": "string"
-          },
-          "workspaceId": {
-            "maxLength": 256,
-            "minLength": 1,
-            "type": "string"
-          },
-          "workspacePath": {
-            "maxLength": 2048,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "action",
-          "path"
-        ],
-        "type": "object"
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "valueSource": {
-        "kind": "provider",
-        "providerId": "fleet"
-      },
-      "presentationTarget": {
-        "kind": "event",
-        "eventName": "openbitfun:open-remote-connect",
-        "detail": {
-          "group": "account"
-        }
-      }
-    },
-    {
-      "id": "feature.fleet:operation:list-files",
-      "capabilityId": "feature.fleet",
-      "itemIds": [
-        "direct-file-management"
-      ],
-      "kind": "operation",
-      "risk": "read",
-      "executionHost": "productHost",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": true
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1",
-            "product_control_native_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": true
-        }
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "limit": {
-            "maximum": 200,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "offset": {
-            "minimum": 0,
-            "type": "integer"
-          },
-          "path": {
-            "description": "Optional subdirectory (relative to workspace root or absolute); defaults to workspace root",
-            "maxLength": 2048,
-            "minLength": 1,
-            "type": "string"
-          },
-          "target": {
-            "description": "Target device selector; defaults to 'self' (this device)",
-            "maxLength": 512,
-            "minLength": 1,
-            "type": "string"
-          },
-          "workspaceId": {
-            "maxLength": 256,
-            "minLength": 1,
-            "type": "string"
-          },
-          "workspacePath": {
-            "maxLength": 2048,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [],
-        "type": "object"
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "valueSource": {
-        "kind": "provider",
-        "providerId": "fleet"
-      },
-      "presentationTarget": {
-        "kind": "event",
-        "eventName": "openbitfun:open-remote-connect",
-        "detail": {
-          "group": "account"
-        }
-      }
-    },
-    {
-      "id": "feature.fleet:operation:search-files",
-      "capabilityId": "feature.fleet",
-      "itemIds": [
-        "direct-file-management"
-      ],
-      "kind": "operation",
-      "risk": "read",
-      "executionHost": "productHost",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": true
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1",
-            "product_control_native_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": true
-        }
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "caseSensitive": {
-            "type": "boolean"
-          },
-          "maxResults": {
-            "maximum": 100,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "pattern": {
-            "maxLength": 1024,
-            "minLength": 1,
-            "type": "string"
-          },
-          "searchContent": {
-            "description": "Search inside file contents when true, or filenames when false (default)",
-            "type": "boolean"
-          },
-          "target": {
-            "description": "Target device selector; defaults to 'self' (this device)",
-            "maxLength": 512,
-            "minLength": 1,
-            "type": "string"
-          },
-          "useRegex": {
-            "type": "boolean"
-          },
-          "workspaceId": {
-            "maxLength": 256,
-            "minLength": 1,
-            "type": "string"
-          },
-          "workspacePath": {
-            "maxLength": 2048,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "pattern"
-        ],
-        "type": "object"
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "valueSource": {
-        "kind": "provider",
-        "providerId": "fleet"
-      },
-      "presentationTarget": {
-        "kind": "event",
-        "eventName": "openbitfun:open-remote-connect",
-        "detail": {
-          "group": "account"
-        }
-      }
-    },
-    {
-      "id": "feature.fleet:operation:device-detail",
-      "capabilityId": "feature.fleet",
-      "itemIds": [
-        "topology-and-models"
-      ],
-      "kind": "operation",
-      "risk": "read",
-      "executionHost": "productHost",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": true
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1",
-            "product_control_native_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": true
-        }
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "target": {
-            "description": "Target device selector; defaults to 'self' (this device)",
-            "maxLength": 512,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [],
-        "type": "object"
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "valueSource": {
-        "kind": "provider",
-        "providerId": "fleet"
-      },
-      "presentationTarget": {
-        "kind": "event",
-        "eventName": "openbitfun:open-remote-connect",
-        "detail": {
-          "group": "account"
-        }
-      }
-    },
-    {
-      "id": "feature.fleet:operation:list-models",
-      "capabilityId": "feature.fleet",
-      "itemIds": [
-        "topology-and-models"
-      ],
-      "kind": "operation",
-      "risk": "read",
-      "executionHost": "productHost",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": true
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1",
-            "product_control_native_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": true
-        }
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "target": {
-            "description": "Device perspective for model grouping; defaults to 'self'",
-            "maxLength": 512,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [],
-        "type": "object"
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "valueSource": {
-        "kind": "provider",
-        "providerId": "fleet"
-      },
-      "presentationTarget": {
-        "kind": "event",
-        "eventName": "openbitfun:open-remote-connect",
-        "detail": {
-          "group": "account"
-        }
-      }
-    },
-    {
-      "id": "feature.fleet:operation:list-workspaces",
-      "capabilityId": "feature.fleet",
-      "itemIds": [
-        "topology-and-models"
-      ],
-      "kind": "operation",
-      "risk": "read",
-      "executionHost": "productHost",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": true
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1",
-            "product_control_native_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": true
-        }
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "target": {
-            "description": "'self' (default), 'all', or a specific device selector",
-            "maxLength": 512,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [],
-        "type": "object"
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "valueSource": {
-        "kind": "provider",
-        "providerId": "fleet"
-      },
-      "presentationTarget": {
-        "kind": "event",
-        "eventName": "openbitfun:open-remote-connect",
-        "detail": {
-          "group": "account"
-        }
-      }
-    },
-    {
-      "id": "feature.fleet:operation:list-sessions",
-      "capabilityId": "feature.fleet",
-      "itemIds": [
-        "cross-device-sessions"
-      ],
-      "kind": "operation",
-      "risk": "read",
-      "executionHost": "productHost",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": true
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1",
-            "product_control_native_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": true
-        }
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "limit": {
-            "maximum": 100,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "target": {
-            "description": "Target device selector; defaults to 'self' (this device)",
-            "maxLength": 512,
-            "minLength": 1,
-            "type": "string"
-          },
-          "workspaceId": {
-            "maxLength": 256,
-            "minLength": 1,
-            "type": "string"
-          },
-          "workspacePath": {
-            "maxLength": 2048,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [],
-        "type": "object"
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "valueSource": {
-        "kind": "provider",
-        "providerId": "fleet"
-      },
-      "presentationTarget": {
-        "kind": "event",
-        "eventName": "openbitfun:open-remote-connect",
-        "detail": {
-          "group": "account"
-        }
-      }
-    },
-    {
-      "id": "feature.fleet:operation:create-session",
-      "capabilityId": "feature.fleet",
-      "itemIds": [
-        "cross-device-sessions"
-      ],
-      "kind": "operation",
-      "risk": "execute",
-      "executionHost": "productHost",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": true
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1",
-            "product_control_native_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": false,
-          "reason": "A detached dispatch job may inspect the fleet but cannot execute mutating fleet operations"
-        }
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
           "agentType": {
             "maxLength": 128,
             "minLength": 1,
             "type": "string"
           },
           "message": {
-            "description": "Optional initial user message to start immediately after creating the session",
-            "maxLength": 65536,
-            "minLength": 1,
-            "type": "string"
-          },
-          "modelName": {
-            "description": "Optional model selector or fleet:<deviceId>/<modelId>. When omitted on a remote peer, automatically inherits this controller session's working model over Fleet model relay; pass 'target-default' to use the peer's own local default.",
-            "maxLength": 256,
-            "minLength": 1,
-            "type": "string"
-          },
-          "sessionName": {
-            "maxLength": 200,
-            "minLength": 1,
-            "type": "string"
-          },
-          "target": {
-            "description": "Target device selector; defaults to 'self' (this device)",
-            "maxLength": 512,
-            "minLength": 1,
-            "type": "string"
-          },
-          "waitSeconds": {
-            "description": "Optional wait duration (seconds) for the initial turn to finish or pause on a prompt",
-            "maximum": 180,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "workspaceId": {
-            "maxLength": 256,
-            "minLength": 1,
-            "type": "string"
-          },
-          "workspacePath": {
-            "maxLength": 2048,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "sessionName"
-        ],
-        "type": "object"
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "valueSource": {
-        "kind": "provider",
-        "providerId": "fleet"
-      },
-      "presentationTarget": {
-        "kind": "event",
-        "eventName": "openbitfun:open-remote-connect",
-        "detail": {
-          "group": "account"
-        }
-      }
-    },
-    {
-      "id": "feature.fleet:operation:send-message",
-      "capabilityId": "feature.fleet",
-      "itemIds": [
-        "cross-device-sessions"
-      ],
-      "kind": "operation",
-      "risk": "execute",
-      "executionHost": "productHost",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": true
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1",
-            "product_control_native_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": false,
-          "reason": "A detached dispatch job may inspect the fleet but cannot execute mutating fleet operations"
-        }
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "agentType": {
-            "maxLength": 128,
-            "minLength": 1,
-            "type": "string"
-          },
-          "message": {
+            "description": "Required for send; optional initial prompt for create",
             "maxLength": 65536,
             "minLength": 1,
             "type": "string"
           },
           "modelId": {
-            "description": "Optional model override, fleet:<deviceId>/<modelId>, or 'controller' to route the turn through this controller session's working model via Fleet model relay",
+            "description": "For send: optional model override, fleet:<deviceId>/<modelId>, or 'controller' for Fleet model relay",
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "modelName": {
+            "description": "For create: optional model or fleet:<deviceId>/<modelId>; omitted auto-inherits controller model via Fleet relay ('target-default' uses peer default)",
             "maxLength": 256,
             "minLength": 1,
             "type": "string"
           },
           "sessionId": {
+            "description": "Required for send and cancel",
             "maxLength": 256,
             "minLength": 1,
             "type": "string"
           },
+          "sessionName": {
+            "description": "Required for create",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
           "target": {
-            "description": "Target device selector; defaults to 'self' (this device)",
+            "description": "Required remote online peer selector. For THIS device, use SessionControl.",
             "maxLength": 512,
             "minLength": 1,
             "type": "string"
           },
           "waitSeconds": {
-            "description": "Optional wait duration (seconds) for this turn to finish or pause on a prompt",
+            "description": "Optional wait duration (seconds) for the turn to settle or pause on a prompt",
             "maximum": 180,
             "minimum": 1,
             "type": "integer"
@@ -14742,8 +14541,8 @@
           }
         },
         "required": [
-          "sessionId",
-          "message"
+          "target",
+          "action"
         ],
         "type": "object"
       },
@@ -14891,155 +14690,7 @@
       }
     },
     {
-      "id": "feature.fleet:operation:read-session",
-      "capabilityId": "feature.fleet",
-      "itemIds": [
-        "cross-device-sessions"
-      ],
-      "kind": "operation",
-      "risk": "read",
-      "executionHost": "productHost",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": true
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1",
-            "product_control_native_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": true
-        }
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "sessionId": {
-            "maxLength": 256,
-            "minLength": 1,
-            "type": "string"
-          },
-          "tailTurnCount": {
-            "maximum": 16,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "target": {
-            "description": "Target device selector; defaults to 'self' (this device)",
-            "maxLength": 512,
-            "minLength": 1,
-            "type": "string"
-          },
-          "workspaceId": {
-            "maxLength": 256,
-            "minLength": 1,
-            "type": "string"
-          },
-          "workspacePath": {
-            "maxLength": 2048,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "sessionId"
-        ],
-        "type": "object"
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "valueSource": {
-        "kind": "provider",
-        "providerId": "fleet"
-      },
-      "presentationTarget": {
-        "kind": "event",
-        "eventName": "openbitfun:open-remote-connect",
-        "detail": {
-          "group": "account"
-        }
-      }
-    },
-    {
-      "id": "feature.fleet:operation:cancel-session",
-      "capabilityId": "feature.fleet",
-      "itemIds": [
-        "cross-device-sessions"
-      ],
-      "kind": "operation",
-      "risk": "destructive",
-      "executionHost": "productHost",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": true
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1",
-            "product_control_native_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": false,
-          "reason": "A detached dispatch job may inspect the fleet but cannot execute mutating fleet operations"
-        }
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "sessionId": {
-            "maxLength": 256,
-            "minLength": 1,
-            "type": "string"
-          },
-          "target": {
-            "description": "Target device selector; defaults to 'self' (this device)",
-            "maxLength": 512,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "sessionId"
-        ],
-        "type": "object"
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "valueSource": {
-        "kind": "provider",
-        "providerId": "fleet"
-      },
-      "presentationTarget": {
-        "kind": "event",
-        "eventName": "openbitfun:open-remote-connect",
-        "detail": {
-          "group": "account"
-        }
-      }
-    },
-    {
-      "id": "feature.fleet:operation:list-prompts",
+      "id": "feature.fleet:operation:inbox",
       "capabilityId": "feature.fleet",
       "itemIds": [
         "fleet-prompts"
@@ -15071,6 +14722,10 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "promptsOnly": {
+            "description": "Return only pending permission prompts and user questions (omit Done/Failed attention items)",
+            "type": "boolean"
+          },
           "target": {
             "description": "'all' (default), 'self', or a specific device selector",
             "maxLength": 512,
@@ -15098,7 +14753,7 @@
       }
     },
     {
-      "id": "feature.fleet:operation:answer-prompt",
+      "id": "feature.fleet:operation:inbox-action",
       "capabilityId": "feature.fleet",
       "itemIds": [
         "fleet-prompts"
@@ -15131,6 +14786,14 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "action": {
+            "description": "Answer a pending permission/question prompt across sessions or dispatch jobs, or mark Done/Failed notifications read",
+            "enum": [
+              "answer_prompt",
+              "mark_read"
+            ],
+            "type": "string"
+          },
           "answers": {
             "description": "Answers payload when answering a user question",
             "type": "object"
@@ -15145,6 +14808,7 @@
             "type": "string"
           },
           "reply": {
+            "description": "Permission decision for action=answer_prompt",
             "enum": [
               "once",
               "always",
@@ -15153,9 +14817,15 @@
             "type": "string"
           },
           "requestId": {
+            "description": "Required for action=answer_prompt",
             "maxLength": 512,
             "minLength": 1,
             "type": "string"
+          },
+          "revision": {
+            "description": "Required for action=mark_read",
+            "minimum": 0,
+            "type": "integer"
           },
           "route": {
             "enum": [
@@ -15171,457 +14841,14 @@
             "type": "string"
           },
           "target": {
-            "description": "Target device selector; defaults to 'self' (this device)",
+            "description": "Optional target device for answer_prompt (auto-resolved from active prompt when omitted)",
             "maxLength": 512,
             "minLength": 1,
             "type": "string"
           }
         },
         "required": [
-          "requestId"
-        ],
-        "type": "object"
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "valueSource": {
-        "kind": "provider",
-        "providerId": "fleet"
-      },
-      "presentationTarget": {
-        "kind": "event",
-        "eventName": "openbitfun:open-remote-connect",
-        "detail": {
-          "group": "account"
-        }
-      }
-    },
-    {
-      "id": "feature.fleet:operation:pull-file",
-      "capabilityId": "feature.fleet",
-      "itemIds": [
-        "direct-file-management"
-      ],
-      "kind": "operation",
-      "risk": "write",
-      "executionHost": "productHost",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": true
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1",
-            "product_control_native_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": false,
-          "reason": "A detached dispatch job may inspect the fleet but cannot execute mutating fleet operations"
-        }
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "localPath": {
-            "description": "Absolute destination file path on this host",
-            "maxLength": 2048,
-            "minLength": 1,
-            "type": "string"
-          },
-          "maxBytes": {
-            "maximum": 134217728,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "overwrite": {
-            "type": "boolean"
-          },
-          "remotePath": {
-            "description": "File path on the source device (workspace-relative or absolute)",
-            "maxLength": 2048,
-            "minLength": 1,
-            "type": "string"
-          },
-          "target": {
-            "description": "Source device selector; defaults to 'self' (this device)",
-            "maxLength": 512,
-            "minLength": 1,
-            "type": "string"
-          },
-          "workspaceId": {
-            "maxLength": 256,
-            "minLength": 1,
-            "type": "string"
-          },
-          "workspacePath": {
-            "maxLength": 2048,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "remotePath",
-          "localPath"
-        ],
-        "type": "object"
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "valueSource": {
-        "kind": "provider",
-        "providerId": "fleet"
-      },
-      "presentationTarget": {
-        "kind": "event",
-        "eventName": "openbitfun:open-remote-connect",
-        "detail": {
-          "group": "account"
-        }
-      }
-    },
-    {
-      "id": "feature.fleet:operation:push-file",
-      "capabilityId": "feature.fleet",
-      "itemIds": [
-        "direct-file-management"
-      ],
-      "kind": "operation",
-      "risk": "write",
-      "executionHost": "productHost",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": true
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1",
-            "product_control_native_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": false,
-          "reason": "A detached dispatch job may inspect the fleet but cannot execute mutating fleet operations"
-        }
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "expectedHash": {
-            "description": "Optional target SHA-256 guard",
-            "maxLength": 128,
-            "minLength": 1,
-            "type": "string"
-          },
-          "localPath": {
-            "description": "Absolute source file path on this host",
-            "maxLength": 2048,
-            "minLength": 1,
-            "type": "string"
-          },
-          "maxBytes": {
-            "maximum": 134217728,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "remotePath": {
-            "description": "Destination file path on the target device (workspace-relative or absolute)",
-            "maxLength": 2048,
-            "minLength": 1,
-            "type": "string"
-          },
-          "target": {
-            "description": "Destination device selector; defaults to 'self' (this device)",
-            "maxLength": 512,
-            "minLength": 1,
-            "type": "string"
-          },
-          "workspaceId": {
-            "maxLength": 256,
-            "minLength": 1,
-            "type": "string"
-          },
-          "workspacePath": {
-            "maxLength": 2048,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "localPath",
-          "remotePath"
-        ],
-        "type": "object"
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "valueSource": {
-        "kind": "provider",
-        "providerId": "fleet"
-      },
-      "presentationTarget": {
-        "kind": "event",
-        "eventName": "openbitfun:open-remote-connect",
-        "detail": {
-          "group": "account"
-        }
-      }
-    },
-    {
-      "id": "feature.fleet:operation:attention",
-      "capabilityId": "feature.fleet",
-      "itemIds": [
-        "fleet-prompts"
-      ],
-      "kind": "operation",
-      "risk": "read",
-      "executionHost": "productHost",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": true
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1",
-            "product_control_native_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": true
-        }
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "type": "object"
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "valueSource": {
-        "kind": "provider",
-        "providerId": "fleet"
-      },
-      "presentationTarget": {
-        "kind": "event",
-        "eventName": "openbitfun:open-remote-connect",
-        "detail": {
-          "group": "account"
-        }
-      }
-    },
-    {
-      "id": "feature.fleet:operation:mark-attention-read",
-      "capabilityId": "feature.fleet",
-      "itemIds": [
-        "fleet-prompts"
-      ],
-      "kind": "operation",
-      "risk": "write",
-      "executionHost": "productHost",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": true
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1",
-            "product_control_native_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": false,
-          "reason": "A detached dispatch job may inspect the fleet but cannot execute mutating fleet operations"
-        }
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "revision": {
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "revision"
-        ],
-        "type": "object"
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "valueSource": {
-        "kind": "provider",
-        "providerId": "fleet"
-      },
-      "presentationTarget": {
-        "kind": "event",
-        "eventName": "openbitfun:open-remote-connect",
-        "detail": {
-          "group": "account"
-        }
-      }
-    },
-    {
-      "id": "feature.fleet:operation:recent-sessions",
-      "capabilityId": "feature.fleet",
-      "itemIds": [
-        "topology-and-models"
-      ],
-      "kind": "operation",
-      "risk": "read",
-      "executionHost": "productHost",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": true
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1",
-            "product_control_native_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": true
-        }
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "cursor": {
-            "maxLength": 512,
-            "minLength": 1,
-            "type": "string"
-          },
-          "limit": {
-            "maximum": 100,
-            "minimum": 1,
-            "type": "integer"
-          }
-        },
-        "required": [],
-        "type": "object"
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "valueSource": {
-        "kind": "provider",
-        "providerId": "fleet"
-      },
-      "presentationTarget": {
-        "kind": "event",
-        "eventName": "openbitfun:open-remote-connect",
-        "detail": {
-          "group": "account"
-        }
-      }
-    },
-    {
-      "id": "feature.fleet:operation:search-sessions",
-      "capabilityId": "feature.fleet",
-      "itemIds": [
-        "cross-device-sessions"
-      ],
-      "kind": "operation",
-      "risk": "read",
-      "executionHost": "productHost",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": true
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1",
-            "product_control_native_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": true
-        }
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "limit": {
-            "maximum": 100,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "query": {
-            "maxLength": 1024,
-            "minLength": 1,
-            "type": "string"
-          },
-          "target": {
-            "description": "'self' (default), 'all', or a specific device selector",
-            "maxLength": 512,
-            "minLength": 1,
-            "type": "string"
-          },
-          "workspaceId": {
-            "maxLength": 256,
-            "minLength": 1,
-            "type": "string"
-          },
-          "workspacePath": {
-            "maxLength": 2048,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "query"
+          "action"
         ],
         "type": "object"
       },
@@ -15711,7 +14938,7 @@
             "type": "string"
           },
           "target": {
-            "description": "Target device selector (e.g. an always-on host); defaults to 'self'",
+            "description": "Explicit target device selector ('self' or an always-on online peer)",
             "maxLength": 512,
             "minLength": 1,
             "type": "string"
@@ -15728,97 +14955,8 @@
           }
         },
         "required": [
+          "target",
           "action"
-        ],
-        "type": "object"
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "valueSource": {
-        "kind": "provider",
-        "providerId": "fleet"
-      },
-      "presentationTarget": {
-        "kind": "event",
-        "eventName": "openbitfun:open-remote-connect",
-        "detail": {
-          "group": "account"
-        }
-      }
-    },
-    {
-      "id": "feature.fleet:operation:invoke-control",
-      "capabilityId": "feature.fleet",
-      "itemIds": [
-        "cross-device-sessions"
-      ],
-      "kind": "operation",
-      "risk": "execute",
-      "executionHost": "productHost",
-      "availability": {
-        "desktop": {
-          "available": true
-        },
-        "cli": {
-          "available": true
-        },
-        "peer": {
-          "available": true,
-          "requiredCapabilities": [
-            "product_control_v1",
-            "product_control_native_v1"
-          ]
-        },
-        "remoteControl": {
-          "available": true
-        },
-        "detachedDispatch": {
-          "available": false,
-          "reason": "A detached dispatch job may inspect the fleet but cannot execute mutating fleet operations"
-        }
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "action": {
-            "enum": [
-              "get",
-              "configure",
-              "execute"
-            ],
-            "type": "string"
-          },
-          "arguments": {
-            "type": "object"
-          },
-          "capabilityId": {
-            "maxLength": 128,
-            "minLength": 1,
-            "type": "string"
-          },
-          "operationId": {
-            "maxLength": 128,
-            "minLength": 1,
-            "type": "string"
-          },
-          "optionId": {
-            "maxLength": 128,
-            "minLength": 1,
-            "type": "string"
-          },
-          "target": {
-            "description": "Target device selector; defaults to 'self'",
-            "maxLength": 512,
-            "minLength": 1,
-            "type": "string"
-          },
-          "value": {}
-        },
-        "required": [
-          "action",
-          "capabilityId"
         ],
         "type": "object"
       },
@@ -35549,8 +34687,8 @@
       "categoryId": "connect",
       "titleZh": "多设备 Fleet 协同",
       "titleEn": "Multi-Device Fleet Collaboration",
-      "summaryZh": "在同一个输入框里统一掌控本机（self）和同账号下通过 OpenBitFun Link 互联的每一台设备（macOS / Windows / Linux）：优先直接跨设备查看 Git 状态、读写与管理文件、操控持久终端和执行命令（无需拉起远端智能体）；仅在真正需要独立多步 AI 协同才使用跨设备会话（自动共享主控会话模型，无需远端单独配模型）。",
-      "summaryEn": "Control this machine (self) and every same-account device connected over OpenBitFun Link (macOS, Windows, Linux) from one conversation: directly inspect Git, read/write/manage/transfer files, run commands, and drive persistent terminals without spawning remote LLM sessions; use cross-device sessions (automatically sharing the controller's working model via Fleet model relay) only when autonomous multi-step AI work is genuinely needed.",
+      "summaryZh": "在同一个输入框里统一观测和操控同账号下通过 OpenBitFun Link 互联的每一台设备（macOS / Windows / Linux）：本机直接用内置工具，远端产品设置或桌面权限/诊断直接给 OpenBitFunControl 传顶层 target，远端命令/文件/Git/PTY 终端直接用 feature.fleet 精简原语，仅在真正需要独立多步远端 AI 时才拉起 remote-session（自动经 Fleet 模型中继共享主控模型）。",
+      "summaryEn": "Inspect and operate every same-account device connected over OpenBitFun Link (macOS, Windows, Linux) from one chat: use built-in tools for THIS device, pass top-level target on OpenBitFunControl for any remote peer capability/setting (such as feature.computer-use), use feature.fleet direct primitives for remote commands/files/Git/PTY terminals, and reserve remote-session for genuine autonomous multi-step AI work (auto-sharing the controller's working model over Fleet relay).",
       "keywordsZh": [
         "Fleet",
         "多设备协同",
@@ -35565,7 +34703,8 @@
         "设备列表",
         "跨设备拉取文件",
         "跨设备推送文件",
-        "跨设备模型共享"
+        "跨设备模型共享",
+        "跨设备截图"
       ],
       "keywordsEn": [
         "fleet",
@@ -35581,51 +34720,46 @@
         "pull remote file",
         "push file",
         "fleet models",
-        "fleet prompts"
+        "fleet prompts",
+        "remote screenshot"
       ],
       "highlightsZh": [
-        "直接掌控每台在线设备的 Git、文件系统与持久终端（git-inspect / list-files / search-files / read-file / write-file / manage-file / pull-file / push-file / run-command / terminal），90% 跨设备任务无需拉起远端 Agent 会话",
-        "一行 git-inspect(target=\"all\") 即可并行盘点全账号所有在线设备的分支、超前/落后与未提交状态，离线设备明确标明跳过",
-        "跨设备会话作为真正需要独立多步 AI 协同的后备手段：create-session 支持自动继承主控会话可用模型（通过 Fleet 模型中继，远端无 API Key 也能跑）、一步发消息并等待（wait-session 替代 sleep）",
-        "统一查看并回应全账号设备的待审批权限/提问、收件箱通知、会话全文检索、定时任务与任意产品控制转发"
+        "15 个正交精简原语覆盖全场景：navigator 一步返回每台设备的 platform（macos/windows/linux）、可读 capabilities（是否具备 desktop 桌面能力）、在线状态、路由和工作区",
+        "本机与远端边界清晰：本机始终用内置 ExecCommand/Read/Write，远端节点命令/文件/PTY 强制只走远端 peer（防 self 自绕），远端设置/桌面权限诊断直接传顶层 OpenBitFunControl(target=...)",
+        "直接能力优先、远端会话兜底：run-command、inspect-files、mutate-file、transfer-file、git-inspect、terminal 无需拉起远端 Agent；拉回远端截图/产物到本地后可在回复里用 Markdown 图片/文件链接交付给用户",
+        "统一收件箱与后备会话：inbox / inbox-action 处理全账号审批与通知，remote-session + wait-session 自动继承主控模型（Fleet 模型中继）且不依赖 sleep 轮询"
       ],
       "highlightsEn": [
-        "Directly control Git, files, and persistent terminals on every online device (git-inspect, list-files, search-files, read-file, write-file, manage-file, pull-file, push-file, run-command, terminal) without spawning remote LLM sessions",
-        "One git-inspect(target=\"all\") inspects branches, ahead/behind, dirty counts, and recent commits across every online device while reporting offline peers clearly",
-        "Reserve cross-device sessions for genuine autonomous multi-step AI work: create-session automatically shares this controller's working model over Fleet model relay, supports initial message + waitSeconds, and pairs with wait-session (no shell sleep)",
-        "Unify fleet-wide prompts, Inbox attention, cross-device session search, Cron jobs, and forwarded OpenBitFunControl actions"
+        "15 orthogonal operations: navigator immediately exposes each device's OS platform (macos/windows/linux), readable capabilities (including whether desktop GUI is present), Link route, and workspaces",
+        "Clear local vs remote boundary: use built-in ExecCommand/Read/Write on THIS device, use feature.fleet direct ops strictly for remote peers (rejecting self), and pass top-level target on OpenBitFunControl for remote settings or feature.computer-use diagnostics",
+        "Direct primitives first: run-command, inspect-files, mutate-file, transfer-file, git-inspect, and terminal work without spawning remote LLM sessions; pull remote artifacts/screenshots locally with transfer-file and reference them via Markdown links",
+        "Unified inbox and last-resort remote sessions: inbox/inbox-action triage prompts and notifications across all devices, while remote-session + wait-session auto-share the controller's working model over Fleet relay"
       ],
       "items": [
         {
           "id": "topology-and-models",
-          "titleZh": "查看全账号设备拓扑、单机详情、工作区清单与全网模型目录",
-          "titleEn": "Inspect account-wide devices, device details, workspaces, and fleet model catalog",
+          "titleZh": "查看全账号设备拓扑、平台能力、单机详情与全网模型目录",
+          "titleEn": "Inspect account-wide devices, OS/capabilities, device detail, and fleet model catalog",
           "control": {
             "kind": "direct",
             "operations": [
               "navigator",
               "device-detail",
-              "list-models",
-              "list-workspaces",
-              "recent-sessions"
+              "list-models"
             ],
             "options": []
           }
         },
         {
           "id": "direct-file-management",
-          "titleZh": "直接跨设备浏览、搜索、读写、管理与收发工作区文件",
-          "titleEn": "Browse, search, read, write, manage, pull, and push workspace files on any device",
+          "titleZh": "直接跨设备查看、修改与双向传输远端文件",
+          "titleEn": "Inspect, mutate, and transfer files directly on remote peers",
           "control": {
             "kind": "direct",
             "operations": [
-              "list-files",
-              "search-files",
-              "read-file",
-              "write-file",
-              "manage-file",
-              "pull-file",
-              "push-file"
+              "inspect-files",
+              "mutate-file",
+              "transfer-file"
             ],
             "options": []
           }
@@ -35633,7 +34767,7 @@
         {
           "id": "direct-terminal-and-git",
           "titleZh": "直接跨设备巡检 Git、执行命令与操控持久 PTY 终端",
-          "titleEn": "Directly inspect Git, run shell commands, and control persistent PTY terminals on any device",
+          "titleEn": "Directly inspect Git, run shell commands, and control persistent PTY terminals on peers",
           "control": {
             "kind": "direct",
             "operations": [
@@ -35646,35 +34780,28 @@
         },
         {
           "id": "cross-device-sessions",
-          "titleZh": "跨设备会话协同与控制（需独立多步 AI 执行时使用）",
-          "titleEn": "Cross-device Agent sessions, Cron, and forwarded control (when autonomous remote AI is needed)",
+          "titleZh": "跨设备会话查看、协同与定时任务（远端会话作为后备）",
+          "titleEn": "Inspect sessions, drive last-resort remote AI sessions, and manage Cron jobs",
           "control": {
             "kind": "direct",
             "operations": [
-              "list-sessions",
-              "create-session",
-              "send-message",
+              "inspect-sessions",
+              "remote-session",
               "wait-session",
-              "read-session",
-              "cancel-session",
-              "search-sessions",
-              "manage-cron",
-              "invoke-control"
+              "manage-cron"
             ],
             "options": []
           }
         },
         {
           "id": "fleet-prompts",
-          "titleZh": "统一查看并回复全账号设备上的待审批权限与提问",
-          "titleEn": "Inspect and answer pending permission prompts and user questions across all devices",
+          "titleZh": "统一查看并处理全账号收件箱、待审批权限与提问",
+          "titleEn": "Inspect and act on the Fleet Inbox, pending permissions, and user questions",
           "control": {
             "kind": "direct",
             "operations": [
-              "list-prompts",
-              "answer-prompt",
-              "attention",
-              "mark-attention-read"
+              "inbox",
+              "inbox-action"
             ],
             "options": []
           }
@@ -35682,27 +34809,29 @@
       ],
       "stepsZh": [
         "在多台设备（macOS / Windows / Linux）登录同一个 OpenBitFun 账号，保持 OpenBitFun Link 在线。",
-        "智能体先通过 feature.fleet:navigator 查看紧凑的本机与在线设备/工作区拓扑。",
-        "优先直接操作远端文件、Git 与终端（git-inspect / list-files / read-file / write-file / manage-file / pull-file / push-file / run-command / terminal），秒级完成检查、改配置、跑命令或看终端日志，无需启动远端 Agent 会话。",
-        "仅当确实需要目标机独立开展多步 AI 编码/排障时，再通过 create-session / send-message / wait-session 协同远端会话（自动共享主控可用模型），或用 feature.detached-dispatch 跑可断网持续执行的隔离 Git 任务。"
+        "智能体先调用 feature.fleet:navigator 查看紧凑的设备拓扑，核对每台设备的 state、platform（操作系统）与 capabilities（如是否具备 desktop 能力）。",
+        "本机任务直接用内置工具（ExecCommand / Read / Write）；远端 OpenBitFun 设置或桌面权限诊断（如检查 macOS 屏幕录制权限、Windows 锁屏状态）直接对 OpenBitFunControl 传顶层 target（例如 target + capability_id=\"feature.computer-use\"）。",
+        "远端文件、Git 与命令任务优先用 feature.fleet 直接原语（git-inspect / run-command / inspect-files / mutate-file / transfer-file / terminal）；如需把远端文件或截图发给用户，用 transfer-file(direction=\"pull\") 拉回本地并在回复中附 Markdown 链接/图片。",
+        "仅当确实需要目标机独立开展多步 AI 编码/排障时，再调用 remote-session + wait-session（自动共享主控可用模型），或用 feature.detached-dispatch 跑可断网持续执行的隔离 Git 任务。"
       ],
       "stepsEn": [
         "Sign in with the same OpenBitFun account on your macOS, Windows, and Linux machines so they join OpenBitFun Link.",
-        "The Agent reads the compact topology via feature.fleet:navigator.",
-        "Prefer direct remote Git, file, and terminal operations (git-inspect, list-files, read-file, write-file, manage-file, pull-file, push-file, run-command, terminal) for fast inspection, edits, commands, and terminal logs without spawning remote Agent sessions.",
-        "Only when autonomous multi-step AI work is genuinely needed on another device, use create-session / send-message / wait-session (auto-sharing the controller's working model over Fleet relay) or feature.detached-dispatch for offline-capable isolated Git worktree jobs."
+        "Call feature.fleet:navigator first to see every device's state, OS platform, readable capabilities (including desktop), Link route, and workspaces.",
+        "Use built-in local tools (ExecCommand/Read/Write) for THIS device; pass top-level target on OpenBitFunControl to inspect or control any capability/setting on a remote peer (e.g. feature.computer-use:computer-use-status or request-os-permission).",
+        "Prefer direct feature.fleet primitives (git-inspect, run-command, inspect-files, mutate-file, transfer-file, terminal) for remote peer work; to deliver remote files or screenshots to the user, pull them locally with transfer-file(direction=\"pull\") and include a Markdown link/image.",
+        "Only when autonomous multi-step AI work is genuinely needed on another device, use remote-session + wait-session (auto-sharing this controller's working model over Fleet relay) or feature.detached-dispatch for offline-capable isolated Git worktree jobs."
       ],
       "agentExamplesZh": [
         "看看所有在线设备上 OpenBitFun 仓库分别在哪个分支、是不是最新提交",
-        "直接看下 Linux 服务器当前开着的终端日志，并把配置改完重启服务",
+        "检查我在线的 Mac 和 Windows 设备桌面权限和锁屏状态，如果就绪就把截图拉过来发我",
         "把本机这个 patch 文件推到 Windows 电脑的工作区，直接跑一次单元测试把结果告诉我",
-        "看看现在全账号有没有卡在权限审批上的会话，有的话列出来让我确认"
+        "看看现在全账号有没有卡在权限审批上的会话或未读通知，有的话列出来让我确认"
       ],
       "agentExamplesEn": [
         "Check which Git branch and commit every online device's OpenBitFun repo is on",
-        "Tail the running terminal logs on my Linux server, update its config file, and restart the service",
+        "Check desktop permission and lock state on my online Mac and Windows devices, and pull screenshots if ready",
         "Push this local patch file to my Windows workspace and run the unit tests directly",
-        "Check if any session across my devices is waiting for permission approval"
+        "Check if any session across my devices is waiting for permission approval or has unread notifications"
       ],
       "destination": {
         "kind": "event",
@@ -35716,14 +34845,14 @@
           "id": "navigator",
           "titleZh": "查看多设备 Fleet 导航视图",
           "titleEn": "Inspect fleet navigator",
-          "descriptionZh": "紧凑返回账号下所有设备（含本机 isCurrentDevice=true）、在线状态、Link 路由、工作区与有上限的近期会话摘要（默认省略 hostCapabilities，需要时传 includeCapabilities: true）。",
-          "descriptionEn": "Return a compact view of all account devices (including this device with isCurrentDevice=true), online state, Link route, workspaces, and bounded recent sessions (omit hostCapabilities by default).",
+          "descriptionZh": "紧凑返回账号下所有设备（含本机 isCurrentDevice=true）、操作系统 platform、可读 capabilities（如 desktop）、在线状态、Link 路由、工作区与有上限的近期会话摘要。",
+          "descriptionEn": "Return a compact view of all account devices (including this device with isCurrentDevice=true), OS platform, readable capabilities (such as desktop), online state, Link route, workspaces, and bounded recent sessions.",
           "risk": "read",
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
               "includeCapabilities": {
-                "description": "Include full per-device hostCapabilities arrays (defaults to false for compact output)",
+                "description": "Include raw per-device hostCapabilities arrays (defaults to false; readable capabilities are always included)",
                 "type": "boolean"
               },
               "maxSessionsPerWorkspace": {
@@ -35749,11 +34878,63 @@
           }
         },
         {
+          "id": "device-detail",
+          "titleZh": "查看设备运行详情",
+          "titleEn": "Inspect device runtime detail",
+          "descriptionZh": "查看单台设备（默认 self 本机）的详细事实、运行中会话、派发任务、待处理提示与完整能力位。",
+          "descriptionEn": "Inspect one device's runtime facts, active sessions, dispatch jobs, waiting prompts, and full host capabilities (defaults to self).",
+          "risk": "read",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "target": {
+                "description": "Target device selector; defaults to 'self' (this device)",
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "handler": {
+            "kind": "provider",
+            "providerId": "fleet",
+            "operationId": "device-detail"
+          }
+        },
+        {
+          "id": "list-models",
+          "titleZh": "查看全账号模型目录",
+          "titleEn": "List account-wide fleet models",
+          "descriptionZh": "按指定设备（默认 self 本机）视角列出本机与同账号其他在线设备共享的聊天模型目录（含跨机引用 fleet:<deviceId>/<modelId>）。",
+          "descriptionEn": "List chat models available on this device and published by other online peers (including cross-device fleet:<deviceId>/<modelId> refs).",
+          "risk": "read",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "target": {
+                "description": "Device perspective for model grouping; defaults to 'self'",
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "handler": {
+            "kind": "provider",
+            "providerId": "fleet",
+            "operationId": "list-models"
+          }
+        },
+        {
           "id": "git-inspect",
           "titleZh": "直查跨设备 Git 状态",
           "titleEn": "Inspect Git status across devices",
-          "descriptionZh": "直接查询本机（self）、指定在线设备或全部在线设备（all）工作区的当前分支、ahead/behind、改动计数、最近提交与可选分支/diff，无需拉起远端智能体会话。",
-          "descriptionEn": "Directly inspect current branch, ahead/behind, dirty file counts, recent commits, and optional branches/diff on self, one peer, or all online devices without spawning LLM sessions.",
+          "descriptionZh": "直接查询本机（self）、指定在线设备或全部在线设备（all）工作区的分支、ahead/behind、改动计数、最近提交与可选分支/diff，无需拉起远端智能体会话。",
+          "descriptionEn": "Directly inspect branch, ahead/behind, dirty counts, recent commits, and optional branches/diff on self, one peer, or all online devices without spawning LLM sessions.",
           "risk": "read",
           "inputSchema": {
             "additionalProperties": false,
@@ -35804,28 +34985,28 @@
         },
         {
           "id": "run-command",
-          "titleZh": "跨设备直接执行命令",
-          "titleEn": "Run a shell command on any device",
-          "descriptionZh": "在本机（self）或任意在线设备上直接执行一条非交互 shell 命令并返回退出码与输出（如 git fetch、测试、诊断），无需拉起远端智能体会话。",
-          "descriptionEn": "Execute a one-shot shell command directly on self or any online peer and return exit code and output without spawning a remote Agent session.",
+          "titleZh": "在远端设备执行单次命令",
+          "titleEn": "Run a one-shot command on a remote peer",
+          "descriptionZh": "在指定在线远端设备执行一条非交互 shell 命令并返回退出码与输出（超时自动清理子进程，旧版 peer 自动兼容回退）。仅限远端 peer；本机请直接用内置 ExecCommand。",
+          "descriptionEn": "Execute a one-shot non-PTY shell command on a remote online peer and return exit code and output (auto-kills on timeout; falls back cleanly on older peers). Remote peers only—use built-in ExecCommand on THIS device.",
           "risk": "execute",
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
               "command": {
-                "description": "Shell command to run directly on the target device (no remote LLM session spawned)",
+                "description": "One-shot non-PTY shell command to execute on the remote peer (primary way to run remote commands)",
                 "maxLength": 16384,
                 "minLength": 1,
                 "type": "string"
               },
               "cwd": {
-                "description": "Optional working directory (relative to workspace root or absolute)",
+                "description": "Optional working directory (workspace-relative or absolute path on the peer)",
                 "maxLength": 2048,
                 "minLength": 1,
                 "type": "string"
               },
               "target": {
-                "description": "Target device selector; defaults to 'self' (this device)",
+                "description": "Required remote online peer selector (deviceId, device:<id>, or exact name). For THIS device, use built-in ExecCommand.",
                 "maxLength": 512,
                 "minLength": 1,
                 "type": "string"
@@ -35848,6 +35029,7 @@
               }
             },
             "required": [
+              "target",
               "command"
             ],
             "type": "object"
@@ -35860,16 +35042,16 @@
         },
         {
           "id": "terminal",
-          "titleZh": "跨设备操控持久 PTY 终端",
-          "titleEn": "Control persistent PTY terminals on any device",
-          "descriptionZh": "像 OpenBitFun UI 终端面板一样直接操作目标设备的持久终端：list（查看已有终端）、create（新建）、execute（在持久会话中执行）、write（写 stdin）、read（按偏移增量读取最新输出）、signal（发 SIGINT/SIGTSTP）、close（关闭）。",
-          "descriptionEn": "Control persistent PTY terminals directly on self or any online peer (just like the UI terminal panel): list, create, execute, write stdin, read/tail history, signal, and close.",
+          "titleZh": "操控远端持久 PTY 终端",
+          "titleEn": "Control persistent PTY terminals on a remote peer",
+          "descriptionZh": "管理远端在线设备的交互式或持久 PTY 终端：list / create / execute / write / read / signal / close。简单单次命令请优先用 run-command；本机请直接用内置工具。",
+          "descriptionEn": "Manage persistent/interactive PTY terminals on a remote online peer (list, create, execute, write, read, signal, close). Prefer run-command for one-shot commands and built-in tools for THIS device.",
           "risk": "execute",
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
               "action": {
-                "description": "Direct PTY terminal control on the target device (same capability as the UI terminal panel)",
+                "description": "Persistent/interactive PTY terminal control on a remote peer (use run-command for simple one-shot commands)",
                 "enum": [
                   "list",
                   "create",
@@ -35909,7 +35091,7 @@
                 "type": "boolean"
               },
               "maxChars": {
-                "description": "Max characters returned (tails most recent output on read; defaults to 16000)",
+                "description": "Max characters returned (defaults to 16000)",
                 "maximum": 131072,
                 "minimum": 1,
                 "type": "integer"
@@ -35927,7 +35109,7 @@
                 "type": "string"
               },
               "target": {
-                "description": "Target device selector; defaults to 'self' (this device)",
+                "description": "Required remote online peer selector. For THIS device, use built-in ExecCommand/WriteStdin/ExecControl.",
                 "maxLength": 512,
                 "minLength": 1,
                 "type": "string"
@@ -35956,6 +35138,7 @@
               }
             },
             "required": [
+              "target",
               "action"
             ],
             "type": "object"
@@ -35967,16 +35150,34 @@
           }
         },
         {
-          "id": "read-file",
-          "titleZh": "直接读取设备工作区文本文件",
-          "titleEn": "Read a text file inline from any device",
-          "descriptionZh": "直接按行区间读取本机或任意在线设备工作区内的文本文件内容（支持工作区相对路径与绝对路径），无需落盘或拉起远端智能体。",
-          "descriptionEn": "Read a text file inline (with optional startLine/endLine) from a workspace on self or any online peer, resolving relative paths against the target workspace root.",
+          "id": "inspect-files",
+          "titleZh": "只读检查远端设备文件",
+          "titleEn": "Read-only file inspection on a remote peer",
+          "descriptionZh": "只读检查远端在线设备文件与目录：read（按行读取文本）、list（分页列目录）、search（搜文件名或内容）、stat（检查存在性与元信息）。仅限远端 peer；本机请用内置 Read/Glob/Grep。",
+          "descriptionEn": "Read-only filesystem inspection on a remote online peer: read (text with optional line range), list (paginated directory), search (filenames or contents), and stat (existence & metadata). Remote peers only—use built-in Read/Glob/Grep locally.",
           "risk": "read",
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
+              "action": {
+                "description": "Read-only remote filesystem operation: read text file, list directory, search filenames/content, or stat/exists",
+                "enum": [
+                  "read",
+                  "list",
+                  "search",
+                  "stat"
+                ],
+                "type": "string"
+              },
+              "caseSensitive": {
+                "type": "boolean"
+              },
               "endLine": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "limit": {
+                "maximum": 200,
                 "minimum": 1,
                 "type": "integer"
               },
@@ -35985,182 +35186,8 @@
                 "minimum": 1,
                 "type": "integer"
               },
-              "path": {
-                "description": "File path on the target device (workspace-relative or absolute)",
-                "maxLength": 2048,
-                "minLength": 1,
-                "type": "string"
-              },
-              "startLine": {
-                "minimum": 1,
-                "type": "integer"
-              },
-              "target": {
-                "description": "Target device selector; defaults to 'self' (this device)",
-                "maxLength": 512,
-                "minLength": 1,
-                "type": "string"
-              },
-              "workspaceId": {
-                "maxLength": 256,
-                "minLength": 1,
-                "type": "string"
-              },
-              "workspacePath": {
-                "maxLength": 2048,
-                "minLength": 1,
-                "type": "string"
-              }
-            },
-            "required": [
-              "path"
-            ],
-            "type": "object"
-          },
-          "handler": {
-            "kind": "provider",
-            "providerId": "fleet",
-            "operationId": "read-file"
-          }
-        },
-        {
-          "id": "write-file",
-          "titleZh": "直接写入设备工作区文本文件",
-          "titleEn": "Write a UTF-8 text file directly on any device",
-          "descriptionZh": "直接写入或更新本机或任意在线设备工作区内的 UTF-8 文本文件（支持工作区相对路径与可选 expectedHash 并发校验），无需拉起远端智能体会话。",
-          "descriptionEn": "Directly write or update a UTF-8 text file on self or any online peer (supporting workspace-relative paths and optional expectedHash concurrency checks) without spawning a remote session.",
-          "risk": "write",
-          "inputSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "content": {
-                "description": "Full UTF-8 text content to write (for large or binary files use push-file)",
-                "maxLength": 4194304,
-                "type": "string"
-              },
-              "expectedHash": {
-                "description": "Optional optimistic concurrency SHA-256 hash",
-                "maxLength": 128,
-                "minLength": 1,
-                "type": "string"
-              },
-              "path": {
-                "description": "Destination file path on the target device (workspace-relative or absolute)",
-                "maxLength": 2048,
-                "minLength": 1,
-                "type": "string"
-              },
-              "target": {
-                "description": "Target device selector; defaults to 'self' (this device)",
-                "maxLength": 512,
-                "minLength": 1,
-                "type": "string"
-              },
-              "workspaceId": {
-                "maxLength": 256,
-                "minLength": 1,
-                "type": "string"
-              },
-              "workspacePath": {
-                "maxLength": 2048,
-                "minLength": 1,
-                "type": "string"
-              }
-            },
-            "required": [
-              "path",
-              "content"
-            ],
-            "type": "object"
-          },
-          "handler": {
-            "kind": "provider",
-            "providerId": "fleet",
-            "operationId": "write-file"
-          }
-        },
-        {
-          "id": "manage-file",
-          "titleZh": "跨设备管理文件与目录",
-          "titleEn": "Manage files and directories on any device",
-          "descriptionZh": "在目标设备工作区直接执行 stat（元信息）、exists（存在性）、mkdir（建目录）、rename（重命名/移动）、delete（删除文件或目录）。",
-          "descriptionEn": "Run direct filesystem operations (stat, exists, mkdir, rename, delete) in a workspace on self or any online peer.",
-          "risk": "write",
-          "inputSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "action": {
-                "description": "Direct filesystem operation on the target device",
-                "enum": [
-                  "stat",
-                  "exists",
-                  "mkdir",
-                  "rename",
-                  "delete"
-                ],
-                "type": "string"
-              },
-              "isDirectory": {
-                "description": "Set true when deleting a directory with action=delete",
-                "type": "boolean"
-              },
-              "newPath": {
-                "description": "Destination path required for action=rename (workspace-relative or absolute)",
-                "maxLength": 2048,
-                "minLength": 1,
-                "type": "string"
-              },
-              "path": {
-                "description": "Target path (workspace-relative or absolute)",
-                "maxLength": 2048,
-                "minLength": 1,
-                "type": "string"
-              },
-              "recursive": {
-                "description": "Delete directory contents recursively when action=delete and isDirectory=true",
-                "type": "boolean"
-              },
-              "target": {
-                "description": "Target device selector; defaults to 'self' (this device)",
-                "maxLength": 512,
-                "minLength": 1,
-                "type": "string"
-              },
-              "workspaceId": {
-                "maxLength": 256,
-                "minLength": 1,
-                "type": "string"
-              },
-              "workspacePath": {
-                "maxLength": 2048,
-                "minLength": 1,
-                "type": "string"
-              }
-            },
-            "required": [
-              "action",
-              "path"
-            ],
-            "type": "object"
-          },
-          "handler": {
-            "kind": "provider",
-            "providerId": "fleet",
-            "operationId": "manage-file"
-          }
-        },
-        {
-          "id": "list-files",
-          "titleZh": "浏览设备工作区目录",
-          "titleEn": "List directory entries on any device",
-          "descriptionZh": "分页列出本机或任意在线设备工作区根目录或指定子目录下的文件与文件夹。",
-          "descriptionEn": "List files and directories (paginated) in a workspace or subpath on self or any online peer.",
-          "risk": "read",
-          "inputSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "limit": {
-                "maximum": 200,
+              "maxResults": {
+                "maximum": 100,
                 "minimum": 1,
                 "type": "integer"
               },
@@ -36169,66 +35196,27 @@
                 "type": "integer"
               },
               "path": {
-                "description": "Optional subdirectory (relative to workspace root or absolute); defaults to workspace root",
+                "description": "Workspace-relative or absolute path on the peer (required for read/stat; optional subdir for list)",
                 "maxLength": 2048,
                 "minLength": 1,
                 "type": "string"
-              },
-              "target": {
-                "description": "Target device selector; defaults to 'self' (this device)",
-                "maxLength": 512,
-                "minLength": 1,
-                "type": "string"
-              },
-              "workspaceId": {
-                "maxLength": 256,
-                "minLength": 1,
-                "type": "string"
-              },
-              "workspacePath": {
-                "maxLength": 2048,
-                "minLength": 1,
-                "type": "string"
-              }
-            },
-            "required": [],
-            "type": "object"
-          },
-          "handler": {
-            "kind": "provider",
-            "providerId": "fleet",
-            "operationId": "list-files"
-          }
-        },
-        {
-          "id": "search-files",
-          "titleZh": "跨设备搜索工作区文件名或内容",
-          "titleEn": "Search filenames or contents on any device",
-          "descriptionZh": "在本机或任意在线设备的目标工作区内直接按文件名或文件内容检索（searchContent: true 搜内容）。",
-          "descriptionEn": "Search filenames or file contents (searchContent: true) directly inside a workspace on self or any online peer.",
-          "risk": "read",
-          "inputSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "caseSensitive": {
-                "type": "boolean"
-              },
-              "maxResults": {
-                "maximum": 100,
-                "minimum": 1,
-                "type": "integer"
               },
               "pattern": {
+                "description": "Required for action=search",
                 "maxLength": 1024,
                 "minLength": 1,
                 "type": "string"
               },
               "searchContent": {
-                "description": "Search inside file contents when true, or filenames when false (default)",
+                "description": "For action=search: search inside file contents when true, or filenames when false (default)",
                 "type": "boolean"
               },
+              "startLine": {
+                "minimum": 1,
+                "type": "integer"
+              },
               "target": {
-                "description": "Target device selector; defaults to 'self' (this device)",
+                "description": "Required remote online peer selector. For THIS device, use built-in Read/Glob/Grep/LS.",
                 "maxLength": 512,
                 "minLength": 1,
                 "type": "string"
@@ -36248,178 +35236,231 @@
               }
             },
             "required": [
-              "pattern"
+              "target",
+              "action"
             ],
             "type": "object"
           },
           "handler": {
             "kind": "provider",
             "providerId": "fleet",
-            "operationId": "search-files"
+            "operationId": "inspect-files"
           }
         },
         {
-          "id": "device-detail",
-          "titleZh": "查看设备运行详情",
-          "titleEn": "Inspect device runtime detail",
-          "descriptionZh": "查看单台设备（默认 self 本机）的详细事实、运行中会话、派发任务、待处理提示与能力位。",
-          "descriptionEn": "Inspect one device's runtime facts, active sessions, dispatch jobs, waiting prompts, and capabilities (defaults to self).",
-          "risk": "read",
+          "id": "mutate-file",
+          "titleZh": "修改或管理远端设备文件",
+          "titleEn": "Write or mutate files on a remote peer",
+          "descriptionZh": "在远端在线设备直接写变更：write（写 UTF-8 文本，支持 expectedHash 并发校验）、mkdir（建目录）、rename（移动/重命名）、delete（删除文件或目录）。仅限远端 peer；本机请用内置 Write/Edit。",
+          "descriptionEn": "Direct filesystem mutations on a remote online peer: write (UTF-8 text with optional expectedHash), mkdir, rename, or delete. Remote peers only—use built-in Write/Edit locally.",
+          "risk": "write",
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
+              "action": {
+                "description": "Direct remote filesystem mutation",
+                "enum": [
+                  "write",
+                  "mkdir",
+                  "rename",
+                  "delete"
+                ],
+                "type": "string"
+              },
+              "content": {
+                "description": "Full UTF-8 text content for action=write (use transfer-file for large/binary files)",
+                "maxLength": 4194304,
+                "type": "string"
+              },
+              "expectedHash": {
+                "description": "Optional SHA-256 optimistic concurrency guard for action=write",
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              "isDirectory": {
+                "description": "Set true when deleting a directory with action=delete",
+                "type": "boolean"
+              },
+              "newPath": {
+                "description": "Destination path required for action=rename",
+                "maxLength": 2048,
+                "minLength": 1,
+                "type": "string"
+              },
+              "path": {
+                "description": "Workspace-relative or absolute path on the peer",
+                "maxLength": 2048,
+                "minLength": 1,
+                "type": "string"
+              },
+              "recursive": {
+                "description": "Delete directory contents recursively when action=delete and isDirectory=true",
+                "type": "boolean"
+              },
               "target": {
-                "description": "Target device selector; defaults to 'self' (this device)",
+                "description": "Required remote online peer selector. For THIS device, use built-in Write/Edit/DeleteFile.",
                 "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              "workspaceId": {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              "workspacePath": {
+                "maxLength": 2048,
                 "minLength": 1,
                 "type": "string"
               }
             },
-            "required": [],
+            "required": [
+              "target",
+              "action",
+              "path"
+            ],
             "type": "object"
           },
           "handler": {
             "kind": "provider",
             "providerId": "fleet",
-            "operationId": "device-detail"
+            "operationId": "mutate-file"
           }
         },
         {
-          "id": "list-models",
-          "titleZh": "查看全账号模型目录",
-          "titleEn": "List account-wide fleet models",
-          "descriptionZh": "按指定设备（默认 self 本机）视角列出本机与同账号其他在线设备共享的聊天模型目录（含可直接跨机使用的 fleet:<deviceId>/<modelId> 引用）。",
-          "descriptionEn": "List chat models available on this device and published by other online devices on the account (including cross-device fleet:<deviceId>/<modelId> refs).",
-          "risk": "read",
+          "id": "transfer-file",
+          "titleZh": "跨设备双向传输文件（拉取/推送）",
+          "titleEn": "Pull or push files between this host and a remote peer",
+          "descriptionZh": "在本机（localPath）与远端在线设备（remotePath）之间双向传输文本或二进制文件（最高 128 MiB，带 SHA-256 校验）：direction=\"pull\" 拉回本地（如截图、日志、产物），direction=\"push\" 分块上传到远端。超大文件用 feature.detached-dispatch。",
+          "descriptionEn": "Transfer text or binary files (up to 128 MiB, SHA-256 verified) between localPath on this host and remotePath on a remote online peer: direction=\"pull\" downloads locally (e.g. screenshots, logs, artifacts) and direction=\"push\" uploads in chunks. Use feature.detached-dispatch for >128 MiB artifacts.",
+          "risk": "write",
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
+              "direction": {
+                "description": "pull (peer remotePath -> localPath on this host) or push (localPath on this host -> peer remotePath)",
+                "enum": [
+                  "pull",
+                  "push"
+                ],
+                "type": "string"
+              },
+              "expectedHash": {
+                "description": "Optional target SHA-256 guard on direction=push",
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              "localPath": {
+                "description": "Absolute file path on this executing host",
+                "maxLength": 2048,
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxBytes": {
+                "maximum": 134217728,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "overwrite": {
+                "description": "Allow replacing existing localPath on direction=pull",
+                "type": "boolean"
+              },
+              "remotePath": {
+                "description": "File path on the peer (workspace-relative or absolute; never unexpanded ~ or %VAR%)",
+                "maxLength": 2048,
+                "minLength": 1,
+                "type": "string"
+              },
               "target": {
-                "description": "Device perspective for model grouping; defaults to 'self'",
+                "description": "Required remote online peer selector",
                 "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              "workspaceId": {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              "workspacePath": {
+                "maxLength": 2048,
                 "minLength": 1,
                 "type": "string"
               }
             },
-            "required": [],
+            "required": [
+              "target",
+              "direction",
+              "remotePath",
+              "localPath"
+            ],
             "type": "object"
+          },
+          "argumentScopes": {
+            "localPath": "productHostLocal"
           },
           "handler": {
             "kind": "provider",
             "providerId": "fleet",
-            "operationId": "list-models"
+            "operationId": "transfer-file"
           }
         },
         {
-          "id": "list-workspaces",
-          "titleZh": "列出设备工作区",
-          "titleEn": "List device workspaces",
-          "descriptionZh": "列出本机（默认 self）、全部设备（all）或指定设备上已打开和最近使用过的工作区。",
-          "descriptionEn": "List opened and recent workspaces on self (default), all devices, or a chosen device.",
+          "id": "inspect-sessions",
+          "titleZh": "只读查看或搜索全账号会话",
+          "titleEn": "Inspect or search sessions across the fleet",
+          "descriptionZh": "只读查询跨设备会话：list（列某工作区会话）、read（读最新回合文本、工具调用摘要与待审批状态）、recent（按活跃时间列全账号最近会话）、search（全文检索单机或 all 全部在线设备会话）。",
+          "descriptionEn": "Read-only session inspection across the fleet: list (workspace sessions), read (bounded latest turns, tool calls, and mailbox), recent (newest account-wide), and search (full-text across one device or all online peers).",
           "risk": "read",
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
-              "target": {
-                "description": "'self' (default), 'all', or a specific device selector",
+              "action": {
+                "description": "Read-only session inspection: list workspace sessions, read latest turns/state, list recent fleet sessions, or full-text search",
+                "enum": [
+                  "list",
+                  "read",
+                  "recent",
+                  "search"
+                ],
+                "type": "string"
+              },
+              "cursor": {
+                "description": "Pagination cursor for action=recent",
                 "maxLength": 512,
                 "minLength": 1,
                 "type": "string"
-              }
-            },
-            "required": [],
-            "type": "object"
-          },
-          "handler": {
-            "kind": "provider",
-            "providerId": "fleet",
-            "operationId": "list-workspaces"
-          }
-        },
-        {
-          "id": "list-sessions",
-          "titleZh": "列出工作区会话",
-          "titleEn": "List workspace sessions on a device",
-          "descriptionZh": "列出本机（默认 self）或指定在线设备上某个工作区的会话列表。",
-          "descriptionEn": "List persisted sessions for a workspace on self (default) or any online peer device.",
-          "risk": "read",
-          "inputSchema": {
-            "additionalProperties": false,
-            "properties": {
+              },
               "limit": {
                 "maximum": 100,
                 "minimum": 1,
                 "type": "integer"
               },
-              "target": {
-                "description": "Target device selector; defaults to 'self' (this device)",
-                "maxLength": 512,
+              "query": {
+                "description": "Required for action=search",
+                "maxLength": 1024,
                 "minLength": 1,
                 "type": "string"
               },
-              "workspaceId": {
+              "sessionId": {
+                "description": "Required for action=read",
                 "maxLength": 256,
                 "minLength": 1,
                 "type": "string"
               },
-              "workspacePath": {
-                "maxLength": 2048,
-                "minLength": 1,
-                "type": "string"
-              }
-            },
-            "required": [],
-            "type": "object"
-          },
-          "handler": {
-            "kind": "provider",
-            "providerId": "fleet",
-            "operationId": "list-sessions"
-          }
-        },
-        {
-          "id": "create-session",
-          "titleZh": "在指定设备创建会话（后备）",
-          "titleEn": "Create a session on a device (last resort)",
-          "descriptionZh": "仅当需要远端独立多步 AI 执行时使用。在目标工作区创建会话，支持直接附带首条 message 与 waitSeconds；未指定 modelName 时在远端设备上自动继承主控会话的可用模型（经 Fleet 模型中继，传 target-default 可强制用对端默认）。",
-          "descriptionEn": "Reserve for autonomous multi-step remote AI work. Creates a session with optional initial message and waitSeconds; automatically inherits this controller's working model over Fleet model relay on peers unless modelName is explicitly set.",
-          "risk": "execute",
-          "inputSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "agentType": {
-                "maxLength": 128,
-                "minLength": 1,
-                "type": "string"
-              },
-              "message": {
-                "description": "Optional initial user message to start immediately after creating the session",
-                "maxLength": 65536,
-                "minLength": 1,
-                "type": "string"
-              },
-              "modelName": {
-                "description": "Optional model selector or fleet:<deviceId>/<modelId>. When omitted on a remote peer, automatically inherits this controller session's working model over Fleet model relay; pass 'target-default' to use the peer's own local default.",
-                "maxLength": 256,
-                "minLength": 1,
-                "type": "string"
-              },
-              "sessionName": {
-                "maxLength": 200,
-                "minLength": 1,
-                "type": "string"
-              },
-              "target": {
-                "description": "Target device selector; defaults to 'self' (this device)",
-                "maxLength": 512,
-                "minLength": 1,
-                "type": "string"
-              },
-              "waitSeconds": {
-                "description": "Optional wait duration (seconds) for the initial turn to finish or pause on a prompt",
-                "maximum": 180,
+              "tailTurnCount": {
+                "description": "Turns returned for action=read (defaults to 4)",
+                "maximum": 16,
                 "minimum": 1,
                 "type": "integer"
+              },
+              "target": {
+                "description": "'self' (default for list/read/search), 'all' (for search), or a peer selector",
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
               },
               "workspaceId": {
                 "maxLength": 256,
@@ -36433,55 +35474,78 @@
               }
             },
             "required": [
-              "sessionName"
+              "action"
             ],
             "type": "object"
           },
           "handler": {
             "kind": "provider",
             "providerId": "fleet",
-            "operationId": "create-session"
+            "operationId": "inspect-sessions"
           }
         },
         {
-          "id": "send-message",
-          "titleZh": "向指定设备会话发送消息",
-          "titleEn": "Send a message to a session on any device",
-          "descriptionZh": "向本机或任意在线设备上的指定 sessionId 发送消息并启动对话；支持 waitSeconds 等待完工，支持传 modelId: \"controller\" 走主控会话模型中继。",
-          "descriptionEn": "Submit a user message to a session on self or any online peer, with optional waitSeconds and modelId (including 'controller' to route through this controller's working model).",
+          "id": "remote-session",
+          "titleZh": "控制远端智能体会话（后备）",
+          "titleEn": "Control a remote peer Agent session (last resort)",
+          "descriptionZh": "仅当确实需要远端设备独立运行多步 AI 代理时使用：create（创建并可选发首条消息/等待，默认自动经 Fleet 模型中继继承主控模型）、send（发消息，支持 modelId=\"controller\" 切回主控模型）、cancel（取消当前回合）。仅限远端 peer；本机请用 SessionControl。",
+          "descriptionEn": "Reserve for autonomous multi-step AI work on a remote online peer: create (auto-inherits controller model via Fleet relay, optional initial message & waitSeconds), send (supports modelId=\"controller\"), or cancel. Remote peers only—use SessionControl locally.",
           "risk": "execute",
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
+              "action": {
+                "description": "Last-resort autonomous remote AI session control (prefer direct run-command/inspect-files/mutate-file/git-inspect first)",
+                "enum": [
+                  "create",
+                  "send",
+                  "cancel"
+                ],
+                "type": "string"
+              },
               "agentType": {
                 "maxLength": 128,
                 "minLength": 1,
                 "type": "string"
               },
               "message": {
+                "description": "Required for send; optional initial prompt for create",
                 "maxLength": 65536,
                 "minLength": 1,
                 "type": "string"
               },
               "modelId": {
-                "description": "Optional model override, fleet:<deviceId>/<modelId>, or 'controller' to route the turn through this controller session's working model via Fleet model relay",
+                "description": "For send: optional model override, fleet:<deviceId>/<modelId>, or 'controller' for Fleet model relay",
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              "modelName": {
+                "description": "For create: optional model or fleet:<deviceId>/<modelId>; omitted auto-inherits controller model via Fleet relay ('target-default' uses peer default)",
                 "maxLength": 256,
                 "minLength": 1,
                 "type": "string"
               },
               "sessionId": {
+                "description": "Required for send and cancel",
                 "maxLength": 256,
                 "minLength": 1,
                 "type": "string"
               },
+              "sessionName": {
+                "description": "Required for create",
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
               "target": {
-                "description": "Target device selector; defaults to 'self' (this device)",
+                "description": "Required remote online peer selector. For THIS device, use SessionControl.",
                 "maxLength": 512,
                 "minLength": 1,
                 "type": "string"
               },
               "waitSeconds": {
-                "description": "Optional wait duration (seconds) for this turn to finish or pause on a prompt",
+                "description": "Optional wait duration (seconds) for the turn to settle or pause on a prompt",
                 "maximum": 180,
                 "minimum": 1,
                 "type": "integer"
@@ -36498,15 +35562,15 @@
               }
             },
             "required": [
-              "sessionId",
-              "message"
+              "target",
+              "action"
             ],
             "type": "object"
           },
           "handler": {
             "kind": "provider",
             "providerId": "fleet",
-            "operationId": "send-message"
+            "operationId": "remote-session"
           }
         },
         {
@@ -36604,96 +35668,19 @@
           }
         },
         {
-          "id": "read-session",
-          "titleZh": "读取指定设备会话摘要",
-          "titleEn": "Read session turns and state on any device",
-          "descriptionZh": "读取本机或任意在线设备上指定会话的最新回合文本、工具调用摘要、运行状态与待审批信箱；若远端回合因模型失败会自动给出可用主控中继模型提示。",
-          "descriptionEn": "Read bounded latest turns (assistant text, tool calls, failures), live status, and pending interaction mailbox for a session on self or any online peer.",
+          "id": "inbox",
+          "titleZh": "查看跨设备收件箱与待审批提示",
+          "titleEn": "Inspect Fleet Inbox and pending prompts",
+          "descriptionZh": "一次查看全账号设备的待审批权限请求、用户提问（promptsOnly: true 可仅返回提示）、阻塞任务以及未读完成/失败通知。",
+          "descriptionEn": "Inspect pending permission requests, user questions (set promptsOnly: true for prompts only), blocked runs, and unread Done/Failed notifications across all devices.",
           "risk": "read",
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
-              "sessionId": {
-                "maxLength": 256,
-                "minLength": 1,
-                "type": "string"
+              "promptsOnly": {
+                "description": "Return only pending permission prompts and user questions (omit Done/Failed attention items)",
+                "type": "boolean"
               },
-              "tailTurnCount": {
-                "maximum": 16,
-                "minimum": 1,
-                "type": "integer"
-              },
-              "target": {
-                "description": "Target device selector; defaults to 'self' (this device)",
-                "maxLength": 512,
-                "minLength": 1,
-                "type": "string"
-              },
-              "workspaceId": {
-                "maxLength": 256,
-                "minLength": 1,
-                "type": "string"
-              },
-              "workspacePath": {
-                "maxLength": 2048,
-                "minLength": 1,
-                "type": "string"
-              }
-            },
-            "required": [
-              "sessionId"
-            ],
-            "type": "object"
-          },
-          "handler": {
-            "kind": "provider",
-            "providerId": "fleet",
-            "operationId": "read-session"
-          }
-        },
-        {
-          "id": "cancel-session",
-          "titleZh": "取消指定设备会话当前回合",
-          "titleEn": "Cancel an active session turn on any device",
-          "descriptionZh": "取消本机（默认 self）或任意在线设备上指定 sessionId 正在运行的回合。",
-          "descriptionEn": "Cancel the active dialog turn of a session on self (default) or any online peer device.",
-          "risk": "destructive",
-          "inputSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "sessionId": {
-                "maxLength": 256,
-                "minLength": 1,
-                "type": "string"
-              },
-              "target": {
-                "description": "Target device selector; defaults to 'self' (this device)",
-                "maxLength": 512,
-                "minLength": 1,
-                "type": "string"
-              }
-            },
-            "required": [
-              "sessionId"
-            ],
-            "type": "object"
-          },
-          "handler": {
-            "kind": "provider",
-            "providerId": "fleet",
-            "operationId": "cancel-session"
-          }
-        },
-        {
-          "id": "list-prompts",
-          "titleZh": "列出全账号待处理提示",
-          "titleEn": "List pending prompts across the fleet",
-          "descriptionZh": "列出全账号设备（默认 all，可传 self 或单台设备）上所有等待确认的权限请求与提问（含实时会话与后台派发任务）。",
-          "descriptionEn": "List pending permission requests and user questions across all devices (default all), covering both live sessions and dispatch jobs.",
-          "risk": "read",
-          "inputSchema": {
-            "additionalProperties": false,
-            "properties": {
               "target": {
                 "description": "'all' (default), 'self', or a specific device selector",
                 "maxLength": 512,
@@ -36707,19 +35694,27 @@
           "handler": {
             "kind": "provider",
             "providerId": "fleet",
-            "operationId": "list-prompts"
+            "operationId": "inbox"
           }
         },
         {
-          "id": "answer-prompt",
-          "titleZh": "回复指定设备的权限或提问",
-          "titleEn": "Answer a fleet permission prompt or question",
-          "descriptionZh": "回复本机或任意在线设备上的权限请求（reply）或提问（answers），自动区分实时会话与后台派发路由。",
-          "descriptionEn": "Answer a pending permission prompt or user question on self or any online peer, automatically routing to session or dispatch.",
+          "id": "inbox-action",
+          "titleZh": "回复提示或标记收件箱已读",
+          "titleEn": "Answer a prompt or mark Fleet Inbox read",
+          "descriptionZh": "处理跨设备收件箱事项：action=\"answer_prompt\" 自动按实时会话或后台派发路由回复权限（reply）或提问（answers）；action=\"mark_read\" 将指定 revision 之前的通知标为已读。",
+          "descriptionEn": "Act on Fleet Inbox entries: action=\"answer_prompt\" answers a pending permission (reply) or question (answers) with automatic session/dispatch routing; action=\"mark_read\" marks notifications read up to revision.",
           "risk": "execute",
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
+              "action": {
+                "description": "Answer a pending permission/question prompt across sessions or dispatch jobs, or mark Done/Failed notifications read",
+                "enum": [
+                  "answer_prompt",
+                  "mark_read"
+                ],
+                "type": "string"
+              },
               "answers": {
                 "description": "Answers payload when answering a user question",
                 "type": "object"
@@ -36734,6 +35729,7 @@
                 "type": "string"
               },
               "reply": {
+                "description": "Permission decision for action=answer_prompt",
                 "enum": [
                   "once",
                   "always",
@@ -36742,9 +35738,15 @@
                 "type": "string"
               },
               "requestId": {
+                "description": "Required for action=answer_prompt",
                 "maxLength": 512,
                 "minLength": 1,
                 "type": "string"
+              },
+              "revision": {
+                "description": "Required for action=mark_read",
+                "minimum": 0,
+                "type": "integer"
               },
               "route": {
                 "enum": [
@@ -36760,276 +35762,28 @@
                 "type": "string"
               },
               "target": {
-                "description": "Target device selector; defaults to 'self' (this device)",
+                "description": "Optional target device for answer_prompt (auto-resolved from active prompt when omitted)",
                 "maxLength": 512,
                 "minLength": 1,
                 "type": "string"
               }
             },
             "required": [
-              "requestId"
+              "action"
             ],
             "type": "object"
           },
           "handler": {
             "kind": "provider",
             "providerId": "fleet",
-            "operationId": "answer-prompt"
-          }
-        },
-        {
-          "id": "pull-file",
-          "titleZh": "从指定设备工作区拉取文件",
-          "titleEn": "Pull a workspace file from a device locally",
-          "descriptionZh": "从本机或任意在线设备工作区读取文件（支持工作区相对路径与 workspaceId/workspacePath）并原子写入本机 localPath，附带 SHA-256 校验（超大构建产物用 feature.detached-dispatch:fetch-file）。",
-          "descriptionEn": "Pull a file (relative or absolute) from a workspace on self or any online peer to an absolute localPath on this host with SHA-256 verification (use feature.detached-dispatch:fetch-file for >128 MiB binaries).",
-          "risk": "write",
-          "inputSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "localPath": {
-                "description": "Absolute destination file path on this host",
-                "maxLength": 2048,
-                "minLength": 1,
-                "type": "string"
-              },
-              "maxBytes": {
-                "maximum": 134217728,
-                "minimum": 1,
-                "type": "integer"
-              },
-              "overwrite": {
-                "type": "boolean"
-              },
-              "remotePath": {
-                "description": "File path on the source device (workspace-relative or absolute)",
-                "maxLength": 2048,
-                "minLength": 1,
-                "type": "string"
-              },
-              "target": {
-                "description": "Source device selector; defaults to 'self' (this device)",
-                "maxLength": 512,
-                "minLength": 1,
-                "type": "string"
-              },
-              "workspaceId": {
-                "maxLength": 256,
-                "minLength": 1,
-                "type": "string"
-              },
-              "workspacePath": {
-                "maxLength": 2048,
-                "minLength": 1,
-                "type": "string"
-              }
-            },
-            "required": [
-              "remotePath",
-              "localPath"
-            ],
-            "type": "object"
-          },
-          "argumentScopes": {
-            "localPath": "productHostLocal"
-          },
-          "handler": {
-            "kind": "provider",
-            "providerId": "fleet",
-            "operationId": "pull-file"
-          }
-        },
-        {
-          "id": "push-file",
-          "titleZh": "将本机文件推送到目标设备工作区",
-          "titleEn": "Push a local file to any device's workspace",
-          "descriptionZh": "将本机 localPath 文件（支持文本与二进制，默认上限 64 MiB，最高 128 MiB）分块校验 SHA-256 上传到目标设备工作区 remotePath。",
-          "descriptionEn": "Upload a local file (text or binary, up to 128 MiB) from localPath on this host to remotePath in a workspace on self or any online peer with chunked SHA-256 verification.",
-          "risk": "write",
-          "inputSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "expectedHash": {
-                "description": "Optional target SHA-256 guard",
-                "maxLength": 128,
-                "minLength": 1,
-                "type": "string"
-              },
-              "localPath": {
-                "description": "Absolute source file path on this host",
-                "maxLength": 2048,
-                "minLength": 1,
-                "type": "string"
-              },
-              "maxBytes": {
-                "maximum": 134217728,
-                "minimum": 1,
-                "type": "integer"
-              },
-              "remotePath": {
-                "description": "Destination file path on the target device (workspace-relative or absolute)",
-                "maxLength": 2048,
-                "minLength": 1,
-                "type": "string"
-              },
-              "target": {
-                "description": "Destination device selector; defaults to 'self' (this device)",
-                "maxLength": 512,
-                "minLength": 1,
-                "type": "string"
-              },
-              "workspaceId": {
-                "maxLength": 256,
-                "minLength": 1,
-                "type": "string"
-              },
-              "workspacePath": {
-                "maxLength": 2048,
-                "minLength": 1,
-                "type": "string"
-              }
-            },
-            "required": [
-              "localPath",
-              "remotePath"
-            ],
-            "type": "object"
-          },
-          "argumentScopes": {
-            "localPath": "productHostLocal"
-          },
-          "handler": {
-            "kind": "provider",
-            "providerId": "fleet",
-            "operationId": "push-file"
-          }
-        },
-        {
-          "id": "attention",
-          "titleZh": "查看跨设备收件箱",
-          "titleEn": "Inspect cross-device inbox",
-          "descriptionZh": "汇总全账号所有设备的待审批提示、阻塞任务以及未读的完成/失败通知。",
-          "descriptionEn": "Aggregate pending prompts, blocked runs, and unread Done/Failed notifications across all devices.",
-          "risk": "read",
-          "inputSchema": {
-            "additionalProperties": false,
-            "type": "object"
-          },
-          "handler": {
-            "kind": "provider",
-            "providerId": "fleet",
-            "operationId": "attention"
-          }
-        },
-        {
-          "id": "mark-attention-read",
-          "titleZh": "标记跨设备收件箱已读",
-          "titleEn": "Mark fleet inbox read",
-          "descriptionZh": "将指定 revision 之前的已完成/失败收件箱条目标记为已读。",
-          "descriptionEn": "Mark Done/Failed fleet inbox entries read up to the given revision.",
-          "risk": "write",
-          "inputSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "revision": {
-                "minimum": 0,
-                "type": "integer"
-              }
-            },
-            "required": [
-              "revision"
-            ],
-            "type": "object"
-          },
-          "handler": {
-            "kind": "provider",
-            "providerId": "fleet",
-            "operationId": "mark-attention-read"
-          }
-        },
-        {
-          "id": "recent-sessions",
-          "titleZh": "查看跨设备最近会话",
-          "titleEn": "List recent sessions across fleet",
-          "descriptionZh": "按最新活跃时间分页列出全账号所有设备上的最近会话。",
-          "descriptionEn": "List recent sessions across all devices of the account, newest first.",
-          "risk": "read",
-          "inputSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "cursor": {
-                "maxLength": 512,
-                "minLength": 1,
-                "type": "string"
-              },
-              "limit": {
-                "maximum": 100,
-                "minimum": 1,
-                "type": "integer"
-              }
-            },
-            "required": [],
-            "type": "object"
-          },
-          "handler": {
-            "kind": "provider",
-            "providerId": "fleet",
-            "operationId": "recent-sessions"
-          }
-        },
-        {
-          "id": "search-sessions",
-          "titleZh": "跨设备全文搜索会话历史",
-          "titleEn": "Search sessions across devices",
-          "descriptionZh": "在本机（self）、指定在线设备或全部在线设备（all）中全文检索历史会话内容（未指定工作区时自动遍历各设备已打开工作区）。",
-          "descriptionEn": "Full-text search session content on self, a specific online peer, or all online devices (automatically fans out across each device's workspaces when omitted).",
-          "risk": "read",
-          "inputSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "limit": {
-                "maximum": 100,
-                "minimum": 1,
-                "type": "integer"
-              },
-              "query": {
-                "maxLength": 1024,
-                "minLength": 1,
-                "type": "string"
-              },
-              "target": {
-                "description": "'self' (default), 'all', or a specific device selector",
-                "maxLength": 512,
-                "minLength": 1,
-                "type": "string"
-              },
-              "workspaceId": {
-                "maxLength": 256,
-                "minLength": 1,
-                "type": "string"
-              },
-              "workspacePath": {
-                "maxLength": 2048,
-                "minLength": 1,
-                "type": "string"
-              }
-            },
-            "required": [
-              "query"
-            ],
-            "type": "object"
-          },
-          "handler": {
-            "kind": "provider",
-            "providerId": "fleet",
-            "operationId": "search-sessions"
+            "operationId": "inbox-action"
           }
         },
         {
           "id": "manage-cron",
           "titleZh": "跨设备管理定时任务",
           "titleEn": "Manage Cron jobs on any device",
-          "descriptionZh": "在本机或任意常开同账号设备上查看、创建、修改或删除 Cron 定时任务。",
+          "descriptionZh": "在本机（self）或任意常开同账号设备上查看、创建、修改或删除 Cron 定时任务。",
           "descriptionEn": "List, create, update, or delete scheduled Cron jobs on self or any always-on peer device.",
           "risk": "execute",
           "inputSchema": {
@@ -37071,7 +35825,7 @@
                 "type": "string"
               },
               "target": {
-                "description": "Target device selector (e.g. an always-on host); defaults to 'self'",
+                "description": "Explicit target device selector ('self' or an always-on online peer)",
                 "maxLength": 512,
                 "minLength": 1,
                 "type": "string"
@@ -37088,6 +35842,7 @@
               }
             },
             "required": [
+              "target",
               "action"
             ],
             "type": "object"
@@ -37096,62 +35851,6 @@
             "kind": "provider",
             "providerId": "fleet",
             "operationId": "manage-cron"
-          }
-        },
-        {
-          "id": "invoke-control",
-          "titleZh": "向目标设备转发产品控制",
-          "titleEn": "Forward OpenBitFunControl to device",
-          "descriptionZh": "向本机或任意在线同账号设备转发 get/configure/execute 产品控制请求。",
-          "descriptionEn": "Forward a typed OpenBitFunControl get, configure, or execute request to self or any online peer device.",
-          "risk": "execute",
-          "inputSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "action": {
-                "enum": [
-                  "get",
-                  "configure",
-                  "execute"
-                ],
-                "type": "string"
-              },
-              "arguments": {
-                "type": "object"
-              },
-              "capabilityId": {
-                "maxLength": 128,
-                "minLength": 1,
-                "type": "string"
-              },
-              "operationId": {
-                "maxLength": 128,
-                "minLength": 1,
-                "type": "string"
-              },
-              "optionId": {
-                "maxLength": 128,
-                "minLength": 1,
-                "type": "string"
-              },
-              "target": {
-                "description": "Target device selector; defaults to 'self'",
-                "maxLength": 512,
-                "minLength": 1,
-                "type": "string"
-              },
-              "value": {}
-            },
-            "required": [
-              "action",
-              "capabilityId"
-            ],
-            "type": "object"
-          },
-          "handler": {
-            "kind": "provider",
-            "providerId": "fleet",
-            "operationId": "invoke-control"
           }
         }
       ],
@@ -37176,6 +35875,7 @@
         "跨设备拉取文件",
         "跨设备推送文件",
         "跨设备模型共享",
+        "跨设备截图",
         "fleet",
         "multi-device",
         "distributed runtime",
@@ -37190,32 +35890,33 @@
         "push file",
         "fleet models",
         "fleet prompts",
-        "直接掌控每台在线设备的 Git、文件系统与持久终端（git-inspect / list-files / search-files / read-file / write-file / manage-file / pull-file / push-file / run-command / terminal），90% 跨设备任务无需拉起远端 Agent 会话",
-        "一行 git-inspect(target=\"all\") 即可并行盘点全账号所有在线设备的分支、超前/落后与未提交状态，离线设备明确标明跳过",
-        "跨设备会话作为真正需要独立多步 AI 协同的后备手段：create-session 支持自动继承主控会话可用模型（通过 Fleet 模型中继，远端无 API Key 也能跑）、一步发消息并等待（wait-session 替代 sleep）",
-        "统一查看并回应全账号设备的待审批权限/提问、收件箱通知、会话全文检索、定时任务与任意产品控制转发",
-        "Directly control Git, files, and persistent terminals on every online device (git-inspect, list-files, search-files, read-file, write-file, manage-file, pull-file, push-file, run-command, terminal) without spawning remote LLM sessions",
-        "One git-inspect(target=\"all\") inspects branches, ahead/behind, dirty counts, and recent commits across every online device while reporting offline peers clearly",
-        "Reserve cross-device sessions for genuine autonomous multi-step AI work: create-session automatically shares this controller's working model over Fleet model relay, supports initial message + waitSeconds, and pairs with wait-session (no shell sleep)",
-        "Unify fleet-wide prompts, Inbox attention, cross-device session search, Cron jobs, and forwarded OpenBitFunControl actions",
-        "查看全账号设备拓扑、单机详情、工作区清单与全网模型目录",
-        "Inspect account-wide devices, device details, workspaces, and fleet model catalog",
-        "直接跨设备浏览、搜索、读写、管理与收发工作区文件",
-        "Browse, search, read, write, manage, pull, and push workspace files on any device",
+        "remote screenshot",
+        "15 个正交精简原语覆盖全场景：navigator 一步返回每台设备的 platform（macos/windows/linux）、可读 capabilities（是否具备 desktop 桌面能力）、在线状态、路由和工作区",
+        "本机与远端边界清晰：本机始终用内置 ExecCommand/Read/Write，远端节点命令/文件/PTY 强制只走远端 peer（防 self 自绕），远端设置/桌面权限诊断直接传顶层 OpenBitFunControl(target=...)",
+        "直接能力优先、远端会话兜底：run-command、inspect-files、mutate-file、transfer-file、git-inspect、terminal 无需拉起远端 Agent；拉回远端截图/产物到本地后可在回复里用 Markdown 图片/文件链接交付给用户",
+        "统一收件箱与后备会话：inbox / inbox-action 处理全账号审批与通知，remote-session + wait-session 自动继承主控模型（Fleet 模型中继）且不依赖 sleep 轮询",
+        "15 orthogonal operations: navigator immediately exposes each device's OS platform (macos/windows/linux), readable capabilities (including whether desktop GUI is present), Link route, and workspaces",
+        "Clear local vs remote boundary: use built-in ExecCommand/Read/Write on THIS device, use feature.fleet direct ops strictly for remote peers (rejecting self), and pass top-level target on OpenBitFunControl for remote settings or feature.computer-use diagnostics",
+        "Direct primitives first: run-command, inspect-files, mutate-file, transfer-file, git-inspect, and terminal work without spawning remote LLM sessions; pull remote artifacts/screenshots locally with transfer-file and reference them via Markdown links",
+        "Unified inbox and last-resort remote sessions: inbox/inbox-action triage prompts and notifications across all devices, while remote-session + wait-session auto-share the controller's working model over Fleet relay",
+        "查看全账号设备拓扑、平台能力、单机详情与全网模型目录",
+        "Inspect account-wide devices, OS/capabilities, device detail, and fleet model catalog",
+        "直接跨设备查看、修改与双向传输远端文件",
+        "Inspect, mutate, and transfer files directly on remote peers",
         "直接跨设备巡检 Git、执行命令与操控持久 PTY 终端",
-        "Directly inspect Git, run shell commands, and control persistent PTY terminals on any device",
-        "跨设备会话协同与控制（需独立多步 AI 执行时使用）",
-        "Cross-device Agent sessions, Cron, and forwarded control (when autonomous remote AI is needed)",
-        "统一查看并回复全账号设备上的待审批权限与提问",
-        "Inspect and answer pending permission prompts and user questions across all devices",
+        "Directly inspect Git, run shell commands, and control persistent PTY terminals on peers",
+        "跨设备会话查看、协同与定时任务（远端会话作为后备）",
+        "Inspect sessions, drive last-resort remote AI sessions, and manage Cron jobs",
+        "统一查看并处理全账号收件箱、待审批权限与提问",
+        "Inspect and act on the Fleet Inbox, pending permissions, and user questions",
         "看看所有在线设备上 OpenBitFun 仓库分别在哪个分支、是不是最新提交",
-        "直接看下 Linux 服务器当前开着的终端日志，并把配置改完重启服务",
+        "检查我在线的 Mac 和 Windows 设备桌面权限和锁屏状态，如果就绪就把截图拉过来发我",
         "把本机这个 patch 文件推到 Windows 电脑的工作区，直接跑一次单元测试把结果告诉我",
-        "看看现在全账号有没有卡在权限审批上的会话，有的话列出来让我确认",
+        "看看现在全账号有没有卡在权限审批上的会话或未读通知，有的话列出来让我确认",
         "Check which Git branch and commit every online device's OpenBitFun repo is on",
-        "Tail the running terminal logs on my Linux server, update its config file, and restart the service",
+        "Check desktop permission and lock state on my online Mac and Windows devices, and pull screenshots if ready",
         "Push this local patch file to my Windows workspace and run the unit tests directly",
-        "Check if any session across my devices is waiting for permission approval"
+        "Check if any session across my devices is waiting for permission approval or has unread notifications"
       ],
       "docsUrl": "https://playbook.openbitfun.com/capabilities/feature.fleet/"
     },

@@ -11,52 +11,56 @@ title_en: "Multi-Device Fleet Collaboration"
 
 > 功能 / Feature
 
-在同一个输入框里统一掌控本机（self）和同账号下通过 OpenBitFun Link 互联的每一台设备（macOS / Windows / Linux）：优先直接跨设备查看 Git 状态、读写与管理文件、操控持久终端和执行命令（无需拉起远端智能体）；仅在真正需要独立多步 AI 协同才使用跨设备会话（自动共享主控会话模型，无需远端单独配模型）。
+在同一个输入框里统一观测和操控同账号下通过 OpenBitFun Link 互联的每一台设备（macOS / Windows / Linux）：本机直接用内置工具，远端产品设置或桌面权限/诊断直接给 OpenBitFunControl 传顶层 target，远端命令/文件/Git/PTY 终端直接用 feature.fleet 精简原语，仅在真正需要独立多步远端 AI 时才拉起 remote-session（自动经 Fleet 模型中继共享主控模型）。
 
-Control this machine (self) and every same-account device connected over OpenBitFun Link (macOS, Windows, Linux) from one conversation: directly inspect Git, read/write/manage/transfer files, run commands, and drive persistent terminals without spawning remote LLM sessions; use cross-device sessions (automatically sharing the controller's working model via Fleet model relay) only when autonomous multi-step AI work is genuinely needed.
+Inspect and operate every same-account device connected over OpenBitFun Link (macOS, Windows, Linux) from one chat: use built-in tools for THIS device, pass top-level target on OpenBitFunControl for any remote peer capability/setting (such as feature.computer-use), use feature.fleet direct primitives for remote commands/files/Git/PTY terminals, and reserve remote-session for genuine autonomous multi-step AI work (auto-sharing the controller's working model over Fleet relay).
 
 ## 适用场景 / When to use it
 
-- 秒级跨设备巡检：一条 git-inspect(target="all") 查清 Mac、Windows 和 Linux 上同一仓库的分支、领先/落后和未提交改动，再用 run-command 按需 git fetch
-  - Instant multi-device repo check: one git-inspect(target="all") checks branches, ahead/behind, and dirty state across Mac, Windows, and Linux without spawning remote sessions
-- 直接跨设备改文件与控终端：直接用 read-file/write-file/push-file 更新远端配置，再用 terminal 查看已有服务终端日志、发 Ctrl-C 或执行重启命令，无需启动远端 Agent
-  - Direct remote files & terminals: read/edit/push files and list/tail/drive/signal persistent terminals on any online device directly, matching the UI
-- 真正需要多机并行 AI 开发时：create-session 自动共享主控会话模型（远端无需单独配 API Key），并用 wait-session 一次等待多机完工或及时审批提示
-  - Autonomous multi-machine AI when needed: create-session automatically inherits this controller's working model over Fleet model relay and waits cleanly via wait-session
+- 秒级跨设备巡检：先 navigator 看在线设备/OS 平台/desktop 能力，再用一条 git-inspect(target="all") 查清所有机器的分支、ahead/behind 和未提交改动
+  - Instant fleet survey: call navigator to see online devices, OS platform, and desktop capability, then one git-inspect(target="all") for branches, ahead/behind, and dirty state across all machines
+- 远端桌面与设置诊断：直接用顶层 OpenBitFunControl(target="MacBookPro", action="execute", capability_id="feature.computer-use", operation_id="computer-use-status") 查清 macOS 屏幕录制权限或 Windows 锁屏状态，无需自己手写 shell 试错
+  - Remote settings & desktop readiness: pass top-level target on OpenBitFunControl (e.g. target="MacBookPro", capability_id="feature.computer-use", operation_id="computer-use-status") to inspect macOS Screen Recording or Windows lock-screen readiness directly
+- 直接跨设备跑命令、改文件、传产物：用 run-command 跑命令，inspect-files/mutate-file 读写文件，transfer-file(direction="pull") 把远端截图或日志拉回本地交付，terminal 仅留给交互式/持久服务终端
+  - Direct remote commands, files & transfers: use run-command for one-shot commands, inspect-files/mutate-file for files, transfer-file(direction="pull"/"push") for binary/screenshot transfers, and terminal only for persistent PTYs
+- 真正需要多机并行 AI 开发时：remote-session(action="create") 自动共享主控会话模型（远端无需单独配 API Key），配合 wait-session 一次等待多机完工或及时用 inbox / inbox-action 审批
+  - Autonomous multi-machine AI when needed: remote-session(action="create") auto-shares this controller's working model over Fleet relay and pairs with wait-session and inbox/inbox-action
 
 ## 完整功能清单 / Everything included
 
-- **智能体可直接控制 / Direct Agent control** · 查看全账号设备拓扑、单机详情、工作区清单与全网模型目录
-  - Inspect account-wide devices, device details, workspaces, and fleet model catalog
-  - 说明：一次看清本机与所有同账号设备的在线状态、OpenBitFun Link 路由、工作区列表以及每台设备共享出来的可用模型。
-  - Why & how: View this device and all peers with live Link routes, opened workspaces, running activity, and every device's published chat models.
-- **智能体可直接控制 / Direct Agent control** · 直接跨设备浏览、搜索、读写、管理与收发工作区文件
-  - Browse, search, read, write, manage, pull, and push workspace files on any device
-  - 说明：像 OpenBitFun UI 文件树一样直接操作本机或任意在线同账号设备上的文件与目录（支持工作区相对路径与 SHA-256 校验），无需创建远端智能体会话。
-  - Why & how: Operate files and directories directly on self or any online peer (supporting workspace-relative paths and SHA-256 transfers) without spawning a remote Agent session.
+- **智能体可直接控制 / Direct Agent control** · 查看全账号设备拓扑、平台能力、单机详情与全网模型目录
+  - Inspect account-wide devices, OS/capabilities, device detail, and fleet model catalog
+  - 说明：一次看清本机与所有同账号设备的在线状态、操作系统平台、可读能力标签（如 desktop）、Link 路由、工作区列表以及各设备共享的聊天模型。
+  - Why & how: View this device and all peers with live Link routes, OS platform, readable capability tags (such as desktop), opened workspaces, and published chat models.
+- **智能体可直接控制 / Direct Agent control** · 直接跨设备查看、修改与双向传输远端文件
+  - Inspect, mutate, and transfer files directly on remote peers
+  - 说明：通过按风险拆分的只读 inspect-files、写变更 mutate-file 与带 SHA-256 校验的双向 transfer-file 直接操控在线远端设备文件，无需启动远端智能体会话。
+  - Why & how: Operate files directly on online remote peers via risk-separated inspect-files (read-only), mutate-file (write), and SHA-256 verified transfer-file (pull/push) without spawning remote Agent sessions.
 - **智能体可直接控制 / Direct Agent control** · 直接跨设备巡检 Git、执行命令与操控持久 PTY 终端
-  - Directly inspect Git, run shell commands, and control persistent PTY terminals on any device
-  - 说明：一行盘点所有在线设备仓库的分支与提交状态，直接执行单次命令，或像 UI 终端面板一样列举、创建、执行、写入、读取日志、发送信号和关闭远端持久终端，无需启动远端智能体会话。
-  - Why & how: Inspect Git across all online devices in one call, run one-shot shell commands, or list/create/execute/write/tail/signal/close persistent PTY terminals directly without spawning a remote Agent session.
-- **智能体可直接控制 / Direct Agent control** · 跨设备会话协同与控制（需独立多步 AI 执行时使用）
-  - Cross-device Agent sessions, Cron, and forwarded control (when autonomous remote AI is needed)
-  - 说明：仅当任务确实需要在另一台设备上运行独立多步 AI 代理或延续现有会话时使用；创建远端会话默认自动继承主控会话可用模型（经由 Fleet 模型中继），并用 wait-session 替代 sleep 等待。
-  - Why & how: Use when a task genuinely requires an independent autonomous AI loop or an existing conversation on another device. Remote sessions automatically inherit this controller's working model via Fleet model relay and wait cleanly with wait-session.
-- **智能体可直接控制 / Direct Agent control** · 统一查看并回复全账号设备上的待审批权限与提问
-  - Inspect and answer pending permission prompts and user questions across all devices
-  - 说明：汇总本机与所有同账号设备的实时会话及后台派发任务提示，自动按路由完成权限放行或回答提问。
-  - Why & how: Aggregate waiting permission requests and AskUserQuestion prompts across local and peer sessions or dispatch jobs, and answer them directly.
+  - Directly inspect Git, run shell commands, and control persistent PTY terminals on peers
+  - 说明：一行盘点所有在线设备仓库的分支与提交状态，用 run-command 执行远端单次非交互命令，或仅在需要交互会话/后台服务日志时使用 terminal 持久 PTY。
+  - Why & how: Inspect Git across all online devices in one call, run one-shot non-PTY commands on remote peers via run-command, or use terminal only for persistent/interactive PTY shells.
+- **智能体可直接控制 / Direct Agent control** · 跨设备会话查看、协同与定时任务（远端会话作为后备）
+  - Inspect sessions, drive last-resort remote AI sessions, and manage Cron jobs
+  - 说明：只读查询全账号会话（inspect-sessions），在真正需要远端独立多步 AI 时通过 remote-session + wait-session 协同（默认自动经 Fleet 模型中继继承主控模型），并可管理常开设备 Cron 任务。
+  - Why & how: Inspect sessions read-only across the fleet (inspect-sessions), drive remote autonomous AI sessions only when genuinely needed (remote-session + wait-session with automatic Fleet model relay), and manage Cron jobs.
+- **智能体可直接控制 / Direct Agent control** · 统一查看并处理全账号收件箱、待审批权限与提问
+  - Inspect and act on the Fleet Inbox, pending permissions, and user questions
+  - 说明：通过 inbox 一次查看全账号待审批权限、提问与未读完成/失败通知，并用 inbox-action 自动按路由回复或标记已读。
+  - Why & how: View pending permission prompts, user questions, and unread Done/Failed notifications across all devices via inbox, and reply or mark read via inbox-action.
 
 ## 怎么用 / How to use it
 
 1. 在多台设备（macOS / Windows / Linux）登录同一个 OpenBitFun 账号，保持 OpenBitFun Link 在线。
    Sign in with the same OpenBitFun account on your macOS, Windows, and Linux machines so they join OpenBitFun Link.
-2. 智能体先通过 feature.fleet:navigator 查看紧凑的本机与在线设备/工作区拓扑。
-   The Agent reads the compact topology via feature.fleet:navigator.
-3. 优先直接操作远端文件、Git 与终端（git-inspect / list-files / read-file / write-file / manage-file / pull-file / push-file / run-command / terminal），秒级完成检查、改配置、跑命令或看终端日志，无需启动远端 Agent 会话。
-   Prefer direct remote Git, file, and terminal operations (git-inspect, list-files, read-file, write-file, manage-file, pull-file, push-file, run-command, terminal) for fast inspection, edits, commands, and terminal logs without spawning remote Agent sessions.
-4. 仅当确实需要目标机独立开展多步 AI 编码/排障时，再通过 create-session / send-message / wait-session 协同远端会话（自动共享主控可用模型），或用 feature.detached-dispatch 跑可断网持续执行的隔离 Git 任务。
-   Only when autonomous multi-step AI work is genuinely needed on another device, use create-session / send-message / wait-session (auto-sharing the controller's working model over Fleet relay) or feature.detached-dispatch for offline-capable isolated Git worktree jobs.
+2. 智能体先调用 feature.fleet:navigator 查看紧凑的设备拓扑，核对每台设备的 state、platform（操作系统）与 capabilities（如是否具备 desktop 能力）。
+   Call feature.fleet:navigator first to see every device's state, OS platform, readable capabilities (including desktop), Link route, and workspaces.
+3. 本机任务直接用内置工具（ExecCommand / Read / Write）；远端 OpenBitFun 设置或桌面权限诊断（如检查 macOS 屏幕录制权限、Windows 锁屏状态）直接对 OpenBitFunControl 传顶层 target（例如 target + capability_id="feature.computer-use"）。
+   Use built-in local tools (ExecCommand/Read/Write) for THIS device; pass top-level target on OpenBitFunControl to inspect or control any capability/setting on a remote peer (e.g. feature.computer-use:computer-use-status or request-os-permission).
+4. 远端文件、Git 与命令任务优先用 feature.fleet 直接原语（git-inspect / run-command / inspect-files / mutate-file / transfer-file / terminal）；如需把远端文件或截图发给用户，用 transfer-file(direction="pull") 拉回本地并在回复中附 Markdown 链接/图片。
+   Prefer direct feature.fleet primitives (git-inspect, run-command, inspect-files, mutate-file, transfer-file, terminal) for remote peer work; to deliver remote files or screenshots to the user, pull them locally with transfer-file(direction="pull") and include a Markdown link/image.
+5. 仅当确实需要目标机独立开展多步 AI 编码/排障时，再调用 remote-session + wait-session（自动共享主控可用模型），或用 feature.detached-dispatch 跑可断网持续执行的隔离 Git 任务。
+   Only when autonomous multi-step AI work is genuinely needed on another device, use remote-session + wait-session (auto-sharing this controller's working model over Fleet relay) or feature.detached-dispatch for offline-capable isolated Git worktree jobs.
 
 入口 / Entry: 在任意会话输入框中直接让智能体协同多台设备，或查看左侧边栏的账号设备 → 工作区 → 会话列表 / Ask the Agent directly in any chat box to coordinate across devices, or view the account devices → workspaces → sessions tree in the sidebar
 
@@ -64,34 +68,21 @@ Control this machine (self) and every same-account device connected over OpenBit
 
 | 操作 / Action | 中文说明 | English description |
 | --- | --- | --- |
-| 查看多设备 Fleet 导航视图 / Inspect fleet navigator | 紧凑返回账号下所有设备（含本机 isCurrentDevice=true）、在线状态、Link 路由、工作区与有上限的近期会话摘要（默认省略 hostCapabilities，需要时传 includeCapabilities: true）。 | Return a compact view of all account devices (including this device with isCurrentDevice=true), online state, Link route, workspaces, and bounded recent sessions (omit hostCapabilities by default). |
-| 直查跨设备 Git 状态 / Inspect Git status across devices | 直接查询本机（self）、指定在线设备或全部在线设备（all）工作区的当前分支、ahead/behind、改动计数、最近提交与可选分支/diff，无需拉起远端智能体会话。 | Directly inspect current branch, ahead/behind, dirty file counts, recent commits, and optional branches/diff on self, one peer, or all online devices without spawning LLM sessions. |
-| 跨设备直接执行命令 / Run a shell command on any device | 在本机（self）或任意在线设备上直接执行一条非交互 shell 命令并返回退出码与输出（如 git fetch、测试、诊断），无需拉起远端智能体会话。 | Execute a one-shot shell command directly on self or any online peer and return exit code and output without spawning a remote Agent session. |
-| 跨设备操控持久 PTY 终端 / Control persistent PTY terminals on any device | 像 OpenBitFun UI 终端面板一样直接操作目标设备的持久终端：list（查看已有终端）、create（新建）、execute（在持久会话中执行）、write（写 stdin）、read（按偏移增量读取最新输出）、signal（发 SIGINT/SIGTSTP）、close（关闭）。 | Control persistent PTY terminals directly on self or any online peer (just like the UI terminal panel): list, create, execute, write stdin, read/tail history, signal, and close. |
-| 直接读取设备工作区文本文件 / Read a text file inline from any device | 直接按行区间读取本机或任意在线设备工作区内的文本文件内容（支持工作区相对路径与绝对路径），无需落盘或拉起远端智能体。 | Read a text file inline (with optional startLine/endLine) from a workspace on self or any online peer, resolving relative paths against the target workspace root. |
-| 直接写入设备工作区文本文件 / Write a UTF-8 text file directly on any device | 直接写入或更新本机或任意在线设备工作区内的 UTF-8 文本文件（支持工作区相对路径与可选 expectedHash 并发校验），无需拉起远端智能体会话。 | Directly write or update a UTF-8 text file on self or any online peer (supporting workspace-relative paths and optional expectedHash concurrency checks) without spawning a remote session. |
-| 跨设备管理文件与目录 / Manage files and directories on any device | 在目标设备工作区直接执行 stat（元信息）、exists（存在性）、mkdir（建目录）、rename（重命名/移动）、delete（删除文件或目录）。 | Run direct filesystem operations (stat, exists, mkdir, rename, delete) in a workspace on self or any online peer. |
-| 浏览设备工作区目录 / List directory entries on any device | 分页列出本机或任意在线设备工作区根目录或指定子目录下的文件与文件夹。 | List files and directories (paginated) in a workspace or subpath on self or any online peer. |
-| 跨设备搜索工作区文件名或内容 / Search filenames or contents on any device | 在本机或任意在线设备的目标工作区内直接按文件名或文件内容检索（searchContent: true 搜内容）。 | Search filenames or file contents (searchContent: true) directly inside a workspace on self or any online peer. |
-| 查看设备运行详情 / Inspect device runtime detail | 查看单台设备（默认 self 本机）的详细事实、运行中会话、派发任务、待处理提示与能力位。 | Inspect one device's runtime facts, active sessions, dispatch jobs, waiting prompts, and capabilities (defaults to self). |
-| 查看全账号模型目录 / List account-wide fleet models | 按指定设备（默认 self 本机）视角列出本机与同账号其他在线设备共享的聊天模型目录（含可直接跨机使用的 fleet:<deviceId>/<modelId> 引用）。 | List chat models available on this device and published by other online devices on the account (including cross-device fleet:<deviceId>/<modelId> refs). |
-| 列出设备工作区 / List device workspaces | 列出本机（默认 self）、全部设备（all）或指定设备上已打开和最近使用过的工作区。 | List opened and recent workspaces on self (default), all devices, or a chosen device. |
-| 列出工作区会话 / List workspace sessions on a device | 列出本机（默认 self）或指定在线设备上某个工作区的会话列表。 | List persisted sessions for a workspace on self (default) or any online peer device. |
-| 在指定设备创建会话（后备） / Create a session on a device (last resort) | 仅当需要远端独立多步 AI 执行时使用。在目标工作区创建会话，支持直接附带首条 message 与 waitSeconds；未指定 modelName 时在远端设备上自动继承主控会话的可用模型（经 Fleet 模型中继，传 target-default 可强制用对端默认）。 | Reserve for autonomous multi-step remote AI work. Creates a session with optional initial message and waitSeconds; automatically inherits this controller's working model over Fleet model relay on peers unless modelName is explicitly set. |
-| 向指定设备会话发送消息 / Send a message to a session on any device | 向本机或任意在线设备上的指定 sessionId 发送消息并启动对话；支持 waitSeconds 等待完工，支持传 modelId: "controller" 走主控会话模型中继。 | Submit a user message to a session on self or any online peer, with optional waitSeconds and modelId (including 'controller' to route through this controller's working model). |
+| 查看多设备 Fleet 导航视图 / Inspect fleet navigator | 紧凑返回账号下所有设备（含本机 isCurrentDevice=true）、操作系统 platform、可读 capabilities（如 desktop）、在线状态、Link 路由、工作区与有上限的近期会话摘要。 | Return a compact view of all account devices (including this device with isCurrentDevice=true), OS platform, readable capabilities (such as desktop), online state, Link route, workspaces, and bounded recent sessions. |
+| 查看设备运行详情 / Inspect device runtime detail | 查看单台设备（默认 self 本机）的详细事实、运行中会话、派发任务、待处理提示与完整能力位。 | Inspect one device's runtime facts, active sessions, dispatch jobs, waiting prompts, and full host capabilities (defaults to self). |
+| 查看全账号模型目录 / List account-wide fleet models | 按指定设备（默认 self 本机）视角列出本机与同账号其他在线设备共享的聊天模型目录（含跨机引用 fleet:<deviceId>/<modelId>）。 | List chat models available on this device and published by other online peers (including cross-device fleet:<deviceId>/<modelId> refs). |
+| 直查跨设备 Git 状态 / Inspect Git status across devices | 直接查询本机（self）、指定在线设备或全部在线设备（all）工作区的分支、ahead/behind、改动计数、最近提交与可选分支/diff，无需拉起远端智能体会话。 | Directly inspect branch, ahead/behind, dirty counts, recent commits, and optional branches/diff on self, one peer, or all online devices without spawning LLM sessions. |
+| 在远端设备执行单次命令 / Run a one-shot command on a remote peer | 在指定在线远端设备执行一条非交互 shell 命令并返回退出码与输出（超时自动清理子进程，旧版 peer 自动兼容回退）。仅限远端 peer；本机请直接用内置 ExecCommand。 | Execute a one-shot non-PTY shell command on a remote online peer and return exit code and output (auto-kills on timeout; falls back cleanly on older peers). Remote peers only—use built-in ExecCommand on THIS device. |
+| 操控远端持久 PTY 终端 / Control persistent PTY terminals on a remote peer | 管理远端在线设备的交互式或持久 PTY 终端：list / create / execute / write / read / signal / close。简单单次命令请优先用 run-command；本机请直接用内置工具。 | Manage persistent/interactive PTY terminals on a remote online peer (list, create, execute, write, read, signal, close). Prefer run-command for one-shot commands and built-in tools for THIS device. |
+| 只读检查远端设备文件 / Read-only file inspection on a remote peer | 只读检查远端在线设备文件与目录：read（按行读取文本）、list（分页列目录）、search（搜文件名或内容）、stat（检查存在性与元信息）。仅限远端 peer；本机请用内置 Read/Glob/Grep。 | Read-only filesystem inspection on a remote online peer: read (text with optional line range), list (paginated directory), search (filenames or contents), and stat (existence & metadata). Remote peers only—use built-in Read/Glob/Grep locally. |
+| 修改或管理远端设备文件 / Write or mutate files on a remote peer | 在远端在线设备直接写变更：write（写 UTF-8 文本，支持 expectedHash 并发校验）、mkdir（建目录）、rename（移动/重命名）、delete（删除文件或目录）。仅限远端 peer；本机请用内置 Write/Edit。 | Direct filesystem mutations on a remote online peer: write (UTF-8 text with optional expectedHash), mkdir, rename, or delete. Remote peers only—use built-in Write/Edit locally. |
+| 跨设备双向传输文件（拉取/推送） / Pull or push files between this host and a remote peer | 在本机（localPath）与远端在线设备（remotePath）之间双向传输文本或二进制文件（最高 128 MiB，带 SHA-256 校验）：direction="pull" 拉回本地（如截图、日志、产物），direction="push" 分块上传到远端。超大文件用 feature.detached-dispatch。 | Transfer text or binary files (up to 128 MiB, SHA-256 verified) between localPath on this host and remotePath on a remote online peer: direction="pull" downloads locally (e.g. screenshots, logs, artifacts) and direction="push" uploads in chunks. Use feature.detached-dispatch for >128 MiB artifacts. |
+| 只读查看或搜索全账号会话 / Inspect or search sessions across the fleet | 只读查询跨设备会话：list（列某工作区会话）、read（读最新回合文本、工具调用摘要与待审批状态）、recent（按活跃时间列全账号最近会话）、search（全文检索单机或 all 全部在线设备会话）。 | Read-only session inspection across the fleet: list (workspace sessions), read (bounded latest turns, tool calls, and mailbox), recent (newest account-wide), and search (full-text across one device or all online peers). |
+| 控制远端智能体会话（后备） / Control a remote peer Agent session (last resort) | 仅当确实需要远端设备独立运行多步 AI 代理时使用：create（创建并可选发首条消息/等待，默认自动经 Fleet 模型中继继承主控模型）、send（发消息，支持 modelId="controller" 切回主控模型）、cancel（取消当前回合）。仅限远端 peer；本机请用 SessionControl。 | Reserve for autonomous multi-step AI work on a remote online peer: create (auto-inherits controller model via Fleet relay, optional initial message & waitSeconds), send (supports modelId="controller"), or cancel. Remote peers only—use SessionControl locally. |
 | 等待一个或多个跨设备会话 / Wait for one or more fleet sessions | 阻塞等待一台或多台设备上的指定会话完成当前回合、出现待审批提示或状态变化，直接返回回合摘要，替代低效的 shell sleep 轮询。 | Block until one or more sessions across devices finish their turn, pause on a prompt, or change state—returning turn summaries directly without shell sleep loops. |
-| 读取指定设备会话摘要 / Read session turns and state on any device | 读取本机或任意在线设备上指定会话的最新回合文本、工具调用摘要、运行状态与待审批信箱；若远端回合因模型失败会自动给出可用主控中继模型提示。 | Read bounded latest turns (assistant text, tool calls, failures), live status, and pending interaction mailbox for a session on self or any online peer. |
-| 取消指定设备会话当前回合 / Cancel an active session turn on any device | 取消本机（默认 self）或任意在线设备上指定 sessionId 正在运行的回合。 | Cancel the active dialog turn of a session on self (default) or any online peer device. |
-| 列出全账号待处理提示 / List pending prompts across the fleet | 列出全账号设备（默认 all，可传 self 或单台设备）上所有等待确认的权限请求与提问（含实时会话与后台派发任务）。 | List pending permission requests and user questions across all devices (default all), covering both live sessions and dispatch jobs. |
-| 回复指定设备的权限或提问 / Answer a fleet permission prompt or question | 回复本机或任意在线设备上的权限请求（reply）或提问（answers），自动区分实时会话与后台派发路由。 | Answer a pending permission prompt or user question on self or any online peer, automatically routing to session or dispatch. |
-| 从指定设备工作区拉取文件 / Pull a workspace file from a device locally | 从本机或任意在线设备工作区读取文件（支持工作区相对路径与 workspaceId/workspacePath）并原子写入本机 localPath，附带 SHA-256 校验（超大构建产物用 feature.detached-dispatch:fetch-file）。 | Pull a file (relative or absolute) from a workspace on self or any online peer to an absolute localPath on this host with SHA-256 verification (use feature.detached-dispatch:fetch-file for >128 MiB binaries). |
-| 将本机文件推送到目标设备工作区 / Push a local file to any device's workspace | 将本机 localPath 文件（支持文本与二进制，默认上限 64 MiB，最高 128 MiB）分块校验 SHA-256 上传到目标设备工作区 remotePath。 | Upload a local file (text or binary, up to 128 MiB) from localPath on this host to remotePath in a workspace on self or any online peer with chunked SHA-256 verification. |
-| 查看跨设备收件箱 / Inspect cross-device inbox | 汇总全账号所有设备的待审批提示、阻塞任务以及未读的完成/失败通知。 | Aggregate pending prompts, blocked runs, and unread Done/Failed notifications across all devices. |
-| 标记跨设备收件箱已读 / Mark fleet inbox read | 将指定 revision 之前的已完成/失败收件箱条目标记为已读。 | Mark Done/Failed fleet inbox entries read up to the given revision. |
-| 查看跨设备最近会话 / List recent sessions across fleet | 按最新活跃时间分页列出全账号所有设备上的最近会话。 | List recent sessions across all devices of the account, newest first. |
-| 跨设备全文搜索会话历史 / Search sessions across devices | 在本机（self）、指定在线设备或全部在线设备（all）中全文检索历史会话内容（未指定工作区时自动遍历各设备已打开工作区）。 | Full-text search session content on self, a specific online peer, or all online devices (automatically fans out across each device's workspaces when omitted). |
-| 跨设备管理定时任务 / Manage Cron jobs on any device | 在本机或任意常开同账号设备上查看、创建、修改或删除 Cron 定时任务。 | List, create, update, or delete scheduled Cron jobs on self or any always-on peer device. |
-| 向目标设备转发产品控制 / Forward OpenBitFunControl to device | 向本机或任意在线同账号设备转发 get/configure/execute 产品控制请求。 | Forward a typed OpenBitFunControl get, configure, or execute request to self or any online peer device. |
+| 查看跨设备收件箱与待审批提示 / Inspect Fleet Inbox and pending prompts | 一次查看全账号设备的待审批权限请求、用户提问（promptsOnly: true 可仅返回提示）、阻塞任务以及未读完成/失败通知。 | Inspect pending permission requests, user questions (set promptsOnly: true for prompts only), blocked runs, and unread Done/Failed notifications across all devices. |
+| 回复提示或标记收件箱已读 / Answer a prompt or mark Fleet Inbox read | 处理跨设备收件箱事项：action="answer_prompt" 自动按实时会话或后台派发路由回复权限（reply）或提问（answers）；action="mark_read" 将指定 revision 之前的通知标为已读。 | Act on Fleet Inbox entries: action="answer_prompt" answers a pending permission (reply) or question (answers) with automatic session/dispatch routing; action="mark_read" marks notifications read up to revision. |
+| 跨设备管理定时任务 / Manage Cron jobs on any device | 在本机（self）或任意常开同账号设备上查看、创建、修改或删除 Cron 定时任务。 | List, create, update, or delete scheduled Cron jobs on self or any always-on peer device. |
 
 ## 可配置选项 / Configurable options
 
@@ -103,23 +94,23 @@ Control this machine (self) and every same-account device connected over OpenBit
 
 - “看看所有在线设备上 OpenBitFun 仓库分别在哪个分支、是不是最新提交”
   - “Check which Git branch and commit every online device's OpenBitFun repo is on”
-- “直接看下 Linux 服务器当前开着的终端日志，并把配置改完重启服务”
-  - “Tail the running terminal logs on my Linux server, update its config file, and restart the service”
+- “检查我在线的 Mac 和 Windows 设备桌面权限和锁屏状态，如果就绪就把截图拉过来发我”
+  - “Check desktop permission and lock state on my online Mac and Windows devices, and pull screenshots if ready”
 - “把本机这个 patch 文件推到 Windows 电脑的工作区，直接跑一次单元测试把结果告诉我”
   - “Push this local patch file to my Windows workspace and run the unit tests directly”
-- “看看现在全账号有没有卡在权限审批上的会话，有的话列出来让我确认”
-  - “Check if any session across my devices is waiting for permission approval”
+- “看看现在全账号有没有卡在权限审批上的会话或未读通知，有的话列出来让我确认”
+  - “Check if any session across my devices is waiting for permission approval or has unread notifications”
 
 ## 实用贴士 / Good to know
 
-- 直接能力优先、远端会话兜底：查 Git、读写/管理/收发文件、跑命令、看/控持久终端请直接调用 git-inspect / read-file / write-file / manage-file / pull-file / push-file / run-command / terminal，不要为了这些操作去创建远端 Agent 会话。
-  - Direct primitives first, remote sessions last: use git-inspect, file management ops, run-command, and terminal directly instead of spawning remote Agent sessions for routine inspection, file edits, commands, or terminal logs.
-- 跨设备模型共享：确实需要拉起远端会话时，create-session 默认通过 Fleet 模型中继继承主控会话当前可用模型（凭证不离开主控机）；若已有旧会话遇到对端模型不通，可用 send-message 传 modelId: "controller" 切回主控模型。
-  - Seamless model sharing: when a remote session IS needed, create-session automatically inherits this controller's working model via Fleet model relay (credentials never leave the controller); pass modelId: "controller" on send-message to recover an existing session whose peer-local model fails.
-- 离线设备明确报错：指定离线或不存在的远端设备时直接失败，绝不会静默退回本机执行；超大构建产物（>128 MiB）或需断网续跑的任务请用 feature.detached-dispatch。
-  - Loud offline errors: naming an offline or unknown peer fails explicitly without local fallback; use feature.detached-dispatch for >128 MiB artifacts or offline-capable isolated Git jobs.
+- 清晰分工不绕圈：本机操作只用内置 ExecCommand/Read/Write；远端 OpenBitFun 设置/权限/诊断直接给 OpenBitFunControl 传顶层 target（不要对 feature.fleet 传顶层 target）；远端命令/文件/Git/PTY 用 feature.fleet 直接原语；远端会话 remote-session 仅作最后兜底。
+  - One clear tool per job: use built-in ExecCommand/Read/Write on THIS device; pass top-level target on OpenBitFunControl for remote peer settings/capabilities (such as feature.computer-use); use feature.fleet direct ops for remote peer commands/files/Git/PTY; reserve remote-session as last resort.
+- 不要传未展开路径：远端路径请使用相对工作区路径或绝对路径，切勿传 ~/... 或 %TEMP% 等未展开的 shell 占位符；先看 navigator 返回的 platform 再决定跨平台命令语法。
+  - Use real remote paths: pass workspace-relative or absolute paths (never unexpanded shell tokens like ~/... or %TEMP%), and check each peer's platform from navigator before choosing OS-specific commands.
+- 跨设备模型共享与安全降级：remote-session 默认经 Fleet 模型中继继承主控模型（凭证不离开主控机），离线设备直接报错不静默回退本机；超过 128 MiB 产物或断网续跑任务请用 feature.detached-dispatch。
+  - Model sharing & loud errors: remote-session auto-inherits this controller's working model via Fleet relay (credentials stay local), offline targets fail loudly with no local fallback, and >128 MiB artifacts or offline-capable jobs belong on feature.detached-dispatch.
 
-关联条目 / Related: `feature.detached-dispatch`, `feature.remote-connect`, `feature.projects`, `feature.ai-assistant`
+关联条目 / Related: `feature.detached-dispatch`, `feature.remote-connect`, `feature.computer-use`, `feature.projects`, `feature.ai-assistant`
 
 智能体会先查找相关功能或设置，确认目标后再替你打开、执行或修改。完整能力目录不会预先塞进对话上下文。
 

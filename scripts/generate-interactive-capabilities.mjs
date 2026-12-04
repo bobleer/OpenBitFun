@@ -1544,23 +1544,7 @@ function definitionAvailability(kind, handler, risk = 'write') {
     };
   }
   if (handler?.kind === 'provider' && handler.providerId === 'fleet') {
-    const readOnly = [
-      'navigator',
-      'git-inspect',
-      'read-file',
-      'list-files',
-      'search-files',
-      'device-detail',
-      'list-models',
-      'list-workspaces',
-      'list-sessions',
-      'wait-session',
-      'read-session',
-      'list-prompts',
-      'attention',
-      'recent-sessions',
-      'search-sessions',
-    ].includes(handler.operationId);
+    const readOnly = risk === 'read';
     return {
       desktop,
       cli: availability(true),
