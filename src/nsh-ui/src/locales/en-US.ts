@@ -1207,6 +1207,7 @@ export const enUSMessages = {
 
   // ── Shared Account Auth Modal & Flow ──
   "auth.missingVerificationCode": "Sign-in response did not include a verification code",
+  "auth.invalidAuthorizationUrl": "The sign-in service returned an invalid GitHub authorization URL.",
   "auth.openUrlFallback": "Open the verification URL in your browser to authorize.",
   "auth.openBrowserFailed": "Could not launch browser automatically: {{error}}",
   "auth.codeCopied": "Copied verification code {{code}}",
@@ -4142,6 +4143,9 @@ export const enUSMessages = {
   "signin.waiting": "Waiting for you to confirm…",
   "signin.startAgain": "Start again",
   "signin.copyCode": "Copy code",
+  "signin.copyLink": "Copy link",
+  "signin.linkCopied": "Sign-in link copied to clipboard.",
+  "signin.linkCopyFailed": "Could not copy sign-in link to clipboard.",
   "signin.signedIn": "Signed in",
   "signin.signedInAs": "Signed in as {{account}}",
   "signin.accountTitle": "Your account",

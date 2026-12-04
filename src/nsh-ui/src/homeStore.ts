@@ -9,6 +9,7 @@
 import { Clipboard, computed, openUrl, signal } from "nsh";
 import { readAccountIdentity, type AccountIdentity } from "./accountIdentity";
 import { invokeCommand, invokeRawCommand, listenEvent } from "./bridge";
+import { isValidGitHubAuthUrl } from "./controller/controllerPort";
 import { formatCount, formatTimestamp, formatTokens } from "./format";
 import { currentLocale, localizeHostError, tr } from "./i18n";
 import { isCommandUnavailable } from "./hostCommands";
@@ -437,6 +438,9 @@ export async function startGitHubSignIn(): Promise<void> {
     if (!deviceCode && !transactionId) {
       throw new Error(tr("auth.missingVerificationCode"));
     }
+    if (verificationUri && !isValidGitHubAuthUrl(verificationUri, { allowLegacyDeviceFlow: true })) {
+      throw new Error(tr("auth.invalidAuthorizationUrl"));
+    }
 
     githubAuthFlow.set({
       userCode,
@@ -449,7 +453,10 @@ export async function startGitHubSignIn(): Promise<void> {
 
     if (verificationUri) {
       try {
-        await openUrl(verificationUri);
+        const result = await openUrl(verificationUri);
+        if (result && !result.opened) {
+          authNotice.set(tr("auth.openUrlFallback"));
+        }
       } catch {
         authNotice.set(tr("auth.openUrlFallback"));
       }
@@ -464,10 +471,32 @@ export async function startGitHubSignIn(): Promise<void> {
 export async function openGitHubVerificationUrl(): Promise<void> {
   const uri = githubAuthFlow()?.verificationUri;
   if (!uri) return;
+  if (!isValidGitHubAuthUrl(uri, { allowLegacyDeviceFlow: true })) {
+    authError.set(tr("auth.invalidAuthorizationUrl"));
+    return;
+  }
   try {
-    await openUrl(uri);
+    const result = await openUrl(uri);
+    if (result && !result.opened) {
+      authNotice.set(tr("auth.openUrlFallback"));
+      return;
+    }
+    authNotice.set("");
   } catch (error) {
     authNotice.set(tr("auth.openBrowserFailed", { error: localizeHostError(error) }));
+  }
+}
+
+export async function copyGitHubVerificationUrl(): Promise<boolean> {
+  const uri = githubAuthFlow()?.verificationUri;
+  if (!uri) return false;
+  try {
+    await Clipboard.writeText(uri);
+    authNotice.set(tr("signin.linkCopied"));
+    return true;
+  } catch {
+    authNotice.set(tr("signin.linkCopyFailed"));
+    return false;
   }
 }
 

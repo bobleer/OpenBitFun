@@ -18,6 +18,7 @@ type LauncherView = {
   codeLength: number;
   githubAvailable: boolean;
   githubExpired: boolean;
+  githubCopied?: boolean;
   connectingId: string | null;
   error: string;
   percent: number | null;
@@ -31,7 +32,7 @@ type LauncherView = {
   labels: Readonly<Record<string, string>>;
 };
 
-type ActionName = "email" | "requestCode" | "code" | "verifyCode" | "resend" | "github" | "openGithub" | "pollGithub"
+type ActionName = "email" | "requestCode" | "code" | "verifyCode" | "resend" | "github" | "openGithub" | "copyGithub" | "pollGithub"
   | "backToEmail" | "disclaimerDetails" | "declineDisclaimer" | "agreeDisclaimer" | "retry" | "connect" | "signOut";
 type Action = (name: ActionName, value?: string) => void;
 
@@ -103,6 +104,8 @@ function GitHubStep(props: { view: LauncherView; send: Action }) {
     <Button label={props.view.githubExpired ? props.view.labels.startAgain : props.view.labels.openPage}
       variant="primary" fullWidth pill={false} disabled={props.view.busy} onPress={() => props.send(props.view.githubExpired ? "github" : "openGithub")} />
     <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", gap: space(2) }}>
+      <If when={!props.view.githubExpired}><Button label={props.view.labels.copyLink} size="sm" variant="text"
+        disabled={props.view.busy} onPress={() => props.send("copyGithub")} /></If>
       <If when={!props.view.githubExpired}><Button label={props.view.labels.checkNow} size="sm" variant="text"
         disabled={props.view.busy} onPress={() => props.send("pollGithub")} /></If>
       <Button label={props.view.labels.cancel} size="sm" variant="text" disabled={props.view.busy}

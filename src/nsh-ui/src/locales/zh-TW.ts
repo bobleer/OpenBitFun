@@ -1206,6 +1206,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
 
   // ── 通用帳號登入彈窗與授權流程 ──
   "auth.missingVerificationCode": "登入回應缺少驗證碼",
+  "auth.invalidAuthorizationUrl": "登入服務回傳了無效的 GitHub 授權連結。",
   "auth.openUrlFallback": "請在瀏覽器中開啟下方驗證連結以完成授權。",
   "auth.openBrowserFailed": "無法自動開啟瀏覽器：{{error}}",
   "auth.codeCopied": "已複製驗證碼 {{code}}",
@@ -4141,6 +4142,9 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "signin.waiting": "等待你確認…",
   "signin.startAgain": "重新開始",
   "signin.copyCode": "複製驗證碼",
+  "signin.copyLink": "複製連結",
+  "signin.linkCopied": "已將登入連結複製到剪貼簿。",
+  "signin.linkCopyFailed": "無法將登入連結複製到剪貼簿。",
   "signin.signedIn": "已登入",
   "signin.signedInAs": "已登入：{{account}}",
   "signin.accountTitle": "你的帳號",

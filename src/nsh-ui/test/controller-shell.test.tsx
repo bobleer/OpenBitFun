@@ -8,7 +8,7 @@
 // fixtures. The device list shows only for the explicit failure states.
 
 import { expect, open, test, type App } from "nsh/test";
-import type { ControllerDevice } from "../src/controller/controllerPort";
+import { isValidGitHubAuthUrl, readGitHubChallenge, type ControllerDevice } from "../src/controller/controllerPort";
 import { forgetSessionHint, readSessionHint, rememberSessionHint } from "../src/controller/sessionHint";
 import { pickUiSourceDevice } from "../src/controller/controllerStore";
 import {
@@ -375,12 +375,30 @@ test("GitHub registers the controller with its own key and shows the account’s
   await app.press("remote-disclaimer-agree");
   await app.waitFor("label:home-github-open-url");
   expect(app.openedUrls()).toContain("https://github.com/login/oauth/authorize?state=1");
+  await app.press("label:home-github-copy-link");
+  await app.waitUntil(() => app.clipboard() === "https://github.com/login/oauth/authorize?state=1");
   await app.press("label:home-github-poll");
   await until(app, "text:Old laptop");
   expect(host.requests.map(request => request.body)).toEqual([
     { deviceId: "web-1", publicKey: "d2ViLWtleQ==" }, { transactionId: "web-flow" },
   ]);
   expect(host.deviceFetches).toBe(1);
+});
+
+test("GitHub authorization URL validation rejects truncated redirect_uri and TUI border corruption", () => {
+  const valid =
+    "https://github.com/login/oauth/authorize?client_id=Ov23liwg8wrxNg1UopOX&redirect_uri=https%3A%2F%2Fauth.openbitfun.com%2Fapi%2Fv1%2Fauth%2Fgithub%2Fcallback&scope=&state=abc&code_challenge=def&code_challenge_method=S256";
+  expect(isValidGitHubAuthUrl(valid)).toBe(true);
+  expect(readGitHubChallenge({ transactionId: "t1", authorizationUrl: valid, pollIntervalSeconds: 3 }).authorizationUrl).toBe(valid);
+
+  const truncated =
+    "https://github.com/login/oauth/authorize?client_id=Ov23liwg8wrxNg1UopOX&redirect_uri=https%3A%2F%2Fauth.openbitfun.com";
+  const boxCorrupted = `${truncated}│%2Fapi%2Fv1%2Fauth%2Fgithub%2Fcallback`;
+  const evilHost = "https://github.com.evil.test/login/oauth/authorize?state=1";
+  for (const bad of [truncated, boxCorrupted, evilHost, "https://github.com/login/oauth/authorize?"]) {
+    expect(isValidGitHubAuthUrl(bad)).toBe(false);
+    expect(() => readGitHubChallenge({ transactionId: "t1", authorizationUrl: bad, pollIntervalSeconds: 3 })).toThrow();
+  }
 });
 
 test("sign in with the email code; the device opens by itself and runs in place over the end-to-end channel", async () => {

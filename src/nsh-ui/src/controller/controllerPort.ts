@@ -45,10 +45,82 @@ export interface ControllerGitHubSignIn {
   poll(transactionId: string): Promise<ControllerGitHubPoll>;
 }
 
+/**
+ * Validates a GitHub authorization URL before opening or copying it.
+ *
+ * Matches the backend `validate_github_authorization_url` contract:
+ * strict printable ASCII (no whitespace, control, or box-drawing chars),
+ * `https://github.com/login/oauth/authorize?<query>` (or `/login/device` when
+ * legacy device flow is explicitly allowed), well-formed query pairs, and—when
+ * `redirect_uri` is present—a complete `https://` or loopback `http://` URL
+ * with a non-empty callback path (rejecting truncated host-only callbacks).
+ */
+export function isValidGitHubAuthUrl(
+  raw: string,
+  options?: { allowLegacyDeviceFlow?: boolean },
+): boolean {
+  if (typeof raw !== "string" || raw.length === 0 || !/^[\x21-\x7e]+$/.test(raw)) {
+    return false;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (
+    parsed.protocol !== "https:" ||
+    parsed.hostname !== "github.com" ||
+    parsed.port !== "" ||
+    parsed.username !== "" ||
+    parsed.password !== "" ||
+    parsed.hash !== ""
+  ) {
+    return false;
+  }
+  if (options?.allowLegacyDeviceFlow && parsed.pathname === "/login/device") {
+    return true;
+  }
+  if (parsed.pathname !== "/login/oauth/authorize" || parsed.search.length <= 1) {
+    return false;
+  }
+  const pairs = parsed.search.slice(1).split("&");
+  let sawRedirectUri = false;
+  for (const pair of pairs) {
+    const eq = pair.indexOf("=");
+    if (eq <= 0) return false;
+    if (pair.slice(0, eq) === "redirect_uri") {
+      sawRedirectUri = true;
+    }
+  }
+  if (sawRedirectUri) {
+    const redirectRaw = parsed.searchParams.get("redirect_uri") ?? "";
+    if (!redirectRaw || !/^[\x21-\x7e]+$/.test(redirectRaw)) return false;
+    let redirect: URL;
+    try {
+      redirect = new URL(redirectRaw);
+    } catch {
+      return false;
+    }
+    const isHttps = redirect.protocol === "https:" && redirect.hostname.length > 0;
+    const isLoopbackHttp =
+      redirect.protocol === "http:" &&
+      (redirect.hostname === "localhost" ||
+        redirect.hostname === "127.0.0.1" ||
+        redirect.hostname === "[::1]" ||
+        redirect.hostname === "::1");
+    if ((!isHttps && !isLoopbackHttp) || redirect.username !== "" || redirect.password !== "") {
+      return false;
+    }
+    if (redirect.pathname.length <= 1) return false;
+  }
+  return true;
+}
+
 export function readGitHubChallenge(value: unknown): ControllerGitHubChallenge {
   const item = value as Partial<ControllerGitHubChallenge> | null;
   if (typeof item?.transactionId !== "string" || !item.transactionId || typeof item.authorizationUrl !== "string" ||
-      !item.authorizationUrl.startsWith("https://github.com/login/oauth/authorize?") ||
+      !isValidGitHubAuthUrl(item.authorizationUrl) ||
       typeof item.pollIntervalSeconds !== "number" || item.pollIntervalSeconds <= 0) {
     throw new ControllerError("unavailable", "The account service returned an invalid GitHub authorization.");
   }
