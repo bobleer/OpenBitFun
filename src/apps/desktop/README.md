@@ -684,8 +684,10 @@ If installation fails, the pending update remains available to retry. Use
 
 On macOS the update replaces the application bundle in place (asking for an
 administrator password when the bundle's folder is not writable) and restarts.
-Windows and Linux builds report that in-place installation is not available yet;
-download the new package from openbitfun.com.
+On Windows and Linux, extract the full portable package into a user-writable
+directory to enable in-place updates when the feed offers a native update for
+the platform. The app stages and verifies the archive before offering a restart.
+Linux requires a filesystem that supports atomic directory exchange.
 
 Installed builds of the earlier Tauri-based desktop update into the native app on
 macOS through their usual update flow: the release lists the native package under

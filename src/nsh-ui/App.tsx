@@ -80,7 +80,7 @@ import {
 } from "./src/controller/controllerStore";
 import { ControllerShell } from "./src/controller/ControllerShell";
 import { loadLocalDeviceId, localDeviceId } from "./src/devicePrefsStore";
-import { basename } from "./src/format";
+import { basename, formatPercent } from "./src/format";
 import {
   isAuthRequiredError,
   localizeHostError,
@@ -1035,6 +1035,9 @@ function AccountRow() {
         >
           {accountLabel()}
         </Text>
+        <If when={isUpdateDownloading()}>
+          <AppUpdateProgress />
+        </If>
       </View>
       <IconButton
         icon="settings"
@@ -1276,19 +1279,85 @@ function errorText(error: unknown): string {
 // ── App updates (the desktop's update menu: check, download, install) ─────────
 // Every update command is controller local, so a driven peer never answers them.
 
-type UpdatePhase = "idle" | "checking" | "available" | "downloading" | "ready" | "installing";
+type UpdatePhase = "idle" | "checking" | "available" | "downloading" | "verifying" | "ready" | "installing";
+type UpdateDownload = { version: string; phase: "downloading" | "verifying"; fraction: number | null };
+type PendingAppUpdate = { version?: string; installError?: string };
+type AppUpdateStatus = { download: UpdateDownload | null; pending: PendingAppUpdate | null };
 const updatePhase = signal<UpdatePhase>("idle");
 const updateVersion = signal<string>("");
-let updateStateRead = false;
+const updateFraction = signal<number | null>(null);
+let updateRevision = 0;
 
-async function readPendingUpdate(): Promise<void> {
-  if (updateStateRead || !inAppUpdatesAvailable()) return;
-  updateStateRead = true;
+function isUpdateDownloading(): boolean {
+  return updatePhase() === "downloading" || updatePhase() === "verifying";
+}
+
+function updateProgressLabel(): string {
+  if (updatePhase() === "verifying") return tr("shell.updates.verifying");
+  const label = tr("shell.updates.downloading");
+  const percent = formatPercent(updateFraction());
+  return percent ? `${label} ${percent}` : label;
+}
+
+function AppUpdateProgress() {
+  const width = space.xl + space.lg;
+  return (
+    <View
+      role="progressbar"
+      testID="app-update-progress"
+      accessibilityLabel={updateProgressLabel()}
+      accessibilityValue={{ text: updateProgressLabel() }}
+      tooltip={<TooltipBubble text={updateProgressLabel()} />}
+      style={{ flexShrink: 0, width, alignItems: "center", gap: space.hair }}
+    >
+      <Text style={textStyle("micro", { color: palette().chromeTextMuted, tabular: true })}>
+        {formatPercent(updateFraction()) || "…"}
+      </Text>
+      <If when={updateFraction() !== null}>
+        <View style={{ width: "100%", height: 3, borderRadius: radii.pill, backgroundColor: palette().chromeBorder, overflow: "hidden" }}>
+          <View style={{ width: width * (updateFraction() ?? 0), height: "100%", backgroundColor: palette().chromeAccent }} />
+        </View>
+      </If>
+    </View>
+  );
+}
+
+function applyUpdateDownload(download: UpdateDownload): void {
+  // The legacy progress payload has only byte counts. Its command response
+  // still completes a manual update on an older desktop backend.
+  if (!download?.version || updatePhase() === "installing") return;
+  updateRevision++;
+  updateVersion.set(download.version);
+  updateFraction.set(download.fraction);
+  updatePhase.set(download.phase);
+}
+
+function showReadyUpdate(pending: PendingAppUpdate | null, notify: boolean): void {
+  if (!pending?.version || updatePhase() === "installing") return;
+  const changed = pending.version !== updateVersion() || updatePhase() !== "ready";
+  updateVersion.set(pending.version);
+  updatePhase.set("ready");
+  if (pending.installError) {
+    pushToast(tr("shell.updates.failed", { error: errorText(pending.installError) }), "error");
+  } else if (notify && changed) {
+    pushToast(tr("shell.updates.readyVersion", { version: pending.version }), "info");
+  }
+}
+
+async function readPendingUpdate(notify = false): Promise<void> {
+  if (!inAppUpdatesAvailable()) return;
+  const revision = ++updateRevision;
   try {
-    const pending = await invokeCommand<{ version?: string } | null>("get_pending_update", {});
-    if (pending?.version) {
-      updateVersion.set(pending.version);
-      updatePhase.set("ready");
+    const status = await invokeCommand<AppUpdateStatus | PendingAppUpdate | null>("get_pending_update", {
+      includeDownload: true,
+    });
+    if (revision !== updateRevision) return;
+    if (status && "download" in status) {
+      if (status.download) applyUpdateDownload(status.download);
+      else if (status.pending) showReadyUpdate(status.pending, notify);
+      else if (isUpdateDownloading()) updatePhase.set("available");
+    } else {
+      showReadyUpdate(status, notify);
     }
   } catch (error) {
     console.warn("Failed to read pending update", error);
@@ -1296,9 +1365,10 @@ async function readPendingUpdate(): Promise<void> {
 }
 
 async function checkForAppUpdates(): Promise<void> {
-  if (updatePhase() === "checking" || updatePhase() === "downloading" || updatePhase() === "installing") {
+  if (updatePhase() === "checking" || isUpdateDownloading() || updatePhase() === "installing") {
     return;
   }
+  updateRevision++;
   const previous = updatePhase();
   updatePhase.set("checking");
   try {
@@ -1307,6 +1377,7 @@ async function checkForAppUpdates(): Promise<void> {
       currentVersion?: string;
       latestVersion?: string | null;
     }>("check_for_updates", {});
+    if (updatePhase() !== "checking") return;
     if (result?.updateAvailable && result.latestVersion) {
       if (previous === "ready" && updateVersion() === result.latestVersion) {
         updatePhase.set("ready");
@@ -1321,6 +1392,7 @@ async function checkForAppUpdates(): Promise<void> {
       pushToast(tr("shell.updates.upToDate", { version: result?.currentVersion ?? "" }), "success");
     }
   } catch (error) {
+    if (updatePhase() !== "checking") return;
     updatePhase.set(previous === "ready" ? "ready" : "idle");
     pushToast(tr("shell.updates.failed", { error: errorText(error) }), "error");
   }
@@ -1329,23 +1401,31 @@ async function checkForAppUpdates(): Promise<void> {
 async function downloadAppUpdate(): Promise<void> {
   const expected = updateVersion();
   if (!expected || updatePhase() !== "available") return;
+  updateRevision++;
+  updateFraction.set(null);
   updatePhase.set("downloading");
   try {
-    const pending = await invokeCommand<{ version?: string; installError?: string }>("download_update", {
+    const pending = await invokeCommand<PendingAppUpdate>("download_update", {
       expectedVersion: expected,
     });
-    updateVersion.set(pending?.version || expected);
-    updatePhase.set("ready");
-    pushToast(tr("shell.updates.readyVersion", { version: updateVersion() }), "success");
+    if (isUpdateDownloading() && updateVersion() !== expected && updateVersion() !== pending?.version) return;
+    showReadyUpdate(pending?.version ? pending : { version: expected }, true);
   } catch (error) {
-    updatePhase.set("available");
-    pushToast(tr("shell.updates.failed", { error: errorText(error) }), "error");
+    showUpdateDownloadFailure(expected, error);
   }
+}
+
+function showUpdateDownloadFailure(version: string, error: unknown): void {
+  if (!isUpdateDownloading() || updateVersion() !== version) return;
+  updateRevision++;
+  updatePhase.set("available");
+  pushToast(tr("shell.updates.failed", { error: errorText(error) }), "error");
 }
 
 async function installAppUpdate(): Promise<void> {
   const version = updateVersion();
   if (!version || updatePhase() !== "ready") return;
+  updateRevision++;
   updatePhase.set("installing");
   try {
     await invokeCommand<unknown>("install_pending_update", { version });
@@ -1378,7 +1458,8 @@ function updateMenuItem(): DropdownMenuItem {
         onSelect: () => void downloadAppUpdate(),
       };
     case "downloading":
-      return { id: "footer-updates", label: tr("shell.updates.downloading"), icon: "download", disabled: true };
+    case "verifying":
+      return { id: "footer-updates", label: updateProgressLabel(), icon: "download", disabled: true };
     case "ready":
       return {
         id: "footer-updates",
@@ -3353,6 +3434,14 @@ function FleetUpdateNotice() {
   );
 }
 
+function AppUpdateProgressNotice() {
+  return (
+    <If when={!drawerOpen() && isUpdateDownloading()}>
+      <FloatingNotice persistent icon="download" message={updateProgressLabel()} accessibilityLabel="app-update-progress-notice" />
+    </If>
+  );
+}
+
 /** The connected device or fleet now ships a newer web UI bundle; reload on the user's cue. */
 function WebUiUpdateNotice() {
   const label = () => {
@@ -3382,12 +3471,23 @@ function StudioApp() {
     untracked(() => syncGlobalNativeTheme(family));
   });
   // Fast local-only reads first (zero network RTT): theme, font, content width, layout, window chrome.
-  bindWindowShell(() => {
-    let current = true;
-    cleanup(() => { current = false; });
-    void initWindowChrome().then(() => {
-      if (current && nativeWindow()) void readPendingUpdate();
-    });
+  bindWindowShell(() => { void initWindowChrome(); });
+  effect(() => {
+    if (!inAppUpdatesAvailable()) return;
+    const localUpdateEvent = (origin: string) => !origin || origin === entryDeviceId();
+    cleanup(listenEvent<UpdateDownload>("openbitfun-update-progress", (download, meta) => {
+      if (localUpdateEvent(meta.origin)) applyUpdateDownload(download);
+    }));
+    cleanup(listenEvent<{ version: string; error: string }>("openbitfun-update-failed", (failure, meta) => {
+      if (failure && localUpdateEvent(meta.origin)) showUpdateDownloadFailure(failure.version, failure.error);
+    }));
+    cleanup(listenEvent("openbitfun-update-ready", (_, meta) => {
+      if (localUpdateEvent(meta.origin)) void readPendingUpdate(true);
+    }));
+    cleanup(listenEvent("backend://events-dropped", (_, meta) => {
+      if (localUpdateEvent(meta.origin)) void readPendingUpdate();
+    }));
+    untracked(() => { void readPendingUpdate(); });
   });
   const localAppearanceReady = loadAppearance();
   void loadLocalFontPreference();
@@ -3811,6 +3911,7 @@ function StudioApp() {
       <CompactChatWebOverlay />
       <BackendConnectionBanner />
       <FleetUpdateNotice />
+      <AppUpdateProgressNotice />
       <WebUiUpdateNotice />
       <ErrorBanner />
     </View>
