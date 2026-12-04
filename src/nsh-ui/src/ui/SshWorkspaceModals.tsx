@@ -238,7 +238,7 @@ import {
   InlineConfirmBar,
   InlineDeleteConfirm,
   InputBox,
-  SearchInput,
+  SearchField,
   SegmentedTabs,
   ToggleSwitch,
   TooltipBubble,
@@ -1179,7 +1179,7 @@ function SshConnectionModal() {
       <If when={!showNewForm()}>
         <View style={{ gap: space.md }}>
           <If when={savedConnectionsForTarget().length >= 6 || sshSavedSearch().trim() !== ""}>
-            <SearchInput
+            <SearchField
               size="md"
               value={sshSavedSearch()}
               placeholder={tr("ssh.searchConnections")}
@@ -2618,7 +2618,7 @@ function RemoteFileBrowserModal() {
         </View>
 
         <If when={browserEntries().length > 12 || browserFilter().trim() !== ""}>
-          <SearchInput
+          <SearchField
             size={compactLayout() ? "lg" : "sm"}
             value={browserFilter()}
             placeholder={tr("ssh.filterDirectory")}

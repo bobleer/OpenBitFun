@@ -110,7 +110,7 @@ import {
   focusRingStyle,
   InlineBanner,
   InputBox,
-  SearchInput,
+  SearchField,
   SegmentedTabs,
   ToggleSwitch,
   configRowInset,
@@ -923,7 +923,7 @@ export function SkillsScene(props: { embedded?: boolean }) {
         <If
           when={skillsTab() === "installed"}
           else={
-            <SearchInput
+            <SearchField
               size="sm"
               pill={false}
               value={marketSearchQuery()}
@@ -940,7 +940,7 @@ export function SkillsScene(props: { embedded?: boolean }) {
           }
         >
           <>
-            <SearchInput
+            <SearchField
               size="sm"
               pill={false}
               value={skillSearchQuery()}
@@ -977,7 +977,7 @@ export function SkillsScene(props: { embedded?: boolean }) {
         </If>
       }
     >
-      <SearchInput
+      <SearchField
         size="sm"
         pill={false}
         value={groupSearch()}

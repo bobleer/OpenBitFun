@@ -15,7 +15,11 @@
 
 import { Canvas, cleanup, Clipboard, computed, openUrl, Path2D, Scroll, signal, Text, View } from "nsh";
 import type { JSX, Signal } from "nsh";
-import { Input, Slider, TextView } from "nsh/base";
+import { TextView } from "nsh/base";
+import { UiTheme } from "../../../../design-system/packages/nsh-ui/src/appearance";
+import { Field } from "../../../../design-system/packages/nsh-ui/src/controls";
+import { Checkbox, Radio } from "../../../../design-system/packages/nsh-ui/src/forms";
+import { RangeSlider } from "../../../../design-system/packages/nsh-ui/src/progress";
 import type { ToolCallView } from "../format";
 import { tr } from "../i18n";
 import { LegacyFigure } from "../visualize/LegacyFigure";
@@ -28,10 +32,9 @@ import {
   type RendererCapabilities,
 } from "../visualize/figureSpec";
 import { documentWebViewsAvailable } from "../ui/markdownEditor";
-import { compactLayout, controlHeight, fontMono, inputFontSans, layout, palette, radii, space as themeSpace, textLineHeight, textSize, typeScale } from "../theme";
-import { Icon, type IconName } from "../ui/icons";
+import { compactLayout, componentAppearance, controlHeight, fontMono, inputFontSans, layout, palette, radii, space as themeSpace, textLineHeight, textSize, typeScale } from "../theme";
+import { Icon, isIconName, type IconName } from "../ui/icons";
 import { ChoiceIndicator } from "../ui/ChoiceIndicator";
-import { LUCIDE_PATHS } from "../ui/lucideIcons";
 import { createMarkdownStyles } from "../ui/markdown";
 import { createPopupFade, MOTION_DURATION, paintTransition, pressTransition, tactileActiveStyle } from "../ui/motion";
 import { SelectDropdown, pushToast } from "../ui/overlays";
@@ -245,7 +248,8 @@ export function GenUIApplication(props: {
     },
   };
   return (
-    <View accessibilityLabel={`genui-${props.cardId}`} style={{ width: "100%", minWidth: 0, maxWidth: "100%", gap: 8 }}>
+    <UiTheme.Provider value={componentAppearance()}>
+      <View accessibilityLabel={`genui-${props.cardId}`} style={{ width: "100%", minWidth: 0, maxWidth: "100%", gap: 8 }}>
       <If when={props.doc.title}>
         <Text
           style={{
@@ -280,6 +284,7 @@ export function GenUIApplication(props: {
         )}
       </If>
     </View>
+    </UiTheme.Provider>
   );
 }
 
@@ -901,8 +906,7 @@ function stripInlineMarkdown(text: string): string {
 }
 
 function iconNameOf(value: unknown): IconName | null {
-  if (typeof value !== "string" || !value) return null;
-  return Object.prototype.hasOwnProperty.call(LUCIDE_PATHS, value) ? (value as IconName) : null;
+  return isIconName(value) ? value : null;
 }
 
 function GenEqualCardRow(props: { node: GenElement; ctx: GenContext }) {
@@ -1338,11 +1342,11 @@ function GenField(props: { node: GenElement; ctx: GenContext }) {
   return (
     <View style={{ ...FLEX_BOUNDED, gap: themeSpace.chip }}>
       {fieldLabel({ label: p().label })}
-      <Input
+      <Field
         value={display(p().value)}
         placeholder={display(p().placeholder) || (props.node.component === "DatePicker" ? "YYYY-MM-DD" : "")}
         multiline={multiline}
-        accessibilityLabel={`genui-field-${display(p().label) || binding() || props.node.key}`}
+        label={`genui-field-${display(p().label) || binding() || props.node.key}`}
         readonly={!binding() || !props.ctx.interactive()}
         onFocus={() => focused.set(true)}
         onBlur={() => focused.set(false)}
@@ -1359,20 +1363,20 @@ function GenField(props: { node: GenElement; ctx: GenContext }) {
           borderWidth: 1,
           borderColor: focused() ? palette().fieldFocusBorder : palette().border,
           backgroundColor: palette().inputBg,
+        }}
+        inputStyle={{
           fontFamily: inputFontSans(),
           fontSize: compactLayout() ? Math.max(16, textSize(14)) : textSize(14),
           color: palette().text,
-          placeholderColor: palette().textMuted,
-          caretColor: palette().accent,
           ...paintTransition(MOTION_DURATION.fast),
         }}
-        onChange={event => {
+        onChange={value => {
           const name = binding();
           if (!name) return;
           if (p().type === "number") {
-            const parsed = Number(event.value);
-            props.ctx.set(name, event.value.trim() === "" || Number.isNaN(parsed) ? event.value : parsed);
-          } else props.ctx.set(name, event.value);
+            const parsed = Number(value);
+            props.ctx.set(name, value.trim() === "" || Number.isNaN(parsed) ? value : parsed);
+          } else props.ctx.set(name, value);
         }}
       />
     </View>
@@ -1437,11 +1441,11 @@ function GenChoice(props: { node: GenElement; ctx: GenContext }) {
           {fieldLabel({ label: p().label })}
           <Each of={options()} key={option => option.value}>
             {option => (
-              <View
-                role="radio"
-                accessibilityLabel={`genui-option-${option().value}`}
-                accessibilityState={{ selected: current() === option().value, checked: current() === option().value }}
-                onPress={() => choose(option().value)}
+              <Radio
+                label={`genui-option-${option().value}`}
+                checked={current() === option().value}
+                readOnly={!props.node.bindings.value || !props.ctx.interactive()}
+                onCheckedChange={() => choose(option().value)}
                 style={{
                   flexDirection: "row",
                   alignItems: "center",
@@ -1457,18 +1461,15 @@ function GenChoice(props: { node: GenElement; ctx: GenContext }) {
                   userSelect: "none",
                   ...pressTransition(MOTION_DURATION.fast),
                 }}
-                hoverStyle={{ backgroundColor: palette().surfaceSubtle }}
-                activeStyle={tactileActiveStyle(0.985)}
-                focusVisibleStyle={focusRingStyle()}
+
               >
-                <ChoiceIndicator kind="radio" checked={current() === option().value} />
                 <View style={{ flex: 1, minWidth: 0, gap: themeSpace.hair }}>
                   <Text style={{ ...FLEX_BOUNDED, color: palette().text, fontSize: textSize(14), lineHeight: textLineHeight(14, 1.4) }}>{option().label}</Text>
                   <If when={option().description ?? ""}>
                     {text => <Text style={{ ...FLEX_BOUNDED, color: palette().textSecondary, fontSize: textSize(12), lineHeight: textLineHeight(12, 1.4) }}>{text()}</Text>}
                   </If>
                 </View>
-              </View>
+              </Radio>
             )}
           </Each>
         </View>
@@ -1507,7 +1508,7 @@ function GenSlider(props: { node: GenElement; ctx: GenContext }) {
           {shown()}
         </Text>
       </View>
-      <Slider
+      <RangeSlider color={palette().accent} trackColor="transparent" radius={radii.pill}
         value={value()}
         min={min()}
         max={max()}
@@ -1519,9 +1520,9 @@ function GenSlider(props: { node: GenElement; ctx: GenContext }) {
         indicatorStyle={{ height: themeSpace.xs, borderRadius: radii.pill, backgroundColor: palette().surfaceTertiary }}
         rangeStyle={{ height: themeSpace.xs, borderRadius: radii.pill, backgroundColor: palette().accent }}
         thumbStyle={{ width: themeSpace.lg, height: themeSpace.lg, borderRadius: radii.pill, backgroundColor: palette().panelRaised, borderWidth: 1, borderColor: palette().borderStrong }}
-        onChange={event => {
+        onChange={next => {
           const name = props.node.bindings.value;
-          if (name && typeof event.value === "number") props.ctx.set(name, event.value);
+          if (name) props.ctx.set(name, next);
         }}
       />
     </View>
@@ -1531,13 +1532,12 @@ function GenSlider(props: { node: GenElement; ctx: GenContext }) {
 function GenCheckbox(props: { node: GenElement; ctx: GenContext }) {
   const checked = () => truthy(props.node.props.checked);
   return (
-    <View
-      role="checkbox"
-      accessibilityLabel={`genui-check-${display(props.node.props.label)}`}
-      accessibilityState={{ checked: checked() }}
-      onPress={() => {
+    <Checkbox
+      label={`genui-check-${display(props.node.props.label)}`}
+      checked={checked()} readOnly={!props.node.bindings.checked || !props.ctx.interactive()}
+      onCheckedChange={next => {
         const name = props.node.bindings.checked;
-        if (name && props.ctx.interactive()) props.ctx.set(name, !checked());
+        if (name && props.ctx.interactive()) props.ctx.set(name, next);
       }}
       style={{
         ...FLEX_BOUNDED,
@@ -1552,10 +1552,8 @@ function GenCheckbox(props: { node: GenElement; ctx: GenContext }) {
         userSelect: "none",
         ...pressTransition(MOTION_DURATION.fast),
       }}
-      activeStyle={tactileActiveStyle(0.98)}
-      focusVisibleStyle={focusRingStyle()}
+
     >
-      <ChoiceIndicator kind="checkbox" checked={checked()} />
       <Text
         style={{
           flexShrink: 1,
@@ -1568,7 +1566,7 @@ function GenCheckbox(props: { node: GenElement; ctx: GenContext }) {
       >
         {display(props.node.props.label)}
       </Text>
-    </View>
+    </Checkbox>
   );
 }
 

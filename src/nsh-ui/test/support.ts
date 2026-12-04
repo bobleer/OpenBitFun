@@ -4194,8 +4194,9 @@ const TREE = "label:sidebar-device-tree";
 async function openSessionTree(app: ShellNavigator): Promise<void> {
   if (app.shows("phone-tab-all-sessions")) {
     await app.press("phone-tab-all-sessions");
-  } else if (!app.shows(TREE) && app.shows("toggle-drawer")) {
-    await app.press("toggle-drawer");
+  } else {
+    if (app.shows("settings-scope-list")) await app.press("id:nav-settings-button");
+    if (!app.shows(TREE) && app.shows("toggle-drawer")) await app.press("toggle-drawer");
   }
   await app.waitFor(TREE);
 }
@@ -4296,8 +4297,11 @@ export async function openToolScene(
   app: ShellNavigator & { type(target: string, text: string): Promise<unknown> },
   tool: "files" | "git" | "terminal" | "browser",
 ): Promise<void> {
+  if (app.shows("settings-scope-list")) await app.press("id:nav-settings-button");
+  await app.waitFor("global-search-trigger");
   await app.press("global-search-trigger");
   await app.type("global-search-input", `>${tool}`);
   await app.press(`id:global-search-item-command:${tool}`);
+  if (app.shows("aux-expand") && !app.shows(`workbench-switch-${tool}`)) await app.press("aux-expand");
 }
 // end shell navigation (wave 15 UI-A)

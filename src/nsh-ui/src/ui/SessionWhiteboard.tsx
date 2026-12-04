@@ -5,12 +5,16 @@ import {
   Picker,
   platform,
   signal,
-  Text,
   untracked,
   View,
   WebView,
+  type Size,
   type WebViewRef,
 } from "nsh";
+import { UiTheme } from "../../../../design-system/packages/nsh-ui/src/appearance";
+import { Button, IconButton } from "../../../../design-system/packages/nsh-ui/src/controls";
+import { Alert, Empty, LoadingState } from "../../../../design-system/packages/nsh-ui/src/feedback";
+import { ToolbarGroup } from "../../../../design-system/packages/nsh-ui/src/navigation";
 import { rendererAssets } from "../documentRenderers";
 import { listenEvent } from "../bridge";
 import { runningTurnOf } from "../state";
@@ -25,10 +29,11 @@ import {
   inspectorBoardOwner,
   type BoardOwner,
 } from "../sessionWhiteboard";
-import { palette, resolvedScheme, space, textStyle } from "../theme";
+import { componentAppearance, palette, resolvedScheme, space } from "../theme";
 import { readRendererAsset, resolveBrowserAsset } from "./documentRendererAssets";
-import { Button, IconButton } from "./primitives";
+import { Icon } from "./icons";
 import { pushToast } from "./overlays";
+import { BoardProposalPreview, readBoardPreview, type BoardPreview } from "./BoardProposalPreview";
 
 function boardHtml(url?: string) {
   const src = url?.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
@@ -52,18 +57,20 @@ function boardAppearance() {
 export function SessionWhiteboard() {
   const owner = inspectorBoardOwner;
   return (
-    <If when={owner()} else={<Text style={textStyle("body")}>{tr("board.needSession")}</Text>}>
-      <Each of={owner() ? [owner()!.connection] : []} key={(connection) => connection}>
-        {() => (
-          <Each
-            of={owner() ? [owner()!] : []}
-            key={(item) => JSON.stringify([item.key, item.workspaceId, item.root])}
-          >
-            {(item) => <BoardPane owner={item()} />}
-          </Each>
-        )}
-      </Each>
-    </If>
+    <UiTheme.Provider value={componentAppearance()}>
+      <If when={owner()} else={<Empty description={tr("board.needSession")} />}>
+        <Each of={owner() ? [owner()!.connection] : []} key={(connection) => connection}>
+          {() => (
+            <Each
+              of={owner() ? [owner()!] : []}
+              key={(item) => JSON.stringify([item.key, item.workspaceId, item.root])}
+            >
+              {(item) => <BoardPane owner={item()} />}
+            </Each>
+          )}
+        </Each>
+      </If>
+    </UiTheme.Provider>
   );
 }
 
@@ -74,7 +81,8 @@ function BoardPane(props: { owner: BoardOwner }) {
     notice = signal(""),
     failed = signal(false),
     busy = signal(false);
-  const previewId = signal("");
+  const preview = signal<BoardPreview | null>(null);
+  const viewport = signal<Size>({ width: 0, height: 0 });
   let inFlight: BoardReviewRequest | null = null;
   function ownRequest() {
     const r = requestedBoardReview();
@@ -94,6 +102,11 @@ function BoardPane(props: { owner: BoardOwner }) {
   function send(type: string, fields: Record<string, unknown> = {}) {
     frame?.postMessage(JSON.stringify({ channel: "session-whiteboard", type, ...fields }));
   }
+  function closePreview() {
+    if (!preview()) return;
+    preview.set(null);
+    send("closePreview");
+  }
   function error(message: string) {
     if (!disposed) {
       notice.set(message);
@@ -109,7 +122,7 @@ function BoardPane(props: { owner: BoardOwner }) {
     failed.set(false);
     notice.set("");
     inserting = "";
-    previewId.set("");
+    preview.set(null);
     clearTimeout(deadline);
     try {
       const asset = rendererAssets()?.whiteboardScript;
@@ -204,18 +217,18 @@ function BoardPane(props: { owner: BoardOwner }) {
     notice.set("");
     try {
       if (request.action === "view") {
-        send("closePreview");
+        closePreview();
         finishRequest(request);
         busy.set(false);
         return;
       }
-      if (previewId() && previewId() !== request.reviewId) send("closePreview");
+      if (preview()?.id !== request.reviewId) closePreview();
       if (doc.state() === "conflict") throw new Error(tr("board.conflict"));
       const latest = await doc.reviewForTurn(request.turnId);
       if (disposed || requestedBoardReview() !== request) return;
       if (latest?.id !== request.reviewId || runningTurnOf(props.owner.sessionId, props.owner.device) === request.turnId)
         throw new Error(tr("board.stale"));
-      send(request.action === "apply" ? "applyProposal" : "previewProposal", { review: latest, label: tr("board.preview") });
+      send(request.action === "apply" ? "applyProposal" : "previewProposal", { review: latest });
     } catch (e) {
       finishRequest(request);
       error(String(e));
@@ -284,12 +297,18 @@ function BoardPane(props: { owner: BoardOwner }) {
       mounted.set(true);
     }
     if (m.type === "change" && mounted() && typeof m.scene === "string") doc.change(m.scene);
-    if (m.type === "previewed" && inFlight?.reviewId === m.id) {
-      previewId.set(m.id);
+    if (m.type === "previewed" && inFlight?.action === "preview" && inFlight.reviewId === m.id) {
+      const drawing = readBoardPreview(m);
       finishRequest(inFlight);
       busy.set(false);
+      if (!drawing) {
+        send("closePreview");
+        error(tr("board.operationFailed"));
+      } else {
+        preview.set(drawing);
+      }
     }
-    if (m.type === "previewClosed" && m.id === previewId()) previewId.set("");
+    if (m.type === "previewClosed" && m.id === preview()?.id) preview.set(null);
     if (m.type === "alreadyExists" && inFlight?.reviewId === m.id) {
       finishRequest(inFlight);
       busy.set(false);
@@ -343,82 +362,97 @@ function BoardPane(props: { owner: BoardOwner }) {
   }
   return (
     <View testID="session-whiteboard-pane" style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
-      <View
+      <View role="toolbar" accessibilityLabel={tr("tools.whiteboard")}
         testID={"whiteboard-actions-" + props.owner.sessionId}
-        style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.sm, paddingVertical: space.hair }}
+        style={{ paddingHorizontal: space.sm, paddingVertical: space.hair }}
       >
-        <If when={Boolean(previewId())} else={<>
-          <Button
-            size="sm"
-            variant="ghost"
-            leadingIcon="plus"
-            style={{ paddingHorizontal: space.chip }}
-            label={tr("board.note")}
-            disabled={!mounted() || busy()}
-            onPress={() => send("note")}
+        <ToolbarGroup style={{ flexWrap: "wrap" }}>
+          <If when={preview()} else={<>
+            <Button
+              size="sm"
+              variant="quiet"
+              leading={<Icon name="plus" size={space.md} color={palette().textSecondary} />}
+              style={{ paddingHorizontal: space.chip }}
+              label={tr("board.note")}
+              disabled={!mounted() || busy()}
+              onPress={() => send("note")}
+            />
+            <View style={{ flex: 1 }} />
+            <Button
+              size="sm"
+              variant="quiet"
+              style={{ paddingHorizontal: space.chip }}
+              label={tr("board.attachSelection")}
+              disabled={!mounted() || busy()}
+              onPress={() => attach("selection")}
+            />
+            <Button
+              size="sm"
+              variant="quiet"
+              style={{ paddingHorizontal: space.chip }}
+              label={tr("board.attachWhole")}
+              disabled={!mounted() || busy()}
+              onPress={() => attach("board")}
+            />
+          </>}>
+            <Button size="sm" variant="secondary" label={tr("board.closePreview")} onPress={closePreview} />
+          </If>
+          <IconButton
+            disabled={busy()}
+            icon={<Icon name="refresh" size={space.md} color={palette().textSecondary} />}
+            size="xs"
+            testID="whiteboard-reload"
+            label={tr("board.reload")}
+            tooltip={tr("board.reload")}
+            onPress={() => void reload().catch((e) => error(String(e)))}
           />
-          <View style={{ flex: 1 }} />
-          <Button
-            size="sm"
-            variant="ghost"
-            style={{ paddingHorizontal: space.chip }}
-            label={tr("board.attachSelection")}
-            disabled={!mounted() || busy()}
-            onPress={() => attach("selection")}
-          />
-          <Button
-            size="sm"
-            variant="ghost"
-            style={{ paddingHorizontal: space.chip }}
-            label={tr("board.attachWhole")}
-            disabled={!mounted() || busy()}
-            onPress={() => attach("board")}
-          />
-        </>}>
-          <Button size="sm" variant="secondary" label={tr("board.closePreview")} onPress={() => send("closePreview")} />
-        </If>
-        <IconButton
-          disabled={busy()}
-          icon="refresh"
-          size="xs"
-          testID="whiteboard-reload"
-          accessibilityLabel={tr("board.reload")}
-          tooltip={tr("board.reload")}
-          onPress={() => void reload().catch((e) => error(String(e)))}
-        />
+        </ToolbarGroup>
       </View>
       <If when={Boolean(notice()) || doc.state() === "error" || doc.state() === "conflict"}>
-        <Text style={textStyle("caption")}>
-          {notice() || tr(doc.state() === "conflict" ? "board.conflict" : "board.saveFailed")}
-        </Text>
+        <Alert tone={doc.state() === "conflict" ? "warning" : "danger"}
+          message={notice() || tr(doc.state() === "conflict" ? "board.conflict" : "board.saveFailed")}
+          style={{ marginHorizontal: space.sm }} />
       </If>
       <If when={!mounted() && !failed()}>
-        <Text style={textStyle("caption")}>{tr("common.loading")}</Text>
+        <LoadingState label={tr("common.loading")} style={{ alignItems: "center", padding: space.sm }} />
       </If>
       <If when={Boolean(html()) && !failed()}>
-        <WebView
-          ref={(node) => {
-            frame = node;
-          }}
-          html={html()}
-          incognito
-          accessibilityLabel="session-whiteboard-editor"
-          onLoad={(event) => {
-            if (
-              script &&
-              (!event.url ||
-                ["about:blank", "about:srcdoc"].includes(event.url) ||
-                event.url.startsWith("data:text/html"))
-            )
-              frame?.injectJavaScript(script);
-          }}
-          onMessage={(event) => void receive(event.data)}
-          onError={() => {
-            failed.set(true);
-            error(tr("board.unavailable"));
-          }}
-          style={{ flex: 1, minWidth: 0, minHeight: 0, backgroundColor: palette().canvas }}
-        />
+        <View style={{ flex: 1, minWidth: 0, minHeight: 0 }} onLayout={event => {
+          const { width, height } = event.bounds.size;
+          if (width !== viewport().width || height !== viewport().height) viewport.set({ width, height });
+        }}>
+          <WebView
+            ref={(node) => {
+              frame = node;
+            }}
+            html={html()}
+            incognito
+            accessibilityLabel="session-whiteboard-editor"
+            onLoad={(event) => {
+              if (
+                script &&
+                (!event.url ||
+                  ["about:blank", "about:srcdoc"].includes(event.url) ||
+                  event.url.startsWith("data:text/html"))
+              )
+                frame?.injectJavaScript(script);
+            }}
+            onMessage={(event) => void receive(event.data)}
+            onError={() => {
+              preview.set(null);
+              failed.set(true);
+              error(tr("board.unavailable"));
+            }}
+            accessibilityElementsHidden={Boolean(preview())}
+            style={preview()
+              ? { position: "absolute", left: -40000, top: 0, width: viewport().width, height: viewport().height }
+              : { flex: 1, minWidth: 0, minHeight: 0, backgroundColor: palette().canvas }}
+          />
+          <If when={preview()}>{drawing =>
+            <BoardProposalPreview preview={drawing()} viewport={viewport()} onClose={closePreview}
+              onError={() => error(tr("board.operationFailed"))} />
+          }</If>
+        </View>
       </If>
     </View>
   );

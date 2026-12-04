@@ -62,6 +62,10 @@ test("welcome empty state also renders when no sessions exist yet", async () => 
   await app.waitFor("How can I help today?");
   expect(app.shows("OpenBitFun")).toBe(true);
   expect(app.shows("starter-card-plan-feature")).toBe(false);
+  const context = app.layout("id:chat-composer-context")!;
+  const composer = app.layout("id:chat-composer-surface")!;
+  expect(context.y + context.height).toBe(composer.y);
+  expect(context.width).toBe(composer.width);
 });
 
 test("switching to a blank session keeps the welcome area visible while its transcript loads", async () => {
@@ -464,7 +468,7 @@ test("layered 3-band chat input dock supports attachments, agent selector, unifi
   });
 
   await openSession(app, "Fresh session");
-  await app.waitFor("Message");
+  await app.waitFor("composer");
 
   // Clipboard paperclip button is retired; images attach via paste/drop/picker as compact
   // square thumbnails without filename labels and open a click-to-preview lightbox.
@@ -500,6 +504,12 @@ test("layered 3-band chat input dock supports attachments, agent selector, unifi
 
   // Rarely used controls live in the composer's "+" menu.
   await app.press("composer-plus");
+  await app.waitFor("attach-image-file");
+  const plus = app.layout("composer-plus")!;
+  const menuItem = app.layout("attach-image-file")!;
+  expect(menuItem.x).toBeGreaterThanOrEqual(plus.x);
+  expect(menuItem.x).toBeLessThanOrEqual(plus.x + plus.width);
+  expect(menuItem.y + menuItem.height).toBeLessThan(plus.y);
   await app.press("Actions");
   await app.waitFor("Commit");
 });
@@ -657,7 +667,8 @@ test("sessions scene repaints reactively across the shared dark and light palett
   await app.press("appearance-follow-system");
   await app.waitFor("appearance-swatch-openbitfun-light");
   await app.press("appearance-swatch-openbitfun-light");
-  // Back to the session through All sessions (the new shell has no settings back row).
+  // The persistent settings button returns the sidebar to the session tree.
+  await app.press("Settings");
   await openSession(app, "NSH skeleton");
   await app.waitFor("NavPanel.tsx");
   expect(app.spanStyle("NavPanel.tsx").color).toBe("#6a6a6aff");
@@ -929,6 +940,7 @@ test("a browser composer honors the runtime's saved permission selector setting"
   await app.press("permission-mode-control");
   await app.waitFor("Composer switch on");
   await app.waitFor("text:Permission mode selector enabled in the composer.");
+  await app.press("Settings");
   await openSession(app, "NSH skeleton");
   await app.waitFor("permission-mode-pill");
   await app.press("Settings");
@@ -1143,6 +1155,8 @@ test("editing a user message rolls back to that turn and reruns it", async () =>
   await app.press("Edit Message");
   await app.waitFor("id:user-message-edit");
   expect(app.shows("id:message-actions-turn-2")).toBe(false);
+  expect(app.shows("id:user-message-surface-turn-2|user|Add the plan and fix the imports.")).toBe(false);
+  expect(app.layout("id:user-message-edit")?.width).toBe(app.layout("id:chat-composer-surface")?.width);
   await app.waitFor("text:Add the plan and fix the imports.");
   await app.press("id:message-edit-save");
   await app.waitFor("id:user-message-edit", { state: "gone" });
@@ -2695,6 +2709,7 @@ test("image attachments render immediately in live bubbles and persist across re
         timestamp: 1763150000000,
         status: "error",
         error: "provider timeout",
+        errorDetail: { providerCode: "FIXTURE_TIMEOUT" },
         userMessage: {
           id: "u-img-1",
           content: "Check this screenshot",
@@ -2734,6 +2749,16 @@ test("image attachments render immediately in live bubbles and persist across re
   await openSession(app, "Image lifecycle");
   await app.waitFor("Check this screenshot");
   await app.waitFor("user-image-bug.png");
+  await app.waitFor("id:turn-notice-turn-failed-img");
+  const notice = app.layout("id:turn-notice-turn-failed-img")!;
+  const composer = app.layout("id:chat-composer-surface")!;
+  expect(notice.x).toBe(composer.x);
+  expect(notice.width).toBe(composer.width);
+  expect(app.texts().join(" ")).not.toContain("FIXTURE_TIMEOUT");
+  await app.press("id:turn-notice-turn-failed-img-details");
+  await app.waitUntil(() => app.texts().some(text => text.includes("FIXTURE_TIMEOUT")));
+  await app.press("id:turn-notice-turn-failed-img-details");
+  await app.waitUntil(() => !app.texts().some(text => text.includes("FIXTURE_TIMEOUT")));
 
   // 1. Retry preserves the failed turn's image attachments in submit_user_message
   //    AND displays the image immediately in the live pending UserBubble.
@@ -3133,12 +3158,12 @@ test("per-turn snapshot file changes start collapsed, expand on click, and open 
   expect(Math.abs(desktopTopInset - desktopRightInset)).toBeLessThanOrEqual(1);
   expect(Math.abs(desktopBottomInset - desktopRightInset)).toBeLessThanOrEqual(1);
 
-  // Turn footer buttons stay compact (24px) with tight horizontal spacing.
+  // FlowChat metadata actions use the main 28px hit target and tight spacing.
   const desktopCopy = app.layout("copy-answer-turn-2")!;
   const desktopFork = app.layout("fork-turn-turn-2")!;
-  expect(desktopCopy.width).toBe(24);
-  expect(desktopCopy.height).toBe(24);
-  expect(desktopFork.width).toBe(24);
+  expect(desktopCopy.width).toBe(28);
+  expect(desktopCopy.height).toBe(28);
+  expect(desktopFork.width).toBe(28);
   expect(desktopFork.x - (desktopCopy.x + desktopCopy.width)).toBeLessThanOrEqual(2);
 
   // Narrow desktop viewport (rail visible, pane narrower than contentWidth + 2 * railPad) stays aligned too.
@@ -3183,15 +3208,15 @@ test("per-turn snapshot file changes start collapsed, expand on click, and open 
   expect(compactReviewBtn.height).toBeLessThanOrEqual(26);
   const compactCopy = compactApp.layout("copy-answer-turn-2")!;
   const compactFork = compactApp.layout("fork-turn-turn-2")!;
-  expect(compactCopy.width).toBe(24);
-  expect(compactCopy.height).toBe(24);
+  expect(compactCopy.width).toBe(28);
+  expect(compactCopy.height).toBe(28);
   expect(compactFork.x - (compactCopy.x + compactCopy.width)).toBeLessThanOrEqual(2);
 });
 
 test("welcome page hides the composer and session actions until a session opens", async () => {
   const backend = createBackend({ sessions: [] });
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
-  await app.waitFor("How can I help today?");
+  await app.waitFor("id:session-welcome");
 
   // No session is selected yet: composer dock and its disabled caption must not clutter the welcome screen.
   expect(app.shows("composer")).toBe(false);

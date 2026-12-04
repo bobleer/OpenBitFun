@@ -4,11 +4,17 @@ interface BoardAgentEvent {
 interface BoardAgentOptions {
   sessionId?: string; appDataWorkspace: string; sessionName: string; model: string; enableTools: boolean;
 }
+interface WhiteboardHostEvents {
+  'whiteboard:download': { state: string; filename: string };
+  'whiteboard:chrome-ready': null;
+  'whiteboard:chrome-action': import('./crewChrome').CrewChromeIntent;
+  'whiteboard:assistant-action': import('./crewAssistantChrome').CrewAssistantIntent;
+}
 interface WhiteboardHost {
   locale: string;
   storage: { get(key: string): Promise<any>; set(key: string, value: unknown): Promise<void> };
-  on(event: string, handler: (data: { state: string; filename: string }) => void): void;
-  off(event: string, handler: (data: { state: string; filename: string }) => void): void;
+  on<E extends keyof WhiteboardHostEvents>(event: E, handler: (data: WhiteboardHostEvents[E]) => void): void;
+  off<E extends keyof WhiteboardHostEvents>(event: E, handler: (data: WhiteboardHostEvents[E]) => void): void;
   onLocaleChange(fn: (language: string) => void): void;
   onDeactivate(fn: () => void): void;
   clipboard: { writeText(value: string): Promise<void> };

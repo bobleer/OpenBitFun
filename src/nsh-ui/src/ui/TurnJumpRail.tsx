@@ -22,13 +22,11 @@ import {
   type ListRef,
   type ViewRef,
 } from "nsh";
-import { Input } from "nsh/base";
 import { formatCount, formatTimestamp } from "../format";
 import { tr } from "../i18n";
 import {
   compactLayout,
   controlHeight,
-  inputFontSans,
   palette,
   radii,
   space,
@@ -38,7 +36,7 @@ import {
 import { Icon } from "./icons";
 import { MOTION_DURATION, paintTransition, pressTransition, tactileActiveStyle } from "./motion";
 import { listRowHoverBg, popoverWidth, registerEscapeDismiss } from "./overlays";
-import { focusRingStyle } from "./primitives";
+import { focusRingStyle, SearchField } from "./primitives";
 import {
   buildTurnJumpBuckets,
   maxBarsForRailHeight,
@@ -773,72 +771,14 @@ function TurnJumpGroupPopover(props: {
 
           {/* Filter box for buckets larger than 10 turns */}
           <If when={showFilter()}>
-            <View
-              style={{
-                boxSizing: "border-box",
-                height: controlHeight.sm,
-                minHeight: controlHeight.sm,
-                flexShrink: 0,
-                flexDirection: "row",
-                alignItems: "center",
-                gap: space.chip,
-                paddingHorizontal: space.sm,
-                borderRadius: radii.sm,
-                borderCurve: "continuous",
-                borderWidth: 1,
-                borderColor: palette().border,
-                backgroundColor: palette().inputBg,
-                ...paintTransition(MOTION_DURATION.fast),
+            <SearchField size="sm" value={props.query()} onChange={props.onQueryChange}
+              placeholder={tr("sessions.turnJumpFilterPlaceholder")} accessibilityLabel="turn-jump-group-filter"
+              clearTestID="turn-jump-group-filter-clear" leadingIcon="search"
+              onSubmit={() => {
+                const first = displayedItems()[0];
+                if (first) props.onSelectTurn(first.key);
               }}
-              focusWithinStyle={{
-                borderColor: palette().fieldFocusBorder,
-                boxShadow: `0 0 0 2px ${palette().accentSoft}`,
-              }}
-            >
-              <Icon name="search" size={12} color={palette().textElevatedMuted} />
-              <Input
-                value={props.query()}
-                placeholder={tr("sessions.turnJumpFilterPlaceholder")}
-                accessibilityLabel="turn-jump-group-filter"
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  height: "100%",
-                  minHeight: controlHeight.sm - 2,
-                  color: palette().text,
-                  placeholderColor: palette().textElevatedMuted,
-                  caretColor: palette().accent,
-                  fontFamily: inputFontSans(),
-                  fontSize: textSize(12),
-                }}
-                onChange={event => props.onQueryChange(event.value)}
-                onSubmit={() => {
-                  const first = displayedItems()[0];
-                  if (first) props.onSelectTurn(first.key);
-                }}
-                onKeyPress={event => {
-                  if (event.key === "Escape") props.onClose();
-                }}
-              />
-              <If when={props.query()}>
-                <View
-                  role="button"
-                  accessibilityLabel="turn-jump-group-filter-clear"
-                  onPress={() => props.onQueryChange("")}
-                  style={{
-                    width: 18,
-                    height: 18,
-                    borderRadius: radii.pill,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    cursor: "pointer",
-                  }}
-                  hoverStyle={{ backgroundColor: palette().buttonSecondaryHover }}
-                >
-                  <Icon name="close" size={11} color={palette().textMuted} />
-                </View>
-              </If>
-            </View>
+              onKeyPress={event => { if (event.key === "Escape") props.onClose(); }} />
           </If>
 
           {/* Sub-range chips for large buckets (e.g. 1–100 → 1–20, 21–40, ...; 1–500 → 1–100, ...) */}

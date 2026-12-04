@@ -1,9 +1,6 @@
-// Account state and Account › Activity: the signed-in identity and its
-// sign-in/sign-out actions (`account_*`), the usage totals and six-month
-// heatmap from `get_personal_overview` (its `usage` and `activity` sections),
-// and AI Insights (`*_insights*`). The Personal Hub Home screen that used to
-// draw these was replaced by the OpenBitFun conversation (wave 15); its
-// ecosystem pulse, quick prompt and shortcuts are gone.
+// Account identity, the desktop Home overview and Account › Activity.
+// The host projects resource counts, usage totals and the six-month calendar
+// through get_personal_overview. Insights uses its own commands.
 //
 // Account identity and Insights are controller-local on this machine even
 // while driving a Peer; the overview read targets the active host and degrades
@@ -140,6 +137,10 @@ export const homeUsageActivity = signal<UsageActivityView | null>(null);
 export const usageActivityStatus = signal<"loading" | "ready" | "unsupported" | "failed">("loading");
 export const usageActivityNote = signal("");
 export const selectedActivityCell = signal<UsageActivityDayCell | null>(null);
+export const overviewResourceCounts = signal<{
+  assistants: number | null; skills: number | null; spaces: number | null; runningSpaces: number | null;
+} | null>(null);
+export const overviewLoading = signal(false);
 
 export const insightsMetas = signal<InsightsReportMetaView[]>([]);
 export const insightsLoading = signal(false);
@@ -182,6 +183,7 @@ export const usageActivityGrid = computed<UsageActivityGridData>(() => {
 
 let activityLoaded = false;
 let activityTicket = 0;
+let overviewTarget: string | undefined;
 let insightsTicket = 0;
 let subscribedEvents = false;
 let silentPollInFlight = false;
@@ -581,10 +583,19 @@ function readSection(raw: unknown): { ready: boolean; value: Record<string, unkn
  * leaves its note and the other still draws. A host older than the command
  * gets one "update the host" note.
  */
-export async function loadAccountActivity(force = false): Promise<void> {
-  if (!force && activityLoaded) return;
+export async function loadAccountActivity(force = false, target?: string): Promise<void> {
+  const scopeChanged = target !== overviewTarget;
+  if (!force && activityLoaded && !scopeChanged) return;
+  overviewTarget = target;
   activityLoaded = true;
   const ticket = ++activityTicket;
+  if (scopeChanged) {
+    overviewResourceCounts.set(null);
+    usageSummary.set(null);
+    homeUsageActivity.set(null);
+    usageActivityStatus.set("loading");
+  }
+  overviewLoading.set(true);
   if (force) {
     usagePulseNote.set("");
     usageActivityNote.set("");
@@ -596,7 +607,8 @@ export async function loadAccountActivity(force = false): Promise<void> {
   let outdated = false;
   try {
     overview = asRecord(
-      await invokeCommand<unknown>("get_personal_overview", { timeZone, activityMonths: 6 }),
+      await invokeCommand<unknown>("get_personal_overview", { timeZone, activityMonths: 6 },
+        target ? { target } : undefined),
     );
   } catch (error) {
     failure = errorMessage(error);
@@ -608,6 +620,16 @@ export async function loadAccountActivity(force = false): Promise<void> {
   const unreadable = outdated ? tr("home.overviewHostOutdated") : failure;
   const section = (key: string) =>
     overview ? readSection(overview[key]) : { ready: false, value: {}, error: unreadable };
+  const resourceCount = (key: string, field: string) => {
+    const row = section(key);
+    return row.ready ? readNumber(row.value, [field]) : null;
+  };
+  overviewResourceCounts.set({
+    assistants: resourceCount("assistants", "count"),
+    skills: resourceCount("skills", "count"),
+    spaces: resourceCount("spaces", "count"),
+    runningSpaces: resourceCount("spaces", "running"),
+  });
 
   const usage = section("usage");
   if (usage.ready) {
@@ -647,6 +669,7 @@ export async function loadAccountActivity(force = false): Promise<void> {
         : activity.error,
     );
   }
+  overviewLoading.set(false);
 }
 
 /** Reads everything Account › Activity draws: the identity, the totals and heatmap, and the latest insights. */

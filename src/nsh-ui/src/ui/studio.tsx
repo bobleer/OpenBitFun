@@ -22,6 +22,7 @@ import {
 } from "nsh";
 import {
   compactLayout,
+  componentAppearance,
   controlHeight,
   layout,
   palette,
@@ -33,9 +34,11 @@ import {
   typeScale,
 } from "../theme";
 import { Icon, type IconName } from "./icons";
+import { Card } from "../../../../design-system/packages/nsh-ui/src/content";
+import { DesignSystemProvider } from "../../../../design-system/packages/nsh-ui/src/appearance";
 import { MOTION_DURATION, paintTransition, pressTransition, tactileActiveStyle } from "./motion";
 import { DropdownMenu, type DropdownMenuItem } from "./overlays";
-import { EmptyStateCard, IconButton, SettingsTextSelectionContext, focusRingStyle } from "./primitives";
+import { EmptyStateCard, IconButton, SettingsTextSelectionContext, SkeletonBlock, focusRingStyle } from "./primitives";
 import { encodeQr, type QrMatrix } from "./qr";
 
 /** The studio content column (design spec: 720). */
@@ -88,13 +91,14 @@ export interface StudioHeaderProps {
   leading?: JSX.Element;
   actions?: JSX.Element;
   extra?: JSX.Element;
+  style?: StyleProp<ViewStyle>;
 }
 
 /** Large title 26/600, optional one-line 14 px subtitle, trailing actions. */
 export function StudioHeader(props: StudioHeaderProps) {
   return (
     <View
-      style={{
+      style={[{
         width: "100%",
         maxWidth: STUDIO_CONTENT_MAX + studioGutter() * 2,
         alignSelf: "center",
@@ -103,7 +107,7 @@ export function StudioHeader(props: StudioHeaderProps) {
         paddingBottom: studioCompact() ? space.lg : space.xl,
         gap: space.lg,
         backgroundColor: palette().canvas,
-      }}
+      }, props.style]}
     >
       <View
         style={{
@@ -257,24 +261,12 @@ export function InsetGroup(props: {
   style?: StyleProp<ViewStyle>;
 }) {
   return (
-    <View
-      accessibilityLabel={props.accessibilityLabel}
-      style={[
-        {
-          borderRadius: radii.lg,
-          borderCurve: "continuous",
-          borderWidth: 1,
-          borderColor: palette().borderSubtle,
-          backgroundColor: palette().panelRaised,
-          boxShadow: `${palette().shadowCard}, ${palette().innerHighlight}`,
-          overflow: "hidden",
-          minWidth: 0,
-        },
-        props.style,
-      ]}
-    >
+    <DesignSystemProvider appearance={componentAppearance()}>
+    <Card label={props.accessibilityLabel} padding={0} gap={0} radius={radii.lg} clip
+      style={[{ backgroundColor: palette().panelRaised, boxShadow: `${palette().shadowCard}, ${palette().innerHighlight}` }, props.style]}>
       {props.children}
-    </View>
+    </Card>
+    </DesignSystemProvider>
   );
 }
 
@@ -573,14 +565,7 @@ export function GallerySkeleton(props: { count?: number; height?: number; minCol
     >
       <Each of={items}>
         {() => (
-          <View
-            style={{
-              height: props.height ?? 120,
-              borderRadius: radii.lg,
-              borderCurve: "continuous",
-              backgroundColor: palette().skeletonBg,
-            }}
-          />
+          <SkeletonBlock height={props.height ?? 120} borderRadius={radii.lg} />
         )}
       </Each>
     </View>

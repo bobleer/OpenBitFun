@@ -35,7 +35,7 @@ switcher in the main flow.
 
 ## Information architecture
 
-- **Sidebar and landing** (wave 23, owner decision): the sidebar is the account's
+- **Sidebar and landing**: the sidebar is the account's
   online runtime devices → workspaces → sessions, every reachable device at once
   (`ui/deviceSidebar.tsx` over the `deviceTree()` projection in `src/deviceTree.ts`;
   offline/unreachable/stale peer devices stay out of the sidebar and remain in
@@ -44,7 +44,9 @@ switcher in the main flow.
   row below. A workspace's "Show more" pages further sessions in from the device that
   owns it; a device's ⋯ (`src/deviceActions.tsx`) holds its own actions (new
   workspace, terminal, SSH connections, settings, the jobs this computer sent, rename,
-  copy id, remove, and the update a stale device needs). The app opens on the session
+  copy id, remove, and the update a stale device needs). Native desktop shows Home
+  and Task board above the tree. Browser and compact clients keep the Library entry.
+  The app opens on the session
   view (`landingScene()` in `state.ts`); a phone opens on its Sessions tab, the same
   tree with touch-sized rows (`scenes/SessionListScene.tsx`; tabs Sessions and
   Library).
@@ -63,9 +65,16 @@ switcher in the main flow.
   phone's Sessions tab (`scenes/SessionListScene.tsx`); on a wide window it, `devices`
   and `device` open the sidebar instead, and a device badge (`showDevice`) unfolds that
   device in it. A session opens in `sessions`.
+- **Home and Task board** (`overview`, `task-board`): Home reads the current runtime's
+  `get_personal_overview`, while Task board uses the schedule and calendar views
+  from `RoutinesScene`. The desktop caption keeps the open sections and conversations
+  as tabs. The tab menu pins or closes the view, and session tabs retain their
+  device and workspace for routing.
 - **Library** (`library`; `scenes/LibraryScene.tsx` + `LibraryChrome.tsx`): Assistants,
-  Agents, Skills, Spaces and Routines of the device in context ("On {device}"), one tab
-  each (`libraryTab`).
+  Agents, Skills, Spaces and Routines of the device in context ("On {device}").
+  The sections share the Library tabs on compact clients and open as workbench
+  tabs on native desktop. Agents shows built-in execution modes with a replayable
+  NSH preview and opens management for the selected runtime's catalog entry.
 - **Settings** (`settings`; `scenes/SettingsScene.tsx`): three scopes. Preferences
   (General, Appearance, Input, Shortcuts; labelled "Synced with your account" only
   while the backend reports account settings sync active, `accountSyncStore.ts`),
@@ -73,6 +82,9 @@ switcher in the main flow.
   OpenBitFun over the cloud agent's commands, Activity), and Device (Models,
   Permissions with this device's `superagent` switches, Execution, Session and memory,
   Editor, Terminal, Workspace, MCP, ...) for the device the scope chip names.
+  On desktop, the docked workbench sidebar displays Settings navigation while
+  the settings scene owns a single content column. The Windows workbench puts
+  the sidebar tools and scene header on the same row as the system caption.
 - Tools: `files`, `git`, `terminal`, `browser`, full width with "{workspace} on
   {device}" (`ui/toolPane.tsx`) or in the inspector beside a session. The older ids
   (`home`, `assistants`, `agents`, `skills`, `routines`, `spaces`, `devices`) resolve
@@ -91,7 +103,7 @@ switcher in the main flow.
   (display 28, pageTitle 22, modalTitle 17, sectionTitle 16, prose 15, body 14, label 13,
   caption 12, micro 11; weights 400/500/600; CJK prose 1.7), `space` (2, 4, 8, 12, 16, 20,
   24, 32, 40, 48, 64; `chip` 6 only inside chips and code wells; `spacing` is
-  deprecated), `layout` (sidebar 264/240, breakpoints 1200/960/720, canvas inset 8 and
+  deprecated), `layout` (docked sidebar 300 with a 216–480 resize range, breakpoints 1200/960/720, canvas inset 8 and
   radius 12, conversation 760, page 720, settings 680), `radii` (4, 6, 8, 12, 16, pill;
   nested shapes through `concentricRadius`), `elevationShadow(0-3)` (only the composer is
   lifted in a page), and `springs` / `motionTiming` / `NEVER_ANIMATE`. Use the scale; no
@@ -162,11 +174,12 @@ switcher in the main flow.
   carries `{controller}` installs it from `servedBackend.ts`. After sign-in the device
   opens by itself (`pickUiSourceDevice`, next candidate on failure); the device list
   shows only for the failure states.
-- `web/ui-loader.js` + `web/launcher.{html,js,css}`: the browser runs the exact
-  web UI a device ships. `/` serves the lightweight HTML/JS launcher built by
-  `scripts/build-web-controller.mjs` (sign-in, `obp-e2e-v1` manifest fetch,
-  `obf-ui-store` + handoff v1) without downloading the full NSH WASM bundle on
-  `/` first; it opens `/b/<bundleId>/`, which this Service Worker serves from a
+- `web/ui-loader.js`, `web/launcher/App.tsx`, and `web/launcher.js`: the browser runs
+  the exact web UI a device ships. `/` serves an NSH launcher built by
+  `scripts/build-web-controller.mjs`. It renders sign-in and device selection with the
+  shared NSH components. The page-realm launcher host owns sign-in requests, the
+  `obp-e2e-v1` manifest fetch, `obf-ui-store` and handoff v1. It opens `/b/<bundleId>/`,
+  which the Service Worker serves from a
   shared content-addressed Cache Storage (`obf-ui-cas-v1`, keyed by verified
   SHA-256 so unchanged files such as `nsh.*.wasm` survive bundle updates) or
   fetches from the server's pool (`/cas/<sha256>`) with parallel critical-boot
@@ -258,8 +271,8 @@ switcher in the main flow.
   `sessionStarted` reads the host's `messageCount`, because that is the only
   proof a persisted session is not empty, and a row without a count counts as
   started.
-- `App.tsx`: the shell (visual spec §4.2, wave 15). Desktop: a sidebar (264 wide on
-  wide windows, 240 on medium ones, an overlay drawer at 720–959) holding Search (⌘K),
+- `App.tsx`: the shell (visual spec §4.2, wave 15). Desktop: a 300px resizable sidebar
+  (an overlay drawer at 720–959) holding Search (⌘K),
   Library, and the device tree, with the account row below (menu: Settings, update,
   About, sign in/out); the canvas
   is inset 8 with radius 12 and a 44 title bar carrying nothing scene-specific. Phone

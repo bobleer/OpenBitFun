@@ -62,6 +62,8 @@ export const toolPresentationRegistry = {
   CreatePlan: { owner: 'product', component: null },
   InitMiniApp: { owner: 'product', component: null },
   GenerativeUI: { owner: 'product', component: null },
+  NativeUI: { owner: 'product', component: null },
+  ProposeWhiteboardChanges: { owner: 'product', component: null },
   ComputerUse: { owner: 'product', component: null },
   OpenBitFunControl: { owner: 'product', component: null },
 } as const satisfies Record<string, { owner: 'standard' | 'product'; component: FlowChatViewName | null }>;
@@ -85,6 +87,8 @@ export type CompatibilityToolNameForOwner<Owner extends 'standard' | 'product'> 
 /** Current tools whose request/result records use DefaultToolCard rather than a dedicated view. */
 export const genericToolNames: ReadonlySet<string> = new Set([
   'AgentControl',
+  'FindSkill',
+  'GenOfficeFile',
   'ListWorkspaces',
   'MiniAppBrowser',
 ]);

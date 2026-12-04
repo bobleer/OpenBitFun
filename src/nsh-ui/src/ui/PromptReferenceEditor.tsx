@@ -144,6 +144,7 @@ export function PromptReferenceEditor(props: {
   onChange: (draft: string, caret: number) => void;
   onSelection?: (selection: ComposerSelection) => void;
   onCaretMove?: (bounds: Bounds) => void;
+  onContentHeightChange?: (height: number) => void;
   onFocus?: () => void;
   onBlur?: () => void;
   onComposition?: (composing: boolean) => void;
@@ -402,7 +403,10 @@ export function PromptReferenceEditor(props: {
         ref?.focus();
         menuPosition.set(event.pagePosition);
       }}
-      onContentSizeChange={({ contentSize }) => contentHeight.set(contentSize.height)}
+      onContentSizeChange={({ contentSize }) => {
+        contentHeight.set(contentSize.height);
+        props.onContentHeightChange?.(contentSize.height);
+      }}
       style={{ flex: 1, minWidth: 0, height: Math.min(props.maxHeight, Math.max(props.minHeight, contentHeight())) }}
       styles={{
         content: { padding: 0, color: palette().text, fontFamily: inputFontSans(), fontSize: props.fontSize, lineHeight: props.lineHeight },

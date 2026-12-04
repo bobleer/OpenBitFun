@@ -1,0 +1,62 @@
+export type HatchKeyframe = {
+  offset?: number;
+  transform?: string;
+  opacity?: number;
+};
+
+export const hatchEasing = "cubic-bezier(0.4, 0, 0.2, 1)";
+
+export function subagentHatchClips(reveal: boolean) {
+  const tracks: Record<string, HatchKeyframe[]> = {};
+  const animate = (part: string, frames: HatchKeyframe[]) => { tracks[part] = frames; };
+  if (reveal) {
+    animate('shell', [{ opacity: 1 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }]);
+    animate('peek', [{ opacity: 1 }, { opacity: 0, offset: 0.16 }, { opacity: 0 }]);
+    animate('lid', [
+      { transform: 'translate(0, 0) rotate(0deg)', opacity: 1 },
+      { transform: 'translate(0, 5px) rotate(0deg)', opacity: 1, offset: 0.12 },
+      { transform: 'translate(-18px, -56px) rotate(-18deg)', opacity: 1, offset: 0.45 },
+      { transform: 'translate(-36px, -76px) rotate(-30deg)', opacity: 0, offset: 0.75 },
+      { transform: 'translate(-36px, -76px) rotate(-30deg)', opacity: 0 },
+    ]);
+    for (const [part, direction] of [['shell-left', -1], ['shell-right', 1]] as const) {
+      animate(part, [
+        { transform: 'translate(0, 0) rotate(0deg)', opacity: 1 },
+        { transform: 'translate(0, 0) rotate(0deg)', opacity: 1, offset: 0.16 },
+        { transform: `translate(${direction * 24}px, 10px) rotate(${direction * 16}deg)`, opacity: 1, offset: 0.48 },
+        { transform: `translate(${direction * 38}px, 18px) rotate(${direction * 24}deg)`, opacity: 0, offset: 0.85 },
+        { transform: `translate(${direction * 38}px, 18px) rotate(${direction * 24}deg)`, opacity: 0 },
+      ]);
+    }
+    animate('avatar', [
+      { transform: 'translateY(12%) scale(0.72)', opacity: 0 },
+      { transform: 'translateY(12%) scale(0.72)', opacity: 0, offset: 0.12 },
+      { transform: 'translateY(-6%) scale(1.06)', opacity: 1, offset: 0.5 },
+      { transform: 'translateY(1%) scale(1.02, 0.97)', opacity: 1, offset: 0.72 },
+      { transform: 'translateY(0) scale(1)', opacity: 1 },
+    ]);
+  } else {
+    animate('egg', [
+      { transform: 'rotate(0deg)' },
+      { transform: 'rotate(-6deg)', offset: 0.16 },
+      { transform: 'rotate(5deg)', offset: 0.3 },
+      { transform: 'rotate(-3deg)', offset: 0.43 },
+      { transform: 'rotate(0deg)', offset: 0.58 },
+      { transform: 'rotate(0deg)' },
+    ]);
+    animate('lid', [
+      { transform: 'translateY(0) rotate(0deg)' },
+      { transform: 'translateY(-10px) rotate(-4deg)', offset: 0.23 },
+      { transform: 'translateY(0) rotate(0deg)', offset: 0.42 },
+      { transform: 'translateY(-5px) rotate(2deg)', offset: 0.52 },
+      { transform: 'translateY(0) rotate(0deg)', offset: 0.66 },
+      { transform: 'translateY(0) rotate(0deg)' },
+    ]);
+    animate('eyes', [
+      { transform: 'scaleY(1)' }, { transform: 'scaleY(1)', offset: 0.58 },
+      { transform: 'scaleY(0.12)', offset: 0.62 }, { transform: 'scaleY(1)', offset: 0.67 },
+      { transform: 'scaleY(1)' },
+    ]);
+  }
+  return { duration: reveal ? 720 : 2200, tracks };
+}

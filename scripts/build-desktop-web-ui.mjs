@@ -82,7 +82,7 @@ export function collectSourceFiles(dir, prefix = '', out = [], skipDirs = SKIP_D
 }
 
 /**
- * Deterministic content fingerprint over `src/nsh-ui`, the shared atlas runtime and locale contract,
+ * Deterministic content fingerprint over the NSH UI, shared controls, atlas runtime and locale contract,
  * `package.json`'s `version`, `scripts/write-ui-bundle-manifest.mjs`, and the
  * active NSH CLI version.
  */
@@ -110,17 +110,12 @@ export function computeDesktopWebSourceFingerprint({
   for (const file of ['scripts/nsh-motion-runtime.mjs', ...runtimePatches.map(name => `patches/nsh-${NSH_VERSION.slice(1)}/${name}`)]) {
     if (existsSync(path.join(rootDir, file))) hash.update(readFileSync(path.join(rootDir, file)));
   }
-  const uiDir = path.join(rootDir, 'src', 'nsh-ui');
-  for (const entry of collectSourceFiles(uiDir)) {
-    hash.update(`file:src/nsh-ui/${entry.relative}\0`);
-    hash.update(readFileSync(entry.full));
-    hash.update('\0');
-  }
-  const atlas = 'src/shared/visualize';
-  for (const entry of collectSourceFiles(path.join(rootDir, atlas))) {
-    hash.update(`file:${atlas}/${entry.relative}\0`);
-    hash.update(readFileSync(entry.full));
-    hash.update('\0');
+  for (const source of ['src/nsh-ui', 'src/shared/visualize', 'design-system/packages/nsh-ui']) {
+    for (const entry of collectSourceFiles(path.join(rootDir, source))) {
+      hash.update(`file:${source}/${entry.relative}\0`);
+      hash.update(readFileSync(entry.full));
+      hash.update('\0');
+    }
   }
   for (const contract of ['src/shared/i18n/contract/locales.json', 'src/shared/ai-provider-catalog/new-model-defaults.json']) {
     if (!existsSync(path.join(rootDir, contract))) continue;

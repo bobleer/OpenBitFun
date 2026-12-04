@@ -11,6 +11,7 @@ mod package;
 mod request_id;
 mod retention;
 mod routes;
+mod web_page;
 
 use artifacts::ArtifactStore;
 use auth::AuthService;
@@ -20,7 +21,7 @@ use axum::http::{header, HeaderValue, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
-use axum::Router;
+use axum::{Extension, Router};
 use config::{MarketConfig, ServiceProfile};
 use db::Database;
 use routes::{
@@ -29,6 +30,7 @@ use routes::{
 use std::sync::Arc;
 use tokio::sync::Semaphore;
 use tower_http::services::{ServeDir, ServeFile};
+use web_page::{nsh_page, WebShell};
 
 pub use error::{MarketError, MarketResult};
 pub use package::{
@@ -79,57 +81,64 @@ pub async fn build_market_router(config: MarketConfig) -> anyhow::Result<Router>
         validation_slots: Arc::new(Semaphore::new(DEFAULT_VALIDATION_CONCURRENCY)),
     });
 
-    let index_file = config.web_dir.join("index.html");
-    let router = match config.profile {
+    let web_shell = WebShell(config.web_dir.join("index.html"));
+    let market_pages = || {
+        let mut app = Router::new()
+            .route("/", get(|| async { Redirect::permanent("/miniapp/") }))
+            .route(
+                "/miniapp",
+                get(|| async { Redirect::permanent("/miniapp/") }),
+            )
+            .route("/miniapp/", get(nsh_page))
+            .route("/miniapp/apps/{slug}", get(nsh_page))
+            .route("/miniapp/apps/{slug}/", get(nsh_page))
+            .route("/miniapp/auth/{*rest}", get(nsh_page));
+        for page in ["submit", "submissions", "admin"] {
+            app = app
+                .route(&format!("/miniapp/{page}"), get(nsh_page))
+                .route(&format!("/miniapp/{page}/"), get(nsh_page));
+        }
+        app
+    };
+    let mut router = match config.profile {
         ServiceProfile::Auth => {
             let limiter = AuthorizationLimiter::new();
-            let mut app = Router::new()
-                .route_service("/", ServeFile::new(&index_file))
-                .route_service("/sign-in", ServeFile::new(&index_file))
-                .route_service("/complete", ServeFile::new(&index_file))
-                .route_service("/miniapp/auth/{*rest}", ServeFile::new(&index_file))
+            Router::new()
+                .route("/", get(nsh_page))
+                .route("/sign-in", get(nsh_page))
+                .route("/complete", get(nsh_page))
+                .route("/miniapp/auth/{*rest}", get(nsh_page))
                 .nest("/api/v1", auth_api_router(state.clone(), limiter.clone()))
                 .nest("/miniapp/api/v1", auth_api_router(state, limiter))
-                .nest_service(
-                    "/miniapp/assets",
-                    ServeDir::new(config.web_dir.join("assets")),
-                );
-            for asset in [
-                "theme-init.js",
-                "favicon.ico",
-                "favicon.svg",
-                "apple-touch-icon.png",
-                "site.webmanifest",
-            ] {
-                app = app.route_service(
-                    &format!("/miniapp/{asset}"),
-                    ServeFile::new(config.web_dir.join(asset)),
-                );
-            }
-            app
         }
         ServiceProfile::Market => {
-            let spa = ServeDir::new(&config.web_dir)
-                .append_index_html_on_directories(true)
-                .fallback(ServeFile::new(index_file));
             let limiter = AuthorizationLimiter::new();
-            Router::new()
-                .route("/", get(|| async { Redirect::permanent("/miniapp/") }))
-                .nest("/miniapp/api/v1", market_api_router(state, limiter))
-                .nest_service("/miniapp", spa)
+            market_pages().nest("/miniapp/api/v1", market_api_router(state, limiter))
         }
-        ServiceProfile::All => {
-            let spa = ServeDir::new(&config.web_dir)
-                .append_index_html_on_directories(true)
-                .fallback(ServeFile::new(index_file));
-            Router::new()
-                .route("/", get(|| async { Redirect::permanent("/miniapp/") }))
-                .nest("/miniapp/api/v1", api_router(state))
-                .nest_service("/miniapp", spa)
-        }
+        ServiceProfile::All => market_pages().nest("/miniapp/api/v1", api_router(state)),
     };
+    router = router.nest_service(
+        "/miniapp/assets",
+        ServeDir::new(config.web_dir.join("assets")),
+    );
+    for asset in [
+        "theme-init.js",
+        "favicon.ico",
+        "favicon.svg",
+        "apple-touch-icon.png",
+        "site.webmanifest",
+        "icon-192.png",
+        "icon-512.png",
+        "og.png",
+    ] {
+        router = router.route_service(
+            &format!("/miniapp/{asset}"),
+            ServeFile::new(config.web_dir.join(asset)),
+        );
+    }
 
     Ok(router
+        .layer(Extension(web_shell))
         .layer(axum::middleware::from_fn(normalize_payload_too_large))
         .layer(axum::middleware::from_fn(security_headers))
         .layer(axum::middleware::from_fn(request_id::middleware)))
@@ -178,15 +187,14 @@ async fn security_headers(request: Request, next: Next) -> Response {
         header::X_FRAME_OPTIONS,
         HeaderValue::from_static("SAMEORIGIN"),
     );
-    headers.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(
+    headers
+        .entry(header::CONTENT_SECURITY_POLICY)
+        .or_insert(HeaderValue::from_static(
             "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
              img-src 'self' data: https://avatars.githubusercontent.com; \
              connect-src 'self'; object-src 'none'; base-uri 'self'; \
              frame-ancestors 'self'; form-action 'self'",
-        ),
-    );
+        ));
     response
 }
 
@@ -199,6 +207,9 @@ mod tests {
     use std::collections::HashSet;
     use std::io::Cursor;
     use tower::ServiceExt;
+
+    const ACCOUNT_HTML: &str =
+        "<html><script id=\"nsh-app\" nonce=\"__OPENBITFUN_CSP_NONCE__\" type=\"application/json\">{}</script></html>";
 
     #[tokio::test]
     async fn health_route_boots_with_an_empty_database() {
@@ -221,7 +232,7 @@ mod tests {
             web_submissions_enabled: false,
         };
         tokio::fs::create_dir_all(&config.web_dir).await.unwrap();
-        tokio::fs::write(config.web_dir.join("index.html"), "<html></html>")
+        tokio::fs::write(config.web_dir.join("index.html"), ACCOUNT_HTML)
             .await
             .unwrap();
         let screenshot_hash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -250,9 +261,13 @@ mod tests {
 
         for uri in [
             "/miniapp/",
+            "/miniapp/apps/test-miniapp",
             "/miniapp/admin",
+            "/miniapp/submissions",
+            "/miniapp/submit",
             "/miniapp/auth/sign-in",
             "/miniapp/auth/complete",
+            "/miniapp/auth/desktop-complete",
         ] {
             let response = app
                 .clone()
@@ -264,6 +279,10 @@ mod tests {
                 response.headers()[header::CACHE_CONTROL],
                 "no-store, max-age=0"
             );
+            let csp = response.headers()[header::CONTENT_SECURITY_POLICY]
+                .to_str()
+                .unwrap();
+            assert!(csp.contains("'nonce-"));
         }
 
         // Unknown API paths must not fall through to the SPA's index.html.
@@ -372,7 +391,7 @@ mod tests {
             web_submissions_enabled: false,
         };
         tokio::fs::create_dir_all(&config.web_dir).await.unwrap();
-        tokio::fs::write(config.web_dir.join("index.html"), "<html>auth</html>")
+        tokio::fs::write(config.web_dir.join("index.html"), ACCOUNT_HTML)
             .await
             .unwrap();
 
@@ -410,6 +429,7 @@ mod tests {
             .unwrap();
         assert_eq!(start.status(), StatusCode::OK);
 
+        let mut seen_nonces = HashSet::new();
         for page in ["/", "/sign-in", "/complete", "/miniapp/auth/sign-in"] {
             let response = app
                 .clone()
@@ -417,6 +437,31 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(response.status(), StatusCode::OK, "{page}");
+            let csp = response.headers()[header::CONTENT_SECURITY_POLICY]
+                .to_str()
+                .unwrap();
+            let directives = csp.split("; ").collect::<HashSet<_>>();
+            assert!(directives.contains("style-src 'self' 'unsafe-inline'"));
+            assert!(directives.contains("connect-src 'self'"));
+            assert!(directives.contains("frame-ancestors 'self'"));
+            let script_sources = csp
+                .split("; ")
+                .find(|rule| rule.starts_with("script-src "))
+                .unwrap();
+            assert!(!script_sources.contains("'unsafe-inline'"));
+            let nonce = script_sources
+                .split("'nonce-")
+                .nth(1)
+                .unwrap()
+                .trim_end_matches('\'');
+            assert!(seen_nonces.insert(nonce.to_owned()));
+            let nonce_attribute = format!("nonce=\"{nonce}\"");
+            let body = axum::body::to_bytes(response.into_body(), 4096)
+                .await
+                .unwrap();
+            assert!(std::str::from_utf8(&body)
+                .unwrap()
+                .contains(&nonce_attribute));
         }
 
         for blocked in [

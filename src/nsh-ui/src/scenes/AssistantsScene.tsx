@@ -1,5 +1,4 @@
 import { cleanup, computed, effect, openUrl, Scroll, signal, Text, untracked, View, type ViewRef } from "nsh";
-import { Input } from "nsh/base";
 import { revealPath } from "../fileStore";
 import { bindShortcutById } from "../shortcutsStore";
 import { isRemoteWorkspace, resolveWorkspaceMarkdownLink } from "../shared/workspaceUtils";
@@ -140,13 +139,14 @@ import {
 import { PopupPresence, PopupOverlay } from "../ui/popupPresence";
 import { FloatingNotice, DropdownMenu, ModalDialog, listRowHoverBg, menuSurfaceStyle, type DropdownMenuItem } from "../ui/overlays";
 import {
+  FieldInput,
   Badge,
   resolveTooltip,
   Button,
   IconButton,
   InlineConfirmBar,
   InputBox,
-  SearchInput,
+  SearchField,
   SegmentedTabs,
   SkeletonBlock,
   UnderlineTabs,
@@ -664,7 +664,7 @@ function AssistantLibraryList() {
       />
       <If when={showSearch()}>
         <LibraryFilterBar>
-          <SearchInput
+          <SearchField
             size="sm"
             pill={false}
             value={assistantSearch()}
@@ -1020,7 +1020,7 @@ function AssistantNameEditor(props: { assistant: AssistantWorkspaceView }) {
         </View>
       }
     >
-      <Input
+      <FieldInput
         value={assistantNameDraft()}
         autoFocus={true}
         accessibilityLabel="assistant-name-input"
@@ -1471,7 +1471,7 @@ function PersonaStudioPane() {
                                     <If when={personaVisualBlock()}>
                                       {block => <VisualEditNotice block={block()} inset={0} />}
                                     </If>
-                                    <Input
+                                    <FieldInput
                                       value={personaDraft()}
                                       placeholder={tr("assistants.editorPlaceholder", {
                                         file: activePersonaFile(),
@@ -1615,7 +1615,7 @@ function PersonaStudioPane() {
                 }}
                 focusWithinStyle={{ borderColor: palette().fieldFocusBorder }}
               >
-                <Input
+                <FieldInput
                   value={assistantQuickPrompt()}
                   placeholder={tr("assistants.messagePlaceholder", { name: assistant().name })}
                   accessibilityLabel="assistant-quick-prompt"

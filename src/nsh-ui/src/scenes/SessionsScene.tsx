@@ -7,7 +7,7 @@
 
 import { PopupOverlay, PopupPresence, usePopupOpen } from "../ui/popupPresence";
 import { Buffer } from "buffer";
-import { Animated, batch, Canvas, cleanup, Clipboard, computed, createAnimatedValue, effect, Image, keymap, List, openUrl, Scroll, signal, Text, untracked, View } from "nsh";
+import { Animated, batch, Canvas, cleanup, Clipboard, computed, createAnimatedValue, effect, Image, keymap, List, openUrl, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import type {
   Align,
   Bounds,
@@ -26,10 +26,11 @@ import type {
 } from "nsh";
 import { DiffView, Input, TextView } from "nsh/base";
 import { Haptics } from "nsh/mobile";
-import { CaptionActionStrip, SceneAtWindowTop, SceneCaptionInset } from "../ui/titleBar";
+import { CaptionActionStrip, SceneAtWindowTop, SceneCaptionInset, SceneWorkbenchTabs } from "../ui/titleBar";
 import { fleetActive, fleetDeviceContext, invokeCommand } from "../bridge";
 import { errorMessageOf } from "../backendConnection";
 import { bindPickerNavigation } from "../ui/pickerNavigation";
+import { WelcomeGreeting } from "../../../../design-system/packages/nsh-ui/src/welcome";
 import { bindShortcutById } from "../shortcutsStore";
 import { captureSessionDraft, primaryComposerDraft, secondaryComposerDraft, stageComposerChange, type ComposerDraft, type ComposerDraftTarget } from "../composerDraftStore";
 import {
@@ -440,6 +441,7 @@ import {
 } from "../splitSessionStore";
 import {
   compactLayout,
+  componentAppearance,
   controlHeight,
   elevationShadow,
   fontMono,
@@ -454,6 +456,14 @@ import {
   touchSlop,
   uiFontScale,
 } from "../theme";
+import { UiTheme } from "../../../../design-system/packages/nsh-ui/src/appearance";
+import { FlowDisclosureRow } from "../../../../design-system/packages/nsh-ui/src/conversation";
+import { ComposerSurface } from "../../../../design-system/packages/nsh-ui/src/composer";
+import { Button as SharedButton } from "../../../../design-system/packages/nsh-ui/src/controls";
+import { ConversationTitle, ConversationToolbar, flowMessageWidthLimit, MessageActionRow,
+  TurnNotice, UserMessageSurface } from "../../../../design-system/packages/nsh-ui/src/conversation";
+import { ConfirmDialog } from "../../../../design-system/packages/nsh-ui/src/feedback";
+import { ChatComposerContext, ChatComposerQueue, ChatComposerQueueItem } from "../../../../design-system/packages/nsh-ui/src/flowChat";
 import { designTokens } from "../generated/designTokens";
 import { searchOpen, searchRevealTurn } from "../globalSearchStore";
 import { RemoteWorkspaceStatusBanner } from "../ui/RemoteWorkspaceStatusBanner";
@@ -471,7 +481,7 @@ import { filterModelPickerCatalog, findModelPickerMatches, modelPickerCatalog, m
 import { composerReferenceDisplayText, mergeSessionReferences, sessionReferenceKey, type SessionReferenceCandidate,
   type SessionReferenceDraft } from "../sessionReferences";
 import { openImageLightboxFromRef } from "../ui/ImageLightbox";
-import { OpenBitFunLogoMark } from "../ui/studio";
+import { AssistantAvatar, OpenBitFunLogoMark } from "../ui/studio";
 import { boardOwnerForPane, requestedBoardReview, openSessionDiagram, openSessionReview, openSessionWhiteboard, chatBoardReview } from "../sessionWhiteboard";
 import { MERMAID_MARKDOWN_EXTENSIONS, renderMarkdownDiagram } from "../ui/markdownEditor";
 import { externalSessionSourceLabel } from "../externalSession";
@@ -509,7 +519,6 @@ import {
   popoverEnterMotion,
   popoverOrigin,
   pressTransition,
-  rotatingChevronStyle,
   subtleCrossfadeMotion,
   tactileActiveStyle,
 } from "../ui/motion";
@@ -532,7 +541,7 @@ import {
   useTranscriptSelection, useTranscriptSelectionSource,
 } from "../ui/TranscriptSelectionToolbar";
 import { InlineFigureCard } from "../ui/InlineFigureCard";
-import { publishedFigure, readPublishedFigureSource } from "../toolDetailStore";
+import { publishedFigure, publishedFigureReaderKey, readPublishedFigureSource } from "../toolDetailStore";
 import {
   acceptSideQuestionClose,
   addSideQuestionFileAttachment,
@@ -608,7 +617,7 @@ import {
   IconCircleButton,
   InlineBanner,
   InputBox,
-  SearchInput,
+  SearchField,
   SplitHandle,
   StatusDot,
   TooltipBubble,
@@ -1713,6 +1722,7 @@ function SessionToolsToggleButton() {
  */
 function SessionHeaderBar(props: {
   paneToRight?: () => boolean;
+  workbenchTabs?: boolean;
   testID?: string;
   titleTestID?: string;
   title: () => string;
@@ -1736,7 +1746,9 @@ function SessionHeaderBar(props: {
   const headerWidth = signal(0);
   const sceneInset = SceneCaptionInset();
   const atWindowTop = SceneAtWindowTop();
-  const captionInset = () => (props.paneToRight?.() ? 0 : sceneInset());
+  const tabs = SceneWorkbenchTabs();
+  const showTabs = () => props.workbenchTabs && !props.tall?.() && tabs?.visible();
+  const captionInset = () => props.paneToRight?.() ? 0 : sceneInset();
   const focusLabel = () =>
     typeof props.focusAccessibilityLabel === "function"
       ? props.focusAccessibilityLabel()
@@ -1770,7 +1782,7 @@ function SessionHeaderBar(props: {
         position: "relative",
         height: barHeight(),
         minHeight: barHeight(),
-        paddingLeft: isStacked() ? space.md : sessionsPadX(),
+        paddingLeft: showTabs() ? space.xs : isStacked() ? space.md : sessionsPadX(),
         paddingRight: captionInset() > 0 ? captionInset() + space.sm : space.md,
         justifyContent: "center",
         gap: space.hair,
@@ -1781,13 +1793,8 @@ function SessionHeaderBar(props: {
         ...paintTransition(MOTION_DURATION.fast),
       }}
     >
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: isStacked() ? space.sm : space.md,
-          minHeight: layout.topBarHeight - space.lg,
-        }}
+      <ConversationToolbar style={{ gap: space.sm, minHeight: isStacked() ? 0 : layout.topBarHeight - space.lg }}
+        actions={<CaptionActionStrip inset={captionInset()} gap={space.hair}>{props.actions}</CaptionActionStrip>}
       >
         <View
           role={focusActive() ? "button" : undefined}
@@ -1805,7 +1812,7 @@ function SessionHeaderBar(props: {
             ...(focusActive() ? { cursor: "pointer", userSelect: "none" } : {}),
           }}
         >
-          <View
+          <If when={showTabs()} else={<View
             style={{
               flexDirection: "row",
               alignItems: "center",
@@ -1814,30 +1821,34 @@ function SessionHeaderBar(props: {
               flexShrink: isStacked() ? 0 : props.subtitle ? 0 : 1,
             }}
           >
-            <If when={Boolean(props.leadingIcon)}>
-              <Icon
-                name={props.leadingIcon!}
-                size={isStacked() ? 12 : 14}
-                color={props.leadingIconColor ? props.leadingIconColor() : palette().accent}
-              />
+            <If when={Boolean(props.title())}>
+              <If when={Boolean(props.leadingIcon)}>
+                <Icon
+                  name={props.leadingIcon!}
+                  size={isStacked() ? 12 : 14}
+                  color={props.leadingIconColor ? props.leadingIconColor() : palette().accent}
+                />
+              </If>
+              <MorphSlot morphKey={props.title} mode="rise" duration={170} style={{ minWidth: 0, flexShrink: 1 }}>
+                <ConversationTitle
+                  testID={props.titleTestID}
+                  style={{
+                    ...textStyle(isStacked() ? "caption" : "sectionTitle", { color: titleColor() }),
+                    fontWeight: titleWeight(),
+                    ...(isStacked() ? { lineHeight: textLineHeight(12, 1.25) } : {}),
+                    minWidth: 0,
+                    numberOfLines: 1,
+                    textOverflow: "ellipsis",
+                    ...paintTransition(MOTION_DURATION.fast),
+                  }}
+                >
+                  {props.title()}
+                </ConversationTitle>
+              </MorphSlot>
             </If>
-            <MorphSlot morphKey={props.title} mode="rise" duration={170} style={{ minWidth: 0, flexShrink: 1 }}>
-              <Text
-                testID={props.titleTestID}
-                style={{
-                  ...textStyle(isStacked() ? "caption" : "sectionTitle", { color: titleColor() }),
-                  fontWeight: titleWeight(),
-                  ...(isStacked() ? { lineHeight: textLineHeight(12, 1.25) } : {}),
-                  minWidth: 0,
-                  numberOfLines: 1,
-                  textOverflow: "ellipsis",
-                  ...paintTransition(MOTION_DURATION.fast),
-                }}
-              >
-                {props.title()}
-              </Text>
-            </MorphSlot>
-          </View>
+          </View>}>
+            {tabs?.render()}
+          </If>
           <If
             when={isStacked()}
             else={
@@ -1894,10 +1905,7 @@ function SessionHeaderBar(props: {
             </View>
           </If>
         </View>
-        <CaptionActionStrip inset={captionInset()} gap={space.hair}>
-          {props.actions}
-        </CaptionActionStrip>
-      </View>
+      </ConversationToolbar>
       {props.subline}
       <If when={Boolean(props.focused?.())}>
         <View
@@ -1925,6 +1933,8 @@ function headerTitle(): string {
   const row = id ? fleetSessionRow(activeSessionDevice(), id) : null;
   return row?.title || activeWorkspace()?.name || tr("sessions.newConversation");
 }
+
+const desktopWelcome = () => !compactLayout() && !activeSessionId();
 
 function ThreadMenuTrigger() {
   cleanup(closeThreadMenu);
@@ -2088,9 +2098,10 @@ function ConversationHeader(props: { paneToRight: () => boolean; auxPaneHosted?:
         else={
           <SessionHeaderBar
             testID="session-header"
+            workbenchTabs={!splitPaneOpen()}
             paneToRight={props.paneToRight}
             titleTestID="session-title"
-            title={headerTitle}
+            title={() => desktopWelcome() ? "" : headerTitle()}
             focused={() => splitPaneOpen() && focusedPane() === 0}
             inactive={() => splitPaneOpen() && focusedPane() !== 0}
             stacked={() => anyRightSplitOpen()}
@@ -2209,18 +2220,7 @@ function ConversationHeader(props: { paneToRight: () => boolean; auxPaneHosted?:
             onPress={() => (canGoBack() ? goBackScene() : navigateScene("all-sessions"))}
           />
           <View style={{ flex: 1, minWidth: 0, gap: space.hair }}>
-            <Text
-              testID="session-title"
-              style={{
-                ...textStyle("prose"),
-                fontWeight: "600",
-                lineHeight: textLineHeight(15, 20 / 15),
-                numberOfLines: 1,
-                textOverflow: "ellipsis",
-              }}
-            >
-              {headerTitle()}
-            </Text>
+            <ConversationTitle testID="session-title" lineHeight={textLineHeight(15, 20 / 15)}>{headerTitle()}</ConversationTitle>
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
               <If when={sessionDeviceLabel()}>
                 {device => (
@@ -2342,14 +2342,8 @@ function ConversationHeader(props: { paneToRight: () => boolean; auxPaneHosted?:
 
 /** Which block's "Copy" button just confirmed; key is the turn + block text. */
 const copiedBlock = signal("");
+const flowMetadata = designTokens.metrics.flowChat;
 
-const messageActionRowStyle = {
-  flexDirection: "row",
-  alignItems: "center",
-  height: controlHeight.xs,
-  gap: space.hair,
-} as const;
-const messageActionIcon = { size: "xs", iconSize: 14 } as const;
 
 function CopyChip(props: { partKey: string; text: string; iconOnly?: boolean }) {
   const copied = computed(() => copiedBlock() === props.partKey);
@@ -2374,8 +2368,8 @@ function CopyChip(props: { partKey: string; text: string; iconOnly?: boolean }) 
     return (
       <IconButton
         icon={copied() ? "check" : "copy"}
-        size={messageActionIcon.size}
-        iconSize={messageActionIcon.iconSize}
+        boxSize={flowMetadata.metadataActionSize}
+        iconSize={flowMetadata.metadataIconSize}
         iconColor={copied() ? palette().success : palette().textMuted}
         accessibilityLabel={`copy-user-message-${props.partKey}`}
         tooltip={copied() ? tr("common.copied") : tr("common.copy")}
@@ -2607,9 +2601,8 @@ function UserBubble(props: {
       onMouseLeave={() => hovered.set(false)}
       style={{
         alignSelf: "flex-end",
-        // Spec §3 User: min(560, 72 %) of the column actually drawn (a phone's is narrower than `contentWidth()`).
         width: edit() ? "100%" : undefined,
-        maxWidth: edit() ? undefined : Math.min(560, Math.round(transcriptColumnWidth() * 0.72)),
+        maxWidth: edit() ? undefined : flowMessageWidthLimit(),
         gap: space.xs,
         alignItems: "flex-end",
       }}
@@ -2697,18 +2690,11 @@ function UserBubble(props: {
       </If>
       <If when={!edit() && (displayText().length > 0 ||
         (parsed().files.length === 0 && (props.images?.length ?? 0) === 0 && !props.referenceDraft))}>
-      <View
-        ref={selection.ref}
-        selectable
+      <UserMessageSurface
+        testID={`user-message-surface-${props.partKey}`}
+        expanded={expanded()}
+        messageRef={view => selection.ref(view ?? undefined)}
         onSelectionChange={selection.changed}
-        style={{
-          backgroundColor: palette().userBubble,
-          borderRadius: radii.lg,
-          borderCurve: "continuous",
-          paddingHorizontal: space.lg,
-          paddingVertical: space.md,
-          gap: space.xs,
-        }}
       >
         <PromptReferenceText
           text={displayText()}
@@ -2751,18 +2737,11 @@ function UserBubble(props: {
             </Text>
           </View>
         </If>
-      </View>
+      </UserMessageSurface>
       </If>
       <If when={!edit()}>
-        <View
-          style={{
-            ...messageActionRowStyle,
-            paddingHorizontal: space.hair,
-            opacity: revealActions() ? 1 : 0,
-            ...paintTransition(MOTION_DURATION.fast),
-          }}
-          focusWithinStyle={{ opacity: 1 }}
-        >
+        <MessageActionRow visible={revealActions()}
+          style={{ paddingHorizontal: space.hair, ...paintTransition(MOTION_DURATION.fast) }}>
           <If when={props.timestamp ? formatTimestamp(props.timestamp) : ""}>
             {stamp => <Text style={{ ...textStyle("caption", { tabular: true }), marginRight: space.xs }}>{stamp()}</Text>}
           </If>
@@ -2774,8 +2753,8 @@ function UserBubble(props: {
               <>
                 <IconButton
                   icon="edit"
-                  size={messageActionIcon.size}
-                  iconSize={messageActionIcon.iconSize}
+                  boxSize={flowMetadata.metadataActionSize}
+                  iconSize={flowMetadata.metadataIconSize}
                   accessibilityLabel={tr("chat.editAndRollback")}
                   testID={`message-actions-${turnId()}`}
                   buttonRef={actionAnchor.set}
@@ -2800,7 +2779,7 @@ function UserBubble(props: {
               </>
             )}
           </If>
-        </View>
+        </MessageActionRow>
       </If>
     </View>
   );
@@ -3003,50 +2982,49 @@ function UserMessageEditComposer(props: { edit: MessageEdit }) {
   const cancel = () => { if (!disabled()) messageEdit.set(null); };
   const request = () => requestMessageEdit(props.edit);
   return (
-    <View
+    <ComposerSurface
       testID="user-message-edit"
-      style={{
-        alignSelf: "stretch", minWidth: 0, gap: space.sm,
-        borderWidth: 1, borderColor: palette().border, borderRadius: radii.lg,
-        borderCurve: "continuous", backgroundColor: palette().panelRaised, padding: space.md,
-      }}
-      focusWithinStyle={{ borderColor: palette().borderStrong }}
-    >
-      <If when={props.edit.references().length > 0}>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.chip }}>
-          <Each of={props.edit.references()} key={sessionReferenceKey}>
-            {reference => <SessionReferenceChip reference={reference()}
-              label={`rerun-session-reference-${reference().sessionName}`}
-              onRemove={() => {
-                if (disabled()) return;
-                const key = sessionReferenceKey(reference());
-                props.edit.references.update(current => current.filter(item => sessionReferenceKey(item) !== key));
-              }} />}
-          </Each>
+      attachmentStrip={
+        <If when={props.edit.references().length > 0}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.chip }}>
+            <Each of={props.edit.references()} key={sessionReferenceKey}>
+              {reference => <SessionReferenceChip reference={reference()}
+                label={`rerun-session-reference-${reference().sessionName}`}
+                onRemove={() => {
+                  if (disabled()) return;
+                  const key = sessionReferenceKey(reference());
+                  props.edit.references.update(current => current.filter(item => sessionReferenceKey(item) !== key));
+                }} />}
+            </Each>
+          </View>
+        </If>
+      }
+      editor={
+        <PromptReferenceEditor
+          draft={() => props.edit.text()}
+          inputLabel="rerun-input"
+          labelPrefix="rerun-prompt-reference"
+          placeholder={tr("chat.editMessagePlaceholder")}
+          autoFocus
+          disabled={disabled()}
+          fontSize={textSize(chatComposerMetrics.textSize)}
+          lineHeight={textLineHeight(chatComposerMetrics.textSize, 1.5)}
+          minHeight={controlHeight.sm}
+          maxHeight={textLineHeight(chatComposerMetrics.textSize, 1.5) * 8}
+          onChange={value => props.edit.text.set(value)}
+          onSubmit={request}
+          onEscape={cancel}
+        />
+      }
+      endActions={
+        <View style={{ flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: space.sm }}>
+          <Button label={tr("common.cancel")} testID="message-edit-cancel" size="sm" variant="secondary"
+            disabled={disabled()} onPress={cancel} />
+          <Button label={tr("chat.saveMessageEdit")} testID="message-edit-save" size="sm" variant="primary"
+            disabled={disabled() || !props.edit.text().trim()} onPress={request} />
         </View>
-      </If>
-      <PromptReferenceEditor
-        draft={() => props.edit.text()}
-        inputLabel="rerun-input"
-        labelPrefix="rerun-prompt-reference"
-        placeholder={tr("chat.editMessagePlaceholder")}
-        autoFocus
-        disabled={disabled()}
-        fontSize={textSize(14)}
-        lineHeight={textLineHeight(14, 1.5)}
-        minHeight={controlHeight.sm}
-        maxHeight={textLineHeight(14, 1.5) * 8}
-        onChange={value => props.edit.text.set(value)}
-        onSubmit={request}
-        onEscape={cancel}
-      />
-      <View style={{ flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: space.sm }}>
-        <Button label={tr("common.cancel")} testID="message-edit-cancel" size="sm" variant="secondary"
-          disabled={disabled()} onPress={cancel} />
-        <Button label={tr("chat.saveMessageEdit")} testID="message-edit-save" size="sm" variant="primary"
-          disabled={disabled() || !props.edit.text().trim()} onPress={request} />
-      </View>
-    </View>
+      }
+    />
   );
 }
 
@@ -3067,7 +3045,6 @@ function MessageHistoryDialog() {
   const edit = () => action()?.kind === "edit";
   const index = () => formatCount((action()?.target.turnIndex ?? 0) + 1);
   const title = () => tr(edit() ? "chat.rerunDialogTitle" : "chat.rollbackDialogTitle", { index: index() });
-  const close = () => { if (!messageActionBusy()) messageConfirmation.set(null); };
   const bullet = (label: string) => (
     <View style={{ flexDirection: "row", gap: space.xs, alignItems: "flex-start" }}>
       <Text style={textStyle("body")}>{"\u2022"}</Text>
@@ -3075,29 +3052,25 @@ function MessageHistoryDialog() {
     </View>
   );
   return (
-    <ModalDialog
+    <ConfirmDialog
       open={Boolean(action())}
       title={title()}
-      size="sm"
-      accessibilityLabel={title()}
-      closeOnBackdropPress={!messageActionBusy()}
-      closeOnEscape={!messageActionBusy()}
-      hideCloseButton={messageActionBusy()}
-      onClose={close}
-      footer={<>
-        <Button label={tr("common.cancel")} testID="message-history-cancel" variant="secondary" size="md"
-          disabled={messageActionBusy()} onPress={close} />
-        <Button label={tr("common.confirm")} testID="message-history-confirm" variant="danger" size="md"
-          loading={messageActionBusy()} onPress={() => void confirmMessageAction()} />
-      </>}
-    >
-      <View style={{ gap: space.sm }}>
+      type="danger"
+      closeLabel={tr("common.close")}
+      cancelText={tr("common.cancel")}
+      confirmText={tr("common.confirm")}
+      cancelTestID="message-history-cancel"
+      confirmTestID="message-history-confirm"
+      pending={messageActionBusy()}
+      onOpenChange={open => { if (!open && !messageActionBusy()) messageConfirmation.set(null); }}
+      onConfirm={confirmMessageAction}
+      preview={<View style={{ gap: space.sm }}>
         <Text style={textStyle("body")}>{tr("chat.historyDialogIntro")}</Text>
         {bullet(tr(edit() ? "chat.rerunDialogFiles" : "chat.rollbackDialogFiles"))}
         {bullet(tr(edit() ? "chat.rerunDialogHistory" : "chat.rollbackDialogHistory"))}
         <If when={edit()}>{bullet(tr("chat.rerunDialogSend"))}</If>
-      </View>
-    </ModalDialog>
+      </View>}
+    />
   );
 }
 
@@ -3163,9 +3136,8 @@ function ThinkingBlock(props: {
         </View>
       )}
     >
-      <View
-        role="button"
-        accessibilityLabel={`thinking-${props.partKey}`}
+      <FlowDisclosureRow
+        label={`thinking-${props.partKey}`} expanded={expanded()}
         onPress={() => {
           thinkingOverrides.update(current => {
             const nextVal = !expanded();
@@ -3237,7 +3209,7 @@ function ThinkingBlock(props: {
             <TranscriptRowChevron expanded={expanded} />
           </View>
         </If>
-      </View>
+      </FlowDisclosureRow>
     </SmoothDisclosure>
   );
 }
@@ -3316,7 +3288,8 @@ function InlineFigure(props: {
   const identity = () => JSON.stringify([props.sessionKey, props.turnId, props.figure.path]);
   return <If when={source()} else={<InlineFigureCard figure={props.figure} failed={failed()} onOpenPath={props.onOpenPath}
     onRetry={() => retry.update(n => n + 1)} onRegenerate={regenerate} /> }>
-    <FigureFrame figureKey={identity()} title={props.figure.title || props.figure.slug}
+    <FigureFrame figureKey={identity()} readerKey={publishedFigureReaderKey(props.turn, props.figure.path)}
+      title={props.figure.title || props.figure.slug}
       source={source()} onFollowUp={append} onRegenerate={regenerate} />
   </If>;
 }
@@ -4032,21 +4005,14 @@ function TurnFooter(props: { turn: unknown; visible?: boolean; allowFork?: boole
   });
   const revealed = () => props.visible !== false || copiedBlock() === `answer-${turnId()}`;
   return (
-    <View
-      accessibilityLabel={`turn-footer-${turnId()}`}
-      style={{
-        ...messageActionRowStyle,
-        marginLeft: -space.xs,
-        opacity: revealed() ? 1 : 0,
-        ...paintTransition(MOTION_DURATION.fast),
-      }}
-      focusWithinStyle={{ opacity: 1 }}
+    <MessageActionRow label={`turn-footer-${turnId()}`} visible={revealed()}
+      style={{ marginLeft: -space.xs, ...paintTransition(MOTION_DURATION.fast) }}
     >
       <If when={hasAnswer()}>
         <IconButton
           icon={copiedBlock() === `answer-${turnId()}` ? "check" : "copy"}
-          size={messageActionIcon.size}
-          iconSize={messageActionIcon.iconSize}
+          boxSize={flowMetadata.metadataActionSize}
+          iconSize={flowMetadata.metadataIconSize}
           accessibilityLabel={`copy-answer-${turnId()}`}
           tooltip={tr("chat.copyAnswer")}
           onPress={() => {
@@ -4068,8 +4034,8 @@ function TurnFooter(props: { turn: unknown; visible?: boolean; allowFork?: boole
         {id => (
           <IconButton
             icon="git-branch"
-            size={messageActionIcon.size}
-            iconSize={messageActionIcon.iconSize}
+            boxSize={flowMetadata.metadataActionSize}
+            iconSize={flowMetadata.metadataIconSize}
             accessibilityLabel={`fork-turn-${id()}`}
             tooltip={tr("chat.forkFromHere")}
             onPress={() => void forkActiveSession(id())}
@@ -4081,7 +4047,7 @@ function TurnFooter(props: { turn: unknown; visible?: boolean; allowFork?: boole
           <Text style={{ ...textStyle("caption", { tabular: true }), marginLeft: space.xs }}>{text()}</Text>
         )}
       </If>
-    </View>
+    </MessageActionRow>
   );
 }
 
@@ -4160,12 +4126,7 @@ async function resumeInterruptedTurn(turn: unknown, pane: 0 | 1): Promise<void> 
   }
 }
 
-/** Why a settled turn stopped, inside that turn, with a retry that re-sends its prompt. */
-/**
- * A failed turn (spec §3 Error): no box, a 2 px `danger` rail, "The turn
- * stopped: {reason}" and a ghost "Try again" below. A stopped turn is a quiet
- * notice: `info` 14 and 13 `textMuted`, no rail.
- */
+/** Why a settled turn stopped and which recovery actions this session can offer. */
 function TurnFailureNotice(props: { turn: unknown; failure: TurnFailure; pane?: 0 | 1 }) {
   const isSecondary = props.pane === 1;
   const reviewTarget = computed(() => {
@@ -4174,17 +4135,17 @@ function TurnFailureNotice(props: { turn: unknown; failure: TurnFailure; pane?: 
   });
   const guidance = computed(() => reviewTarget() ? reviewRecoveryPresentation(props.failure) : null);
   const cancelled = computed(() => props.failure.status === "cancelled" || props.failure.status === "interrupted");
-  const titleStyle = computed(() => textStyle(cancelled() ? "label" : "body", {
-    color: cancelled() ? palette().textMuted : palette().text,
-  }));
   const referenceDraft = computed(() => turnReferenceDraft(props.turn));
   const prompt = computed(() => referenceDraft()?.text ?? userPartsOf(props.turn)[0]?.text ?? "");
   const promptImages = computed(() => userImagesOf(props.turn));
   const title = computed(() => {
-    const reason = guidance()?.reason || (!cancelled() ? localizeHostError(props.failure.message) : "");
+    const reason = guidance()?.reason;
     if (reason) return tr("session.turnStopped", { reason });
     return tr(cancelled() ? "chat.turnInterrupted" : "chat.turnFailed");
   });
+  const summary = computed(() => !guidance() && !cancelled() ? localizeHostError(props.failure.message) : "");
+  const facts = computed(() => failureDetailLines(props.failure));
+  const showDetails = () => !guidance()?.diagnostic && !cancelled() && Boolean(props.failure.message || facts().length);
   const isBusy = () => Boolean(isSecondary ? secondaryRunningTurnId() : runningTurnId());
   const raw = computed(() => {
     try {
@@ -4194,49 +4155,24 @@ function TurnFailureNotice(props: { turn: unknown; failure: TurnFailure; pane?: 
     }
   });
   return (
-    <View
-      style={{
-        gap: space.sm,
-        paddingLeft: cancelled() ? 0 : space.md,
-        borderLeftWidth: cancelled() ? 0 : 2,
-        borderColor: palette().danger,
-      }}
-    >
-      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space.sm }}>
-        <TranscriptRowIconSlot style={{ height: titleStyle().lineHeight }}>
-          <Icon name={cancelled() ? "info" : "close"} size={14} color={cancelled() ? palette().textMuted : palette().danger} />
-        </TranscriptRowIconSlot>
-        <Text
-          style={{
-            ...titleStyle(),
-            fontWeight: "400",
-            flex: 1,
-            minWidth: 0,
-            userSelect: "text",
-          }}
-        >
-          {title()}
-        </Text>
-        <If when={!guidance()?.diagnostic && !cancelled() && props.failure.message ? "copy" : ""}>
-          <CopyChip partKey={`failure-${isSecondary ? "sec-" : ""}${turnKeyOf(props.turn)}`} text={raw()} />
-        </If>
-      </View>
-      <If when={!cancelled() ? failureDetailLines(props.failure).join(" · ") : ""}>
-        {line => <Text style={{ ...textStyle("mono", { color: palette().textMuted }), userSelect: "text" }}>{line()}</Text>}
-      </If>
+    <TurnNotice title={title()} summary={summary()} tone={cancelled() ? "muted" : "danger"}
+      testID={`${isSecondary ? "secondary-" : ""}turn-notice-${turnKeyOf(props.turn)}`}
+      detailsLabel={showDetails() ? tr("common.details") : undefined}
+      facts={facts()} diagnostic={props.failure.message}
+      diagnosticAction={<CopyChip iconOnly partKey={`failure-${isSecondary ? "sec-" : ""}${turnKeyOf(props.turn)}`} text={raw()} />}>
       <If when={guidance()?.constraint}>
         {constraint => <Text style={textStyle("caption")}>{constraint()}</Text>}
       </If>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }}>
         <If when={guidance()?.modelAction}>
-          {label => <Button label={tr(label())} size="sm" variant="secondary"
+          {label => <SharedButton label={tr(label())} size="sm" variant="secondary"
             accessibilityLabel="review-recovery-model-settings" onPress={() => {
               const target = reviewTarget();
               if (target) openDeviceSettings("models", target.deviceId, "models");
             }} />}
         </If>
         <If when={guidance()?.diagnostic}>
-          {diagnostic => <Button label={tr("review.recovery.copyDiagnostics")} size="sm" variant="ghost"
+          {diagnostic => <SharedButton label={tr("review.recovery.copyDiagnostics")} size="sm" variant="quiet"
             accessibilityLabel="review-recovery-copy-diagnostics" onPress={() => {
               void Clipboard.writeText(diagnostic()).then(
                 () => pushToast(tr("common.copied"), "success"),
@@ -4245,9 +4181,9 @@ function TurnFailureNotice(props: { turn: unknown; failure: TurnFailure; pane?: 
             }} />}
         </If>
         <If when={interruptedRecoveryOf(props.turn) && recoveryTarget(props.pane ?? 0) && !isBusy()}>
-          <Button
+          <SharedButton
             label={tr("chat.resume")}
-            variant="ghost"
+            variant="quiet"
             size="sm"
             loading={resumingTurns().has(recoveryKey(recoveryTarget(props.pane ?? 0), props.turn))}
             accessibilityLabel={`${isSecondary ? "secondary-" : ""}resume-turn-${turnKeyOf(props.turn)}`}
@@ -4255,9 +4191,9 @@ function TurnFailureNotice(props: { turn: unknown; failure: TurnFailure; pane?: 
           />
         </If>
         <If when={(prompt() || promptImages().length > 0 || referenceDraft()?.references.length) && !isBusy()}>
-          <Button
+          <SharedButton
             label={tr("common.tryAgain")}
-            variant="ghost"
+            variant="quiet"
             size="sm"
             accessibilityLabel={`${isSecondary ? "secondary-" : ""}retry-turn-${turnKeyOf(props.turn)}`}
             onPress={() => {
@@ -4274,7 +4210,7 @@ function TurnFailureNotice(props: { turn: unknown; failure: TurnFailure; pane?: 
           />
         </If>
       </View>
-    </View>
+    </TurnNotice>
   );
 }
 
@@ -4288,7 +4224,15 @@ function jumpToTranscriptEnd(): void {
   primaryScroll.jumpToEnd({ animated: false });
 }
 
-function WelcomeStudio(props: { loading: boolean }) {
+function WelcomeStudio(props: { loading: boolean; width: number }) {
+  const showAssistant = () => !compactLayout() && agentTypeOf(activeSessionId()) === "Claw";
+  const inset = () => props.width > 0 ? Math.min(sessionsPadX(), Math.floor(props.width / 8)) : sessionsPadX();
+  const contentWidth = () => props.width > 0 ? Math.max(1, props.width - 2 * inset()) : undefined;
+  const narrow = () => props.width > 0 && props.width < 460;
+  const hour = new Date().getHours();
+  const greeting = () => tr(hour >= 5 && hour < 12 ? "welcome.assistant.morning"
+    : hour >= 12 && hour < 18 ? "welcome.assistant.afternoon"
+      : hour >= 18 && hour < 23 ? "welcome.assistant.evening" : "welcome.assistant.night");
   return (
     <View
       testID="session-welcome"
@@ -4297,28 +4241,69 @@ function WelcomeStudio(props: { loading: boolean }) {
         justifyContent: "center",
         paddingVertical: space.x3l,
         alignItems: "center",
-        width: "100%",
-        maxWidth: 520,
+        width: contentWidth() ?? "100%",
+        maxWidth: showAssistant() ? 640 : 520,
         alignSelf: "center",
       }}
     >
-      <View style={{ alignItems: "center", gap: space.lg }}>
-        <OpenBitFunLogoMark size={64} color={palette().text} />
-        <Text
-          style={{
-            color: props.loading ? palette().textMuted : palette().text,
-            fontSize: textSize(22),
-            lineHeight: textLineHeight(22, 1.28),
-            fontWeight: "600",
-            letterSpacing: textTracking(22),
-            textAlign: "center",
-          }}
-        >
-          {tr(props.loading ? "common.loading" : "sessions.welcomeTitle")}
-        </Text>
-      </View>
+      <If when={showAssistant()} else={
+        <View style={{ alignItems: "center", gap: space.lg }}>
+          <OpenBitFunLogoMark size={64} color={palette().text} />
+          <Text
+            style={{
+              color: props.loading ? palette().textMuted : palette().text,
+              fontSize: textSize(22),
+              lineHeight: textLineHeight(22, 1.28),
+              fontWeight: "600",
+              letterSpacing: textTracking(22),
+              textAlign: "center",
+            }}
+          >
+            {tr(props.loading ? "common.loading" : "sessions.welcomeTitle")}
+          </Text>
+        </View>
+      }>
+        <View style={{ flexDirection: "row", alignItems: "center", alignSelf: narrow() ? "stretch" : "center",
+          gap: narrow() ? space.md : space.lg, minWidth: 0, maxWidth: "100%", transform: [{ translateY: space.sm }] }}>
+          <AssistantAvatar size={narrow() ? 40 : 56} />
+          <Text role="header" testID="assistant-welcome-greeting" style={{ ...textStyle("welcome"), flexShrink: 1, minWidth: 0 }}>
+            {props.loading ? tr("common.loading") : greeting()}
+          </Text>
+        </View>
+      </If>
     </View>
   );
+}
+
+function ConversationWelcome(props: { loading: boolean }) {
+  const width = signal(0);
+  return <Scroll
+    smoothWheel
+    wheelLineHeight={CONVERSATION_WHEEL_LINE_HEIGHT}
+    onLayout={event => width.set(event.bounds.size.width)}
+    style={{ flex: 1, minHeight: 0 }}
+    contentStyle={{ flexGrow: 1, paddingTop: space.xl, paddingBottom: space.x3l }}
+  >
+    <WelcomeStudio loading={props.loading} width={width()} />
+  </Scroll>;
+}
+
+function DesktopWelcome() {
+  const width = signal(0);
+  const stillPhrase = () => tr("welcome.desktop.yourSpace");
+  const phrases = () => [
+    tr("welcome.desktop.impossible"), tr("welcome.desktop.dreams"), stillPhrase(),
+    tr("welcome.desktop.think"), tr("welcome.desktop.ideas"),
+    tr("welcome.desktop.create"), tr("welcome.desktop.explore"),
+  ];
+  return <View testID="session-welcome" onLayout={event => width.set(event.bounds.size.width)}
+    style={{ flex: 1, minHeight: 0, alignItems: "center", justifyContent: "center",
+      paddingHorizontal: width() <= 560 ? space.lg : space.xxl,
+      paddingTop: space.xxl, paddingBottom: Math.max(space.xxl, windowSize().height * 0.12) }}>
+    <WelcomeGreeting brand={`OpenBitFun${tr("welcome.desktop.separator")}`}
+      density={width() <= 400 ? "tiny" : width() <= 560 ? "compact" : "regular"}
+      phrases={phrases()} stillPhrase={stillPhrase()} />
+  </View>;
 }
 
 /** Subtle elevated floating circular scroll-to-bottom control. */
@@ -5658,21 +5643,10 @@ function Transcript() {
       onJumpLatest={jumpToTranscriptEnd}
       empty={showTranscriptWelcome}
       emptyView={loading => (
-        <Scroll
-          smoothWheel
-          wheelLineHeight={CONVERSATION_WHEEL_LINE_HEIGHT}
-          style={{ flex: 1, minHeight: 0 }}
-          contentStyle={{
-            flexGrow: 1,
-            paddingLeft: sessionsPadX(),
-            paddingRight: sessionsPadX(),
-            paddingTop: space.xl,
-            paddingBottom: space.x3l,
-          }}
-        >
-          <WelcomeStudio loading={loading()} />
-        </Scroll>
-      )}
+        <If when={desktopWelcome()} else={<ConversationWelcome loading={loading()} />}>
+          <DesktopWelcome />
+        </If>
+            )}
       notice={transcriptNotice}
       noticeAccessibilityLabel="transcript-host-update"
       loadEarlierAccessibilityLabel="load-earlier-turns"
@@ -6589,6 +6563,7 @@ function ComposerPermissionShield(props: {
   pane: 0 | 1 | "btw";
   sessionId: () => string | null;
   compact?: () => boolean;
+  showLabel?: boolean;
   accessibilityLabel: string;
   warningAccessibilityLabel: string;
   onPress: (anchor: ViewRef | null) => void;
@@ -6621,10 +6596,13 @@ function ComposerPermissionShield(props: {
           alignItems: "center",
           justifyContent: "center",
           flexShrink: 0,
-          width: compactLayout() || props.compact?.() ? layout.touchTarget : chatComposerMetrics.controlHeight,
+          width: props.showLabel ? undefined : compactLayout() || props.compact?.() ? layout.touchTarget : chatComposerMetrics.controlHeight,
+          paddingHorizontal: props.showLabel ? space.sm : undefined,
+          gap: props.showLabel ? space.xs : undefined,
           height: compactLayout() || props.compact?.() ? layout.touchTarget : chatComposerMetrics.controlHeight,
           borderRadius: radii.pill,
-          backgroundColor: pickerActive() ? permissionModeSoftBg(mode()) : "transparent",
+          backgroundColor: pickerActive() || (props.showLabel && isFullAccess())
+            ? permissionModeSoftBg(mode()) : "transparent",
           cursor: "pointer",
           userSelect: "none",
           ...pressTransition(MOTION_DURATION.fast),
@@ -6650,6 +6628,9 @@ function ComposerPermissionShield(props: {
             />
           </View>
         </MorphSlot>
+        <If when={props.showLabel}>
+          <Text style={textStyle("caption", { color: palette().textSecondary })}>{permissionModeLabel(mode())}</Text>
+        </If>
       </View>
     </If>
   );
@@ -7403,6 +7384,7 @@ function ComposerAttachmentStrip(props: {
 /** Positions the shared composer on the same reading column as its transcript. */
 function ComposerDockLayout(props: {
   padX?: () => number;
+  bottomInset?: number;
   onLayoutWidth?: (width: number) => void;
   onFileDragEnter?: () => void;
   onFileDragLeave?: () => void;
@@ -7427,7 +7409,7 @@ function ComposerDockLayout(props: {
       style={{
         paddingHorizontal: props.padX ? props.padX() : sessionsPadX(),
         paddingTop: space.chip,
-        paddingBottom: space.lg,
+        paddingBottom: props.bottomInset ?? space.lg,
         gap: space.chip,
       }}
     >
@@ -7705,6 +7687,13 @@ function SessionComposer(props: SessionComposerProps) {
   const localPlusAnchor = props.plusAnchor ?? signal<ViewRef | null>(null);
   const isCompact = () => Boolean(props.compact?.());
   const collapseInline = () => isCompact() || (paneWidth() > 0 && paneWidth() < 420);
+  const landing = () => props.pane === 0 && !isCompact() && !compactLayout() && showTranscriptWelcome();
+  const composerInset = () => {
+    if (!landing() || !paneWidth()) return props.padX?.() ?? sessionsPadX();
+    const metrics = designTokens.metrics.flowChat;
+    const railLane = metrics.turnRailWidth + metrics.turnRailOffset + space.sm;
+    return Math.max(railLane, (paneWidth() - contentWidth()) / 2) + metrics.columnInset;
+  };
   const isDisabled = () => Boolean(props.disabled?.());
   const policyDevice = () => props.deviceId?.() || fleetDeviceContext();
   const placeholder = () => {
@@ -7724,6 +7713,14 @@ function SessionComposer(props: SessionComposerProps) {
   const editorMaxHeight = () => editorLineHeight() * CHAT_COMPOSER_MAX_LINES;
   // Text, selections and undo history belong to this pane's draft owner.
   const editorOwner = computed(() => JSON.stringify([props.deviceId?.(), props.sessionId(), props.workspaceId?.()]));
+  const wrappedDraft = signal<{ owner: string; width: number; text: string } | null>(null);
+  const wrappedAtCompactWidth = () => {
+    const measured = wrappedDraft();
+    return measured?.owner === editorOwner() && measured.width === paneWidth() && measured.text === props.draft();
+  };
+  const compactSurface = () => !landing() && !touch() && !collapseInline() && !localDrag() && props.pane !== "btw"
+    && !props.images().length && !props.files().length && !props.references?.().length && !props.attachmentNotice?.()
+    && !props.draft().includes("\n") && !wrappedAtCompactWidth();
   let inputHandle: ComposerInputHandle | undefined;
   const slash = props.pane === 0 ? primarySlash : props.pane === 1 ? secondarySlash : undefined;
   const pickerOpen = () => Boolean(slash && !localComposing() && (
@@ -7763,11 +7760,24 @@ function SessionComposer(props: SessionComposerProps) {
       localPlusOpen.update(v => !v);
     }
   };
+  const sessionControls = () => <>
+    <If when={Boolean(props.showPermissionShield)}>
+      <ComposerPermissionShield pane={props.pane} sessionId={props.sessionId} compact={isCompact}
+        showLabel={landing()} accessibilityLabel={props.permissionAccessibilityLabel ?? "permission-mode-pill"}
+        warningAccessibilityLabel={props.permissionWarningAccessibilityLabel ?? "permission-mode-warning"}
+        onPress={anchor => props.onOpenPermissionPicker?.(anchor)} />
+    </If>
+    <If when={Boolean(props.showContextRing) && !isCompact()}>
+      <ContextUsageRing sessionId={props.sessionId} deviceId={props.deviceId}
+        accessibilityLabel={props.contextAccessibilityLabel} onFocusPane={props.onFocusPane} />
+    </If>
+  </>;
 
   return (
     <View>
       <ComposerDockLayout
-        padX={props.padX}
+        padX={composerInset}
+        bottomInset={landing() ? space.xxl : undefined}
         onLayoutWidth={w => {
           if (Math.abs(w - paneWidth()) > 1) paneWidth.set(w);
         }}
@@ -7788,6 +7798,11 @@ function SessionComposer(props: SessionComposerProps) {
         <ChatComposer
           cardRef={props.cardRef}
           dragging={localDrag()}
+          compact={compactSurface()}
+          contextBar={landing() ? <ChatComposerContext device={sessionDeviceLabel()?.name}
+            leading={sessionDeviceLabel() ? <Icon name="laptop" size={14} color={palette().textMuted} /> : undefined}>
+            {sessionControls()}
+          </ChatComposerContext> : undefined}
           attachmentStrip={
             <ComposerAttachmentStrip
               images={props.images}
@@ -7823,6 +7838,11 @@ function SessionComposer(props: SessionComposerProps) {
                       lineHeight={editorLineHeight()}
                       minHeight={editorLineHeight()}
                       maxHeight={editorMaxHeight()}
+                      onContentHeightChange={height => {
+                        if (compactSurface() && height > editorLineHeight() * 1.5) {
+                          wrappedDraft.set({ owner: editorOwner(), width: paneWidth(), text: props.draft() });
+                        }
+                      }}
                       autoFocus={props.autoFocus}
                       pickerOpen={pickerOpen}
                       suggestionActive={suggestionActive}
@@ -7986,24 +8006,7 @@ function SessionComposer(props: SessionComposerProps) {
                   onFocusPane={props.onFocusPane}
                 />
               </If>
-              <If when={Boolean(props.showPermissionShield)}>
-                <ComposerPermissionShield
-                  pane={props.pane}
-                  sessionId={props.sessionId}
-                  compact={isCompact}
-                  accessibilityLabel={props.permissionAccessibilityLabel ?? "permission-mode-pill"}
-                  warningAccessibilityLabel={props.permissionWarningAccessibilityLabel ?? "permission-mode-warning"}
-                  onPress={anchor => props.onOpenPermissionPicker?.(anchor)}
-                />
-              </If>
-              <If when={Boolean(props.showContextRing) && !isCompact()}>
-                <ContextUsageRing
-                  sessionId={props.sessionId}
-                  deviceId={props.deviceId}
-                  accessibilityLabel={props.contextAccessibilityLabel}
-                  onFocusPane={props.onFocusPane}
-                />
-              </If>
+              <If when={!landing()}>{sessionControls()}</If>
               <ComposerSubmitAction
                 running={props.running}
                 canSend={props.canSend}
@@ -8310,7 +8313,8 @@ function ComposerDock() {
           ? offlineNoticeText() || tr("sessions.noSessionSelected")
           : followed()
             ? tr("sessions.externalHistoryComposer")
-            : attachedMiniAppClaim()?.placeholder || activePromptSuggestion() || tr("session.placeholder")
+            : attachedMiniAppClaim()?.placeholder || activePromptSuggestion()
+              || tr(!compactLayout() && showTranscriptWelcome() ? "welcome.assistant.placeholder" : "session.placeholder")
       }
       disabled={() => composerDisabled() || creating()}
       running={() => Boolean(runningTurnId())}
@@ -9685,7 +9689,7 @@ function ModelPickerSurface(props: {
           borderColor: palette().borderSubtle,
         }}
       >
-        <SearchInput
+        <SearchField
           value={search()}
           size="sm"
           autoFocus={!compactLayout()}
@@ -10825,274 +10829,193 @@ function QueuedPanel() {
       {() => {
         const enter = isHeadlessMotionSync() ? null : liveBlockEnterMotion({ travel: 4, duration: 170 });
         return (
-          <View
-            accessibilityLabel="queued-panel"
-            style={[
-              {
-                marginHorizontal: space.xs,
-                borderRadius: radii.md,
-                borderCurve: "continuous",
-                borderWidth: 1,
-                borderColor: palette().borderSubtle,
-                backgroundColor: palette().surfaceSubtle,
-                overflow: "hidden",
-              },
-              enter?.style,
-            ]}
+          <ChatComposerQueue
+            label="queued-panel"
+            toggleLabel="queued-panel-toggle"
+            title={tr("sessions.queuedSummary", { count: formatCount(queuedForActive().length) })}
+            controlHeight={compactLayout() ? layout.touchTarget : undefined}
+            leading={<Icon name="clock" size={12} color={palette().textMuted} />}
+            open={!queueCollapsed()}
+            onOpenChange={open => queueCollapsed.set(!open)}
+            style={enter?.style}
           >
-            <SmoothDisclosure
-              open={() => !queueCollapsed()}
-              content={() => (
-                <Scroll smoothWheel style={{ maxHeight: 168, minHeight: 0 }} scrollbar={true}>
-                  <View>
-                    <Each of={queuedForActive()} key={item => item.id}>
-                      {(item, index) => (
-                        <View
+            <Scroll smoothWheel style={{ maxHeight: 168, minHeight: 0 }} scrollbar={true}>
+              <View>
+                <Each of={queuedForActive()} key={item => item.id}>
+                  {(item, index) => (
+                    <ChatComposerQueueItem
+                      leading={<If when={queuedForActive().length > 1}>
+                        <Text
                           style={{
-                            flexDirection: "row",
-                            alignItems: "center",
-                            gap: space.sm,
-                            paddingHorizontal: space.md,
-                            paddingVertical: space.xs + 2,
-                            borderTopWidth: 1,
-                            borderColor: palette().borderSubtle,
-                            ...paintTransition(MOTION_DURATION.fast),
+                            width: 14,
+                            flexShrink: 0,
+                            color: palette().textMuted,
+                            fontSize: textSize(11),
+                            lineHeight: textLineHeight(11, 1.3),
+                            fontVariant: ["tabular-nums"],
+                            textAlign: "center",
                           }}
-                          hoverStyle={{ backgroundColor: palette().panelHover }}
                         >
-                          <If when={queuedForActive().length > 1}>
-                            <Text
-                              style={{
-                                width: 14,
-                                flexShrink: 0,
-                                color: palette().textMuted,
-                                fontSize: textSize(11),
-                                lineHeight: textLineHeight(11, 1.3),
-                                fontVariant: ["tabular-nums"],
-                                textAlign: "center",
-                              }}
-                            >
-                              {String(index() + 1)}
-                            </Text>
-                          </If>
-                          <PromptReferenceText
-                            labelPrefix="queued-prompt-reference"
-                            text={composerReferenceDisplayText(item().referenceDraft, item().content) || formatPlural(
-                              item().attachments?.length ?? item().attachmentCount ?? 1,
-                              "format.imageOne",
-                              "format.imageOther",
-                            )}
-                            style={{
-                              flex: 1,
-                              minWidth: 0,
-                              color: item().content ? palette().text : palette().textMuted,
-                              fontSize: textSize(12),
-                              lineHeight: textLineHeight(12, 1.4),
-                              numberOfLines: 2,
-                              textOverflow: "ellipsis",
-                            }}
-                          />
+                          {String(index() + 1)}
+                        </Text>
+                      </If>}
+                      message={<PromptReferenceText
+                        labelPrefix="queued-prompt-reference"
+                        text={composerReferenceDisplayText(item().referenceDraft, item().content) || formatPlural(
+                          item().attachments?.length ?? item().attachmentCount ?? 1,
+                          "format.imageOne",
+                          "format.imageOther",
+                        )}
+                        style={{
+                          minWidth: 0,
+                          color: item().content ? palette().text : palette().textMuted,
+                          fontSize: textSize(12),
+                          lineHeight: textLineHeight(12, 1.4),
+                          numberOfLines: 2,
+                          textOverflow: "ellipsis",
+                        }}
+                      />}
+                      actions={<View
+                        style={{
+                          flexDirection: "row",
+                          alignItems: "center",
+                          flexShrink: 0,
+                          gap: space.hair,
+                        }}
+                      >
+                        <If when={(item().attachments?.length ?? item().attachmentCount ?? 0) > 0}>
                           <View
                             style={{
                               flexDirection: "row",
                               alignItems: "center",
-                              flexShrink: 0,
-                              gap: space.hair,
+                              gap: 3,
+                              paddingHorizontal: space.chip,
+                              paddingVertical: 2,
+                              borderRadius: radii.xs,
+                              backgroundColor: palette().surfaceTertiary,
+                              borderWidth: 1,
+                              borderColor: palette().borderSubtle,
                             }}
                           >
-                            <If when={(item().attachments?.length ?? item().attachmentCount ?? 0) > 0}>
-                              <View
-                                style={{
-                                  flexDirection: "row",
-                                  alignItems: "center",
-                                  gap: 3,
-                                  paddingHorizontal: space.chip,
-                                  paddingVertical: 2,
-                                  borderRadius: radii.xs,
-                                  backgroundColor: palette().surfaceTertiary,
-                                  borderWidth: 1,
-                                  borderColor: palette().borderSubtle,
-                                }}
-                              >
-                                <Icon name="image" size={11} color={palette().textMuted} />
-                                <Text
-                                  style={{
-                                    color: palette().textMuted,
-                                    fontSize: textSize(11),
-                                    lineHeight: textLineHeight(11, 1.2),
-                                    fontVariant: ["tabular-nums"],
-                                  }}
-                                >
-                                  {String(item().attachments?.length ?? item().attachmentCount ?? 0)}
-                                </Text>
-                              </View>
-                            </If>
-                            <If when={item().status !== "queued"}>
-                              <Badge label={queuedStatusLabel(item().status)} tone="warning" />
-                            </If>
-                            <If when={canReorder(item().source) && queuedForActive().length > 1}>
-                              <IconButton
-                                icon="chevron-up"
-                                size="xs"
-                                iconSize={13}
-                                disabled={index() === 0}
-                                tooltip={tr("common.up")}
-                                accessibilityLabel={tr("common.up")}
-                                style={{ borderRadius: radii.pill }}
-                                onPress={() => void moveQueued(item().id, -1)}
-                              />
-                              <IconButton
-                                icon="chevron-down"
-                                size="xs"
-                                iconSize={13}
-                                disabled={index() === queuedForActive().length - 1}
-                                tooltip={tr("common.down")}
-                                accessibilityLabel={tr("common.down")}
-                                style={{ borderRadius: radii.pill }}
-                                onPress={() => void moveQueued(item().id, 1)}
-                              />
-                            </If>
-                            <IconButton
-                              icon="arrow-up"
-                              size="xs"
-                              iconSize={13}
-                              tooltip={tr("sessions.sendNow")}
-                              accessibilityLabel={tr("sessions.sendNow")}
-                              style={{ borderRadius: radii.pill }}
-                              onPress={() => void sendQueuedNow(item().id)}
-                            />
-                            <IconButton
-                              icon="edit"
-                              size="xs"
-                              iconSize={13}
-                              tooltip={tr("common.edit")}
-                              accessibilityLabel={tr("common.edit")}
-                              style={{ borderRadius: radii.pill }}
-                              onPress={() => {
-                                const target = primaryComposerDraft.capture();
-                                const draft = target.read();
-                                const referenceDraft = item().referenceDraft;
-                                const content = referenceDraft?.text ?? item().content;
-                                const queuedAttachments = [...(item().attachments ?? [])];
-                                const text = draft.text.trim()
-                                  ? content ? `${draft.text.trimEnd()}\n${content}` : draft.text
-                                  : content;
-                                const rollback = stageComposerChange(target, {
-                                  text,
-                                  ...(queuedAttachments.length ? { images: [...draft.images, ...queuedAttachments] } : {}),
-                                  ...(referenceDraft ? { references: mergeSessionReferences(draft.references, referenceDraft.references) } : {}),
-                                });
-                                composerInputRef?.focus();
-                                void takeQueuedEntry(item().id).then(taken => {
-                                  if (!taken) rollback();
-                                });
+                            <Icon name="image" size={11} color={palette().textMuted} />
+                            <Text
+                              style={{
+                                color: palette().textMuted,
+                                fontSize: textSize(11),
+                                lineHeight: textLineHeight(11, 1.2),
+                                fontVariant: ["tabular-nums"],
                               }}
-                            />
-                            <IconButton
-                              icon="trash"
-                              size="xs"
-                              iconSize={13}
-                              tone="danger"
-                              tooltip={tr("common.delete")}
-                              accessibilityLabel={tr("common.delete")}
-                              style={{ borderRadius: radii.pill }}
-                              onPress={() => void removeQueued(item().id)}
-                            />
+                            >
+                              {String(item().attachments?.length ?? item().attachmentCount ?? 0)}
+                            </Text>
                           </View>
-                        </View>
-                      )}
-                    </Each>
-                    <Each of={queuedForActive().filter(item => item.reason.length > 0)} key={item => `reason-${item.id}`}>
-                      {item => (
-                        <View
-                          style={{
-                            paddingHorizontal: space.md,
-                            paddingVertical: space.xs,
-                            borderTopWidth: 1,
-                            borderColor: palette().borderSubtle,
+                        </If>
+                        <If when={item().status !== "queued"}>
+                          <Badge label={queuedStatusLabel(item().status)} tone="warning" />
+                        </If>
+                        <If when={canReorder(item().source) && queuedForActive().length > 1}>
+                          <IconButton
+                            icon="chevron-up"
+                            size="xs"
+                            variant="annotation"
+                            disabled={index() === 0}
+                            tooltip={tr("common.up")}
+                            accessibilityLabel={tr("common.up")}
+                            onPress={() => void moveQueued(item().id, -1)}
+                          />
+                          <IconButton
+                            icon="chevron-down"
+                            size="xs"
+                            variant="annotation"
+                            disabled={index() === queuedForActive().length - 1}
+                            tooltip={tr("common.down")}
+                            accessibilityLabel={tr("common.down")}
+                            onPress={() => void moveQueued(item().id, 1)}
+                          />
+                        </If>
+                        <IconButton
+                          icon="arrow-up"
+                          size="xs"
+                          variant="annotation"
+                          tooltip={tr("sessions.sendNow")}
+                          accessibilityLabel={tr("sessions.sendNow")}
+                          onPress={() => void sendQueuedNow(item().id)}
+                        />
+                        <IconButton
+                          icon="edit"
+                          size="xs"
+                          variant="annotation"
+                          tooltip={tr("common.edit")}
+                          accessibilityLabel={tr("common.edit")}
+                          onPress={() => {
+                            const target = primaryComposerDraft.capture();
+                            const draft = target.read();
+                            const referenceDraft = item().referenceDraft;
+                            const content = referenceDraft?.text ?? item().content;
+                            const queuedAttachments = [...(item().attachments ?? [])];
+                            const text = draft.text.trim()
+                              ? content ? `${draft.text.trimEnd()}\n${content}` : draft.text
+                              : content;
+                            const rollback = stageComposerChange(target, {
+                              text,
+                              ...(queuedAttachments.length ? { images: [...draft.images, ...queuedAttachments] } : {}),
+                              ...(referenceDraft ? { references: mergeSessionReferences(draft.references, referenceDraft.references) } : {}),
+                            });
+                            composerInputRef?.focus();
+                            void takeQueuedEntry(item().id).then(taken => {
+                              if (!taken) rollback();
+                            });
                           }}
-                        >
-                          <Text
-                            style={{
-                              color: palette().warning,
-                              fontSize: textSize(12),
-                              lineHeight: textLineHeight(12, 1.35),
-                            }}
-                          >
-                            {tr("sessions.queuedWaiting", { reason: localizeHostError(item().reason) })}
-                          </Text>
-                        </View>
-                      )}
-                    </Each>
-                    <If when={queueFallbackReason().length > 0}>
-                      <View
-                        style={{
-                          paddingHorizontal: space.md,
-                          paddingVertical: space.xs,
-                          borderTopWidth: 1,
-                          borderColor: palette().borderSubtle,
-                        }}
-                      >
-                        <Text
-                          style={{
-                            color: palette().textMuted,
-                            fontSize: textSize(12),
-                            lineHeight: textLineHeight(12, 1.35),
-                          }}
-                        >
-                          {localizeHostError(queueFallbackReason())}
+                        />
+                        <IconButton
+                          icon="trash"
+                          size="xs"
+                          variant="annotation"
+                          tone="danger"
+                          tooltip={tr("common.delete")}
+                          accessibilityLabel={tr("common.delete")}
+                          onPress={() => void removeQueued(item().id)}
+                        />
+                      </View>}
+                    >
+                      <If when={item().reason.length > 0}>
+                        <Text style={{
+                          color: palette().warning,
+                          fontSize: textSize(12),
+                          lineHeight: textLineHeight(12, 1.35),
+                        }}>
+                          {tr("sessions.queuedWaiting", { reason: localizeHostError(item().reason) })}
                         </Text>
-                      </View>
-                    </If>
-                    <If when={queueNotice().length > 0}>
-                      <FloatingNotice tone="info" message={localizeHostError(queueNotice())} />
-                    </If>
+                      </If>
+                    </ChatComposerQueueItem>
+                  )}
+                </Each>
+                <If when={queueFallbackReason().length > 0}>
+                  <View
+                    style={{
+                      paddingHorizontal: space.md,
+                      paddingVertical: space.xs,
+                      borderTopWidth: 1,
+                      borderColor: palette().borderSubtle,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: palette().textMuted,
+                        fontSize: textSize(12),
+                        lineHeight: textLineHeight(12, 1.35),
+                      }}
+                    >
+                      {localizeHostError(queueFallbackReason())}
+                    </Text>
                   </View>
-                </Scroll>
-              )}
-            >
-              <View
-                role="button"
-                accessibilityLabel="queued-panel-toggle"
-                onPress={() => {
-                  queueCollapsed.update(v => !v);
-                }}
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  minHeight: compactLayout() ? layout.touchTarget : 30,
-                  gap: space.xs,
-                  paddingHorizontal: space.md,
-                  paddingVertical: space.xs,
-                  cursor: "pointer",
-                  userSelect: "none",
-                  ...paintTransition(MOTION_DURATION.fast),
-                }}
-                hoverStyle={{ backgroundColor: palette().panelHover }}
-                focusVisibleStyle={focusRingStyle(-1)}
-              >
-                <Icon name="clock" size={12} color={palette().textMuted} />
-                <Text
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    color: palette().textSecondary,
-                    fontSize: textSize(12),
-                    lineHeight: textLineHeight(12, 1.3),
-                    fontWeight: "500",
-                    fontVariant: ["tabular-nums"],
-                    numberOfLines: 1,
-                    textOverflow: "ellipsis",
-                  }}
-                >
-                  {tr("sessions.queuedSummary", { count: formatCount(queuedForActive().length) })}
-                </Text>
-                <View style={{ flexShrink: 0, ...rotatingChevronStyle(!queueCollapsed()) }}>
-                  <Icon name="chevron-right" size={12} color={palette().textMuted} />
-                </View>
+                </If>
+                <If when={queueNotice().length > 0}>
+                  <FloatingNotice tone="info" message={localizeHostError(queueNotice())} />
+                </If>
               </View>
-            </SmoothDisclosure>
-          </View>
+            </Scroll>
+          </ChatComposerQueue>
         );
       }}
     </If>
@@ -12520,10 +12443,15 @@ function BtwSessionPane(props?: { compact?: boolean; auxPaneHosted?: boolean }) 
   );
 }
 
-export function SessionsScene(props?: {
-  overlayInset?: () => { side: "left" | "right"; width: number } | null;
-  auxPaneHosted?: boolean;
-}) {
+type SessionsSceneProps = { overlayInset?: () => { side: "left" | "right"; width: number } | null; auxPaneHosted?: boolean };
+
+export function SessionsScene(props: SessionsSceneProps = {}) {
+  return <UiTheme.Provider value={componentAppearance()}>
+    <SessionWorkspace overlayInset={props.overlayInset} auxPaneHosted={props.auxPaneHosted} />
+  </UiTheme.Provider>;
+}
+
+function SessionWorkspace(props: SessionsSceneProps) {
   followSearchRevealRequests();
   useSessionExtras(); // wave22-p5
   bindShortcutById(

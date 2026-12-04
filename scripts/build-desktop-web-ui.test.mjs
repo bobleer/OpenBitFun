@@ -25,7 +25,7 @@ function makeFixtureRepo() {
   return dir;
 }
 
-test('source fingerprint tracks UI, atlas and locale changes and ignores test files', () => {
+test('source fingerprint tracks UI, shared controls, atlas and locale changes and ignores test files', () => {
   const repo = makeFixtureRepo();
   try {
     const first = computeDesktopWebSourceFingerprint({ rootDir: repo, nshVersion: '0.6.1' });
@@ -39,12 +39,21 @@ test('source fingerprint tracks UI, atlas and locale changes and ignores test fi
     const afterUiEdit = computeDesktopWebSourceFingerprint({ rootDir: repo, nshVersion: '0.6.1' });
     assert.notEqual(afterUiEdit, first);
 
+    const control = path.join(repo, 'design-system', 'packages', 'nsh-ui', 'src', 'progress.tsx');
+    mkdirSync(path.dirname(control), { recursive: true });
+    writeFileSync(control, 'export const trackHeight = 6;');
+    const withControl = computeDesktopWebSourceFingerprint({ rootDir: repo, nshVersion: '0.6.1' });
+    assert.notEqual(withControl, afterUiEdit);
+    writeFileSync(control, 'export const trackHeight = 7;');
+    const afterControlEdit = computeDesktopWebSourceFingerprint({ rootDir: repo, nshVersion: '0.6.1' });
+    assert.notEqual(afterControlEdit, withControl);
+
     const atlasDir = path.join(repo, 'src', 'shared', 'visualize');
     mkdirSync(atlasDir, { recursive: true });
     const projection = path.join(atlasDir, 'regionalProjection.js');
     writeFileSync(projection, 'export const projection = 1;\n');
     const withAtlas = computeDesktopWebSourceFingerprint({ rootDir: repo, nshVersion: '0.6.1' });
-    assert.notEqual(withAtlas, afterUiEdit);
+    assert.notEqual(withAtlas, afterControlEdit);
     writeFileSync(projection, 'export const projection = 2;\n');
     const afterAtlasEdit = computeDesktopWebSourceFingerprint({ rootDir: repo, nshVersion: '0.6.1' });
     assert.notEqual(afterAtlasEdit, withAtlas);

@@ -36,6 +36,7 @@ import {
 import { tr, type MessageKey } from "../i18n";
 import { addReviewNote, editingReviewNote, removeReviewNote, reviewNotesFor, updateReviewNote, type ReviewNote } from "../reviewStore";
 import { activeSessionId, activeSessionKey, activeWorkspace, openInAuxPane, selectSession } from "../state";
+import { FlowDisclosureRow, FlowRowIconSlot, flowTranscriptRowStyle } from "../../../../design-system/packages/nsh-ui/src/conversation";
 import { compactLayout, controlHeight, designControlColors, fontMono, layout, palette, radii, space, textLineHeight, textSize } from "../theme";
 import { normalizeToolName, toolAwaitsApproval, toolInputRecord } from "../toolPresentation";
 import { ToolCardFrame, toolCardHeaderHeight, toolCardMetrics } from "./ToolCardFrame";
@@ -1537,38 +1538,12 @@ export function transcriptRowMinHeight(): number {
 }
 
 export function transcriptRowStyle(interactive: boolean): ViewStyle {
-  return {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: space.sm,
-    minHeight: transcriptRowMinHeight(),
-    paddingHorizontal: space.chip,
-    paddingVertical: 0,
-    marginLeft: -space.chip,
-    borderRadius: radii.md,
-    borderCurve: "continuous",
-    cursor: interactive ? "pointer" : "default",
-    userSelect: interactive ? "none" : undefined,
-    ...pressTransition(MOTION_DURATION.fast),
-  };
+  return { ...flowTranscriptRowStyle(transcriptRowMinHeight(), interactive), ...pressTransition(MOTION_DURATION.fast) };
 }
 
 /** Fixed 16×16 centered leading icon/spinner slot so SVGs and matrix spinners never drift. */
 export function TranscriptRowIconSlot(props: { children?: JSX.Element; style?: ViewStyle }) {
-  return (
-    <View
-      style={{
-        width: TRANSCRIPT_ROW_ICON_SLOT,
-        height: TRANSCRIPT_ROW_ICON_SLOT,
-        alignItems: "center",
-        justifyContent: "center",
-        flexShrink: 0,
-        ...props.style,
-      }}
-    >
-      {props.children}
-    </View>
-  );
+  return <FlowRowIconSlot size={TRANSCRIPT_ROW_ICON_SLOT} style={props.style}>{props.children}</FlowRowIconSlot>;
 }
 
 /** Fixed 14×14 centered rotating chevron shared by every collapsible transcript row. */
@@ -1999,9 +1974,8 @@ export function ExploreGroupCard(props: {
     <If
       when={useRichInteractiveRow()}
       else={
-        <View
-          role="button"
-          accessibilityLabel={`explore-group-${props.cardId}`}
+        <FlowDisclosureRow
+          label={`explore-group-${props.cardId}`} expanded={expanded()}
           onPress={() => toggleCard(props.cardId)}
           style={transcriptRowStyle(true)}
           hoverStyle={{ backgroundColor: palette().surfaceSubtle }}
@@ -2050,7 +2024,7 @@ export function ExploreGroupCard(props: {
             )}
           </If>
           <TranscriptRowChevron expanded={expanded} />
-        </View>
+        </FlowDisclosureRow>
       }
     >
       <SmoothDisclosure
@@ -2096,9 +2070,8 @@ export function ExploreGroupCard(props: {
           </View>
         )}
       >
-        <View
-          role="button"
-          accessibilityLabel={`explore-group-${props.cardId}`}
+        <FlowDisclosureRow
+          label={`explore-group-${props.cardId}`} expanded={expanded()}
           onPress={() => toggleCard(props.cardId)}
           style={transcriptRowStyle(true)}
           hoverStyle={{ backgroundColor: palette().surfaceSubtle }}
@@ -2201,7 +2174,7 @@ export function ExploreGroupCard(props: {
             />
           </If>
           <TranscriptRowChevron expanded={expanded} />
-        </View>
+        </FlowDisclosureRow>
       </SmoothDisclosure>
     </If>
   );

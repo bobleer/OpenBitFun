@@ -104,6 +104,227 @@ test("figure reading events accept only the current document and bounded state",
   expect(parseFigureReaderEvent(JSON.stringify({ ...event, state: { ...widget, widget: { view: ["week"] } } }), "current")).toBe(null);
 });
 
+test("published figure widgets open natively and restore their reader state", async () => {
+  const root = "openbitfun://current-session/artifacts/visualizations/v2/";
+  const uri = root + "release-agenda.html";
+  const source = '<figure data-openbitfun-visualize><figcaption>Release agenda &amp; planning</figcaption>' +
+    '<script type="application/json">' + JSON.stringify({
+      version: 2, kind: "calendar", date: "2026-12-03", timeZone: "UTC",
+      events: [
+        { title: "Release review", start: "09:15", end: "10:15", tone: "green" },
+        { title: "QA triage", start: "09:30", end: "11:30", detail: "Bring the rollout notes" },
+        { title: "Planned follow-up", date: "2026-12-04", start: "13:00", end: "14:00" },
+      ],
+    }) + "</script></figure>";
+  const declaration = (title: string, data: object) => `<figure data-openbitfun-visualize><figcaption>${title}</figcaption>` +
+    `<script type="application/json">${JSON.stringify({ ...data, version: 2 })}</script></figure>`;
+  const samples = [
+    { uri, title: "Agenda", source },
+    {
+      uri: root + "release-trace.html", title: "Release trace",
+      source: declaration("Release trace", {
+        kind: "stack-trace", error: { name: "Error", message: "Release task failed" },
+        frames: [
+          { name: "prepareRelease", file: "src/release.ts", line: 18,
+            source: { startLine: 18, lines: ["throw new Error('Release task failed');"] } },
+          { name: "runTask", file: "runtime/jobs.ts", kind: "runtime", line: 3, async: true },
+          { name: "runQueue", file: "runtime/queue.ts", kind: "runtime", line: 4 },
+        ],
+      }),
+    },
+    {
+      uri: root + "release-layers.html", title: "Release layers",
+      source: declaration("Release layers", {
+        kind: "layers", layers: [
+          { name: "Desktop", summary: "Starts the app." },
+          { name: "Services", summary: "Owns the worker.", path: "src/services", modules: ["jobs", "queue"] },
+        ],
+      }),
+    },
+    {
+      uri: root + "release-waterfall.html", title: "Release waterfall",
+      source: declaration("Release waterfall", {
+        kind: "request-waterfall", durationMs: 48, criticalPath: ["prepare", "publish"],
+        spans: [
+          { id: "prepare", name: "Prepare release", startMs: 0, durationMs: 48, service: "desktop" },
+          { id: "publish", name: "Publish package", parentId: "prepare", startMs: 6, durationMs: 24, service: "worker" },
+        ],
+      }),
+    },
+    {
+      uri: root + "release-performance.html", title: "Release performance",
+      source: declaration("Release performance", {
+        kind: "flame-chart", threadName: "Release worker",
+        frames: [
+          { id: "root", name: "release" },
+          { id: "pack", name: "packArtifact", category: "filesystem" },
+          { id: "sign", name: "signArtifact" },
+        ],
+        samples: [
+          { stack: ["root", "pack"], durationMs: 30 },
+          { stack: ["root", "sign"], durationMs: 18 },
+        ],
+      }),
+    },
+    {
+      uri: root + "release-guide.html", title: "Release guide",
+      source: declaration("Release guide", {
+        kind: "tabs", panels: [
+          { title: "Workflow", nodes: [{ title: "Desktop", icon: "desktop" }, { title: "Package", icon: "artifacts" }] },
+          {
+            title: "Checks",
+            variants: [
+              { label: "Local", steps: ["Build", "Test"] },
+              { label: "Remote", steps: ["Upload", "Publish"],
+                nodes: [{ title: "Relay", icon: "relay" }, { title: "Worker", icon: "server" }] },
+            ],
+            columns: ["Check", "Count"], rows: [["Signed packages", 12]],
+            fields: [{ type: "checkbox", label: "Confirm checks", value: false }],
+            followUp: "Summarize these release checks.",
+          },
+        ],
+      }),
+    },
+  ].map(sample => ({ ...sample, contentBytes: Buffer.byteLength(sample.source, "utf8") }));
+  const sessions = samples.map((sample, index) => ({
+    id: "figure-session-" + index,
+    title: "Figure viewer: " + sample.title,
+    sample,
+    turn: {
+      ...turn("", false), turnId: "agenda-" + index, turnIndex: 3,
+      publishedFigures: [{ uri: sample.uri, contentBytes: sample.contentBytes }],
+      items: [{
+        kind: "text" as const, id: "agenda-note-" + index, roundIndex: 0,
+        text: "\uE200visualize\uE202" + JSON.stringify({ path: sample.uri, title: sample.title }) + "\uE201",
+      }],
+    },
+  }));
+  const backend = createBackend();
+  const base = backend.handlers["openbitfun.invoke"];
+  backend.handlers["openbitfun.invoke"] = (data: unknown) => {
+    const args = data as { action: string; request?: Record<string, unknown> };
+    if (args.action !== "get_session_transcript_view") return base(data);
+    const view = sessions.find(item => item.id === args.request?.session_id);
+    if (!view) return base(data);
+    const requested = args.request?.figure_source as { uri?: string } | undefined;
+    const result = requested ? { ...view.turn, publishedFigures: requested.uri === view.sample.uri ? [view.sample] : [] } : view.turn;
+    return { ok: true, transport: "dev", value: {
+      sessionId: view.id, mode: requested ? "before" : "full", cursor: null, hasEarlier: false, turns: [result],
+    } };
+  };
+  const host = fleetObpHost(backend, {
+    fleet: { protocol: 1, cursorState: {}, deviceId: "entry" },
+    navigator: { revision: 1, full: true, removedDeviceIds: [], totals: { running: 0, unread: 0, waiting: 0 }, devices: [
+      fleetDeviceRow("entry", "Controller", [], { isClientDevice: true }),
+      fleetDeviceRow("agenda-owner", "Agenda owner", [{
+        workspaceId: "agenda-workspace", name: "Calendar workspace", rootPath: "/agenda", kind: "local",
+        sessions: [fleetSessionRow("agenda-owner", "agenda-workspace", "other-session", "Other session"),
+          ...sessions.map(item => fleetSessionRow("agenda-owner", "agenda-workspace", item.id, item.title))],
+      }], { hostKind: "desktop", state: "online" }),
+    ] },
+  });
+  const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, host: { handlers: host.handlers } });
+  const openFigure = (index: number) => openSession(app, sessions[index].title, { deviceId: "agenda-owner" });
+  const leaveFigure = () => openSession(app, "Other session", { deviceId: "agenda-owner" });
+  await openFigure(0);
+  await app.waitFor("text:Release agenda & planning");
+  expect(app.shows("label:inline-figure-document")).toBe(false);
+  await app.waitFor("id:figure-calendar-event-1");
+  const first = app.layout("id:figure-calendar-event-0")!;
+  const second = app.layout("id:figure-calendar-event-1")!;
+  expect(second.x).toBeGreaterThan(first.x);
+  await app.press("id:figure-calendar-event-1");
+  await app.waitFor("text:QA triage · 09:30–11:30 · Bring the rollout notes");
+  await leaveFigure();
+  await app.waitFor("id:native-figure-calendar", { state: "gone" });
+  await openFigure(0);
+  await app.waitFor("id:figure-calendar-selection");
+  await app.press("id:figure-calendar-next");
+  await app.waitFor("id:figure-calendar-event-2");
+  expect(app.shows("id:figure-calendar-selection")).toBe(false);
+  await app.press("id:figure-calendar-view");
+  await app.press("text:Month");
+  await app.waitFor("id:figure-calendar-day-2026-12-01");
+  expect(app.shows("id:figure-calendar-event-0")).toBe(true);
+
+  await leaveFigure();
+  await app.waitFor("id:native-figure-calendar", { state: "gone" });
+  await openFigure(1);
+  await app.waitFor("id:native-figure-trace");
+  expect(app.shows("label:inline-figure-document")).toBe(false);
+  expect(app.shows("text:runTask · runtime/jobs.ts · 3")).toBe(false);
+  await app.press("text:Runtime frames (2)");
+  await app.waitFor("text:runTask · runtime/jobs.ts · 3");
+  await app.press("label:prepareRelease · src/release.ts · 18");
+  await app.waitFor("text:18  throw new Error('Release task failed');");
+  await leaveFigure();
+  await app.waitFor("id:native-figure-trace", { state: "gone" });
+  await openFigure(1);
+  await app.waitFor("text:18  throw new Error('Release task failed');");
+  expect(app.shows("text:runTask · runtime/jobs.ts · 3")).toBe(true);
+
+  await leaveFigure();
+  await app.waitFor("id:native-figure-trace", { state: "gone" });
+  await openFigure(2);
+  await app.waitFor("id:native-figure-layers");
+  expect(app.shows("label:inline-figure-document")).toBe(false);
+  await app.waitFor("text:Starts the app.");
+  await app.press("id:figure-layer-choice-1");
+  await app.waitFor("text:Owns the worker.");
+  await leaveFigure();
+  await app.waitFor("id:native-figure-layers", { state: "gone" });
+  await openFigure(2);
+  await app.waitFor("text:src/services");
+
+  await leaveFigure();
+  await app.waitFor("id:native-figure-layers", { state: "gone" });
+  await openFigure(3);
+  await app.waitFor("id:native-figure-waterfall");
+  expect(app.shows("label:inline-figure-document")).toBe(false);
+  await app.press("label:Prepare release");
+  await app.waitFor("text:Publish package", { state: "gone" });
+  await app.press("label:Prepare release");
+  await app.press("label:Publish package · 24 ms");
+  await app.waitFor("id:figure-timeline-detail");
+  await leaveFigure();
+  await app.waitFor("id:native-figure-waterfall", { state: "gone" });
+  await openFigure(3);
+  await app.waitFor("id:figure-timeline-detail");
+
+  await leaveFigure();
+  await app.waitFor("id:native-figure-waterfall", { state: "gone" });
+  await openFigure(4);
+  await app.waitFor("id:native-figure-flame");
+  expect(app.shows("label:inline-figure-document")).toBe(false);
+  await app.press("label:packArtifact · 30 ms");
+  await app.waitFor("id:figure-timeline-detail");
+  await app.press("text:Functions");
+  await app.waitFor("text:30 ms");
+
+  await leaveFigure();
+  await app.waitFor("id:native-figure-flame", { state: "gone" });
+  await openFigure(5);
+  await app.waitFor("id:native-figure-tabs");
+  expect(app.shows("label:inline-figure-document")).toBe(false);
+  await app.waitFor("text:Package");
+  await app.press("id:figure-panel-tab-1");
+  await app.waitFor("text:Signed packages");
+  await app.press("id:figure-variant-1");
+  await app.waitFor("text:Upload → Publish");
+  await app.press("id:figure-panel-field-0");
+  await leaveFigure();
+  await app.waitFor("id:native-figure-tabs", { state: "gone" });
+  await openFigure(5);
+  await app.waitFor("text:Upload → Publish");
+  await app.press("id:figure-native-follow-up");
+  expect(composerValue(app)).toContain("Summarize these release checks.\nChecks\nConfirm checks = true");
+
+  const reads = host.fleetCalls.filter(call => call.command === "get_session_transcript_view" &&
+    (call.args.request as Record<string, unknown> | undefined)?.figure_source);
+  expect(reads.length).toBeGreaterThanOrEqual(samples.length);
+  expect(reads.every(call => call.target === "agenda-owner")).toBe(true);
+});
+
 test("published figures recover on the exact owning turn even when two turns reused the URI", async () => {
   const uri = "openbitfun://current-session/artifacts/visualizations/v2/release-totals.html";
   const source = '<!-- vis-bindings\n{"totals":{"type":"tool","tool":"GetTotals","arguments":{},"refreshIntervalSeconds":60}}\n-->\n<h2>发布统计</h2>';

@@ -90,7 +90,7 @@ import {
   type TranscriptTurnView,
   type WorkspaceRecord,
 } from "./api";
-import { compactLayout } from "./theme";
+import { compactLayout, layout } from "./theme";
 import { noteTranscriptSource } from "./toolDetailStore";
 import {
   activeSessionId, activeSessionDevice, activeSessionKey,
@@ -117,6 +117,8 @@ export type SceneId =
   | "device"
   | "library"
   | "home"
+  | "overview"
+  | "task-board"
   | "sessions"
   | "assistants"
   | "agents"
@@ -268,8 +270,11 @@ export function showDevice(deviceId: string): void {
   openSessionList();
 }
 
-export function navigateScene(requested: SceneId): void {
-  requestSceneChange(requested, () => commitSceneNavigation(requested));
+export function navigateScene(requested: SceneId, onNavigated?: () => void): void {
+  requestSceneChange(requested, () => batch(() => {
+    commitSceneNavigation(requested);
+    onNavigated?.();
+  }));
 }
 
 const MAX_NAV_HISTORY = 100;
@@ -407,12 +412,12 @@ export function swapAuxPanes(): void {
 }
 
 /** Left NavPanel width & session tree grouping. */
-export const NAV_MIN_WIDTH = 232;
-export const NAV_MAX_WIDTH = 360;
-export const NAV_DEFAULT_WIDTH = 264;
+export const NAV_MIN_WIDTH = layout.navMinWidth;
+export const NAV_MAX_WIDTH = layout.navMaxWidth;
+export const NAV_DEFAULT_WIDTH = layout.navDefaultWidth;
 /** A sidebar dragged narrower than this collapses, as the desktop's does. */
 export const NAV_COLLAPSE_WIDTH = 64;
-export const navWidth = signal(NAV_DEFAULT_WIDTH);
+export const navWidth = signal<number>(NAV_DEFAULT_WIDTH);
 export const sessionGrouping = signal<SessionGrouping>("grouped");
 /** Workspace rows the user folded in the sidebar, by workspace id. */
 export const collapsedWorkspaces = signal<Record<string, boolean>>({});
@@ -1560,6 +1565,31 @@ export function selectSession(
   // boot so it never contends with the active session's first transcript fetch).
   runAfterInitialHydration(() => {
     if (activeSessionId() === sessionId) void loadQuestionMailbox(sessionId);
+  });
+}
+
+/** Dismisses the primary transcript while keeping the session and its composer draft. */
+export function closeSessionView(): void {
+  const sessionId = activeSessionId();
+  const key = activeSessionKey();
+  if (!sessionId || !key) return;
+  batch(() => {
+    cancelPendingTranscriptBackfill();
+    turnsLoadSeq += 1;
+    earlierLoadSeq += 1;
+    earlierLoadInFlight = false;
+    setActiveSession(null);
+    notifySessionSwitch("leave", sessionId, key);
+    transcriptCursor = null;
+    transcriptHasEarlier.set(false);
+    sessionTurns.set([]);
+    turnsLoading.set(false);
+    transcriptNotice.set("");
+    attachmentNotice.set("");
+    runningTurnId.set(null);
+    clearPendingTurn();
+    clearStreamedText();
+    turnError.set("");
   });
 }
 

@@ -993,12 +993,106 @@ export const resolvedAppearanceId = computed<AppearanceId>(() => {
 
 export const palette = computed(() => PRESET_MAP[resolvedAppearanceId()].palette);
 
+/** Resolves the component library tokens against the product's active canvas appearance. */
+export const componentAppearance = computed(() => {
+  const scheme = resolvedScheme();
+  const base = { ...designTokens[scheme].skinPaintDefaults, ...designTokens[scheme].componentPaint };
+  const colors = palette();
+  const tokens = resolvedAppearanceId() === `openbitfun-${scheme}` ? base : {
+    ...base,
+    "color.surface.scene": colors.canvas,
+    "color.surface.workbench": colors.canvasSubtle,
+    "color.surface.panel": colors.canvasSubtle,
+    "color.surface.raised": colors.panelRaised,
+    "color.surface.subtle": colors.surfaceSubtle,
+    "color.surface.tertiary": colors.surfaceTertiary,
+    "color.border.default": colors.border,
+    "color.border.strong": colors.borderStrong,
+    "color.border.subtle": colors.borderSubtle,
+    "color.focus.ring": colors.borderFocus,
+    "color.content.primary": colors.text,
+    "color.content.secondary": colors.textSecondary,
+    "color.content.muted": colors.textMuted,
+    "color.field.background": colors.inputBg,
+    "color.field.backgroundHover": colors.inputBg,
+    "color.field.border": colors.border,
+    "color.field.borderHover": colors.borderStrong,
+    "color.field.borderActive": colors.fieldFocusBorder,
+    "color.field.borderFocus": colors.fieldFocusBorder,
+    "color.selection.surface": colors.chromeActive,
+    "color.action.neutral.surface": colors.surfaceSubtle,
+    "color.action.neutral.surfaceHover": colors.panelHover,
+    "color.action.neutral.surfacePressed": colors.surfaceTertiary,
+    "color.action.primary.background": colors.actionPrimaryBg,
+    "color.action.primary.hover": colors.actionPrimaryHover,
+    "color.action.primary.pressed": colors.actionPrimaryPressed,
+    "color.action.primary.content": colors.actionPrimaryFg,
+    "component.button.content": colors.text,
+    "component.button.primaryBackground": colors.actionPrimaryBg,
+    "component.button.primaryBackgroundHover": colors.actionPrimaryHover,
+    "component.button.primaryBackgroundPressed": colors.actionPrimaryPressed,
+    "component.button.fillBackground": colors.buttonSecondaryBg,
+    "component.button.fillBackgroundHover": colors.buttonSecondaryHover,
+    "component.button.fillBackgroundPressed": colors.buttonSecondaryPressed,
+    "color.action.quiet.hover": colors.userBubble,
+    "color.accent.default": colors.accent,
+    "color.accent.borderSubtle": colors.accentBorder,
+    "color.accent.surfaceSubtle": colors.accentSoft,
+    "color.composer.border": colors.border,
+    "color.status.danger.emphasis": colors.danger,
+    "color.status.danger.content": colors.danger,
+    "color.status.danger.border": colors.dangerBorder,
+    "color.status.danger.surface": colors.dangerSoft,
+    "color.status.warning.emphasis": colors.warning,
+    "color.status.warning.content": colors.warning,
+    "color.status.warning.border": colors.warningBorder,
+    "color.status.warning.surface": colors.warningSoft,
+    "color.status.success.content": colors.success,
+    "color.status.success.border": colors.successBorder,
+    "color.status.success.surface": colors.successSoft,
+    "color.keyHint.background": colors.surfaceTertiary,
+    "color.keyHint.content": colors.textMuted,
+    "color.overlay.scrim": colors.scrimBg,
+    "shadow.composer": colors.shadowComposer,
+    "shadow.menu": colors.shadowOverlay,
+    "shadow.overlay": colors.shadowOverlay,
+  };
+  return { tokens: { ...designTokens.componentTokens, ...tokens,
+    "radius.md": String(designTokens.metrics.radius.md), "radius.lg": String(designTokens.metrics.radius.lg) },
+    fontFamily: fontSans(), monospace: fontMono(), scaleText: textSize };
+});
+
 /** Component recipes for the shared light and dark appearances. */
 export const designControlColors = computed(() => {
   const id = resolvedAppearanceId();
   return id === "openbitfun-light" || id === "openbitfun-dark"
     ? designTokens[resolvedScheme()].controls
     : undefined;
+});
+
+export const componentChromeAppearance = computed(() => {
+  const appearance = componentAppearance();
+  const colors = palette();
+  return { ...appearance, tokens: { ...appearance.tokens,
+    "color.content.primary": colors.chromeText,
+    "color.content.muted": colors.chromeTextMuted,
+    "color.content.caption": designControlColors()?.navigationCaption ?? colors.chromeTextMuted,
+    "color.content.secondary": colors.chromeTextMuted,
+    "component.button.content": colors.chromeText,
+    "color.field.background": colors.chromeInputBg,
+    "color.field.backgroundHover": colors.chromeInputBg,
+    "color.field.border": colors.chromeBorder,
+    "color.field.borderHover": colors.chromeBorder,
+    "color.field.borderActive": colors.chromeAccent,
+    "color.field.placeholder": colors.chromeTextMuted,
+    ...(isSplitChromePalette(colors) ? {
+      "color.keyHint.background": colors.chromeHover,
+      "color.keyHint.content": colors.chromeTextMuted,
+    } : {}),
+    "color.selection.surface": colors.chromeActive,
+    "color.action.neutral.surface": colors.chromeHover,
+    "color.focus.ring": colors.chromeAccent,
+  } };
 });
 
 /**
@@ -1208,15 +1302,15 @@ export const SPACE_SCALE: ReadonlyArray<number> = [space.hair, ...Object.values(
 
 /** Shell, width and rhythm constants of visual spec §2.2. */
 export const layout = {
-  /** Wide (>= 1200): the sidebar docks at 264 (drag 232–360). */
+  /** Wide (>= 1200): desktop shell geometry without the medium-width constraints. */
   wideMinWidth: 1200,
-  /** Medium (960–1199): the sidebar docks at 240. */
+  /** At 960 px the navigation drawer can dock beside the scene. */
   mediumDockMinWidth: 960,
   /** Below 720 the phone layout (`compactLayout`) applies. */
   phoneMaxWidth: 719,
-  navDefaultWidth: 264,
-  navMinWidth: 232,
-  navMaxWidth: 360,
+  navDefaultWidth: 300,
+  navMinWidth: 216,
+  navMaxWidth: 480,
   navMediumWidth: 240,
   /** 720–959: the sidebar is an overlay drawer this wide. */
   navDrawerWidth: 264,

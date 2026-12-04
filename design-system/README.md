@@ -9,14 +9,19 @@ It deliberately does not depend on Web UI routes, stores, locale catalogs, Tauri
 - `@openbitfun/design-tokens`: token contract, system scales, density modes, and generated CSS/TypeScript artifacts.
 - `@openbitfun/theme-openbitfun`: replaceable OpenBitFun light, dark, and high-contrast theme values.
 - `@openbitfun/ui`: theme-independent React primitives and components.
+- `@openbitfun/nsh-ui` provides shared NSH controls for workspace applications. Consumers supply the runtime theme.
 - `@openbitfun/token-engine`: private build-time token resolver shared by packages and authoring tools.
 - `@openbitfun/design-lab`: private standalone preview and token-authoring application.
+
+The desktop workbench, shared browser and mobile views, MiniApp Market, Playbook, and Design Lab use `@openbitfun/nsh-ui` for common controls. Product adapters bind workflow state, focus, and platform input to those controls. The component recipes resolve the shared design tokens, and the native icon catalog is generated from the published `@openbitfun/ui` icon registry. After changing an icon, run `pnpm --dir design-system/packages/nsh-ui run generate:artwork`.
 
 The OpenBitFun theme uses a two-layer color model. Foundational colors use named numeric scales such as `ref.color.neutral.50` and `ref.color.blue.500`; mode-specific semantic colors map those values to UI roles. Reference colors are available to authoring tools as data, but emit no runtime CSS variables and are never a component styling contract.
 
 Design Lab exposes an Overview, a searchable component catalog with interactive component-detail workbenches, a Design Tokens workbench for non-color contracts, and a dedicated Colors reference page. Colors reads the generated semantic theme catalog and foundational reference scales directly from `@openbitfun/theme-openbitfun`, compares Light, Dark, High Contrast Light, and High Contrast Dark values in one table, and documents scale, palette, and resolved mapping relationships without duplicating source values. The Design Tokens workbench keeps typography, spacing, geometry, motion, layer, opacity, and shadow authoring separate, combines a selectable token table with a focused inspector, renders token-driven previews, and can filter the catalog by component ownership. Edits are scoped to the active density and theme modes, update the effect preview immediately, persist as a local draft, and can be exported. In local development, its loopback-only authoring bridge validates changes, writes the owning token source document, rebuilds the package, and rolls back the source if validation fails.
 
 `@openbitfun/ui/registry` is the component source of truth. Design Lab derives its component navigation, counts, token scopes, and detail routes from that package export; adding Lab copy or a preview cannot publish a component or keep a removed component alive.
+
+Design Lab runs in NSH. Overview, Foundations, Colors, Design Tokens, brand and character artwork, the component catalog, Patterns, and the Conversation preview share hash navigation, locale preferences, and on-device token drafts. The catalog covers desktop, mobile, and FlowChat component entries. The dev server packages NSH on first access and rebuilds the bundle when its source changes. Tests for the published React package can still render the package's authoring fixtures independently of the Lab entry.
 
 The **Patterns** page composes public controls into settings, navigation,
 search/actions, device cards, provider configuration, scene toolbars, and nested
@@ -64,6 +69,7 @@ pnpm run design-system:dev
 pnpm run design-system:build
 pnpm run design-system:test
 pnpm run design-system:check
+pnpm --filter @openbitfun/design-lab run test:nsh
 ```
 
 The Design Lab development entry uses source aliases for component HMR. Its production build consumes the public package exports, so authoring convenience cannot silently become the published contract.

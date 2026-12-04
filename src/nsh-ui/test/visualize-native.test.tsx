@@ -260,8 +260,8 @@ test("resolveFigureRenderer routes all pre-PR-4066 specialist widgets and advanc
 test("Native specialist widgets and advanced charts mount and interact natively without WebView", async () => {
   const app = await open("./fixtures/specialistsFigureFixture.tsx", { width: 900, height: 3200 });
   await app.waitFor("label:native-figure-request-waterfall");
-  expect(app.shows("label:native-figure-flame-chart")).toBe(true);
-  expect(app.shows("label:native-figure-stack-trace")).toBe(true);
+  await app.waitFor("id:native-figure-flame");
+  await app.waitFor("id:native-figure-trace");
   expect(app.shows("label:native-figure-simulation")).toBe(true);
   expect(app.shows("label:native-figure-ranking")).toBe(true);
   expect(app.shows("label:native-figure-funnel")).toBe(true);
@@ -274,13 +274,14 @@ test("Native specialist widgets and advanced charts mount and interact natively 
   await app.waitFor("rows=42");
 
   // Flame chart: toggling Functions opens inclusive/self summary table.
-  await app.press("text:Functions (2)");
+  await app.press("text:Functions");
   await app.waitFor("text:renderTree");
 
   // Stack trace: active frame renders source excerpt; runtime frames toggle expands cleanly.
-  expect(app.texts().join("\n")).toContain("return list.items.length;");
-  await app.press("text:▸ Runtime frames (1)");
-  await app.waitFor("text:processTicksAndRejections");
+  await app.press("label:loadOrders · src/orders.ts · 42");
+  await app.waitFor("text:42  return list.items.length;");
+  await app.press("text:Runtime frames (1)");
+  await app.waitFor("label:processTicksAndRejections · node:internal/process · 95");
 
   // Filtered bar chart: switching Platform pills works interactively.
   await app.press("text:macOS");

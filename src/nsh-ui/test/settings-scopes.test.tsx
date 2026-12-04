@@ -649,6 +649,7 @@ test("a node without the OpenBitFun commands answers with an explicit unsupporte
 test("with Super Agent gated off, Permissions shows the modes without the Super Agent switches", async () => {
   const { app, superagentCalls } = await openSettings();
   await app.press("nav-settings-page-permissions");
+  await app.press("id:settings-permission-mode");
   await app.waitFor("Full access");
   expect(app.shows("superagent-accept-dispatch")).toBe(false);
   expect(app.texts().some(text => text.includes("Super Agent"))).toBe(false);
@@ -661,8 +662,10 @@ test("Permissions names the modes in plain words and writes the OpenBitFun devic
   await app.press("nav-settings-page-permissions");
   await app.waitFor("Let Super Agent answer for me");
   await app.waitFor("Accept jobs from Super Agent");
+  await app.press("id:settings-permission-mode");
   await app.waitFor("Full access");
   await app.waitFor("Ask first");
+  await app.press("label:permission-mode-ask");
   // Both switches are on unless the device stored exactly false, so a press writes false,
   // as the device's own typed command (it applies the rule), never a leaf config write.
   await app.press("superagent-accept-dispatch");
@@ -845,7 +848,9 @@ test("the phone lists the scopes first, hides desktop-only Pet, and pushes one p
   await app.press("settings-compact-page-permissions");
   await app.waitFor("settings-compact-pages");
   expect(app.shows("settings-compact-back")).toBe(false);
+  await app.press("id:settings-permission-mode");
   await app.waitFor("Full access");
+  await app.press("label:permission-mode-ask");
   await app.press("settings-compact-pages");
   await app.waitFor("settings-compact-page-general");
 });

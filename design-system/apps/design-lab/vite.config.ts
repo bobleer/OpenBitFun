@@ -1,8 +1,8 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import { createTokenAuthoringPlugin } from "./vite/token-authoring-plugin.mjs";
+import { nativeRuntime } from "./vite/native-runtime.mjs";
 import { watchSourcePlugin } from "../../tooling/vite/watch-source.mjs";
 
 const labDirectory = path.dirname(fileURLToPath(import.meta.url));
@@ -13,40 +13,20 @@ const brandExportsDirectory = path.resolve(designSystemDirectory, "../assets/bra
 const brandWordmarkFile = path.resolve(designSystemDirectory, "../png/openbitfun-wordmark.png");
 
 export default defineConfig(({ command }) => ({
+  publicDir: false,
   plugins: [
-    react(),
+    nativeRuntime(labDirectory),
     watchSourcePlugin(uiSourceDirectory),
     watchSourcePlugin(flowChatPresentationDirectory),
     createTokenAuthoringPlugin({ designSystemDirectory }),
   ],
   resolve: {
-    dedupe: ["react", "react-dom", "lucide-react"],
     alias:
       command === "serve"
         ? [
             {
-              find: /^@openbitfun\/ui\/brand$/,
-              replacement: path.join(uiSourceDirectory, "brand.ts"),
-            },
-            {
-              find: /^@openbitfun\/ui\/flow-chat$/,
-              replacement: path.join(uiSourceDirectory, "flow-chat.ts"),
-            },
-            {
-              find: /^@openbitfun\/ui\/mobile$/,
-              replacement: path.join(uiSourceDirectory, "mobile.ts"),
-            },
-            {
               find: /^@openbitfun\/ui\/registry$/,
               replacement: path.join(uiSourceDirectory, "registry.ts"),
-            },
-            {
-              find: /^@openbitfun\/ui\/styles\.css$/,
-              replacement: path.join(uiSourceDirectory, "styles/layers.css"),
-            },
-            {
-              find: /^@openbitfun\/ui$/,
-              replacement: path.join(uiSourceDirectory, "index.ts"),
             },
           ]
         : [],
@@ -59,6 +39,7 @@ export default defineConfig(({ command }) => ({
     ],
   },
   server: {
+    watch: { ignored: ["**/.nsh/**"] },
     fs: {
       allow: [brandExportsDirectory, brandWordmarkFile, designSystemDirectory, flowChatPresentationDirectory],
     },

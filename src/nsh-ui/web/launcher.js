@@ -1022,17 +1022,14 @@
 
   // ── Browser runtime controller UI ──
 
-  function startApp(window) {
+  function createLauncher(window, publish) {
     const doc = window.document;
-    const root = doc.getElementById("root");
-    if (!root) return;
-
     const paramsEl = doc.getElementById("nsh-params");
     const i18nEl = doc.getElementById("obf-launcher-i18n");
     const params = paramsEl ? JSON.parse(paramsEl.textContent || "{}") : {};
     const catalog = i18nEl ? JSON.parse(i18nEl.textContent || "{}") : {};
     const controller = params.controller || {};
-    const baseHref = new URL(".", doc.baseURI || window.location.href).href;
+    const baseHref = new URL(".", window.location.href).href;
     const apiBase = new URL(controller.api || "/obp/api/v1", baseHref).href.replace(/\/$/, "");
     const gatewayUrl = new URL(controller.gateway || "/obp", baseHref);
     if (gatewayUrl.protocol === "https:") gatewayUrl.protocol = "wss:";
@@ -1159,23 +1156,6 @@
       return parsed;
     }
 
-    function updateOpeningProgressDom() {
-      const wrap = doc.getElementById("opening-progress");
-      const fill = doc.getElementById("opening-progress-fill");
-      const meta = doc.getElementById("opening-progress-meta");
-      if (!wrap || !fill || !meta) return;
-      const p = state.warmProgress;
-      if (!p || !(p.totalBytes > 0)) {
-        wrap.hidden = true;
-        return;
-      }
-      const clamped = Math.min(p.totalBytes, Math.max(0, p.loadedBytes || 0));
-      const pct = Math.min(100, Math.round((clamped / p.totalBytes) * 100));
-      wrap.hidden = false;
-      fill.style.width = `${pct}%`;
-      meta.textContent = `${pct}% · ${formatMegabytes(clamped)} / ${formatMegabytes(p.totalBytes)} MB`;
-    }
-
     async function openDeviceBundle(device) {
       state.connectingId = device.deviceId;
       state.warmProgress = null;
@@ -1239,7 +1219,7 @@
       if (answer.supportsWarm === true) {
         await warmWorkerBundle(worker, answer.bundleId, snap => {
           state.warmProgress = snap;
-          updateOpeningProgressDom();
+          render();
         });
       }
 
@@ -1571,432 +1551,131 @@
           state.resendAt = null;
           stopResendTicker();
         }
-        const btn = doc.getElementById("launcher-resend-btn");
-        if (btn) {
-          const left = state.resendAt ? Math.max(0, Math.ceil((state.resendAt - Date.now()) / 1000)) : 0;
-          btn.disabled = state.busy || left > 0;
-          btn.textContent = left > 0 ? tr("signin.resendIn", { seconds: String(left) }) : tr("signin.resend");
-        }
+        render();
       }, 1000);
     }
 
-    // ── DOM rendering ──
+    const resendSeconds = () => state.resendAt ? Math.max(0, Math.ceil((state.resendAt - Date.now()) / 1000)) : 0;
 
-    function el(tag, attrs, ...children) {
-      const node = doc.createElement(tag);
-      if (attrs) {
-        for (const [k, v] of Object.entries(attrs)) {
-          if (v === undefined || v === null || v === false) continue;
-          if (k === "className") node.className = v;
-          else if (k.startsWith("on") && typeof v === "function") node.addEventListener(k.slice(2).toLowerCase(), v);
-          else if (v === true) node.setAttribute(k, "");
-          else node.setAttribute(k, String(v));
+    function deviceStatus(device) {
+      if (!device.unavailable) return "";
+      if (device.unavailable.code === "offline" || !device.online) {
+        const ago = formatRelativeAgo(device.lastSeenAt);
+        return ago ? tr("launcher.offline", { ago }) : tr("state.offline");
+      }
+      if (device.unavailable.code === "update_required" || device.unavailable.code === "unsupported") return tr("launcher.needsUpdate");
+      return device.unavailable.message || "";
+    }
+
+    function snapshot() {
+      const progress = state.warmProgress;
+      const loadedBytes = progress ? Math.min(progress.totalBytes, Math.max(0, progress.loadedBytes || 0)) : 0;
+      const percent = progress?.totalBytes > 0 ? Math.round(loadedBytes / progress.totalBytes * 100) : null;
+      const left = resendSeconds();
+      return {
+        locale: tr.locale, phase: state.phase, signedIn: Boolean(state.account), busy: state.busy,
+        email: state.email, code: state.code, codeLength: state.challenge?.codeLength || 8,
+        githubAvailable: state.githubAvailable, githubExpired: Boolean(state.github?.expired),
+        connectingId: state.connectingId, error: state.failure ? failureMessage(state.failure) : "",
+        percent, progress: percent == null ? "" : `${percent}% · ${formatMegabytes(loadedBytes)} / ${formatMegabytes(progress.totalBytes)} MB`,
+        devices: state.devices.map(device => ({ id: device.deviceId, name: device.name || device.deviceId,
+          connectable: Boolean(device.connectable), status: deviceStatus(device) })),
+        disclaimerOpen: state.disclaimerOpen, disclaimerDetails: state.disclaimerDetails,
+        keyRisks: DISCLAIMER_KEY_ITEMS.map(key => tr(key)).filter(Boolean),
+        details: DISCLAIMER_DETAIL_ITEMS.map(key => tr(key)).filter(Boolean),
+        resendSeconds: left,
+        labels: {
+          opening: tr(state.phase === "starting" ? "launcher.checking" : "launcher.opening"),
+          signInTitle: tr("signin.title"), signInBody: tr("signin.body"), emailPlaceholder: tr("signin.emailPlaceholder"),
+          emailLabel: tr("signin.email"),
+          continue: tr("signin.continue"), codeNote: tr("signin.codeNote"), gitHub: tr("signin.github"),
+          codeTitle: tr("signin.codeTitle"), codeBody: tr("signin.codeBody", { email: state.challenge?.email || state.email }),
+          signIn: tr("signin.signIn"), otherEmail: tr("signin.otherEmail"),
+          resend: left > 0 ? tr("signin.resendIn", { seconds: String(left) }) : tr("signin.resend"),
+          browserTitle: tr("signin.browserTitle"), githubBody: tr(state.github?.expired ? "signin.githubExpired" : "signin.githubBody"),
+          openPage: tr("signin.openPage"), checkNow: tr("signin.checkNow"), startAgain: tr("signin.startAgain"), cancel: tr("common.cancel"),
+          noneTitle: tr("launcher.noneTitle"), noneBody: tr("launcher.noneBody"), tryAgain: tr("launcher.tryAgain"),
+          encrypted: tr("launcher.encrypted"), signOut: tr("launcher.signOut"),
+          disclaimerTitle: tr("devices.remote.disclaimerTitle"), disclaimerIntro: tr("devices.remote.disclaimerIntro"),
+          disclaimerKeyRisks: tr("devices.remote.disclaimerKeyRisks"), disclaimerFullDetails: tr("devices.remote.disclaimerFullDetails"),
+          decline: tr("devices.remote.disclaimerDecline"), agree: tr("devices.remote.disclaimerAgree"),
+        },
+      };
+    }
+
+    function render() { publish(snapshot()); }
+
+    async function dispatch(action) {
+      switch (action?.name) {
+        case "email": {
+          if (state.phase !== "email" || state.busy) return;
+          state.email = String(action.value ?? "");
+          state.failure = null;
+          render();
+          return;
         }
-      }
-      for (const child of children) {
-        if (child === undefined || child === null || child === false) continue;
-        node.append(typeof child === "string" ? doc.createTextNode(child) : child);
-      }
-      return node;
-    }
-
-    function lockIcon() {
-      const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
-      svg.setAttribute("viewBox", "0 0 24 24");
-      svg.setAttribute("fill", "none");
-      svg.setAttribute("stroke", "currentColor");
-      svg.setAttribute("stroke-width", "1.8");
-      const rect = doc.createElementNS("http://www.w3.org/2000/svg", "rect");
-      rect.setAttribute("x", "5");
-      rect.setAttribute("y", "11");
-      rect.setAttribute("width", "14");
-      rect.setAttribute("height", "10");
-      rect.setAttribute("rx", "2");
-      const path = doc.createElementNS("http://www.w3.org/2000/svg", "path");
-      path.setAttribute("d", "M8 11V7a4 4 0 0 1 8 0v4");
-      svg.append(rect, path);
-      return svg;
-    }
-
-    function brandHeader() {
-      const img = el("img", { className: "brand-mark", src: "/favicon.svg", alt: "" });
-      return el("div", { className: "brand" }, img, el("span", { className: "brand-name" }, "OpenBitFun"));
-    }
-
-    function renderDisclaimerCard() {
-      const keyItems = DISCLAIMER_KEY_ITEMS.map(k => tr(k)).filter(Boolean);
-      const detailItems = DISCLAIMER_DETAIL_ITEMS.map(k => tr(k)).filter(Boolean);
-      const detailsList = state.disclaimerDetails
-        ? el(
-            "ol",
-            { className: "disclaimer-list", start: String(keyItems.length + 1) },
-            ...detailItems.map(item => el("li", null, item)),
-          )
-        : null;
-      disclaimerLayer.replaceChildren(
-        el(
-          "div",
-          { className: "modal" },
-          el("div", { className: "modal-header" }, tr("devices.remote.disclaimerTitle")),
-          el(
-            "div",
-            { className: "modal-body" },
-            el("p", { style: "margin:0" }, tr("devices.remote.disclaimerIntro")),
-            el("p", { className: "modal-section-title" }, tr("devices.remote.disclaimerKeyRisks")),
-            el("ol", { className: "disclaimer-list" }, ...keyItems.map(item => el("li", null, item))),
-            detailItems.length > 0
-              ? el(
-                  "button",
-                  {
-                    type: "button",
-                    className: "btn-link",
-                    style: "align-self:flex-start;padding-left:0",
-                    onClick: () => {
-                      state.disclaimerDetails = !state.disclaimerDetails;
-                      render();
-                    },
-                  },
-                  `${state.disclaimerDetails ? "▾" : "▸"} ${tr("devices.remote.disclaimerFullDetails")}`,
-                )
-              : null,
-            detailsList,
-          ),
-          el(
-            "div",
-            { className: "modal-footer" },
-            el(
-              "button",
-              {
-                type: "button",
-                className: "btn btn-secondary",
-                "aria-label": "remote-disclaimer-decline",
-                onClick: () => {
-                  state.disclaimerOpen = false;
-                  state.pendingDisclaimerAction = null;
-                  render();
-                },
-              },
-              tr("devices.remote.disclaimerDecline"),
-            ),
-            el(
-              "button",
-              {
-                type: "button",
-                className: "btn btn-primary",
-                "aria-label": "remote-disclaimer-agree",
-                onClick: () => {
-                  recordDisclaimerAgreed(window.localStorage);
-                  const nextAction = state.pendingDisclaimerAction;
-                  state.disclaimerOpen = false;
-                  state.pendingDisclaimerAction = null;
-                  render();
-                  if (nextAction) void nextAction();
-                },
-              },
-              tr("devices.remote.disclaimerAgree"),
-            ),
-          ),
-        ),
-      );
-    }
-
-    function renderMain() {
-      if (state.phase === "starting" || state.phase === "opening") {
-        const label = state.phase === "starting" ? tr("launcher.checking") : tr("launcher.opening");
-        const p = state.phase === "opening" ? state.warmProgress : null;
-        const hasProgress = Boolean(p && p.totalBytes > 0);
-        const clamped = hasProgress ? Math.min(p.totalBytes, Math.max(0, p.loadedBytes || 0)) : 0;
-        const pct = hasProgress ? Math.min(100, Math.round((clamped / p.totalBytes) * 100)) : 0;
-        const fill = el("div", { id: "opening-progress-fill", className: "opening-progress-fill" });
-        fill.style.width = `${pct}%`;
-        const meta = el(
-          "div",
-          { id: "opening-progress-meta", className: "opening-meta" },
-          hasProgress ? `${pct}% · ${formatMegabytes(clamped)} / ${formatMegabytes(p.totalBytes)} MB` : "",
-        );
-        const progressWrap = el(
-          "div",
-          { id: "opening-progress", className: "opening-progress", hidden: !hasProgress },
-          el("div", { className: "opening-progress-track" }, fill),
-          meta,
-        );
-        return el(
-          "div",
-          {
-            className: "opening",
-            role: "status",
-            "aria-live": "polite",
-            "aria-label": state.phase === "starting" ? "controller-starting" : "controller-opening",
-          },
-          el("div", { className: "spinner", "aria-label": "Loading" }),
-          el("div", { className: "opening-label" }, label),
-          state.phase === "opening" ? progressWrap : null,
-        );
-      }
-
-      if (state.phase === "email") {
-        const input = el("input", {
-          id: "controller-email-input",
-          className: "input",
-          type: "email",
-          autocomplete: "email",
-          placeholder: tr("signin.emailPlaceholder"),
-          value: state.email,
-          disabled: state.busy,
-          "aria-label": "controller-email-input",
-        });
-        input.value = state.email;
-        input.addEventListener("input", () => {
-          state.email = input.value;
-          if (state.failure) {
-            state.failure = null;
-            const errEl = doc.getElementById("launcher-error");
-            if (errEl) errEl.textContent = "";
-          }
-        });
-        const form = el(
-          "form",
-          {
-            "aria-label": "controller-email",
-            onSubmit: event => {
-              event.preventDefault();
-              void requestCode(state.email);
-            },
-          },
-          brandHeader(),
-          el("h1", null, tr("signin.title")),
-          el("p", { className: "subtitle" }, tr("signin.body")),
-          el("div", { className: "field" }, el("label", { for: "controller-email-input" }, tr("signin.email")), input),
-          el("p", { className: "note" }, tr("signin.codeNote")),
-          state.failure ? el("p", { id: "launcher-error", className: "error", role: "alert" }, failureMessage(state.failure)) : null,
-          el(
-            "button",
-            {
-              type: "submit",
-              className: "btn btn-primary",
-              disabled: state.busy,
-              "aria-label": "controller-continue",
-            },
-            state.busy ? el("span", { className: "spinner sm" }) : null,
-            tr("signin.continue"),
-          ),
-          state.githubAvailable ? el("button", {
-            type: "button", className: "btn btn-secondary", disabled: state.busy,
-            id: "controller-github", onClick: startGitHub,
-          }, tr("signin.github")) : null,
-        );
-        return form;
-      }
-
-      if (state.phase === "github") {
-        const flow = state.github;
-        return el("div", null, brandHeader(),
-          el("h1", null, tr("signin.browserTitle")),
-          el("p", { className: "subtitle" }, tr(flow.expired ? "signin.githubExpired" : "signin.githubBody")),
-          state.failure ? el("p", { className: "error", role: "alert" }, failureMessage(state.failure)) : null,
-          flow.expired
-            ? el("button", { className: "btn btn-primary", disabled: state.busy, onClick: startGitHub }, tr("signin.startAgain"))
-            : el("a", { className: "btn btn-primary", href: flow.authorizationUrl, target: "_blank", rel: "noopener noreferrer" }, tr("signin.openPage")),
-          el("div", { className: "code-actions" },
-            flow.expired ? null : el("button", { className: "btn-link", disabled: state.busy, onClick: pollGitHub }, tr("signin.checkNow")),
-            el("button", { className: "btn-link", disabled: state.busy, onClick: () => {
-              if (state.busy) return;
-              clearTimeout(githubTimer);
-              state.github = null;
-              state.failure = null;
-              state.phase = "email";
-              render();
-            } }, tr("common.cancel")),
-          ),
-        );
-      }
-
-      if (state.phase === "code") {
-        const expectedLen = (state.challenge && state.challenge.codeLength) || 8;
-        const input = el("input", {
-          id: "controller-code-input",
-          className: "input code",
-          type: "text",
-          inputmode: "numeric",
-          autocomplete: "one-time-code",
-          placeholder: "0".repeat(expectedLen),
-          disabled: state.busy,
-          "aria-label": "controller-code-input",
-        });
-        input.value = state.code;
-        input.addEventListener("input", () => {
-          state.code = input.value;
-          const digits = input.value.replace(/\s+/g, "");
-          if (digits.length === expectedLen && /^\d+$/.test(digits) && !state.busy) {
-            void verifyCode(digits);
-          }
-        });
-        const left = state.resendAt ? Math.max(0, Math.ceil((state.resendAt - Date.now()) / 1000)) : 0;
-        const form = el(
-          "form",
-          {
-            "aria-label": "controller-code",
-            onSubmit: event => {
-              event.preventDefault();
-              void verifyCode(state.code);
-            },
-          },
-          brandHeader(),
-          el("h1", null, tr("signin.codeTitle")),
-          el("p", { className: "subtitle" }, tr("signin.codeBody", { email: (state.challenge && state.challenge.email) || state.email })),
-          el("div", { className: "field" }, input),
-          state.failure ? el("p", { id: "launcher-error", className: "error", role: "alert" }, failureMessage(state.failure)) : null,
-          el(
-            "button",
-            {
-              type: "submit",
-              className: "btn btn-primary",
-              disabled: state.busy,
-              "aria-label": "controller-sign-in",
-            },
-            state.busy ? el("span", { className: "spinner sm" }) : null,
-            tr("signin.signIn"),
-          ),
-          el(
-            "div",
-            { className: "code-actions" },
-            el(
-              "button",
-              {
-                id: "launcher-resend-btn",
-                type: "button",
-                className: "btn-link",
-                disabled: state.busy || left > 0,
-                onClick: () => {
-                  state.code = "";
-                  void requestCode((state.challenge && state.challenge.email) || state.email);
-                },
-              },
-              left > 0 ? tr("signin.resendIn", { seconds: String(left) }) : tr("signin.resend"),
-            ),
-            el(
-              "button",
-              {
-                type: "button",
-                className: "btn-link",
-                disabled: state.busy,
-                onClick: () => {
-                  stopResendTicker();
-                  state.challenge = null;
-                  state.code = "";
-                  state.failure = null;
-                  state.phase = "email";
-                  render();
-                },
-              },
-              tr("signin.otherEmail"),
-            ),
-          ),
-        );
-        return form;
-      }
-
-      // Devices / failure state
-      const rows = state.devices.map(device => {
-        const usable = Boolean(device.connectable) && !state.connectingId;
-        let statusText = "";
-        let warn = false;
-        if (device.unavailable) {
-          if (device.unavailable.code === "offline" || !device.online) {
-            const ago = formatRelativeAgo(device.lastSeenAt);
-            statusText = ago ? tr("launcher.offline", { ago }) : tr("state.offline");
-          } else if (device.unavailable.code === "update_required" || device.unavailable.code === "unsupported") {
-            statusText = tr("launcher.needsUpdate");
-            warn = true;
-          } else {
-            statusText = device.unavailable.message || "";
-          }
+        case "requestCode":
+          if (state.phase === "email" && !state.disclaimerOpen) return requestCode(String(action.value ?? state.email));
+          return;
+        case "code": {
+          if (state.phase !== "code" || state.busy) return;
+          state.code = String(action.value ?? "");
+          const digits = state.code.replace(/\s+/g, "");
+          if (digits.length === (state.challenge?.codeLength || 8) && /^\d+$/.test(digits)) return verifyCode(digits);
+          render();
+          return;
         }
-        return el(
-          "button",
-          {
-            type: "button",
-            className: "device-row",
-            disabled: !usable,
-            "aria-label": `controller-connect-${device.deviceId}`,
-            onClick: () => void connectFromList(device),
-          },
-          el("span", { className: "device-name" }, device.name || device.deviceId),
-          statusText ? el("span", { className: `device-status${warn ? " warn" : ""}` }, statusText) : null,
-          state.connectingId === device.deviceId
-            ? el("span", { className: "spinner sm" })
-            : device.connectable
-              ? el("span", { className: "chevron" }, "›")
-              : null,
-        );
-      });
-
-      return el(
-        "div",
-        { "aria-label": "controller-devices" },
-        brandHeader(),
-        el("h1", null, tr("launcher.noneTitle")),
-        el("p", { className: "subtitle" }, state.failure ? failureMessage(state.failure) : tr("launcher.noneBody")),
-        el(
-          "button",
-          {
-            type: "button",
-            className: "btn btn-primary",
-            disabled: Boolean(state.connectingId),
-            onClick: () => void boot(false),
-          },
-          tr("launcher.tryAgain"),
-        ),
-        rows.length > 0 ? el("div", { className: "devices-list" }, ...rows) : null,
-      );
-    }
-
-    function renderFooter() {
-      return el(
-        "footer",
-        { className: "footer" },
-        lockIcon(),
-        el("span", null, tr("launcher.encrypted")),
-        state.account ? el("span", null, "·") : null,
-        state.account
-          ? el(
-              "button",
-              {
-                type: "button",
-                className: "btn-link",
-                "aria-label": "controller-sign-out",
-                onClick: () => void signOut(),
-              },
-              tr("launcher.signOut"),
-            )
-          : null,
-      );
-    }
-
-    // Keep the layer in place while the launcher refreshes the page underneath it.
-    const disclaimerLayer = el("div", {
-      className: "modal-backdrop", role: "dialog", "aria-modal": "true",
-      "aria-label": "remote-disclaimer-modal", inert: true,
-    });
-    root.after(disclaimerLayer);
-
-    function render() {
-      const centered = state.phase === "starting" || state.phase === "opening";
-      const main = el("main", { className: "main" }, renderMain());
-      root.replaceChildren(
-        el("div", { className: `spacer-top${centered ? " centered" : ""}` }),
-        main,
-        el("div", { className: `spacer-bottom${centered ? " centered" : ""}` }),
-        renderFooter(),
-      );
-      if (state.disclaimerOpen) renderDisclaimerCard();
-      disclaimerLayer.inert = !state.disclaimerOpen;
-      if (state.phase === "email" && !state.disclaimerOpen) {
-        const input = doc.getElementById("controller-email-input");
-        if (input && doc.activeElement !== input) input.focus();
-      } else if (state.phase === "code") {
-        const input = doc.getElementById("controller-code-input");
-        if (input && doc.activeElement !== input) input.focus();
+        case "verifyCode":
+          if (state.phase === "code") return verifyCode(String(action.value ?? state.code));
+          return;
+        case "resend":
+          if (state.phase === "code" && !resendSeconds() && !state.busy) {
+            state.code = "";
+            return requestCode(state.challenge?.email || state.email);
+          }
+          return;
+        case "github":
+          if ((state.phase === "email" && state.githubAvailable) || (state.phase === "github" && state.github?.expired)) return startGitHub();
+          return;
+        case "openGithub":
+          if (state.phase === "github" && state.github && !state.github.expired) {
+            window.open(state.github.authorizationUrl, "_blank", "noopener,noreferrer");
+          }
+          return;
+        case "pollGithub": return pollGitHub();
+        case "backToEmail":
+          if (state.busy || (state.phase !== "code" && state.phase !== "github")) return;
+          stopResendTicker();
+          clearTimeout(githubTimer);
+          Object.assign(state, { challenge: null, github: null, code: "", failure: null, phase: "email" });
+          render();
+          return;
+        case "disclaimerDetails":
+          if (state.disclaimerOpen) { state.disclaimerDetails = !state.disclaimerDetails; render(); }
+          return;
+        case "declineDisclaimer":
+        case "agreeDisclaimer": {
+          if (!state.disclaimerOpen) return;
+          const accepted = action.name === "agreeDisclaimer";
+          if (accepted) recordDisclaimerAgreed(window.localStorage);
+          const next = state.pendingDisclaimerAction;
+          Object.assign(state, { disclaimerOpen: false, pendingDisclaimerAction: null });
+          render();
+          if (accepted && next) return next();
+          return;
+        }
+        case "retry":
+          if (state.phase === "devices" && !state.connectingId) return boot(false);
+          return;
+        case "connect": {
+          const device = state.phase === "devices" && state.devices.find(device => device.deviceId === action.id);
+          if (device) return connectFromList(device);
+          return;
+        }
+        case "signOut":
+          if (state.account) return signOut();
+          return;
+        default: throw new Error("Unknown launcher action");
       }
     }
 
@@ -2031,10 +1710,13 @@
       }
     }
 
+    doc.documentElement.lang = tr.locale;
     void boot(true);
+    return { snapshot, dispatch };
   }
 
   scope.ObfWebLauncher = {
+    createLauncher,
     HANDOFF_KEY,
     DISCLAIMER_KEY,
     LauncherError,
@@ -2058,11 +1740,4 @@
     askWorker,
   };
 
-  if (scope.document && scope.window === scope) {
-    if (scope.document.readyState === "loading") {
-      scope.document.addEventListener("DOMContentLoaded", () => startApp(scope), { once: true });
-    } else {
-      startApp(scope);
-    }
-  }
 })(typeof self !== "undefined" ? self : globalThis);

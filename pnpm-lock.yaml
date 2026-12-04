@@ -269,21 +269,15 @@ importers:
       '@openbitfun/flow-chat-presentation':
         specifier: workspace:*
         version: link:../../../packages/flow-chat-presentation
+      '@openbitfun/nsh-ui':
+        specifier: workspace:*
+        version: link:../../packages/nsh-ui
       '@openbitfun/theme-openbitfun':
         specifier: workspace:^
         version: link:../../packages/theme-openbitfun
       '@openbitfun/ui':
         specifier: workspace:^
         version: link:../../packages/ui
-      lucide-react:
-        specifier: ^0.560.0
-        version: 0.560.0(react@18.3.1)
-      react:
-        specifier: ^18.3.1
-        version: 18.3.1
-      react-dom:
-        specifier: ^18.3.1
-        version: 18.3.1(react@18.3.1)
     devDependencies:
       '@openbitfun/token-engine':
         specifier: workspace:*
@@ -300,6 +294,15 @@ importers:
       '@vitejs/plugin-react':
         specifier: ^4.6.0
         version: 4.7.0(vite@7.3.1(@types/node@20.19.37)(jiti@2.6.1)(sass@1.97.3)(terser@5.46.0)(tsx@4.21.0)(yaml@2.8.2))
+      lucide-react:
+        specifier: ^0.560.0
+        version: 0.560.0(react@18.3.1)
+      react:
+        specifier: ^18.3.1
+        version: 18.3.1
+      react-dom:
+        specifier: ^18.3.1
+        version: 18.3.1(react@18.3.1)
       typescript:
         specifier: ~5.8.3
         version: 5.8.3
@@ -312,6 +315,8 @@ importers:
       '@openbitfun/token-engine':
         specifier: workspace:*
         version: link:../../tooling/token-engine
+
+  design-system/packages/nsh-ui: {}
 
   design-system/packages/theme-openbitfun:
     dependencies:
@@ -467,34 +472,16 @@ importers:
 
   src/miniapp-market-web:
     dependencies:
+      '@openbitfun/design-tokens':
+        specifier: workspace:^
+        version: link:../../design-system/packages/design-tokens
+      '@openbitfun/nsh-ui':
+        specifier: workspace:^
+        version: link:../../design-system/packages/nsh-ui
       '@openbitfun/theme-openbitfun':
         specifier: workspace:^
         version: link:../../design-system/packages/theme-openbitfun
-      '@openbitfun/ui':
-        specifier: workspace:^
-        version: link:../../design-system/packages/ui
-      '@phosphor-icons/react':
-        specifier: ^2.1.10
-        version: 2.1.10(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
-      lucide-react:
-        specifier: ^0.560.0
-        version: 0.560.0(react@18.3.1)
-      react:
-        specifier: ^18.3.1
-        version: 18.3.1
-      react-dom:
-        specifier: ^18.3.1
-        version: 18.3.1(react@18.3.1)
     devDependencies:
-      '@types/react':
-        specifier: ^18.3.0
-        version: 18.3.27
-      '@types/react-dom':
-        specifier: ^18.3.0
-        version: 18.3.7(@types/react@18.3.27)
-      '@vitejs/plugin-react':
-        specifier: ^4.6.0
-        version: 4.7.0(vite@7.3.1(@types/node@22.19.7)(jiti@2.6.1)(sass@1.97.3)(terser@5.46.0)(tsx@4.21.0)(yaml@2.8.2))
       typescript:
         specifier: ~5.8.3
         version: 5.8.3
@@ -510,6 +497,9 @@ importers:
       '@openbitfun/design-tokens':
         specifier: workspace:^
         version: link:../design-system/packages/design-tokens
+      '@openbitfun/nsh-ui':
+        specifier: workspace:*
+        version: link:../design-system/packages/nsh-ui
       '@openbitfun/theme-openbitfun':
         specifier: workspace:^
         version: link:../design-system/packages/theme-openbitfun

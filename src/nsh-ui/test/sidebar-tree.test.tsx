@@ -7,6 +7,7 @@
 // retired: what they offered lives here.
 
 import { expect, open, test } from "nsh/test";
+import { designTokens } from "../src/generated/designTokens";
 import { layout, space } from "../src/theme";
 import { createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, showDevices } from "./support";
 
@@ -515,8 +516,7 @@ test("sidebar account avatar centers on the workspace icon slot and username lef
   expect(avatar).not.toBeNull();
   expect(accountLabel).not.toBeNull();
 
-  // Workspace row starts with its 16 px leading icon slot (`space.lg`).
-  const workspaceIconCenterX = workspaceRow!.x + space.lg / 2;
+  const workspaceIconCenterX = workspaceRow!.x + designTokens.metrics.navigationPanel.iconSize / 2;
   const avatarCenterX = avatar!.x + avatar!.width / 2;
   expect(avatarCenterX).toBe(workspaceIconCenterX);
   expect(accountLabel!.x).toBe(workspaceLabel!.x);
@@ -640,7 +640,8 @@ test("desktop sidebar buttons use compact nav item height with a 1px gap between
   const s5 = app.layout("id:sidebar-session-s-5");
   const account = app.layout("label:account-row");
 
-  const all = [search, library, deviceRow, ws1, s1, s2, s3, showMore, wsEmpty, ws2, s5, account];
+  expect(search?.height).toBe(layout.navItemHeight + space.xs);
+  const all = [library, deviceRow, ws1, s1, s2, s3, showMore, wsEmpty, ws2, s5, account];
   for (const box of all) {
     expect(box).not.toBeNull();
     expect(box!.height).toBe(layout.navItemHeight);
@@ -649,7 +650,7 @@ test("desktop sidebar buttons use compact nav item height with a 1px gap between
   const gapBetween = (upper: NonNullable<typeof search>, lower: NonNullable<typeof search>) =>
     lower.y - (upper.y + upper.height);
 
-  expect(gapBetween(search!, library!)).toBe(layout.navItemGap);
+  expect(gapBetween(search!, library!)).toBe(layout.navItemGap + space.sm);
   expect(gapBetween(deviceRow!, ws1!)).toBe(layout.navItemGap);
   expect(gapBetween(ws1!, s1!)).toBe(layout.navItemGap);
   expect(gapBetween(s1!, s2!)).toBe(layout.navItemGap);

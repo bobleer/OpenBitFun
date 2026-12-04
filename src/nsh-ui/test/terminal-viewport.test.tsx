@@ -94,7 +94,7 @@ test("a full terminal history remains available after a small PTY delta and a ta
   }
 });
 
-test("the terminal panel keeps its controls on the right below the Windows title bar when redocked", async () => {
+test("the terminal panel keeps redocking controls clear of the Windows caption buttons", async () => {
   const backend = createBackend();
   const app = await open("./fixtures/windowsCaptionApp.tsx", {
     platform: "windows", width: 1440, height: 900, host: { handlers: backend.handlers },
@@ -106,11 +106,13 @@ test("the terminal panel keeps its controls on the right below the Windows title
     const dock = app.layout("aux-dock-toggle")!;
     const expand = app.layout("aux-expand")!;
     const close = app.layout("aux-close")!;
-    const caption = app.layout("id:windows-title-bar")!;
-    expect(pane.y).toBeGreaterThanOrEqual(caption.y + caption.height);
-    expect(dock.x + dock.width).toBeLessThanOrEqual(expand.x);
-    expect(expand.x + expand.width).toBeLessThanOrEqual(close.x);
-    expect(close.x + close.width).toBeGreaterThan(pane.x + pane.width - 20);
+    const canvas = app.layout("id:shell-canvas")!;
+    const edge = pane.y < 44 ? Math.min(pane.x + pane.width, canvas.x + canvas.width - 160) : pane.x + pane.width;
+    const [left, middle, right] = [dock, expand, close].sort((a, b) => a.x - b.x);
+    expect(left.x).toBeGreaterThanOrEqual(pane.x);
+    expect(left.x + left.width).toBeLessThanOrEqual(middle.x);
+    expect(middle.x + middle.width).toBeLessThanOrEqual(right.x);
+    expect(right.x + right.width).toBeLessThanOrEqual(edge);
   };
   await app.waitFor("aux-split-handle-right");
   verifyControls();
@@ -120,12 +122,15 @@ test("the terminal panel keeps its controls on the right below the Windows title
   await app.press("aux-dock-toggle");
   await app.waitFor("aux-split-handle-right");
   verifyControls();
-  await app.setViewport(1000, 800);
+  await app.setViewport(1030, 800);
+  await app.waitFor("aux-split-handle-right");
+  verifyControls();
+  await app.setViewport(960, 800);
   await app.waitFor("aux-pane-sheet");
   verifyControls();
   await app.press("aux-close");
   await app.waitUntil(() => !app.shows("id:aux-pane-header"));
-  expect(app.shows("id:windows-title-bar")).toBe(true);
+  expect(app.shows("id:window-caption-divider")).toBe(true);
 });
 
 const rgb = (prefix: 38 | 48, [r, g, b]: readonly number[]) => `${prefix};2;${r};${g};${b}`;

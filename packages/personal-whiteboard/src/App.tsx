@@ -11,10 +11,15 @@ import { exportCrewBoard } from './boardExport';
 import { loadBoards, updateBoard, openBoard, type BoardEntry } from './storage';
 import { exposeBoard } from './boardAgent';
 import { useI18n } from './i18n';
+import { crewChromeProtocol, crewExportFormats, type CrewChromeIntent, type CrewChromeState, type CrewExportFormat } from './crewChrome';
 import './workbench.scss';
 
 type Resource = Awaited<ReturnType<typeof openBoard>>;
-function Workbench({ board, resource, boards, change, manage }: { board: BoardEntry; resource: Resource; boards: BoardEntry[]; change(id: string): void; manage(id: string | null): void }) {
+type NameDialog = CrewChromeState['rename'];
+function Workbench({ board, resource, boards, change, manage, nativeChrome, nameDialog, submitName, cancelName }: {
+  board: BoardEntry; resource: Resource; boards: BoardEntry[]; change(id: string): void; manage(id: string | null): void;
+  nativeChrome: boolean; nameDialog: NameDialog; submitName(value: string): Promise<void>; cancelName(): void;
+}) {
   const { t } = useI18n();
   const [ai, setAI] = useState(false), [menu, setMenu] = useState(false), [error, setError] = useState('');
   const [downloadNotice, setDownloadNotice] = useState('');
@@ -46,7 +51,7 @@ function Workbench({ board, resource, boards, change, manage }: { board: BoardEn
   async function afterSave(action: () => void) {
     try { await sync(); action(); } catch { setError(t('personal.storageError')); }
   }
-  async function download(format: 'excalidraw' | 'svg' | 'png') {
+  async function download(format: CrewExportFormat) {
     setMenu(false); setDownloadNotice('');
     try {
       await sync();
@@ -56,26 +61,70 @@ function Workbench({ board, resource, boards, change, manage }: { board: BoardEn
       document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(link.href), 60000);
     } catch (e) { setError(t('export.failed', { reason: String(e) })); }
   }
+  const statusText = downloadNotice || t(status === 'saved' ? 'doc.saved' : status === 'saving' ? 'doc.saving' : 'personal.storageError');
+  const chooseBoard = (id: string) => {
+    if (id !== board.id && boards.some(entry => entry.id === id)) void afterSave(() => change(id));
+  };
+  const createBoard = () => { void afterSave(() => manage(null)); };
+  const retrySave = () => { void afterSave(() => setError('')); };
+  const toggleAssistant = () => { preview([]); setAI(value => !value); };
+  const handleIntent = useRef<((intent: CrewChromeIntent) => void) | null>(null);
+  handleIntent.current = intent => {
+    if (intent?.activeId !== board.id || !intent.action) return;
+    const action = intent.action;
+    if (nameDialog) {
+      if (action.type === 'submitName' && typeof action.title === 'string') void submitName(action.title);
+      if (action.type === 'cancelName') cancelName();
+      return;
+    }
+    switch (action.type) {
+      case 'choose': chooseBoard(action.id); break;
+      case 'rename': manage(board.id); break;
+      case 'create': createBoard(); break;
+      case 'export': if (crewExportFormats.includes(action.format)) void download(action.format); break;
+      case 'retrySave': if (status === 'error') retrySave(); break;
+      case 'toggleAssistant': toggleAssistant(); break;
+    }
+  };
+  useEffect(() => {
+    if (!nativeChrome) return;
+    const receive = (intent: CrewChromeIntent) => handleIntent.current?.(intent);
+    window.app.on(crewChromeProtocol.action, receive);
+    return () => window.app.off(crewChromeProtocol.action, receive);
+  }, [nativeChrome]);
+  const chromeState = nativeChrome ? JSON.stringify({
+    type: crewChromeProtocol.state,
+    state: {
+      boards, activeId: board.id, status: statusText, saveFailed: status === 'error', assistantOpen: ai,
+      rename: nameDialog,
+      labels: {
+        board: t('personal.name'), add: t('personal.new'), retry: t('personal.retry'),
+        export: t('export.action'), assistant: t('ai.open'), cancel: t('personal.cancel'), confirm: t('boardAI.confirm'),
+        excalidraw: t('export.excalidraw'), png: t('export.png'), svg: t('export.svg'),
+      },
+    } satisfies CrewChromeState,
+  }) : '';
+  useEffect(() => { if (chromeState) window.parent.postMessage(JSON.parse(chromeState), '*'); }, [chromeState]);
   return <main className="openbitfun-crew-workspace__editor" data-ai-open={ai}>
-    <header className="openbitfun-crew-workspace__editor-chrome">
+    {!nativeChrome && <header className="openbitfun-crew-workspace__editor-chrome">
       <PanelsTopLeft size={17} aria-hidden />
-      <select aria-label={t('personal.name')} value={board.id} onChange={e => { const id = e.target.value; void afterSave(() => change(id)); }}>
+      <select aria-label={t('personal.name')} value={board.id} onChange={e => chooseBoard(e.target.value)}>
         {boards.map(b => <option value={b.id} key={b.id}>{b.title}</option>)}</select>
       <IconButton size="sm" icon={<Pencil size={14} />} aria-label={t('personal.name')} onClick={() => manage(board.id)} />
-      <IconButton size="sm" icon={<Plus size={16} />} aria-label={t('personal.new')} onClick={() => void afterSave(() => manage(null))} />
-      <span className="board-status" role="status">{downloadNotice || t(status === 'saved' ? 'doc.saved' : status === 'saving' ? 'doc.saving' : 'personal.storageError')}</span>
-      {status === 'error' && <Button size="sm" onClick={() => void afterSave(() => setError(''))}>{t('personal.retry')}</Button>}
+      <IconButton size="sm" icon={<Plus size={16} />} aria-label={t('personal.new')} onClick={createBoard} />
+      <span className="board-status" role="status">{statusText}</span>
+      {status === 'error' && <Button size="sm" onClick={retrySave}>{t('personal.retry')}</Button>}
       <IconButton ref={anchor} icon={<Download size={17} />} title={t('export.action')} aria-label={t('export.action')} aria-expanded={menu} onClick={() => setMenu(!menu)} />
       <MenuPopover anchorRef={anchor} open={menu} onClose={() => setMenu(false)} aria-label={t('export.action')}
-        items={(['excalidraw', 'png', 'svg'] as const).map(id => ({ id, label: t('export.' + id), onSelect: () => void download(id) }))} />
-      <IconButton icon={<Sparkles size={17} />} aria-label={t('ai.open')} title={t('ai.open')} aria-pressed={ai} onClick={() => { preview([]); setAI(!ai); }} />
-    </header>
+        items={crewExportFormats.map(id => ({ id, label: t('export.' + id), onSelect: () => void download(id) }))} />
+      <IconButton icon={<Sparkles size={17} />} aria-label={t('ai.open')} title={t('ai.open')} aria-pressed={ai} onClick={toggleAssistant} />
+    </header>}
     {archiveFailed && <div role="alert">{t('boardAI.archiveFailed')} <Button size="sm" onClick={() => void recordMermaid()}>{t('personal.retry')}</Button></div>}
     {error && <div role="alert" onClick={() => setError('')}>{error}</div>}
-    <div className="openbitfun-crew-workspace__board-layout" data-ai-open={ai}>
+    <div className="openbitfun-crew-workspace__board-layout" data-ai-open={ai && !nativeChrome}>
       <CrewBoardCanvas model={resource.model} onSelectionChange={setSelected} preview={patches} previewCreates={creates}
         flushForExportRef={saveDraft} visibleIdsRef={visible} refreshBeforeReplace={sync}/>
-      {ai && <CrewBoardAIPanel boardId={board.id} title={board.title} model={resource.model} selectedIds={selected}
+      {ai && <CrewBoardAIPanel native={nativeChrome} boardId={board.id} title={board.title} model={resource.model} selectedIds={selected}
         getVisibleIds={() => visible.current?.() ?? []} onPreview={preview} refreshBeforeApply={sync} recordMermaid={recordMermaid}/>}
     </div>
   </main>;
@@ -84,8 +133,20 @@ function App() {
   const {t} = useI18n(), [boards, setBoards] = useState<BoardEntry[]>([]), [id, setId] = useState('');
   const [resource, setResource] = useState<Resource>(), [error, setError] = useState(false), [retry, setRetry] = useState(0);
   const [editing, setEditing] = useState<string | null | undefined>(), [title, setTitle] = useState(''), [busy, setBusy] = useState(false);
+  const [nativeChrome, setNativeChrome] = useState(false);
+  const writingName = useRef(false);
   const localBoards = boards.map(b => ({ ...b, title: b.title || t('personal.default') }));
   const board = localBoards.find(b => b.id === id);
+  const ready = Boolean(board && resource?.id === board.id);
+  useEffect(() => {
+    const enable = () => setNativeChrome(true);
+    window.app.on(crewChromeProtocol.ready, enable);
+    if (window.parent === window) window.parent.postMessage({ type: crewChromeProtocol.probe }, '*');
+    return () => window.app.off(crewChromeProtocol.ready, enable);
+  }, []);
+  useEffect(() => {
+    if (nativeChrome && !ready) window.parent.postMessage({ type: crewChromeProtocol.state, state: null }, '*');
+  }, [nativeChrome, ready]);
   useEffect(() => {
     let active = true;
     loadBoards().then(list => { if (active) {setBoards(list); setId(i => i || list[0].id);} }, () => active && setError(true));
@@ -99,17 +160,23 @@ function App() {
     return () => { active = false; opened?.close(); };
   }, [id, retry]);
   const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => { if (editing !== undefined) dialog.current?.showModal(); }, [editing]);
+  useEffect(() => { if (!nativeChrome && editing !== undefined) dialog.current?.showModal(); }, [editing, nativeChrome]);
   const manage = (target: string | null) => { setTitle(target ? board!.title : ''); setEditing(target); };
+  const nameDialog: NameDialog = editing === undefined ? null : { kind: editing ? 'rename' : 'create', title, busy };
+  const cancelName = () => { if (!writingName.current) setEditing(undefined); };
+  async function submitName(value: string) {
+    if (editing === undefined || !value.trim() || writingName.current) return;
+    writingName.current = true;
+    setBusy(true);
+    try { const {next, entry} = await updateBoard(editing, value.trim()); setBoards(next); setId(entry.id); setEditing(undefined); }
+    catch { setError(true); } finally { writingName.current = false; setBusy(false); }
+  }
   return <>{error && <div role="alert">{t('personal.storageError')} <Button onClick={() => {setError(false);setRetry(i => i + 1);}}>{t('personal.retry')}</Button></div>}
-    {board && resource?.id === board.id ? <Workbench key={board.id} {...{board, boards: localBoards, resource, manage}} change={setId}/> : !error && <p role="status">{t('board.loading')}</p>}
-    {editing !== undefined && <dialog ref={dialog} onClose={() => setEditing(undefined)}>
-      <form onSubmit={async e => {
-        e.preventDefault(); if (!title.trim() || busy) return; setBusy(true);
-        try { const {next, entry} = await updateBoard(editing, title.trim()); setBoards(next); setId(entry.id); setEditing(undefined); }
-        catch { setError(true); } finally { setBusy(false); }
-      }}><label>{t(editing ? 'personal.name' : 'personal.new')}<input autoFocus value={title} onChange={e => setTitle(e.target.value)}/></label>
-        <footer><Button type="button" onClick={() => setEditing(undefined)}>{t('personal.cancel')}</Button>
+    {board && resource?.id === board.id ? <Workbench key={board.id} {...{board, boards: localBoards, resource, manage, nativeChrome, nameDialog, submitName, cancelName}} change={setId}/> : !error && <p role="status">{t('board.loading')}</p>}
+    {!nativeChrome && editing !== undefined && <dialog ref={dialog} onClose={cancelName} onCancel={event => { if (writingName.current) event.preventDefault(); }}>
+      <form onSubmit={e => { e.preventDefault(); void submitName(title); }}>
+        <label>{t(editing ? 'personal.name' : 'personal.new')}<input autoFocus value={title} onChange={e => setTitle(e.target.value)}/></label>
+        <footer><Button type="button" disabled={busy} onClick={cancelName}>{t('personal.cancel')}</Button>
         <Button type="submit" variant="primary" disabled={!title.trim() || busy}>{t('boardAI.confirm')}</Button></footer></form>
     </dialog>}</>;
 }

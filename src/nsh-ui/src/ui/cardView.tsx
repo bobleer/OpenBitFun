@@ -39,6 +39,7 @@ import { DesktopCardChart } from "./DesktopCardChart";
 import { documentWebViewsAvailable } from "./markdownEditor";
 import { pressTransition, Spinner, tactileActiveStyle } from "./motion";
 import { Button, focusRingStyle, IconButton, InlineConfirmBar, SkeletonBlock } from "./primitives";
+import { ProgressBar } from "./ProgressBar";
 import { GalleryGrid, galleryCardStyle, MoreMenu, StudioEmpty, StudioSection } from "./studio";
 import { FloatingNotice, type DropdownMenuItem } from "./overlays";
 
@@ -257,9 +258,7 @@ function Progress(props: { card: DesktopCard }) {
       <Text style={{ ...textStyle("pageTitle", { tabular: true }), numberOfLines: 1, textOverflow: "ellipsis" }}>
         {value() === null ? "—" : `${Math.round(ratio() * 100)}%`}
       </Text>
-      <View style={{ height: space.chip, borderRadius: radii.pill, backgroundColor: palette().surfaceTertiary, overflow: "hidden" }}>
-        <View style={{ height: space.chip, width: `${ratio() * 100}%`, borderRadius: radii.pill, backgroundColor: toneColor(props.card.accent, "accent") }} />
-      </View>
+      <ProgressBar value={ratio() * 100} accessibilityLabel={props.card.title} color={toneColor(props.card.accent, "accent")} />
       <If when={status()}>{text => <Text style={metaText()}>{text()}</Text>}</If>
     </View>
   );

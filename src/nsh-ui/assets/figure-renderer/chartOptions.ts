@@ -1,4 +1,4 @@
-import { analyzeSamples } from './widgets';
+import { analyzeSamples } from '../../src/visualize/figureSchema';
 import { boxStatistics, fitPoints, histogram, stagedFlows } from './chartMath';
 import type { CustomSeriesRenderItem, EChartsCoreOption } from 'echarts';
 import type { VisualSpec, VisualTable } from './document';
