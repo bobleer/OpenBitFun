@@ -109,6 +109,7 @@ struct DeviceEntry {
     self_directory_name: Option<String>,
     cached_fleet_protocol: Option<u32>,
     cached_capabilities: Vec<String>,
+    cached_platform: Option<String>,
     partition: Option<FleetDigest>,
     /// When the owner last confirmed the partition.
     fresh_at_ms: u64,
@@ -162,6 +163,11 @@ impl DeviceEntry {
                 .as_ref()
                 .and_then(|link| link.version.clone())
                 .or_else(|| self.version.clone()),
+            platform: self
+                .link
+                .as_ref()
+                .and_then(|link| link.platform.clone())
+                .or_else(|| self.cached_platform.clone()),
             fleet_protocol,
             host_capabilities,
             route: self.route.clone(),
@@ -524,6 +530,14 @@ impl FleetIndex {
             let before = entry.facts(device_id);
             entry.cached_fleet_protocol = link.serves_fleet().then_some(FLEET_PROTOCOL_VERSION);
             entry.cached_capabilities = link.host_capabilities.clone();
+            if let Some(platform) = link
+                .platform
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                entry.cached_platform = Some(platform.to_string());
+            }
             entry.link = Some(link);
             if before != entry.facts(device_id) {
                 state.dirty = true;
@@ -811,6 +825,7 @@ impl FleetIndex {
                     mesh: true,
                     cached_fleet_protocol: device.fleet_protocol,
                     cached_capabilities: device.host_capabilities,
+                    cached_platform: device.platform,
                     partition,
                     fresh_at_ms: device.as_of_ms,
                     changed_revision,
@@ -846,6 +861,7 @@ impl FleetIndex {
                         name: entry.name.clone(),
                         host_kind: entry.host_kind,
                         version: facts.version,
+                        platform: facts.platform,
                         fleet_protocol: facts.fleet_protocol,
                         host_capabilities: facts.host_capabilities,
                         as_of_ms: entry.fresh_at_ms,
@@ -1215,6 +1231,8 @@ struct CachedDevice {
     #[serde(deserialize_with = "null_default")]
     host_kind: FleetHostKind,
     version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    platform: Option<String>,
     fleet_protocol: Option<u32>,
     #[serde(deserialize_with = "null_default")]
     host_capabilities: Vec<String>,

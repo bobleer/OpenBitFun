@@ -394,6 +394,9 @@ pub struct FleetDevice {
     pub as_of_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    /// Operating system platform (`"macos"`, `"windows"`, `"linux"`), when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
     /// `null` for a host without the fleet layer.
     pub fleet_protocol: Option<u32>,
     #[serde(deserialize_with = "null_default")]
@@ -1200,6 +1203,35 @@ mod tests {
         let rewritten = serde_json::to_value(&digest).unwrap();
         let again: FleetDigest = serde_json::from_value(rewritten).unwrap();
         assert_eq!(again, digest);
+
+        // A FleetDevice written by an older 2.0.0 build omits `platform`; newer builds
+        // read it as `None` and omit `platform` when absent, while round-tripping when present.
+        let legacy_device: FleetDevice = serde_json::from_value(json!({
+            "deviceId": "dev-old",
+            "name": "Old Mac",
+            "hostKind": "desktop",
+            "state": "online"
+        }))
+        .unwrap();
+        assert_eq!(legacy_device.platform, None);
+        assert!(serde_json::to_value(&legacy_device)
+            .unwrap()
+            .get("platform")
+            .is_none());
+
+        let modern_device: FleetDevice = serde_json::from_value(json!({
+            "deviceId": "dev-new",
+            "name": "New Mac",
+            "hostKind": "desktop",
+            "platform": "macos",
+            "state": "online"
+        }))
+        .unwrap();
+        assert_eq!(modern_device.platform.as_deref(), Some("macos"));
+        assert_eq!(
+            serde_json::to_value(&modern_device).unwrap()["platform"],
+            "macos"
+        );
     }
 
     #[test]

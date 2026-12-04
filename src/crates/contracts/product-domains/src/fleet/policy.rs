@@ -30,6 +30,8 @@ pub struct FleetDeviceFacts {
     pub state_reason: Option<String>,
     pub as_of_ms: u64,
     pub version: Option<String>,
+    /// Operating system platform (`"macos"`, `"windows"`, `"linux"`), when known.
+    pub platform: Option<String>,
     pub fleet_protocol: Option<u32>,
     pub host_capabilities: Vec<String>,
     pub route: Option<FleetDeviceRoute>,
@@ -275,6 +277,7 @@ pub fn project_device(facts: &FleetDeviceFacts, partition: Option<&FleetDigest>)
         state_reason: facts.state_reason.clone(),
         as_of_ms: facts.as_of_ms,
         version: facts.version.clone(),
+        platform: facts.platform.clone(),
         fleet_protocol: facts.fleet_protocol,
         host_capabilities: facts.host_capabilities.clone(),
         route: facts.route.clone(),

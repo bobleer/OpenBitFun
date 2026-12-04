@@ -163,6 +163,7 @@ fn local_facts(device_id: &str, name: &str) -> FleetDeviceFacts {
         state_reason: None,
         as_of_ms: now_ms(),
         version: Some(env!("CARGO_PKG_VERSION").to_string()),
+        platform: Some(std::env::consts::OS.to_string()),
         fleet_protocol: Some(FLEET_PROTOCOL_VERSION),
         host_capabilities: advertised_by(PeerHostKind::Cli)
             .iter()

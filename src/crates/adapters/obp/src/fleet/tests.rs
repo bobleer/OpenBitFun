@@ -223,6 +223,7 @@ impl FakeTransport {
                 capabilities: vec![FLEET_V1_CAPABILITY.to_string()],
                 host_capabilities: vec!["user_question_response".to_string()],
                 version: Some("0.9.0".to_string()),
+                platform: Some("linux".to_string()),
             },
         })
     }
@@ -1295,6 +1296,61 @@ fn sampling_self_facts_only_invalidates_navigator_for_a_real_change() {
     facts.name = "Studio".into();
     index.set_self_facts(facts);
     assert!(index.revision() > held);
+}
+
+#[test]
+fn peer_platform_propagates_and_persists_while_legacy_cache_without_platform_loads() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("index.json");
+    // Legacy cache written by an older 2.0.0 build without `platform`.
+    std::fs::write(
+        &cache,
+        serde_json::to_vec(&json!({
+            "version": 1,
+            "selfDeviceId": "dev-a",
+            "savedAtMs": 1000,
+            "devices": [{
+                "deviceId": "dev-b",
+                "name": "Win",
+                "hostKind": "desktop",
+                "version": "2.0.0",
+                "fleetProtocol": 1,
+                "hostCapabilities": [],
+                "asOfMs": 1000,
+                "partition": null
+            }]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let index = FleetIndex::new("dev-a".into(), Some(cache.clone()), None);
+    index.set_presence(&[presence("dev-b", "Win", FleetHostKind::Desktop)]);
+    assert_eq!(device(&index.navigator(None), "dev-b").platform, None);
+
+    index.set_link(
+        "dev-b",
+        FleetPeerLinkInfo {
+            instance_id: Some("b-1".into()),
+            capabilities: vec![FLEET_V1_CAPABILITY.into()],
+            host_capabilities: Vec::new(),
+            version: Some("2.0.1".into()),
+            platform: Some("windows".into()),
+        },
+    );
+    assert_eq!(
+        device(&index.navigator(None), "dev-b").platform.as_deref(),
+        Some("windows")
+    );
+    index.flush().unwrap();
+
+    let reloaded = FleetIndex::new("dev-a".into(), Some(cache), None);
+    assert_eq!(
+        device(&reloaded.navigator(None), "dev-b")
+            .platform
+            .as_deref(),
+        Some("windows")
+    );
 }
 
 #[test]

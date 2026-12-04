@@ -709,6 +709,11 @@ fn link_info(
         capabilities,
         host_capabilities,
         version: hello["backend"]["version"].as_str().map(str::to_string),
+        platform: hello["backend"]["platform"]
+            .as_str()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string),
     }
 }
 

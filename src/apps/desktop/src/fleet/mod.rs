@@ -401,6 +401,7 @@ pub(crate) fn local_facts(device_id: &str, host_kind: FleetHostKind) -> FleetDev
         state_reason: None,
         as_of_ms: now_ms(),
         version: Some(crate::VERSION.to_string()),
+        platform: Some(std::env::consts::OS.to_string()),
         fleet_protocol: Some(FLEET_PROTOCOL_VERSION),
         host_capabilities: advertised_by(peer_kind)
             .iter()
