@@ -4,9 +4,12 @@ import {
   computed,
   effect,
   ErrorBoundary,
+  keyboardFrame,
+  keymap,
   lifecycle,
   mount,
   PanResponder,
+  platform,
   safeArea,
   Scroll,
   signal,
@@ -328,6 +331,9 @@ import {
   type AuxPaneScopeInfo,
 } from "./src/auxScope";
 import { PhoneTabBar, deviceGlyphIcon, type PhoneTab } from "./src/ui/fleet";
+import { PhoneMaterial } from "./src/ui/phone/PhoneMaterial";
+import { PhoneNavigationBar } from "./src/ui/phone/PhoneNavigationBar";
+import { PhoneEdgeBackGesture } from "./src/ui/phone/PhoneEdgeBackGesture";
 import { WhiteboardRenderer } from "./src/ui/WhiteboardRenderer";
 import { BrowserPageLayer, BrowserScene } from "./src/scenes/BrowserScene";
 import type { SettingsPageId } from "./src/settingsStore";
@@ -2837,22 +2843,13 @@ function PhoneTopBar() {
   const isTab = () => phoneTabScenes().includes(activeScene());
   const isHome = () => activeScene() === phoneHomeScene();
   const isLibrary = () => activeScene() === "library";
+  const isLarge = () => isTab() && isHome();
   return (
-    <View
+    <PhoneNavigationBar
       accessibilityLabel="phone-top-bar"
-      style={{
-        height: layout.phoneTopBarHeight,
-        flexShrink: 0,
-        paddingHorizontal: space.sm,
-        flexDirection: "row",
-        alignItems: "center",
-        gap: space.xs,
-        backgroundColor: palette().canvas,
-        borderBottomWidth: 1,
-        borderColor: palette().borderSubtle,
-      }}
-    >
-      <View style={{ minWidth: isLibrary() ? space.xs : layout.touchTarget, alignItems: "flex-start", flexShrink: 0 }}>
+      title={phoneTitle(activeScene())}
+      large={isLarge()}
+      leading={
         <If
           when={isTab()}
           else={
@@ -2876,66 +2873,46 @@ function PhoneTopBar() {
             />
           </If>
         </If>
-      </View>
-      <Text
-        role="header"
-        style={{
-          ...textStyle("prose"),
-          fontWeight: "600",
-          flex: 1,
-          minWidth: 0,
-          textAlign: isLibrary() ? "left" : "center",
-          numberOfLines: 1,
-          textOverflow: "ellipsis",
-        }}
-      >
-        {phoneTitle(activeScene())}
-      </Text>
-      <View
-        style={{
-          minWidth: layout.touchTarget,
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "flex-end",
-          flexShrink: 0,
-        }}
-      >
-        <If when={isLibrary()}>
-          <LibraryScopeChip />
-        </If>
-        <If when={!isLibrary() && activeScene() !== "all-sessions"}>
-          <IconButton
-            icon="search"
-            size="md"
-            accessibilityLabel="phone-search"
-            tooltip={tr("nav.search")}
-            onPress={() => openGlobalSearch()}
-            style={{ width: layout.touchTarget, height: layout.touchTarget }}
-          />
-        </If>
-        <If when={isHome()}>
-          <View
-            role="button"
-            accessibilityLabel="phone-account"
-            onPress={() => navigateScene("settings")}
-            activeStyle={tactileActiveStyle(0.96)}
-            focusVisibleStyle={focusRingStyle()}
-            style={{
-              width: layout.touchTarget,
-              height: layout.touchTarget,
-              alignItems: "center",
-              justifyContent: "center",
-              borderRadius: radii.md,
-              cursor: "pointer",
-              userSelect: "none",
-              ...pressTransition(MOTION_DURATION.fast),
-            }}
-          >
-            <AccountAvatar size={28} />
-          </View>
-        </If>
-      </View>
-    </View>
+      }
+      trailing={
+        <>
+          <If when={isLibrary()}>
+            <LibraryScopeChip />
+          </If>
+          <If when={!isLibrary() && activeScene() !== "all-sessions"}>
+            <IconButton
+              icon="search"
+              size="md"
+              accessibilityLabel="phone-search"
+              tooltip={tr("nav.search")}
+              onPress={() => openGlobalSearch()}
+              style={{ width: layout.touchTarget, height: layout.touchTarget }}
+            />
+          </If>
+          <If when={isHome()}>
+            <View
+              role="button"
+              accessibilityLabel="phone-account"
+              onPress={() => navigateScene("settings")}
+              activeStyle={tactileActiveStyle(0.96)}
+              focusVisibleStyle={focusRingStyle()}
+              style={{
+                width: layout.touchTarget,
+                height: layout.touchTarget,
+                alignItems: "center",
+                justifyContent: "center",
+                borderRadius: radii.md,
+                cursor: "pointer",
+                userSelect: "none",
+                ...pressTransition(MOTION_DURATION.fast),
+              }}
+            >
+              <AccountAvatar size={28} />
+            </View>
+          </If>
+        </>
+      }
+    />
   );
 }
 
@@ -3661,6 +3638,10 @@ function StudioApp() {
           marginLeft: canvasLeftInset(),
           paddingLeft: compactShell() ? safeArea().left : 0,
           paddingRight: compactShell() ? safeArea().right : 0,
+          // Reserve room for the entire composer, including its toolbar.
+          paddingBottom: platform.os === "ios" && compactShell() && activeScene() === "sessions"
+            ? keyboardFrame().height
+            : 0,
           borderRadius: floatingCanvas() ? layout.canvasRadius : 0,
           borderCurve: "continuous",
           borderWidth: floatingCanvas() ? 1 : 0,
@@ -3687,7 +3668,7 @@ function StudioApp() {
           </If>
         </If>
 
-        <View style={{ flex: 1, minWidth: 0, minHeight: 0, flexDirection: "column", position: "relative" }}>
+        <PhoneEdgeBackGesture enabled={compactShell()}>
           {/* Keep the pane's z-order local. BrowserPageLayer is drawn above the canvas. */}
           <View style={{
             flex: 1, minWidth: 0, minHeight: 0, position: "relative",
@@ -3778,7 +3759,7 @@ function StudioApp() {
               />
             )}
           </If>
-        </View>
+        </PhoneEdgeBackGesture>
         <If when={compactShell() && phoneTabScenes().includes(activeScene())}>
           <PhoneTabs />
         </If>

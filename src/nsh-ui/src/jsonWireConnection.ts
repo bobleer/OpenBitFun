@@ -28,6 +28,8 @@ export interface JsonWireBackend {
   /** Resumes after `afterSeq` when given (the backend replays a bounded history). */
   nextEvents(afterSeq?: number): Promise<string>;
   ready(): Promise<string>;
+  /** Re-establishes the wire and returns the new hello before waiting for events. */
+  reconnect?(): Promise<string>;
 }
 
 export interface JsonWireConnectionOptions {
@@ -172,18 +174,31 @@ export function createJsonWireConnection(
     });
   }
 
+  function markReconnected(): void {
+    if (state() !== "reconnecting") return;
+    error.set("");
+    state.set("connected");
+  }
+
   async function poll(): Promise<void> {
     let backoffMs = 250;
     while (!closed) {
       let text: string;
       try {
+        if (state() === "reconnecting" && backend.reconnect) {
+          const info = readInfo(await backend.reconnect());
+          if (closed) break;
+          fleetAnswer.set(info.fleet ?? null);
+          backoffMs = 250;
+          markReconnected();
+        }
         // Resume after what this UI has seen, so a reconnect replays the gap.
         text = await (lastSeq === null ? backend.nextEvents() : backend.nextEvents(lastSeq));
       } catch (reason) {
         if (closed) break;
         const message = errorMessageOf(reason);
-        if (state() !== "failed") state.set("reconnecting");
         error.set(message);
+        if (state() !== "failed") state.set("reconnecting");
         console.warn(`Backend event stream interrupted: ${message}`);
         await sleepBackoff(backoffMs);
         if (closed) break;
@@ -192,10 +207,7 @@ export function createJsonWireConnection(
       }
       if (closed) break;
       backoffMs = 250;
-      if (state() === "reconnecting") {
-        state.set("connected");
-        error.set("");
-      }
+      markReconnected();
       let batch: BackendEvent[];
       try {
         batch = readBatch(text);

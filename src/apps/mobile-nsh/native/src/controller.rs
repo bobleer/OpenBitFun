@@ -742,14 +742,102 @@ impl Controller {
         }
     }
 
-    /// Dials `device_id` once: resolve its virtual address, find its OBP
-    /// port, derive the pair key, handshake.
+    /// Opens an authenticated session, retrying discovery and the handshake
+    /// after a reachability failure. The retry carries the original cursor.
     async fn dial(&self, device_id: &str, resume: obp::Resume) -> Result<obp::Connection, String> {
         let discovery = lock(&self.discovery).clone();
         let (local_device_id, account) = self.signed_in().await?;
         let link = self
             .link()
             .ok_or_else(|| "mesh_unavailable: the device network is turned off".to_string())?;
+        let public = self
+            .with_directory(|directory, token| {
+                let device_id = device_id.to_string();
+                async move { directory.device_key(&token, &device_id).await }
+            })
+            .await
+            .map_err(|error| format!("the device's key could not be read: {error}"))?;
+        let secret = crypto::decode_secret(&account.device_secret)?;
+        let pair_key = crypto::derive_pair_key(&secret, &crypto::parse_public_key(&public)?)?;
+        let error = match self
+            .dial_once(
+                &discovery,
+                &link,
+                &local_device_id,
+                device_id,
+                pair_key,
+                resume.clone(),
+            )
+            .await
+        {
+            Err(error) if error.starts_with("mesh_unreachable:") => error,
+            result => return result,
+        };
+        let Some(node) = link.node() else {
+            return Err(error);
+        };
+        if node.resolve_member(device_id).await.is_none() {
+            return Err(error);
+        }
+        let closed = node.close_direct_paths(device_id).await;
+        let (error, resume) = if closed > 0 {
+            log::warn!(
+                "OBP device unreachable; retrying discovery: device={device_id}, closed_direct_paths={closed}, reason={error}"
+            );
+            match self
+                .dial_once(
+                    &discovery,
+                    &link,
+                    &local_device_id,
+                    device_id,
+                    pair_key,
+                    resume.clone(),
+                )
+                .await
+            {
+                Err(error) if error.starts_with("mesh_unreachable:") => (error, resume),
+                result => return result,
+            }
+        } else {
+            (error, resume)
+        };
+        if !link.request_controller_relay_fallback() {
+            return Err(error);
+        }
+        tokio::time::timeout(JOIN_WAIT + ROUTE_SYNC_WINDOW, async {
+            loop {
+                if let Some(replacement) = link.node() {
+                    if !Arc::ptr_eq(&node, &replacement)
+                        && replacement.resolve_member(device_id).await.is_some()
+                    {
+                        break;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+        })
+        .await
+        .map_err(|_| error)?;
+        self.dial_once(
+            &discovery,
+            &link,
+            &local_device_id,
+            device_id,
+            pair_key,
+            resume,
+        )
+        .await
+    }
+
+    async fn dial_once(
+        &self,
+        discovery: &DeviceDiscovery,
+        link: &Arc<Link>,
+        local_device_id: &str,
+        device_id: &str,
+        pair_key: [u8; 32],
+        resume: obp::Resume,
+    ) -> Result<obp::Connection, String> {
         let node = link.node().ok_or_else(|| {
             let status = link.status();
             format!(
@@ -770,15 +858,6 @@ impl Controller {
             ));
         }
         let port = discovery.locate(&node, ip, device_id).await?;
-        let public = self
-            .with_directory(|directory, token| {
-                let device_id = device_id.to_string();
-                async move { directory.device_key(&token, &device_id).await }
-            })
-            .await
-            .map_err(|error| format!("the device's key could not be read: {error}"))?;
-        let secret = crypto::decode_secret(&account.device_secret)?;
-        let pair_key = crypto::derive_pair_key(&secret, &crypto::parse_public_key(&public)?)?;
         let stream = match open_stream(&node, ip, port).await {
             Ok(stream) => stream,
             Err(error) => {
@@ -787,24 +866,22 @@ impl Controller {
             }
         };
         let dial = obp::Dial {
-            local_device_id: &local_device_id,
+            local_device_id,
             target_device_id: device_id,
             pair_key,
             authority: format!("{ip}:{port}"),
         };
-        match tokio::time::timeout(obp::CONNECT_TIMEOUT, obp::connect(stream, dial, resume)).await {
-            Ok(Ok(connection)) => Ok(connection),
-            Ok(Err(error)) => {
-                lock(&discovery.ports).remove(device_id);
-                Err(error)
-            }
-            Err(_) => {
-                lock(&discovery.ports).remove(device_id);
+        let result = tokio::time::timeout(obp::CONNECT_TIMEOUT, obp::connect(stream, dial, resume))
+            .await
+            .unwrap_or_else(|_| {
                 Err(format!(
-                    "mesh_unreachable: connecting to device {device_id} timed out"
+                    "mesh_unreachable: connecting to device {device_id} at {ip}:{port} timed out"
                 ))
-            }
+            });
+        if result.is_err() {
+            lock(&discovery.ports).remove(device_id);
         }
+        result
     }
 }
 

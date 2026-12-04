@@ -1236,8 +1236,11 @@ export const layout = {
   splitCanvasMinWidth: 680,
   topBarHeight: 44,
   phoneTopBarHeight: 56,
+  phoneLargeTitleBarHeight: 96,
   /** Left space kept for the macOS traffic lights while the sidebar is hidden. */
   trafficLightInset: 76,
+  /** UIKit's compact tab bar content height before the home-indicator inset. */
+  phoneSystemTabBarHeight: 49,
   phoneTabBarHeight: 56,
   phoneGutter: 16,
   touchTarget: 44,

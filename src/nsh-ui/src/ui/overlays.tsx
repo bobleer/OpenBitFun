@@ -74,6 +74,8 @@ import {
 } from "./motion";
 import { ModalFormContext, type ModalFormBinding } from "./modalForm";
 import { Button, IconButton, TooltipBubble, focusRingStyle } from "./primitives";
+import { openPhoneActionSheet } from "./phone/PhoneActionSheet";
+import { nativeIOSPhone } from "./phone/phoneTokens";
 
 export type ModalSize = "sm" | "md" | "lg" | "xl";
 const dialog = designTokens.metrics.dialog;
@@ -1124,6 +1126,9 @@ function MenuSurface(props: {
 }
 
 export function DropdownMenu(props: DropdownMenuProps) {
+  const nativePresented = signal(false);
+  const useNativeSheet = () =>
+    nativeIOSPhone() && !props.items.some(item => item.header || item.confirmDelete || item.keepOpenOnSelect);
   const effectivePlacement = signal<Placement | null>(null);
   const availableHeight = signal<number | null>(null);
   const confirmingId = signal<string | null>(null);
@@ -1151,6 +1156,16 @@ export function DropdownMenu(props: DropdownMenuProps) {
     }
   };
 
+  effect(() => {
+    if (!useNativeSheet() || !props.open || nativePresented()) return;
+    nativePresented.set(true);
+    void openPhoneActionSheet(undefined, props.items).finally(() => {
+      props.onClose();
+      props.onExitComplete?.();
+      nativePresented.set(false);
+    });
+  });
+
   const resolvedPlacement = (): Placement =>
     effectivePlacement() ?? props.placement ?? "bottom";
 
@@ -1163,7 +1178,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
 
   return (
     <PopupPresence
-      when={props.open ? props.items : null}
+      when={props.open && !useNativeSheet() ? props.items : null}
       enterDuration={() => motionDuration(MOTION_DURATION.menuInMobile, { desktopMs: MOTION_DURATION.menuIn })}
       exitDuration={MOTION_DURATION.menuOut}
       easing={MOTION_EASE_DRAWER_BEZIER}

@@ -9,6 +9,7 @@
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -133,6 +134,7 @@ struct Running {
     node: Arc<LinkNode>,
     credentials: MeshCredentials,
     needs_rejoin: bool,
+    relay_only: bool,
     tasks: Vec<tokio::task::JoinHandle<()>>,
 }
 
@@ -144,6 +146,7 @@ pub struct Link {
     running: tokio::sync::Mutex<Option<Running>>,
     node: Mutex<Option<Arc<LinkNode>>>,
     wake: Notify,
+    controller_relay_fallback: AtomicBool,
     stopping: watch::Sender<bool>,
     restarts: Mutex<u32>,
     inbound_sender: mpsc::Sender<LinkStream>,
@@ -215,6 +218,7 @@ impl Link {
             running: tokio::sync::Mutex::new(None),
             node: Mutex::new(None),
             wake: Notify::new(),
+            controller_relay_fallback: AtomicBool::new(false),
             stopping: watch::channel(false).0,
             restarts: Mutex::new(0),
             inbound_sender,
@@ -239,6 +243,23 @@ impl Link {
     /// Re-checks the account now (sign-in or sign-out just happened).
     pub fn wake(&self) {
         self.wake.notify_one();
+    }
+
+    /// Rejoins a controller in relay-only mode for this Link instance when
+    /// its device traffic is unreachable after direct-path recovery.
+    pub fn request_controller_relay_fallback(&self) -> bool {
+        if !self.options.role.is_controller()
+            || self.options.disable_p2p
+            || self.controller_relay_fallback.swap(true, Ordering::AcqRel)
+        {
+            return false;
+        }
+        self.wake();
+        true
+    }
+
+    fn relay_only(&self) -> bool {
+        self.options.disable_p2p || self.controller_relay_fallback.load(Ordering::Acquire)
     }
 
     /// The running node, while signed in.
@@ -432,7 +453,7 @@ impl Link {
 
     /// Keeps a running node's token fresh and replaces a node that stopped.
     async fn maintain(self: &Arc<Self>) {
-        let (account, node, credentials, needs_rejoin) = {
+        let (account, node, credentials, needs_rejoin, relay_only) = {
             let running = self.running.lock().await;
             let Some(running) = running.as_ref() else {
                 return;
@@ -442,8 +463,14 @@ impl Link {
                 Arc::clone(&running.node),
                 running.credentials.clone(),
                 running.needs_rejoin,
+                running.relay_only,
             )
         };
+        if self.relay_only() != relay_only {
+            log::warn!("Rejoining Link in relay-only mode after controller reachability failure");
+            self.stop_running(MeshState::Restarting).await;
+            return;
+        }
         if needs_rejoin {
             log::warn!("The account network changed; rejoining");
             self.stop_running(MeshState::Starting).await;
@@ -631,6 +658,7 @@ impl Link {
             })?),
             None => None,
         };
+        let relay_only = self.relay_only();
         let config = DeviceNodeConfig {
             instance_name: format!(
                 "openbitfun-{}",
@@ -640,7 +668,7 @@ impl Link {
             credentials: credentials.clone(),
             listener_port,
             inbound_tcp_ports: (MESH_OBP_PORT_FIRST, MESH_OBP_PORT_LAST),
-            disable_p2p: self.options.disable_p2p,
+            disable_p2p: relay_only,
         };
         let role = self.options.role;
         let node = LinkNode::start_with(
@@ -693,6 +721,7 @@ impl Link {
                 node,
                 credentials,
                 needs_rejoin: false,
+                relay_only,
                 tasks,
             },
             from_cache,
@@ -836,6 +865,7 @@ mod tests {
             running: tokio::sync::Mutex::new(None),
             node: Mutex::new(None),
             wake: Notify::new(),
+            controller_relay_fallback: AtomicBool::new(false),
             stopping: watch::channel(false).0,
             restarts: Mutex::new(0),
             inbound_sender,
@@ -843,6 +873,54 @@ mod tests {
             supervisor: Mutex::new(None),
         });
         (link, calls)
+    }
+
+    #[tokio::test]
+    async fn controller_rejoins_relay_only_once_after_a_route_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut link, _) = test_link(
+            dir.path().to_path_buf(),
+            "https://issuer.example",
+            Duration::from_secs(15),
+            None,
+        );
+        let options = &mut Arc::get_mut(&mut link).unwrap().options;
+        options.disable_p2p = false;
+        link.request_controller_relay_fallback();
+        assert!(
+            !link.relay_only(),
+            "runtime hosts keep their existing policy"
+        );
+        Arc::get_mut(&mut link).unwrap().options.role = NodeRole::Controller;
+
+        let account = link.session.identity().await.unwrap();
+        let cached = CachedCredentials {
+            user_id: account.user_id,
+            device_id: Some(account.device_id),
+            issuer_url: Some(link.options.issuer_url.clone()),
+            credentials: sample_credentials(Some(now_secs() + TOKEN_REFRESH_MARGIN_SECS + 600)),
+        };
+        write_private(
+            &dir.path().join(CREDENTIALS_FILE),
+            &serde_json::to_vec(&cached).unwrap(),
+        )
+        .unwrap();
+        link.reconcile().await;
+        let original = link.node().unwrap();
+        assert!(!link.running.lock().await.as_ref().unwrap().relay_only);
+
+        link.request_controller_relay_fallback();
+        link.reconcile().await;
+        assert_eq!(link.status().state, MeshState::Restarting);
+        link.reconcile().await;
+        let replacement = link.node().unwrap();
+        assert!(!Arc::ptr_eq(&original, &replacement));
+        assert!(link.running.lock().await.as_ref().unwrap().relay_only);
+
+        link.request_controller_relay_fallback();
+        link.reconcile().await;
+        assert!(Arc::ptr_eq(&replacement, &link.node().unwrap()));
+        link.shutdown().await;
     }
 
     #[tokio::test]
