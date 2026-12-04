@@ -1,5 +1,5 @@
 import { ToolPaneHeader } from "../ui/toolPane";
-import { cleanup, computed, effect, fontScale, pixelRatio, Scroll, signal, Text, untracked, View, type Point, type TextStyle, type ViewRef, type ViewStyle } from "nsh";
+import { cleanup, Clipboard, computed, effect, fontScale, keymap, pixelRatio, platform, Scroll, signal, Text, untracked, View, type Point, type TextStyle, type ViewRef, type ViewStyle } from "nsh";
 import { Terminal, type TerminalRef } from "nsh/base";
 import { UiTheme } from "../../../../design-system/packages/nsh-ui/src/appearance";
 import { OverflowText } from "../../../../design-system/packages/nsh-ui/src/content";
@@ -86,6 +86,7 @@ import {
   ContextMenuOverlay,
   DropdownMenu,
   ModalDialog,
+  pushToast,
   SelectDropdown,
   type DropdownMenuItem,
   type SelectDropdownOption,
@@ -102,7 +103,7 @@ import {
 import { RemoteWorkspaceStatusBanner } from "../ui/RemoteWorkspaceStatusBanner";
 import { createSceneWidth, WORKBENCH_TOUCH_MIN } from "../ui/workbenchLayout";
 import { ToolbarSeparator } from "../ui/Toolbar";
-import { createTerminalColorOutput } from "../ui/terminalColors";
+import { createTerminalColorOutput, encodeTerminalPaste } from "../ui/terminalColors";
 
 /**
  * Mounted `<Terminal>` widget refs across full-screen and compact AuxPane
@@ -485,7 +486,12 @@ export function resolveTerminalGrid(options: {
   };
 }
 
-function TerminalViewport(props: TerminalGrid) {
+interface TerminalViewportProps extends TerminalGrid {
+  canPaste: () => boolean;
+  onPasteAction?: (paste: (() => Promise<void>) | null, owner?: () => Promise<void>) => void;
+}
+
+function TerminalViewport(props: TerminalViewportProps) {
   const cursorStyle = () => {
     const accent = palette().accent;
     const common = { backgroundColor: accent, opacity: 0.72 };
@@ -495,10 +501,22 @@ function TerminalViewport(props: TerminalGrid) {
       default: return { ...common, borderRadius: radii.xs };
     }
   };
+  let mounted = true;
   let bound: TerminalRef | undefined;
+  let wrapperRef: ViewRef | null = null;
   let attachFrame: number | undefined;
   let light = isLightAppearance();
-  const newProjection = () => createTerminalColorOutput(light ? "light" : "dark");
+  let bracketedPaste = false;
+  let skipNextCloseFocus = false;
+  const selectedText = signal("");
+  const menuPosition = signal<Point | null>(null);
+  const menuSelection = signal("");
+  const viewportFocused = signal(false);
+  const newProjection = () => createTerminalColorOutput(light ? "light" : "dark", {
+    onBracketedPasteChange: enabled => {
+      bracketedPaste = enabled;
+    },
+  });
   let projectOutput = newProjection();
   const viewport = registerTerminalViewport();
   terminalFocused.set(true);
@@ -508,14 +526,116 @@ function TerminalViewport(props: TerminalGrid) {
       if (output) bound?.write(output);
     },
     reset() {
+      bracketedPaste = false;
       projectOutput = newProjection();
       bound?.reset();
     },
   };
+  const appleKeys = () => platform.os === "macos" || platform.os === "ios" || keymap.label("mod+v").includes("⌘");
+  const copyShortcut = () => keymap.label(appleKeys() ? "mod+c" : "ctrl+shift+c");
+  const pasteShortcut = () => keymap.label(appleKeys() ? "mod+v" : "ctrl+shift+v");
+
+  async function copyTerminalSelection(text = selectedText()): Promise<void> {
+    if (!text) return;
+    try {
+      if (await Clipboard.writeText(text) === "failed") {
+        if (mounted) pushToast(tr("common.copyFailed"), "error");
+      }
+    } catch {
+      if (mounted) pushToast(tr("common.copyFailed"), "error");
+    }
+  }
+
+  async function pasteIntoTerminal(): Promise<void> {
+    if (!mounted || !props.canPaste()) return;
+    const targetId = terminalId();
+    const targetDevice = deviceContext();
+    try {
+      const text = await Clipboard.readText();
+      if (!mounted || !props.canPaste() || terminalId() !== targetId || deviceContext() !== targetDevice) return;
+      const encoded = encodeTerminalPaste(text, bracketedPaste);
+      if (encoded) {
+        viewport.input();
+        sendTerminalInput(encoded);
+        bound?.focus();
+        return;
+      }
+    } catch {
+      // Browsers can refuse a clipboard read outside a system paste gesture.
+    }
+    if (mounted) pushToast(tr("sessions.pasteUnavailable", { shortcut: pasteShortcut() }), "warning");
+    bound?.focus();
+  }
+
+  props.onPasteAction?.(pasteIntoTerminal);
+
+  const terminalMenuItems = (): DropdownMenuItem[] => {
+    const selection = menuSelection();
+    return [
+      {
+        id: "copy",
+        label: tr("common.copy"),
+        icon: "copy",
+        shortcut: copyShortcut(),
+        disabled: !selection,
+        accessibilityLabel: "terminal-context-copy",
+        onSelect: () => void copyTerminalSelection(selection),
+      },
+      {
+        id: "paste",
+        label: tr("common.paste"),
+        icon: "clipboard-paste",
+        shortcut: pasteShortcut(),
+        disabled: !props.canPaste(),
+        accessibilityLabel: "terminal-context-paste",
+        onSelect: () => void pasteIntoTerminal(),
+      },
+      {
+        id: "select-all",
+        label: tr("shell.menu.selectAll"),
+        icon: "scan-text",
+        shortcut: appleKeys() ? keymap.label("mod+a") : undefined,
+        accessibilityLabel: "terminal-context-select-all",
+        onSelect: () => {
+          skipNextCloseFocus = true;
+          wrapperRef?.selectAll();
+        },
+      },
+      {
+        id: "clear",
+        label: tr("terminal.clear"),
+        icon: "trash",
+        separator: true,
+        disabled: !terminalId(),
+        accessibilityLabel: "terminal-context-clear",
+        onSelect: () => {
+          const id = terminalId();
+          if (id) void clearTerminalView(id);
+        },
+      },
+    ];
+  };
+
   function replayScrollback() {
     const active = visibleTerminalTabs().find(tab => tab.id === terminalId());
     if (active) renderer.write(getTerminalScrollback(active.id, active.deviceId));
   }
+  effect(() => {
+    terminalId();
+    deviceContext();
+    selectedText.set("");
+    menuSelection.set("");
+    menuPosition.set(null);
+  });
+  effect(() => {
+    if (!viewportFocused() || appleKeys() || menuPosition() !== null) return;
+    return keymap.bind({
+      "ctrl+shift+v": () => void pasteIntoTerminal(),
+      "ctrl+shift+c": () => {
+        if (selectedText()) void copyTerminalSelection();
+      },
+    }, { when: "always", forFocus: true });
+  });
   effect(() => {
     const nextLight = isLightAppearance();
     if (nextLight === light) return;
@@ -527,6 +647,8 @@ function TerminalViewport(props: TerminalGrid) {
     });
   });
   cleanup(() => {
+    mounted = false;
+    props.onPasteAction?.(null, pasteIntoTerminal);
     if (attachFrame !== undefined) cancelAnimationFrame(attachFrame);
     viewport.dispose();
     mountedTerminals.delete(renderer);
@@ -539,45 +661,73 @@ function TerminalViewport(props: TerminalGrid) {
   const hostStyle: TextStyle = { flex: 1, minHeight: 0, minWidth: 0, fontSize: props.fontSize };
 
   return (
-    // The keyboard going into a view makes its size the shell's.
-    <View style={{ flex: 1, minHeight: 0, minWidth: 0 }} onFocusIn={() => viewport.focus()}>
-      <Terminal
-        ref={ref => {
-          if (!ref || bound === ref) return;
-          if (attachFrame !== undefined) cancelAnimationFrame(attachFrame);
-          mountedTerminals.delete(renderer);
-          bound = ref;
-          // Refs can arrive before the native component has been mounted. Replay
-          // the current buffer once the renderer exists, then receive live output.
-          attachFrame = requestAnimationFrame(() => {
-            attachFrame = undefined;
-            projectOutput = newProjection();
-            replayScrollback();
-            mountedTerminals.add(renderer);
-          });
+    <>
+      {/* Outer selectable view intercepts right-clicks from Terminal's inner selectable
+          list so the terminal menu includes Paste and Clear alongside Copy / Select All. */}
+      <View
+        ref={node => { wrapperRef = node; }}
+        selectable
+        onSelectionChange={event => selectedText.set(event.text)}
+        onContextMenu={event => {
+          menuSelection.set(selectedText());
+          menuPosition.set(event.pagePosition);
         }}
-        // A VT row is already wrapped to the emulator's columns; disallowing
-        // soft-wrap stops any overflow during resize settle from wrapping
-        // inside a centered fixed-height row and colliding with adjacent rows.
-        class="whitespace-nowrap"
-        style={hostStyle as ViewStyle}
-        fontFamily={props.fontFamily}
-        fontSize={props.drawnFontSize}
-        lineHeight={props.lineHeight}
-        cursorStyle={cursorStyle()}
-        accessibilityLabel="terminal-viewport"
-        scrollback={props.scrollback}
-        onData={event => {
-          viewport.input();
-          sendTerminalInput(event.data);
+        style={{ flex: 1, minHeight: 0, minWidth: 0 }}
+        onFocusIn={() => {
+          viewportFocused.set(true);
+          viewport.focus();
         }}
-        onResize={event => viewport.resize(event.cols, event.rows)}
-        onTitleChange={event => {
-          const id = terminalId();
-          if (id) applyTerminalTitle(id, event.title);
+        onFocusOut={() => viewportFocused.set(false)}
+      >
+        <Terminal
+          ref={ref => {
+            if (!ref || bound === ref) return;
+            if (attachFrame !== undefined) cancelAnimationFrame(attachFrame);
+            mountedTerminals.delete(renderer);
+            bound = ref;
+            // Refs can arrive before the native component has been mounted. Replay
+            // the current buffer once the renderer exists, then receive live output.
+            attachFrame = requestAnimationFrame(() => {
+              attachFrame = undefined;
+              bracketedPaste = false;
+              projectOutput = newProjection();
+              replayScrollback();
+              mountedTerminals.add(renderer);
+            });
+          }}
+          // A VT row is already wrapped to the emulator's columns; disallowing
+          // soft-wrap stops any overflow during resize settle from wrapping
+          // inside a centered fixed-height row and colliding with adjacent rows.
+          class="whitespace-nowrap"
+          style={hostStyle as ViewStyle}
+          fontFamily={props.fontFamily}
+          fontSize={props.drawnFontSize}
+          lineHeight={props.lineHeight}
+          cursorStyle={cursorStyle()}
+          accessibilityLabel="terminal-viewport"
+          scrollback={props.scrollback}
+          onData={event => {
+            viewport.input();
+            sendTerminalInput(event.data);
+          }}
+          onResize={event => viewport.resize(event.cols, event.rows)}
+          onTitleChange={event => {
+            const id = terminalId();
+            if (id) applyTerminalTitle(id, event.title);
+          }}
+        />
+      </View>
+      <ContextMenuOverlay
+        open={menuPosition() !== null}
+        position={menuPosition()}
+        items={menuPosition() ? terminalMenuItems() : []}
+        onClose={() => {
+          menuPosition.set(null);
+          if (skipNextCloseFocus) skipNextCloseFocus = false;
+          else bound?.focus();
         }}
       />
-    </View>
+    </>
   );
 }
 
@@ -599,6 +749,7 @@ export function TerminalScene(props: { compact?: boolean } = {}) {
   const compactMenuAnchor = signal<ViewRef | null>(null);
   const runProfileOpen = signal(false);
   const runProfileAnchor = signal<ViewRef | null>(null);
+  let activeViewportPaste: (() => Promise<void>) | null = null;
 
   const scopeDevice = () => fleetDeviceById(deviceContext());
   const deviceOffline = () => deviceException(scopeDevice()?.state) === "offline";
@@ -648,6 +799,7 @@ export function TerminalScene(props: { compact?: boolean } = {}) {
     if (!active) return false;
     return active.status.toLowerCase().startsWith("exited");
   };
+  const canPasteTerminal = () => Boolean(terminalId()) && !deviceOffline() && !activeExited();
   const activeExitedText = () => {
     const active = activeTerminalTab();
     if (!active) return "";
@@ -666,15 +818,29 @@ export function TerminalScene(props: { compact?: boolean } = {}) {
   const compactMenuItems = (): DropdownMenuItem[] => {
     const currentShell = selectedShellHere();
     const profiles = profilesFor(activeWorkspaceRoot());
-    const items: DropdownMenuItem[] = shellOptions().map(option => ({
+    const items: DropdownMenuItem[] = [];
+    if (terminalId()) {
+      items.push(
+        {
+          id: "paste",
+          label: tr("common.paste"),
+          icon: "clipboard-paste",
+          disabled: !canPasteTerminal(),
+          accessibilityLabel: "terminal-compact-paste",
+          onSelect: () => void activeViewportPaste?.(),
+        },
+        { id: "sep-shells", label: "", separator: true },
+      );
+    }
+    items.push(...shellOptions().map(option => ({
       id: `shell-${option.value}`,
       label: option.label,
       hint: option.description,
-      icon: (currentShell ?? "__default__") === option.value ? "check" : "terminal",
+      icon: ((currentShell ?? "__default__") === option.value ? "check" : "terminal") as "check" | "terminal",
       accessibilityLabel: option.accessibilityLabel,
       disabled: isRemoteWorkspace(activeWorkspace()),
       onSelect: () => chooseShell(option.value === "__default__" ? null : option.value),
-    }));
+    })));
 
     if (profiles.length > 0) {
       items.push({ id: "sep-profiles-quick", label: "", separator: true });
@@ -1151,7 +1317,16 @@ export function TerminalScene(props: { compact?: boolean } = {}) {
         {/* NSH measures columns and rows on layout and takes its scrollback
             limit at mount. Remeasure even when the pane's bounds stay fixed. */}
         <Each of={[grid()]} key={metrics => JSON.stringify(metrics)}>
-          {metrics => <TerminalViewport {...metrics()} />}
+          {metrics => (
+            <TerminalViewport
+              {...metrics()}
+              canPaste={canPasteTerminal}
+              onPasteAction={(paste, owner) => {
+                if (paste) activeViewportPaste = paste;
+                else if (!owner || activeViewportPaste === owner) activeViewportPaste = null;
+              }}
+            />
+          )}
         </Each>
         <If when={visibleTerminalTabs().length === 0}>
           <View

@@ -169,7 +169,7 @@ pub(crate) async fn prepare_input_attachments(
 
 /// Inline pixels belong to the receiving Runtime, even in an SSH workspace.
 /// Publish a stable artifact before admitting the message so text-only models
-/// can call `analyze_image` and restored native multimodal turns can reload it.
+/// can call `view_image` and restored native multimodal turns can reload it.
 /// Keep the inline payload for the transcript and for older message consumers.
 pub(crate) async fn prepare_inline_image_attachments(
     images: &mut [ImageContextData],

@@ -105,6 +105,8 @@ export function menuSurfaceStyle(): ViewStyle {
 export interface ListRowContentProps {
   icon?: IconName;
   iconColor?: string;
+  /** Reserve the leading icon column so rows without icons align with icon-bearing siblings. */
+  reserveIconSlot?: boolean;
   /** A custom glyph in place of `icon` (avatar, device glyph, state mark). */
   leading?: JSX.Element;
   title: string;
@@ -122,7 +124,7 @@ export function ListRowContent(props: ListRowContentProps) {
   const lineHeight = () => listRowTitleLineHeight();
   return (
     <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: "row", alignItems: "flex-start", gap: menu.itemGap }}>
-      <If when={Boolean(props.leading) || Boolean(props.icon)}>
+      <If when={Boolean(props.leading) || Boolean(props.icon) || Boolean(props.reserveIconSlot)}>
         <View
           style={{
             height: lineHeight(),
@@ -135,11 +137,15 @@ export function ListRowContent(props: ListRowContentProps) {
           <If
             when={Boolean(props.leading)}
             else={
-              <Icon
-                name={(props.icon ?? "dot") as IconName}
-                size={menu.itemIconSize}
-                color={props.iconColor ?? palette().textMuted}
-              />
+              <If when={props.icon ?? ""}>
+                {iconName => (
+                  <Icon
+                    name={iconName() as IconName}
+                    size={menu.itemIconSize}
+                    color={props.iconColor ?? palette().textMuted}
+                  />
+                )}
+              </If>
             }
           >
             {props.leading}
@@ -659,6 +665,7 @@ function MenuSurface(props: {
   const open = usePopupOpen();
   const confirmingId = () => props.confirmingId;
   const enabledItems = () => props.items.filter(item => !item.header && !item.disabled && item.label);
+  const hasLeadingIcon = () => props.items.some(item => !item.header && Boolean(item.icon));
   const activeId = signal<string | null>(enabledItems()[0]?.id ?? null);
   const activeDescendant = signal<ViewRef | null>(null);
   const rowRefs = new Map<string, ViewRef>();
@@ -852,6 +859,7 @@ function MenuSurface(props: {
                       >
                         <ListRowContent
                           icon={item().icon}
+                          reserveIconSlot={hasLeadingIcon()}
                           iconColor={item().danger ? palette().danger : palette().textSecondary}
                           title={item().label}
                           titleColor={item().danger ? palette().danger : palette().text}

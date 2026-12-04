@@ -20,7 +20,6 @@ const PRODUCT_TOOL_REGISTRATION_ORDER: &[&str] = &[
     "LS",
     "Read",
     "view_image",
-    "analyze_image",
     "generate_image",
     "Glob",
     "Grep",
@@ -105,8 +104,6 @@ impl StaticToolProviderFactory<dyn Tool> for ProductConcreteToolFactory {
             "Read" => Some(Arc::new(FileReadTool::new())),
             #[cfg(feature = "tools-image-analysis")]
             "view_image" => Some(Arc::new(ViewImageTool::new())),
-            #[cfg(feature = "tools-image-analysis")]
-            "analyze_image" => Some(Arc::new(AnalyzeImageTool::new())),
             #[cfg(feature = "tools-image-generation")]
             "generate_image" => Some(Arc::new(GenerateImageTool::new())),
             "Glob" => Some(Arc::new(GlobTool::new())),
@@ -267,7 +264,7 @@ mod tests {
             ),
             (
                 ToolPackFeatureGroup::ImageAnalysis,
-                &["view_image", "analyze_image"][..],
+                &["view_image"][..],
                 cfg!(feature = "tools-image-analysis"),
             ),
             (

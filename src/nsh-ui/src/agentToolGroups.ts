@@ -38,7 +38,7 @@ const builtinGroups = [
   ["commands", ["ExecCommand", "WriteStdin", "ExecControl"]],
   ["delegation", ["AgentSpawn", "AgentFork", "AgentSendInput", "AgentControl", "AgentList", "ListModels", "AgentWait", "FindSkill", "Skill"]],
   ["web", ["WebSearch", "WebFetch"]],
-  ["imageUnderstanding", ["analyze_image", "view_image"]],
+  ["imageUnderstanding", ["view_image"]],
   ["interactionCanvas", ["AskUserQuestion"]],
   ["computerAutomation", ["ComputerUse", "ControlHub", "Playbook"]],
 ] as const;

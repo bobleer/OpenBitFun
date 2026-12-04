@@ -96,7 +96,6 @@ pub fn standard_harness_tools() -> Vec<String> {
         "AgentWait".to_string(),
         "Read".to_string(),
         "view_image".to_string(),
-        "analyze_image".to_string(),
         "Write".to_string(),
         "Edit".to_string(),
         "Delete".to_string(),
@@ -395,7 +394,6 @@ mod desktop_tool_tests {
                 "ControlHub",
                 "Cron",
                 "view_image",
-                "analyze_image",
             ] {
                 assert!(
                     tools.iter().any(|name| name == required),
@@ -403,7 +401,7 @@ mod desktop_tool_tests {
                     mode.id()
                 );
             }
-            for retired in ["Playbook", "TodoWrite", "GetTime", "Task"] {
+            for retired in ["Playbook", "TodoWrite", "GetTime", "Task", "analyze_image"] {
                 assert!(
                     !tools.iter().any(|name| name == retired),
                     "{} should not expose retired tool {retired}",

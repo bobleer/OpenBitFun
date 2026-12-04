@@ -1,8 +1,6 @@
 //! Tool implementation module
 
 pub mod agent_collaboration;
-#[cfg(feature = "tools-image-analysis")]
-pub mod analyze_image_tool;
 pub mod ask_user_question_tool;
 pub mod code_review_tool;
 #[cfg(feature = "tools-computer-use")]
@@ -93,8 +91,6 @@ pub use agent_collaboration::{
     AgentControlTool, AgentForkTool, AgentListTool, AgentSendInputTool, AgentSpawnTool,
     AgentWaitTool, LaunchReviewAgentTool, TaskTool,
 };
-#[cfg(feature = "tools-image-analysis")]
-pub use analyze_image_tool::AnalyzeImageTool;
 pub use ask_user_question_tool::AskUserQuestionTool;
 pub use code_review_tool::CodeReviewTool;
 #[cfg(feature = "tools-computer-use")]

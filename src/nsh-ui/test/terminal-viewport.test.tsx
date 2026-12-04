@@ -1,5 +1,5 @@
 import { expect, open, test } from "nsh/test";
-import { createTerminalColorOutput, TERMINAL_PALETTES } from "../src/ui/terminalColors";
+import { createTerminalColorOutput, encodeTerminalPaste, TERMINAL_PALETTES } from "../src/ui/terminalColors";
 import { createBackend, openSession, openSessionToolTab, openToolScene } from "./support";
 
 test("terminal input keeps Enter behind a pending write without blocking other shells", async () => {
@@ -317,4 +317,110 @@ test("terminal rows never soft-wrap and collide vertically when the pane narrows
   expect(middle.height).toBeLessThanOrEqual(20);
   expect(top.y + top.height).toBeLessThanOrEqual(middle.y + 0.5);
   expect(middle.y + middle.height).toBeLessThanOrEqual(bottom.y + 0.5);
+});
+
+test("terminal paste encodes line endings and tracks bracketed paste across chunks and resets", () => {
+  expect(encodeTerminalPaste("", false)).toBe("");
+  expect(encodeTerminalPaste("echo a\r\necho b\n", false)).toBe("echo a\recho b\r");
+  expect(encodeTerminalPaste("echo a\r\necho b\n", true)).toBe("\x1b[200~echo a\recho b\r\x1b[201~");
+  expect(encodeTerminalPaste("safe\x1b[201~injected", true)).toBe("\x1b[200~safeinjected\x1b[201~");
+
+  const changes: boolean[] = [];
+  const project = createTerminalColorOutput("dark", {
+    onBracketedPasteChange: enabled => changes.push(enabled),
+  });
+  project("\x1b[?20");
+  expect(changes).toEqual([]);
+  project("04h");
+  expect(changes).toEqual([true]);
+  // OSC title bytes must not toggle terminal modes.
+  project("\x1b]2;\x1b[?2004l\x07");
+  expect(changes).toEqual([true]);
+  project("\x1b[?25;2004l");
+  expect(changes).toEqual([true, false]);
+  project("\x1b[?2004h\x1bc");
+  expect(changes).toEqual([true, false, true, false]);
+  project("\x1b[?2004h\x1b[!p");
+  expect(changes).toEqual([true, false, true, false, true, false]);
+});
+
+test("terminal context menu pastes, copies selection, clears, and supports Ctrl+Shift+V on Windows", async () => {
+  const backend = createBackend();
+  let clipboardText = "ls -la\n";
+  const copied: string[] = [];
+  const app = await open("../App.tsx", {
+    platform: "windows",
+    width: 1200,
+    height: 850,
+    host: { handlers: backend.handlers },
+    modules: {
+      nsh: {
+        "Clipboard.readText": () => clipboardText,
+        "Clipboard.writeText": (text: string) => {
+          copied.push(text);
+          return "written";
+        },
+      },
+    },
+  });
+  await openToolScene(app, "terminal");
+  await app.waitFor("terminal-1 %");
+
+  const writes = () => backend.calls
+    .filter(call => call.action === "terminal_write")
+    .map(call => (call.request as { sessionId: string; data: string }).data);
+
+  // Right-click opens our menu with Copy (disabled), Paste, Select All, and Clear.
+  await app.rightClick("terminal-1 %");
+  await app.waitFor("terminal-context-paste");
+  expect(app.accessibility("terminal-context-copy")?.disabled).toBe(true);
+  expect(app.accessibility("terminal-context-paste")?.disabled).toBe(false);
+  await app.press("terminal-context-paste");
+  await app.waitUntil(() => writes().includes("ls -la\r"));
+
+  // Once the shell enables bracketed paste (mode 2004), pasting wraps with ESC[200~ ... ESC[201~.
+  await app.host.send("openbitfun.event", {
+    event: "terminal_event",
+    payload: { type: "Data", payload: { session_id: "terminal-1", data: "\x1b[?2004h" } },
+  });
+  clipboardText = "echo one\necho two";
+  await app.rightClick("terminal-1 %");
+  await app.waitFor("terminal-context-paste");
+  await app.press("terminal-context-paste");
+  await app.waitUntil(() => writes().includes("\x1b[200~echo one\recho two\x1b[201~"));
+
+  // Ctrl+Shift+V pastes on Windows while the terminal viewport holds focus.
+  clipboardText = "pwd";
+  await app.keyboard.press("ctrl+shift+v");
+  await app.waitUntil(() => writes().includes("\x1b[200~pwd\x1b[201~"));
+
+  // Select All highlights terminal output so Copy becomes enabled and writes to the clipboard.
+  await app.rightClick("terminal-1 %");
+  await app.waitFor("terminal-context-select-all");
+  await app.press("terminal-context-select-all");
+  await app.rightClick("terminal-1 %");
+  await app.waitFor("terminal-context-copy");
+  expect(app.accessibility("terminal-context-copy")?.disabled).toBe(false);
+  await app.press("terminal-context-copy");
+  await app.waitUntil(() => copied.some(text => text.includes("terminal-1 %")));
+
+  // Narrow panes also expose Paste in the compact terminal menu for touch/narrow layouts.
+  await app.setViewport(540, 650);
+  await app.waitFor("terminal-compact-menu");
+  clipboardText = "whoami";
+  await app.press("terminal-compact-menu");
+  await app.waitFor("terminal-compact-paste");
+  await app.press("terminal-compact-paste");
+  await app.waitUntil(() => writes().includes("\x1b[200~whoami\x1b[201~"));
+
+  // Exited shells disable Paste while keeping Copy / Select All available.
+  await app.setViewport(1200, 850);
+  await app.host.send("openbitfun.event", {
+    event: "terminal_event",
+    payload: { type: "Exit", payload: { session_id: "terminal-1", exit_code: 0 } },
+  });
+  await app.waitFor("terminal-restart");
+  await app.rightClick("terminal-1 %");
+  await app.waitFor("terminal-context-paste");
+  expect(app.accessibility("terminal-context-paste")?.disabled).toBe(true);
 });

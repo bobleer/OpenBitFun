@@ -38,6 +38,7 @@ impl PrimaryModelFacts {
                 | "gemini-code-assist"
                 | "gemini_code_assist"
                 | "code-assist"
+                | "fleet_relay"
         )
     }
 }
@@ -268,6 +269,7 @@ mod tests {
             "responses",
             "gemini",
             "Gemini",
+            "fleet_relay",
         ] {
             assert!(
                 PrimaryModelFacts::new("m", "m", format, true).multimodal_tool_output_supported()

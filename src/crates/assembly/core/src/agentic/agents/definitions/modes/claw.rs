@@ -25,7 +25,6 @@ impl ClawMode {
                 "AgentWait",
                 "Read",
                 "view_image",
-                "analyze_image",
                 "generate_image",
                 "Write",
                 "Edit",

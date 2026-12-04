@@ -89,7 +89,7 @@ fn tool_display_mode(tool_name: &str, tool_state: &ToolDisplayState) -> ToolDisp
         // Always inline tools
         "Read" | "Grep" | "Glob" | "LS" | "WebSearch" | "WebFetch" | "FindSkill" | "Skill"
         | "ReadLints" | "Git" | "GetFileDiff" | "IdeControl" | "MermaidInteractive"
-        | "ContextCompression" | "AnalyzeImage" => ToolDisplayMode::Inline,
+        | "ContextCompression" | "ViewImage" => ToolDisplayMode::Inline,
 
         // Phase-aware: Inline when pending, Block when has output/result
         "Bash" => {
@@ -157,6 +157,7 @@ fn normalize_tool_name(name: &str) -> &str {
         "codebase_search" => "Glob",
         "grep" => "Grep",
         "list_dir" | "ls" => "LS",
+        "view_image" | "analyze_image" | "AnalyzeImage" => "ViewImage",
         other => other,
     }
 }
@@ -436,6 +437,7 @@ fn inline_pending_text(canonical: &str, tool_state: &ToolDisplayState) -> String
         "AskUserQuestion" => "Asking questions...".to_string(),
         "CreatePlan" => "Creating plan...".to_string(),
         "GetFileDiff" => "Computing diff...".to_string(),
+        "ViewImage" => "Inspecting image...".to_string(),
         _ => {
             if tool_state.tool_name.starts_with("mcp_") {
                 // Parse mcp_{server}_{tool} to show a cleaner name
@@ -565,9 +567,9 @@ fn inline_complete_text(canonical: &str, tool_state: &ToolDisplayState) -> Strin
         }
         "MermaidInteractive" => "Mermaid Diagram".to_string(),
         "ContextCompression" => "Context Compressed".to_string(),
-        "AnalyzeImage" => {
-            let path = param_str(&tool_state.parameters, &["image_path", "path"]);
-            format!("Analyze Image {}", path)
+        "ViewImage" => {
+            let path = param_str(&tool_state.parameters, &["path", "image_path"]);
+            format!("View Image {}", path)
         }
         "HmosCompilation" => {
             let path = param_str(

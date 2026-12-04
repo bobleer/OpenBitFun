@@ -69,7 +69,7 @@ fn input_image_count_admission_uses_the_resolved_native_model_limit() {
     config.models[0].max_images_per_request = Some(3);
     config.models[0].capabilities = vec![ModelCapability::TextChat];
     ConversationCoordinator::validate_input_image_count(&config, Some("limited-vision"), None, 4)
-        .expect("text-only models receive analyze_image paths instead of a pixel batch");
+        .expect("text-only models receive view_image paths instead of a pixel batch");
 }
 
 fn image_admission_model(

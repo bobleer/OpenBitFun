@@ -71,6 +71,7 @@ fn expand_legacy_tool_aliases(tools: Vec<String>, valid_tools: &HashSet<String>)
                 expanded.push("AgentWait".to_string());
             }
             "PagePublish" | "PageDeploy" => expanded.push("PageManage".to_string()),
+            "analyze_image" => expanded.push("view_image".to_string()),
             other => expanded.push(other.to_string()),
         }
     }
@@ -730,6 +731,55 @@ mod tests {
     use openbitfun_runtime_ports::{PermissionEffect, PermissionRule};
     use serde_json::Value;
     use std::collections::HashSet;
+
+    #[test]
+    fn legacy_analyze_image_overrides_migrate_to_view_image() {
+        let defaults = vec!["Read".into(), "view_image".into()];
+        let valid = HashSet::from(["Read".into(), "view_image".into()]);
+
+        // Legacy explicit opt-in of analyze_image on a mode without view_image migrates to view_image.
+        let minimal_defaults = vec!["Read".into()];
+        let raw_added =
+            serde_json::json!({"profile_id": "Minimal", "added_tools": ["analyze_image"]});
+        let config =
+            canonicalize_agent_profile("Minimal", Some(&raw_added), &minimal_defaults, &valid)
+                .unwrap()
+                .unwrap();
+        assert_eq!(config.added_tools, vec!["view_image"]);
+        assert_eq!(
+            super::resolve_effective_tools(&minimal_defaults, Some(&config), &valid),
+            vec!["Read", "view_image"]
+        );
+
+        // Removing both legacy tools keeps view_image removed.
+        let raw_removed_both = serde_json::json!({
+            "profile_id": "Standard",
+            "removed_tools": ["view_image", "analyze_image"]
+        });
+        let config =
+            canonicalize_agent_profile("Standard", Some(&raw_removed_both), &defaults, &valid)
+                .unwrap()
+                .unwrap();
+        assert_eq!(config.removed_tools, vec!["view_image"]);
+        assert_eq!(
+            super::resolve_effective_tools(&defaults, Some(&config), &valid),
+            vec!["Read"]
+        );
+
+        // Removing only the retired analyze_image name drops cleanly while keeping view_image enabled.
+        let raw_removed_legacy = serde_json::json!({
+            "profile_id": "Standard",
+            "removed_tools": ["analyze_image"]
+        });
+        let config =
+            canonicalize_agent_profile("Standard", Some(&raw_removed_legacy), &defaults, &valid)
+                .unwrap();
+        assert!(config.is_none());
+        assert_eq!(
+            super::resolve_effective_tools(&defaults, config.as_ref(), &valid),
+            defaults
+        );
+    }
 
     #[test]
     fn page_manage_default_preserves_legacy_tool_overrides_and_round_trip() {

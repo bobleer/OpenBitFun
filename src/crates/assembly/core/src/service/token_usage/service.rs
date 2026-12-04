@@ -213,7 +213,7 @@ static GLOBAL_TOKEN_USAGE_SERVICE: std::sync::OnceLock<Arc<TokenUsageService>> =
 
 /// Install the process-wide token usage service. The canonical Agent Runtime
 /// initializer calls this after constructing the service; tools that call the
-/// model outside the round executor (e.g. `analyze_image`) use it to persist
+/// model outside the round executor (e.g. `view_image` delegated analysis) use it to persist
 /// usage that would otherwise never reach the token usage store.
 pub fn set_global_token_usage_service(service: Arc<TokenUsageService>) {
     match GLOBAL_TOKEN_USAGE_SERVICE.set(service) {

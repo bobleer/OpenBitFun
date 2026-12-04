@@ -2638,26 +2638,24 @@
           "id": "image-analysis",
           "titleZh": "让智能体直接查看并深度分析工作区配图、UI 截图、报错图或架构草图",
           "titleEn": "Let the agent inspect and analyze UI screenshots, error captures, diagrams, and workspace images",
-          "descriptionZh": "即使当前选用的主对话模型是纯文本模型，只要在模型设置中配好了图像理解服务，智能体也能调用视觉分析工具读懂画面细节。",
-          "descriptionEn": "Works seamlessly with vision-capable primary models or falls back to your configured image-understanding model when using a text-only chat model.",
+          "descriptionZh": "主对话模型支持视觉时直接读取图片像素（包括跨设备 Fleet 模型）；使用纯文本模型时自动回退到已配置的识图模型或本机多模态主力/快速模型完成视觉分析。",
+          "descriptionEn": "Inspects image pixels directly with vision-capable models (including cross-device Fleet models), or automatically delegates to your image-understanding model (or multimodal primary/fast default) when using a text-only chat model.",
           "control": {
             "kind": "delegate",
             "tools": [
-              "view_image",
-              "analyze_image"
+              "view_image"
             ],
             "workflowZh": [
-              "对本地图片先用 view_image 查看原图或高质量预览；需要结构化视觉分析时再用 analyze_image",
+              "使用 view_image 读取本地或工作区图片；当主模型不支持直接看图时，可附带 prompt 引导视觉分析",
               "远程或不可直接读取的图片需先通过当前工作区数据面取得，不得把远程路径静默当成本机路径"
             ],
             "workflowEn": [
-              "Use view_image for a local image preview or original view, then analyze_image when structured visual analysis is needed",
+              "Use view_image to inspect local or workspace images; pass an optional prompt to guide visual analysis when the active model cannot inspect pixels directly",
               "Retrieve remote or otherwise inaccessible images through the active workspace data plane first; never reinterpret a remote path as local"
             ]
           },
           "evidence": [
-            "source:src/crates/assembly/core/src/agentic/tools/implementations/view_image_tool.rs#view_image",
-            "source:src/crates/assembly/core/src/agentic/tools/implementations/analyze_image_tool.rs#analyze_image"
+            "source:src/crates/assembly/core/src/agentic/tools/implementations/view_image_tool.rs#view_image"
           ]
         },
         {

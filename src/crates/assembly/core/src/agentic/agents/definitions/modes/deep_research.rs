@@ -34,7 +34,6 @@ impl DeepResearchMode {
                 "update_goal",
                 "Read",
                 "view_image",
-                "analyze_image",
                 "generate_image",
                 "Grep",
                 "Glob",
