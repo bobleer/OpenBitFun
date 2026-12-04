@@ -16,8 +16,6 @@
 
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { buildSync } from 'esbuild';
-import { compileString } from 'sass';
 import { createRequire } from 'node:module';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,6 +30,7 @@ export const VENDOR_TARGETS = [
 
 /** The pinned PDF.js dependency and its renderer are compiled as a classic script. */
 export function preparePdfRendererAsset({ check = false } = {}) {
+  const { buildSync } = require('esbuild');
   const distribution = dirname(require.resolve('pdfjs-dist/package.json'));
   const directories = ['cmaps', 'standard_fonts', 'wasm'];
   const licenses = [join(distribution, 'LICENSE')];
@@ -79,6 +78,8 @@ export function preparePdfRendererAsset({ check = false } = {}) {
 
 /** Compiles the built-in chart renderer and its pinned dependencies for the isolated document. */
 export function prepareFigureRendererAsset({ check = false } = {}) {
+  const { buildSync } = require('esbuild');
+  const { compileString } = require('sass');
   const chartDir = dirname(require.resolve('echarts/package.json'));
   const chartRequire = createRequire(join(chartDir, 'package.json'));
   const reactDomDir = dirname(require.resolve('react-dom/package.json'));
