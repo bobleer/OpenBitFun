@@ -175,9 +175,10 @@ async fn build_cli_tool_context(
     let workspace_services = workspace
         .as_ref()
         .map(|binding| local_workspace_services(binding.root_path_string()));
-    Ok(ToolUseContext::for_tool_listing_with_remote_exec_port(
+    Ok(ToolUseContext::for_direct_execution(
         workspace,
         workspace_services,
+        Some(openbitfun_core::product_runtime::CoreRuntimeServicesProvider::terminal_port()),
         None,
     ))
 }
@@ -270,4 +271,42 @@ pub(crate) async fn execute_tool(args: &Value) -> Result<Value, String> {
         }
     }
     Err(format!("Tool '{tool_name}' not found"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::execute_tool;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn cli_peer_execute_tool_runs_exec_command_with_terminal_port() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let workdir = dir.path().to_string_lossy().into_owned();
+        let response = execute_tool(&json!({
+            "request": {
+                "toolName": "ExecCommand",
+                "input": {
+                    "cmd": "echo cli_fleet_exec_ok",
+                    "workdir": workdir,
+                    "tty": false,
+                    "yield_time_ms": 15_000,
+                }
+            }
+        }))
+        .await
+        .expect("CLI execute_tool should succeed");
+        assert_eq!(
+            response["success"].as_bool(),
+            Some(true),
+            "CLI ExecCommand failed: {response}"
+        );
+        assert_eq!(response["result"]["exit_code"].as_i64(), Some(0));
+        assert!(
+            response["result"]["output"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("cli_fleet_exec_ok"),
+            "unexpected CLI ExecCommand output: {response}"
+        );
+    }
 }

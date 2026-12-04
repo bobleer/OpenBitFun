@@ -157,9 +157,10 @@ async fn build_tool_context(
         .is_some_and(WorkspaceBinding::is_remote)
         .then(CoreRuntimeServicesProvider::remote_exec_port);
 
-    Ok(ToolUseContext::for_tool_listing_with_remote_exec_port(
+    Ok(ToolUseContext::for_direct_execution(
         workspace,
         workspace_services,
+        Some(CoreRuntimeServicesProvider::terminal_port()),
         remote_exec_port,
     ))
 }
@@ -186,7 +187,14 @@ fn write_file_path(input: &serde_json::Value) -> Option<&str> {
 
 fn tool_requires_workspace_path(tool_name: &str, input: &serde_json::Value) -> bool {
     match tool_name {
-        "ExecCommand" => true,
+        "ExecCommand" => {
+            let has_abs_workdir = input
+                .get("workdir")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .is_some_and(|path| !path.is_empty() && PathBuf::from(path).is_absolute());
+            !has_abs_workdir
+        }
         "Glob" | "Grep" => input.get("path").is_none() || is_relative_path(input.get("path")),
         "Write" => write_file_path(input).map_or_else(
             || input.get("payload").is_some(),
@@ -433,7 +441,11 @@ fn desktop_user_answers_error_message(message: String) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::desktop_user_answers_error_message;
+    use super::{
+        desktop_user_answers_error_message, execute_tool, tool_requires_workspace_path,
+        ToolExecutionRequest,
+    };
+    use serde_json::json;
 
     #[test]
     fn user_answers_errors_keep_the_existing_desktop_text() {
@@ -446,6 +458,58 @@ mod tests {
         assert_eq!(
             desktop_user_answers_error_message("Runtime unavailable".to_string()),
             "Runtime unavailable"
+        );
+    }
+
+    #[test]
+    fn exec_command_allows_explicit_absolute_workdir_without_workspace() {
+        let abs = std::env::temp_dir().to_string_lossy().into_owned();
+        assert!(tool_requires_workspace_path(
+            "ExecCommand",
+            &json!({"cmd": "echo hi"})
+        ));
+        assert!(tool_requires_workspace_path(
+            "ExecCommand",
+            &json!({"cmd": "echo hi", "workdir": "relative/dir"})
+        ));
+        assert!(!tool_requires_workspace_path(
+            "ExecCommand",
+            &json!({"cmd": "echo hi", "workdir": abs})
+        ));
+    }
+
+    #[tokio::test]
+    async fn execute_tool_runs_exec_command_with_terminal_port() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let workdir = dir.path().to_string_lossy().into_owned();
+        let response = execute_tool(ToolExecutionRequest {
+            tool_name: "ExecCommand".to_string(),
+            input: json!({
+                "cmd": "echo fleet_exec_ok",
+                "workdir": workdir,
+                "tty": false,
+                "yield_time_ms": 15_000,
+            }),
+            workspace_id: None,
+            workspace_path: None,
+            context: None,
+            safe_mode: None,
+        })
+        .await
+        .expect("execute_tool should return Ok response");
+        assert!(
+            response.success,
+            "ExecCommand failed: error={:?}, validation={:?}",
+            response.error, response.validation_error
+        );
+        let result = response.result.expect("ExecCommand result payload");
+        assert_eq!(result["exit_code"].as_i64(), Some(0));
+        assert!(
+            result["output"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("fleet_exec_ok"),
+            "unexpected ExecCommand output: {result}"
         );
     }
 }
