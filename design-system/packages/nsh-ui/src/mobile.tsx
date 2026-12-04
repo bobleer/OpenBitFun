@@ -1,6 +1,6 @@
 import type { GlyphArtwork } from "./appearance";
 import { cleanup, effect, Picker, safeAreaInsets, Scroll, signal, View, windowSize, type JSX, type PickedFile, type PickFilesOptions,
-  type StyleProp, type ViewStyle } from "nsh";
+  type PanResponder, type StyleProp, type ViewStyle } from "nsh";
 import { Button as NativeButton, Collapsible, Dialog, RadioGroup, Sheet, Tab, Tabs } from "nsh/base";
 import { focusPaint, Glyph, sizeToken, space, TextLabel, textRecipe, token } from "./appearance";
 import { Button, Link, TabGroup } from "./controls";
@@ -444,14 +444,19 @@ export function MobilePageHeader(props: { title: string; subtitle?: string; cent
 }
 
 export function SideDrawer(props: { label: string; panelLabel: string; dismissLabel: string; width: number; onClose: () => void;
-  safeTop?: number; safeBottom?: number; style?: MobileStyle; overlay?: JSX.Element; children?: JSX.Element }) {
-  return <Dialog animation="fade" accessibilityLabel={props.label} onCancel={props.onClose}
-    style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, flexDirection: "row" }}>
-    <View role="dialog" accessibilityLabel={props.panelLabel} style={[{
+  safeTop?: number; safeBottom?: number; style?: MobileStyle; overlay?: JSX.Element; children?: JSX.Element;
+  interactive?: boolean; panHandlers?: ReturnType<typeof PanResponder.create>["panHandlers"] }) {
+  const interactive = () => props.interactive !== false;
+  return <Dialog open={true} animation="fade" accessibilityLabel={props.label} onCancel={props.onClose}
+    style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, flexDirection: "row",
+      pointerEvents: interactive() ? "box-none" : "none" }}>
+    <View {...props.panHandlers} role="dialog" accessibilityLabel={props.panelLabel} accessibilityElementsHidden={!interactive()} style={[{
       width: props.width, height: "100%", minHeight: 0, flexDirection: "column", paddingTop: props.safeTop,
       paddingBottom: props.safeBottom, backgroundColor: token("color.surface.chrome"), boxShadow: token("shadow.overlay"),
+      pointerEvents: interactive() ? "auto" : "none",
     }, props.style]}>{props.children}</View>
-    <View role="button" accessibilityLabel={props.dismissLabel} onPress={props.onClose} style={{ flex: 1, height: "100%" }} />
+    <View role="button" accessibilityLabel={props.dismissLabel} onPress={interactive() ? props.onClose : undefined}
+      style={{ flex: 1, height: "100%", pointerEvents: interactive() ? "auto" : "none" }} />
     {props.overlay}
   </Dialog>;
 }

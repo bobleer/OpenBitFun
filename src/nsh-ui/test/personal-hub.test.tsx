@@ -568,7 +568,7 @@ test("assistants repaint when switching between dark and light color schemes", a
   await app.waitFor("Showing the light scheme");
 
   // Settings swaps the navigation panel for its own page list; its Back returns to the app's.
-  if (!app.shows("Library")) await app.press("Back");
+  if (app.shows("settings-scope-list")) await app.press("Settings");
   await openAssistants(app);
   await app.waitFor("assistant-card-asst-1");
   expect(app.spanStyle("An assistant waiting to be defined").color).not.toBe(darkAssistantsRailColor);

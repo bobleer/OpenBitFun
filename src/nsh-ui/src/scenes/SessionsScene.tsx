@@ -26,7 +26,7 @@ import type {
 } from "nsh";
 import { DiffView, Input, TextView } from "nsh/base";
 import { Haptics } from "nsh/mobile";
-import { CaptionActionStrip, SceneAtWindowTop, SceneCaptionInset } from "../ui/titleBar";
+import { CaptionActionStrip, SceneAtWindowTop, SceneCaptionInset, SceneWorkbenchTabs } from "../ui/titleBar";
 import { fleetActive, fleetDeviceContext, invokeCommand } from "../bridge";
 import { errorMessageOf } from "../backendConnection";
 import { bindPickerNavigation } from "../ui/pickerNavigation";
@@ -440,6 +440,7 @@ import {
 } from "../splitSessionStore";
 import {
   compactLayout,
+  componentAppearance,
   controlHeight,
   elevationShadow,
   fontMono,
@@ -454,6 +455,14 @@ import {
   touchSlop,
   uiFontScale,
 } from "../theme";
+import { UiTheme } from "../../../../design-system/packages/nsh-ui/src/appearance";
+import { FlowDisclosureRow } from "../../../../design-system/packages/nsh-ui/src/conversation";
+import { ComposerSurface } from "../../../../design-system/packages/nsh-ui/src/composer";
+import { Button as SharedButton } from "../../../../design-system/packages/nsh-ui/src/controls";
+import { ConversationTitle, ConversationToolbar, flowMessageWidthLimit, MessageActionRow,
+  TurnNotice, UserMessageSurface } from "../../../../design-system/packages/nsh-ui/src/conversation";
+import { ConfirmDialog } from "../../../../design-system/packages/nsh-ui/src/feedback";
+import { ChatComposerContext, ChatComposerQueue, ChatComposerQueueItem } from "../../../../design-system/packages/nsh-ui/src/flowChat";
 import { designTokens } from "../generated/designTokens";
 import { searchOpen, searchRevealTurn } from "../globalSearchStore";
 import { RemoteWorkspaceStatusBanner } from "../ui/RemoteWorkspaceStatusBanner";
@@ -608,7 +617,7 @@ import {
   IconCircleButton,
   InlineBanner,
   InputBox,
-  SearchInput,
+  SearchField,
   SplitHandle,
   StatusDot,
   TooltipBubble,
@@ -1713,6 +1722,7 @@ function SessionToolsToggleButton() {
  */
 function SessionHeaderBar(props: {
   paneToRight?: () => boolean;
+  workbenchTabs?: boolean;
   testID?: string;
   titleTestID?: string;
   title: () => string;
@@ -1736,7 +1746,9 @@ function SessionHeaderBar(props: {
   const headerWidth = signal(0);
   const sceneInset = SceneCaptionInset();
   const atWindowTop = SceneAtWindowTop();
-  const captionInset = () => (props.paneToRight?.() ? 0 : sceneInset());
+  const tabs = SceneWorkbenchTabs();
+  const showTabs = () => props.workbenchTabs && !props.tall?.() && tabs?.visible();
+  const captionInset = () => props.paneToRight?.() ? 0 : sceneInset();
   const focusLabel = () =>
     typeof props.focusAccessibilityLabel === "function"
       ? props.focusAccessibilityLabel()
@@ -1770,7 +1782,7 @@ function SessionHeaderBar(props: {
         position: "relative",
         height: barHeight(),
         minHeight: barHeight(),
-        paddingLeft: isStacked() ? space.md : sessionsPadX(),
+        paddingLeft: showTabs() ? space.xs : isStacked() ? space.md : sessionsPadX(),
         paddingRight: captionInset() > 0 ? captionInset() + space.sm : space.md,
         justifyContent: "center",
         gap: space.hair,
@@ -1781,13 +1793,8 @@ function SessionHeaderBar(props: {
         ...paintTransition(MOTION_DURATION.fast),
       }}
     >
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: isStacked() ? space.sm : space.md,
-          minHeight: layout.topBarHeight - space.lg,
-        }}
+      <ConversationToolbar style={{ gap: space.sm, minHeight: isStacked() ? 0 : layout.topBarHeight - space.lg }}
+        actions={<CaptionActionStrip inset={captionInset()} gap={space.hair}>{props.actions}</CaptionActionStrip>}
       >
         <View
           role={focusActive() ? "button" : undefined}
@@ -1805,7 +1812,7 @@ function SessionHeaderBar(props: {
             ...(focusActive() ? { cursor: "pointer", userSelect: "none" } : {}),
           }}
         >
-          <View
+          <If when={showTabs()} else={<View
             style={{
               flexDirection: "row",
               alignItems: "center",
@@ -1814,30 +1821,34 @@ function SessionHeaderBar(props: {
               flexShrink: isStacked() ? 0 : props.subtitle ? 0 : 1,
             }}
           >
-            <If when={Boolean(props.leadingIcon)}>
-              <Icon
-                name={props.leadingIcon!}
-                size={isStacked() ? 12 : 14}
-                color={props.leadingIconColor ? props.leadingIconColor() : palette().accent}
-              />
+            <If when={Boolean(props.title())}>
+              <If when={Boolean(props.leadingIcon)}>
+                <Icon
+                  name={props.leadingIcon!}
+                  size={isStacked() ? 12 : 14}
+                  color={props.leadingIconColor ? props.leadingIconColor() : palette().accent}
+                />
+              </If>
+              <MorphSlot morphKey={props.title} mode="rise" duration={170} style={{ minWidth: 0, flexShrink: 1 }}>
+                <ConversationTitle
+                  testID={props.titleTestID}
+                  style={{
+                    ...textStyle(isStacked() ? "caption" : "sectionTitle", { color: titleColor() }),
+                    fontWeight: titleWeight(),
+                    ...(isStacked() ? { lineHeight: textLineHeight(12, 1.25) } : {}),
+                    minWidth: 0,
+                    numberOfLines: 1,
+                    textOverflow: "ellipsis",
+                    ...paintTransition(MOTION_DURATION.fast),
+                  }}
+                >
+                  {props.title()}
+                </ConversationTitle>
+              </MorphSlot>
             </If>
-            <MorphSlot morphKey={props.title} mode="rise" duration={170} style={{ minWidth: 0, flexShrink: 1 }}>
-              <Text
-                testID={props.titleTestID}
-                style={{
-                  ...textStyle(isStacked() ? "caption" : "sectionTitle", { color: titleColor() }),
-                  fontWeight: titleWeight(),
-                  ...(isStacked() ? { lineHeight: textLineHeight(12, 1.25) } : {}),
-                  minWidth: 0,
-                  numberOfLines: 1,
-                  textOverflow: "ellipsis",
-                  ...paintTransition(MOTION_DURATION.fast),
-                }}
-              >
-                {props.title()}
-              </Text>
-            </MorphSlot>
-          </View>
+          </View>}>
+            {tabs?.render()}
+          </If>
           <If
             when={isStacked()}
             else={
@@ -1894,10 +1905,7 @@ function SessionHeaderBar(props: {
             </View>
           </If>
         </View>
-        <CaptionActionStrip inset={captionInset()} gap={space.hair}>
-          {props.actions}
-        </CaptionActionStrip>
-      </View>
+      </ConversationToolbar>
       {props.subline}
       <If when={Boolean(props.focused?.())}>
         <View
@@ -1925,6 +1933,8 @@ function headerTitle(): string {
   const row = id ? fleetSessionRow(activeSessionDevice(), id) : null;
   return row?.title || activeWorkspace()?.name || tr("sessions.newConversation");
 }
+
+const desktopWelcome = () => !compactLayout() && !activeSessionId();
 
 function ThreadMenuTrigger() {
   cleanup(closeThreadMenu);
@@ -2088,9 +2098,10 @@ function ConversationHeader(props: { paneToRight: () => boolean; auxPaneHosted?:
         else={
           <SessionHeaderBar
             testID="session-header"
+            workbenchTabs={!splitPaneOpen()}
             paneToRight={props.paneToRight}
             titleTestID="session-title"
-            title={headerTitle}
+            title={() => desktopWelcome() ? "" : headerTitle()}
             focused={() => splitPaneOpen() && focusedPane() === 0}
             inactive={() => splitPaneOpen() && focusedPane() !== 0}
             stacked={() => anyRightSplitOpen()}
@@ -2209,18 +2220,7 @@ function ConversationHeader(props: { paneToRight: () => boolean; auxPaneHosted?:
             onPress={() => (canGoBack() ? goBackScene() : navigateScene("all-sessions"))}
           />
           <View style={{ flex: 1, minWidth: 0, gap: space.hair }}>
-            <Text
-              testID="session-title"
-              style={{
-                ...textStyle("prose"),
-                fontWeight: "600",
-                lineHeight: textLineHeight(15, 20 / 15),
-                numberOfLines: 1,
-                textOverflow: "ellipsis",
-              }}
-            >
-              {headerTitle()}
-            </Text>
+            <ConversationTitle testID="session-title" lineHeight={textLineHeight(15, 20 / 15)}>{headerTitle()}</ConversationTitle>
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
               <If when={sessionDeviceLabel()}>
                 {device => (
@@ -9685,7 +9685,7 @@ function ModelPickerSurface(props: {
           borderColor: palette().borderSubtle,
         }}
       >
-        <SearchInput
+        <SearchField
           value={search()}
           size="sm"
           autoFocus={!compactLayout()}
@@ -12520,10 +12520,15 @@ function BtwSessionPane(props?: { compact?: boolean; auxPaneHosted?: boolean }) 
   );
 }
 
-export function SessionsScene(props?: {
-  overlayInset?: () => { side: "left" | "right"; width: number } | null;
-  auxPaneHosted?: boolean;
-}) {
+type SessionsSceneProps = { overlayInset?: () => { side: "left" | "right"; width: number } | null; auxPaneHosted?: boolean };
+
+export function SessionsScene(props: SessionsSceneProps = {}) {
+  return <UiTheme.Provider value={componentAppearance()}>
+    <SessionWorkspace overlayInset={props.overlayInset} auxPaneHosted={props.auxPaneHosted} />
+  </UiTheme.Provider>;
+}
+
+function SessionWorkspace(props: SessionsSceneProps) {
   followSearchRevealRequests();
   useSessionExtras(); // wave22-p5
   bindShortcutById(

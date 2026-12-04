@@ -1,5 +1,5 @@
 import type { GlyphArtwork } from "./appearance";
-import { reduceMotion, Scroll, signal, View, type JSX, type StyleProp, type ViewProps, type ViewRef, type ViewStyle } from "nsh";
+import { reduceMotion, Scroll, signal, View, type JSX, type StyleProp, type TextStyle, type ViewProps, type ViewRef, type ViewStyle } from "nsh";
 import type { TextViewSelectionEvent } from "nsh/base";
 import { Button, IconButton } from "./controls";
 import { OverflowText } from "./content";
@@ -8,7 +8,7 @@ import { Spinner } from "./spinner";
 
 export const flowSize = (name: string) => sizeToken(`control.flowChat.${name}`);
 
-export function ConversationTitle(props: { children?: JSX.Element; testID?: string; lineHeight?: number }) {
+export function ConversationTitle(props: { children?: JSX.Element; testID?: string; lineHeight?: number; style?: StyleProp<TextStyle> }) {
   const size = () => {
     const base = sizeToken("type.heading.section.fontSize");
     return useAppearance().scaleText?.(base) ?? base;
@@ -16,7 +16,7 @@ export function ConversationTitle(props: { children?: JSX.Element; testID?: stri
   return <TextLabel heading={2} testID={props.testID} size={size()}
     lineHeight={props.lineHeight ?? Math.round(size() * sizeToken("type.heading.section.lineHeight"))}
     weight={sizeToken("type.heading.section.fontWeight")}
-    style={{ minWidth: 0, flexShrink: 1, numberOfLines: 1, textOverflow: "ellipsis", userSelect: "none" }}>
+    style={[{ minWidth: 0, flexShrink: 1, numberOfLines: 1, textOverflow: "ellipsis", userSelect: "none" }, props.style]}>
     {props.children}
   </TextLabel>;
 }

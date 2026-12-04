@@ -15,7 +15,7 @@ export type MenuEntry =
 const menuSize = (name: string) => sizeToken(`overlay.menu.${name}`);
 const row = () => ({ flexDirection: "row" as const, alignItems: "center" as const, gap: menuSize("itemGap") });
 
-type RowProps = Pick<ViewProps, "ref" | "onMouseEnter" | "tooltip" | "accessibilityHint" | "testID" | "style" |
+type RowProps = Pick<ViewProps, "ref" | "onLayout" | "onMouseEnter" | "tooltip" | "accessibilityHint" | "testID" | "style" |
   "activeStyle" | "hoverStyle" | "focusVisibleStyle"> & {
   label: string; children?: JSX.Element; selected?: boolean; highlighted?: boolean; disabled?: boolean;
   danger?: boolean; compact?: boolean; focusable?: boolean; onPress: () => void;
@@ -26,7 +26,7 @@ function PopupRow(props: RowProps & { role: "menuitem" | "option" }) {
   return <View role={props.role} ref={node => { if (typeof props.ref === "function") props.ref(node); }}
     testID={props.testID} accessibilityLabel={props.label} accessibilityHint={props.accessibilityHint}
     accessibilityState={{ disabled: Boolean(props.disabled), selected: props.selected }} disabled={props.disabled}
-    focusable={props.focusable} tooltip={props.tooltip} onMouseEnter={props.onMouseEnter} onPress={props.onPress}
+    focusable={props.focusable} tooltip={props.tooltip} onLayout={props.onLayout} onMouseEnter={props.onMouseEnter} onPress={props.onPress}
     style={[{ flexDirection: "row", alignItems: "center", minWidth: 0,
       minHeight: props.compact ? space(12) : menuSize("itemHeight"),
       paddingHorizontal: menuSize("itemPaddingInline"), paddingVertical: space(1),
@@ -55,8 +55,8 @@ export function MenuList(props: Pick<ViewProps, "style" | "ref" | "onKeyDown" | 
     style={[props.framed ? menuStyle() : { minWidth: 0, gap: menuSize("rowGap") }, props.style]}>{props.children}</View>;
 }
 
-export function MenuSection(props: { label?: string; children?: JSX.Element; style?: StyleProp<ViewStyle> }) {
-  return <View role="group" accessibilityLabel={props.label} style={[{ minWidth: 0, gap: menuSize("rowGap") }, props.style]}>
+export function MenuSection(props: { onLayout?: ViewProps["onLayout"]; label?: string; children?: JSX.Element; style?: StyleProp<ViewStyle> }) {
+  return <View role="group" accessibilityLabel={props.label} onLayout={props.onLayout} style={[{ minWidth: 0, gap: menuSize("rowGap") }, props.style]}>
     <If when={props.label}>{label => <View style={{ minHeight: menuSize("headingHeight"), justifyContent: "center",
       paddingHorizontal: menuSize("headingPaddingInline"), pointerEvents: "none" }}>
       <TextLabel tone="muted" style={[textRecipe("type.label.xs"), { numberOfLines: 1, textOverflow: "ellipsis" }]}>{label()}</TextLabel>

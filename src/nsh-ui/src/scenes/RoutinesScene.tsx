@@ -40,6 +40,7 @@ import {
   selectedDayOccurrences,
   stepCalendarMonth,
   subscribeRoutinesChanged,
+  sundayCalendarCells,
   toggleRoutineEnabled,
   updateRoutineDraft,
   type CronJobRecord,
@@ -53,6 +54,7 @@ import { activeWorkspaceId, deviceContext, sessions, workspaces } from "../state
 import { isAssistantWorkspace } from "../shared/workspaceUtils";
 import {
   compactLayout,
+  componentAppearance,
   layout,
   palette,
   radii,
@@ -62,6 +64,8 @@ import {
   textStyle,
   touchSlop,
 } from "../theme";
+import { DesignSystemProvider } from "../../../../design-system/packages/nsh-ui/src/appearance";
+import { CalendarCell, CalendarGrid as LibraryCalendarGrid } from "../../../../design-system/packages/nsh-ui/src/calendar";
 import {
   LibraryActionButton,
   LibraryFilterBar,
@@ -84,6 +88,7 @@ import {
   type AccountRoutineElsewhere,
 } from "../accountRecordsStore";
 import { Icon } from "../ui/icons";
+import { CaptionDragStrip } from "../ui/titleBar";
 import { StateMark, stateColor, type MarkState } from "../ui/fleet";
 import { MOTION_DURATION, paintTransition, pressTransition, Spinner, tactileActiveStyle } from "../ui/motion";
 import {
@@ -109,11 +114,12 @@ import {
 } from "../ui/overlays";
 import {
   Button,
+  ConfigSection,
   focusRingStyle,
   IconButton,
   InlineBanner,
   InputBox,
-  SearchInput,
+  SearchField,
   SegmentedTabs,
   ToggleSwitch,
   configRowInset,
@@ -584,6 +590,14 @@ function DueSection() {
   );
 }
 
+function RoutineRows(props: { jobs: readonly CronJobRecord[] }) {
+  return <InsetGroup accessibilityLabel="routines-list">
+    <Each of={props.jobs} key={job => job.id}>
+      {(job, index) => <RoutineRow job={job} first={index() === 0} />}
+    </Each>
+  </InsetGroup>;
+}
+
 function RoutineListSection() {
   const isEmpty = () => routines().length === 0;
   return (
@@ -640,11 +654,7 @@ function RoutineListSection() {
               </If>
             }
           >
-            <InsetGroup accessibilityLabel="routines-list">
-              <Each of={visibleRoutines()} key={job => job.id}>
-                {(job, index) => <RoutineRow job={job} first={index() === 0} />}
-              </Each>
-            </InsetGroup>
+            <RoutineRows jobs={visibleRoutines()} />
           </If>
         </If>
       </StudioSection>
@@ -691,17 +701,20 @@ function RoutinesElsewhereSection() {
   );
 }
 
-function CalendarGrid() {
+function CalendarGrid(props: { taskBoard?: boolean; boardDay?: string | null; onChooseBoardDay?: (day: string) => void } = {}) {
+  const gap = () => props.taskBoard ? space.sm : space.hair;
   return (
+    <DesignSystemProvider appearance={componentAppearance()}>
     <View style={{ gap: space.xs }}>
-      <View style={{ display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))", gap: space.hair }}>
-        <Each of={weekdayShortLabels(true)} key="index">
-          {(day, idx) => (
-            <View style={{ alignItems: "center", paddingVertical: space.xs }}>
+      <LibraryCalendarGrid style={{ gap: gap() }}>
+        <Each of={weekdayShortLabels(!props.taskBoard, props.taskBoard)} key="index">
+          {(day, idx) => {
+            const weekend = () => props.taskBoard ? idx() === 0 || idx() === 6 : idx() >= 5;
+            return <View style={{ alignItems: "center", paddingVertical: space.xs }}>
               <Text
                 style={{
-                  color: idx() >= 5 ? palette().textMuted : palette().textSecondary,
-                  opacity: idx() >= 5 ? 0.75 : 1,
+                  color: weekend() ? palette().textMuted : palette().textSecondary,
+                  opacity: weekend() ? 0.75 : 1,
                   fontSize: textSize(11),
                   fontWeight: "600",
                   lineHeight: textLineHeight(11, 1.3),
@@ -709,17 +722,17 @@ function CalendarGrid() {
               >
                 {day()}
               </Text>
-            </View>
-          )}
+            </View>;
+          }}
         </Each>
-      </View>
-      <View style={{ display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))", rowGap: space.xs, columnGap: space.hair }}>
-        <Each of={calendarCells()} key={cell => cell.dayKey}>
-          {cell => (
-            <View
-              role="button"
-              accessibilityLabel={`routines-day-${cell().dayKey}`}
-              accessibilityState={{ selected: cell().isSelected }}
+      </LibraryCalendarGrid>
+      <LibraryCalendarGrid style={{ rowGap: props.taskBoard ? space.sm : space.xs, columnGap: gap() }}>
+        <Each of={props.taskBoard ? sundayCalendarCells() : calendarCells()} key={cell => cell.dayKey}>
+          {cell => {
+            const selected = () => props.taskBoard ? props.boardDay === cell().dayKey : cell().isSelected;
+            return <CalendarCell
+              label={`routines-day-${cell().dayKey}`}
+              selected={selected()}
               hitSlop={touchSlop(36)}
               tooltip={
                 !compactLayout() && cell().occurrenceCount > 0 ? (
@@ -735,14 +748,21 @@ function CalendarGrid() {
               onPress={() => {
                 dayExpanded.set(false);
                 selectCalendarDay(cell().dayKey);
+                props.onChooseBoardDay?.(cell().dayKey);
               }}
               style={{
                 minWidth: 0,
-                height: compactLayout() ? layout.touchTarget : 42,
+                height: props.taskBoard ? 84 : compactLayout() ? layout.touchTarget : 42,
                 borderRadius: radii.md,
                 borderCurve: "continuous",
-                alignItems: "center",
-                justifyContent: "center",
+                alignItems: props.taskBoard ? "flex-start" : "center",
+                justifyContent: props.taskBoard ? "flex-start" : "center",
+                padding: props.taskBoard ? space.sm : 0,
+                borderWidth: props.taskBoard && (selected() || cell().isToday) ? 1 : 0,
+                borderColor: palette().borderStrong,
+                backgroundColor: props.taskBoard
+                  ? cell().inCurrentMonth ? palette().surfaceSubtle : palette().panelRaised
+                  : undefined,
                 gap: space.xs,
                 cursor: "pointer",
                 userSelect: "none",
@@ -752,7 +772,7 @@ function CalendarGrid() {
                 compactLayout()
                   ? undefined
                   : {
-                      backgroundColor: cell().isSelected ? "transparent" : palette().panelHover,
+                      backgroundColor: selected() ? undefined : palette().panelHover,
                     }
               }
               activeStyle={tactileActiveStyle(0.95)}
@@ -760,12 +780,12 @@ function CalendarGrid() {
             >
               <View
                 style={{
-                  width: 28,
-                  height: 28,
+                  width: props.taskBoard ? undefined : 28,
+                  height: props.taskBoard ? undefined : 28,
                   borderRadius: radii.pill,
-                  borderWidth: cell().isToday && !cell().isSelected ? 1 : 0,
+                  borderWidth: !props.taskBoard && cell().isToday && !cell().isSelected ? 1 : 0,
                   borderColor: cell().isToday && !cell().isSelected ? palette().accentBorder : "transparent",
-                  backgroundColor: cell().isSelected
+                  backgroundColor: props.taskBoard ? "transparent" : cell().isSelected
                     ? palette().actionSolid
                     : cell().isToday
                       ? palette().accentSoft
@@ -776,16 +796,16 @@ function CalendarGrid() {
               >
                 <Text
                   style={{
-                    color: cell().isSelected
+                    color: props.taskBoard ? cell().inCurrentMonth ? palette().text : palette().textMuted : cell().isSelected
                       ? palette().actionSolidFg
                       : cell().isToday
                         ? palette().accent
                         : cell().inCurrentMonth
                           ? palette().text
                           : palette().textMuted,
-                    opacity: cell().inCurrentMonth || cell().isSelected || cell().isToday ? 1 : 0.4,
+                    opacity: cell().inCurrentMonth || selected() || cell().isToday ? 1 : 0.4,
                     fontSize: textSize(12),
-                    fontWeight: cell().isToday || cell().isSelected ? "600" : "500",
+                    fontWeight: cell().isToday || selected() ? "600" : "500",
                     fontVariant: ["tabular-nums"],
                     lineHeight: textLineHeight(12, 1.2),
                   }}
@@ -800,23 +820,24 @@ function CalendarGrid() {
                   borderRadius: radii.pill,
                   backgroundColor:
                     cell().occurrenceCount > 0
-                      ? cell().isSelected || cell().isToday
+                      ? selected() || cell().isToday
                         ? palette().accent
                         : palette().textSecondary
                       : "transparent",
                 }}
               />
-            </View>
-          )}
+            </CalendarCell>;
+          }}
         </Each>
-      </View>
+      </LibraryCalendarGrid>
     </View>
+    </DesignSystemProvider>
   );
 }
 
 /** Unified month calendar + selected day agenda card (split 2-column on wide canvas, stacked when narrow). */
-function CalendarBlock(props: { stacked?: boolean } = {}) {
-  const split = () => !props.stacked && !studioCompact() && !compactLayout();
+function CalendarBlock(props: { stacked?: boolean; agendaOnly?: boolean; onClearDay?: () => void } = {}) {
+  const split = () => !props.agendaOnly && !props.stacked && !studioCompact() && !compactLayout();
   return (
     <View
       accessibilityLabel="routines-calendar-card"
@@ -833,6 +854,7 @@ function CalendarBlock(props: { stacked?: boolean } = {}) {
       }}
     >
       {/* Left pane: compact month header + tactile 7-column calendar grid */}
+      <If when={!props.agendaOnly}>
       <View
         style={{
           flex: split() ? 1.15 : undefined,
@@ -917,6 +939,7 @@ function CalendarBlock(props: { stacked?: boolean } = {}) {
           <CalendarGrid />
         </View>
       </View>
+      </If>
 
       {/* Right pane: selected day's scheduled runs */}
       <View style={{ flex: split() ? 1 : undefined, minWidth: 0, flexDirection: "column" }}>
@@ -961,6 +984,10 @@ function CalendarBlock(props: { stacked?: boolean } = {}) {
             >
               {formatPlural(selectedDayOccurrences().length, "format.occurrenceOne", "format.occurrenceOther")}
             </Text>
+          </If>
+          <If when={props.onClearDay}>
+            <Button label={tr("common.clear")} variant="outline" size="sm" accessibilityLabel="task-board-clear-day"
+              onPress={() => props.onClearDay?.()} />
           </If>
         </View>
         <View style={{ flex: 1, minHeight: split() ? 220 : 84, justifyContent: selectedDayOccurrences().length > 0 ? "flex-start" : "center" }}>
@@ -1443,7 +1470,74 @@ function RoutinesBody(props: { embedded?: boolean }) {
   );
 }
 
-export function RoutinesScene(props: { embedded?: boolean }) {
+function TaskBoardCalendar() {
+  const selectedDay = signal<string | null>(null);
+  const shift = (delta: number) => {
+    selectedDay.set(null);
+    stepCalendarMonth(delta);
+  };
+  return <StudioSection title={tr("routines.polish.calendarSection")} trailing={
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+      <IconButton icon="chevron-left" size="xs" accessibilityLabel="routines-cal-prev"
+        tooltip={tr("routines.prevMonth")} onPress={() => shift(-1)} />
+      <Icon name="calendar" size={14} color={palette().text} />
+      <Text style={textStyle("label", { tabular: true })}>{formatMonthYear(calendarYear(), calendarMonth())}</Text>
+      <IconButton icon="chevron-right" size="xs" accessibilityLabel="routines-cal-next"
+        tooltip={tr("routines.nextMonth")} onPress={() => shift(1)} />
+      <Button label={tr("common.today")} size="sm" variant="outline" accessibilityLabel="routines-cal-today"
+        onPress={() => { selectedDay.set(null); jumpCalendarToday(); }} />
+    </View>
+  }>
+    <CalendarGrid taskBoard boardDay={selectedDay()} onChooseBoardDay={day => selectedDay.set(selectedDay() === day ? null : day)} />
+    <If when={selectedDay()}><CalendarBlock agendaOnly onClearDay={() => selectedDay.set(null)} /></If>
+  </StudioSection>;
+}
+
+function TaskBoardBody() {
+  const count = (number: number) => formatCount(number) || "0";
+  const ready = () => !routinesBusy() && !routinesError();
+  const pending = computed(() => routines().filter(job => job.enabled));
+  const paused = computed(() => routines().filter(job => !job.enabled));
+  const metrics = () => [
+    { label: tr("taskBoard.pending"), value: count(activeRoutineCount()) },
+    { label: tr("taskBoard.due"), value: count(dueNext24Hours().length) },
+  ];
+  const tasksTitle = () => ready() ? tr("taskBoard.taskCount", { count: count(activeRoutineCount()) }) : tr("taskBoard.pending");
+  return <StudioBody style={{ gap: space.x5l }}>
+    <ConfigSection title={tr("taskBoard.plan")} flush extra={<Icon name="calendar" size={14} />}>
+      <View style={{ flexDirection: "row", paddingVertical: space.md, minHeight: 64 }}>
+        <Each of={metrics()} key={metric => metric.label}>{(metric, index) =>
+          <View style={{ flex: 1, minWidth: 0, gap: space.xs, paddingHorizontal: space.lg,
+            borderLeftWidth: index() === 0 ? 0 : 1, borderColor: palette().borderSubtle }}>
+            <Text style={textStyle("body", { tabular: true })}>
+              {ready() ? tr("taskBoard.items", { count: metric().value }) : routinesBusy() ? "…" : "—"}
+            </Text>
+            <Text style={textStyle("caption")}>{metric().label}</Text>
+          </View>
+        }</Each>
+      </View>
+    </ConfigSection>
+    <If when={ready() && pending().length > 0} else={
+      <ConfigSection title={tasksTitle()} flush>
+        <View style={{ minHeight: 96, alignItems: "center", justifyContent: "center", padding: space.lg }}>
+          <If when={routinesBusy()} else={
+            <If when={routinesError()} else={<Text style={textStyle("smallBody")}>{tr("taskBoard.empty")}</Text>}>
+              {message => <FloatingNotice tone="danger" message={localizeHostError(message())} />}
+            </If>
+          }><Spinner size={16} /></If>
+        </View>
+      </ConfigSection>
+    }>
+      <StudioSection title={tasksTitle()}><RoutineRows jobs={pending()} /></StudioSection>
+    </If>
+    <TaskBoardCalendar />
+    <If when={ready() && paused().length > 0}>
+      <StudioSection title={tr("common.paused")}><RoutineRows jobs={paused()} /></StudioSection>
+    </If>
+  </StudioBody>;
+}
+
+export function RoutinesScene(props: { embedded?: boolean; taskBoard?: boolean }) {
   const refreshControls = () => (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
       <If when={routinesBusy()}>
@@ -1457,7 +1551,10 @@ export function RoutinesScene(props: { embedded?: boolean }) {
       />
     </View>
   );
-  const newButton = () => (
+  const newButton = () => props.taskBoard ? (
+    <Button label={tr("taskBoard.create")} size="sm" variant="primary" leadingIcon="plus" accessibilityLabel="routines-new"
+      onPress={() => openCreateRoutineDraft()} />
+  ) : (
     <LibraryActionButton
       label={tr("routines.newRoutine")}
       variant="primary"
@@ -1474,7 +1571,7 @@ export function RoutinesScene(props: { embedded?: boolean }) {
   const showSearch = () => routines().length > 4 || routineQuery().trim().length > 0;
   const searchField = () => (
     <If when={showSearch()}>
-      <SearchInput
+      <SearchField
         size="sm"
         pill={false}
         value={routineQuery()}
@@ -1501,6 +1598,8 @@ export function RoutinesScene(props: { embedded?: boolean }) {
   cleanup(subscribeRoutinesChanged());
 
   return (
+    <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+    <If when={props.taskBoard}><CaptionDragStrip /></If>
     <View
       onLayout={event => {
         trackStudioWidth(event);
@@ -1514,11 +1613,12 @@ export function RoutinesScene(props: { embedded?: boolean }) {
           when={props.embedded}
           else={
             <StudioHeader
-              title={tr("routines.title")}
-              subtitle={tr("routines.subtitle")}
+              title={tr(props.taskBoard ? "nav.taskBoard" : "routines.title")}
+              subtitle={tr(props.taskBoard ? "taskBoard.subtitle" : "routines.subtitle")}
+              style={props.taskBoard && !studioCompact() ? { paddingTop: space.x3l, paddingBottom: space.sm } : undefined}
               actions={
                 <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-                  {refreshControls()}
+                  <If when={!props.taskBoard}>{refreshControls()}</If>
                   {newButton()}
                 </View>
               }
@@ -1544,10 +1644,12 @@ export function RoutinesScene(props: { embedded?: boolean }) {
             </If>
           </>
         </If>
-        <RoutinesBody embedded={props.embedded} />
+        <If when={props.taskBoard} else={<RoutinesBody embedded={props.embedded} />}>
+          <TaskBoardBody />
+        </If>
       </Scroll>
 
-      <If when={sideCalendar(props.embedded)}>
+      <If when={!props.taskBoard && sideCalendar(props.embedded)}>
         <Scroll
           smoothWheel
           accessibilityLabel="routines-calendar-panel"
@@ -1567,6 +1669,7 @@ export function RoutinesScene(props: { embedded?: boolean }) {
       </If>
 
       <RoutineEditorModal />
+    </View>
     </View>
   );
 }

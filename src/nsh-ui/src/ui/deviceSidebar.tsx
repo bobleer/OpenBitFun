@@ -12,6 +12,8 @@
 // same tree is the session list scene, with touch-sized rows.
 
 import { cleanup, effect, platform, signal, Text, untracked, View, type JSX, type Point, type ViewRef } from "nsh";
+import { UiTheme } from "../../../../design-system/packages/nsh-ui/src/appearance";
+import { NavigationHeading, NavigationItem, NavigationLabel } from "../../../../design-system/packages/nsh-ui/src/navigation";
 import { backendConnection, fleetActive } from "../bridge";
 import type { SessionPage } from "../api";
 import { EXTERNAL_SESSION_NAMES, externalSessionPreferencesChanged } from "../externalSessionHistory";
@@ -49,13 +51,13 @@ import {
   type DeviceTreeNode,
 } from "../deviceTree";
 import { deviceCanCreateWorkspace, deviceMenuItems, newWorkspaceOn } from "../deviceActions";
-import { compactLayout, layout, palette, radii, space, textStyle } from "../theme";
+import { compactLayout, componentChromeAppearance, layout, palette, radii, space, textStyle } from "../theme";
 import { formatRelativeTime } from "../format";
 import { StateMark, deviceException, deviceGlyphIcon, stateColor, type MarkState } from "./fleet";
 import { Icon, type IconName } from "./icons";
 import { MOTION_DURATION, SmoothDisclosure, animateLayout, paintTransition, rotatingChevronStyle } from "./motion";
 import { ContextMenuOverlay, DropdownMenu, pushToast, type DropdownMenuItem } from "./overlays";
-import { Badge, Button, IconButton, TooltipBubble, focusRingStyle } from "./primitives";
+import { Badge, Button, IconButton, TooltipBubble } from "./primitives";
 import { externalSessionSourceLabel } from "../externalSession";
 import { sessionMenuItems } from "./sessionActions";
 import { defaultWorkspaceIcon, workspaceGlyphIcon, workspaceMenuItems } from "./workspaceActions";
@@ -164,7 +166,6 @@ function WorkspaceRowIcon(props: { name: IconName; workspaceId: string }) {
 
 // ── Building blocks ──────────────────────────────────────────────────────────
 
-/** A chrome row: 30 high (a touch target on a phone), radius 8, hover and selection tints, keyboard focus ring. */
 function TreeRow(props: {
   indent: number;
   active?: boolean;
@@ -189,61 +190,31 @@ function TreeRow(props: {
     props.onContextMenuOpenChange?.(point !== null);
   };
   return (
-    <View
-      onMouseEnter={() => props.onHover?.(true)}
-      onMouseLeave={() => props.onHover?.(false)}
-      onContextMenu={props.contextMenuItems ? event => setContextAt(event.pagePosition) : undefined}
-      style={{
-        height: compactLayout() ? layout.touchTarget : layout.navItemHeight,
-        paddingLeft: space.sm + props.indent,
-        paddingRight: space.xs,
-        borderRadius: radii.md,
-        borderCurve: "continuous",
-        backgroundColor: props.active ? palette().chromeActive : "transparent",
-        flexDirection: "row",
-        alignItems: "center",
-        gap: space.sm,
-        ...paintTransition(MOTION_DURATION.fast),
-      }}
-      hoverStyle={props.disabledReason ? undefined : { backgroundColor: props.active ? palette().chromeActive : palette().chromeHover }}
-    >
-      <View
-        role="button"
-        disabled={Boolean(props.disabledReason)}
+    <>
+      <NavigationItem
+        label={props.accessibilityLabel}
         testID={props.testID}
-        accessibilityLabel={props.accessibilityLabel}
-        accessibilityHint={props.disabledReason}
-        accessibilityState={props.disabledReason ? { disabled: true } : props.expanded === undefined ? { selected: Boolean(props.active) } : { expanded: props.expanded }}
+        height={compactLayout() ? layout.touchTarget : undefined}
+        indent={props.indent}
+        selected={props.active}
+        expanded={props.expanded}
+        disabledReason={props.disabledReason}
         tooltip={props.disabledReason && !compactLayout() ? <TooltipBubble text={props.disabledReason} /> : undefined}
-        onPress={props.disabledReason ? undefined : props.onPress}
-        focusVisibleStyle={{ ...focusRingStyle("chrome"), outlineOffset: -1 }}
-        style={{
-          flex: 1,
-          minWidth: 0,
-          height: "100%",
-          flexDirection: "row",
-          alignItems: "center",
-          gap: space.sm,
-          borderRadius: radii.sm,
-          cursor: props.disabledReason ? "default" : "pointer",
-          userSelect: "none",
-        }}
+        onPress={props.onPress}
+        onHover={props.onHover}
+        onContextMenu={props.contextMenuItems ? event => setContextAt(event.pagePosition) : undefined}
+        leading={props.leading}
+        actions={props.trailing}
       >
-        <If when={props.leading !== undefined}>
-          <View style={{ width: space.lg, height: space.lg, alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-            {props.leading}
-          </View>
-        </If>
         {props.children}
-      </View>
-      {props.trailing}
+      </NavigationItem>
       <ContextMenuOverlay
         open={Boolean(props.contextMenuItems && contextAt())}
         position={contextAt()}
         items={props.contextMenuItems?.() ?? []}
         onClose={() => setContextAt(null)}
       />
-    </View>
+    </>
   );
 }
 
@@ -295,20 +266,7 @@ function RowMenuButton(props: {
 }
 
 function RowLabel(props: { text: string; weight?: "400" | "500" | "600"; muted?: boolean }) {
-  return (
-    <Text
-      style={{
-        ...textStyle("label", { color: props.muted ? palette().chromeTextMuted : palette().chromeText }),
-        fontWeight: props.weight ?? "500",
-        flex: 1,
-        minWidth: 0,
-        numberOfLines: 1,
-        textOverflow: "ellipsis",
-      }}
-    >
-      {props.text}
-    </Text>
-  );
+  return <NavigationLabel weight={props.weight ?? "500"} muted={props.muted}>{props.text}</NavigationLabel>;
 }
 
 /** A quiet row under a workspace ("Show more", "{n} more", "New session"). */
@@ -368,7 +326,7 @@ function SessionRow(props: { node: DeviceTreeNode; workspaceId: string; row: Tre
       }
     >
       <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.xs }}>
-        <RowLabel text={props.row.title} weight={props.row.mark === "done" ? "600" : "400"} />
+        <NavigationLabel selected={active() || props.row.mark === "done"}>{props.row.title}</NavigationLabel>
         <If when={Boolean(props.row.importedSource || props.row.source)}>
           <Badge
             label={externalSessionSourceLabel(props.row.importedSource || props.row.source || "")}
@@ -1050,37 +1008,16 @@ function SectionHeader(props: {
 }) {
   const contextAt = signal<Point | null>(null);
   return (
-    <View
-      onContextMenu={props.contextMenuItems ? event => contextAt.set(event.pagePosition) : undefined}
-      style={{
-        height: layout.navItemHeight,
-        paddingLeft: space.sm,
-        paddingRight: space.xs,
-        flexDirection: "row",
-        alignItems: "center",
-        gap: space.sm,
-      }}
-    >
-      <Text
-        role="header"
-        style={{
-          ...textStyle("caption", { color: palette().chromeTextMuted }),
-          fontWeight: "500",
-          flex: 1,
-          minWidth: 0,
-          numberOfLines: 1,
-        }}
-      >
-        {props.label}
-      </Text>
-      {props.action}
+    <>
+      <NavigationHeading label={props.label} actions={props.action}
+        onContextMenu={props.contextMenuItems ? event => contextAt.set(event.pagePosition) : undefined} />
       <ContextMenuOverlay
         open={Boolean(props.contextMenuItems && contextAt())}
         position={contextAt()}
         items={props.contextMenuItems?.() ?? []}
         onClose={() => contextAt.set(null)}
       />
-    </View>
+    </>
   );
 }
 
@@ -1091,6 +1028,12 @@ function SectionHeader(props: {
  * the same indent, folds them, and carries its own new-workspace action and ⋯.
  */
 export function DeviceSidebarTree(props: { onNavigate?: () => void }): JSX.Element {
+  return <UiTheme.Provider value={componentChromeAppearance()}>
+    <SidebarTree onNavigate={props.onNavigate} />
+  </UiTheme.Provider>;
+}
+
+function SidebarTree(props: { onNavigate?: () => void }): JSX.Element {
   const nodes = deviceTree;
   const single = () => nodes().length <= 1;
   return (

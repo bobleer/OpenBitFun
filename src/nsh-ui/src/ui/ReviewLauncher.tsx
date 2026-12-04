@@ -2,7 +2,6 @@
 // launched is the host's answer to `launch_review` (see `src/reviewStore.ts`).
 
 import { Scroll, Text, View, signal, type JSX } from "nsh";
-import { Input } from "nsh/base";
 import { formatCount } from "../format";
 import { tr } from "../i18n";
 import {
@@ -30,7 +29,7 @@ import { compactLayout, fontMono, inputFontSans, layout, palette, radii, space, 
 import { ChoiceIndicator } from "./ChoiceIndicator";
 import { MOTION_DURATION, Spinner, paintTransition, pressTransition, tactileActiveStyle } from "./motion";
 import { FloatingNotice, ModalDialog } from "./overlays";
-import { Button, SegmentedTabs, focusRingStyle } from "./primitives";
+import { FieldInput, Button, SegmentedTabs, focusRingStyle } from "./primitives";
 
 const STATUS_MARK: Record<string, string> = {
   added: "A",
@@ -276,7 +275,7 @@ export function ReviewLauncherDialog() {
 
       <View>
         <SectionHeader text={tr("review.focus")} />
-        <Input
+        <FieldInput
           value={reviewFocus()}
           placeholder={tr("review.focusPlaceholder")}
           accessibilityLabel="review-focus"

@@ -1,6 +1,9 @@
 import { ToolPaneHeader } from "../ui/toolPane";
 import { cleanup, computed, effect, fontScale, pixelRatio, Scroll, signal, Text, untracked, View, type Point, type TextStyle, type ViewRef, type ViewStyle } from "nsh";
 import { Terminal, type TerminalRef } from "nsh/base";
+import { UiTheme } from "../../../../design-system/packages/nsh-ui/src/appearance";
+import { OverflowText } from "../../../../design-system/packages/nsh-ui/src/content";
+import { DocumentTabTrigger } from "../../../../design-system/packages/nsh-ui/src/navigation";
 import { fleetDeviceById } from "../fleetStore";
 import { formatCount } from "../format";
 import { localizeHostError, tr } from "../i18n";
@@ -55,6 +58,7 @@ import {
 } from "../terminalProfiles";
 import {
   compactLayout,
+  componentAppearance,
   concentricRadius,
   controlHeight,
   isLightAppearance,
@@ -223,15 +227,14 @@ function TabChip(props: {
       }}
       hoverStyle={compactLayout() ? undefined : { backgroundColor: palette().panelHover }}
     >
-      <View
-        role="tab"
+      <UiTheme.Provider value={componentAppearance()}><DocumentTabTrigger
         tooltip={
           !compactLayout() ? (
             <TooltipBubble text={statusLabel() ? `${displayTitle()} · ${statusLabel()}` : displayTitle()} />
           ) : undefined
         }
-        accessibilityState={{ selected: props.active }}
-        accessibilityLabel={`terminal-tab-${displayTitle()}`}
+        selected={props.active}
+        label={`terminal-tab-${displayTitle()}`}
         onLongPress={event => menuPosition.set(event.pagePosition)}
         onPress={event => {
           if (event?.clickCount === 2) {
@@ -261,21 +264,17 @@ function TabChip(props: {
         <If
           when={renamingTerminal() === props.tabId}
           else={
-            <Text
-              style={{
+            <OverflowText behavior="fade" overflowStyle="ellipsis-middle" title=""
+              style={{ maxWidth: props.compact ? 112 : 168 }}
+              textStyle={{
                 color: props.active ? palette().text : palette().textSecondary,
                 fontSize: textSize(12),
                 lineHeight: textLineHeight(12, 16 / 12),
                 fontWeight: props.active ? "600" : "500",
-                maxWidth: props.compact ? 112 : 168,
-                minWidth: 0,
-                flexShrink: 1,
-                numberOfLines: 1,
-                textOverflow: "ellipsis-middle",
               }}
             >
               {displayTitle()}
-            </Text>
+            </OverflowText>
           }
         >
           <View style={{ width: props.compact ? 112 : 150, minWidth: 0, flexShrink: 1 }}>
@@ -322,7 +321,7 @@ function TabChip(props: {
             {statusLabel()}
           </Text>
         </If>
-      </View>
+      </DocumentTabTrigger></UiTheme.Provider>
       <IconButton
         icon="close"
         size="xs"

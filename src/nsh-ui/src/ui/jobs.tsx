@@ -9,7 +9,7 @@
 // beyond folding a long stack behind "+{n} more jobs".
 
 import { Scroll, Text, View, cleanup, safeArea, signal, type JSX, type ViewRef, type ViewStyle } from "nsh";
-import { Dialog, Input } from "nsh/base";
+import { Dialog } from "nsh/base";
 import { fleetDeviceById, fleetPromptList, fleetSessionRow, refreshFleetNavigator } from "../fleetStore";
 import { tr, type MessageKey } from "../i18n";
 import { activeScene, navigateScene, showDevice, selectSession } from "../state";
@@ -56,7 +56,7 @@ import { OpenBitFunLogoMark } from "./studio";
 import { Icon } from "./icons";
 import { MOTION_DURATION, MOTION_EASE_STANDARD, drawerEnterMotion, enterMotion, paintTransition, pressTransition, tactileActiveStyle } from "./motion";
 import { FloatingNotice, DropdownMenu, ModalDialog, pushToast, ToastHost, registerEscapeDismiss } from "./overlays";
-import { resolveTooltip, Button, IconButton, TextField, focusRingStyle } from "./primitives";
+import { FieldInput, resolveTooltip, Button, IconButton, TextField, focusRingStyle } from "./primitives";
 
 /** How long a cited card keeps its `accentSoft` highlight while it fades out. */
 export const CITATION_FADE_MS = 600;
@@ -1086,7 +1086,7 @@ export function SuperComposer(props: SuperComposerProps) {
         )}
       </If>
       <View style={{ paddingTop: space.lg, paddingHorizontal: space.lg, paddingBottom: space.sm, minHeight: space.x5l + space.sm }}>
-        <Input
+        <FieldInput
           value={props.value}
           placeholder={props.placeholder}
           accessibilityLabel="super-composer-field"

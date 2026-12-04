@@ -1,5 +1,7 @@
 import { Text, View, type JSX } from "nsh";
-import { layout, space, textStyle } from "../../theme";
+import { UiTheme } from "../../../../../design-system/packages/nsh-ui/src/appearance";
+import { MobilePageHeader } from "../../../../../design-system/packages/nsh-ui/src/mobile";
+import { componentAppearance, layout, space, textStyle } from "../../theme";
 import { PhoneMaterial } from "./PhoneMaterial";
 import { nativeIOSPhone } from "./phoneTokens";
 
@@ -17,7 +19,11 @@ export function PhoneNavigationBar(props: PhoneNavigationBarProps): JSX.Element 
   const nativePhone = nativeIOSPhone();
   const stacked = () => large() && !nativePhone;
   const inlineLarge = () => large() && nativePhone;
-  return (
+  const compactBar = <UiTheme.Provider value={componentAppearance()}>
+    <MobilePageHeader layout="bar" label={props.accessibilityLabel} title={props.title}
+      height={layout.phoneTopBarHeight} leading={props.leading} actions={props.trailing} />
+  </UiTheme.Provider>;
+  return <If when={!nativePhone && !large()} else={
     <PhoneMaterial
       tone="canvas"
       accessibilityLabel={props.accessibilityLabel}
@@ -87,5 +93,5 @@ export function PhoneNavigationBar(props: PhoneNavigationBarProps): JSX.Element 
         </Text>
       </If>
     </PhoneMaterial>
-  );
+  }>{compactBar}</If>;
 }

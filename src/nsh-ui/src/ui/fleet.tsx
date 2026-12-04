@@ -7,9 +7,12 @@
 import { Canvas, Text, View, type StyleProp, type ViewStyle } from "nsh";
 import { Haptics, TabBar as SystemTabBar } from "nsh/mobile";
 import { nativeIOSPhone } from "./phone/phoneTokens";
+import { UiTheme } from "../../../../design-system/packages/nsh-ui/src/appearance";
+import { MobileTabBar } from "../../../../design-system/packages/nsh-ui/src/mobile";
 import { tr } from "../i18n";
 import {
   SurfaceContext,
+  componentChromeAppearance,
   isSplitChromePalette,
   layout,
   palette,
@@ -425,50 +428,6 @@ export function rollupMarkState(rollup: string | null | undefined): MarkState | 
   }
 }
 
-/**
- * Count pill badge for phone tabs.
- * On split dark-chrome appearances (Monochrome), grounds the soft tint over
- * `canvas` so `warning` ink clears WCAG AA >= 4.5:1.
- */
-function TabCountPill(props: { count: number; testID?: string }) {
-  const needsCanvasUnderlay = () =>
-    SurfaceContext() === "chrome" && isSplitChromePalette();
-  return (
-    <If when={props.count > 0}>
-      <View
-        testID={props.testID}
-        accessibilityLabel={`tab-count-${props.count}`}
-        style={{
-          height: 18,
-          minWidth: 18,
-          borderRadius: radii.pill,
-          backgroundColor: needsCanvasUnderlay() ? palette().canvas : "transparent",
-          alignItems: "center",
-          justifyContent: "center",
-          flexShrink: 0,
-          pointerEvents: "none",
-        }}
-      >
-        <View
-          style={{
-            height: 18,
-            minWidth: 18,
-            paddingHorizontal: space.chip,
-            borderRadius: radii.pill,
-            backgroundColor: palette().warningSoft,
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <Text style={{ ...textStyle("micro", { color: palette().warning }), numberOfLines: 1 }}>
-            {props.count > 99 ? "99+" : String(props.count)}
-          </Text>
-        </View>
-      </View>
-    </If>
-  );
-}
-
 export interface PhoneTab {
   id: string;
   label: string;
@@ -547,77 +506,19 @@ export function PhoneTabBar(props: { tabs: PhoneTab[]; bottomInset?: number }) {
       </View>
     );
   }
-  return (
-    <SurfaceContext.Provider value="chrome">
-      <View
-        accessibilityLabel="phone-tab-bar"
-        role="tablist"
-        style={{
-          flexShrink: 0,
-          flexDirection: "row",
-          height: layout.phoneTabBarHeight + (props.bottomInset ?? 0),
-          paddingBottom: props.bottomInset ?? 0,
-          borderTopWidth: 1,
-          borderColor: palette().chromeBorder,
-          backgroundColor: palette().chromeBg,
-        }}
-      >
-        <Each of={props.tabs} key={tab => tab.id}>
-          {tab => {
-            const color = () =>
-              tab().active ? palette().chromeAccent : palette().chromeTextMuted;
-            return (
-              <View
-                role="tab"
-                accessibilityLabel={`phone-tab-${tab().id}`}
-                accessibilityState={{ selected: tab().active }}
-                onPress={() => tab().onPress()}
-                activeStyle={tactileActiveStyle(0.96)}
-                focusVisibleStyle={focusRingStyle("chrome")}
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  paddingHorizontal: space.xs,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: space.hair,
-                  cursor: "pointer",
-                  userSelect: "none",
-                  ...pressTransition(MOTION_DURATION.fast),
-                }}
-              >
-                <View style={{ width: 20, height: 20, alignItems: "center", justifyContent: "center" }}>
-                  <If
-                    when={tab().icon === "matrix"}
-                    else={<Icon name={tab().icon as never} size={20} color={color()} />}
-                  >
-                    <OpenBitFunLogoMark size={19} color={color()} />
-                  </If>
-                  <If when={(tab().badge ?? 0) > 0}>
-                    <View style={{ position: "absolute", left: space.md, top: -space.xs }}>
-                      <TabCountPill count={tab().badge ?? 0} />
-                    </View>
-                  </If>
-                </View>
-                <Text
-                  style={{
-                    ...textStyle("micro", { color: color() }),
-                    fontWeight: "500",
-                    fontVariant: undefined,
-                    maxWidth: "100%",
-                    numberOfLines: 1,
-                    textOverflow: "ellipsis",
-                  }}
-                >
-                  {tab().label}
-                </Text>
-              </View>
-            );
-          }}
-        </Each>
-      </View>
-    </SurfaceContext.Provider>
-  );
+  return <SurfaceContext.Provider value="chrome">
+    <UiTheme.Provider value={componentChromeAppearance()}>
+      <MobileTabBar label="phone-tab-bar" itemLabel={id => "phone-tab-" + id} height={layout.phoneTabBarHeight}
+        safeAreaBottom={props.bottomInset} badgeUnderlay={isSplitChromePalette() ? palette().canvas : undefined}
+        style={{ backgroundColor: palette().chromeBg, borderColor: palette().chromeBorder }}
+        tabs={props.tabs.map(tab => ({
+          id: tab.id, label: tab.label, selected: tab.active, badge: tab.badge, onPress: tab.onPress,
+          renderIcon: color => tab.icon === "matrix"
+            ? <OpenBitFunLogoMark size={19} color={color} />
+            : <Icon name={tab.icon as never} size={20} color={color} />,
+        }))} />
+    </UiTheme.Provider>
+  </SurfaceContext.Provider>;
 }
 
 /** The static Bit Matrix (the OpenBitFun mark): a 3×3 grid, center cell full ink. */

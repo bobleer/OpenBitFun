@@ -1,3 +1,5 @@
+import { DesignSystemProvider } from "../../../../design-system/packages/nsh-ui/src/appearance";
+import { DataGrid } from "../../../../design-system/packages/nsh-ui/src/dataTable";
 import { PopupOverlay, PopupPresence } from "../ui/popupPresence";
 import { FileMediaPlayer } from "../ui/FileMediaPlayer";
 import { FileBreadcrumbs } from "../ui/FileBreadcrumbs";
@@ -23,7 +25,6 @@ import {
   type ViewRef,
 } from "nsh";
 import {
-  DataTable,
   DiffView,
   Editor,
   Tree,
@@ -161,6 +162,7 @@ import { openTerminal } from "../terminalStore";
 import type { MarkdownImageWorkspace } from "../ui/markdownDocumentImage";
 import {
   compactLayout,
+  componentAppearance,
   elevationShadow,
   fontMono,
   layout,
@@ -224,6 +226,7 @@ import {
   splitDragging,
   TooltipBubble,
 } from "../ui/primitives";
+import { ProgressBar } from "../ui/ProgressBar";
 import { RemoteWorkspaceStatusBanner } from "../ui/RemoteWorkspaceStatusBanner";
 import {
   createSceneWidth,
@@ -2059,16 +2062,7 @@ function FileTransfersStrip() {
                   </Text>
                 </View>
                 <If when={item().total > 0}>
-                  <View
-                    role="progressbar"
-                    accessibilityLabel={item().name}
-                    accessibilityValue={{ min: 0, max: 100, now: percent(), text: detail() }}
-                    style={{ height: 3, borderRadius: radii.pill, backgroundColor: palette().surfaceTertiary, overflow: "hidden" }}
-                  >
-                    <View style={{
-                      width: `${percent()}%`, height: "100%", borderRadius: radii.pill, backgroundColor: palette().accent,
-                    }} />
-                  </View>
+                  <ProgressBar size="sm" value={percent()} accessibilityLabel={item().name} accessibilityValueText={detail()} />
                 </If>
               </View>
               <If when={item().cancellable}>
@@ -3613,11 +3607,13 @@ function SavedTablePreview(props: { file: OpenFile }) {
         <If when={result().columnCount > 0} else={
           <Text>{tr(result().truncated ? "files.tableRowTooLarge" : "files.documentPreviewEmpty")}</Text>
         }>
-          <DataTable accessibilityLabel="file-table-grid" style={{ flex: 1, minHeight: 0 }}
+          <DesignSystemProvider appearance={componentAppearance()}>
+          <DataGrid accessibilityLabel="file-table-grid" style={{ flex: 1, minHeight: 0 }}
             columns={Array.from({ length: result().columnCount }, (_, index) => ({
               key: String(index), title: formatCount(index + 1), resizable: true,
             }))}
             data={result().rows} cellSelectable cellRangeSelectable />
+          </DesignSystemProvider>
         </If>
       </>}
     </If>

@@ -14,6 +14,17 @@ test("search shortcuts navigate from the focused input without opening the first
   await app.waitFor("global-search-dialog", { state: "gone" });
 });
 
+test("the search overview uses shared compact action cards in the wide grid", async () => {
+  const app = await open("./fixtures/searchApp.tsx", { platform: "windows", width: 1080, height: 760 });
+  await app.press("Open content search");
+  await app.waitFor("id:global-search-item-command:files");
+  const create = app.layout("id:global-search-item-command:new-session")!;
+  const files = app.layout("id:global-search-item-command:files")!;
+  expect(create.height).toBe(54);
+  expect(files.y).toBe(create.y);
+  expect(files.x).toBeGreaterThan(create.x);
+});
+
 test("the query can be cleared while a previous content search is still outstanding", async () => {
   const app = await open("./fixtures/searchApp.tsx", { width: 900, height: 580 });
   await app.press("Open content search");
@@ -41,7 +52,7 @@ test("documented capabilities reveal destinations in the global search Actions s
   await app.waitFor("text:Run native agent hooks");
   await app.waitFor("global-search-dialog", { state: "gone" });
 
-  await app.press("global-search-trigger");
+  await app.keyboard.press("mod+k");
   await app.type("global-search-input", "Pages Publishing");
   expect(app.shows("id:global-search-item-capability:feature.pages")).toBe(false);
   await app.clear("global-search-input");

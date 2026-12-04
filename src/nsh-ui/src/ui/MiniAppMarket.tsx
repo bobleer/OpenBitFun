@@ -2,7 +2,8 @@
 // language. Display only — every number, permission and decision is the host's
 // (`src/miniAppMarketStore.ts`); this file draws it.
 
-import { Canvas, openUrl, Path2D, Scroll, Text, View, type ViewRef } from "nsh";
+import { openUrl, Scroll, Text, View, type ViewRef } from "nsh";
+import { Icon as LibraryIcon } from "../../../../design-system/packages/nsh-ui/src/icon";
 import { formatCount, formatDate } from "../format";
 import { localizeHostError, tr } from "../i18n";
 import {
@@ -101,7 +102,7 @@ import { Icon } from "./icons";
 import { SpaceIcon } from "./SpaceIcon";
 import { pressTransition, Spinner, tactileActiveStyle } from "./motion";
 import { FloatingNotice, ModalDialog, pushToast, SelectDropdown, type SelectDropdownOption } from "./overlays";
-import { resolveTooltip, Badge, Button, focusRingStyle, InlineBanner, InlineConfirmBar, InlineDeleteConfirm, InputBox, SearchInput } from "./primitives";
+import { resolveTooltip, Badge, Button, focusRingStyle, InlineBanner, InlineConfirmBar, InlineDeleteConfirm, InputBox, SearchField } from "./primitives";
 import {
   GalleryGrid,
   GallerySkeleton,
@@ -112,43 +113,8 @@ import {
   StudioSection,
 } from "./studio";
 
-const HEART_PATH =
-  "M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z";
-const STAR_PATH =
-  "M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z";
-
-const glyphPaths = new Map<string, Path2D>();
-function glyphPath(d: string): Path2D {
-  let path = glyphPaths.get(d);
-  if (!path) {
-    path = new Path2D(d);
-    glyphPaths.set(d, path);
-  }
-  return path;
-}
-
-/** A heart or star that can be drawn filled (favourited / rated) or outlined. */
 function MarketGlyph(props: { shape: "heart" | "star"; filled: () => boolean; color: () => string; size?: number }) {
-  return (
-    <Canvas
-      style={{ width: props.size ?? 14, height: props.size ?? 14, flexShrink: 0, pointerEvents: "none" }}
-      draw={(cx, size) => {
-        if (size.width <= 0 || size.height <= 0) return;
-        const color = props.color();
-        cx.save();
-        cx.scale(size.width / 24, size.height / 24);
-        cx.strokeStyle = color;
-        cx.fillStyle = color;
-        cx.lineWidth = 1.8;
-        cx.lineCap = "round";
-        cx.lineJoin = "round";
-        const path = glyphPath(props.shape === "heart" ? HEART_PATH : STAR_PATH);
-        if (props.filled()) cx.fill(path);
-        cx.stroke(path);
-        cx.restore();
-      }}
-    />
-  );
+  return <LibraryIcon name={props.shape} size={props.size ?? 14} filled={props.filled()} tint={props.color()} />;
 }
 
 // ── Shared bits ───────────────────────────────────────────────────────────────
@@ -314,7 +280,7 @@ export function SpaceCatalogToolbar(props: {
     }));
   return (
     <LibraryFilterBar inset>
-      <SearchInput
+      <SearchField
         size="sm"
         pill={false}
         value={props.query}

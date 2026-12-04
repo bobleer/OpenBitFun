@@ -666,9 +666,19 @@ export function formatMonthYear(year: number, monthIndex0: number): string {
 }
 
 /** Short weekday column labels in the active locale. */
-export function weekdayShortLabels(mondayFirst = true): ReadonlyArray<string> {
+export function weekdayShortLabels(mondayFirst = true, includeWeekPrefix = false): ReadonlyArray<string> {
   const locale = currentLocale();
-  return mondayFirst ? WEEKDAYS_MON_FIRST[locale] : WEEKDAYS_SUN_FIRST[locale];
+  const labels = mondayFirst ? WEEKDAYS_MON_FIRST[locale] : WEEKDAYS_SUN_FIRST[locale];
+  if (!includeWeekPrefix || !isCjkLocale(locale)) return labels;
+  const prefix = locale === "zh-TW" ? "週" : "周";
+  return labels.map(label => prefix + label);
+}
+
+/** Abbreviated month names for calendar axes. */
+export function monthShortLabel(monthIndex: number): string {
+  const abbreviated = EN_MONTHS_SHORT[monthIndex];
+  if (!abbreviated) return "";
+  return isCjkLocale(currentLocale()) ? `${monthIndex + 1}月` : abbreviated;
 }
 
 /**
