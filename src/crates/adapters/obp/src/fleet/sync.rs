@@ -61,6 +61,8 @@ pub struct FleetPeerLinkInfo {
     /// The registry's peer-host capabilities of that host.
     pub host_capabilities: Vec<String>,
     pub version: Option<String>,
+    /// Operating system platform from `hello.backend.platform` (`"macos"`, `"windows"`, `"linux"`).
+    pub platform: Option<String>,
 }
 
 impl FleetPeerLinkInfo {
