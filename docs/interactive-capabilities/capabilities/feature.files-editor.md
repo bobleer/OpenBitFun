@@ -62,10 +62,10 @@ Browse and edit code right beside your chat, review or roll back AI changes by f
   - Paste clipboard images or drag local files and folders straight into Desktop sessions
   - 说明：拖入文件时会显示直观的类型预览卡片，方便你在提问前核对挂载了哪些材料。
   - Why & how: Drag files, folders, or screenshots onto the session view with live drop-preview cards before sending your prompt.
-- **由专用智能体工具控制 / Delegated Agent tool** · `view_image` / `analyze_image` · 让智能体直接查看并深度分析工作区配图、UI 截图、报错图或架构草图
+- **由专用智能体工具控制 / Delegated Agent tool** · `view_image` · 让智能体直接查看并深度分析工作区配图、UI 截图、报错图或架构草图
   - Let the agent inspect and analyze UI screenshots, error captures, diagrams, and workspace images
-  - 说明：即使当前选用的主对话模型是纯文本模型，只要在模型设置中配好了图像理解服务，智能体也能调用视觉分析工具读懂画面细节。
-  - Why & how: Works seamlessly with vision-capable primary models or falls back to your configured image-understanding model when using a text-only chat model.
+  - 说明：主对话模型支持视觉时直接读取图片像素（包括跨设备 Fleet 模型）；使用纯文本模型时自动回退到已配置的识图模型或本机多模态主力/快速模型完成视觉分析。
+  - Why & how: Inspects image pixels directly with vision-capable models (including cross-device Fleet models), or automatically delegates to your image-understanding model (or multimodal primary/fast default) when using a text-only chat model.
 - **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 在 Finder 或系统资源管理器中一键定位当前本机文件或文件夹
   - Reveal any local file or folder directly in Finder or your OS file manager
   - 说明：仅对本机桌面项目启用；当浏览远程服务器或对端设备项目时，按钮会明确置灰说明原因，绝不会误打开本机同名路径。

@@ -138,7 +138,7 @@ pub fn tool_feature_group(tool_name: &str) -> Option<ToolPackFeatureGroup> {
         }
         "WebSearch" | "WebFetch" | "ControlHub" => Some(ToolPackFeatureGroup::BrowserWeb),
         "ComputerUse" => Some(ToolPackFeatureGroup::ComputerUse),
-        "view_image" | "analyze_image" => Some(ToolPackFeatureGroup::ImageAnalysis),
+        "view_image" => Some(ToolPackFeatureGroup::ImageAnalysis),
         "generate_image" => Some(ToolPackFeatureGroup::ImageGeneration),
         "GenOfficeFile" => Some(ToolPackFeatureGroup::OfficeDocuments),
         "InitMiniApp" | "FinalizeMiniApp" | "PublishMiniApp" | "MiniAppBrowser" => {
@@ -234,7 +234,6 @@ const PRODUCT_TOOL_PROVIDER_GROUP_PLAN: &[ToolProviderGroupPlan] = &[
             "LS",
             "Read",
             "view_image",
-            "analyze_image",
             "generate_image",
             "Glob",
             "Grep",
@@ -526,12 +525,10 @@ mod tests {
             tool_feature_group("generate_image"),
             Some(ToolPackFeatureGroup::ImageGeneration)
         );
-        for tool_name in ["view_image", "analyze_image"] {
-            assert_eq!(
-                tool_feature_group(tool_name),
-                Some(ToolPackFeatureGroup::ImageAnalysis)
-            );
-        }
+        assert_eq!(
+            tool_feature_group("view_image"),
+            Some(ToolPackFeatureGroup::ImageAnalysis)
+        );
     }
 
     #[test]
@@ -626,7 +623,6 @@ mod tests {
                 "LS",
                 "Read",
                 "view_image",
-                "analyze_image",
                 "generate_image",
                 "Glob",
                 "Grep",
@@ -785,5 +781,10 @@ mod retired_tools {
     #[test]
     fn generative_ui_has_no_generation_provider() {
         assert!(super::tool_feature_group("GenerativeUI").is_none());
+    }
+
+    #[test]
+    fn analyze_image_is_retired_into_view_image() {
+        assert!(super::tool_feature_group("analyze_image").is_none());
     }
 }

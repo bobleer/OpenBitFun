@@ -1945,7 +1945,7 @@ impl ExecutionEngine {
             .direct_tools
             .iter()
             .chain(&visible.deferred_tools)
-            .any(|tool| tool.name() == "analyze_image");
+            .any(|tool| tool.name() == "view_image");
         Self::image_input_requirement(messages, current_turn_start, analysis_available)
     }
 
@@ -2403,7 +2403,6 @@ impl ExecutionEngine {
                             .collect();
                         let note = Self::historical_image_note(
                             &paths,
-                            attach_images,
                             retain_latest_user_image,
                             &image_context,
                         );
@@ -2476,7 +2475,11 @@ impl ExecutionEngine {
                     image_attachments,
                 } => {
                     let name = effective_tool_name.as_deref().unwrap_or(tool_name);
-                    let view_data = (name == "view_image" && !is_error).then_some(tool_data);
+                    let is_delegated_text_analysis =
+                        tool_data.get("analysis").and_then(|v| v.as_str()).is_some();
+                    let view_data =
+                        (name == "view_image" && !is_error && !is_delegated_text_analysis)
+                            .then_some(tool_data);
                     let view_source = view_data
                         .and_then(|data| data.get("source_image_reference"))
                         .and_then(|v| v.as_str());
@@ -2524,7 +2527,6 @@ impl ExecutionEngine {
                         };
                         let note = Self::historical_image_note(
                             &paths,
-                            attach_images,
                             retain_latest_user_image,
                             &image_context,
                         );
@@ -2572,7 +2574,6 @@ impl ExecutionEngine {
 
     fn historical_image_note(
         paths: &[&str],
-        native_vision: bool,
         view_image_unavailable: bool,
         context: &ToolUseContext,
     ) -> String {
@@ -2601,14 +2602,7 @@ impl ExecutionEngine {
                 " This record has no saved image path. Ask for the image again if needed.",
             );
         } else {
-            let tool = if native_vision {
-                "view_image"
-            } else {
-                "analyze_image"
-            };
-            note.push_str(&format!(
-                " To inspect again, call {tool} with the exact path:"
-            ));
+            note.push_str(" To inspect again, call view_image with the exact path:");
             for path in paths {
                 if crate::agentic::image_analysis::attachments::is_saved_image(path, context) {
                     note.push_str(&format!("\n{path}"));
@@ -2658,7 +2652,7 @@ impl ExecutionEngine {
         content.push_str("]\n");
 
         if images.iter().any(|image| image.image_path.is_some()) {
-            content.push_str("The primary model cannot inspect image pixels directly. Use analyze_image with the exact attached path and the user's question before answering about image content. The configured image understanding model reads the pixels; do not ask the user to describe an attached image instead.\n");
+            content.push_str("The primary model cannot inspect image pixels directly. Use view_image with the exact attached path and a prompt describing the user's question before answering about image content. The image understanding model reads the pixels; do not ask the user to describe an attached image instead.\n");
         } else {
             content.push_str("Image pixels from this older message are unavailable. If the task requires them, ask the user to attach the image again.\n");
         }
@@ -4325,7 +4319,7 @@ impl ExecutionEngine {
                     let image_requirement = Self::image_input_requirement(
                         &messages,
                         Self::image_turn_start(&messages, &context.dialog_turn_id),
-                        enable_tools && available_tools.iter().any(|name| name == "analyze_image"),
+                        enable_tools && available_tools.iter().any(|name| name == "view_image"),
                     );
                     let (attempt, _next_client) =
                         if let Some(prepared) = initial_pool_attempt.take() {
@@ -4849,7 +4843,7 @@ impl ExecutionEngine {
                 );
 
                 let analysis_available =
-                    enable_tools && available_tools.iter().any(|name| name == "analyze_image");
+                    enable_tools && available_tools.iter().any(|name| name == "view_image");
                 let send_image_requirement =
                     if selected_pool.is_some() || !primary_supports_image_understanding {
                         Self::image_input_requirement(
@@ -6433,7 +6427,7 @@ mod tests {
         context
             .runtime_tool_restrictions
             .denied_tool_names
-            .insert("analyze_image".into());
+            .insert("view_image".into());
         assert_eq!(
             ExecutionEngine::resolve_image_input_requirement(&messages, 0, true, &context).await,
             Requirement::Native
@@ -6454,7 +6448,7 @@ mod tests {
     #[tokio::test]
     async fn builtin_miniapp_image_input_keeps_the_normal_analysis_tool_path() {
         use crate::agentic::agents::{Agent, StandardHarness};
-        use crate::agentic::tools::{implementations::AnalyzeImageTool, Tool};
+        use crate::agentic::tools::{implementations::ViewImageTool, Tool};
 
         let messages = vec![Message::user_multimodal(
             "Compare these references".into(),
@@ -6463,7 +6457,7 @@ mod tests {
         let agent = StandardHarness::new();
         // Select the real image tool explicitly: the minimal runtime test
         // registry deliberately excludes optional product tool groups.
-        let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(AnalyzeImageTool::new())];
+        let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(ViewImageTool::new())];
         let mut context = crate::agentic::tools::ToolUseContext::for_tool_listing(None, None);
         context.agent_type = Some("Standard".into());
         let miniapp_restrictions = crate::agentic::tools::miniapp_agent_run_tool_restrictions(
@@ -6484,12 +6478,75 @@ mod tests {
                 .direct_tools
                 .iter()
                 .chain(&visible.deferred_tools)
-                .any(|tool| tool.name() == "analyze_image");
+                .any(|tool| tool.name() == "view_image");
             assert_eq!(
                 ExecutionEngine::image_input_requirement(&messages, 0, analysis_available),
                 super::ImageInputRequirement::NativeOrAnalysisTool,
             );
         }
+    }
+
+    #[tokio::test]
+    async fn delegated_view_image_text_analysis_is_preserved_across_later_turns() {
+        let messages = vec![
+            Message::user("Read screenshot.png".into()).with_turn_id("turn-1".into()),
+            Message::assistant_with_tools(
+                String::new(),
+                vec![ToolCall {
+                    tool_id: "view-1".into(),
+                    tool_name: "view_image".into(),
+                    arguments: json!({"path": "screenshot.png", "prompt": "Read memory usage"}),
+                    raw_arguments: None,
+                    is_error: false,
+                    parse_error: None,
+                    recovered_from_truncation: false,
+                    repair_kind: Default::default(),
+                }],
+            )
+            .with_turn_id("turn-1".into()),
+            Message::tool_result(ToolResult {
+                tool_id: "view-1".into(),
+                tool_name: "view_image".into(),
+                effective_tool_name: None,
+                result: json!({
+                    "path": "screenshot.png",
+                    "summary": "openbitfun-nsh uses 621 MB",
+                    "analysis": "openbitfun-nsh uses 621 MB of working set memory.",
+                }),
+                result_for_assistant: Some(
+                    "Image analysis for screenshot.png:\nopenbitfun-nsh uses 621 MB of working set memory."
+                        .into(),
+                ),
+                is_error: false,
+                duration_ms: None,
+                image_attachments: None,
+            })
+            .with_turn_id("turn-1".into()),
+            Message::assistant("It uses 621 MB.".into()).with_turn_id("turn-1".into()),
+            Message::user("Follow up".into()).with_turn_id("turn-2".into()),
+        ];
+
+        let (outgoing, _) = ExecutionEngine::build_ai_messages_for_send(
+            &messages,
+            "openai",
+            None,
+            None,
+            "turn-2",
+            false,
+            &[],
+        )
+        .await
+        .unwrap();
+        let tool_reply = outgoing
+            .iter()
+            .find(|msg| msg.role == "tool")
+            .expect("delegated view_image tool result");
+        let content = tool_reply.content.as_deref().unwrap_or_default();
+        assert!(
+            content.contains("621 MB"),
+            "delegated text analysis must not be overwritten with an omitted-pixels note: {content}"
+        );
+        assert!(!content.contains("Earlier image pixels omitted"));
     }
 
     #[tokio::test]
@@ -6562,7 +6619,7 @@ mod tests {
             .zip([images.as_slice(), &images[1..2]])
         {
             let text = message.content.unwrap();
-            assert!(text.contains("analyze_image"));
+            assert!(text.contains("view_image"));
             for image in expected_images {
                 assert!(text.contains(image.image_path.as_deref().unwrap()));
                 assert!(text.contains(&format!("image_id={}", image.id)));

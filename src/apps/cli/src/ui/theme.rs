@@ -684,15 +684,15 @@ pub(super) fn tool_icon(tool_name: &str) -> &'static str {
         "Skill" => "\u{2192}",     // →
         "Git" => "\u{2387}",       // ⎇
         "AskUserQuestion" => "?",
-        "CreatePlan" => "\u{25b6}",                       // ▶
-        "ReadLints" => "\u{25b3}",                        // △
-        "GetFileDiff" => "\u{00b1}",                      // ±
-        "IdeControl" => "\u{2318}",                       // ⌘
-        "MermaidInteractive" => "\u{25c7}",               // ◇
-        "ContextCompression" => "\u{21af}",               // ↯
-        "AnalyzeImage" => "\u{25a3}",                     // ▣
+        "CreatePlan" => "\u{25b6}",         // ▶
+        "ReadLints" => "\u{25b3}",          // △
+        "GetFileDiff" => "\u{00b1}",        // ±
+        "IdeControl" => "\u{2318}",         // ⌘
+        "MermaidInteractive" => "\u{25c7}", // ◇
+        "ContextCompression" => "\u{21af}", // ↯
+        "view_image" | "analyze_image" | "AnalyzeImage" => "\u{25a3}", // ▣
         _ if tool_name.starts_with("mcp_") => "\u{2261}", // ≡
-        _ => "\u{00b7}",                                  // ·
+        _ => "\u{00b7}",                    // ·
     }
 }
 

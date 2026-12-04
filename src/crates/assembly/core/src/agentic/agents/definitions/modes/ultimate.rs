@@ -30,7 +30,6 @@ impl UltimateHarness {
                 "AgentWait",
                 "Read",
                 "view_image",
-                "analyze_image",
                 "Edit",
                 "Write",
                 "Delete",

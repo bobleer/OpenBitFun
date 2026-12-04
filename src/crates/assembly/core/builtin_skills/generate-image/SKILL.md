@@ -31,7 +31,7 @@ Constraints: required invariants and important exclusions
 | Posters and infographics | Supply exact copy, verified data, relationships, hierarchy, and reading order. Do not let the model invent facts. |
 | Illustrations and sets | Repeat concrete medium, palette, lighting, and subject descriptions. Give each image one clear purpose. |
 
-Use `view_image` or `analyze_image` to describe visual references when available. The generation tool accepts no reference images, masks, or editing inputs; do not promise preserved identity, exact product details, or unchanged pixels.
+Use `view_image` to inspect visual references when available. The generation tool accepts no reference images, masks, or editing inputs; do not promise preserved identity, exact product details, or unchanged pixels.
 
 ## Generate and inspect
 

@@ -17,7 +17,7 @@ Notes:
   inherit each tool's default behavior.
 - Dynamically registered MCP tools default to `Deferred`; they are discovered
   at runtime and are not enumerated in the built-in table below.
-- Pages defaults expose `PageManage`. Legacy `PagePublish`, `PageDeploy`, `Task`, `GetTime`, `TodoWrite`, and `Playbook` are retired from the active product tool registry (legacy mode configs canonicalize `Task` -> `AgentSpawn`/`AgentWait`, and `PagePublish`/`PageDeploy` -> `PageManage`).
+- Pages defaults expose `PageManage`. Legacy `PagePublish`, `PageDeploy`, `Task`, `GetTime`, `TodoWrite`, `Playbook`, and `analyze_image` are retired from the active product tool registry (legacy mode configs canonicalize `Task` -> `AgentSpawn`/`AgentWait`, `PagePublish`/`PageDeploy` -> `PageManage`, and `analyze_image` -> `view_image`).
 - When `ai.enable_deferred_tool_loading=false`, all allowed tools are exposed as
   `Direct`, and `GetToolSpec` plus `CallDeferredTool` are removed from the
   model-visible manifest.
@@ -29,7 +29,6 @@ Notes:
 | `LS` | Direct | None | - |
 | `Read` | Direct | None | - |
 | `view_image` | Direct | None | - |
-| `analyze_image` | Direct | None | - |
 | `generate_image` | Deferred | None | - |
 | `Glob` | Direct | None | - |
 | `Grep` | Direct | None | - |
