@@ -7,7 +7,7 @@ const detailSource = new URL("../src/pages/ComponentDetailPage.tsx", import.meta
 const catalogSource = new URL("../src/pages/ComponentsPage.tsx", import.meta.url);
 const componentIndexSource = new URL("../src/components/LabComponentIndex.tsx", import.meta.url);
 const componentNavigationSource = new URL("../src/componentNavigation.ts", import.meta.url);
-const appSource = new URL("../src/App.tsx", import.meta.url);
+const appSource = new URL("../native/CatalogReference.tsx", import.meta.url);
 const flowChatPreviewSource = new URL("../src/preview/FlowChatPreviewRegistry.tsx", import.meta.url);
 const flowChatGallerySource = new URL("../src/preview/FlowChatToolGallery.tsx", import.meta.url);
 const stylesSource = new URL("../src/styles.css", import.meta.url);
@@ -23,11 +23,11 @@ test("NumberBadge inspector updates both the preview value and copyable example"
 
 test("copyable examples and color-page controls use the same catalog as previews", async () => {
   const source = await readFile(detailSource, "utf8");
-  const colors = await readFile(new URL("../src/pages/ColorsPage.tsx", import.meta.url), "utf8");
+  const colors = await readFile(new URL("../native/Colors.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(source, /<(MessageCircle|MoreHorizontal|SearchIcon|Check|Copy|Download|Terminal|Settings|ChevronDown)(?:\s|\/>)/);
   assert.match(colors, /<Select\b/);
-  assert.match(colors, /<SearchField\b/);
-  assert.match(colors, /trailingIcon=\{<Icon name=\{expanded \? "chevron-up" : "chevron-down"\}/);
+  assert.match(colors, /<Field\b/);
+  assert.match(colors, /<Glyph paths=\{props.expanded \? icons.chevronUp : icons.chevronDown\}/);
   assert.doesNotMatch(colors, /<(?:select|input|button)\b/);
 });
 
@@ -103,18 +103,18 @@ test("FlowChat component details are registry-driven and stack every state verti
 });
 
 test("FlowChat gallery consumes the production inventory and shared lifecycle presenter", async () => {
-  const [app, catalog, navigation, gallery, preview, scenarios] = await Promise.all([
+  const [app, catalog, navigation, gallery, preview, scenarios, search] = await Promise.all([
     readFile(appSource, "utf8"),
     readFile(catalogSource, "utf8"),
     readFile(componentNavigationSource, "utf8"),
     readFile(flowChatGallerySource, "utf8"),
     readFile(flowChatPreviewSource, "utf8"),
     readFile(new URL("../src/preview/FlowChatScenarios.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../src/labSearch.ts", import.meta.url), "utf8"),
   ]);
 
-  assert.match(app, /const flowChatComponents = componentRegistry\.filter/);
-  assert.match(app, /route === "flow-chat"/);
-  assert.match(app, /\["components", "component", "mobile", "flow-chat"\]\.includes\(route\.page\)/);
+  assert.match(search, /const flowChatComponents = componentRegistry\.filter/);
+  assert.match(app, /meta.category === "flow-chat"[^\n]*<FlowReference/);
   assert.match(navigation, /page === "flow-chat" \? "flow-chat" : undefined/);
   assert.match(catalog, /category === "flow-chat"/);
   assert.match(catalog, /<FlowChatToolGallery onOpenComponent=\{onOpenComponent\} \/>/);

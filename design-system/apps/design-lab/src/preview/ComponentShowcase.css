@@ -39,3 +39,14 @@
   .design-component-overview { padding: var(--openbitfun-space-4); }
   .design-component-overview:not([data-presentation="compact"]) .design-example-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Shared by the component catalog and component detail previews. */
+.lab-brand-solid-stage {
+  display: grid;
+  place-items: center;
+  width: 200px;
+  max-width: 100%;
+  height: 200px;
+  border-radius: var(--openbitfun-radius-lg);
+  background: var(--openbitfun-color-content-on-light);
+}

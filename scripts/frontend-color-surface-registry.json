@@ -90,7 +90,8 @@
       "root": "design-system/apps/design-lab",
       "audit": {
         "engine": "theme",
-        "baseline": "scripts/theme-color-governance-baseline.design-lab.json"
+        "baseline": "scripts/theme-color-governance-baseline.design-lab.json",
+        "excludePaths": ["native/.nsh", "public/nsh-lab"]
       }
     },
     {

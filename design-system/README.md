@@ -19,6 +19,8 @@ Design Lab exposes an Overview, a searchable component catalog with interactive 
 
 `@openbitfun/ui/registry` is the component source of truth. Design Lab derives its component navigation, counts, token scopes, and detail routes from that package export; adding Lab copy or a preview cannot publish a component or keep a removed component alive.
 
+Design Lab runs in NSH. Overview, Foundations, Colors, Design Tokens, brand and character artwork, the component catalog, Patterns, and the Conversation preview share hash navigation, locale preferences, and on-device token drafts. The catalog covers desktop, mobile, and FlowChat component entries. The dev server packages NSH on first access and rebuilds the bundle when its source changes. Tests for the published React package can still render the package's authoring fixtures independently of the Lab entry.
+
 The **Patterns** page composes public controls into settings, navigation,
 search/actions, device cards, provider configuration, scene toolbars, and nested
 command menus. The provider specimen includes an actual modal interaction demo,
@@ -65,6 +67,7 @@ pnpm run design-system:dev
 pnpm run design-system:build
 pnpm run design-system:test
 pnpm run design-system:check
+pnpm --filter @openbitfun/design-lab run test:nsh
 ```
 
 The Design Lab development entry uses source aliases for component HMR. Its production build consumes the public package exports, so authoring convenience cannot silently become the published contract.
