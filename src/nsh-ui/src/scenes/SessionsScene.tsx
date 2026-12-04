@@ -61,6 +61,7 @@ import {
 } from "../agentEvents";
 import {
   TRANSCRIPT_ESTIMATED_ITEM_SIZE,
+  TRANSCRIPT_TURN_GAP,
   buildLiveDisplayBlocks,
   buildTranscriptBlockProjection,
   figureSourceOf,
@@ -5252,7 +5253,7 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
 
   const renderHeader = () => (
     <If when={activeSnapshot().hasEarlier && activeSnapshot().visibleTurnCount > 0}>
-      <View style={{ width: "100%", alignItems: "center", paddingBottom: space.lg }}>
+      <View style={{ width: "100%", alignItems: "center", paddingTop: TRANSCRIPT_TURN_GAP }}>
         <View style={{ width: "100%", maxWidth: contentWidth(), gap: space.md }}>
           <View style={{ alignSelf: "center" }}>
             <Button
@@ -5320,7 +5321,7 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
               }}
               contentStyle={{
                 paddingHorizontal: paneColumnPadX(activeSnapshot().railRows.length >= 2),
-                paddingTop: space.xl,
+                paddingTop: space.xl - TRANSCRIPT_TURN_GAP,
                 paddingBottom: space.x3l + space.md,
                 gap: 0,
               }}
@@ -5437,6 +5438,8 @@ function Transcript() {
   let skipNextPrimarySessionReset: string | null = null;
   let lastLiveTurnId = liveTurn()?.turnId ?? "";
   let lastFollowStructureKey = "";
+  let lastFollowTailKey = "";
+  let lastFollowStructuralCount = 0;
   const stopSplitTransfer = onSplitPaneTransfer(event => {
     skipNextPrimarySessionReset = event.previousSecondaryKey;
     turnChangesReview.set(null);
@@ -5492,8 +5495,13 @@ function Transcript() {
         lastPromptKey = untracked(promptTriggerKey);
         lastLiveTurnId = untracked(liveTurn)?.turnId ?? "";
         lastFollowStructureKey = "";
+        lastFollowTailKey = "";
+        lastFollowStructuralCount = 0;
       } else {
         skipNextPrimarySessionReset = null;
+        lastFollowStructureKey = "";
+        lastFollowTailKey = "";
+        lastFollowStructuralCount = 0;
         resetTranscriptScrollTracking();
         turnChangesReview.set(null);
         // The previous transcript's rows are disposed with their keys; drop the
@@ -5554,10 +5562,9 @@ function Transcript() {
     const liveStepCount = currentLiveId
       ? (live?.rounds ?? []).reduce((sum, round) => sum + round.tools.length + (round.thinking ? 1 : 0), 0)
       : 0;
-    const nextFollowKey = [
+    const nextTailKey = [
       activeId ?? "",
       activeDev,
-      blocks.structuralRowCount,
       blocks.lastStructuralRowKey,
       currentLiveId,
       currentLiveId ? live?.rounds.length ?? 0 : 0,
@@ -5565,9 +5572,20 @@ function Transcript() {
       currentLiveId ? live?.steeredMessages?.length ?? 0 : 0,
       primaryAwaitingResponse() ? 1 : 0,
     ].join("|");
+    const nextFollowKey = `${nextTailKey}|${blocks.structuralRowCount}`;
     if (nextFollowKey !== lastFollowStructureKey) {
+      const prependedOnly =
+        lastFollowStructureKey !== "" &&
+        nextTailKey === lastFollowTailKey &&
+        blocks.structuralRowCount > lastFollowStructuralCount;
       lastFollowStructureKey = nextFollowKey;
-      primaryScroll.notifyContentChanged();
+      lastFollowTailKey = nextTailKey;
+      lastFollowStructuralCount = blocks.structuralRowCount;
+      if (prependedOnly) {
+        primaryScroll.notifyPrepended();
+      } else {
+        primaryScroll.notifyContentChanged();
+      }
     }
   });
 
@@ -11517,12 +11535,16 @@ function SecondaryTranscript() {
   };
   let lastSecPromptKey = secPromptTriggerKey();
   let lastSecFollowStructureKey = "";
+  let lastSecFollowTailKey = "";
+  let lastSecFollowStructuralCount = 0;
 
   const commitSecondarySessionSwitch = (nextStageKey: string) => {
     const key = nextStageKey === "empty" ? null : nextStageKey;
     if (key !== lastSessionKey) {
       lastSessionKey = key;
       lastSecFollowStructureKey = "";
+      lastSecFollowTailKey = "";
+      lastSecFollowStructuralCount = 0;
       hoveredSecondaryTurnKey.set("");
       if (key && key === skipNextSecondarySessionReset) {
         skipNextSecondarySessionReset = null;
@@ -11560,10 +11582,9 @@ function SecondaryTranscript() {
     const liveStepCount = currentLiveId
       ? liveRounds.reduce((sum, round) => sum + round.tools.length + (round.thinking ? 1 : 0), 0)
       : 0;
-    const nextFollowKey = [
+    const nextTailKey = [
       id ?? "",
       dev,
-      blocks.structuralRowCount,
       blocks.lastStructuralRowKey,
       currentLiveId,
       currentLiveId ? liveRounds.length : 0,
@@ -11571,9 +11592,20 @@ function SecondaryTranscript() {
       currentLiveId ? live?.steeredMessages?.length ?? 0 : 0,
       secondaryAwaitingResponse() ? 1 : 0,
     ].join("|");
+    const nextFollowKey = `${nextTailKey}|${blocks.structuralRowCount}`;
     if (nextFollowKey !== lastSecFollowStructureKey) {
+      const prependedOnly =
+        lastSecFollowStructureKey !== "" &&
+        nextTailKey === lastSecFollowTailKey &&
+        blocks.structuralRowCount > lastSecFollowStructuralCount;
       lastSecFollowStructureKey = nextFollowKey;
-      secScroll.notifyContentChanged();
+      lastSecFollowTailKey = nextTailKey;
+      lastSecFollowStructuralCount = blocks.structuralRowCount;
+      if (prependedOnly) {
+        secScroll.notifyPrepended();
+      } else {
+        secScroll.notifyContentChanged();
+      }
     }
   });
 

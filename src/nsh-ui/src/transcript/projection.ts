@@ -46,8 +46,16 @@ import {
 } from "../ui/markdown";
 import { isCardExpanded, persistedToolState } from "../ui/toolCards";
 
-/** Gap above every row except the first. `<List>` gap stays 0 so open group steps sit closer. */
+/** Gap above every row within a turn. `<List>` gap stays 0 so open group steps sit closer. */
 export const TRANSCRIPT_ROW_GAP = 8;
+
+/**
+ * Constant gap above every turn's opening row. Keeping it position-independent
+ * (never toggling `0 -> 16` when earlier turns prepend) guarantees immutable
+ * row references for NSH `<List>` suffix diffing and zero layout shift under
+ * `maintainVisibleContentPosition`.
+ */
+export const TRANSCRIPT_TURN_GAP = TRANSCRIPT_ROW_GAP + space.sm;
 
 /**
  * Stable constant estimate handed to `<List estimatedItemSize>`. Keeping it
@@ -804,6 +812,10 @@ export function blocksForSingleTurn(
     });
   }
 
+  if (blocks.length > 0) {
+    blocks[0]!.topGap = TRANSCRIPT_TURN_GAP;
+  }
+
   if (turn && typeof turn === "object") {
     cache.set(turn, { turnKey, openGroups, preserveFullReply, blocks });
   }
@@ -980,6 +992,10 @@ export function blocksForLiveTurn(
     });
   }
 
+  if (blocks.length > 0) {
+    blocks[0]!.topGap = TRANSCRIPT_TURN_GAP;
+  }
+
   const turnRow: TurnRow = {
     key: turnKey,
     sessionKey: input.sessionKeyId,
@@ -992,16 +1008,6 @@ export function blocksForLiveTurn(
   };
 
   return { turnRow, blocks };
-}
-
-const turnOpeningRows = new WeakMap<TranscriptBlockRow, TranscriptBlockRow>();
-
-function turnOpeningRow(block: TranscriptBlockRow, topGap: number): TranscriptBlockRow {
-  const held = turnOpeningRows.get(block);
-  if (held && held.topGap === topGap) return held;
-  const row = { ...block, topGap };
-  turnOpeningRows.set(block, row);
-  return row;
 }
 
 export function buildTranscriptBlockProjection(
@@ -1025,10 +1031,8 @@ export function buildTranscriptBlockProjection(
     if (tid && !firstIndexByTurnId.has(tid)) {
       firstIndexByTurnId.set(tid, startIdx);
     }
-    const turnGap = rows.length > 0 ? TRANSCRIPT_ROW_GAP + space.sm : 0;
     for (let i = 0; i < turnBlocks.length; i += 1) {
-      const block = turnBlocks[i]!;
-      const row = i === 0 && turnGap !== block.topGap ? turnOpeningRow(block, turnGap) : block;
+      const row = turnBlocks[i]!;
       rows.push(row);
       if (row.kind !== "groupStep") {
         structuralRowCount += 1;
