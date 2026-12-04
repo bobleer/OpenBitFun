@@ -10,6 +10,37 @@ import { SpaceFrameSession } from "../src/spaceFrame";
 
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
 
+test("whiteboard chrome and assistant send native input to the active board in a narrow window", async () => {
+  const app = await open("fixtures/crewBoardShell.tsx", { ...DESKTOP, width: 390, height: 700 });
+  await app.waitFor("id:crew-board-chrome");
+  expect(app.shows("text:Drawing")).toBe(true);
+  await app.press("crew-board-create");
+  await app.waitFor("id:crew-board-name-dialog");
+  await app.type("crew-board-name-field", "Research");
+  await app.press("Confirm");
+  await app.waitFor("text:Research");
+  await app.press("crew-board-assistant");
+  await app.waitFor("id:crew-board-assistant-panel");
+  await app.type("crew-assistant-prompt", "Collect ideas");
+  expect(app.accessibility("id:crew-assistant-send")?.disabled).toBe(false);
+  await app.press("crew-assistant-send");
+  await app.waitFor("text:Proposal ready");
+  await app.press("crew-board-assistant");
+  expect(app.shows("id:crew-board-assistant-panel")).toBe(false);
+  expect(app.shows("text:Drawing")).toBe(true);
+});
+
+test("ordinary Spaces cannot negotiate the built-in whiteboard chrome", async () => {
+  const delivered: unknown[] = [];
+  const session = new SpaceFrameSession("ordinary-space", null, { invoke: async () => null, deliver: message => delivered.push(message) });
+  session.status.set("ready");
+  await session.receive(JSON.stringify({ type: "openbitfun:crew-chrome-probe" }));
+  await session.receive(JSON.stringify({ type: "openbitfun:crew-assistant-state", state: null }));
+  expect(delivered).toEqual([]);
+  expect(session.crewChrome()).toBe(null);
+  expect(session.crewAssistant()).toBe(null);
+});
+
 test("window-mode SpaceFrameSession supports full desktop adapters and blocks private RPCs", async () => {
   const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
   const delivered: unknown[] = [];

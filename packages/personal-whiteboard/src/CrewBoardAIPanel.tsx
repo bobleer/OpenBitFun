@@ -1,5 +1,5 @@
 import { newId } from './id';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Trash2 } from 'lucide-react';
 import { Alert, Button, Checkbox, IconButton, SegmentedControl, Textarea } from '@openbitfun/ui';
 import { assistant } from './assistant';
@@ -11,6 +11,7 @@ import { drawingEditsStillCurrent, selectBoardObjects, selectionBounds, selectio
 import { exportBoardSelectionImage } from './boardExport';
 import { selectionImageScale, SELECTION_IMAGE_LEGIBLE_SCALE } from './boardImageScale';
 import type { BoardCreatePreview } from './CrewBoardCanvas';
+import { crewAssistantProtocol, crewAssistantScopes, type CrewAssistantButton, type CrewAssistantChange, type CrewAssistantIntent, type CrewAssistantState, type CrewAssistantTurn } from './crewAssistantChrome';
 import {
   arrowElements, boundsOf, clearSpot, mermaidElements, planArrows, planLayout,
   type BoardProposalPlan, type Obstacle, type Rect,
@@ -18,7 +19,7 @@ import {
 
 const phaseKey = { waiting: 'boardAI.phase.waiting', thinking: 'boardAI.phase.thinking', writing: 'boardAI.phase.writing' } as const;
 type Scope = AssistBoardRequest['scope'];
-const scopes: readonly Scope[] = ['selection', 'viewport', 'board'];
+const scopes: readonly Scope[] = crewAssistantScopes;
 const scopeKey = { selection: 'boardAI.scope.selection', viewport: 'boardAI.scope.viewport', board: 'boardAI.scope.board' } as const;
 const ARROWS = 'arrows';
 const DIAGRAM = 'diagram';
@@ -33,6 +34,7 @@ interface Props {
   onPreview: (patches: readonly BoardNotePatch[], creates?: BoardCreatePreview) => void;
   refreshBeforeApply: () => Promise<void>;
   recordMermaid: () => Promise<void>;
+  native?: boolean;
 }
 
 interface Inspection { turn: AssistTurn; plan: BoardProposalPlan }
@@ -47,12 +49,18 @@ function boardObstacles(model: CrewBoardModel): Obstacle[] {
   ];
 }
 
-export function CrewBoardAIPanel({ boardId, title, model, selectedIds, getVisibleIds, onPreview, refreshBeforeApply, recordMermaid }: Props) {
+export function CrewBoardAIPanel({ boardId, title, model, selectedIds, getVisibleIds, onPreview, refreshBeforeApply, recordMermaid, native }: Props) {
   const { t, formatNumber } = useI18n();
   const [state, setState] = useState<AssistState | null>(null);
-  const [prompt, setPrompt] = useState('');
+  const [prompt, setPromptValue] = useState('');
+  const promptRef = useRef('');
+  const [promptPresentation, setPromptPresentation] = useState({ value: '', sequence: 0, focus: false });
+  const setPrompt = (value: string) => { promptRef.current = value; setPromptValue(value); };
+  const replacePrompt = (value: string, focus = false) => {
+    setPrompt(value);
+    setPromptPresentation(previous => ({ value, sequence: previous.sequence + 1, focus }));
+  };
   const [confirmClear, setConfirmClear] = useState(false);
-  const isCompact = prompt.trim() === '/compact';
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [loadFailed, setLoadFailed] = useState(false);
@@ -208,7 +216,7 @@ export function CrewBoardAIPanel({ boardId, title, model, selectedIds, getVisibl
     showPlan(inspection, next);
   };
   const askAgain = (turn: AssistTurn) => {
-    setPrompt(turn.message);
+    replacePrompt(turn.message, true);
     setError('');
     composer.current?.focus();
   };
@@ -242,15 +250,16 @@ export function CrewBoardAIPanel({ boardId, title, model, selectedIds, getVisibl
     if (!selectionStillCurrent(model, snapshot)) throw new Error('board_selection_changed');
     return { snapshot, boardSelection };
   };
-  const send = (event: FormEvent) => {
-    event.preventDefault();
-    const message = prompt.trim();
-    if (!message || (!isCompact && activeScope === 'selection' && !effectiveIds.length) || !state?.modelName || running || loadFailed) return;
-    if (isCompact) {
+  const canSend = (value: string) => Boolean(value.trim() &&
+    (value.trim() === '/compact' || activeScope !== 'selection' || effectiveIds.length) && state?.modelName && !running && !busy && !loadFailed);
+  const send = (draft = promptRef.current) => {
+    if (!canSend(draft)) return;
+    const message = draft.trim();
+    if (message === '/compact') {
       void runAction(async current => {
         const next = await assistant.run({documentId: boardId, runId: newId(), message,
           context: {documentId: boardId, title, selectedNotes: [], boardRequest: {version: 1, scope: 'board'}}});
-        if (current()) { setState({...next}); if (next.turns.at(-1)?.status !== 'failed') setPrompt(''); }
+        if (current()) { setState({...next}); if (next.turns.at(-1)?.status !== 'failed' && promptRef.current === draft) replacePrompt(''); }
       });
       return;
     }
@@ -275,7 +284,7 @@ export function CrewBoardAIPanel({ boardId, title, model, selectedIds, getVisibl
       checkpoint();
       setState(next);
       if (next.turns.find(turn => turn.id === runId)?.status !== 'failed') {
-        setPrompt(value => value === prompt ? '' : value);
+        if (promptRef.current === draft) replacePrompt('');
         changePreview(null);
       }
     });
@@ -313,7 +322,7 @@ export function CrewBoardAIPanel({ boardId, title, model, selectedIds, getVisibl
   };
   const clear = () => void runAction(async current => {
     const next = await assistant.clear(boardId);
-    if (current()) { changePreview(null); setState({...next}); setPrompt(''); setConfirmClear(false); }
+    if (current()) { changePreview(null); setState({...next}); replacePrompt(''); setConfirmClear(false); }
   });
   const noteTitle = (note: Pick<BoardNote, 'text'> | undefined) => note?.text.trim().split('\n')[0] || t('boardAI.emptyNote');
   const cancel = (turn: AssistTurn) => void runAction(async current => {
@@ -331,6 +340,125 @@ export function CrewBoardAIPanel({ boardId, title, model, selectedIds, getVisibl
     void window.app.clipboard.writeText(text).then(() => setCopiedId(turn.id), () => setNotice(t('boardAI.copyFailed')));
   };
 
+  const scopeDescription = activeScope === 'viewport' ? t(effectiveIds.length ? 'boardAI.viewportCount' : 'boardAI.viewportEmpty', { count: formatNumber(effectiveIds.length) })
+    : activeScope === 'board' ? t(effectiveIds.length ? 'boardAI.boardCount' : 'boardAI.boardEmpty', { count: formatNumber(effectiveIds.length) })
+      : effectiveIds.length ? t(selectedIds.length ? 'boardAI.selected' : 'boardAI.previousSelection', { count: formatNumber(effectiveIds.length) }) : t('boardAI.selectNotes');
+  const modelLabel = state?.modelName ? t('ai.followsChatModel', { model: state.modelName }) : t('personal.noModel');
+  const failure = error || (loadFailed ? t('ai.loadFailed') : '');
+  const progressLabel = stream ? t(phaseKey[stream.phase], { seconds: formatNumber(elapsed) }) : t('ai.running');
+  function summary(turn: AssistTurn) {
+    if (turn.status === 'running') return stream?.preview ?? '';
+    if (turn.status === 'cancelled') return t('ai.cancelled');
+    if (turn.status === 'failed') return t(turn.error === 'unsupported_host' ? 'boardAI.unsupportedHost'
+      : turn.error === 'crew_ai_image_unsupported' ? 'boardAI.imageUnsupported' : turn.kind === 'compact' ? 'boardAI.compactFailed'
+        : turn.context.boardSelection ? 'boardAI.regionTurnFailed' : 'ai.turnFailed');
+    if (turn.kind === 'compact') return t(turn.compactionApplied === false ? 'boardAI.compactSkipped' : 'boardAI.compacted');
+    return turn.result?.summary || turn.text || t('ai.noResponse');
+  }
+
+  function turnView(turn: AssistTurn): CrewAssistantTurn {
+    const size = proposalSize(turn);
+    const applied = model.hasAppliedProposal(turn.id);
+    const plan = preview?.id === turn.id && !applied ? inspection?.plan : undefined;
+    const changes: CrewAssistantChange[] = [];
+    const buttons: CrewAssistantButton[] = [];
+    const turnId = turn.id;
+    const addChange = (id: string, label: string, details: string[] = []) => changes.push({ id, label, checked: accepted.has(id), details });
+    const askAgainButton = { label: t('boardAI.askAgain'), command: { type: 'askAgain', turnId }, disabled: busy || !!running, variant: 'quiet' } as const;
+    if (turn.status === 'running') buttons.push({ label: t('ai.cancel'), command: { type: 'cancel', turnId }, disabled: busy, variant: 'quiet' });
+    if (turn.status === 'failed') buttons.push(askAgainButton);
+    if (turn.status === 'completed' && turn.kind !== 'compact') {
+      buttons.push({ label: t(copiedId === turnId ? 'boardAI.copied' : 'boardAI.copyReply'), command: { type: 'copy', turnId },
+        icon: copiedId === turnId ? 'check' : 'copy', variant: 'quiet' });
+    }
+    if (turn.status === 'completed' && size && !applied) {
+      if (plan) {
+        buttons.push({ label: t('boardAI.dismiss'), command: { type: 'dismiss', turnId }, disabled: busy, variant: 'quiet' },
+          { label: accepted.size === allKeys(plan).size ? t('boardAI.confirm') : t('boardAI.confirmSome', { count: formatNumber(accepted.size) }),
+            command: { type: 'apply', turnId }, disabled: busy || !accepted.size, variant: 'primary' });
+      } else {
+        buttons.push(askAgainButton, { label: t(turn.context.boardRequest ? 'boardAI.previewItems' : 'boardAI.preview', { count: formatNumber(size) }),
+          command: { type: 'preview', turnId }, disabled: busy, variant: 'secondary' });
+      }
+    }
+    if (plan) {
+      for (const patch of plan.patches) {
+        const before = turn.context.selectedNotes?.find(note => note.id === patch.id);
+        if (!before) continue;
+        const details = [patch.text === undefined ? '' : t('boardAI.newText', { text: patch.text || t('boardAI.emptyNote') }),
+          patch.group === undefined ? '' : patch.group ? t('boardAI.newGroup', { group: patch.group }) : t('boardAI.clearGroup'),
+          patch.x !== undefined && patch.y !== undefined ? t('boardAI.moved') : ''].filter(Boolean);
+        addChange(patch.id, noteTitle(before), details);
+      }
+      const elements = turn.context.boardSelection?.elements ?? [];
+      const object = (id: string) => turn.context.selectedNotes.find(note => note.id === id)?.text ||
+        elements.find(element => element.containerId === id)?.text || elements.find(element => element.id === id)?.text || id;
+      for (const { edit } of plan.edits ?? []) {
+        const details = [edit.text === undefined ? '' : t('boardAI.newText', { text: edit.text }), edit.shape ? t('boardCanvas.' + edit.shape) : '',
+          [edit.strokeColor, edit.backgroundColor].filter(Boolean).join(' · '), edit.from && edit.to ? `${object(edit.from)} → ${object(edit.to)}` : ''].filter(Boolean);
+        addChange(edit.id, t('boardAI.editObject', { name: object(edit.id) }), details);
+      }
+      for (const note of plan.notes) addChange(note.id, t('boardAI.newNote', { text: noteTitle(note) }), note.group ? [t('boardAI.newGroup', { group: note.group })] : []);
+      if (plan.arrows.length) addChange(ARROWS, t('boardAI.newArrows', { count: formatNumber(plan.arrows.length) }));
+      if (plan.diagram.length) addChange(DIAGRAM, t('boardAI.newDiagram', { count: formatNumber(plan.diagram.length) }));
+    }
+    return { id: turn.id, request: turn.origin === 'hostAgent' ? t('boardAI.agentProposal') : turn.message, summary: summary(turn),
+      error: turn.status === 'failed', progress: turn.status === 'running' ? progressLabel : undefined,
+      applied: applied && size > 0 ? t('ai.applied') : undefined, changes, buttons };
+  }
+
+  const nativeIntent = useRef<((intent: CrewAssistantIntent) => void) | null>(null);
+  nativeIntent.current = intent => {
+    if (intent?.boardId !== boardId || !intent.command) return;
+    const command = intent.command;
+    if (command.type === 'prompt' && typeof command.text === 'string') setPrompt(command.text);
+    if (command.type === 'submit' && typeof command.text === 'string') send(command.text);
+    if (command.type === 'scope' && !busy && scopes.includes(command.scope)) setScope(command.scope);
+    if (command.type === 'requestClear' && !busy && !running && turns.length) setConfirmClear(true);
+    if (command.type === 'dismissClear' && !busy) setConfirmClear(false);
+    if (command.type === 'clear' && confirmClear && !busy && !running) clear();
+    if (!('turnId' in command)) return;
+    const turn = turns.find(item => item.id === command.turnId);
+    if (!turn) return;
+    const permitted = turnView(turn).buttons.some(button => button.command.type === command.type && !button.disabled);
+    if (command.type === 'chooseChange' && !busy && typeof command.checked === 'boolean' && inspection?.turn.id === turn.id && allKeys(inspection.plan).has(command.id)) {
+      toggleAccepted(command.id, command.checked);
+    }
+    if (!permitted) return;
+    switch (command.type) {
+      case 'cancel': cancel(turn); break;
+      case 'askAgain': askAgain(turn); break;
+      case 'copy': copyReply(turn); break;
+      case 'preview': changePreview(turn); break;
+      case 'dismiss': changePreview(null); break;
+      case 'apply': confirm(turn); break;
+    }
+  };
+  useEffect(() => {
+    if (!native) return;
+    const receive = (intent: CrewAssistantIntent) => nativeIntent.current?.(intent);
+    window.app.on(crewAssistantProtocol.action, receive);
+    return () => {
+      window.app.off(crewAssistantProtocol.action, receive);
+      window.parent.postMessage({ type: crewAssistantProtocol.state, state: null }, '*');
+    };
+  }, [native]);
+  const projection = native ? JSON.stringify({ type: crewAssistantProtocol.state, state: {
+    boardId, title: t('ai.title'), historyLabel: t('ai.history'), detailsLabel: t('boardAI.details'),
+    clearMessage: confirmClear ? t('boardAI.clearMessage') : '',
+    clearButtons: !turns.length ? [] : confirmClear ? [
+      { label: t('personal.cancel'), command: { type: 'dismissClear' }, variant: 'quiet', disabled: busy },
+      { label: t('boardAI.clearConfirm'), command: { type: 'clear' }, disabled: busy || !!running },
+    ] : [{ label: t('boardAI.clear'), icon: 'trash', command: { type: 'requestClear' }, variant: 'quiet', disabled: busy || !!running }],
+    error: failure, notice, turns: turns.map(turnView), scope, scopeLabel: t('boardAI.scope.label'), scopeDescription,
+    scopeOptions: scopes.map(value => ({ value, label: t(scopeKey[value]), disabled: busy })),
+    prompt: promptPresentation, promptLabel: t('ai.prompt'), placeholder: t('boardAI.composePlaceholder'), sendLabel: t('ai.send'),
+    canSend: canSend(prompt), busy, modelLabel, imageWarning: includesDrawings && imageTooSmall ? t('boardAI.imageTooLarge') : '',
+  } satisfies CrewAssistantState }) : '';
+  useEffect(() => { if (projection) window.parent.postMessage(JSON.parse(projection), '*'); }, [projection]);
+
+  if (native) return null;
+
   return <aside className="openbitfun-crew-workspace__ai" aria-label={t('ai.title')}>
     <div className="openbitfun-crew-workspace__ai-body">
       {turns.length > 0 && <div className="openbitfun-crew-workspace__ai-actions">
@@ -341,7 +469,7 @@ export function CrewBoardAIPanel({ boardId, title, model, selectedIds, getVisibl
         </> : <IconButton size="sm" variant="quiet" icon={<Trash2 size={15}/>} disabled={busy || !!running}
           title={t('boardAI.clear')} aria-label={t('boardAI.clear')} onClick={() => setConfirmClear(true)}/>}
       </div>}
-      {loadFailed || error ? <Alert tone="error" message={error || t('ai.loadFailed')} /> : null}
+      {failure ? <Alert tone="error" message={failure} /> : null}
       {notice ? <Alert tone="warning" message={notice} /> : null}
       <section className="openbitfun-crew-workspace__ai-history" aria-label={t('ai.history')}>
         {turns.map(turn => {
@@ -354,11 +482,10 @@ export function CrewBoardAIPanel({ boardId, title, model, selectedIds, getVisibl
             <div className="openbitfun-crew-workspace__ai-request"><p>{turn.origin === 'hostAgent' ? t('boardAI.agentProposal') : turn.message}</p></div>
             {turn.status === 'running' && stream?.preview ? <p className="openbitfun-crew-workspace__ai-summary" data-board-ai-streaming>{stream.preview}</p> : null}
             {turn.status === 'running' ? <div className="openbitfun-crew-workspace__ai-actions">
-              <span role="status">{stream ? t(phaseKey[stream.phase], { seconds: formatNumber(elapsed) }) : t('ai.running')}</span>
+              <span role="status">{progressLabel}</span>
               <Button size="sm" variant="quiet" disabled={busy} onClick={() => cancel(turn)}>{t('ai.cancel')}</Button>
-            </div> : turn.status === 'cancelled' ? <p>{t('ai.cancelled')}</p> : turn.status === 'failed' ? <Alert tone="error" message={t(turn.error === 'unsupported_host' ? 'boardAI.unsupportedHost' : turn.error === 'crew_ai_image_unsupported' ? 'boardAI.imageUnsupported'
-              : turn.kind === 'compact' ? 'boardAI.compactFailed' : turn.context.boardSelection ? 'boardAI.regionTurnFailed' : 'ai.turnFailed')} />
-              : <p className="openbitfun-crew-workspace__ai-summary">{turn.kind === 'compact' ? t(turn.compactionApplied === false ? 'boardAI.compactSkipped' : 'boardAI.compacted') : turn.result?.summary || turn.text || t('ai.noResponse')}</p>}
+            </div> : turn.status === 'failed' ? <Alert tone="error" message={summary(turn)} />
+              : <p className="openbitfun-crew-workspace__ai-summary">{summary(turn)}</p>}
             {plan ? <ul aria-label={t('boardAI.details')} data-board-preview-details>
               {plan.patches.map(patch => {
                 const before = turn.context.selectedNotes?.find(note => note.id === patch.id);
@@ -426,7 +553,7 @@ export function CrewBoardAIPanel({ boardId, title, model, selectedIds, getVisibl
         })}
       </section>
     </div>
-    <form className="openbitfun-crew-workspace__ai-composer" onSubmit={send}>
+    <form className="openbitfun-crew-workspace__ai-composer" onSubmit={event => { event.preventDefault(); send(); }}>
       <div className="openbitfun-crew-workspace__ai-input-card">
         {<SegmentedControl className="openbitfun-crew-workspace__ai-scope" size="sm" tone="neutral" distribution="fill"
           aria-label={t('boardAI.scope.label')} disabled={busy} value={scope} onValueChange={value => setScope(value as Scope)}
@@ -434,14 +561,11 @@ export function CrewBoardAIPanel({ boardId, title, model, selectedIds, getVisibl
         <Textarea ref={composer} rows={3} resize="none" className="openbitfun-crew-workspace__ai-input" aria-label={t('ai.prompt')}
           placeholder={t('boardAI.composePlaceholder')} value={prompt} onValueChange={setPrompt} />
         <div className="openbitfun-crew-workspace__ai-input-footer">
-          <small>{activeScope === 'viewport' ? t(effectiveIds.length ? 'boardAI.viewportCount' : 'boardAI.viewportEmpty', { count: formatNumber(effectiveIds.length) })
-            : activeScope === 'board' ? t(effectiveIds.length ? 'boardAI.boardCount' : 'boardAI.boardEmpty', { count: formatNumber(effectiveIds.length) })
-              : effectiveIds.length ? t(selectedIds.length ? 'boardAI.selected' : 'boardAI.previousSelection', { count: formatNumber(effectiveIds.length) })
-                : t('boardAI.selectNotes')}</small>
-          <Button type="submit" size="sm" variant="primary" disabled={busy || !state?.modelName || loadFailed || (!isCompact && activeScope === 'selection' && !effectiveIds.length) || !prompt.trim() || !!running}>{t('ai.send')}</Button>
+          <small>{scopeDescription}</small>
+          <Button type="submit" size="sm" variant="primary" disabled={!canSend(prompt)}>{t('ai.send')}</Button>
         </div>
       </div>
-      <p className="openbitfun-crew-workspace__ai-model">{state?.modelName ? t('ai.followsChatModel', { model: state.modelName }) : t('personal.noModel')}</p>
+      <p className="openbitfun-crew-workspace__ai-model">{modelLabel}</p>
       {includesDrawings && imageTooSmall ? <small>{t('boardAI.imageTooLarge')}</small> : null}
     </form>
   </aside>;

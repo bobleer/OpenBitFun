@@ -63,6 +63,7 @@ import {
 import { pinnedSpaceIds, setSpacePinned, spacePinsReady } from "../spaceNavigationStore";
 import { SPACE_FRAME_SHIM, type SpaceFrameSession } from "../spaceFrame";
 import { DeviceBadge, StateMark, deviceException } from "./fleet";
+import { CrewBoardShell } from "./CrewBoardChrome";
 import { Icon } from "./icons";
 import { pressTransition, Spinner, tactileActiveStyle } from "./motion";
 import { FloatingNotice, ModalDialog, pushToast, type DropdownMenuItem } from "./overlays";
@@ -216,6 +217,7 @@ export function MiniAppFrame(props: { session: SpaceFrameSession }) {
   return (
     <If when={props.session.bootstrap()}>
       {boot => (
+        <CrewBoardShell session={props.session}>
         <If
           when={host}
           else={
@@ -255,6 +257,7 @@ export function MiniAppFrame(props: { session: SpaceFrameSession }) {
             />
           )}
         </If>
+        </CrewBoardShell>
       )}
     </If>
   );

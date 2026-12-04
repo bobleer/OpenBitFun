@@ -154,7 +154,7 @@ async function attach(scope: "selection" | "board") {
 type NoteStyle = { paper: string; border: string };
 let noteStyle: NoteStyle | undefined;
 function addNote() {
-  if (previewDialog || !editor || !noteStyle || editor.getAppState().viewModeEnabled) return;
+  if (previewId || !editor || !noteStyle || editor.getAppState().viewModeEnabled) return;
   const state = editor.getAppState();
   const center = viewportCoordsToSceneCoords(
     { clientX: state.offsetLeft + state.width / 2, clientY: state.offsetTop + state.height / 2 },
@@ -217,43 +217,37 @@ async function insert(source: string) {
   editor.updateScene({ elements: [...existing, ...objects], captureUpdate: CaptureUpdateAction.IMMEDIATELY });
   editor.scrollToContent(objects, { fitToContent: true });
 }
-let previewDialog: HTMLDialogElement | null = null;
+let previewId: string | undefined;
 
-async function showPreview(id: string, elements: readonly ExcalidrawElement[], files: BinaryFiles, label: string) {
+function closePreview() {
+  const id = previewId;
+  previewId = undefined;
+  if (id !== undefined) post("previewClosed", { id });
+}
+
+async function showPreview(id: string, elements: readonly ExcalidrawElement[], files: BinaryFiles) {
   const background = editor!.getAppState().viewBackgroundColor;
-  const dialog = document.createElement("dialog");
-  dialog.className = "board-proposal-preview";
-  dialog.setAttribute("aria-label", label);
-  dialog.style.backgroundColor = background;
-  let url: string | undefined;
+  let picture: { src: string; width: number; height: number } | null = null;
   if (elements.length) {
     const svg = await exportToSvg({ elements, files,
       appState: { viewBackgroundColor: background, exportWithDarkMode: false, exportBackground: true } });
-    url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)], { type: "image/svg+xml" }));
-    const image = new Image();
-    image.alt = label;
-    image.src = url;
-    try { await image.decode(); } catch (e) { URL.revokeObjectURL(url); throw e; }
-    dialog.append(image);
-    // Fit the whole diagram initially; click to inspect labels at drawing scale.
-    image.onclick = () => dialog.classList.toggle("drawing-scale");
+    const width = svg.width.baseVal.value || svg.viewBox.baseVal.width;
+    const height = svg.height.baseVal.value || svg.viewBox.baseVal.height;
+    const file = new Blob([new XMLSerializer().serializeToString(svg)], { type: "image/svg+xml" });
+    const src = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(file);
+    });
+    picture = { src, width, height };
   }
-  previewDialog?.close();
-  dialog.onclose = () => {
-    if (url) URL.revokeObjectURL(url);
-    dialog.remove();
-    if (previewDialog === dialog) {
-      previewDialog = null;
-      post("previewClosed", { id });
-    }
-  };
-  document.body.append(dialog);
-  dialog.showModal();
-  previewDialog = dialog;
-  post("previewed", { id });
+  closePreview();
+  previewId = id;
+  post("previewed", { id, background, picture });
 }
 
-async function runReview(review: SceneProposal, preview: boolean, label: string) {
+async function runReview(review: SceneProposal, preview: boolean) {
   if (!editor || editor.getAppState().viewModeEnabled || applying) throw new Error("Unavailable");
   applying = true;
   try {
@@ -263,9 +257,9 @@ async function runReview(review: SceneProposal, preview: boolean, label: string)
     const current = editor.getSceneElements();
     const elements = applySceneProposal(current, review, diagram, previouslyApplied);
     if (elements === null) {
-      if (preview) await showPreview(review.id, current, editor.getFiles(), label);
+      if (preview) await showPreview(review.id, current, editor.getFiles());
       else {
-        previewDialog?.close();
+        closePreview();
         post("alreadyExists", { id: review.id });
       }
       return;
@@ -277,7 +271,7 @@ async function runReview(review: SceneProposal, preview: boolean, label: string)
       if (old && old.dataURL !== file.dataURL) throw new Error("stale");
     }
     if (preview) {
-      await showPreview(review.id, elements, { ...editor.getFiles(), ...additions }, label);
+      await showPreview(review.id, elements, { ...editor.getFiles(), ...additions });
       return;
     }
     applied.add(review.id);
@@ -288,7 +282,7 @@ async function runReview(review: SceneProposal, preview: boolean, label: string)
       if (!previouslyApplied) applied.delete(review.id);
       throw error;
     }
-    previewDialog?.close();
+    closePreview();
     if (previouslyApplied) {
       const existing = new Set(current.map(el => el.id));
       const added = elements.filter(el => !existing.has(el.id));
@@ -327,9 +321,9 @@ window.addEventListener("message", (event) => {
     root.render(<SessionEditor scene={scene} lang={message.lang} libraryIO={!!message.libraryIO} />);
   }
   if (message.type === "libraryResult") library.receive(message);
-  if (message.type === "closePreview") previewDialog?.close();
+  if (message.type === "closePreview") closePreview();
   if ((message.type === "applyProposal" || message.type === "previewProposal") && message.review) {
-    void runReview(message.review, message.type === "previewProposal", message.label ?? "").catch((e) =>
+    void runReview(message.review, message.type === "previewProposal").catch((e) =>
       post(e.message === "stale" ? "stale" : "error", { id: message.review.id }),
     );
   }
@@ -337,7 +331,7 @@ window.addEventListener("message", (event) => {
   if (message.type === "attach" && (message.scope === "selection" || message.scope === "board"))
     void attach(message.scope).catch(() => post("error"));
   if (message.type === "mermaid" && typeof message.source === "string") {
-    previewDialog?.close();
+    closePreview();
     void insert(message.source).then(
       () => post("inserted", { id: message.id }),
       () => post("error", { id: message.id }),

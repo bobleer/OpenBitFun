@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
 import { injectedScript, readSource } from '../../../scripts/test-support/miniapp-bridge.mjs';
+import { builtinRuntimeLoader } from '../builtinRuntime.mjs';
 
 const assets = 'src/crates/contracts/product-domains/src/miniapp/builtin/assets/mind-map';
 const sdk = injectedScript({ app_id_esc: '"builtin-mind-map"' });
@@ -14,7 +15,19 @@ let server, browser, url;
 // host transport and Agent turn receipts are fixtures.
 function initHost() {
   window.hostCalls = [];
-  window.postMessage = ({ id, method, params, type, requestId, ok, value, error: bridgeError }) => {
+  window.postMessage = ({ id, method, params, type, requestId, ok, value, error: bridgeError, state }) => {
+    if (type === 'openbitfun:crew-chrome-probe' && window.enableNativeChrome) {
+      queueMicrotask(() => dispatchEvent(new MessageEvent('message', {source:window, data:{type:'openbitfun:event', event:'whiteboard:chrome-ready', payload:null}})));
+      return;
+    }
+    if (type === 'openbitfun:crew-chrome-state') {
+      window.crewChrome = state;
+      return;
+    }
+    if (type === 'openbitfun:crew-assistant-state') {
+      window.crewAssistant = state;
+      return;
+    }
     if (type === 'openbitfun:miniapp-agent-response') {
       dispatchEvent(new CustomEvent('fixture-agent-' + requestId, { detail: {ok, value, error: bridgeError} }));
       return;
@@ -66,8 +79,9 @@ function initHost() {
 before(async () => {
   const bootstrap = '<script>(' + initHost.toString() + ')()</script><script>' + sdk + '</script>';
   const policy = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; connect-src 'self'; img-src data: blob:; font-src data:;\">";
+  const loader = builtinRuntimeLoader(readSource(assets + '/dist/ui.bundle.js'), readSource(assets + '/ui.runtime.pack'));
   const html = readSource(assets + '/index.html').replace('<head>', () => '<head>' + policy + '<style>' + readSource(assets + '/style.css') + '</style>' + bootstrap)
-    .replace('</body>', () => '<script type="module">' + readSource(assets + '/dist/ui.bundle.js') + '</script></body>');
+    .replace('</body>', () => '<script type="module">' + loader + '</script></body>');
   assert.ok(Buffer.byteLength(html) < 16 * 1024 * 1024, 'Compiled document must fit in one MiniApp IPC frame');
   server = createServer((_req, res) => { res.writeHead(200, {'content-type':'text/html; charset=utf-8'}); res.end(html); });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -77,7 +91,7 @@ before(async () => {
 });
 after(async () => { await browser?.close(); server?.close(); });
 
-async function board(t, legacy) {
+async function board(t, legacy, nativeChrome = false) {
   const context = await browser.newContext({ viewport: {width:1280,height:760}, acceptDownloads:true });
   t.after(() => context.close());
   const page = await context.newPage();
@@ -85,9 +99,92 @@ async function board(t, legacy) {
   page.on('pageerror', e => errors.push(e.message));
   t.after(() => assert.deepEqual(errors, []));
   if (legacy) await page.addInitScript(data => localStorage.setItem('mind-maps', JSON.stringify(data)), legacy);
+  if (nativeChrome) await page.addInitScript(() => { window.enableNativeChrome = true; });
   await page.goto(url);
   return page;
 }
+async function chromeAction(page, action, staleId) {
+  await page.evaluate(({action, staleId}) => dispatchEvent(new MessageEvent('message', {source:window, data:{
+    type:'openbitfun:event', event:'whiteboard:chrome-action', payload:{activeId:staleId ?? window.crewChrome.activeId, action},
+  }})), { action, staleId });
+}
+async function assistantAction(page, command) {
+  await page.evaluate(command => dispatchEvent(new MessageEvent('message', {source:window, data:{
+    type:'openbitfun:event', event:'whiteboard:assistant-action', payload:{boardId:window.crewAssistant.boardId, command},
+  }})), command);
+}
+test('native chrome switches and exports boards while Excalidraw owns drawing and history', async t => {
+  const page = await board(t, null, true);
+  await page.waitForFunction(() => window.crewChrome?.boards.length === 1);
+  assert.equal(await page.locator('.openbitfun-crew-workspace__editor-chrome').count(), 0);
+  const original = await page.evaluate(() => window.crewChrome.activeId);
+  const zoom = page.locator('.reset-zoom-button');
+  const initialZoom = (await zoom.innerText()).trim();
+  await page.locator('.zoom-in-button').click();
+  assert.notEqual((await zoom.innerText()).trim(), initialZoom);
+  await zoom.click();
+  assert.equal((await zoom.innerText()).trim(), initialZoom);
+  const rectangle = page.getByTestId('toolbar-rectangle');
+  await page.locator('.Shape').filter({has:rectangle}).click();
+  assert.equal(await rectangle.isChecked(), true);
+  await page.locator('[data-board-tool=note]').click();
+  await page.locator('[data-crew-board-note] textarea').fill('Saved before switching');
+  await chromeAction(page, { type: 'create' });
+  await page.waitForFunction(() => window.crewChrome?.rename?.kind === 'create');
+  assert.equal(await page.locator('dialog').count(), 0);
+  await chromeAction(page, { type: 'submitName', title: 'Ideas' });
+  await page.waitForFunction(() => window.crewChrome?.boards.find(board => board.id === window.crewChrome.activeId)?.title === 'Ideas');
+  await chromeAction(page, { type: 'rename' }, original);
+  assert.equal(await page.evaluate(() => window.crewChrome.rename), null);
+  await chromeAction(page, { type: 'rename' });
+  await page.waitForFunction(() => window.crewChrome?.rename?.title === 'Ideas');
+  await chromeAction(page, { type: 'submitName', title: 'Reading notes' });
+  await page.waitForFunction(() => window.crewChrome?.boards.some(board => board.title === 'Reading notes') && !window.crewChrome.rename);
+  await chromeAction(page, { type: 'choose', id: original });
+  await page.waitForFunction(id => window.crewChrome?.activeId === id, original);
+  const waiting = page.waitForEvent('download');
+  await chromeAction(page, { type: 'export', format: 'excalidraw' });
+  const item = await waiting;
+  const scene = JSON.parse(await readFile(await item.path()));
+  assert.ok(scene.elements.some(element => element.text === 'Saved before switching'));
+  await chromeAction(page, { type: 'toggleAssistant' });
+  await page.waitForFunction(() => window.crewChrome?.assistantOpen);
+  await page.waitForFunction(() => window.crewAssistant?.modelLabel.includes('Fixture model'));
+  assert.equal(await page.getByRole('complementary', {name:'Whiteboard AI'}).count(), 0);
+  await assistantAction(page, { type: 'scope', scope: 'board' });
+  await assistantAction(page, { type: 'prompt', text: 'Organize board ideas' });
+  await page.waitForFunction(() => window.crewAssistant?.canSend);
+  await assistantAction(page, { type: 'submit', text: 'Organize board ideas' });
+  const turnId = await (await page.waitForFunction(() => window.crewAssistant?.turns.find(turn => turn.buttons.some(button => button.command.type === 'preview'))?.id)).jsonValue();
+  await assistantAction(page, { type: 'preview', turnId });
+  const plan = await (await page.waitForFunction(id => {
+    const turn = window.crewAssistant?.turns.find(turn => turn.id === id);
+    if (turn?.changes.some(change => change.label.includes('Connect ideas'))) return turn.changes;
+  }, turnId)).jsonValue();
+  const removed = plan.find(change => change.label.includes('Connect ideas'));
+  await assistantAction(page, { type: 'chooseChange', turnId, id: removed.id, checked: false });
+  await page.waitForFunction(({turnId, id}) => window.crewAssistant?.turns.find(turn => turn.id === turnId)?.changes.some(change => change.id === id && !change.checked),
+    {turnId, id:removed.id});
+  await assistantAction(page, { type: 'apply', turnId });
+  await page.waitForFunction(id => window.crewAssistant?.turns.find(turn => turn.id === id)?.applied, turnId);
+  const afterApply = page.waitForEvent('download');
+  await chromeAction(page, { type: 'export', format: 'excalidraw' });
+  const applied = JSON.parse(await readFile(await (await afterApply).path()));
+  assert.ok(applied.elements.some(element => element.text?.includes('Gather reading notes')));
+  assert.ok(applied.elements.every(element => !element.text?.includes('Connect ideas')));
+  const undo = page.getByRole('button', {name:'Undo', exact:true});
+  const redo = page.getByRole('button', {name:'Redo', exact:true});
+  await undo.click();
+  const undoExport = page.waitForEvent('download');
+  await chromeAction(page, { type:'export', format:'excalidraw' });
+  const reverted = JSON.parse(await readFile(await (await undoExport).path()));
+  assert.ok(reverted.elements.every(element => !element.text?.includes('Gather reading notes')));
+  await redo.click();
+  assert.equal(await redo.isDisabled(), true);
+  await chromeAction(page, { type: 'toggleAssistant' });
+  await page.waitForFunction(() => window.crewChrome?.assistantOpen === false);
+  await page.waitForFunction(() => window.crewAssistant === null);
+});
 async function download(page, kind) {
   await page.getByRole('button', {name:'Export',exact:true}).click();
   const waiting = page.waitForEvent('download');

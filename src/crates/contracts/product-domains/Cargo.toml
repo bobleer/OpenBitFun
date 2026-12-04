@@ -57,7 +57,7 @@ ts-rs = { workspace = true, optional = true }
 [features]
 default = []
 plugin-source = ["hex", "sha2"]
-miniapp = ["dirs", "hex", "sha2", "which"]
+miniapp = ["dirs", "hex", "sha2", "which", "dep:base64", "dep:flate2"]
 function-agents = ["log"]
 external-sources = ["hex", "hmac", "sha2", "url"]
 legacy-migration = []
@@ -69,6 +69,11 @@ ts = ["dep:ts-rs", "openbitfun-core-types/ts", "openbitfun-permission-contracts/
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt"] }
+
+[build-dependencies]
+base64 = { workspace = true, optional = true }
+flate2 = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
 
 [lints]
 workspace = true

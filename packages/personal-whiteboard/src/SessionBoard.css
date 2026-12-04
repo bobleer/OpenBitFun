@@ -124,29 +124,3 @@ html[data-whiteboard-chrome] .excalidraw {
     display: none; /* The compact panel has no arrow pointing at a swatch. */
   }
 }
-
-.board-proposal-preview {
-  box-sizing: border-box;
-  width: 100%;
-  height: 100%;
-  max-width: none;
-  max-height: none;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  overflow: auto;
-}
-.board-proposal-preview img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  cursor: zoom-in;
-}
-.board-proposal-preview.drawing-scale img {
-  width: auto;
-  height: auto;
-  min-width: 100%;
-  min-height: 100%;
-  cursor: zoom-out;
-}
