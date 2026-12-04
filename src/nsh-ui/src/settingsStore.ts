@@ -196,8 +196,36 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   ...(superAgentUi() ? SUPER_AGENT_DEVICE_SECTIONS : []),
   {
     id: "general",
-    title: "Startup",
+    title: "Startup & updates",
     titleKey: "settings.section.startup",
+    page: "general",
+    fields: [
+      {
+        id: "prevent-sleep",
+        label: "Keep the computer awake",
+        labelKey: "settings.field.preventSleep",
+        descriptionKey: "settings.field.preventSleepDesc",
+        path: "app.prevent_sleep",
+        kind: "boolean",
+        optional: true,
+        keywords: ["sleep", "awake"],
+      },
+      {
+        id: "auto-update",
+        label: "Check for updates automatically",
+        labelKey: "settings.field.autoUpdate",
+        descriptionKey: "settings.field.autoUpdateDesc",
+        path: "app.auto_update",
+        kind: "boolean",
+        optional: true,
+        keywords: ["update", "upgrade"],
+      },
+    ],
+  },
+  {
+    id: "general-window",
+    title: "Window & notifications",
+    titleKey: "settings.section.windowNotifications",
     page: "general",
     fields: [
       {
@@ -207,7 +235,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
         descriptionKey: "settings.field.closeButtonDesc",
         path: "app.close_button_behavior",
         kind: "select",
-        selectPresentation: "segmented",
+        selectPresentation: "dropdown",
         options: [
           { value: "minimize_to_tray", label: "Minimize to tray", labelKey: "settings.opt.minimizeToTray" },
           { value: "quit", label: "Quit", labelKey: "settings.opt.quit" },
@@ -238,26 +266,6 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       },
       // `telemetry`, `confirm_on_exit` and `restore_windows` are stored on the
       // host but nothing reads them, so they are not drawn.
-      {
-        id: "auto-update",
-        label: "Check for updates automatically",
-        labelKey: "settings.field.autoUpdate",
-        descriptionKey: "settings.field.autoUpdateDesc",
-        path: "app.auto_update",
-        kind: "boolean",
-        optional: true,
-        keywords: ["update", "upgrade"],
-      },
-      {
-        id: "prevent-sleep",
-        label: "Keep the computer awake",
-        labelKey: "settings.field.preventSleep",
-        descriptionKey: "settings.field.preventSleepDesc",
-        path: "app.prevent_sleep",
-        kind: "boolean",
-        optional: true,
-        keywords: ["sleep", "awake"],
-      },
     ],
   },
   {

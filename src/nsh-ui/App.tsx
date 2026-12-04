@@ -354,6 +354,10 @@ const LazySettingsScene = createLazyScene(() => ensureSettingsModule().then(m =>
   if (!m) throw new Error("SettingsScene chunk unavailable");
   return m.SettingsScene;
 })).Component;
+const LazySettingsNavigation = createLazyScene(() => ensureSettingsModule().then(m => {
+  if (!m) throw new Error("SettingsScene chunk unavailable");
+  return m.SettingsDockedNavigation;
+})).Component;
 const LazySshWorkspaceModals = createLazyScene(() => import("./src/ui/SshWorkspaceModals").then(m => m.SshWorkspaceModals)).Component;
 
 const sshModalsEverOpened = signal(false);
@@ -758,7 +762,7 @@ function sceneElementForGroup(group: string) {
     case "terminal":
       return <LazyTerminalScene />;
     case "settings":
-      return <LazySettingsScene />;
+      return <LazySettingsScene dockedNavigation={sidebarDocked()} />;
     case "browser":
       return <BrowserScene />;
     default:
@@ -1093,8 +1097,14 @@ function showCloudHistory(): boolean {
 
 function NavPanel(props: { onNavigate?: () => void }) {
   return (
-    <If when={superAgentUi()} else={<DeviceNavPanel onNavigate={props.onNavigate} />}>
-      <SuperAgentNavPanel onNavigate={props.onNavigate} />
+    <If when={sidebarDocked() && activeScene() === "settings"} else={
+      <If when={superAgentUi()} else={<DeviceNavPanel onNavigate={props.onNavigate} />}>
+        <SuperAgentNavPanel onNavigate={props.onNavigate} />
+      </If>
+    }>
+      <SidebarPanel label={tr("settings.navigation")} footer={<AccountRow />}>
+        <LazySettingsNavigation />
+      </SidebarPanel>
     </If>
   );
 }

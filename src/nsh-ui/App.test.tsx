@@ -1501,7 +1501,7 @@ test("settings scene reads the configured fields", async () => {
 
   await app.press("Settings");
   await app.press("nav-settings-page-general");
-  await app.waitFor("Startup");
+  await app.waitFor("Startup & updates");
   expect(app.texts().join("\n")).toContain("Close button");
   // Settings opens one page at a time: the editor's rows are not drawn here.
   expect(app.shows("editor-font-size")).toBe(false);
@@ -1524,7 +1524,7 @@ test("settings scene writes toggles, selects and numbers", async () => {
 
   await app.press("Settings");
   await app.press("nav-settings-page-general");
-  await app.waitFor("Startup");
+  await app.waitFor("Startup & updates");
 
   await app.press("notify-permission-request");
   expect(backend.settingsWrites).toContainEqual({ path: "app.notifications.permission_request_notify", value: true });
@@ -1621,10 +1621,11 @@ test("settings switches interface language live across English, Simplified Chine
   await app.press("Settings");
   await app.press("nav-settings-page-general");
   await app.waitFor("Interface language");
-  await app.waitFor("Startup");
+  await app.waitFor("Startup & updates");
 
-  const expectCloseButtonSegments = (messages: Record<keyof typeof enUSMessages, string>) => {
-    // All choices stay directly visible; changing language must not turn this into a dropdown.
+  const openCloseButtonOptions = async (messages: Record<keyof typeof enUSMessages, string>) => {
+    await app.press("id:close-button");
+    await app.waitFor("label:close-button-minimize_to_tray");
     for (const [value, key] of [
       ["minimize_to_tray", "settings.opt.minimizeToTray"],
       ["quit", "settings.opt.quit"],
@@ -1633,9 +1634,8 @@ test("settings switches interface language live across English, Simplified Chine
       expect(app.shows(`close-button-${value}`)).toBe(true);
       expect(app.texts()).toContain(messages[key]);
     }
-    expect(app.shows("close-button")).toBe(false);
   };
-  expectCloseButtonSegments(enUSMessages);
+  await openCloseButtonOptions(enUSMessages);
   await app.press("close-button-quit");
   expect(backend.settingsWrites).toContainEqual({ path: "app.close_button_behavior", value: "quit" });
 
@@ -1648,14 +1648,14 @@ test("settings switches interface language live across English, Simplified Chine
   // read and written back from here.
   await chooseLocale("zh-CN");
   await app.waitFor("界面语言");
-  await app.waitFor("启动");
+  await app.waitFor("启动与更新");
   expect(app.shows("设置")).toBe(true);
   const languageCalls = () =>
     backend.calls
       .filter(call => call.action === "i18n_set_language")
       .map(call => (call.request as { language?: string })?.language);
   expect(languageCalls().pop()).toBe("zh-CN");
-  expectCloseButtonSegments(zhCNMessages);
+  await openCloseButtonOptions(zhCNMessages);
   await app.press("close-button-ask");
   expect(backend.settingsWrites).toContainEqual({ path: "app.close_button_behavior", value: "ask" });
 
@@ -1664,16 +1664,16 @@ test("settings switches interface language live across English, Simplified Chine
   await app.waitFor("介面語言");
   expect(app.shows("設定")).toBe(true);
   expect(languageCalls().pop()).toBe("zh-TW");
-  expectCloseButtonSegments(zhTWMessages);
+  await openCloseButtonOptions(zhTWMessages);
   await app.press("close-button-minimize_to_tray");
   expect(backend.settingsWrites).toContainEqual({ path: "app.close_button_behavior", value: "minimize_to_tray" });
 
   // Switch back to English -> restores cleanly and persists canonical en-US.
   await chooseLocale("en-US");
   await app.waitFor("Interface language");
-  await app.waitFor("Startup");
+  await app.waitFor("Startup & updates");
   expect(languageCalls().pop()).toBe("en-US");
-  expectCloseButtonSegments(enUSMessages);
+  await openCloseButtonOptions(enUSMessages);
   expect(backend.settingsWrites.some(entry => entry.path === "app")).toBe(false);
 });
 
@@ -2612,6 +2612,7 @@ test("settings reads the permission policy and writes the mode back as the deskt
   await app.waitFor("Composer switch on");
 
   // Auto approves through a model: the strategy is what selects it.
+  await app.press("id:settings-permission-mode");
   await app.press("permission-mode-auto");
   const auto = backend.settingsWrites.filter(entry => entry.path === "tool_permissions").pop();
   expect(auto?.value).toMatchObject({
@@ -2621,6 +2622,7 @@ test("settings reads the permission policy and writes the mode back as the deskt
   });
 
   // Full access asks once more before it is applied, and keeps the rules.
+  await app.press("id:settings-permission-mode");
   await app.press("permission-mode-full_access");
   expect(backend.settingsWrites.filter(entry => entry.path === "tool_permissions").length).toBe(1);
   await app.waitFor(
@@ -2730,6 +2732,7 @@ test("approval model roles follow the interface language", async () => {
   const app = await open("./App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
   await app.press("Settings");
   await app.press("nav-settings-page-permissions");
+  await app.press("id:settings-permission-mode");
   await app.press("permission-mode-auto");
   for (const [locale, fast, primary] of [
     ["zh-CN", "快速模型", "主模型"],
@@ -2759,6 +2762,7 @@ test("automatic approval picks a model, its fallbacks, and the decision model ke
   await app.waitFor(
     "Choose Auto above to let a model assess tool calls; these settings decide how it does that.",
   );
+  await app.press("id:settings-permission-mode");
   await app.press("permission-mode-auto");
 
   // The workspace's primary role and the configured model are both offered.
@@ -2950,7 +2954,7 @@ test("usage draws the fixed six-month activity grid beside the range", async () 
   await app.waitFor("Usage");
   // The grid is the host's view model: its total, not a sum of trend buckets.
   await app.waitFor("Each cell is one day; the busiest day is darkest. 4.0K tokens over the window.");
-  expect(app.texts().findIndex(text => text.startsWith("Activity ·"))).toBeLessThan(
+  expect(app.texts().indexOf("Daily usage over the last six months")).toBeLessThan(
     app.texts().indexOf("Selected period"),
   );
 

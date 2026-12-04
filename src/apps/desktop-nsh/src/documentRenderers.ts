@@ -21,11 +21,13 @@ import divinationShowcase from "../assets/vendor/space-showcases/daily-divinatio
 import gomokuShowcase from "../assets/vendor/space-showcases/gomoku.webp";
 import pptShowcase from "../assets/vendor/space-showcases/ppt-live.webp";
 import regexShowcase from "../assets/vendor/space-showcases/regex-playground.webp";
+import defaultAppearancePreview from "../assets/vendor/appearance/default-preview.webp";
 import { poolStrategyArtwork } from "../../../nsh-ui/src/poolStrategyArtwork";
 
 setRendererAssets({
   mermaidScript, katexScript, katexStyle, echartsScript, whiteboardScript, pdfScript, figureScript, figureImageLoader,
   figureAtlas: { stylesheet: atlasStyle, notices: atlasNotices },
+  defaultAppearancePreview,
   spaceShowcases: { "builtin-coding-selfie": codingShowcase, "builtin-daily-divination": divinationShowcase,
     "builtin-gomoku": gomokuShowcase, "builtin-ppt-live": pptShowcase, "builtin-regex-playground": regexShowcase },
 });
