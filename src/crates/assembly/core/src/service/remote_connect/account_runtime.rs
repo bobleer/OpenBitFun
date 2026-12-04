@@ -517,14 +517,24 @@ impl AccountRuntime {
         transaction_id: Option<String>,
     ) -> Result<AccountLoginProgress> {
         if let Some(transaction_id) = transaction_id {
-            let response = self.poll_github_auth(transaction_id).await?;
-            match response.status.as_str() {
-                "pending" => return Ok(AccountLoginProgress::Waiting),
-                "authorized" => {}
-                _ => {
-                    return Err(anyhow!(
-                        "GitHub authorization expired or was not completed; restart sign-in"
-                    ))
+            match self.poll_github_auth(transaction_id).await {
+                Ok(response) => match response.status.as_str() {
+                    "pending" => return Ok(AccountLoginProgress::Waiting),
+                    "authorized" => {}
+                    _ => {
+                        return Err(anyhow!(
+                            "GitHub authorization expired or was not completed; restart sign-in"
+                        ))
+                    }
+                },
+                Err(error) => {
+                    // If a prior poll already persisted the identity token pair
+                    // and only directory registration failed transiently, allow
+                    // retrying completion without forcing a brand-new OAuth flow.
+                    let mut identity = openbitfun_services_integrations::account_identity::AccountIdentityClient::from_environment().await?;
+                    if identity.me().await?.is_none() {
+                        return Err(error);
+                    }
                 }
             }
         } else {
@@ -538,6 +548,13 @@ impl AccountRuntime {
         Ok(AccountLoginProgress::Complete(
             self.login_with_identity().await?,
         ))
+    }
+
+    pub async fn cancel_github_auth(&self, transaction_id: Option<String>) {
+        openbitfun_services_integrations::account_identity::cancel_auth_flow(
+            transaction_id.as_deref(),
+        )
+        .await;
     }
 
     /// Sends an email sign-in code (the in-app sign-in; no browser).

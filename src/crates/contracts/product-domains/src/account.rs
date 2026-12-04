@@ -444,12 +444,125 @@ pub struct DeviceAuthTransaction {
     pub poll_interval_seconds: u32,
 }
 
+const GITHUB_OAUTH_AUTHORIZE_PREFIX: &str = "https://github.com/login/oauth/authorize?";
+
+/// Canonical validation for a GitHub OAuth authorization URL shared by every
+/// surface (desktop, CLI, phone, browser gateway).
+///
+/// Rejects wrong origins/paths, whitespace, newlines, control/box-drawing
+/// characters, and malformed or non-HTTPS `redirect_uri` parameters.
+pub fn validate_github_authorization_url(raw: &str) -> bool {
+    if raw.is_empty()
+        || raw.len() > 4096
+        || !raw.is_ascii()
+        || raw
+            .bytes()
+            .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+    {
+        return false;
+    }
+    let Some(rest) = raw.strip_prefix(GITHUB_OAUTH_AUTHORIZE_PREFIX) else {
+        return false;
+    };
+    let query = rest.split('#').next().unwrap_or("");
+    if query.is_empty() {
+        return false;
+    }
+    let mut saw_param = false;
+    for pair in query.split('&') {
+        let Some((key, value)) = pair.split_once('=') else {
+            return false;
+        };
+        if key.is_empty() {
+            return false;
+        }
+        if !value.is_empty() {
+            saw_param = true;
+        }
+        if key == "redirect_uri" {
+            let Some(decoded) = percent_decode_ascii(value) else {
+                return false;
+            };
+            if !is_valid_oauth_redirect_uri(&decoded) {
+                return false;
+            }
+        }
+    }
+    saw_param
+}
+
+fn percent_decode_ascii(input: &str) -> Option<String> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut idx = 0;
+    while idx < bytes.len() {
+        match bytes[idx] {
+            b'%' => {
+                if idx + 2 >= bytes.len() {
+                    return None;
+                }
+                let hi = (bytes[idx + 1] as char).to_digit(16)?;
+                let lo = (bytes[idx + 2] as char).to_digit(16)?;
+                let decoded = ((hi << 4) | lo) as u8;
+                if !decoded.is_ascii()
+                    || decoded.is_ascii_whitespace()
+                    || decoded.is_ascii_control()
+                {
+                    return None;
+                }
+                out.push(decoded);
+                idx += 3;
+            }
+            b'+' => {
+                // OAuth redirect URIs must not carry spaces.
+                return None;
+            }
+            b => {
+                if !b.is_ascii() || b.is_ascii_whitespace() || b.is_ascii_control() {
+                    return None;
+                }
+                out.push(b);
+                idx += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn is_valid_oauth_redirect_uri(uri: &str) -> bool {
+    let (allow_http, rest) = if let Some(rest) = uri.strip_prefix("https://") {
+        (false, rest)
+    } else if let Some(rest) = uri.strip_prefix("http://") {
+        (true, rest)
+    } else {
+        return false;
+    };
+    let (authority, path) = match rest.split_once('/') {
+        Some((authority, path)) => (authority, Some(path)),
+        None => (rest, None),
+    };
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    if allow_http {
+        let host = if let Some(bracketed) = authority.strip_prefix('[') {
+            bracketed.split(']').next().unwrap_or("")
+        } else {
+            authority.split(':').next().unwrap_or("")
+        };
+        if !matches!(host, "127.0.0.1" | "localhost" | "::1") {
+            return false;
+        }
+    }
+    // Real OAuth callback URIs always specify a non-empty path; rejecting bare
+    // origins catches truncated terminal wraps like `https://auth.openbitfun.com`.
+    path.is_some_and(|p| !p.is_empty() && !p.starts_with('?') && !p.starts_with('#'))
+}
+
 impl DeviceAuthTransaction {
     /// Only the authorization URL and an adapter-owned poll handle leave the host.
     pub fn github_challenge(&self, handle: String) -> Option<GitHubAuthStart> {
-        if !self
-            .authorization_url
-            .starts_with("https://github.com/login/oauth/authorize?")
+        if !validate_github_authorization_url(&self.authorization_url)
             || self.transaction_id.is_empty()
             || self.transaction_secret.is_empty()
         {
@@ -622,6 +735,24 @@ mod identity_view_tests {
         );
         transaction.authorization_url = "https://example.com/sign-in#ticket=abc".into();
         assert!(transaction.github_challenge("handle".into()).is_none());
+
+        // Real production-shaped GitHub OAuth URL passes; wrapped/corrupted
+        // redirect_uri variants fail loudly.
+        assert!(validate_github_authorization_url(
+            "https://github.com/login/oauth/authorize?client_id=Ov23li&redirect_uri=https%3A%2F%2Fauth.openbitfun.com%2Fapi%2Fv1%2Fauth%2Fgithub%2Fcallback&state=abc&code_challenge=xyz&code_challenge_method=S256"
+        ));
+        assert!(!validate_github_authorization_url(
+            "https://github.com/login/oauth/authorize?client_id=Ov23li&redirect_uri=https%3A%2F%2Fauth.openbitfun.com"
+        ));
+        assert!(!validate_github_authorization_url(
+            "https://github.com/login/oauth/authorize?client_id=Ov23li&redirect_uri=https%3A%2F%2Fauth.openbitfun.com%2Fapi%2F│v1"
+        ));
+        assert!(!validate_github_authorization_url(
+            "https://github.com/login/oauth/authorize?client_id=Ov23li&redirect_uri=http%3A%2F%2Fevil.example%2Fcb"
+        ));
+        assert!(!validate_github_authorization_url(
+            "https://github.com/login/oauth/authorize?state=abc\n&foo=bar"
+        ));
     }
 
     #[test]

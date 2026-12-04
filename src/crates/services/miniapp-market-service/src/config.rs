@@ -128,7 +128,9 @@ impl MarketConfig {
 
     pub fn github_callback_url(&self) -> String {
         self.github_callback_url
-            .clone()
+            .as_deref()
+            .map(|url| url.trim_end_matches('/').to_string())
+            .filter(|url| !url.is_empty())
             .unwrap_or_else(|| format!("{}/api/v1/auth/github/callback", self.public_base_url))
     }
 
@@ -225,5 +227,32 @@ mod tests {
             Some("http://127.0.0.1:9710")
         );
         assert_eq!(origin_of("not a url"), None);
+    }
+
+    #[test]
+    fn github_callback_url_strips_trailing_slash() {
+        let config = MarketConfig {
+            profile: ServiceProfile::Auth,
+            bind: "127.0.0.1:9711".parse().unwrap(),
+            public_base_url: "https://auth.example.com".into(),
+            auth_api_url: None,
+            database_path: PathBuf::from("auth.sqlite"),
+            artifact_dir: PathBuf::from("artifacts"),
+            web_dir: PathBuf::from("web"),
+            github_callback_url: Some(
+                "https://auth.example.com/api/v1/auth/github/callback/".into(),
+            ),
+            github_client_id: Some("id".into()),
+            github_client_secret: Some("secret".into()),
+            session_secret: "secret-at-least-24-characters".into(),
+            admin_github_ids: HashSet::new(),
+            admin_emails: HashSet::new(),
+            public_browse: false,
+            web_submissions_enabled: false,
+        };
+        assert_eq!(
+            config.github_callback_url(),
+            "https://auth.example.com/api/v1/auth/github/callback"
+        );
     }
 }
