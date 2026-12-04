@@ -450,7 +450,12 @@ fn main_desktop_prompts_use_direct_visual_batches_without_mandatory_delegation()
 
 #[test]
 fn primary_mode_prompts_reply_briefly_in_plain_text_before_starting_work() {
-    for name in ["standard_mode", "ultimate_mode", "creative_mode"] {
+    for name in [
+        "claw_mode",
+        "standard_mode",
+        "ultimate_mode",
+        "creative_mode",
+    ] {
         let prompt = agent_prompt(name).unwrap();
         assert!(
             prompt.contains(
