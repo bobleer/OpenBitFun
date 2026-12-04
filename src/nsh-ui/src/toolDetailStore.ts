@@ -114,6 +114,18 @@ export function publishedFigure(turn: TranscriptTurnView | undefined, uri: strin
     : undefined;
 }
 
+function readerKeyFor(owner: FigureOwner, turn: TranscriptTurnView, uri: string): string {
+  return "openbitfun.nsh.figure-reader.v1:" + JSON.stringify([
+    owner.viaFleet, owner.deviceId, owner.workspaceId, owner.sessionId, turn.turnIndex, turn.turnId, uri,
+  ]);
+}
+
+export function publishedFigureReaderKey(turn: TranscriptTurnView | undefined, uri: string): string | undefined {
+  if (!turn || !publishedFigure(turn, uri)) return undefined;
+  const owner = sources.get(turn);
+  return owner ? readerKeyFor(owner, turn, canonicalVisualizePath(uri)) : undefined;
+}
+
 /** Read immutable HTML from the original turn on the device that owns the session. */
 export async function readPublishedFigureSource(turn: TranscriptTurnView, uri: string): Promise<{
   source: string; readerKey: string; bindings?: unknown; owner: FigureOwner; bindingRefreshSupported: boolean;
@@ -130,10 +142,7 @@ export async function readPublishedFigureSource(turn: TranscriptTurnView, uri: s
     Buffer.byteLength(saved.source, "utf8") !== saved.contentBytes) {
     throw new Error("The published figure does not match its transcript summary");
   }
-  const readerKey = "openbitfun.nsh.figure-reader.v1:" + JSON.stringify([
-    owner.viaFleet, owner.deviceId, owner.workspaceId, owner.sessionId, turn.turnIndex, turn.turnId, uri,
-  ]);
-  return { source: saved.source, readerKey, bindings: saved.bindings, owner,
+  return { source: saved.source, readerKey: readerKeyFor(owner, turn, uri), bindings: saved.bindings, owner,
     bindingRefreshSupported: saved.bindingRefreshSupported === true };
 }
 

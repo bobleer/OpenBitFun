@@ -100,7 +100,7 @@ test("the desktop app previews HTML through its gateway, with the page's own CSS
     return invoke(data);
   };
   const app = await open("./fixtures/nativeApp.tsx", { ...DESKTOP, host: { handlers: overNativeWire(backend.handlers) } });
-  await app.waitFor("nav-library");
+  await app.waitFor("global-search-trigger");
   await openToolScene(app, "files");
   await app.waitFor("Explorer");
 

@@ -1,5 +1,4 @@
 import { bindChart, comparisonGroups, comparisonSchema } from './chartConfig';
-import { widgetSchema, type Widget } from './widgets';
 import { z } from 'zod/v4';
 
 const text = z.string().trim().min(1).max(512);
@@ -139,7 +138,6 @@ export type VisualDocument =
       charts: BoundChart[];
       filter?: { field: string; groups: string[]; configs: unknown[] };
     }
-  | { kind: 'widget'; title: string; widget: Widget }
   | { kind: 'static'; html: string; hasControls: boolean }
   | { kind: 'invalid' }
   | { kind: 'visual'; title: string; spec: VisualSpec };
@@ -184,7 +182,6 @@ export function parseVisualDocument(html: string): VisualDocument {
             : undefined,
       };
     }
-    if (input?.version === 2) return { kind: 'widget', title, widget: widgetSchema.parse(input) };
     const spec = visualSchema.parse(input);
     if (
       !spec.rows.length ||

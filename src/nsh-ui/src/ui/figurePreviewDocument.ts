@@ -6,6 +6,7 @@ import { rendererAssets } from "../documentRenderers";
 import { readFigureReaderState } from "../figureReaderStore";
 import { currentLocale, tr } from "../i18n";
 import { palette, radii, resolvedScheme, space, textSize, textStyle } from "../theme";
+import type { Widget, WidgetOf } from "../visualize/figureSchema";
 import { readEchartsScript, readRendererAsset, resolveBrowserAsset } from "./documentRendererAssets";
 import { materializeFigureAtlas } from "./figureAtlas";
 import { buildFigureBindingGuest, figureBindingRelay, type FigureSourceRow } from "./figureBindingGuest";
@@ -13,6 +14,14 @@ import { buildFigureBindingGuest, figureBindingRelay, type FigureSourceRow } fro
 const SHELL_POLICY = "default-src 'none'; frame-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'";
 const FRAME_POLICY = "default-src 'none'; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'";
 const DATA_ROOT = "openbitfun-figure-data";
+
+export type NativeFigureKind = Widget["kind"];
+export interface FigureWidget<K extends NativeFigureKind = NativeFigureKind> {
+  title: string;
+  readerKey: string;
+  data: WidgetOf<K>;
+  initial: Record<string, string>;
+}
 
 export type FigurePreviewDocument = (
   | { html: string; inject?: string; src?: never; reader?: { key: string; nonce: string } }
@@ -25,21 +34,36 @@ export type FigurePreviewDocument = (
   bindingNonce?: string;
 };
 
-/** HTML snapshots with a direct JSON declaration use the built-in renderer. */
-export function hasFigureDeclaration(source: string): boolean {
-  if (!/data-openbitfun-visualize/i.test(source)) return false;
+type FigureDeclaration = { script?: DefaultTreeAdapterTypes.Element; caption?: DefaultTreeAdapterTypes.Element };
+
+function figureDeclarations(source: string): FigureDeclaration[] {
+  if (!/data-openbitfun-visualize/i.test(source)) return [];
   type Parent = DefaultTreeAdapterTypes.ParentNode;
+  const declarations: FigureDeclaration[] = [];
   const pending: Parent[] = [parseFragment(source)];
   while (pending.length > 0) {
     for (const child of pending.pop()!.childNodes) {
       if (!("tagName" in child)) continue;
-      if (child.tagName === "figure" && child.attrs.some(attr => attr.name === "data-openbitfun-visualize") &&
-          child.childNodes.some(node => "tagName" in node && node.tagName === "script" &&
-            node.attrs.some(attr => attr.name === "type" && attr.value === "application/json"))) return true;
+      if (child.tagName === "figure" && child.attrs.some(attr => attr.name === "data-openbitfun-visualize")) {
+        const declaration: FigureDeclaration = {};
+        for (const node of child.childNodes) {
+          if (!("tagName" in node)) continue;
+          if (node.tagName === "figcaption") declaration.caption ??= node;
+          if (node.tagName === "script" && node.attrs.some(attr => attr.name === "type" && attr.value === "application/json")) {
+            declaration.script ??= node;
+          }
+        }
+        declarations.push(declaration);
+      }
       pending.push(child);
     }
   }
-  return false;
+  return declarations;
+}
+
+/** HTML snapshots with a direct JSON declaration use a built-in renderer. */
+export function hasFigureDeclaration(source: string): boolean {
+  return figureDeclarations(source).some(declaration => declaration.script);
 }
 
 function figureThemeCss(): string {
@@ -217,25 +241,35 @@ async function declarationPreview(source: string, key: string, followUp: boolean
   return { html: `${html}<script>${inline}</script></body></html>`, reader };
 }
 
-export async function createFigurePreviewDocument(
-  source: string, readerKey: string, followUp: boolean, title: string,
-  options: { bindings?: unknown; signal?: AbortSignal; online?: AbortSignal } = {},
+async function createHtmlFigure(
+  source: string, readerKey: string, resolvedBindings: unknown,
+  atlas: Awaited<ReturnType<typeof materializeFigureAtlas>>,
 ): Promise<FigurePreviewDocument> {
-  const atlas = await materializeFigureAtlas(source, { readerKey, online: options.online });
-  if (!atlas && hasFigureDeclaration(source)) return declarationPreview(source, readerKey, followUp, title);
   const fragment = atlas?.html ?? source;
   const nonce = source.startsWith("<!-- vis-bindings\n") ? Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("hex") : undefined;
-  const bindings = buildFigureBindingGuest(source, options.bindings, Buffer.byteLength(fragment, "utf8"), nonce);
+  const bindings = buildFigureBindingGuest(source, resolvedBindings, Buffer.byteLength(fragment, "utf8"), nonce);
   const canUpdate = bindings.sources.some(row => row.declaration.type === "tool" || row.declaration.type === "library");
   const preview = await htmlPreview(bindings.prefix + fragment, !!bindings.prefix, canUpdate ? nonce : undefined);
   return {
     ...preview,
     streetMap: atlas?.streetPending ? {
       failed: atlas.streetFailed,
-      load: signal => createFigurePreviewDocument(source, readerKey, followUp, title, { ...options, online: signal }),
+      load: async online => {
+        const upgraded = await materializeFigureAtlas(source, { readerKey, online });
+        return createHtmlFigure(source, readerKey, resolvedBindings, upgraded);
+      },
     } : undefined,
     saveStreet: atlas?.saveStreet,
     sources: bindings.sources,
     invalidBindings: bindings.invalid,
   };
+}
+
+export async function createFigurePreviewDocument(
+  source: string, readerKey: string, followUp: boolean, title: string,
+  options: { bindings?: unknown; online?: AbortSignal } = {},
+): Promise<FigurePreviewDocument> {
+  const atlas = await materializeFigureAtlas(source, { readerKey, online: options.online });
+  if (!atlas && hasFigureDeclaration(source)) return declarationPreview(source, readerKey, followUp, title);
+  return createHtmlFigure(source, readerKey, options.bindings, atlas);
 }

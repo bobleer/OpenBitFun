@@ -3,8 +3,11 @@
 // (`LayerDiagram`, `IllustratedPanel`, `VisualCalendar`, `WidgetView` specialist
 // widgets, and crisp Canvas charts).
 
-import { Canvas, computed, Path2D, Scroll, signal, Text, View } from "nsh";
+import { Canvas, cleanup, computed, Path2D, Scroll, signal, Text, View } from "nsh";
 import type { Signal } from "nsh";
+import { readFigureReaderState } from "../figureReaderStore";
+import { FigureWidgetView } from "../ui/FigureWidgetView";
+import { widgetSchema, type Widget } from "./figureSchema";
 import { DatePicker } from "nsh/base";
 import type { DatePickerValue } from "nsh/base";
 import { compactLayout, fontMono, palette, radii, space, textLineHeight, textSize, typeScale } from "../theme";
@@ -1305,7 +1308,19 @@ function isEditorialKind(figure: FigureSpec): boolean {
   return kind === "layers" || kind === "tabs";
 }
 
-export function NativeFigure(props: { figureKey: string; figures: FigureSpec[]; onFollowUp: FollowUp; testID?: string }) {
+function NativeLibraryWidget(props: { data: Widget; title: string; readerKey: string; onFollowUp: FollowUp }) {
+  const initial = signal<Record<string, string> | null>(null);
+  let mounted = true;
+  cleanup(() => { mounted = false; });
+  void readFigureReaderState(props.readerKey).then(state => {
+    if (mounted) initial.set(state?.widget ?? {});
+  });
+  return <If when={initial()}>{snapshot => <FigureWidgetView showCaption onFollowUp={props.onFollowUp}
+    figure={{ data: props.data, title: props.title, readerKey: props.readerKey, initial: snapshot() }} />}</If>;
+}
+
+export function NativeFigure(props: { figureKey: string; figures: FigureSpec[]; onFollowUp: FollowUp;
+  readerKey?: string; title?: string; testID?: string }) {
   const editorial = () => props.figures.length === 1 && isEditorialKind(props.figures[0]);
   return (
     <View
@@ -1324,6 +1339,13 @@ export function NativeFigure(props: { figureKey: string; figures: FigureSpec[]; 
       }}
     >
       {props.figures.map((figure, index) => {
+        const widget = widgetSchema.safeParse(figure.spec);
+        if (widget.success) {
+          const base = props.readerKey ?? `openbitfun.nsh.figure-reader.v1:${props.figureKey}`;
+          const readerKey = props.figures.length === 1 ? base : `${base}:${index}`;
+          return <NativeLibraryWidget data={widget.data} readerKey={readerKey}
+            title={figure.caption || props.title || ""} onFollowUp={props.onFollowUp} />;
+        }
         const kind = text(figure.spec.kind);
         const ownsCaption =
           kind === "layers" ||
