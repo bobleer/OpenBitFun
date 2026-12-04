@@ -6479,9 +6479,34 @@ function permissionModeLabel(mode: "ask" | "auto" | "full_access"): string {
       : tr("chat.permissionMode.ask");
 }
 
+function permissionModeIcon(mode: "ask" | "auto" | "full_access"): IconName {
+  return mode === "full_access"
+    ? "unlock"
+    : mode === "auto"
+      ? "sparkles"
+      : "shield";
+}
+
+function permissionModeTint(mode: "ask" | "auto" | "full_access", neutral: string): string {
+  return mode === "full_access"
+    ? palette().warning
+    : mode === "auto"
+      ? palette().accent
+      : neutral;
+}
+
+function permissionModeSoftBg(mode: "ask" | "auto" | "full_access"): string {
+  return mode === "full_access"
+    ? palette().warningSoft
+    : mode === "auto"
+      ? palette().accentSoft
+      : palette().panelHover;
+}
+
 /**
- * Shared session permission-mode shield button rendered in both Primary and Secondary composers.
- * Shows warning amber in `full_access` and calm neutral tint in `ask` / `auto`.
+ * Shared session permission-mode button rendered in both Primary and Secondary composers.
+ * Mirrors the effective mode's icon and semantic tint: `ask` -> neutral shield,
+ * `auto` -> accent sparkles, `full_access` -> warning amber unlock.
  */
 function ComposerPermissionShield(props: {
   pane: 0 | 1 | "btw";
@@ -6522,20 +6547,32 @@ function ComposerPermissionShield(props: {
           width: compactLayout() || props.compact?.() ? layout.touchTarget : chatComposerMetrics.controlHeight,
           height: compactLayout() || props.compact?.() ? layout.touchTarget : chatComposerMetrics.controlHeight,
           borderRadius: radii.pill,
-          backgroundColor: pickerActive()
-            ? isFullAccess()
-              ? palette().warningSoft
-              : palette().panelHover
-            : "transparent",
+          backgroundColor: pickerActive() ? permissionModeSoftBg(mode()) : "transparent",
           cursor: "pointer",
           userSelect: "none",
           ...pressTransition(MOTION_DURATION.fast),
         }}
-        hoverStyle={{ backgroundColor: isFullAccess() ? palette().warningSoft : palette().panelHover }}
+        hoverStyle={{ backgroundColor: permissionModeSoftBg(mode()) }}
         activeStyle={tactileActiveStyle(0.95)}
         focusVisibleStyle={focusRingStyle()}
       >
-        <Icon name="shield" size={16} color={isFullAccess() ? palette().warning : palette().textMuted} />
+        <MorphSlot
+          morphKey={mode}
+          mode="scale"
+          duration={MOTION_DURATION.fast}
+          style={{ alignItems: "center", justifyContent: "center" }}
+        >
+          <View
+            testID={`permission-mode-icon-${permissionModeIcon(mode())}`}
+            style={{ alignItems: "center", justifyContent: "center" }}
+          >
+            <Icon
+              name={permissionModeIcon(mode())}
+              size={16}
+              color={permissionModeTint(mode(), palette().textMuted)}
+            />
+          </View>
+        </MorphSlot>
       </View>
     </If>
   );
@@ -6582,7 +6619,11 @@ function PermissionModeSurface(props: { placement: Placement; align: "start" | "
           >
             <ListRowContent
               icon={row().icon}
-              iconColor={row().mode === "full_access" ? palette().warning : palette().textSecondary}
+              iconColor={
+                row().mode === null
+                  ? palette().textSecondary
+                  : permissionModeTint(row().mode!, palette().textSecondary)
+              }
               title={
                 row().mode === null
                   ? tr("chat.permissionMode.defaultWith", { mode: permissionModeLabel(permissionMode() ?? "ask") })
