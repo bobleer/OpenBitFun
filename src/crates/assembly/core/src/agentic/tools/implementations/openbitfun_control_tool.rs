@@ -329,7 +329,7 @@ impl Tool for OpenBitFunControlTool {
 
     async fn description(&self) -> OpenBitFunResult<String> {
         Ok(
-            "Control OpenBitFun features, settings, and same-account Fleet devices (`target`), including direct remote file, terminal, and Git operations, workspaces, Skills/MCP/ACP, models, agents, and Detached Dispatch. Prefer direct `feature.fleet` file/terminal/Git ops over spawning remote sessions, and prefer this over ComputerUse. Use the two-step flow: `list` or `search`, then `get` and follow its schema to `configure`, `execute`, or `open`. Use the returned effective value and presentation status when reporting a change. Never guess IDs or values."
+            "Control OpenBitFun features, settings, and Fleet peers. Set top-level target on get/configure/execute to control any capability on an online peer (e.g. feature.computer-use, setting.tools.mcp). Use feature.fleet for topology (navigator) and direct remote peer commands/files/Git/PTY/sessions; use built-in tools (ExecCommand/Read/Write) for this device. Prefer direct ops over remote sessions. Use a two-step flow: list or search, then get and follow its schema."
                 .to_string(),
         )
     }
@@ -567,6 +567,15 @@ impl Tool for OpenBitFunControlTool {
             {
                 return invalid(
                     "remote target is only supported for get, configure, and execute; omit target for list/search/open.",
+                );
+            }
+            if Self::targets_remote_device(Some(target))
+                && action == "execute"
+                && Self::capability_id(input)
+                    == Some(openbitfun_product_domains::fleet_control::FLEET_CONTROL_CAPABILITY)
+            {
+                return invalid(
+                    "feature.fleet already orchestrates remote devices from this controller; omit top-level target and pass target inside arguments instead.",
                 );
             }
         }
@@ -1549,5 +1558,23 @@ mod tests {
             "arguments": { "id": "openbitfun" }
         });
         assert!(tool.validate_input(&id_request, Some(&remote)).await.result);
+    }
+
+    #[tokio::test]
+    async fn rejects_top_level_remote_target_on_feature_fleet_execute() {
+        let tool = OpenBitFunControlTool::new();
+        let nested = json!({
+            "action": "execute",
+            "target": "Win Desktop",
+            "capability_id": "feature.fleet",
+            "operation_id": "run-command",
+            "arguments": { "target": "Win Desktop", "command": "echo hi" }
+        });
+        let validation = tool.validate_input(&nested, None).await;
+        assert!(!validation.result);
+        assert!(validation
+            .message
+            .as_deref()
+            .is_some_and(|msg| msg.contains("omit top-level target")));
     }
 }

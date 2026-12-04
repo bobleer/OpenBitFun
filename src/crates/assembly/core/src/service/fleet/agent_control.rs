@@ -14,17 +14,18 @@ use anyhow::{anyhow, bail, Context};
 use async_trait::async_trait;
 use base64::Engine as _;
 use openbitfun_product_domains::fleet::{
-    parse_model_ref, FleetAnswerRoute, FleetAttentionMarkReadResponse, FleetAttentionView,
-    FleetDevice, FleetDeviceDetail, FleetDeviceState, FleetHostKind, FleetModelChoice,
-    FleetModelRef, FleetModels, FleetNavigator, FleetPromptsResponse, FleetRecentSessions,
-    FleetRecentSessionsRequest, FleetRouteKind, FleetWorkspace, FleetWorkspaceKind,
-    MODEL_REASON_DEVICE_REQUIRES_UPDATE,
+    device_capabilities, parse_model_ref, FleetAnswerRoute, FleetAttentionMarkReadResponse,
+    FleetAttentionView, FleetDevice, FleetDeviceDetail, FleetDeviceState, FleetHostKind,
+    FleetModelChoice, FleetModelRef, FleetModels, FleetNavigator, FleetPromptsResponse,
+    FleetRecentSessions, FleetRecentSessionsRequest, FleetRouteKind, FleetWorkspace,
+    FleetWorkspaceKind, MODEL_REASON_DEVICE_REQUIRES_UPDATE,
 };
 use openbitfun_product_domains::fleet_control::{
-    FleetControlRequest, FleetCronAction, FleetFileAction, FleetPromptRoute, FleetSessionTargetRef,
-    FleetTerminalAction, FleetWaitUntil, DEFAULT_FLEET_PULL_FILE_MAX_BYTES,
-    DEFAULT_FLEET_WAIT_SECONDS, HARD_MAX_FLEET_PULL_FILE_BYTES, MAX_FLEET_WAIT_SECONDS,
-    MAX_FLEET_WRITE_FILE_BYTES,
+    FleetControlRequest, FleetCronAction, FleetInboxActionKind, FleetInspectFileAction,
+    FleetInspectSessionAction, FleetMutateFileAction, FleetPromptRoute, FleetRemoteSessionAction,
+    FleetSessionTargetRef, FleetTerminalAction, FleetTransferDirection, FleetWaitUntil,
+    DEFAULT_FLEET_PULL_FILE_MAX_BYTES, DEFAULT_FLEET_WAIT_SECONDS, HARD_MAX_FLEET_PULL_FILE_BYTES,
+    MAX_FLEET_WAIT_SECONDS, MAX_FLEET_WRITE_FILE_BYTES,
 };
 use openbitfun_product_domains::product_control::{
     ProductControlAction, ProductControlRequest, ProductControlSource,
@@ -100,7 +101,33 @@ pub trait FleetControlHost: Send + Sync {
 struct ResolvedDevice {
     device_id: String,
     name: String,
+    platform: Option<String>,
     is_current_device: bool,
+}
+
+fn non_null_field<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a Value> {
+    keys.iter()
+        .find_map(|key| value.get(*key).filter(|entry| !entry.is_null()))
+}
+
+fn non_empty_str_field<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a str> {
+    keys.iter().find_map(|key| {
+        value
+            .get(*key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+    })
+}
+
+fn i64_field(value: &Value, keys: &[&str]) -> Option<i64> {
+    keys.iter()
+        .find_map(|key| value.get(*key).and_then(Value::as_i64))
+}
+
+fn u64_field(value: &Value, keys: &[&str]) -> Option<u64> {
+    keys.iter()
+        .find_map(|key| value.get(*key).and_then(Value::as_u64))
 }
 
 fn is_local_device(device: &FleetDevice, local_device_id: Option<&str>) -> bool {
@@ -135,6 +162,7 @@ fn resolve_target_device(
             return Ok(ResolvedDevice {
                 device_id: device.device_id.clone(),
                 name: device.name.clone(),
+                platform: device.platform.clone(),
                 is_current_device: true,
             });
         }
@@ -142,6 +170,7 @@ fn resolve_target_device(
             return Ok(ResolvedDevice {
                 device_id: id.to_string(),
                 name: id.to_string(),
+                platform: Some(std::env::consts::OS.to_string()),
                 is_current_device: true,
             });
         }
@@ -187,14 +216,32 @@ fn resolve_target_device(
             Ok(ResolvedDevice {
                 device_id: device.device_id.clone(),
                 name: device.name.clone(),
+                platform: device.platform.clone(),
                 is_current_device: current,
             })
         }
         [] => bail!(
-            "No device in the fleet matches '{raw}'; call feature.fleet:navigator first and pass 'self', device:<deviceId>, or an exact device name"
+            "No device in the fleet matches '{raw}'; call feature.fleet:navigator first and pass device:<deviceId> or an exact device name"
         ),
         _ => bail!("Several fleet devices match '{raw}'; pass device:<deviceId>"),
     }
+}
+
+fn resolve_remote_peer_device(
+    navigator: &FleetNavigator,
+    local_device_id: Option<&str>,
+    selector: &str,
+    local_tool_hint: &str,
+) -> anyhow::Result<ResolvedDevice> {
+    let resolved = resolve_target_device(navigator, local_device_id, Some(selector), true)?;
+    if resolved.is_current_device {
+        bail!(
+            "target_is_local_device: '{}' ({}) is THIS executing device; use {local_tool_hint} directly instead of feature.fleet",
+            resolved.name,
+            resolved.device_id
+        );
+    }
+    Ok(resolved)
 }
 
 fn find_workspace_path_in_navigator(
@@ -235,6 +282,8 @@ fn find_workspace_id_by_path_in_navigator(
         })
 }
 
+/// Choose a device's default local execution workspace.
+/// Never implicitly selects a Remote SSH workspace or an unavailable local directory.
 fn default_workspace_for_device<'a>(
     navigator: &'a FleetNavigator,
     device_id: &str,
@@ -243,24 +292,22 @@ fn default_workspace_for_device<'a>(
         .devices
         .iter()
         .find(|device| device.device_id == device_id)?;
+    let is_usable_local = |ws: &&FleetWorkspace| {
+        ws.kind == FleetWorkspaceKind::Local
+            && !ws.directory_unavailable
+            && !ws.root_path.trim().is_empty()
+    };
     device
         .workspaces
         .iter()
-        .find(|ws| {
-            ws.is_host_current
-                && ws.kind != FleetWorkspaceKind::Assistant
-                && !ws.root_path.trim().is_empty()
-        })
+        .find(|ws| ws.is_host_current && is_usable_local(ws))
+        .or_else(|| device.workspaces.iter().find(is_usable_local))
         .or_else(|| {
             device.workspaces.iter().find(|ws| {
-                ws.kind != FleetWorkspaceKind::Assistant && !ws.root_path.trim().is_empty()
+                ws.kind == FleetWorkspaceKind::Assistant
+                    && !ws.directory_unavailable
+                    && !ws.root_path.trim().is_empty()
             })
-        })
-        .or_else(|| {
-            device
-                .workspaces
-                .iter()
-                .find(|ws| !ws.root_path.trim().is_empty())
         })
 }
 
@@ -290,6 +337,34 @@ fn resolve_workspace_refs(
     }
 
     (resolved_id, resolved_path)
+}
+
+fn is_unexpanded_shell_path(path: &str) -> bool {
+    let trimmed = path.trim();
+    if trimmed == "~" || trimmed.starts_with("~/") || trimmed.starts_with("~\\") {
+        return true;
+    }
+    if let Some(rest) = trimmed.strip_prefix('%') {
+        if let Some(end) = rest.find('%') {
+            if end > 0
+                && rest[..end]
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn reject_unexpanded_shell_path(path: &str, field: &str) -> anyhow::Result<()> {
+    if is_unexpanded_shell_path(path) {
+        bail!(
+            "unexpanded_shell_path: {field} ('{path}') contains an unexpanded shell home or environment variable (~ or %VAR%). Pass an absolute path on the target device (e.g. /Users/... or C:\\Users\\...) or a workspace-relative path."
+        );
+    }
+    Ok(())
 }
 
 fn is_remote_absolute_path(path: &str) -> bool {
@@ -887,6 +962,9 @@ fn project_device_for_agent(
                 serde_json::to_value(ws.kind).unwrap_or(Value::Null),
             );
             obj.insert("isHostCurrent".into(), Value::Bool(ws.is_host_current));
+            if ws.directory_unavailable {
+                obj.insert("directoryUnavailable".into(), Value::Bool(true));
+            }
             if let Some(ssh_host) = &ws.ssh_host {
                 obj.insert("sshHost".into(), Value::String(ssh_host.clone()));
             }
@@ -910,6 +988,9 @@ fn project_device_for_agent(
         "hostKind".into(),
         serde_json::to_value(device.host_kind).unwrap_or(Value::Null),
     );
+    if let Some(platform) = &device.platform {
+        obj.insert("platform".into(), Value::String(platform.clone()));
+    }
     obj.insert(
         "state".into(),
         serde_json::to_value(device.state).unwrap_or(Value::Null),
@@ -928,8 +1009,8 @@ fn project_device_for_agent(
         );
     }
     obj.insert(
-        "capabilityCount".into(),
-        Value::from(device.host_capabilities.len()),
+        "capabilities".into(),
+        serde_json::to_value(device_capabilities(device)).unwrap_or(Value::Array(Vec::new())),
     );
     if include_capabilities {
         obj.insert(
@@ -1137,7 +1218,7 @@ async fn poll_session_view(
             summary_json["suggestedFallbackModel"] = json!({
                 "modelRef": fallback_ref,
                 "source": source,
-                "hint": "Peer turn failed; retry with feature.fleet:send-message passing modelId: \"controller\" (or this modelRef) to route inference through this controller's working model via Fleet model relay.",
+                "hint": "Peer turn failed; retry with feature.fleet:remote-session (action: \"send\") passing modelId: \"controller\" (or this modelRef) to route inference through this controller's working model via Fleet model relay.",
             });
         }
     }
@@ -1395,19 +1476,21 @@ fn is_unsupported_command_error(error: &anyhow::Error) -> bool {
         || lower.contains("method not found")
 }
 
+/// Older 2.0.0 peers wired `execute_tool` with a listing-only `ToolUseContext`
+/// lacking `terminal_port`, causing `ExecCommand` to fail with this exact error.
+/// Fall back to `terminal_create`/`terminal_execute` on the same peer device.
+fn is_legacy_missing_terminal_port_error(reason: &str) -> bool {
+    reason
+        .to_ascii_lowercase()
+        .contains("terminal runtime service is required for execcommand")
+}
+
 fn git_str_field<'a>(value: &'a Value, snake: &str, camel: &str) -> Option<&'a str> {
-    value
-        .get(snake)
-        .or_else(|| value.get(camel))
-        .and_then(Value::as_str)
+    non_null_field(value, &[snake, camel]).and_then(Value::as_str)
 }
 
 fn git_i64_field(value: &Value, snake: &str, camel: &str) -> i64 {
-    value
-        .get(snake)
-        .or_else(|| value.get(camel))
-        .and_then(Value::as_i64)
-        .unwrap_or(0)
+    i64_field(value, &[snake, camel]).unwrap_or(0)
 }
 
 fn extract_git_file_paths(value: &Value, key: &str) -> (usize, Vec<String>) {
@@ -2013,9 +2096,16 @@ pub async fn execute_fleet_control(
             cwd,
             timeout_ms,
         } => {
+            if let Some(raw_cwd) = cwd.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+                reject_unexpanded_shell_path(raw_cwd, "cwd")?;
+            }
             let nav = host.navigator().await?;
-            let resolved =
-                resolve_target_device(&nav, local_device_id.as_deref(), target.as_deref(), true)?;
+            let resolved = resolve_remote_peer_device(
+                &nav,
+                local_device_id.as_deref(),
+                &target,
+                "your built-in ExecCommand tool",
+            )?;
             let (resolved_ws_id, resolved_ws_path) = resolve_workspace_refs(
                 &nav,
                 &resolved.device_id,
@@ -2032,9 +2122,15 @@ pub async fn execute_fleet_control(
             };
             let effective_timeout_ms = timeout_ms.unwrap_or(30_000);
             let started = Instant::now();
+            let mut fallback_reason: Option<String> = None;
 
-            // Prefer `execute_tool(ExecCommand)` (non-PTY pipe-backed stdout/exitCode).
-            if resolved_ws_id.is_some() || resolved_ws_path.is_some() {
+            // Prefer `execute_tool(ExecCommand)` (non-PTY pipe-backed stdout/stderr + exact exitCode).
+            let can_use_execute_tool = resolved_ws_id.is_some()
+                || resolved_ws_path.is_some()
+                || effective_cwd
+                    .as_deref()
+                    .is_some_and(is_remote_absolute_path);
+            if can_use_execute_tool {
                 let mut tool_input = json!({
                     "cmd": command,
                     "tty": false,
@@ -2068,59 +2164,122 @@ pub async fn execute_fleet_control(
                             .and_then(Value::as_bool)
                             .unwrap_or(true);
                         if !success {
-                            let reason = exec_resp
-                                .get("validation_error")
-                                .or_else(|| exec_resp.get("validationError"))
-                                .or_else(|| exec_resp.get("error"))
-                                .and_then(Value::as_str)
-                                .unwrap_or("ExecCommand execution failed");
-                            bail!(
-                                "run-command failed on '{}' ({}): {reason}",
-                                resolved.name,
-                                resolved.device_id
+                            let validation_err = non_empty_str_field(
+                                &exec_resp,
+                                &["validation_error", "validationError"],
                             );
+                            let exec_err = non_empty_str_field(&exec_resp, &["error"]);
+                            let stage = if validation_err.is_some() {
+                                "validation"
+                            } else {
+                                "execution"
+                            };
+                            let reason = validation_err.or(exec_err).unwrap_or(
+                                "ExecCommand returned success=false without an error message",
+                            );
+                            if is_legacy_missing_terminal_port_error(reason) {
+                                fallback_reason = Some(format!(
+                                    "peer execute_tool lacks terminal_port (older 2.0 build): {reason}"
+                                ));
+                            } else {
+                                let duration_ms =
+                                    u64_field(&exec_resp, &["duration_ms", "durationMs"])
+                                        .unwrap_or_else(|| started.elapsed().as_millis() as u64);
+                                bail!(
+                                    "run-command failed on '{}' ({}) [transport=execute_tool, stage={stage}, durationMs={duration_ms}]: {reason}",
+                                    resolved.name,
+                                    resolved.device_id
+                                );
+                            }
+                        } else {
+                            let payload =
+                                non_null_field(&exec_resp, &["result"]).unwrap_or(&exec_resp);
+                            let raw_output = payload
+                                .get("output")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default();
+                            let truncated =
+                                raw_output.chars().count() > MAX_RUN_COMMAND_OUTPUT_CHARS;
+                            let output = truncate_text(raw_output, MAX_RUN_COMMAND_OUTPUT_CHARS);
+                            let exit_code = i64_field(payload, &["exit_code", "exitCode"]);
+                            let yielded_session_id =
+                                u64_field(payload, &["session_id", "sessionId"]);
+                            let timed_out = exit_code.is_none() && yielded_session_id.is_some();
+                            let mut terminated_on_timeout = false;
+                            if timed_out {
+                                if let Some(sid) = yielded_session_id {
+                                    let mut kill_req = json!({
+                                        "toolName": "ExecControl",
+                                        "input": {
+                                            "session_id": sid,
+                                            "action": "kill",
+                                        },
+                                    });
+                                    if let Some(ref id) = resolved_ws_id {
+                                        kill_req["workspaceId"] = Value::String(id.clone());
+                                    }
+                                    if let Some(ref path) = resolved_ws_path {
+                                        kill_req["workspacePath"] = Value::String(path.clone());
+                                    }
+                                    terminated_on_timeout = host
+                                        .fleet_call(
+                                            &resolved.device_id,
+                                            "execute_tool",
+                                            json!({ "request": kill_req }),
+                                        )
+                                        .await
+                                        .is_ok_and(|resp| {
+                                            resp.get("success")
+                                                .and_then(Value::as_bool)
+                                                .unwrap_or(true)
+                                        });
+                                }
+                            }
+                            let mut out = json!({
+                                "deviceId": resolved.device_id,
+                                "deviceName": resolved.name,
+                                "platform": resolved.platform,
+                                "isCurrentDevice": false,
+                                "workspaceId": resolved_ws_id,
+                                "workspacePath": resolved_ws_path,
+                                "cwd": effective_cwd,
+                                "command": command,
+                                "exitCode": exit_code,
+                                "timedOut": timed_out,
+                                "truncated": truncated,
+                                "durationMs": u64_field(&exec_resp, &["duration_ms", "durationMs"])
+                                    .unwrap_or_else(|| started.elapsed().as_millis() as u64),
+                                "transport": "execute_tool",
+                                "output": output,
+                            });
+                            if timed_out {
+                                out["terminatedOnTimeout"] = Value::Bool(terminated_on_timeout);
+                            }
+                            if let Some(shell) = non_null_field(payload, &["shell"]) {
+                                out["shell"] = shell.clone();
+                            }
+                            return Ok(out);
                         }
-                        let payload = exec_resp.get("result").unwrap_or(&exec_resp);
-                        let raw_output = payload
-                            .get("output")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default();
-                        let truncated = raw_output.chars().count() > MAX_RUN_COMMAND_OUTPUT_CHARS;
-                        let output = truncate_text(raw_output, MAX_RUN_COMMAND_OUTPUT_CHARS);
-                        let exit_code = payload
-                            .get("exit_code")
-                            .or_else(|| payload.get("exitCode"))
-                            .and_then(Value::as_i64);
-                        let timed_out = exit_code.is_none()
-                            && payload
-                                .get("session_id")
-                                .or_else(|| payload.get("sessionId"))
-                                .is_some_and(|v| !v.is_null());
-                        return Ok(json!({
-                            "deviceId": resolved.device_id,
-                            "deviceName": resolved.name,
-                            "isCurrentDevice": resolved.is_current_device,
-                            "workspaceId": resolved_ws_id,
-                            "workspacePath": resolved_ws_path,
-                            "cwd": effective_cwd,
-                            "command": command,
-                            "exitCode": exit_code,
-                            "timedOut": timed_out,
-                            "truncated": truncated,
-                            "durationMs": exec_resp
-                                .get("duration_ms")
-                                .and_then(Value::as_u64)
-                                .unwrap_or_else(|| started.elapsed().as_millis() as u64),
-                            "transport": "execute_tool",
-                            "output": output,
-                        }));
                     }
-                    Err(error) if is_unsupported_command_error(&error) => {}
-                    Err(error) => return Err(error),
+                    Err(error) if is_unsupported_command_error(&error) => {
+                        fallback_reason =
+                            Some(format!("peer does not expose execute_tool: {error}"));
+                    }
+                    Err(error) => {
+                        return Err(error).with_context(|| {
+                            format!(
+                                "run-command failed on '{}' ({}) [transport=execute_tool, stage=rpc, durationMs={}]",
+                                resolved.name,
+                                resolved.device_id,
+                                started.elapsed().as_millis() as u64
+                            )
+                        });
+                    }
                 }
             }
 
-            // Fallback for older CLI peers without `execute_tool` or devices with no workspace.
+            // Compatibility fallback for older peers without working `execute_tool(ExecCommand)`
+            // or devices with no workspace and no explicit absolute cwd.
             let mut create_req = json!({
                 "name": "fleet-run-command",
                 "source": "agent",
@@ -2137,11 +2296,16 @@ pub async fn execute_fleet_control(
                     "terminal_create",
                     json!({ "request": create_req }),
                 )
-                .await?;
-            let terminal_id = created
-                .get("id")
-                .or_else(|| created.get("sessionId"))
-                .and_then(Value::as_str)
+                .await
+                .with_context(|| {
+                    format!(
+                        "run-command failed on '{}' ({}) [transport=terminal, stage=terminal_create, durationMs={}]",
+                        resolved.name,
+                        resolved.device_id,
+                        started.elapsed().as_millis() as u64
+                    )
+                })?;
+            let terminal_id = non_empty_str_field(&created, &["id", "sessionId", "session_id"])
                 .map(str::to_string)
                 .ok_or_else(|| anyhow!("terminal_create did not return a terminal id"))?;
 
@@ -2169,26 +2333,30 @@ pub async fn execute_fleet_control(
                 )
                 .await;
 
-            let exec_resp = exec_result?;
+            let exec_resp = exec_result.with_context(|| {
+                format!(
+                    "run-command failed on '{}' ({}) [transport=terminal, stage=terminal_execute, durationMs={}]",
+                    resolved.name,
+                    resolved.device_id,
+                    started.elapsed().as_millis() as u64
+                )
+            })?;
             let raw_output = exec_resp
                 .get("output")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             let truncated = raw_output.chars().count() > MAX_RUN_COMMAND_OUTPUT_CHARS;
             let output = truncate_text(raw_output, MAX_RUN_COMMAND_OUTPUT_CHARS);
-            let exit_code = exec_resp
-                .get("exitCode")
-                .or_else(|| exec_resp.get("exit_code"))
-                .and_then(Value::as_i64);
-            let timed_out = exec_resp
-                .get("completionReason")
-                .and_then(Value::as_str)
-                .is_some_and(|r| r.to_ascii_lowercase().contains("timeout"));
+            let exit_code = i64_field(&exec_resp, &["exitCode", "exit_code"]);
+            let timed_out =
+                non_empty_str_field(&exec_resp, &["completionReason", "completion_reason"])
+                    .is_some_and(|r| r.to_ascii_lowercase().contains("timeout"));
 
-            Ok(json!({
+            let mut out = json!({
                 "deviceId": resolved.device_id,
                 "deviceName": resolved.name,
-                "isCurrentDevice": resolved.is_current_device,
+                "platform": resolved.platform,
+                "isCurrentDevice": false,
                 "workspaceId": resolved_ws_id,
                 "workspacePath": resolved_ws_path,
                 "cwd": effective_cwd,
@@ -2197,9 +2365,13 @@ pub async fn execute_fleet_control(
                 "timedOut": timed_out,
                 "truncated": truncated,
                 "durationMs": started.elapsed().as_millis() as u64,
-                "transport": "terminal",
+                "transport": if fallback_reason.is_some() { "terminal_fallback" } else { "terminal" },
                 "output": output,
-            }))
+            });
+            if let Some(reason) = fallback_reason {
+                out["fallbackReason"] = Value::String(reason);
+            }
+            Ok(out)
         }
         FleetControlRequest::Terminal {
             target,
@@ -2217,9 +2389,16 @@ pub async fn execute_fleet_control(
             timeout_ms,
             immediate,
         } => {
+            if let Some(raw_cwd) = cwd.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+                reject_unexpanded_shell_path(raw_cwd, "cwd")?;
+            }
             let nav = host.navigator().await?;
-            let resolved =
-                resolve_target_device(&nav, local_device_id.as_deref(), target.as_deref(), true)?;
+            let resolved = resolve_remote_peer_device(
+                &nav,
+                local_device_id.as_deref(),
+                &target,
+                "your built-in ExecCommand/WriteStdin/ExecControl tools (or ControlHub for UI terminals)",
+            )?;
             match action {
                 FleetTerminalAction::List => {
                     let (filter_ws_id, _) = resolve_workspace_refs(
@@ -2239,10 +2418,7 @@ pub async fn execute_fleet_control(
                         .into_iter()
                         .filter(|entry| {
                             filter_ws_id.as_deref().is_none_or(|wanted| {
-                                entry
-                                    .get("workspaceId")
-                                    .or_else(|| entry.get("workspace_id"))
-                                    .and_then(Value::as_str)
+                                non_empty_str_field(entry, &["workspaceId", "workspace_id"])
                                     == Some(wanted)
                             })
                         })
@@ -2250,7 +2426,7 @@ pub async fn execute_fleet_control(
                     Ok(json!({
                         "deviceId": resolved.device_id,
                         "deviceName": resolved.name,
-                        "isCurrentDevice": resolved.is_current_device,
+                        "isCurrentDevice": false,
                         "count": terminals.len(),
                         "terminals": terminals,
                     }))
@@ -2288,15 +2464,13 @@ pub async fn execute_fleet_control(
                             json!({ "request": req }),
                         )
                         .await?;
-                    let created_id = terminal
-                        .get("id")
-                        .or_else(|| terminal.get("sessionId"))
+                    let created_id = non_null_field(&terminal, &["id", "sessionId", "session_id"])
                         .cloned()
                         .unwrap_or(Value::Null);
                     Ok(json!({
                         "deviceId": resolved.device_id,
                         "deviceName": resolved.name,
-                        "isCurrentDevice": resolved.is_current_device,
+                        "isCurrentDevice": false,
                         "workspaceId": resolved_ws_id,
                         "terminalId": created_id,
                         "terminal": terminal,
@@ -2330,18 +2504,14 @@ pub async fn execute_fleet_control(
                     let limit = max_chars.unwrap_or(MAX_RUN_COMMAND_OUTPUT_CHARS);
                     let truncated = raw_output.chars().count() > limit;
                     let output = truncate_text(raw_output, limit);
-                    let exit_code = exec_resp
-                        .get("exitCode")
-                        .or_else(|| exec_resp.get("exit_code"))
-                        .and_then(Value::as_i64);
-                    let timed_out = exec_resp
-                        .get("completionReason")
-                        .and_then(Value::as_str)
-                        .is_some_and(|r| r.to_ascii_lowercase().contains("timeout"));
+                    let exit_code = i64_field(&exec_resp, &["exitCode", "exit_code"]);
+                    let timed_out =
+                        non_empty_str_field(&exec_resp, &["completionReason", "completion_reason"])
+                            .is_some_and(|r| r.to_ascii_lowercase().contains("timeout"));
                     Ok(json!({
                         "deviceId": resolved.device_id,
                         "deviceName": resolved.name,
-                        "isCurrentDevice": resolved.is_current_device,
+                        "isCurrentDevice": false,
                         "terminalId": tid,
                         "command": cmd,
                         "exitCode": exit_code,
@@ -2365,7 +2535,7 @@ pub async fn execute_fleet_control(
                     Ok(json!({
                         "deviceId": resolved.device_id,
                         "deviceName": resolved.name,
-                        "isCurrentDevice": resolved.is_current_device,
+                        "isCurrentDevice": false,
                         "terminalId": tid,
                         "writtenBytes": written_bytes,
                     }))
@@ -2374,8 +2544,6 @@ pub async fn execute_fleet_control(
                     let tid = terminal_id
                         .filter(|v| !v.trim().is_empty())
                         .ok_or_else(|| anyhow!("terminalId is required"))?;
-                    // `terminal_get_history` takes top-level `sessionId` and `afterOffset`
-                    // on Desktop and falls back to top-level on CLI Peer Host.
                     let history = host
                         .fleet_call(
                             &resolved.device_id,
@@ -2397,12 +2565,12 @@ pub async fn execute_fleet_control(
                     Ok(json!({
                         "deviceId": resolved.device_id,
                         "deviceName": resolved.name,
-                        "isCurrentDevice": resolved.is_current_device,
+                        "isCurrentDevice": false,
                         "terminalId": tid,
                         "output": output,
                         "truncatedFromStart": truncated_from_start,
-                        "historySize": history.get("historySize").or_else(|| history.get("history_size")).cloned().unwrap_or(Value::Null),
-                        "nextOffset": history.get("nextOffset").or_else(|| history.get("next_offset")).cloned().unwrap_or(Value::Null),
+                        "historySize": non_null_field(&history, &["historySize", "history_size"]).cloned().unwrap_or(Value::Null),
+                        "nextOffset": non_null_field(&history, &["nextOffset", "next_offset"]).cloned().unwrap_or(Value::Null),
                         "cursor": history.get("cursor").cloned().unwrap_or(Value::Null),
                         "cols": history.get("cols").cloned().unwrap_or(Value::Null),
                         "rows": history.get("rows").cloned().unwrap_or(Value::Null),
@@ -2424,7 +2592,7 @@ pub async fn execute_fleet_control(
                     Ok(json!({
                         "deviceId": resolved.device_id,
                         "deviceName": resolved.name,
-                        "isCurrentDevice": resolved.is_current_device,
+                        "isCurrentDevice": false,
                         "terminalId": tid,
                         "signal": sig,
                     }))
@@ -2447,159 +2615,293 @@ pub async fn execute_fleet_control(
                     Ok(json!({
                         "deviceId": resolved.device_id,
                         "deviceName": resolved.name,
-                        "isCurrentDevice": resolved.is_current_device,
+                        "isCurrentDevice": false,
                         "terminalId": tid,
                         "closed": true,
                     }))
                 }
             }
         }
-        FleetControlRequest::ReadFile {
+        FleetControlRequest::InspectFiles {
             target,
+            action,
             path,
+            pattern,
             workspace_id,
             workspace_path,
             start_line,
             end_line,
             max_chars,
+            offset,
+            limit,
+            search_content,
+            case_sensitive,
+            use_regex,
+            max_results,
         } => {
+            if let Some(raw_path) = path.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+                reject_unexpanded_shell_path(raw_path, "path")?;
+            }
             let nav = host.navigator().await?;
-            let resolved =
-                resolve_target_device(&nav, local_device_id.as_deref(), target.as_deref(), true)?;
-            let (resolved_ws_id, resolved_ws_path) = resolve_workspace_refs(
+            let resolved = resolve_remote_peer_device(
                 &nav,
-                &resolved.device_id,
-                workspace_id,
-                workspace_path,
-                !is_remote_absolute_path(&path),
-            );
-            if !is_remote_absolute_path(&path) && resolved_ws_path.is_none() {
-                bail!(
-                    "Relative path '{}' requires workspaceId or workspacePath (or an opened workspace on '{}')",
-                    path,
-                    resolved.name
-                );
-            }
-            let resolved_file_path =
-                resolve_remote_workspace_path(resolved_ws_path.as_deref(), &path);
-            let mut req = json!({ "filePath": resolved_file_path });
-            if let Some(ref ws_id) = resolved_ws_id {
-                req["workspaceId"] = Value::String(ws_id.clone());
-            }
-            let raw = host
-                .fleet_call(
-                    &resolved.device_id,
-                    "read_file_content",
-                    json!({ "request": req }),
-                )
-                .await?;
-            let text = raw.as_str().ok_or_else(|| {
-                anyhow!("Target device returned a non-string payload for read_file_content")
-            })?;
-            let lines: Vec<&str> = text.lines().collect();
-            let total_lines = lines.len();
-            let (slice_start, slice_end, sliced) = if start_line.is_some() || end_line.is_some() {
-                let s = start_line.unwrap_or(1).max(1);
-                let e = end_line.unwrap_or(total_lines).min(total_lines);
-                if s > total_lines || total_lines == 0 {
-                    (s, e, String::new())
-                } else {
-                    (s, e, lines[(s - 1)..e].join("\n"))
-                }
-            } else {
-                (1, total_lines, text.to_string())
-            };
-            let max_chars = max_chars.unwrap_or(DEFAULT_READ_FILE_MAX_CHARS);
-            let truncated = sliced.chars().count() > max_chars;
-            let content = truncate_text(&sliced, max_chars);
+                local_device_id.as_deref(),
+                &target,
+                "your built-in Read/Glob/Grep/LS tools",
+            )?;
+            match action {
+                FleetInspectFileAction::Read => {
+                    let path = path
+                        .filter(|v| !v.trim().is_empty())
+                        .ok_or_else(|| anyhow!("inspect-files action=read requires path"))?;
+                    let (resolved_ws_id, resolved_ws_path) = resolve_workspace_refs(
+                        &nav,
+                        &resolved.device_id,
+                        workspace_id,
+                        workspace_path,
+                        !is_remote_absolute_path(&path),
+                    );
+                    if !is_remote_absolute_path(&path) && resolved_ws_path.is_none() {
+                        bail!(
+                            "Relative path '{}' requires workspaceId or workspacePath (or an opened workspace on '{}')",
+                            path,
+                            resolved.name
+                        );
+                    }
+                    let resolved_file_path =
+                        resolve_remote_workspace_path(resolved_ws_path.as_deref(), &path);
+                    let mut req = json!({ "filePath": resolved_file_path });
+                    if let Some(ref ws_id) = resolved_ws_id {
+                        req["workspaceId"] = Value::String(ws_id.clone());
+                    }
+                    let raw = host
+                        .fleet_call(
+                            &resolved.device_id,
+                            "read_file_content",
+                            json!({ "request": req }),
+                        )
+                        .await?;
+                    let text = raw.as_str().ok_or_else(|| {
+                        anyhow!("Target device returned a non-string payload for read_file_content")
+                    })?;
+                    let lines: Vec<&str> = text.lines().collect();
+                    let total_lines = lines.len();
+                    let (slice_start, slice_end, sliced) =
+                        if start_line.is_some() || end_line.is_some() {
+                            let s = start_line.unwrap_or(1).max(1);
+                            let e = end_line.unwrap_or(total_lines).min(total_lines);
+                            if s > total_lines || total_lines == 0 {
+                                (s, e, String::new())
+                            } else {
+                                (s, e, lines[(s - 1)..e].join("\n"))
+                            }
+                        } else {
+                            (1, total_lines, text.to_string())
+                        };
+                    let max_chars = max_chars.unwrap_or(DEFAULT_READ_FILE_MAX_CHARS);
+                    let truncated = sliced.chars().count() > max_chars;
+                    let content = truncate_text(&sliced, max_chars);
 
-            Ok(json!({
-                "deviceId": resolved.device_id,
-                "deviceName": resolved.name,
-                "isCurrentDevice": resolved.is_current_device,
-                "workspaceId": resolved_ws_id,
-                "path": path,
-                "resolvedPath": resolved_file_path,
-                "totalLines": total_lines,
-                "startLine": slice_start,
-                "endLine": slice_end,
-                "truncated": truncated,
-                "content": content,
-            }))
+                    Ok(json!({
+                        "deviceId": resolved.device_id,
+                        "deviceName": resolved.name,
+                        "isCurrentDevice": false,
+                        "action": "read",
+                        "workspaceId": resolved_ws_id,
+                        "path": path,
+                        "resolvedPath": resolved_file_path,
+                        "totalLines": total_lines,
+                        "startLine": slice_start,
+                        "endLine": slice_end,
+                        "truncated": truncated,
+                        "content": content,
+                    }))
+                }
+                FleetInspectFileAction::List => {
+                    let path_is_abs = path.as_deref().is_some_and(is_remote_absolute_path);
+                    let (resolved_ws_id, resolved_ws_path) = resolve_workspace_refs(
+                        &nav,
+                        &resolved.device_id,
+                        workspace_id,
+                        workspace_path,
+                        !path_is_abs,
+                    );
+                    let resolved_dir =
+                        match path.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+                            Some(subpath) => {
+                                if !is_remote_absolute_path(subpath) && resolved_ws_path.is_none() {
+                                    bail!(
+                                        "Relative directory '{}' requires workspaceId or workspacePath on '{}'",
+                                        subpath,
+                                        resolved.name
+                                    );
+                                }
+                                resolve_remote_workspace_path(resolved_ws_path.as_deref(), subpath)
+                            }
+                            None => resolved_ws_path.clone().ok_or_else(|| {
+                                anyhow!(
+                                    "inspect-files action=list requires path, workspaceId, or workspacePath (no opened workspace found on '{}')",
+                                    resolved.name
+                                )
+                            })?,
+                        };
+                    let mut req = json!({
+                        "path": resolved_dir,
+                        "offset": offset.unwrap_or(0),
+                        "limit": limit.unwrap_or(100),
+                    });
+                    if let Some(ref ws_id) = resolved_ws_id {
+                        req["workspaceId"] = Value::String(ws_id.clone());
+                    }
+                    let page = host
+                        .fleet_call(
+                            &resolved.device_id,
+                            "get_directory_children_paginated",
+                            json!({ "request": req }),
+                        )
+                        .await?;
+                    Ok(json!({
+                        "deviceId": resolved.device_id,
+                        "deviceName": resolved.name,
+                        "isCurrentDevice": false,
+                        "action": "list",
+                        "workspaceId": resolved_ws_id,
+                        "path": resolved_dir,
+                        "page": page,
+                    }))
+                }
+                FleetInspectFileAction::Search => {
+                    let pattern = pattern
+                        .filter(|v| !v.trim().is_empty())
+                        .ok_or_else(|| anyhow!("inspect-files action=search requires pattern"))?;
+                    let (resolved_ws_id, resolved_ws_path) = resolve_workspace_refs(
+                        &nav,
+                        &resolved.device_id,
+                        workspace_id,
+                        workspace_path,
+                        true,
+                    );
+                    let root_path = resolved_ws_path.clone().ok_or_else(|| {
+                        anyhow!(
+                            "inspect-files action=search requires workspaceId or workspacePath (no opened workspace found on '{}')",
+                            resolved.name
+                        )
+                    })?;
+                    let mut req = json!({
+                        "rootPath": root_path,
+                        "pattern": pattern,
+                        "searchContent": search_content,
+                        "caseSensitive": case_sensitive,
+                        "useRegex": use_regex,
+                        "maxResults": max_results.unwrap_or(50),
+                    });
+                    if let Some(ref ws_id) = resolved_ws_id {
+                        req["workspaceId"] = Value::String(ws_id.clone());
+                    }
+                    let command = if search_content {
+                        "search_file_contents"
+                    } else {
+                        "search_files"
+                    };
+                    let results = host
+                        .fleet_call(&resolved.device_id, command, json!({ "request": req }))
+                        .await?;
+                    Ok(json!({
+                        "deviceId": resolved.device_id,
+                        "deviceName": resolved.name,
+                        "isCurrentDevice": false,
+                        "action": "search",
+                        "workspaceId": resolved_ws_id,
+                        "rootPath": root_path,
+                        "pattern": pattern,
+                        "searchContent": search_content,
+                        "results": results,
+                    }))
+                }
+                FleetInspectFileAction::Stat => {
+                    let path = path
+                        .filter(|v| !v.trim().is_empty())
+                        .ok_or_else(|| anyhow!("inspect-files action=stat requires path"))?;
+                    let (resolved_ws_id, resolved_ws_path) = resolve_workspace_refs(
+                        &nav,
+                        &resolved.device_id,
+                        workspace_id,
+                        workspace_path,
+                        !is_remote_absolute_path(&path),
+                    );
+                    if !is_remote_absolute_path(&path) && resolved_ws_path.is_none() {
+                        bail!(
+                            "Relative path '{}' requires workspaceId or workspacePath (or an opened workspace on '{}')",
+                            path,
+                            resolved.name
+                        );
+                    }
+                    let resolved_path =
+                        resolve_remote_workspace_path(resolved_ws_path.as_deref(), &path);
+                    let mut req = json!({ "path": resolved_path });
+                    if let Some(ref ws_id) = resolved_ws_id {
+                        req["workspaceId"] = Value::String(ws_id.clone());
+                    }
+                    let exists = host
+                        .fleet_call(
+                            &resolved.device_id,
+                            "check_path_exists",
+                            json!({ "request": req }),
+                        )
+                        .await?
+                        .as_bool()
+                        .unwrap_or(false);
+                    let metadata = if exists {
+                        host.fleet_call(
+                            &resolved.device_id,
+                            "get_file_metadata",
+                            json!({ "request": req }),
+                        )
+                        .await
+                        .ok()
+                    } else {
+                        None
+                    };
+                    let mut out = json!({
+                        "deviceId": resolved.device_id,
+                        "deviceName": resolved.name,
+                        "isCurrentDevice": false,
+                        "action": "stat",
+                        "workspaceId": resolved_ws_id,
+                        "path": path,
+                        "resolvedPath": resolved_path,
+                        "exists": exists,
+                    });
+                    if let Some(meta) = metadata {
+                        out["metadata"] = meta;
+                    }
+                    Ok(out)
+                }
+            }
         }
-        FleetControlRequest::WriteFile {
-            target,
-            path,
-            content,
-            workspace_id,
-            workspace_path,
-            expected_hash,
-        } => {
-            let nav = host.navigator().await?;
-            let resolved =
-                resolve_target_device(&nav, local_device_id.as_deref(), target.as_deref(), true)?;
-            let (resolved_ws_id, resolved_ws_path) = resolve_workspace_refs(
-                &nav,
-                &resolved.device_id,
-                workspace_id,
-                workspace_path,
-                !is_remote_absolute_path(&path),
-            );
-            if !is_remote_absolute_path(&path) && resolved_ws_path.is_none() {
-                bail!(
-                    "Relative path '{}' requires workspaceId or workspacePath (or an opened workspace on '{}')",
-                    path,
-                    resolved.name
-                );
-            }
-            let resolved_file_path =
-                resolve_remote_workspace_path(resolved_ws_path.as_deref(), &path);
-            let sha256 = format!("{:x}", Sha256::digest(content.as_bytes()));
-            let bytes_written = content.len();
-            let mut req = json!({
-                "filePath": resolved_file_path,
-                "content": content,
-            });
-            if let Some(ref ws_id) = resolved_ws_id {
-                req["workspaceId"] = Value::String(ws_id.clone());
-            }
-            if let Some(hash) = expected_hash
-                .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-            {
-                req["expectedHash"] = Value::String(hash.to_string());
-            }
-            host.fleet_call(
-                &resolved.device_id,
-                "write_file_content",
-                json!({ "request": req }),
-            )
-            .await?;
-            Ok(json!({
-                "deviceId": resolved.device_id,
-                "deviceName": resolved.name,
-                "isCurrentDevice": resolved.is_current_device,
-                "workspaceId": resolved_ws_id,
-                "path": path,
-                "resolvedPath": resolved_file_path,
-                "bytesWritten": bytes_written,
-                "sha256": sha256,
-            }))
-        }
-        FleetControlRequest::ManageFile {
+        FleetControlRequest::MutateFile {
             target,
             action,
             path,
+            content,
+            expected_hash,
             new_path,
             is_directory,
             recursive,
             workspace_id,
             workspace_path,
         } => {
+            reject_unexpanded_shell_path(&path, "path")?;
+            if let Some(raw_new) = new_path.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+                reject_unexpanded_shell_path(raw_new, "newPath")?;
+            }
             let nav = host.navigator().await?;
-            let resolved =
-                resolve_target_device(&nav, local_device_id.as_deref(), target.as_deref(), true)?;
+            let resolved = resolve_remote_peer_device(
+                &nav,
+                local_device_id.as_deref(),
+                &target,
+                "your built-in Write/Edit/DeleteFile tools",
+            )?;
             let (resolved_ws_id, resolved_ws_path) = resolve_workspace_refs(
                 &nav,
                 &resolved.device_id,
@@ -2615,179 +2917,103 @@ pub async fn execute_fleet_control(
                 );
             }
             let resolved_path = resolve_remote_workspace_path(resolved_ws_path.as_deref(), &path);
-            let mut req = json!({});
-            if let Some(ref ws_id) = resolved_ws_id {
-                req["workspaceId"] = Value::String(ws_id.clone());
-            }
-            let (command, resolved_new_path) = match action {
-                FleetFileAction::Stat => {
-                    req["path"] = Value::String(resolved_path.clone());
-                    ("get_file_metadata", None)
-                }
-                FleetFileAction::Exists => {
-                    req["path"] = Value::String(resolved_path.clone());
-                    ("check_path_exists", None)
-                }
-                FleetFileAction::Mkdir => {
-                    req["path"] = Value::String(resolved_path.clone());
-                    ("create_directory", None)
-                }
-                FleetFileAction::Rename => {
-                    let target_new = new_path
+            match action {
+                FleetMutateFileAction::Write => {
+                    let content = content
+                        .ok_or_else(|| anyhow!("mutate-file action=write requires content"))?;
+                    let sha256 = format!("{:x}", Sha256::digest(content.as_bytes()));
+                    let bytes_written = content.len();
+                    let mut req = json!({
+                        "filePath": resolved_path,
+                        "content": content,
+                    });
+                    if let Some(ref ws_id) = resolved_ws_id {
+                        req["workspaceId"] = Value::String(ws_id.clone());
+                    }
+                    if let Some(hash) = expected_hash
                         .as_deref()
                         .map(str::trim)
                         .filter(|v| !v.is_empty())
-                        .ok_or_else(|| anyhow!("newPath is required for manage-file rename"))?;
-                    let resolved_new =
-                        resolve_remote_workspace_path(resolved_ws_path.as_deref(), target_new);
-                    req["oldPath"] = Value::String(resolved_path.clone());
-                    req["newPath"] = Value::String(resolved_new.clone());
-                    ("rename_file", Some(resolved_new))
-                }
-                FleetFileAction::Delete => {
-                    req["path"] = Value::String(resolved_path.clone());
-                    if is_directory {
-                        req["recursive"] = Value::Bool(recursive);
-                        ("delete_directory", None)
-                    } else {
-                        ("delete_file", None)
+                    {
+                        req["expectedHash"] = Value::String(hash.to_string());
                     }
-                }
-            };
-            let result = host
-                .fleet_call(&resolved.device_id, command, json!({ "request": req }))
-                .await?;
-            let mut out = json!({
-                "deviceId": resolved.device_id,
-                "deviceName": resolved.name,
-                "isCurrentDevice": resolved.is_current_device,
-                "workspaceId": resolved_ws_id,
-                "command": command,
-                "path": path,
-                "resolvedPath": resolved_path,
-                "result": result,
-            });
-            if let Some(new_resolved) = resolved_new_path {
-                out["resolvedNewPath"] = Value::String(new_resolved);
-            }
-            Ok(out)
-        }
-        FleetControlRequest::ListFiles {
-            target,
-            workspace_id,
-            workspace_path,
-            path,
-            offset,
-            limit,
-        } => {
-            let nav = host.navigator().await?;
-            let resolved =
-                resolve_target_device(&nav, local_device_id.as_deref(), target.as_deref(), true)?;
-            let path_is_abs = path.as_deref().is_some_and(is_remote_absolute_path);
-            let (resolved_ws_id, resolved_ws_path) = resolve_workspace_refs(
-                &nav,
-                &resolved.device_id,
-                workspace_id,
-                workspace_path,
-                !path_is_abs,
-            );
-            let resolved_dir = match path.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
-                Some(subpath) => {
-                    if !is_remote_absolute_path(subpath) && resolved_ws_path.is_none() {
-                        bail!(
-                            "Relative directory '{}' requires workspaceId or workspacePath on '{}'",
-                            subpath,
-                            resolved.name
-                        );
-                    }
-                    resolve_remote_workspace_path(resolved_ws_path.as_deref(), subpath)
-                }
-                None => resolved_ws_path.clone().ok_or_else(|| {
-                    anyhow!(
-                        "list-files requires path, workspaceId, or workspacePath (no opened workspace found on '{}')",
-                        resolved.name
+                    host.fleet_call(
+                        &resolved.device_id,
+                        "write_file_content",
+                        json!({ "request": req }),
                     )
-                })?,
-            };
-            let mut req = json!({
-                "path": resolved_dir,
-                "offset": offset.unwrap_or(0),
-                "limit": limit.unwrap_or(100),
-            });
-            if let Some(ref ws_id) = resolved_ws_id {
-                req["workspaceId"] = Value::String(ws_id.clone());
+                    .await?;
+                    Ok(json!({
+                        "deviceId": resolved.device_id,
+                        "deviceName": resolved.name,
+                        "isCurrentDevice": false,
+                        "action": "write",
+                        "workspaceId": resolved_ws_id,
+                        "path": path,
+                        "resolvedPath": resolved_path,
+                        "bytesWritten": bytes_written,
+                        "sha256": sha256,
+                    }))
+                }
+                FleetMutateFileAction::Mkdir
+                | FleetMutateFileAction::Rename
+                | FleetMutateFileAction::Delete => {
+                    let mut req = json!({});
+                    if let Some(ref ws_id) = resolved_ws_id {
+                        req["workspaceId"] = Value::String(ws_id.clone());
+                    }
+                    let (action_label, command, resolved_new_path) = match action {
+                        FleetMutateFileAction::Mkdir => {
+                            req["path"] = Value::String(resolved_path.clone());
+                            ("mkdir", "create_directory", None)
+                        }
+                        FleetMutateFileAction::Rename => {
+                            let target_new = new_path
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|v| !v.is_empty())
+                                .ok_or_else(|| {
+                                    anyhow!("newPath is required for mutate-file rename")
+                                })?;
+                            let resolved_new = resolve_remote_workspace_path(
+                                resolved_ws_path.as_deref(),
+                                target_new,
+                            );
+                            req["oldPath"] = Value::String(resolved_path.clone());
+                            req["newPath"] = Value::String(resolved_new.clone());
+                            ("rename", "rename_file", Some(resolved_new))
+                        }
+                        FleetMutateFileAction::Delete => {
+                            req["path"] = Value::String(resolved_path.clone());
+                            if is_directory {
+                                req["recursive"] = Value::Bool(recursive);
+                                ("delete", "delete_directory", None)
+                            } else {
+                                ("delete", "delete_file", None)
+                            }
+                        }
+                        FleetMutateFileAction::Write => unreachable!(),
+                    };
+                    let result = host
+                        .fleet_call(&resolved.device_id, command, json!({ "request": req }))
+                        .await?;
+                    let mut out = json!({
+                        "deviceId": resolved.device_id,
+                        "deviceName": resolved.name,
+                        "isCurrentDevice": false,
+                        "action": action_label,
+                        "workspaceId": resolved_ws_id,
+                        "command": command,
+                        "path": path,
+                        "resolvedPath": resolved_path,
+                        "result": result,
+                    });
+                    if let Some(new_resolved) = resolved_new_path {
+                        out["resolvedNewPath"] = Value::String(new_resolved);
+                    }
+                    Ok(out)
+                }
             }
-            let page = host
-                .fleet_call(
-                    &resolved.device_id,
-                    "get_directory_children_paginated",
-                    json!({ "request": req }),
-                )
-                .await?;
-            Ok(json!({
-                "deviceId": resolved.device_id,
-                "deviceName": resolved.name,
-                "isCurrentDevice": resolved.is_current_device,
-                "workspaceId": resolved_ws_id,
-                "path": resolved_dir,
-                "page": page,
-            }))
-        }
-        FleetControlRequest::SearchFiles {
-            target,
-            pattern,
-            workspace_id,
-            workspace_path,
-            search_content,
-            case_sensitive,
-            use_regex,
-            max_results,
-        } => {
-            let nav = host.navigator().await?;
-            let resolved =
-                resolve_target_device(&nav, local_device_id.as_deref(), target.as_deref(), true)?;
-            let (resolved_ws_id, resolved_ws_path) = resolve_workspace_refs(
-                &nav,
-                &resolved.device_id,
-                workspace_id,
-                workspace_path,
-                true,
-            );
-            let root_path = resolved_ws_path.clone().ok_or_else(|| {
-                anyhow!(
-                    "search-files requires workspaceId or workspacePath (no opened workspace found on '{}')",
-                    resolved.name
-                )
-            })?;
-            let mut req = json!({
-                "rootPath": root_path,
-                "pattern": pattern,
-                "searchContent": search_content,
-                "caseSensitive": case_sensitive,
-                "useRegex": use_regex,
-                "maxResults": max_results.unwrap_or(50),
-            });
-            if let Some(ref ws_id) = resolved_ws_id {
-                req["workspaceId"] = Value::String(ws_id.clone());
-            }
-            let command = if search_content {
-                "search_file_contents"
-            } else {
-                "search_files"
-            };
-            let results = host
-                .fleet_call(&resolved.device_id, command, json!({ "request": req }))
-                .await?;
-            Ok(json!({
-                "deviceId": resolved.device_id,
-                "deviceName": resolved.name,
-                "isCurrentDevice": resolved.is_current_device,
-                "workspaceId": resolved_ws_id,
-                "rootPath": root_path,
-                "pattern": pattern,
-                "searchContent": search_content,
-                "results": results,
-            }))
         }
         FleetControlRequest::DeviceDetail { target } => {
             let nav = host.navigator().await?;
@@ -2797,6 +3023,7 @@ pub async fn execute_fleet_control(
             Ok(json!({
                 "deviceId": resolved.device_id,
                 "deviceName": resolved.name,
+                "platform": resolved.platform,
                 "isCurrentDevice": resolved.is_current_device,
                 "detail": detail,
             }))
@@ -2812,294 +3039,422 @@ pub async fn execute_fleet_control(
                 "models": models,
             }))
         }
-        FleetControlRequest::ListWorkspaces { target } => {
-            let nav = host.navigator().await?;
-            let all = target
-                .as_deref()
-                .map(str::trim)
-                .is_some_and(|value| value.eq_ignore_ascii_case("all"));
-            let selected_ids: Option<String> = if all {
-                None
-            } else {
+        FleetControlRequest::InspectSessions {
+            action,
+            target,
+            workspace_id,
+            workspace_path,
+            session_id,
+            query,
+            tail_turn_count,
+            limit,
+            cursor,
+        } => match action {
+            FleetInspectSessionAction::List => {
+                let nav = host.navigator().await?;
                 let resolved = resolve_target_device(
                     &nav,
                     local_device_id.as_deref(),
                     target.as_deref(),
-                    false,
+                    true,
                 )?;
-                Some(resolved.device_id)
-            };
-            let mut workspaces = Vec::new();
-            for device in &nav.devices {
-                if let Some(ref id) = selected_ids {
-                    if &device.device_id != id {
-                        continue;
-                    }
-                }
-                let current = is_local_device(device, local_device_id.as_deref());
-                for ws in &device.workspaces {
-                    workspaces.push(json!({
-                        "deviceId": device.device_id,
-                        "deviceName": device.name,
-                        "deviceState": device.state,
-                        "isCurrentDevice": current,
-                        "workspaceId": ws.workspace_id,
-                        "name": ws.name,
-                        "rootPath": ws.root_path,
-                        "kind": ws.kind,
-                        "isHostCurrent": ws.is_host_current,
-                        "sshHost": ws.ssh_host,
-                        "connectionName": ws.connection_name,
-                        "sessionCount": ws.sessions.len(),
-                        "sessionTotal": ws.session_total,
-                    }));
-                }
-            }
-            Ok(json!({
-                "scope": if all { "all" } else { "device" },
-                "workspaces": workspaces,
-            }))
-        }
-        FleetControlRequest::ListSessions {
-            target,
-            workspace_id,
-            workspace_path,
-            limit,
-        } => {
-            let nav = host.navigator().await?;
-            let resolved =
-                resolve_target_device(&nav, local_device_id.as_deref(), target.as_deref(), true)?;
-            let (resolved_ws_id, resolved_ws_path) = resolve_workspace_refs(
-                &nav,
-                &resolved.device_id,
-                workspace_id,
-                workspace_path,
-                false,
-            );
-            let mut req = json!({
-                "limit": limit.unwrap_or(30),
-            });
-            if let Some(id) = &resolved_ws_id {
-                req["workspaceId"] = Value::String(id.clone());
-            }
-            if let Some(path) = &resolved_ws_path {
-                req["workspacePath"] = Value::String(path.clone());
-            }
-            let page = host
-                .fleet_call(
-                    &resolved.device_id,
-                    "list_persisted_sessions_page",
-                    json!({ "request": req }),
-                )
-                .await?;
-            Ok(json!({
-                "deviceId": resolved.device_id,
-                "deviceName": resolved.name,
-                "isCurrentDevice": resolved.is_current_device,
-                "workspaceId": resolved_ws_id,
-                "workspacePath": resolved_ws_path,
-                "page": page,
-            }))
-        }
-        FleetControlRequest::CreateSession {
-            target,
-            workspace_id,
-            workspace_path,
-            session_name,
-            agent_type,
-            model_name,
-            message,
-            wait_seconds,
-        } => {
-            let nav = host.navigator().await?;
-            let resolved =
-                resolve_target_device(&nav, local_device_id.as_deref(), target.as_deref(), true)?;
-            let (resolved_ws_id, resolved_ws_path_opt) = resolve_workspace_refs(
-                &nav,
-                &resolved.device_id,
-                workspace_id,
-                workspace_path,
-                false,
-            );
-            let resolved_ws_path = resolved_ws_path_opt.clone().unwrap_or_default();
-            let canonical_agent = openbitfun_core_types::agent_identity::canonical_agent_id(
-                agent_type.as_deref().unwrap_or("Standard"),
-            )
-            .to_string();
-            let mut req = json!({
-                "sessionName": session_name,
-                "agentType": canonical_agent,
-                "workspacePath": resolved_ws_path,
-            });
-            if let Some(id) = &resolved_ws_id {
-                req["workspaceId"] = Value::String(id.clone());
-            }
-            let resolved_model = resolve_effective_fleet_model(
-                host,
-                local_device_id.as_deref(),
-                &resolved.device_id,
-                resolved.is_current_device,
-                model_name.as_deref(),
-                true,
-            )
-            .await;
-            if let Some((ref model_ref, _)) = resolved_model {
-                req["config"] = json!({ "modelName": model_ref });
-            }
-            let created = host
-                .fleet_call(
-                    &resolved.device_id,
-                    "create_session",
-                    json!({ "request": req }),
-                )
-                .await?;
-
-            let mut out = json!({
-                "deviceId": resolved.device_id,
-                "deviceName": resolved.name,
-                "isCurrentDevice": resolved.is_current_device,
-                "workspaceId": resolved_ws_id,
-                "workspacePath": resolved_ws_path_opt,
-                "session": created,
-            });
-            if let Some((ref model_ref, source)) = resolved_model {
-                out["resolvedModel"] = json!({
-                    "modelRef": model_ref,
-                    "source": source,
-                });
-            }
-
-            if let Some(initial_message) = message {
-                let created_session_id = created
-                    .get("sessionId")
-                    .or_else(|| created.get("session_id"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-                    .ok_or_else(|| {
-                        anyhow!("create_session succeeded but did not return sessionId for initial message")
-                    })?;
-                let (turn_id, used_agent, turn_response) = start_session_turn(
-                    host,
+                let (resolved_ws_id, resolved_ws_path) = resolve_workspace_refs(
                     &nav,
-                    &resolved,
-                    &created_session_id,
-                    &initial_message,
-                    resolved_ws_id.clone(),
-                    resolved_ws_path_opt.clone(),
-                    Some(canonical_agent),
-                    resolved_model.as_ref().map(|(m, _)| m.clone()),
-                )
-                .await?;
-                out["sessionId"] = Value::String(created_session_id.clone());
-                out["turnId"] = Value::String(turn_id.clone());
-                out["agentType"] = Value::String(used_agent);
-                out["turnResponse"] = turn_response;
-
-                if let Some(secs) = wait_seconds {
-                    let watch = vec![FleetSessionTargetRef {
-                        target: Some(format!("device:{}", resolved.device_id)),
-                        session_id: created_session_id,
-                        workspace_id: resolved_ws_id,
-                        workspace_path: resolved_ws_path_opt,
-                    }];
-                    let waited = wait_for_sessions(
-                        host,
-                        &nav,
-                        local_device_id.as_deref(),
-                        &watch,
-                        Some(&turn_id),
-                        FleetWaitUntil::AllDone,
-                        secs,
-                        4,
-                    )
-                    .await?;
-                    out["wait"] = waited;
-                } else {
-                    out["nextStep"] = Value::String(
-                        "Call feature.fleet:wait-session (instead of shell sleep) to wait for this session or multiple device sessions to finish or pause on a prompt."
-                            .to_string(),
-                    );
-                }
-            }
-
-            Ok(out)
-        }
-        FleetControlRequest::SendMessage {
-            target,
-            session_id,
-            message,
-            workspace_id,
-            workspace_path,
-            agent_type,
-            model_id,
-            wait_seconds,
-        } => {
-            let nav = host.navigator().await?;
-            let resolved =
-                resolve_target_device(&nav, local_device_id.as_deref(), target.as_deref(), true)?;
-            let resolved_model = resolve_effective_fleet_model(
-                host,
-                local_device_id.as_deref(),
-                &resolved.device_id,
-                resolved.is_current_device,
-                model_id.as_deref(),
-                false,
-            )
-            .await;
-            let (turn_id, resolved_agent, response) = start_session_turn(
-                host,
-                &nav,
-                &resolved,
-                &session_id,
-                &message,
-                workspace_id.clone(),
-                workspace_path.clone(),
-                agent_type,
-                resolved_model.as_ref().map(|(m, _)| m.clone()),
-            )
-            .await?;
-
-            let mut out = json!({
-                "deviceId": resolved.device_id,
-                "deviceName": resolved.name,
-                "isCurrentDevice": resolved.is_current_device,
-                "sessionId": session_id,
-                "turnId": turn_id,
-                "agentType": resolved_agent,
-                "response": response,
-            });
-            if let Some((ref model_ref, source)) = resolved_model {
-                out["resolvedModel"] = json!({
-                    "modelRef": model_ref,
-                    "source": source,
-                });
-            }
-            if let Some(secs) = wait_seconds {
-                let watch = vec![FleetSessionTargetRef {
-                    target: Some(format!("device:{}", resolved.device_id)),
-                    session_id,
+                    &resolved.device_id,
                     workspace_id,
                     workspace_path,
-                }];
-                let waited = wait_for_sessions(
+                    false,
+                );
+                let mut req = json!({
+                    "limit": limit.unwrap_or(30),
+                });
+                if let Some(id) = &resolved_ws_id {
+                    req["workspaceId"] = Value::String(id.clone());
+                }
+                if let Some(path) = &resolved_ws_path {
+                    req["workspacePath"] = Value::String(path.clone());
+                }
+                let page = host
+                    .fleet_call(
+                        &resolved.device_id,
+                        "list_persisted_sessions_page",
+                        json!({ "request": req }),
+                    )
+                    .await?;
+                Ok(json!({
+                    "action": "list",
+                    "deviceId": resolved.device_id,
+                    "deviceName": resolved.name,
+                    "isCurrentDevice": resolved.is_current_device,
+                    "workspaceId": resolved_ws_id,
+                    "workspacePath": resolved_ws_path,
+                    "page": page,
+                }))
+            }
+            FleetInspectSessionAction::Read => {
+                let sid = session_id
+                    .filter(|v| !v.trim().is_empty())
+                    .ok_or_else(|| anyhow!("inspect-sessions action=read requires sessionId"))?;
+                let nav = host.navigator().await?;
+                let polled = poll_session_view(
                     host,
                     &nav,
                     local_device_id.as_deref(),
-                    &watch,
-                    Some(&turn_id),
-                    FleetWaitUntil::AllDone,
-                    secs,
-                    4,
+                    target.as_deref(),
+                    &sid,
+                    workspace_id,
+                    workspace_path,
+                    tail_turn_count.unwrap_or(4),
+                    None,
                 )
                 .await?;
-                out["wait"] = waited;
-            } else {
-                out["nextStep"] = Value::String(
-                    "Call feature.fleet:wait-session (instead of shell sleep) to wait for this session or multiple device sessions to finish, or feature.fleet:list-prompts if a prompt needs approval."
-                        .to_string(),
-                );
+                Ok(polled.summary_json)
             }
-            Ok(out)
+            FleetInspectSessionAction::Recent => {
+                let response = host
+                    .recent_sessions(FleetRecentSessionsRequest {
+                        limit: limit.map(|v| v as u32),
+                        cursor,
+                    })
+                    .await?;
+                Ok(serde_json::to_value(response)?)
+            }
+            FleetInspectSessionAction::Search => {
+                let query = query
+                    .filter(|v| !v.trim().is_empty())
+                    .ok_or_else(|| anyhow!("inspect-sessions action=search requires query"))?;
+                let nav = host.navigator().await?;
+                let wants_all = target
+                    .as_deref()
+                    .is_some_and(|v| v.trim().eq_ignore_ascii_case("all"));
+                if wants_all {
+                    let candidates: Vec<&FleetDevice> = nav
+                        .devices
+                        .iter()
+                        .filter(|d| d.host_kind != FleetHostKind::Cloud)
+                        .collect();
+                    let per_device: Vec<Value> =
+                        futures::future::join_all(candidates.into_iter().map(|device| {
+                            let nav = &nav;
+                            let local_device_id = local_device_id.as_deref();
+                            let query = query.as_str();
+                            let workspace_id = workspace_id.as_deref();
+                            let workspace_path = workspace_path.as_deref();
+                            async move {
+                                let current = is_local_device(device, local_device_id);
+                                if !current && device.state != FleetDeviceState::Online {
+                                    return json!({
+                                        "deviceId": device.device_id,
+                                        "deviceName": device.name,
+                                        "isCurrentDevice": false,
+                                        "state": device.state,
+                                        "skipped": "device is offline",
+                                    });
+                                }
+                                match search_sessions_on_device(
+                                    host,
+                                    nav,
+                                    device,
+                                    query,
+                                    workspace_id,
+                                    workspace_path,
+                                    limit,
+                                )
+                                .await
+                                {
+                                    Ok(results) => json!({
+                                        "deviceId": device.device_id,
+                                        "deviceName": device.name,
+                                        "isCurrentDevice": current,
+                                        "results": results,
+                                    }),
+                                    Err(error) => json!({
+                                        "deviceId": device.device_id,
+                                        "deviceName": device.name,
+                                        "isCurrentDevice": current,
+                                        "error": error.to_string(),
+                                    }),
+                                }
+                            }
+                        }))
+                        .await;
+                    return Ok(json!({
+                        "action": "search",
+                        "query": query,
+                        "deviceCount": per_device.len(),
+                        "devices": per_device,
+                    }));
+                }
+                let resolved = resolve_target_device(
+                    &nav,
+                    local_device_id.as_deref(),
+                    target.as_deref(),
+                    true,
+                )?;
+                let device = nav
+                    .devices
+                    .iter()
+                    .find(|d| d.device_id == resolved.device_id)
+                    .ok_or_else(|| {
+                        anyhow!(
+                            "Resolved device '{}' missing from navigator",
+                            resolved.device_id
+                        )
+                    })?;
+                let results = search_sessions_on_device(
+                    host,
+                    &nav,
+                    device,
+                    &query,
+                    workspace_id.as_deref(),
+                    workspace_path.as_deref(),
+                    limit,
+                )
+                .await?;
+                Ok(json!({
+                    "action": "search",
+                    "deviceId": resolved.device_id,
+                    "deviceName": resolved.name,
+                    "isCurrentDevice": resolved.is_current_device,
+                    "query": query,
+                    "results": results,
+                }))
+            }
+        },
+        FleetControlRequest::RemoteSession {
+            target,
+            action,
+            session_id,
+            session_name,
+            workspace_id,
+            workspace_path,
+            agent_type,
+            model_name,
+            model_id,
+            message,
+            wait_seconds,
+        } => {
+            let nav = host.navigator().await?;
+            let resolved = resolve_remote_peer_device(
+                &nav,
+                local_device_id.as_deref(),
+                &target,
+                "your built-in SessionControl/SessionMessage tools",
+            )?;
+            match action {
+                FleetRemoteSessionAction::Create => {
+                    let session_name =
+                        session_name
+                            .filter(|v| !v.trim().is_empty())
+                            .ok_or_else(|| {
+                                anyhow!("remote-session action=create requires sessionName")
+                            })?;
+                    let (resolved_ws_id, resolved_ws_path_opt) = resolve_workspace_refs(
+                        &nav,
+                        &resolved.device_id,
+                        workspace_id,
+                        workspace_path,
+                        false,
+                    );
+                    let resolved_ws_path = resolved_ws_path_opt.clone().unwrap_or_default();
+                    let canonical_agent =
+                        openbitfun_core_types::agent_identity::canonical_agent_id(
+                            agent_type.as_deref().unwrap_or("Standard"),
+                        )
+                        .to_string();
+                    let mut req = json!({
+                        "sessionName": session_name,
+                        "agentType": canonical_agent,
+                        "workspacePath": resolved_ws_path,
+                    });
+                    if let Some(id) = &resolved_ws_id {
+                        req["workspaceId"] = Value::String(id.clone());
+                    }
+                    let resolved_model = resolve_effective_fleet_model(
+                        host,
+                        local_device_id.as_deref(),
+                        &resolved.device_id,
+                        false,
+                        model_name.as_deref(),
+                        true,
+                    )
+                    .await;
+                    if let Some((ref model_ref, _)) = resolved_model {
+                        req["config"] = json!({ "modelName": model_ref });
+                    }
+                    let created = host
+                        .fleet_call(
+                            &resolved.device_id,
+                            "create_session",
+                            json!({ "request": req }),
+                        )
+                        .await?;
+
+                    let mut out = json!({
+                        "action": "create",
+                        "deviceId": resolved.device_id,
+                        "deviceName": resolved.name,
+                        "isCurrentDevice": false,
+                        "workspaceId": resolved_ws_id,
+                        "workspacePath": resolved_ws_path_opt,
+                        "session": created,
+                    });
+                    if let Some((ref model_ref, source)) = resolved_model {
+                        out["resolvedModel"] = json!({
+                            "modelRef": model_ref,
+                            "source": source,
+                        });
+                    }
+
+                    if let Some(initial_message) = message {
+                        let created_session_id =
+                            non_empty_str_field(&created, &["sessionId", "session_id"])
+                                .map(str::to_string)
+                                .ok_or_else(|| {
+                                    anyhow!(
+                                        "create_session succeeded but did not return sessionId for initial message"
+                                    )
+                                })?;
+                        let (turn_id, used_agent, turn_response) = start_session_turn(
+                            host,
+                            &nav,
+                            &resolved,
+                            &created_session_id,
+                            &initial_message,
+                            resolved_ws_id.clone(),
+                            resolved_ws_path_opt.clone(),
+                            Some(canonical_agent),
+                            resolved_model.as_ref().map(|(m, _)| m.clone()),
+                        )
+                        .await?;
+                        out["sessionId"] = Value::String(created_session_id.clone());
+                        out["turnId"] = Value::String(turn_id.clone());
+                        out["agentType"] = Value::String(used_agent);
+                        out["turnResponse"] = turn_response;
+
+                        if let Some(secs) = wait_seconds {
+                            let watch = vec![FleetSessionTargetRef {
+                                target: Some(format!("device:{}", resolved.device_id)),
+                                session_id: created_session_id,
+                                workspace_id: resolved_ws_id,
+                                workspace_path: resolved_ws_path_opt,
+                            }];
+                            let waited = wait_for_sessions(
+                                host,
+                                &nav,
+                                local_device_id.as_deref(),
+                                &watch,
+                                Some(&turn_id),
+                                FleetWaitUntil::AllDone,
+                                secs,
+                                4,
+                            )
+                            .await?;
+                            out["wait"] = waited;
+                        } else {
+                            out["nextStep"] = Value::String(
+                                "Call feature.fleet:wait-session (instead of shell sleep) to wait for this session or multiple device sessions to finish or pause on a prompt."
+                                    .to_string(),
+                            );
+                        }
+                    }
+
+                    Ok(out)
+                }
+                FleetRemoteSessionAction::Send => {
+                    let session_id = session_id
+                        .filter(|v| !v.trim().is_empty())
+                        .ok_or_else(|| anyhow!("remote-session action=send requires sessionId"))?;
+                    let message = message
+                        .filter(|v| !v.trim().is_empty())
+                        .ok_or_else(|| anyhow!("remote-session action=send requires message"))?;
+                    let resolved_model = resolve_effective_fleet_model(
+                        host,
+                        local_device_id.as_deref(),
+                        &resolved.device_id,
+                        false,
+                        model_id.as_deref(),
+                        false,
+                    )
+                    .await;
+                    let (turn_id, resolved_agent, response) = start_session_turn(
+                        host,
+                        &nav,
+                        &resolved,
+                        &session_id,
+                        &message,
+                        workspace_id.clone(),
+                        workspace_path.clone(),
+                        agent_type,
+                        resolved_model.as_ref().map(|(m, _)| m.clone()),
+                    )
+                    .await?;
+
+                    let mut out = json!({
+                        "action": "send",
+                        "deviceId": resolved.device_id,
+                        "deviceName": resolved.name,
+                        "isCurrentDevice": false,
+                        "sessionId": session_id,
+                        "turnId": turn_id,
+                        "agentType": resolved_agent,
+                        "response": response,
+                    });
+                    if let Some((ref model_ref, source)) = resolved_model {
+                        out["resolvedModel"] = json!({
+                            "modelRef": model_ref,
+                            "source": source,
+                        });
+                    }
+                    if let Some(secs) = wait_seconds {
+                        let watch = vec![FleetSessionTargetRef {
+                            target: Some(format!("device:{}", resolved.device_id)),
+                            session_id,
+                            workspace_id,
+                            workspace_path,
+                        }];
+                        let waited = wait_for_sessions(
+                            host,
+                            &nav,
+                            local_device_id.as_deref(),
+                            &watch,
+                            Some(&turn_id),
+                            FleetWaitUntil::AllDone,
+                            secs,
+                            4,
+                        )
+                        .await?;
+                        out["wait"] = waited;
+                    } else {
+                        out["nextStep"] = Value::String(
+                            "Call feature.fleet:wait-session (instead of shell sleep) to wait for this session or multiple device sessions to finish, or feature.fleet:inbox if a prompt needs approval."
+                                .to_string(),
+                        );
+                    }
+                    Ok(out)
+                }
+                FleetRemoteSessionAction::Cancel => {
+                    let session_id =
+                        session_id.filter(|v| !v.trim().is_empty()).ok_or_else(|| {
+                            anyhow!("remote-session action=cancel requires sessionId")
+                        })?;
+                    let response = host
+                        .fleet_call(
+                            &resolved.device_id,
+                            "cancel_session",
+                            json!({ "request": { "sessionId": session_id } }),
+                        )
+                        .await?;
+                    Ok(json!({
+                        "action": "cancel",
+                        "deviceId": resolved.device_id,
+                        "deviceName": resolved.name,
+                        "isCurrentDevice": false,
+                        "sessionId": session_id,
+                        "response": response,
+                    }))
+                }
+            }
         }
         FleetControlRequest::WaitSession {
             target,
@@ -3135,48 +3490,327 @@ pub async fn execute_fleet_control(
             )
             .await
         }
-        FleetControlRequest::ReadSession {
+        FleetControlRequest::TransferFile {
             target,
-            session_id,
+            direction,
+            remote_path,
+            local_path,
             workspace_id,
             workspace_path,
-            tail_turn_count,
+            overwrite,
+            expected_hash,
+            max_bytes,
         } => {
+            reject_unexpanded_shell_path(&remote_path, "remotePath")?;
             let nav = host.navigator().await?;
-            let polled = poll_session_view(
-                host,
+            let resolved = resolve_remote_peer_device(
                 &nav,
                 local_device_id.as_deref(),
-                target.as_deref(),
-                &session_id,
-                workspace_id,
-                workspace_path,
-                tail_turn_count.unwrap_or(4),
-                None,
-            )
-            .await?;
-            Ok(polled.summary_json)
+                &target,
+                "local filesystem copy/read tools",
+            )?;
+            let max_bytes = max_bytes
+                .unwrap_or(DEFAULT_FLEET_PULL_FILE_MAX_BYTES)
+                .min(HARD_MAX_FLEET_PULL_FILE_BYTES);
+            match direction {
+                FleetTransferDirection::Pull => {
+                    let dest = Path::new(local_path.trim());
+                    if !dest.is_absolute() {
+                        bail!("localPath must be an absolute file path on this host");
+                    }
+                    if dest.is_dir() {
+                        bail!(
+                            "localPath ({}) is an existing directory; pass a destination file path",
+                            dest.display()
+                        );
+                    }
+                    if dest.exists() && !overwrite {
+                        bail!(
+                            "Destination file already exists ({}); pass overwrite: true to replace it",
+                            dest.display()
+                        );
+                    }
+                    let (resolved_ws_id, resolved_ws_path) = resolve_workspace_refs(
+                        &nav,
+                        &resolved.device_id,
+                        workspace_id,
+                        workspace_path,
+                        !is_remote_absolute_path(&remote_path),
+                    );
+                    if !is_remote_absolute_path(&remote_path) && resolved_ws_path.is_none() {
+                        bail!(
+                            "Relative remotePath '{}' requires workspaceId or workspacePath (or an opened workspace on '{}')",
+                            remote_path,
+                            resolved.name
+                        );
+                    }
+                    let resolved_remote_path =
+                        resolve_remote_workspace_path(resolved_ws_path.as_deref(), &remote_path);
+                    let mut req = json!({
+                        "filePath": resolved_remote_path,
+                        "encoding": "base64",
+                    });
+                    if let Some(ref ws_id) = resolved_ws_id {
+                        req["workspaceId"] = Value::String(ws_id.clone());
+                    }
+                    let encoded = host
+                        .fleet_call(
+                            &resolved.device_id,
+                            "read_file_content",
+                            json!({ "request": req }),
+                        )
+                        .await?;
+                    let encoded_str = encoded.as_str().ok_or_else(|| {
+                        anyhow!(
+                            "Source device returned an unexpected payload for base64 read_file_content"
+                        )
+                    })?;
+                    let bytes = base64::engine::general_purpose::STANDARD
+                        .decode(encoded_str)
+                        .context("decode base64 payload from source device")?;
+                    if bytes.len() as u64 > max_bytes {
+                        bail!(
+                            "Pulled file ({} bytes) exceeds maxBytes ({max_bytes} bytes); for very large build artifacts use detached-dispatch:fetch-file",
+                            bytes.len()
+                        );
+                    }
+                    let parent = dest
+                        .parent()
+                        .ok_or_else(|| anyhow!("localPath has no parent directory"))?;
+                    std::fs::create_dir_all(parent).with_context(|| {
+                        format!("create destination directory {}", parent.display())
+                    })?;
+                    let file_name = dest
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or("pulled-file");
+                    let temp_path =
+                        parent.join(format!(".{file_name}.{}.part", uuid::Uuid::new_v4()));
+                    let mut temp_guard = TempFileGuard::new(temp_path.clone());
+                    let mut output = std::fs::OpenOptions::new()
+                        .create_new(true)
+                        .write(true)
+                        .open(&temp_path)
+                        .with_context(|| format!("create staging file {}", temp_path.display()))?;
+                    output.write_all(&bytes)?;
+                    output.sync_all()?;
+                    drop(output);
+                    #[cfg(windows)]
+                    if dest.exists() && overwrite {
+                        std::fs::remove_file(dest)?;
+                    }
+                    std::fs::rename(&temp_path, dest)?;
+                    temp_guard.commit();
+
+                    let sha256 = format!("{:x}", Sha256::digest(&bytes));
+                    Ok(json!({
+                        "direction": "pull",
+                        "deviceId": resolved.device_id,
+                        "deviceName": resolved.name,
+                        "isCurrentDevice": false,
+                        "workspaceId": resolved_ws_id,
+                        "remotePath": remote_path,
+                        "resolvedRemotePath": resolved_remote_path,
+                        "localPath": dest.to_string_lossy(),
+                        "size": bytes.len() as u64,
+                        "sha256": sha256,
+                    }))
+                }
+                FleetTransferDirection::Push => {
+                    let src = Path::new(local_path.trim());
+                    if !src.is_absolute() {
+                        bail!("localPath must be an absolute file path on this host");
+                    }
+                    let metadata = std::fs::metadata(src)
+                        .with_context(|| format!("inspect local source file {}", src.display()))?;
+                    if metadata.is_dir() {
+                        bail!(
+                            "localPath ({}) is a directory; pass a file path",
+                            src.display()
+                        );
+                    }
+                    if metadata.len() > max_bytes {
+                        bail!(
+                            "Source file ({} bytes) exceeds maxBytes ({max_bytes} bytes)",
+                            metadata.len()
+                        );
+                    }
+                    let bytes = std::fs::read(src)
+                        .with_context(|| format!("read local source file {}", src.display()))?;
+                    let total_bytes = bytes.len() as u64;
+                    let sha256 = format!("{:x}", Sha256::digest(&bytes));
+
+                    let (resolved_ws_id, resolved_ws_path) = resolve_workspace_refs(
+                        &nav,
+                        &resolved.device_id,
+                        workspace_id,
+                        workspace_path,
+                        !is_remote_absolute_path(&remote_path),
+                    );
+                    if !is_remote_absolute_path(&remote_path) && resolved_ws_path.is_none() {
+                        bail!(
+                            "Relative remotePath '{}' requires workspaceId or workspacePath (or an opened workspace on '{}')",
+                            remote_path,
+                            resolved.name
+                        );
+                    }
+                    let resolved_remote_path =
+                        resolve_remote_workspace_path(resolved_ws_path.as_deref(), &remote_path);
+
+                    let transfer_id = uuid::Uuid::new_v4().to_string();
+                    let mut begin_req = json!({
+                        "action": "begin",
+                        "transferId": transfer_id,
+                        "path": resolved_remote_path,
+                        "totalBytes": total_bytes,
+                        "sha256": sha256,
+                    });
+                    if let Some(ref ws_id) = resolved_ws_id {
+                        begin_req["workspaceId"] = Value::String(ws_id.clone());
+                    }
+                    if let Some(ref ws_path) = resolved_ws_path {
+                        begin_req["workspacePath"] = Value::String(ws_path.clone());
+                    }
+                    if let Some(hash) = expected_hash
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|v| !v.is_empty())
+                    {
+                        begin_req["expectedHash"] = Value::String(hash.to_string());
+                    }
+
+                    let transport = match host
+                        .fleet_call(
+                            &resolved.device_id,
+                            "workspace_file_upload",
+                            json!({ "request": begin_req }),
+                        )
+                        .await
+                    {
+                        Ok(_) => {
+                            let mut offset = 0u64;
+                            let mut upload_err: Option<anyhow::Error> = None;
+                            for chunk in bytes.chunks(PUSH_FILE_CHUNK_BYTES) {
+                                let mut append_req = json!({
+                                    "action": "append",
+                                    "transferId": transfer_id,
+                                    "path": resolved_remote_path,
+                                    "offset": offset,
+                                    "contentBase64": base64::engine::general_purpose::STANDARD.encode(chunk),
+                                });
+                                if let Some(ref ws_id) = resolved_ws_id {
+                                    append_req["workspaceId"] = Value::String(ws_id.clone());
+                                }
+                                if let Some(ref ws_path) = resolved_ws_path {
+                                    append_req["workspacePath"] = Value::String(ws_path.clone());
+                                }
+                                if let Err(err) = host
+                                    .fleet_call(
+                                        &resolved.device_id,
+                                        "workspace_file_upload",
+                                        json!({ "request": append_req }),
+                                    )
+                                    .await
+                                {
+                                    upload_err = Some(err);
+                                    break;
+                                }
+                                offset += chunk.len() as u64;
+                            }
+                            if let Some(err) = upload_err {
+                                let mut cancel_req = json!({
+                                    "action": "cancel",
+                                    "transferId": transfer_id,
+                                    "path": resolved_remote_path,
+                                });
+                                if let Some(ref ws_id) = resolved_ws_id {
+                                    cancel_req["workspaceId"] = Value::String(ws_id.clone());
+                                }
+                                let _ = host
+                                    .fleet_call(
+                                        &resolved.device_id,
+                                        "workspace_file_upload",
+                                        json!({ "request": cancel_req }),
+                                    )
+                                    .await;
+                                return Err(err);
+                            }
+                            let mut finish_req = json!({
+                                "action": "finish",
+                                "transferId": transfer_id,
+                                "path": resolved_remote_path,
+                            });
+                            if let Some(ref ws_id) = resolved_ws_id {
+                                finish_req["workspaceId"] = Value::String(ws_id.clone());
+                            }
+                            if let Some(ref ws_path) = resolved_ws_path {
+                                finish_req["workspacePath"] = Value::String(ws_path.clone());
+                            }
+                            host.fleet_call(
+                                &resolved.device_id,
+                                "workspace_file_upload",
+                                json!({ "request": finish_req }),
+                            )
+                            .await?;
+                            "workspace_file_upload"
+                        }
+                        Err(error) => {
+                            let lower = error.to_string().to_ascii_lowercase();
+                            let can_fallback = (is_unsupported_command_error(&error)
+                                || lower.contains("sign in"))
+                                && bytes.len() <= MAX_FLEET_WRITE_FILE_BYTES;
+                            if can_fallback {
+                                if let Ok(text) = std::str::from_utf8(&bytes) {
+                                    let mut write_req = json!({
+                                        "filePath": resolved_remote_path,
+                                        "content": text,
+                                    });
+                                    if let Some(ref ws_id) = resolved_ws_id {
+                                        write_req["workspaceId"] = Value::String(ws_id.clone());
+                                    }
+                                    if let Some(hash) = expected_hash
+                                        .as_deref()
+                                        .map(str::trim)
+                                        .filter(|v| !v.is_empty())
+                                    {
+                                        write_req["expectedHash"] = Value::String(hash.to_string());
+                                    }
+                                    host.fleet_call(
+                                        &resolved.device_id,
+                                        "write_file_content",
+                                        json!({ "request": write_req }),
+                                    )
+                                    .await?;
+                                    "write_file_content"
+                                } else {
+                                    return Err(error);
+                                }
+                            } else {
+                                return Err(error);
+                            }
+                        }
+                    };
+
+                    Ok(json!({
+                        "direction": "push",
+                        "deviceId": resolved.device_id,
+                        "deviceName": resolved.name,
+                        "isCurrentDevice": false,
+                        "workspaceId": resolved_ws_id,
+                        "localPath": src.to_string_lossy(),
+                        "remotePath": remote_path,
+                        "resolvedRemotePath": resolved_remote_path,
+                        "size": total_bytes,
+                        "sha256": sha256,
+                        "transport": transport,
+                    }))
+                }
+            }
         }
-        FleetControlRequest::CancelSession { target, session_id } => {
-            let nav = host.navigator().await?;
-            let resolved =
-                resolve_target_device(&nav, local_device_id.as_deref(), target.as_deref(), true)?;
-            let response = host
-                .fleet_call(
-                    &resolved.device_id,
-                    "cancel_session",
-                    json!({ "request": { "sessionId": session_id } }),
-                )
-                .await?;
-            Ok(json!({
-                "deviceId": resolved.device_id,
-                "deviceName": resolved.name,
-                "isCurrentDevice": resolved.is_current_device,
-                "sessionId": session_id,
-                "response": response,
-            }))
-        }
-        FleetControlRequest::ListPrompts { target } => {
+        FleetControlRequest::Inbox {
+            target,
+            prompts_only,
+        } => {
             let nav = host.navigator().await?;
             let filter_all = target
                 .as_deref()
@@ -3195,8 +3829,8 @@ pub async fn execute_fleet_control(
                     .device_id,
                 )
             };
-            let response = host.prompts().await?;
-            let prompts: Vec<Value> = response
+            let prompts_resp = host.prompts().await?;
+            let prompts: Vec<Value> = prompts_resp
                 .prompts
                 .into_iter()
                 .filter(|prompt| {
@@ -3222,13 +3856,30 @@ pub async fn execute_fleet_control(
                     val
                 })
                 .collect();
-            Ok(json!({
-                "revision": response.revision,
-                "count": prompts.len(),
+            let mut out = json!({
+                "promptRevision": prompts_resp.revision,
+                "promptCount": prompts.len(),
                 "prompts": prompts,
-            }))
+            });
+            if !prompts_only {
+                if let Ok(attention) = host.attention().await {
+                    let mut attn_val = serde_json::to_value(attention)?;
+                    if let Some(device_id) = filter_device_id.as_deref() {
+                        if let Some(items) = attn_val.get_mut("items").and_then(Value::as_array_mut)
+                        {
+                            items.retain(|item| {
+                                non_empty_str_field(item, &["deviceId", "device_id"])
+                                    == Some(device_id)
+                            });
+                        }
+                    }
+                    out["attention"] = attn_val;
+                }
+            }
+            Ok(out)
         }
-        FleetControlRequest::AnswerPrompt {
+        FleetControlRequest::InboxAction {
+            action,
             target,
             request_id,
             route,
@@ -3237,553 +3888,147 @@ pub async fn execute_fleet_control(
             reply,
             feedback,
             answers,
-        } => {
-            let nav = host.navigator().await?;
-            let prompts = host.prompts().await.ok();
-            let matched_prompt = prompts.as_ref().and_then(|resp| {
-                resp.prompts
-                    .iter()
-                    .find(|prompt| prompt.prompt_id == request_id)
-            });
-
-            let effective_target_selector = target
-                .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .map(str::to_string)
-                .or_else(|| matched_prompt.map(|p| format!("device:{}", p.device_id)));
-            let resolved = resolve_target_device(
-                &nav,
-                local_device_id.as_deref(),
-                effective_target_selector.as_deref(),
-                true,
-            )?;
-
-            let effective_route = match route {
-                FleetPromptRoute::Dispatch => FleetPromptRoute::Dispatch,
-                FleetPromptRoute::Session => FleetPromptRoute::Session,
-                FleetPromptRoute::Auto => {
-                    if job_id.as_deref().is_some_and(|v| !v.trim().is_empty())
-                        || matched_prompt
-                            .is_some_and(|p| p.answer_route == FleetAnswerRoute::Dispatch)
-                    {
-                        FleetPromptRoute::Dispatch
-                    } else {
-                        FleetPromptRoute::Session
-                    }
-                }
-            };
-
-            match effective_route {
-                FleetPromptRoute::Dispatch => {
-                    let effective_job_id = job_id
-                        .filter(|v| !v.trim().is_empty())
-                        .or_else(|| matched_prompt.and_then(|p| p.job_id.clone()))
-                        .ok_or_else(|| {
-                            anyhow!("Answering a dispatch prompt requires jobId (or an active prompt in list-prompts)")
-                        })?;
-                    let payload = if let Some(answers) = answers {
-                        json!({
-                            "jobId": effective_job_id,
-                            "requestId": request_id,
-                            "answers": answers,
-                        })
-                    } else {
-                        let reply = reply.ok_or_else(|| anyhow!("reply is required"))?;
-                        let mut p = json!({
-                            "jobId": effective_job_id,
-                            "requestId": request_id,
-                            "reply": reply.wire(),
-                        });
-                        if let Some(fb) = feedback {
-                            p["feedback"] = Value::String(fb);
-                        }
-                        p
-                    };
-                    let result = host.dispatch_answer(&resolved.device_id, payload).await?;
-                    Ok(json!({
-                        "deviceId": resolved.device_id,
-                        "isCurrentDevice": resolved.is_current_device,
-                        "route": "dispatch",
-                        "jobId": effective_job_id,
-                        "requestId": request_id,
-                        "result": result,
-                    }))
-                }
-                FleetPromptRoute::Session | FleetPromptRoute::Auto => {
-                    if let Some(answers) = answers {
-                        let effective_session_id = session_id
-                            .filter(|v| !v.trim().is_empty())
-                            .or_else(|| matched_prompt.map(|p| p.session_id.clone()));
-                        let mut payload = json!({
-                            "toolId": request_id,
-                            "answers": answers,
-                        });
-                        if let Some(sid) = effective_session_id {
-                            payload["sessionId"] = Value::String(sid);
-                        }
-                        let result = host
-                            .fleet_call(&resolved.device_id, "submit_user_answers", payload)
-                            .await?;
-                        Ok(json!({
-                            "deviceId": resolved.device_id,
-                            "isCurrentDevice": resolved.is_current_device,
-                            "route": "session",
-                            "kind": "question",
-                            "requestId": request_id,
-                            "result": result,
-                        }))
-                    } else {
-                        let reply = reply.ok_or_else(|| anyhow!("reply is required"))?;
-                        let mut req = json!({
-                            "requestId": request_id,
-                            "reply": reply.wire(),
-                        });
-                        if let Some(fb) = feedback {
-                            req["feedback"] = Value::String(fb);
-                        }
-                        let result = host
-                            .fleet_call(
-                                &resolved.device_id,
-                                "respond_permission",
-                                json!({ "request": req }),
-                            )
-                            .await?;
-                        Ok(json!({
-                            "deviceId": resolved.device_id,
-                            "isCurrentDevice": resolved.is_current_device,
-                            "route": "session",
-                            "kind": "permission",
-                            "requestId": request_id,
-                            "result": result,
-                        }))
-                    }
-                }
+            revision,
+        } => match action {
+            FleetInboxActionKind::MarkRead => {
+                let rev = revision
+                    .ok_or_else(|| anyhow!("inbox-action action=mark_read requires revision"))?;
+                let response = host.mark_attention_read(rev).await?;
+                Ok(serde_json::to_value(response)?)
             }
-        }
-        FleetControlRequest::PullFile {
-            target,
-            remote_path,
-            local_path,
-            workspace_id,
-            workspace_path,
-            overwrite,
-            max_bytes,
-        } => {
-            let dest = Path::new(local_path.trim());
-            if !dest.is_absolute() {
-                bail!("localPath must be an absolute file path on this host");
-            }
-            if dest.is_dir() {
-                bail!(
-                    "localPath ({}) is an existing directory; pass a destination file path",
-                    dest.display()
-                );
-            }
-            if dest.exists() && !overwrite {
-                bail!(
-                    "Destination file already exists ({}); pass overwrite: true to replace it",
-                    dest.display()
-                );
-            }
-            let max_bytes = max_bytes
-                .unwrap_or(DEFAULT_FLEET_PULL_FILE_MAX_BYTES)
-                .min(HARD_MAX_FLEET_PULL_FILE_BYTES);
-
-            let nav = host.navigator().await?;
-            let resolved =
-                resolve_target_device(&nav, local_device_id.as_deref(), target.as_deref(), true)?;
-            let (resolved_ws_id, resolved_ws_path) = resolve_workspace_refs(
-                &nav,
-                &resolved.device_id,
-                workspace_id,
-                workspace_path,
-                !is_remote_absolute_path(&remote_path),
-            );
-            let resolved_remote_path =
-                resolve_remote_workspace_path(resolved_ws_path.as_deref(), &remote_path);
-            let mut req = json!({
-                "filePath": resolved_remote_path,
-                "encoding": "base64",
-            });
-            if let Some(ref ws_id) = resolved_ws_id {
-                req["workspaceId"] = Value::String(ws_id.clone());
-            }
-            let encoded = host
-                .fleet_call(
-                    &resolved.device_id,
-                    "read_file_content",
-                    json!({ "request": req }),
-                )
-                .await?;
-            let encoded_str = encoded.as_str().ok_or_else(|| {
-                anyhow!("Source device returned an unexpected payload for base64 read_file_content")
-            })?;
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(encoded_str)
-                .context("decode base64 payload from source device")?;
-            if bytes.len() as u64 > max_bytes {
-                bail!(
-                    "Pulled file ({} bytes) exceeds maxBytes ({max_bytes} bytes); for very large build artifacts use detached-dispatch:fetch-file",
-                    bytes.len()
-                );
-            }
-            let parent = dest
-                .parent()
-                .ok_or_else(|| anyhow!("localPath has no parent directory"))?;
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("create destination directory {}", parent.display()))?;
-            let file_name = dest
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("pulled-file");
-            let temp_path = parent.join(format!(".{file_name}.{}.part", uuid::Uuid::new_v4()));
-            let mut temp_guard = TempFileGuard::new(temp_path.clone());
-            let mut output = std::fs::OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .open(&temp_path)
-                .with_context(|| format!("create staging file {}", temp_path.display()))?;
-            output.write_all(&bytes)?;
-            output.sync_all()?;
-            drop(output);
-            #[cfg(windows)]
-            if dest.exists() && overwrite {
-                std::fs::remove_file(dest)?;
-            }
-            std::fs::rename(&temp_path, dest)?;
-            temp_guard.commit();
-
-            let sha256 = format!("{:x}", Sha256::digest(&bytes));
-            Ok(json!({
-                "deviceId": resolved.device_id,
-                "deviceName": resolved.name,
-                "isCurrentDevice": resolved.is_current_device,
-                "workspaceId": resolved_ws_id,
-                "remotePath": remote_path,
-                "resolvedRemotePath": resolved_remote_path,
-                "localPath": dest.to_string_lossy(),
-                "size": bytes.len() as u64,
-                "sha256": sha256,
-            }))
-        }
-        FleetControlRequest::PushFile {
-            target,
-            local_path,
-            remote_path,
-            workspace_id,
-            workspace_path,
-            expected_hash,
-            max_bytes,
-        } => {
-            let src = Path::new(local_path.trim());
-            if !src.is_absolute() {
-                bail!("localPath must be an absolute file path on this host");
-            }
-            let metadata = std::fs::metadata(src)
-                .with_context(|| format!("inspect local source file {}", src.display()))?;
-            if metadata.is_dir() {
-                bail!(
-                    "localPath ({}) is a directory; pass a file path",
-                    src.display()
-                );
-            }
-            let max_bytes = max_bytes
-                .unwrap_or(DEFAULT_FLEET_PULL_FILE_MAX_BYTES)
-                .min(HARD_MAX_FLEET_PULL_FILE_BYTES);
-            if metadata.len() > max_bytes {
-                bail!(
-                    "Source file ({} bytes) exceeds maxBytes ({max_bytes} bytes)",
-                    metadata.len()
-                );
-            }
-            let bytes = std::fs::read(src)
-                .with_context(|| format!("read local source file {}", src.display()))?;
-            let total_bytes = bytes.len() as u64;
-            let sha256 = format!("{:x}", Sha256::digest(&bytes));
-
-            let nav = host.navigator().await?;
-            let resolved =
-                resolve_target_device(&nav, local_device_id.as_deref(), target.as_deref(), true)?;
-            let (resolved_ws_id, resolved_ws_path) = resolve_workspace_refs(
-                &nav,
-                &resolved.device_id,
-                workspace_id,
-                workspace_path,
-                !is_remote_absolute_path(&remote_path),
-            );
-            if !is_remote_absolute_path(&remote_path) && resolved_ws_path.is_none() {
-                bail!(
-                    "Relative remotePath '{}' requires workspaceId or workspacePath (or an opened workspace on '{}')",
-                    remote_path,
-                    resolved.name
-                );
-            }
-            let resolved_remote_path =
-                resolve_remote_workspace_path(resolved_ws_path.as_deref(), &remote_path);
-
-            let transfer_id = uuid::Uuid::new_v4().to_string();
-            let mut begin_req = json!({
-                "action": "begin",
-                "transferId": transfer_id,
-                "path": resolved_remote_path,
-                "totalBytes": total_bytes,
-                "sha256": sha256,
-            });
-            if let Some(ref ws_id) = resolved_ws_id {
-                begin_req["workspaceId"] = Value::String(ws_id.clone());
-            }
-            if let Some(ref ws_path) = resolved_ws_path {
-                begin_req["workspacePath"] = Value::String(ws_path.clone());
-            }
-            if let Some(hash) = expected_hash
-                .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-            {
-                begin_req["expectedHash"] = Value::String(hash.to_string());
-            }
-
-            let transport = match host
-                .fleet_call(
-                    &resolved.device_id,
-                    "workspace_file_upload",
-                    json!({ "request": begin_req }),
-                )
-                .await
-            {
-                Ok(_) => {
-                    let mut offset = 0u64;
-                    let mut upload_err: Option<anyhow::Error> = None;
-                    for chunk in bytes.chunks(PUSH_FILE_CHUNK_BYTES) {
-                        let mut append_req = json!({
-                            "action": "append",
-                            "transferId": transfer_id,
-                            "path": resolved_remote_path,
-                            "offset": offset,
-                            "contentBase64": base64::engine::general_purpose::STANDARD.encode(chunk),
-                        });
-                        if let Some(ref ws_id) = resolved_ws_id {
-                            append_req["workspaceId"] = Value::String(ws_id.clone());
-                        }
-                        if let Some(ref ws_path) = resolved_ws_path {
-                            append_req["workspacePath"] = Value::String(ws_path.clone());
-                        }
-                        if let Err(err) = host
-                            .fleet_call(
-                                &resolved.device_id,
-                                "workspace_file_upload",
-                                json!({ "request": append_req }),
-                            )
-                            .await
-                        {
-                            upload_err = Some(err);
-                            break;
-                        }
-                        offset += chunk.len() as u64;
-                    }
-                    if let Some(err) = upload_err {
-                        let mut cancel_req = json!({
-                            "action": "cancel",
-                            "transferId": transfer_id,
-                            "path": resolved_remote_path,
-                        });
-                        if let Some(ref ws_id) = resolved_ws_id {
-                            cancel_req["workspaceId"] = Value::String(ws_id.clone());
-                        }
-                        let _ = host
-                            .fleet_call(
-                                &resolved.device_id,
-                                "workspace_file_upload",
-                                json!({ "request": cancel_req }),
-                            )
-                            .await;
-                        return Err(err);
-                    }
-                    let mut finish_req = json!({
-                        "action": "finish",
-                        "transferId": transfer_id,
-                        "path": resolved_remote_path,
-                    });
-                    if let Some(ref ws_id) = resolved_ws_id {
-                        finish_req["workspaceId"] = Value::String(ws_id.clone());
-                    }
-                    if let Some(ref ws_path) = resolved_ws_path {
-                        finish_req["workspacePath"] = Value::String(ws_path.clone());
-                    }
-                    host.fleet_call(
-                        &resolved.device_id,
-                        "workspace_file_upload",
-                        json!({ "request": finish_req }),
-                    )
-                    .await?;
-                    "workspace_file_upload"
-                }
-                Err(error) => {
-                    let lower = error.to_string().to_ascii_lowercase();
-                    let can_fallback = (is_unsupported_command_error(&error)
-                        || lower.contains("sign in"))
-                        && bytes.len() <= MAX_FLEET_WRITE_FILE_BYTES;
-                    if can_fallback {
-                        if let Ok(text) = std::str::from_utf8(&bytes) {
-                            let mut write_req = json!({
-                                "filePath": resolved_remote_path,
-                                "content": text,
-                            });
-                            if let Some(ref ws_id) = resolved_ws_id {
-                                write_req["workspaceId"] = Value::String(ws_id.clone());
-                            }
-                            if let Some(hash) = expected_hash
-                                .as_deref()
-                                .map(str::trim)
-                                .filter(|v| !v.is_empty())
-                            {
-                                write_req["expectedHash"] = Value::String(hash.to_string());
-                            }
-                            host.fleet_call(
-                                &resolved.device_id,
-                                "write_file_content",
-                                json!({ "request": write_req }),
-                            )
-                            .await?;
-                            "write_file_content"
-                        } else {
-                            return Err(error);
-                        }
-                    } else {
-                        return Err(error);
-                    }
-                }
-            };
-
-            Ok(json!({
-                "deviceId": resolved.device_id,
-                "deviceName": resolved.name,
-                "isCurrentDevice": resolved.is_current_device,
-                "workspaceId": resolved_ws_id,
-                "localPath": src.to_string_lossy(),
-                "remotePath": remote_path,
-                "resolvedRemotePath": resolved_remote_path,
-                "size": total_bytes,
-                "sha256": sha256,
-                "transport": transport,
-            }))
-        }
-        FleetControlRequest::Attention {} => {
-            let view = host.attention().await?;
-            Ok(serde_json::to_value(view)?)
-        }
-        FleetControlRequest::MarkAttentionRead { revision } => {
-            let response = host.mark_attention_read(revision).await?;
-            Ok(serde_json::to_value(response)?)
-        }
-        FleetControlRequest::RecentSessions { limit, cursor } => {
-            let response = host
-                .recent_sessions(FleetRecentSessionsRequest {
-                    limit: limit.map(|v| v as u32),
-                    cursor,
-                })
-                .await?;
-            Ok(serde_json::to_value(response)?)
-        }
-        FleetControlRequest::SearchSessions {
-            target,
-            query,
-            workspace_id,
-            workspace_path,
-            limit,
-        } => {
-            let nav = host.navigator().await?;
-            let wants_all = target
-                .as_deref()
-                .is_some_and(|v| v.trim().eq_ignore_ascii_case("all"));
-            if wants_all {
-                let candidates: Vec<&FleetDevice> = nav
-                    .devices
-                    .iter()
-                    .filter(|d| d.host_kind != FleetHostKind::Cloud)
-                    .collect();
-                let per_device: Vec<Value> =
-                    futures::future::join_all(candidates.into_iter().map(|device| {
-                        let nav = &nav;
-                        let local_device_id = local_device_id.as_deref();
-                        let query = query.as_str();
-                        let workspace_id = workspace_id.as_deref();
-                        let workspace_path = workspace_path.as_deref();
-                        async move {
-                            let current = is_local_device(device, local_device_id);
-                            if !current && device.state != FleetDeviceState::Online {
-                                return json!({
-                                    "deviceId": device.device_id,
-                                    "deviceName": device.name,
-                                    "isCurrentDevice": false,
-                                    "state": device.state,
-                                    "skipped": "device is offline",
-                                });
-                            }
-                            match search_sessions_on_device(
-                                host,
-                                nav,
-                                device,
-                                query,
-                                workspace_id,
-                                workspace_path,
-                                limit,
-                            )
-                            .await
-                            {
-                                Ok(results) => json!({
-                                    "deviceId": device.device_id,
-                                    "deviceName": device.name,
-                                    "isCurrentDevice": current,
-                                    "results": results,
-                                }),
-                                Err(error) => json!({
-                                    "deviceId": device.device_id,
-                                    "deviceName": device.name,
-                                    "isCurrentDevice": current,
-                                    "error": error.to_string(),
-                                }),
-                            }
-                        }
-                    }))
-                    .await;
-                return Ok(json!({
-                    "query": query,
-                    "deviceCount": per_device.len(),
-                    "devices": per_device,
-                }));
-            }
-            let resolved =
-                resolve_target_device(&nav, local_device_id.as_deref(), target.as_deref(), true)?;
-            let device = nav
-                .devices
-                .iter()
-                .find(|d| d.device_id == resolved.device_id)
-                .ok_or_else(|| {
-                    anyhow!(
-                        "Resolved device '{}' missing from navigator",
-                        resolved.device_id
-                    )
+            FleetInboxActionKind::AnswerPrompt => {
+                let request_id = request_id.filter(|v| !v.trim().is_empty()).ok_or_else(|| {
+                    anyhow!("inbox-action action=answer_prompt requires requestId")
                 })?;
-            let results = search_sessions_on_device(
-                host,
-                &nav,
-                device,
-                &query,
-                workspace_id.as_deref(),
-                workspace_path.as_deref(),
-                limit,
-            )
-            .await?;
-            Ok(json!({
-                "deviceId": resolved.device_id,
-                "deviceName": resolved.name,
-                "isCurrentDevice": resolved.is_current_device,
-                "query": query,
-                "results": results,
-            }))
-        }
+                let nav = host.navigator().await?;
+                let prompts = host.prompts().await.ok();
+                let matched_prompt = prompts.as_ref().and_then(|resp| {
+                    resp.prompts
+                        .iter()
+                        .find(|prompt| prompt.prompt_id == request_id)
+                });
+
+                let effective_target_selector = target
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .map(str::to_string)
+                    .or_else(|| matched_prompt.map(|p| format!("device:{}", p.device_id)));
+                let resolved = resolve_target_device(
+                    &nav,
+                    local_device_id.as_deref(),
+                    effective_target_selector.as_deref(),
+                    true,
+                )?;
+
+                let effective_route = match route {
+                    FleetPromptRoute::Dispatch => FleetPromptRoute::Dispatch,
+                    FleetPromptRoute::Session => FleetPromptRoute::Session,
+                    FleetPromptRoute::Auto => {
+                        if job_id.as_deref().is_some_and(|v| !v.trim().is_empty())
+                            || matched_prompt
+                                .is_some_and(|p| p.answer_route == FleetAnswerRoute::Dispatch)
+                        {
+                            FleetPromptRoute::Dispatch
+                        } else {
+                            FleetPromptRoute::Session
+                        }
+                    }
+                };
+
+                match effective_route {
+                    FleetPromptRoute::Dispatch => {
+                        let effective_job_id = job_id
+                            .filter(|v| !v.trim().is_empty())
+                            .or_else(|| matched_prompt.and_then(|p| p.job_id.clone()))
+                            .ok_or_else(|| {
+                                anyhow!(
+                                    "Answering a dispatch prompt requires jobId (or an active prompt in feature.fleet:inbox)"
+                                )
+                            })?;
+                        let payload = if let Some(answers) = answers {
+                            json!({
+                                "jobId": effective_job_id,
+                                "requestId": request_id,
+                                "answers": answers,
+                            })
+                        } else {
+                            let reply = reply.ok_or_else(|| anyhow!("reply is required"))?;
+                            let mut p = json!({
+                                "jobId": effective_job_id,
+                                "requestId": request_id,
+                                "reply": reply.wire(),
+                            });
+                            if let Some(fb) = feedback {
+                                p["feedback"] = Value::String(fb);
+                            }
+                            p
+                        };
+                        let result = host.dispatch_answer(&resolved.device_id, payload).await?;
+                        Ok(json!({
+                            "action": "answer_prompt",
+                            "deviceId": resolved.device_id,
+                            "isCurrentDevice": resolved.is_current_device,
+                            "route": "dispatch",
+                            "jobId": effective_job_id,
+                            "requestId": request_id,
+                            "result": result,
+                        }))
+                    }
+                    FleetPromptRoute::Session | FleetPromptRoute::Auto => {
+                        if let Some(answers) = answers {
+                            let effective_session_id = session_id
+                                .filter(|v| !v.trim().is_empty())
+                                .or_else(|| matched_prompt.map(|p| p.session_id.clone()));
+                            let mut payload = json!({
+                                "toolId": request_id,
+                                "answers": answers,
+                            });
+                            if let Some(sid) = effective_session_id {
+                                payload["sessionId"] = Value::String(sid);
+                            }
+                            let result = host
+                                .fleet_call(&resolved.device_id, "submit_user_answers", payload)
+                                .await?;
+                            Ok(json!({
+                                "action": "answer_prompt",
+                                "deviceId": resolved.device_id,
+                                "isCurrentDevice": resolved.is_current_device,
+                                "route": "session",
+                                "kind": "question",
+                                "requestId": request_id,
+                                "result": result,
+                            }))
+                        } else {
+                            let reply = reply.ok_or_else(|| anyhow!("reply is required"))?;
+                            let mut req = json!({
+                                "requestId": request_id,
+                                "reply": reply.wire(),
+                            });
+                            if let Some(fb) = feedback {
+                                req["feedback"] = Value::String(fb);
+                            }
+                            let result = host
+                                .fleet_call(
+                                    &resolved.device_id,
+                                    "respond_permission",
+                                    json!({ "request": req }),
+                                )
+                                .await?;
+                            Ok(json!({
+                                "action": "answer_prompt",
+                                "deviceId": resolved.device_id,
+                                "isCurrentDevice": resolved.is_current_device,
+                                "route": "session",
+                                "kind": "permission",
+                                "requestId": request_id,
+                                "result": result,
+                            }))
+                        }
+                    }
+                }
+            }
+        },
         FleetControlRequest::ManageCron {
             target,
             action,
@@ -3798,7 +4043,7 @@ pub async fn execute_fleet_control(
         } => {
             let nav = host.navigator().await?;
             let resolved =
-                resolve_target_device(&nav, local_device_id.as_deref(), target.as_deref(), true)?;
+                resolve_target_device(&nav, local_device_id.as_deref(), Some(&target), true)?;
             let (command, args) = match action {
                 FleetCronAction::List => {
                     let mut req = serde_json::Map::new();
@@ -3873,31 +4118,6 @@ pub async fn execute_fleet_control(
                 "result": result,
             }))
         }
-        FleetControlRequest::InvokeControl {
-            target,
-            action,
-            capability_id,
-            operation_id,
-            option_id,
-            arguments,
-            value,
-        } => {
-            let forwarded = ProductControlRequest {
-                action,
-                target: None,
-                query: None,
-                capability_id: Some(capability_id),
-                item_id: None,
-                operation_id,
-                option_id,
-                arguments,
-                value,
-                cursor: None,
-                limit: None,
-                source: ProductControlSource::Peer,
-            };
-            forward_product_control(host, target.as_deref(), forwarded).await
-        }
     }
 }
 
@@ -3950,6 +4170,10 @@ mod tests {
     use openbitfun_product_domains::fleet::{
         FleetDeviceRoute, FleetPrompt, FleetPromptKind, FleetSession, FleetTotals,
     };
+    use openbitfun_product_domains::fleet_control::{
+        FleetInboxActionKind, FleetInspectFileAction, FleetInspectSessionAction,
+        FleetMutateFileAction, FleetRemoteSessionAction, FleetTransferDirection,
+    };
     use openbitfun_services_core::session::types::{
         DialogTurnData, ModelRoundData, TextItemData, ToolCallData, ToolItemData, ToolResultData,
         TurnStatus, UserMessageData,
@@ -3964,6 +4188,7 @@ mod tests {
         calls: Mutex<Vec<(String, String, Value)>>,
         dispatch_answers: Mutex<Vec<(String, Value)>>,
         fail_execute_tool_unsupported: AtomicBool,
+        execute_tool_response_override: Mutex<Option<Value>>,
         restore_polls: AtomicUsize,
         complete_after_polls: usize,
     }
@@ -4248,8 +4473,22 @@ mod tests {
                     "parents": []
                 }])),
                 "execute_tool" => {
+                    if args.pointer("/request/toolName").and_then(Value::as_str)
+                        == Some("ExecControl")
+                    {
+                        return Ok(json!({
+                            "tool_name": "ExecControl",
+                            "success": true,
+                            "result": { "killed": true }
+                        }));
+                    }
                     if self.fail_execute_tool_unsupported.load(Ordering::SeqCst) {
                         bail!("Unknown command: execute_tool");
+                    }
+                    if let Some(override_resp) =
+                        self.execute_tool_response_override.lock().unwrap().clone()
+                    {
+                        return Ok(override_resp);
                     }
                     Ok(json!({
                         "tool_name": "ExecCommand",
@@ -4346,13 +4585,16 @@ mod tests {
                 ..Default::default()
             });
         }
+        let mut local_caps: Vec<String> = (0..24).map(|i| format!("cap.v{i}")).collect();
+        local_caps.push("computer_use_sharing_v1".into());
         let local = FleetDevice {
             device_id: "mac-local".into(),
             name: "My MacBook".into(),
             host_kind: FleetHostKind::Desktop,
+            platform: Some("macos".into()),
             is_client_device: true,
             state: FleetDeviceState::Online,
-            host_capabilities: (0..25).map(|i| format!("cap.v{i}")).collect(),
+            host_capabilities: local_caps,
             route: Some(FleetDeviceRoute {
                 kind: FleetRouteKind::Local,
                 ..Default::default()
@@ -4373,9 +4615,10 @@ mod tests {
             device_id: "win-peer".into(),
             name: "Win Desktop".into(),
             host_kind: FleetHostKind::Desktop,
+            platform: Some("windows".into()),
             is_client_device: false,
             state: FleetDeviceState::Online,
-            host_capabilities: vec!["cap.win".into()],
+            host_capabilities: vec!["cap.win".into(), "computer_use_sharing_v1".into()],
             workspaces: vec![FleetWorkspace {
                 device_id: "win-peer".into(),
                 workspace_id: "ws-win".into(),
@@ -4389,6 +4632,7 @@ mod tests {
             device_id: "linux-off".into(),
             name: "Offline Linux".into(),
             host_kind: FleetHostKind::Cli,
+            platform: Some("linux".into()),
             is_client_device: false,
             state: FleetDeviceState::Offline,
             ..Default::default()
@@ -4419,13 +4663,14 @@ mod tests {
             calls: Mutex::new(Vec::new()),
             dispatch_answers: Mutex::new(Vec::new()),
             fail_execute_tool_unsupported: AtomicBool::new(false),
+            execute_tool_response_override: Mutex::new(None),
             restore_polls: AtomicUsize::new(0),
             complete_after_polls: 1,
         }
     }
 
     #[tokio::test]
-    async fn navigator_is_compact_by_default_and_caps_sessions() {
+    async fn navigator_is_compact_exposes_platform_and_capabilities_and_caps_sessions() {
         let host = sample_host();
         let compact = execute_fleet_control(
             &host,
@@ -4439,7 +4684,11 @@ mod tests {
         .unwrap();
         let mac = &compact["devices"][0];
         assert!(mac.get("hostCapabilities").is_none());
-        assert_eq!(mac["capabilityCount"], 25);
+        assert_eq!(mac["platform"], "macos");
+        assert!(mac["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("desktop")));
         assert_eq!(
             mac["workspaces"][0]["recentSessions"]
                 .as_array()
@@ -4448,6 +4697,13 @@ mod tests {
             3
         );
         assert_eq!(mac["workspaces"][0]["hasMoreSessions"], true);
+
+        let linux = &compact["devices"][2];
+        assert_eq!(linux["platform"], "linux");
+        assert!(!linux["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("desktop")));
 
         let full = execute_fleet_control(
             &host,
@@ -4520,12 +4776,68 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn run_command_uses_execute_tool_and_falls_back_to_terminal_on_old_peers() {
+    async fn run_command_rejects_local_self_and_preserves_real_errors_when_validation_error_is_null(
+    ) {
         let host = sample_host();
+
+        // 1. Direct execution on self is rejected so agents use built-in ExecCommand.
+        let self_err = execute_fleet_control(
+            &host,
+            FleetControlRequest::RunCommand {
+                target: "self".into(),
+                command: "echo hi".into(),
+                workspace_id: None,
+                workspace_path: None,
+                cwd: None,
+                timeout_ms: None,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            self_err.to_string().contains("target_is_local_device"),
+            "{self_err}"
+        );
+
+        // 2. When execute_tool returns `"validation_error": null` alongside a real `"error"`,
+        //    the real error string must NOT be swallowed by Value::Null.
+        *host.execute_tool_response_override.lock().unwrap() = Some(json!({
+            "tool_name": "ExecCommand",
+            "success": false,
+            "validation_error": null,
+            "error": "permission denied executing /sbin/foo",
+            "duration_ms": 7
+        }));
+        let err = execute_fleet_control(
+            &host,
+            FleetControlRequest::RunCommand {
+                target: "Win Desktop".into(),
+                command: "foo".into(),
+                workspace_id: Some("ws-win".into()),
+                workspace_path: None,
+                cwd: None,
+                timeout_ms: None,
+            },
+        )
+        .await
+        .unwrap_err();
+        let err_text = err.to_string();
+        assert!(
+            err_text.contains("permission denied executing /sbin/foo"),
+            "{err_text}"
+        );
+        assert!(err_text.contains("stage=execution"), "{err_text}");
+    }
+
+    #[tokio::test]
+    async fn run_command_falls_back_on_legacy_peers_and_kills_timed_out_exec_sessions() {
+        let host = sample_host();
+
+        // 1. Fast path via execute_tool.
         let fast = execute_fleet_control(
             &host,
             FleetControlRequest::RunCommand {
-                target: Some("Win Desktop".into()),
+                target: "Win Desktop".into(),
                 command: "git status -sb".into(),
                 workspace_id: Some("ws-win".into()),
                 workspace_path: None,
@@ -4536,16 +4848,24 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(fast["transport"], "execute_tool");
+        assert_eq!(fast["platform"], "windows");
         assert_eq!(fast["exitCode"], 0);
         assert_eq!(fast["output"], "ok-from-exec\n");
         assert_eq!(fast["cwd"], "C:/dev/OpenBitFun/src");
 
-        host.fail_execute_tool_unsupported
-            .store(true, Ordering::SeqCst);
-        let fallback = execute_fleet_control(
+        // 2. Older 2.0.0 peers returning missing terminal_port error fall back cleanly
+        //    to terminal_create/terminal_execute/terminal_close on the same peer.
+        *host.execute_tool_response_override.lock().unwrap() = Some(json!({
+            "tool_name": "ExecCommand",
+            "success": false,
+            "validation_error": null,
+            "error": "Tool execution failed: terminal runtime service is required for ExecCommand",
+            "duration_ms": 1
+        }));
+        let legacy_fallback = execute_fleet_control(
             &host,
             FleetControlRequest::RunCommand {
-                target: Some("Win Desktop".into()),
+                target: "Win Desktop".into(),
                 command: "git status -sb".into(),
                 workspace_id: Some("ws-win".into()),
                 workspace_path: None,
@@ -4555,26 +4875,204 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(fallback["transport"], "terminal");
+        assert_eq!(legacy_fallback["transport"], "terminal_fallback");
+        assert!(legacy_fallback["fallbackReason"]
+            .as_str()
+            .unwrap()
+            .contains("terminal_port"));
+        assert_eq!(legacy_fallback["exitCode"], 0);
+        assert!(legacy_fallback["output"]
+            .as_str()
+            .unwrap()
+            .contains("## main"));
+
+        // 3. Timed-out ExecCommand kills the yielded process via ExecControl.
+        *host.execute_tool_response_override.lock().unwrap() = Some(json!({
+            "tool_name": "ExecCommand",
+            "success": true,
+            "duration_ms": 5000,
+            "result": {
+                "output": "still running...",
+                "session_id": 77,
+                "exit_code": null
+            }
+        }));
+        let timed_out = execute_fleet_control(
+            &host,
+            FleetControlRequest::RunCommand {
+                target: "Win Desktop".into(),
+                command: "sleep 60".into(),
+                workspace_id: Some("ws-win".into()),
+                workspace_path: None,
+                cwd: None,
+                timeout_ms: Some(5000),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(timed_out["timedOut"], true);
+        assert_eq!(timed_out["terminatedOnTimeout"], true);
+        assert!(host.calls.lock().unwrap().iter().any(|(_, cmd, args)| {
+            cmd == "execute_tool"
+                && args.pointer("/request/toolName").and_then(Value::as_str) == Some("ExecControl")
+                && args
+                    .pointer("/request/input/session_id")
+                    .and_then(Value::as_u64)
+                    == Some(77)
+                && args
+                    .pointer("/request/input/action")
+                    .and_then(Value::as_str)
+                    == Some("kill")
+        }));
+
+        // 4. Peers without execute_tool at all fall back to terminal transport and close it.
+        *host.execute_tool_response_override.lock().unwrap() = None;
+        host.fail_execute_tool_unsupported
+            .store(true, Ordering::SeqCst);
+        let fallback = execute_fleet_control(
+            &host,
+            FleetControlRequest::RunCommand {
+                target: "Win Desktop".into(),
+                command: "git status -sb".into(),
+                workspace_id: Some("ws-win".into()),
+                workspace_path: None,
+                cwd: None,
+                timeout_ms: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(fallback["transport"], "terminal_fallback");
         assert_eq!(fallback["exitCode"], 0);
-        assert!(fallback["output"].as_str().unwrap().contains("## main"));
         let calls = host.calls.lock().unwrap();
         assert!(calls.iter().any(|(_, cmd, _)| cmd == "terminal_close"));
     }
 
     #[tokio::test]
-    async fn read_file_list_files_search_files_and_relative_pull_file_resolve_remote_paths() {
+    async fn default_workspace_skips_remote_ssh_and_unavailable_and_rejects_unexpanded_paths() {
+        let mut host = sample_host();
+        // Put a RemoteSsh workspace marked as host_current BEFORE the real Local workspace.
+        let win = host
+            .nav
+            .devices
+            .iter_mut()
+            .find(|d| d.device_id == "win-peer")
+            .unwrap();
+        win.workspaces = vec![
+            FleetWorkspace {
+                device_id: "win-peer".into(),
+                workspace_id: "ws-ssh".into(),
+                name: "SSH Remote".into(),
+                root_path: "/srv/remote".into(),
+                kind: FleetWorkspaceKind::RemoteSsh,
+                is_host_current: true,
+                ..Default::default()
+            },
+            FleetWorkspace {
+                device_id: "win-peer".into(),
+                workspace_id: "ws-missing".into(),
+                name: "Unmounted Drive".into(),
+                root_path: "Z:/gone".into(),
+                kind: FleetWorkspaceKind::Local,
+                directory_unavailable: true,
+                ..Default::default()
+            },
+            FleetWorkspace {
+                device_id: "win-peer".into(),
+                workspace_id: "ws-real-local".into(),
+                name: "OpenBitFun".into(),
+                root_path: "C:/dev/OpenBitFun".into(),
+                kind: FleetWorkspaceKind::Local,
+                ..Default::default()
+            },
+        ];
+
+        let run = execute_fleet_control(
+            &host,
+            FleetControlRequest::RunCommand {
+                target: "Win Desktop".into(),
+                command: "echo ok".into(),
+                workspace_id: None,
+                workspace_path: None,
+                cwd: None,
+                timeout_ms: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(run["workspaceId"], "ws-real-local");
+        assert_eq!(run["workspacePath"], "C:/dev/OpenBitFun");
+
+        // Unexpanded shell paths (~ and %TEMP%) are rejected loudly.
+        let tilde_err = execute_fleet_control(
+            &host,
+            FleetControlRequest::InspectFiles {
+                target: "Win Desktop".into(),
+                action: FleetInspectFileAction::Read,
+                path: Some("~/Desktop/screen.png".into()),
+                pattern: None,
+                workspace_id: None,
+                workspace_path: None,
+                start_line: None,
+                end_line: None,
+                max_chars: None,
+                offset: None,
+                limit: None,
+                search_content: false,
+                case_sensitive: false,
+                use_regex: false,
+                max_results: None,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            tilde_err.to_string().contains("unexpanded_shell_path"),
+            "{tilde_err}"
+        );
+
+        let env_err = execute_fleet_control(
+            &host,
+            FleetControlRequest::RunCommand {
+                target: "Win Desktop".into(),
+                command: "dir".into(),
+                workspace_id: None,
+                workspace_path: None,
+                cwd: Some("%TEMP%\\shots".into()),
+                timeout_ms: None,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            env_err.to_string().contains("unexpanded_shell_path"),
+            "{env_err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn inspect_files_mutate_file_transfer_file_and_terminal_work_directly_on_peers() {
         let host = sample_host();
+
+        // 1. inspect-files: read, list, search, stat.
         let read = execute_fleet_control(
             &host,
-            FleetControlRequest::ReadFile {
-                target: Some("Win Desktop".into()),
-                path: "./Cargo.toml".into(),
+            FleetControlRequest::InspectFiles {
+                target: "Win Desktop".into(),
+                action: FleetInspectFileAction::Read,
+                path: Some("./Cargo.toml".into()),
+                pattern: None,
                 workspace_id: None,
                 workspace_path: Some("C:/dev/OpenBitFun".into()),
                 start_line: Some(2),
                 end_line: Some(3),
                 max_chars: None,
+                offset: None,
+                limit: None,
+                search_content: false,
+                case_sensitive: false,
+                use_regex: false,
+                max_results: None,
             },
         )
         .await
@@ -4584,13 +5082,22 @@ mod tests {
 
         let listed = execute_fleet_control(
             &host,
-            FleetControlRequest::ListFiles {
-                target: Some("Win Desktop".into()),
+            FleetControlRequest::InspectFiles {
+                target: "Win Desktop".into(),
+                action: FleetInspectFileAction::List,
+                path: None,
+                pattern: None,
                 workspace_id: Some("ws-win".into()),
                 workspace_path: None,
-                path: None,
+                start_line: None,
+                end_line: None,
+                max_chars: None,
                 offset: None,
                 limit: Some(20),
+                search_content: false,
+                case_sensitive: false,
+                use_regex: false,
+                max_results: None,
             },
         )
         .await
@@ -4600,11 +5107,18 @@ mod tests {
 
         let searched = execute_fleet_control(
             &host,
-            FleetControlRequest::SearchFiles {
-                target: Some("Win Desktop".into()),
-                pattern: "fn main".into(),
+            FleetControlRequest::InspectFiles {
+                target: "Win Desktop".into(),
+                action: FleetInspectFileAction::Search,
+                path: None,
+                pattern: Some("fn main".into()),
                 workspace_id: Some("ws-win".into()),
                 workspace_path: None,
+                start_line: None,
+                end_line: None,
+                max_chars: None,
+                offset: None,
+                limit: None,
                 search_content: true,
                 case_sensitive: false,
                 use_regex: false,
@@ -4615,91 +5129,275 @@ mod tests {
         .unwrap();
         assert_eq!(searched["results"]["results"][0]["path"], "src/main.rs");
 
-        // Relative pull-file resolves against workspace rootPath instead of peer CWD.
+        let stat = execute_fleet_control(
+            &host,
+            FleetControlRequest::InspectFiles {
+                target: "Win Desktop".into(),
+                action: FleetInspectFileAction::Stat,
+                path: Some("config/app.toml".into()),
+                pattern: None,
+                workspace_id: Some("ws-win".into()),
+                workspace_path: None,
+                start_line: None,
+                end_line: None,
+                max_chars: None,
+                offset: None,
+                limit: None,
+                search_content: false,
+                case_sensitive: false,
+                use_regex: false,
+                max_results: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(stat["exists"], true);
+        assert_eq!(stat["metadata"]["size"], 128);
+
+        // 2. mutate-file: write & rename.
+        let written = execute_fleet_control(
+            &host,
+            FleetControlRequest::MutateFile {
+                target: "Win Desktop".into(),
+                action: FleetMutateFileAction::Write,
+                path: "config/app.toml".into(),
+                content: Some("port = 8080\n".into()),
+                expected_hash: Some("deadbeef".into()),
+                new_path: None,
+                is_directory: false,
+                recursive: false,
+                workspace_id: Some("ws-win".into()),
+                workspace_path: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(written["resolvedPath"], "C:/dev/OpenBitFun/config/app.toml");
+        assert_eq!(written["bytesWritten"], 12);
+
+        let renamed = execute_fleet_control(
+            &host,
+            FleetControlRequest::MutateFile {
+                target: "Win Desktop".into(),
+                action: FleetMutateFileAction::Rename,
+                path: "config/app.toml".into(),
+                content: None,
+                expected_hash: None,
+                new_path: Some("config/app.bak".into()),
+                is_directory: false,
+                recursive: false,
+                workspace_id: Some("ws-win".into()),
+                workspace_path: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            renamed["resolvedNewPath"],
+            "C:/dev/OpenBitFun/config/app.bak"
+        );
+
+        // 3. transfer-file: pull & push.
         let tmp = tempfile::tempdir().unwrap();
         let out = tmp.path().join("artifact.bin");
         let pulled = execute_fleet_control(
             &host,
-            FleetControlRequest::PullFile {
-                target: Some("Win Desktop".into()),
+            FleetControlRequest::TransferFile {
+                target: "Win Desktop".into(),
+                direction: FleetTransferDirection::Pull,
                 remote_path: ".git_check_result.txt".into(),
                 local_path: out.to_string_lossy().into_owned(),
                 workspace_id: None,
                 workspace_path: Some("C:/dev/OpenBitFun".into()),
                 overwrite: false,
+                expected_hash: None,
                 max_bytes: None,
             },
         )
         .await
         .unwrap();
+        assert_eq!(pulled["direction"], "pull");
         assert_eq!(
             pulled["resolvedRemotePath"],
             "C:/dev/OpenBitFun/.git_check_result.txt"
         );
         assert_eq!(std::fs::read(&out).unwrap(), b"MZ-win-binary");
+
+        let src = tmp.path().join("deploy.bin");
+        std::fs::write(&src, b"\x00\x01payload-bytes").unwrap();
+        let pushed = execute_fleet_control(
+            &host,
+            FleetControlRequest::TransferFile {
+                target: "Win Desktop".into(),
+                direction: FleetTransferDirection::Push,
+                local_path: src.to_string_lossy().into_owned(),
+                remote_path: "dist/deploy.bin".into(),
+                workspace_id: Some("ws-win".into()),
+                workspace_path: None,
+                overwrite: false,
+                expected_hash: None,
+                max_bytes: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(pushed["direction"], "push");
+        assert_eq!(pushed["transport"], "workspace_file_upload");
+        assert_eq!(
+            pushed["resolvedRemotePath"],
+            "C:/dev/OpenBitFun/dist/deploy.bin"
+        );
+        assert_eq!(pushed["size"], 15);
+        let upload_actions: Vec<String> = host
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, cmd, _)| cmd == "workspace_file_upload")
+            .filter_map(|(_, _, a)| {
+                a.pointer("/request/action")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
+            .collect();
+        assert_eq!(upload_actions, vec!["begin", "append", "finish"]);
+
+        // 4. Persistent terminal lifecycle: list & read (tail).
+        let listed_terms = execute_fleet_control(
+            &host,
+            FleetControlRequest::Terminal {
+                target: "Win Desktop".into(),
+                action: FleetTerminalAction::List,
+                terminal_id: None,
+                workspace_id: Some("ws-win".into()),
+                workspace_path: None,
+                cwd: None,
+                name: None,
+                command: None,
+                data: None,
+                signal: None,
+                after_offset: None,
+                max_chars: None,
+                timeout_ms: None,
+                immediate: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(listed_terms["count"], 1);
+        assert_eq!(listed_terms["terminals"][0]["id"], "term-existing-1");
+
+        let history = execute_fleet_control(
+            &host,
+            FleetControlRequest::Terminal {
+                target: "Win Desktop".into(),
+                action: FleetTerminalAction::Read,
+                terminal_id: Some("term-existing-1".into()),
+                workspace_id: None,
+                workspace_path: None,
+                cwd: None,
+                name: None,
+                command: None,
+                data: None,
+                signal: None,
+                after_offset: Some(0),
+                max_chars: Some(6),
+                timeout_ms: None,
+                immediate: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(history["truncatedFromStart"], true);
+        assert!(history["output"].as_str().unwrap().ends_with("READY\n"));
+        let hist_call = host
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|(_, cmd, _)| cmd == "terminal_get_history")
+            .cloned()
+            .unwrap();
+        assert_eq!(hist_call.2["sessionId"], "term-existing-1");
+        assert_eq!(hist_call.2["afterOffset"], 0);
     }
 
     #[tokio::test]
-    async fn fleet_control_operates_on_local_self_and_peers_symmetrically() {
+    async fn sessions_inbox_cron_and_product_control_forwarding_work_end_to_end() {
         let mut host = sample_host();
         host.complete_after_polls = 2;
 
-        // 1. CreateSession with initial message + waitSeconds runs end-to-end and parses real ModelRoundData.
-        let created_local = execute_fleet_control(
+        // 1. RemoteSession create + waitSeconds runs end-to-end on a peer and parses real ModelRoundData.
+        let created_peer = execute_fleet_control(
             &host,
-            FleetControlRequest::CreateSession {
-                target: None,
-                workspace_id: Some("ws-mac".into()),
+            FleetControlRequest::RemoteSession {
+                target: "Win Desktop".into(),
+                action: FleetRemoteSessionAction::Create,
+                session_id: None,
+                session_name: Some("Win Parallel".into()),
+                workspace_id: Some("ws-win".into()),
                 workspace_path: None,
-                session_name: "Local Parallel".into(),
                 agent_type: None,
                 model_name: None,
-                message: Some("build mac binary".into()),
+                model_id: None,
+                message: Some("build win binary".into()),
                 wait_seconds: Some(10),
             },
         )
         .await
         .unwrap();
-        assert_eq!(created_local["deviceId"], "mac-local");
-        assert_eq!(created_local["isCurrentDevice"], true);
-        assert_eq!(created_local["wait"]["satisfied"], true);
+        assert_eq!(created_peer["deviceId"], "win-peer");
+        assert_eq!(created_peer["isCurrentDevice"], false);
+        assert_eq!(created_peer["wait"]["satisfied"], true);
         assert_eq!(
-            created_local["wait"]["sessions"][0]["turns"][0]["assistantText"],
+            created_peer["wait"]["sessions"][0]["turns"][0]["assistantText"],
             "Done: target/release/app"
         );
         assert_eq!(
-            created_local["wait"]["sessions"][0]["turns"][0]["toolCalls"][0]["toolName"],
+            created_peer["wait"]["sessions"][0]["turns"][0]["toolCalls"][0]["toolName"],
             "ExecCommand"
         );
 
-        // 2. Local session message resolves self and preserves session agentType.
-        let sent_local = execute_fleet_control(
+        // 2. RemoteSession rejects self so agents use SessionControl locally.
+        let local_sess_err = execute_fleet_control(
             &host,
-            FleetControlRequest::SendMessage {
-                target: Some("self".into()),
-                session_id: "sess-mac".into(),
-                message: "build mac".into(),
-                workspace_id: None,
+            FleetControlRequest::RemoteSession {
+                target: "self".into(),
+                action: FleetRemoteSessionAction::Create,
+                session_id: None,
+                session_name: Some("Local".into()),
+                workspace_id: Some("ws-mac".into()),
                 workspace_path: None,
                 agent_type: None,
+                model_name: None,
                 model_id: None,
+                message: None,
                 wait_seconds: None,
             },
         )
         .await
-        .unwrap();
-        assert_eq!(sent_local["isCurrentDevice"], true);
-        assert_eq!(sent_local["agentType"], "Standard");
+        .unwrap_err();
+        assert!(
+            local_sess_err
+                .to_string()
+                .contains("target_is_local_device"),
+            "{local_sess_err}"
+        );
 
-        // 3. Read session parses real DialogTurnData textItems & toolItems.
+        // 3. InspectSessions read works on self and parses real DialogTurnData textItems & toolItems.
         let read = execute_fleet_control(
             &host,
-            FleetControlRequest::ReadSession {
+            FleetControlRequest::InspectSessions {
+                action: FleetInspectSessionAction::Read,
                 target: Some("self".into()),
-                session_id: "sess-mac".into(),
+                session_id: Some("sess-mac".into()),
                 workspace_id: None,
                 workspace_path: None,
+                query: None,
                 tail_turn_count: Some(2),
+                limit: None,
+                cursor: None,
             },
         )
         .await
@@ -4717,13 +5415,16 @@ mod tests {
         // 4. Offline peer refuses loudly instead of falling back locally.
         let offline_err = execute_fleet_control(
             &host,
-            FleetControlRequest::CreateSession {
-                target: Some("Offline Linux".into()),
+            FleetControlRequest::RemoteSession {
+                target: "Offline Linux".into(),
+                action: FleetRemoteSessionAction::Create,
+                session_id: None,
+                session_name: Some("Fail".into()),
                 workspace_id: Some("ws-x".into()),
                 workspace_path: None,
-                session_name: "Fail".into(),
                 agent_type: None,
                 model_name: None,
+                model_id: None,
                 message: None,
                 wait_seconds: None,
             },
@@ -4735,18 +5436,32 @@ mod tests {
             "{offline_err}"
         );
 
-        // 5. Auto-routed dispatch prompt answer routes to dispatch_answer on owning device.
+        // 5. Inbox & InboxAction answer_prompt route dispatch prompts to dispatch_answer on owning device.
+        let inbox = execute_fleet_control(
+            &host,
+            FleetControlRequest::Inbox {
+                target: None,
+                prompts_only: true,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(inbox["promptCount"], 1);
+        assert_eq!(inbox["prompts"][0]["promptId"], "perm-1");
+
         let answered = execute_fleet_control(
             &host,
-            FleetControlRequest::AnswerPrompt {
+            FleetControlRequest::InboxAction {
+                action: FleetInboxActionKind::AnswerPrompt,
                 target: None,
-                request_id: "perm-1".into(),
+                request_id: Some("perm-1".into()),
                 route: FleetPromptRoute::Auto,
                 session_id: None,
                 job_id: None,
                 reply: Some(openbitfun_product_domains::fleet_control::FleetPermissionReply::Once),
                 feedback: None,
                 answers: None,
+                revision: None,
             },
         )
         .await
@@ -4755,15 +5470,19 @@ mod tests {
         assert_eq!(answered["route"], "dispatch");
         assert_eq!(host.dispatch_answers.lock().unwrap().len(), 1);
 
-        // 6. Cross-device search fans out per workspace with workspacePath populated, skipping offline peers.
+        // 6. Cross-device InspectSessions search fans out per workspace with workspacePath populated, skipping offline peers.
         let searched = execute_fleet_control(
             &host,
-            FleetControlRequest::SearchSessions {
+            FleetControlRequest::InspectSessions {
+                action: FleetInspectSessionAction::Search,
                 target: Some("all".into()),
-                query: "OOM".into(),
+                query: Some("OOM".into()),
                 workspace_id: None,
                 workspace_path: None,
+                session_id: None,
+                tail_turn_count: None,
                 limit: Some(10),
+                cursor: None,
             },
         )
         .await
@@ -4796,7 +5515,7 @@ mod tests {
         let cron = execute_fleet_control(
             &host,
             FleetControlRequest::ManageCron {
-                target: Some("Win Desktop".into()),
+                target: "Win Desktop".into(),
                 action: FleetCronAction::List,
                 job_id: None,
                 workspace_id: Some("ws-win".into()),
@@ -4865,164 +5584,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn direct_file_management_and_persistent_terminal_work_without_remote_sessions() {
-        let host = sample_host();
-
-        // 1. write-file resolves workspace-relative path and forwards write_file_content.
-        let written = execute_fleet_control(
-            &host,
-            FleetControlRequest::WriteFile {
-                target: Some("Win Desktop".into()),
-                path: "config/app.toml".into(),
-                content: "port = 8080\n".into(),
-                workspace_id: Some("ws-win".into()),
-                workspace_path: None,
-                expected_hash: Some("deadbeef".into()),
-            },
-        )
-        .await
-        .unwrap();
-        assert_eq!(written["resolvedPath"], "C:/dev/OpenBitFun/config/app.toml");
-        assert_eq!(written["bytesWritten"], 12);
-
-        // 2. manage-file supports stat/exists/mkdir/rename/delete cleanly.
-        let exists = execute_fleet_control(
-            &host,
-            FleetControlRequest::ManageFile {
-                target: Some("Win Desktop".into()),
-                action: FleetFileAction::Exists,
-                path: "config/app.toml".into(),
-                new_path: None,
-                is_directory: false,
-                recursive: false,
-                workspace_id: Some("ws-win".into()),
-                workspace_path: None,
-            },
-        )
-        .await
-        .unwrap();
-        assert_eq!(exists["result"], true);
-
-        let renamed = execute_fleet_control(
-            &host,
-            FleetControlRequest::ManageFile {
-                target: Some("Win Desktop".into()),
-                action: FleetFileAction::Rename,
-                path: "config/app.toml".into(),
-                new_path: Some("config/app.bak".into()),
-                is_directory: false,
-                recursive: false,
-                workspace_id: Some("ws-win".into()),
-                workspace_path: None,
-            },
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            renamed["resolvedNewPath"],
-            "C:/dev/OpenBitFun/config/app.bak"
-        );
-
-        // 3. push-file drives chunked workspace_file_upload (begin -> append -> finish).
-        let tmp = tempfile::tempdir().unwrap();
-        let src = tmp.path().join("deploy.bin");
-        std::fs::write(&src, b"\x00\x01payload-bytes").unwrap();
-        let pushed = execute_fleet_control(
-            &host,
-            FleetControlRequest::PushFile {
-                target: Some("Win Desktop".into()),
-                local_path: src.to_string_lossy().into_owned(),
-                remote_path: "dist/deploy.bin".into(),
-                workspace_id: Some("ws-win".into()),
-                workspace_path: None,
-                expected_hash: None,
-                max_bytes: None,
-            },
-        )
-        .await
-        .unwrap();
-        assert_eq!(pushed["transport"], "workspace_file_upload");
-        assert_eq!(
-            pushed["resolvedRemotePath"],
-            "C:/dev/OpenBitFun/dist/deploy.bin"
-        );
-        assert_eq!(pushed["size"], 15);
-        let upload_actions: Vec<String> = host
-            .calls
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(_, cmd, _)| cmd == "workspace_file_upload")
-            .filter_map(|(_, _, a)| {
-                a.pointer("/request/action")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-            })
-            .collect();
-        assert_eq!(upload_actions, vec!["begin", "append", "finish"]);
-
-        // 4. Persistent terminal lifecycle: list, create, execute, write, read (tail), signal, close.
-        let listed = execute_fleet_control(
-            &host,
-            FleetControlRequest::Terminal {
-                target: Some("Win Desktop".into()),
-                action: FleetTerminalAction::List,
-                terminal_id: None,
-                workspace_id: Some("ws-win".into()),
-                workspace_path: None,
-                cwd: None,
-                name: None,
-                command: None,
-                data: None,
-                signal: None,
-                after_offset: None,
-                max_chars: None,
-                timeout_ms: None,
-                immediate: None,
-            },
-        )
-        .await
-        .unwrap();
-        assert_eq!(listed["count"], 1);
-        assert_eq!(listed["terminals"][0]["id"], "term-existing-1");
-
-        let history = execute_fleet_control(
-            &host,
-            FleetControlRequest::Terminal {
-                target: Some("Win Desktop".into()),
-                action: FleetTerminalAction::Read,
-                terminal_id: Some("term-existing-1".into()),
-                workspace_id: None,
-                workspace_path: None,
-                cwd: None,
-                name: None,
-                command: None,
-                data: None,
-                signal: None,
-                after_offset: Some(0),
-                max_chars: Some(6),
-                timeout_ms: None,
-                immediate: None,
-            },
-        )
-        .await
-        .unwrap();
-        assert_eq!(history["truncatedFromStart"], true);
-        assert!(history["output"].as_str().unwrap().ends_with("READY\n"));
-        let hist_call = host
-            .calls
-            .lock()
-            .unwrap()
-            .iter()
-            .rev()
-            .find(|(_, cmd, _)| cmd == "terminal_get_history")
-            .cloned()
-            .unwrap();
-        assert_eq!(hist_call.2["sessionId"], "term-existing-1");
-        assert_eq!(hist_call.2["afterOffset"], 0);
-    }
-
-    #[tokio::test]
     async fn remote_session_inherits_controller_model_via_fleet_relay() {
         let host = sample_host();
 
@@ -5032,13 +5593,16 @@ mod tests {
             Some("gpt-5-cfg".into()),
             execute_fleet_control(
                 &host,
-                FleetControlRequest::CreateSession {
-                    target: Some("Win Desktop".into()),
+                FleetControlRequest::RemoteSession {
+                    target: "Win Desktop".into(),
+                    action: FleetRemoteSessionAction::Create,
+                    session_id: None,
+                    session_name: Some("Remote Build".into()),
                     workspace_id: Some("ws-win".into()),
                     workspace_path: None,
-                    session_name: "Remote Build".into(),
                     agent_type: None,
                     model_name: None,
+                    model_id: None,
                     message: Some("run cargo check".into()),
                     wait_seconds: None,
                 },
@@ -5081,13 +5645,16 @@ mod tests {
         // 2. Passing `modelName: "target-default"` opts out of auto-inheritance.
         let opted_out = execute_fleet_control(
             &host,
-            FleetControlRequest::CreateSession {
-                target: Some("Win Desktop".into()),
+            FleetControlRequest::RemoteSession {
+                target: "Win Desktop".into(),
+                action: FleetRemoteSessionAction::Create,
+                session_id: None,
+                session_name: Some("Target Default".into()),
                 workspace_id: Some("ws-win".into()),
                 workspace_path: None,
-                session_name: "Target Default".into(),
                 agent_type: None,
                 model_name: Some("target-default".into()),
+                model_id: None,
                 message: None,
                 wait_seconds: None,
             },
@@ -5096,17 +5663,20 @@ mod tests {
         .unwrap();
         assert!(opted_out.get("resolvedModel").is_none());
 
-        // 3. `send-message` with `modelId: "controller"` routes through controller's primary/active model.
+        // 3. `remote-session` action=send with `modelId: "controller"` routes through controller's primary/active model.
         let sent = execute_fleet_control(
             &host,
-            FleetControlRequest::SendMessage {
-                target: Some("Win Desktop".into()),
-                session_id: "new-sess-1".into(),
-                message: "retry with controller model".into(),
+            FleetControlRequest::RemoteSession {
+                target: "Win Desktop".into(),
+                action: FleetRemoteSessionAction::Send,
+                session_id: Some("new-sess-1".into()),
+                session_name: None,
                 workspace_id: Some("ws-win".into()),
                 workspace_path: None,
                 agent_type: None,
+                model_name: None,
                 model_id: Some("controller".into()),
+                message: Some("retry with controller model".into()),
                 wait_seconds: None,
             },
         )

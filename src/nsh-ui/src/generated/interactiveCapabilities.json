@@ -1,5 +1,5 @@
 {
-  "digest": "b398b1e3bf83b649389d39f4006cbe4c7e8ddd4ba399c7d564ff1c4801ce9d31",
+  "digest": "5edecd2244baea7a18851af30b5a7c0d232a25a2598662c0072d2fce670cb30d",
   "capabilities": [
     {
       "id": "feature.home-search",
@@ -2639,8 +2639,8 @@
       "kind": "feature",
       "titleZh": "多设备 Fleet 协同",
       "titleEn": "Multi-Device Fleet Collaboration",
-      "summaryZh": "在同一个输入框里统一掌控本机（self）和同账号下通过 OpenBitFun Link 互联的每一台设备（macOS / Windows / Linux）：优先直接跨设备查看 Git 状态、读写与管理文件、操控持久终端和执行命令（无需拉起远端智能体）；仅在真正需要独立多步 AI 协同才使用跨设备会话（自动共享主控会话模型，无需远端单独配模型）。",
-      "summaryEn": "Control this machine (self) and every same-account device connected over OpenBitFun Link (macOS, Windows, Linux) from one conversation: directly inspect Git, read/write/manage/transfer files, run commands, and drive persistent terminals without spawning remote LLM sessions; use cross-device sessions (automatically sharing the controller's working model via Fleet model relay) only when autonomous multi-step AI work is genuinely needed.",
+      "summaryZh": "在同一个输入框里统一观测和操控同账号下通过 OpenBitFun Link 互联的每一台设备（macOS / Windows / Linux）：本机直接用内置工具，远端产品设置或桌面权限/诊断直接给 OpenBitFunControl 传顶层 target，远端命令/文件/Git/PTY 终端直接用 feature.fleet 精简原语，仅在真正需要独立多步远端 AI 时才拉起 remote-session（自动经 Fleet 模型中继共享主控模型）。",
+      "summaryEn": "Inspect and operate every same-account device connected over OpenBitFun Link (macOS, Windows, Linux) from one chat: use built-in tools for THIS device, pass top-level target on OpenBitFunControl for any remote peer capability/setting (such as feature.computer-use), use feature.fleet direct primitives for remote commands/files/Git/PTY terminals, and reserve remote-session for genuine autonomous multi-step AI work (auto-sharing the controller's working model over Fleet relay).",
       "searchTerms": [
         "feature.fleet",
         "多设备 Fleet 协同",
@@ -2661,6 +2661,7 @@
         "跨设备拉取文件",
         "跨设备推送文件",
         "跨设备模型共享",
+        "跨设备截图",
         "fleet",
         "multi-device",
         "distributed runtime",
@@ -2675,32 +2676,33 @@
         "push file",
         "fleet models",
         "fleet prompts",
-        "直接掌控每台在线设备的 Git、文件系统与持久终端（git-inspect / list-files / search-files / read-file / write-file / manage-file / pull-file / push-file / run-command / terminal），90% 跨设备任务无需拉起远端 Agent 会话",
-        "一行 git-inspect(target=\"all\") 即可并行盘点全账号所有在线设备的分支、超前/落后与未提交状态，离线设备明确标明跳过",
-        "跨设备会话作为真正需要独立多步 AI 协同的后备手段：create-session 支持自动继承主控会话可用模型（通过 Fleet 模型中继，远端无 API Key 也能跑）、一步发消息并等待（wait-session 替代 sleep）",
-        "统一查看并回应全账号设备的待审批权限/提问、收件箱通知、会话全文检索、定时任务与任意产品控制转发",
-        "Directly control Git, files, and persistent terminals on every online device (git-inspect, list-files, search-files, read-file, write-file, manage-file, pull-file, push-file, run-command, terminal) without spawning remote LLM sessions",
-        "One git-inspect(target=\"all\") inspects branches, ahead/behind, dirty counts, and recent commits across every online device while reporting offline peers clearly",
-        "Reserve cross-device sessions for genuine autonomous multi-step AI work: create-session automatically shares this controller's working model over Fleet model relay, supports initial message + waitSeconds, and pairs with wait-session (no shell sleep)",
-        "Unify fleet-wide prompts, Inbox attention, cross-device session search, Cron jobs, and forwarded OpenBitFunControl actions",
-        "查看全账号设备拓扑、单机详情、工作区清单与全网模型目录",
-        "Inspect account-wide devices, device details, workspaces, and fleet model catalog",
-        "直接跨设备浏览、搜索、读写、管理与收发工作区文件",
-        "Browse, search, read, write, manage, pull, and push workspace files on any device",
+        "remote screenshot",
+        "15 个正交精简原语覆盖全场景：navigator 一步返回每台设备的 platform（macos/windows/linux）、可读 capabilities（是否具备 desktop 桌面能力）、在线状态、路由和工作区",
+        "本机与远端边界清晰：本机始终用内置 ExecCommand/Read/Write，远端节点命令/文件/PTY 强制只走远端 peer（防 self 自绕），远端设置/桌面权限诊断直接传顶层 OpenBitFunControl(target=...)",
+        "直接能力优先、远端会话兜底：run-command、inspect-files、mutate-file、transfer-file、git-inspect、terminal 无需拉起远端 Agent；拉回远端截图/产物到本地后可在回复里用 Markdown 图片/文件链接交付给用户",
+        "统一收件箱与后备会话：inbox / inbox-action 处理全账号审批与通知，remote-session + wait-session 自动继承主控模型（Fleet 模型中继）且不依赖 sleep 轮询",
+        "15 orthogonal operations: navigator immediately exposes each device's OS platform (macos/windows/linux), readable capabilities (including whether desktop GUI is present), Link route, and workspaces",
+        "Clear local vs remote boundary: use built-in ExecCommand/Read/Write on THIS device, use feature.fleet direct ops strictly for remote peers (rejecting self), and pass top-level target on OpenBitFunControl for remote settings or feature.computer-use diagnostics",
+        "Direct primitives first: run-command, inspect-files, mutate-file, transfer-file, git-inspect, and terminal work without spawning remote LLM sessions; pull remote artifacts/screenshots locally with transfer-file and reference them via Markdown links",
+        "Unified inbox and last-resort remote sessions: inbox/inbox-action triage prompts and notifications across all devices, while remote-session + wait-session auto-share the controller's working model over Fleet relay",
+        "查看全账号设备拓扑、平台能力、单机详情与全网模型目录",
+        "Inspect account-wide devices, OS/capabilities, device detail, and fleet model catalog",
+        "直接跨设备查看、修改与双向传输远端文件",
+        "Inspect, mutate, and transfer files directly on remote peers",
         "直接跨设备巡检 Git、执行命令与操控持久 PTY 终端",
-        "Directly inspect Git, run shell commands, and control persistent PTY terminals on any device",
-        "跨设备会话协同与控制（需独立多步 AI 执行时使用）",
-        "Cross-device Agent sessions, Cron, and forwarded control (when autonomous remote AI is needed)",
-        "统一查看并回复全账号设备上的待审批权限与提问",
-        "Inspect and answer pending permission prompts and user questions across all devices",
+        "Directly inspect Git, run shell commands, and control persistent PTY terminals on peers",
+        "跨设备会话查看、协同与定时任务（远端会话作为后备）",
+        "Inspect sessions, drive last-resort remote AI sessions, and manage Cron jobs",
+        "统一查看并处理全账号收件箱、待审批权限与提问",
+        "Inspect and act on the Fleet Inbox, pending permissions, and user questions",
         "看看所有在线设备上 OpenBitFun 仓库分别在哪个分支、是不是最新提交",
-        "直接看下 Linux 服务器当前开着的终端日志，并把配置改完重启服务",
+        "检查我在线的 Mac 和 Windows 设备桌面权限和锁屏状态，如果就绪就把截图拉过来发我",
         "把本机这个 patch 文件推到 Windows 电脑的工作区，直接跑一次单元测试把结果告诉我",
-        "看看现在全账号有没有卡在权限审批上的会话，有的话列出来让我确认",
+        "看看现在全账号有没有卡在权限审批上的会话或未读通知，有的话列出来让我确认",
         "Check which Git branch and commit every online device's OpenBitFun repo is on",
-        "Tail the running terminal logs on my Linux server, update its config file, and restart the service",
+        "Check desktop permission and lock state on my online Mac and Windows devices, and pull screenshots if ready",
         "Push this local patch file to my Windows workspace and run the unit tests directly",
-        "Check if any session across my devices is waiting for permission approval"
+        "Check if any session across my devices is waiting for permission approval or has unread notifications"
       ],
       "destination": {
         "kind": "event",
@@ -2712,28 +2714,28 @@
       "items": [
         {
           "id": "topology-and-models",
-          "titleZh": "查看全账号设备拓扑、单机详情、工作区清单与全网模型目录",
-          "titleEn": "Inspect account-wide devices, device details, workspaces, and fleet model catalog"
+          "titleZh": "查看全账号设备拓扑、平台能力、单机详情与全网模型目录",
+          "titleEn": "Inspect account-wide devices, OS/capabilities, device detail, and fleet model catalog"
         },
         {
           "id": "direct-file-management",
-          "titleZh": "直接跨设备浏览、搜索、读写、管理与收发工作区文件",
-          "titleEn": "Browse, search, read, write, manage, pull, and push workspace files on any device"
+          "titleZh": "直接跨设备查看、修改与双向传输远端文件",
+          "titleEn": "Inspect, mutate, and transfer files directly on remote peers"
         },
         {
           "id": "direct-terminal-and-git",
           "titleZh": "直接跨设备巡检 Git、执行命令与操控持久 PTY 终端",
-          "titleEn": "Directly inspect Git, run shell commands, and control persistent PTY terminals on any device"
+          "titleEn": "Directly inspect Git, run shell commands, and control persistent PTY terminals on peers"
         },
         {
           "id": "cross-device-sessions",
-          "titleZh": "跨设备会话协同与控制（需独立多步 AI 执行时使用）",
-          "titleEn": "Cross-device Agent sessions, Cron, and forwarded control (when autonomous remote AI is needed)"
+          "titleZh": "跨设备会话查看、协同与定时任务（远端会话作为后备）",
+          "titleEn": "Inspect sessions, drive last-resort remote AI sessions, and manage Cron jobs"
         },
         {
           "id": "fleet-prompts",
-          "titleZh": "统一查看并回复全账号设备上的待审批权限与提问",
-          "titleEn": "Inspect and answer pending permission prompts and user questions across all devices"
+          "titleZh": "统一查看并处理全账号收件箱、待审批权限与提问",
+          "titleEn": "Inspect and act on the Fleet Inbox, pending permissions, and user questions"
         }
       ]
     },

@@ -333,15 +333,16 @@ any of them can be the entry, there is no home device, and the user never picks 
   the `fleet` product-control provider (`openbitfun_product_domains::fleet_control`,
   `openbitfun_core::service::fleet::execute_fleet_control`) to their `FleetHost`
   (falling back to a local-only fleet for `"self"` when signed out or off Link).
-  Agents can inspect all devices including `"self"` (`navigator`, `device-detail`,
-  `list-models`, `list-workspaces`, `recent-sessions`), coordinate sessions symmetrically on this
-  device and online peers (`list-sessions`, `create-session`, `send-message`,
-  `read-session`, `cancel-session`), triage prompts and Inbox (`list-prompts`,
-  `answer-prompt`, `attention`, `mark-attention-read`), search session transcripts across
-  devices (`search-sessions`), manage Cron jobs on always-on peers (`manage-cron`),
-  pull workspace files (`pull-file`), and forward any peer-safe `OpenBitFunControl`
-  `get`/`configure`/`execute` call either via `feature.fleet:invoke-control` or via
-  top-level `target` on `OpenBitFunControl` (`forward_product_control` over
+  The surface exposes 15 orthogonal operations split cleanly by risk: read-only
+  topology/inspection (`navigator` including OS `platform` and readable `capabilities`,
+  `device-detail`, `list-models`, `git-inspect`, `inspect-files`, `inspect-sessions`,
+  `wait-session`, `inbox`) and write/execute controls (`mutate-file`, `transfer-file`,
+  `run-command`, `terminal`, `remote-session`, `inbox-action`, `manage-cron`).
+  Direct peer execution/file/session primitives reject `"self"` so agents always use
+  built-in local tools (`ExecCommand`, `Read`, `Write`, `SessionControl`) on the
+  executing host, while any peer-safe `OpenBitFunControl` `get`/`configure`/`execute`
+  call (such as `feature.computer-use` readiness checks) forwards via top-level `target`
+  on `OpenBitFunControl` (`forward_product_control` over
   `fleet_call(target, "product_control_invoke", ...)` with `target` stripped on the wire).
   The 8 shared capability providers (`workspace-ops`, `skills-ops`, `acp-ops`,
   `ecosystem-ops`, `review-ops`, `ai-policy-ops`, `agent-assistant-ops`,
