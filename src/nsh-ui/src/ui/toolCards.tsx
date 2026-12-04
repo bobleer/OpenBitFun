@@ -13,7 +13,7 @@
 
 import { McpAppLauncher } from "./sessionExtras"; // wave22-p5
 import { cleanup, Clipboard, computed, effect, Image, openUrl, Scroll, signal, Text, untracked, View } from "nsh";
-import type { JSX, Signal, ViewStyle } from "nsh";
+import type { JSX, Signal, ViewRef, ViewStyle } from "nsh";
 import { DiffView } from "nsh/base";
 import { codeReviewReport } from "../codeReviewReport";
 import { isRemoteWorkspace, resolveWorkspaceFilePath } from "../shared/workspaceUtils";
@@ -46,7 +46,7 @@ import type { ReviewTarget } from "../reviewStore";
 import { stateColor } from "./fleet";
 import { pushToast } from "./overlays";
 import { Icon, type IconName } from "./icons";
-import { openImageLightbox } from "./ImageLightbox";
+import { openImageLightboxFromRef } from "./ImageLightbox";
 import {
   canonicalVisualizePath,
   createDiffViewStyles,
@@ -1265,10 +1265,14 @@ function ToolImagePreview(props: { src: string }) {
         </Text>
       }
     >
+      {(() => {
+        let thumbRef: ViewRef | null = null;
+        return (
       <View
+        ref={el => { thumbRef = el; }}
         role="button"
         accessibilityLabel="tool-image-preview"
-        onPress={() => openImageLightbox({ src: props.src })}
+        onPress={() => void openImageLightboxFromRef({ src: props.src }, thumbRef)}
         style={{
           alignSelf: "flex-start",
           borderRadius: radii.sm,
@@ -1285,6 +1289,8 @@ function ToolImagePreview(props: { src: string }) {
           style={{ width: 360, maxWidth: "100%", maxHeight: 280, borderRadius: radii.sm, objectFit: "contain" }}
         />
       </View>
+        );
+      })()}
     </If>
   );
 }

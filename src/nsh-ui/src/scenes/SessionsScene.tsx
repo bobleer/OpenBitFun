@@ -464,7 +464,7 @@ import { filterModelPickerCatalog, findModelPickerMatches, modelPickerCatalog, m
   readModelPickerCatalog, type ModelPickerGroup } from "../ui/modelPickerCatalog";
 import { composerReferenceDisplayText, mergeSessionReferences, sessionReferenceKey, type SessionReferenceCandidate,
   type SessionReferenceDraft } from "../sessionReferences";
-import { openImageLightbox } from "../ui/ImageLightbox";
+import { openImageLightboxFromRef } from "../ui/ImageLightbox";
 import { OpenBitFunLogoMark } from "../ui/studio";
 import { boardOwnerForPane, requestedBoardReview, openSessionDiagram, openSessionReview, openSessionWhiteboard, chatBoardReview } from "../sessionWhiteboard";
 import { MERMAID_MARKDOWN_EXTENSIONS, renderMarkdownDiagram } from "../ui/markdownEditor";
@@ -2626,12 +2626,15 @@ function UserImageStrip(props: { images: UserImage[] }) {
               </View>
             }
           >
-            {src => (
+            {src => {
+              let thumbRef: ViewRef | null = null;
+              return (
               <View
+                ref={el => { thumbRef = el; }}
                 role="button"
                 accessibilityLabel={`user-image-preview-${image().name}`}
                 tooltip={<TooltipBubble text={image().name} />}
-                onPress={() => openImageLightbox({ src: src(), title: image().name })}
+                onPress={() => void openImageLightboxFromRef({ src: src(), title: image().name }, thumbRef)}
                 style={{
                   borderRadius: radii.md,
                   borderCurve: "continuous",
@@ -2651,7 +2654,8 @@ function UserImageStrip(props: { images: UserImage[] }) {
                   style={{ width: 96, height: 96, objectFit: "cover" }}
                 />
               </View>
-            )}
+              );
+            }}
           </If>
         )}
       </Each>
@@ -6886,11 +6890,14 @@ function ComposerAttachmentStrip(props: {
                   </View>
                 }
               >
-                {src => (
+                {src => {
+                  let thumbRef: ViewRef | null = null;
+                  return (
                   <View
+                    ref={el => { thumbRef = el; }}
                     role="button"
                     accessibilityLabel={`${prefix}attachment-preview-${entry().id}`}
-                    onPress={() => openImageLightbox({ src: src(), title: entry().name })}
+                    onPress={() => void openImageLightboxFromRef({ src: src(), title: entry().name }, thumbRef)}
                     style={{
                       width: "100%",
                       height: "100%",
@@ -6907,7 +6914,8 @@ function ComposerAttachmentStrip(props: {
                       style={{ width: "100%", height: "100%", objectFit: "cover" }}
                     />
                   </View>
-                )}
+                  );
+                }}
               </If>
               <View
                 role="button"
