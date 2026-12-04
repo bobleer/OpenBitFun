@@ -102,6 +102,13 @@ export interface TranscriptScrollController {
   handleTailResize(deltaHeight: number): void;
   /** Notifies the controller that transcript rows or content structurally changed. */
   notifyContentChanged(): void;
+  /**
+   * Notifies the controller that older rows were prepended above an unchanged tail.
+   * When the list already has scrollable extent, native `maintainVisibleContentPosition`
+   * keeps the viewport anchored; when underfilled or unmeasured, snap to the end
+   * immediately in the same frame so prepended history never flashes over the tail.
+   */
+  notifyPrepended(): void;
   /** Explicitly re-engages follow and scrolls to the latest end (e.g. Latest pill / Send). */
   jumpToEnd(options?: { animated?: boolean }): void;
   /**
@@ -492,6 +499,14 @@ export function createTranscriptScrollController(
     scheduleFollowEnd();
   };
 
+  const notifyPrepended = () => {
+    if (!following() || userDragging || !target) return;
+    if (hasObservedScroll && !isUnderfilled()) return;
+    cancelFollowFrame();
+    target.scrollToEnd({ animated: false });
+    options.onAtBottom?.();
+  };
+
   const jumpToEnd = (jumpOptions?: { animated?: boolean }) => {
     wheelDetachUntil = 0;
     navSuppressUntil = 0;
@@ -565,6 +580,7 @@ export function createTranscriptScrollController(
     handleScroll,
     handleTailResize,
     notifyContentChanged,
+    notifyPrepended,
     jumpToEnd,
     detachForNavigation,
   };

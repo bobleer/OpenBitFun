@@ -6,6 +6,7 @@
 import { expect, test } from "nsh/test";
 import type { ScrollEvent, WheelEvent } from "nsh";
 import { createTranscriptScrollController, type ScrollContainerTarget } from "../src/transcriptScroll";
+import { buildTranscriptBlockProjection, TRANSCRIPT_TURN_GAP, type TurnRow } from "../src/transcript/projection";
 
 function scrollEvent(y: number, contentHeight: number, viewportHeight = 600): ScrollEvent {
   return {
@@ -335,4 +336,69 @@ test("snapshot and restore preserve detached scroll offset and follow state acro
   followingDest.flushFrame();
   expect(followingDest.ctrl.following()).toBe(true);
   expect(followOffsetCalls).toEqual([]);
+});
+
+test("notifyPrepended trusts native anchoring when filled and snaps synchronously when underfilled or unmeasured", () => {
+  // Unmeasured list: snaps synchronously so prepended history never flashes over the tail.
+  const unmeasured = createHarness();
+  unmeasured.calls.length = 0;
+  unmeasured.ctrl.notifyPrepended();
+  expect(unmeasured.calls).toEqual([{ kind: "end", animated: false }]);
+  expect(unmeasured.pendingFrameCount()).toBe(0);
+
+  // Underfilled list (offset=0, contentHeight < viewportHeight): cancels queued rAF and snaps synchronously.
+  const underfilled = createHarness();
+  underfilled.ctrl.handleScroll(scrollEvent(0, 320, 600));
+  underfilled.calls.length = 0;
+  underfilled.ctrl.notifyContentChanged();
+  expect(underfilled.pendingFrameCount()).toBe(1);
+  underfilled.ctrl.notifyPrepended();
+  expect(underfilled.calls).toEqual([{ kind: "end", animated: false }]);
+  expect(underfilled.pendingFrameCount()).toBe(0);
+
+  // Filled list (scrollable extent > 0): leaves anchoring to native maintainVisibleContentPosition.
+  const filled = createHarness();
+  filled.ctrl.handleScroll(scrollEvent(600, 1200, 600));
+  filled.calls.length = 0;
+  filled.ctrl.notifyPrepended();
+  expect(filled.calls).toEqual([]);
+  expect(filled.pendingFrameCount()).toBe(0);
+
+  // Detached list (user reading earlier history): never fights the user.
+  filled.ctrl.handleWheel(wheelEvent(-40));
+  filled.ctrl.handleScroll(scrollEvent(0, 320, 600));
+  filled.calls.length = 0;
+  filled.ctrl.notifyPrepended();
+  expect(filled.calls).toEqual([]);
+});
+
+test("prepending older turns preserves exact row identity and constant opening topGap for suffix diffing", () => {
+  const makeTurnRow = (index: number): TurnRow => ({
+    key: `s1|turn:t-${index}`,
+    sessionKey: "s1",
+    turn: {
+      turnId: `t-${index}`,
+      turnIndex: index,
+      kind: "user_dialog",
+      status: "completed",
+      settled: true,
+      user: { id: `u-${index}`, text: `Prompt ${index}`, timestampMs: 1_763_100_000_000 + index * 1000 },
+      items: [{ kind: "text", id: `txt-${index}`, roundIndex: 0, text: `Reply ${index}` }],
+    },
+  });
+
+  const tail = [makeTurnRow(8), makeTurnRow(9)];
+  const older = [makeTurnRow(4), makeTurnRow(5), makeTurnRow(6), makeTurnRow(7)];
+  const emptyLive = new Set<string>();
+
+  const before = buildTranscriptBlockProjection(tail, false, emptyLive);
+  const after = buildTranscriptBlockProjection([...older, ...tail], false, emptyLive);
+
+  expect(before.rows[0]?.topGap).toBe(TRANSCRIPT_TURN_GAP);
+  const offset = after.rows.length - before.rows.length;
+  expect(offset).toBeGreaterThan(0);
+  for (let i = 0; i < before.rows.length; i += 1) {
+    expect(after.rows[offset + i]).toBe(before.rows[i]);
+    expect(after.rows[offset + i]?.topGap).toBe(before.rows[i]?.topGap);
+  }
 });
