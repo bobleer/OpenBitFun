@@ -5,7 +5,7 @@ import { localizeHostError, tr } from "../i18n";
 import { compactLayout, layout, palette, space, textStyle } from "../theme";
 import { ChoiceCheckbox } from "../ui/ChoiceIndicator";
 import { FloatingNotice, ModalDialog } from "../ui/overlays";
-import { Badge, Button, IconButton, InlineConfirmBar, InlineDeleteConfirm, InputBox, SearchInput } from "../ui/primitives";
+import { Badge, Button, IconButton, InlineConfirmBar, InlineDeleteConfirm, InputBox, SearchField } from "../ui/primitives";
 import { InsetGroup } from "../ui/studio";
 import { LibraryModalField, libraryTouchStyle } from "./LibraryChrome";
 
@@ -333,7 +333,7 @@ export function ToolGroupManager(props: ToolGroupManagerProps) {
               >
                 <View style={{ gap: space.sm }}>
                   <If when={props.toolNames.length > 0}>
-                    <SearchInput
+                    <SearchField
                       size="sm"
                       pill={false}
                       value={query()}

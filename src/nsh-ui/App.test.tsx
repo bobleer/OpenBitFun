@@ -2081,7 +2081,7 @@ test("the search field answers with sessions, messages and files, and runs what 
   await app.press("global-search-trigger");
   // An empty field previews the frequent actions and the current workspaces.
   await app.waitFor("Go to Files");
-  expect(app.texts()).toContain("Frequent actions");
+  expect(app.texts()).toContain("Common commands");
 
   await app.press("id:global-search-scope-actions");
   await app.type("global-search-input", "terminal");
@@ -2107,13 +2107,15 @@ test("the search field answers with sessions, messages and files, and runs what 
   await app.waitFor("global-search-dialog", { state: "gone" });
   await app.waitFor("Terminal migration");
 
-  // A command query stays inside this surface and switches the scene.
+  // Tools opened from a session keep it visible beside the tool.
   await app.press("global-search-trigger");
   await app.type("global-search-input", ">files");
   await app.waitFor("Go to Files");
   expect(app.enabled("id:global-search-scope-content")).toBe(false);
   await app.press("id:global-search-item-command:files");
-  await app.waitFor("Select a file to preview");
+  await app.waitFor("Explorer");
+  await app.waitFor("id:aux-pane-header");
+  expect(app.shows("id:session-title")).toBe(true);
 });
 
 test("a host without message search still answers the other sources", async () => {

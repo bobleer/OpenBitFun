@@ -1,9 +1,8 @@
-// Reusable OpenBitFun Tauri-grade UI primitives built from NSH Views and native
-// Canvas icons. Every signal and prop is read inside JSX prop expressions because
-// NSH component bodies execute once.
+import { SplitHandle as LibrarySplitHandle, type SplitHandleProps as LibrarySplitHandleProps } from "../../../../design-system/packages/nsh-ui/src/navigation";
+// Reusable OpenBitFun controls and layout primitives. Read signals inside JSX
+// prop expressions because NSH component bodies execute once.
 
 import {
-  PanResponder,
   Text,
   View,
   cleanup,
@@ -18,18 +17,29 @@ import {
   type ViewRef,
   type ViewStyle,
 } from "nsh";
-import { Input, Tooltip } from "nsh/base";
+import { Tab, Tabs, Tooltip, type InputProps } from "nsh/base";
+import { UiTheme } from "../../../../design-system/packages/nsh-ui/src/appearance";
+import { Button as LibraryButton, IconButton as LibraryIconButton } from "../../../../design-system/packages/nsh-ui/src/controls";
+import { Alert } from "../../../../design-system/packages/nsh-ui/src/feedback";
+import { SkeletonBlock as LibrarySkeletonBlock } from "../../../../design-system/packages/nsh-ui/src/content";
+import { FieldRow, FormSection, FormSectionHeader, FieldControlRail, fieldInlineRowStyle, fieldRowInset,
+  type FieldRowProps, type FormSectionProps } from "../../../../design-system/packages/nsh-ui/src/formLayout";
+import { FieldInput as LibraryFieldInput, FieldSurface } from "../../../../design-system/packages/nsh-ui/src/fieldSurface";
+import { SegmentedControl } from "../../../../design-system/packages/nsh-ui/src/segmented";
+import { KeyHint as LibraryKeyHint, StatusPill as LibraryStatusPill } from "../../../../design-system/packages/nsh-ui/src/selection";
+import { Switch as SharedSwitch } from "../../../../design-system/packages/nsh-ui/src/switch";
 import { designTokens } from "../generated/designTokens";
-import { tr, type MessageKey } from "../i18n";
-import { activeScene, type SceneId } from "../state";
+import { tr } from "../i18n";
 import {
   SurfaceContext,
   compactLayout,
-  concentricRadius,
+  componentAppearance,
+  componentChromeAppearance,
   controlHeight,
   designControlColors,
   elevationShadow,
   fontMono,
+  fontSans,
   inputFontSans,
   layout,
   isLightAppearance,
@@ -49,7 +59,7 @@ import {
   touchSlop,
 } from "../theme";
 import { ModalFormContext } from "./modalForm";
-import { BotCharacter, Icon, type IconName } from "./icons";
+import { BotCharacter, Icon, workspaceIconName, type IconName } from "./icons";
 import {
   MOTION_DURATION,
   MOTION_EASE_STANDARD,
@@ -212,14 +222,31 @@ export type ButtonVariant =
   | "secondary"
   | "outline"
   | "ghost"
+  | "fill"
+  | "glass"
+  | "quiet"
+  | "text"
   | "danger";
 export type ButtonSize = ControlSize;
 export type ControlSurface = "canvas" | "chrome";
+
+function controlAppearance(surface?: ControlSurface) {
+  if (surface === "chrome") return componentChromeAppearance();
+  if (surface === "canvas") return componentAppearance();
+  return UiTheme() ?? (SurfaceContext() === "chrome" ? componentChromeAppearance() : componentAppearance());
+}
+
+export function FieldInput(props: InputProps) {
+  return <UiTheme.Provider value={controlAppearance()}>
+    <LibraryFieldInput {...props} />
+  </UiTheme.Provider>;
+}
 
 export interface ButtonProps {
   testID?: string;
   label: string;
   variant?: ButtonVariant;
+  tone?: "neutral" | "danger";
   size?: ButtonSize;
   surface?: ControlSurface;
   pill?: boolean;
@@ -237,228 +264,38 @@ export interface ButtonProps {
   onPress: () => void;
 }
 
-function btnBg(variant: ButtonVariant, surface: ControlSurface = "canvas"): string {
-  if (variant === "primary") return palette().actionPrimaryBg;
-  if (variant === "accent") return palette().actionSolid;
-  if (variant === "danger") return palette().dangerSoft;
-  if (variant === "outline" || variant === "ghost") return "transparent";
-  if (designControlColors()) return palette().buttonSecondaryBg;
-  return surface === "chrome" ? palette().chromeInputBg : palette().buttonSecondaryBg;
-}
-
-function btnHoverBg(variant: ButtonVariant, surface: ControlSurface = "canvas"): string {
-  if (variant === "primary") return palette().actionPrimaryHover;
-  if (variant === "accent") return palette().actionSolidHover;
-  if (variant === "danger") return palette().dangerHoverBg;
-  const colors = designControlColors();
-  if (colors && variant === "outline") return colors.buttonFill;
-  if (colors && variant === "secondary") return palette().buttonSecondaryHover;
-  if (variant === "outline" || variant === "ghost") {
-    return surface === "chrome" ? palette().chromeHover : palette().surfaceSubtle;
-  }
-  return surface === "chrome" ? palette().chromeHover : palette().buttonSecondaryHover;
-}
-
-function btnPressedBg(variant: ButtonVariant, surface: ControlSurface = "canvas"): string {
-  if (variant === "primary") return palette().actionPrimaryPressed;
-  if (variant === "accent") return palette().actionSolid;
-  if (variant === "danger") return palette().dangerHoverBg;
-  const colors = designControlColors();
-  if (colors && variant === "outline") return colors.buttonFill;
-  if (colors && variant === "secondary") return palette().buttonSecondaryPressed;
-  if (variant === "outline" || variant === "ghost") {
-    return surface === "chrome" ? palette().chromeActive : palette().panelHover;
-  }
-  return surface === "chrome" ? palette().chromeActive : palette().buttonSecondaryPressed;
-}
-
-function btnBorder(variant: ButtonVariant, surface: ControlSurface = "canvas"): string {
-  const colors = designControlColors();
-  if (variant === "primary") return colors ? "transparent" : palette().actionPrimaryBorder;
-  if (variant === "accent") return "transparent";
-  if (variant === "danger") return palette().dangerBorder;
-  if (variant === "ghost") return "transparent";
-  if (colors) return variant === "outline" ? colors.buttonOutlineBorder : "transparent";
-  if (variant === "secondary") {
-    if (surface === "chrome") return palette().chromeBorder;
-    return isLightAppearance() ? palette().border : palette().borderSubtle;
-  }
-  return surface === "chrome" ? palette().chromeBorder : palette().border;
-}
-
-function btnHoverBorder(variant: ButtonVariant, surface: ControlSurface = "canvas"): string {
-  const colors = designControlColors();
-  if (variant === "primary") return colors ? "transparent" : palette().actionPrimaryBorder;
-  if (variant === "accent") return "transparent";
-  if (variant === "danger") return palette().dangerBorder;
-  if (variant === "ghost") return "transparent";
-  if (colors) return variant === "outline" ? colors.buttonOutlineBorderInteractive : palette().border;
-  if (variant === "secondary") {
-    if (surface === "chrome") return palette().chromeBorder;
-    return isLightAppearance() ? palette().borderStrong : palette().border;
-  }
-  return surface === "chrome" ? palette().chromeBorder : palette().borderStrong;
-}
-
-function btnFg(variant: ButtonVariant, surface: ControlSurface = "canvas"): string {
-  if (variant === "primary") return palette().actionPrimaryFg;
-  if (variant === "accent") return palette().actionSolidFg;
-  if (variant === "danger") return palette().danger;
-  if (variant === "ghost") {
-    return surface === "chrome" ? palette().chromeTextMuted : palette().textSecondary;
-  }
-  const colors = designControlColors();
-  if (colors) return colors.buttonContent;
-  return surface === "chrome" ? palette().chromeText : palette().text;
-}
-
-function btnGap(size: ButtonSize): number {
-  if (size === "xs" || size === "sm") return space.xs;
-  return space.chip;
-}
-
-function btnIconPx(size: ButtonSize): number {
-  if (size === "xs") return 12;
-  if (size === "sm") return 14;
-  return 16;
-}
-
 export function Button(props: ButtonProps) {
   const size = () => props.size ?? "md";
-  const variant = () => props.variant ?? "secondary";
-  const surface = () => props.surface ?? "canvas";
-  const fontSize = () => designTokens.metrics.buttonFontSize[size()];
-  const disabled = () => Boolean(props.disabled && !props.loading);
-  const isMutedPrimaryDisabled = () =>
-    disabled() && (variant() === "primary" || variant() === "accent");
-  const foreground = () => {
-    const colors = designControlColors();
-    if (disabled() && colors) return variant() === "primary" ? colors.buttonPrimaryContentDisabled : colors.buttonContentDisabled;
-    return isMutedPrimaryDisabled() ? palette().textMuted : btnFg(variant(), surface());
-  };
-  const background = () => {
-    if (isMutedPrimaryDisabled()) return designControlColors()?.buttonFill ?? palette().buttonSecondaryBg;
-    return btnBg(variant(), surface());
-  };
-
-  return (
-    <View
-      ref={props.buttonRef}
-      role="button"
-      testID={props.testID}
-      disabled={Boolean(props.disabled || props.loading)}
-      hitSlop={touchSlop(controlHeight[props.size ?? "md"], (props.size ?? "md") === "xs" ? 3 : undefined)}
-      tooltip={resolveTooltip(props.tooltip, props.label)}
-      accessibilityLabel={props.accessibilityLabel}
-      accessibilityState={{
-        disabled: Boolean(props.disabled || props.loading),
-        busy: Boolean(props.loading),
-        expanded: props.expanded,
-      }}
-      onPress={() => {
-        if (!props.disabled && !props.loading) props.onPress();
-      }}
-      style={[
-        {
-          boxSizing: "border-box",
-          height: controlHeight[props.size ?? "md"],
-          width: props.fullWidth ? "100%" : "fit-content",
-          alignSelf: props.fullWidth ? "stretch" : undefined,
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "center",
-          flexShrink: 0,
-          minWidth: 0,
-          maxWidth: "100%",
-          gap: btnGap(size()),
-          paddingHorizontal: variant() === "ghost" ? space.md : designTokens.metrics.buttonPadding[size()],
-          paddingVertical: 0,
-          borderRadius: (props.pill ?? variant() !== "ghost") ? radii.pill : radii.md,
-          borderCurve: "continuous",
-          borderWidth: 1,
-          borderColor: isMutedPrimaryDisabled() && !designControlColors()
-            ? palette().borderSubtle
-            : btnBorder(props.variant ?? "secondary", props.surface ?? "canvas"),
-          backgroundColor: background(),
-          cursor: props.disabled || props.loading ? "not-allowed" : "pointer",
-          userSelect: "none",
-          ...pressTransition(MOTION_DURATION.fast),
-        },
-        props.style,
-      ]}
-      hoverStyle={{
-        backgroundColor: btnHoverBg(props.variant ?? "secondary", props.surface ?? "canvas"),
-        borderColor: btnHoverBorder(props.variant ?? "secondary", props.surface ?? "canvas"),
-      }}
-      activeStyle={tactileActiveStyle(0.98, {
-        backgroundColor: btnPressedBg(variant(), surface()),
-        borderColor: variant() === "secondary" && designControlColors() ? palette().borderStrong : btnHoverBorder(variant(), surface()),
-      })}
-      focusVisibleStyle={focusRingStyle(props.surface ?? SurfaceContext())}
-      disabledStyle={{
-        opacity: designControlColors() ? 1 : isMutedPrimaryDisabled() ? 0.72 : 0.4,
-      }}
-    >
-      <If when={Boolean(props.loading)}>
-        <Spinner
-          size={(props.size ?? "md") === "xs" ? 11 : 13}
-          color={btnFg(props.variant ?? "secondary", props.surface ?? "canvas")}
-        />
-      </If>
-      <If when={!props.loading && (props.leadingIcon ?? "") ? props.leadingIcon! : ""}>
-        {iconName => (
-          <Icon
-            name={iconName() as IconName}
-            size={btnIconPx(props.size ?? "md")}
-            color={foreground()}
-          />
-        )}
-      </If>
-      <Text
-        style={{
-          flexShrink: 1,
-          minWidth: 0,
-          color: foreground(),
-          fontSize: textSize(fontSize()),
-          fontWeight:
-            designControlColors() ? designTokens.typography.label.weight : (props.variant ?? "secondary") === "primary" ||
-            (props.variant ?? "secondary") === "accent"
-              ? "600"
-              : (props.variant ?? "secondary") === "secondary"
-                ? "500"
-                : "400",
-          lineHeight: textLineHeight(fontSize(), designTokens.typography.label.lineHeight),
-          textAlign: "center",
-          numberOfLines: 1,
-          textOverflow: "ellipsis",
-        }}
-      >
-        {props.label}
-      </Text>
-      <If when={props.trailingIcon ?? ""}>
-        {iconName => (
-          <Icon
-            name={iconName() as IconName}
-            size={btnIconPx(props.size ?? "md")}
-            color={foreground()}
-          />
-        )}
-      </If>
-    </View>
-  );
+  const variant = () => props.variant === "danger" ? "fill" : props.variant ?? "secondary";
+  return <UiTheme.Provider value={controlAppearance(props.surface)}>
+    <LibraryButton label={props.label} testID={props.testID} variant={variant()}
+      tone={props.variant === "danger" ? "danger" : props.tone} size={size()}
+      pill={props.pill} fullWidth={props.fullWidth} loading={props.loading} disabled={props.disabled} expanded={props.expanded}
+      leadingIcon={props.leadingIcon ? workspaceIconName(props.leadingIcon) : undefined}
+      trailingIcon={props.trailingIcon ? workspaceIconName(props.trailingIcon) : undefined}
+      tooltip={resolveTooltip(props.tooltip, props.label)} accessibilityLabel={props.accessibilityLabel}
+      buttonRef={props.buttonRef} hitSlop={touchSlop(controlHeight[size()], size() === "xs" ? 3 : undefined)}
+      style={props.style} onPress={props.onPress} />
+  </UiTheme.Provider>;
 }
 
-export type IconButtonSize = ControlSize;
-export type IconButtonTone = "default" | "danger";
+export type IconButtonSize = ControlSize | "standard";
+export type IconButtonTone = "default" | "neutral" | "danger";
+export type IconButtonVariant = "annotation" | "fill" | "glass" | "outline" | "primary" | "quiet";
 
 export interface IconButtonProps {
   icon: IconName;
   size?: IconButtonSize;
   surface?: ControlSurface;
+  variant?: IconButtonVariant;
+  shape?: "circle" | "square";
   tone?: IconButtonTone;
+  /** A containing component can supply its own interaction size. */
+  boxSize?: number;
   iconSize?: number;
   iconColor?: string;
   active?: boolean;
+  loading?: boolean;
   disabled?: boolean;
   tooltip?: string | JSX.Element;
   accessibilityLabel?: string;
@@ -469,399 +306,56 @@ export interface IconButtonProps {
   onPress: () => void;
 }
 
-function iconBtnBox(size: IconButtonSize): number {
-  return controlHeight[size];
-}
-
-function iconBtnGlyph(size: IconButtonSize): number {
-  if (size === "xs") return 13;
-  if (size === "sm") return 14.5;
-  if (size === "lg") return 17.5;
-  return 16;
-}
-
 export function IconButton(props: IconButtonProps) {
-  return (
-    <View
-      ref={props.buttonRef}
-      role="button"
-      disabled={props.disabled}
-      hitSlop={touchSlop(controlHeight[props.size ?? "sm"], (props.size ?? "sm") === "xs" ? 3 : undefined)}
-      tooltip={resolveTooltip(props.tooltip)}
-      accessibilityLabel={props.accessibilityLabel}
-      testID={props.testID}
-      accessibilityState={{
-        disabled: Boolean(props.disabled),
-        selected: Boolean(props.active),
-        expanded: props.expanded,
-      }}
-      onPress={() => {
-        if (!props.disabled) props.onPress();
-      }}
-      style={[
-        {
-          boxSizing: "border-box",
-          width: iconBtnBox(props.size ?? "sm"),
-          height: iconBtnBox(props.size ?? "sm"),
-          flexShrink: 0,
-          borderRadius: (props.size ?? "sm") === "xs" ? radii.sm : radii.md,
-          borderCurve: "continuous",
-          borderWidth: 1,
-          borderColor: props.active
-            ? props.tone === "danger"
-              ? palette().dangerBorder
-              : props.surface === "chrome"
-                ? palette().chromeBorder
-                : palette().borderSubtle
-            : "transparent",
-          backgroundColor: props.active
-            ? props.tone === "danger"
-              ? palette().dangerSoft
-              : props.surface === "chrome"
-                ? palette().chromeActive
-                : palette().panelHover
-            : "transparent",
-          alignItems: "center",
-          justifyContent: "center",
-          cursor: props.disabled ? "not-allowed" : "pointer",
-          userSelect: "none",
-          ...pressTransition(MOTION_DURATION.fast),
-        },
-        props.style,
-      ]}
-      hoverStyle={{
-        backgroundColor:
-          props.tone === "danger"
-            ? palette().dangerSoft
-            : props.surface === "chrome"
-              ? palette().chromeHover
-              : palette().buttonSecondaryHover,
-      }}
-      activeStyle={tactileActiveStyle(0.96, {
-        backgroundColor:
-          props.tone === "danger"
-            ? palette().dangerHoverBg
-            : props.surface === "chrome"
-              ? palette().chromeActive
-              : palette().panelHover,
-      })}
-      focusVisibleStyle={focusRingStyle(props.surface ?? SurfaceContext())}
-      disabledStyle={{
-        opacity: 0.44,
-      }}
-    >
-      <Icon
-        name={props.icon}
-        size={props.iconSize ?? iconBtnGlyph(props.size ?? "sm")}
-        color={
-          props.iconColor ??
-          (props.tone === "danger"
-            ? palette().danger
-            : props.surface === "chrome"
-              ? props.active
-                ? palette().chromeText
-                : palette().chromeTextMuted
-              : props.active
-                ? palette().text
-                : palette().textSecondary)
-        }
-      />
-    </View>
-  );
+  const size = () => props.size ?? "sm";
+  const box = () => props.boxSize ?? designTokens.metrics.iconButton.size[size()];
+  return <UiTheme.Provider value={controlAppearance(props.surface)}>
+    <LibraryIconButton label={props.accessibilityLabel ?? ""} name={workspaceIconName(props.icon)}
+      size={size()} boxSize={props.boxSize} iconSize={props.iconSize} iconColor={props.iconColor} shape={props.shape}
+      variant={props.variant} tone={props.tone === "danger" ? "danger" : undefined} selected={props.active}
+      loading={props.loading} disabled={props.disabled} expanded={props.expanded} testID={props.testID}
+      buttonRef={node => { if (node) props.buttonRef?.(node); }}
+      tooltip={resolveTooltip(props.tooltip)} hitSlop={touchSlop(box(), size() === "xs" ? 3 : undefined)}
+      style={props.style} onPress={props.onPress} />
+  </UiTheme.Provider>;
 }
 
 // --- Config forms ---
 
-const ConfigSectionInsetContext = context<number>(0);
-const ConfigSectionControlWidthContext = context<number | undefined>(undefined);
-const ConfigRowInRailContext = context<boolean>(false);
 /** A config page can measure its own viewport, independently of the shell. */
 export const ConfigFormCompactContext = context<() => boolean>(compactLayout);
 /** Join related read-only paragraphs into one selection inside settings. */
 export const SettingsTextSelectionContext = context(false);
-const configFieldMetrics = designTokens.metrics.fieldGroup;
-const configSectionMetrics = designTokens.metrics.formSection;
+export const configInlineRowStyle = fieldInlineRowStyle;
 
 export function configRowInset(compact: boolean): number {
-  return compact ? space.lg : configFieldMetrics.rowPaddingHorizontal;
+  return fieldRowInset(compact, componentAppearance());
 }
 
-/** Wrapping flex rows need both properties to center a single line inside their minimum height. */
-export const configInlineRowStyle = {
-  flexDirection: "row",
-  alignItems: "center",
-  alignContent: "center",
-} as const;
-
-export interface ConfigSectionProps {
+export interface ConfigSectionProps extends Omit<FormSectionProps, "description" | "compact" | "selectable"> {
   title: string;
-  accessibilityLabel?: string;
   subtitle?: string;
-  extra?: JSX.Element;
-  notice?: JSX.Element;
-  anchorRef?: (node: ViewRef | null) => void;
-  /** Uses the surface and row inset of an enclosing settings group. */
-  inline?: boolean;
-  /**
-   * Inner body padding in px. Defaults to `14` so freeform sections never collide
-   * with card borders; `<ConfigRow>` automatically compensates with negative
-   * horizontal margin so row dividers stay crisp edge-to-edge. Pass `flush` (or
-   * `bodyPadding={0}`) for pure `ConfigRow`-only lists that want tight top/bottom edges.
-   */
-  bodyPadding?: number;
-  /** Removes default card body padding (`bodyPadding = 0`). */
-  flush?: boolean;
-  /**
-   * Optional shared right-side control rail width (e.g. `280` or `300`) inherited
-   * by every `<ConfigRow>` inside this section so stacked controls align along
-   * one razor-straight vertical rail.
-   */
-  controlWidth?: number;
-  bodyStyle?: StyleProp<ViewStyle>;
-  children?: JSX.Element;
-  style?: StyleProp<ViewStyle>;
 }
 
 export function ConfigSectionHeader(props: { title: string; description?: string; extra?: JSX.Element; inline?: boolean }) {
-  const compact = ConfigFormCompactContext();
-  const selectable = SettingsTextSelectionContext();
-  return (
-    <View style={{
-      flexDirection: compact() ? "column" : "row",
-      flexWrap: compact() ? undefined : "wrap",
-      alignItems: props.inline && !compact() ? "center" : "flex-start",
-      columnGap: space.md,
-      rowGap: space.sm,
-      minWidth: 0,
-      paddingHorizontal: props.inline ? configRowInset(compact()) : undefined,
-      paddingTop: props.inline ? space.sm : undefined,
-      paddingBottom: props.inline ? space.xs : undefined,
-    }}>
-      <If when={props.title || props.description}>
-        <View selectable={selectable && Boolean(props.title && props.description)}
-          style={{ flexGrow: 1, flexShrink: 1, flexBasis: compact() ? undefined : 240,
-          minWidth: 0, maxWidth: "100%", gap: configSectionMetrics.textGap }}>
-          <If when={props.title}>
-            <Text role="header" style={props.inline
-              ? textStyle("label", { color: palette().textSecondary })
-              : textStyle("sectionTitle")}>{props.title}</Text>
-          </If>
-          <If when={props.description}>
-            <Text style={{ ...textStyle("smallBody"), maxWidth: 600 }}>{props.description}</Text>
-          </If>
-        </View>
-      </If>
-      <If when={Boolean(props.extra)}>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.md,
-          minWidth: 0, maxWidth: "100%", marginLeft: compact() ? undefined : "auto" }}>
-          {props.extra}
-        </View>
-      </If>
-    </View>
-  );
+  return <UiTheme.Provider value={controlAppearance()}>
+    <FormSectionHeader {...props} compact={ConfigFormCompactContext()()} selectable={SettingsTextSelectionContext()} />
+  </UiTheme.Provider>;
 }
 
 export function ConfigSection(props: ConfigSectionProps) {
-  const compact = ConfigFormCompactContext();
-  const effectiveInset = () => (props.flush ? 0 : (props.bodyPadding ?? (props.inline ? 0 : 14)));
-  return (
-    <View ref={props.anchorRef} accessibilityLabel={props.accessibilityLabel}
-      style={[{ minWidth: 0, gap: props.inline ? 0 : compact() ? space.md : configSectionMetrics.gap }, props.style]}>
-      <If when={Boolean(props.title || props.subtitle || props.extra)}>
-        <ConfigSectionHeader title={props.title} description={props.subtitle} extra={props.extra} inline={props.inline} />
-      </If>
-      {props.notice}
-      <View
-        style={[
-          {
-            minWidth: 0,
-            borderRadius: props.inline ? undefined : configFieldMetrics.radius,
-            borderCurve: props.inline ? undefined : "continuous",
-            backgroundColor: props.inline ? undefined : designControlColors()?.fieldGroupBackground ?? palette().surfaceTertiary,
-            padding: effectiveInset(),
-            overflow: props.inline ? undefined : "hidden",
-          },
-          props.bodyStyle,
-        ]}
-      >
-        <ConfigSectionInsetContext.Provider value={effectiveInset()}>
-          <ConfigSectionControlWidthContext.Provider value={props.controlWidth}>
-            {props.children}
-          </ConfigSectionControlWidthContext.Provider>
-        </ConfigSectionInsetContext.Provider>
-      </View>
-    </View>
-  );
+  return <UiTheme.Provider value={controlAppearance()}>
+    <FormSection {...props} description={props.subtitle} compact={ConfigFormCompactContext()()} selectable={SettingsTextSelectionContext()} />
+  </UiTheme.Provider>;
 }
 
-export type ConfigRowControlAlign = "end" | "stretch";
-
-export interface ConfigRowProps {
-  testID?: string;
-  label: string;
-  labelTone?: "danger";
-  /** Inline action beside the name, such as renaming a device. */
-  labelTrailing?: JSX.Element;
-  accessibilityLabel?: string;
-  onPress?: () => void;
-  description?: string;
-  disabled?: boolean;
-  expanded?: boolean;
-  stacked?: boolean;
-  wrap?: boolean;
-  /** Renders a bottom hairline divider (default `true`). Pass `false` on the last row. */
-  divider?: boolean;
-  /** Renders a top hairline divider (useful when list loops separate rows with `!first`). */
-  topDivider?: boolean;
-  /**
-   * Fixed width (in px, e.g. `280` or `300`) for the right-side control column so
-   * stacked rows lock to one razor-straight vertical rail. Inherits from
-   * `<ConfigSection controlWidth={...}>` when omitted.
-   */
-  controlWidth?: number;
-  /**
-   * Alignment of controls inside the right-side column (`"end"` right-aligns
-   * switches/badges/pills; `"stretch"` fills `controlWidth` edge-to-edge for
-   * inputs, selects, and `InlineFieldSaveGroup`). Defaults to `"end"`.
-   */
-  controlAlign?: ConfigRowControlAlign;
-  /** Enables tabular numerals on `description` (e.g. numeric current values). */
-  descriptionTabular?: boolean;
-  /** Action aligned to the right of the label/description header when `stacked` is true. */
-  headerExtra?: JSX.Element;
-  controlStyle?: StyleProp<ViewStyle>;
-  style?: StyleProp<ViewStyle>;
-  children?: JSX.Element;
-}
+export type ConfigRowControlAlign = NonNullable<FieldRowProps["controlAlign"]>;
+export type ConfigRowProps = Omit<FieldRowProps, "compact" | "selectable">;
 
 export function ConfigRow(props: ConfigRowProps) {
-  const compact = ConfigFormCompactContext();
-  const selectable = SettingsTextSelectionContext();
-  const resolvedControlWidth = () =>
-    props.controlWidth ?? ConfigSectionControlWidthContext();
-  const isStretch = () => (props.controlAlign ?? "end") === "stretch";
-  const needsFullRail = () => Boolean(props.description) || resolvedControlWidth() !== undefined || isStretch();
-  const stacked = () => props.stacked || (props.wrap !== false && compact() && needsFullRail());
-  // The NSH children getter creates controls and assigns refs. Check for the
-  // slot by name so the mounted control rail is the only place that reads it.
-  const hasControl = "children" in props;
-  const controlFillsRail = () => resolvedControlWidth() !== undefined && isStretch();
-  const labelSize = configFieldMetrics.labelSize;
-  const labelText = () => (
-    <Text style={{
-      color: props.labelTone === "danger" ? palette().danger : palette().text,
-      fontSize: textSize(labelSize),
-      fontWeight: configFieldMetrics.labelWeight,
-      lineHeight: textLineHeight(labelSize, configFieldMetrics.labelLeading),
-      flexShrink: 1,
-    }}>{props.label}</Text>
-  );
-  const headerText = () => (
-    <View selectable={selectable && !props.onPress && Boolean(props.description)}
-      style={{ flexGrow: stacked() && !props.headerExtra ? 0 : 1, flexShrink: 1,
-      flexBasis: !stacked() && props.wrap !== false && hasControl ? 150 : undefined,
-      minWidth: 0, gap: configSectionMetrics.textGap }}>
-      <If when={Boolean(props.labelTrailing)} else={labelText()}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, minWidth: 0 }}>
-          {labelText()}
-          {props.labelTrailing}
-        </View>
-      </If>
-      <If when={props.description ?? ""}>
-        {desc => (
-          <Text
-            style={{
-              color: palette().textSecondary,
-              fontSize: textSize(configFieldMetrics.descriptionSize),
-              fontVariant: props.descriptionTabular ? ["tabular-nums"] : undefined,
-              lineHeight: textLineHeight(configFieldMetrics.descriptionSize, configFieldMetrics.descriptionLeading),
-              maxWidth: hasControl ? 450 : undefined,
-            }}
-          >
-            {desc()}
-          </Text>
-        )}
-      </If>
-    </View>
-  );
-  return (
-    <View
-      testID={props.testID}
-      role={props.onPress ? "button" : "group"}
-      accessibilityLabel={props.accessibilityLabel ?? props.label}
-      accessibilityState={props.onPress ? { disabled: props.disabled, expanded: props.expanded } : undefined}
-      disabled={props.disabled}
-      onPress={props.onPress}
-      style={[
-        {
-          position: "relative",
-          cursor: props.onPress && !props.disabled ? "pointer" : undefined,
-          userSelect: props.onPress ? "none" : undefined,
-          marginHorizontal: ConfigSectionInsetContext() > 0 ? -ConfigSectionInsetContext() : 0,
-          paddingHorizontal: configRowInset(compact()),
-          minHeight: layout.settingsRowMinHeight,
-          paddingVertical: props.description || stacked() ? configFieldMetrics.rowPaddingVertical : space.xs,
-          ...(stacked() ? { flexDirection: "column", alignItems: "stretch" } as const : configInlineRowStyle),
-          flexWrap: !stacked() && props.wrap !== false ? "wrap" : undefined,
-          columnGap: compact() ? space.md : configFieldMetrics.rowGap,
-          rowGap: space.sm,
-          ...paintTransition(MOTION_DURATION.fast),
-        },
-        props.style,
-      ]}
-      hoverStyle={props.disabled ? undefined : { backgroundColor: designControlColors()?.configRowHover ?? palette().surfaceSubtle }}
-      focusVisibleStyle={props.onPress ? { ...focusRingStyle(), outlineOffset: -designTokens.metrics.focus.width } : undefined}
-    >
-      <If when={props.topDivider || props.divider !== false}>
-        <View style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0, pointerEvents: "none",
-          borderTopWidth: props.topDivider ? 1 : 0, borderBottomWidth: props.divider === false ? 0 : 1,
-          borderColor: palette().borderSubtle }} />
-      </If>
-      <If when={Boolean(stacked() && props.headerExtra)} else={headerText()}>
-        <View
-          style={{
-            flexDirection: "row",
-            flexWrap: "wrap",
-            alignItems: "center",
-            justifyContent: "space-between",
-            columnGap: space.md,
-            rowGap: space.sm,
-            minWidth: 0,
-          }}
-        >
-          {headerText()}
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, flexShrink: 0 }}>
-            {props.headerExtra}
-          </View>
-        </View>
-      </If>
-      <If when={hasControl}>
-        <View
-          style={[
-            {
-              flexDirection: props.stacked ? "column" : "row",
-              flexWrap: props.stacked || props.wrap === false ? undefined : "wrap",
-              alignItems: props.stacked ? "stretch" : "center",
-              justifyContent: props.stacked || isStretch() ? "flex-start" : "flex-end",
-              flexShrink: 1,
-              minWidth: 0,
-              width: stacked() ? "100%" : resolvedControlWidth(),
-              maxWidth: stacked() || (compact() && props.wrap !== false) ? "100%" : "60%",
-              marginLeft: stacked() ? undefined : "auto",
-              gap: space.sm,
-            },
-            props.controlStyle,
-          ]}
-        >
-          <ConfigRowInRailContext.Provider
-            value={stacked() || controlFillsRail()}
-          >
-            {props.children}
-          </ConfigRowInRailContext.Provider>
-        </View>
-      </If>
-    </View>
-  );
+  return <UiTheme.Provider value={controlAppearance()}>
+    <FieldRow {...props} compact={ConfigFormCompactContext()()} selectable={SettingsTextSelectionContext()} />
+  </UiTheme.Provider>;
 }
 
 export interface InlineFieldSaveGroupProps {
@@ -925,12 +419,12 @@ export function InlineFieldSaveGroup(props: InlineFieldSaveGroupProps) {
           alignItems: props.error ? "flex-start" : "center",
           gap: 8,
           minWidth: 0,
-          flex: ConfigRowInRailContext() && props.width === undefined ? 1 : undefined,
-          flexShrink: ConfigRowInRailContext() && props.width === undefined ? 1 : 0,
+          flex: FieldControlRail() && props.width === undefined ? 1 : undefined,
+          flexShrink: FieldControlRail() && props.width === undefined ? 1 : 0,
           width:
             props.width !== undefined
               ? props.width
-              : ConfigRowInRailContext()
+              : FieldControlRail()
                 ? "100%"
                 : 280,
           maxWidth: "100%",
@@ -978,36 +472,9 @@ export interface KbdHintProps {
 }
 
 export function KbdHint(props: KbdHintProps) {
-  return (
-    <View
-      style={{
-        flexShrink: 0,
-        paddingHorizontal: space.xs,
-        paddingVertical: 1,
-        borderRadius: radii.xs,
-        borderCurve: "continuous",
-        borderWidth: 1,
-        borderColor: props.surface === "chrome" ? palette().chromeBorder : palette().border,
-        backgroundColor:
-          props.surface === "chrome" ? palette().chromeBg : palette().surfaceTertiary,
-      }}
-    >
-      <Text
-        style={{
-          color:
-            props.surface === "chrome" ? palette().chromeTextMuted : palette().textMuted,
-          fontFamily: fontMono(),
-          fontSize: textSize(11),
-          fontWeight: "500",
-          fontVariant: ["tabular-nums"],
-          lineHeight: textLineHeight(11, 14 / 11),
-          numberOfLines: 1,
-        }}
-      >
-        {props.keys}
-      </Text>
-    </View>
-  );
+  return <UiTheme.Provider value={controlAppearance(props.surface)}>
+    <LibraryKeyHint label={props.keys} />
+  </UiTheme.Provider>;
 }
 
 export type BadgeTone = "neutral" | "accent" | "success" | "warning" | "danger";
@@ -1025,234 +492,27 @@ export interface BadgeProps {
   style?: StyleProp<ViewStyle>;
 }
 
-function badgeColors(
-  tone: BadgeTone,
-  surface: ControlSurface = "canvas",
-): { bg: string; border: string; fg: string; borderless?: boolean } {
-  if (tone === "accent") {
-    if (surface === "chrome") {
-      return {
-        bg: palette().chromeActive,
-        border: "transparent",
-        fg: palette().chromeAccent,
-        borderless: true,
-      };
-    }
-    return {
-      bg: palette().accentSoft,
-      border: palette().accentBorder,
-      fg: palette().accent,
-    };
-  }
-  if (tone === "success") {
-    return {
-      bg: palette().successSoft,
-      border: palette().successBorder,
-      fg: palette().success,
-    };
-  }
-  if (tone === "warning") {
-    return {
-      bg: palette().warningSoft,
-      border: palette().warningBorder,
-      fg: palette().warning,
-    };
-  }
-  if (tone === "danger") {
-    return {
-      bg: palette().dangerSoft,
-      border: palette().dangerBorder,
-      fg: palette().danger,
-    };
-  }
-  if (surface === "chrome") {
-    return {
-      bg: palette().chromeHover,
-      border: palette().chromeBorder,
-      fg: palette().chromeTextMuted,
-      borderless: true,
-    };
-  }
-  return {
-    bg: palette().surfaceSubtle,
-    border: palette().borderSubtle,
-    fg: palette().textSecondary,
-    borderless: true,
-  };
-}
-
 export function Badge(props: BadgeProps) {
-  const isXs = () => (props.size ?? "sm") === "xs";
-  const hasBorder = () => {
-    if (props.bordered !== undefined) return props.bordered;
-    return !badgeColors(props.tone ?? "neutral", props.surface ?? "canvas").borderless;
-  };
-  return (
-    <View
-      accessibilityLabel={props.accessibilityLabel}
-      style={[
-        {
-          flexShrink: 0,
-          alignItems: "center",
-          justifyContent: "center",
-          maxWidth: "100%",
-          paddingHorizontal: isXs() ? 5 : 7,
-          paddingVertical: isXs() ? 1 : 2,
-          borderRadius: props.pill ? radii.pill : isXs() ? radii.xs : radii.sm,
-          borderCurve: "continuous",
-          borderWidth: hasBorder() ? 1 : 0,
-          borderColor: hasBorder()
-            ? badgeColors(props.tone ?? "neutral", props.surface ?? "canvas").border
-            : "transparent",
-          backgroundColor: badgeColors(props.tone ?? "neutral", props.surface ?? "canvas").bg,
-        },
-        props.style,
-      ]}
-    >
-      <Text
-        style={{
-          color: badgeColors(props.tone ?? "neutral", props.surface ?? "canvas").fg,
-          fontSize: textSize(11),
-          fontWeight: "500",
-          fontVariant: ["tabular-nums"],
-          lineHeight: textLineHeight(11, 14 / 11),
-          numberOfLines: 1,
-          textOverflow: "ellipsis",
-        }}
-      >
-        {props.label}
-      </Text>
-    </View>
-  );
+  return <UiTheme.Provider value={controlAppearance(props.surface)}>
+    <LibraryStatusPill label={props.label} tone={props.tone} compact={props.size === "xs"}
+      shape={props.pill ? "pill" : "rounded"} bordered={props.bordered} accessibilityLabel={props.accessibilityLabel}
+      labelStyle={{ fontVariant: ["tabular-nums"] }} style={props.style} />
+  </UiTheme.Provider>;
 }
 
-export interface SplitHandleProps {
-  onDelta: (delta: number) => void;
-  onDragStateChange?: (dragging: boolean) => void;
-  onReset?: () => void;
-  /** `"vertical"` (default) resizes side-by-side panes horizontally; `"horizontal"` resizes stacked panes vertically. */
-  orientation?: "vertical" | "horizontal";
+interface SplitHandleProps extends Omit<LibrarySplitHandleProps, "seamColor" | "hoverColor" | "activeColor"> {
   surface?: ControlSurface;
-  seam?: boolean;
-  accessibilityLabel?: string;
-  style?: ViewStyle;
 }
 
-const activeSplitDragCount = signal(0);
+export { splitDragging } from "../../../../design-system/packages/nsh-ui/src/navigation";
 
-/** True while the user is dragging any `SplitHandle` resize edge. */
-export const splitDragging = computed(() => activeSplitDragCount() > 0);
-
-/**
- * Tactile vertical or horizontal split resize handle: optional 1px full-edge
- * seam hairline paired with a centered GPU-scaled pill grip that reveals on hover/drag.
- */
 export function SplitHandle(props: SplitHandleProps) {
-  const isHorizontal = () => props.orientation === "horizontal";
-  const hovered = signal(false);
-  const dragging = signal(false);
-  let dragCounted = false;
-  let lastOffset = 0;
-
-  const setDragging = (next: boolean) => {
-    if (next === dragCounted) return;
-    dragCounted = next;
-    dragging.set(next);
-    activeSplitDragCount.update(n => Math.max(0, n + (next ? 1 : -1)));
-    props.onDragStateChange?.(next);
-  };
-  cleanup(() => setDragging(false));
-
-  const responder = PanResponder.create({
-    onStartShouldSetPanResponder: () => true,
-    onMoveShouldSetPanResponder: () => true,
-    onPanResponderTerminationRequest: () => false,
-    onPanResponderGrant: () => {
-      lastOffset = 0;
-      setDragging(true);
-    },
-    onPanResponderMove: (_e, state) => {
-      const current = isHorizontal() ? state.dy : state.dx;
-      const delta = current - lastOffset;
-      lastOffset = current;
-      if (delta !== 0) props.onDelta(delta);
-    },
-    onPanResponderRelease: () => {
-      setDragging(false);
-    },
-    onPanResponderTerminate: () => {
-      setDragging(false);
-    },
-  });
-
-  return (
-    <View
-      {...responder.panHandlers}
-      accessibilityLabel={props.accessibilityLabel ?? "Resize pane"}
-      onPress={e => {
-        if (e.clickCount >= 2) props.onReset?.();
-      }}
-      onMouseEnter={() => hovered.set(true)}
-      onMouseLeave={() => hovered.set(false)}
-      style={[
-        {
-          position: "relative",
-          ...(isHorizontal() ? { height: 9, width: "100%" } : { width: 9 }),
-          flexShrink: 0,
-          alignItems: "center",
-          justifyContent: "center",
-          cursor: isHorizontal() ? "ns-resize" : "ew-resize",
-          userSelect: "none",
-          backgroundColor: "transparent",
-        },
-        props.style,
-      ]}
-    >
-      <If when={props.seam !== false}>
-        <View
-          style={{
-            position: "absolute",
-            ...(isHorizontal()
-              ? { left: 0, right: 0, height: 1 }
-              : { top: 0, bottom: 0, width: 1 }),
-            backgroundColor: dragging()
-              ? props.surface === "chrome"
-                ? palette().chromeAccent
-                : palette().accent
-              : hovered()
-                ? props.surface === "chrome"
-                  ? palette().chromeBorder
-                  : palette().borderStrong
-                : props.surface === "chrome"
-                  ? palette().chromeBorder
-                  : palette().borderSubtle,
-            ...paintTransition(MOTION_DURATION.fast),
-          }}
-        />
-      </If>
-      <View
-        style={{
-          width: isHorizontal() ? 44 : 3,
-          height: isHorizontal() ? 3 : 44,
-          borderRadius: radii.pill,
-          opacity: dragging() || hovered() ? 1 : 0,
-          transform: isHorizontal()
-            ? [{ scaleX: dragging() ? 1.1 : hovered() ? 0.84 : 0.62 }]
-            : [{ scaleY: dragging() ? 1.1 : hovered() ? 0.84 : 0.62 }],
-          backgroundColor: dragging()
-            ? props.surface === "chrome"
-              ? palette().chromeAccent
-              : palette().accent
-            : props.surface === "chrome"
-              ? palette().chromeBorder
-              : palette().borderStrong,
-          transitionProperty: "opacity, transform, background-color",
-          transitionDuration: MOTION_DURATION.fast,
-          transitionTimingFunction: MOTION_EASE_STANDARD,
-        }}
-      />
-    </View>
-  );
+  const chrome = () => props.surface === "chrome";
+  return <UiTheme.Provider value={controlAppearance(props.surface)}>
+    <LibrarySplitHandle {...props} seamColor={chrome() ? palette().chromeBorder : palette().borderSubtle}
+      hoverColor={chrome() ? palette().chromeBorder : palette().borderStrong}
+      activeColor={chrome() ? palette().chromeAccent : palette().accent} />
+  </UiTheme.Provider>;
 }
 
 // --- Compatibility exports refined for OpenBitFun Tauri aesthetics ---
@@ -1463,169 +723,15 @@ export interface SegmentedTabsProps<T extends string> {
   onChange: (value: T) => void;
 }
 
-const SEGMENT_OUTER_RADIUS = radii.md;
-const SEGMENT_PADDING = 2;
-const SEGMENT_INNER_RADIUS = concentricRadius(SEGMENT_OUTER_RADIUS, SEGMENT_PADDING);
-
-/**
- * The one segmented control (a language, a mode, a view switch): a quiet
- * borderless track and a raised thumb behind the selected option that glides
- * (including across wrapped multi-line rows) to the next one. The thumb is laid
- * out from the options' own frames, so options of any width line up; until they
- * are measured the selected option draws the thumb itself.
- */
 export function SegmentedTabs<T extends string>(props: SegmentedTabsProps<T>) {
-  const size = () => props.size ?? "md";
-  const height = () => props.wrap && compactLayout() ? layout.touchTarget : controlHeight[props.size ?? "md"];
-  const basis = () => {
-    if (!props.wrap) return undefined;
-    if (props.options.length <= 5) return 0;
-    const columns = Math.min(4, Math.ceil(props.options.length / 2));
-    return `${100 / columns - 2}%` as const;
-  };
-  const fontPx = () => (size() === "md" ? 13 : 12);
-  const frames = signal<Record<string, CapsuleFrame>>({});
-  const frame = () => frames()[props.value] ?? null;
-  const select = (value: T) => {
-    if (props.disabled || value === props.value) return;
-    props.onChange(value);
-  };
-  const thumbStyle = (): ViewStyle => ({
-    backgroundColor: palette().segmentedThumbBg,
-    borderRadius: SEGMENT_INNER_RADIUS,
-    borderCurve: "continuous",
-    boxShadow: isLightAppearance() ? elevationShadow(1) : undefined,
-  });
-  return (
-    <View
-      role={props.interaction === "buttons" ? "group" : "tablist"}
-      accessibilityLabel={props.accessibilityLabel}
-      style={[
-        {
-          boxSizing: "border-box",
-          position: "relative",
-          height: props.wrap ? undefined : height(),
-          flexDirection: "row",
-          flexWrap: props.wrap ? "wrap" : undefined,
-          alignItems: "center",
-          width: props.fill || props.wrap ? "100%" : "fit-content",
-          flexShrink: 0,
-          maxWidth: props.scrollable ? undefined : "100%",
-          padding: SEGMENT_PADDING,
-          borderRadius: SEGMENT_OUTER_RADIUS,
-          borderCurve: "continuous",
-          backgroundColor: palette().segmentedTrackBg,
-        },
-        props.style,
-      ]}
-    >
-      <SelectionCapsule
-        value={() => props.value}
-        frames={frames}
-        style={thumbStyle}
-      />
-      <Each of={props.options} key={option => option.value}>
-        {option => {
-          const selected = () => option().value === props.value;
-          const hovered = signal(false);
-          const selectedColor = () => {
-            const tone = option().tone;
-            if (tone === "danger") return palette().danger;
-            if (tone === "warning") return palette().warning;
-            if (tone === "accent") return palette().accent;
-            return palette().text;
-          };
-          const textColor = () =>
-            selected() ? selectedColor() : hovered() ? palette().textSecondary : palette().textMuted;
-          return (
-            <View
-              role={props.interaction === "buttons" ? "button" : "tab"}
-              hitSlop={touchSlop(height())}
-              accessibilityLabel={option().accessibilityLabel}
-              accessibilityState={props.interaction === "buttons"
-                ? { pressed: selected(), disabled: props.disabled }
-                : { selected: selected(), disabled: props.disabled }}
-              onPress={props.disabled ? undefined : () => select(option().value)}
-              onMouseEnter={() => hovered.set(true)}
-              onMouseLeave={() => hovered.set(false)}
-              onLayout={event => {
-                const x = event.bounds.origin.x;
-                const y = event.bounds.origin.y;
-                const width = event.bounds.size.width;
-                const h = event.bounds.size.height;
-                const held = frames()[option().value];
-                if (held && held.x === x && held.y === y && held.width === width && held.height === h) return;
-                frames.update(all => ({ ...all, [option().value]: { x, y, width, height: h } }));
-              }}
-              style={{
-                boxSizing: "border-box",
-                height: props.wrap ? height() - SEGMENT_PADDING * 2 : "100%",
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "center",
-                flexGrow: props.fill || props.wrap ? 1 : 0,
-                flexBasis: basis() ?? (props.fill ? 0 : "auto"),
-                flexShrink: props.scrollable ? 0 : 1,
-                minWidth: props.scrollable ? undefined : 0,
-                gap: space.xs,
-                paddingHorizontal: size() === "md" ? 14 : size() === "sm" ? 10 : 8,
-                borderRadius: SEGMENT_INNER_RADIUS,
-                borderCurve: "continuous",
-                // Before the options are measured the selected one draws the thumb itself.
-                ...(selected() && !frame() ? thumbStyle() : { backgroundColor: "transparent" }),
-                cursor: props.disabled ? "default" : "pointer",
-                userSelect: "none",
-                ...pressTransition(MOTION_DURATION.fast),
-              }}
-              activeStyle={props.disabled ? undefined : tactileActiveStyle(0.97)}
-              focusVisibleStyle={focusRingStyle()}
-            >
-              <If when={option().icon ?? ""}>
-                {iconName => <Icon name={iconName() as IconName} size={size() === "md" ? 14 : 12} color={textColor()} />}
-              </If>
-              <Text
-                style={{
-                  flexShrink: props.scrollable ? 0 : 1,
-                  minWidth: props.scrollable ? undefined : 0,
-                  color: textColor(),
-                  fontSize: textSize(fontPx()),
-                  fontWeight: selected() ? "600" : "500",
-                  lineHeight: textLineHeight(fontPx(), 1.24),
-                  numberOfLines: 1,
-                  textOverflow: props.scrollable ? undefined : "ellipsis",
-                  ...paintTransition(MOTION_DURATION.fast),
-                }}
-              >
-                {option().label}
-              </Text>
-              <If
-                when={
-                  option().badge !== undefined && option().badge !== null
-                    ? String(option().badge)
-                    : ""
-                }
-              >
-                {badgeText => (
-                  <Text
-                    style={{
-                      flexShrink: 0,
-                      color: selected() ? palette().accent : palette().textMuted,
-                      fontSize: textSize(11),
-                      fontWeight: "600",
-                      fontVariant: ["tabular-nums"],
-                      lineHeight: textLineHeight(11, 1.24),
-                    }}
-                  >
-                    {badgeText()}
-                  </Text>
-                )}
-              </If>
-            </View>
-          );
-        }}
-      </Each>
-    </View>
-  );
+  return <UiTheme.Provider value={controlAppearance()}>
+    <SegmentedControl<T> label={props.accessibilityLabel} size={props.size ?? "md"} value={props.value}
+      options={props.options.map(option => ({ ...option, icon: option.icon && workspaceIconName(option.icon),
+        ariaLabel: option.accessibilityLabel }))} onValueChange={props.onChange}
+      disabled={props.disabled} interaction={props.interaction} fill={props.fill} scrollable={props.scrollable} wrap={props.wrap}
+      minHeight={props.wrap && compactLayout() ? layout.touchTarget : undefined}
+      hitArea={height => touchSlop(height)} style={props.style} />
+  </UiTheme.Provider>;
 }
 
 export interface UnderlineTabsProps<T extends string> {
@@ -1649,7 +755,6 @@ export function UnderlineTabs<T extends string>(props: UnderlineTabsProps<T>) {
   const measured = () => Boolean(frames()[props.value]);
   return (
     <View
-      role="tablist"
       style={[
         {
           width: props.scrollable ? undefined : "100%",
@@ -1664,7 +769,7 @@ export function UnderlineTabs<T extends string>(props: UnderlineTabsProps<T>) {
         props.style,
       ]}
     >
-      <View
+      <Tabs orientation="horizontal"
         style={{
           position: "relative",
           flexDirection: "row",
@@ -1687,11 +792,10 @@ export function UnderlineTabs<T extends string>(props: UnderlineTabsProps<T>) {
           {option => {
             const active = () => option().value === props.value;
             return (
-              <View
-                role="tab"
+              <Tab
                 hitSlop={touchSlop(controlHeight.sm)}
                 accessibilityLabel={option().accessibilityLabel}
-                accessibilityState={{ selected: active() }}
+                selected={active()}
                 onPress={() => props.onChange(option().value)}
                 onLayout={event => {
                   const x = event.bounds.origin.x;
@@ -1778,11 +882,11 @@ export function UnderlineTabs<T extends string>(props: UnderlineTabsProps<T>) {
                     }}
                   />
                 </If>
-              </View>
+              </Tab>
             );
           }}
         </Each>
-      </View>
+      </Tabs>
       <If when={Boolean(props.extra)}>
         <View style={{ flexShrink: 0, paddingBottom: space.xs }}>{props.extra}</View>
       </If>
@@ -1813,68 +917,27 @@ export function ToggleSwitch(props: ToggleSwitchProps) {
   const thumbColor = () => designControlColors()?.switchThumb
     ?? (isChecked() ? isLightAppearance() ? palette().panelRaised : palette().text : palette().toggleThumbOff);
   return (
-    <View
-      role="switch"
+    <SharedSwitch
+      value={isChecked()}
+      label={props.label}
       testID={props.testID}
       disabled={props.disabled}
       hitSlop={touchSlop(metrics.trackHeight, props.label ? undefined : 4)}
-      accessibilityLabel={props.accessibilityLabel ?? props.label}
+      accessibilityLabel={props.accessibilityLabel}
       accessibilityDescription={props.accessibilityDescription}
-      accessibilityState={{
-        checked: isChecked(),
-        disabled: Boolean(props.disabled),
-      }}
-      onPress={() => {
-        if (!props.disabled) props.onChange(!isChecked());
-      }}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        flexShrink: props.label ? 1 : 0,
-        minWidth: 0,
-        gap: space.sm,
-        cursor: props.disabled ? "not-allowed" : "pointer",
-        userSelect: "none",
-        ...pressTransition(MOTION_DURATION.fast),
-      }}
+      onChange={props.onChange}
+      metrics={metrics}
+      radius={radii.pill}
+      gap={space.sm}
+      trackColor={trackColor()}
+      thumbColor={thumbColor()}
+      style={pressTransition(MOTION_DURATION.fast)}
+      trackStyle={paintTransition(MOTION_DURATION.fast)}
+      thumbStyle={{ transitionProperty: "transform", transitionDuration: MOTION_DURATION.fast, transitionTimingFunction: MOTION_EASE_STANDARD }}
+      labelStyle={textStyle("label")}
       focusVisibleStyle={focusRingStyle()}
-      disabledStyle={{ opacity: disabledOpacity() }}
-    >
-      <View
-        style={{
-          boxSizing: "border-box",
-          width: metrics.trackWidth,
-          height: metrics.trackHeight,
-          flexShrink: 0,
-          borderRadius: radii.pill,
-          backgroundColor: trackColor(),
-          padding: metrics.thumbInset,
-          flexDirection: "row",
-          alignItems: "center",
-          ...paintTransition(MOTION_DURATION.fast),
-        }}
-      >
-        <View
-          style={{
-            width: metrics.thumbSize,
-            height: metrics.thumbSize,
-            borderRadius: radii.pill,
-            backgroundColor: thumbColor(),
-            transform: [{ translateX: isChecked() ? metrics.thumbTravel : 0 }],
-            transitionProperty: motionReduced() ? "none" : "transform",
-            transitionDuration: motionReduced() ? 0 : MOTION_DURATION.fast,
-            transitionTimingFunction: MOTION_EASE_STANDARD,
-          }}
-        />
-      </View>
-      <If when={props.label ?? ""}>
-        {labelText => (
-          <Text style={{ ...textStyle("label"), flexShrink: 1, minWidth: 0 }}>
-            {labelText()}
-          </Text>
-        )}
-      </If>
-    </View>
+      disabledOpacity={disabledOpacity()}
+    />
   );
 }
 
@@ -2022,79 +1085,12 @@ export interface StatusPillProps {
   style?: StyleProp<ViewStyle>;
 }
 
-function statusColors(kind: StatusPillKind): {
-  bg: string;
-  border: string;
-  fg: string;
-  borderless?: boolean;
-} {
-  if (kind === "success") {
-    return { bg: palette().successSoft, border: palette().successBorder, fg: palette().success };
-  }
-  if (kind === "warning") {
-    return { bg: palette().warningSoft, border: palette().warningBorder, fg: palette().warning };
-  }
-  if (kind === "danger") {
-    return { bg: palette().dangerSoft, border: palette().dangerBorder, fg: palette().danger };
-  }
-  if (kind === "accent") {
-    return { bg: palette().accentSoft, border: palette().accentBorder, fg: palette().accent };
-  }
-  return {
-    bg: palette().surfaceSubtle,
-    border: "transparent",
-    fg: palette().textSecondary,
-    borderless: true,
-  };
-}
-
 export function StatusPill(props: StatusPillProps) {
-  const isXs = () => (props.size ?? "sm") === "xs";
-  const hasBorder = () => !statusColors(props.kind ?? "neutral").borderless;
-  return (
-    <View
-      style={[
-        {
-          flexDirection: "row",
-          alignItems: "center",
-          flexShrink: 0,
-          maxWidth: "100%",
-          gap: isXs() ? 4.5 : 5,
-          paddingHorizontal: isXs() ? 6.5 : 7.5,
-          paddingVertical: isXs() ? 1 : 1.5,
-          borderRadius: radii.pill,
-          borderCurve: "continuous",
-          borderWidth: hasBorder() ? 1 : 0,
-          borderColor: hasBorder()
-            ? statusColors(props.kind ?? "neutral").border
-            : "transparent",
-          backgroundColor: statusColors(props.kind ?? "neutral").bg,
-        },
-        props.style,
-      ]}
-    >
-      <StatusDot
-        size={isXs() ? 5 : 5.5}
-        kind={props.kind === "neutral" ? "muted" : (props.kind ?? "muted")}
-        pulse={props.pulse}
-      />
-      <Text
-        style={{
-          flexShrink: 1,
-          minWidth: 0,
-          color: statusColors(props.kind ?? "neutral").fg,
-          fontSize: textSize(11),
-          fontWeight: "500",
-          fontVariant: ["tabular-nums"],
-          lineHeight: textLineHeight(11, 14 / 11),
-          numberOfLines: 1,
-          textOverflow: "ellipsis",
-        }}
-      >
-        {props.label}
-      </Text>
-    </View>
-  );
+  return <UiTheme.Provider value={controlAppearance()}>
+    <LibraryStatusPill label={props.label} tone={props.kind} compact={props.size === "xs"} style={props.style}
+      labelStyle={{ fontVariant: ["tabular-nums"] }} leading={<StatusDot size={props.size === "xs" ? 5 : 5.5}
+        kind={props.kind === "neutral" ? "muted" : (props.kind ?? "muted")} pulse={props.pulse} />} />
+  </UiTheme.Provider>;
 }
 
 export type AvatarStatus = "online" | "busy" | "running" | "idle" | "offline" | "error";
@@ -2348,96 +1344,6 @@ export function IconCircleButton(props: IconCircleButtonProps) {
   );
 }
 
-const WORKBENCH_ITEMS: ReadonlyArray<{ id: SceneId; labelKey: MessageKey; icon: IconName }> = [
-  { id: "files", labelKey: "nav.files", icon: "folder" },
-  { id: "git", labelKey: "nav.git", icon: "git-branch" },
-  { id: "terminal", labelKey: "nav.terminal", icon: "terminal-square" },
-];
-
-export function WorkbenchSwitcher() {
-  return (
-    <View
-      role="tablist"
-      style={{
-        boxSizing: "border-box",
-        height: controlHeight.md,
-        flexDirection: "row",
-        alignItems: "center",
-        width: "fit-content",
-        flexShrink: 0,
-        gap: 2,
-        padding: SEGMENT_PADDING,
-        borderRadius: SEGMENT_OUTER_RADIUS,
-        borderCurve: "continuous",
-        borderWidth: 1,
-        borderColor: palette().borderSubtle,
-        backgroundColor: palette().segmentedTrackBg,
-      }}
-    >
-      <Each of={WORKBENCH_ITEMS} key={item => item.id}>
-        {item => (
-          <View
-            role="tab"
-            hitSlop={touchSlop(controlHeight.md)}
-            accessibilityLabel={`workbench-switch-${item().id}`}
-            accessibilityState={{ selected: activeScene() === item().id }}
-            onPress={() => activeScene.set(item().id)}
-            style={{
-              boxSizing: "border-box",
-              height: "100%",
-              flexDirection: "row",
-              alignItems: "center",
-              gap: space.xs,
-              paddingHorizontal: space.sm,
-              paddingVertical: 0,
-              borderRadius: SEGMENT_INNER_RADIUS,
-              borderCurve: "continuous",
-              borderWidth: 1,
-              borderColor:
-                activeScene() === item().id
-                  ? isLightAppearance()
-                    ? "transparent"
-                    : palette().border
-                  : "transparent",
-              backgroundColor:
-                activeScene() === item().id ? palette().panelRaised : "transparent",
-              boxShadow:
-                activeScene() === item().id && isLightAppearance()
-                  ? elevationShadow(1)
-                  : undefined,
-              cursor: "pointer",
-              userSelect: "none",
-              ...pressTransition(MOTION_DURATION.fast),
-            }}
-            hoverStyle={{
-              backgroundColor:
-                activeScene() === item().id ? palette().panelRaised : palette().surfaceSubtle,
-            }}
-            activeStyle={tactileActiveStyle(0.98)}
-            focusVisibleStyle={focusRingStyle()}
-          >
-            <Icon
-              name={item().icon}
-              size={13}
-              color={activeScene() === item().id ? palette().text : palette().textMuted}
-            />
-            <Text
-              style={{
-                color: activeScene() === item().id ? palette().text : palette().textMuted,
-                fontSize: textSize(12),
-                fontWeight: activeScene() === item().id ? "600" : "500",
-                lineHeight: textLineHeight(12, 1.24),
-                numberOfLines: 1,
-              }}
-            >
-              {tr(item().labelKey)}
-            </Text>
-          </View>
-        )}
-      </Each>
-    </View>
-  );
-}
 
 export interface EmptyStateCardProps {
   title: string;
@@ -2751,7 +1657,7 @@ export function InlineDeleteConfirm(props: InlineDeleteConfirmProps) {
   );
 }
 
-// --- Canonical Input & Search Primitives (`TextField`, `InputBox`, `SearchInput`) ---
+// --- Canonical Input & Search Primitives (`TextField`, `InputBox`, `SearchField`) ---
 
 export type InputSize = "sm" | "md" | "lg";
 
@@ -2825,16 +1731,9 @@ export function TextField(props: TextFieldProps) {
   };
   const colors = designControlColors;
   const chrome = () => props.surface === "chrome";
-  const invalidBorder = () => colors() ? palette().dangerBorder : palette().danger;
-  const isSoft = () => props.variant === "soft";
-  const fieldBorder = () => {
-    if (props.error) return invalidBorder();
-    if (chrome()) return palette().chromeBorder;
-    if (isSoft()) return isLightAppearance() ? palette().borderSubtle : "transparent";
-    return colors()?.fieldBorder ?? (isLightAppearance() ? palette().border : palette().borderSubtle);
-  };
   const placeholderColor = () => chrome() ? palette().chromeTextMuted : colors()?.fieldPlaceholder ?? palette().textMuted;
   return (
+    <UiTheme.Provider value={controlAppearance(props.surface)}>
     <View style={[{ gap: space.sm, minWidth: 0 }, props.style]}>
       <If when={props.label ?? ""}>
         {labelText => (
@@ -2843,52 +1742,13 @@ export function TextField(props: TextFieldProps) {
           </Text>
         )}
       </If>
-      <View
+      <FieldSurface appearance={props.variant === "soft" ? "soft" : "field"} disabled={props.disabled} invalid={Boolean(props.error)}
         style={{
-          boxSizing: "border-box",
           height: props.multiline ? undefined : fieldHeight(),
-          minHeight: props.multiline ? (props.minHeight ?? 84) : fieldHeight(),
-          minWidth: 0,
-          flexDirection: "row",
+          minHeight: props.multiline ? props.minHeight ?? 84 : fieldHeight(),
           alignItems: props.multiline ? "flex-start" : "center",
-          gap: space.sm,
-          paddingHorizontal: space.sm,
           paddingVertical: props.multiline ? space.sm : 0,
-          borderRadius: radii.md,
-          borderCurve: "continuous",
-          borderWidth: 1,
-          borderColor: fieldBorder(),
-          backgroundColor:
-            props.surface === "chrome"
-              ? palette().chromeInputBg
-              : isSoft()
-                ? isLightAppearance()
-                  ? palette().canvasSubtle
-                  : palette().surfaceSubtle
-                : palette().inputBg,
-          opacity: props.disabled && !colors() ? 0.55 : 1,
-          ...paintTransition(MOTION_DURATION.fast),
         }}
-        hoverStyle={
-          props.disabled
-            ? undefined
-            : {
-                borderColor: props.error ? invalidBorder()
-                  : chrome() ? palette().chromeBorder
-                  : colors()?.fieldBorderHover ?? (isSoft() ? palette().borderSubtle : palette().border),
-                backgroundColor: !chrome() && !isSoft() ? colors()?.fieldBackgroundHover : undefined,
-              }
-        }
-        focusWithinStyle={
-          props.disabled
-            ? undefined
-            : {
-                borderColor: props.error ? invalidBorder()
-                  : chrome() ? palette().chromeAccent : colors()?.fieldBorderActive ?? palette().borderFocus,
-                boxShadow: colors() && !chrome() ? undefined
-                  : props.error ? `0 0 0 3px ${palette().dangerSoft}` : `0 0 0 2px ${palette().accentSoft}`,
-              }
-        }
       >
         <If when={props.leadingIcon ?? ""}>
           {iconName => (
@@ -2901,7 +1761,7 @@ export function TextField(props: TextFieldProps) {
             </View>
           )}
         </If>
-        <Input
+        <LibraryFieldInput
           ref={props.inputRef}
           testID={props.testID}
           value={props.value}
@@ -2946,9 +1806,11 @@ export function TextField(props: TextFieldProps) {
             caretColor: palette().accent,
             fontFamily: props.monospace ? fontMono() : inputFontSans(),
             fontSize: inputFontSize(),
+            fontWeight: props.monospace ? designTokens.typography.mono.weight : designTokens.typography.label.weight,
+            letterSpacing: props.monospace ? 0 : inputFontSize() * designTokens.typography.label.tracking,
             lineHeight: props.multiline
               ? textLineHeight(props.monospace ? 12 : 13, 1.5)
-              : undefined,
+              : inputFontSize() * Number((props.monospace ? designTokens.typography.mono : designTokens.typography.label).lineHeight),
           }}
         />
         <If
@@ -2972,7 +1834,7 @@ export function TextField(props: TextFieldProps) {
             {props.trailing}
           </View>
         </If>
-      </View>
+      </FieldSurface>
       <If when={props.error ?? ""}>
         {errText => (
           <Text
@@ -2992,6 +1854,7 @@ export function TextField(props: TextFieldProps) {
         )}
       </If>
     </View>
+    </UiTheme.Provider>
   );
 }
 
@@ -3006,7 +1869,8 @@ export function InputBox(props: InputBoxProps) {
   return <TextField {...props} />;
 }
 
-export interface SearchInputProps {
+export interface SearchFieldProps {
+  testID?: string;
   value: string;
   onChange: (value: string) => void;
   onSubmit?: (text: string) => void;
@@ -3019,10 +1883,19 @@ export interface SearchInputProps {
   shortcut?: string;
   countLabel?: string;
   clearLabel?: string;
+  clearTestID?: string;
+  trailing?: JSX.Element;
+  trailingAction?: JSX.Element;
+  footer?: JSX.Element;
+  leadingIcon?: IconName | false;
   size?: InputSize;
+  variant?: "default" | "embedded" | "panel";
   pill?: boolean;
   surface?: ControlSurface;
   autoFocus?: boolean;
+  disabled?: boolean;
+  readonly?: boolean;
+  invalid?: boolean;
   accessibilityLabel?: string;
   accessibilityExpanded?: boolean;
   accessibilityActiveDescendant?: ViewRef | null;
@@ -3030,12 +1903,10 @@ export interface SearchInputProps {
   style?: StyleProp<ViewStyle>;
 }
 
-/**
- * Compact desktop search field aligned to `controlHeight`, with leading search
- * glyph, explicit reactive `<Input>` color, inline clear action, and optional
- * shortcut/match counter.
- */
-export function SearchInput(props: SearchInputProps) {
+/** A search field that can paint its own surface or share its container's surface. */
+export { SearchField as SearchInput };
+
+export function SearchField(props: SearchFieldProps) {
   let composing = false;
   const setComposing = (active: boolean) => {
     if (composing === active) return;
@@ -3045,66 +1916,64 @@ export function SearchInput(props: SearchInputProps) {
   cleanup(() => setComposing(false));
   const chrome = () => props.surface === "chrome";
   const colors = designControlColors;
+  const panel = () => props.variant === "panel";
+  const embedded = () => props.variant === "embedded";
+  const bare = () => embedded() || panel();
+  const metrics = designTokens.metrics.searchField;
+  const size = () => props.size ?? "sm";
   const placeholderColor = () => chrome() ? palette().chromeTextMuted : colors()?.fieldPlaceholder ?? palette().textMuted;
-  const interactiveBorder = () => chrome() ? palette().chromeBorder : palette().border;
+  const clearSize = designTokens.metrics.iconButton.size.xs;
   const fieldHeight = () => {
-    const base = designTokens.metrics.searchField[props.size ?? "md"];
+    const base = metrics[size()];
     return compactLayout() ? Math.max(base, 36) : base;
   };
   const inputFontSize = () => {
     const base = textSize(designTokens.typography.label.size);
     return compactLayout() ? Math.max(16, base) : base;
   };
-  return (
-    <View
+  const row = (isPanel: boolean) => (
+    <FieldSurface appearance={bare() ? "embedded" : "field"} shape={(props.pill ?? true) ? "pill" : "field"}
+      disabled={props.disabled} invalid={props.invalid}
+      testID={isPanel ? undefined : props.testID}
       style={[
         {
-          boxSizing: "border-box",
           height: fieldHeight(),
           minHeight: fieldHeight(),
-          minWidth: 0,
-          flexDirection: "row",
-          alignItems: "center",
-          gap: space.xs,
-          paddingHorizontal: space.md,
+          gap: metrics.gap,
+          paddingLeft: embedded() ? 0 : metrics.padding,
+          paddingRight: embedded() ? 0 : props.value.length > 0 || props.trailingAction
+            ? Math.max(0, (fieldHeight() - clearSize) / 2)
+            : metrics.padding,
           paddingVertical: 0,
-          borderRadius: (props.pill ?? true) ? radii.pill : radii.md,
-          borderCurve: "continuous",
-          borderWidth: 1,
-          borderColor:
-            chrome()
-              ? palette().chromeBorder
-              : colors() || !isLightAppearance() ? palette().borderSubtle : palette().border,
-          backgroundColor: chrome() ? palette().chromeInputBg : palette().inputBg,
-          ...paintTransition(MOTION_DURATION.fast),
         },
-        props.style,
+        isPanel ? undefined : props.style,
       ]}
-      hoverStyle={{
-        borderColor: interactiveBorder(),
-        backgroundColor: chrome() ? undefined : colors()?.fieldBackgroundHover,
-      }}
-      focusWithinStyle={{
-        borderColor: colors() ? interactiveBorder() : chrome() ? palette().chromeAccent : palette().borderFocus,
-        boxShadow: colors() ? undefined : `0 0 0 2px ${palette().accentSoft}`,
-      }}
     >
-      <Icon
-        name="search"
-        size={13}
-        color={placeholderColor()}
-      />
-      <Input
+      <If when={props.leadingIcon !== false}>
+        <Icon
+          name={props.leadingIcon || "search"}
+          size={size() === "lg" ? designTokens.metrics.buttonIcons.leading.lg
+            : designTokens.metrics.iconButton.glyph[size()]}
+          color={props.disabled ? colors()?.contentDisabled ?? placeholderColor() : placeholderColor()}
+        />
+      </If>
+      <LibraryFieldInput
         ref={props.inputRef}
         value={props.value}
         placeholder={props.placeholder ?? `${tr("common.search")}…`}
-        autoFocus={props.autoFocus}
+        autoFocus={props.autoFocus && !props.disabled}
+        disabled={props.disabled}
+        readonly={props.readonly || props.disabled}
+        role={props.accessibilityExpanded === undefined ? undefined : "combobox"}
         accessibilityLabel={props.accessibilityLabel ?? props.placeholder ?? tr("common.search")}
         accessibilityState={props.accessibilityExpanded === undefined ? undefined : { expanded: props.accessibilityExpanded }}
         accessibilityActiveDescendant={props.accessibilityActiveDescendant}
-        onChange={e => props.onChange(e.value)}
+        onChange={e => {
+          if (!props.disabled && !props.readonly) props.onChange(e.value);
+        }}
+        submitBehavior={props.onSubmit ? "submit" : undefined}
         onSubmit={e => {
-          if (!composing) props.onSubmit?.(e.text);
+          if (!composing && !props.disabled) props.onSubmit?.(e.text);
         }}
         onKeyPress={props.onKeyPress}
         onFocus={props.onFocus}
@@ -3118,13 +1987,17 @@ export function SearchInput(props: SearchInputProps) {
           minWidth: 0,
           height: "100%",
           minHeight: Math.max(24, fieldHeight() - 2),
-          color: props.surface === "chrome" ? palette().chromeText : palette().text,
+          color: props.disabled && colors() ? colors()?.contentDisabled : chrome() ? palette().chromeText : palette().text,
           placeholderColor: placeholderColor(),
           caretColor: palette().accent,
           fontFamily: inputFontSans(),
           fontSize: inputFontSize(),
+          fontWeight: designTokens.typography.label.weight,
+          lineHeight: inputFontSize() * Number(designTokens.typography.label.lineHeight),
+          letterSpacing: inputFontSize() * designTokens.typography.label.tracking,
         }}
       />
+      {props.trailing}
       <If when={props.countLabel ?? ""}>
         {count => (
           <Text
@@ -3144,22 +2017,33 @@ export function SearchInput(props: SearchInputProps) {
           </Text>
         )}
       </If>
+      <If when={props.value.length === 0 && (props.shortcut ?? "") ? props.shortcut! : ""}>
+        {keys => <KbdHint keys={keys()} surface={props.surface} />}
+      </If>
+      {props.trailingAction}
       <If when={props.value.length > 0}>
         <IconButton
           icon="close"
           size="xs"
-          iconSize={11}
           surface={props.surface}
+          disabled={props.disabled || props.readonly}
+          testID={props.clearTestID}
           tooltip={props.clearLabel ?? tr("common.clearSearch")}
           accessibilityLabel={props.clearLabel ?? tr("common.clearSearch")}
           onPress={props.onClear ?? (() => props.onChange(""))}
-          style={{ width: 20, height: 20 }}
         />
       </If>
-      <If when={props.value.length === 0 && (props.shortcut ?? "") ? props.shortcut! : ""}>
-        {keys => <KbdHint keys={keys()} surface={props.surface} />}
-      </If>
-    </View>
+    </FieldSurface>
+  );
+  return (
+    <UiTheme.Provider value={controlAppearance(props.surface)}>
+    <If when={panel()} else={row(false)}>
+      <FieldSurface appearance="panel" testID={props.testID} style={props.style} disabled={props.disabled} invalid={props.invalid}>
+        {row(true)}
+        {props.footer}
+      </FieldSurface>
+    </If>
+    </UiTheme.Provider>
   );
 }
 
@@ -3274,158 +2158,21 @@ export interface InlineBannerProps {
   style?: StyleProp<ViewStyle>;
 }
 
-function bannerStyleTokens(tone: InlineBannerTone): {
-  bg: string;
-  border: string;
-  fg: string;
-  defaultIcon: IconName;
-} {
-  if (tone === "danger") {
-    return {
-      bg: palette().dangerSoft,
-      border: palette().dangerBorder,
-      fg: palette().danger,
-      defaultIcon: "alert-circle",
-    };
-  }
-  if (tone === "warning") {
-    return {
-      bg: palette().warningSoft,
-      border: palette().warningBorder,
-      fg: palette().warning,
-      defaultIcon: "warning",
-    };
-  }
-  if (tone === "success") {
-    return {
-      bg: palette().successSoft,
-      border: palette().successBorder,
-      fg: palette().success,
-      defaultIcon: "check-circle",
-    };
-  }
-  if (tone === "info") {
-    return {
-      bg: palette().accentSoft,
-      border: palette().accentBorder,
-      fg: palette().accent,
-      defaultIcon: "info",
-    };
-  }
-  return {
-    bg: palette().surfaceTertiary,
-    border: palette().border,
-    fg: palette().textSecondary,
-    defaultIcon: "info",
-  };
-}
-
-/**
- * Context that belongs to the document or form, such as a capability constraint.
- * Report operation results through the unified `pushToast` notification interface
- * (or its scene-scoped `FloatingNotice` adapter) in the window overlay.
- */
+/** Context that belongs to a document or form. */
 export function InlineBanner(props: InlineBannerProps) {
-  return (
-    <View
-      role="alert"
-      accessibilityLabel={props.accessibilityLabel}
-      style={[
-        {
-          flexDirection: "row",
-          alignItems: props.title ? "flex-start" : "center",
-          gap: 10,
-          paddingHorizontal: 14,
-          paddingVertical: 10,
-          borderRadius: radii.md,
-          borderCurve: "continuous",
-          borderWidth: 1,
-          borderColor: bannerStyleTokens(props.tone ?? "info").border,
-          backgroundColor: bannerStyleTokens(props.tone ?? "info").bg,
-        },
-        props.style,
-      ]}
-    >
-      <View
-        style={{
-          flexShrink: 0,
-          height: textLineHeight(13, 1.38),
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-      >
-        <Icon
-          name={props.icon ?? bannerStyleTokens(props.tone ?? "info").defaultIcon}
-          size={15}
-          color={bannerStyleTokens(props.tone ?? "info").fg}
-        />
-      </View>
-      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <If when={props.title ?? ""}>
-          {t => (
-            <Text
-              style={{
-                color: palette().text,
-                fontSize: textSize(13),
-                fontWeight: "600",
-                lineHeight: textLineHeight(13, 1.38),
-              }}
-            >
-              {t()}
-            </Text>
-          )}
-        </If>
-        <Text
-          style={{
-            color: props.title ? palette().textSecondary : palette().text,
-            fontSize: textSize(props.title ? 12 : 13),
-            lineHeight: textLineHeight(props.title ? 12 : 13, 1.44),
-          }}
-        >
-          {props.message}
-        </Text>
-      </View>
-      <If
-        when={Boolean(
-          props.action ||
-            (props.actionLabel && props.onAction) ||
-            props.onDismiss,
-        )}
-      >
-        <View
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            alignSelf: "center",
-            flexShrink: 0,
-            gap: 8,
-          }}
-        >
-          <If when={Boolean(props.action)}>{props.action}</If>
-          <If when={props.actionLabel && props.onAction ? props.actionLabel : ""}>
-            {label => (
-              <Button
-                label={label()}
-                size="xs"
-                variant="secondary"
-                onPress={() => props.onAction?.()}
-              />
-            )}
-          </If>
-          <If when={Boolean(props.onDismiss)}>
-            <IconButton
-              icon="close"
-              size="xs"
-              iconSize={12}
-              tooltip={tr("common.dismiss")}
-              accessibilityLabel={tr("common.dismissNotice")}
-              onPress={() => props.onDismiss?.()}
-            />
-          </If>
+  return <UiTheme.Provider value={controlAppearance()}>
+    <Alert assertive title={props.title} message={props.message} tone={props.tone}
+      accessibilityLabel={props.accessibilityLabel} glyph={props.icon} style={props.style}
+      closeLabel={props.onDismiss ? tr("common.dismissNotice") : undefined} onClose={props.onDismiss}
+      actions={<If when={Boolean(props.action || props.actionLabel && props.onAction)}>
+        <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 0, gap: space.sm }}>
+          {props.action}
+          <If when={props.actionLabel && props.onAction ? props.actionLabel : ""}>{label => (
+            <Button label={label()} variant="secondary" size="xs" onPress={() => props.onAction?.()} />
+          )}</If>
         </View>
-      </If>
-    </View>
-  );
+      </If>} />
+  </UiTheme.Provider>;
 }
 
 export interface SkeletonBlockProps {
@@ -3437,20 +2184,8 @@ export interface SkeletonBlockProps {
 
 /** Static calm loading placeholder (visual spec §2.6: no infinite shimmer/pulse). */
 export function SkeletonBlock(props: SkeletonBlockProps) {
-  return (
-    <View
-      style={[
-        {
-          width: props.width ?? "100%",
-          height: props.height ?? 14,
-          borderRadius: props.borderRadius ?? radii.xs,
-          borderCurve: "continuous",
-          backgroundColor: palette().skeletonBg,
-        },
-        props.style,
-      ]}
-    />
-  );
+  return <LibrarySkeletonBlock {...props} height={props.height ?? 14} color={palette().skeletonBg}
+    borderRadius={props.borderRadius ?? radii.xs} />;
 }
 
 export interface KpiCellProps {

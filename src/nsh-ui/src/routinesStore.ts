@@ -560,12 +560,11 @@ const monthOccurrencesByDay = computed<Record<string, RoutineOccurrence[]>>(() =
   return byDay;
 });
 
-export const calendarCells = computed<CalendarCell[]>(() => {
+function buildCalendarCells(mondayFirst: boolean): CalendarCell[] {
   const year = calendarYear();
   const month = calendarMonth();
   const firstOfMonth = new Date(year, month, 1);
-  // Monday-first grid: Monday=0 .. Sunday=6
-  const startOffset = (firstOfMonth.getDay() + 6) % 7;
+  const startOffset = (firstOfMonth.getDay() + (mondayFirst ? 6 : 0)) % 7;
   const gridStart = new Date(year, month, 1 - startOffset);
   const daysInMonth = new Date(year, month + 1, 0).getDate();
   const totalSlots = startOffset + daysInMonth > 35 ? 42 : 35;
@@ -587,7 +586,10 @@ export const calendarCells = computed<CalendarCell[]>(() => {
     });
   }
   return cells;
-});
+}
+
+export const calendarCells = computed(() => buildCalendarCells(true));
+export const sundayCalendarCells = computed(() => buildCalendarCells(false));
 
 export const selectedDayOccurrences = computed<RoutineOccurrence[]>(() => {
   return monthOccurrencesByDay()[selectedCalendarDay()] ?? [];

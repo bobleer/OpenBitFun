@@ -365,6 +365,11 @@ export function TabGroup<T extends string>(props: {
   wrap?: boolean;
   minimumItemHeight?: number;
   tabRef?: (value: T, ref: ViewRef | null) => void;
+  selectionIndicator?: {
+    view: JSX.Element;
+    ready: () => boolean;
+    recordFrame: (value: T, frame: { x: number; y: number; width: number; height: number }) => void;
+  };
   renderItem?: (item: () => TabGroupItem<T>, tab: JSX.Element, index: () => number) => JSX.Element;
   style?: StyleProp<ViewStyle>;
 }) {
@@ -385,11 +390,13 @@ export function TabGroup<T extends string>(props: {
   };
   return (
     <Tabs orientation="horizontal" accessibilityLabel={props.label} style={[{
+      position: props.selectionIndicator ? "relative" : undefined,
       flexDirection: "row", alignItems: "center", flexWrap: (props.wrap ?? !plain()) ? "wrap" : "nowrap",
       gap: plain() ? metric("gap") : bare() ? space(2) : 2, alignSelf: plain() ? undefined : "flex-start",
       padding: bare() ? 0 : compact() ? 3 : 4, borderRadius: compact() ? 100 : 12, borderWidth: bare() ? 0 : 1,
       borderColor: token("color.border.default"), backgroundColor: bare() ? "transparent" : token("color.surface.panel"),
     }, props.style]}>
+      {props.selectionIndicator?.view}
       <Each of={props.items} key={item => item.value}>
         {(item, index) => {
           const active = () => item().value === props.value;
@@ -403,6 +410,10 @@ export function TabGroup<T extends string>(props: {
               disabledStyle={plain() ? undefined : { opacity: 0.55 }}
               accessibilityLabel={item().accessibilityLabel ?? item().label} ref={ref => props.tabRef?.(item().value, ref)}
               onPress={() => props.onChange(item().value)}
+              onLayout={props.selectionIndicator ? event => props.selectionIndicator?.recordFrame(item().value, {
+                x: event.bounds.origin.x, y: event.bounds.origin.y,
+                width: event.bounds.size.width, height: event.bounds.size.height,
+              }) : undefined}
               focusVisibleStyle={focusPaint()} style={{
                 flexDirection: "row", alignItems: "center", justifyContent: "center", minWidth: 0,
                 gap: plain() ? itemMetric("itemGap") : compact() ? 4 : 5,
@@ -415,7 +426,7 @@ export function TabGroup<T extends string>(props: {
                 borderCurve: "continuous", borderWidth: pill() || plain() ? sizeToken("border.width.default") : 0,
                 borderColor: underline() ? "transparent" : plain() ? active() ? "transparent" : paint().resting.border
                   : token(active() ? "color.accent.border" : "color.border.default"),
-                backgroundColor: active() && !underline() ? token(quiet() ? "color.action.neutral.surfaceHover"
+                backgroundColor: active() && !underline() && !props.selectionIndicator?.ready() ? token(quiet() ? "color.action.neutral.surfaceHover"
                   : surface() ? "color.selection.surface" : pill() ? "color.accent.surface" : "color.action.primary.background") : "transparent",
                 borderBottomWidth: underline() ? 2 : undefined,
                 borderBottomColor: underline() && active() ? token("color.accent.default") : undefined,

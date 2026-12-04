@@ -1,11 +1,13 @@
-import { Text, View, type JSX } from "nsh";
-import { compactLayout, layout, palette, radii, space, textStyle } from "../theme";
+import { type JSX } from "nsh";
+import { UiTheme } from "../../../../design-system/packages/nsh-ui/src/appearance";
+import { NavigationItem, NavigationLabel } from "../../../../design-system/packages/nsh-ui/src/navigation";
+import { compactLayout, componentChromeAppearance, layout, palette } from "../theme";
 import { Icon, type IconName } from "./icons";
-import { MOTION_DURATION, paintTransition } from "./motion";
 import { TooltipBubble } from "./primitives";
 
 export function SidebarRow(props: {
   label: string;
+  variant?: "search";
   icon?: IconName;
   leading?: JSX.Element;
   active: boolean;
@@ -22,46 +24,17 @@ export function SidebarRow(props: {
     return <TooltipBubble text={trimmed} />;
   };
   return (
-    <View
-      role="button"
-      accessibilityLabel={props.accessibilityLabel ?? props.label}
-      accessibilityState={{ selected: props.active, disabled: props.disabled }}
-      tooltip={tip()}
-      onPress={props.disabled ? undefined : props.onPress}
-      style={{
-        height: props.touchSized ? layout.touchTarget : layout.navItemHeight,
-        paddingHorizontal: space.sm,
-        borderRadius: radii.md,
-        borderCurve: "continuous",
-        backgroundColor: props.active ? palette().chromeActive : "transparent",
-        flexDirection: "row",
-        alignItems: "center",
-        gap: space.sm + space.hair,
-        cursor: props.disabled ? "not-allowed" : "pointer",
-        opacity: props.disabled ? 0.55 : 1,
-        ...paintTransition(MOTION_DURATION.fast),
-      }}
-      hoverStyle={props.disabled ? undefined : { backgroundColor: props.active ? palette().chromeActive : palette().chromeHover }}
-      activeStyle={{ backgroundColor: palette().chromeActive }}
-      focusVisibleStyle={{ outlineWidth: 2, outlineColor: palette().chromeAccent, outlineOffset: -1 }}
-    >
-      <View style={{ width: 16, height: 16, alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-        <If when={props.leading} else={<Icon name={props.icon ?? "inbox"} size={16} color={palette().chromeTextMuted} />}>
-          {props.leading}
-        </If>
-      </View>
-      <Text
-        style={{
-          ...textStyle("label", { color: palette().chromeText }),
-          flex: 1,
-          minWidth: 0,
-          numberOfLines: 1,
-          textOverflow: "ellipsis",
-        }}
-      >
-        {props.label}
-      </Text>
-      {props.trailing}
-    </View>
+    <UiTheme.Provider value={componentChromeAppearance()}>
+      <NavigationItem label={props.accessibilityLabel ?? props.label} selected={props.active}
+        variant={props.variant} disabled={props.disabled} tooltip={tip()} onPress={props.onPress}
+        height={props.touchSized ? layout.touchTarget : undefined} endContent={props.trailing}
+        leading={
+          <If when={props.leading} else={<Icon name={props.icon ?? "inbox"} size={16} color={palette().chromeTextMuted} />}>
+            {props.leading}
+          </If>
+        }>
+        <NavigationLabel selected={props.active} muted={props.disabled || props.variant === "search"}>{props.label}</NavigationLabel>
+      </NavigationItem>
+    </UiTheme.Provider>
   );
 }

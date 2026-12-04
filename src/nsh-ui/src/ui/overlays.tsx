@@ -6,38 +6,20 @@
 import { bindPickerNavigation } from "./pickerNavigation";
 import { PopupOverlay, PopupPresence, usePopupOpen, usePopupProgress } from "./popupPresence";
 import {
-  Clipboard,
-  Overlay,
-  Scroll,
-  Text,
-  View,
-  cleanup,
-  computed,
-  createMotion,
-  effect,
-  keymap,
-  lifecycle,
-  platform,
-  safeArea,
-  signal,
-  untracked,
-  windowSize,
-  type Align,
-  type Bounds,
-  type JSX,
-  type KeyEvent,
-  type Placement,
-  type Point,
-  type StyleProp,
-  type InputRef,
-  type ViewRef,
-  type ViewStyle,
-} from "nsh";
-import { Dialog, Input } from "nsh/base";
+  Clipboard, Overlay, Scroll, Text, View, cleanup, computed, createMotion, effect, keymap, lifecycle, platform, safeArea, signal, untracked, windowSize, type Align, type Bounds, type JSX, type KeyEvent, type Placement, type Point, type StyleProp, type InputRef, type ViewRef, type ViewStyle, } from "nsh";
+import { Dialog } from "nsh/base";
+import { UiTheme } from "../../../../design-system/packages/nsh-ui/src/appearance";
+import { SelectTrigger } from "../../../../design-system/packages/nsh-ui/src/controls";
+import { useFieldSurface } from "../../../../design-system/packages/nsh-ui/src/formLayout";
+import { DialogBody, DialogClose, DialogDescription, DialogFooter, DialogHeader, DialogHeaderActions, DialogHeaderLeading, DialogHeading, DialogTitle, OverlayLayer } from "../../../../design-system/packages/nsh-ui/src/feedback";
+import { ListboxEmpty, ListboxGroup, ListboxOption, MenuConfirmItem, MenuItem, MenuList, MenuSection, MenuSeparator } from "../../../../design-system/packages/nsh-ui/src/menu";
+import { overlayFrameStyle } from "../../../../design-system/packages/nsh-ui/src/surfaces";
+import { ToastSurface } from "../../../../design-system/packages/nsh-ui/src/toastSurface";
 import { designTokens } from "../generated/designTokens";
 import { tr } from "../i18n";
 import {
   compactLayout,
+  componentAppearance,
   controlHeight,
   designControlColors,
   elevationShadow,
@@ -73,7 +55,7 @@ import {
   tactileActiveStyle,
 } from "./motion";
 import { ModalFormContext, type ModalFormBinding } from "./modalForm";
-import { Button, IconButton, TooltipBubble, focusRingStyle } from "./primitives";
+import { FieldInput, Button, IconButton, TooltipBubble, focusRingStyle } from "./primitives";
 import { openPhoneActionSheet } from "./phone/PhoneActionSheet";
 import { nativeIOSPhone } from "./phone/phoneTokens";
 
@@ -118,14 +100,7 @@ export function popoverWidth(maxWidth = 340): Pick<ViewStyle, "width" | "maxWidt
 
 /** The floating surface of menus, selects and pickers. */
 export function menuSurfaceStyle(): ViewStyle {
-  return {
-    borderRadius: menu.radius,
-    borderCurve: "continuous",
-    borderWidth: 1,
-    borderColor: palette().border,
-    backgroundColor: designControlColors()?.menuSurface ?? palette().popoverBg,
-    boxShadow: designControlColors()?.menuShadow ?? palette().shadowOverlay,
-  };
+  return overlayFrameStyle("menu", componentAppearance());
 }
 
 export interface ListRowContentProps {
@@ -220,7 +195,7 @@ export function ListRowContent(props: ListRowContentProps) {
 }
 
 // LIFO Escape stack so Escape always dismisses only the topmost open modal,
-// menu, drawer, or sheet — even when a focused `<Input>`, `<Editor>`,
+// menu, drawer, or sheet — even when a focused `<FieldInput>`, `<Editor>`,
 // `<RichEditor>`, or `<Terminal>` is beneath or inside it. Each entry owns its
 // own `keymap.bind` handle so unmounting an earlier overlay while a later one
 // stays open never tears down the shared Escape binding via owner cleanup.
@@ -273,104 +248,45 @@ export interface ModalHeaderProps {
 
 export function ModalHeader(props: ModalHeaderProps) {
   const hasSubtitle = () => Boolean(props.subtitle);
-  return (
-    <View
-      style={{
-        flexDirection: "row",
-        alignItems: hasSubtitle() ? "flex-start" : "center",
-        flexShrink: 0,
-        gap: space.md,
-        paddingHorizontal: compactLayout() ? space.lg : dialog.headerPaddingInline,
-        paddingTop: compactLayout() ? space.lg : dialog.headerPaddingTop,
-        paddingBottom: compactLayout() ? space.md : dialog.headerPaddingBottom,
-      }}
-    >
-      <If when={Boolean(props.leading)}>
-        <View style={{ flexShrink: 0, marginLeft: -space.xs, marginTop: hasSubtitle() ? -2 : 0 }}>
-          {props.leading}
-        </View>
+  return <UiTheme.Provider value={componentAppearance()}>
+    <DialogHeader title={props.title} style={{ alignItems: hasSubtitle() ? "flex-start" : "center", gap: space.md,
+      paddingHorizontal: compactLayout() ? space.lg : dialog.headerPaddingInline,
+      paddingTop: compactLayout() ? space.lg : dialog.headerPaddingTop,
+      paddingBottom: compactLayout() ? space.md : dialog.headerPaddingBottom }}>
+      <If when={props.leading != null}>
+        <DialogHeaderLeading style={{ marginLeft: -space.xs, marginTop: hasSubtitle() ? -2 : 0 }}>{props.leading}</DialogHeaderLeading>
       </If>
-      <View style={{ flex: 1, minWidth: 0, gap: space.hair }}>
-        <Text style={textStyle("modalTitle")}>
-          {props.title}
-        </Text>
-        <If when={props.subtitle ?? ""}>
-          {subtitleText => (
-            <Text style={textStyle("caption")}>
-              {subtitleText()}
-            </Text>
-          )}
-        </If>
-      </View>
-      <If when={Boolean(props.right)}>
-        <View style={{ flexShrink: 0 }}>{props.right}</View>
+      <DialogHeading style={{ gap: space.hair }}>
+        <DialogTitle style={textStyle("modalTitle")}>{props.title}</DialogTitle>
+        <If when={props.subtitle}>{subtitle => <DialogDescription style={textStyle("caption")}>{subtitle()}</DialogDescription>}</If>
+      </DialogHeading>
+      <If when={props.right != null}><DialogHeaderActions>{props.right}</DialogHeaderActions></If>
+      <If when={props.onClose}>
+        <DialogClose label="modal-close" onPress={() => props.onClose?.()} size={controlHeight.sm} iconSize={15}
+          iconColor={palette().textMuted} hitSlop={touchSlop(controlHeight.sm)}
+          style={{ marginTop: hasSubtitle() ? -2 : 0, marginRight: -space.xs, flexShrink: 0 }} />
       </If>
-      <If when={Boolean(props.onClose)}>
-        <View
-          role="button"
-          accessibilityLabel="modal-close"
-          hitSlop={touchSlop(controlHeight.sm)}
-          onPress={props.onClose}
-          style={{
-            width: controlHeight.sm,
-            height: controlHeight.sm,
-            marginTop: hasSubtitle() ? -2 : 0,
-            marginRight: -space.xs,
-            flexShrink: 0,
-            borderRadius: radii.pill,
-            borderCurve: "continuous",
-            alignItems: "center",
-            justifyContent: "center",
-            cursor: "pointer",
-            userSelect: "none",
-            ...pressTransition(MOTION_DURATION.fast),
-          }}
-          hoverStyle={{ backgroundColor: palette().buttonSecondaryHover }}
-          activeStyle={tactileActiveStyle(0.95, { backgroundColor: palette().buttonSecondaryPressed })}
-          focusVisibleStyle={focusRingStyle()}
-        >
-          <Icon name="close" size={15} color={palette().textMuted} />
-        </View>
-      </If>
-    </View>
-  );
+    </DialogHeader>
+  </UiTheme.Provider>;
 }
 
 export interface ModalBodyProps {
   children?: JSX.Element;
   style?: StyleProp<ViewStyle>;
   hasHeader?: boolean;
+  padding?: number;
   /** Whether the modal body itself scrolls (default true). Set false for self-scrolling viewports (DiffView, WebView, split panes). */
   scrollable?: boolean;
 }
 
 export function ModalBody(props: ModalBodyProps) {
   const paddingStyle = (): ViewStyle => ({
-    paddingHorizontal: compactLayout() ? space.lg : dialog.contentPadding,
-    paddingTop: props.hasHeader ? 0 : compactLayout() ? space.lg : dialog.contentPadding,
-    paddingBottom: compactLayout() ? space.lg : dialog.contentPadding,
+    paddingHorizontal: props.padding ?? (compactLayout() ? space.lg : dialog.contentPadding),
+    paddingTop: props.hasHeader ? 0 : props.padding ?? (compactLayout() ? space.lg : dialog.contentPadding),
+    paddingBottom: props.padding ?? (compactLayout() ? space.lg : dialog.contentPadding),
     gap: space.lg,
   });
-  return (
-    <If
-      when={props.scrollable !== false}
-      else={
-        <View
-          style={[
-            {
-              flexShrink: 1,
-              minHeight: 0,
-              ...paddingStyle(),
-            },
-            props.style,
-          ]}
-        >
-          {props.children}
-        </View>
-      }
-    >
-      <Scroll
-        smoothWheel
+  return <DialogBody scroll={props.scrollable} style={props.style} contentStyle={paddingStyle()}
         scrollbar={{
           mode: "always",
           minThumbLength: 40,
@@ -379,14 +295,7 @@ export function ModalBody(props: ModalBodyProps) {
             style: { position: "absolute", top: 0, bottom: 0, right: 0, width: 12, paddingHorizontal: 3, paddingVertical: 4 },
             thumbStyle: { borderRadius: radii.pill, backgroundColor: palette().scrollbarThumbHover },
           },
-        }}
-        style={[{ flexShrink: 1, minHeight: 0 }, props.style]}
-        contentStyle={paddingStyle()}
-      >
-        {props.children}
-      </Scroll>
-    </If>
-  );
+        }}>{props.children}</DialogBody>;
 }
 
 export interface ModalFooterProps {
@@ -396,7 +305,8 @@ export interface ModalFooterProps {
 
 export function ModalFooter(props: ModalFooterProps) {
   return (
-    <View
+    <UiTheme.Provider value={componentAppearance()}>
+    <DialogFooter
       onLayout={event => props.onHeightChange?.(event.bounds.size.height)}
       style={{
         flexDirection: "row",
@@ -414,7 +324,8 @@ export function ModalFooter(props: ModalFooterProps) {
       }}
     >
       {props.children}
-    </View>
+    </DialogFooter>
+    </UiTheme.Provider>
   );
 }
 
@@ -428,6 +339,8 @@ export interface ModalDialogProps {
   size?: ModalSize;
   /** Keep the card at this height, capped by the viewport, while its body scrolls. */
   height?: number;
+  bodyPadding?: number;
+  backdrop?: "frosted";
   /** Whether the modal body itself scrolls (default true). Set false when children own scrolling (DiffView, WebView, inner Scroll). */
   scrollable?: boolean;
   footer?: JSX.Element;
@@ -463,6 +376,7 @@ function ModalCard(props: ModalDialogProps & {
     if (!props.open || props.closeOnEscape === false) return;
     return registerEscapeDismiss(() => props.onEscapeKey());
   });
+  const frame = computed(() => overlayFrameStyle("dialog", componentAppearance()));
   return (
     <View
       role="dialog"
@@ -472,27 +386,22 @@ function ModalCard(props: ModalDialogProps & {
         if (event.bounds.size.height > 0) props.onSheetHeight(event.bounds.size.height);
       }}
       style={{
+        ...frame(),
         width: "100%",
         maxWidth: compactLayout() ? "100%" : dialog.width[props.size ?? "md"],
         height: props.height,
         maxHeight: compactLayout() ? "90%" : "100%",
         flexShrink: 1,
-        borderTopLeftRadius: dialog.surfaceRadius,
-        borderTopRightRadius: dialog.surfaceRadius,
-        borderBottomLeftRadius: compactLayout() ? 0 : dialog.surfaceRadius,
-        borderBottomRightRadius: compactLayout() ? 0 : dialog.surfaceRadius,
-        borderCurve: "continuous",
-        borderWidth: 1,
-        borderBottomWidth: compactLayout() ? 0 : 1,
-        borderColor: palette().borderSubtle,
-        backgroundColor: palette().surfaceElevated,
-        boxShadow: palette().shadowOverlay,
+        borderBottomLeftRadius: compactLayout() ? 0 : frame().borderRadius,
+        borderBottomRightRadius: compactLayout() ? 0 : frame().borderRadius,
+        borderBottomWidth: compactLayout() ? 0 : frame().borderWidth,
+        boxShadow: props.backdrop === "frosted" ? undefined : frame().boxShadow,
         overflow: "hidden",
         flexDirection: "column",
         paddingBottom: compactLayout() && !props.footer ? safeArea().bottom : 0,
         transformOrigin: compactLayout() ? "bottom center" : "center",
         opacity: props.sheet.surfaceOpacity(),
-        transform: props.sheet.surfaceTransform(),
+        transform: props.backdrop === "frosted" && !compactLayout() ? undefined : props.sheet.surfaceTransform(),
         pointerEvents: props.open ? "auto" : "none",
       }}
     >
@@ -526,6 +435,7 @@ function ModalCard(props: ModalDialogProps & {
       </View>
       <ModalBody
         hasHeader={Boolean(props.title)}
+        padding={props.bodyPadding}
         scrollable={props.scrollable}
         style={props.height === undefined ? undefined : { flexGrow: 1 }}
       >
@@ -667,6 +577,9 @@ export function ModalDialog(props: ModalDialogProps) {
             right: 0,
             bottom: 0,
             pointerEvents: props.open ? "auto" : "none",
+            backgroundColor: props.backdrop === "frosted" ? palette().scrimBg : undefined,
+            backdropFilter: props.backdrop === "frosted"
+              ? designTokens[isLightAppearance() ? "light" : "dark"].skinPaintDefaults["effect.blur.medium"] : undefined,
           }}
         />
         {/* Bottom sheets reserve their measured footer so notices cannot cover actions. */}
@@ -845,8 +758,8 @@ function MenuSurface(props: {
   };
 
   return (
-    <View
-      role="menu"
+    <UiTheme.Provider value={componentAppearance()}>
+    <MenuList
       ref={node => { menuRef = node; node?.focus(); }}
       focusable={true}
       accessibilityActiveDescendant={activeDescendant()}
@@ -885,44 +798,13 @@ function MenuSurface(props: {
                 onLayout={event => updateRowMetric(item().id, { wrapY: event.bounds.origin.y })}
                 style={{ gap: menu.rowGap, opacity: rowOpacity() }}
               >
-                <If when={Boolean(item().separator)}>
-                  <View
-                    style={{
-                      height: 1,
-                      marginVertical: menu.sectionGap / 2,
-                      marginHorizontal: menu.itemPadding,
-                      backgroundColor: palette().borderSubtle,
-                    }}
-                  />
-                </If>
-                <If when={Boolean(item().header) && Boolean(item().label)}>
-                  <View
-                    style={{
-                      minHeight: menu.headingHeight,
-                      justifyContent: "center",
-                      paddingHorizontal: menu.headingPadding,
-                      pointerEvents: "none",
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: palette().textMuted,
-                        fontSize: textSize(12),
-                        fontWeight: "500",
-                        lineHeight: textLineHeight(12, 1.3),
-                        numberOfLines: 1,
-                        textOverflow: "ellipsis",
-                      }}
-                    >
-                      {item().label}
-                    </Text>
-                  </View>
-                </If>
+                <If when={item().separator}><MenuSeparator /></If>
+                <If when={item().header && item().label}><MenuSection label={item().label} /></If>
                 <If when={!item().header && Boolean(item().label)}>
                   <If
                     when={Boolean(item().confirmDelete && confirmingId() === item().id)}
                     else={
-                      <View
+                      <MenuItem
                         ref={node => {
                           const id = item().id;
                           if (node) rowRefs.set(id, node);
@@ -934,17 +816,13 @@ function MenuSurface(props: {
                             itemY: event.bounds.origin.y,
                             height: event.bounds.size.height,
                           })}
-                        role="menuitem"
                         testID={item().testID}
                         focusable={false}
                         disabled={item().disabled}
                         tooltip={item().tooltip && !compactLayout() ? <TooltipBubble text={item().tooltip!} /> : undefined}
-                        accessibilityLabel={item().accessibilityLabel ?? item().label}
+                        label={item().accessibilityLabel ?? item().label}
                         accessibilityHint={item().tooltip}
-                        accessibilityState={{
-                          disabled: Boolean(item().disabled),
-                          selected: Boolean(item().active),
-                        }}
+                        selected={Boolean(item().active)}
                         onMouseEnter={() => { if (!item().disabled && confirmingId() === null) highlight(item().id); }}
                         onPress={() => activate(item())}
                         style={{
@@ -972,7 +850,6 @@ function MenuSurface(props: {
                             : palette().buttonSecondaryHover,
                         })}
                         focusVisibleStyle={{ ...focusRingStyle(), outlineOffset: -1 }}
-                        disabledStyle={{ opacity: 0.45 }}
                       >
                         <ListRowContent
                           icon={item().icon}
@@ -1022,97 +899,15 @@ function MenuSurface(props: {
                             ) : undefined
                           }
                         />
-                      </View>
+                      </MenuItem>
                     }
                   >
-                    <View
-                      accessibilityLabel={`${item().id}-inline-confirm`}
-                      style={{
-                        minHeight: compactLayout() ? layout.touchTarget : menu.itemHeight,
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: space.xs,
-                        paddingHorizontal: space.xs,
-                        paddingVertical: 3,
-                        borderRadius: menu.itemRadius,
-                        borderCurve: "continuous",
-                        backgroundColor: palette().dangerSoft,
-                      }}
-                    >
-                      <View
-                        ref={node => node?.focus()}
-                        role="button"
-                        accessibilityLabel={item().cancelAccessibilityLabel ?? `${item().id}-cancel`}
-                        onPress={() => props.onConfirmingChange(null)}
-                        style={{
-                          flexGrow: 1,
-                          flexShrink: 1,
-                          minWidth: 0,
-                          minHeight: compactLayout() ? 32 : 24,
-                          paddingHorizontal: space.sm,
-                          borderRadius: radii.xs,
-                          alignItems: "center",
-                          justifyContent: "center",
-                          cursor: "pointer",
-                          userSelect: "none",
-                          ...pressTransition(MOTION_DURATION.fast),
-                        }}
-                        hoverStyle={{ backgroundColor: palette().panelHover }}
-                        activeStyle={tactileActiveStyle(0.96)}
-                        focusVisibleStyle={{ ...focusRingStyle(), outlineOffset: -1 }}
-                      >
-                        <Text
-                          style={{
-                            color: palette().text,
-                            fontSize: textSize(12),
-                            lineHeight: textLineHeight(12, 1.25),
-                            fontWeight: "500",
-                          }}
-                        >
-                          {tr("common.cancel")}
-                        </Text>
-                      </View>
-                      <View style={{ width: 1, height: 14, backgroundColor: palette().borderSubtle }} />
-                      <View
-                        role="button"
-                        testID={item().confirmTestID}
-                        accessibilityLabel={item().confirmAccessibilityLabel ?? `${item().id}-confirm`}
-                        onPress={() => {
-                          props.onClose();
-                          item().onSelect?.();
-                        }}
-                        style={{
-                          flexGrow: 1,
-                          flexShrink: 1,
-                          minWidth: 0,
-                          minHeight: compactLayout() ? 32 : 24,
-                          paddingHorizontal: space.sm,
-                          borderRadius: radii.xs,
-                          borderWidth: 1,
-                          borderColor: palette().dangerBorder,
-                          alignItems: "center",
-                          justifyContent: "center",
-                          backgroundColor: palette().dangerHoverBg,
-                          cursor: "pointer",
-                          userSelect: "none",
-                          ...pressTransition(MOTION_DURATION.fast),
-                        }}
-                        hoverStyle={{ borderColor: palette().danger }}
-                        activeStyle={tactileActiveStyle(0.96)}
-                        focusVisibleStyle={{ ...focusRingStyle(), outlineOffset: -1 }}
-                      >
-                        <Text
-                          style={{
-                            color: palette().danger,
-                            fontSize: textSize(12),
-                            lineHeight: textLineHeight(12, 1.25),
-                            fontWeight: "600",
-                          }}
-                        >
-                          {item().confirmLabel ?? tr("common.confirm")}
-                        </Text>
-                      </View>
-                    </View>
+                    <MenuConfirmItem label={item().id + "-inline-confirm"} compact={compactLayout()}
+                      cancelLabel={tr("common.cancel")} confirmLabel={item().confirmLabel ?? tr("common.confirm")}
+                      cancelAccessibilityLabel={item().cancelAccessibilityLabel ?? item().id + "-cancel"}
+                      confirmAccessibilityLabel={item().confirmAccessibilityLabel ?? item().id + "-confirm"}
+                      onCancel={() => props.onConfirmingChange(null)}
+                      onConfirm={() => { props.onClose(); item().onSelect?.(); }} />
                   </If>
                 </If>
               </View>
@@ -1121,7 +916,8 @@ function MenuSurface(props: {
           </Each>
         </View>
       </Scroll>
-    </View>
+    </MenuList>
+    </UiTheme.Provider>
   );
 }
 
@@ -1372,6 +1168,7 @@ function SelectPopoverSurface<T extends string>(props: {
     Math.max(96, props.maxHeight - (props.searchable ? 56 : 12));
 
   return (
+    <UiTheme.Provider value={componentAppearance()}>
     <View
       style={[
         {
@@ -1410,7 +1207,7 @@ function SelectPopoverSurface<T extends string>(props: {
           }}
         >
           <Icon name="search" size={13} color={palette().textElevatedMuted} />
-          <Input
+          <FieldInput
             ref={node => { searchInput = node; node?.focus(); }}
             value={props.query}
             placeholder={props.searchPlaceholder ?? `${tr("common.filter")}…`}
@@ -1459,21 +1256,10 @@ function SelectPopoverSurface<T extends string>(props: {
                 () => props.query.trim().length > 0,
               );
               return (
-              <View
-                onLayout={event => updateRowMetric(opt().value, { wrapY: event.bounds.origin.y })}
-                style={{ gap: menu.rowGap, opacity: rowOpacity() }}
-              >
-                <If when={Boolean(opt().separator)}>
-                  <View
-                    style={{
-                      height: 1,
-                      marginVertical: space.xs,
-                      marginHorizontal: space.chip,
-                      backgroundColor: palette().borderSubtle,
-                    }}
-                  />
-                </If>
-                <View
+            <ListboxGroup style={{ gap: menu.rowGap, opacity: rowOpacity() }}
+                onLayout={event => updateRowMetric(opt().value, { wrapY: event.bounds.origin.y })}>
+                <If when={opt().separator}><MenuSeparator style={{ marginVertical: space.xs, marginHorizontal: space.chip }} /></If>
+                <ListboxOption
                   ref={el => {
                     if (el) rowRefs.set(opt().value, el);
                     else rowRefs.delete(opt().value);
@@ -1490,14 +1276,10 @@ function SelectPopoverSurface<T extends string>(props: {
                   onMouseEnter={() => {
                     if (!opt().disabled) highlight(opt().value);
                   }}
-                  role="option"
                   focusable={false}
                   disabled={opt().disabled}
-                  accessibilityLabel={opt().accessibilityLabel ?? opt().label}
-                  accessibilityState={{
-                    selected: opt().value === props.value,
-                    disabled: Boolean(opt().disabled),
-                  }}
+                  label={opt().accessibilityLabel ?? opt().label}
+                  selected={opt().value === props.value}
                   onPress={() => {
                     if (opt().disabled) return;
                     props.onSelect(opt().value);
@@ -1522,7 +1304,6 @@ function SelectPopoverSurface<T extends string>(props: {
                     backgroundColor: palette().buttonSecondaryHover,
                   })}
                   focusVisibleStyle={{ ...focusRingStyle(), outlineOffset: -1 }}
-                  disabledStyle={{ opacity: 0.45 }}
                 >
                   <ListRowContent
                     icon={opt().icon}
@@ -1536,28 +1317,18 @@ function SelectPopoverSurface<T extends string>(props: {
                       ) : undefined
                     }
                   />
-                </View>
-              </View>
+                </ListboxOption>
+              </ListboxGroup>
               );
             }}
           </Each>
           <If when={props.options.length === 0}>
-            <View style={{ alignItems: "center", paddingHorizontal: space.md, paddingVertical: space.lg }}>
-              <Text
-                style={{
-                  color: palette().textElevatedMuted,
-                  fontSize: textSize(12),
-                  lineHeight: textLineHeight(12, 1.4),
-                  textAlign: "center",
-                }}
-              >
-                {props.emptyLabel ?? tr("common.noMatchingOptions")}
-              </Text>
-            </View>
+            <ListboxEmpty label={props.emptyLabel ?? tr("common.noMatchingOptions")} />
           </If>
         </View>
       </Scroll>
     </View>
+    </UiTheme.Provider>
   );
 }
 
@@ -1570,6 +1341,7 @@ export function SelectDropdown<T extends string = string>(props: SelectDropdownP
   const effectivePlacement = signal<Placement | null>(null);
   const availableHeight = signal<number | null>(null);
   const ghost = () => props.variant === "ghost";
+  const ambient = () => !ghost() && useFieldSurface() === "ambient";
   const colors = designControlColors;
   const placeholderColor = () => colors()?.fieldPlaceholder ?? palette().textElevatedMuted;
   const selectedOption = () => props.options.find(opt => opt.value === props.value);
@@ -1651,8 +1423,8 @@ export function SelectDropdown<T extends string = string>(props: SelectDropdownP
         props.style,
       ]}
     >
-      <View
-        ref={el => anchorRef.set(el)}
+      <UiTheme.Provider value={componentAppearance()}><SelectTrigger
+        triggerRef={el => anchorRef.set(el)} open={open()} ghost={ghost()} height={controlHeight[props.size ?? "md"]}
         role="combobox"
         testID={props.testID}
         disabled={props.disabled}
@@ -1677,32 +1449,20 @@ export function SelectDropdown<T extends string = string>(props: SelectDropdownP
           }
         }}
         style={{
-          boxSizing: "border-box",
-          height: controlHeight[props.size ?? "md"],
-          minWidth: 0,
-          maxWidth: "100%",
-          paddingHorizontal: ghost() ? space.sm : select.padding,
-          paddingVertical: 0,
-          borderRadius: select.radius,
-          borderCurve: "continuous",
-          borderWidth: 1,
           borderColor: ghost() ? open() ? palette().border : "transparent"
             : open() ? colors()?.fieldBorderHover ?? palette().borderFocus
             : colors()?.fieldBorder ?? (isLightAppearance() ? palette().border : "transparent"),
-          backgroundColor: ghost() ? open() ? palette().surfaceSubtle : "transparent"
-            : colors() ? palette().inputBg : isLightAppearance() ? palette().canvasSubtle : palette().surfaceSubtle,
+          ...(!ambient() ? { backgroundColor: ghost() ? open() ? palette().surfaceSubtle : "transparent"
+            : colors() ? palette().inputBg : isLightAppearance() ? palette().canvasSubtle : palette().surfaceSubtle } : {}),
           boxShadow: !ghost() && !colors() && open() ? `0 0 0 2px ${palette().accentSoft}` : undefined,
-          flexDirection: "row",
-          alignItems: "center",
           gap: ghost() ? space.xs : select.gap,
-          cursor: props.disabled ? "not-allowed" : "pointer",
-          userSelect: "none",
           ...pressTransition(MOTION_DURATION.fast),
         }}
         hoverStyle={props.disabled ? undefined : {
           borderColor: ghost() ? open() ? palette().border : "transparent"
             : colors()?.fieldBorderHover ?? (isLightAppearance() ? palette().borderStrong : palette().border),
-          backgroundColor: ghost() ? palette().surfaceSubtle : colors()?.fieldBackgroundHover ?? palette().buttonSecondaryHover,
+          backgroundColor: ambient() ? "transparent"
+            : ghost() ? palette().surfaceSubtle : colors()?.fieldBackgroundHover ?? palette().buttonSecondaryHover,
         }}
         activeStyle={tactileActiveStyle(0.98)}
         focusVisibleStyle={focusRingStyle()}
@@ -1736,7 +1496,7 @@ export function SelectDropdown<T extends string = string>(props: SelectDropdownP
             color={placeholderColor()}
           />
         </View>
-      </View>
+      </SelectTrigger></UiTheme.Provider>
 
       <PopupPresence
         when={open()}

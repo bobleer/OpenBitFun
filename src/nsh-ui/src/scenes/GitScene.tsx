@@ -2,7 +2,9 @@ import { ToolPaneHeader } from "../ui/toolPane";
 import { Canvas, cleanup, Clipboard, computed, effect, List, Scroll, signal, Text, untracked, View, type JSX, type ViewRef } from "nsh";
 import { ensureWorkspaceWatch, openFileAt } from "../fileStore";
 import { isRemoteWorkspace as isRemoteWorkspaceRecord, joinWorkspacePath } from "../shared/workspaceUtils";
-import { DiffView, Input } from "nsh/base";
+import { DiffView } from "nsh/base";
+import { DesignSystemProvider } from "../../../../design-system/packages/nsh-ui/src/appearance";
+import { TabGroup } from "../../../../design-system/packages/nsh-ui/src/controls";
 import { basename, formatCount, formatPlural, formatRelativeTime } from "../format";
 import { currentLocale, localizeHostError, tr } from "../i18n";
 import {
@@ -113,6 +115,7 @@ import { toolDeviceId as deviceContext, toolWorkspace as activeWorkspace } from 
 import { navigateScene, openInAuxPane } from "../state";
 import {
   compactLayout,
+  componentAppearance,
   fontMono,
   layout,
   palette,
@@ -146,6 +149,7 @@ import {
   type SelectDropdownOption,
 } from "../ui/overlays";
 import {
+  FieldInput,
   Button,
   EmptyStateCard,
   focusRingStyle,
@@ -410,94 +414,16 @@ function GitUnderlineTabs(props: {
   paddingHorizontal?: number;
   onChange: (next: GitTab) => void;
 }) {
-  return (
+  return <DesignSystemProvider appearance={componentAppearance()}>
     <Scroll smoothWheel horizontal scrollbar={false} style={{ width: "100%", minWidth: 0 }}>
-      <View
-        role="tablist"
-        style={{
-          height: compactLayout() ? WORKBENCH_TOUCH_MIN : (props.height ?? 32),
-          flexDirection: "row",
-          alignItems: "stretch",
-          gap: space.lg,
-          paddingHorizontal: props.paddingHorizontal ?? space.md,
-        }}
-      >
-        <Each of={props.options} key={option => option.value}>
-          {option => (
-            <View
-              role="tab"
-              accessibilityLabel={option().accessibilityLabel}
-              accessibilityState={{ selected: option().value === props.value }}
-              hitSlop={touchSlop(32)}
-              onPress={() => props.onChange(option().value)}
-              style={{
-                position: "relative",
-                flexDirection: "row",
-                alignItems: "center",
-                gap: space.xs,
-                paddingVertical: space.xs,
-                cursor: "pointer",
-                userSelect: "none",
-                ...pressTransition(MOTION_DURATION.fast),
-              }}
-              activeStyle={tactileActiveStyle(0.97)}
-              focusVisibleStyle={focusRingStyle()}
-            >
-              <Text
-                style={{
-                  ...textStyle("caption", {
-                    color:
-                      option().value === props.value ? palette().text : palette().textMuted,
-                  }),
-                  fontWeight: option().value === props.value ? "600" : "500",
-                  numberOfLines: 1,
-                }}
-              >
-                {option().label}
-              </Text>
-              <If
-                when={
-                  option().badge !== undefined && option().badge !== null
-                    ? String(option().badge)
-                    : ""
-                }
-              >
-                {badgeText => (
-                  <Text
-                    style={{
-                      ...textStyle("caption", {
-                        color:
-                          option().value === props.value
-                            ? palette().accent
-                            : palette().textMuted,
-                        tabular: true,
-                      }),
-                      fontWeight: "600",
-                    }}
-                  >
-                    {badgeText()}
-                  </Text>
-                )}
-              </If>
-              <If when={option().value === props.value}>
-                <View
-                  style={{
-                    position: "absolute",
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    height: 2,
-                    borderRadius: radii.xs,
-                    backgroundColor: palette().accent,
-                  }}
-                />
-              </If>
-            </View>
-          )}
-        </Each>
-      </View>
+      <TabGroup<GitTab> variant="underline" value={props.value} onChange={props.onChange} wrap={false}
+        style={{ height: compactLayout() ? WORKBENCH_TOUCH_MIN : props.height ?? 32,
+          alignItems: "stretch", gap: space.lg, paddingHorizontal: props.paddingHorizontal ?? space.md }}
+        items={props.options.map(option => ({ value: option.value, label: option.label,
+          accessibilityLabel: option.accessibilityLabel, badge: option.badge == null ? undefined : option.badge,
+        }))} />
     </Scroll>
-  );
+  </DesignSystemProvider>;
 }
 
 function GroupHeader(props: {
@@ -1299,7 +1225,7 @@ function WorkingCopyView(props: { compact?: boolean; stacked?: boolean; aux?: bo
                 paddingBottom: space.xs,
               }}
             >
-              <Input
+              <FieldInput
                 value={gitCommitMessage()}
                 multiline={true}
                 placeholder={tr("git.commitPlaceholder")}

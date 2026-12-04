@@ -29,9 +29,8 @@ import {
 } from "../visualize/figureSpec";
 import { documentWebViewsAvailable } from "../ui/markdownEditor";
 import { compactLayout, controlHeight, fontMono, inputFontSans, layout, palette, radii, space as themeSpace, textLineHeight, textSize, typeScale } from "../theme";
-import { Icon, type IconName } from "../ui/icons";
+import { Icon, isIconName, type IconName } from "../ui/icons";
 import { ChoiceIndicator } from "../ui/ChoiceIndicator";
-import { LUCIDE_PATHS } from "../ui/lucideIcons";
 import { createMarkdownStyles } from "../ui/markdown";
 import { createPopupFade, MOTION_DURATION, paintTransition, pressTransition, tactileActiveStyle } from "../ui/motion";
 import { SelectDropdown, pushToast } from "../ui/overlays";
@@ -902,7 +901,7 @@ function stripInlineMarkdown(text: string): string {
 
 function iconNameOf(value: unknown): IconName | null {
   if (typeof value !== "string" || !value) return null;
-  return Object.prototype.hasOwnProperty.call(LUCIDE_PATHS, value) ? (value as IconName) : null;
+  return isIconName(value) ? value : null;
 }
 
 function GenEqualCardRow(props: { node: GenElement; ctx: GenContext }) {

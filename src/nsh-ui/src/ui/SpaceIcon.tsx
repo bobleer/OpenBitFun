@@ -1,7 +1,9 @@
 import { Text } from "nsh";
+import { Icon as LibraryIcon } from "../../../../design-system/packages/nsh-ui/src/icon";
+import { iconSvgMarkup } from "../../../../design-system/packages/nsh-ui/src/iconArtwork";
+import { miniAppIconPaths, miniAppIconSvg } from "../../../../design-system/packages/nsh-ui/src/miniAppArtwork";
 import { textLineHeight, textSize } from "../theme";
-import { Icon, type IconName } from "./icons";
-import { LUCIDE_PATHS } from "./lucideIcons";
+import { Icon, workspaceIconName, type IconName } from "./icons";
 import { firstAvatarGrapheme } from "./studio";
 
 /**
@@ -49,7 +51,11 @@ export function spaceIconName(icon: string): IconName {
 export function SpaceIcon(props: { icon: string; color: string; size?: number }) {
   const emoji = () => (/\p{Extended_Pictographic}/u.test(props.icon) ? firstAvatarGrapheme(props.icon) : "");
   return (
-    <If when={emoji()} else={<Icon name={spaceIconName(props.icon)} size={props.size ?? 16} color={props.color} />}>
+    <If when={emoji()} else={
+      <If when={miniAppIconPaths(props.icon)} else={<Icon name={spaceIconName(props.icon)} size={props.size ?? 16} color={props.color} />}>
+        {paths => <LibraryIcon paths={paths()} size={props.size ?? 16} tint={props.color} strokeWidth={1.5} />}
+      </If>
+    }>
       {glyph => (
         <Text style={{ flexShrink: 0, fontSize: textSize(props.size ?? 13), lineHeight: textLineHeight(props.size ?? 13, 1.2), textAlign: "center" }}>
           {glyph()}
@@ -60,7 +66,7 @@ export function SpaceIcon(props: { icon: string; color: string; size?: number })
 }
 
 export function spaceSystemIconSvg(icon: string): string {
-  const paths = LUCIDE_PATHS[spaceIconName(icon)] ?? LUCIDE_PATHS.package;
-  const shapes = paths.map(path => `<path d="${path}"/>`).join("");
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${shapes}</svg>`;
+  if (miniAppIconPaths(icon)) return miniAppIconSvg(icon, "white");
+  const svg = iconSvgMarkup(workspaceIconName(spaceIconName(icon))) ?? iconSvgMarkup("package")!;
+  return svg.replaceAll("currentColor", "white");
 }

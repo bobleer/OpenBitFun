@@ -8,6 +8,9 @@ export const SceneCaptionInset = context<() => number>(() => 0);
 /** True when this scene sits at the top edge of a native window whose title bar uses native drag regions. */
 export const SceneAtWindowTop = context<() => boolean>(() => false);
 
+/** The desktop tab row can share a scene's existing caption without another header. */
+export const SceneWorkbenchTabs = context<{ visible: () => boolean; render: () => JSX.Element } | null>(null);
+
 /**
  * Full-width Windows title bar sharing the navigation sidebar chrome palette
  * and reserving space for the native minimize/maximize/close caption buttons.
@@ -65,8 +68,9 @@ export function WindowsChromeTitleBar(props: {
 export function CaptionDragStrip(props: { testID?: string; backgroundColor?: string } = {}) {
   const captionInset = SceneCaptionInset();
   const atWindowTop = SceneAtWindowTop();
+  const tabs = SceneWorkbenchTabs();
   return (
-    <If when={captionInset() > 0}>
+    <If when={captionInset() > 0 || tabs?.visible()}>
       <View
         testID={props.testID}
         focusable={false}
@@ -74,9 +78,16 @@ export function CaptionDragStrip(props: { testID?: string; backgroundColor?: str
         style={{
           height: layout.topBarHeight,
           flexShrink: 0,
+          flexDirection: "row",
+          paddingLeft: tabs?.visible() ? space.xs : undefined,
+          paddingRight: tabs?.visible() ? captionInset() : undefined,
           backgroundColor: props.backgroundColor ?? palette().canvas,
+          borderBottomWidth: tabs?.visible() ? 1 : undefined,
+          borderColor: palette().borderSubtle,
         }}
-      />
+      >
+        <If when={tabs?.visible()}>{tabs?.render()}</If>
+      </View>
     </If>
   );
 }
@@ -102,7 +113,7 @@ export function CaptionActionStrip(props: {
         </View>
       }
     >
-      <Scroll horizontal role={props.role} style={{ minWidth: 0, flexShrink: 1 }} contentStyle={row()}>
+      <Scroll horizontal role={props.role} style={{ minWidth: 0, maxWidth: "60%", flexShrink: 1 }} contentStyle={row()}>
         {props.children}
       </Scroll>
     </If>

@@ -7,7 +7,7 @@
 
 import { FloatingNotice } from "../ui/overlays";
 import { Scroll, Text, View } from "nsh";
-import { fleetActive } from "../bridge";
+import { fleetActive, nativeWindow } from "../bridge";
 import { fleetDeviceById } from "../fleetStore";
 import { formatRelativeTime } from "../format";
 import { tr } from "../i18n";
@@ -131,6 +131,8 @@ function detailViewActive(): boolean {
 /** The Library route: header, then the open tab's scene. */
 export function LibraryScene() {
   const tabDirection = createDirectionTracker(() => LIBRARY_TABS, libraryTab);
+  const standalone = () => nativeWindow() && !compactLayout();
+  const scopeOverGallery = () => libraryTab() === "agents" && !scopeOfflineNotice();
   return (
     <View
       onLayout={trackStudioWidth}
@@ -139,7 +141,16 @@ export function LibraryScene() {
       <CaptionDragStrip testID="library-caption-drag-strip" />
       {/* Any full-page detail view (Assistant Studio, Space Detail, Market Listing, Space Page) owns its own header. */}
       <If when={!detailViewActive()}>
-        <LibraryHeader />
+        <If when={standalone()} else={<LibraryHeader />}>
+          <If when={fleetActive()}>
+            <View style={{ ...libraryColumnStyle(), alignItems: "flex-end", paddingTop: space.sm,
+              position: scopeOverGallery() ? "absolute" : undefined, top: scopeOverGallery() ? layout.topBarHeight : undefined,
+              zIndex: scopeOverGallery() ? 1 : undefined, pointerEvents: "box-none" }}>
+              <LibraryScopeChip />
+              <If when={scopeOfflineNotice()}>{notice => <FloatingNotice tone="warning" message={notice()} />}</If>
+            </View>
+          </If>
+        </If>
       </If>
       <SmoothSwap swapKey={libraryTab} direction={tabDirection} skipInitial>
         {tab => tabScene(tab as LibraryTab)}
