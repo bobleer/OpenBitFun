@@ -242,6 +242,15 @@ impl ToolUseContext {
         workspace_services: Option<WorkspaceServices>,
         remote_exec_port: Option<Arc<dyn RemoteExecPort>>,
     ) -> Self {
+        Self::for_direct_execution(workspace, workspace_services, None, remote_exec_port)
+    }
+
+    pub fn for_direct_execution(
+        workspace: Option<WorkspaceBinding>,
+        workspace_services: Option<WorkspaceServices>,
+        terminal_port: Option<Arc<dyn TerminalPort>>,
+        remote_exec_port: Option<Arc<dyn RemoteExecPort>>,
+    ) -> Self {
         Self {
             tool_call_id: None,
             agent_type: None,
@@ -258,7 +267,7 @@ impl ToolUseContext {
                 workspace_services,
                 None,
                 None,
-                None,
+                terminal_port,
                 remote_exec_port,
             ),
         }
