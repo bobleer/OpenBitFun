@@ -497,6 +497,9 @@ importers:
       '@openbitfun/design-tokens':
         specifier: workspace:^
         version: link:../design-system/packages/design-tokens
+      '@openbitfun/nsh-ui':
+        specifier: workspace:*
+        version: link:../design-system/packages/nsh-ui
       '@openbitfun/theme-openbitfun':
         specifier: workspace:^
         version: link:../design-system/packages/theme-openbitfun
