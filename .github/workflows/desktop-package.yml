@@ -384,7 +384,7 @@ jobs:
         run: pnpm run plugin-host:prepare
 
       - name: Build desktop app
-        run: ${{ matrix.platform.build_command }}
+        run: ${{ matrix.platform.build_command }}${{ runner.os == 'Windows' && ' --no-installer' || '' }}
 
       - name: Connect Certum SimplySign
         if: runner.os == 'Windows' && steps.windows-signing.outputs.enabled == 'true'
@@ -420,6 +420,58 @@ jobs:
             Compress-Archive -Path $app -DestinationPath $archive
           }
           if (-not (Test-Path $archive)) { throw "Missing Windows package archive $archive" }
+
+      - name: Build and sign Windows installer
+        if: runner.os == 'Windows' && steps.windows-signing.outputs.enabled == 'true'
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          @'
+          import { buildWindowsInstaller } from './scripts/windows-installer.mjs';
+          import { run } from './scripts/desktop-nsh-package-common.mjs';
+          const result = buildWindowsInstaller({
+            sourceDir: 'target/desktop-nsh/windows/OpenBitFun',
+            outputDir: 'target/desktop-nsh',
+            version: process.env.RELEASE_VERSION,
+            arch: 'x64',
+            executable: 'openbitfun-desktop.exe',
+            iconPath: 'src/apps/desktop/icons/openbitfun-app-icon.ico',
+            run,
+          });
+          if (!result.built) throw new Error(`Cannot build Windows installer: ${result.reason}`);
+          '@ | node --input-type=module -
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed to build the Windows installer.' }
+          $installer = "target/desktop-nsh/OpenBitFun-nsh_${env:RELEASE_VERSION}_x64-windows-installer.exe"
+          & ./scripts/ci/sign-windows.ps1 -Path (Resolve-Path -LiteralPath $installer)
+
+      - name: Smoke-test the signed Windows installer
+        if: runner.os == 'Windows' && steps.windows-signing.outputs.enabled == 'true'
+        shell: pwsh
+        timeout-minutes: 8
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = "target/desktop-nsh/OpenBitFun-nsh_${env:RELEASE_VERSION}_x64-windows-installer.exe"
+          $location = Join-Path $env:RUNNER_TEMP 'OpenBitFun installer smoke'
+          $setup = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=`"$location`""
+          )
+          if ($setup.ExitCode -ne 0) { throw "Windows installer exited with $($setup.ExitCode)." }
+          try {
+            foreach ($file in @('openbitfun-desktop.exe', 'openbitfun_desktop_lib.dll')) {
+              & ./scripts/ci/sign-windows.ps1 -VerifyOnly -Path (Join-Path $location $file)
+            }
+            node tests/e2e/native/smoke.mjs --app (Join-Path $location 'openbitfun-desktop.exe')
+            if ($LASTEXITCODE -ne 0) { throw 'The installed Windows application failed its smoke test.' }
+          } finally {
+            $uninstaller = Join-Path $location 'unins000.exe'
+            if (Test-Path -LiteralPath $uninstaller) {
+              Start-Process -FilePath $uninstaller -Wait -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+            }
+          }
 
       - name: Sign, notarize and archive macOS release
         if: runner.os == 'macOS'
@@ -481,7 +533,46 @@ jobs:
           path: |
             target/*/release/bundle
             target/desktop-nsh/OpenBitFun-nsh_*-windows.zip
+            target/desktop-nsh/OpenBitFun-nsh_*-windows-installer.exe
             target/desktop-nsh/OpenBitFun-nsh_*-linux.tar.gz
+
+  sign-windows-installer:
+    name: Sign Windows Installer Recovery Asset
+    needs: [prepare, package]
+    if: needs.prepare.outputs.target_platform == 'windows-x64' && needs.prepare.outputs.upload_to_release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      INSTALLER: OpenBitFun-nsh_${{ needs.prepare.outputs.version }}_x64-windows-installer.exe
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: openbitfun-${{ needs.prepare.outputs.release_tag }}-windows-x64-bundle
+          path: windows-bundle
+
+      - name: Sign and verify Windows installer recovery asset
+        shell: bash
+        env:
+          OPENBITFUN_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          OPENBITFUN_SIGNING_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          OPENBITFUN_SIGNING_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
+        run: |
+          set -euo pipefail
+          mapfile -t matches < <(find windows-bundle -type f -name "$INSTALLER")
+          [[ "${#matches[@]}" -eq 1 ]]
+          mkdir windows-installer
+          cp "${matches[0]}" "windows-installer/$INSTALLER"
+          bash scripts/sign-release-assets.sh "windows-installer/$INSTALLER"
+          test -s "windows-installer/$INSTALLER.sig"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: openbitfun-${{ needs.prepare.outputs.release_tag }}-windows-x64-installer
+          path: windows-installer/
+          if-no-files-found: error
 
   recover-macos:
     name: Package (${{ matrix.platform.name }})
@@ -889,6 +980,7 @@ jobs:
           mapfile -t assets < <(
             find release-assets -type f -not -path '*.app/*' \
               \( -name '*.dmg' -o -name 'OpenBitFun-nsh_*-windows.zip' \
+                 -o -name 'OpenBitFun-nsh_*-windows-installer.exe' \
                  -o -name 'OpenBitFun-nsh_*-linux.tar.gz' \) | sort
           )
           if [[ "${#assets[@]}" -eq 0 ]]; then
@@ -966,6 +1058,8 @@ jobs:
             release-assets/**/*.dmg.sig \
             release-assets/**/OpenBitFun-nsh_*-windows.zip \
             release-assets/**/OpenBitFun-nsh_*-windows.zip.sig \
+            release-assets/**/OpenBitFun-nsh_*-windows-installer.exe \
+            release-assets/**/OpenBitFun-nsh_*-windows-installer.exe.sig \
             release-assets/**/OpenBitFun-nsh_*-linux.tar.gz \
             release-assets/**/OpenBitFun-nsh_*-linux.tar.gz.sig \
             release-assets/minisign.pub \
