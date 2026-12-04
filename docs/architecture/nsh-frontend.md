@@ -62,6 +62,26 @@ window the NSH web target ran in during the migration.
   built-in sprite sets in the backend's resources (`builtin:<id>` paths); a
   press shows the main window. Phones and browsers show the Pet page as "Desktop only".
 
+## Shared controls
+
+[`@openbitfun/nsh-ui`](../../design-system/packages/nsh-ui) owns reusable controls
+and their keyboard and accessibility behavior. Playbook, the public MiniApp
+Market, and Design Lab supply the canonical theme through `UiTheme`. The product
+adapts its active appearance for shared controls, including the sidebar shell,
+conversation surfaces, composer and queue, confirmation dialog, and whiteboard controls.
+Native and browser desktop builds include these sources in their cache keys.
+
+Each website owns its browser host. Playbook handles URL history and the
+clipboard. The public market uses its existing same-origin API and keeps file
+selection, cookies and sign-in redirects at that host boundary.
+
+The session whiteboard uses NSH for session actions and proposal previews. In
+the built-in personal whiteboard, the Space host draws the board picker, name
+dialog, export menu, and AI panel after the guest announces support. Excalidraw
+owns the drawing scene and its editing controls, including tool selection, zoom,
+keyboard shortcuts, undo and redo, and editor dialogs. Export and AI actions
+still use the existing editor and MiniApp SDK.
+
 ## Transport
 
 The NSH engine runs in its own JavaScript realm inside the page, so it cannot see
