@@ -191,13 +191,31 @@ test("the NSH desktop shell owns the window: menu shortcuts, close press, About 
   await app.setViewport(1280, 800);
   await app.window("main").pressClose();
   await app.waitUntil(() => app.window("main").state()?.visible === false);
+  // Clicking the macOS Dock icon dispatches `Application.on("reopen")` and must
+  // restore and focus the hidden main window without quitting or remounting.
+  await app.reopen();
+  await app.waitUntil(() => {
+    const state = app.window("main").state();
+    return state?.visible === true && state?.focused === true;
+  });
+  await app.waitFor("9.8.7");
+  // Closing a second time still hides cleanly and backend `window.show` also restores it.
+  await app.window("main").pressClose();
+  await app.waitUntil(() => app.window("main").state()?.visible === false);
   await app.host.send(
     "openbitfun.wireEvents",
     wire.batch([{ event: "host://shell-request", payload: { id: 1, op: "window.show" } }]),
   );
+  await app.waitUntil(() => app.window("main").state()?.visible === true);
   await app.waitFor("9.8.7");
   await app.window("main").pressClose();
   await app.waitUntil(() => app.window("main").state()?.visible === false);
+  // A repeated Dock reopen still brings the window back after multiple hide/show cycles.
+  await app.reopen();
+  await app.waitUntil(() => {
+    const state = app.window("main").state();
+    return state?.visible === true && state?.focused === true;
+  });
   const commands = wire.invokes.map(call => call.command);
   for (const tauriOnly of ["quit_app", "hide_main_window_after_close_request", "minimize_to_tray"]) {
     expect(commands).not.toContain(tauriOnly);
@@ -433,4 +451,41 @@ test("snapshot storage cleans only confirmed preview revisions and refreshes act
     args: { request: { workspaceId: "w1", period: "sevenDays", candidates: [{ ...candidate, revision: "sevenDays" }] } },
   }]);
   await app.waitFor("Freed 1.0 KB. Sessions cleaned: 1. Skipped: 0.");
+});
+
+test("macOS Dock reopen restores a closed main window and focuses compact chat when compact mode is active", async () => {
+  const backend = createBackend();
+  const wire = wireHost(backend);
+  const app = await open("./fixtures/nativeApp.tsx", { ...DESKTOP, host: { handlers: wire.handlers } });
+  await showAllSessions(app, "NSH skeleton");
+
+  // 1. Standard red-close on macOS hides the main window; Dock click (`reopen`) brings it back.
+  await app.window("main").pressClose();
+  await app.waitUntil(() => app.window("main").state()?.visible === false);
+  expect(app.quit()).toBe(false);
+  await app.reopen();
+  await app.waitUntil(() => {
+    const state = app.window("main").state();
+    return state?.visible === true && state?.focused === true;
+  });
+
+  // 2. While Compact mode intentionally hides the main window, Dock reopen focuses the compact window.
+  await app.press("label:account-row");
+  await app.press("label:account-menu-compact-mode");
+  await app.waitUntil(() => app.window("openbitfun-compact-chat").state()?.visible === true);
+  await app.waitUntil(() => app.window("main").state()?.visible === false);
+  await app.reopen();
+  await app.waitUntil(() => app.window("openbitfun-compact-chat").state()?.focused === true);
+  expect(app.window("main").state()?.visible).toBe(false);
+
+  // 3. Closing compact chat restores main; closing main again still recovers on Dock reopen.
+  await app.window("openbitfun-compact-chat").pressClose();
+  await app.waitUntil(() => app.window("main").state()?.visible === true);
+  await app.window("main").pressClose();
+  await app.waitUntil(() => app.window("main").state()?.visible === false);
+  await app.reopen();
+  await app.waitUntil(() => {
+    const state = app.window("main").state();
+    return state?.visible === true && state?.focused === true;
+  });
 });

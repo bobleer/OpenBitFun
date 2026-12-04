@@ -5,10 +5,11 @@
 // from here and talk to this device's backend themselves (`desktopPresence.tsx`).
 
 import { computed, effect, Notifications, platform, signal, type ImageAsset } from "nsh";
-import { Application, isAvailable, Menu, Tray, Window, type MenuItem, type WindowRef } from "nsh/desktop";
-import { startDesktopPresence } from "./desktopPresence";
+import { Application, isAvailable, Menu, Tray, Window, windows, type MenuItem, type WindowRef } from "nsh/desktop";
+import { CARD_WINDOW_PREFIX, PET_WINDOW_ID, startDesktopPresence } from "./desktopPresence";
 import { startMiniAppWindows } from "./miniAppWindows";
-import { startCompactChatWindow } from "./compactChatWindow";
+import { COMPACT_CHAT_WINDOW_ID, startCompactChatWindow } from "./compactChatWindow";
+import { compactChatMode, compactChatOpen } from "./miniAppChatBridge";
 import { tr } from "./i18n";
 import { effectiveKeystroke, isCaretShortcut, keystrokeReservedHere, SHORTCUT_DEFINITIONS } from "./shortcutsStore";
 import type { FileDialogOptions, ShellActions, WindowChromeSink, WindowShell } from "./windowShell";
@@ -39,17 +40,21 @@ export interface NshDesktopShellDeps {
 const MENU_SHORTCUT_IDS = new Set<string>(["chat.newSession", "scene.openSettings", "panel.toggleLeft"]);
 const trayUnread = signal(0);
 
+function windowById(id: string): WindowRef | null {
+  try {
+    return Window.get(id);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The app's main window: the one `mount` opens for the root (id `"main"`).
  * Reactive, and `null` until that window has opened (NSH 0.7 opens it after
  * the root renders).
  */
 export function mainWindow(): WindowRef | null {
-  try {
-    return Window.get("main");
-  } catch {
-    return null;
-  }
+  return windowById("main");
 }
 
 function showMainWindow(): void {
@@ -59,11 +64,69 @@ function showMainWindow(): void {
   win.focus();
 }
 
+function isPresenceOverlayWindow(win: WindowRef): boolean {
+  return win.id === PET_WINDOW_ID || win.id.startsWith(CARD_WINDOW_PREFIX);
+}
+
 export function createNshDesktopShell(deps: NshDesktopShellDeps = {}): WindowShell {
   const os = platform.os;
   const closeHandlers = new Set<() => void>();
   let notificationPermissionAsked = false;
   let stopNotificationPress: (() => void) | null = null;
+  // Tracks an in-flight hide (including a macOS full-screen exit before orderOut)
+  // so a Dock reopen during the transition cancels the hide instead of being ignored.
+  let mainWindowHiding = false;
+
+  function hideMainWindow(): void {
+    const win = mainWindow();
+    if (!win) return;
+    mainWindowHiding = true;
+    win.hide();
+  }
+
+  function restoreMainWindow(): void {
+    mainWindowHiding = false;
+    showMainWindow();
+  }
+
+  function ensureMainWindowVisible(): void {
+    const win = mainWindow();
+    if (!win) return;
+    const state = win.state();
+    if (mainWindowHiding || !state || !state.visible || state.minimized) {
+      restoreMainWindow();
+    }
+  }
+
+  function handleReopen(): void {
+    // Compact mode intentionally hides the main window behind its floating chat window.
+    if (compactChatOpen() && compactChatMode() === "compact") {
+      const compact = windowById(COMPACT_CHAT_WINDOW_ID);
+      if (compact) {
+        compact.show();
+        compact.focus();
+        return;
+      }
+    }
+    const win = mainWindow();
+    if (!win) return;
+    const state = win.state();
+    // On macOS, clicking the Dock icon while both the main window and another
+    // standalone window (e.g. a Space window) are already visible raises them in
+    // their existing z-order; avoid covering the secondary window.
+    if (os === "macos" && !mainWindowHiding && state?.visible && !state.minimized) {
+      let hasVisibleSecondary = false;
+      try {
+        hasVisibleSecondary = windows().some(
+          candidate => !candidate.main && !isPresenceOverlayWindow(candidate) && candidate.state()?.visible === true,
+        );
+      } catch {
+        hasVisibleSecondary = false;
+      }
+      if (hasVisibleSecondary) return;
+    }
+    restoreMainWindow();
+  }
 
   function requestClose(): void {
     if (closeHandlers.size === 0) {
@@ -87,9 +150,22 @@ export function createNshDesktopShell(deps: NshDesktopShellDeps = {}): WindowShe
       {
         label: tr("product.name"),
         submenu: [
-          { label: tr("shell.about.title"), onSelect: () => actions.about() },
+          {
+            label: tr("shell.about.title"),
+            onSelect: () => {
+              ensureMainWindowVisible();
+              actions.about();
+            },
+          },
           { type: "separator" },
-          { label: tr("shell.menu.settings"), shortcut: menuShortcut("scene.openSettings", "mod+,"), onSelect: () => actions.openSettings() },
+          {
+            label: tr("shell.menu.settings"),
+            shortcut: menuShortcut("scene.openSettings", "mod+,"),
+            onSelect: () => {
+              ensureMainWindowVisible();
+              actions.openSettings();
+            },
+          },
           { type: "separator" },
           os === "macos" && { label: tr("shell.menu.hide"), role: "hide" },
           os === "macos" && { label: tr("shell.menu.hideOthers"), role: "hideOthers" },
@@ -101,9 +177,29 @@ export function createNshDesktopShell(deps: NshDesktopShellDeps = {}): WindowShe
       {
         label: tr("shell.menu.file"),
         submenu: [
-          { label: tr("nav.newSession"), shortcut: menuShortcut("chat.newSession", "mod+n"), onSelect: () => actions.newSession() },
-          { label: tr("nav.newWorkspace"), onSelect: () => actions.newWorkspace() },
-          { label: tr("shell.openFolder"), shortcut: "mod+o", onSelect: () => actions.openFolder() },
+          {
+            label: tr("nav.newSession"),
+            shortcut: menuShortcut("chat.newSession", "mod+n"),
+            onSelect: () => {
+              ensureMainWindowVisible();
+              actions.newSession();
+            },
+          },
+          {
+            label: tr("nav.newWorkspace"),
+            onSelect: () => {
+              ensureMainWindowVisible();
+              actions.newWorkspace();
+            },
+          },
+          {
+            label: tr("shell.openFolder"),
+            shortcut: "mod+o",
+            onSelect: () => {
+              ensureMainWindowVisible();
+              actions.openFolder();
+            },
+          },
           { type: "separator" },
           { label: tr("shortcuts.action.save"), shortcut: menuShortcut("file.save", "mod+s"), onSelect: () => actions.save?.() },
           { label: tr("shortcuts.action.closeTab"), shortcut: menuShortcut("tab.close", "mod+w"), onSelect: () => actions.closeTab?.() },
@@ -157,12 +253,12 @@ export function createNshDesktopShell(deps: NshDesktopShellDeps = {}): WindowShe
       },
       { type: "separator" },
       windowVisible
-        ? { label: tr("shell.tray.hide"), onSelect: () => mainWindow()?.hide() }
-        : { label: tr("shell.tray.show"), onSelect: showMainWindow },
+        ? { label: tr("shell.tray.hide"), onSelect: hideMainWindow }
+        : { label: tr("shell.tray.show"), onSelect: restoreMainWindow },
       {
         label: tr("nav.newSession"),
         onSelect: () => {
-          showMainWindow();
+          restoreMainWindow();
           actions.newSession();
         },
       },
@@ -247,11 +343,11 @@ export function createNshDesktopShell(deps: NshDesktopShellDeps = {}): WindowShe
       };
     },
     async hideAfterCloseRequest() {
-      mainWindow()?.hide();
+      hideMainWindow();
     },
-    // The tray icon stays; the window comes back from it or from the Dock.
+    // The tray icon stays; the window comes back from it or from Application.on("reopen").
     async minimizeToTray() {
-      mainWindow()?.hide();
+      hideMainWindow();
     },
     async quit() {
       Application.quit();
@@ -262,26 +358,30 @@ export function createNshDesktopShell(deps: NshDesktopShellDeps = {}): WindowShe
       // native secondary windows of this app, installed here so they outlive
       // scenes and never exist on a phone or in a browser.
       const stopPresence = startDesktopPresence({
-        showMain: () => showMainWindow(),
+        showMain: () => restoreMainWindow(),
         openSession: target => {
-          showMainWindow();
+          restoreMainWindow();
           actions.openSession?.(target);
         },
         openPetSettings: () => {
-          showMainWindow();
+          restoreMainWindow();
           (actions.openPetSettings ?? actions.openSettings)();
         },
       });
       const stopMiniAppWindows = startMiniAppWindows({
-        showMain: () => showMainWindow(),
+        showMain: () => restoreMainWindow(),
         pickFileDialog: deps.pickFileDialog,
         showNotification: (title, body) => showSystemNotification(title, body),
       });
       const stopCompactChat = startCompactChatWindow({
-        showMain: () => showMainWindow(),
-        hideMain: () => mainWindow()?.hide(),
+        showMain: () => restoreMainWindow(),
+        hideMain: () => hideMainWindow(),
         mainWindowBounds: () => mainWindow()?.state()?.bounds ?? null,
       });
+      // In NSH window model v2, clicking the macOS Dock icon (or a second launch
+      // on Windows/Linux) dispatches `reopen` instead of showing a hidden window
+      // implicitly; restore and focus the main window (or active compact chat).
+      const stopReopen = Application.on("reopen", handleReopen);
       // The secondary windows belong to the application. Its main UI can
       // remount while they are still open, including when it is hidden.
       const stopQuit = Application.on("quit", () => {
@@ -291,6 +391,11 @@ export function createNshDesktopShell(deps: NshDesktopShellDeps = {}): WindowShe
       effect(() => Menu.setApplicationMenu(buildApplicationMenu(actions)));
       const windowVisible = computed(() => mainWindow()?.state()?.visible ?? false);
       effect(() => {
+        // Once the window actually becomes hidden or visible again, no hide is in flight.
+        windowVisible();
+        mainWindowHiding = false;
+      });
+      effect(() => {
         if (!deps.trayIcon) return;
         Tray.set({
           icon: deps.trayIcon,
@@ -298,10 +403,11 @@ export function createNshDesktopShell(deps: NshDesktopShellDeps = {}): WindowShe
           menu: buildTrayMenu(actions, windowVisible()),
           // macOS opens the menu on a click, as menu bar extras do; elsewhere a
           // click brings the window back and the secondary click opens the menu.
-          onClick: os === "macos" ? undefined : () => showMainWindow(),
+          onClick: os === "macos" ? undefined : () => restoreMainWindow(),
         });
       });
       return () => {
+        stopReopen();
         stopQuit();
         stopPresence();
         stopNotificationPress?.();
@@ -324,7 +430,7 @@ export function createNshDesktopShell(deps: NshDesktopShellDeps = {}): WindowShe
     }
     if (permission !== "granted") return;
     // A pressed notification brings the window back.
-    stopNotificationPress ??= Notifications.on("press", () => showMainWindow());
+    stopNotificationPress ??= Notifications.on("press", () => restoreMainWindow());
     await Notifications.show({ id: `openbitfun-${Date.now()}`, title, body });
   }
 }
