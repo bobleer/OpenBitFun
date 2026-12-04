@@ -4379,6 +4379,103 @@ test("the account menu checks for updates, offers the download and then the rest
   await app.waitFor("Restart to update");
 });
 
+test("an automatic update shows download progress and offers restart without a second download", async () => {
+  const backend = createBackend();
+  const native = nativeWindowHandlers(backend, "windows");
+  let version: string | null = null;
+  let statusReads = 0;
+  let manualDownloads = 0;
+  let finishCheck: (() => void) | undefined;
+  const target = "2.0.1";
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    host: { handlers: {
+      ...native.handlers,
+      "openbitfun.invoke": (data: unknown) => {
+        const args = (data ?? {}) as { action?: string };
+        if (args.action === "get_pending_update") {
+          statusReads++;
+          return { ok: true, value: version ? { version } : null };
+        }
+        if (args.action === "check_for_updates") {
+          return new Promise(resolve => {
+            finishCheck = () => resolve({ ok: true, value: { updateAvailable: true, latestVersion: target } });
+          });
+        }
+        if (args.action === "download_update") manualDownloads++;
+        return backend.handlers["openbitfun.invoke"](data);
+      },
+    } },
+  });
+  await app.waitFor("label:account-row");
+  await app.waitUntil(() => statusReads > 0);
+  await app.press("label:account-row");
+  const checking = app.press("Check for updates");
+  await app.waitUntil(() => Boolean(finishCheck));
+  const started = app.host.send("openbitfun.event", {
+    event: "openbitfun-update-progress",
+    payload: { version: target, phase: "downloading", fraction: null },
+  });
+  await app.waitFor("id:app-update-progress");
+  finishCheck?.();
+  await Promise.all([checking, started]);
+  await app.press("label:account-row");
+  await app.waitFor("Downloading update…");
+  expect(app.shows("Check for updates")).toBe(false);
+  expect(app.shows("Download update 2.0.1")).toBe(false);
+  await app.host.send("openbitfun.event", {
+    event: "openbitfun-update-progress",
+    payload: { version: target, phase: "downloading", fraction: 0.42 },
+  });
+  await app.waitFor("42%");
+  await app.host.send("openbitfun.event", {
+    event: "openbitfun-update-progress",
+    payload: { version: target, phase: "verifying", fraction: 1 },
+  });
+  await app.waitFor("Verifying update…");
+  expect(manualDownloads).toBe(0);
+  version = target;
+  await app.host.send("openbitfun.event", {
+    event: "openbitfun-update-ready",
+    payload: { version: "2.0.9" },
+  });
+  await app.waitFor("Update 2.0.1 is ready to install");
+  await app.waitFor("id:app-update-progress", { state: "gone" });
+  await app.press("label:Update 2.0.1 is ready to install >> id:toast-dismiss");
+  await app.waitFor("label:account-update-ready");
+  await app.press("label:account-row");
+  await app.waitFor("Restart to update");
+});
+
+test("the local updater restores an in-flight download and offers retry on failure", async () => {
+  const backend = createBackend();
+  const native = nativeWindowHandlers(backend, "linux");
+  const version = "2.0.1";
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    host: { handlers: {
+      ...native.handlers,
+      "openbitfun.invoke": (data: unknown) => {
+        const args = (data ?? {}) as { action?: string; request?: { includeDownload?: boolean } };
+        if (args.action === "get_pending_update") {
+          expect(args.request?.includeDownload).toBe(true);
+          return { ok: true, value: { pending: null, download: { version, phase: "downloading", fraction: 0.25 } } };
+        }
+        return backend.handlers["openbitfun.invoke"](data);
+      },
+    } },
+  });
+  await app.waitFor("25%");
+  await app.press("label:account-row");
+  await app.waitFor("Downloading update… 25%");
+  await app.host.send("openbitfun.event", {
+    event: "openbitfun-update-failed",
+    payload: { version, error: "Connection closed" },
+  });
+  await app.waitFor("Download update 2.0.1");
+  await app.waitFor("id:app-update-progress", { state: "gone" });
+});
+
 test("global search opens an indexed settings section inside its page", async () => {
   const backend = createBackend();
   const app = await open("./App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });

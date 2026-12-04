@@ -10,11 +10,9 @@
 //! The native bundle is its own installation format: it reads the manifest's
 //! `<os>-<arch>-nsh` platform entry (for example `darwin-aarch64-nsh`), keeps
 //! its cache apart from the Tauri build's (`app-updates-nsh`), and only an
-//! archive whose bundle carries the running executable (`openbitfun-nsh`)
-//! can replace it. Release artifact (see
-//! `scripts/package-desktop-nsh-macos.mjs --updater-archive`):
-//! `OpenBitFun-nsh_<version>_<arch>.app.tar.gz` plus its minisign signature,
-//! listed as `platforms["darwin-<arch>-nsh"] = { url, signature }`.
+//! archive that carries the native runner and UI can replace it. The feed can
+//! serve a signed macOS bundle, Windows portable ZIP and Linux portable
+//! tarball under their respective native platform keys.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -31,7 +29,65 @@ use crate::api::update_api::{
 use crate::host::NativeHost;
 
 /// `package_kind` of a staged native bundle.
-const NATIVE_PACKAGE_KIND: &str = "nsh-app";
+fn package_kind() -> &'static str {
+    match std::env::consts::OS {
+        "windows" => "nsh-zip",
+        "linux" => "nsh-tar",
+        _ => "nsh-app",
+    }
+}
+
+fn local_update_supported() -> bool {
+    cfg!(any(target_os = "macos", windows, target_os = "linux"))
+}
+
+pub(crate) fn start_automatic_updates(host: &Arc<NativeHost>) {
+    if !local_update_supported() || release_pubkey().is_none() {
+        return;
+    }
+    let host = Arc::downgrade(host);
+    tokio::spawn(async move {
+        use std::time::Duration;
+        let mut delay = Duration::from_secs(20);
+        loop {
+            tokio::time::sleep(delay).await;
+            let Some(host) = host.upgrade() else { return };
+            if !host.shell().attached() {
+                delay = Duration::from_secs(60);
+                continue;
+            }
+            delay = match check_and_stage_automatic_update(&host).await {
+                Ok(true) => Duration::from_secs(6 * 60 * 60),
+                Ok(false) => Duration::from_secs(60),
+                Err(error) => {
+                    log::warn!("Automatic desktop update check failed: {error}");
+                    Duration::from_secs(30 * 60)
+                }
+            };
+        }
+    });
+}
+
+async fn check_and_stage_automatic_update(host: &NativeHost) -> Result<bool, String> {
+    let state = host.command_state::<crate::api::app_state::AppState>("automatic update")?;
+    let enabled: bool = state
+        .config_service
+        .get_config(Some("app.auto_update"))
+        .await
+        .map_err(|error| error.to_string())?;
+    if !enabled {
+        return Ok(false);
+    }
+    let release = latest_release(&http_client()?).await?;
+    let Some(release) = release.filter(|release| release.platform.is_some()) else {
+        return Ok(true);
+    };
+    let request = update_api::DownloadUpdateRequest {
+        expected_version: Some(release.version.to_string()),
+    };
+    download(host, request, Some(release)).await?;
+    Ok(true)
+}
 
 /// The release key the build was signed for. Packaging passes the public key
 /// the Tauri build injects into its updater config (`TAURI_UPDATER_PUBKEY`).
@@ -74,13 +130,14 @@ fn current_version() -> Result<semver::Version, String> {
 }
 
 fn cache_dir() -> Result<PathBuf, String> {
+    let cache_name = "app-updates-nsh";
     if crate::e2e_storage_guard_enabled() {
         return Ok(openbitfun_core::infrastructure::get_path_manager_arc()
             .user_data_dir()
-            .join("app-updates-nsh"));
+            .join(cache_name));
     }
     dirs::cache_dir()
-        .map(|dir| dir.join("com.openbitfun.desktop").join("app-updates-nsh"))
+        .map(|dir| dir.join("com.openbitfun.desktop").join(cache_name))
         .ok_or_else(|| "The cache directory of this user is unavailable".to_string())
 }
 
@@ -230,8 +287,21 @@ pub(in crate::backend_protocol) fn get_pending_update(
     host: &Arc<NativeHost>,
     args: Value,
 ) -> DispatchFuture<'_> {
-    let _ = (host, args);
+    let _ = host;
     Box::pin(async move {
+        #[derive(Default, Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct StatusRequest {
+            #[serde(default)]
+            include_download: bool,
+        }
+        let request: StatusRequest = arg_or_default(&args, "request", "get_pending_update")?;
+        if request.include_download {
+            let active = download_progress().clone();
+            if active.is_some() {
+                return Ok(json!({ "pending": null, "download": active }));
+            }
+        }
         let dir = cache_dir()?;
         let current = current_version()?;
         let pending = tokio::task::spawn_blocking(move || {
@@ -239,56 +309,190 @@ pub(in crate::backend_protocol) fn get_pending_update(
                 &dir,
                 &current,
                 &update_api::platform(),
-                NATIVE_PACKAGE_KIND,
+                package_kind(),
             )?
             .map(|record| update_api::pending_response(&dir, record))
             .transpose()
         })
         .await
         .map_err(|error| error.to_string())??;
-        serde_json::to_value(pending).map_err(|error| error.to_string())
+        if request.include_download {
+            Ok(json!({ "pending": pending, "download": null }))
+        } else {
+            serde_json::to_value(pending).map_err(|error| error.to_string())
+        }
     })
 }
 
 const MAX_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
 const PROGRESS_EMIT_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
-const UNSUPPORTED_IN_PLACE_UPDATE: &str = "Installing updates in place is available for the native desktop on macOS only; download the new version from openbitfun.com";
+const UNSUPPORTED_IN_PLACE_UPDATE: &str = "This installation does not support in-place updates; download the new version from GitHub Releases";
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DownloadProgress {
+    version: String,
+    phase: DownloadPhase,
+    downloaded: u64,
+    total: Option<u64>,
+    fraction: Option<f64>,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum DownloadPhase {
+    Downloading,
+    Verifying,
+}
+
+fn download_progress() -> std::sync::MutexGuard<'static, Option<DownloadProgress>> {
+    static PROGRESS: std::sync::Mutex<Option<DownloadProgress>> = std::sync::Mutex::new(None);
+    PROGRESS.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+struct DownloadActivity<'a> {
+    host: &'a NativeHost,
+    version: String,
+}
+
+impl DownloadActivity<'_> {
+    fn report(&self, phase: DownloadPhase, downloaded: u64, total: Option<u64>) {
+        let progress = DownloadProgress {
+            version: self.version.clone(),
+            phase,
+            downloaded,
+            total,
+            fraction: total
+                .filter(|total| *total > 0)
+                .map(|total| downloaded.min(total) as f64 / total as f64),
+        };
+        *download_progress() = Some(progress.clone());
+        let _ = self.host.emit(PROGRESS_EVENT, progress);
+    }
+}
+
+impl Drop for DownloadActivity<'_> {
+    fn drop(&mut self) {
+        *download_progress() = None;
+    }
+}
 
 async fn download(
     host: &NativeHost,
     request: update_api::DownloadUpdateRequest,
+    checked: Option<Release>,
 ) -> Result<update_api::PendingUpdateResponse, String> {
-    if cfg!(not(target_os = "macos")) {
+    let current = current_version()?;
+    if !local_update_supported() {
         return Err(UNSUPPORTED_IN_PLACE_UPDATE.to_string());
     }
     let pubkey = release_pubkey().ok_or_else(|| NO_RELEASE_KEY.to_string())?;
-    let _operation = UPDATE
-        .get_or_init(Default::default)
-        .try_lock()
-        .map_err(|_| "An update operation is already in progress".to_string())?;
+    let automatic = checked.is_some();
+    let _operation = UPDATE.get_or_init(Default::default).lock().await;
+    let dir = cache_dir()?;
+    // A second request may have waited for the first download to finish.
+    // Reuse the staged version even if the feed advances or goes offline.
+    let expected = checked
+        .as_ref()
+        .map(|release| release.version.clone())
+        .or_else(|| {
+            request
+                .expected_version
+                .as_deref()
+                .and_then(|value| semver::Version::parse(value).ok())
+        });
+    let cached = tokio::task::spawn_blocking({
+        let dir = dir.clone();
+        move || {
+            let record = update_api::read_record_for_kind(
+                &dir,
+                &current,
+                &update_api::platform(),
+                package_kind(),
+            )?;
+            if let Some(record) = &record {
+                if !automatic {
+                    update_api::verify_package_file(
+                        &dir.join(record.package_name()?),
+                        record,
+                        pubkey,
+                    )?;
+                }
+            }
+            Ok::<_, String>(record)
+        }
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+    // An automatic check preserves an unreadable record. A manual retry can
+    // replace it after verifying a fresh download.
+    let cached = if automatic {
+        cached?
+    } else {
+        cached.ok().flatten()
+    };
+    if let (Some(record), Some(expected)) = (&cached, &expected) {
+        if staged_version_satisfies(record, expected) {
+            return Ok(record.response());
+        }
+    }
+    let release = match checked {
+        Some(release) => release,
+        None => latest_release(&http_client()?)
+            .await?
+            .ok_or_else(|| "No update available".to_string())?,
+    };
+    let version = release.version.to_string();
+    request.validate_version(&version)?;
+    if let Some(record) = cached {
+        if staged_version_satisfies(&record, &release.version) {
+            return Ok(record.response());
+        }
+    }
+    let platform = release.platform.ok_or_else(|| {
+        format!("Version {version} has no package for this installation format yet")
+    })?;
+    let activity = DownloadActivity { host, version };
+    activity.report(DownloadPhase::Downloading, 0, None);
+    let result = stage_download(&activity, platform, dir, pubkey).await;
+    let version = activity.version.clone();
+    drop(activity);
+    match &result {
+        Ok(pending) => {
+            let _ = host.emit("openbitfun-update-ready", pending);
+        }
+        Err(error) => {
+            let _ = host.emit(
+                "openbitfun-update-failed",
+                json!({ "version": version, "error": error }),
+            );
+        }
+    }
+    result
+}
+
+fn staged_version_satisfies(record: &PendingUpdateRecord, expected: &semver::Version) -> bool {
+    semver::Version::parse(&record.version).is_ok_and(|pending| pending >= *expected)
+}
+
+async fn stage_download(
+    activity: &DownloadActivity<'_>,
+    platform: ManifestPlatform,
+    dir: PathBuf,
+    pubkey: &str,
+) -> Result<update_api::PendingUpdateResponse, String> {
     let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
     *CANCEL_DOWNLOAD
         .get_or_init(Default::default)
         .lock()
         .map_err(|_| "Download cancellation state is unavailable".to_string())? = Some(cancel_tx);
     let cancellation = DownloadCancellation;
-    let dir = cache_dir()?;
     let transfer_dir = dir.clone();
     let transfer = async {
         use futures::StreamExt;
         use tokio::io::AsyncWriteExt;
 
         let client = http_client()?;
-        let release = latest_release(&client)
-            .await?
-            .ok_or_else(|| "No update available".to_string())?;
-        let platform = release.platform.clone().ok_or_else(|| {
-            format!(
-                "Version {} has no package for this installation format yet",
-                release.version
-            )
-        })?;
-        request.validate_version(&release.version.to_string())?;
         let response = client
             .get(&platform.url)
             .send()
@@ -304,6 +508,7 @@ async fn download(
                 ));
             }
         }
+        activity.report(DownloadPhase::Downloading, 0, total);
         // Stream directly to a temporary file inside the update cache directory
         // so large archives never sit in RAM.
         let temp_file = tokio::task::spawn_blocking(move || {
@@ -340,10 +545,7 @@ async fn download(
                 .map_err(|error| format!("Failed to write update archive: {error}"))?;
             if last_emit.elapsed() >= PROGRESS_EMIT_INTERVAL {
                 last_emit = std::time::Instant::now();
-                let _ = host.emit(
-                    PROGRESS_EVENT,
-                    json!({ "downloaded": downloaded, "total": total }),
-                );
+                activity.report(DownloadPhase::Downloading, downloaded, total);
             }
         }
         writer
@@ -351,34 +553,33 @@ async fn download(
             .await
             .map_err(|error| format!("Failed to flush update archive: {error}"))?;
         drop(writer);
-        let _ = host.emit(
-            PROGRESS_EVENT,
-            json!({ "downloaded": downloaded, "total": total }),
-        );
+        activity.report(DownloadPhase::Verifying, downloaded, total);
         let sha256 = format!("{:x}", hasher.finalize());
-        Ok::<_, String>((release, platform, temp_file, sha256))
+        Ok::<_, String>((temp_file, sha256))
     };
-    let (release, platform, temp_file, sha256) = tokio::select! {
+    let (temp_file, sha256) = tokio::select! {
         result = transfer => result?,
         _ = cancel_rx => return Err("Update download canceled".into()),
     };
     // Finalization cannot be canceled midway through committing pending.json.
     drop(cancellation);
     let record = PendingUpdateRecord {
-        version: release.version.to_string(),
+        version: activity.version.clone(),
         platform: update_api::platform(),
         signature: platform.signature,
         sha256,
-        package_kind: Some(NATIVE_PACKAGE_KIND.to_string()),
+        package_kind: Some(package_kind().to_string()),
     };
     let pubkey = pubkey.to_string();
     tokio::task::spawn_blocking(move || {
         // Verify before anything is committed: a bad signature leaves no record.
         update_api::verify_package_file(temp_file.path(), &record, &pubkey)?;
-        let reader = std::io::BufReader::new(
-            std::fs::File::open(temp_file.path()).map_err(|error| error.to_string())?,
-        );
-        validate_native_archive_reader(reader)?;
+        #[cfg(target_os = "macos")]
+        validate_native_archive_reader(std::io::BufReader::new(
+            temp_file.reopen().map_err(|error| error.to_string())?,
+        ))?;
+        #[cfg(any(windows, target_os = "linux"))]
+        crate::update_maintenance::validate_portable_update(temp_file.path())?;
         update_api::commit_package_file(&dir, &record, temp_file)?;
         Ok::<_, String>(record.response())
     })
@@ -393,6 +594,7 @@ fn validate_native_archive(bytes: &[u8]) -> Result<(), String> {
     validate_native_archive_reader(bytes)
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn validate_native_archive_reader<R: std::io::Read>(reader: R) -> Result<(), String> {
     let runner = std::env::current_exe()
         .ok()
@@ -461,14 +663,23 @@ pub(in crate::backend_protocol) fn download_update(
     Box::pin(async move {
         let request: update_api::DownloadUpdateRequest =
             arg_or_default(&args, "request", "download_update")?;
-        let response = download(host, request).await?;
+        let response = download(host, request, None).await?;
         serde_json::to_value(response).map_err(|error| error.to_string())
     })
 }
 
 async fn install(host: &NativeHost, version: String) -> Result<(), String> {
-    if cfg!(not(target_os = "macos")) {
+    let current = current_version()?;
+    if !local_update_supported() {
         return Err(UNSUPPORTED_IN_PLACE_UPDATE.to_string());
+    }
+    let operation = if cfg!(target_os = "macos") {
+        "app.restart"
+    } else {
+        "app.quit"
+    };
+    if !host.shell().offers(operation) {
+        return Err("The attached desktop shell cannot restart for an update".into());
     }
     let pubkey = release_pubkey().ok_or_else(|| NO_RELEASE_KEY.to_string())?;
     let _operation = UPDATE
@@ -476,53 +687,50 @@ async fn install(host: &NativeHost, version: String) -> Result<(), String> {
         .try_lock()
         .map_err(|_| "An update operation is already in progress".to_string())?;
     let dir = cache_dir()?;
-    let current = current_version()?;
-    let pubkey = pubkey.to_string();
-    let package_path = tokio::task::spawn_blocking(move || {
+    #[cfg_attr(target_os = "macos", allow(unused_variables))]
+    let handoff = tokio::task::spawn_blocking(move || {
         let record = update_api::read_record_for_kind(
             &dir,
             &current,
             &update_api::platform(),
-            NATIVE_PACKAGE_KIND,
+            package_kind(),
         )?
         .ok_or_else(|| "No downloaded update is available".to_string())?;
         if record.version != version {
-            return Err(
-                "The downloaded update has changed; reopen About before installing".to_string(),
-            );
+            return Err("The downloaded update has changed; reopen About before installing".into());
         }
-        let package_path = dir.join(record.package_name()?);
-        update_api::verify_package_file(&package_path, &record, &pubkey)?;
-        Ok::<_, String>(package_path)
+        let path = dir.join(record.package_name()?);
+        update_api::verify_package_file(&path, &record, pubkey)?;
+        #[cfg(target_os = "macos")]
+        {
+            crate::update_maintenance::install_native_app_bundle_file(&path)?;
+            Ok::<(), String>(())
+        }
+        #[cfg(any(windows, target_os = "linux"))]
+        {
+            crate::update_maintenance::handoff_portable_update(
+                &path,
+                &version,
+                &dir.join(update_api::RECEIPT_NAME),
+            )
+        }
     })
     .await
     .map_err(|error| error.to_string())??;
-    // Unpack and validate once directly from the verified package file on disk.
-    install_bundle_file(package_path).await?;
-    // The shell restarts the app: the new bundle starts once this run exited.
-    log::info!("Native desktop update installed; restarting");
-    host.shell_request(
-        "app.restart",
-        Value::Null,
-        crate::host::shell::SHELL_REQUEST_TIMEOUT,
-    )
-    .await
-    .map(|_| ())
-}
-
-#[cfg(target_os = "macos")]
-async fn install_bundle_file(path: std::path::PathBuf) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || {
-        crate::update_maintenance::install_native_app_bundle_file(&path)
-    })
-    .await
-    .map_err(|error| error.to_string())?
-}
-
-#[cfg(not(target_os = "macos"))]
-async fn install_bundle_file(path: std::path::PathBuf) -> Result<(), String> {
-    let _ = path;
-    Err(UNSUPPORTED_IN_PLACE_UPDATE.to_string())
+    let result = host
+        .shell_request(
+            operation,
+            Value::Null,
+            crate::host::shell::SHELL_REQUEST_TIMEOUT,
+        )
+        .await;
+    #[cfg(any(windows, target_os = "linux"))]
+    if let Err(error) = &result {
+        if let Err(recovery) = handoff.cancel() {
+            return Err(format!("{error}; {recovery}"));
+        }
+    }
+    result.map(|_| ())
 }
 
 pub(in crate::backend_protocol) fn install_pending_update(
@@ -550,6 +758,25 @@ mod tests {
             "futureField": true,
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn portable_updates_follow_semver_across_release_types() {
+        let current = semver::Version::parse("2.0.0-rc.1").unwrap();
+        let platforms = json!({
+            "windows-x86_64-nsh": { "url": "https://example.test/update.zip", "signature": "s" },
+        });
+        let check = |version| {
+            release_from_manifest(
+                manifest(version, platforms.clone()),
+                &current,
+                "windows-x86_64-nsh",
+            )
+        };
+        assert!(check("2.0.0-rc.2").unwrap().unwrap().platform.is_some());
+        assert!(check("2.0.0").unwrap().unwrap().platform.is_some());
+        assert!(check("2.0.0-rc.1").unwrap().is_none());
+        assert!(check("1.99.0").unwrap().is_none());
     }
 
     #[test]
@@ -661,7 +888,7 @@ mod tests {
             platform: update_api::platform(),
             signature: "sig".into(),
             sha256: format!("{:x}", Sha256::digest(bytes)),
-            package_kind: Some(NATIVE_PACKAGE_KIND.into()),
+            package_kind: Some(package_kind().into()),
         };
         update_api::save_package(dir.path(), &record, bytes).unwrap();
         let current = semver::Version::parse("1.0.0").unwrap();
@@ -669,7 +896,7 @@ mod tests {
             dir.path(),
             &current,
             &update_api::platform(),
-            NATIVE_PACKAGE_KIND
+            package_kind()
         )
         .unwrap()
         .is_some());
