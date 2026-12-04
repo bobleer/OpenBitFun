@@ -43,7 +43,7 @@ use openbitfun_product_domains::fleet::{
 };
 use serde_json::{json, Value};
 
-use crate::service::config::types::{AIModelConfig, ModelCapability};
+use crate::service::config::types::{AIModelConfig, ModelCapability, ModelCategory};
 use crate::service::superagent_relay::{
     RelayChunk, RelayMessage, RelayResult, RelayTool, RelayToolCall, FLEET_MODEL_CANCEL,
     FLEET_MODEL_POLL, FLEET_MODEL_START,
@@ -100,24 +100,35 @@ pub fn catalog_of(ai: &crate::service::config::types::AIConfig) -> Vec<FleetMode
                 && model.supports_text_generation()
                 && parse_model_ref(&model.id) == FleetModelRef::Local(model.id.trim())
         })
-        .map(|(model, label)| FleetModel {
-            model_id: model.id.clone(),
-            display_name: if model.name.trim().is_empty() {
-                model.model_name.clone()
-            } else {
-                model.name.clone()
-            },
-            provider: model.provider.clone(),
-            model_name: model.model_name.clone(),
-            capabilities: model
+        .map(|(model, label)| {
+            let mut capabilities: Vec<String> = model
                 .capabilities
                 .iter()
                 .filter_map(capability_name)
-                .collect(),
-            context_window: model.context_window,
-            primary: primary.as_deref() == Some(model.id.as_str()),
-            label: label.label,
-            detail: label.detail,
+                .collect();
+            if (model.supports_image_understanding()
+                || matches!(model.category, ModelCategory::Multimodal))
+                && !capabilities.iter().any(|cap| cap == "image_understanding")
+            {
+                if let Some(vision_cap) = capability_name(&ModelCapability::ImageUnderstanding) {
+                    capabilities.push(vision_cap);
+                }
+            }
+            FleetModel {
+                model_id: model.id.clone(),
+                display_name: if model.name.trim().is_empty() {
+                    model.model_name.clone()
+                } else {
+                    model.name.clone()
+                },
+                provider: model.provider.clone(),
+                model_name: model.model_name.clone(),
+                capabilities,
+                context_window: model.context_window,
+                primary: primary.as_deref() == Some(model.id.as_str()),
+                label: label.label,
+                detail: label.detail,
+            }
         })
         .collect();
     openbitfun_product_domains::fleet::bound_catalog(&mut models);
@@ -406,7 +417,10 @@ fn provider_error(message: String, category: ErrorCategory, code: &str) -> anyho
 
 /// The relay request of one round: system messages become `system`, tool
 /// calls and results keep their ids. User messages carry their multimodal
-/// content. Tool image attachments stay on this device and are noted in text.
+/// content, and tool image attachments are emitted as a trailing user
+/// multimodal message after each contiguous tool-result batch (matching the
+/// OpenAI Chat Completions wire strategy so every `fleet_model_v1` owner
+/// relays them to OpenAI, Anthropic, and Gemini without protocol changes).
 pub fn relay_start_request(
     request_id: &str,
     model_id: &str,
@@ -416,7 +430,11 @@ pub fn relay_start_request(
 ) -> Value {
     let mut system = Vec::new();
     let mut relayed = Vec::new();
+    let mut pending_tool_images: Vec<Value> = Vec::new();
     for message in messages {
+        if message.role != "tool" && !pending_tool_images.is_empty() {
+            relayed.push(flush_tool_images_message(&mut pending_tool_images));
+        }
         let content = message.content.clone().unwrap_or_default();
         match message.role.as_str() {
             "system" => {
@@ -441,23 +459,84 @@ pub fn relay_start_request(
                 name: None,
                 is_error: None,
             }),
-            "tool" => relayed.push(RelayMessage {
-                role: "tool".to_string(),
-                content: with_image_note(content, message),
-                tool_calls: Vec::new(),
-                tool_call_id: message.tool_call_id.clone(),
-                name: message.name.clone(),
-                is_error: message.is_error,
-            }),
-            _ => relayed.push(RelayMessage {
-                role: "user".to_string(),
-                content: with_image_note(content, message),
-                tool_calls: Vec::new(),
-                tool_call_id: None,
-                name: None,
-                is_error: None,
-            }),
+            "tool" => {
+                if let Some(attachments) = message
+                    .tool_image_attachments
+                    .as_ref()
+                    .filter(|items| !items.is_empty())
+                {
+                    pending_tool_images.push(json!({
+                        "type": "text",
+                        "text": format!(
+                            "Images returned by tool {} (tool_call_id: {}):",
+                            message.name.as_deref().unwrap_or("unknown"),
+                            message.tool_call_id.as_deref().unwrap_or("unknown"),
+                        ),
+                    }));
+                    pending_tool_images.extend(attachments.iter().map(|attachment| {
+                        json!({
+                            "type": "image_url",
+                            "image_url": {
+                                "url": format!(
+                                    "data:{};base64,{}",
+                                    attachment.mime_type, attachment.data_base64
+                                ),
+                                "detail": "auto",
+                            },
+                        })
+                    }));
+                }
+                relayed.push(RelayMessage {
+                    role: "tool".to_string(),
+                    content,
+                    tool_calls: Vec::new(),
+                    tool_call_id: message.tool_call_id.clone(),
+                    name: message.name.clone(),
+                    is_error: message.is_error,
+                });
+            }
+            _ => {
+                let mut user_content = content;
+                if let Some(attachments) = message
+                    .tool_image_attachments
+                    .as_ref()
+                    .filter(|items| !items.is_empty())
+                {
+                    let mut parts = match serde_json::from_str::<Vec<Value>>(&user_content) {
+                        Ok(existing) if !existing.is_empty() => existing,
+                        _ if !user_content.trim().is_empty() => vec![json!({
+                            "type": "text",
+                            "text": user_content,
+                        })],
+                        _ => Vec::new(),
+                    };
+                    parts.extend(attachments.iter().map(|attachment| {
+                        json!({
+                            "type": "image_url",
+                            "image_url": {
+                                "url": format!(
+                                    "data:{};base64,{}",
+                                    attachment.mime_type, attachment.data_base64
+                                ),
+                                "detail": "auto",
+                            },
+                        })
+                    }));
+                    user_content = serde_json::to_string(&parts).unwrap_or(user_content);
+                }
+                relayed.push(RelayMessage {
+                    role: "user".to_string(),
+                    content: user_content,
+                    tool_calls: Vec::new(),
+                    tool_call_id: None,
+                    name: None,
+                    is_error: None,
+                });
+            }
         }
+    }
+    if !pending_tool_images.is_empty() {
+        relayed.push(flush_tool_images_message(&mut pending_tool_images));
     }
     let tools: Vec<RelayTool> = tools
         .unwrap_or_default()
@@ -481,12 +560,16 @@ pub fn relay_start_request(
     json!({ "request": start })
 }
 
-fn with_image_note(content: String, message: &Message) -> String {
-    let images = message.tool_image_attachments.as_ref().map_or(0, Vec::len);
-    if images == 0 {
-        return content;
+fn flush_tool_images_message(pending_tool_images: &mut Vec<Value>) -> RelayMessage {
+    let parts = std::mem::take(pending_tool_images);
+    RelayMessage {
+        role: "user".to_string(),
+        content: serde_json::to_string(&parts).unwrap_or_default(),
+        tool_calls: Vec::new(),
+        tool_call_id: None,
+        name: None,
+        is_error: None,
     }
-    format!("{content}\n[{images} image(s) omitted: the model runs on another device]")
 }
 
 /// One relay chunk as a stream response.
