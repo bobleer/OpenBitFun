@@ -178,3 +178,131 @@ Second paragraph for turn ${n}.`,
   expect(Math.abs(afterCollapseGroup!.y - beforeGroup!.y)).toBeLessThanOrEqual(1);
   expect(Math.abs(afterCollapseAbove!.y - beforeAbove!.y)).toBeLessThanOrEqual(1);
 });
+
+test("auto-backfill prepend keeps visible transcript rows anchored and reopening from Library preserves loaded turns", async () => {
+  const allTurns = Array.from({ length: 10 }, (_, idx) => {
+    const n = idx + 1;
+    // Size turns 9 and 10 so turn 9's opening user bubble crosses the top edge of
+    // the 900px viewport on initial tail paint (the exact geometry where mutating
+    // topGap 0 -> 16 previously bounced the transcript down 16pt then snapped back).
+    const body = Array.from(
+      { length: n >= 9 ? 10 : 4 },
+      (_, line) => `Turn ${n} paragraph ${line + 1}: steady diagnostic metrics and summary line.`,
+    ).join("\n\n");
+    return {
+      turnId: `stable-${n}`,
+      turnIndex: idx,
+      kind: "user_dialog",
+      status: "completed",
+      settled: true,
+      user: { id: `stable-u-${n}`, text: `Prompt ${n} check cluster status`, timestampMs: 1_763_100_000_000 + idx * 1000 },
+      items: [{ kind: "text", id: `stable-t-${n}`, roundIndex: 0, text: body }],
+      startTimeMs: 1_763_100_000_000 + idx * 1000,
+      assistantTimestampMs: 1_763_100_000_500 + idx * 1000,
+    };
+  });
+
+  const backend = createBackend({
+    sessions: [
+      { sessionId: "session-other", sessionName: "Initial session", lastUpdated: 1763100001000, messageCount: 2, turnCount: 1, agentType: "Standard" } as never,
+      { sessionId: "session-stable", sessionName: "Stable open", lastUpdated: 1763100000000, messageCount: 20, turnCount: allTurns.length, agentType: "Standard" } as never,
+    ],
+  });
+  const transcriptCalls: Array<Record<string, unknown>> = [];
+  const baseInvoke = backend.handlers["openbitfun.invoke"];
+  backend.handlers["openbitfun.invoke"] = (payload: unknown) => {
+    const args = (payload ?? {}) as { action?: string; request?: Record<string, unknown> };
+    if (args.action === "get_session_transcript_view" && args.request?.session_id === "session-stable") {
+      const req = args.request ?? {};
+      transcriptCalls.push({ ...req });
+      const limit = typeof req.limit === "number" && req.limit > 0 ? req.limit : allTurns.length;
+      const before = typeof req.before_turn_index === "number" ? req.before_turn_index : undefined;
+      if (before !== undefined) {
+        const eligible = allTurns.filter(t => t.turnIndex < before);
+        const start = Math.max(0, eligible.length - limit);
+        return {
+          ok: true,
+          value: {
+            sessionId: "session-stable",
+            mode: "before",
+            turns: eligible.slice(start),
+            hasEarlier: start > 0,
+          },
+          transport: "dev",
+        };
+      }
+      const cursor = typeof req.cursor === "string" ? req.cursor : undefined;
+      const latest = allTurns[allTurns.length - 1]!;
+      const latestCursor = `tv1:${latest.turnIndex}:fake:${latest.turnId}`;
+      if (cursor === latestCursor) {
+        return {
+          ok: true,
+          value: {
+            sessionId: "session-stable",
+            mode: "after",
+            keptThroughIndex: latest.turnIndex,
+            turns: [],
+            cursor: latestCursor,
+            hasEarlier: true,
+          },
+          transport: "dev",
+        };
+      }
+      const start = Math.max(0, allTurns.length - limit);
+      const slice = allTurns.slice(start);
+      return {
+        ok: true,
+        value: {
+          sessionId: "session-stable",
+          mode: "full",
+          turns: slice,
+          cursor: latestCursor,
+          hasEarlier: start > 0,
+        },
+        transport: "dev",
+      };
+    }
+    return baseInvoke(payload);
+  };
+
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "Stable open");
+  await app.waitFor("Prompt 10 check cluster status");
+  expect(transcriptCalls.length).toBe(1);
+  expect(transcriptCalls[0]).toMatchObject({ session_id: "session-stable", limit: 2 });
+
+  const beforeTurn9Prompt = app.layout("text:Prompt 9 check cluster status");
+  const beforeTurn10Prompt = app.layout("text:Prompt 10 check cluster status");
+  expect(beforeTurn10Prompt).not.toBeNull();
+
+  // Wait for auto-backfill batches to prepend turns 1..8 above turns 9..10.
+  await app.waitFor("turn-jump-6");
+  const afterFirstBackfill = app.layout("text:Prompt 10 check cluster status");
+  expect(afterFirstBackfill).not.toBeNull();
+  expect(Math.abs(afterFirstBackfill!.y - beforeTurn10Prompt!.y)).toBeLessThanOrEqual(1);
+
+  await app.waitFor("turn-jump-10");
+  const afterAllBackfill = app.layout("text:Prompt 10 check cluster status");
+  expect(afterAllBackfill).not.toBeNull();
+  expect(Math.abs(afterAllBackfill!.y - beforeTurn10Prompt!.y)).toBeLessThanOrEqual(1);
+  if (beforeTurn9Prompt) {
+    const afterTurn9Prompt = app.layout("text:Prompt 9 check cluster status");
+    expect(afterTurn9Prompt).not.toBeNull();
+    expect(Math.abs(afterTurn9Prompt!.y - beforeTurn9Prompt.y)).toBeLessThanOrEqual(1);
+  }
+
+  // Navigate to Library, then reopen the exact same session from the sidebar.
+  const callsBeforeLibrary = transcriptCalls.length;
+  await app.press("nav-library");
+  await app.waitFor("Library");
+  await openSession(app, "Stable open");
+  await app.waitFor("Prompt 10 check cluster status");
+  await app.waitUntil(() => transcriptCalls.length > callsBeforeLibrary);
+
+  // Reopening an already-loaded native session reuses its cursor instead of truncating to 2 turns.
+  const reopenCalls = transcriptCalls.slice(callsBeforeLibrary);
+  expect(reopenCalls[0]?.cursor).toBe("tv1:9:fake:stable-10");
+  expect(reopenCalls[0]?.refresh_external_history).toBeUndefined();
+  expect(reopenCalls.some(call => typeof call.before_turn_index === "number")).toBe(false);
+  expect(app.shows("turn-jump-10")).toBe(true);
+});

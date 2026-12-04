@@ -410,7 +410,19 @@ export function selectSecondarySession(
     device,
     resolvedWs ?? undefined,
   );
-  void loadSecondaryTurns(sessionId, { silent: true, refreshExternalHistory: true });
+  const sameSessionWithHistory =
+    prevKey === nextKey &&
+    Boolean(secondaryTranscriptCursor && secondaryTranscriptCursor.sessionKey === nextKey) &&
+    untracked(secondaryTurns).length > 0;
+  const needsExternalRefresh =
+    !sameSessionWithHistory ||
+    secondaryExternalHistory.history()?.kind === "source" ||
+    row?.customMetadata?.externalHistoryMode === "follow" ||
+    Boolean(fleetRow?.importedSource && secondaryExternalHistory.history()?.kind !== "branch");
+  void loadSecondaryTurns(sessionId, {
+    silent: true,
+    ...(needsExternalRefresh ? { refreshExternalHistory: true } : {}),
+  });
   void loadQuestionMailbox(sessionId, device);
 }
 
@@ -705,14 +717,17 @@ export async function loadSecondaryTurns(
   await runStep(
     async () => {
       const held = secondaryTurns();
-      const useCursor = !options?.refreshExternalHistory &&
+      const hasSameSessionCursor =
         Boolean(secondaryTranscriptCursor && secondaryTranscriptCursor.sessionKey === key) &&
         secondarySessionKey() === key &&
         held.length > 0;
+      const useCursor = !options?.refreshExternalHistory && hasSameSessionCursor;
       const cursor = useCursor ? secondaryTranscriptCursor!.cursor : undefined;
       const limit = useCursor
         ? Math.max(TAIL_REFRESH_MIN_LIMIT, INITIAL_FAST_TURN_COUNT)
-        : INITIAL_FAST_TURN_COUNT;
+        : hasSameSessionCursor
+          ? Math.min(Math.max(held.length, INITIAL_FAST_TURN_COUNT), 30)
+          : INITIAL_FAST_TURN_COUNT;
       let view: SessionTranscriptView | null = null;
       try {
         view = await invokeCommand<SessionTranscriptView>(
@@ -797,7 +812,10 @@ export async function loadSecondaryTurns(
       if (view.runningTurn?.activeTurnId) {
         notifySecondaryRunningTurn(sessionId, device, view.runningTurn);
       }
-      if (view.mode === "full" && view.hasEarlier && shouldAutoBackfillTurns(list)) {
+      if (
+        ((view.mode === "full" && view.hasEarlier) || (view.mode === "after" && secondaryTranscriptHasEarlier())) &&
+        shouldAutoBackfillTurns(list)
+      ) {
         scheduleSecondaryBackfill(sessionId, key, seq);
       }
       loaded = list;

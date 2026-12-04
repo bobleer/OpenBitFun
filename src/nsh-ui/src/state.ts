@@ -1516,9 +1516,9 @@ export function selectSession(
       attachmentNotice.set("");
       const tail = swapRecentTail(previousKey, key);
       transcriptCursor = null;
-      transcriptHasEarlier.set(false);
-      sessionTurns.set(freshlyCreated ? [] : tail);
-      turnsLoading.set(!freshlyCreated && tail.length === 0);
+      transcriptHasEarlier.set(freshlyCreated ? false : tail.hasEarlier);
+      sessionTurns.set(freshlyCreated ? [] : tail.turns);
+      turnsLoading.set(!freshlyCreated && tail.turns.length === 0);
       if (freshlyCreated) transcriptNotice.set("");
       clearPendingTurn();
       clearStreamedText();
@@ -1542,7 +1542,19 @@ export function selectSession(
   );
   const accountId = controllerAccount()?.accountId;
   if (accountId && device && resolvedWs) rememberSessionHint(accountId, { deviceId: device, workspaceId: resolvedWs, sessionId });
-  void loadTurns(sessionId, { silent: true, refreshExternalHistory: true });
+  const sameSessionWithHistory =
+    previousKey === key &&
+    Boolean(transcriptCursor && transcriptCursor.sessionKey === key) &&
+    untracked(sessionTurns).length > 0;
+  const needsExternalRefresh =
+    !sameSessionWithHistory ||
+    primaryExternalHistory.history()?.kind === "source" ||
+    row?.customMetadata?.externalHistoryMode === "follow" ||
+    Boolean(fleetRow?.importedSource && primaryExternalHistory.history()?.kind !== "branch");
+  void loadTurns(sessionId, {
+    silent: true,
+    ...(needsExternalRefresh ? { refreshExternalHistory: true } : {}),
+  });
   // A question asked before this surface looked at the session has no event left
   // to replay, so the host's mailbox is read on every open (deferred during initial
   // boot so it never contends with the active session's first transcript fetch).
@@ -1558,19 +1570,23 @@ export function selectSession(
  */
 const RECENT_TAIL_SESSIONS = 4;
 const RECENT_TAIL_MAX_ITEMS = 160;
-const recentTails = new Map<string, TranscriptTurnView[]>();
+const recentTails = new Map<string, { turns: TranscriptTurnView[]; hasEarlier: boolean }>();
 
 function stashRecentTail(
   leaving: string | null,
   turns: ReadonlyArray<TranscriptTurnView>,
   cursor: { sessionKey: string; cursor: string } | null,
   loading: boolean,
+  leavingHasEarlier: boolean,
 ): void {
   if (!leaving || cursor?.sessionKey !== leaving || loading) return;
   const tail = turns.slice(-INITIAL_FAST_TURN_COUNT);
   recentTails.delete(leaving);
   if (tail.length > 0 && countTranscriptItems(tail) <= RECENT_TAIL_MAX_ITEMS) {
-    recentTails.set(leaving, tail);
+    recentTails.set(leaving, {
+      turns: tail,
+      hasEarlier: leavingHasEarlier || turns.length > tail.length,
+    });
     if (recentTails.size > RECENT_TAIL_SESSIONS) {
       recentTails.delete(recentTails.keys().next().value!);
     }
@@ -1582,9 +1598,15 @@ function stashRecentTail(
  * so going back to a session does not pass through an empty view. It is a first
  * paint, not a truth: the read that follows is the full one and replaces it.
  */
-function swapRecentTail(leaving: string | null, entering: string): TranscriptTurnView[] {
-  stashRecentTail(leaving, untracked(sessionTurns), transcriptCursor, untracked(turnsLoading));
-  return recentTails.get(entering) ?? [];
+function swapRecentTail(leaving: string | null, entering: string): { turns: TranscriptTurnView[]; hasEarlier: boolean } {
+  stashRecentTail(
+    leaving,
+    untracked(sessionTurns),
+    transcriptCursor,
+    untracked(turnsLoading),
+    untracked(transcriptHasEarlier),
+  );
+  return recentTails.get(entering) ?? { turns: [], hasEarlier: false };
 }
 
 /**
@@ -1639,7 +1661,13 @@ export function replacePrimaryPaneFromTransfer(
   );
 
   if (options?.stashLeavingPrimaryTail && prevKey) {
-    stashRecentTail(prevKey, previousPrimary.turns, previousPrimary.cursor, previousPrimary.turnsLoading);
+    stashRecentTail(
+      prevKey,
+      previousPrimary.turns,
+      previousPrimary.cursor,
+      previousPrimary.turnsLoading,
+      previousPrimary.hasEarlier,
+    );
   }
 
   cancelPendingTranscriptBackfill();
@@ -1967,14 +1995,17 @@ export async function loadTurns(
   await runStep(
     async () => {
       const held = sessionTurns();
-      const useCursor = !options?.refreshExternalHistory &&
+      const hasSameSessionCursor =
         Boolean(transcriptCursor && transcriptCursor.sessionKey === key) &&
         activeSessionKey() === key &&
         held.length > 0;
+      const useCursor = !options?.refreshExternalHistory && hasSameSessionCursor;
       const cursor = useCursor ? transcriptCursor!.cursor : undefined;
       const limit = useCursor
         ? Math.max(TAIL_REFRESH_MIN_LIMIT, INITIAL_FAST_TURN_COUNT)
-        : INITIAL_FAST_TURN_COUNT;
+        : hasSameSessionCursor
+          ? Math.min(Math.max(held.length, INITIAL_FAST_TURN_COUNT), 30)
+          : INITIAL_FAST_TURN_COUNT;
       let view: SessionTranscriptView | null = null;
       const matchedPrefetch = cursor ? null : matchingTranscript(deviceIdOfKey(key) ?? "", workspaceId, sessionId);
       prefetchedTranscript = null;
@@ -2042,7 +2073,10 @@ export async function loadTurns(
         );
       });
       if (view.runningTurn?.activeTurnId) notifyRunningTurn(sessionId, view.runningTurn);
-      if (view.mode === "full" && view.hasEarlier && shouldAutoBackfillTurns(list)) {
+      if (
+        ((view.mode === "full" && view.hasEarlier) || (view.mode === "after" && transcriptHasEarlier())) &&
+        shouldAutoBackfillTurns(list)
+      ) {
         scheduleTranscriptBackfill(sessionId, key, seq);
       }
       loaded = list;
