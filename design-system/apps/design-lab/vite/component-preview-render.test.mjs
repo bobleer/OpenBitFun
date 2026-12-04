@@ -10,7 +10,6 @@ import { componentRegistry } from "@openbitfun/ui/registry";
 let server;
 let render;
 let presentation;
-let renderPage;
 let renderDirectory;
 
 before(async () => {
@@ -29,14 +28,6 @@ before(async () => {
   const { messages } = await server.ssrLoadModule("/src/i18n/messages.ts");
   const { translateFromCatalog } = await server.ssrLoadModule("/src/i18n/core.mjs");
   presentation = await server.ssrLoadModule("/src/preview/componentPresentation.ts");
-  const { ColorsPage } = await server.ssrLoadModule("/src/pages/ColorsPage.tsx");
-  const { PatternsPage } = await server.ssrLoadModule("/src/pages/PatternsPage.tsx");
-  renderPage = (name, locale) => renderToStaticMarkup(createElement(I18nContext.Provider, {
-    value: { locale, setLocale() {}, t: (key, params) => translateFromCatalog(messages, locale, key, params) },
-  }, createElement(name === "colors" ? ColorsPage : PatternsPage, {
-    colorScheme: "light", contrast: "standard", density: "compact", mode: "light",
-    tokenOverrides: {}, onModeChange() {}, onDensityChange() {},
-  })));
   // The directory is the rail's tree now, so it is rendered the way the rail renders it.
   renderDirectory = (selected) => renderToStaticMarkup(createElement(I18nContext.Provider, {
     value: { locale: "zh-CN", setLocale() {}, t: (key, params) => translateFromCatalog(messages, "zh-CN", key, params) },
@@ -64,24 +55,6 @@ before(async () => {
 
 after(async () => { await server?.close(); });
 
-test("color and pattern directories expose one labelled panel while retaining other examples", () => {
-  for (const locale of ["en-US", "zh-CN", "zh-TW"]) {
-    for (const [page, prefix, selected, count] of [
-      ["colors", "colors", "semantic", 4],
-      ["patterns", "pattern", "settings", 7],
-    ]) {
-      const html = renderPage(page, locale);
-      const panels = [...html.matchAll(new RegExp(`<section[^>]+id="${prefix}-([a-z]+)"[^>]*role="tabpanel"[^>]*>`, "g"))];
-      assert.equal(panels.length, count, `${page} must retain its complete directory`);
-      assert.deepEqual(panels.filter(([tag]) => !/\shidden(?:=|\s|>)/.test(tag)).map(([, id]) => id), [selected]);
-      for (const [tag, id] of panels) {
-        assert.ok(tag.includes(`aria-labelledby="${prefix}-tab-${id}"`));
-        assert.ok(html.includes(`id="${prefix}-tab-${id}"`));
-      }
-      assert.doesNotMatch(html, />patterns\.[^<]+<|>colors\.[^<]+</);
-    }
-  }
-});
 
 test("Capsule previews publish the glass action composition in every supported state", () => {
   const { html, preview } = render("Capsule");

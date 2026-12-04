@@ -66,11 +66,12 @@ test("every Lab stylesheet consumes published tokens and has no empty selectors"
 
 test("site controls use public components without a second native-control skin", async () => {
   const root = new URL("../src/", import.meta.url);
-  const app = await readFile(new URL("App.tsx", root), "utf8");
-  for (const component of ["Dialog", "Sheet", "Select", "SearchField", "Listbox", "IconButton"]) {
-    assert.ok(app.includes(`<${component}`), `Site shell must consume ${component}`);
+  const app = await readFile(new URL("../native/App.tsx", root), "utf8");
+  const dialogs = await readFile(new URL("../native/Dialogs.tsx", root), "utf8");
+  for (const [source, names] of [[app, ["IconButton", "SearchDialog", "SettingsDialog", "NavigationSheet"]], [dialogs, ["Modal", "Field", "Select", "Button"]]]) {
+    for (const name of names) assert.ok(source.includes(`<${name}`), `Site shell must consume ${name}`);
   }
-  for (const file of ["App.tsx", "pages/ColorsPage.tsx", "pages/FoundationsPage.tsx", "pages/GettingStartedPage.tsx"]) {
+  for (const file of ["../native/Foundations.tsx", "../native/Colors.tsx", "../native/App.tsx", "../native/Documentation.tsx", "../native/Dialogs.tsx"]) {
     const source = await readFile(new URL(file, root), "utf8");
     assert.doesNotMatch(source, /<(?:button|input|select)\b/, `${file} reimplements a public control`);
   }

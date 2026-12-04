@@ -7,17 +7,16 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 4178 --strictPort",
     "build": "tsc -p tsconfig.json --noEmit && vite build",
-    "test": "node --test vite/*.test.mjs && pnpm run type-check",
+    "test": "node --test vite/*.test.mjs && pnpm run type-check && pnpm run test:nsh",
+    "test:nsh": "node vite/test-native.mjs",
     "type-check": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
     "@openbitfun/flow-chat-presentation": "workspace:*",
     "@openbitfun/design-tokens": "workspace:^",
+    "@openbitfun/nsh-ui": "workspace:*",
     "@openbitfun/theme-openbitfun": "workspace:^",
-    "@openbitfun/ui": "workspace:^",
-    "lucide-react": "^0.560.0",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "@openbitfun/ui": "workspace:^"
   },
   "devDependencies": {
     "@openbitfun/token-engine": "workspace:*",
@@ -25,6 +24,9 @@
     "@types/react": "^18.3.0",
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.6.0",
+    "lucide-react": "^0.560.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
     "typescript": "~5.8.3",
     "vite": "^7.0.4"
   },
