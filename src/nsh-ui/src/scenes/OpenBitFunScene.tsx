@@ -64,7 +64,7 @@ import {
   type ComposerBlocked,
 } from "../ui/jobs";
 import { createMarkdownCodeActions, createMarkdownStyles, STATIC_MARKDOWN_OPTIONS, STREAMING_MARKDOWN_OPTIONS } from "../ui/markdown";
-import { BrandSpinner, MOTION_DURATION, paintTransition, pressTransition, tactileActiveStyle } from "../ui/motion";
+import { BrandSpinner, MOTION_DURATION, motionReduced, paintTransition, pressTransition, tactileActiveStyle } from "../ui/motion";
 import { FloatingNotice, DropdownMenu, type DropdownMenuItem } from "../ui/overlays";
 import { resolveTooltip, Button, EmptyStateCard, IconButton, focusRingStyle } from "../ui/primitives";
 import { CardsStrip } from "../ui/cardView"; // wave22-p3
@@ -628,7 +628,7 @@ function Thread(props: { height: number }) {
     const y = offsets.get(jobId);
     if (typeof y === "number") {
       threadScroll.detachForNavigation(500);
-      scrollRef?.scrollTo({ y: Math.max(0, y - space.xxl), animated: true });
+      scrollRef?.scrollTo({ y: Math.max(0, y - space.xxl), animated: !motionReduced() });
     }
     citedJobId.set(jobId);
     if (citeTimer) clearTimeout(citeTimer);
@@ -745,7 +745,7 @@ function Thread(props: { height: number }) {
               role="button"
               accessibilityLabel={tr("session.jumpLatest")}
               tooltip={resolveTooltip(tr("session.jumpLatest"))}
-              onPress={() => threadScroll.jumpToEnd({ animated: true })}
+              onPress={() => threadScroll.jumpToEnd({ animated: !motionReduced() })}
               style={{
                 width: compactLayout() ? layout.touchTarget : controlHeight.md,
                 height: compactLayout() ? layout.touchTarget : controlHeight.md,
