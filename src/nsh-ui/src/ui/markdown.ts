@@ -812,6 +812,81 @@ export type ResolvedMarkdownLink =
 const COMPUTER_LINK_PREFIX = "computer://";
 const FILE_LINK_PREFIX = "file://";
 const WORKSPACE_FOLDER_PLACEHOLDER = "{{workspaceFolder}}";
+const OPENBITFUN_SCHEME_PREFIX = "openbitfun://";
+const OPENBITFUN_CURRENT_SESSION_PREFIX = "openbitfun://current-session/";
+const OPENBITFUN_RUNTIME_PREFIX = "openbitfun://runtime/";
+
+export interface SessionArtifactContext {
+  workspaceId?: string | null;
+  sessionId?: string | null;
+}
+
+function normalizeOpenBitFunRelativePath(rawRelative: string): string | null {
+  const parts = rawRelative.replace(/\\/g, "/").split("/");
+  const clean: string[] = [];
+  for (const part of parts) {
+    if (!part || part === ".") continue;
+    if (part === "..") return null;
+    clean.push(part);
+  }
+  return clean.length > 0 ? clean.join("/") : null;
+}
+
+/**
+ * Rewrites `openbitfun://current-session/<rel>` into a concrete workspace-scoped
+ * runtime URI (`openbitfun://runtime/<workspaceId>/sessions/<sessionId>/<rel>`)
+ * when the owning session context is known, and validates `openbitfun://runtime/...`.
+ * Returns `null` when an `openbitfun://` URI cannot be resolved to a runtime file.
+ */
+export function resolveOpenBitFunFileUri(
+  rawUri: string,
+  context?: SessionArtifactContext,
+): { path: string; line?: number; endLine?: number } | null {
+  const trimmed = rawUri.trim();
+  if (!/^openbitfun:\/\//i.test(trimmed)) return null;
+
+  const hashIndex = trimmed.indexOf("#");
+  const hash = hashIndex >= 0 ? trimmed.slice(hashIndex) : "";
+  const withoutHash = hashIndex >= 0 ? trimmed.slice(0, hashIndex) : trimmed;
+  const queryIndex = withoutHash.indexOf("?");
+  const withoutQuery = queryIndex >= 0 ? withoutHash.slice(0, queryIndex) : withoutHash;
+
+  const body = withoutQuery.slice(OPENBITFUN_SCHEME_PREFIX.length);
+  const { path: bodyPath, line, endLine } = parseLineSuffix(body, hash);
+  const normalizedUri = `${OPENBITFUN_SCHEME_PREFIX}${bodyPath}`;
+  const lower = normalizedUri.toLowerCase();
+
+  if (lower.startsWith(OPENBITFUN_RUNTIME_PREFIX)) {
+    const rest = normalizedUri.slice(OPENBITFUN_RUNTIME_PREFIX.length);
+    const slash = rest.indexOf("/");
+    if (slash <= 0) return null;
+    const scope = rest.slice(0, slash).trim();
+    const rel = normalizeOpenBitFunRelativePath(rest.slice(slash + 1));
+    if (!scope || scope === "." || scope === ".." || !rel) return null;
+    return {
+      path: `${OPENBITFUN_RUNTIME_PREFIX}${scope}/${rel}`,
+      ...(line !== undefined ? { line } : {}),
+      ...(endLine !== undefined ? { endLine } : {}),
+    };
+  }
+
+  if (lower.startsWith(OPENBITFUN_CURRENT_SESSION_PREFIX)) {
+    const sessionId = context?.sessionId?.trim();
+    if (!sessionId || sessionId.includes("/") || sessionId.includes("\\") || sessionId === "." || sessionId === "..") {
+      return null;
+    }
+    const rel = normalizeOpenBitFunRelativePath(normalizedUri.slice(OPENBITFUN_CURRENT_SESSION_PREFIX.length));
+    if (!rel) return null;
+    const workspaceScope = context?.workspaceId?.trim() || "current";
+    return {
+      path: `${OPENBITFUN_RUNTIME_PREFIX}${workspaceScope}/sessions/${sessionId}/${rel}`,
+      ...(line !== undefined ? { line } : {}),
+      ...(endLine !== undefined ? { endLine } : {}),
+    };
+  }
+
+  return null;
+}
 
 function normalizePosixSegments(input: string): string {
   const isAbs = input.startsWith("/");
@@ -885,6 +960,7 @@ export function resolveWorkspaceMarkdownLink(
   rawUrl: string,
   baseDirOrRoot = "",
   isRemoteWorkspace = false,
+  sessionContext?: SessionArtifactContext,
 ): ResolvedMarkdownLink {
   const trimmed = rawUrl.trim();
   if (!trimmed || /^[?#]/.test(trimmed) || /[\u0000-\u001f\u007f]/.test(trimmed)) {
@@ -894,7 +970,14 @@ export function resolveWorkspaceMarkdownLink(
     return { kind: "external", url: trimmed };
   }
   if (/^openbitfun:\/\//i.test(trimmed)) {
-    return { kind: "workspace", path: trimmed };
+    const resolvedUri = resolveOpenBitFunFileUri(trimmed, sessionContext);
+    if (!resolvedUri) return { kind: "ignore" };
+    return {
+      kind: "workspace",
+      path: resolvedUri.path,
+      ...(resolvedUri.line !== undefined ? { line: resolvedUri.line } : {}),
+      ...(resolvedUri.endLine !== undefined ? { endLine: resolvedUri.endLine } : {}),
+    };
   }
   // Reject unknown URI schemes (e.g. `javascript:`, `data:`) while allowing
   // Windows drive paths (`C:\...`), `file:`, and `computer://`.

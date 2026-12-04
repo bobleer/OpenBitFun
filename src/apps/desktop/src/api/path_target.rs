@@ -3,7 +3,7 @@
 use crate::api::app_state::AppState;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use openbitfun_core::agentic::tools::workspace_paths::{
-    is_openbitfun_runtime_uri, parse_openbitfun_runtime_uri,
+    is_openbitfun_current_session_uri, is_openbitfun_runtime_uri, parse_openbitfun_runtime_uri,
 };
 use openbitfun_core::infrastructure::get_path_manager_arc;
 use openbitfun_core::infrastructure::FileOperationOptions;
@@ -130,6 +130,17 @@ async fn resolve_runtime_artifact_path(
     Ok(Some(resolved))
 }
 
+fn unresolved_openbitfun_uri_error(raw_path: &str) -> String {
+    if is_openbitfun_current_session_uri(raw_path) {
+        format!(
+            "Session-scoped URI '{}' requires a session context (use openbitfun://runtime/<workspaceId>/sessions/<sessionId>/...)",
+            raw_path
+        )
+    } else {
+        format!("Unsupported OpenBitFun URI '{}'", raw_path)
+    }
+}
+
 pub async fn resolve_desktop_path_target(
     app_state: &AppState,
     raw_path: &str,
@@ -144,6 +155,9 @@ pub async fn resolve_desktop_path_target(
             resolved_path,
             is_runtime_artifact: true,
         });
+    }
+    if raw_path.starts_with("openbitfun://") {
+        return Err(unresolved_openbitfun_uri_error(raw_path));
     }
 
     let connection = match workspace_id {
@@ -819,5 +833,17 @@ mod tests {
             super::workspace_path_target(&record).unwrap(),
             super::DesktopPathTarget::Remote { .. }
         ));
+    }
+
+    #[test]
+    fn unresolved_openbitfun_uris_fail_loudly_instead_of_falling_back_to_local_paths() {
+        let session_uri = "openbitfun://current-session/artifacts/visualizations/v2/demo.html";
+        let err = super::unresolved_openbitfun_uri_error(session_uri);
+        assert!(err.contains("requires a session context"));
+        assert!(err.contains(session_uri));
+
+        let other_uri = "openbitfun://unknown-scope/foo.txt";
+        let err = super::unresolved_openbitfun_uri_error(other_uri);
+        assert!(err.contains("Unsupported OpenBitFun URI"));
     }
 }

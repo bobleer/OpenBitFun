@@ -1,17 +1,20 @@
 import { Buffer } from "buffer";
 import { createWorkspaceDirectory, type WorkspaceRecord } from "./api";
 import type { BackendConnection } from "./backendConnection";
+import { BoundedLruCache } from "./boundedCache";
 import { backendConnection, entryDeviceId, fleetActive, invokeCommand } from "./bridge";
 import { primaryComposerDraft, type ComposerDraftTarget } from "./composerDraftStore";
 import { controllerPort } from "./controller/controllerPort";
 import { fleetDeviceById } from "./fleetStore";
 import { basename } from "./format";
 import { tr } from "./i18n";
+import { MEDIA_PREVIEW_LIMIT_BYTES, mediaMimeOf } from "./mediaFormats";
 import { promptReferenceParts } from "./promptReferences";
-import { activeSessionDevice, activeWorkspace, activeWorkspaceId, activeWorkspaceRoot, deviceContext } from "./state";
+import { activeSessionDevice, activeSessionId, activeWorkspace, activeWorkspaceId, activeWorkspaceRoot, deviceContext } from "./state";
 import { mergeSessionReferences, messageWithSessionReferences, sessionReferenceKey, type SessionReferenceCandidate } from "./sessionReferences";
 import { isRemoteWorkspace } from "./shared/workspaceUtils";
-import { Clipboard, Picker, signal } from "nsh";
+import { resolveOpenBitFunFileUri } from "./ui/markdown";
+import { Clipboard, Picker, signal, untracked } from "nsh";
 
 /**
  * Whether the active session runs on this machine with a local workspace, so
@@ -457,15 +460,169 @@ export function attachmentContexts() {
   return buildAttachmentContexts(imageAttachments());
 }
 
+export interface AttachmentPreviewOwner {
+  workspaceId?: string | null;
+  deviceId?: string | null;
+  sessionId?: string | null;
+  workspace?: WorkspaceRecord | null;
+}
+
+type AttachmentPreviewCacheEntry =
+  | { status: "ready"; dataUrl: string }
+  | { status: "error" };
+
+const ATTACHMENT_PREVIEW_CACHE_MAX_ENTRIES = 64;
+const ATTACHMENT_PREVIEW_CACHE_MAX_BYTES = 48 * 1024 * 1024;
+const attachmentPreviewCache = signal<Record<string, AttachmentPreviewCacheEntry>>({});
+const attachmentPreviewLru = new BoundedLruCache<string, AttachmentPreviewCacheEntry>({
+  maxEntries: ATTACHMENT_PREVIEW_CACHE_MAX_ENTRIES,
+  maxBytes: ATTACHMENT_PREVIEW_CACHE_MAX_BYTES,
+  sizeOf: entry => (entry.status === "ready" ? entry.dataUrl.length : 64),
+});
+const attachmentPreviewPending = new Set<string>();
+const attachmentPreviewConnectionIds = new WeakMap<BackendConnection, number>();
+let nextAttachmentPreviewConnectionId = 1;
+
+function attachmentPreviewConnectionTag(): number {
+  const conn = backendConnection();
+  if (!conn) return 0;
+  let id = attachmentPreviewConnectionIds.get(conn);
+  if (!id) {
+    id = nextAttachmentPreviewConnectionId++;
+    attachmentPreviewConnectionIds.set(conn, id);
+  }
+  return id;
+}
+
+function setAttachmentPreviewCacheEntry(key: string, entry: AttachmentPreviewCacheEntry): void {
+  const evicted = attachmentPreviewLru.set(key, entry);
+  attachmentPreviewCache.update(current => {
+    const next: Record<string, AttachmentPreviewCacheEntry> = { ...current, [key]: entry };
+    for (const stale of evicted) delete next[stale];
+    return next;
+  });
+}
+
+function sniffBase64ImageMime(encoded: string, fallbackPath?: string, fallbackMime?: string): string {
+  const head = encoded.trimStart().slice(0, 16);
+  if (head.startsWith("iVBORw0KGgo")) return "image/png";
+  if (head.startsWith("/9j/")) return "image/jpeg";
+  if (head.startsWith("R0lGOD")) return "image/gif";
+  if (head.startsWith("UklGR")) return "image/webp";
+  if (head.startsWith("Qk")) return "image/bmp";
+  if (head.startsWith("PHN2Zy") || head.startsWith("PD94bW")) return "image/svg+xml";
+  if (fallbackMime && fallbackMime.toLowerCase().startsWith("image/")) return fallbackMime;
+  if (fallbackPath) {
+    const byExt = mediaMimeOf(fallbackPath, "");
+    if (byExt.startsWith("image/")) return byExt;
+  }
+  return "image/png";
+}
+
+function resolveAttachmentImageReadPath(
+  rawPath: string,
+  workspaceId: string,
+  sessionId: string,
+): string {
+  const trimmed = rawPath.trim();
+  if (!trimmed) return "";
+  if (/^openbitfun:\/\//i.test(trimmed)) {
+    return resolveOpenBitFunFileUri(trimmed, { workspaceId, sessionId })?.path ?? "";
+  }
+  if (/^file:\/\//i.test(trimmed)) {
+    return pathOfFileUrl(trimmed);
+  }
+  return trimmed;
+}
+
+function ensureAttachmentImageLoaded(
+  key: string,
+  filePath: string,
+  workspaceId: string,
+  deviceId: string,
+  mimeHint?: string,
+): void {
+  if (!filePath || attachmentPreviewPending.has(key) || key in untracked(() => attachmentPreviewCache())) {
+    return;
+  }
+  const route = fleetActive() && deviceId ? { target: deviceId } : undefined;
+  attachmentPreviewPending.add(key);
+  void (async () => {
+    try {
+      try {
+        const meta = await invokeCommand<{ size?: number } | null>("get_file_metadata", {
+          ...(workspaceId ? { workspaceId } : {}),
+          path: filePath,
+        }, route);
+        const size = Number(meta?.size ?? Number.NaN);
+        if (Number.isFinite(size) && size > MEDIA_PREVIEW_LIMIT_BYTES) {
+          setAttachmentPreviewCacheEntry(key, { status: "error" });
+          return;
+        }
+      } catch {
+        // Metadata check is best-effort; proceed to read_file_content.
+      }
+      const encoded = await invokeCommand<string>("read_file_content", {
+        ...(workspaceId ? { workspaceId } : {}),
+        filePath,
+        encoding: "base64",
+      }, route);
+      if (!encoded) {
+        setAttachmentPreviewCacheEntry(key, { status: "error" });
+        return;
+      }
+      const mime = sniffBase64ImageMime(encoded, filePath, mimeHint);
+      setAttachmentPreviewCacheEntry(key, {
+        status: "ready",
+        dataUrl: `data:${mime};base64,${encoded}`,
+      });
+    } catch {
+      setAttachmentPreviewCacheEntry(key, { status: "error" });
+    } finally {
+      attachmentPreviewPending.delete(key);
+    }
+  })();
+}
+
 /**
  * Resolves a displayable preview `src` for an image attachment or persisted
  * `UserImage` across composer chips, rerun chips, and transcript bubbles.
- * Never returns a local `file://` URI for remote peers or remote workspaces.
+ *
+ * NSH's `<Image>` refuses `file://` URLs (`access.allows_media`), so path-only
+ * attachments (pasted local files, persisted runtime snapshots, and
+ * `openbitfun://runtime/...` URIs across local, remote, and peer hosts) are
+ * hydrated into `data:` URLs via `read_file_content(..., "base64")`.
  */
-export function attachmentPreviewSrc(entry: { dataUrl?: string; imagePath?: string }): string {
+export function attachmentPreviewSrc(
+  entry: { dataUrl?: string; imagePath?: string; mimeType?: string },
+  owner?: AttachmentPreviewOwner,
+): string {
   if (entry.dataUrl) return entry.dataUrl;
-  if (entry.imagePath && isLocalAttachmentPathAllowed()) {
-    return fileUrlOfPath(entry.imagePath);
+  const rawPath = entry.imagePath?.trim();
+  if (!rawPath) return "";
+
+  const workspaceId = (owner?.workspaceId ?? activeWorkspaceId() ?? "").trim();
+  const deviceId = (owner?.deviceId ?? (activeSessionDevice() || deviceContext()) ?? "").trim();
+  const sessionId = (owner?.sessionId ?? activeSessionId() ?? "").trim();
+  const resolvedPath = resolveAttachmentImageReadPath(rawPath, workspaceId, sessionId);
+  if (!resolvedPath) return "";
+
+  const key = `${attachmentPreviewConnectionTag()}|${deviceId}|${workspaceId}|${resolvedPath}`;
+  const cached = attachmentPreviewCache()[key];
+  if (cached?.status === "ready") {
+    return cached.dataUrl;
+  }
+  if (!cached) {
+    ensureAttachmentImageLoaded(key, resolvedPath, workspaceId, deviceId, entry.mimeType);
+    // Wait for base64 hydration instead of flashing a blocked `file://` URL into NSH `<Image>`.
+    return "";
+  }
+
+  const allowOwner: AttachmentOwner | undefined = owner
+    ? { deviceId, workspace: owner.workspace ?? activeWorkspace() }
+    : undefined;
+  if (!/^openbitfun:\/\//i.test(resolvedPath) && isLocalAttachmentPathAllowed(allowOwner)) {
+    return fileUrlOfPath(resolvedPath);
   }
   return "";
 }

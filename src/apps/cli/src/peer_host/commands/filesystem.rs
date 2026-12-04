@@ -1,10 +1,19 @@
 //! Filesystem HostInvoke handlers.
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use openbitfun_core::agentic::tools::workspace_paths::{
+    is_openbitfun_current_session_uri, is_openbitfun_runtime_uri, parse_openbitfun_runtime_uri,
+};
+use openbitfun_core::infrastructure::get_path_manager_arc;
 use openbitfun_core::service::filesystem::path_operations;
-use openbitfun_core::service::workspace::WorkspaceKind;
+use openbitfun_core::service::remote_ssh::normalize_remote_workspace_path;
+use openbitfun_core::service::remote_ssh::workspace_state::{
+    remote_workspace_runtime_root, ssh_workspace_identity_host,
+};
+use openbitfun_core::service::workspace::{WorkspaceInfo, WorkspaceKind};
 use openbitfun_core::service::{filesystem::FileSystemService, workspace::WorkspaceService};
 use serde_json::{json, Value};
+use std::path::PathBuf;
 
 use crate::peer_host::args::{get_string, optional_bool, optional_string, request_value};
 use crate::peer_host::state::PeerHostState;
@@ -16,6 +25,97 @@ pub(crate) async fn html_preview_read_resource(args: &Value) -> Result<Value, St
         openbitfun_core::service::filesystem::html_preview::html_preview_read_resource(request)
             .await;
     serde_json::to_value(reply).map_err(|error| error.to_string())
+}
+
+fn runtime_root_for_workspace_info(workspace: &WorkspaceInfo) -> Result<PathBuf, String> {
+    if workspace.workspace_kind == WorkspaceKind::Remote {
+        let ssh_host = workspace
+            .metadata
+            .get("sshHost")
+            .and_then(|value| value.as_str())
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| {
+                format!(
+                    "Remote workspace '{}' is missing sshHost metadata",
+                    workspace.id
+                )
+            })?;
+        let remote_root = normalize_remote_workspace_path(&workspace.root_path.to_string_lossy());
+        let identity_host = ssh_workspace_identity_host(
+            ssh_host,
+            workspace.remote_ssh_connection_id(),
+            &remote_root,
+        );
+        return Ok(remote_workspace_runtime_root(&identity_host, &remote_root));
+    }
+
+    Ok(get_path_manager_arc().project_runtime_root(&workspace.root_path))
+}
+
+async fn resolve_peer_runtime_uri(
+    workspaces: &WorkspaceService,
+    request: &Value,
+    raw_path: &str,
+) -> Result<Option<String>, String> {
+    if !is_openbitfun_runtime_uri(raw_path) {
+        if raw_path.starts_with("openbitfun://") {
+            return Err(if is_openbitfun_current_session_uri(raw_path) {
+                format!(
+                    "Session-scoped URI '{}' requires a session context (use openbitfun://runtime/<workspaceId>/sessions/<sessionId>/...)",
+                    raw_path
+                )
+            } else {
+                format!("Unsupported OpenBitFun URI '{}'", raw_path)
+            });
+        }
+        return Ok(None);
+    }
+
+    let parsed = parse_openbitfun_runtime_uri(raw_path).map_err(|error| error.to_string())?;
+    let requested_workspace_id = optional_string(request, "workspaceId")
+        .or_else(|| optional_string(request, "workspace_id"));
+    let workspace_id = if parsed.workspace_scope == "current" {
+        match requested_workspace_id {
+            Some(id) => id,
+            None => {
+                workspaces
+                    .get_current_workspace()
+                    .await
+                    .ok_or("Runtime URI has no selected workspace")?
+                    .id
+            }
+        }
+    } else {
+        if requested_workspace_id
+            .as_deref()
+            .is_some_and(|id| id != parsed.workspace_scope)
+        {
+            return Err("Runtime URI belongs to a different workspace ID".into());
+        }
+        parsed.workspace_scope.to_owned()
+    };
+    let workspace = workspaces
+        .require_workspace(&workspace_id)
+        .await
+        .map_err(|error| error.to_string())?;
+    let mut resolved = runtime_root_for_workspace_info(&workspace)?;
+    for segment in parsed.relative_path.split('/') {
+        resolved.push(segment);
+    }
+    Ok(Some(resolved.to_string_lossy().into_owned()))
+}
+
+async fn resolve_peer_file_target(
+    workspaces: &WorkspaceService,
+    request: &Value,
+    raw_path: &str,
+) -> Result<(String, Option<String>), String> {
+    if let Some(resolved) = resolve_peer_runtime_uri(workspaces, request, raw_path).await? {
+        return Ok((resolved, None));
+    }
+    let hint = directory_connection(workspaces, request, raw_path).await?;
+    Ok((raw_path.to_owned(), hint))
 }
 
 async fn file_connection(
@@ -163,9 +263,10 @@ pub(crate) async fn get_file_metadata(
 ) -> Result<Value, String> {
     let request = request_value(args);
     let path = get_string(request, "path")?;
-    let hint = file_connection(state, request, &path).await?;
+    let (resolved, hint) =
+        resolve_peer_file_target(&state.workspace_service, request, &path).await?;
     let metadata =
-        path_operations::metadata(&state.filesystem_service, &path, hint.as_deref()).await?;
+        path_operations::metadata(&state.filesystem_service, &resolved, hint.as_deref()).await?;
     serde_json::to_value(metadata).map_err(|e| format!("Failed to serialize file metadata: {e}"))
 }
 
@@ -175,9 +276,10 @@ pub(crate) async fn get_file_editor_sync_hash(
 ) -> Result<Value, String> {
     let request = request_value(args);
     let path = get_string(request, "path")?;
-    let hint = file_connection(state, request, &path).await?;
+    let (resolved, hint) =
+        resolve_peer_file_target(&state.workspace_service, request, &path).await?;
     let (hash, is_remote) =
-        path_operations::editor_sync_hash(&state.filesystem_service, &path, hint.as_deref())
+        path_operations::editor_sync_hash(&state.filesystem_service, &resolved, hint.as_deref())
             .await?;
     Ok(if is_remote {
         json!({ "path": path, "hash": hash, "is_remote": true })
@@ -257,10 +359,11 @@ pub(crate) async fn check_path_exists(
 ) -> Result<Value, String> {
     let request = request_value(args);
     let path = get_string(request, "path")?;
-    let hint = file_connection(state, request, &path).await?;
+    let (resolved, hint) =
+        resolve_peer_file_target(&state.workspace_service, request, &path).await?;
     openbitfun_core::service::filesystem::path_operations::exists(
         &state.filesystem_service,
-        &path,
+        &resolved,
         hint.as_deref(),
     )
     .await
@@ -294,13 +397,13 @@ async fn read_file_content_with(
 ) -> Result<Value, String> {
     let request = request_value(args);
     let path = get_string(request, "filePath")?;
-    let hint = directory_connection(workspaces, request, &path).await?;
+    let (resolved, hint) = resolve_peer_file_target(workspaces, request, &path).await?;
     if let Some(codec) = request.get("textEncoding").filter(|value| !value.is_null()) {
         let codec: openbitfun_services_core::file_text_encoding::TextFileEncoding =
             serde_json::from_value(codec.clone()).map_err(|error| error.to_string())?;
         let bytes = openbitfun_core::service::filesystem::path_operations::read_bytes(
             files,
-            &path,
+            &resolved,
             hint.as_deref(),
         )
         .await?;
@@ -308,14 +411,14 @@ async fn read_file_content_with(
     }
     if let Some(encoding) = optional_string(request, "encoding") {
         if encoding.eq_ignore_ascii_case("base64") {
-            let bytes = path_operations::read_bytes(files, &path, hint.as_deref()).await?;
+            let bytes = path_operations::read_bytes(files, &resolved, hint.as_deref()).await?;
             return Ok(Value::String(BASE64.encode(bytes)));
         }
         if !encoding.eq_ignore_ascii_case("utf-8") && !encoding.eq_ignore_ascii_case("utf8") {
             return Err(format!("Unsupported text encoding: {encoding}"));
         }
     }
-    path_operations::read_text(files, &path, hint.as_deref())
+    path_operations::read_text(files, &resolved, hint.as_deref())
         .await
         .map(Value::String)
 }
@@ -324,9 +427,10 @@ async fn read_file_content_with(
 pub(crate) async fn preview_document(state: &PeerHostState, args: &Value) -> Result<Value, String> {
     let request = request_value(args);
     let path = get_string(request, "path")?;
-    let hint = directory_connection(&state.workspace_service, request, &path).await?;
+    let (resolved, hint) =
+        resolve_peer_file_target(&state.workspace_service, request, &path).await?;
     let bytes =
-        path_operations::read_bytes(&state.filesystem_service, &path, hint.as_deref()).await?;
+        path_operations::read_bytes(&state.filesystem_service, &resolved, hint.as_deref()).await?;
     let preview = openbitfun_core::service::filesystem::document_preview::render_document_preview(
         bytes, &path,
     )
@@ -341,10 +445,11 @@ pub(crate) async fn write_file_content(
     let request = request_value(args);
     let path = get_string(request, "filePath")?;
     let content = get_string(request, "content")?;
-    let hint = file_connection(state, request, &path).await?;
+    let (resolved, hint) =
+        resolve_peer_file_target(&state.workspace_service, request, &path).await?;
     openbitfun_core::service::filesystem::path_operations::write_text_checked(
         &state.filesystem_service,
-        &path,
+        &resolved,
         &content,
         hint.as_deref(),
         request
@@ -569,5 +674,51 @@ mod tests {
         )
         .await;
         assert!(bad.is_err());
+    }
+
+    #[tokio::test]
+    async fn read_file_content_resolves_runtime_uris_and_rejects_unresolved_session_uris() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("workspace");
+        std::fs::create_dir_all(&root).unwrap();
+
+        let workspaces =
+            WorkspaceService::new_isolated_for_tests(temporary.path().join("user")).await;
+        let workspace = workspaces
+            .register_local_workspace_record(root.clone())
+            .await
+            .unwrap();
+        let files = FileSystemService::default();
+
+        let runtime_root = get_path_manager_arc().project_runtime_root(&workspace.root_path);
+        let artifact =
+            runtime_root.join("sessions/session-1/artifacts/visualizations/v2/demo.html");
+        std::fs::create_dir_all(artifact.parent().unwrap()).unwrap();
+        std::fs::write(&artifact, "<h1>Pelican</h1>").unwrap();
+
+        let runtime_uri = format!(
+            "openbitfun://runtime/{}/sessions/session-1/artifacts/visualizations/v2/demo.html",
+            workspace.id
+        );
+        let html = read_file_content_with(
+            &files,
+            &workspaces,
+            &json!({"request": {"workspaceId": workspace.id, "filePath": runtime_uri}}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(html.as_str().unwrap(), "<h1>Pelican</h1>");
+
+        let unresolved = read_file_content_with(
+            &files,
+            &workspaces,
+            &json!({"request": {
+                "workspaceId": workspace.id,
+                "filePath": "openbitfun://current-session/artifacts/visualizations/v2/demo.html"
+            }}),
+        )
+        .await
+        .expect_err("current-session URI without session resolution should fail loudly");
+        assert!(unresolved.contains("requires a session context"));
     }
 }
