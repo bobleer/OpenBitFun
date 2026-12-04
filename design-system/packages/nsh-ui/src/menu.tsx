@@ -79,7 +79,8 @@ export function MenuSeparator(props: { style?: StyleProp<ViewStyle> } = {}) {
 }
 
 export function MenuConfirmItem(props: { label?: string; cancelLabel: string; confirmLabel: string;
-  cancelAccessibilityLabel?: string; confirmAccessibilityLabel?: string; onCancel: () => void; onConfirm: () => void; compact?: boolean }) {
+  cancelAccessibilityLabel?: string; confirmAccessibilityLabel?: string; confirmTestID?: string;
+  onCancel: () => void; onConfirm: () => void; compact?: boolean }) {
   const buttonHeight = () => props.compact ? space(8) : space(6);
   return <View accessibilityLabel={props.label} style={{ flexDirection: "row", alignItems: "center", minWidth: 0,
     minHeight: props.compact ? space(12) : menuSize("itemHeight"), paddingHorizontal: space(1), paddingVertical: 3,
@@ -90,7 +91,7 @@ export function MenuConfirmItem(props: { label?: string; cancelLabel: string; co
       style={{ flexGrow: 1, flexShrink: 1, width: "auto", minWidth: 0, minHeight: buttonHeight(),
         borderRadius: sizeToken("radius.xs"), paddingHorizontal: space(2) }} />
     <View style={{ width: 1, height: sizeToken("control.icon.sizeSm"), backgroundColor: token("color.border.subtle") }} />
-    <Button label={props.confirmLabel} accessibilityLabel={props.confirmAccessibilityLabel} onPress={props.onConfirm}
+    <Button label={props.confirmLabel} accessibilityLabel={props.confirmAccessibilityLabel} testID={props.confirmTestID} onPress={props.onConfirm}
       size="xs" pill={false} variant="outline" tone="danger" labelBehavior="static"
       style={{ flexGrow: 1, flexShrink: 1, width: "auto", minWidth: 0, minHeight: buttonHeight(),
         borderRadius: sizeToken("radius.xs"), paddingHorizontal: space(2) }} />
