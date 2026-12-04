@@ -29,6 +29,8 @@ import {
   controllerFailure,
   controllerGitHub,
   controllerGitHubExpired,
+  controllerGitHubNotice,
+  copyControllerGitHubUrl,
   openControllerGitHubPage,
   pollControllerGitHub,
   startControllerGitHub,
@@ -89,22 +91,49 @@ function phone(): boolean {
 }
 
 function SignInStep() {
+  const linkCopied = signal(false);
   let timer: ReturnType<typeof setInterval> | undefined;
+  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
   const stop = () => clearInterval(timer);
+  const clearCopied = () => {
+    clearTimeout(copiedTimer);
+    copiedTimer = undefined;
+  };
+  const handleCopyLink = () => {
+    void copyControllerGitHubUrl().then(copied => {
+      if (!copied) return;
+      linkCopied.set(true);
+      clearCopied();
+      copiedTimer = setTimeout(() => {
+        copiedTimer = undefined;
+        linkCopied.set(false);
+      }, 1800);
+    });
+  };
   effect(() => {
     stop();
     const flow = controllerGitHub();
+    if (!flow) {
+      clearCopied();
+      linkCopied.set(false);
+    }
     if (flow && !controllerGitHubExpired() && !controllerFailure()) {
       timer = setInterval(() => void pollControllerGitHub(), flow.pollIntervalSeconds * 1000);
     }
   });
-  cleanup(stop);
+  cleanup(() => {
+    stop();
+    clearCopied();
+  });
   return (
     <SignInView
       idPrefix="controller"
       step={controllerPhase() === "github" ? "browser" : controllerPhase() === "code" ? "code" : "email"}
       onGitHub={controllerPort()?.github ? startControllerGitHub : undefined}
       browserExpired={controllerGitHubExpired()}
+      browserNote={controllerGitHubNotice()}
+      linkCopied={linkCopied()}
+      onCopyLink={controllerGitHub()?.authorizationUrl ? handleCopyLink : undefined}
       onOpenPage={openControllerGitHubPage}
       onCheck={pollControllerGitHub}
       onRestart={startControllerGitHub}

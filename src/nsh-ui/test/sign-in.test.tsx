@@ -13,7 +13,7 @@ const HANDLE = "user-87b544d554494ceaa50e23d89550a954";
 
 type Identity = { provider: string; accountId: string; displayName: string; initial: string } | null;
 
-function accountHost(options: { rateLimited?: boolean } = {}) {
+function accountHost(options: { rateLimited?: boolean; githubAuthorizationUrl?: string } = {}) {
   const base = createBackend();
   const invoke = base.handlers["openbitfun.invoke"];
   const calls: string[] = [];
@@ -43,7 +43,12 @@ function accountHost(options: { rateLimited?: boolean } = {}) {
         return ok({ identity });
       }
       case "account_github_start":
-        return ok({ transactionId: "txn-1", authorizationUrl: "https://github.com/login/oauth/authorize?state=1", interval: 5 });
+        return ok({
+          transactionId: "txn-1",
+          authorizationUrl:
+            options.githubAuthorizationUrl ?? "https://github.com/login/oauth/authorize?state=1",
+          interval: 5,
+        });
       case "account_github_poll":
         polls += 1;
         if (polls === 1) return ok({ status: "pending" });
@@ -167,7 +172,9 @@ test("the account dialog requires agreeing to the disclaimer before opening, the
 });
 
 test("GitHub is the secondary sign-in and the only one in the browser", async () => {
-  const { base } = accountHost();
+  const fullUrl =
+    "https://github.com/login/oauth/authorize?client_id=Ov23liwg8wrxNg1UopOX&redirect_uri=https%3A%2F%2Fauth.openbitfun.com%2Fapi%2Fv1%2Fauth%2Fgithub%2Fcallback&scope=&state=abc&code_challenge=def&code_challenge_method=S256";
+  const { base } = accountHost({ githubAuthorizationUrl: fullUrl });
   const app = await open(FIXTURE, { ...DESKTOP, host: { handlers: base.handlers } });
   await app.press("label:account-auth-local-only");
   await app.press("Open account");
@@ -176,8 +183,25 @@ test("GitHub is the secondary sign-in and the only one in the browser", async ()
   await app.waitFor("label:account-auth-modal");
   await app.press("label:account-auth-github");
   await app.waitFor("text:Finish in your browser");
-  expect(app.openedUrls()).toContain("https://github.com/login/oauth/authorize?state=1");
+  expect(app.openedUrls()).toContain(fullUrl);
+  await app.press("label:home-github-copy-link");
+  await app.waitUntil(() => app.clipboard() === fullUrl);
   await app.press("label:home-github-poll");
   await app.press("label:home-github-poll");
   await app.waitFor("text:Signed in as octocat");
+});
+
+test("GitHub sign-in rejects truncated or corrupted redirect_uri before opening the browser", async () => {
+  const brokenUrl =
+    "https://github.com/login/oauth/authorize?client_id=Ov23liwg8wrxNg1UopOX&redirect_uri=https%3A%2F%2Fauth.openbitfun.com";
+  const { base } = accountHost({ githubAuthorizationUrl: brokenUrl });
+  const app = await open(FIXTURE, { ...DESKTOP, host: { handlers: base.handlers } });
+  await app.press("label:account-auth-local-only");
+  await app.press("Open account");
+  await app.waitFor("remote-disclaimer-agree");
+  await app.press("remote-disclaimer-agree");
+  await app.waitFor("label:account-auth-modal");
+  await app.press("label:account-auth-github");
+  await app.waitFor("text:The sign-in service returned an invalid GitHub authorization URL.");
+  expect(app.openedUrls()).toEqual([]);
 });

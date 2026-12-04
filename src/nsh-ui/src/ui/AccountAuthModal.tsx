@@ -24,6 +24,7 @@ import {
   cancelEmailSignIn,
   cancelGitHubSignIn,
   copyGitHubUserCode,
+  copyGitHubVerificationUrl,
   emailChallenge,
   githubAuthFlow,
   loadAccountState,
@@ -61,6 +62,7 @@ export interface OpenAccountAuthModalOptions {
 export const accountAuthModalOpen: Signal<boolean> = signal(false);
 
 const codeCopied = signal(false);
+const linkCopied = signal(false);
 /** What the user typed into the email and code fields. */
 const typedEmail = signal("");
 const typedCode = signal("");
@@ -69,6 +71,7 @@ let pendingOnSuccess: (() => void | Promise<void>) | null = null;
 let resumedSignInPending = false;
 let autoPollTimer: ReturnType<typeof setInterval> | null = null;
 let copiedResetTimer: ReturnType<typeof setTimeout> | null = null;
+let linkCopiedResetTimer: ReturnType<typeof setTimeout> | null = null;
 /** How long "Copied" stays on the copy button. */
 const COPIED_HOLD_MS = 1800;
 
@@ -84,6 +87,10 @@ function clearCopiedTimer(): void {
     clearTimeout(copiedResetTimer);
     copiedResetTimer = null;
   }
+  if (linkCopiedResetTimer !== null) {
+    clearTimeout(linkCopiedResetTimer);
+    linkCopiedResetTimer = null;
+  }
 }
 
 /** The signed-in account's name, from the backend's identity projection. */
@@ -97,6 +104,7 @@ function handleAuthSuccess(): void {
   stopAutoPoll();
   clearCopiedTimer();
   codeCopied.set(false);
+  linkCopied.set(false);
   typedCode.set("");
   accountAuthModalOpen.set(false);
 
@@ -111,11 +119,29 @@ function handleAuthSuccess(): void {
 function handleCopyUserCode(): void {
   copyGitHubUserCode();
   codeCopied.set(true);
-  clearCopiedTimer();
+  if (copiedResetTimer !== null) {
+    clearTimeout(copiedResetTimer);
+    copiedResetTimer = null;
+  }
   copiedResetTimer = setTimeout(() => {
     copiedResetTimer = null;
     codeCopied.set(false);
   }, COPIED_HOLD_MS);
+}
+
+function handleCopyVerificationUrl(): void {
+  void copyGitHubVerificationUrl().then(copied => {
+    if (!copied) return;
+    linkCopied.set(true);
+    if (linkCopiedResetTimer !== null) {
+      clearTimeout(linkCopiedResetTimer);
+      linkCopiedResetTimer = null;
+    }
+    linkCopiedResetTimer = setTimeout(() => {
+      linkCopiedResetTimer = null;
+      linkCopied.set(false);
+    }, COPIED_HOLD_MS);
+  });
 }
 
 /** Polls the host's browser sign-in at the interval it asked for while it is pending. */
@@ -156,6 +182,7 @@ function showAccountAuthModal(options?: OpenAccountAuthModalOptions): void {
     authNotice.set("");
   }
   codeCopied.set(false);
+  linkCopied.set(false);
   accountAuthModalOpen.set(true);
 
   if (accountStatus() === null && !controllerPort()) {
@@ -191,6 +218,7 @@ export function closeAccountAuthModal(): void {
   resumedSignInPending = Boolean(emailChallenge()) || Boolean(githubAuthFlow());
   clearCopiedTimer();
   codeCopied.set(false);
+  linkCopied.set(false);
   accountAuthModalOpen.set(false);
 }
 
@@ -249,6 +277,8 @@ function HostSignIn(props: { header: boolean; step: () => SignInStep; extra?: Pa
       browserNote={authNotice()}
       codeCopied={codeCopied()}
       onCopyCode={handleCopyUserCode}
+      linkCopied={linkCopied()}
+      onCopyLink={githubAuthFlow()?.verificationUri ? handleCopyVerificationUrl : undefined}
       onOpenPage={() => void openGitHubVerificationUrl()}
       onCheck={() => void pollGitHubSignIn()}
       onRestart={() => void startGitHubSignIn()}

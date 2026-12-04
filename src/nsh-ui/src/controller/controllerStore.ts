@@ -8,7 +8,7 @@
 // fails. The device list appears only when none can be used (none online,
 // every one too old) or when the user asks for it (Switch device).
 
-import { openUrl, signal } from "nsh";
+import { Clipboard, openUrl, signal } from "nsh";
 import { forgetSessionHint } from "./sessionHint";
 import { installBackendConnection } from "../bridge";
 import {
@@ -24,6 +24,7 @@ import {
   controllerErrorCode,
   controllerPort,
   ControllerError,
+  isValidGitHubAuthUrl,
   type ControllerAccount,
   type ControllerCodeChallenge,
   type ControllerGitHubChallenge,
@@ -59,6 +60,7 @@ function setControllerAccount(account: ControllerAccount | null): void {
 export const controllerChallenge = signal<ControllerCodeChallenge | null>(null);
 export const controllerGitHub = signal<ControllerGitHubChallenge | null>(null);
 export const controllerGitHubExpired = signal(false);
+export const controllerGitHubNotice = signal("");
 export const controllerDevices = signal<ControllerDevice[] | null>(null);
 export const controllerBusy = signal(false);
 export const controllerFailure = signal<ControllerFailure | null>(null);
@@ -280,18 +282,42 @@ export async function verifyControllerCode(code: string): Promise<void> {
 export async function openControllerGitHubPage(): Promise<void> {
   const flow = controllerGitHub();
   if (!flow) return;
+  if (!isValidGitHubAuthUrl(flow.authorizationUrl)) {
+    controllerFailure.set(
+      new ControllerError("unavailable", "The account service returned an invalid GitHub authorization."),
+    );
+    return;
+  }
   try {
     const result = await openUrl(flow.authorizationUrl);
-    if (!result.opened) throw new Error(tr("auth.openUrlFallback"));
+    if (result && !result.opened) {
+      controllerGitHubNotice.set(tr("auth.openUrlFallback"));
+      return;
+    }
+    controllerGitHubNotice.set("");
     controllerFailure.set(null);
-  } catch (error) {
-    controllerFailure.set(failure(error));
+  } catch {
+    controllerGitHubNotice.set(tr("auth.openUrlFallback"));
+  }
+}
+
+export async function copyControllerGitHubUrl(): Promise<boolean> {
+  const url = controllerGitHub()?.authorizationUrl;
+  if (!url) return false;
+  try {
+    await Clipboard.writeText(url);
+    controllerGitHubNotice.set(tr("signin.linkCopied"));
+    return true;
+  } catch {
+    controllerGitHubNotice.set(tr("signin.linkCopyFailed"));
+    return false;
   }
 }
 
 export async function startControllerGitHub(): Promise<void> {
   const github = controllerPort()?.github;
   if (!github || !(await ensureRemoteDisclaimer(startControllerGitHub))) return;
+  controllerGitHubNotice.set("");
   const challenge = await run(() => github.start());
   if (!challenge) return;
   controllerGitHubExpired.set(false);
@@ -306,8 +332,12 @@ export async function pollControllerGitHub(): Promise<void> {
   if (!github || !flow || controllerGitHubExpired()) return;
   const result = await run(() => github.poll(flow.transactionId));
   if (!result || controllerGitHub() !== flow) return;
-  if (result.status === "expired") controllerGitHubExpired.set(true);
+  if (result.status === "expired") {
+    controllerGitHubNotice.set("");
+    controllerGitHubExpired.set(true);
+  }
   if (result.status === "authorized") {
+    controllerGitHubNotice.set("");
     controllerGitHub.set(null);
     setControllerAccount(result.account);
     await openUiSourceDevice();
@@ -319,6 +349,7 @@ export function restartControllerSignIn(): void {
   if (controllerBusy()) return;
   controllerGitHub.set(null);
   controllerGitHubExpired.set(false);
+  controllerGitHubNotice.set("");
   controllerChallenge.set(null);
   controllerFailure.set(null);
   controllerPhase.set("email");

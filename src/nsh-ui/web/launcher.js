@@ -50,11 +50,15 @@
 
   const DEFAULT_STRINGS = {
     "common.cancel": "Cancel",
+    "common.copied": "Copied",
     "signin.github": "Sign in with GitHub",
     "signin.githubExpired": "This GitHub sign-in expired. Start again to get a new authorization link.",
     "signin.githubBody": "Authorize OpenBitFun on GitHub in your browser, then come back here.",
     "signin.browserTitle": "Finish in your browser",
     "signin.openPage": "Open the sign-in page",
+    "signin.copyLink": "Copy link",
+    "signin.linkCopied": "Sign-in link copied to clipboard.",
+    "signin.linkCopyFailed": "Could not copy sign-in link to clipboard.",
     "signin.checkNow": "Check now",
     "signin.startAgain": "Start again",
     "common.close": "Close",
@@ -1016,6 +1020,59 @@
     });
   }
 
+  function isValidGitHubAuthUrl(raw) {
+    if (typeof raw !== "string" || raw.length === 0 || !/^[\x21-\x7e]+$/.test(raw)) {
+      return false;
+    }
+    let parsed;
+    try {
+      parsed = new URL(raw);
+    } catch {
+      return false;
+    }
+    if (
+      parsed.protocol !== "https:" ||
+      parsed.hostname !== "github.com" ||
+      parsed.port !== "" ||
+      parsed.username !== "" ||
+      parsed.password !== "" ||
+      parsed.hash !== "" ||
+      parsed.pathname !== "/login/oauth/authorize" ||
+      parsed.search.length <= 1
+    ) {
+      return false;
+    }
+    const pairs = parsed.search.slice(1).split("&");
+    let sawRedirectUri = false;
+    for (const pair of pairs) {
+      const eq = pair.indexOf("=");
+      if (eq <= 0) return false;
+      if (pair.slice(0, eq) === "redirect_uri") sawRedirectUri = true;
+    }
+    if (sawRedirectUri) {
+      const redirectRaw = parsed.searchParams.get("redirect_uri") || "";
+      if (!redirectRaw || !/^[\x21-\x7e]+$/.test(redirectRaw)) return false;
+      let redirect;
+      try {
+        redirect = new URL(redirectRaw);
+      } catch {
+        return false;
+      }
+      const isHttps = redirect.protocol === "https:" && redirect.hostname.length > 0;
+      const isLoopbackHttp =
+        redirect.protocol === "http:" &&
+        (redirect.hostname === "localhost" ||
+          redirect.hostname === "127.0.0.1" ||
+          redirect.hostname === "[::1]" ||
+          redirect.hostname === "::1");
+      if ((!isHttps && !isLoopbackHttp) || redirect.username !== "" || redirect.password !== "") {
+        return false;
+      }
+      if (redirect.pathname.length <= 1) return false;
+    }
+    return true;
+  }
+
   function formatMegabytes(bytes) {
     return (Math.max(0, bytes) / (1024 * 1024)).toFixed(1);
   }
@@ -1074,6 +1131,7 @@
       challenge: null,
       githubAvailable: false,
       github: null,
+      githubCopied: false,
       resendAt: null,
       devices: [],
       entryCandidates: [],
@@ -1090,6 +1148,7 @@
 
     let resendTimer = null;
     let githubTimer = null;
+    let githubCopiedTimer = null;
 
     function failureMessage(failure) {
       if (!failure) return "";
@@ -1407,11 +1466,12 @@
         const flow = await apiRequest("/auth/github/start", {
           method: "POST", body: { deviceId: key.deviceId, publicKey: key.publicKey },
         });
-        if (typeof flow.authorizationUrl !== "string" || !flow.authorizationUrl.startsWith("https://github.com/login/oauth/authorize?")
+        if (!isValidGitHubAuthUrl(flow.authorizationUrl)
           || !flow.transactionId || !(flow.pollIntervalSeconds > 0)) {
           throw new LauncherError("unavailable", tr("signin.errNetwork"));
         }
         state.github = flow;
+        state.githubCopied = false;
         state.phase = "github";
         if (tab && !tab.closed) tab.location.replace(flow.authorizationUrl);
         scheduleGitHubPoll();
@@ -1576,6 +1636,7 @@
         locale: tr.locale, phase: state.phase, signedIn: Boolean(state.account), busy: state.busy,
         email: state.email, code: state.code, codeLength: state.challenge?.codeLength || 8,
         githubAvailable: state.githubAvailable, githubExpired: Boolean(state.github?.expired),
+        githubCopied: state.githubCopied,
         connectingId: state.connectingId, error: state.failure ? failureMessage(state.failure) : "",
         percent, progress: percent == null ? "" : `${percent}% · ${formatMegabytes(loadedBytes)} / ${formatMegabytes(progress.totalBytes)} MB`,
         devices: state.devices.map(device => ({ id: device.deviceId, name: device.name || device.deviceId,
@@ -1593,7 +1654,8 @@
           signIn: tr("signin.signIn"), otherEmail: tr("signin.otherEmail"),
           resend: left > 0 ? tr("signin.resendIn", { seconds: String(left) }) : tr("signin.resend"),
           browserTitle: tr("signin.browserTitle"), githubBody: tr(state.github?.expired ? "signin.githubExpired" : "signin.githubBody"),
-          openPage: tr("signin.openPage"), checkNow: tr("signin.checkNow"), startAgain: tr("signin.startAgain"), cancel: tr("common.cancel"),
+          openPage: tr("signin.openPage"), copyLink: tr(state.githubCopied ? "common.copied" : "signin.copyLink"),
+          checkNow: tr("signin.checkNow"), startAgain: tr("signin.startAgain"), cancel: tr("common.cancel"),
           noneTitle: tr("launcher.noneTitle"), noneBody: tr("launcher.noneBody"), tryAgain: tr("launcher.tryAgain"),
           encrypted: tr("launcher.encrypted"), signOut: tr("launcher.signOut"),
           disclaimerTitle: tr("devices.remote.disclaimerTitle"), disclaimerIntro: tr("devices.remote.disclaimerIntro"),
@@ -1638,8 +1700,28 @@
           if ((state.phase === "email" && state.githubAvailable) || (state.phase === "github" && state.github?.expired)) return startGitHub();
           return;
         case "openGithub":
-          if (state.phase === "github" && state.github && !state.github.expired) {
+          if (state.phase === "github" && state.github && !state.github.expired && isValidGitHubAuthUrl(state.github.authorizationUrl)) {
             window.open(state.github.authorizationUrl, "_blank", "noopener,noreferrer");
+          }
+          return;
+        case "copyGithub":
+          if (state.phase === "github" && state.github && !state.github.expired && isValidGitHubAuthUrl(state.github.authorizationUrl)) {
+            const clip = window.navigator && window.navigator.clipboard;
+            if (clip && typeof clip.writeText === "function") {
+              try {
+                await clip.writeText(state.github.authorizationUrl);
+                state.githubCopied = true;
+                clearTimeout(githubCopiedTimer);
+                githubCopiedTimer = setTimeout(() => {
+                  state.githubCopied = false;
+                  render();
+                }, 1800);
+                render();
+              } catch {
+                state.failure = new LauncherError("unavailable", tr("signin.linkCopyFailed"));
+                render();
+              }
+            }
           }
           return;
         case "pollGithub": return pollGitHub();
@@ -1647,7 +1729,8 @@
           if (state.busy || (state.phase !== "code" && state.phase !== "github")) return;
           stopResendTicker();
           clearTimeout(githubTimer);
-          Object.assign(state, { challenge: null, github: null, code: "", failure: null, phase: "email" });
+          clearTimeout(githubCopiedTimer);
+          Object.assign(state, { challenge: null, github: null, githubCopied: false, code: "", failure: null, phase: "email" });
           render();
           return;
         case "disclaimerDetails":
@@ -1717,6 +1800,7 @@
 
   scope.ObfWebLauncher = {
     createLauncher,
+    isValidGitHubAuthUrl,
     HANDOFF_KEY,
     DISCLAIMER_KEY,
     LauncherError,

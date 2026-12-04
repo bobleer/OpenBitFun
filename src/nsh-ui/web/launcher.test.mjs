@@ -308,3 +308,25 @@ test('askWorker honors short custom timeout when an older worker ignores obf-ui-
   );
   assert.equal(Date.now() - started < 500, true);
 });
+
+test('isValidGitHubAuthUrl accepts complete OAuth authorize URLs and rejects truncated or corrupted redirect_uri', () => {
+  const valid =
+    'https://github.com/login/oauth/authorize?client_id=Ov23liwg8wrxNg1UopOX&redirect_uri=https%3A%2F%2Fauth.openbitfun.com%2Fapi%2Fv1%2Fauth%2Fgithub%2Fcallback&scope=&state=abc&code_challenge=def&code_challenge_method=S256';
+  assert.equal(launcher.isValidGitHubAuthUrl(valid), true);
+  assert.equal(
+    launcher.isValidGitHubAuthUrl(
+      'https://github.com/login/oauth/authorize?client_id=Ov23&redirect_uri=https%3A%2F%2Fauth.openbitfun.com',
+    ),
+    false,
+  );
+  assert.equal(
+    launcher.isValidGitHubAuthUrl(
+      'https://github.com/login/oauth/authorize?client_id=Ov23&redirect_uri=https%3A%2F%2Fauth.openbitfun.com│%2Fapi',
+    ),
+    false,
+  );
+  assert.equal(
+    launcher.isValidGitHubAuthUrl('https://evil.example/login/oauth/authorize?state=1'),
+    false,
+  );
+});

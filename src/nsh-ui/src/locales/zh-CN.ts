@@ -1206,6 +1206,7 @@ export const zhCNMessages: Record<MessageKey, string> = {
 
   // ── 通用账号登录弹窗与授权流程 ──
   "auth.missingVerificationCode": "登录响应缺少验证码",
+  "auth.invalidAuthorizationUrl": "登录服务返回了无效的 GitHub 授权链接。",
   "auth.openUrlFallback": "请在浏览器中打开下方验证链接以完成授权。",
   "auth.openBrowserFailed": "无法自动打开浏览器：{{error}}",
   "auth.codeCopied": "已复制验证码 {{code}}",
@@ -4141,6 +4142,9 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "signin.waiting": "等待你确认…",
   "signin.startAgain": "重新开始",
   "signin.copyCode": "复制验证码",
+  "signin.copyLink": "复制链接",
+  "signin.linkCopied": "已将登录链接复制到剪贴板。",
+  "signin.linkCopyFailed": "无法将登录链接复制到剪贴板。",
   "signin.signedIn": "已登录",
   "signin.signedInAs": "已登录：{{account}}",
   "signin.accountTitle": "你的账号",

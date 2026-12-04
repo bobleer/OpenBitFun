@@ -20,11 +20,15 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const LAUNCHER_LOCALE_KEYS = [
   'common.cancel',
+  'common.copied',
   'signin.github',
   'signin.githubBody',
   'signin.githubExpired',
   'signin.browserTitle',
   'signin.openPage',
+  'signin.copyLink',
+  'signin.linkCopied',
+  'signin.linkCopyFailed',
   'signin.checkNow',
   'signin.startAgain',
   'common.close',

@@ -81,6 +81,8 @@ export interface SignInViewProps {
   browserExpired?: boolean;
   onCopyCode?: () => void;
   codeCopied?: boolean;
+  onCopyLink?: () => void;
+  linkCopied?: boolean;
   onOpenPage?: () => void;
   onCheck?: () => void;
   onRestart?: () => void;
@@ -492,6 +494,13 @@ function BrowserStep(outer: { p: SignInViewProps }) {
               onPress={() => props.onOpenPage?.()}
             />
             <View style={{ flexDirection: "row", justifyContent: "center", flexWrap: "wrap", gap: space.sm }}>
+              <If when={props.onCopyLink ? "1" : ""}>
+                <LinkButton
+                  label={props.linkCopied ? tr("common.copied") : tr("signin.copyLink")}
+                  accessibilityLabel="home-github-copy-link"
+                  onPress={() => props.onCopyLink?.()}
+                />
+              </If>
               <LinkButton
                 label={props.busy ? tr("signin.checking") : tr("signin.checkNow")}
                 accessibilityLabel="home-github-poll"
