@@ -9479,7 +9479,6 @@ function ModelPickerSurface(props: {
   const rowRefs = new Map<string, ViewRef>();
   let input: InputRef | null = null;
   effect(() => { if (open() && !compactLayout()) input?.focus(); });
-  const pickerCardRef = signal<ViewRef | null>(null);
   const filterAnchor = signal<ViewRef | null>(null);
 
   const targetDevice = computed(() => pickerTargetDeviceId());
@@ -9564,7 +9563,7 @@ function ModelPickerSurface(props: {
   }))]);
 
   const desktopSideModelId = computed(() =>
-    !compactLayout() && !pickerTargetIsBtw() && pickerCardRef() ? (activeModelConfigId() ?? "") : "",
+    !compactLayout() && !pickerTargetIsBtw() ? activeModelConfigId() : null,
   );
   const mobileTrayModelId = computed(() =>
     compactLayout() && !pickerTargetIsBtw() ? (modelConfigPinnedId() ?? "") : "",
@@ -9583,7 +9582,6 @@ function ModelPickerSurface(props: {
 
   return (
     <View
-      ref={pickerCardRef.set}
       testID="model-picker"
       style={[
         menuSurfaceStyle(),
@@ -9728,14 +9726,14 @@ function ModelPickerSurface(props: {
         )}
       </If>
 
-      {/* Desktop Right-Side Config Submenu (independent Overlay so hovering never resizes or shifts the list) */}
+      {/* Anchor to the inspected row so the pointer can move sideways into its settings. */}
       <PopupPresence when={desktopSideModelId()}>
         {modelId => (
           <PopupOverlay
-            anchor={pickerCardRef()}
+            anchor={rowRefs.get(modelId())}
             placement="right"
             align="start"
-            offset={space.xs}
+            offset={POPOVER_PADDING + space.xs}
             margin={8}
           >
             <View

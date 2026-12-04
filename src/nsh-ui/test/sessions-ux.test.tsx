@@ -2462,6 +2462,39 @@ test("hovering model picker rows keeps the list width and position steady across
   expect(Math.abs(narrowAfter.x - narrowBefore.x)).toBeLessThan(0.5);
 });
 
+test("the bottom model in a long picker opens settings within horizontal reach", async () => {
+  const backend = createBackend();
+  const invoke = backend.handlers["openbitfun.invoke"];
+  const models = Array.from({ length: 7 }, (_, index) => ({
+    id: `model-${index}`, name: `Model ${index}`, model_name: `model-${index}`,
+    enabled: true, provider: "openai", capabilities: ["text_chat"],
+  }));
+  backend.handlers["openbitfun.invoke"] = data => {
+    if ((data as { action?: string }).action === "get_ai_model_catalog") {
+      return { ok: true, transport: "dev", value: { models, default_models: { primary: models[0].id } } };
+    }
+    return invoke(data);
+  };
+  const app = await open("../App.tsx", { ...DESKTOP, width: 900, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.press("bot-capsule-trigger");
+  const lastRow = "label:model-option-model-6";
+  await app.waitFor(lastRow);
+  await app.hover("label:model-option-model-0");
+  await app.waitFor("id:model-config-side-panel >> text:Model 0");
+  await app.hover(lastRow);
+  await app.waitFor("id:model-config-side-panel >> text:Model 6");
+
+  const row = app.layout(lastRow)!;
+  const middleY = row.y + row.height / 2;
+  const panel = app.layout("id:model-config-side-panel")!;
+  expect(panel.y).toBeLessThanOrEqual(middleY);
+  expect(panel.y + panel.height).toBeGreaterThan(middleY);
+  await app.hover("id:model-config-side-panel");
+  await app.wait(300);
+  expect(app.shows("id:model-config-side-panel >> text:Model 6")).toBe(true);
+});
+
 test("left-side turn jump rail previews a turn on hover and jumps on press", async () => {
   const turns = Array.from({ length: 12 }, (_, index) => ({
     turnId: `turn-${index + 1}`,
