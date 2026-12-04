@@ -905,6 +905,7 @@ function MenuSurface(props: {
                       cancelLabel={tr("common.cancel")} confirmLabel={item().confirmLabel ?? tr("common.confirm")}
                       cancelAccessibilityLabel={item().cancelAccessibilityLabel ?? item().id + "-cancel"}
                       confirmAccessibilityLabel={item().confirmAccessibilityLabel ?? item().id + "-confirm"}
+                      confirmTestID={item().confirmTestID}
                       onCancel={() => props.onConfirmingChange(null)}
                       onConfirm={() => { props.onClose(); item().onSelect?.(); }} />
                   </If>
