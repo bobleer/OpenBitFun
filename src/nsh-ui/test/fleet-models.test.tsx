@@ -135,7 +135,7 @@ test("the picker groups every device's models in the entry's order and stores an
 test("a session on another device reads the catalog relative to that device", async () => {
   const { app, host } = await openFleet(CATALOG);
   await openSession(app, "Build release");
-  await app.waitFor("Message");
+  await app.waitFor("composer");
   await app.press("bot-capsule-trigger");
   await app.waitFor("text:linux-box · This device");
   expect(fleetModelsRequests(host).some(request => request.deviceId === "dev-b")).toBe(true);

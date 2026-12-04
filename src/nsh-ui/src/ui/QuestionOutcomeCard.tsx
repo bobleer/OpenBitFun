@@ -1,4 +1,5 @@
 import { Text, View, computed, effect, signal, untracked, type JSX, type Signal } from "nsh";
+import { flowMessageWidthLimit, UserMessageSurface } from "../../../../design-system/packages/nsh-ui/src/conversation";
 import type { ToolCallView } from "../format";
 import { designTokens } from "../generated/designTokens";
 import { tr } from "../i18n";
@@ -14,7 +15,6 @@ import { Button, IconButton, focusRingStyle } from "./primitives";
 import { persistedToolState } from "./toolCards";
 
 const metrics = designTokens.metrics.askUser;
-const messageMetrics = designTokens.metrics.flowChat;
 
 interface FollowUpState {
   draft: QuestionDraft;
@@ -38,17 +38,7 @@ function followUpState(key: string): Signal<FollowUpState> {
 
 function QuestionReplyBubble(props: { id: string; replies: QuestionReply[] }) {
   return (
-    <View testID={`question-reply-${props.id}`} style={{
-      alignSelf: "flex-end",
-      minWidth: 0,
-      maxWidth: `${messageMetrics.userMessageWidthRatio * 100}%`,
-      borderRadius: messageMetrics.userMessageRadius,
-      borderCurve: "continuous",
-      backgroundColor: palette().userBubble,
-      paddingHorizontal: messageMetrics.userMessageRadius,
-      paddingVertical: messageMetrics.userMessagePaddingBlock,
-      gap: space.md,
-    }}>
+    <UserMessageSurface testID={`question-reply-${props.id}`} style={{ maxWidth: flowMessageWidthLimit(), gap: space.md }}>
       <Each of={props.replies} key="index">
         {reply => <View style={{ minWidth: 0, gap: space.xs }}>
           <Text style={{ ...textStyle("smallBody", { color: palette().userBubbleText }), userSelect: "text" }}>
@@ -61,7 +51,7 @@ function QuestionReplyBubble(props: { id: string; replies: QuestionReply[] }) {
           </Each>
         </View>}
       </Each>
-    </View>
+    </UserMessageSurface>
   );
 }
 
