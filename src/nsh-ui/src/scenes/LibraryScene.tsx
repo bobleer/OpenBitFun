@@ -16,7 +16,7 @@ import { deviceContext, LIBRARY_TABS, libraryTab, type LibraryTab } from "../sta
 import { compactLayout, layout, palette, space, textStyle } from "../theme";
 import { deviceException } from "../ui/fleet";
 import { CaptionDragStrip, SceneCaptionInset } from "../ui/titleBar";
-import { SmoothSwap } from "../ui/motion";
+import { createDirectionTracker, SmoothSwap } from "../ui/motion";
 import { UnderlineTabs } from "../ui/primitives";
 import { studioCompact, trackStudioWidth } from "../ui/studio";
 import { AgentsScene } from "./AgentsScene";
@@ -130,6 +130,7 @@ function detailViewActive(): boolean {
 
 /** The Library route: header, then the open tab's scene. */
 export function LibraryScene() {
+  const tabDirection = createDirectionTracker(() => LIBRARY_TABS, libraryTab);
   return (
     <View
       onLayout={trackStudioWidth}
@@ -140,7 +141,7 @@ export function LibraryScene() {
       <If when={!detailViewActive()}>
         <LibraryHeader />
       </If>
-      <SmoothSwap swapKey={libraryTab} skipInitial>
+      <SmoothSwap swapKey={libraryTab} direction={tabDirection} skipInitial>
         {tab => tabScene(tab as LibraryTab)}
       </SmoothSwap>
     </View>

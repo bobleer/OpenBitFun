@@ -4,7 +4,7 @@
 // flex-bounded scrolling, pause-on-hover toasts, and Break-UI overflow guards.
 
 import { bindPickerNavigation } from "./pickerNavigation";
-import { PopupOverlay, PopupPresence, usePopupOpen } from "./popupPresence";
+import { PopupOverlay, PopupPresence, usePopupOpen, usePopupProgress } from "./popupPresence";
 import {
   Clipboard,
   Overlay,
@@ -56,13 +56,19 @@ import {
 import { Icon, type IconName } from "./icons";
 import {
   MOTION_DURATION,
+  MOTION_EASE_DRAWER_BEZIER,
+  MOTION_EASE_STANDARD,
   MOTION_EASE_STANDARD_BEZIER,
-  drawerEnterMotion,
+  REDUCED_MOTION_FADE_MS,
+  SlidingRowHighlight,
+  createMenuItemStaggerOpacity,
+  createSheetMotion,
   enterMotion,
-  modalEnterMotion,
+  motionDuration,
+  motionReduced,
   paintTransition,
-  popoverEnterMotion,
   popoverOrigin,
+  popupMenuTransform,
   pressTransition,
   tactileActiveStyle,
 } from "./motion";
@@ -447,16 +453,22 @@ function ModalCard(props: ModalDialogProps & {
   onEscapeKey: () => void;
   escapeArmed: () => boolean;
   onFooterHeight: (height: number) => void;
+  onSheetHeight: (height: number) => void;
+  sheet: ReturnType<typeof createSheetMotion>;
 }) {
-  // Centered modal on desktop; bottom sheet with grab handle on phone (<720).
-  const motion = compactLayout() ? drawerEnterMotion("bottom") : modalEnterMotion();
-  if (props.closeOnEscape !== false) {
-    cleanup(registerEscapeDismiss(() => props.onEscapeKey()));
-  }
+  // Centered modal on desktop; full-travel 1:1 draggable bottom sheet on phone (<720).
+  effect(() => {
+    if (!props.open || props.closeOnEscape === false) return;
+    return registerEscapeDismiss(() => props.onEscapeKey());
+  });
   return (
     <View
       role="dialog"
       accessibilityLabel={props.accessibilityLabel ?? props.title ?? "Dialog"}
+      accessibilityElementsHidden={!props.open}
+      onLayout={event => {
+        if (event.bounds.size.height > 0) props.onSheetHeight(event.bounds.size.height);
+      }}
       style={{
         width: "100%",
         maxWidth: compactLayout() ? "100%" : dialog.width[props.size ?? "md"],
@@ -477,32 +489,39 @@ function ModalCard(props: ModalDialogProps & {
         flexDirection: "column",
         paddingBottom: compactLayout() && !props.footer ? safeArea().bottom : 0,
         transformOrigin: compactLayout() ? "bottom center" : "center",
-        transform: motion.transform,
+        opacity: props.sheet.surfaceOpacity(),
+        transform: props.sheet.surfaceTransform(),
+        pointerEvents: props.open ? "auto" : "none",
       }}
     >
-      <If when={compactLayout()}>
-        <View style={{ alignItems: "center", paddingTop: space.sm, paddingBottom: space.xs, flexShrink: 0 }}>
+      <View {...(compactLayout() ? props.sheet.panHandlers : undefined)} style={{ flexShrink: 0 }}>
+        <If when={compactLayout()}>
           <View
-            style={{
-              width: 36,
-              height: 4,
-              borderRadius: radii.pill,
-              backgroundColor: palette().borderStrong,
-            }}
-          />
-        </View>
-      </If>
-      <If when={props.title ?? ""}>
-        {titleText => (
-          <ModalHeader
-            title={titleText()}
-            subtitle={props.subtitle}
-            leading={props.leading}
-            right={props.headerActions}
-            onClose={props.hideCloseButton ? undefined : props.onClose}
-          />
-        )}
-      </If>
+            accessibilityLabel="sheet-drag-handle"
+            style={{ alignItems: "center", paddingTop: space.sm, paddingBottom: space.xs, flexShrink: 0 }}
+          >
+            <View
+              style={{
+                width: 36,
+                height: 4,
+                borderRadius: radii.pill,
+                backgroundColor: palette().borderStrong,
+              }}
+            />
+          </View>
+        </If>
+        <If when={props.title ?? ""}>
+          {titleText => (
+            <ModalHeader
+              title={titleText()}
+              subtitle={props.subtitle}
+              leading={props.leading}
+              right={props.headerActions}
+              onClose={props.hideCloseButton ? undefined : props.onClose}
+            />
+          )}
+        </If>
+      </View>
       <ModalBody
         hasHeader={Boolean(props.title)}
         scrollable={props.scrollable}
@@ -535,6 +554,7 @@ function ModalCard(props: ModalDialogProps & {
 
 export function ModalDialog(props: ModalDialogProps) {
   const footerHeight = signal(0);
+  const sheetHeight = signal(0);
   // Once someone typed into the dialog, a click on the backdrop no longer closes it,
   // and Escape asks to be pressed a second time before it throws the input away.
   const edited = signal(false);
@@ -587,6 +607,13 @@ export function ModalDialog(props: ModalDialogProps) {
       disarmEscape();
     }
   });
+  const sheet = createSheetMotion({
+    open: () => props.open,
+    edge: () => (compactLayout() ? "bottom" : "center"),
+    extent: () => Math.max(280, sheetHeight() || Math.round(windowSize().height * 0.72)),
+    canDismiss: () => (props.closeOnBackdropPress ?? true) && !edited() && !props.keepOpenOnBackdrop,
+    onDismiss: () => props.onClose(),
+  });
   const form: ModalFormBinding = {
     markEdited: () => {
       if (!edited()) edited.set(true);
@@ -601,9 +628,9 @@ export function ModalDialog(props: ModalDialogProps) {
     hasSubmit: () => Boolean(props.onSubmit),
   };
   return (
-    <If when={props.open}>
+    <If when={sheet.present()}>
       <Dialog
-        open={props.open}
+        open={sheet.present()}
         animation="fade"
         accessibilityLabel={props.accessibilityLabel ?? props.title ?? "Dialog"}
         // A transparent view handles outside presses separately from Escape, back and swipe.
@@ -624,26 +651,34 @@ export function ModalDialog(props: ModalDialogProps) {
           padding: compactLayout() ? 0 : dialog.viewportGutter,
           alignItems: compactLayout() ? "stretch" : "center",
           justifyContent: compactLayout() ? "flex-end" : "center",
-          pointerEvents: "box-none",
+          pointerEvents: props.open ? "box-none" : "none",
         }}
       >
         <View
           testID={`${props.accessibilityLabel ?? "dialog"}-backdrop`}
           focusable={false}
-          onPress={backdropPress}
+          onPress={props.open ? backdropPress : undefined}
           style={{
             position: "absolute",
             left: 0,
             top: 0,
             right: 0,
             bottom: 0,
+            pointerEvents: props.open ? "auto" : "none",
           }}
         />
         {/* Bottom sheets reserve their measured footer so notices cannot cover actions. */}
         <ToastHost inOverlay bottomOffset={compactLayout() && props.footer
           ? Math.max(0, footerHeight() - safeArea().bottom) : 0} />
         <ModalFormContext.Provider value={form}>
-          <ModalCard {...props} onEscapeKey={escapeKey} escapeArmed={escapeArmed} onFooterHeight={footerHeight.set} />
+          <ModalCard
+            {...props}
+            onEscapeKey={escapeKey}
+            escapeArmed={escapeArmed}
+            onFooterHeight={footerHeight.set}
+            onSheetHeight={sheetHeight.set}
+            sheet={sheet}
+          />
         </ModalFormContext.Provider>
       </Dialog>
     </If>
@@ -706,14 +741,36 @@ function MenuSurface(props: {
   onDismiss: () => void;
   onClose: () => void;
 }) {
-  const motion = popoverEnterMotion(props.placement, props.align, MOTION_DURATION.popover);
+  const popupProgress = usePopupProgress();
   const open = usePopupOpen();
   const confirmingId = () => props.confirmingId;
   const enabledItems = () => props.items.filter(item => !item.header && !item.disabled && item.label);
   const activeId = signal<string | null>(enabledItems()[0]?.id ?? null);
   const activeDescendant = signal<ViewRef | null>(null);
   const rowRefs = new Map<string, ViewRef>();
+  const rowMetrics = signal<Record<string, { wrapY: number; itemY: number; height: number }>>({});
   let menuRef: ViewRef | null = null;
+
+  const updateRowMetric = (id: string, patch: Partial<{ wrapY: number; itemY: number; height: number }>) => {
+    rowMetrics.update(current => {
+      const prev = current[id] ?? { wrapY: 0, itemY: 0, height: 0 };
+      const next = { ...prev, ...patch };
+      if (prev.wrapY === next.wrapY && prev.itemY === next.itemY && prev.height === next.height) return current;
+      return { ...current, [id]: next };
+    });
+  };
+  const activeItem = () => {
+    const id = activeId();
+    if (!id || confirmingId() !== null) return null;
+    return props.items.find(item => item.id === id && !item.header && !item.disabled) ?? null;
+  };
+  const activeHighlightRect = computed<{ y: number; height: number } | null>(() => {
+    const item = activeItem();
+    if (!item) return null;
+    const metric = rowMetrics()[item.id];
+    if (!metric || metric.height <= 0) return null;
+    return { y: metric.wrapY + metric.itemY, height: metric.height };
+  });
 
   const highlight = (id: string | null, reveal = false) => {
     const node = id === null ? null : rowRefs.get(id) ?? null;
@@ -799,8 +856,8 @@ function MenuSurface(props: {
           maxHeight: props.maxHeight,
           padding: menu.padding,
           transformOrigin: popoverOrigin(props.placement, props.align),
+          transform: popupMenuTransform(popupProgress, props.placement),
         },
-        motion.style,
       ]}
     >
       <Scroll
@@ -812,10 +869,20 @@ function MenuSurface(props: {
         }}
         scrollbar={true}
       >
-        <View style={{ gap: menu.rowGap }}>
+        <View style={{ position: "relative", gap: menu.rowGap }}>
+          <SlidingRowHighlight
+            activeRect={activeHighlightRect}
+            backgroundColor={() => (activeItem()?.danger ? palette().dangerSoft : listRowHoverBg())}
+            radius={menu.itemRadius}
+          />
           <Each of={props.items} key={item => item.id}>
-            {item => (
-              <View style={{ gap: menu.rowGap }}>
+            {(item, index) => {
+              const rowOpacity = createMenuItemStaggerOpacity(index, open);
+              return (
+              <View
+                onLayout={event => updateRowMetric(item().id, { wrapY: event.bounds.origin.y })}
+                style={{ gap: menu.rowGap, opacity: rowOpacity() }}
+              >
                 <If when={Boolean(item().separator)}>
                   <View
                     style={{
@@ -860,6 +927,11 @@ function MenuSurface(props: {
                           else rowRefs.delete(id);
                           if (id === activeId()) activeDescendant.set(node);
                         }}
+                        onLayout={event =>
+                          updateRowMetric(item().id, {
+                            itemY: event.bounds.origin.y,
+                            height: event.bounds.size.height,
+                          })}
                         role="menuitem"
                         testID={item().testID}
                         focusable={false}
@@ -881,19 +953,16 @@ function MenuSurface(props: {
                           paddingVertical: space.xs,
                           borderRadius: menu.itemRadius,
                           borderCurve: "continuous",
-                          backgroundColor: confirmingId() === null && activeId() === item().id && !item().disabled
-                            ? listRowHoverBg()
-                            : "transparent",
+                          backgroundColor:
+                            confirmingId() === null &&
+                            activeId() === item().id &&
+                            !item().disabled &&
+                            !activeHighlightRect()
+                              ? (item().danger ? palette().dangerSoft : listRowHoverBg())
+                              : "transparent",
                           cursor: item().disabled ? "not-allowed" : "pointer",
                           userSelect: "none",
                           ...pressTransition(MOTION_DURATION.fast),
-                        }}
-                        hoverStyle={{
-                          backgroundColor: item().disabled
-                            ? "transparent"
-                            : item().danger
-                              ? palette().dangerSoft
-                              : listRowHoverBg(),
                         }}
                         activeStyle={tactileActiveStyle(0.985, {
                           backgroundColor: item().danger
@@ -957,7 +1026,7 @@ function MenuSurface(props: {
                     <View
                       accessibilityLabel={`${item().id}-inline-confirm`}
                       style={{
-                        minHeight: compactLayout() ? layout.touchTarget : 30,
+                        minHeight: compactLayout() ? layout.touchTarget : menu.itemHeight,
                         flexDirection: "row",
                         alignItems: "center",
                         gap: space.xs,
@@ -1045,7 +1114,8 @@ function MenuSurface(props: {
                   </If>
                 </If>
               </View>
-            )}
+              );
+            }}
           </Each>
         </View>
       </Scroll>
@@ -1092,8 +1162,15 @@ export function DropdownMenu(props: DropdownMenuProps) {
   };
 
   return (
-    <PopupPresence when={props.open ? props.items : null} onExitComplete={props.onExitComplete}>
+    <PopupPresence
+      when={props.open ? props.items : null}
+      enterDuration={() => motionDuration(MOTION_DURATION.menuInMobile, { desktopMs: MOTION_DURATION.menuIn })}
+      exitDuration={MOTION_DURATION.menuOut}
+      easing={MOTION_EASE_DRAWER_BEZIER}
+      onExitComplete={props.onExitComplete}
+    >
       {items => <PopupOverlay
+        opaqueSurface
         anchor={props.anchor ?? null}
         placement={props.placement ?? "bottom"}
         align={props.align ?? "start"}
@@ -1186,12 +1263,12 @@ function SelectPopoverSurface<T extends string>(props: {
   listRef: (node: ViewRef | null) => void;
   onActiveOption: (node: ViewRef | null) => void;
 }) {
+  const popupProgress = usePopupProgress();
   const open = usePopupOpen();
   let searchInput: InputRef | undefined;
   const queryFocused = signal(false);
   const composing = signal(false);
   effect(() => open() ? registerEscapeDismiss(props.onClose) : undefined);
-  const motion = popoverEnterMotion(props.placement, props.align, MOTION_DURATION.popover);
 
   const enabledOptions = () => props.options.filter(option => !option.disabled);
   const startValue = (options: readonly SelectDropdownOption<T>[]) =>
@@ -1199,6 +1276,24 @@ function SelectPopoverSurface<T extends string>(props: {
   const highlighted = signal<T | null>(startValue(enabledOptions()));
   const activeOption = signal<ViewRef | null>(null);
   const rowRefs = new Map<string, ViewRef>();
+  const rowMetrics = signal<Record<string, { wrapY: number; itemY: number; height: number }>>({});
+  const updateRowMetric = (value: string, patch: Partial<{ wrapY: number; itemY: number; height: number }>) => {
+    rowMetrics.update(current => {
+      const prev = current[value] ?? { wrapY: 0, itemY: 0, height: 0 };
+      const next = { ...prev, ...patch };
+      if (prev.wrapY === next.wrapY && prev.itemY === next.itemY && prev.height === next.height) return current;
+      return { ...current, [value]: next };
+    });
+  };
+  const activeHighlightRect = computed<{ y: number; height: number } | null>(() => {
+    const val = highlighted();
+    if (!val) return null;
+    const option = props.options.find(item => item.value === val && !item.disabled);
+    if (!option) return null;
+    const metric = rowMetrics()[val];
+    if (!metric || metric.height <= 0) return null;
+    return { y: metric.wrapY + metric.itemY, height: metric.height };
+  });
   const highlight = (value: T | null, reveal = false) => {
     highlighted.set(value);
     const node = value === null ? null : rowRefs.get(value) ?? null;
@@ -1270,9 +1365,9 @@ function SelectPopoverSurface<T extends string>(props: {
           maxHeight: props.maxHeight,
           padding: menu.padding,
           transformOrigin: popoverOrigin(props.placement, props.align),
+          transform: popupMenuTransform(popupProgress, props.placement),
           gap: 6,
         },
-        motion.style,
       ]}
     >
       <If when={Boolean(props.searchable)}>
@@ -1335,10 +1430,24 @@ function SelectPopoverSurface<T extends string>(props: {
         style={{ flexShrink: 1, minHeight: 0, maxHeight: listMaxHeight() }}
         scrollbar={true}
       >
-        <View style={{ gap: menu.rowGap }}>
+        <View style={{ position: "relative", gap: menu.rowGap }}>
+          <SlidingRowHighlight
+            activeRect={activeHighlightRect}
+            backgroundColor={listRowHoverBg}
+            radius={menu.itemRadius}
+          />
           <Each of={props.options} key={opt => opt.value}>
-            {opt => (
-              <View style={{ gap: menu.rowGap }}>
+            {(opt, index) => {
+              const rowOpacity = createMenuItemStaggerOpacity(
+                index,
+                open,
+                () => props.query.trim().length > 0,
+              );
+              return (
+              <View
+                onLayout={event => updateRowMetric(opt().value, { wrapY: event.bounds.origin.y })}
+                style={{ gap: menu.rowGap, opacity: rowOpacity() }}
+              >
                 <If when={Boolean(opt().separator)}>
                   <View
                     style={{
@@ -1358,6 +1467,11 @@ function SelectPopoverSurface<T extends string>(props: {
                       props.onActiveOption(el);
                     }
                   }}
+                  onLayout={event =>
+                    updateRowMetric(opt().value, {
+                      itemY: event.bounds.origin.y,
+                      height: event.bounds.size.height,
+                    })}
                   onMouseEnter={() => {
                     if (!opt().disabled) highlight(opt().value);
                   }}
@@ -1381,13 +1495,13 @@ function SelectPopoverSurface<T extends string>(props: {
                     paddingVertical: space.xs,
                     borderRadius: menu.itemRadius,
                     borderCurve: "continuous",
-                    backgroundColor: highlighted() === opt().value ? listRowHoverBg() : "transparent",
+                    backgroundColor:
+                      highlighted() === opt().value && !activeHighlightRect()
+                        ? listRowHoverBg()
+                        : "transparent",
                     cursor: opt().disabled ? "not-allowed" : "pointer",
                     userSelect: "none",
                     ...pressTransition(MOTION_DURATION.fast),
-                  }}
-                  hoverStyle={{
-                    backgroundColor: opt().disabled ? "transparent" : listRowHoverBg(),
                   }}
                   activeStyle={tactileActiveStyle(0.985, {
                     backgroundColor: palette().buttonSecondaryHover,
@@ -1409,7 +1523,8 @@ function SelectPopoverSurface<T extends string>(props: {
                   />
                 </View>
               </View>
-            )}
+              );
+            }}
           </Each>
           <If when={props.options.length === 0}>
             <View style={{ alignItems: "center", paddingHorizontal: space.md, paddingVertical: space.lg }}>
@@ -1591,15 +1706,31 @@ export function SelectDropdown<T extends string = string>(props: SelectDropdownP
         >
           {selectedLabel()}
         </Text>
-        <Icon
-          name={open() ? "chevron-up" : "chevron-down"}
-          size={select.indicator}
-          color={placeholderColor()}
-        />
+        <View
+          style={{
+            flexShrink: 0,
+            transform: [{ rotate: open() ? "180deg" : "0deg" }],
+            transitionProperty: motionReduced() ? "none" : "transform",
+            transitionDuration: motionReduced() ? 0 : MOTION_DURATION.fast,
+            transitionTimingFunction: MOTION_EASE_STANDARD,
+          }}
+        >
+          <Icon
+            name="chevron-down"
+            size={select.indicator}
+            color={placeholderColor()}
+          />
+        </View>
       </View>
 
-      <PopupPresence when={open()}>
+      <PopupPresence
+        when={open()}
+        enterDuration={() => motionDuration(MOTION_DURATION.menuInMobile, { desktopMs: MOTION_DURATION.menuIn })}
+        exitDuration={MOTION_DURATION.menuOut}
+        easing={MOTION_EASE_DRAWER_BEZIER}
+      >
         <PopupOverlay
+          opaqueSurface
           anchor={anchorRef()}
           placement={props.placement ?? "bottom"}
           align={props.align ?? "start"}
@@ -1906,30 +2037,46 @@ function ToastCard(props: { entry: InternalToastEntry }) {
   }
 
   const motion = createMotion({
-    enter: {
-      keyframes: {
-        opacity: [0, 1],
-        translateY: [10, 0],
-        scale: [0.97, 1],
-      },
-      duration: MOTION_DURATION.toast,
-      easing: MOTION_EASE_STANDARD_BEZIER,
-    },
+    enter: motionReduced()
+      ? {
+          keyframes: { opacity: [0, 1] },
+          duration: REDUCED_MOTION_FADE_MS,
+          easing: MOTION_EASE_STANDARD_BEZIER,
+          ignoreReduceMotion: true,
+        }
+      : {
+          keyframes: {
+            opacity: [0, 1],
+            translateY: [10, 0],
+            scale: [0.97, 1],
+          },
+          duration: MOTION_DURATION.toast,
+          easing: MOTION_EASE_STANDARD_BEZIER,
+        },
   });
 
   let exitPlayed = false;
   effect(() => {
     if (props.entry.exiting && !exitPlayed) {
       exitPlayed = true;
-      void motion.play({
-        keyframes: {
-          opacity: [1, 0],
-          translateY: [0, 6],
-          scale: [1, 0.97],
-        },
-        duration: TOAST_EXIT_MS,
-        easing: MOTION_EASE_STANDARD_BEZIER,
-      });
+      void motion.play(
+        motionReduced()
+          ? {
+              keyframes: { opacity: [1, 0] },
+              duration: REDUCED_MOTION_FADE_MS,
+              easing: MOTION_EASE_STANDARD_BEZIER,
+              ignoreReduceMotion: true,
+            }
+          : {
+              keyframes: {
+                opacity: [1, 0],
+                translateY: [0, 6],
+                scale: [1, 0.97],
+              },
+              duration: TOAST_EXIT_MS,
+              easing: MOTION_EASE_STANDARD_BEZIER,
+            },
+      );
     }
   });
 

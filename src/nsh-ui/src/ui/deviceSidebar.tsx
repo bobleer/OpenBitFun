@@ -53,7 +53,7 @@ import { compactLayout, layout, palette, radii, space, textStyle } from "../them
 import { formatRelativeTime } from "../format";
 import { StateMark, deviceException, deviceGlyphIcon, stateColor, type MarkState } from "./fleet";
 import { Icon, type IconName } from "./icons";
-import { MOTION_DURATION, paintTransition, rotatingChevronStyle } from "./motion";
+import { MOTION_DURATION, SmoothDisclosure, animateLayout, paintTransition, rotatingChevronStyle } from "./motion";
 import { ContextMenuOverlay, DropdownMenu, pushToast, type DropdownMenuItem } from "./overlays";
 import { Badge, Button, IconButton, TooltipBubble, focusRingStyle } from "./primitives";
 import { externalSessionSourceLabel } from "../externalSession";
@@ -516,9 +516,100 @@ function WorkspaceBranch(props: { node: DeviceTreeNode; workspace: TreeWorkspace
   });
   const childIndent = () => props.indent;
   const host = () => remoteWorkspaceHost(props.workspace);
+  const hasBranchBody = () =>
+    (!remote() && Boolean(sources()?.length || selectedSource())) ||
+    (!remote() && discovery() !== "idle") ||
+    (Boolean(selectedSource()) && !rows().length && discovery() === "idle") ||
+    rows().length > 0 ||
+    hasMore() ||
+    canShowLess();
   return (
-    <View accessibilityLabel={`sidebar-workspace-${props.workspace.workspaceId}`} style={{ gap: layout.navItemGap }}>
-      <TreeRow
+    <View accessibilityLabel={`sidebar-workspace-${props.workspace.workspaceId}`}>
+      <SmoothDisclosure
+        open={() => open() && hasBranchBody()}
+        contentGap={layout.navItemGap}
+        content={() => (
+          <View style={{ gap: layout.navItemGap }}>
+            <If when={!remote() && Boolean(sources()?.length || selectedSource())}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs,
+                paddingLeft: childIndent() + space.xl, paddingRight: space.sm }}>
+                <RowMenuButton
+                  label={selectedSource() === "openbitfun" ? "OpenBitFun" :
+                    EXTERNAL_SESSION_NAMES[selectedSource() ?? ""] ?? tr("sessions.externalSourceAll")}
+                  accessibilityLabel={`sidebar-source-filter-${props.workspace.workspaceId}`}
+                  tooltip={tr("sessions.externalSourceFilter")}
+                  items={() => ["", "openbitfun", ...(sources() ?? [])].map(id => ({
+                    id: id || "all",
+                    accessibilityLabel: ["sidebar-source-option", props.workspace.workspaceId, id || "all"].join("-"),
+                    label: !id ? tr("sessions.externalSourceAll") : (EXTERNAL_SESSION_NAMES[id] ?? (id === "openbitfun" ? "OpenBitFun" : id)),
+                    active: (selectedSource() ?? "") === id,
+                    onSelect: () => {
+                      resetWorkspaceVisibleCount(key());
+                      void readCatalog(false, id, SESSION_PAGE);
+                    },
+                  }))}
+                />
+              </View>
+            </If>
+            <If when={!remote() && discovery() !== "idle"}>
+              <QuietRow indent={childIndent()} accessibilityLabel={`sidebar-source-refresh-${props.workspace.workspaceId}`}
+                label={tr(discovery() === "failed" ? "sessions.externalDiscoveryRetry" :
+                  discovery() === "unsupported" ? "sessions.externalHistoryUpdateHost" :
+                  discovery() === "warning" ? "sessions.externalDiscoveryPartial" : "sessions.externalDiscoveryLoading")}
+                onPress={() => { if (discovery() !== "loading") void readCatalog(true); }} />
+            </If>
+            <If when={Boolean(selectedSource()) && !rows().length && discovery() === "idle"}>
+              <Text style={{ ...textStyle("caption", { color: palette().chromeTextMuted }),
+                paddingLeft: childIndent() + space.xl }}>{tr("sessions.externalDiscoveryEmpty")}</Text>
+            </If>
+            <If when={rows().length > 0 || hasMore() || canShowLess()}>
+              <View style={{ gap: layout.navItemGap }}>
+                <Each of={rows()} key={row => row.sessionId}>
+                  {row => (
+                    <SessionRow
+                      node={props.node}
+                      workspaceId={props.workspace.workspaceId}
+                      row={row()}
+                      indent={childIndent()}
+                      onNavigate={props.onNavigate}
+                    />
+                  )}
+                </Each>
+                <If when={hasMore() || canShowLess()}>
+                  <QuietRow
+                    indent={childIndent()}
+                    label={
+                      loadingMore()
+                        ? tr("common.loading")
+                        : hasMore()
+                          ? unlisted() > 0 && !hasMoreLoaded()
+                            ? tr("allSessions.more", { count: unlisted() })
+                            : tr("history.showMore")
+                          : tr("common.showLess")
+                    }
+                    accessibilityLabel={`sidebar-show-more-${props.workspace.workspaceId}`}
+                    onPress={() => {
+                      if (loadingMore()) return;
+                      animateLayout();
+                      if (hasMore()) {
+                        void showMore();
+                        return;
+                      }
+                      const k = key();
+                      workspaceVisibleCount.update(all => {
+                        const next = { ...all };
+                        delete next[k];
+                        return next;
+                      });
+                    }}
+                  />
+                </If>
+              </View>
+            </If>
+          </View>
+        )}
+      >
+        <TreeRow
         indent={props.indent}
         testID={`sidebar-workspace-row-${props.workspace.workspaceId}`}
         accessibilityLabel={`sidebar-workspace-toggle-${props.workspace.workspaceId}`}
@@ -614,82 +705,8 @@ function WorkspaceBranch(props: { node: DeviceTreeNode; workspace: TreeWorkspace
             </View>
           )}
         </If>
-      </TreeRow>
-      <If when={open() && !remote() && Boolean(sources()?.length || selectedSource())}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs,
-          paddingLeft: childIndent() + space.xl, paddingRight: space.sm }}>
-          <RowMenuButton
-            label={selectedSource() === "openbitfun" ? "OpenBitFun" :
-              EXTERNAL_SESSION_NAMES[selectedSource() ?? ""] ?? tr("sessions.externalSourceAll")}
-            accessibilityLabel={`sidebar-source-filter-${props.workspace.workspaceId}`}
-            tooltip={tr("sessions.externalSourceFilter")}
-            items={() => ["", "openbitfun", ...(sources() ?? [])].map(id => ({
-              id: id || "all",
-              accessibilityLabel: ["sidebar-source-option", props.workspace.workspaceId, id || "all"].join("-"),
-              label: !id ? tr("sessions.externalSourceAll") : (EXTERNAL_SESSION_NAMES[id] ?? (id === "openbitfun" ? "OpenBitFun" : id)),
-              active: (selectedSource() ?? "") === id,
-              onSelect: () => {
-                resetWorkspaceVisibleCount(key());
-                void readCatalog(false, id, SESSION_PAGE);
-              },
-            }))}
-          />
-        </View>
-      </If>
-      <If when={open() && !remote() && discovery() !== "idle"}>
-        <QuietRow indent={childIndent()} accessibilityLabel={`sidebar-source-refresh-${props.workspace.workspaceId}`}
-          label={tr(discovery() === "failed" ? "sessions.externalDiscoveryRetry" :
-            discovery() === "unsupported" ? "sessions.externalHistoryUpdateHost" :
-            discovery() === "warning" ? "sessions.externalDiscoveryPartial" : "sessions.externalDiscoveryLoading")}
-          onPress={() => { if (discovery() !== "loading") void readCatalog(true); }} />
-      </If>
-      <If when={open() && Boolean(selectedSource()) && !rows().length && discovery() === "idle"}>
-        <Text style={{ ...textStyle("caption", { color: palette().chromeTextMuted }),
-          paddingLeft: childIndent() + space.xl }}>{tr("sessions.externalDiscoveryEmpty")}</Text>
-      </If>
-      <If when={open() && (rows().length > 0 || hasMore() || canShowLess())}>
-        <View style={{ gap: layout.navItemGap }}>
-          <Each of={rows()} key={row => row.sessionId}>
-            {row => (
-              <SessionRow
-                node={props.node}
-                workspaceId={props.workspace.workspaceId}
-                row={row()}
-                indent={childIndent()}
-                onNavigate={props.onNavigate}
-              />
-            )}
-          </Each>
-          <If when={hasMore() || canShowLess()}>
-            <QuietRow
-              indent={childIndent()}
-              label={
-                loadingMore()
-                  ? tr("common.loading")
-                  : hasMore()
-                    ? unlisted() > 0 && !hasMoreLoaded()
-                      ? tr("allSessions.more", { count: unlisted() })
-                      : tr("history.showMore")
-                    : tr("common.showLess")
-              }
-              accessibilityLabel={`sidebar-show-more-${props.workspace.workspaceId}`}
-              onPress={() => {
-                if (loadingMore()) return;
-                if (hasMore()) {
-                  void showMore();
-                  return;
-                }
-                const k = key();
-                workspaceVisibleCount.update(all => {
-                  const next = { ...all };
-                  delete next[k];
-                  return next;
-                });
-              }}
-            />
-          </If>
-        </View>
-      </If>
+        </TreeRow>
+      </SmoothDisclosure>
     </View>
   );
 }
@@ -786,8 +803,13 @@ function DeviceSection(props: { node: DeviceTreeNode; onNavigate?: () => void })
   });
   const id = () => props.node.deviceId || "local";
   return (
-    <View accessibilityLabel={`sidebar-device-${id()}`} style={{ gap: layout.navItemGap }}>
-      <TreeRow
+    <View accessibilityLabel={`sidebar-device-${id()}`}>
+      <SmoothDisclosure
+        open={open}
+        contentGap={layout.navItemGap}
+        content={() => <WorkspaceList node={props.node} indent={0} single={false} onNavigate={props.onNavigate} />}
+      >
+        <TreeRow
         indent={0}
         testID={`sidebar-device-row-${id()}`}
         accessibilityLabel={`sidebar-device-toggle-${id()}`}
@@ -880,10 +902,8 @@ function DeviceSection(props: { node: DeviceTreeNode; onNavigate?: () => void })
             </View>
           </If>
         </View>
-      </TreeRow>
-      <If when={open()}>
-        <WorkspaceList node={props.node} indent={0} single={false} onNavigate={props.onNavigate} />
-      </If>
+        </TreeRow>
+      </SmoothDisclosure>
     </View>
   );
 }
@@ -934,81 +954,88 @@ function RecentlyClosed(props: { node: DeviceTreeNode; indent: number }) {
   };
   return (
     <If when={rows().length > 0}>
-      <View style={{ gap: layout.navItemGap }}>
-        <TreeRow
-          indent={props.indent}
-          accessibilityLabel="sidebar-recently-closed"
-          expanded={recentlyClosedOpen()}
-          onPress={() => recentlyClosedOpen.update(open => !open)}
-          leading={
-            <View style={rotatingChevronStyle(recentlyClosedOpen())}>
-              <Icon name="chevron-right" size={12} color={palette().chromeTextMuted} />
+      <View>
+        <SmoothDisclosure
+          open={recentlyClosedOpen}
+          contentGap={layout.navItemGap}
+          content={() => (
+            <View style={{ gap: layout.navItemGap }}>
+              <Each of={rows()} key={record => record.id}>
+                {record => {
+                  const hovered = signal(false);
+                  const menuOpen = signal(false);
+                  return (
+                    <TreeRow
+                      indent={props.indent + INDENT}
+                      testID={`recent-workspace-${record().id}`}
+                      accessibilityLabel={`recent-workspace-reopen-${record().id}`}
+                      disabledReason={record().directoryUnavailable ? tr("workspace.directoryUnavailable") : undefined}
+                      onHover={value => hovered.set(value)}
+                      onPress={() => void openRecentWorkspace(record())}
+                      leading={
+                        <WorkspaceRowIcon
+                          workspaceId={record().id}
+                          name={workspaceGlyphIcon(record().iconGlyph, defaultWorkspaceIcon(record(), false))}
+                        />
+                      }
+                      trailing={
+                        <HoverActions visible={record().directoryUnavailable || hovered() || menuOpen() || touchFirst}>
+                          <RowMenuButton
+                            items={() => {
+                              const remove: DropdownMenuItem = {
+                                id: `recent-workspace-remove-${record().id}`,
+                                label: tr("allSessions.removeRecent"),
+                                icon: "close",
+                                accessibilityLabel: `recent-workspace-remove-${record().id}`,
+                                onSelect: () => {
+                                  const name = recentLabel(record());
+                                  void forgetRecentWorkspace(record().id).then(() =>
+                                    pushToast(tr("allSessions.recentRemoved", { name }), "info"),
+                                  );
+                                },
+                              };
+                              if (record().directoryUnavailable) return [remove];
+                              return [
+                                {
+                                  id: `recent-workspace-open-${record().id}`,
+                                  label: tr("allSessions.reopen"),
+                                  icon: "folder-open",
+                                  onSelect: () => void openRecentWorkspace(record()),
+                                },
+                                remove,
+                              ];
+                            }}
+                            accessibilityLabel={`recent-workspace-actions-${record().id}`}
+                            tooltip={tr("workspace.actions")}
+                            onOpenChange={value => menuOpen.set(value)}
+                          />
+                        </HoverActions>
+                      }
+                    >
+                      <RowLabel text={recentLabel(record())} weight="400" muted />
+                    </TreeRow>
+                  );
+                }}
+              </Each>
             </View>
-          }
+          )}
         >
-          <Text style={{ ...textStyle("caption", { color: palette().chromeTextMuted }), flex: 1, minWidth: 0, numberOfLines: 1 }}>
-            {tr("allSessions.recentlyClosed", { count: rows().length })}
-          </Text>
-        </TreeRow>
-        <If when={recentlyClosedOpen()}>
-          <Each of={rows()} key={record => record.id}>
-            {record => {
-              const hovered = signal(false);
-              const menuOpen = signal(false);
-              return (
-                <TreeRow
-                  indent={props.indent + INDENT}
-                  testID={`recent-workspace-${record().id}`}
-                  accessibilityLabel={`recent-workspace-reopen-${record().id}`}
-                  disabledReason={record().directoryUnavailable ? tr("workspace.directoryUnavailable") : undefined}
-                  onHover={value => hovered.set(value)}
-                  onPress={() => void openRecentWorkspace(record())}
-                  leading={
-                    <WorkspaceRowIcon
-                      workspaceId={record().id}
-                      name={workspaceGlyphIcon(record().iconGlyph, defaultWorkspaceIcon(record(), false))}
-                    />
-                  }
-                  trailing={
-                    <HoverActions visible={record().directoryUnavailable || hovered() || menuOpen() || touchFirst}>
-                      <RowMenuButton
-                        items={() => {
-                          const remove: DropdownMenuItem = {
-                            id: `recent-workspace-remove-${record().id}`,
-                            label: tr("allSessions.removeRecent"),
-                            icon: "close",
-                            accessibilityLabel: `recent-workspace-remove-${record().id}`,
-                            onSelect: () => {
-                              const name = recentLabel(record());
-                              void forgetRecentWorkspace(record().id).then(() =>
-                                pushToast(tr("allSessions.recentRemoved", { name }), "info"),
-                              );
-                            },
-                          };
-                          if (record().directoryUnavailable) return [remove];
-                          return [
-                            {
-                              id: `recent-workspace-open-${record().id}`,
-                              label: tr("allSessions.reopen"),
-                              icon: "folder-open",
-                              onSelect: () => void openRecentWorkspace(record()),
-                            },
-                            remove,
-                          ];
-                        }}
-                        accessibilityLabel={`recent-workspace-actions-${record().id}`}
-                        tooltip={tr("workspace.actions")}
-                        onOpenChange={value => menuOpen.set(value)}
-                      />
-                    </HoverActions>
-                  }
-                >
-                  <RowLabel text={recentLabel(record())} weight="400" muted />
-                </TreeRow>
-              );
-            }}
-          </Each>
-        </If>
+          <TreeRow
+            indent={props.indent}
+            accessibilityLabel="sidebar-recently-closed"
+            expanded={recentlyClosedOpen()}
+            onPress={() => recentlyClosedOpen.update(open => !open)}
+            leading={
+              <View style={rotatingChevronStyle(recentlyClosedOpen())}>
+                <Icon name="chevron-right" size={12} color={palette().chromeTextMuted} />
+              </View>
+            }
+          >
+            <Text style={{ ...textStyle("caption", { color: palette().chromeTextMuted }), flex: 1, minWidth: 0, numberOfLines: 1 }}>
+              {tr("allSessions.recentlyClosed", { count: rows().length })}
+            </Text>
+          </TreeRow>
+        </SmoothDisclosure>
       </View>
     </If>
   );

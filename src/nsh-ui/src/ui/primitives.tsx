@@ -53,11 +53,14 @@ import { BotCharacter, Icon, type IconName } from "./icons";
 import {
   MOTION_DURATION,
   MOTION_EASE_STANDARD,
+  SelectionCapsule,
   Spinner,
   createPopupFade,
+  motionReduced,
   paintTransition,
   pressTransition,
   tactileActiveStyle,
+  type CapsuleFrame,
 } from "./motion";
 
 // --- Styled Tooltip Bubble (`nsh/base` <Tooltip>) ---
@@ -1463,15 +1466,13 @@ export interface SegmentedTabsProps<T extends string> {
 const SEGMENT_OUTER_RADIUS = radii.md;
 const SEGMENT_PADDING = 2;
 const SEGMENT_INNER_RADIUS = concentricRadius(SEGMENT_OUTER_RADIUS, SEGMENT_PADDING);
-/** The thumb's glide between options: a quick spring that settles without a bounce. */
-const SEGMENT_THUMB_SPRING = { type: "spring", stiffness: 520, damping: 44 } as const;
 
 /**
  * The one segmented control (a language, a mode, a view switch): a quiet
  * borderless track and a raised thumb behind the selected option that glides
- * to the next one. The thumb is laid out from the options' own frames, so
- * options of any width line up; until they are measured the selected option
- * draws the thumb itself. Unselected options change only their text on hover.
+ * (including across wrapped multi-line rows) to the next one. The thumb is laid
+ * out from the options' own frames, so options of any width line up; until they
+ * are measured the selected option draws the thumb itself.
  */
 export function SegmentedTabs<T extends string>(props: SegmentedTabsProps<T>) {
   const size = () => props.size ?? "md";
@@ -1483,13 +1484,10 @@ export function SegmentedTabs<T extends string>(props: SegmentedTabsProps<T>) {
     return `${100 / columns - 2}%` as const;
   };
   const fontPx = () => (size() === "md" ? 13 : 12);
-  const frames = signal<Record<string, { x: number; width: number }>>({});
-  const thumb = signal<ViewRef | null>(null);
-  const frame = () => props.wrap ? null : frames()[props.value] ?? null;
+  const frames = signal<Record<string, CapsuleFrame>>({});
+  const frame = () => frames()[props.value] ?? null;
   const select = (value: T) => {
     if (props.disabled || value === props.value) return;
-    // The thumb's frame moves in this turn: glide it there.
-    if (frame()) thumb()?.animateLayout(SEGMENT_THUMB_SPRING);
     props.onChange(value);
   };
   const thumbStyle = (): ViewStyle => ({
@@ -1521,22 +1519,11 @@ export function SegmentedTabs<T extends string>(props: SegmentedTabsProps<T>) {
         props.style,
       ]}
     >
-      <If when={frame()}>
-        {measured => (
-          <View
-            ref={el => thumb.set(el)}
-            style={{
-              ...thumbStyle(),
-              pointerEvents: "none",
-              position: "absolute",
-              top: SEGMENT_PADDING,
-              bottom: SEGMENT_PADDING,
-              left: measured().x,
-              width: measured().width,
-            }}
-          />
-        )}
-      </If>
+      <SelectionCapsule
+        value={() => props.value}
+        frames={frames}
+        style={thumbStyle}
+      />
       <Each of={props.options} key={option => option.value}>
         {option => {
           const selected = () => option().value === props.value;
@@ -1561,12 +1548,14 @@ export function SegmentedTabs<T extends string>(props: SegmentedTabsProps<T>) {
               onPress={props.disabled ? undefined : () => select(option().value)}
               onMouseEnter={() => hovered.set(true)}
               onMouseLeave={() => hovered.set(false)}
-              onLayout={props.wrap ? undefined : event => {
+              onLayout={event => {
                 const x = event.bounds.origin.x;
+                const y = event.bounds.origin.y;
                 const width = event.bounds.size.width;
+                const h = event.bounds.size.height;
                 const held = frames()[option().value];
-                if (held && held.x === x && held.width === width) return;
-                frames.update(all => ({ ...all, [option().value]: { x, width } }));
+                if (held && held.x === x && held.y === y && held.width === width && held.height === h) return;
+                frames.update(all => ({ ...all, [option().value]: { x, y, width, height: h } }));
               }}
               style={{
                 boxSizing: "border-box",
@@ -1656,6 +1645,8 @@ export interface UnderlineTabsProps<T extends string> {
  */
 export function UnderlineTabs<T extends string>(props: UnderlineTabsProps<T>) {
   const isSm = () => (props.size ?? "md") === "sm";
+  const frames = signal<Record<string, CapsuleFrame>>({});
+  const measured = () => Boolean(frames()[props.value]);
   return (
     <View
       role="tablist"
@@ -1675,6 +1666,7 @@ export function UnderlineTabs<T extends string>(props: UnderlineTabsProps<T>) {
     >
       <View
         style={{
+          position: "relative",
           flexDirection: "row",
           alignItems: "center",
           flexShrink: props.scrollable ? 0 : 1,
@@ -1682,6 +1674,15 @@ export function UnderlineTabs<T extends string>(props: UnderlineTabsProps<T>) {
           gap: isSm() ? space.lg : space.xl,
         }}
       >
+        <SelectionCapsule
+          mode="underline"
+          value={() => props.value}
+          frames={frames}
+          style={() => ({
+            borderRadius: radii.pill,
+            backgroundColor: palette().text,
+          })}
+        />
         <Each of={props.options} key={option => option.value}>
           {option => {
             const active = () => option().value === props.value;
@@ -1692,6 +1693,15 @@ export function UnderlineTabs<T extends string>(props: UnderlineTabsProps<T>) {
                 accessibilityLabel={option().accessibilityLabel}
                 accessibilityState={{ selected: active() }}
                 onPress={() => props.onChange(option().value)}
+                onLayout={event => {
+                  const x = event.bounds.origin.x;
+                  const y = event.bounds.origin.y;
+                  const width = event.bounds.size.width;
+                  const h = event.bounds.size.height;
+                  const held = frames()[option().value];
+                  if (held && held.x === x && held.y === y && held.width === width && held.height === h) return;
+                  frames.update(all => ({ ...all, [option().value]: { x, y, width, height: h } }));
+                }}
                 style={{
                   position: "relative",
                   flexDirection: "row",
@@ -1754,7 +1764,7 @@ export function UnderlineTabs<T extends string>(props: UnderlineTabsProps<T>) {
                     </Text>
                   )}
                 </If>
-                <If when={active()}>
+                <If when={active() && !measured()}>
                   <View
                     style={{
                       position: "absolute",
@@ -1851,8 +1861,8 @@ export function ToggleSwitch(props: ToggleSwitchProps) {
             borderRadius: radii.pill,
             backgroundColor: thumbColor(),
             transform: [{ translateX: isChecked() ? metrics.thumbTravel : 0 }],
-            transitionProperty: "transform",
-            transitionDuration: MOTION_DURATION.fast,
+            transitionProperty: motionReduced() ? "none" : "transform",
+            transitionDuration: motionReduced() ? 0 : MOTION_DURATION.fast,
             transitionTimingFunction: MOTION_EASE_STANDARD,
           }}
         />

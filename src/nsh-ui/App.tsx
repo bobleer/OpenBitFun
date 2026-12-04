@@ -254,12 +254,15 @@ import { GlobalSearchPanel } from "./src/ui/GlobalSearchPanel";
 import { ImageLightboxHost } from "./src/ui/ImageLightbox";
 import {
   MOTION_DURATION,
+  SelectionCapsule,
   SmoothSwap,
-  createPopupFade,
-  drawerEnterMotion,
+  createDirectionTracker,
+  createSheetMotion,
+  dockedPaneEnterMotion,
   paintTransition,
   pressTransition,
   tactileActiveStyle,
+  type CapsuleFrame,
 } from "./src/ui/motion";
 import {
   FloatingNotice,
@@ -2014,61 +2017,98 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
       />
     </View>
   );
+  const auxTabFrames = signal<Record<string, CapsuleFrame>>({});
+  const auxTabMeasured = () => Boolean(auxTabFrames()[auxPaneTab()]);
+  const auxTabDirection = createDirectionTracker(
+    () => AUX_TABS.map(tab => tab.id),
+    () => auxPaneTab(),
+  );
   const auxTabItems = () => (
-    <Each of={AUX_TABS} key={tab => tab.id}>
-      {tab => {
-        const active = () => auxPaneTab() === tab().id;
-        const hovered = signal(false);
-        return (
-          <View
-            role="tab"
-            accessibilityLabel={`aux-tab-${tab().id}`}
-            accessibilityState={{ selected: active() }}
-            onMouseEnter={() => hovered.set(true)}
-            onMouseLeave={() => hovered.set(false)}
-            onPress={() => auxPaneTab.set(tab().id)}
-            style={{
-              position: "relative",
-              flexShrink: compactShell() ? 0 : 1,
-              minWidth: compactShell() ? undefined : 0,
-              paddingHorizontal: space.xs,
-              justifyContent: "center",
-              cursor: "pointer",
-              userSelect: "none",
-              ...paintTransition(MOTION_DURATION.fast),
-            }}
-            focusVisibleStyle={{ outlineWidth: 2, outlineColor: palette().borderFocus, outlineOffset: -2 }}
-          >
-            <Text
-              style={{
-                ...textStyle("label", {
-                  color: active() || hovered() ? palette().text : palette().textSecondary,
-                }),
-                fontWeight: active() ? "600" : "500",
-                numberOfLines: 1,
-                textOverflow: "ellipsis",
-              }}
-            >
-              {tr(tab().labelKey)}
-            </Text>
-            <If when={active()}>
-              <View
-                style={{
-                  position: "absolute",
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  height: 2,
-                  borderRadius: radii.pill,
-                  backgroundColor: palette().accent,
-                  pointerEvents: "none",
-                }}
-              />
-            </If>
-          </View>
-        );
+    <View
+      style={{
+        position: "relative",
+        flexDirection: "row",
+        alignItems: "stretch",
+        gap: space.md,
+        height: "100%",
+        flexShrink: compactShell() ? 0 : 1,
+        minWidth: compactShell() ? undefined : 0,
       }}
-    </Each>
+    >
+      <SelectionCapsule
+        mode="underline"
+        value={() => auxPaneTab()}
+        frames={auxTabFrames}
+        style={() => ({
+          bottom: 0,
+          borderRadius: radii.pill,
+          backgroundColor: palette().accent,
+        })}
+      />
+      <Each of={AUX_TABS} key={tab => tab.id}>
+        {tab => {
+          const active = () => auxPaneTab() === tab().id;
+          const hovered = signal(false);
+          return (
+            <View
+              role="tab"
+              accessibilityLabel={`aux-tab-${tab().id}`}
+              accessibilityState={{ selected: active() }}
+              onMouseEnter={() => hovered.set(true)}
+              onMouseLeave={() => hovered.set(false)}
+              onPress={() => auxPaneTab.set(tab().id)}
+              onLayout={event => {
+                const x = event.bounds.origin.x;
+                const y = event.bounds.origin.y;
+                const width = event.bounds.size.width;
+                const height = event.bounds.size.height;
+                const held = auxTabFrames()[tab().id];
+                if (held && held.x === x && held.y === y && held.width === width && held.height === height) return;
+                auxTabFrames.update(all => ({ ...all, [tab().id]: { x, y, width, height } }));
+              }}
+              style={{
+                position: "relative",
+                flexShrink: compactShell() ? 0 : 1,
+                minWidth: compactShell() ? undefined : 0,
+                paddingHorizontal: space.xs,
+                justifyContent: "center",
+                cursor: "pointer",
+                userSelect: "none",
+                ...paintTransition(MOTION_DURATION.fast),
+              }}
+              focusVisibleStyle={{ outlineWidth: 2, outlineColor: palette().borderFocus, outlineOffset: -2 }}
+            >
+              <Text
+                style={{
+                  ...textStyle("label", {
+                    color: active() || hovered() ? palette().text : palette().textSecondary,
+                  }),
+                  fontWeight: active() ? "600" : "500",
+                  numberOfLines: 1,
+                  textOverflow: "ellipsis",
+                }}
+              >
+                {tr(tab().labelKey)}
+              </Text>
+              <If when={active() && !auxTabMeasured()}>
+                <View
+                  style={{
+                    position: "absolute",
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: 2,
+                    borderRadius: radii.pill,
+                    backgroundColor: palette().accent,
+                    pointerEvents: "none",
+                  }}
+                />
+              </If>
+            </View>
+          );
+        }}
+      </Each>
+    </View>
   );
   const headerDragResponder = PanResponder.create({
     onStartShouldSetPanResponder: () => false,
@@ -2197,7 +2237,7 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
         <ErrorBoundary
           fallback={(error, reset) => <SceneErrorCard error={error} reset={reset} area="aux" />}
         >
-          <SmoothSwap swapKey={() => auxPaneTab()} skipInitial>
+          <SmoothSwap swapKey={() => auxPaneTab()} direction={auxTabDirection} skipInitial>
             {tab => auxElementForTab(tab)}
           </SmoothSwap>
         </ErrorBoundary>
@@ -2933,27 +2973,45 @@ function PhoneTabs() {
   return <PhoneTabBar tabs={tabs()} bottomInset={safeArea().bottom} />;
 }
 
-/** The phone's conversation history opens in a left drawer with Escape dismiss. */
-function CompactDrawer() {
-  const motion = drawerEnterMotion("left");
-  cleanup(registerEscapeDismiss(() => drawerOpen.set(false)));
+/** The phone's conversation history opens in a left drawer with full-width slide, swipe-to-dismiss, and Escape dismiss. */
+function CompactDrawer(props: { open: () => boolean }) {
+  const drawerWidth = () =>
+    Math.min(
+      layout.navDrawerWidth + layout.phoneGutter * 3,
+      Math.max(layout.navMediumWidth, shellWidth() * 0.86),
+    );
+  const sheet = createSheetMotion({
+    open: props.open,
+    edge: () => "left",
+    extent: drawerWidth,
+    onDismiss: () => drawerOpen.set(false),
+  });
+  effect(() => (props.open() ? registerEscapeDismiss(() => drawerOpen.set(false)) : undefined));
   return (
-    <Dialog
-      animation="fade"
-      accessibilityLabel={tr("nav.history")}
-      onCancel={() => drawerOpen.set(false)}
-      style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, flexDirection: "row" }}
-    >
-      <SurfaceContext.Provider value="chrome">
-        <View
-          role="dialog"
-          accessibilityLabel="phone-history-drawer"
-          style={[
-            {
-              width: Math.min(
-                layout.navDrawerWidth + layout.phoneGutter * 3,
-                Math.max(layout.navMediumWidth, shellWidth() * 0.86),
-              ),
+    <If when={sheet.present()}>
+      <Dialog
+        open={sheet.present()}
+        animation="fade"
+        accessibilityLabel={tr("nav.history")}
+        onCancel={() => drawerOpen.set(false)}
+        style={{
+          position: "absolute",
+          left: 0,
+          top: 0,
+          right: 0,
+          bottom: 0,
+          flexDirection: "row",
+          pointerEvents: props.open() ? "box-none" : "none",
+        }}
+      >
+        <SurfaceContext.Provider value="chrome">
+          <View
+            {...sheet.panHandlers}
+            role="dialog"
+            accessibilityLabel="phone-history-drawer"
+            accessibilityElementsHidden={!props.open()}
+            style={{
+              width: drawerWidth(),
               height: "100%",
               minHeight: 0,
               flexDirection: "column",
@@ -2961,83 +3019,101 @@ function CompactDrawer() {
               paddingBottom: safeArea().bottom,
               backgroundColor: palette().chromeBg,
               boxShadow: elevationShadow(3),
-            },
-            { transform: motion.transform },
-          ]}
-        >
-          <View
-            style={{
-              height: layout.phoneTopBarHeight,
-              flexShrink: 0,
-              paddingHorizontal: space.lg,
-              flexDirection: "row",
-              alignItems: "center",
-              gap: space.xs,
+              opacity: sheet.surfaceOpacity(),
+              transform: sheet.surfaceTransform(),
+              pointerEvents: props.open() ? "auto" : "none",
             }}
           >
-            <Text style={{ ...textStyle("prose", { color: palette().chromeText }), fontWeight: "600", flex: 1 }}>
-              {tr("nav.history")}
-            </Text>
-            <IconButton
-              icon="search"
-              size="md"
-              surface="chrome"
-              accessibilityLabel="phone-drawer-search"
-              tooltip={tr("nav.search")}
-              onPress={() => {
-                drawerOpen.set(false);
-                openGlobalSearch();
+            <View
+              style={{
+                height: layout.phoneTopBarHeight,
+                flexShrink: 0,
+                paddingHorizontal: space.lg,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: space.xs,
               }}
-              style={{ width: layout.touchTarget, height: layout.touchTarget }}
-            />
-            <IconButton
-              icon="plus"
-              size="md"
-              surface="chrome"
-              accessibilityLabel="phone-new-conversation"
-              tooltip={tr("sa.newConversation")}
-              onPress={() => {
-                drawerOpen.set(false);
-                startNewConversation();
-              }}
-              style={{ width: layout.touchTarget, height: layout.touchTarget }}
-            />
+            >
+              <Text style={{ ...textStyle("prose", { color: palette().chromeText }), fontWeight: "600", flex: 1 }}>
+                {tr("nav.history")}
+              </Text>
+              <IconButton
+                icon="search"
+                size="md"
+                surface="chrome"
+                accessibilityLabel="phone-drawer-search"
+                tooltip={tr("nav.search")}
+                onPress={() => {
+                  drawerOpen.set(false);
+                  openGlobalSearch();
+                }}
+                style={{ width: layout.touchTarget, height: layout.touchTarget }}
+              />
+              <IconButton
+                icon="plus"
+                size="md"
+                surface="chrome"
+                accessibilityLabel="phone-new-conversation"
+                tooltip={tr("sa.newConversation")}
+                onPress={() => {
+                  drawerOpen.set(false);
+                  startNewConversation();
+                }}
+                style={{ width: layout.touchTarget, height: layout.touchTarget }}
+              />
+            </View>
+            <Scroll smoothWheel style={{ flex: 1, minHeight: 0 }} contentStyle={{ paddingHorizontal: space.sm, paddingBottom: space.lg }}>
+              <If when={showCloudHistory()}>
+                <ConversationHistory onOpen={() => drawerOpen.set(false)} />
+              </If>
+            </Scroll>
           </View>
-          <Scroll smoothWheel style={{ flex: 1, minHeight: 0 }} contentStyle={{ paddingHorizontal: space.sm, paddingBottom: space.lg }}>
-            <If when={showCloudHistory()}>
-              <ConversationHistory onOpen={() => drawerOpen.set(false)} />
-            </If>
-          </Scroll>
-        </View>
-      </SurfaceContext.Provider>
-      <View
-        role="button"
-        accessibilityLabel="compact-drawer-scrim"
-        onPress={() => drawerOpen.set(false)}
-        style={{ flex: 1, height: "100%" }}
-      />
-      <ToastHost inOverlay />
-    </Dialog>
+        </SurfaceContext.Provider>
+        <View
+          role="button"
+          accessibilityLabel="compact-drawer-scrim"
+          onPress={props.open() ? () => drawerOpen.set(false) : undefined}
+          style={{ flex: 1, height: "100%", pointerEvents: props.open() ? "auto" : "none" }}
+        />
+        <ToastHost inOverlay />
+      </Dialog>
+    </If>
   );
 }
 
-/** 720–959 overlay navigation drawer with Escape dismiss, safeArea insets, and 220ms slide motion. */
-function OverlaySidebarDrawer() {
-  const motion = drawerEnterMotion("left");
-  cleanup(registerEscapeDismiss(() => drawerOpen.set(false)));
+/** 720–959 overlay navigation drawer with full-width slide, swipe-to-dismiss, Escape dismiss, and safeArea insets. */
+function OverlaySidebarDrawer(props: { open: () => boolean }) {
+  const sheet = createSheetMotion({
+    open: props.open,
+    edge: () => "left",
+    extent: () => layout.navDrawerWidth,
+    onDismiss: () => drawerOpen.set(false),
+  });
+  effect(() => (props.open() ? registerEscapeDismiss(() => drawerOpen.set(false)) : undefined));
   return (
-    <Dialog
-      animation="fade"
-      accessibilityLabel={tr("tree.workspaces")}
-      onCancel={() => drawerOpen.set(false)}
-      style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, flexDirection: "row" }}
-    >
-      <SurfaceContext.Provider value="chrome">
-        <View
-          role="dialog"
-          accessibilityLabel="overlay-sidebar"
-          style={[
-            {
+    <If when={sheet.present()}>
+      <Dialog
+        open={sheet.present()}
+        animation="fade"
+        accessibilityLabel={tr("tree.workspaces")}
+        onCancel={() => drawerOpen.set(false)}
+        style={{
+          position: "absolute",
+          left: 0,
+          top: 0,
+          right: 0,
+          bottom: 0,
+          flexDirection: "row",
+          pointerEvents: props.open() ? "box-none" : "none",
+        }}
+      >
+        <SurfaceContext.Provider value="chrome">
+          <View
+            {...sheet.panHandlers}
+            role="dialog"
+            accessibilityLabel="overlay-sidebar"
+            accessibilityElementsHidden={!props.open()}
+            style={{
               width: layout.navDrawerWidth,
               height: "100%",
               minHeight: 0,
@@ -3046,29 +3122,37 @@ function OverlaySidebarDrawer() {
               paddingBottom: safeArea().bottom,
               backgroundColor: palette().chromeBg,
               boxShadow: elevationShadow(3),
-            },
-            { transform: motion.transform },
-          ]}
-        >
-          <NavBar />
-          <NavPanel onNavigate={() => drawerOpen.set(false)} />
-        </View>
-      </SurfaceContext.Provider>
-      <View
-        role="button"
-        accessibilityLabel="overlay-sidebar-scrim"
-        onPress={() => drawerOpen.set(false)}
-        style={{ flex: 1, height: "100%" }}
-      />
-      <ToastHost inOverlay />
-    </Dialog>
+              opacity: sheet.surfaceOpacity(),
+              transform: sheet.surfaceTransform(),
+              pointerEvents: props.open() ? "auto" : "none",
+            }}
+          >
+            <NavBar />
+            <NavPanel onNavigate={() => drawerOpen.set(false)} />
+          </View>
+        </SurfaceContext.Provider>
+        <View
+          role="button"
+          accessibilityLabel="overlay-sidebar-scrim"
+          onPress={props.open() ? () => drawerOpen.set(false) : undefined}
+          style={{ flex: 1, height: "100%", pointerEvents: props.open() ? "auto" : "none" }}
+        />
+        <ToastHost inOverlay />
+      </Dialog>
+    </If>
   );
 }
 
 /** Medium-width resizable inspector sheet (keeps the primary canvas >= 560 px wide). */
 function AuxPaneSheet() {
   const onLeft = () => auxPaneSide() === "left";
-  const fade = createPopupFade(auxPaneOpen);
+  const sheet = createSheetMotion({
+    open: auxPaneOpen,
+    edge: () => (onLeft() ? "left" : "right"),
+    extent: sheetAuxWidth,
+    animateHeadlessExit: true,
+    onDismiss: () => toggleAuxPane(),
+  });
   let dragWidth: number | null = null;
   effect(() => auxPaneOpen() ? registerEscapeDismiss(() => toggleAuxPane()) : undefined);
   const handleDragState = (dragging: boolean) => {
@@ -3088,11 +3172,11 @@ function AuxPaneSheet() {
     // Mounted in-tree (not inside `<Overlay>`) so `<BrowserPageLayer />` can
     // sit directly above it and display native WebViews inside the sheet's
     // Browser tab, while global overlays (⌘K, modals, dropdowns) stay on top.
-    <If when={fade.present()}>
+    <If when={sheet.present()}>
       <View
         accessibilityElementsHidden={!auxPaneOpen()}
         style={{
-          opacity: fade.opacity,
+          opacity: sheet.backdropOpacity,
           pointerEvents: auxPaneOpen() ? "box-none" : "none",
           position: "absolute",
           left: !onLeft() && sidebarDocked() ? dockedNavWidth() : 0,
@@ -3115,6 +3199,7 @@ function AuxPaneSheet() {
           }}
         />
         <View
+          {...sheet.panHandlers}
           role="dialog"
           accessibilityLabel="aux-pane-sheet"
           style={{
@@ -3127,6 +3212,8 @@ function AuxPaneSheet() {
             borderRightWidth: onLeft() ? 1 : 0,
             borderColor: palette().border,
             boxShadow: elevationShadow(3),
+            opacity: sheet.surfaceOpacity(),
+            transform: sheet.surfaceTransform(),
           }}
         >
           <AuxPane captionInset={() => onLeft() ? 0 : workspaceCaptionInset()} />
@@ -3147,6 +3234,7 @@ function AuxPaneSheet() {
 /** The same side panel stays mounted when the workspace changes its presentation. */
 function SideAuxPane() {
   const left = () => auxPaneSide() === "left";
+  const enter = dockedPaneEnterMotion(left() ? "left" : "right");
   const width = () => auxAsOverlay() ? overlayAuxWidth() : dockedAuxWidth();
   const limit = () => auxAsOverlay() ? overlayAuxMaxWidth() : dockedAuxMaxWidth();
   const resize = (next: number) => {
@@ -3171,6 +3259,7 @@ function SideAuxPane() {
         minHeight: 0,
         width: width() + AUX_RESIZE_HANDLE_WIDTH,
         flexShrink: 0,
+        overflow: "hidden",
       }}
     >
       <SplitHandle
@@ -3185,7 +3274,9 @@ function SideAuxPane() {
         }}
         onReset={() => resize(AUX_DEFAULT_WIDTH)}
       />
-      <AuxPane captionInset={() => left() ? 0 : canvasCaptionInset()} />
+      <View style={[{ flex: 1, minWidth: 0, minHeight: 0, flexDirection: "column" }, enter.style]}>
+        <AuxPane captionInset={() => left() ? 0 : canvasCaptionInset()} />
+      </View>
     </View>
   );
 }
@@ -3618,27 +3709,35 @@ function StudioApp() {
           </View>
 
           <If when={auxPaneOpen() && auxPaneSide() === "bottom" && !auxFillsScene()}>
-            <View
-              accessibilityLabel="aux-pane-bottom"
-              style={{
-                flexDirection: "column",
-                minWidth: 0,
-                height: dockedAuxHeight() + 9,
-                flexShrink: 0,
-              }}
-            >
-              <SplitHandle
-                orientation="horizontal"
-                surface="canvas"
-                accessibilityLabel="aux-split-handle-bottom"
-                onDragStateChange={dragging => {
-                  auxDragHeight = dragging ? dockedAuxHeight() : null;
-                }}
-                onDelta={delta => resizeDockedAuxHeight(-delta)}
-                onReset={() => setAuxPaneHeight(Math.min(AUX_DEFAULT_HEIGHT, dockedAuxMaxHeight()))}
-              />
-              <AuxPane />
-            </View>
+            {() => {
+              const enter = dockedPaneEnterMotion("bottom");
+              return (
+                <View
+                  accessibilityLabel="aux-pane-bottom"
+                  style={{
+                    flexDirection: "column",
+                    minWidth: 0,
+                    height: dockedAuxHeight() + 9,
+                    flexShrink: 0,
+                    overflow: "hidden",
+                  }}
+                >
+                  <SplitHandle
+                    orientation="horizontal"
+                    surface="canvas"
+                    accessibilityLabel="aux-split-handle-bottom"
+                    onDragStateChange={dragging => {
+                      auxDragHeight = dragging ? dockedAuxHeight() : null;
+                    }}
+                    onDelta={delta => resizeDockedAuxHeight(-delta)}
+                    onReset={() => setAuxPaneHeight(Math.min(AUX_DEFAULT_HEIGHT, dockedAuxMaxHeight()))}
+                  />
+                  <View style={[{ flex: 1, minWidth: 0, minHeight: 0, flexDirection: "column" }, enter.style]}>
+                    <AuxPane />
+                  </View>
+                </View>
+              );
+            }}
           </If>
 
           {/* Translucent dock target preview while dragging the AuxPane header */}
@@ -3682,12 +3781,8 @@ function StudioApp() {
       <If when={auxPaneOpen() && auxPaneTab() === "whiteboard"}>
         <WhiteboardLayer />
       </If>
-      <If when={compactShell() && drawerOpen() && superAgentUi()}>
-        <CompactDrawer />
-      </If>
-      <If when={overlayNav() && drawerOpen()}>
-        <OverlaySidebarDrawer />
-      </If>
+      <CompactDrawer open={() => compactShell() && drawerOpen() && superAgentUi()} />
+      <OverlaySidebarDrawer open={() => overlayNav() && drawerOpen()} />
       <If when={showCaptionDivider()}>
         <View
           testID="window-caption-divider"
