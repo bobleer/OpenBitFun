@@ -163,7 +163,7 @@ pub const BUILTIN_APPS: &[BuiltinMiniAppBundle] = &[
         meta_json: include_str!("builtin/assets/mind-map/meta.json"),
         html: include_str!("builtin/assets/mind-map/index.html"),
         css: include_str!("builtin/assets/mind-map/style.css"),
-        ui_js: include_str!("builtin/assets/mind-map/dist/ui.bundle.js"),
+        ui_js: include_str!(concat!(env!("OUT_DIR"), "/builtin-mind-map.js")),
         worker_js: "module.exports = {};",
         esm_dependencies_json: "[]",
     },

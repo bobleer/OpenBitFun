@@ -9,6 +9,25 @@ import { activeSessionId, activeSessionDevice, activeWorkspaceKey, sessions, wor
 import { closeSplitPane, openSplitPane } from "../src/splitSessionStore";
 import { attachBoardSnapshot, boardDocument, SessionBoardFile, sessionBoardOwner, sessionsWithUnsavedBoards } from "../src/sessionWhiteboard";
 import { createBackend, openSession, openSessionToolTab, fleetDeviceRow, fleetSessionRow } from "./support";
+import { readBoardPreview } from "../src/ui/BoardProposalPreview";
+
+test("the NSH proposal view toggles drawing scale and returns to the board on Escape", async () => {
+  const app = await open("fixtures/boardProposalPreview.tsx", { width: 320, height: 240, platform: "macos" });
+  const scale = "id:whiteboard-preview-scale";
+  await app.waitFor(scale);
+  expect(app.accessibility(scale)?.expanded).toBe(false);
+  await app.press(scale);
+  expect(app.accessibility(scale)?.expanded).toBe(true);
+  await app.keyboard.press("escape");
+  await app.waitFor("id:board-editor-restored");
+  expect(app.shows("id:whiteboard-proposal-preview")).toBe(false);
+});
+
+test("a proposal preview allows an empty board and validates the editor's picture", () => {
+  const preview = { id: "proposal", background: "white", picture: null };
+  expect(readBoardPreview(preview)).toEqual(preview);
+  expect(readBoardPreview({ ...preview, picture: { src: "data:text/html,example", width: 100, height: 100 } })).toBe(null);
+});
 
 test("ordinary messages target their own whiteboard from either composer", async () => {
   const backend = createBackend();
@@ -141,7 +160,7 @@ for (const mode of ["split", "overlay"] as const) test(`a whiteboard stays open 
   await app.setViewport(1000, 800);
   if (mode === "split") await app.waitFor("aux-pane-sheet");
   await roundTrip("width");
-  await app.press("whiteboard-reload");
+  await app.press("id:whiteboard-reload");
   await app.waitUntil(() => reads() === 2);
 });
 

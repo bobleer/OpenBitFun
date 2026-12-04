@@ -3,6 +3,7 @@ import { after, before, test } from 'node:test';
 import { createServer } from 'node:http';
 import { existsSync, readFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
+import { decodeBuiltinRuntime } from '../builtinRuntime.mjs';
 
 let server, browser, url;
 const channel = 'session-whiteboard';
@@ -67,6 +68,43 @@ test('the whiteboard menu keeps drawing actions and omits Excalidraw social link
   assert.equal(await page.locator('.help-icon').isVisible(), false);
   await menu.getByTestId('help-menu-item').click();
   await page.locator('.HelpDialog').waitFor();
+});
+
+test('the Excalidraw drawing toolbar and shortcut edit the scene', async t => {
+  const page = await board(t, null);
+  const rectangle = page.getByTestId('toolbar-rectangle');
+  await page.locator('.Shape').filter({has:rectangle}).click();
+  assert.equal(await rectangle.isChecked(), true);
+  await page.mouse.move(350,290);
+  await page.mouse.down();
+  await page.mouse.move(490,390,{steps:7});
+  await page.mouse.up();
+  const scene = JSON.parse((await next(page,'change')).scene);
+  assert.equal(scene.elements.length,1);
+  assert.equal(scene.elements[0].type,'rectangle');
+  assert.equal(await page.getByTestId('toolbar-selection').isChecked(), true);
+  await page.keyboard.press('o');
+  assert.equal(await page.getByTestId('toolbar-ellipse').isChecked(), true);
+});
+
+test('the Excalidraw zoom and history controls remain available in the session editor', async t => {
+  const page = await board(t, null);
+  const zoom = page.locator('.reset-zoom-button');
+  const undo = page.getByTestId('button-undo');
+  const redo = page.getByTestId('button-redo');
+  const initialZoom = (await zoom.innerText()).trim();
+  await page.locator('.zoom-in-button').click();
+  assert.notEqual((await zoom.innerText()).trim(), initialZoom);
+  await zoom.click();
+  assert.equal((await zoom.innerText()).trim(), initialZoom);
+  assert.equal(await undo.isDisabled(), true);
+  await send(page,'note');
+  assert.ok(JSON.parse((await next(page,'change')).scene).elements.length > 0);
+  await undo.click();
+  assert.equal(JSON.parse((await next(page,'change')).scene).elements.length, 0);
+  await redo.click();
+  assert.ok(JSON.parse((await next(page,'change')).scene).elements.length > 0);
+  assert.equal(await redo.isDisabled(), true);
 });
 
 test('browse, collect, import and reuse library items in another session', async t => {
@@ -313,16 +351,14 @@ test('edits to existing elements preserve labels and reverse bindings, support u
       {id:arrow.id,from:module('Start'),to:module('Other')}] }};
   await page.evaluate(() => { window.receipts = []; });
   await send(page,'previewProposal',{review,label:'Preview on whiteboard'});
-  await next(page,'previewed');
-  const image = page.getByRole('img',{name:'Preview on whiteboard'});
-  assert.ok(await image.isVisible());
-  const svg = await image.evaluate(async img => (await fetch(img.src)).text());
+  const preview = await next(page,'previewed');
+  assert.equal(preview.id,review.id);
+  assert.ok(preview.picture.width > 0 && preview.picture.height > 0);
+  assert.match(preview.picture.src,/^data:image\/svg\+xml;base64,/);
+  const svg = Buffer.from(preview.picture.src.split(',')[1],'base64').toString();
   assert.match(svg,/Review/);
-  await image.click();
-  assert.ok(await page.locator('dialog.drawing-scale').isVisible());
-  await page.keyboard.press('Escape');
-  await next(page,'previewClosed');
-  assert.equal(await page.locator('dialog').count(),0);
+  await send(page,'closePreview');
+  assert.equal((await next(page,'previewClosed')).id,review.id);
   assert.equal(await page.evaluate(() => window.receipts.some(r => r.type === 'change' || r.type === 'applied')),false);
   await send(page,'attach',{scope:'board'});
   assert.deepEqual(JSON.parse((await next(page,'attachment')).scene).elements,original);
@@ -389,9 +425,10 @@ test('a legacy Mermaid proposal can be previewed and added again after keyboard 
 });
 
 async function sceneWorker(t) {
-  const {gunzipSync}=await import('node:zlib');
-  const loader=readFileSync(new URL('../../../src/crates/contracts/product-domains/src/miniapp/builtin/assets/mind-map/dist/ui.bundle.js',import.meta.url),'utf8');
-  const [css,script]=[...loader.matchAll(/await unpack\("([^"]+)"\)/g)].map(m=>gunzipSync(Buffer.from(m[1],'base64')).toString());
+  const assets = new URL('../../../src/crates/contracts/product-domains/src/miniapp/builtin/assets/mind-map/', import.meta.url);
+  const archive = readFileSync(new URL('dist/ui.bundle.js', assets), 'utf8');
+  const packed = readFileSync(new URL('ui.runtime.pack', assets), 'utf8');
+  const [css, script] = decodeBuiltinRuntime(archive, packed);
   const page=await browser.newPage();
   t.after(()=>page.close());
   return async function run(name,input,scene) {

@@ -4,12 +4,12 @@ import * as sass from 'sass';
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { gzipSync } from 'node:zlib';
 import { createRequire } from 'node:module';
+import { packBuiltinRuntime } from './builtinRuntime.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
-const output = resolve(root, '../../src/crates/contracts/product-domains/src/miniapp/builtin/assets/mind-map/dist');
+const builtin = resolve(root, '../../src/crates/contracts/product-domains/src/miniapp/builtin/assets/mind-map');
 // Keep the compiled document under the standalone MiniApp shell's 16 MiB IPC
 // frame. Ship all SDK faces for basic Han, punctuation and Kana. The browser
 // supplies fallback glyphs for Hangul and the rare CJK Extension A block.
@@ -70,15 +70,12 @@ const result = await build({
 if (session && !paperPicksApplied) throw new Error('Excalidraw canvas background presets were not found');
 const js = result.outputFiles.find(f => f.path.endsWith('.js')).text;
 const css = result.outputFiles.find(f => f.path.endsWith('.css')).text;
-// The MiniApp compiler embeds one script in srcdoc. Compression keeps the
-// editable source separate and avoids parsing SDK text as HTML on startup.
-const encode = text => gzipSync(text, { level: 9 }).toString('base64');
-const loader = 'async function unpack(value) { const bytes = Uint8Array.from(atob(value), c => c.charCodeAt(0)); return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).text(); }\n';
-const script = session ? '' : loader + 'const styles = document.createElement("style"); styles.textContent = await unpack("' + encode(css) + '"); document.head.append(styles);\n'
-  + 'const entry = document.createElement("script"); entry.textContent = await unpack("' + encode(js) + '"); document.body.append(entry);\n';
-const dir = session ? resolve(root, '../../src/nsh-ui/assets/vendor') : output;
-const target = resolve(dir, session ? 'session-whiteboard.js' : 'ui.bundle.js');
-const content = session ? '(()=>{const style=document.createElement("style");style.textContent=' + JSON.stringify(css) + ';document.head.append(style);})();\n' + js : script;
+// Cargo restores the archived SDK fonts before embedding the standalone MiniApp.
+const dir = session ? resolve(root, '../../src/nsh-ui/assets/vendor') : builtin;
+const target = resolve(dir, session ? 'session-whiteboard.js' : 'ui.runtime.pack');
+const content = session
+  ? '(()=>{const style=document.createElement("style");style.textContent=' + JSON.stringify(css) + ';document.head.append(style);})();\n' + js
+  : packBuiltinRuntime(readFileSync(resolve(builtin, 'dist/ui.bundle.js'), 'utf8'), css, js);
 if (!existsSync(target) || readFileSync(target, 'utf8') !== content) {
   if (process.argv.includes('--check')) process.exit(3);
   mkdirSync(dir, {recursive:true});
