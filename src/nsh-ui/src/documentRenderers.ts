@@ -36,6 +36,8 @@ export interface DocumentRendererAssets {
   figureAtlas?: FigureAtlasAssets;
   /** Screenshots shipped with built-in Spaces. */
   spaceShowcases?: Readonly<Record<string, ImageAsset>>;
+  /** Screenshot of the default built-in appearance package. */
+  defaultAppearancePreview?: ImageAsset;
 }
 
 let registered: DocumentRendererAssets | null = null;

@@ -82,6 +82,9 @@ switcher in the main flow.
   OpenBitFun over the cloud agent's commands, Activity), and Device (Models,
   Permissions with this device's `superagent` switches, Execution, Session and memory,
   Editor, Terminal, Workspace, MCP, ...) for the device the scope chip names.
+  On desktop, the docked workbench sidebar displays Settings navigation while
+  the settings scene owns a single content column. The Windows workbench puts
+  the sidebar tools and scene header on the same row as the system caption.
 - Tools: `files`, `git`, `terminal`, `browser`, full width with "{workspace} on
   {device}" (`ui/toolPane.tsx`) or in the inspector beside a session. The older ids
   (`home`, `assistants`, `agents`, `skills`, `routines`, `spaces`, `devices`) resolve

@@ -657,7 +657,8 @@ test("sessions scene repaints reactively across the shared dark and light palett
   await app.press("appearance-follow-system");
   await app.waitFor("appearance-swatch-openbitfun-light");
   await app.press("appearance-swatch-openbitfun-light");
-  // Back to the session through All sessions (the new shell has no settings back row).
+  // The persistent settings button returns the sidebar to the session tree.
+  await app.press("Settings");
   await openSession(app, "NSH skeleton");
   await app.waitFor("NavPanel.tsx");
   expect(app.spanStyle("NavPanel.tsx").color).toBe("#6a6a6aff");
@@ -929,6 +930,7 @@ test("a browser composer honors the runtime's saved permission selector setting"
   await app.press("permission-mode-control");
   await app.waitFor("Composer switch on");
   await app.waitFor("text:Permission mode selector enabled in the composer.");
+  await app.press("Settings");
   await openSession(app, "NSH skeleton");
   await app.waitFor("permission-mode-pill");
   await app.press("Settings");

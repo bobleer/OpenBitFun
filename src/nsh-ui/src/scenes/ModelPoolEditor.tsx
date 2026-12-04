@@ -1,5 +1,7 @@
 import { Image, signal, Text, View, type ViewRef } from "nsh";
-import { Radio, RadioGroup } from "nsh/base";
+import { RadioGroup } from "nsh/base";
+import { DesignSystemProvider } from "../../../../design-system/packages/nsh-ui/src/appearance";
+import { Radio } from "../../../../design-system/packages/nsh-ui/src/forms";
 import { formatCount } from "../format";
 import { localizeHostError, tr, type MessageKey } from "../i18n";
 import { modelOptionDetail, modelOptionLabel, modelSettingsLoaded, selectableChatModels, storedModels } from "../modelSettingsStore";
@@ -8,10 +10,10 @@ import {
   retryPoolMember, togglePoolMember, updatePoolDraft,
 } from "../poolStore";
 import { poolStrategyArtwork } from "../poolStrategyArtwork";
-import { palette, radii, space, textStyle } from "../theme";
+import { componentAppearance, palette, radii, space, textStyle } from "../theme";
 import { ChoiceIndicator } from "../ui/ChoiceIndicator";
 import { FloatingNotice, DropdownMenu, ModalDialog } from "../ui/overlays";
-import { Badge, Button, ConfigRow, focusRingStyle, IconButton, InputBox, SearchInput, type BadgeTone } from "../ui/primitives";
+import { Badge, Button, ConfigRow, focusRingStyle, IconButton, InputBox, SearchField, type BadgeTone } from "../ui/primitives";
 
 const strategyPresentation = {
   ordered: { label: "settings.pools.strategyOrdered", hint: "settings.pools.strategyOrderedHint" },
@@ -25,16 +27,17 @@ export function poolStrategyLabel(strategy: string): string {
 
 function PoolStrategyCards() {
   const selected = () => poolDraft()?.strategy;
-  return <RadioGroup accessibilityLabel={tr("settings.pools.routingStrategy")}
+  return <DesignSystemProvider appearance={componentAppearance()}><RadioGroup accessibilityLabel={tr("settings.pools.routingStrategy")}
     style={{ flexDirection: "row", gap: space.sm, width: "100%" }}>
     <Each of={POOL_STRATEGIES} key={strategy => strategy}>{entry => {
       const strategy = entry();
       const active = () => selected() === strategy;
       const hint = () => tr(strategyPresentation[strategy].hint);
-      return <Radio testID={`pool-strategy-${strategy}`} accessibilityLabel={poolStrategyLabel(strategy)}
-        checked={active()} disabled={poolBusy()} focusVisibleStyle={focusRingStyle()}
-        onChange={() => updatePoolDraft({ strategy })}
-        style={{ flex: 1, minWidth: 0, overflow: "hidden", borderWidth: 1, borderRadius: radii.md,
+      return <Radio testID={`pool-strategy-${strategy}`} label={poolStrategyLabel(strategy)}
+        checked={active()} disabled={poolBusy()} hideIndicator
+        onCheckedChange={() => updatePoolDraft({ strategy })}
+        style={{ flex: 1, minWidth: 0, flexDirection: "column", alignItems: "stretch", alignSelf: "stretch", gap: 0,
+          overflow: "hidden", borderWidth: 1, borderRadius: radii.md,
           borderCurve: "continuous", borderColor: active() ? palette().borderFocus : palette().borderSubtle,
           backgroundColor: active() ? palette().accentSoft : palette().panelRaised, cursor: "pointer" }}>
         <If when={poolStrategyArtwork()}>{artwork => (
@@ -53,7 +56,7 @@ function PoolStrategyCards() {
         </View>
       </Radio>;
     }}</Each>
-  </RadioGroup>;
+  </RadioGroup></DesignSystemProvider>;
 }
 
 function PoolMemberPicker() {
@@ -74,7 +77,7 @@ function PoolMemberPicker() {
     <ModalDialog open={open()} title={tr("settings.pools.addMembers")} size="sm" accessibilityLabel="pool-member-picker"
       onClose={close} footer={<Button label={tr("common.done")} size="md" accessibilityLabel="pool-member-picker-done" onPress={close} />}>
       <View style={{ gap: space.md }}>
-        <SearchInput value={search()} onChange={search.set} onClear={() => search.set("")} autoFocus
+        <SearchField value={search()} onChange={search.set} onClear={() => search.set("")} autoFocus
           placeholder={tr("settings.pools.searchModels")} accessibilityLabel="pool-member-search" />
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
           <Each of={visible()} key={model => model.id}>{model => {
