@@ -289,19 +289,19 @@ export function PromptReferenceEditor(props: {
   function editMenuItems(): DropdownMenuItem[] {
     const { start, end, text } = currentSelection();
     return [
-      { id: "undo", label: tr("shell.menu.undo"), shortcut: keyboard.label("mod+z"),
+      { id: "undo", label: tr("shell.menu.undo"), icon: "undo", shortcut: keyboard.label("mod+z"),
         disabled: props.disabled || !editor.can({ command: "undo" }),
         onSelect: () => editor.run({ command: "undo" }) },
-      { id: "redo", label: tr("shell.menu.redo"), shortcut: keyboard.label("mod+shift+z"),
+      { id: "redo", label: tr("shell.menu.redo"), icon: "redo", shortcut: keyboard.label("mod+shift+z"),
         disabled: props.disabled || !editor.can({ command: "redo" }),
         onSelect: () => editor.run({ command: "redo" }) },
-      { id: "cut", label: tr("shell.menu.cut"), shortcut: keyboard.label("mod+x"), separator: true,
+      { id: "cut", label: tr("shell.menu.cut"), icon: "scissors", shortcut: keyboard.label("mod+x"), separator: true,
         disabled: props.disabled || start === end, onSelect: () => void copySelection(true) },
-      { id: "copy", label: tr("common.copy"), shortcut: keyboard.label("mod+c"),
+      { id: "copy", label: tr("common.copy"), icon: "copy", shortcut: keyboard.label("mod+c"),
         disabled: start === end, onSelect: () => void copySelection(false) },
-      { id: "paste", label: tr("common.paste"), shortcut: keyboard.label("mod+v"),
+      { id: "paste", label: tr("common.paste"), icon: "clipboard-paste", shortcut: keyboard.label("mod+v"),
         disabled: props.disabled, onSelect: () => void pasteFromMenu() },
-      { id: "select-all", label: tr("shell.menu.selectAll"), shortcut: keyboard.label("mod+a"), separator: true,
+      { id: "select-all", label: tr("shell.menu.selectAll"), icon: "scan-text", shortcut: keyboard.label("mod+a"), separator: true,
         disabled: !text, onSelect: () => editor.run({ command: "selectAll" }) },
     ];
   }

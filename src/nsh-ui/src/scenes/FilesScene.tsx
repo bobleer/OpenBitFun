@@ -753,7 +753,7 @@ function fileMenuItems(target: string | null = selectedPath()): DropdownMenuItem
     {
       id: "paste",
       label: tr("common.paste"),
-      icon: "copy",
+      icon: "clipboard-paste",
       accessibilityLabel: "Paste",
       onSelect: () => void pasteFromClipboard(target),
     },
@@ -2099,6 +2099,7 @@ function tabMenuItems(path: string): DropdownMenuItem[] {
     {
       id: "tab-close-others",
       label: tr("files.closeOtherTabs"),
+      icon: "copy-x",
       disabled: openFilePaths().length < 2,
       onSelect: () => closeOtherTabs(path),
     },
@@ -3049,10 +3050,12 @@ function PreviewBody(props: { compact?: boolean }) {
     { id: "copy", label: tr("common.copy"), icon: "copy", disabled: !hasCodeSelection(),
       onSelect: () => editorRef()?.run("copy") },
     ...(editingContent() !== null ? [
-      { id: "cut", label: tr("files.cutSelection"), disabled: !hasCodeSelection(), onSelect: () => editorRef()?.run("cut") },
-      { id: "paste", label: tr("common.paste"), onSelect: () => editorRef()?.run("paste") },
+      { id: "cut", label: tr("files.cutSelection"), icon: "scissors" as const, disabled: !hasCodeSelection(),
+        onSelect: () => editorRef()?.run("cut") },
+      { id: "paste", label: tr("common.paste"), icon: "clipboard-paste" as const,
+        onSelect: () => editorRef()?.run("paste") },
     ] : []),
-    { id: "select-all", label: tr("files.selectAll"), accessibilityLabel: "file-editor-select-all",
+    { id: "select-all", label: tr("files.selectAll"), icon: "scan-text", accessibilityLabel: "file-editor-select-all",
       onSelect: () => editorRef()?.run("selectAll") },
     ...(hasCodeSelection() ? [{ id: "add-to-chat", label: tr("files.addToChat"), icon: "chat" as const,
       accessibilityLabel: "file-menu-add-selection-to-chat", onSelect: addSelectedCodeToChat }] : []),
