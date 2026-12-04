@@ -660,6 +660,11 @@ impl Accounts for HttpAccounts {
 
     fn ensure_cloud_node<'a>(&'a self, access_token: &'a str) -> BoxFuture<'a, ()> {
         Box::pin(async move {
+            // Super Agent 能力暂未开放。
+            if true {
+                let _ = access_token;
+                return;
+            }
             let Some(base) = &self.superagent_url else {
                 return;
             };
