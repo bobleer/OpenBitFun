@@ -510,28 +510,34 @@ test("editing or cancelling a queued message never wipes the currently running t
   expect(app.texts()).toContain("Searching now...");
 });
 
-test("the session composer defaults to one input row above its controls and grows up to five lines", async () => {
+test("the session composer starts on the action row and expands up to five input lines", async () => {
   const backend = createBackend();
   const app = await open("./App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
   const surfaceHeight = () => app.layout("id:chat-composer-surface")?.height ?? 0;
   const inputHeight = () => app.layout("id:composer-editor")?.height ?? 0;
   await app.waitFor("composer");
 
-  // Default state: 1-line text input above the action button row.
+  // The single-line editor sits between the leading and trailing actions.
   const baseInputHeight = inputHeight();
   const baseSurfaceHeight = surfaceHeight();
   expect(baseInputHeight).toBe(20);
-  expect(baseSurfaceHeight).toBeGreaterThan(baseInputHeight);
-  expect(baseSurfaceHeight).toBeLessThan(100);
-  expect(app.layout("id:composer-editor")!.y + baseInputHeight).toBeLessThan(app.layout("composer-plus")!.y);
-  expect(app.layout("id:composer-editor")!.y + baseInputHeight).toBeLessThan(app.layout("bot-capsule-trigger")!.y);
+  expect(baseSurfaceHeight).toBe(42);
+  const editor = app.layout("id:composer-editor")!;
+  const plus = app.layout("composer-plus")!;
+  const model = app.layout("bot-capsule-trigger")!;
+  expect(plus.x + plus.width).toBeLessThanOrEqual(editor.x);
+  expect(editor.x + editor.width).toBeLessThanOrEqual(model.x);
+  expect(Math.abs(plus.y + plus.height / 2 - editor.y - editor.height / 2)).toBeLessThanOrEqual(1);
 
   // Typing explicit newlines grows the text input line-by-line up to 5 lines and caps there.
   await app.type("composer", "Line 1");
   await app.keyboard.press("shift+enter");
   await app.type("composer", "Line 2");
   await app.waitUntil(() => inputHeight() === baseInputHeight * 2);
-  expect(surfaceHeight()).toBe(baseSurfaceHeight + baseInputHeight);
+  expect(surfaceHeight()).toBeGreaterThanOrEqual(120);
+  expect(app.layout("composer-plus")!.y).toBeGreaterThan(app.layout("id:composer-editor")!.y + inputHeight());
+  expect(composerValue(app)).toBe("Line 1\nLine 2");
+  const expandedHeight = surfaceHeight();
 
   await app.keyboard.press("shift+enter");
   await app.type("composer", "Line 3");
@@ -543,7 +549,7 @@ test("the session composer defaults to one input row above its controls and grow
   }
   await app.waitUntil(() => inputHeight() === baseInputHeight * 5);
   const cappedSurfaceHeight = surfaceHeight();
-  expect(cappedSurfaceHeight).toBe(baseSurfaceHeight + baseInputHeight * 4);
+  expect(cappedSurfaceHeight).toBeGreaterThan(expandedHeight);
 
   // Clearing shrinks back to the 1-line default.
   await clearComposer(app);

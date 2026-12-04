@@ -1,3 +1,4 @@
+import { ChangeCount } from "../../../../design-system/packages/nsh-ui/src/actions";
 // Per-turn snapshot file changes card (collapsed by default) and turn snapshot
 // diff review modal.
 
@@ -203,39 +204,7 @@ export function TurnFileChangesCard(props: {
                         </Text>
                       </If>
                     </View>
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: space.xs,
-                        flexShrink: 0,
-                      }}
-                    >
-                      <Text
-                        style={{
-                          color: palette().success,
-                          fontSize: textSize(12),
-                          lineHeight: textLineHeight(12, 1.3),
-                          fontFamily: fontMono(),
-                          fontWeight: "500",
-                          fontVariant: ["tabular-nums"],
-                        }}
-                      >
-                        {`+${formatCount(item().linesAdded)}`}
-                      </Text>
-                      <Text
-                        style={{
-                          color: palette().danger,
-                          fontSize: textSize(12),
-                          lineHeight: textLineHeight(12, 1.3),
-                          fontFamily: fontMono(),
-                          fontWeight: "500",
-                          fontVariant: ["tabular-nums"],
-                        }}
-                      >
-                        {`-${formatCount(item().linesRemoved)}`}
-                      </Text>
-                    </View>
+                    <ChangeCount variant="inline" additions={item().linesAdded} deletions={item().linesRemoved} format={formatCount} />
                   </View>
                 );
               }}
@@ -292,32 +261,7 @@ export function TurnFileChangesCard(props: {
             >
               {summaryLabel()}
             </Text>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 0 }}>
-              <Text
-                style={{
-                  color: palette().success,
-                  fontSize: textSize(12),
-                  lineHeight: textLineHeight(12, 1.3),
-                  fontFamily: fontMono(),
-                  fontWeight: "500",
-                  fontVariant: ["tabular-nums"],
-                }}
-              >
-                {`+${formatCount(totalAdded())}`}
-              </Text>
-              <Text
-                style={{
-                  color: palette().danger,
-                  fontSize: textSize(12),
-                  lineHeight: textLineHeight(12, 1.3),
-                  fontFamily: fontMono(),
-                  fontWeight: "500",
-                  fontVariant: ["tabular-nums"],
-                }}
-              >
-                {`-${formatCount(totalRemoved())}`}
-              </Text>
-            </View>
+            <ChangeCount variant="inline" additions={totalAdded()} deletions={totalRemoved()} format={formatCount} />
             <View style={{ flexShrink: 0, ...rotatingChevronStyle(expanded()) }}>
               <Icon name="chevron-right" size={13} color={palette().textMuted} />
             </View>

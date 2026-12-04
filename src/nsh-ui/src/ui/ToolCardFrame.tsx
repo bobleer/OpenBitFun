@@ -1,6 +1,8 @@
 import { signal, View, type JSX } from "nsh";
+import { UiTheme } from "../../../../design-system/packages/nsh-ui/src/appearance";
+import { FlowDisclosureRow, ToolCardDetails, ToolCardSurface } from "../../../../design-system/packages/nsh-ui/src/conversation";
 import { designTokens } from "../generated/designTokens";
-import { compactLayout, designControlColors, layout, palette, radii, space, textLineHeight } from "../theme";
+import { compactLayout, componentAppearance, designControlColors, layout, palette, space, textLineHeight } from "../theme";
 import { Icon } from "./icons";
 import {
   MOTION_DURATION,
@@ -44,34 +46,24 @@ export function ToolCardFrame(props: {
   const inlineAffordance = () => props.canExpand && (expanded() || engaged() || compactLayout());
 
   return (
-    <View testID="tool-card" style={{
-      width: "100%", minWidth: 0,
-      borderRadius: radii.md, borderCurve: "continuous",
-      borderColor: props.confirmation ? palette().warningBorder : "transparent",
-      backgroundColor: "transparent",
-      opacity: props.muted ? designControlColors()?.mutedOpacity ?? 0.75 : 1,
-      ...paintTransition(MOTION_DURATION.base),
-    }}>
+    <UiTheme.Provider value={componentAppearance()}>
+    <ToolCardSurface testID="tool-card" confirmation={props.confirmation}
+      mutedOpacity={props.muted ? designControlColors()?.mutedOpacity ?? 0.75 : undefined}
+      style={paintTransition(MOTION_DURATION.base)}>
       <SmoothDisclosure
         open={expanded}
         contentGap={space.sm}
         content={() => (
-          <View style={{
-            minWidth: 0, gap: space.sm, paddingHorizontal: metrics.expandedPaddingInline,
-            paddingVertical: space.sm,
-            borderRadius: radii.md,
-            backgroundColor: palette().surfaceTertiary,
-          }}>{props.body()}</View>
+          <ToolCardDetails>{props.body()}</ToolCardDetails>
         )}
       >
         <View style={{
           flexDirection: "row", minWidth: 0, alignItems: "center", gap: space.xs,
           paddingRight: space.sm,
         }}>
-          <View role={props.canExpand ? "button" : undefined}
-            accessibilityLabel={`tool-card-${props.name}`}
+          <FlowDisclosureRow label={`tool-card-${props.name}`}
             accessibilityHint={props.hint}
-            accessibilityState={props.canExpand ? { expanded: expanded() } : undefined}
+            expanded={expanded()}
             tooltip={resolveTooltip(props.hint)}
             onPress={props.canExpand ? props.onToggle : undefined}
             onMouseEnter={() => hovered.set(true)}
@@ -84,8 +76,6 @@ export function ToolCardFrame(props: {
               minHeight: Math.max(toolCardHeaderHeight(), props.headerMinHeight ?? 0),
               paddingLeft: 0,
               paddingVertical: 0,
-              borderRadius: radii.sm,
-              cursor: props.canExpand ? "pointer" : "default", userSelect: "none",
               ...pressTransition(),
             }}
             hoverStyle={props.canExpand ? { backgroundColor: palette().surfaceSubtle } : undefined}
@@ -124,10 +114,11 @@ export function ToolCardFrame(props: {
               </MorphSlot>
             </If>
             {props.summary(engaged)}
-          </View>
+          </FlowDisclosureRow>
           {props.actions}
         </View>
       </SmoothDisclosure>
-    </View>
+    </ToolCardSurface>
+    </UiTheme.Provider>
   );
 }
