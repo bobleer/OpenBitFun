@@ -48,6 +48,11 @@ Installer (`OpenBitFun-Installer`, `pnpm --dir OpenBitFun-Installer run
 installer:build`) installs this native package directory, but the release does
 not build or publish it yet.
 
+The macOS DMG builds its Retina background with Swift and writes the Finder
+layout using pinned Python tooling, without opening Finder on the runner.
+Local packaging requires Python 3.11 or newer with pip. Set
+`OPENBITFUN_DMG_PYTHON` if the interpreter is outside your normal PATH.
+
 Every package carries what the backend resolves next to its executable
 (`Contents/Resources` on macOS): the pinned Flashgrep workspace search daemon of
 the target (`flashgrep/flashgrep-<triple>`, `resources/flashgrep/VERSION.json`),
