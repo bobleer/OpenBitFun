@@ -1739,6 +1739,39 @@ test('Desktop recovery selects one platform and cannot publish an incomplete rel
   assert.doesNotMatch(JSON.stringify(recover.steps), /desktop:build|cargo build|pnpm install/);
 });
 
+test('Desktop releases publish a verified Inno Setup installer alongside the Windows update ZIP', () => {
+  const { jobs } = yaml.parse(readFileSync(path.join(repoRoot, '.github/workflows/desktop-package.yml'), 'utf8'));
+  const steps = jobs.package.steps;
+  const step = (name) => steps.find((entry) => entry.name === name);
+  const build = step('Build desktop app');
+  const archive = step('Sign and archive Windows package');
+  const installer = step('Build and sign Windows installer');
+  const smoke = step('Smoke-test the signed Windows installer');
+  const upload = step('Upload bundles');
+  const order = [build, archive, installer, smoke, upload].map((entry) => steps.indexOf(entry));
+  assert.ok(order.every((index, i) => index >= 0 && (i === 0 || index > order[i - 1])));
+  assert.match(build.run, /runner\.os == 'Windows' && ' --no-installer'/);
+  const requireCert = "runner.os == 'Windows' && steps.windows-signing.outputs.enabled == 'true'";
+  assert.equal(installer.if, requireCert);
+  assert.equal(smoke.if, requireCert);
+  assert.ok(installer.run.indexOf('buildWindowsInstaller({') < installer.run.indexOf('sign-windows.ps1'));
+  assert.match(smoke.run, /Start-Process -FilePath \$installer/);
+  assert.match(smoke.run, /sign-windows\.ps1 -VerifyOnly/);
+  assert.match(smoke.run, /smoke\.mjs --app \(Join-Path \$location 'openbitfun-desktop\.exe'\)/);
+  assert.match(upload.with.path, /OpenBitFun-nsh_\*-windows-installer\.exe/);
+
+  const recovery = jobs['sign-windows-installer'];
+  assert.deepEqual(recovery.needs, ['prepare', 'package']);
+  assert.equal(recovery.if, "needs.prepare.outputs.target_platform == 'windows-x64' && needs.prepare.outputs.upload_to_release == 'true'");
+  assert.equal(recovery.permissions.contents, 'read');
+  assert.match(recovery.steps[2].run, /sign-release-assets\.sh[^\n]+\n.*test -s.*\.sig/);
+  assert.match(recovery.steps[3].with.name, /-windows-x64-installer$/);
+
+  const release = jobs['upload-release-assets'].steps;
+  assert.match(release.find((entry) => entry.name === 'Sign installer packages').run, /OpenBitFun-nsh_\*-windows-installer\.exe/);
+  assert.match(release.find((entry) => entry.name === 'Stage release assets').run, /windows-installer\.exe[^\n]*\n[^\n]+windows-installer\.exe\.sig/);
+});
+
 test('Mac verification recovery requires the exact failed trusted producer and unexpired checkpoint', async () => {
   const { planMacVerificationRecovery } = await import('./restore-macos-verification-bundle.mjs');
   const repo = 'GCWing/OpenBitFun', tag = 'v1.0.6', platform = 'macos-x64';
