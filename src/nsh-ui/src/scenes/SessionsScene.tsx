@@ -648,7 +648,6 @@ const composerPlusAnchor = signal<ViewRef | null>(null);
 const secondaryComposerPlusAnchor = signal<ViewRef | null>(null);
 const composerPlusOpen = signal(false);
 
-const threadMenuPlacement = signal<Placement>("bottom");
 const mentionPlacement = signal<Placement>("top");
 const quickActionsPlacement = signal<Placement>("top");
 const agentPickerPlacement = signal<Placement>("top");
@@ -789,6 +788,7 @@ function usePopoverMotion(placement: () => Placement, align: Align, onClose?: ()
     const next = placement();
     if (!open() || next === settled) return;
     settled = next;
+    if (motionReduced()) return;
     const keyframes =
       next === "top"
         ? { scale: [0.97, 1], translateY: [4, 0] }
@@ -814,7 +814,6 @@ function toggleThreadMenu(): void {
 
 function closeThreadMenu(): void {
   threadMenuOpen.set(false);
-  threadMenuPlacement.set("bottom");
 }
 
 function closeMentionPopover(): void {
@@ -932,20 +931,6 @@ function PopoverSectionHeader(props: { label: string; count?: number; first?: bo
         </Text>
       </If>
     </View>
-  );
-}
-
-/** 1 px separator between popover groups. */
-function PopoverSeparator() {
-  return (
-    <View
-      style={{
-        height: 1,
-        marginVertical: space.xs,
-        marginHorizontal: space.sm,
-        backgroundColor: palette().borderSubtle,
-      }}
-    />
   );
 }
 
@@ -1978,6 +1963,114 @@ function ConversationHeader(props: { paneToRight: () => boolean; auxPaneHosted?:
   const showAuxToggle = () => !props.paneToRight() && !(props.auxPaneHosted && auxPaneOpen());
   const hasSessionActions = () => Boolean(activeSession()) || splitPaneOpen();
   const hasLayoutActions = () => showSplitToggle() || showAuxToggle();
+  const threadMenuItems = computed<DropdownMenuItem[]>(() => {
+    const session = activeSession();
+    if (!session) return [];
+    const items: DropdownMenuItem[] = [
+      {
+        id: "thread-rename",
+        icon: "edit",
+        label: tr("common.rename"),
+        onSelect: () => {
+          renameValue.set(session.sessionName || "");
+          renaming.set(true);
+        },
+      },
+      {
+        id: "thread-archive",
+        icon: isArchived(session) ? "undo" : "layers",
+        label: isArchived(session) ? tr("sessions.restore") : tr("sessions.archive"),
+        onSelect: () => {
+          void archiveSessionRow(session.sessionId, !isArchived(session));
+        },
+      },
+    ];
+
+    const showSearch = !isTranscriptEmpty() || transcriptSearchOpen();
+    if (showSearch) {
+      items.push({
+        id: "thread-search-transcript",
+        icon: "search",
+        label: tr("sessions.searchTranscript"),
+        accessibilityLabel: "transcript-search-toggle",
+        separator: true,
+        onSelect: () => {
+          const next = !transcriptSearchOpen();
+          transcriptSearchOpen.set(next);
+          if (!next) setTranscriptSearch("");
+        },
+      });
+    }
+    items.push(
+      {
+        id: "thread-duplicate",
+        icon: "git-branch",
+        label: tr("sessions.duplicate"),
+        separator: !showSearch,
+        onSelect: () => {
+          void copyActiveSession();
+        },
+      },
+      {
+        id: "thread-review",
+        icon: "eye",
+        label: tr("review.open"),
+        accessibilityLabel: "review-launch-open",
+        onSelect: () => {
+          openReviewLauncher();
+        },
+      },
+    );
+
+    const hasTurns = sessionTurns().length > 0;
+    if (hasTurns) {
+      items.push({
+        id: "thread-copy-transcript",
+        icon: copiedTranscript() ? "check" : "copy",
+        label: tr("sessions.copyTranscript"),
+        accessibilityLabel: "copy-transcript",
+        separator: true,
+        onSelect: () => {
+          void copyWholeTranscript();
+        },
+      });
+    }
+
+    const extraItems = sessionMenuItems(
+      {
+        sessionId: session.sessionId,
+        deviceId: activeSessionDevice(),
+        workspaceId: activeWorkspaceId() ?? "",
+        title: sessionTitle(session),
+        archived: isArchived(session),
+      },
+      { omit: ["rename", "archive", "delete", "split"] },
+    );
+    extraItems.forEach((item, index) => {
+      items.push(index === 0 && !hasTurns ? { ...item, separator: true } : item);
+    });
+
+    items.push({
+      id: "session-delete",
+      icon: "trash",
+      label: tr(
+        primaryExternalHistory.history()?.kind === "source"
+          ? "sessions.externalHistoryRemove"
+          : "common.delete",
+      ),
+      danger: true,
+      separator: true,
+      confirmDelete: true,
+      accessibilityLabel: "session-delete-trigger",
+      cancelAccessibilityLabel: "session-delete-cancel",
+      confirmAccessibilityLabel: "session-delete-confirm",
+      onSelect: () => {
+        void deleteSessionRow(session.sessionId);
+      },
+    });
+
+    return items;
+  });
   return (
     <View>
       <If
@@ -2149,20 +2242,13 @@ function ConversationHeader(props: { paneToRight: () => boolean; auxPaneHosted?:
       </If>
 
       {/* Anchored Thread Actions Dropdown Overlay */}
-      <PopupPresence when={threadMenuOpen()}>
-        <PopupOverlay
-          anchor={threadMenuAnchor()}
-          placement="bottom"
-          align="end"
-          offset={6}
-          margin={8}
-          onPosition={pos => threadMenuPlacement.set(pos.placement)}
-          onPressOutside={closeThreadMenu}
-          onCancel={closeThreadMenu}
-        >
-          <ThreadActionsSurface placement={threadMenuPlacement()} />
-        </PopupOverlay>
-      </PopupPresence>
+      <DropdownMenu
+        open={threadMenuOpen() && threadMenuItems().length > 0}
+        anchor={threadMenuAnchor()}
+        align="end"
+        items={threadMenuItems()}
+        onClose={closeThreadMenu}
+      />
 
       {/* Inline Rename Strip */}
       <If when={renaming()}>
@@ -2232,261 +2318,6 @@ function ConversationHeader(props: { paneToRight: () => boolean; auxPaneHosted?:
       <If when={transcriptSearchOpen()}>
         <TranscriptSearchBar />
       </If>
-    </View>
-  );
-}
-
-function ThreadMenuDivider() {
-  return <PopoverSeparator />;
-}
-
-function ThreadActionsSurface(props: { placement: Placement }) {
-  const motion = usePopoverMotion(() => props.placement, "end", closeThreadMenu);
-  const confirmingDelete = signal(false);
-  return (
-    <View
-      role="menu"
-      style={[
-        overlayPopoverStyle(264),
-        {
-          padding: POPOVER_PADDING,
-          gap: space.hair,
-          transformOrigin: popoverOrigin(props.placement, "end"),
-        },
-        motion.style,
-      ]}
-    >
-      <If when={activeSession()}>
-        {session => (
-          <>
-            <ThreadMenuAction
-              icon="edit"
-              label={tr("common.rename")}
-              onPress={() => {
-                closeThreadMenu();
-                renameValue.set(session().sessionName || "");
-                renaming.set(true);
-              }}
-            />
-            <ThreadMenuAction
-              icon={isArchived(session()) ? "undo" : "layers"}
-              label={isArchived(session()) ? tr("sessions.restore") : tr("sessions.archive")}
-              onPress={() => {
-                closeThreadMenu();
-                void archiveSessionRow(session().sessionId, !isArchived(session()));
-              }}
-            />
-
-            <ThreadMenuDivider />
-
-            <If when={!isTranscriptEmpty() || transcriptSearchOpen()}>
-              <ThreadMenuAction
-                icon="search"
-                label={tr("sessions.searchTranscript")}
-                accessibilityLabel="transcript-search-toggle"
-                onPress={() => {
-                  closeThreadMenu();
-                  const next = !transcriptSearchOpen();
-                  transcriptSearchOpen.set(next);
-                  if (!next) setTranscriptSearch("");
-                }}
-              />
-            </If>
-            <ThreadMenuAction
-              icon="git-branch"
-              label={tr("sessions.duplicate")}
-              onPress={() => {
-                closeThreadMenu();
-                void copyActiveSession();
-              }}
-            />
-            <ThreadMenuAction
-              icon="eye"
-              label={tr("review.open")}
-              accessibilityLabel="review-launch-open"
-              onPress={() => {
-                closeThreadMenu();
-                openReviewLauncher();
-              }}
-            />
-
-            <ThreadMenuDivider />
-
-            <If when={sessionTurns().length > 0}>
-              <ThreadMenuAction
-                icon={copiedTranscript() ? "check" : "copy"}
-                label={tr("sessions.copyTranscript")}
-                accessibilityLabel="copy-transcript"
-                onPress={() => {
-                  closeThreadMenu();
-                  void copyWholeTranscript();
-                }}
-              />
-            </If>
-            <Each
-              of={sessionMenuItems(
-                {
-                  sessionId: session().sessionId,
-                  deviceId: activeSessionDevice(),
-                  workspaceId: activeWorkspaceId() ?? "",
-                  title: sessionTitle(session()),
-                  archived: isArchived(session()),
-                },
-                { omit: ["rename", "archive", "delete", "split"] },
-              )}
-              key={item => item.id}
-            >
-              {item => (
-                <ThreadMenuAction
-                  icon={item().icon ?? "more"}
-                  label={item().label}
-                  tooltip={item().tooltip ?? item().hint}
-                  disabled={item().disabled}
-                  accessibilityLabel={item().accessibilityLabel}
-                  onPress={() => {
-                    closeThreadMenu();
-                    item().onSelect?.();
-                  }}
-                />
-              )}
-            </Each>
-
-            <ThreadMenuDivider />
-
-            <If
-              when={confirmingDelete()}
-              else={
-                <ThreadMenuAction
-                  icon="trash"
-                  label={tr(primaryExternalHistory.history()?.kind === "source" ? "sessions.externalHistoryRemove" : "common.delete")}
-                  danger={true}
-                  accessibilityLabel="session-delete-trigger"
-                  onPress={() => confirmingDelete.set(true)}
-                />
-              }
-            >
-              <View
-                accessibilityLabel="session-delete-inline-confirm"
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  height: compactLayout() || sessionsCompact() ? layout.touchTarget : layout.navItemHeight,
-                  minHeight: compactLayout() || sessionsCompact() ? layout.touchTarget : layout.navItemHeight,
-                  paddingHorizontal: space.xs,
-                  gap: space.xs,
-                  borderRadius: POPOVER_ROW_RADIUS,
-                  borderCurve: "continuous",
-                  backgroundColor: palette().dangerSoft,
-                }}
-              >
-                <View
-                  role="button"
-                  accessibilityLabel="session-delete-cancel"
-                  onPress={() => confirmingDelete.set(false)}
-                  style={{
-                    flexGrow: 1,
-                    flexShrink: 1,
-                    minWidth: 0,
-                    minHeight: compactLayout() ? 32 : 24,
-                    paddingHorizontal: space.sm,
-                    borderRadius: radii.xs,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    cursor: "pointer",
-                    userSelect: "none",
-                    ...pressTransition(MOTION_DURATION.fast),
-                  }}
-                  hoverStyle={{ backgroundColor: listRowHoverBg() }}
-                  activeStyle={tactileActiveStyle(0.96)}
-                  focusVisibleStyle={focusRingStyle(-1)}
-                >
-                  <Text style={{ ...textStyle("caption", { color: palette().text }), fontWeight: "500" }}>
-                    {tr("common.cancel")}
-                  </Text>
-                </View>
-                <View style={{ width: 1, height: 14, backgroundColor: palette().borderSubtle }} />
-                <View
-                  role="button"
-                  accessibilityLabel="session-delete-confirm"
-                  onPress={() => {
-                    confirmingDelete.set(false);
-                    closeThreadMenu();
-                    void deleteSessionRow(session().sessionId);
-                  }}
-                  style={{
-                    flexGrow: 1,
-                    flexShrink: 1,
-                    minWidth: 0,
-                    minHeight: compactLayout() ? 32 : 24,
-                    paddingHorizontal: space.sm,
-                    borderRadius: radii.xs,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    backgroundColor: palette().danger,
-                    cursor: "pointer",
-                    userSelect: "none",
-                    ...pressTransition(MOTION_DURATION.fast),
-                  }}
-                  hoverStyle={{ opacity: 0.92 }}
-                  activeStyle={tactileActiveStyle(0.96)}
-                  focusVisibleStyle={focusRingStyle(-1)}
-                >
-                  <Text style={{ ...textStyle("caption", { color: palette().actionPrimaryFg }), fontWeight: "600" }}>
-                    {tr("common.confirm")}
-                  </Text>
-                </View>
-              </View>
-            </If>
-          </>
-        )}
-      </If>
-    </View>
-  );
-}
-
-function ThreadMenuAction(props: {
-  icon: IconName;
-  label: string;
-  hint?: string;
-  tooltip?: string;
-  danger?: boolean;
-  disabled?: boolean;
-  accessibilityLabel?: string;
-  onPress: () => void;
-}) {
-  const helperText = () => (props.tooltip ?? props.hint)?.trim() || "";
-  const rowHeight = () => (compactLayout() || sessionsCompact() ? layout.touchTarget : layout.navItemHeight);
-  return (
-    <View
-      role="menuitem"
-      disabled={props.disabled}
-      tooltip={helperText() && !compactLayout() ? <TooltipBubble text={helperText()} /> : undefined}
-      accessibilityLabel={props.accessibilityLabel}
-      accessibilityHint={helperText() || undefined}
-      accessibilityState={{ disabled: Boolean(props.disabled) }}
-      onPress={() => {
-        if (!props.disabled) props.onPress();
-      }}
-      style={{
-        ...popoverRowStyle(false, props.disabled),
-        height: rowHeight(),
-        minHeight: rowHeight(),
-        paddingVertical: 0,
-      }}
-      hoverStyle={
-        props.disabled ? {} : { backgroundColor: props.danger ? palette().dangerSoft : listRowHoverBg() }
-      }
-      activeStyle={
-        props.danger ? { backgroundColor: palette().dangerHoverBg } : popoverRowActiveStyle()
-      }
-      focusVisibleStyle={focusRingStyle(-1)}
-    >
-      <ListRowContent
-        icon={props.icon}
-        iconColor={props.danger ? palette().danger : palette().textSecondary}
-        title={props.label}
-        titleColor={props.danger ? palette().danger : palette().text}
-      />
     </View>
   );
 }
