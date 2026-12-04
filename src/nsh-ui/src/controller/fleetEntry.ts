@@ -525,6 +525,11 @@ export function createFleetEntryConnection(options: FleetEntryOptions): FleetEnt
       // immediate drop on the same tick cannot race ahead of `inFlight.add`.
       const immediate = current();
       if (immediate && immediate.state() === "connected") return dispatch(immediate);
+      // A lone mesh entry handles its own redial and can stay unavailable
+      // indefinitely. Surface that state to new callers without queuing them.
+      if (immediate?.kind === "mesh" && immediate.state() === "reconnecting") {
+        return Promise.reject(entryLost(command, immediate.deviceId, immediate.error()));
+      }
       return connection().then(dispatch);
     },
     subscribe(onEvents) {

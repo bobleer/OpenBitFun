@@ -157,6 +157,7 @@ async function connect(deviceId: string, options?: ControllerConnectOptions): Pr
             ? Controller.nextEvents(handle, null)
             : Controller.nextEvents(handle, afterSeq),
       ready: () => Controller.hello(handle),
+      reconnect: () => Controller.hello(handle),
     },
     { kind: "mesh", fleetCursor: options?.fleet?.cursor },
   );

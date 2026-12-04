@@ -4,7 +4,9 @@
 // pick a state color of their own. The backend owns every state: these atoms
 // draw the value they are given and derive nothing.
 
-import { Text, View, type StyleProp, type ViewStyle } from "nsh";
+import { Canvas, Text, View, type StyleProp, type ViewStyle } from "nsh";
+import { Haptics, TabBar as SystemTabBar } from "nsh/mobile";
+import { nativeIOSPhone } from "./phone/phoneTokens";
 import { tr } from "../i18n";
 import {
   SurfaceContext,
@@ -477,12 +479,74 @@ export interface PhoneTab {
   onPress: () => void;
 }
 
+/** Native tab providers need their platform's symbol names. */
+function phoneSystemTabIcon(id: string): string | null {
+  switch (id) {
+    case "openbitfun":
+      return "sparkles";
+    case "all-sessions":
+      return "bubble.left.and.bubble.right";
+    case "inbox":
+      return "tray";
+    case "library":
+      return "square.grid.2x2";
+    default:
+      return null;
+  }
+}
+
 /**
- * The phone tab bar (visual spec §3): 56 plus the safe area, `chromeBg`, a top
- * hairline, equal tabs of icon 20 and label 11/500; the active tab is `accent`,
- * the others `chromeTextMuted`.
+ * The phone tab bar uses UIKit's system provider on a real iOS phone. Other
+ * surfaces keep the shared touch-sized fallback and the same tab semantics.
  */
 export function PhoneTabBar(props: { tabs: PhoneTab[]; bottomInset?: number }) {
+  const selectedIndex = () => Math.max(0, props.tabs.findIndex(tab => tab.active));
+  if (nativeIOSPhone()) {
+    const height = () => layout.phoneSystemTabBarHeight + (props.bottomInset ?? 0);
+    return (
+      <View style={{
+        flexShrink: 0,
+        height: height(),
+        marginTop: -space.md,
+        pointerEvents: "box-none",
+        zIndex: 1,
+      }}>
+        <Canvas
+          style={{
+            position: "absolute",
+            top: -space.xxl,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            pointerEvents: "none",
+          }}
+          draw={(context, size) => {
+            const canvas = palette().canvas;
+            const fade = context.createLinearGradient(0, 0, 0, size.height);
+            fade.addColorStop(0, `${canvas}00`);
+            fade.addColorStop(0.8, canvas);
+            fade.addColorStop(1, canvas);
+            context.fillStyle = fade;
+            context.fillRect(0, 0, size.width, size.height);
+          }}
+        />
+        <SystemTabBar
+          testID="phone-tab-bar"
+          items={props.tabs.map(tab => ({
+            title: tab.label,
+            icon: phoneSystemTabIcon(tab.id),
+            badge: tab.badge && tab.badge > 0 ? String(tab.badge) : null,
+          }))}
+          selectedIndex={selectedIndex()}
+          onChange={({ index }) => {
+            Haptics.selection();
+            props.tabs[index]?.onPress();
+          }}
+          style={{ flex: 1, paddingBottom: props.bottomInset ?? 0 }}
+        />
+      </View>
+    );
+  }
   return (
     <SurfaceContext.Provider value="chrome">
       <View

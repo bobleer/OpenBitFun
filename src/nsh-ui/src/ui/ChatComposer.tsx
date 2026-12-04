@@ -1,7 +1,9 @@
 import { View, type JSX, type ViewRef } from "nsh";
 import { designTokens } from "../generated/designTokens";
-import { designControlColors, palette, space } from "../theme";
+import { designControlColors, elevationShadow, palette, space } from "../theme";
 import { MOTION_DURATION, paintTransition } from "./motion";
+import { phoneGlassStyle } from "./phone/PhoneMaterial";
+import { nativeIOSPhone } from "./phone/phoneTokens";
 
 export const chatComposerMetrics = designTokens.metrics.chatComposer;
 export const CHAT_COMPOSER_MAX_LINES = 5;
@@ -16,6 +18,7 @@ export function ChatComposer(props: {
   cardRef?: (view: ViewRef | null) => void;
   dragging?: boolean;
 }) {
+  const glass = nativeIOSPhone();
   return (
     <View
       ref={node => props.cardRef?.(node)}
@@ -28,13 +31,14 @@ export function ChatComposer(props: {
         gap: space.sm,
         paddingHorizontal: metrics.expandedPadding,
         paddingVertical: metrics.expandedPadding,
-        borderRadius: metrics.radius,
+        borderRadius: glass ? space.xxl : metrics.radius,
         borderCurve: "continuous",
-        borderWidth: border,
+        borderWidth: glass && !props.dragging ? 0 : border,
         borderColor: props.dragging ? palette().accent : designControlColors()?.composerBorder ?? palette().border,
-        backgroundColor: props.dragging ? palette().accentSoft : palette().panelRaised,
-        boxShadow: palette().shadowComposer,
-        overflow: "hidden",
+        backgroundColor: props.dragging ? palette().accentSoft : glass ? undefined : palette().panelRaised,
+        boxShadow: glass ? elevationShadow(1, { focused: true }) : palette().shadowComposer,
+        overflow: glass ? "visible" : "hidden",
+        ...(glass ? phoneGlassStyle : {}),
         ...paintTransition(MOTION_DURATION.fast),
       }}
       hoverStyle={{ borderColor: props.dragging ? palette().accent : palette().borderStrong }}

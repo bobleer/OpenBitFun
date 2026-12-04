@@ -419,6 +419,41 @@ test("single-candidate transient drop preserves the underlying connection reconn
   connection.close();
 });
 
+test("a lone mesh entry fails calls during a redial and recovers before the next event", async () => {
+  const hello = JSON.stringify({ fleet: { protocol: 1, cursorState: {}, deviceId: "dev-solo" } });
+  let drop: (reason: Error) => void = () => undefined;
+  let answerHello: (value: string) => void = () => undefined;
+  let receivedEvents = 0;
+  const wire = createJsonWireConnection({
+    invoke: async () => JSON.stringify("session loaded"),
+    ready: async () => hello,
+    reconnect: () => new Promise(resolve => { answerHello = resolve; }),
+    nextEvents: () => new Promise((_resolve, reject) => { drop = reject; }),
+  }, { kind: "mesh" });
+  const entry = createFleetEntryConnection({
+    candidates: ["dev-solo"],
+    connect: async () => ({ ...wire, deviceId: "dev-solo" }),
+  });
+  entry.subscribe(events => { receivedEvents += events.length; });
+  await entry.ready();
+  drop(new Error("route lost"));
+  await tick(20);
+  try {
+    expect(entry.state()).toBe("reconnecting");
+    const call = entry.invoke("fleet_call", {}).catch(error => String(error));
+    expect(await Promise.race([call, tick(80).then(() => "still waiting")])).toContain("entry_lost");
+    entry.retry();
+    await tick(20);
+    answerHello(hello);
+    await tick(20);
+    expect(entry.state()).toBe("connected");
+    expect(receivedEvents).toBe(0);
+    expect(await entry.invoke("fleet_call", {})).toBe("session loaded");
+  } finally {
+    entry.close();
+  }
+});
+
 test("jsonWireConnection exposes fleet(), advances shared FleetCursor, works with withFleetFailover, and preserves plain events-dropped", async () => {
   const sharedCursor: FleetCursor = {};
   const batches: string[] = [

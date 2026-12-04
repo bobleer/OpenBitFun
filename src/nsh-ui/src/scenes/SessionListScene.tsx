@@ -29,7 +29,7 @@ function SearchEntry(): JSX.Element {
         paddingHorizontal: space.md,
         borderRadius: radii.lg,
         borderCurve: "continuous",
-        backgroundColor: palette().chromeInputBg,
+        backgroundColor: palette().inputBg,
         flexDirection: "row",
         alignItems: "center",
         gap: space.sm,
@@ -51,7 +51,7 @@ export function SessionListScene(): JSX.Element {
       smoothWheel
       accessibilityLabel="session-list-scene"
       scrollbar={true}
-      style={{ flex: 1, minHeight: 0, backgroundColor: palette().chromeBg }}
+      style={{ flex: 1, minHeight: 0, backgroundColor: palette().canvas }}
       contentStyle={{
         paddingHorizontal: layout.phoneGutter,
         paddingTop: space.md,
