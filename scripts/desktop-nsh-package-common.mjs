@@ -352,6 +352,7 @@ export function stampDevAppIdentity(appDir, rootDir = root, platform = process.p
     const winIcon = join(rootDir, "src", "apps", "desktop", "icons", "openbitfun-app-icon.ico");
     const destIcon = join(appDir, "icon.ico");
     if (existsSync(winIcon)) {
+      mkdirSync(appDir, { recursive: true });
       copyFileSync(winIcon, destIcon);
     }
   }

@@ -22,6 +22,7 @@ import {
   runnerTargetDir,
   shouldParallelizeCargo,
   stageRunnerBinary,
+  stampDevAppIdentity,
   writeWebBundleManifest,
 } from './desktop-nsh-package-common.mjs';
 import { desktopDevServerArgs } from './desktop-nsh-dev.mjs';
@@ -157,6 +158,17 @@ test('products without declared icons use the committed OpenBitFun icons', () =>
     assert.ok(existsSync(productIcon(identity, platform)), platform);
   }
   assert.equal(productIcon({ icons: { macos: '/brand/app.icns' } }, 'macos'), '/brand/app.icns');
+});
+
+test('Windows development identity can be stamped in a clean checkout', (t) => {
+  const work = mkdtempSync(join(tmpdir(), 'openbitfun-windows-dev-icon-'));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const icons = join(work, 'src', 'apps', 'desktop', 'icons');
+  mkdirSync(icons, { recursive: true });
+  writeFileSync(join(icons, 'openbitfun-app-icon.ico'), 'icon fixture');
+  const appDir = join(work, 'target', 'desktop-nsh', 'nsh');
+  stampDevAppIdentity(appDir, work, 'win32');
+  assert.equal(readFileSync(join(appDir, 'icon.ico'), 'utf8'), 'icon fixture');
 });
 
 test('the packaged web bundle carries its ui-bundle.json, over the untouched files and the product id', () => {
