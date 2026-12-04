@@ -3,7 +3,7 @@
 // image preview. The file viewer keeps its zoom and rotation when expanded,
 // and exports the original workspace bytes through the controller shell.
 
-import { Canvas, Clipboard, Image, Scroll, Text, View, cleanup, computed, effect, signal, type ViewRef } from "nsh";
+import { Animated, Canvas, Clipboard, Image, PanResponder, Scroll, Text, View, cleanup, computed, createAnimatedValue, effect, signal, untracked, windowSize, type AnimatedNode, type CompositeAnimation, type ViewRef, type ViewStyle } from "nsh";
 import { Dialog } from "nsh/base";
 import { isAvailable as desktopMenusAvailable, Menu } from "nsh/desktop";
 import { localBinaryFileExport } from "../bridge";
@@ -12,7 +12,19 @@ import { localizeHostError, tr } from "../i18n";
 import { errorMessageOf } from "../shared/errorUtils";
 import { elevationShadow, palette, radii, space, textLineHeight, textSize, textStyle } from "../theme";
 import { Icon } from "./icons";
-import { MOTION_DURATION, modalEnterMotion, pressTransition, tactileActiveStyle } from "./motion";
+import {
+  MOTION_DURATION,
+  MOTION_EASE_DRAWER_BEZIER,
+  MOTION_EASE_STANDARD_BEZIER,
+  REDUCED_MOTION_FADE_MS,
+  isHeadlessMotionSync,
+  measureViewRect,
+  motionDuration,
+  motionReduced,
+  pressTransition,
+  tactileActiveStyle,
+  type MeasuredRect,
+} from "./motion";
 import { pushToast, ToastHost, registerEscapeDismiss } from "./overlays";
 import { IconButton, TooltipBubble, focusRingStyle } from "./primitives";
 import { Toolbar, ToolbarSeparator } from "./Toolbar";
@@ -22,6 +34,8 @@ export interface LightboxImage {
   title?: string;
   fileName?: string;
   view?: ImageViewState;
+  /** Window-relative thumbnail bounds used to morph the lightbox out of and back into its origin. */
+  sourceRect?: MeasuredRect | null;
   onClose?: () => void;
 }
 
@@ -44,6 +58,15 @@ export function openImageLightbox(image: LightboxImage): void {
   const src = image.src.trim();
   if (!src) return;
   lightboxImage.set({ ...image, src, title: image.title?.trim() || undefined });
+}
+
+/** Measures `sourceRef` (when mounted) so the lightbox morphs directly from the thumbnail rect. */
+export async function openImageLightboxFromRef(
+  image: Omit<LightboxImage, "sourceRect">,
+  sourceRef?: ViewRef | null,
+): Promise<void> {
+  const sourceRect = motionReduced() ? null : await measureViewRect(sourceRef);
+  openImageLightbox({ ...image, sourceRect });
 }
 
 export function closeImageLightbox(): void {
@@ -522,22 +545,118 @@ export function ImageViewerSurface(props: ImageViewerSurfaceProps) {
   );
 }
 
-function ImageLightboxView(props: { image: LightboxImage }) {
+function ImageLightboxView(props: {
+  image: LightboxImage;
+  open: () => boolean;
+  progress: AnimatedNode;
+  dragY: ReturnType<typeof createAnimatedValue>;
+}) {
   const view = props.image.view ?? createImageViewState();
-  const motion = modalEnterMotion();
-  cleanup(registerEscapeDismiss(() => closeImageLightbox()));
+  let dragAnim: CompositeAnimation | null = null;
+  let dragging = false;
+
+  cleanup(() => {
+    dragAnim?.stop();
+  });
+
+  effect(() => (props.open() ? registerEscapeDismiss(() => closeImageLightbox()) : undefined));
+
+  const flipMetrics = () => {
+    const src = props.image.sourceRect;
+    const win = windowSize();
+    if (!src || win.width <= 0 || win.height <= 0) {
+      return { dx: 0, dy: 10, scale: 0.94 };
+    }
+    const targetW = Math.max(160, Math.min(win.width - space.xl * 2, 760));
+    const targetH = Math.max(160, Math.min(win.height - space.xl * 3, 560));
+    const dx = src.x + src.width / 2 - win.width / 2;
+    const dy = src.y + src.height / 2 - win.height / 2;
+    const scale = Math.max(0.14, Math.min(0.92, Math.max(src.width / targetW, src.height / targetH)));
+    return { dx, dy, scale };
+  };
+
+  const panResponder = PanResponder.create({
+    onStartShouldSetPanResponder: () => false,
+    onMoveShouldSetPanResponder: (_event, state) =>
+      props.open() && view.zoom() === "fit" && Math.abs(state.dy) > 10 && Math.abs(state.dy) > Math.abs(state.dx) * 1.2,
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderGrant: () => {
+      dragging = true;
+      dragAnim?.stop();
+    },
+    onPanResponderMove: (_event, state) => {
+      if (!dragging) return;
+      props.dragY.set(state.dy);
+    },
+    onPanResponderRelease: (_event, state) => {
+      dragging = false;
+      const dismiss = Math.abs(state.dy) > 110 || Math.abs(state.vy) > 550;
+      if (dismiss) {
+        closeImageLightbox();
+        return;
+      }
+      if (motionReduced()) {
+        props.dragY.set(0);
+        return;
+      }
+      dragAnim?.stop();
+      dragAnim = Animated.spring(props.dragY, {
+        toValue: 0,
+        stiffness: 420,
+        damping: 36,
+        mass: 1,
+        velocity: state.vy,
+      });
+      void dragAnim.start();
+    },
+    onPanResponderTerminate: () => {
+      dragging = false;
+      dragAnim?.stop();
+      props.dragY.set(0);
+    },
+  });
+
+  const dragScale = props.dragY.interpolate({
+    inputRange: [-320, 0, 320],
+    outputRange: [0.82, 1, 0.82],
+    extrapolate: "clamp",
+  });
+
+  const surfaceTransform = (): ViewStyle["transform"] | undefined => {
+    if (motionReduced()) return undefined;
+    const { dx, dy, scale } = flipMetrics();
+    const flipX = props.progress.interpolate({ inputRange: [0, 1], outputRange: [dx, 0] });
+    const flipY = props.progress.interpolate({ inputRange: [0, 1], outputRange: [dy, 0] });
+    const flipScale = props.progress.interpolate({ inputRange: [0, 1], outputRange: [scale, 1] });
+    return [
+      { translateX: flipX },
+      { translateY: Animated.add(flipY, props.dragY) },
+      { scale: Animated.multiply(flipScale, dragScale) },
+    ];
+  };
+
+  const surfaceOpacity = () => {
+    if (motionReduced()) {
+      return props.progress.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: "clamp" });
+    }
+    return props.progress.interpolate({ inputRange: [0, 0.28, 1], outputRange: [0, 1, 1], extrapolate: "clamp" });
+  };
 
   return (
     <View
+      {...panResponder.panHandlers}
       role="dialog"
       accessibilityLabel="image-lightbox-dialog"
+      accessibilityElementsHidden={!props.open()}
       style={{
         flex: 1,
         width: "100%",
         height: "100%",
         flexDirection: "column",
         backgroundColor: props.image.fileName ? palette().canvas : undefined,
-        transform: motion.transform,
+        opacity: surfaceOpacity(),
+        transform: surfaceTransform(),
+        pointerEvents: props.open() ? "auto" : "none",
       }}
     >
       <ImageViewerSurface
@@ -554,12 +673,83 @@ function ImageLightboxView(props: { image: LightboxImage }) {
 }
 
 export function ImageLightboxHost() {
+  const present = signal(false);
+  const heldImage = signal<LightboxImage | null>(null);
+  const progress = createAnimatedValue(0);
+  const dragY = createAnimatedValue(0);
+  let activeAnim: CompositeAnimation | null = null;
+
+  cleanup(() => {
+    activeAnim?.stop();
+  });
+
+  effect(() => {
+    const img = lightboxImage();
+    if (img) {
+      heldImage.set(img);
+      present.set(true);
+      dragY.set(0);
+      activeAnim?.stop();
+      const enterMs = motionReduced()
+        ? REDUCED_MOTION_FADE_MS
+        : motionDuration(MOTION_DURATION.lightboxMobile, { desktopMs: MOTION_DURATION.lightboxDesktop });
+      activeAnim = Animated.timing(progress, {
+        toValue: 1,
+        duration: enterMs,
+        easing: motionReduced() ? MOTION_EASE_STANDARD_BEZIER : MOTION_EASE_DRAWER_BEZIER,
+      });
+      void activeAnim.start();
+      return;
+    }
+
+    if (!untracked(present)) return;
+    if (isHeadlessMotionSync()) {
+      activeAnim?.stop();
+      progress.set(0);
+      dragY.set(0);
+      present.set(false);
+      heldImage.set(null);
+      return;
+    }
+
+    activeAnim?.stop();
+    const exitMs = motionReduced() ? REDUCED_MOTION_FADE_MS : MOTION_DURATION.lightboxOut;
+    activeAnim = Animated.parallel([
+      Animated.timing(progress, {
+        toValue: 0,
+        duration: exitMs,
+        easing: motionReduced() ? MOTION_EASE_STANDARD_BEZIER : MOTION_EASE_DRAWER_BEZIER,
+      }),
+      Animated.timing(dragY, {
+        toValue: 0,
+        duration: exitMs,
+        easing: MOTION_EASE_DRAWER_BEZIER,
+      }),
+    ]);
+    void activeAnim.start(({ finished }) => {
+      if (finished && !lightboxImage()) {
+        present.set(false);
+        heldImage.set(null);
+      }
+    });
+  });
+
+  const dragBackdropFactor = dragY.interpolate({
+    inputRange: [-320, 0, 320],
+    outputRange: [0.2, 1, 0.2],
+    extrapolate: "clamp",
+  });
+  const backdropOpacity = Animated.multiply(
+    progress.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: "clamp" }),
+    dragBackdropFactor,
+  );
+
   return (
-    <If when={lightboxImage()}>
+    <If when={present() ? heldImage() : null}>
       {image => (
         <Dialog
-          open={true}
-          animation="fade"
+          open={present()}
+          animation="none"
           accessibilityLabel="image-lightbox-modal"
           closeOnBackdropPress={true}
           closeOnEscape={true}
@@ -573,8 +763,10 @@ export function ImageLightboxHost() {
             top: 0,
             right: 0,
             bottom: 0,
+            opacity: backdropOpacity,
             backgroundColor: image().fileName ? undefined : palette().scrimBg,
             backdropFilter: image().fileName ? undefined : "blur(16px)",
+            pointerEvents: lightboxImage() ? "auto" : "none",
           }}
           style={{
             position: "absolute",
@@ -584,10 +776,15 @@ export function ImageLightboxHost() {
             bottom: 0,
             alignItems: "stretch",
             justifyContent: "center",
-            pointerEvents: "box-none",
+            pointerEvents: lightboxImage() ? "box-none" : "none",
           }}
         >
-          <ImageLightboxView image={image()} />
+          <ImageLightboxView
+            image={image()}
+            open={() => Boolean(lightboxImage())}
+            progress={progress}
+            dragY={dragY}
+          />
           <ToastHost inOverlay />
         </Dialog>
       )}
