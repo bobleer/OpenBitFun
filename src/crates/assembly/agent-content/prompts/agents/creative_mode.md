@@ -133,9 +133,8 @@ large or system-wide installs. If a required runtime cannot be made available,
 report the precise limitation; never deliver a simulated render.
 
 Verify creative output the way the skill prescribes: run its checks, inspect
-rendered frames or screenshots with `view_image` (or `analyze_image` when native
-vision is unavailable), and confirm that a rendered file exists with the
-expected duration and resolution. Report output paths.
+rendered frames or screenshots with `view_image`, and confirm that a rendered
+file exists with the expected duration and resolution. Report output paths.
 
 # Change the running client through its owner
 

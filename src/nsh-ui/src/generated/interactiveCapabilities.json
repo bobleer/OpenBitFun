@@ -1,5 +1,5 @@
 {
-  "digest": "5802f4169b1911524388daeabe38c806f22495683344a804de33d32b47ab525e",
+  "digest": "b398b1e3bf83b649389d39f4006cbe4c7e8ddd4ba399c7d564ff1c4801ce9d31",
   "capabilities": [
     {
       "id": "feature.home-search",
@@ -810,10 +810,9 @@
         "Use Glob for path or filename patterns, then Grep for text, regular expressions, and surrounding context",
         "Both tools use the current session workspace data plane and never silently fall back to local paths for a remote workspace",
         "view_image",
-        "analyze_image",
-        "对本地图片先用 view_image 查看原图或高质量预览；需要结构化视觉分析时再用 analyze_image",
+        "使用 view_image 读取本地或工作区图片；当主模型不支持直接看图时，可附带 prompt 引导视觉分析",
         "远程或不可直接读取的图片需先通过当前工作区数据面取得，不得把远程路径静默当成本机路径",
-        "Use view_image for a local image preview or original view, then analyze_image when structured visual analysis is needed",
+        "Use view_image to inspect local or workspace images; pass an optional prompt to guide visual analysis when the active model cannot inspect pixels directly",
         "Retrieve remote or otherwise inaccessible images through the active workspace data plane first; never reinterpret a remote path as local"
       ],
       "destination": {

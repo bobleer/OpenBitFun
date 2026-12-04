@@ -996,8 +996,9 @@ after repairing configuration. Disabled, deleted and incompatible members are
 skipped. Health is shared when multiple pools refer to the same model configuration.
 
 Image requests are checked before submission and again when selecting a member.
-A text-only member remains eligible when it can call `analyze_image`, the Agent
-allows that tool, and a separate enabled image understanding model is configured.
+A text-only member remains eligible when it can call `view_image`, the Agent
+allows that tool, and a separate enabled image-capable model is available (either
+the image-understanding slot or a multimodal primary/fast default).
 Otherwise the pool skips it and selects a compatible multimodal member. Images
 in inherited context and later user steering follow the same rule; tool-result
 pixels require native image support. Request incompatibility does not mark a

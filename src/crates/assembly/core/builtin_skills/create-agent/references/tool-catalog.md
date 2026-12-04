@@ -60,8 +60,7 @@ Use these tables to select tools for the user's tasks, then put their exact name
 
 | Tool name | Purpose |
 | --- | --- |
-| `analyze_image` | Analyze an image file with the configured vision model (when the primary model lacks vision). |
-| `view_image` | Attach an image file for the current multimodal model to inspect visually. |
+| `view_image` | Inspect an image file directly when the active model supports vision, or delegate to a vision model (with optional `prompt`) when it does not. |
 | `generate_image` | Generate images from a text prompt using the configured image service. |
 
 ## Interaction

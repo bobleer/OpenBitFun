@@ -17,7 +17,6 @@ impl GeneralPurposeAgent {
             default_tools: vec![
                 "Read".to_string(),
                 "view_image".to_string(),
-                "analyze_image".to_string(),
                 "generate_image".to_string(),
                 "Glob".to_string(),
                 "Grep".to_string(),

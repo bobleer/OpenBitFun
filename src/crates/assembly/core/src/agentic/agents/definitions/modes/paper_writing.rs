@@ -40,7 +40,6 @@ impl Agent for PaperWritingAgent {
             "Grep",
             "Read",
             "view_image",
-            "analyze_image",
             "Edit",
             "Write",
             "Delete",

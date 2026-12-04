@@ -246,8 +246,9 @@ or WebP path. Quoted paths, `file://` URLs, and POSIX shell-escaped paths are
 accepted. A message may contain up to five images, each no larger than 20 MiB.
 
 A primary model with image input support receives the image pixels directly.
-With a text-only primary model, configure an enabled image-understanding model
-and keep the `analyze_image` tool enabled for the agent. The host saves uploaded
+With a text-only primary model, configure an enabled image-capable model
+(dedicated image-understanding slot, or a multimodal primary/fast default)
+and keep the `view_image` tool enabled for the agent. The host saves uploaded
 images as durable runtime attachments so analysis and restored turns can read
 them; image handling also applies when this CLI hosts mobile or peer sessions.
 

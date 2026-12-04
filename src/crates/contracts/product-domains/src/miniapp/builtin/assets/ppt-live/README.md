@@ -52,8 +52,8 @@ node --test src/crates/contracts/product-domains/src/miniapp/builtin/assets/ppt-
 ```
 
 Hi 气泡与普通会话共用 ChatInput，支持文字加最多五张粘贴或选择的图片，也支持仅图片提交。
-图片沿用普通会话的模型配置：多模态主模型直接接收图片；文本主模型通过 `analyze_image`
-调用已配置的读图模型。prompt 中直接写文件路径仍按原有 Agent 工具权限读取。
+图片沿用普通会话的模型配置：多模态主模型直接接收图片；文本主模型通过 `view_image`
+调用已配置的读图模型（或回退到多模态主力/快速模型）。prompt 中直接写文件路径仍按原有 Agent 工具权限读取。
 宿主先复用聊天图片处理器，把用户选中的图片转换为
 `imageContexts`（`id`、`data_url`、`mime_type`、可选 `metadata`），再交给 MiniApp；
 模型输入会移除 `#img:` 展示标记，`displayText` 保留原始输入。PPT Live 将图片放在
