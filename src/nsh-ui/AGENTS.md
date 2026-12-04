@@ -174,11 +174,12 @@ switcher in the main flow.
   carries `{controller}` installs it from `servedBackend.ts`. After sign-in the device
   opens by itself (`pickUiSourceDevice`, next candidate on failure); the device list
   shows only for the failure states.
-- `web/ui-loader.js` + `web/launcher.{html,js,css}`: the browser runs the exact
-  web UI a device ships. `/` serves the lightweight HTML/JS launcher built by
-  `scripts/build-web-controller.mjs` (sign-in, `obp-e2e-v1` manifest fetch,
-  `obf-ui-store` + handoff v1) without downloading the full NSH WASM bundle on
-  `/` first; it opens `/b/<bundleId>/`, which this Service Worker serves from a
+- `web/ui-loader.js`, `web/launcher/App.tsx`, and `web/launcher.js`: the browser runs
+  the exact web UI a device ships. `/` serves an NSH launcher built by
+  `scripts/build-web-controller.mjs`. It renders sign-in and device selection with the
+  shared NSH components. The page-realm launcher host owns sign-in requests, the
+  `obp-e2e-v1` manifest fetch, `obf-ui-store` and handoff v1. It opens `/b/<bundleId>/`,
+  which the Service Worker serves from a
   shared content-addressed Cache Storage (`obf-ui-cas-v1`, keyed by verified
   SHA-256 so unchanged files such as `nsh.*.wasm` survive bundle updates) or
   fetches from the server's pool (`/cas/<sha256>`) with parallel critical-boot

@@ -1,24 +1,20 @@
 #!/usr/bin/env node
-// Builds the OpenBitFun web controller (the lightweight root launcher at
+// Builds the OpenBitFun web controller (the NSH root launcher at
 // `https://<domain>/`): signs in with the email code, discovers the best online
 // device, fetches its web UI manifest over `obp-e2e-v1`, stores it in the UI
 // loader Service Worker (`/ui-loader.js`), and hands off directly to
 // `/b/<bundleId>/index.html#device=<deviceId>`.
-//
-// Serving a ~15 KB launcher at `/` instead of a full NSH WASM bundle eliminates
-// downloading and compiling the ~11 MB WASM runtime twice on cold open whenever
-// the target device ships a different bundle than the server's static root.
 //
 // Deploy the output at the root of `https://<domain>/`
 // (`deploy/easytier/README.md`, "Web controller").
 //
 //   node scripts/build-web-controller.mjs [--domain super.openbitfun.com] [--out target/web-controller/app]
 
-import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
+import { applyImportMapNonce, packageNshWebSurface } from './package-nsh-web-surface.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -93,10 +89,6 @@ function option(name, fallback) {
   return index >= 0 && process.argv[index + 1] ? process.argv[index + 1] : fallback;
 }
 
-function hash10(bytes) {
-  return createHash('sha256').update(bytes).digest('hex').slice(0, 10);
-}
-
 function writeCompressed(targetPath, bytes) {
   const buf = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes, 'utf8');
   fs.writeFileSync(targetPath, buf);
@@ -132,18 +124,24 @@ if (!/^[a-z0-9.-]+(:[0-9]+)?$/i.test(domain)) {
 const out = path.resolve(root, option('out', 'target/web-controller/app'));
 const staging = `${out}.staging-${process.pid}-${Date.now()}`;
 const webDir = path.join(root, 'src/nsh-ui/web');
+const launcherDir = path.join(webDir, 'launcher');
 const localesDir = path.join(root, 'src/nsh-ui/src/locales');
 
 fs.rmSync(staging, { recursive: true, force: true });
 fs.mkdirSync(staging, { recursive: true });
 
 try {
-  const launcherJs = fs.readFileSync(path.join(webDir, 'launcher.js'));
-  const launcherCss = fs.readFileSync(path.join(webDir, 'launcher.css'));
-  const launcherJsName = `launcher.${hash10(launcherJs)}.js`;
-  const launcherCssName = `launcher.${hash10(launcherCss)}.css`;
-  writeCompressed(path.join(staging, launcherJsName), launcherJs);
-  writeCompressed(path.join(staging, launcherCssName), launcherCss);
+  const hostFile = path.join(launcherDir, '.nsh/host.js');
+  fs.mkdirSync(path.dirname(hostFile), { recursive: true });
+  fs.writeFileSync(hostFile, [
+    fs.readFileSync(path.join(webDir, 'launcher.js'), 'utf8'),
+    fs.readFileSync(path.join(launcherDir, 'host.js'), 'utf8'),
+  ].join('\n'));
+  const packageStage = path.join(staging, 'package');
+  const { files, html: shell } = await packageNshWebSurface('App.tsx', packageStage, launcherDir);
+  await applyImportMapNonce(files);
+  const site = path.join(staging, 'site');
+  fs.cpSync(files, site, { recursive: true });
 
   const i18nCatalog = {};
   for (const locale of ['en-US', 'zh-CN', 'zh-TW']) {
@@ -164,25 +162,23 @@ try {
   const paramsScript = `<script type="application/json" id="nsh-params">${escapeJson(params)}</script>`;
   const i18nScript = `<script type="application/json" id="obf-launcher-i18n">${escapeJson(i18nCatalog)}</script>`;
 
-  const template = fs.readFileSync(path.join(webDir, 'launcher.html'), 'utf8');
-  const html = template
-    .replace('__LAUNCHER_CSS__', launcherCssName)
-    .replace('__LAUNCHER_JS__', launcherJsName)
-    .replace('__LAUNCHER_PARAMS__', paramsScript)
-    .replace('__LAUNCHER_I18N__', i18nScript);
-  writeCompressed(path.join(staging, 'index.html'), html);
+  const html = shell.replace('id="nsh-app"', 'id="nsh-app" nonce="__OPENBITFUN_CSP_NONCE__"').replace('</head>', [
+    '<link rel="icon" href="/favicon.svg" type="image/svg+xml">',
+    paramsScript,
+    i18nScript,
+    '</head>',
+  ].join('\n'));
+  writeCompressed(path.join(site, 'index.html'), html);
 
   for (const name of ['ui-loader.js', 'ui-boot.html', 'favicon.svg']) {
     const bytes = fs.readFileSync(path.join(webDir, name));
-    writeCompressed(path.join(staging, name), bytes);
+    writeCompressed(path.join(site, name), bytes);
   }
 
   fs.rmSync(out, { recursive: true, force: true });
   fs.mkdirSync(path.dirname(out), { recursive: true });
-  fs.renameSync(staging, out);
-  console.log(
-    `Web controller (lightweight launcher) for https://${domain}/ in ${path.relative(root, out)} (${launcherJsName}, ${launcherCssName})`,
-  );
+  fs.renameSync(site, out);
+  console.log(`Web controller (NSH launcher) for https://${domain}/ in ${path.relative(root, out)}`);
 } finally {
   fs.rmSync(staging, { recursive: true, force: true });
 }

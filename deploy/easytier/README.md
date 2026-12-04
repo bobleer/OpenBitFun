@@ -226,11 +226,11 @@ pnpm run web-controller:build          # target/web-controller/app (domain: --do
 rsync -a --delete target/web-controller/app/ <server>:/opt/openbitfun-web/super/
 ```
 
-The page's `#nsh-params` `{controller: {api, gateway}}` names the gateway;
-the nginx site serves `/` with the CSP the NSH web runtime needs
-(`script-src 'self' 'wasm-unsafe-eval'`), precompressed files and immutable
-caching for content-hashed names. The 1.0 relay site (`remote.openbitfun.com`,
-legacy `mobile-web`) is a different host and stays unchanged. `nginx -t` before every reload.
+The page's `#nsh-params` `{controller: {api, gateway}}` names the gateway.
+The nginx site injects a per-request nonce into the launcher HTML using
+`ngx_http_sub_module`. The nonce authorizes the NSH runtime's import map.
+Content-hashed assets use immutable caching and precompressed files.
+Run `nginx -t` before each reload.
 
 ## Verification
 

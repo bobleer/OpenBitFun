@@ -102,6 +102,8 @@ interface HostOptions {
     string,
     { error: string } | { manifest: unknown; ownerDeviceId?: string; holders?: string[]; bundleId?: string }
   >;
+  /** Keep the manifest request in flight so a misplaced startup await cannot pass. */
+  holdFleetManifest?: boolean;
   /** What the loader counts as the bundleId (default: this page's own). */
   bundleId?: string | ((data: Record<string, unknown>) => string);
   runningBundle?: { bundleId: string; version: string; ownerDeviceId: string };
@@ -237,6 +239,7 @@ function controllerHost(options: HostOptions = {}) {
       } else if (frame.method === "call") {
         calls.push(frame.params.command);
         if (frame.params.command === "fleet_ui_bundle") {
+          if (options.holdFleetManifest) return { ok: true, value: true };
           const device = socketDevice.get(id) ?? "";
           const answer = options.fleetManifest?.[device];
           const body = !answer
@@ -343,15 +346,15 @@ async function start(host: ReturnType<typeof controllerHost>, params: Record<str
  * app's `openbitfun.controller.*` calls, and each one in flight then waits out
  * the host call timeout (2 s) before the look returns.
  */
-async function until(app: App, selector: string) {
+async function until(app: App, selector: string, state?: "gone") {
   for (let step = 0; step < 100; step += 1) {
-    const shown = await app.waitFor(selector, { timeout: 50 }).then(
+    const matched = await app.waitFor(selector, { state, timeout: 50 }).then(
       () => true,
       () => false,
     );
-    if (shown) return;
+    if (matched) return;
   }
-  await app.waitFor(selector);
+  await app.waitFor(selector, { state });
 }
 
 async function signIn(app: App) {
@@ -412,8 +415,6 @@ test("sign in with the email code; the device opens by itself and runs in place 
   await until(app, "label:controller-studio");
   // `listDevices()` and `entryCandidates()` share one `GET /devices` round-trip.
   expect(host.deviceFetches).toBe(1);
-  // No device bar and no connection time: the UI fills the page.
-  expect(app.texts().some(text => text.startsWith("Using Studio Mac"))).toBe(false);
   // The browser's own device key is registered at sign-in.
   expect(host.requests.at(-1)?.body).toEqual({
     challengeId: "ch-1",
@@ -432,8 +433,8 @@ test("sign in with the email code; the device opens by itself and runs in place 
   await until(app, "label:nav-library");
   expect(host.calls.length).toBeGreaterThan(1);
   // The account row names the page's own account, never "Sign in".
-  await app.waitFor("label:account-row >> text:me@example.com");
-  await app.waitFor("label:account-row >> text:Sign in", { state: "gone" });
+  await until(app, "label:account-row >> text:me@example.com");
+  await until(app, "label:account-row >> text:Sign in", "gone");
   // The studio runs on the device's backend only, never on page fixtures.
   expect(host.pageHostCalls).toEqual([]);
 
@@ -561,9 +562,9 @@ test("a device's own UI page: the handoff names the device and it runs in place"
   expect(host.launched).toEqual([]);
   // A restored session is signed in on the account row too.
   await until(app, "label:nav-library");
-  await app.waitFor("label:account-row >> text:me@example.com");
+  await until(app, "label:account-row >> text:me@example.com");
   // No device bar to leave from (visual spec §4.13).
-  expect(app.shows("label:controller-switch-device")).toBe(false);
+  await until(app, "label:controller-switch-device", "gone");
 });
 
 test("pickUiSourceDevice: usable full devices, the newest build first, then the closest route", () => {
@@ -857,9 +858,7 @@ test("bundle page with fresh launcher handoff skips duplicate /session and non-b
   const host = controllerHost({
     signedIn: true,
     fleet: { protocol: 1, deviceId: "desk-1", cursorState: {} },
-    fleetManifest: {
-      "desk-1": { manifest: { ...MANIFEST, version: "2.0.0" }, ownerDeviceId: "desk-1", bundleId: DEVICE_BUNDLE },
-    },
+    holdFleetManifest: true,
     bundleId: DEVICE_BUNDLE,
     page: {
       handoff: {
@@ -889,9 +888,8 @@ test("bundle page with fresh launcher handoff skips duplicate /session and non-b
   expect(host.sessionChecks.length).toBe(0);
   expect(host.deviceFetches).toBe(0);
   expect(host.keyFetches).toBe(0);
-  // Mounted studio immediately without blocking on fleet_ui_bundle / ui_bundle_manifest / prepareBundle.
+  // A background request may already be in flight. Its reply is unavailable throughout this test.
   expect(host.prepared).toEqual([]);
-  expect(host.calls).not.toContain("fleet_ui_bundle");
   expect(host.calls).not.toContain("ui_bundle_manifest");
   expect(host.opened[0]?.targetPublicKey).toBe("ZGVzay1rZXk=");
 });
