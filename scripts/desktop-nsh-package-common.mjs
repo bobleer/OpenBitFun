@@ -268,10 +268,12 @@ export function computeNativeUiFingerprint({
   const version = existsSync(pkgPath) ? String(JSON.parse(readFileSync(pkgPath, "utf8")).version ?? "0.0.0") : "0.0.0";
   hash.update(`schema:${NATIVE_UI_STAMP_SCHEMA}\nversion:${version}\nnsh:${nshVersion}\nrelease:${release}\napple:${apple}\n`);
 
-  for (const entry of collectSourceFiles(join(rootDir, "src", "nsh-ui"))) {
-    hash.update(`file:src/nsh-ui/${entry.relative}\0`);
-    hash.update(readFileSync(entry.full));
-    hash.update("\0");
+  for (const source of ["src/nsh-ui", "design-system/packages/nsh-ui"]) {
+    for (const entry of collectSourceFiles(join(rootDir, source))) {
+      hash.update(`file:${source}/${entry.relative}\0`);
+      hash.update(readFileSync(entry.full));
+      hash.update("\0");
+    }
   }
   for (const entry of collectSourceFiles(join(rootDir, "src", "apps", "desktop-nsh"), "", [], DESKTOP_NSH_SKIP_DIRS)) {
     hash.update(`file:src/apps/desktop-nsh/${entry.relative}\0`);

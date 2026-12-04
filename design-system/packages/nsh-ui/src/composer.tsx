@@ -1,0 +1,99 @@
+import { computed, View, type JSX, type StyleProp, type ViewRef, type ViewStyle } from "nsh";
+import type { InputProps } from "nsh/base";
+import { sizeToken, space, textRecipe, token } from "./appearance";
+import { FieldInput } from "./fieldSurface";
+
+type SurfaceProps = Parameters<typeof ComposerSurface>[0];
+type BarProps = { children?: JSX.Element; label?: string; style?: StyleProp<ViewStyle>; testID?: string };
+
+export function ComposerInput(props: InputProps) {
+  return <FieldInput {...props} style={[textRecipe("type.flow.control"), { minWidth: 0, backgroundColor: "transparent",
+    color: token("color.content.primary"), placeholderColor: token("color.field.placeholder"), caretColor: token("color.accent.default"),
+  }, props.style]} />;
+}
+
+export function ComposerContextBar(props: BarProps) {
+  return <View testID={props.testID} accessibilityLabel={props.label} style={[{ flexDirection: "row", alignItems: "center",
+    gap: space(2), minHeight: sizeToken("control.chatComposer.controlHeight") + space(2), paddingHorizontal: space(4), minWidth: 0,
+  }, props.style]}>{props.children}</View>;
+}
+
+export function ComposerToolbar(props: BarProps) {
+  return <View role={props.label ? "toolbar" : undefined} testID={props.testID} accessibilityLabel={props.label}
+    style={[{ flexDirection: "row", alignItems: "center", minWidth: 0, gap: sizeToken("control.composer.toolbarGap") }, props.style]}>
+    {props.children}
+  </View>;
+}
+
+export function ComposerDivider(props: { style?: StyleProp<ViewStyle> } = {}) {
+  return <View accessibilityElementsHidden style={[{ width: 1, height: sizeToken("control.composer.dividerBlockSize"),
+    flexShrink: 0, backgroundColor: token("color.border.subtle") }, props.style]} />;
+}
+
+export function Composer(props: SurfaceProps & { toolbar?: JSX.Element; contextBar?: JSX.Element; queue?: JSX.Element }) {
+  return <View style={{ gap: sizeToken("control.composer.toolbarGap"), width: "100%", minWidth: 0 }}>
+    {props.queue}
+    <View style={{ borderRadius: sizeToken("control.composer.surfaceRadius"),
+      backgroundColor: props.contextBar != null ? token("color.action.neutral.surface") : undefined }}>
+      {props.contextBar}
+      <ComposerSurface {...props} endActions={props.endActions ?? props.toolbar} />
+    </View>
+  </View>;
+}
+
+export function ComposerSurface(props: {
+  editor: JSX.Element;
+  startActions?: JSX.Element;
+  endActions?: JSX.Element;
+  attachmentStrip?: JSX.Element;
+  compact?: boolean;
+  variant?: "chat" | "form";
+  dragging?: boolean;
+  invalid?: boolean;
+  style?: StyleProp<ViewStyle>;
+  surfaceRef?: (view: ViewRef | null) => void;
+  testID?: string;
+}) {
+  // Reading a JSX slot again creates another view and can replace the live button ref.
+  const startActions = computed(() => props.startActions);
+  const leading = () => startActions() != null;
+  const gap = () => sizeToken(props.compact ? "control.chatComposer.compactGap" : "control.composer.surfaceGap");
+  const paddingInline = () => sizeToken(props.compact ? "control.chatComposer.compactPaddingInline" : "control.composer.surfacePadding");
+  const paddingBlock = () => sizeToken(props.compact ? "control.chatComposer.compactPaddingBlock" : "control.composer.surfacePadding");
+  const minimumHeight = () => sizeToken(props.compact ? "control.chatComposer.compactHeight" : "control.composer.minBlockSize");
+  const trackHeight = () => sizeToken("control.chatComposer.compactTrackHeight");
+  const editorHeight = () => sizeToken("space.12");
+  const border = (fallback: string) => token(props.dragging ? "color.accent.default"
+    : props.invalid ? "color.status.danger.border" : fallback);
+  return <View ref={view => props.surfaceRef?.(view)} testID={props.testID}
+    style={[{
+      width: "100%", minWidth: 0, minHeight: minimumHeight(), boxSizing: "border-box",
+      display: "grid", alignItems: "center", gap: gap(),
+      gridTemplateColumns: `${leading() ? "auto " : ""}minmax(0, 1fr)${props.compact ? " auto" : ""}`,
+      gridTemplateRows: props.compact ? `minmax(${trackHeight()}px, auto)` : `minmax(${editorHeight()}px, 1fr) auto`,
+      paddingHorizontal: paddingInline(), paddingVertical: paddingBlock(),
+      borderRadius: sizeToken("control.composer.surfaceRadius"), borderCurve: "continuous",
+      borderWidth: sizeToken("border.width.default"), borderColor: border("color.composer.border"),
+      backgroundColor: token(props.dragging ? "color.accent.surfaceSubtle" : "color.surface.raised"),
+      boxShadow: token("shadow.composer"),
+    }, props.style]}
+    focusWithinStyle={{ borderColor: border(props.variant === "chat" ? "color.border.default" : "color.field.borderActive") }}>
+    {/* The editor stays mounted when the controls move to the second row. */}
+    <View style={{ minWidth: 0, gridRow: 1, gridColumn: leading() ? props.compact ? 2 : "1 / 3" : 1,
+      alignSelf: props.compact ? "center" : "stretch", justifyContent: props.compact ? "center" : "flex-start",
+      padding: props.compact ? undefined : sizeToken("control.composer.editorPadding"),
+      minHeight: props.compact ? trackHeight() : editorHeight() }}>
+      {props.attachmentStrip}
+      {props.editor}
+    </View>
+    <If when={leading()}>
+      <ComposerToolbar style={{ gridRow: props.compact ? 1 : 2, gridColumn: 1, justifySelf: "start", gap: 0, minHeight: trackHeight() }}>
+        {startActions()}
+      </ComposerToolbar>
+    </If>
+    <ComposerToolbar style={{ gridRow: props.compact ? 1 : 2, gridColumn: 1 + Number(leading()) + Number(Boolean(props.compact)),
+      gap: 0, minHeight: trackHeight(), justifyContent: "flex-end" }}>
+      {props.endActions}
+    </ComposerToolbar>
+  </View>;
+}

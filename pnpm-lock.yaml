@@ -313,6 +313,8 @@ importers:
         specifier: workspace:*
         version: link:../../tooling/token-engine
 
+  design-system/packages/nsh-ui: {}
+
   design-system/packages/theme-openbitfun:
     dependencies:
       '@openbitfun/design-tokens':

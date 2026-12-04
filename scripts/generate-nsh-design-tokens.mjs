@@ -1,4 +1,5 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { mergeTokenDocuments, resolveTokens } from '../design-system/tooling/token-engine/src/index.mjs';
 import { resolveStatusColors } from '../design-system/packages/theme-openbitfun/scripts/resolve-status-colors.mjs';
 
@@ -8,17 +9,6 @@ const read = path => JSON.parse(readFileSync(new URL(path, packages), 'utf8'));
 const system = resolveTokens(read('design-tokens/src/system.tokens.json'));
 const reference = read('theme-openbitfun/src/reference.tokens.json');
 const harnessModes = ['Minimal', 'Standard', 'Ultimate', 'Creative'];
-const readArtwork = path => readFileSync(new URL(path, packages), 'utf8').trim().replace(/\r\n/g, '\n');
-
-// The four mode marks are single, filled paths in the same 24 × 24 box as NSH icons.
-function harnessIconPath(mode) {
-  const svg = readArtwork(`ui/src/components/Icon/assets/${mode.toLowerCase()}.svg`);
-  const paths = [...svg.matchAll(/<path\b[^>]*\sd="([^"]+)"/g)];
-  if (paths.length !== 1 || !svg.includes('viewBox="0 0 24 24"') || !svg.includes('fill="currentColor"')) {
-    throw new Error(`Unsupported harness icon geometry for ${mode}`);
-  }
-  return paths[0][1];
-}
 
 function tokenValue(tokens, name) {
   if (!Object.hasOwn(tokens, name)) throw new Error(`Missing design token: ${name}`);
@@ -37,13 +27,17 @@ function flowChatDimensions() {
   const width = /^min\((\d+(?:\.\d+)?)%, (\d+(?:\.\d+)?)rem\)$/.exec(tokenValue(system, 'control.flowChat.userMessageMaxWidth'));
   const radius = /^calc\((\d+(?:\.\d+)?)px \+ (\d+(?:\.\d+)?)px\)$/.exec(tokenValue(system, 'control.flowChat.userMessageRadius'));
   const padding = /^(\d+(?:\.\d+)?)rem$/.exec(tokenValue(system, 'control.flowChat.userMessagePaddingBlock'));
-  if (!width || !radius || !padding) throw new Error('Unsupported FlowChat user message dimensions');
+  const inset = /^(\d+(?:\.\d+)?)rem$/.exec(tokenValue(system, 'control.flowChat.contentPaddingInline'));
+  if (!width || !radius || !padding || !inset) throw new Error('Unsupported FlowChat dimensions');
   return {
     transcriptWidth: pixels('control.flowChat.transcriptMaxWidth'),
+    columnInset: Number(inset[1]) * 16,
+    turnRailOffset: pixels('control.flowChat.turnRailOffset'),
+    turnRailWidth: pixels('control.flowChat.turnRailWidth'),
     metadataActionSize: pixels('control.flowChat.metadataActionSize'),
     metadataSize: pixels('type.flow.meta.fontSize'),
     metadataLineHeight: Number(tokenValue(system, 'type.flow.support.lineHeight')),
-    metadataIconSize: pixels('control.icon.sizeXs'),
+    metadataIconSize: pixels('control.flowChat.rowIconSize'),
     userMessageWidthRatio: Number(width[1]) / 100,
     userMessageMaxWidth: Number(width[2]) * 16,
     userMessageRadius: Number(radius[1]) + Number(radius[2]),
@@ -105,13 +99,26 @@ const paletteSources = {
 };
 
 const controlSources = {
+  accentDefault: 'color.accent.default',
+  statusInfo: 'color.status.info.content',
+  documentCanvas: 'color.surface.canvas',
   quietActionHover: 'color.action.quiet.hover',
+  neutralActionHover: 'color.action.neutral.surfaceHover',
+  neutralActionPressed: 'color.action.neutral.surfacePressed',
   buttonOutlineBorder: 'component.button.outlineBorder',
   buttonOutlineBorderInteractive: 'component.button.outlineBorderInteractive',
   buttonContent: 'component.button.content',
+  buttonSecondaryContent: 'color.action.neutral.content',
   buttonContentDisabled: 'color.action.neutral.contentDisabled',
   buttonPrimaryContentDisabled: 'component.button.primaryContentDisabled',
   buttonFill: 'component.button.fillBackground',
+  buttonFillHover: 'component.button.fillBackgroundHover',
+  buttonFillPressed: 'component.button.fillBackgroundPressed',
+  buttonText: 'component.button.textContent',
+  buttonTextHover: 'component.button.textContentHover',
+  buttonTextDisabled: 'component.button.textContentDisabled',
+  iconDanger: 'color.status.danger.emphasis',
+  glassActionBlur: 'effect.blur.subtle',
   fieldBorder: 'color.field.border',
   fieldBorderActive: 'color.field.borderActive',
   fieldBorderHover: 'color.field.borderHover',
@@ -174,6 +181,20 @@ function colorOverlay(color, opacity) {
   return `rgba(${channels.join(', ')}, ${opacity})`;
 }
 
+function compositeOnSurface(surface, overlay) {
+  if (/^#[0-9a-f]{6}$/i.test(overlay)) return overlay;
+  const tint = /^rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)$/.exec(overlay);
+  if (!/^#[0-9a-f]{6}$/i.test(surface) || !tint) {
+    throw new Error(`Expected a solid surface and RGBA overlay, got ${surface} and ${overlay}`);
+  }
+  const alpha = Number(tint[4]);
+  const channels = [1, 3, 5].map((offset, index) => {
+    const base = Number.parseInt(surface.slice(offset, offset + 2), 16);
+    return Math.round(base * (1 - alpha) + Number(tint[index + 1]) * alpha);
+  });
+  return '#' + channels.map(channel => channel.toString(16).padStart(2, '0')).join('');
+}
+
 function resolveTheme(scheme) {
   const document = read(`theme-openbitfun/src/${scheme}.tokens.json`);
   const tokens = resolveStatusColors(resolveTokens(mergeTokenDocuments(reference, document)));
@@ -186,11 +207,18 @@ function resolveTheme(scheme) {
   }));
   const palette = values(paletteSources);
   const controls = values(controlSources);
+  const iconPaint = names => Object.fromEntries(Object.entries(names).map(([key, name]) => [
+    key, compositeOnSurface(palette.surfaceTertiary, tokenValue(tokens, name)),
+  ]));
   return {
     skinPaintDefaults: Object.fromEntries(skinTokenNames.flatMap(name => {
       const value = (tokens[name] ?? system[name])?.value;
       return typeof value === 'string' ? [[name, value]] : [];
     })),
+    componentPaint: values({
+      'color.codeChange.added': 'color.codeChange.added',
+      'color.codeChange.removed': 'color.codeChange.removed',
+    }),
     harness: values(Object.fromEntries(harnessModes.map(mode =>
       [mode, `color.identity.harness.${mode.toLowerCase()}`]))),
     palette: {
@@ -204,9 +232,30 @@ function resolveTheme(scheme) {
       disabledOpacity: Number(tokenValue(tokens, 'opacity.disabled')),
       mutedOpacity: Number(tokenValue(tokens, 'opacity.muted')),
       browserToolbar: colorOverlay(tokenValue(tokens, 'color.action.quiet.hover'), 0.7),
+      glassAction: {
+        background: colorOverlay(palette.panelRaised, 0.28),
+        hover: colorOverlay(palette.panelRaised, 0.4),
+        pressed: colorOverlay(palette.panelRaised, 0.48),
+        border: colorOverlay(palette.borderSubtle, 0.6),
+      },
+      iconFill: iconPaint({
+        background: 'color.action.neutral.surface',
+        hover: 'color.action.neutral.surfaceHover',
+        pressed: 'color.action.neutral.surfacePressed',
+      }),
+      iconPrimary: iconPaint({
+        background: 'color.action.primary.background',
+        hover: 'color.action.primary.hover',
+        pressed: 'color.action.primary.pressed',
+      }),
       sidebarSearch: colorOverlay(palette.canvas, 0.18),
       sidebarSearchHover: colorOverlay(palette.canvas, 0.28),
       sidebarSearchFocus: tokenValue(tokens, 'color.accent.default'),
+      searchDialogMaterial: {
+        tint: colorOverlay(compositeOnSurface(palette.panelRaised, colorOverlay(tokenValue(tokens, 'color.content.onDark'), 0.1)), 0.58),
+        blur: tokenValue(tokens, 'effect.blur.strong'),
+        shadow: `${tokenValue(tokens, 'shadow.innerHighlightHover')}, ${palette.shadowOverlay}`,
+      },
       settingsSearchMatch: colorOverlay(tokenValue(tokens, 'color.accent.default'), 0.28),
       configRowHover: scheme === 'dark' ? controls.navigationHover : controls.quietActionHover,
     },
@@ -224,6 +273,29 @@ const metrics = {
   controlHeight: dimensions({ xs: 'control.button.xsHeight', sm: 'control.height.sm', md: 'control.height.md', lg: 'control.height.lg' }),
   buttonPadding: dimensions({ xs: 'control.button.xsPaddingInline', sm: 'space.4', md: 'space.5', lg: 'space.6' }),
   buttonFontSize: dimensions({ xs: 'type.meta.fontSize', sm: 'type.label.sm.fontSize', md: 'type.label.md.fontSize', lg: 'type.label.lg.fontSize' }),
+  buttonIcons: {
+    leading: {
+      ...dimensions({ xs: 'control.button.xsLeadingIconSize', sm: 'control.icon.sizeXs', md: 'control.icon.sizeMd' }),
+      lg: 20, // Matches the large leading slot in Button.module.css.
+    },
+    trailing: dimensions({
+      xs: 'control.button.xsTrailingIconSize',
+      sm: 'control.button.xsTrailingIconSize',
+      md: 'control.icon.sizeSm',
+      lg: 'control.icon.sizeMd',
+    }),
+  },
+  iconButton: {
+    annotationGlyph: pixels('control.icon.sizeXs'),
+    size: dimensions({
+      xs: 'control.iconButton.xsSize', sm: 'control.height.sm', standard: 'control.iconButton.standardSize',
+      md: 'control.height.md', lg: 'control.height.lg',
+    }),
+    glyph: dimensions({
+      xs: 'control.iconButton.xsIconSize', sm: 'control.icon.sizeSm', standard: 'control.iconButton.standardIconSize',
+      md: 'control.icon.sizeMd', lg: 'control.icon.sizeLg',
+    }),
+  },
   focus: dimensions({ width: 'focus.width', offset: 'focus.offset' }),
   disclosure: {
     ...dimensions({
@@ -403,11 +475,14 @@ const metrics = {
     sm: 'control.searchField.height.sm',
     md: 'control.searchField.height.md',
     lg: 'control.searchField.height.lg',
+    padding: 'space.component.inline',
+    gap: 'space.1',
   }),
   searchDialog: dimensions({
     width: 'layout.searchDialog.width',
     height: 'layout.searchDialog.height',
     padding: 'layout.searchDialog.padding',
+    queryHeight: 'layout.searchDialog.queryHeight',
     scopeGap: 'layout.searchDialog.scopeGap',
     resultsGap: 'layout.searchDialog.resultsGap',
     viewportGutter: 'overlay.dialog.viewportGutter',
@@ -586,16 +661,18 @@ const typography = Object.fromEntries(Object.entries(typographySources).map(([ro
   }];
 }));
 
+// Native library components read the same resolved geometry as the Design Lab.
+const componentTokenFamilies = /^(?:control\.(?:actionCard|askUser|button|changeCount|composer|chatComposer|flowChat|height|icon|iconButton|launcherButton|segmentedControl|select|statusPill|switch|tabGroup|toolCard)|layout\.(?:card|empty|field|fieldGroup|formSection|navigationPanel|spinner|toolbar)|overlay\.(?:dialog|menu|tooltip)|type\.(?:(?:body|heading|label|flow|code)\.[^.]+|formDescription|meta|micro|statusPill|support|modifier\.leading\.(?:none|support|ui))\.(?:fontSize|fontWeight|letterSpacing|lineHeight)|motion\.(?:duration\.fast|easing\.standard)|focus|radius|space)(?:\.|$)/;
+const componentTokens = Object.fromEntries(Object.entries(system)
+  .filter(([name]) => componentTokenFamilies.test(name) || name === 'border.width.default')
+  .map(([name, token]) => [name, token.value]));
+
 const data = {
   metrics,
   typography,
+  componentTokens,
   skin: { names: skinTokenNames, paletteSources: skinPaletteSources, controlSources },
   fonts: { sans: tokenValue(system, 'font.family.sans'), mono: tokenValue(system, 'font.family.mono') },
-  harnessArtwork: {
-    modePaths: Object.fromEntries(harnessModes.map(mode => [mode, harnessIconPath(mode)])),
-    actors: ['04', '01', '02', '06', '03'].map(id =>
-      readArtwork(`ui/src/brand/assets/subagent-avatars/robot-${id}.svg`)),
-  },
   light: resolveTheme('light'),
   dark: resolveTheme('dark'),
 };
@@ -609,5 +686,11 @@ if (process.argv.includes('--check')) {
     process.exitCode = 1;
   }
 } else {
-  writeFileSync(output, source);
+  const temporary = new URL(`./designTokens.${randomUUID()}.tmp`, output);
+  try {
+    writeFileSync(temporary, source);
+    renameSync(temporary, output);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
 }

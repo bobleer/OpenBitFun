@@ -60,6 +60,17 @@
       }
     },
     {
+      "id": "nsh-design-system",
+      "label": "Shared NSH component library",
+      "kind": "canonical-web",
+      "owner": "@openbitfun/nsh-ui consuming host-supplied design tokens",
+      "root": "design-system/packages/nsh-ui",
+      "audit": {
+        "engine": "theme",
+        "policy": "canonical-ui-zero"
+      }
+    },
+    {
       "id": "flow-chat-presentation",
       "label": "Shared FlowChat presentation",
       "kind": "canonical-web",

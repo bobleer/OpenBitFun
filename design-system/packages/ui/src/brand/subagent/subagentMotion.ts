@@ -6,14 +6,15 @@ const subagentMotionIds = [...subagentBasicMotionIds, ...subagentTransitionIds] 
 
 export type SubagentMotionId = typeof subagentMotionIds[number];
 export type MotionPart = "body" | "lever" | "face" | "eyes";
-export type MotionTracks = Partial<Record<MotionPart, Keyframe[]>>;
+export type SubagentMotionFrame = { offset: number; transform: string; opacity: number; easing: string };
+export type MotionTracks = Partial<Record<MotionPart, SubagentMotionFrame[]>>;
 export interface MotionClip {
   duration: number;
   loop?: boolean;
   tracks: MotionTracks;
 }
 
-const frame = (offset: number, transform = "none", opacity = 1): Keyframe => ({
+const frame = (offset: number, transform = "none", opacity = 1): SubagentMotionFrame => ({
   offset, transform, opacity, easing: "cubic-bezier(0.4, 0, 0.2, 1)",
 });
 

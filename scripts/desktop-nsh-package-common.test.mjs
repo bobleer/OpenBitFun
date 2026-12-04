@@ -203,6 +203,14 @@ test('native UI build planning skips up-to-date bundles and keeps stamps outside
   assert.equal(fpWin.apple, false);
   assert.notEqual(fp1.fingerprint, fpRelease.fingerprint);
   assert.notEqual(fp1.fingerprint, fpWin.fingerprint);
+  const control = join(work, 'design-system/packages/nsh-ui/src/progress.tsx');
+  mkdirSync(join(work, 'design-system/packages/nsh-ui/src'), { recursive: true });
+  writeFileSync(control, 'export const trackHeight = 6;');
+  const withControl = computeNativeUiFingerprint({ rootDir: work, target: 'aarch64-apple-darwin', nshVersion: '0.7.0' });
+  assert.notEqual(fp1.fingerprint, withControl.fingerprint);
+  writeFileSync(control, 'export const trackHeight = 7;');
+  assert.notEqual(computeNativeUiFingerprint({ rootDir: work, target: 'aarch64-apple-darwin', nshVersion: '0.7.0' }).fingerprint,
+    withControl.fingerprint);
 
   const nshOut = join(work, 'out', 'nsh');
   mkdirSync(nshOut, { recursive: true });
