@@ -44,3 +44,13 @@ test("inline confirmation buttons fit their own labels", async () => {
   await app.press("remove-cancel");
   await app.waitFor("role:menuitem[删除]");
 });
+
+test("rows without icons align their labels with icon-bearing siblings", async () => {
+  const app = await open(fixture, { width: 800, height: 600, platform: "macos" });
+  await app.press("role:menuitem[从文件添加图片]");
+  await app.press("mixed");
+  await app.waitFor("复制");
+  const withIcon = app.layout("复制")!;
+  const withoutIcon = app.layout("无图标项")!;
+  expect(Math.abs(withIcon.x - withoutIcon.x)).toBeLessThanOrEqual(0.5);
+});
