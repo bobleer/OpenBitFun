@@ -10,7 +10,6 @@
 
 import { FloatingNotice } from "./overlays";
 import { cleanup, effect, signal, Text, untracked, View, type JSX } from "nsh";
-import { Input } from "nsh/base";
 import { tr } from "../i18n";
 import {
   compactLayout,
@@ -27,7 +26,7 @@ import {
 } from "../theme";
 import { DeviceBadge, type DeviceException } from "./fleet";
 import { enterMotion, MOTION_DURATION, paintTransition, pressTransition, tactileActiveStyle } from "./motion";
-import { Button, TextField, focusRingStyle } from "./primitives";
+import { FieldInput, Button, TextField, focusRingStyle } from "./primitives";
 import { OpenBitFunLogoMark } from "./studio";
 import { superAgentUi } from "../productGates"; // wave23-E
 
@@ -347,7 +346,7 @@ function CodeField(outer: { p: SignInViewProps; onSubmit: () => void }) {
       hoverStyle={{ borderColor: props.error ? palette().danger : palette().borderStrong }}
       focusWithinStyle={{ borderColor: props.error ? palette().danger : palette().fieldFocusBorder }}
     >
-      <Input
+      <FieldInput
         value={props.code ?? ""}
         placeholder={"0".repeat(props.codeLength ?? DEFAULT_CODE_LENGTH)}
         autoFocus
