@@ -7,10 +7,11 @@
 
 import { PopupOverlay, PopupPresence, usePopupOpen } from "../ui/popupPresence";
 import { Buffer } from "buffer";
-import { Canvas, cleanup, Clipboard, computed, effect, Image, keymap, List, openUrl, Scroll, signal, Text, untracked, View } from "nsh";
+import { Animated, batch, Canvas, cleanup, Clipboard, computed, createAnimatedValue, effect, Image, keymap, List, openUrl, Scroll, signal, Text, untracked, View } from "nsh";
 import type {
   Align,
   Bounds,
+  CompositeAnimation,
   InputRef,
   JSX,
   ListRef,
@@ -487,6 +488,7 @@ import {
   BrandSpinner,
   ElapsedDurationText,
   MOTION_DURATION,
+  MOTION_EASE_DRAWER_BEZIER,
   MOTION_EASE_STANDARD_BEZIER,
   MorphSlot,
   SmoothDisclosure,
@@ -494,6 +496,8 @@ import {
   inlineStateEnterMotion,
   isHeadlessMotionSync,
   liveBlockEnterMotion,
+  motionDuration,
+  motionReduced,
   paintTransition,
   popoverEnterMotion,
   popoverOrigin,
@@ -5010,7 +5014,9 @@ function turnJumpPreviewFromRow(row: { key: string; turn: unknown } | undefined)
 
 interface SessionTranscriptListProps {
   pane: 0 | 1;
-  swapKey: () => string;
+  sessionKey: () => string;
+  isLoadingEmpty: () => boolean;
+  onCommitSession?: (key: string) => void;
   blocks: () => TranscriptBlockProjection;
   visibleTurnRows: () => TurnRow[];
   railTurnRows: () => TurnRow[];
@@ -5027,10 +5033,9 @@ interface SessionTranscriptListProps {
   onJumpLatest: () => void;
   latestAccessibilityLabel?: string;
   empty?: () => boolean;
-  emptyView?: JSX.Element;
+  emptyView?: (loading: () => boolean) => JSX.Element;
   notice: () => string;
   noticeAccessibilityLabel?: string;
-  loadingEmpty?: () => boolean;
   loadEarlierAccessibilityLabel: string;
   turnError: () => string;
   onDismissTurnError: () => void;
@@ -5039,10 +5044,24 @@ interface SessionTranscriptListProps {
   onDismissSendNotice: () => void;
 }
 
+type TranscriptStage = "settled" | "fading-out" | "waiting-load" | "loading-shown";
+
+interface TranscriptSnapshot {
+  key: string;
+  rows: ReadonlyArray<TranscriptBlockRow>;
+  railRows: TurnRow[];
+  hasEarlier: boolean;
+  visibleTurnCount: number;
+  showEmpty: boolean;
+  showLoading: boolean;
+}
+
 /**
  * Single virtualized transcript list shared by Primary and Secondary Split panes.
  * Guarantees identical scroll geometry, unified live/settled cells, non-text
- * folding, jump rail, latest pill, and notice/error banners across panes.
+ * folding, jump rail, latest pill, notice/error banners, and a calm two-phase
+ * cross-dissolve (outgoing fades out -> incoming fades in, with a short grace
+ * window that prevents flashing a loading placeholder on fast/cached switches).
  */
 function SessionTranscriptList(props: SessionTranscriptListProps) {
   const composer = (props.pane === 1 ? secondarySlash : primarySlash).pane;
@@ -5062,27 +5081,317 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
       workspacePath: composer.workspace()?.rootPath,
     }, "", () => quoteInSideQuestion(text));
   };
+
+  const initialKey = untracked(props.sessionKey);
+  const initialLoading = untracked(props.isLoadingEmpty);
+  const displayedKey = signal(initialKey);
+  const frozenSnapshot = signal<TranscriptSnapshot | null>(null);
+  const stage = signal<TranscriptStage>(
+    initialLoading ? (isHeadlessMotionSync() ? "loading-shown" : "waiting-load") : "settled",
+  );
+  const stageOpacity = createAnimatedValue(initialLoading && !isHeadlessMotionSync() ? 0 : 1);
+
+  let lastLive: TranscriptSnapshot | null = null;
+  let mountedListEl: ListRef | undefined;
+  let activeFade: CompositeAnimation | null = null;
+  let fadeSeq = 0;
+  let fadeInRaf: number | null = null;
+  let graceTimer: ReturnType<typeof setTimeout> | null = null;
+  let switchStartedAt = Date.now();
+
+  const fadeOutMs = () =>
+    motionReduced()
+      ? 75
+      : motionDuration(MOTION_DURATION.sessionFadeOutMobile, {
+          desktopMs: MOTION_DURATION.sessionFadeOutDesktop,
+        });
+  const fadeInMs = () =>
+    motionReduced()
+      ? 100
+      : motionDuration(MOTION_DURATION.sessionFadeInMobile, {
+          desktopMs: MOTION_DURATION.sessionFadeInDesktop,
+        });
+  const loadingFadeOutMs = () => (motionReduced() ? 70 : 95);
+
+  const cancelGrace = () => {
+    if (graceTimer !== null) {
+      clearTimeout(graceTimer);
+      graceTimer = null;
+    }
+  };
+  const cancelFadeInRaf = () => {
+    if (fadeInRaf !== null) {
+      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(fadeInRaf);
+      fadeInRaf = null;
+    }
+  };
+  const stopFade = () => {
+    fadeSeq += 1;
+    cancelFadeInRaf();
+    activeFade?.stop();
+    activeFade = null;
+  };
+  const fadeTo = (
+    toValue: number,
+    duration: number,
+    easing: [number, number, number, number],
+    onDone?: () => void,
+  ) => {
+    stopFade();
+    const mySeq = fadeSeq;
+    activeFade = Animated.timing(stageOpacity, { toValue, duration, easing });
+    void activeFade.start(({ finished }) => {
+      if (fadeSeq !== mySeq) return;
+      activeFade = null;
+      if (finished) onDone?.();
+    });
+  };
+  const startFadeIn = () => {
+    stopFade();
+    const mySeq = fadeSeq;
+    const run = () => {
+      fadeInRaf = null;
+      if (fadeSeq !== mySeq) return;
+      fadeTo(1, fadeInMs(), MOTION_EASE_DRAWER_BEZIER);
+    };
+    if (typeof requestAnimationFrame === "function") {
+      fadeInRaf = requestAnimationFrame(run);
+    } else {
+      run();
+    }
+  };
+  const scheduleGrace = (targetKey: string) => {
+    cancelGrace();
+    const remaining = Math.max(0, MOTION_DURATION.sessionLoadingGrace - (Date.now() - switchStartedAt));
+    graceTimer = setTimeout(() => {
+      graceTimer = null;
+      if (
+        untracked(displayedKey) === targetKey &&
+        untracked(stage) === "waiting-load" &&
+        untracked(props.isLoadingEmpty)
+      ) {
+        stage.set("loading-shown");
+        stageOpacity.set(0);
+        startFadeIn();
+      }
+    }, remaining);
+  };
+  const commitTarget = (targetKey: string) => {
+    cancelGrace();
+    stopFade();
+    props.onCommitSession?.(targetKey);
+    lastLive = null;
+    const loading = untracked(props.isLoadingEmpty);
+    batch(() => {
+      frozenSnapshot.set(null);
+      displayedKey.set(targetKey);
+      if (isHeadlessMotionSync()) {
+        stage.set(loading ? "loading-shown" : "settled");
+      } else {
+        stage.set(loading ? "waiting-load" : "settled");
+      }
+    });
+    if (isHeadlessMotionSync()) {
+      stageOpacity.set(1);
+      return;
+    }
+    stageOpacity.set(0);
+    if (loading) {
+      scheduleGrace(targetKey);
+    } else {
+      startFadeIn();
+    }
+  };
+
+  if (initialLoading && !isHeadlessMotionSync()) {
+    scheduleGrace(initialKey);
+  }
+
+  // Track session switches: dissolve outgoing session out cleanly before mounting incoming.
+  effect(() => {
+    const nextKey = props.sessionKey();
+    const shownKey = untracked(displayedKey);
+    const currentStage = untracked(stage);
+
+    if (nextKey === shownKey) {
+      // User toggled A -> B -> A mid fade-out: recover smoothly back to full opacity.
+      if (currentStage === "fading-out" && !untracked(props.isLoadingEmpty)) {
+        stopFade();
+        batch(() => {
+          frozenSnapshot.set(null);
+          stage.set("settled");
+        });
+        if (mountedListEl) {
+          props.scrollController.attach(mountedListEl);
+          props.onListRef(mountedListEl);
+        }
+        fadeTo(1, fadeInMs(), MOTION_EASE_DRAWER_BEZIER);
+      }
+      return;
+    }
+
+    switchStartedAt = Date.now();
+    cancelGrace();
+
+    if (isHeadlessMotionSync()) {
+      commitTarget(nextKey);
+      return;
+    }
+
+    // Canvas is already invisible (waiting for load or queued for first-frame fade-in): swap straight in.
+    if (currentStage === "waiting-load" || fadeInRaf !== null) {
+      commitTarget(nextKey);
+      return;
+    }
+
+    // Already dissolving an older view to 0: let the active fade finish and land directly on `nextKey`.
+    if (currentStage === "fading-out") {
+      return;
+    }
+
+    const outgoing = lastLive && lastLive.key === shownKey ? lastLive : null;
+    if (!outgoing) {
+      commitTarget(nextKey);
+      return;
+    }
+
+    // Detach scroll controller immediately so the incoming session's data updates
+    // cannot jump the fading-out list's scroll position.
+    props.scrollController.attach(undefined);
+    batch(() => {
+      frozenSnapshot.set(outgoing);
+      stage.set("fading-out");
+    });
+    fadeTo(0, fadeOutMs(), MOTION_EASE_STANDARD_BEZIER, () => {
+      commitTarget(untracked(props.sessionKey));
+    });
+  });
+
+  // Track loading completion for the currently displayed session.
+  effect(() => {
+    const loading = props.isLoadingEmpty();
+    const nextKey = props.sessionKey();
+    const shownKey = untracked(displayedKey);
+    const currentStage = untracked(stage);
+    if (nextKey !== shownKey) return;
+
+    if (isHeadlessMotionSync()) {
+      if (loading && currentStage !== "loading-shown") stage.set("loading-shown");
+      else if (!loading && currentStage !== "settled") stage.set("settled");
+      return;
+    }
+
+    if (!loading) {
+      if (currentStage === "waiting-load") {
+        cancelGrace();
+        stage.set("settled");
+        stageOpacity.set(0);
+        startFadeIn();
+      } else if (currentStage === "loading-shown") {
+        const staysWelcome = Boolean(untracked(() => props.empty?.())) && Boolean(props.emptyView);
+        if (staysWelcome) {
+          // Blank session confirmed: keep WelcomeStudio anchored at identical bounds
+          // and let its caption switch calmly from "Loading..." to the welcome title.
+          stage.set("settled");
+        } else if (fadeInRaf !== null) {
+          // Loading view has not even begun fading in yet (opacity is still 0).
+          stopFade();
+          stage.set("settled");
+          stageOpacity.set(0);
+          startFadeIn();
+        } else {
+          // Messages arrived after a slow remote load: dissolve loading state out, then fade list in.
+          batch(() => {
+            frozenSnapshot.set({
+              key: shownKey,
+              rows: [],
+              railRows: [],
+              hasEarlier: false,
+              visibleTurnCount: 0,
+              showEmpty: true,
+              showLoading: true,
+            });
+            stage.set("fading-out");
+          });
+          fadeTo(0, loadingFadeOutMs(), MOTION_EASE_STANDARD_BEZIER, () => {
+            if (untracked(props.sessionKey) !== shownKey) {
+              commitTarget(untracked(props.sessionKey));
+              return;
+            }
+            batch(() => {
+              frozenSnapshot.set(null);
+              stage.set("settled");
+            });
+            stageOpacity.set(0);
+            startFadeIn();
+          });
+        }
+      }
+      return;
+    }
+
+    // Re-entered loading on the same session while settled & empty.
+    if (currentStage === "settled") {
+      switchStartedAt = Date.now();
+      stage.set("waiting-load");
+      stageOpacity.set(0);
+      scheduleGrace(shownKey);
+    }
+  });
+
+  const activeSnapshot = (): TranscriptSnapshot => {
+    const frozen = frozenSnapshot();
+    if (frozen) return frozen;
+    const currentKey = props.sessionKey();
+    const shownKey = displayedKey();
+    // During the synchronous flush right after selectSession(B), hold A's last live
+    // snapshot until the switch effect freezes it so `<List>` never empties for 1 frame.
+    if (!isHeadlessMotionSync() && currentKey !== shownKey && lastLive && lastLive.key === shownKey) {
+      return lastLive;
+    }
+    const blocks = props.blocks();
+    const currentStage = stage();
+    const showLoading = currentStage === "loading-shown";
+    const showEmpty = showLoading || (Boolean(props.empty?.()) && Boolean(props.emptyView));
+    const snap: TranscriptSnapshot = {
+      key: shownKey,
+      rows: blocks.rows,
+      railRows: props.railTurnRows(),
+      hasEarlier: props.hasEarlier(),
+      visibleTurnCount: props.visibleTurnRows().length,
+      showEmpty,
+      showLoading,
+    };
+    if (currentKey === shownKey && (currentStage === "settled" || currentStage === "loading-shown")) {
+      lastLive = snap;
+    }
+    return snap;
+  };
+
   const turnRowsByKey = computed(() => {
     const map = new Map<string, TurnRow>();
-    for (const row of props.railTurnRows()) map.set(row.key, row);
+    for (const row of activeSnapshot().railRows) map.set(row.key, row);
     return map;
   });
   let deferredEarlierLoad: ReturnType<typeof setTimeout> | null = null;
   cleanup(() => {
+    cancelGrace();
+    stopFade();
     if (deferredEarlierLoad) clearTimeout(deferredEarlierLoad);
     deferredEarlierLoad = null;
   });
+  const isTransitioning = () => stage() === "fading-out" || stage() === "waiting-load";
   const requestEarlierTurns = (): void => {
     // A short tail can touch both edges on mount. Its initial backfill already
     // owns paging until the reader scrolls or jumps away from the latest turn.
-    if (props.scrollController.following() || !props.hasEarlier() || props.loadingEarlier()) return;
+    if (isTransitioning() || props.scrollController.following() || !props.hasEarlier() || props.loadingEarlier()) return;
     const wait = props.scrollController.navigationSettlesAt() - Date.now();
     if (wait > 0) {
       if (deferredEarlierLoad) return;
-      const key = props.swapKey();
+      const key = displayedKey();
       deferredEarlierLoad = setTimeout(() => {
         deferredEarlierLoad = null;
-        if (props.swapKey() === key) requestEarlierTurns();
+        if (displayedKey() === key && !isTransitioning()) requestEarlierTurns();
       }, wait);
       return;
     }
@@ -5091,74 +5400,62 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
   // A folded history can reach both edges before the first gesture. Paging on
   // explicit input also works after the native list has reported its top edge.
   const requestUnderfilledPage = () => {
-    if (props.hasEarlier() && !props.loadingEarlier() && props.scrollController.navigationSettlesAt() <= Date.now()) {
+    if (!isTransitioning() && props.hasEarlier() && !props.loadingEarlier() && props.scrollController.navigationSettlesAt() <= Date.now()) {
       props.onLoadEarlier();
     }
   };
 
   const renderHeader = () => (
-    <If
-      when={
-        (props.hasEarlier() && props.visibleTurnRows().length > 0) ||
-        Boolean(props.loadingEmpty?.())
-      }
-    >
+    <If when={activeSnapshot().hasEarlier && activeSnapshot().visibleTurnCount > 0}>
       <View style={{ width: "100%", alignItems: "center", paddingBottom: space.lg }}>
         <View style={{ width: "100%", maxWidth: contentWidth(), gap: space.md }}>
-          <If when={props.hasEarlier() && props.visibleTurnRows().length > 0}>
-            <View style={{ alignSelf: "center" }}>
-              <Button
-                label={props.loadingEarlier() ? tr("chat.loadingEarlier") : tr("chat.loadEarlier")}
-                variant="ghost"
-                size="xs"
-                leadingIcon="history"
-                loading={props.loadingEarlier()}
-                accessibilityLabel={props.loadEarlierAccessibilityLabel}
-                onPress={props.onLoadEarlier}
-              />
-            </View>
-          </If>
-
-          <If when={Boolean(props.loadingEmpty?.())}>
-            <View style={{ alignItems: "center", paddingVertical: space.xxl }}>
-              <BrandSpinner size={20} />
-            </View>
-          </If>
+          <View style={{ alignSelf: "center" }}>
+            <Button
+              label={props.loadingEarlier() ? tr("chat.loadingEarlier") : tr("chat.loadEarlier")}
+              variant="ghost"
+              size="xs"
+              leadingIcon="history"
+              loading={props.loadingEarlier()}
+              accessibilityLabel={props.loadEarlierAccessibilityLabel}
+              onPress={props.onLoadEarlier}
+            />
+          </View>
         </View>
       </View>
     </If>
   );
 
-  let listMountCount = 0;
   const renderList = () => (
-    <Each of={[props.swapKey()]} key={k => k}>
+    <Each of={[displayedKey()]} key={k => k}>
       {() => {
-        const shouldAnimate = listMountCount > 0 && !isHeadlessMotionSync();
-        listMountCount += 1;
-        const swapMotion = shouldAnimate ? subtleCrossfadeMotion() : null;
         const startAtEnd = untracked(props.scrollController.following);
         return (
-          <View style={[{ flex: 1, minHeight: 0 }, swapMotion?.style]}>
+          <View style={{ flex: 1, minHeight: 0 }}>
             <List<TranscriptBlockRow>
               ref={el => {
-                props.scrollController.attach(el);
-                props.onListRef(el);
+                mountedListEl = el;
+                if (!untracked(isTransitioning)) {
+                  props.scrollController.attach(el);
+                  props.onListRef(el);
+                }
               }}
               smoothWheel
               wheelLineHeight={CONVERSATION_WHEEL_LINE_HEIGHT}
               scrollEventThrottle={16}
               viewabilityConfig={{ minimumViewTime: 80 }}
               style={{ flex: 1, minHeight: 0 }}
-              each={props.blocks().rows}
+              each={activeSnapshot().rows}
               keyExtractor={row => row.key}
               estimatedItemSize={TRANSCRIPT_ESTIMATED_ITEM_SIZE}
               initialScrollAtEnd={startAtEnd}
               maintainVisibleContentPosition={{}}
               loadMoreAtStartThreshold={0.5}
               onLoadMoreAtStart={requestEarlierTurns}
-              onWheel={e => props.scrollController.handleWheel(e, requestUnderfilledPage)}
+              onWheel={e => {
+                if (!isTransitioning()) props.scrollController.handleWheel(e, requestUnderfilledPage);
+              }}
               onMoveShouldSetResponderCapture={(e, gesture) => {
-                if (e.pointerType === "touch" && gesture.numberActiveTouches === 1 &&
+                if (!isTransitioning() && e.pointerType === "touch" && gesture.numberActiveTouches === 1 &&
                     gesture.dy > 8 && gesture.dy > Math.abs(gesture.dx) && props.scrollController.isUnderfilled()) {
                   requestUnderfilledPage();
                 }
@@ -5169,12 +5466,15 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
               onMomentumStart={props.scrollController.handleMomentumStart}
               onMomentumEnd={props.scrollController.handleMomentumEnd}
               onScroll={event => {
+                if (isTransitioning()) return;
                 selection.scrolled(event.offset.y);
                 props.scrollController.handleScroll(event);
               }}
-              onViewableItemsChange={info => props.onViewableItemsChange(info.viewableItems)}
+              onViewableItemsChange={info => {
+                if (!isTransitioning()) props.onViewableItemsChange(info.viewableItems);
+              }}
               contentStyle={{
-                paddingHorizontal: paneColumnPadX(props.railTurnRows().length >= 2),
+                paddingHorizontal: paneColumnPadX(activeSnapshot().railRows.length >= 2),
                 paddingTop: space.xl,
                 paddingBottom: space.x3l + space.md,
                 gap: 0,
@@ -5186,7 +5486,9 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
                   <TranscriptBlockCell
                     row={row}
                     pane={props.pane}
-                    onTailResize={props.scrollController.handleTailResize}
+                    onTailResize={delta => {
+                      if (!isTransitioning()) props.scrollController.handleTailResize(delta);
+                    }}
                     isScrolling={props.scrollController.isScrolling}
                   />
                 </TranscriptSelectionContext.Provider>
@@ -5206,26 +5508,49 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
       <If when={props.turnError()}>
         {message => <FloatingNotice tone="danger" message={localizeHostError(message())} onDismiss={props.onDismissTurnError} />}
       </If>
-      <If when={Boolean(props.empty?.()) && Boolean(props.emptyView)} else={renderList()}>
-        {props.emptyView}
-      </If>
 
-      <TranscriptSelectionToolbar selection={selection} onQuote={quote} onBtw={btw} />
-      <TurnJumpRail
-        rows={props.railTurnRows}
-        previewOf={key => turnJumpPreviewFromRow(turnRowsByKey().get(key))}
-        activeKey={props.activeRailKey}
-        onJump={props.onJumpTurn}
-        accessibilityLabel={props.railAccessibilityLabel}
-        tickPrefix={props.railTickPrefix}
-      />
+      <View
+        testID={props.pane === 0 ? "primary-transcript-stage" : "secondary-transcript-stage"}
+        style={{
+          flex: 1,
+          minHeight: 0,
+          position: "relative",
+          opacity: stageOpacity,
+          pointerEvents: isTransitioning() ? "none" : "auto",
+        }}
+      >
+        <If when={stage() !== "waiting-load"}>
+          <If
+            when={activeSnapshot().showEmpty}
+            else={renderList()}
+          >
+            {props.emptyView ? (
+              props.emptyView(() => activeSnapshot().showLoading)
+            ) : (
+              <View style={{ flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: space.xxl }}>
+                <BrandSpinner size={20} />
+              </View>
+            )}
+          </If>
 
-      <If when={!props.scrollController.following()}>
-        <LatestPill
-          accessibilityLabel={props.latestAccessibilityLabel}
-          onPress={props.onJumpLatest}
-        />
-      </If>
+          <TranscriptSelectionToolbar selection={selection} onQuote={quote} onBtw={btw} />
+          <TurnJumpRail
+            rows={() => activeSnapshot().railRows}
+            previewOf={key => turnJumpPreviewFromRow(turnRowsByKey().get(key))}
+            activeKey={props.activeRailKey}
+            onJump={props.onJumpTurn}
+            accessibilityLabel={props.railAccessibilityLabel}
+            tickPrefix={props.railTickPrefix}
+          />
+
+          <If when={stage() === "settled" && !props.scrollController.following()}>
+            <LatestPill
+              accessibilityLabel={props.latestAccessibilityLabel}
+              onPress={props.onJumpLatest}
+            />
+          </If>
+        </If>
+      </View>
     </View>
   );
 }
@@ -5304,20 +5629,17 @@ function Transcript() {
     return `${prompt.createdAt ?? ""}|${prompt.text}|${prompt.images.length}|${prompt.referenceDraft?.references.length ?? 0}|${steeredLen}`;
   };
   let lastPromptKey = promptTriggerKey();
-  const transcriptSwapKey = () => {
-    const key = activeSessionKey();
-    if (!key) return "welcome";
-    const loadingEmptyInitial =
-      turnsLoading() &&
-      sessionTurns().length === 0 &&
-      !pendingTurnState() &&
-      !runningTurnId() &&
-      !liveTurn();
-    return `${key}:${loadingEmptyInitial ? "loading" : "ready"}`;
-  };
+  const primarySessionStageKey = () => activeSessionKey() || "welcome";
+  const primaryLoadingEmpty = () =>
+    Boolean(activeSessionKey()) &&
+    turnsLoading() &&
+    sessionTurns().length === 0 &&
+    !pendingTurnState() &&
+    !runningTurnId() &&
+    !liveTurn();
 
-  effect(() => {
-    const id = activeSessionKey();
+  const commitPrimarySessionSwitch = (nextStageKey: string) => {
+    const id = nextStageKey === "welcome" ? null : nextStageKey;
     if (id !== lastSessionKey) {
       lastSessionKey = id;
       if (id && id === skipNextPrimarySessionReset) {
@@ -5340,6 +5662,12 @@ function Transcript() {
         });
       }
     }
+    if (isTranscriptEmpty()) {
+      transcriptScrolled.set(false);
+    }
+  };
+
+  effect(() => {
     if (isTranscriptEmpty()) {
       transcriptScrolled.set(false);
     }
@@ -5401,7 +5729,9 @@ function Transcript() {
   return (
     <SessionTranscriptList
       pane={0}
-      swapKey={transcriptSwapKey}
+      sessionKey={primarySessionStageKey}
+      isLoadingEmpty={primaryLoadingEmpty}
+      onCommitSession={commitPrimarySessionSwitch}
       blocks={primaryTranscriptBlocks}
       visibleTurnRows={visibleTurnRows}
       railTurnRows={primaryRailTurnRows}
@@ -5419,7 +5749,7 @@ function Transcript() {
       railTickPrefix="turn-jump-"
       onJumpLatest={jumpToTranscriptEnd}
       empty={showTranscriptWelcome}
-      emptyView={
+      emptyView={loading => (
         <Scroll
           smoothWheel
           wheelLineHeight={CONVERSATION_WHEEL_LINE_HEIGHT}
@@ -5432,9 +5762,9 @@ function Transcript() {
             paddingBottom: space.x3l,
           }}
         >
-          <WelcomeStudio loading={turnsLoading()} />
+          <WelcomeStudio loading={loading()} />
         </Scroll>
-      }
+      )}
       notice={transcriptNotice}
       noticeAccessibilityLabel="transcript-host-update"
       loadEarlierAccessibilityLabel="load-earlier-turns"
@@ -11275,17 +11605,14 @@ function SecondaryTranscript() {
     }
   };
 
-  const secSwapKey = () => {
-    const key = secondarySessionKey();
-    if (!key) return "empty";
-    const loadingEmptyInitial =
-      secondaryTurnsLoading() &&
-      secondaryTurns().length === 0 &&
-      !secondaryPendingTurnState() &&
-      !secondaryRunningTurnId() &&
-      !secondaryLiveTurn();
-    return `${key}:${loadingEmptyInitial ? "loading" : "ready"}`;
-  };
+  const secSessionStageKey = () => secondarySessionKey() || "empty";
+  const secLoadingEmpty = () =>
+    Boolean(secondarySessionKey()) &&
+    secondaryTurnsLoading() &&
+    secondaryTurns().length === 0 &&
+    !secondaryPendingTurnState() &&
+    !secondaryRunningTurnId() &&
+    !secondaryLiveTurn();
 
   const secPromptTriggerKey = () => {
     const prompt = secondaryLiveUserPrompt();
@@ -11297,8 +11624,8 @@ function SecondaryTranscript() {
   let lastSecPromptKey = secPromptTriggerKey();
   let lastSecFollowStructureKey = "";
 
-  effect(() => {
-    const key = secondarySessionKey();
+  const commitSecondarySessionSwitch = (nextStageKey: string) => {
+    const key = nextStageKey === "empty" ? null : nextStageKey;
     if (key !== lastSessionKey) {
       lastSessionKey = key;
       lastSecFollowStructureKey = "";
@@ -11312,7 +11639,7 @@ function SecondaryTranscript() {
         secScroll.reset();
       }
     }
-  });
+  };
 
   effect(() => {
     const key = secPromptTriggerKey();
@@ -11359,7 +11686,9 @@ function SecondaryTranscript() {
   return (
     <SessionTranscriptList
       pane={1}
-      swapKey={secSwapKey}
+      sessionKey={secSessionStageKey}
+      isLoadingEmpty={secLoadingEmpty}
+      onCommitSession={commitSecondarySessionSwitch}
       blocks={secondaryTranscriptBlocks}
       visibleTurnRows={secondaryVisibleTurnRows}
       railTurnRows={secondaryRailTurnRows}
@@ -11375,10 +11704,9 @@ function SecondaryTranscript() {
       onJumpTurn={jumpToSecTurn}
       railAccessibilityLabel="secondary-turn-jump-rail"
       railTickPrefix="secondary-turn-jump-"
-      onJumpLatest={() => secScroll.jumpToEnd({ animated: true })}
+      onJumpLatest={() => secScroll.jumpToEnd({ animated: !motionReduced() })}
       latestAccessibilityLabel="secondary-jump-latest"
       notice={secondaryTranscriptNotice}
-      loadingEmpty={() => secondaryTurnsLoading() && secondaryTurns().length === 0}
       loadEarlierAccessibilityLabel="secondary-load-earlier"
       turnError={secondaryTurnError}
       onDismissTurnError={() => secondaryTurnError.set("")}
@@ -11859,7 +12187,7 @@ function BtwSessionPane(props?: { compact?: boolean; auxPaneHosted?: boolean }) 
     if (!ref) return;
     btwScroll.detachForNavigation(500);
     btwActiveRailKey.set(rowKey);
-    ref.reveal({ vertical: "start", animated: true });
+    ref.reveal({ vertical: "start", animated: !motionReduced() });
   };
 
   effect(() => {
@@ -12131,7 +12459,7 @@ function BtwSessionPane(props?: { compact?: boolean; auxPaneHosted?: boolean }) 
           <If when={!btwScroll.following()}>
             <LatestPill
               accessibilityLabel="btw-jump-latest"
-              onPress={() => btwScroll.jumpToEnd({ animated: true })}
+              onPress={() => btwScroll.jumpToEnd({ animated: !motionReduced() })}
             />
           </If>
         </View>

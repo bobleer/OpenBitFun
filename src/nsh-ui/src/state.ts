@@ -1955,7 +1955,10 @@ export async function loadTurns(
   options?: { silent?: boolean; refreshExternalHistory?: boolean; onCommit?: (loaded: TranscriptTurnView[]) => void },
 ): Promise<TranscriptTurnView[] | null> {
   const workspaceId = activeWorkspaceId();
-  if (!workspaceId) return null;
+  if (!workspaceId) {
+    if (activeSessionId() === sessionId) turnsLoading.set(false);
+    return null;
+  }
   const key = activeSessionId() === sessionId && activeSessionKey() ? activeSessionKey()! : sessionKey(sessionId);
   const seq = ++turnsLoadSeq;
   const usageAtReadStart = untracked(() => contextUsage()[key]);
