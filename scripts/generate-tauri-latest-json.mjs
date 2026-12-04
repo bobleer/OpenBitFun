@@ -6,7 +6,8 @@
 //   platforms["darwin-<arch>-nsh"]  the native updater archive + signature
 //   platforms["darwin-<arch>"]      the SAME archive + signature: the bridge an
 //                                   installed Tauri build updates through
-//   no windows-* / linux-* platform keys (no native in-place updater yet)
+//   Windows/Linux native entries are emitted when requested with
+//   --required-platforms and point to the signed portable archives.
 //   manual_installers["darwin-<arch>"]    the DMG
 //   manual_installers["windows-x86_64"]   the native Windows zip
 //   manual_installers["linux-<arch>"]     the native Linux tarball
@@ -70,16 +71,10 @@ if (Object.keys(platforms).length === 0) {
   fail('No signed native updater archives were found. Expected OpenBitFun-nsh_<version>_<arch>.app.tar.gz with its .sig.');
 }
 
-const missingPlatforms = requiredPlatforms.filter((platform) => !platforms[platform]);
-if (missingPlatforms.length > 0) {
-  fail(`Missing required updater platforms: ${missingPlatforms.join(', ')}`);
-}
-
 const manifest = {
   version,
   notes: notesFile && existsSync(notesFile) ? readFileSync(notesFile, 'utf8').trim() : '',
   pub_date: new Date().toISOString(),
-  platforms: Object.fromEntries(Object.entries(platforms).sort(([a], [b]) => a.localeCompare(b))),
 };
 
 // What a person downloads and installs by hand: the macOS DMG (the updater
@@ -105,6 +100,10 @@ if (installerAssetsDir) {
     }
     const url = releaseUrl(basename(file));
     manualInstallers[asset.platform] = { url, signature_url: `${url}.sig` };
+    const nativeKey = `${asset.platform}-nsh`;
+    if (/^(windows|linux)-/.test(asset.platform) && requiredPlatforms.includes(nativeKey)) {
+      platforms[nativeKey] = { url, signature: readFileSync(signaturePath, 'utf8').trim() };
+    }
   }
 }
 
@@ -112,6 +111,12 @@ const missingManual = requiredManualPlatforms.filter((platform) => !manualInstal
 if (missingManual.length > 0) {
   fail(`Missing required manual installers: ${missingManual.join(', ')}`);
 }
+
+const missingPlatforms = requiredPlatforms.filter((platform) => !platforms[platform]);
+if (missingPlatforms.length > 0) {
+  fail(`Missing required updater platforms: ${missingPlatforms.join(', ')}`);
+}
+manifest.platforms = Object.fromEntries(Object.entries(platforms).sort(([a], [b]) => a.localeCompare(b)));
 
 if (Object.keys(manualInstallers).length > 0) {
   manifest.manual_installers = Object.fromEntries(
