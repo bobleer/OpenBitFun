@@ -161,6 +161,85 @@ fn other_devices_models_become_credential_free_runtime_entries() {
 }
 
 #[test]
+fn catalog_of_publishes_image_understanding_for_multimodal_category_models() {
+    let mut ai = ConfigAIConfig::default();
+    let mut multimodal = configured("m-vision", "GLM", "openai", vec![ModelCapability::TextChat]);
+    multimodal.category = crate::service::config::types::ModelCategory::Multimodal;
+    ai.models = vec![multimodal];
+
+    let catalog = catalog_of(&ai);
+    assert_eq!(catalog.len(), 1);
+    assert!(
+        catalog[0]
+            .capabilities
+            .iter()
+            .any(|cap| cap == "image_understanding"),
+        "multimodal category must advertise image_understanding: {:?}",
+        catalog[0].capabilities
+    );
+    let entry = runtime_entry("desk-2", "Win", &catalog[0]);
+    assert!(entry.supports_image_understanding());
+}
+
+#[test]
+fn a_round_is_relayed_with_tool_image_attachments_after_contiguous_tool_batch() {
+    let assistant = Message::assistant_with_tools(vec![
+        crate::util::types::ToolCall {
+            id: "call-1".into(),
+            name: "view_image".into(),
+            arguments: json!({"path": "shot.png"}),
+            raw_arguments: None,
+        },
+        crate::util::types::ToolCall {
+            id: "call-2".into(),
+            name: "Read".into(),
+            arguments: json!({"file_path": "a.rs"}),
+            raw_arguments: None,
+        },
+    ]);
+    let mut tool_img = Message::user("Image attached for model vision (10x10): shot.png".into());
+    tool_img.role = "tool".into();
+    tool_img.tool_call_id = Some("call-1".into());
+    tool_img.name = Some("view_image".into());
+    tool_img.is_error = Some(false);
+    tool_img.tool_image_attachments = Some(vec![crate::util::types::ToolImageAttachment {
+        mime_type: "image/png".into(),
+        data_base64: "iVBORw0KGgo=".into(),
+    }]);
+
+    let mut tool_text = Message::user("fn main() {}".into());
+    tool_text.role = "tool".into();
+    tool_text.tool_call_id = Some("call-2".into());
+    tool_text.name = Some("Read".into());
+    tool_text.is_error = Some(false);
+
+    let messages = vec![
+        Message::user("Inspect shot.png and a.rs".into()),
+        assistant,
+        tool_img,
+        tool_text,
+    ];
+    let start = relay_start_request("dev-img", "big", &messages, None, None);
+    let request = &start["request"];
+    let parsed: crate::service::superagent_relay::FleetModelStartRequest =
+        serde_json::from_value(request.clone())
+            .expect("strict v1 relay parser accepts tool images");
+    let roles: Vec<&str> = parsed.messages.iter().map(|m| m.role.as_str()).collect();
+    assert_eq!(roles, ["user", "assistant", "tool", "tool", "user"]);
+    assert!(!parsed.messages[2].content.contains("omitted"));
+    let parts: Vec<Value> = serde_json::from_str(&parsed.messages[4].content).unwrap();
+    assert_eq!(parts.len(), 2);
+    assert!(parts[0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("view_image (tool_call_id: call-1)"));
+    assert_eq!(
+        parts[1]["image_url"]["url"].as_str(),
+        Some("data:image/png;base64,iVBORw0KGgo=")
+    );
+}
+
+#[test]
 fn a_round_is_relayed_with_system_tools_and_tool_results() {
     let mut assistant = Message::assistant_with_tools(vec![crate::util::types::ToolCall {
         id: "call-1".into(),

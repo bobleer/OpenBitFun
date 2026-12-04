@@ -126,6 +126,15 @@ impl ImageLimits {
                 max_height: 4096,
                 max_images_per_request: usize::MAX,
             },
+            "fleet_relay" => Self {
+                // Keep relayed images within both the 8 MiB fleet_model_v1 wire cap
+                // and every upstream provider's strictest limits on the owner device
+                // (e.g. Anthropic's 5 MB base64 budget and 1568px width limit).
+                max_size: 2 * 1024 * 1024,
+                max_width: 1568,
+                max_height: 2048,
+                max_images_per_request: usize::MAX,
+            },
             _ => Self::default(),
         }
     }
