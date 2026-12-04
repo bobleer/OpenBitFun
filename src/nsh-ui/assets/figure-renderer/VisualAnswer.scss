@@ -51,11 +51,6 @@
   align-items: center;
   flex-wrap: wrap;
 }
-.visual-answer__table {
-  max-width: 100%;
-  overflow: auto;
-  max-height: 24rem;
-}
 .visual-answer__days {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
@@ -75,34 +70,6 @@
   }
 }
 
-.visual-answer__timeline,
-.visual-answer__panel {
-  display: grid;
-  gap: 0.35rem;
-}
-.visual-answer__span {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-  button:last-child {
-    display: grid;
-    grid-template-columns: minmax(3rem, 1fr) minmax(4rem, 2fr);
-    align-items: center;
-    text-align: start;
-    flex: 1;
-  }
-}
-.visual-answer__track {
-  height: 0.75rem;
-  position: relative;
-  background: var(--openbitfun-color-border-default);
-  i {
-    position: absolute;
-    min-width: 1px;
-    height: 100%;
-    background: var(--openbitfun-color-accent-default);
-  }
-}
 .visual-answer button[aria-pressed='true'],
 .visual-answer button[aria-selected='true'] {
   border-color: var(--openbitfun-color-accent-default);
@@ -112,53 +79,4 @@
 }
 .visual-answer pre [data-current='true'] {
   font-weight: var(--openbitfun-type-label-selected-font-weight);
-}
-.visual-answer__flame {
-  display: grid;
-  gap: 2px;
-}
-.visual-answer__level {
-  position: relative;
-  height: 1.75rem;
-  button {
-    position: absolute;
-    height: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    border-color: var(--openbitfun-color-accent-default);
-  }
-}
-.visual-answer__agenda {
-  position: relative;
-  height: 20rem;
-  border-inline-start: 1px solid var(--openbitfun-color-border-default);
-  button {
-    position: absolute;
-    min-height: 1.1rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    text-align: start;
-    border-inline-start: 0.24rem solid var(--openbitfun-color-accent-default);
-  }
-  [data-tone='green'] {
-    border-inline-start-color: var(--openbitfun-color-status-success-content);
-  }
-  [data-tone='red'] {
-    border-inline-start-color: var(--openbitfun-color-status-danger-content);
-  }
-  [data-tone='orange'],
-  [data-tone='yellow'] {
-    border-inline-start-color: var(--openbitfun-color-status-warning-content);
-  }
-  [data-past='true'] {
-    color: var(--openbitfun-color-content-secondary);
-  }
-}
-.visual-answer__now {
-  position: absolute;
-  inset-inline: 0;
-  border-block-start: 1px solid var(--openbitfun-color-status-info-content);
-  pointer-events: none;
 }

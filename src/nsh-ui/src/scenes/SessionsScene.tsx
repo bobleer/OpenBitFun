@@ -541,7 +541,7 @@ import {
   useTranscriptSelection, useTranscriptSelectionSource,
 } from "../ui/TranscriptSelectionToolbar";
 import { InlineFigureCard } from "../ui/InlineFigureCard";
-import { publishedFigure, readPublishedFigureSource } from "../toolDetailStore";
+import { publishedFigure, publishedFigureReaderKey, readPublishedFigureSource } from "../toolDetailStore";
 import {
   acceptSideQuestionClose,
   addSideQuestionFileAttachment,
@@ -3288,7 +3288,8 @@ function InlineFigure(props: {
   const identity = () => JSON.stringify([props.sessionKey, props.turnId, props.figure.path]);
   return <If when={source()} else={<InlineFigureCard figure={props.figure} failed={failed()} onOpenPath={props.onOpenPath}
     onRetry={() => retry.update(n => n + 1)} onRegenerate={regenerate} /> }>
-    <FigureFrame figureKey={identity()} title={props.figure.title || props.figure.slug}
+    <FigureFrame figureKey={identity()} readerKey={publishedFigureReaderKey(props.turn, props.figure.path)}
+      title={props.figure.title || props.figure.slug}
       source={source()} onFollowUp={append} onRegenerate={regenerate} />
   </If>;
 }

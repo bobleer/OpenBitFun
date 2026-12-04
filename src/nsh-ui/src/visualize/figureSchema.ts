@@ -1,4 +1,4 @@
-import { z } from 'zod/v4';
+import { z } from "zod/v4";
 
 const label = z.string().trim().min(1).max(512);
 const finite = z.number().finite();
@@ -15,7 +15,7 @@ const day = z
   });
 const unique = (ids: string[]) => new Set(ids).size === ids.length;
 const shape = { version: z.literal(2), description: z.string().max(2048).optional() };
-const calendar = z
+export const calendarWidgetSchema = z
   .strictObject({
     ...shape,
     kind: z.literal('calendar'),
@@ -208,7 +208,7 @@ const layers = z.strictObject({
     modules: z.array(label).max(24).optional(),
   })).min(2).max(12),
 });
-export const widgetSchema = z.discriminatedUnion('kind', [calendar, waterfall, flame, stack, panels, layers]);
+export const widgetSchema = z.discriminatedUnion('kind', [calendarWidgetSchema, waterfall, flame, stack, panels, layers]);
 export type Widget = z.infer<typeof widgetSchema>;
 export type WidgetOf<K extends Widget['kind']> = Extract<Widget, { kind: K }>;
 

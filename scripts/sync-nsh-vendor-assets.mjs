@@ -92,8 +92,7 @@ export function prepareFigureRendererAsset({ check = false } = {}) {
     join(reactDomDir, 'LICENSE'),
     join(dirname(reactDomRequire.resolve('scheduler/package.json')), 'LICENSE')];
   const rendererDir = join(root, 'src', 'nsh-ui', 'assets', 'figure-renderer');
-  const styles = ['VisualAnswer.scss', 'LayerDiagram.scss', 'IllustratedPanel.scss']
-    .map(name => readFileSync(join(rendererDir, name), 'utf8')).join('\n');
+  const styles = readFileSync(join(rendererDir, 'VisualAnswer.scss'), 'utf8');
   const [bundle] = buildSync({
     absWorkingDir: root,
     entryPoints: ['src/nsh-ui/assets/figure-renderer/main.ts'],

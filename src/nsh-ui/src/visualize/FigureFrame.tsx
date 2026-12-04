@@ -22,6 +22,7 @@ export { figureStateOf, resetFigureFrameState, WebViewFigure };
 /** Mounted for one sealed revision of a figure in its owning session. */
 export function FigureFrame(props: {
   figureKey: string;
+  readerKey?: string;
   source: string;
   title: string;
   capabilities?: RendererCapabilities;
@@ -61,6 +62,8 @@ export function FigureFrame(props: {
               <NativeFigure
                 figureKey={props.figureKey}
                 figures={route.figures}
+                readerKey={props.readerKey}
+                title={props.title}
                 testID={props.testID}
                 onFollowUp={props.onFollowUp}
               />
@@ -72,6 +75,7 @@ export function FigureFrame(props: {
                 figureKey={props.figureKey}
                 source={route.source}
                 title={route.title}
+                readerKey={props.readerKey}
                 allowExternalLinks={caps.externalLinks}
                 onFollowUp={props.onFollowUp}
                 onRegenerate={props.onRegenerate}

@@ -91,6 +91,7 @@ function fallbackTextFor(source: string): string {
 
 export function WebViewFigure(props: {
   figureKey: string;
+  readerKey?: string;
   source: string;
   title?: string;
   initialHeight?: number;
@@ -117,7 +118,7 @@ export function WebViewFigure(props: {
       active = false;
     });
     const wrapped = wrapDeclarativeSource(props.source, props.title);
-    const readerKey = `openbitfun.nsh.figure-reader.v1:${props.figureKey}`;
+    const readerKey = props.readerKey ?? `openbitfun.nsh.figure-reader.v1:${props.figureKey}`;
     effect(() => {
       // Rebuild theme tokens in the preview document when scheme or palette changes.
       resolvedScheme();

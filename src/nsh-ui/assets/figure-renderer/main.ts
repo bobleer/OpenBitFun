@@ -4,8 +4,8 @@ import { chartInspection } from './chartInspection';
 import { chartOptions } from './chartOptions';
 import { withOverlays } from './chartOverlays';
 import { filterVisualTable, parseBoundChart, parseVisualDocument, type BoundChart, type VisualDocument, type VisualSpec, type VisualTable } from './document';
-import { decodeFigureReaderState, MAX_FIGURE_READER_BYTES, type FigureChartState, type FigureReaderEvent, type FigureReaderState } from './readerState';
-import { mountLegacyView, mountWidget } from './mountWidget';
+import { decodeFigureReaderState, MAX_FIGURE_READER_BYTES, type FigureChartState, type FigureReaderEvent, type FigureReaderState } from '../../src/visualize/readerState';
+import { mountLegacyView } from './mountWidget';
 import type { WidgetMessages } from './widgetI18n';
 
 export interface FigureLabels {
@@ -67,16 +67,6 @@ function filterControl(field: string, groups: readonly string[], all: string, se
 
 function renderDeclaration(root: HTMLElement, source: string, labels: FigureLabels, reader: FigureReader) {
   const declaration = parseVisualDocument(source);
-  if (declaration.kind === 'widget') {
-    mountWidget(root, {
-      data: declaration.widget, title: declaration.title, messages: labels.widget, unavailable: labels.unavailable,
-      showCaption: declaration.title !== labels.previewTitle?.trim(),
-      initial: reader.state?.widget ?? {},
-      save: widget => notifyHost(reader.nonce, { type: 'state', state: { group: null, charts: [], widget } }),
-      follow: reader.followUp ? message => notifyHost(reader.nonce, { type: 'followUp', message }) : undefined,
-    });
-    return;
-  }
   if (declaration.kind !== 'visual' && declaration.kind !== 'charts') throw new Error('Unsupported figure declaration');
   const parsed: Extract<VisualDocument, { kind: 'visual' | 'charts' }> = declaration;
 

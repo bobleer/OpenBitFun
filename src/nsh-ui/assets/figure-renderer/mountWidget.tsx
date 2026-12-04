@@ -3,9 +3,7 @@ import { createRoot } from 'react-dom/client';
 import type { VisualTable } from './document';
 import { VisualCalendar } from './VisualCalendar';
 import { VisualStackTrace } from './VisualStackTrace';
-import { WidgetView } from './WidgetView';
 import { WidgetI18n, widgetI18n, type WidgetMessages } from './widgetI18n';
-import type { Widget } from './widgets';
 
 declare const FIGURE_WIDGET_STYLE: string;
 
@@ -37,22 +35,6 @@ function figureRoot(root: HTMLElement, messages: WidgetMessages, unavailable: st
     ),
     dispose: () => mounted.unmount(),
   };
-}
-
-export function mountWidget(root: HTMLElement, props: {
-  data: Widget;
-  title: string;
-  showCaption: boolean;
-  messages: WidgetMessages;
-  unavailable: string;
-  initial: Record<string, string>;
-  save: (state: Record<string, string>) => boolean;
-  follow?: (message: string) => boolean;
-}) {
-  const { data, title, showCaption, messages, unavailable, initial, save, follow } = props;
-  figureRoot(root, messages, unavailable).render(
-    <WidgetView data={data} title={title} showCaption={showCaption} initial={initial} save={save} follow={follow} />,
-  );
 }
 
 export function mountLegacyView(root: HTMLElement, props: {
