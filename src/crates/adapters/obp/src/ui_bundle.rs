@@ -466,6 +466,30 @@ impl UiBundle {
             encoding: *encoding,
         })
     }
+
+    /// Reads a listed bundle file by relative path (e.g. `"index.html"` or
+    /// `"assets/app.js"`), preferring its `.br` sibling when `accept_br` is
+    /// true and present, otherwise returning the uncompressed bytes.
+    pub fn read_path(&self, path: &str, accept_br: bool) -> Option<UiFile> {
+        let rel = path.trim_start_matches('/');
+        if !is_valid_bundle_path(rel) {
+            return None;
+        }
+        let file = self.manifest.files.iter().find(|entry| entry.path == rel)?;
+        if accept_br && file.br.is_some() {
+            if let Some(bytes) = self.raw(rel, FileEncoding::Brotli) {
+                return Some(UiFile {
+                    bytes,
+                    encoding: FileEncoding::Brotli,
+                });
+            }
+        }
+        let bytes = self.raw(rel, FileEncoding::Identity)?;
+        Some(UiFile {
+            bytes,
+            encoding: FileEncoding::Identity,
+        })
+    }
 }
 
 /// What a directory source last loaded, and the manifest file it came from.
