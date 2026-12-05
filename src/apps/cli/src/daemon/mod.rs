@@ -18,7 +18,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 pub(crate) use pid::{is_daemon_running, request_daemon_shutdown};
-pub(crate) use runner::run_daemon;
+pub(crate) use runner::{run_daemon, shutdown_signal};
 pub(crate) use service::{
     install_service, print_status, restart_installed_service, uninstall_service,
     ServiceRestartOutcome,
