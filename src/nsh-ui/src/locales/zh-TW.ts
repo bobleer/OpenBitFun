@@ -3666,6 +3666,8 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "devices.obp.title": "瀏覽器與已配對裝置",
   "devices.obp.footnote": "已配對的手機或瀏覽器可以操控這台電腦上的會話，可隨時在此撤銷。",
   "devices.obp.browserHere": "這台電腦上的瀏覽器",
+  "devices.obp.lanWebUi": "區域網路WebUI",
+  "devices.obp.lanUnavailableFallback": "未偵測到區域網路位址，目前連結僅限本機存取。",
   "devices.obp.openBrowser": "在瀏覽器中開啟",
   "devices.obp.noWebUi": "目前版本暫不支援網頁存取。",
   "devices.obp.noLoopback": "本機服務尚未啟動。",
@@ -5053,6 +5055,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "signin.githubExpired": "這次 GitHub 登入已過期。請重新開始，取得新的授權連結。",
   "signin.githubBody": "請在瀏覽器中授權 OpenBitFun 存取 GitHub，然後回到這裡。",
   "signin.errUnsupported": "暫時無法使用電子郵件登入，請改用 GitHub 登入。",
+  "signin.errUnavailable": "暫時無法寄送驗證郵件，請稍後重試或改用 GitHub 登入。",
   // wave23-b: a device whose network is off, and the settings number rows.
   "error.fleetNetworkOff": "本裝置的裝置網路未開啟，無法連線其他裝置。登入帳號並開啟裝置網路後即可使用。",
   "error.fleetUnavailable": "此操作需要裝置網路。請登入帳號並開啟裝置網路。",
