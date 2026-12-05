@@ -24,6 +24,9 @@ use sqlx::Row;
 pub(crate) struct Mailer {
     transport: AsyncSmtpTransport<Tokio1Executor>,
     from: Mailbox,
+    host: String,
+    port: u16,
+    security: String,
 }
 impl std::fmt::Debug for Mailer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -93,19 +96,41 @@ impl Mailer {
         Ok(Some(Self {
             transport: transport.build(),
             from,
+            host,
+            port,
+            security,
         }))
     }
 
     async fn send(&self, email: &str, code: &str, locale: &str) -> MarketResult<()> {
         let message = verification_message(self.from.clone(), email, code, locale)?;
-        tokio::time::timeout(
+        match tokio::time::timeout(
             std::time::Duration::from_secs(20),
             self.transport.send(message),
         )
         .await
-        .map_err(|_| delivery_error())?
-        .map_err(|_| delivery_error())?;
-        Ok(())
+        {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(error)) => {
+                tracing::error!(
+                    smtp_host = %self.host,
+                    smtp_port = self.port,
+                    smtp_security = %self.security,
+                    error = %error,
+                    "Verification email SMTP delivery failed"
+                );
+                Err(delivery_error())
+            }
+            Err(_) => {
+                tracing::error!(
+                    smtp_host = %self.host,
+                    smtp_port = self.port,
+                    smtp_security = %self.security,
+                    "Verification email SMTP delivery timed out after 20s"
+                );
+                Err(delivery_error())
+            }
+        }
     }
 }
 fn verification_message(

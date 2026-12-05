@@ -9,7 +9,9 @@ async fn main() -> anyhow::Result<()> {
         .json()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-                EnvFilter::new("openbitfun_miniapp_market=info,tower_http=info")
+                EnvFilter::new(
+                    "openbitfun_miniapp_market_server=info,openbitfun_miniapp_market_service=info,tower_http=info",
+                )
             }),
         )
         .init();
