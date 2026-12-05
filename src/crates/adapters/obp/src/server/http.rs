@@ -683,33 +683,13 @@ async fn static_files(
         headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
         return response;
     }
-    let Some(root) = state.server.web_root() else {
-        return page(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "The web UI is not bundled with this build",
-            "This OpenBitFun backend is running, but it has no web UI bundle to serve. Build it with `pnpm run desktop-nsh:web` (development) or install a package that includes it.",
-        );
-    };
     let path = uri.path();
+    let Some(root) = state.server.web_root() else {
+        return serve_bundle_file(&state, &headers, path).await;
+    };
     if path == "/" || path == "/index.html" {
         return match tokio::fs::read_to_string(root.join("index.html")).await {
-            Ok(index) => {
-                let url = header_str(&headers, header::HOST).map(|host| {
-                    let scheme = match state.kind {
-                        ListenerKind::Loopback { .. } => "ws",
-                        ListenerKind::Mesh { .. } => "wss",
-                    };
-                    format!("{scheme}://{host}/obp")
-                });
-                let mut response = inject_params(&index, url.as_deref()).into_response();
-                let headers = response.headers_mut();
-                headers.insert(
-                    header::CONTENT_TYPE,
-                    HeaderValue::from_static("text/html; charset=utf-8"),
-                );
-                headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-                response
-            }
+            Ok(index) => html_index_response(&state, &headers, &index),
             Err(error) => page(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "The web UI could not be read",
@@ -756,9 +736,36 @@ async fn static_files(
         }
     };
     let mime = mime_guess::from_path(&file).first_or_octet_stream();
-    let mut response = Response::new(Body::from(bytes));
+    build_static_asset_response(path, bytes, mime.essence_str(), encoding)
+}
+
+fn html_index_response(state: &ListenerState, headers: &HeaderMap, index: &str) -> Response {
+    let url = header_str(headers, header::HOST).map(|host| {
+        let scheme = match state.kind {
+            ListenerKind::Loopback { .. } => "ws",
+            ListenerKind::Mesh { .. } => "wss",
+        };
+        format!("{scheme}://{host}/obp")
+    });
+    let mut response = inject_params(index, url.as_deref()).into_response();
+    let res_headers = response.headers_mut();
+    res_headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/html; charset=utf-8"),
+    );
+    res_headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    response
+}
+
+fn build_static_asset_response(
+    path: &str,
+    bytes: impl Into<Body>,
+    mime: &str,
+    encoding: Option<&'static str>,
+) -> Response {
+    let mut response = Response::new(bytes.into());
     let headers = response.headers_mut();
-    if let Ok(value) = HeaderValue::from_str(mime.essence_str()) {
+    if let Ok(value) = HeaderValue::from_str(mime) {
         headers.insert(header::CONTENT_TYPE, value);
     }
     if let Some(encoding) = encoding {
@@ -776,6 +783,66 @@ async fn static_files(
         }),
     );
     response
+}
+
+async fn serve_bundle_file(state: &ListenerState, headers: &HeaderMap, path: &str) -> Response {
+    let source = Arc::clone(state.server.ui_bundle());
+    let bundle = match tokio::task::spawn_blocking(move || source.current()).await {
+        Ok(Ok(bundle)) => bundle,
+        Ok(Err(reason)) => {
+            return page(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "The web UI is not bundled with this build",
+                &reason,
+            );
+        }
+        Err(error) => {
+            return page(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "The web UI could not be loaded",
+                &error.to_string(),
+            );
+        }
+    };
+    if path == "/" || path == "/index.html" {
+        let entry = bundle.manifest().entry.clone();
+        let Some(file) = bundle.read_path(&entry, false) else {
+            return page(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "The web UI entry could not be read",
+                "The web UI bundle is missing its entry HTML file.",
+            );
+        };
+        return match std::str::from_utf8(file.bytes.as_ref()) {
+            Ok(index) => html_index_response(state, headers, index),
+            Err(error) => page(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "The web UI entry is not valid UTF-8",
+                &error.to_string(),
+            ),
+        };
+    }
+    let accepts = header_str(headers, header::ACCEPT_ENCODING).unwrap_or_default();
+    let accept_br = accepts
+        .split(',')
+        .any(|item| item.trim().split(';').next() == Some("br"));
+    let Some(file) = bundle.read_path(path, accept_br) else {
+        return page(
+            StatusCode::NOT_FOUND,
+            "Not found",
+            "No such file in the web UI bundle.",
+        );
+    };
+    let mime = mime_guess::from_path(path.trim_start_matches('/')).first_or_octet_stream();
+    let encoding = match file.encoding {
+        crate::ui_bundle::FileEncoding::Identity => None,
+        crate::ui_bundle::FileEncoding::Brotli => Some("br"),
+    };
+    let body: Body = match file.bytes {
+        std::borrow::Cow::Borrowed(slice) => Body::from(slice),
+        std::borrow::Cow::Owned(vec) => Body::from(vec),
+    };
+    build_static_asset_response(path, body, mime.essence_str(), encoding)
 }
 
 #[cfg(test)]

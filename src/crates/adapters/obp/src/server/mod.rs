@@ -410,6 +410,12 @@ impl ObpServer {
         &self.ui_bundle
     }
 
+    /// Whether this server has a web UI bundle to serve over HTTP (either a
+    /// directory `web_root` or an embedded/loaded `ui_bundle`).
+    pub fn has_web_ui(&self) -> bool {
+        self.options.web_root.is_some() || self.ui_bundle.cached_bundle_id().is_some()
+    }
+
     /// `ui_bundle_manifest`: `{manifest, bundleId}`, or
     /// `ui_bundle_unavailable: <reason>` (loads off the async workers).
     pub async fn ui_bundle_manifest(&self) -> Result<Value, String> {
@@ -496,7 +502,7 @@ impl ObpServer {
             available: true,
             unavailable_reason: None,
             protocol: OBP_PROTOCOL_VERSION,
-            web_ui: self.options.web_root.is_some(),
+            web_ui: self.has_web_ui(),
             loopback_url: loopback.map(|addr| format!("http://{addr}/")),
             owner_url: loopback.map(|addr| format!("http://{addr}/?token={owner_token}")),
             paired_clients,

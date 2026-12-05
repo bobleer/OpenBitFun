@@ -719,3 +719,90 @@ async fn shutdown_closes_connections_and_removes_the_token_file() {
     assert_eq!(closed, Some(1001));
     assert!(!token_file.exists());
 }
+
+#[tokio::test]
+async fn serves_embedded_ui_bundle_on_loopback_without_web_root() {
+    use crate::sha256_hex;
+    use crate::ui_bundle::MANIFEST_SCHEMA;
+
+    const INDEX: &[u8] = b"<!doctype html><html><head></head><body>embedded</body></html>";
+    const APP: &[u8] = b"console.log('embedded-obp');";
+    const APP_BR: &[u8] = b"fake-brotli-bytes";
+
+    let manifest = serde_json::to_vec(&json!({
+        "schema": MANIFEST_SCHEMA,
+        "product": "openbitfun",
+        "version": "2.0.0",
+        "entry": "index.html",
+        "files": [
+            {
+                "path": "app.ab404372c0.js",
+                "sha256": sha256_hex(APP),
+                "size": APP.len(),
+                "br": { "sha256": sha256_hex(APP_BR), "size": APP_BR.len() }
+            },
+            {
+                "path": "index.html",
+                "sha256": sha256_hex(INDEX),
+                "size": INDEX.len()
+            }
+        ]
+    }))
+    .unwrap();
+    let files: &'static [(&'static str, &'static [u8])] = &[
+        ("index.html", INDEX),
+        ("app.ab404372c0.js", APP),
+        ("app.ab404372c0.js.br", APP_BR),
+    ];
+
+    let dir = tempfile::tempdir().unwrap();
+    let backend = Arc::new(FakeBackend {
+        hub: EventHub::new(64),
+    });
+    let mut options = ObpServerOptions::new(dir.path().to_path_buf());
+    options.web_root = None;
+    options.ui_bundle = Some(Arc::new(UiBundleSource::embedded(&manifest, files)));
+    options.loopback_port = 0;
+    let server = ObpServer::new(backend, options).unwrap();
+    assert!(server.has_web_ui());
+    let addr = server.start_loopback().await.unwrap();
+    assert!(server.status().web_ui);
+
+    let client = super::test_http::Client::new();
+    let index = client.get(format!("http://{addr}/")).send().await.unwrap();
+    assert_eq!(index.status().as_u16(), 200);
+    let body = index.text().await.unwrap();
+    assert!(body.contains("id=\"nsh-params\""));
+    assert!(body.contains(&format!("ws://{addr}/obp")));
+
+    let script = client
+        .get(format!("http://{addr}/app.ab404372c0.js"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(script.status().as_u16(), 200);
+    assert_eq!(
+        script.headers()["cache-control"],
+        "public, max-age=31536000, immutable"
+    );
+    assert_eq!(script.text().await.unwrap().as_bytes(), APP);
+
+    let script_br = client
+        .get(format!("http://{addr}/app.ab404372c0.js"))
+        .header("accept-encoding", "gzip, br")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(script_br.status().as_u16(), 200);
+    assert_eq!(script_br.headers()["content-encoding"], "br");
+    assert_eq!(script_br.text().await.unwrap().as_bytes(), APP_BR);
+
+    let missing = client
+        .get(format!("http://{addr}/does-not-exist.js"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status().as_u16(), 404);
+
+    server.shutdown();
+}
