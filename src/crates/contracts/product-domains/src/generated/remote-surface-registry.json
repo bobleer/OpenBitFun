@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "digest": "fnv1a64:53f43edf801e66bc",
+  "digest": "fnv1a64:306977f3248222e7",
   "capabilities": {
     "ids": [
       "model_routing_v1",
@@ -60,7 +60,8 @@
       "git_tracked_change_count_v1",
       "file_text_encoding_v1",
       "miniapp_market_listing_id_v1",
-      "miniapp_market_summaries_v1"
+      "miniapp_market_summaries_v1",
+      "snapshot_storage_v1"
     ],
     "desktop": [
       "model_routing_v1",
@@ -119,7 +120,8 @@
       "git_tracked_change_count_v1",
       "file_text_encoding_v1",
       "miniapp_market_listing_id_v1",
-      "miniapp_market_summaries_v1"
+      "miniapp_market_summaries_v1",
+      "snapshot_storage_v1"
     ],
     "cli": [
       "model_routing_v1",
@@ -1064,11 +1066,11 @@
       "surface": "tauri_command",
       "remoteWorkspace": "WorkspaceAgnostic",
       "peer": {
-        "kind": "controller_local"
+        "kind": "proxied"
       },
       "cliPeer": {
         "kind": "unsupported",
-        "reason": "the controller keeps this command; peer hosts refuse it before dispatch"
+        "reason": "the CLI peer host has no handler for this command"
       }
     },
     {
@@ -4624,11 +4626,11 @@
       "surface": "tauri_command",
       "remoteWorkspace": "WorkspaceAgnostic",
       "peer": {
-        "kind": "controller_local"
+        "kind": "proxied"
       },
       "cliPeer": {
         "kind": "unsupported",
-        "reason": "the controller keeps this command; peer hosts refuse it before dispatch"
+        "reason": "the CLI peer host has no handler for this command"
       }
     },
     {
@@ -9695,7 +9697,8 @@
     {
       "id": "clean_snapshot_storage",
       "route": {
-        "kind": "entry_local"
+        "kind": "by_target",
+        "reason": "snapshot cleanup targets the chosen device's snapshot store, which may include closed or removed workspaces absent from the active fleet index"
       }
     },
     {
@@ -11543,7 +11546,7 @@
     {
       "id": "inspect_snapshot_storage",
       "route": {
-        "kind": "entry_local"
+        "kind": "by_target"
       }
     },
     {

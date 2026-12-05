@@ -130,6 +130,9 @@ pub enum PeerHostCapability {
     MiniappMarketListingIdV1,
     /// Marketplace browse can request the public summaries of explicit listing IDs.
     MiniappMarketSummariesV1,
+    /// Snapshot storage inspection and cleanup (`inspect_snapshot_storage` / `clean_snapshot_storage`)
+    /// are proxied over OBP for this Desktop host.
+    SnapshotStorageV1,
 }
 
 impl PeerHostCapability {
@@ -193,6 +196,7 @@ impl PeerHostCapability {
         Self::FileTextEncodingV1,
         Self::MiniappMarketListingIdV1,
         Self::MiniappMarketSummariesV1,
+        Self::SnapshotStorageV1,
     ];
 
     /// The wire key of this capability.
@@ -256,6 +260,7 @@ impl PeerHostCapability {
             Self::FileTextEncodingV1 => "file_text_encoding_v1",
             Self::MiniappMarketListingIdV1 => "miniapp_market_listing_id_v1",
             Self::MiniappMarketSummariesV1 => "miniapp_market_summaries_v1",
+            Self::SnapshotStorageV1 => "snapshot_storage_v1",
         }
     }
 
@@ -325,6 +330,7 @@ const DESKTOP_CAPABILITIES: &[PeerHostCapability] = &[
     PeerHostCapability::FileTextEncodingV1,
     PeerHostCapability::MiniappMarketListingIdV1,
     PeerHostCapability::MiniappMarketSummariesV1,
+    PeerHostCapability::SnapshotStorageV1,
 ];
 
 /// The CLI peer host has no MiniApp runtime, WSL or SSH connection setup,

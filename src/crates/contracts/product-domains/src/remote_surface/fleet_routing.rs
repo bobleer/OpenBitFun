@@ -179,6 +179,8 @@ const fn local(id: &'static str) -> FleetRouting {
 const OPENS_ON_CHOSEN_DEVICE: &str = "opens or reopens a workspace on the chosen device; workspace ids are per device (the same root on two devices shares one), so the id cannot pick the device";
 const LIVE_VIEW_ON_PAGE_DEVICE: &str =
     "a live view reads the page on the device whose window holds it; the conversationId only picks among that device's pages";
+const SNAPSHOT_STORAGE_ON_CHOSEN_DEVICE: &str =
+    "snapshot cleanup targets the chosen device's snapshot store, which may include closed or removed workspaces absent from the active fleet index";
 
 use FleetEntity::{Session, Terminal, Workspace};
 
@@ -261,7 +263,7 @@ const FLEET_ROUTES: &[FleetRouting] = &[
     owner("check_path_exists",                                         Workspace, "request.workspaceId"),
     owner("choose_external_mcp_conflict_command",                      Workspace, "request.workspaceId"),
     owner("choose_external_subagent_conflict_command",                 Workspace, "request.workspaceId"),
-    local("clean_snapshot_storage"),
+    target_because("clean_snapshot_storage",                                   SNAPSHOT_STORAGE_ON_CHOSEN_DEVICE),
     target("cleanup_invalid_workspaces"),
     target("clear_decision_model_credential"),
     target("clear_mcp_remote_auth"),
@@ -528,7 +530,7 @@ const FLEET_ROUTES: &[FleetRouting] = &[
     target("initialize_mcp_servers_non_destructive"),
     local("initialize_tray_after_startup"),
     target("initialize_workspace_startup_state"),
-    local("inspect_snapshot_storage"),
+    target("inspect_snapshot_storage"),
     target("install_acp_client_cli"),
     local("install_pending_update"),
     owner("interrupt_dialog_turn",                                     Session,   "request.sessionId"),
