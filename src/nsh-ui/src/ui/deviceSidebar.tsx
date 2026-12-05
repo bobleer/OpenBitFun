@@ -475,7 +475,6 @@ function WorkspaceBranch(props: { node: DeviceTreeNode; workspace: TreeWorkspace
   const childIndent = () => props.indent;
   const host = () => remoteWorkspaceHost(props.workspace);
   const hasBranchBody = () =>
-    (!remote() && Boolean(sources()?.length || selectedSource())) ||
     (!remote() && discovery() !== "idle") ||
     (Boolean(selectedSource()) && !rows().length && discovery() === "idle") ||
     rows().length > 0 ||
@@ -488,27 +487,6 @@ function WorkspaceBranch(props: { node: DeviceTreeNode; workspace: TreeWorkspace
         contentGap={layout.navItemGap}
         content={() => (
           <View style={{ gap: layout.navItemGap }}>
-            <If when={!remote() && Boolean(sources()?.length || selectedSource())}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs,
-                paddingLeft: childIndent() + space.xl, paddingRight: space.sm }}>
-                <RowMenuButton
-                  label={selectedSource() === "openbitfun" ? "OpenBitFun" :
-                    EXTERNAL_SESSION_NAMES[selectedSource() ?? ""] ?? tr("sessions.externalSourceAll")}
-                  accessibilityLabel={`sidebar-source-filter-${props.workspace.workspaceId}`}
-                  tooltip={tr("sessions.externalSourceFilter")}
-                  items={() => ["", "openbitfun", ...(sources() ?? [])].map(id => ({
-                    id: id || "all",
-                    accessibilityLabel: ["sidebar-source-option", props.workspace.workspaceId, id || "all"].join("-"),
-                    label: !id ? tr("sessions.externalSourceAll") : (EXTERNAL_SESSION_NAMES[id] ?? (id === "openbitfun" ? "OpenBitFun" : id)),
-                    active: (selectedSource() ?? "") === id,
-                    onSelect: () => {
-                      resetWorkspaceVisibleCount(key());
-                      void readCatalog(false, id, SESSION_PAGE);
-                    },
-                  }))}
-                />
-              </View>
-            </If>
             <If when={!remote() && discovery() !== "idle"}>
               <QuietRow indent={childIndent()} accessibilityLabel={`sidebar-source-refresh-${props.workspace.workspaceId}`}
                 label={tr(discovery() === "failed" ? "sessions.externalDiscoveryRetry" :
@@ -610,24 +588,44 @@ function WorkspaceBranch(props: { node: DeviceTreeNode; workspace: TreeWorkspace
           </If>
         }
         trailing={
-          <HoverActions visible={unavailable() || hovered() || menuOpen() || alwaysShowRowActions()}>
-            <If when={!unavailable()}>
-              <IconButton
-                icon="plus"
-                size="xs"
-                surface="chrome"
-                tooltip={tr("workspace.newSession")}
-                accessibilityLabel={`sidebar-new-session-${props.workspace.workspaceId}`}
-                onPress={newSession}
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.hair, flexShrink: 0 }}>
+            <If when={open() && !remote() && Boolean(sources()?.length || selectedSource())}>
+              <RowMenuButton
+                label={selectedSource() === "openbitfun" ? "OpenBitFun" :
+                  EXTERNAL_SESSION_NAMES[selectedSource() ?? ""] ?? tr("sessions.externalSourceAll")}
+                accessibilityLabel={`sidebar-source-filter-${props.workspace.workspaceId}`}
+                tooltip={tr("sessions.externalSourceFilter")}
+                items={() => ["", "openbitfun", ...(sources() ?? [])].map(id => ({
+                  id: id || "all",
+                  accessibilityLabel: ["sidebar-source-option", props.workspace.workspaceId, id || "all"].join("-"),
+                  label: !id ? tr("sessions.externalSourceAll") : (EXTERNAL_SESSION_NAMES[id] ?? (id === "openbitfun" ? "OpenBitFun" : id)),
+                  active: (selectedSource() ?? "") === id,
+                  onSelect: () => {
+                    resetWorkspaceVisibleCount(key());
+                    void readCatalog(false, id, SESSION_PAGE);
+                  },
+                }))}
               />
             </If>
-            <RowMenuButton
-              items={() => workspaceMenuItems(workspaceTarget(props.node, props.workspace))}
-              accessibilityLabel={`sidebar-workspace-actions-${props.workspace.workspaceId}`}
-              tooltip={tr("workspace.actions")}
-              onOpenChange={value => menuOpen.set(value)}
-            />
-          </HoverActions>
+            <HoverActions visible={unavailable() || hovered() || menuOpen() || alwaysShowRowActions()}>
+              <If when={!unavailable()}>
+                <IconButton
+                  icon="plus"
+                  size="xs"
+                  surface="chrome"
+                  tooltip={tr("workspace.newSession")}
+                  accessibilityLabel={`sidebar-new-session-${props.workspace.workspaceId}`}
+                  onPress={newSession}
+                />
+              </If>
+              <RowMenuButton
+                items={() => workspaceMenuItems(workspaceTarget(props.node, props.workspace))}
+                accessibilityLabel={`sidebar-workspace-actions-${props.workspace.workspaceId}`}
+                tooltip={tr("workspace.actions")}
+                onOpenChange={value => menuOpen.set(value)}
+              />
+            </HoverActions>
+          </View>
         }
       >
         <If
