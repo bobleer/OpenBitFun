@@ -29,12 +29,14 @@ use super::{ObpServer, OBP_PROTOCOL_VERSION};
 /// Largest inbound message (a call carrying an attachment).
 const MAX_MESSAGE_BYTES: usize = 32 * 1024 * 1024;
 
-/// The page's Content-Security-Policy. NSH's web runtime needs
-/// `script-src 'self' 'wasm-unsafe-eval'` and `img-src 'self' blob: data:`.
+/// The page's Content-Security-Policy. NSH 0.8+'s web runtime needs
+/// `script-src 'self' 'wasm-unsafe-eval' blob: 'unsafe-inline'` (it injects an
+/// inline importmap and `blob:` ES module facades in its hidden realm iframe)
+/// and `img-src 'self' blob: data:`.
 pub(crate) const CONTENT_SECURITY_POLICY: &str =
-    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; \
+    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob: 'unsafe-inline'; \
 style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; \
-connect-src 'self'; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; \
+connect-src 'self' blob: data:; worker-src 'self' blob:; frame-src 'self' blob: data:; object-src 'none'; \
 base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 
 /// Content-Security-Policy for the sandboxed MiniApp iframe host at

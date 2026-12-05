@@ -410,7 +410,7 @@ function ModalCard(props: ModalDialogProps & {
         pointerEvents: props.open ? "auto" : "none",
       }}
     >
-      <View {...(compactLayout() ? props.sheet.panHandlers : undefined)} style={{ flexShrink: 0 }}>
+      <View {...(compactLayout() ? props.sheet.panHandlers : {})} style={{ flexShrink: 0 }}>
         <If when={compactLayout()}>
           <View
             accessibilityLabel="sheet-drag-handle"
