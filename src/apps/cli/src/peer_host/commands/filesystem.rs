@@ -126,6 +126,14 @@ async fn file_connection(
     directory_connection(&state.workspace_service, request, path).await
 }
 
+fn optional_explicit_connection_id(request: &Value) -> Option<&str> {
+    request
+        .get("remoteConnectionId")
+        .or_else(|| request.get("remote_connection_id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+}
+
 async fn directory_connection(
     workspaces: &WorkspaceService,
     request: &Value,
@@ -146,7 +154,7 @@ async fn directory_connection(
         .upgrade_legacy_file_connection(
             path,
             optional_string(request, "workspacePath").as_deref(),
-            optional_string(request, "remoteConnectionId").as_deref(),
+            optional_explicit_connection_id(request),
         )
         .await
         .map_err(|e| e.to_string())
@@ -622,6 +630,26 @@ mod tests {
                     .unwrap();
             assert!(selected.is_none());
         }
+        // Explicit empty remoteConnectionId must stay local (preserved as Some("") rather
+        // than collapsed to None) so device directory browsers never collide with SSH roots.
+        assert_eq!(
+            optional_explicit_connection_id(&json!({"remoteConnectionId": ""})),
+            Some("")
+        );
+        assert_eq!(
+            optional_explicit_connection_id(&json!({"remote_connection_id": "  "})),
+            Some("")
+        );
+        assert_eq!(
+            optional_explicit_connection_id(&json!({"remoteConnectionId": "ssh-1"})),
+            Some("ssh-1")
+        );
+        assert_eq!(optional_explicit_connection_id(&json!({})), None);
+        let explicit_local = json!({"request": {"path": root, "remoteConnectionId": ""}});
+        let local_children = get_directory_children(&files, &workspaces, &explicit_local)
+            .await
+            .unwrap();
+        assert_eq!(local_children.as_array().unwrap().len(), 3);
         let mut invalid = args;
         invalid["request"]["workspaceId"] = json!("missing-workspace");
         assert!(get_directory_children(&files, &workspaces, &invalid)
