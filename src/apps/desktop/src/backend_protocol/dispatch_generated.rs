@@ -684,6 +684,7 @@ pub const NATIVE_COMMANDS: &[(&str, NativeCommandSupport)] = &[
     ("ssh_start_port_forward", NativeCommandSupport::Native),
     ("ssh_stop_port_forward", NativeCommandSupport::Native),
     ("ssh_test_connection", NativeCommandSupport::Native),
+    ("stage_controller_attachments", NativeCommandSupport::Native),
     ("start_acp_dialog_turn", NativeCommandSupport::Native),
     ("start_dialog_turn", NativeCommandSupport::Native),
     ("start_file_watch", NativeCommandSupport::Native),
@@ -1428,6 +1429,7 @@ pub(super) fn dispatch<'a>(
         "ssh_start_port_forward" => command_ssh_start_port_forward(host, args),
         "ssh_stop_port_forward" => command_ssh_stop_port_forward(host, args),
         "ssh_test_connection" => command_ssh_test_connection(host, args),
+        "stage_controller_attachments" => command_stage_controller_attachments(host, args),
         "start_acp_dialog_turn" => command_start_acp_dialog_turn(host, args),
         "start_dialog_turn" => command_start_dialog_turn(host, args),
         "start_file_watch" => command_start_file_watch(host, args),
@@ -8297,6 +8299,17 @@ fn command_ssh_test_connection(host: &Arc<NativeHost>, args: Value) -> DispatchF
         let result = crate::api::ssh_api::ssh_test_connection(
             host.command_state("ssh_test_connection")?,
             arg(&args, "config", "ssh_test_connection")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
+fn command_stage_controller_attachments(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::stage_controller_attachments(
+            HostHandle::new(Arc::clone(host)),
+            arg(&args, "request", "stage_controller_attachments")?,
         ).await;
         CommandResponse(result).finish()
     })
