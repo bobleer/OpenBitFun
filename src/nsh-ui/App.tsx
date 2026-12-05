@@ -316,6 +316,7 @@ import { MiniAppAuxPane } from "./src/ui/miniAppFrame";
 import { expandAuxSpaceToPage, openSpace } from "./src/spaceViewStore";
 import { COMPACT_CHAT_WIDTH, CompactChatWebOverlay } from "./src/compactChatWindow";
 import { closeCompactChat, compactChatNativeAvailable, compactChatOpen, openCompactChat } from "./src/miniAppChatBridge";
+import { obpError, obpErrorMessage, openOwnerBrowser } from "./src/obpStore";
 import { SessionListScene } from "./src/scenes/SessionListScene";
 import { DeviceActionDialogs } from "./src/deviceActions";
 import { LibraryScopeChip } from "./src/scenes/LibraryChrome";
@@ -954,6 +955,14 @@ function AccountAvatar(props: { size: number; testID?: string }) {
 const accountMenuOpen = signal(false);
 const accountMenuAnchor = signal<ViewRef | null>(null);
 
+async function openInBrowserFromMenu(): Promise<void> {
+  const opened = await openOwnerBrowser();
+  if (!opened) {
+    const code = obpError();
+    pushToast(code ? obpErrorMessage(code) : tr("devices.obp.noLoopback"), "warning");
+  }
+}
+
 function accountMenuItems(): DropdownMenuItem[] {
   const items: DropdownMenuItem[] = [
     {
@@ -963,15 +972,16 @@ function accountMenuItems(): DropdownMenuItem[] {
       accessibilityLabel: "account-menu-compact-mode",
       onSelect: () => void openCompactChat("compact", { preferPrimaryAssistant: false }),
     },
-    {
-      id: "account-settings",
-      label: tr("nav.settings"),
-      icon: "settings",
-      shortcut: shortcutLabelFor("scene.openSettings"),
-      accessibilityLabel: "account-menu-settings",
-      onSelect: () => navigateScene("settings"),
-    },
   ];
+  if (windowShellId() === "nsh-desktop" && !controllerPort()) {
+    items.push({
+      id: "account-open-browser",
+      label: tr("devices.obp.openBrowser"),
+      icon: "external-link",
+      accessibilityLabel: "account-menu-open-browser",
+      onSelect: () => void openInBrowserFromMenu(),
+    });
+  }
   if (updatePhase() === "ready") {
     items.push({
       id: "account-restart-update",

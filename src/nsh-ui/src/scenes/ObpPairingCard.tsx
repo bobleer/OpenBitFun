@@ -8,11 +8,12 @@
 import { FloatingNotice } from "../ui/overlays";
 import { View } from "nsh";
 import { formatRelativeTime } from "../format";
-import { localizeHostError, tr } from "../i18n";
+import { tr } from "../i18n";
 import {
   loadObpStatus,
   obpBusy,
   obpError,
+  obpErrorMessage,
   obpStatus,
   openOwnerBrowser,
   revokeObpClient,
@@ -20,14 +21,6 @@ import {
 } from "../obpStore";
 import { compactLayout, layout } from "../theme";
 import { Button, ConfigRow, ConfigSection, InlineBanner, InlineDeleteConfirm } from "../ui/primitives";
-
-function errorText(code: string): string {
-  if (code === "obp_update_host") return tr("devices.obp.updateHost");
-  if (code === "obp_owner_only") return tr("devices.obp.ownerOnly");
-  if (code === "obp_no_loopback") return tr("devices.obp.noLoopback");
-  if (code.startsWith("obp_unavailable")) return tr("devices.obp.unavailable");
-  return localizeHostError(code);
-}
 
 function clientDetail(client: ObpPairedClient): string {
   if (client.connected) return tr("devices.obp.clientConnected");
@@ -48,7 +41,7 @@ export function ObpPairingCard(props: { autoload?: boolean } = {}) {
           {code => (
             <FloatingNotice
               tone={code() === "obp_owner_only" ? "info" : "warning"}
-              message={errorText(code())}
+              message={obpErrorMessage(code())}
               accessibilityLabel="obp-error"
             />
           )}

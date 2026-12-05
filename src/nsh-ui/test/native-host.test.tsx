@@ -490,3 +490,43 @@ test("macOS Dock reopen restores a closed main window and focuses compact chat w
     return state?.visible === true && state?.focused === true;
   });
 });
+
+test("account menu omits duplicate Settings and opens the loopback web UI on native desktop", async () => {
+  const ownerUrl = "http://127.0.0.1:47610/?token=test-owner-token";
+  const backend = createBackend();
+  const baseInvoke = backend.handlers["openbitfun.invoke"] as (data: unknown) => unknown;
+  let statusCalls = 0;
+  backend.handlers["openbitfun.invoke"] = (data: unknown) => {
+    const args = (data ?? {}) as { action?: string };
+    if (args.action === "obp_get_status") {
+      statusCalls += 1;
+      return {
+        ok: true,
+        value: {
+          available: true,
+          protocol: 1,
+          webUi: true,
+          loopbackUrl: "http://127.0.0.1:47610/",
+          ownerUrl,
+          pairedClients: [],
+          ownerConnections: 0,
+          pairedConnections: 0,
+        },
+        transport: "dev",
+      };
+    }
+    return baseInvoke(data);
+  };
+  const wire = wireHost(backend);
+  const app = await open("./fixtures/nativeApp.tsx", { ...DESKTOP, host: { handlers: wire.handlers } });
+  await app.waitFor("label:account-row");
+  expect(app.shows("id:nav-settings-button")).toBe(true);
+
+  await app.press("label:account-row");
+  await app.waitFor("label:account-menu-open-browser");
+  expect(app.shows("label:account-menu-settings")).toBe(false);
+
+  await app.press("label:account-menu-open-browser");
+  await app.waitUntil(() => app.openedUrls().includes(ownerUrl));
+  expect(statusCalls).toBeGreaterThanOrEqual(1);
+});
