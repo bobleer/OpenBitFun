@@ -364,7 +364,10 @@ const LazySettingsNavigation = createLazyScene(() => ensureSettingsModule().then
   if (!m) throw new Error("SettingsScene chunk unavailable");
   return m.SettingsDockedNavigation;
 })).Component;
-const LazySshWorkspaceModals = createLazyScene(() => import("./src/ui/SshWorkspaceModals").then(m => m.SshWorkspaceModals)).Component;
+const LazySshWorkspaceModals = createLazyScene(
+  () => import("./src/ui/SshWorkspaceModals").then(m => m.SshWorkspaceModals),
+  { overlay: true },
+).Component;
 
 const sshModalsEverOpened = signal(false);
 const anySshModalOpen = computed(() =>

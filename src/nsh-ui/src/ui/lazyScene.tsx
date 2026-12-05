@@ -8,8 +8,14 @@ import { palette, space, textStyle } from "../theme";
 
 export type LazyComponent<P> = (props: P) => JSX.Element;
 
+export interface LazySceneOptions {
+  /** Modal/overlay chunks render nothing while loading so they never disrupt parent flex layout. */
+  overlay?: boolean;
+}
+
 export function createLazyScene<P>(
   load: () => Promise<LazyComponent<P>>,
+  options?: LazySceneOptions,
 ): {
   Component: LazyComponent<P>;
   preload: () => Promise<LazyComponent<P> | null>;
@@ -32,7 +38,10 @@ export function createLazyScene<P>(
         .catch(error => {
           inFlight = null;
           failed.set(true);
-          console.error("Failed to load lazy scene chunk:", error);
+          console.error(
+            "Failed to load lazy scene chunk:",
+            error instanceof Error ? (error.stack || error.message) : error,
+          );
           return null;
         });
     }
@@ -41,17 +50,20 @@ export function createLazyScene<P>(
 
   function Component(props: P): JSX.Element {
     if (!loaded()) void preload();
+    const fallback = options?.overlay
+      ? null
+      : (
+          <View style={{ padding: space.lg, gap: space.sm, alignItems: "center" }}>
+            <Text style={{ ...textStyle("body"), color: palette().textSecondary }}>
+              {tr(failed() ? "common.sceneLoadFailed" : "common.loading")}
+            </Text>
+            <If when={failed()}>
+              <Button label={tr("common.retry")} variant="secondary" onPress={() => void preload()} />
+            </If>
+          </View>
+        );
     return (
-      <If when={loaded()} else={
-        <View style={{ padding: space.lg, gap: space.sm, alignItems: "center" }}>
-          <Text style={{ ...textStyle("body"), color: palette().textSecondary }}>
-            {tr(failed() ? "common.sceneLoadFailed" : "common.loading")}
-          </Text>
-          <If when={failed()}>
-            <Button label={tr("common.retry")} variant="secondary" onPress={() => void preload()} />
-          </If>
-        </View>
-      }>
+      <If when={loaded()} else={fallback}>
         {entry => entry().fn(props)}
       </If>
     );

@@ -606,7 +606,7 @@ async fn serves_the_web_bundle_with_csp_and_the_owner_launch_link() {
         .unwrap()
         .to_string();
     assert!(
-        csp.contains("script-src 'self' 'wasm-unsafe-eval'"),
+        csp.contains("script-src 'self' 'wasm-unsafe-eval' blob: 'unsafe-inline'"),
         "{csp}"
     );
     assert!(csp.contains("frame-ancestors 'none'"));
