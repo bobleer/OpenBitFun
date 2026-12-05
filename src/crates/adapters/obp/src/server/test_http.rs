@@ -69,10 +69,18 @@ impl RequestBuilder {
         let tcp = tokio::net::TcpStream::connect(authority)
             .await
             .map_err(|error| error.to_string())?;
-        let mut request = format!(
-            "{} {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n",
-            self.method
-        );
+        let has_host = self
+            .headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("host"));
+        let mut request = if has_host {
+            format!("{} {path} HTTP/1.1\r\nConnection: close\r\n", self.method)
+        } else {
+            format!(
+                "{} {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n",
+                self.method
+            )
+        };
         for (name, value) in &self.headers {
             request.push_str(&format!("{name}: {value}\r\n"));
         }

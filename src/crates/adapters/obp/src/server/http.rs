@@ -143,6 +143,7 @@ const MINIAPP_FRAME_HTML: &str = r#"<!doctype html>
 pub(crate) enum ListenerKind {
     Loopback {
         port: u16,
+        allow_lan: bool,
     },
     /// The account-mesh listener, reached on this device's mesh virtual IP.
     Mesh {
@@ -160,7 +161,7 @@ impl ListenerKind {
 
     fn cookie_name(self) -> String {
         match self {
-            Self::Loopback { port } => format!("obf_owner_{port}"),
+            Self::Loopback { port, .. } => format!("obf_owner_{port}"),
             Self::Mesh { port } => format!("obf_mesh_client_{port}"),
         }
     }
@@ -283,10 +284,28 @@ fn header_str<'a>(headers: &'a HeaderMap, name: header::HeaderName) -> Option<&'
     headers.get(name).and_then(|value| value.to_str().ok())
 }
 
+fn is_allowed_lan_host_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let [a, b, _, _] = v4.octets();
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || (a == 100 && (64..=127).contains(&b))
+        }
+        std::net::IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || ((v6.segments()[0] & 0xffc0) == 0xfe80)
+                || ((v6.segments()[0] & 0xfe00) == 0xfc00)
+        }
+    }
+}
+
 impl ListenerState {
-    /// Loopback answers only to loopback host names (DNS rebinding guard).
+    /// Local listener answers only to loopback names (and private/LAN IP
+    /// literals when `allow_lan` is enabled) to block DNS rebinding.
     fn check_host(&self, headers: &HeaderMap) -> Result<(), Response> {
-        let ListenerKind::Loopback { port } = self.kind else {
+        let ListenerKind::Loopback { port, allow_lan } = self.kind else {
             return Ok(());
         };
         let host = header_str(headers, header::HOST).unwrap_or_default();
@@ -299,18 +318,28 @@ impl ListenerState {
             .iter()
             .any(|candidate| candidate.eq_ignore_ascii_case(host))
         {
-            Ok(())
-        } else {
-            log::warn!(
-                "OBP loopback request with a foreign Host refused: host={}",
-                host
-            );
-            Err(problem(
-                StatusCode::MISDIRECTED_REQUEST,
-                "bad_host",
-                "this listener only answers to 127.0.0.1 or localhost",
-            ))
+            return Ok(());
         }
+        if allow_lan {
+            if let Ok(sock) = host.parse::<std::net::SocketAddr>() {
+                if sock.port() == port && is_allowed_lan_host_ip(sock.ip()) {
+                    return Ok(());
+                }
+            }
+        }
+        log::warn!(
+            "OBP local request with a foreign Host refused: host={}",
+            host
+        );
+        Err(problem(
+            StatusCode::MISDIRECTED_REQUEST,
+            "bad_host",
+            if allow_lan {
+                "this listener only answers to loopback or local network IP addresses"
+            } else {
+                "this listener only answers to 127.0.0.1 or localhost"
+            },
+        ))
     }
 
     /// A browser request must come from this listener's own origin.

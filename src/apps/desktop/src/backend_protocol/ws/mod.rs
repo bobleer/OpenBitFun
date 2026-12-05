@@ -157,6 +157,9 @@ pub async fn start_for_native_host(service: BackendService, data_dir: &Path) {
     let mut options = ObpServerOptions::new(data_dir.join("obp"));
     options.web_root = default_web_root();
     options.loopback_port = env_port("OPENBITFUN_OBP_PORT", DEFAULT_LOOPBACK_PORT);
+    options.bind_lan = !std::env::var("OPENBITFUN_OBP_BIND_LAN")
+        .map(|value| value.eq_ignore_ascii_case("off") || value == "0")
+        .unwrap_or(false);
     match &options.web_root {
         Some(root) => log::info!("OBP serves the web UI from: {}", root.display()),
         None => log::info!(

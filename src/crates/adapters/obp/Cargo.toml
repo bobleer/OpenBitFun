@@ -37,6 +37,7 @@ server = [
     "dep:uuid",
     "dep:mime_guess",
     "dep:urlencoding",
+    "dep:local-ip-address",
     "dep:openbitfun-product-domains",
 ]
 # The fleet layer: every runtime host of the account in one surface. The
@@ -74,6 +75,7 @@ uuid = { workspace = true, optional = true }
 # The NSH web bundle served at `/`.
 mime_guess = { workspace = true, optional = true }
 urlencoding = { workspace = true, optional = true }
+local-ip-address = { workspace = true, optional = true }
 # The cloud node's public certificate (`fleet`).
 webpki-roots = { version = "1", optional = true }
 

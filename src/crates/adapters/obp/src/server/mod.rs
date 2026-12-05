@@ -63,7 +63,7 @@ pub use crate::OBP_PROTOCOL_VERSION;
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -216,6 +216,9 @@ pub struct ObpServerOptions {
     pub ui_bundle: Option<Arc<UiBundleSource>>,
     /// Preferred loopback port; `0` asks for an ephemeral one.
     pub loopback_port: u16,
+    /// Bind the local web UI listener on all interfaces (`0.0.0.0`) so phones
+    /// and browsers on the same LAN can reach it using the launch token.
+    pub bind_lan: bool,
     pub limits: ConnectionLimits,
 }
 
@@ -226,6 +229,7 @@ impl ObpServerOptions {
             web_root: None,
             ui_bundle: None,
             loopback_port: DEFAULT_LOOPBACK_PORT,
+            bind_lan: false,
             limits: ConnectionLimits::default(),
         }
     }
@@ -233,6 +237,7 @@ impl ObpServerOptions {
 
 struct RunningListener {
     addr: SocketAddr,
+    lan_enabled: bool,
     shutdown: Option<oneshot::Sender<()>>,
 }
 
@@ -265,6 +270,12 @@ pub struct ObpStatus {
     pub loopback_url: Option<String>,
     /// The loopback URL carrying the owner token (opens an owner session).
     pub owner_url: Option<String>,
+    /// The LAN URL when the local listener is reachable on the LAN.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lan_url: Option<String>,
+    /// The LAN URL carrying the owner token (for QR codes and same-LAN browsers).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lan_owner_url: Option<String>,
     /// Phones and browsers paired on the mesh listener.
     pub paired_clients: Vec<PairedClientStatus>,
     pub owner_connections: usize,
@@ -305,6 +316,8 @@ impl ObpStatus {
             web_ui: false,
             loopback_url: None,
             owner_url: None,
+            lan_url: None,
+            lan_owner_url: None,
             paired_clients: Vec::new(),
             owner_connections: 0,
             paired_connections: 0,
@@ -427,6 +440,28 @@ impl ObpServer {
         lock(&self.loopback).as_ref().map(|listener| listener.addr)
     }
 
+    /// The LAN URL (`http://<lan-ip>:<port>/`) when the listener is bound on
+    /// the LAN and a reachable local LAN IPv4 address is detected.
+    pub fn lan_url(&self) -> Option<String> {
+        let port = {
+            let guard = lock(&self.loopback);
+            let listener = guard.as_ref()?;
+            if !listener.lan_enabled {
+                return None;
+            }
+            listener.addr.port()
+        };
+        let ip = detect_lan_ipv4()?;
+        Some(format!("http://{ip}:{port}/"))
+    }
+
+    /// The authenticated LAN URL (`http://<lan-ip>:<port>/?token=<owner>`).
+    pub fn lan_owner_url(&self) -> Option<String> {
+        let base = self.lan_url()?;
+        let token = self.owner_token();
+        Some(format!("{base}?token={token}"))
+    }
+
     fn spawn_server<L>(
         self: &Arc<Self>,
         listener: L,
@@ -450,27 +485,77 @@ impl ObpServer {
         shutdown
     }
 
-    /// Starts the loopback listener (idempotent). Returns its address.
+    /// Starts the local web UI listener (idempotent). Returns its loopback address.
     pub async fn start_loopback(self: &Arc<Self>) -> std::io::Result<SocketAddr> {
         if let Some(addr) = self.loopback_addr() {
             return Ok(addr);
         }
-        let listener = bind_preferring(Ipv4Addr::LOCALHOST, self.options.loopback_port).await?;
-        let addr = listener.local_addr()?;
-        let shutdown =
-            self.spawn_server(listener, http::ListenerKind::Loopback { port: addr.port() });
+        let (listener, lan_enabled) = if self.options.bind_lan {
+            match bind_preferring(Ipv4Addr::UNSPECIFIED, self.options.loopback_port).await {
+                Ok(listener) => (listener, true),
+                Err(error) => {
+                    log::warn!(
+                        "OBP LAN bind failed ({}); falling back to loopback only",
+                        error
+                    );
+                    (
+                        bind_preferring(Ipv4Addr::LOCALHOST, self.options.loopback_port).await?,
+                        false,
+                    )
+                }
+            }
+        } else {
+            (
+                bind_preferring(Ipv4Addr::LOCALHOST, self.options.loopback_port).await?,
+                false,
+            )
+        };
+        let port = listener.local_addr()?.port();
+        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        let shutdown = self.spawn_server(
+            listener,
+            http::ListenerKind::Loopback {
+                port,
+                allow_lan: lan_enabled,
+            },
+        );
         *lock(&self.loopback) = Some(RunningListener {
             addr,
+            lan_enabled,
             shutdown: Some(shutdown),
         });
-        log::info!("OBP loopback listener started: url=http://{}", addr);
+        if lan_enabled {
+            let lan_url = detect_lan_ipv4()
+                .map(|ip| format!("http://{ip}:{port}/"))
+                .unwrap_or_else(|| "none".to_string());
+            log::info!(
+                "OBP web UI listener started: loopback=http://{}/, lan={}",
+                addr,
+                lan_url
+            );
+        } else {
+            log::info!("OBP loopback listener started: url=http://{}", addr);
+        }
         Ok(addr)
     }
 
     /// The listeners, pairings and connections now.
     pub fn status(&self) -> ObpStatus {
-        let loopback = self.loopback_addr();
+        let (loopback, lan_enabled) = {
+            let guard = lock(&self.loopback);
+            match guard.as_ref() {
+                Some(listener) => (Some(listener.addr), listener.lan_enabled),
+                None => (None, false),
+            }
+        };
         let owner_token = self.owner_token();
+        let lan_ip = if lan_enabled { detect_lan_ipv4() } else { None };
+        let lan_url = loopback
+            .zip(lan_ip)
+            .map(|(addr, ip)| format!("http://{}:{}/", ip, addr.port()));
+        let lan_owner_url = loopback
+            .zip(lan_ip)
+            .map(|(addr, ip)| format!("http://{}:{}/?token={owner_token}", ip, addr.port()));
         let connections = lock(&self.connections);
         let connected: Vec<&str> = connections
             .values()
@@ -505,6 +590,8 @@ impl ObpServer {
             web_ui: self.has_web_ui(),
             loopback_url: loopback.map(|addr| format!("http://{addr}/")),
             owner_url: loopback.map(|addr| format!("http://{addr}/?token={owner_token}")),
+            lan_url,
+            lan_owner_url,
             paired_clients,
             owner_connections,
             paired_connections: connected.len(),
@@ -625,4 +712,157 @@ pub async fn ui_bundle_manifest(source: Arc<UiBundleSource>) -> Result<Value, St
 /// Status for a host whose listener is not running.
 pub fn unavailable_status(reason: impl Into<String>) -> ObpStatus {
     ObpStatus::unavailable(reason.into())
+}
+
+fn is_virtual_interface_name(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    if lower.starts_with("et") && !lower.starts_with("eth") {
+        return true;
+    }
+    const PREFIXES: &[&str] = &[
+        "lo",
+        "utun",
+        "tun",
+        "tap",
+        "wg",
+        "tailscale",
+        "easytier",
+        "docker",
+        "veth",
+        "br-",
+        "bridge",
+        "virbr",
+        "vmnet",
+        "vboxnet",
+        "awdl",
+        "llw",
+        "anpi",
+        "ap1",
+        "gif",
+        "stf",
+        "zt",
+        "cni",
+        "flannel",
+        "podman",
+        "wsl",
+        "vethernet",
+    ];
+    if PREFIXES.iter().any(|prefix| lower.starts_with(prefix)) {
+        return true;
+    }
+    const SUBSTRINGS: &[&str] = &[
+        "virtual",
+        "loopback",
+        "tunnel",
+        "wireguard",
+        "tailscale",
+        "zerotier",
+        "docker",
+        "veth",
+        "clash",
+        "sing-box",
+        "mihomo",
+        "surge",
+        "shadowrocket",
+        "vpn",
+        "hyper-v",
+    ];
+    SUBSTRINGS.iter().any(|needle| lower.contains(needle))
+}
+
+fn is_lan_ipv4(ip: Ipv4Addr) -> bool {
+    let [a, b, c, _] = ip.octets();
+    if ip.is_loopback()
+        || ip.is_link_local()
+        || ip.is_unspecified()
+        || ip.is_broadcast()
+        || ip.is_multicast()
+    {
+        return false;
+    }
+    // Exclude TUN fake-IP benchmark range (198.18.0.0/15), CGNAT/Tailscale
+    // (100.64.0.0/10), and OpenBitFun Link mesh subnet (10.126.126.0/24).
+    if a == 198 && (b == 18 || b == 19) {
+        return false;
+    }
+    if a == 100 && (64..=127).contains(&b) {
+        return false;
+    }
+    if a == 10 && b == 126 && c == 126 {
+        return false;
+    }
+    ip.is_private()
+}
+
+fn lan_interface_priority(name: &str, ip: Ipv4Addr, default_route: Option<Ipv4Addr>) -> u32 {
+    if default_route == Some(ip) {
+        return 0;
+    }
+    let lower = name.trim().to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "en0" | "wlan0" | "wi-fi" | "wifi" | "eth0" | "ethernet"
+    ) {
+        return 10;
+    }
+    if lower.starts_with("wlp")
+        || lower.starts_with("wlan")
+        || lower.starts_with("eno")
+        || lower.starts_with("enp")
+        || lower.starts_with("wi-fi")
+        || lower.starts_with("ethernet")
+    {
+        return 20;
+    }
+    if let Some(rest) = lower.strip_prefix("en") {
+        if let Ok(index) = rest.parse::<u32>() {
+            return 30 + index.min(50);
+        }
+    }
+    90
+}
+
+pub(crate) fn select_preferred_lan_ipv4(
+    candidates: &[(String, IpAddr)],
+    default_route: Option<Ipv4Addr>,
+) -> Option<Ipv4Addr> {
+    let mut ranked: Vec<(u32, &str, Ipv4Addr)> = candidates
+        .iter()
+        .filter_map(|(name, addr)| {
+            let IpAddr::V4(ip) = *addr else {
+                return None;
+            };
+            if is_virtual_interface_name(name) || !is_lan_ipv4(ip) {
+                return None;
+            }
+            let priority = lan_interface_priority(name, ip, default_route);
+            Some((priority, name.as_str(), ip))
+        })
+        .collect();
+    ranked.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.cmp(b.1))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+    if let Some((_, _, ip)) = ranked.first() {
+        return Some(*ip);
+    }
+    default_route.filter(|ip| is_lan_ipv4(*ip))
+}
+
+fn detect_default_route_ipv4() -> Option<Ipv4Addr> {
+    let socket = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    socket.connect((Ipv4Addr::new(192, 0, 2, 1), 80)).ok()?;
+    match socket.local_addr().ok()?.ip() {
+        IpAddr::V4(ip) => Some(ip),
+        IpAddr::V6(_) => None,
+    }
+}
+
+/// Best reachable LAN IPv4 address on this host, filtering out loopback,
+/// mesh, and virtual TUN interfaces.
+pub fn detect_lan_ipv4() -> Option<Ipv4Addr> {
+    let default_route = detect_default_route_ipv4();
+    let interfaces = local_ip_address::list_afinet_netifas().unwrap_or_default();
+    select_preferred_lan_ipv4(&interfaces, default_route)
 }
