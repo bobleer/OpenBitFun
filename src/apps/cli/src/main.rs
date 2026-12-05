@@ -213,7 +213,7 @@ struct Cli {
     #[arg(long, verbatim_doc_comment)]
     shared: bool,
 
-    /// Start the local web UI server instead of entering the interactive TUI and print its URL
+    /// Print or serve the local/LAN Web UI URL instead of entering the interactive TUI
     #[arg(
         long,
         conflicts_with_all = ["continue_last", "session", "model", "agent", "harness_profile"]
@@ -328,6 +328,13 @@ enum Commands {
         /// Agent Harness for this session.
         #[arg(long, value_parser = harness_profile_parser())]
         harness_profile: Option<String>,
+    },
+
+    /// Print the local/LAN Web UI URL (uses the background daemon when running, or serves in foreground)
+    Web {
+        /// Always start a standalone foreground Web UI server instead of querying the background daemon
+        #[arg(long)]
+        foreground: bool,
     },
 
     #[command(name = "__shared-runtime", hide = true)]
@@ -1484,7 +1491,8 @@ async fn run_cli() -> Result<()> {
     };
 
     validate_web_flag(cli.web, cli.shared, &cli.command)?;
-    let is_web_mode = cli.web && cli.command.is_none();
+    let is_web_mode =
+        matches!(cli.command, Some(Commands::Web { .. })) || (cli.web && cli.command.is_none());
     let is_tui_mode = !is_web_mode && matches!(cli.command, None | Some(Commands::Chat { .. }));
     let is_shared_service = matches!(cli.command, Some(Commands::SharedRuntime { .. }));
     let use_shared_runtime = match shared_tui_requested(cli.shared, &cli.command) {
@@ -1842,8 +1850,12 @@ async fn run_cli() -> Result<()> {
             acp_cli::run_external_client(client, prompt, workspace, timeout, permission).await?;
         }
 
+        Some(Commands::Web { foreground }) => {
+            run_web_mode(foreground).await?;
+        }
+
         None if cli.web => {
-            run_web_mode().await?;
+            run_web_mode(false).await?;
         }
 
         None => {
@@ -1876,11 +1888,39 @@ async fn run_cli() -> Result<()> {
     Ok(())
 }
 
-/// Start the local web UI OBP listener instead of the interactive TUI, print
-/// the authenticated loopback URL, and serve until interrupted.
-async fn run_web_mode() -> Result<()> {
+fn print_web_urls(header: &str, info: &obp_host::WebLoopbackInfo) {
+    use std::io::Write;
+    println!("{header}");
+    if let Some(lan_owner_url) = &info.lan_owner_url {
+        println!("  Local: {}", info.owner_url);
+        println!("  LAN:   {}", lan_owner_url);
+    } else {
+        println!("  URL: {}", info.owner_url);
+    }
+    let _ = std::io::stdout().flush();
+}
+
+/// Print the background daemon's live Web UI URL and exit immediately when a
+/// daemon is running (unless `--foreground` is requested); otherwise start the
+/// local/LAN web UI listener in the foreground until interrupted.
+async fn run_web_mode(foreground: bool) -> Result<()> {
     use openbitfun_core::service::remote_connect::DeviceIdentity;
     use std::io::Write;
+
+    if !foreground {
+        match daemon::control::query_web_url().await? {
+            daemon::control::DaemonWebUrl::Running(info) => {
+                print_web_urls("OpenBitFun Web UI (background daemon):", &info);
+                return Ok(());
+            }
+            daemon::control::DaemonWebUrl::OutdatedDaemon => {
+                return Err(anyhow!(
+                    "A running openbitfun daemon was detected, but it does not support background Web UI yet. Restart the daemon (or re-run `pnpm run cli:install`) and run `openbitfun web` again, or pass `openbitfun web --foreground`."
+                ));
+            }
+            daemon::control::DaemonWebUrl::NotRunning => {}
+        }
+    }
 
     let workspace_root = setup_workspace()
         .map(std::path::PathBuf::from)
@@ -1894,12 +1934,12 @@ async fn run_web_mode() -> Result<()> {
 
     if let Ok(account_info) = runtime.account_runtime().account_info().await {
         tracing::info!(
-            "Restored account session for user {} in --web mode",
+            "Restored account session for user {} in web foreground mode",
             account_info.user_id
         );
         if daemon::is_daemon_running() {
             tracing::info!(
-                "CLI daemon is running; skipping in-process device routing for --web (daemon owns it)"
+                "CLI daemon is running; skipping in-process device routing for web foreground mode (daemon owns it)"
             );
         } else if let Ok(device) = DeviceIdentity::from_current_machine() {
             if let Err(error) = runtime
@@ -1907,7 +1947,7 @@ async fn run_web_mode() -> Result<()> {
                 .restore_device_routing(&device.device_name)
                 .await
             {
-                tracing::warn!("Failed to restore device routing in --web mode: {error}");
+                tracing::warn!("Failed to restore device routing in web mode: {error}");
             }
         }
     }
@@ -1921,11 +1961,20 @@ async fn run_web_mode() -> Result<()> {
         }
     };
 
-    tracing::info!("CLI web UI listening at {}", info.loopback_url);
-    println!("OpenBitFun Web UI is running:");
-    println!("  URL: {}", info.owner_url);
+    tracing::info!(
+        "CLI web UI listening at {} (lan={})",
+        info.loopback_url,
+        info.lan_url.as_deref().unwrap_or("none")
+    );
+    print_web_urls("OpenBitFun Web UI is running (foreground):", &info);
     println!();
-    println!("Press Ctrl+C to stop.");
+    if !foreground {
+        println!(
+            "Press Ctrl+C to stop. (Tip: run `openbitfun daemon install` to keep Web UI running in the background.)"
+        );
+    } else {
+        println!("Press Ctrl+C to stop.");
+    }
     let _ = std::io::stdout().flush();
 
     daemon::shutdown_signal().await;
@@ -2506,8 +2555,21 @@ mod shared_tui_command_tests {
         super::validate_web_flag(web.web, web.shared, &web.command)
             .expect("valid standalone --web");
 
+        let web_cmd = Cli::try_parse_from(["openbitfun", "web"]).expect("parse web subcommand");
+        assert!(matches!(
+            web_cmd.command,
+            Some(Commands::Web { foreground: false })
+        ));
+        let web_fg = Cli::try_parse_from(["openbitfun", "web", "--foreground"])
+            .expect("parse web --foreground");
+        assert!(matches!(
+            web_fg.command,
+            Some(Commands::Web { foreground: true })
+        ));
+
         let help = Cli::command().render_long_help().to_string();
         assert!(help.contains("--web"));
+        assert!(help.contains("web"));
 
         // Incompatible TUI session flags conflict directly in clap.
         assert!(Cli::try_parse_from(["openbitfun", "--web", "--continue"]).is_err());

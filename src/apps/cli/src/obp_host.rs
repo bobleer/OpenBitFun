@@ -59,11 +59,16 @@ struct CliObpHost {
     server: Arc<ObpServer>,
 }
 
-/// Loopback addresses for `openbitfun --web`.
-#[derive(Debug, Clone)]
+/// Local and LAN addresses for `openbitfun web` / `openbitfun --web`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct WebLoopbackInfo {
     pub loopback_url: String,
     pub owner_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lan_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lan_owner_url: Option<String>,
 }
 
 static HOST: OnceLock<CliObpHost> = OnceLock::new();
@@ -85,8 +90,11 @@ fn build_cli_obp_server(
         instance: OnceLock::new(),
     });
     let mut options = ObpServerOptions::new(dir.join("obp"));
-    // Loopback is only bound when `start_web_loopback` (`openbitfun --web`) is called.
+    // Loopback/LAN HTTP listener is only bound when `start_web_loopback` (`openbitfun --web`) is called.
     options.loopback_port = env_port("OPENBITFUN_OBP_PORT", DEFAULT_LOOPBACK_PORT);
+    options.bind_lan = !std::env::var("OPENBITFUN_OBP_BIND_LAN")
+        .map(|value| value.eq_ignore_ascii_case("off") || value == "0")
+        .unwrap_or(false);
     // Optional disk bundle in dev builds (`OPENBITFUN_WEB_UI_DIR` or `target/desktop-nsh/web`);
     // release binaries serve directly from the compiled-in `ui_bundle`.
     options.web_root = crate::ui_bundle::fallback_web_root();
@@ -156,9 +164,13 @@ pub(crate) async fn start_web_loopback() -> anyhow::Result<WebLoopbackInfo> {
         .await
         .map_err(|error| anyhow::anyhow!("Failed to start local web UI listener: {error}"))?;
     let owner_token = host.server.owner_token();
+    let lan_url = host.server.lan_url();
+    let lan_owner_url = host.server.lan_owner_url();
     Ok(WebLoopbackInfo {
         loopback_url: format!("http://{addr}/"),
         owner_url: format!("http://{addr}/?token={owner_token}"),
+        lan_url,
+        lan_owner_url,
     })
 }
 

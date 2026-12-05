@@ -45,7 +45,7 @@ setup and build commands.
 
 ```bash
 openbitfun                                  # interactive TUI
-openbitfun --web                            # local Web UI server without TUI (prints URL)
+openbitfun web                              # print the daemon's Web UI URL (or serve in foreground without TUI)
 openbitfun exec "summarize this project"   # one non-interactive Agent run
 openbitfun exec "run tests" --auto         # approve interactive tool asks for this run
 openbitfun sessions list
