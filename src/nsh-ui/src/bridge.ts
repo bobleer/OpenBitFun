@@ -282,11 +282,12 @@ async function invokeOn(
   }
 }
 
-/** Clipboard source paths belong to this native controller. Pin the original
- * transport even if fleet discovery finishes or the selected device changes. */
+/** Clipboard and controller-attachment source paths belong to this native
+ * controller. Pin the original transport even if fleet discovery finishes or
+ * the selected device changes. */
 export async function invokeDesktopPaste<T>(
   connection: BackendConnection,
-  command: "paste_files" | "paste_controller_files",
+  command: "paste_files" | "paste_controller_files" | "stage_controller_attachments",
   request: Record<string, unknown>,
 ): Promise<T> {
   if (connection !== activeConnection() || connection.kind === "websocket" || connection.kind === "mesh") {

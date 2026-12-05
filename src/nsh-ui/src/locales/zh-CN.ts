@@ -2931,6 +2931,8 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "chat.externalSlash.remember": "允许并记住",
   "chat.externalSlash.runOnce": "仅运行一次",
   "chat.attach.pickImages": "从文件添加图片",
+  "chat.attach.pickFiles": "添加文件",
+  "chat.attach.filePickerUnavailable": "当前窗口不支持选择文件，请直接拖入文件",
   "chat.permission.reasonPlaceholder": "告诉智能体原因（可选）",
   "chat.permission.sendReject": "附原因拒绝",
   "chat.permission.rejectWithReason": "附原因拒绝…",
