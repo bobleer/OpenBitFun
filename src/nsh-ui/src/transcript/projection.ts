@@ -75,6 +75,9 @@ export interface TurnRow {
   key: string;
   sessionKey: string | null;
   turn: unknown;
+  ephemeral?: boolean;
+  accessibilityLabel?: string;
+  cardPrefix?: string;
 }
 
 /** Ordinary panes use their fine-grained channels; ephemeral panes supply their own rounds. */
@@ -115,6 +118,7 @@ export type TranscriptBlockRow =
       historyAction?: { sessionKey: string; turnIndex: number };
       showCopy?: boolean;
       live?: boolean;
+      accessibilityLabel?: string;
       topGap: number;
     }
   | {
@@ -127,7 +131,7 @@ export type TranscriptBlockRow =
       itemKey: string;
       text?: string;
       liveSlice?: {
-        pane: 0 | 1;
+        pane: LivePane;
         roundId: string;
         start: number;
         end?: number;
@@ -205,6 +209,7 @@ export type TranscriptBlockRow =
       whiteboardSessionKey?: string;
       attachedWhiteboard?: boolean;
       live?: boolean;
+      ephemeral?: boolean;
       liveMode?: "waiting" | "reserve";
       waitingAccessibilityLabel?: string;
       waitingEnterDelay?: number;
@@ -224,7 +229,7 @@ export interface TranscriptBlockProjection {
 }
 
 export interface LiveTurnProjectionInput {
-  pane: 0 | 1;
+  pane: LivePane;
   sessionKeyId: string | null;
   liveTurnId: string;
   pendingTurnId: string;
@@ -247,6 +252,9 @@ export interface LiveTurnProjectionInput {
   waitingStartedAt: () => number | undefined;
   reserveFooterSpace: boolean;
   cardPrefix: string;
+  ephemeral?: boolean;
+  accessibilityLabel?: string;
+  waitingAccessibilityLabel?: string;
 }
 
 export function turnKeyOf(turn: unknown): string {
@@ -636,6 +644,7 @@ type CachedTurnBlocks = {
 
 const cachedPrimaryTurnBlocks = new WeakMap<object, CachedTurnBlocks>();
 const cachedSecondaryTurnBlocks = new WeakMap<object, CachedTurnBlocks>();
+const cachedEphemeralTurnBlocks = new WeakMap<object, CachedTurnBlocks>();
 
 export function blocksForSingleTurn(
   turnRow: TurnRow,
@@ -643,13 +652,18 @@ export function blocksForSingleTurn(
   liveStreamedTurnIds: ReadonlySet<string>,
 ): TranscriptBlockRow[] {
   const turn = turnRow.turn;
-  const cache = isSecondary ? cachedSecondaryTurnBlocks : cachedPrimaryTurnBlocks;
-  const prefix = isSecondary ? "sec-" : "";
+  const ephemeral = Boolean(turnRow.ephemeral);
+  const cache = ephemeral
+    ? cachedEphemeralTurnBlocks
+    : isSecondary
+      ? cachedSecondaryTurnBlocks
+      : cachedPrimaryTurnBlocks;
+  const prefix = turnRow.cardPrefix ?? (isSecondary ? "sec-" : "");
   const turnId = turnKeyOf(turn);
-  const preserveFullReply = liveStreamedTurnIds.has(turnId);
+  const preserveFullReply = ephemeral || liveStreamedTurnIds.has(turnId);
   const items = turnItems(turn);
   const openGroups = items
-    .filter(item => item.kind === "explore" && isCardExpanded(item.key))
+    .filter(item => item.kind === "explore" && isCardExpanded(ephemeral && prefix ? `${prefix}${item.key}` : item.key))
     .map(item => item.key)
     .join("\n");
   if (turn && typeof turn === "object") {
@@ -676,7 +690,7 @@ export function blocksForSingleTurn(
   const timestamp = turnTimestampOf(turn);
   const view = turn as Partial<TranscriptTurnView> | null;
   const turnIndex = view?.turnIndex;
-  const historyAction = view?.kind === "user_dialog" && view.settled && view.status !== "failed" &&
+  const historyAction = !ephemeral && view?.kind === "user_dialog" && view.settled && view.status !== "failed" &&
     turnRow.sessionKey && typeof turnIndex === "number" && Number.isSafeInteger(turnIndex) && turnIndex >= 0
     ? { sessionKey: turnRow.sessionKey, turnIndex }
     : undefined;
@@ -693,6 +707,7 @@ export function blocksForSingleTurn(
       images,
       ...(index === 0 && referenceDraft ? { referenceDraft } : {}),
       ...(index === 0 && historyAction ? { historyAction } : {}),
+      ...(index === 0 && turnRow.accessibilityLabel ? { accessibilityLabel: turnRow.accessibilityLabel } : {}),
       topGap: 0,
     });
   });
@@ -734,9 +749,10 @@ export function blocksForSingleTurn(
       item,
       preserveFullReply,
       live: false,
+      ...(ephemeral && prefix ? { cardPrefix: prefix } : {}),
       topGap,
     });
-    const groupCardId = item.key;
+    const groupCardId = ephemeral && prefix ? `${prefix}${item.key}` : item.key;
     if (item.kind === "explore" && isCardExpanded(groupCardId)) {
       item.items.forEach((entry, stepIndex) => {
         blocks.push({
@@ -750,6 +766,7 @@ export function blocksForSingleTurn(
           index: stepIndex,
           first: stepIndex === 0,
           live: false,
+          ...(ephemeral && prefix ? { cardPrefix: prefix } : {}),
           topGap: stepIndex === 0 ? space.xs : 0,
         });
       });
@@ -795,7 +812,7 @@ export function blocksForSingleTurn(
     });
   }
 
-  if (items.length > 0) {
+  if (items.length > 0 || (ephemeral && !failure)) {
     const attachedWhiteboard = userParts.some(part => /\.openbitfun\/whiteboards\/[a-f0-9]{64}-snapshot-/.test(part.text));
     const ranTools = items.some(item => item.kind === "explore" && item.calls.length > 0);
     blocks.push({
@@ -804,10 +821,11 @@ export function blocksForSingleTurn(
       turnKey,
       turnId,
       turn,
-      ...(turnRow.sessionKey && (attachedWhiteboard || ranTools)
+      ...(!ephemeral && turnRow.sessionKey && (attachedWhiteboard || ranTools)
         ? { whiteboardSessionKey: turnRow.sessionKey, attachedWhiteboard }
         : {}),
       live: false,
+      ...(ephemeral ? { ephemeral: true } : {}),
       topGap: TRANSCRIPT_ROW_GAP,
     });
   }
@@ -858,6 +876,7 @@ export function blocksForLiveTurn(
       ...(referenceDraft ? { referenceDraft } : {}),
       showCopy: false,
       live: true,
+      ...(input.accessibilityLabel ? { accessibilityLabel: input.accessibilityLabel } : {}),
       topGap: 0,
     });
   }
@@ -915,7 +934,7 @@ export function blocksForLiveTurn(
       const rawKey = `${turnKey}|${block.key}`;
       const key = seenItemKeys.has(rawKey) ? `${rawKey}#${index}` : rawKey;
       seenItemKeys.add(key);
-      const groupCardId = block.key;
+      const groupCardId = input.ephemeral && prefix ? `${prefix}${block.key}` : block.key;
       blocks.push({
         kind: "item",
         key,
@@ -925,6 +944,7 @@ export function blocksForLiveTurn(
         item: block,
         preserveFullReply: true,
         live: true,
+        ...(input.ephemeral && prefix ? { cardPrefix: prefix } : {}),
         awaitingNext: input.trailingGroupAwaitingNext && index === lastIdx,
         startedAt: input.waitingStartedAt,
         topGap,
@@ -942,6 +962,7 @@ export function blocksForLiveTurn(
             index: stepIndex,
             first: stepIndex === 0,
             live: true,
+            ...(input.ephemeral && prefix ? { cardPrefix: prefix } : {}),
             startedAt: input.waitingStartedAt,
             topGap: stepIndex === 0 ? space.xs : 0,
           });
@@ -975,7 +996,7 @@ export function blocksForLiveTurn(
       turnId,
       live: true,
       liveMode: "waiting",
-      waitingAccessibilityLabel: `${prefix}turn-waiting-indicator`,
+      waitingAccessibilityLabel: input.waitingAccessibilityLabel ?? `${prefix}turn-waiting-indicator`,
       waitingEnterDelay: itemCount === 0 ? 45 : 0,
       waitingStartedAt: input.waitingStartedAt,
       topGap: TRANSCRIPT_ROW_GAP + (itemCount === 0 && (hasUser || steered.length > 0) ? space.xs : 0),

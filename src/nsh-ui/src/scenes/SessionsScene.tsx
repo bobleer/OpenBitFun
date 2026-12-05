@@ -27,7 +27,7 @@ import type {
 import { DiffView, Input, TextView } from "nsh/base";
 import { Haptics } from "nsh/mobile";
 import { CaptionActionStrip, SceneAtWindowTop, SceneCaptionInset, SceneLeadingNavigation, SceneToolbarBottomPadding, SceneWorkbenchTabs } from "../ui/titleBar";
-import { fleetActive, fleetDeviceContext, invokeCommand } from "../bridge";
+import { backendConnection, fleetActive, fleetDeviceContext, invokeCommand } from "../bridge";
 import { errorMessageOf } from "../backendConnection";
 import { bindPickerNavigation } from "../ui/pickerNavigation";
 import { WelcomeGreeting } from "../../../../design-system/packages/nsh-ui/src/welcome";
@@ -91,7 +91,7 @@ import {
   type TurnRow,
   type UserImage,
 } from "../transcript/projection";
-import { recoverInterruptedDialogTurn, rollbackSessionToTurn, type ExternalCommandSubmission, type TranscriptTurnView, type WorkspaceRecord } from "../api";
+import { recoverInterruptedDialogTurn, rollbackSessionToTurn, type ExternalCommandSubmission, type TranscriptItemView as ApiTranscriptItemView, type TranscriptTurnView, type WorkspaceRecord } from "../api";
 import {
   chooseSessionPermissionMode,
   contextUsage,
@@ -156,6 +156,7 @@ import {
   transcriptRowStyle,
 } from "../ui/toolCards";
 import {
+  attachFilesFromPicker,
   attachFileToDraft,
   attachImageToDraft,
   attachmentNotice,
@@ -165,15 +166,15 @@ import {
   extractUserMessageFileTags,
   fileAttachments,
   imageAttachments,
+  intakeComposerDrop,
+  intakeComposerPaste,
   isLocalAttachmentPathAllowed,
-  isLongTextPaste,
-  pathOfFileUrl,
   removeAttachment,
   removeFileAttachment,
   removeSessionReference,
-  saveLongTextPasteToWorkspace,
   sessionReferenceAttachments,
   toRelativeWorkspacePath,
+  type ComposerAttachmentTarget,
   type FileAttachment,
   type ImageAttachment,
 } from "../attachmentStore";
@@ -245,6 +246,7 @@ import {
 } from "../queueStore";
 import {
   CONTEXT_LENGTH_PRESETS,
+  DEFAULT_SESSION_CONTEXT_TOKENS,
   activeModelId,
   activeModelLabel,
   catalogModelText,
@@ -403,6 +405,7 @@ import {
   turnError,
   transcriptNotice,
   turnsLoading,
+  workspaces,
 } from "../state";
 import {
   addSecondaryFileAttachment,
@@ -546,21 +549,28 @@ import {
   acceptSideQuestionClose,
   addSideQuestionFileAttachment,
   addSideQuestionImageAttachment,
+  addSideQuestionSessionReference,
   askSideQuestion,
   cancelSideQuestion,
   dismissSideQuestionClose,
   openSideQuestion,
   removeSideQuestionFileAttachment,
   removeSideQuestionImageAttachment,
+  removeSideQuestionSessionReference,
   requestSideQuestionClose,
   sideQuestion,
+  sideQuestionChildId,
   sideQuestionCloseRequest,
   sideQuestionClosing,
+  sideQuestionContextLengthOverride,
   sideQuestionDraft,
   sideQuestionFileAttachments,
   sideQuestionHistory,
   sideQuestionImageAttachments,
   sideQuestionModelOverride,
+  sideQuestionPermissionOverride,
+  sideQuestionReasoningOverride,
+  sideQuestionSessionReferences,
   sideQuestionStopError,
   sideQuestionStopping,
   sideQuestionTarget,
@@ -632,6 +642,7 @@ const permissionModeTarget = signal<{
   workspaceId?: string | null;
   workspacePath?: string | null;
   turnId?: string | null;
+  btw?: boolean;
 } | null>(null);
 const anyRightSplitOpen = computed(() => !compactLayout() && (splitPaneOpen() || sideQuestionOpen()));
 const threadMenuOpen = signal(false);
@@ -643,8 +654,10 @@ const queueCollapsed = signal(false);
 const composerFileDragActive = signal(false);
 const primaryComposerFocused = signal(false);
 const secondaryComposerFocused = signal(false);
+const btwComposerFocused = signal(false);
 const composerCaretBounds = signal<Bounds | null>(null);
 const secondaryComposerCaretBounds = signal<Bounds | null>(null);
+const btwComposerCaretBounds = signal<Bounds | null>(null);
 const turnChangesReview = signal<TurnChangesReviewState | null>(null);
 const mentionSelectedIndex = signal(0);
 const mentionHitIndex = computed(() => {
@@ -655,13 +668,16 @@ const mentionHitIndex = computed(() => {
 const threadMenuAnchor = signal<ViewRef | null>(null);
 const composerCardAnchor = signal<ViewRef | null>(null);
 const secondaryComposerCardAnchor = signal<ViewRef | null>(null);
+const btwComposerCardAnchor = signal<ViewRef | null>(null);
 const agentPickerAnchor = signal<ViewRef | null>(null);
 const composerModelAnchor = signal<ViewRef | null>(null);
 const secondaryComposerModelAnchor = signal<ViewRef | null>(null);
+const btwComposerModelAnchor = signal<ViewRef | null>(null);
 const modelPickerAnchor = signal<ViewRef | null>(null);
 const quickActionsAnchor = signal<ViewRef | null>(null);
 const composerPlusAnchor = signal<ViewRef | null>(null);
 const secondaryComposerPlusAnchor = signal<ViewRef | null>(null);
+const btwComposerPlusAnchor = signal<ViewRef | null>(null);
 const composerPlusOpen = signal(false);
 
 const mentionPlacement = signal<Placement>("top");
@@ -723,21 +739,47 @@ const secondaryMentionOwner: MentionOwner = {
   addFile: file => addSecondaryFileAttachment({ ...file, id: `secondary-mention:${file.path}` }),
   addSession: addSecondarySessionReference,
 };
+
+function btwParentWorkspaceRecord(): WorkspaceRecord | null {
+  const parent = currentSideQuestionParent();
+  if (!parent) return null;
+  if (parent.workspaceId) {
+    const fleetWs = fleetWorkspaceByKey({ deviceId: parent.deviceId, workspaceId: parent.workspaceId });
+    if (fleetWs) {
+      return {
+        id: fleetWs.workspaceId,
+        name: fleetWs.name,
+        rootPath: fleetWs.rootPath,
+        workspaceKind: fleetWs.kind === "remote_ssh" ? "remote" : fleetWs.kind === "assistant" ? "assistant" : "normal",
+      };
+    }
+    const localWs = workspaces().find(item => item.id === parent.workspaceId);
+    if (localWs) return localWs;
+  }
+  return activeWorkspace();
+}
+
+const btwMentionOwner: MentionOwner = {
+  pane: "btw",
+  key: () => {
+    if (!sideQuestionOpen()) return null;
+    const parent = currentSideQuestionParent();
+    const id = sideQuestionChildId() ?? parent?.sessionId;
+    return id ? `${parent?.deviceId ?? ""}/${id}` : null;
+  },
+  sessionId: () => sideQuestionChildId() ?? currentSideQuestionParent()?.sessionId ?? null,
+  deviceId: () => currentSideQuestionParent()?.deviceId ?? activeSessionDevice(),
+  workspaceId: () => currentSideQuestionParent()?.workspaceId ?? activeWorkspaceId(),
+  workspaceRoot: () => currentSideQuestionParent()?.workspacePath ?? activeWorkspaceRoot(),
+  remoteWorkspace: () => isRemoteWorkspace(btwParentWorkspaceRecord()),
+  draft: sideQuestionDraft,
+  setDraft: sideQuestionDraft.set,
+  addFile: file => addSideQuestionFileAttachment({ ...file, id: `btw-mention:${file.path}` }),
+  addSession: addSideQuestionSessionReference,
+};
 let nextDroppedAttachmentId = 0;
 
 const enabledQuickActions = computed(() => quickActions().filter(action => action.enabled));
-
-const IMAGE_EXTENSIONS = new Set([
-  "png",
-  "jpg",
-  "jpeg",
-  "gif",
-  "webp",
-  "bmp",
-  "svg",
-  "heic",
-  "avif",
-]);
 
 /** The open session's device when the index says it is offline (fleet only). A function: it is read before the header's computeds exist. */
 function sessionDeviceOffline(): { name: string; asOfMs: number } | null {
@@ -1275,17 +1317,6 @@ async function copyWholeTranscript(): Promise<void> {
 }
 
 
-function isImageMimeOrPath(mime: string, nameOrUri: string): boolean {
-  if (mime.toLowerCase().startsWith("image/")) return true;
-  const clean = nameOrUri.split(/[?#]/)[0] ?? nameOrUri;
-  const ext = clean.split(".").pop()?.toLowerCase() ?? "";
-  return IMAGE_EXTENSIONS.has(ext);
-}
-
-function decodeFileUri(uri: string): string {
-  return pathOfFileUrl(uri);
-}
-
 function mimeFromFilename(name: string): string {
   const ext = name.split(".").pop()?.toLowerCase() ?? "";
   switch (ext) {
@@ -1305,161 +1336,45 @@ function mimeFromFilename(name: string): string {
   }
 }
 
-async function attachRemoteDroppedImage(
-  uri: string, name: string, mime: string, add: (item: ImageAttachment) => void,
-): Promise<boolean> {
-  try {
-    const response = await fetch(uri);
-    if (!response.ok) return false;
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    const contentType = response.headers.get("content-type") ?? (mime || mimeFromFilename(name));
-    const attachment: ImageAttachment = {
-      id: `attachment-drop-${++nextDroppedAttachmentId}`,
-      name,
-      mimeType: contentType,
-      fileSize: bytes.byteLength,
-      dataUrl: `data:${contentType};base64,${Buffer.from(bytes).toString("base64")}`,
-    };
-    add(attachment);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function primaryPasteOwner() {
-  return {
-    target: primaryComposerDraft.capture(),
-    workspaceId: activeWorkspaceId() ?? undefined,
-    workspaceRoot: activeWorkspaceRoot(),
-    deviceId: activeSessionDevice() || deviceContext(),
-    isRemote: isRemoteWorkspace(activeWorkspace()),
-    allowLocalPath: isLocalAttachmentPathAllowed(),
-  };
-}
-
 function insertIntoDraft(target: ComposerDraftTarget, insert: (text: string) => void, text: string): void {
   if (target.isVisible()) insert(text);
   else target.update(draft => ({ ...draft, text: draft.text + text }));
 }
 
-function attachOrReferenceFileUris(uris: string[], mimeTypes: string[], owner = primaryPasteOwner()): void {
-  let attachedImages = 0;
-  let attachedFiles = 0;
-  const addImage = (item: ImageAttachment) => attachImageToDraft(owner.target, item);
-
-  for (let i = 0; i < uris.length; i += 1) {
-    const uri = uris[i];
-    if (!uri) continue;
-    const mime = mimeTypes[i] ?? "";
-    const filePath = decodeFileUri(uri);
-    const name = basename(filePath) || "file";
-    if (isImageMimeOrPath(mime, name)) {
-      if (!owner.allowLocalPath) {
-        // Never send controller-local `imagePath` to a remote peer or remote workspace;
-        // try reading bytes into a `dataUrl`, else refuse loudly.
-        void attachRemoteDroppedImage(uri, name, mime, addImage).then(ok => {
-          if (!ok && owner.target.isVisible()) {
-            attachmentNotice.set(tr("error.unsupported"));
-            pushToast(tr("error.unsupported"), "error");
-          }
-        });
-        continue;
-      }
-      const attachment: ImageAttachment = {
-        id: `attachment-drop-${++nextDroppedAttachmentId}`,
-        name,
-        mimeType: mime || mimeFromFilename(name),
-        fileSize: 0,
-        imagePath: filePath,
-      };
-      addImage(attachment);
-      attachedImages += 1;
-    } else {
-      const relativePath = toRelativeWorkspacePath(filePath, owner.workspaceRoot);
-      attachFileToDraft(owner.target, {
-        id: `attachment-file-${++nextDroppedAttachmentId}`,
-        name,
-        path: filePath,
-        relativePath,
-        isDirectory: false,
-        source: "file",
-      });
-      attachedFiles += 1;
-    }
-  }
-
-  if ((attachedImages > 0 || attachedFiles > 0) && owner.target.isVisible()) {
-    attachmentNotice.set("");
-    composerInputRef?.focus();
-  }
-}
-
-async function handleComposerPaste(event: ComposerPaste, insertText: (text: string) => void): Promise<void> {
-  const owner = primaryPasteOwner();
-  const save = async (text: string, fileName?: string) => {
-    const entry = await saveLongTextPasteToWorkspace(text, { ...owner, fileName, connection: owner.target.connection });
-    if (entry) attachFileToDraft(owner.target, entry);
-    return entry;
+function primaryAttachmentTarget(target = primaryComposerDraft.capture()): ComposerAttachmentTarget {
+  return {
+    workspaceId: activeWorkspaceId() ?? undefined,
+    workspaceRoot: activeWorkspaceRoot(),
+    deviceId: activeSessionDevice() || deviceContext(),
+    isRemote: isRemoteWorkspace(activeWorkspace()),
+    allowLocalPath: isLocalAttachmentPathAllowed(),
+    connection: target.connection,
+    isVisible: target.isVisible,
+    onAddImage: item => attachImageToDraft(target, item),
+    onAddFile: item => attachFileToDraft(target, item),
+    onNotice: (message, tone = "error") => {
+      if (!target.isVisible()) return;
+      if (tone === "error") attachmentNotice.set(message);
+      pushToast(localizeHostError(message), tone);
+    },
+    onFocus: () => {
+      if (target.isVisible()) composerInputRef?.focus();
+    },
   };
-  let handledMediaOrFiles = false;
-  if (event.files && event.files.length > 0) {
-    for (const file of event.files) {
-      if (isImageMimeOrPath(file.type, file.name)) {
-        try {
-          const bytes = new Uint8Array(await file.arrayBuffer());
-          const mimeType = file.type || mimeFromFilename(file.name);
-          const id = `attachment-paste-${++nextDroppedAttachmentId}`;
-          const attachment: ImageAttachment = {
-            id,
-            name: file.name || `pasted-image-${nextDroppedAttachmentId}.png`,
-            mimeType,
-            fileSize: bytes.byteLength,
-            dataUrl: `data:${mimeType};base64,${Buffer.from(bytes).toString("base64")}`,
-          };
-          attachImageToDraft(owner.target, attachment);
-          if (owner.target.isVisible()) attachmentNotice.set("");
-          handledMediaOrFiles = true;
-        } catch (error) {
-          if (owner.target.isVisible()) attachmentNotice.set(localizeHostError(error));
-        }
-      } else if (file.type.startsWith("text/") || /\.(md|txt|json|ts|tsx|js|jsx|rs|py|yml|yaml|toml|csv|log)$/i.test(file.name)) {
-        try {
-          const content = await file.text();
-          const saved = await save(content, file.name || undefined);
-          if (saved) {
-            handledMediaOrFiles = true;
-          }
-        } catch (error) {
-          if (owner.target.isVisible()) attachmentNotice.set(localizeHostError(error));
-        }
-      }
-    }
-  }
-  if (event.uris && event.uris.length > 0) {
-    attachOrReferenceFileUris(event.uris, [], owner);
-    handledMediaOrFiles = true;
-  }
-  if (handledMediaOrFiles) {
-    return;
-  }
-  const text = event.text ?? "";
-  if (!text) return;
-  if (isLongTextPaste(text)) {
-    const saved = await save(text);
-    if (saved) {
-      if (owner.target.isVisible()) composerInputRef?.focus();
-      return;
-    }
-    if (owner.target.isVisible()) pushToast(tr("sessions.pastedSaveFailed"), "warning");
-  }
-  insertIntoDraft(owner.target, insertText, text);
 }
 
-function handleComposerFileDrop(event: { uris: string[]; mimeTypes: string[] }): void {
+function handleComposerPaste(event: ComposerPaste, insertText: (text: string) => void): Promise<void> {
+  const draft = primaryComposerDraft.capture();
+  return intakeComposerPaste(
+    event,
+    text => insertIntoDraft(draft, insertText, text),
+    primaryAttachmentTarget(draft),
+  );
+}
+
+function handleComposerFileDrop(event: { uris: string[]; mimeTypes: string[]; files?: File[] }): void {
   composerFileDragActive.set(false);
-  if (!event.uris || event.uris.length === 0) return;
-  attachOrReferenceFileUris(event.uris, event.mimeTypes ?? []);
+  intakeComposerDrop(event, primaryAttachmentTarget());
 }
 
 const activePermissions = computed(() => permissionsForSession(activeSessionId()));
@@ -1792,7 +1707,11 @@ function SessionHeaderBar(props: {
         gap: space.hair,
         backgroundColor: palette().canvas,
         borderBottomWidth: layout.chromeBorderWidth,
-        borderColor: props.bordered?.() ? palette().borderSubtle : "transparent",
+        borderColor: props.focused?.()
+          ? palette().accent
+          : props.bordered?.()
+            ? palette().borderSubtle
+            : "transparent",
         flexShrink: 0,
         ...paintTransition(MOTION_DURATION.fast),
       }}
@@ -1919,7 +1838,7 @@ function SessionHeaderBar(props: {
             position: "absolute",
             left: 0,
             right: 0,
-            bottom: 0,
+            bottom: -layout.chromeBorderWidth,
             height: 2,
             backgroundColor: palette().accent,
             pointerEvents: "none",
@@ -2103,21 +2022,21 @@ function ConversationHeader(props: { paneToRight: () => boolean; auxPaneHosted?:
         else={
           <SessionHeaderBar
             testID="session-header"
-            workbenchTabs={!splitPaneOpen()}
+            workbenchTabs={!anyRightSplitOpen()}
             paneToRight={props.paneToRight}
             leadingNavigation
             titleTestID="session-title"
             title={() => desktopWelcome() ? "" : headerTitle()}
-            focused={() => splitPaneOpen() && focusedPane() === 0}
-            inactive={() => splitPaneOpen() && focusedPane() !== 0}
+            focused={() => anyRightSplitOpen() && focusedPane() === 0}
+            inactive={() => anyRightSplitOpen() && focusedPane() !== 0}
             stacked={() => anyRightSplitOpen()}
             bordered={() => anyRightSplitOpen() || transcriptScrolled()}
             tall={() => Boolean(sessionOrigin() || sessionImportedSource())}
             hasMeta={() => Boolean(sessionWorkspaceName() || sessionDeviceLabel())}
-            focusAccessibilityLabel={() => (splitPaneOpen() ? "primary-pane-focus" : undefined)}
+            focusAccessibilityLabel={() => (anyRightSplitOpen() ? "primary-pane-focus" : undefined)}
             focusIndicatorTestID="primary-pane-active-indicator"
             onFocus={() => {
-              if (splitPaneOpen()) focusPane(0);
+              if (anyRightSplitOpen()) focusPane(0);
             }}
             breadcrumb={compact => (
               <SessionBreadcrumb
@@ -2454,6 +2373,15 @@ function userImagesToAttachments(images: ReadonlyArray<UserImage>): ImageAttachm
 function UserImageStrip(props: { images: UserImage[]; pane?: 0 | 1; sessionKey?: string | null }) {
   const previewOwner = () => {
     const secondary = props.pane === 1;
+    if (secondary && sideQuestionOpen() && !secondarySessionId()) {
+      const parent = currentSideQuestionParent();
+      const sessionId = props.sessionKey
+        ? sessionIdOfKey(props.sessionKey)
+        : (sideQuestionChildId() ?? parent?.sessionId ?? null);
+      const deviceId = parent?.deviceId ?? activeSessionDevice();
+      const workspaceId = parent?.workspaceId ?? activeWorkspaceId();
+      return { workspaceId, deviceId, sessionId, workspace: btwParentWorkspaceRecord() };
+    }
     const sessionId = props.sessionKey
       ? sessionIdOfKey(props.sessionKey)
       : (secondary ? secondarySessionId() : activeSessionId());
@@ -2540,11 +2468,13 @@ function fileAttachmentIcon(entry: { isDirectory?: boolean; source?: FileAttachm
   return "file-text";
 }
 
-function resolveUserTagPath(ref: string): string {
+function resolveUserTagPath(ref: string, pane: 0 | 1 = 0): string {
+  if (/^openbitfun:\/\//i.test(ref)) return ref;
   if (ref.startsWith("/") || ref.startsWith("\\\\") || /^[A-Za-z]:[\\/]/.test(ref)) return ref;
-  const root = activeWorkspaceRoot();
+  const root = pane === 1 ? (secondaryWorkspaceRoot() || activeWorkspaceRoot()) : activeWorkspaceRoot();
   if (!root) return ref;
-  const sep = !isRemoteActiveWorkspace() && /^[A-Za-z]:\\/.test(root) ? "\\" : "/";
+  const remote = pane === 1 ? isRemoteWorkspace(secondaryWorkspaceRecord()) : isRemoteActiveWorkspace();
+  const sep = !remote && /^[A-Za-z]:\\/.test(root) ? "\\" : "/";
   return `${root.replace(/[\\/]+$/, "")}${sep}${ref.replace(/^[\\/]+/, "")}`;
 }
 
@@ -2627,9 +2557,9 @@ function UserBubble(props: {
                 tooltip={<TooltipBubble text={`${item().ref} · ${tr("sessions.fileChipOpenHint")}`} />}
                 onPress={() => {
                   if (item().kind === "file") {
-                    openInAuxPane("files", resolveUserTagPath(item().ref), focusedPane());
+                    openInAuxPane("files", resolveUserTagPath(item().ref, pane), pane);
                   } else {
-                    openInAuxPane("files", undefined, focusedPane());
+                    openInAuxPane("files", undefined, pane);
                   }
                 }}
                 style={{
@@ -3338,6 +3268,7 @@ function turnIdOfItemKey(key: string | undefined): string | undefined {
 
 /** Which oversized replies the reader opened in full, one signal per item key. */
 const fullReplySignals = new Map<string, Signal<boolean>>();
+const fullReplyEpoch = signal(0);
 /** Turn IDs that streamed live in the open session, so settling never collapses a reply the user just watched stream. */
 const liveStreamedTurnIds = new Set<string>();
 
@@ -3348,6 +3279,21 @@ function fullReplySignal(key: string): Signal<boolean> {
     fullReplySignals.set(key, entry);
   }
   return entry;
+}
+
+function isFullReplyExpanded(key: string): boolean {
+  fullReplyEpoch();
+  return fullReplySignal(key)();
+}
+
+function resetFullReplySignals(): void {
+  batch(() => {
+    for (const entry of fullReplySignals.values()) {
+      if (entry()) entry.set(false);
+    }
+    fullReplySignals.clear();
+    fullReplyEpoch.update(epoch => epoch + 1);
+  });
 }
 
 const SESSION_MARKDOWN_EXTENSIONS = [MARKDOWN_MEDIA_EXTENSION];
@@ -3438,7 +3384,7 @@ function AnswerMarkdown(props: { text: string; live?: boolean; itemKey?: string;
   const large = computed(() => !props.live && !props.preserveFullReply && props.text.length > LARGE_MARKDOWN_CHARS);
   const cut = computed(() => (large() ? markdownPreviewCut(props.text) : props.text.length));
   const collapsed = computed(
-    () => large() && cut() < props.text.length && !fullReplySignal(props.itemKey ?? props.text.slice(0, 64))(),
+    () => large() && cut() < props.text.length && !isFullReplyExpanded(props.itemKey ?? props.text.slice(0, 64)),
   );
   return (
     <View style={{ width: "100%", gap: 6 }}>
@@ -3640,6 +3586,7 @@ function TranscriptItemView(props: {
   live?: boolean;
   preserveFullReply?: boolean;
   pane?: 0 | 1;
+  livePane?: LivePane;
   ephemeral?: boolean;
   /** In the virtualized transcript an open group's steps are rows of their own. */
   stepsAsRows?: boolean;
@@ -3648,6 +3595,7 @@ function TranscriptItemView(props: {
   startedAt?: () => number | undefined;
 }) {
   const pane = props.pane ?? 0;
+  const activeLivePane: LivePane = props.livePane ?? pane;
   const prefix = () => props.cardPrefix ?? "";
   const textItem = () => (props.item.kind === "text" ? props.item : null);
   const thinkingItem = () => (props.item.kind === "thinking" ? props.item : null);
@@ -3673,7 +3621,7 @@ function TranscriptItemView(props: {
             partKey={`${prefix()}${item().key}`}
             text={
               item().roundId
-                ? () => (pane === 1 ? getSecondaryLiveRoundThinking(item().roundId!) : getLiveRoundThinking(item().roundId!))
+                ? () => livePaneThinking(activeLivePane, item().roundId!)
                 : item().text
             }
             kind={item().reasoningKind}
@@ -3689,7 +3637,7 @@ function TranscriptItemView(props: {
             calls={item().calls}
             cardId={`${prefix()}${item().key}`}
             stateOf={persistedToolState}
-            renderThinking={entry => renderFoldedThinking(entry, pane, prefix(), props.startedAt)}
+            renderThinking={entry => renderFoldedThinking(entry, activeLivePane, prefix(), props.startedAt)}
             renderTool={(entry, cardId) => (
               <SessionTranscriptTool
                 call={entry().call}
@@ -3708,25 +3656,6 @@ function TranscriptItemView(props: {
           />
         )}
       </If>
-    </View>
-  );
-}
-
-/** Renders an ordered item list; rows are kept by the item's key. */
-function TranscriptItems(props: { items: TranscriptItem[]; live?: boolean; preserveFullReply?: boolean; pane?: 0 | 1; ephemeral?: boolean }) {
-  return (
-    <View style={{ gap: 8 }}>
-      <Each of={props.items} key={item => item.key}>
-        {item => (
-          <TranscriptItemView
-            item={item()}
-            live={props.live}
-            preserveFullReply={props.preserveFullReply}
-            pane={props.pane}
-            ephemeral={props.ephemeral}
-          />
-        )}
-      </Each>
     </View>
   );
 }
@@ -3778,132 +3707,6 @@ function TurnWaitingIndicator(props: {
           }}
         />
       </View>
-    </View>
-  );
-}
-
-/** Fine-grained streaming text slice: subscribes only to its own round's text channel. */
-function LiveTextSegment(props: { roundId: string; start: number; end?: number; pane: LivePane; itemKey: string; live?: boolean }) {
-  const slice = computed(() => {
-    const full = livePaneText(props.pane, props.roundId);
-    const start = Math.min(full.length, Math.max(0, props.start));
-    const end = props.end !== undefined ? Math.min(full.length, Math.max(start, props.end)) : full.length;
-    return full.slice(start, end);
-  });
-  return (
-    <If when={hasVisibleTextFrom(slice())}>
-      <View style={{ width: "100%" }}>
-        <AnswerMarkdown text={slice()} live={props.live !== false} preserveFullReply={props.live === false} itemKey={props.itemKey} />
-      </View>
-    </If>
-  );
-}
-
-/** Shared live-turn block list used identically by Primary and Secondary split panes. */
-function LiveTranscriptBlocks(props: {
-  blocks: () => LiveDisplayBlock[];
-  pane: LivePane;
-  cardPrefix?: string;
-  live?: boolean;
-  trailingGroupAwaitingNext?: () => boolean;
-  startedAt?: () => number | undefined;
-}) {
-  const prefix = props.cardPrefix ?? "";
-  const ephemeral = typeof props.pane === "function";
-  const pane = props.pane === 1 ? 1 : 0;
-  const source = () => ephemeral ? null : pane === 1 ? secondaryLiveTurn() : liveTurn();
-  const sourceSessionKey = () => {
-    const turn = source();
-    return turn ? sessionKey(turn.sessionId, turn.deviceId ?? "") : null;
-  };
-  const initialSnapshot = untracked(() => props.blocks());
-  // Skip replay when mounting into a mid-flight session that already has multiple live blocks.
-  const skipInitialKeys = initialSnapshot.length > 2 ? new Set(initialSnapshot.map(b => b.key)) : null;
-  let burstAt = 0;
-  let burstIndex = 0;
-  const nextEnterMotion = (item: LiveDisplayBlock) => {
-    if (isHeadlessMotionSync() || props.live === false) return null;
-    if (skipInitialKeys?.has(item.key)) return null;
-    // Live text reveals inside LiveTextSegment on its first visible character.
-    if (item.kind === "liveText") return null;
-    // First-slot live thinking replaces TurnWaitingIndicator in place — settle without vertical jump.
-    if (item.kind === "thinking" && item.live && initialSnapshot.length <= 1 && initialSnapshot[0]?.key === item.key) {
-      return subtleCrossfadeMotion();
-    }
-    const now = Date.now();
-    if (now - burstAt <= 40) {
-      burstIndex += 1;
-    } else {
-      burstAt = now;
-      burstIndex = 0;
-    }
-    const delay = Math.min(burstIndex * 32, 96);
-    return liveBlockEnterMotion({ travel: 5, duration: 185, delay });
-  };
-  return (
-    <View style={{ gap: 8 }}>
-      <Each of={props.blocks()} key={block => block.key}>
-        {block => {
-          const enter = nextEnterMotion(untracked(block));
-          const kind = () => block().kind;
-          return (
-            <View style={[{ width: "100%" }, enter?.style]}>
-              <If when={kind() === "liveText"}>
-                <LiveTextSegment
-                  roundId={(block() as LiveTextBlock).roundId}
-                  start={(block() as LiveTextBlock).start}
-                  end={(block() as LiveTextBlock).end}
-                  pane={props.pane}
-                  live={props.live}
-                  itemKey={`${prefix}${block().key}`}
-                />
-              </If>
-              <If when={kind() === "thinking"}>
-                {() => {
-                  const item = () => block() as Extract<FoldedProcessItem, { kind: "thinking" }>;
-                  return (
-                    <ThinkingBlock
-                      partKey={`${prefix}${item().key}`}
-                      text={() =>
-                        livePaneThinking(props.pane, item().roundId ?? "__default__")
-                      }
-                      kind={item().reasoningKind}
-                      live={item().live}
-                      startedAt={props.startedAt}
-                    />
-                  );
-                }}
-              </If>
-              <If when={kind() === "explore"}>
-                <ExploreGroupCard
-                  items={(block() as Extract<LiveDisplayBlock, { kind: "explore" }>).items}
-                  calls={(block() as Extract<LiveDisplayBlock, { kind: "explore" }>).calls}
-                  cardId={`${prefix}${block().key}`}
-                  stateOf={persistedToolState}
-                  renderThinking={entry => renderFoldedThinking(entry, props.pane, prefix, props.startedAt)}
-                  renderTool={(entry, cardId) => (
-                    <SessionTranscriptTool
-                      call={entry().call}
-                      cardId={cardId()}
-                      pane={pane}
-                      ephemeral={ephemeral}
-                      sessionKey={sourceSessionKey()}
-                      turnId={source()?.turnId ?? ""}
-                      live={props.live !== false}
-                    />
-                  )}
-                  live={props.live !== false}
-                  awaitingNext={
-                    Boolean(props.trailingGroupAwaitingNext?.()) &&
-                    block().key === props.blocks()[props.blocks().length - 1]?.key
-                  }
-                  startedAt={props.startedAt}
-                />
-              </If>
-            </View>
-          );
-        }}
-      </Each>
     </View>
   );
 }
@@ -4133,9 +3936,10 @@ async function resumeInterruptedTurn(turn: unknown, pane: 0 | 1): Promise<void> 
 }
 
 /** Why a settled turn stopped and which recovery actions this session can offer. */
-function TurnFailureNotice(props: { turn: unknown; failure: TurnFailure; pane?: 0 | 1 }) {
+function TurnFailureNotice(props: { turn: unknown; failure: TurnFailure; pane?: 0 | 1; ephemeral?: boolean }) {
   const isSecondary = props.pane === 1;
   const reviewTarget = computed(() => {
+    if (props.ephemeral) return null;
     const target = reviewParentTarget(props.pane ?? 0);
     return target && agentTypeOf(target.sessionId, target.deviceId) === "DeepReview" ? target : null;
   });
@@ -4147,12 +3951,16 @@ function TurnFailureNotice(props: { turn: unknown; failure: TurnFailure; pane?: 
   const title = computed(() => {
     const reason = guidance()?.reason;
     if (reason) return tr("session.turnStopped", { reason });
+    if (props.ephemeral && cancelled()) return tr("btw.stopped");
     return tr(cancelled() ? "chat.turnInterrupted" : "chat.turnFailed");
   });
   const summary = computed(() => !guidance() && !cancelled() ? localizeHostError(props.failure.message) : "");
   const facts = computed(() => failureDetailLines(props.failure));
   const showDetails = () => !guidance()?.diagnostic && !cancelled() && Boolean(props.failure.message || facts().length);
-  const isBusy = () => Boolean(isSecondary ? secondaryRunningTurnId() : runningTurnId());
+  const isBusy = () =>
+    props.ephemeral
+      ? sideQuestion()?.state === "running"
+      : Boolean(isSecondary ? secondaryRunningTurnId() : runningTurnId());
   const raw = computed(() => {
     try {
       return JSON.stringify({ error: props.failure.message, detail: props.failure.detail ?? null }, null, 2);
@@ -4186,7 +3994,7 @@ function TurnFailureNotice(props: { turn: unknown; failure: TurnFailure; pane?: 
               );
             }} />}
         </If>
-        <If when={interruptedRecoveryOf(props.turn) && recoveryTarget(props.pane ?? 0) && !isBusy()}>
+        <If when={!props.ephemeral && interruptedRecoveryOf(props.turn) && recoveryTarget(props.pane ?? 0) && !isBusy()}>
           <SharedButton
             label={tr("chat.resume")}
             variant="quiet"
@@ -4201,10 +4009,17 @@ function TurnFailureNotice(props: { turn: unknown; failure: TurnFailure; pane?: 
             label={tr("common.tryAgain")}
             variant="quiet"
             size="sm"
-            accessibilityLabel={`${isSecondary ? "secondary-" : ""}retry-turn-${turnKeyOf(props.turn)}`}
+            accessibilityLabel={`${props.ephemeral ? "btw-" : isSecondary ? "secondary-" : ""}retry-turn-${turnKeyOf(props.turn)}`}
             onPress={() => {
               const preserved = userImagesToAttachments(promptImages());
               const references = referenceDraft()?.references;
+              if (props.ephemeral) {
+                focusPane(1);
+                for (const img of preserved) addSideQuestionImageAttachment(img);
+                for (const ref of references ?? []) addSideQuestionSessionReference(ref);
+                submitSideQuestionPrompt(prompt());
+                return;
+              }
               if (isSecondary) {
                 focusPane(1);
                 void sendSecondaryTurn(prompt(), undefined, { attachments: preserved, references: references ?? [] });
@@ -4633,10 +4448,13 @@ function TranscriptTextRow(props: {
 function TranscriptBlockCell(props: {
   row: () => TranscriptBlockRow;
   pane?: 0 | 1;
+  livePane?: LivePane;
+  ephemeral?: boolean;
   onTailResize?: (deltaHeight: number) => void;
   isScrolling?: () => boolean;
 }) {
   const isSecondary = props.pane === 1;
+  const activeLivePane: LivePane = props.livePane ?? (props.pane ?? 0);
   const hoveredSignal = isSecondary ? hoveredSecondaryTurnKey : hoveredPrimaryTurnKey;
   const turnKey = () => props.row().turnKey;
   const userRow = () => {
@@ -4708,6 +4526,12 @@ function TranscriptBlockCell(props: {
       onLayout={props.row().live && props.row().kind === "text" ? handleLiveLayout : undefined}
     >
       <View
+        accessibilityLabel={
+          userRow()?.accessibilityLabel ??
+          (props.ephemeral && !userRow() && !failureRow() && !footerRow()
+            ? "side-question-answer"
+            : undefined)
+        }
         onMouseEnter={() => {
           if (!props.isScrolling?.()) hoveredSignal.set(turnKey());
         }}
@@ -4755,6 +4579,8 @@ function TranscriptBlockCell(props: {
               startedAt={r().startedAt}
               preserveFullReply={r().preserveFullReply || liveStreamedTurnIds.has(r().turnId)}
               pane={props.pane}
+              livePane={activeLivePane}
+              ephemeral={props.ephemeral}
               stepsAsRows={true}
             />
           )}
@@ -4768,12 +4594,13 @@ function TranscriptBlockCell(props: {
               index={r().index}
               first={r().first}
               stateOf={persistedToolState}
-              renderThinking={entry => renderFoldedThinking(entry, props.pane ?? 0, r().cardPrefix ?? "", r().startedAt)}
+              renderThinking={entry => renderFoldedThinking(entry, activeLivePane, r().cardPrefix ?? "", r().startedAt)}
               renderTool={(entry, cardId) => (
                 <SessionTranscriptTool
                   call={entry().call}
                   cardId={cardId()}
                   pane={props.pane ?? 0}
+                  ephemeral={props.ephemeral}
                   sessionKey={r().sessionKey}
                   turnId={r().turnId}
                   live={r().live}
@@ -4804,8 +4631,8 @@ function TranscriptBlockCell(props: {
 
         <If when={failureRow()}>
           {r => (
-            <View style={settleEnter?.style}>
-              <TurnFailureNotice turn={r().turn} failure={r().failure} pane={props.pane} />
+            <View accessibilityLabel={props.ephemeral ? "side-question-state" : undefined} style={settleEnter?.style}>
+              <TurnFailureNotice turn={r().turn} failure={r().failure} pane={props.pane} ephemeral={props.ephemeral} />
             </View>
           )}
         </If>
@@ -4823,9 +4650,9 @@ function TranscriptBlockCell(props: {
                     filePath,
                     isSecondary
                       ? {
-                          sessionId: secondarySessionId() ?? undefined,
-                          workspaceId: secondaryWorkspaceId() ?? undefined,
-                          workspacePath: secondaryWorkspaceRoot() || undefined,
+                          sessionId: (props.ephemeral ? sideQuestionChildId() ?? currentSideQuestionParent()?.sessionId : secondarySessionId()) ?? undefined,
+                          workspaceId: (props.ephemeral ? currentSideQuestionParent()?.workspaceId : secondaryWorkspaceId()) ?? undefined,
+                          workspacePath: (props.ephemeral ? currentSideQuestionParent()?.workspacePath : secondaryWorkspaceRoot()) || undefined,
                         }
                       : undefined,
                   )
@@ -4844,7 +4671,11 @@ function TranscriptBlockCell(props: {
                   <If when={r().whiteboardSessionKey}>
                     {key => <WhiteboardTurnReview turnId={() => r().turnId} sessionKey={key} attached={() => Boolean(r().attachedWhiteboard)} pane={isSecondary ? 1 : 0} />}
                   </If>
-                  <TurnFooter turn={r().turn} visible={hoveredSignal() === r().turnKey || compactLayout()} />
+                  <TurnFooter
+                    turn={r().turn}
+                    visible={hoveredSignal() === r().turnKey || compactLayout()}
+                    allowFork={!r().ephemeral && !props.ephemeral}
+                  />
                 </>
               }
             >
@@ -4896,6 +4727,11 @@ function turnJumpPreviewFromRow(row: { key: string; turn: unknown } | undefined)
 
 interface SessionTranscriptListProps {
   pane: 0 | 1;
+  isBtw?: boolean;
+  ephemeral?: boolean;
+  livePane?: LivePane;
+  hideRail?: () => boolean;
+  paddingHorizontal?: () => number;
   sessionKey: () => string;
   isLoadingEmpty: () => boolean;
   onCommitSession?: (key: string) => void;
@@ -4939,14 +4775,14 @@ interface TranscriptSnapshot {
 }
 
 /**
- * Single virtualized transcript list shared by Primary and Secondary Split panes.
+ * Single virtualized transcript list shared by Primary, Secondary Split, and BTW panes.
  * Guarantees identical scroll geometry, unified live/settled cells, non-text
  * folding, jump rail, latest pill, notice/error banners, and a calm two-phase
  * cross-dissolve (outgoing fades out -> incoming fades in, with a short grace
  * window that prevents flashing a loading placeholder on fast/cached switches).
  */
 function SessionTranscriptList(props: SessionTranscriptListProps) {
-  const composer = (props.pane === 1 ? secondarySlash : primarySlash).pane;
+  const composer = props.isBtw ? btwSlash.pane : (props.pane === 1 ? secondarySlash : primarySlash).pane;
   const selection = useTranscriptSelection(composer.deviceId);
   const quote = (text: string) => {
     composer.draft.update(draft => appendTranscriptQuote(draft, text));
@@ -4954,6 +4790,10 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
     composer.focus();
   };
   const btw = (text: string) => {
+    if (props.isBtw) {
+      quoteInSideQuestion(text);
+      return;
+    }
     const sessionId = composer.sessionId();
     if (!sessionId) return;
     openSideQuestion({
@@ -5356,7 +5196,7 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
                 if (!isTransitioning()) props.onViewableItemsChange(info.viewableItems);
               }}
               contentStyle={{
-                paddingHorizontal: paneColumnPadX(activeSnapshot().railRows.length >= 2),
+                paddingHorizontal: props.paddingHorizontal ? props.paddingHorizontal() : paneColumnPadX(activeSnapshot().railRows.length >= 2),
                 paddingTop: space.xl - TRANSCRIPT_TURN_GAP,
                 paddingBottom: space.x3l + space.md,
                 gap: 0,
@@ -5368,6 +5208,8 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
                   <TranscriptBlockCell
                     row={row}
                     pane={props.pane}
+                    livePane={props.livePane}
+                    ephemeral={props.ephemeral}
                     onTailResize={delta => {
                       if (!isTransitioning()) props.scrollController.handleTailResize(delta);
                     }}
@@ -5392,7 +5234,7 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
       </If>
 
       <View
-        testID={props.pane === 0 ? "primary-transcript-stage" : "secondary-transcript-stage"}
+        testID={props.isBtw ? "btw-transcript-stage" : props.pane === 0 ? "primary-transcript-stage" : "secondary-transcript-stage"}
         style={{
           flex: 1,
           minHeight: 0,
@@ -5416,14 +5258,16 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
           </If>
 
           <TranscriptSelectionToolbar selection={selection} onQuote={quote} onBtw={btw} />
-          <TurnJumpRail
-            rows={() => activeSnapshot().railRows}
-            previewOf={key => turnJumpPreviewFromRow(turnRowsByKey().get(key))}
-            activeKey={props.activeRailKey}
-            onJump={props.onJumpTurn}
-            accessibilityLabel={props.railAccessibilityLabel}
-            tickPrefix={props.railTickPrefix}
-          />
+          <If when={!props.hideRail?.()}>
+            <TurnJumpRail
+              rows={() => activeSnapshot().railRows}
+              previewOf={key => turnJumpPreviewFromRow(turnRowsByKey().get(key))}
+              activeKey={props.activeRailKey}
+              onJump={props.onJumpTurn}
+              accessibilityLabel={props.railAccessibilityLabel}
+              tickPrefix={props.railTickPrefix}
+            />
+          </If>
 
           <If when={stage() === "settled" && !props.scrollController.following()}>
             <LatestPill
@@ -5544,7 +5388,7 @@ function Transcript() {
         // per-row state they left behind so a long day of sessions does not grow it.
         untracked(() => {
           resetExpandedCards();
-          fullReplySignals.clear();
+          resetFullReplySignals();
           liveStreamedTurnIds.clear();
           thinkingOverrides.set({});
           expandedUserMessages.set([]);
@@ -5669,6 +5513,7 @@ const composerCaretPos = signal(0);
 
 interface ComposerSlashPane {
   index: 0 | 1;
+  isBtw?: boolean;
   sessionId: () => string | null;
   sessionKey: () => string | null;
   deviceId: () => string;
@@ -5740,7 +5585,7 @@ async function runModelSlashCommand(arg: string, pane: ComposerSlashPane): Promi
   const query = arg.trim();
   const openPicker = () => {
     modelPickerRequestedSearch.set(query);
-    modelPickerTarget.set({ kind: "session", ...target });
+    modelPickerTarget.set(pane.isBtw ? { kind: "btw" } : { kind: "session", ...target });
     modelPickerAnchor.set(pane.modelAnchor() ?? pane.anchor());
     closePickers("model");
     modelPickerOpen.set(true);
@@ -5755,7 +5600,12 @@ async function runModelSlashCommand(arg: string, pane: ComposerSlashPane): Promi
   const matches = findModelPickerMatches(groups, query);
   if (matches.length === 1) {
     const { row, device } = matches[0]!;
-    await chooseModel(row.ref, target);
+    if (pane.isBtw) {
+      modelPickerTarget.set({ kind: "btw" });
+      selectModelForPickerTarget(row.ref);
+    } else {
+      await chooseModel(row.ref, target);
+    }
     const label = device && !device.isThisDevice ? tr("models.onDevice", { model: row.label, device: device.name }) : row.label;
     pushToast(tr("sessions.modelLabel", { name: label }), "success");
     return;
@@ -6036,7 +5886,7 @@ function createComposerSlash(pane: ComposerSlashPane) {
   function insertInlineSkill(row: SlashPickerRow): boolean {
     const token = inlineToken();
     if (!token || row.kind !== "skill") return false;
-    const input = pane.index === 0 ? composerInputRef : secondaryComposerInputRef;
+    const input = pane.isBtw ? btwComposerInputRef : pane.index === 0 ? composerInputRef : secondaryComposerInputRef;
     const text = pane.draft();
     const after = text.slice(token.end);
     const replacement = skillPromptToken(row.item.name) + (/^\s/.test(after) ? "" : " ");
@@ -6104,7 +5954,7 @@ function createComposerSlash(pane: ComposerSlashPane) {
   }
 
   async function submit(policy?: "immediate" | "queue", choice?: NativeSlashItem["descriptor"]): Promise<void> {
-    if (insertSelectedMention(pane.index === 0 ? "primary" : "secondary")) return;
+    if (insertSelectedMention(pane.isBtw ? "btw" : pane.index === 0 ? "primary" : "secondary")) return;
     if (!pane.sessionId() || externalSlashDialog()?.current()) return;
     if (externalSlashDialog()) dismissExternalSlashDialog();
     if (!choice && visible() && inlineToken()) {
@@ -6261,6 +6111,65 @@ const secondarySlash = createComposerSlash({
   send: async (text, policy, externalCommand) => { await sendSecondaryTurn(text, policy, { externalCommand }); },
 });
 
+function submitSideQuestionPrompt(rawText?: string): void {
+  const parent = currentSideQuestionParent();
+  if (!parent || sideQuestionClosing() || sideQuestionStopping() || sideQuestionUnsupported()) return;
+  if (sideQuestion()?.state === "running") return;
+  const text = rawText !== undefined ? rawText : sideQuestionDraft();
+  if (
+    !text.trim() &&
+    sideQuestionImageAttachments().length === 0 &&
+    sideQuestionFileAttachments().length === 0 &&
+    sideQuestionSessionReferences().length === 0
+  ) {
+    return;
+  }
+  const hasReasoningOverride = sideQuestionReasoningOverride() !== undefined;
+  const contextOverride = sideQuestionContextLengthOverride();
+  const explicitModel = sideQuestionModelOverride();
+  const modelId = explicitModel ?? (hasReasoningOverride || contextOverride !== null ? btwEffectiveModelId() : null);
+  void askSideQuestion(
+    {
+      ...parent,
+      modelId,
+      hasExplicitReasoning: hasReasoningOverride,
+      reasoningPreset: sideQuestionReasoningOverride() ?? null,
+      contextWindowOverride: contextOverride,
+    },
+    text,
+  );
+}
+
+const btwSlash = createComposerSlash({
+  index: 1,
+  isBtw: true,
+  sessionId: () => sideQuestionChildId() ?? currentSideQuestionParent()?.sessionId ?? null,
+  sessionKey: () => {
+    if (!sideQuestionOpen()) return null;
+    const parent = currentSideQuestionParent();
+    const id = sideQuestionChildId() ?? parent?.sessionId;
+    return id ? `${parent?.deviceId ?? ""}/${id}` : null;
+  },
+  deviceId: () => currentSideQuestionParent()?.deviceId ?? activeSessionDevice(),
+  workspaceId: () => currentSideQuestionParent()?.workspaceId ?? activeWorkspaceId(),
+  workspace: btwParentWorkspaceRecord,
+  draft: sideQuestionDraft,
+  images: sideQuestionImageAttachments,
+  files: sideQuestionFileAttachments,
+  references: sideQuestionSessionReferences,
+  running: () => (sideQuestion()?.state === "running" ? (sideQuestion()?.turnId ?? sideQuestion()?.requestId ?? "btw") : null),
+  pending: () => null,
+  anchor: btwComposerCardAnchor,
+  modelAnchor: () => btwComposerModelAnchor() ?? btwComposerPlusAnchor(),
+  focus: () => btwComposerInputRef?.focus(),
+  focused: btwComposerFocused,
+  error: message => pushToast(localizeHostError(message), "warning"),
+  reloadTurns: () => {},
+  send: async text => {
+    submitSideQuestionPrompt(text);
+  },
+});
+
 type ComposerSlash = ReturnType<typeof createComposerSlash>;
 
 /** Shown under a typed `/` when the host offers no session commands at all. */
@@ -6395,7 +6304,8 @@ async function sendComposerTurn(
 }
 
 function mentionInputRef(): ComposerInputHandle | undefined {
-  return mentionPane() === "secondary" ? secondaryComposerInputRef : composerInputRef;
+  const pane = mentionPane();
+  return pane === "secondary" ? secondaryComposerInputRef : pane === "btw" ? btwComposerInputRef : composerInputRef;
 }
 
 const mentionSourceRows = [
@@ -6456,14 +6366,21 @@ function selectMentionSourceRow(id: typeof mentionSourceRows[number]["id"]): voi
     return;
   }
   if (!mentionOwnerCurrent()) return;
-  const secondary = mentionPane() === "secondary";
+  const pane = mentionPane();
+  if (pane === "btw") {
+    closeMentionPopover();
+    focusPane(1);
+    void attachImagesFromPicker(addSideQuestionImageAttachment);
+    return;
+  }
+  const secondary = pane === "secondary";
   const target = (secondary ? secondaryComposerDraft : primaryComposerDraft).capture();
   closeMentionPopover();
   if (secondary) focusPane(1);
   void attachImagesFromPicker(image => attachImageToDraft(target, image), target.isVisible);
 }
 
-function insertSelectedMention(pane: "primary" | "secondary"): boolean {
+function insertSelectedMention(pane: "primary" | "secondary" | "btw"): boolean {
   if (!mentionOpen() || !mentionInline() || mentionPane() !== pane) return false;
   return insertHighlightedMention();
 }
@@ -6576,13 +6493,21 @@ function ComposerPermissionShield(props: {
 }) {
   let triggerRef: ViewRef | null = null;
   const mode = () => {
+    if (props.pane === "btw" && !sideQuestionChildId()) {
+      const override = sideQuestionPermissionOverride();
+      if (override !== undefined) return override ?? permissionMode() ?? "ask";
+    }
     const id = props.sessionId();
     return id ? effectivePermissionMode(id) : "ask";
   };
   const isFullAccess = () => mode() === "full_access";
   const pickerActive = () =>
     permissionModePickerOpen() &&
-    (props.pane === 1 ? permissionModeTarget()?.sessionId === props.sessionId() : !permissionModeTarget());
+    (props.pane === "btw"
+      ? Boolean(permissionModeTarget()?.btw)
+      : props.pane === 1
+        ? !permissionModeTarget()?.btw && permissionModeTarget()?.sessionId === props.sessionId()
+        : !permissionModeTarget());
   return (
     <If when={permissionModeControl() === true && permissionModeSupported() !== false && Boolean(props.sessionId())}>
       <View
@@ -6649,9 +6574,17 @@ function PermissionModeSurface(props: { placement: Placement; align: "start" | "
     permissionModePlacement.set("top");
   });
   const targetSessionId = () => permissionModeTarget()?.sessionId ?? activeSessionId();
-  const permissionRowCurrent = (mode: (typeof PERMISSION_MODE_ROWS)[number]["mode"]) =>
-    (mode === null && followsDefaultMode(targetSessionId())) ||
-    (mode !== null && !followsDefaultMode(targetSessionId()) && effectivePermissionMode(targetSessionId()) === mode);
+  const isPreCreatedBtw = () => Boolean(permissionModeTarget()?.btw) && !sideQuestionChildId();
+  const permissionRowCurrent = (mode: (typeof PERMISSION_MODE_ROWS)[number]["mode"]) => {
+    if (isPreCreatedBtw()) {
+      const override = sideQuestionPermissionOverride();
+      if (override !== undefined) return override === mode;
+    }
+    return (
+      (mode === null && followsDefaultMode(targetSessionId())) ||
+      (mode !== null && !followsDefaultMode(targetSessionId()) && effectivePermissionMode(targetSessionId()) === mode)
+    );
+  };
   return (
     <View
       testID="permission-mode-surface"
@@ -6674,6 +6607,12 @@ function PermissionModeSurface(props: { placement: Placement; align: "start" | "
             onPress={() => {
               const target = permissionModeTarget();
               permissionModeTarget.set(null);
+              if (target?.btw && !sideQuestionChildId()) {
+                sideQuestionPermissionOverride.set(row().mode);
+                permissionModePickerOpen.set(false);
+                permissionModePlacement.set("top");
+                return;
+              }
               void chooseSessionPermissionMode(row().mode, target ?? undefined);
             }}
             style={popoverRowStyle()}
@@ -6712,14 +6651,19 @@ function PermissionModeSurface(props: { placement: Placement; align: "start" | "
 
 const contextTargetSessionId = signal<string | null>(null);
 const contextTargetDeviceId = signal<string>("");
+const contextTargetIsBtw = signal(false);
 
-function contextUsageFor(sessionId: string | null, deviceId?: string) {
-  const usage = sessionId ? contextUsage()[sessionKey(sessionId, deviceId)] : undefined;
+function contextUsageFor(sessionId: string | null, deviceId?: string, btw = false) {
+  let usage = sessionId ? contextUsage()[sessionKey(sessionId, deviceId)] : undefined;
+  if (!usage && btw) {
+    const parent = currentSideQuestionParent();
+    if (parent) usage = contextUsage()[sessionKey(parent.sessionId, parent.deviceId)];
+  }
   if (!usage) return null;
-  const explicitOverride = explicitContextLengthForSession(sessionId, deviceId);
+  const explicitOverride = btw ? btwExplicitContextLength() : explicitContextLengthForSession(sessionId, deviceId);
   const fallbackMax =
     explicitOverride ??
-    modelContextForSession({ sessionId, deviceId })?.contextWindow ??
+    (btw ? btwEffectiveContextLength() : modelContextForSession({ sessionId, deviceId })?.contextWindow) ??
     null;
   const max = explicitOverride ?? usage.max ?? fallbackMax;
   return { ...usage, max, ratio: max && max > 0 ? Math.min(1, usage.used / max) : null };
@@ -6729,7 +6673,7 @@ const activeContextUsage = computed(() => contextUsageFor(activeSessionId(), act
 
 const popoverContextUsage = computed(() => {
   const targetId = contextTargetSessionId();
-  if (targetId) return contextUsageFor(targetId, contextTargetDeviceId() || undefined);
+  if (targetId) return contextUsageFor(targetId, contextTargetDeviceId() || undefined, contextTargetIsBtw());
   return activeContextUsage();
 });
 
@@ -6737,13 +6681,14 @@ const popoverContextUsage = computed(() => {
 function ContextUsageRing(props: {
   sessionId?: () => string | null;
   deviceId?: () => string;
+  btw?: boolean;
   accessibilityLabel?: string;
   onFocusPane?: () => void;
 } = {}) {
   let triggerRef: ViewRef | null = null;
   const usageForPane = computed(() =>
     props.sessionId
-      ? contextUsageFor(props.sessionId(), props.deviceId?.())
+      ? contextUsageFor(props.sessionId(), props.deviceId?.(), Boolean(props.btw))
       : activeContextUsage(),
   );
   return (
@@ -6768,6 +6713,7 @@ function ContextUsageRing(props: {
               props.onFocusPane?.();
               contextTargetSessionId.set(props.sessionId ? props.sessionId() : activeSessionId());
               contextTargetDeviceId.set(props.deviceId ? props.deviceId() : activeSessionDevice());
+              contextTargetIsBtw.set(Boolean(props.btw));
               contextRingAnchor.set(triggerRef);
               contextUsageAlign.set("end");
               const next = !contextPopoverOpen();
@@ -6953,6 +6899,15 @@ function composerPlusItems(compact: boolean): DropdownMenuItem[] {
     {
       id: "whiteboard", icon: "shapes", label: tr("tools.whiteboard"), accessibilityLabel: "composer-open-whiteboard",
       onSelect: fromPlus(() => { focusPane(0); openSessionWhiteboard(boardOwnerForPane(0)); }),
+    },
+    {
+      id: "pick-files",
+      icon: "paperclip",
+      label: tr("chat.attach.pickFiles"),
+      accessibilityLabel: "attach-file",
+      onSelect: fromPlus(() => {
+        void attachFilesFromPicker(primaryAttachmentTarget());
+      }),
     },
     {
       id: "pick-images",
@@ -7491,134 +7446,6 @@ function ComposerSubmitAction(props: {
 }
 
 /** Shared file-URI drop handler for the secondary and side-question composers. */
-function handlePaneUriDrop(
-  uris: string[],
-  mimeTypes: string[],
-  opts: {
-    workspaceRoot: string;
-    allowLocalPath?: boolean;
-    idPrefix: string;
-    onAddImage: (item: ImageAttachment) => void;
-    onAddFile: (item: FileAttachment) => void;
-  },
-): void {
-  for (let i = 0; i < uris.length; i += 1) {
-    const uri = uris[i];
-    if (!uri) continue;
-    const mime = mimeTypes[i] ?? "";
-    const path = uri.startsWith("file://") ? pathOfFileUrl(uri) : uri;
-    const name = basename(path) || `file-${i + 1}`;
-    if (isImageMimeOrPath(mime, path)) {
-      if (opts.allowLocalPath ?? isLocalAttachmentPathAllowed()) {
-        opts.onAddImage({
-          id: `${opts.idPrefix}img-${++nextDroppedAttachmentId}`,
-          name,
-          mimeType: mime || mimeFromFilename(path),
-          fileSize: 0,
-          imagePath: path,
-        });
-      } else {
-        void attachRemoteDroppedImage(uri, name, mime, opts.onAddImage).then(ok => {
-          if (!ok) pushToast(tr("error.unsupported"), "error");
-        });
-      }
-    } else {
-      opts.onAddFile({
-        id: `${opts.idPrefix}file-${++nextDroppedAttachmentId}`,
-        name,
-        path,
-        relativePath: toRelativeWorkspacePath(path, opts.workspaceRoot),
-        isDirectory: false,
-        source: "file",
-      });
-    }
-  }
-}
-
-/** Shared paste handler (images, files, URIs, and long-text auto-save) for Secondary Split and BTW composers. */
-async function handlePanePaste(
-  event: ComposerPaste,
-  opts: {
-    workspaceId?: string;
-    workspaceRoot: string;
-    deviceId?: string;
-    connection?: ComposerDraftTarget["connection"];
-    isRemote: boolean;
-    allowLocalPath?: boolean;
-    idPrefix: string;
-    onAddImage: (item: ImageAttachment) => void;
-    onAddFile: (item: FileAttachment) => void;
-    onInsertText: (text: string) => void;
-    onFocusInput?: () => void;
-  },
-): Promise<void> {
-  let handled = false;
-  if (event.files && event.files.length > 0) {
-    for (const file of event.files) {
-      if (isImageMimeOrPath(file.type, file.name)) {
-        try {
-          const bytes = new Uint8Array(await file.arrayBuffer());
-          const mimeType = file.type || mimeFromFilename(file.name);
-          opts.onAddImage({
-            id: `${opts.idPrefix}paste-img-${++nextDroppedAttachmentId}`,
-            name: file.name || `pasted-image-${nextDroppedAttachmentId}.png`,
-            mimeType,
-            fileSize: bytes.byteLength,
-            dataUrl: `data:${mimeType};base64,${Buffer.from(bytes).toString("base64")}`,
-          });
-          handled = true;
-        } catch {
-          // Fall through quietly.
-        }
-      } else if (
-        file.type.startsWith("text/") ||
-        /\.(md|txt|json|ts|tsx|js|jsx|rs|py|yml|yaml|toml|csv|log)$/i.test(file.name)
-      ) {
-        try {
-          const content = await file.text();
-          const saved = await saveLongTextPasteToWorkspace(content, {
-            workspaceId: opts.workspaceId,
-            workspaceRoot: opts.workspaceRoot,
-            deviceId: opts.deviceId,
-            connection: opts.connection,
-            isRemote: opts.isRemote,
-            fileName: file.name || undefined,
-          });
-          if (saved) {
-            opts.onAddFile(saved);
-            handled = true;
-          }
-        } catch {
-          // Fall through quietly.
-        }
-      }
-    }
-  }
-  if (event.uris && event.uris.length > 0) {
-    handlePaneUriDrop(event.uris, [], opts);
-    handled = true;
-  }
-  if (handled) return;
-  const text = event.text ?? "";
-  if (!text) return;
-  if (isLongTextPaste(text)) {
-    const saved = await saveLongTextPasteToWorkspace(text, {
-      workspaceId: opts.workspaceId,
-      workspaceRoot: opts.workspaceRoot,
-      deviceId: opts.deviceId,
-      connection: opts.connection,
-      isRemote: opts.isRemote,
-    });
-    if (saved) {
-      opts.onAddFile(saved);
-      opts.onFocusInput?.();
-      return;
-    }
-    pushToast(tr("sessions.pastedSaveFailed"), "warning");
-  }
-  opts.onInsertText(text);
-}
-
 interface SessionComposerProps {
   pane: 0 | 1 | "btw";
   padX?: () => number;
@@ -7718,20 +7545,27 @@ function SessionComposer(props: SessionComposerProps) {
   const editorLineHeight = () => Math.round(editorFontSize() * 1.5);
   const editorMaxHeight = () => editorLineHeight() * CHAT_COMPOSER_MAX_LINES;
   // Text, selections and undo history belong to this pane's draft owner.
-  const editorOwner = computed(() => JSON.stringify([props.deviceId?.(), props.sessionId(), props.workspaceId?.()]));
+  const editorOwner = computed(() =>
+    JSON.stringify([
+      props.deviceId?.(),
+      props.pane === "btw" ? currentSideQuestionParent()?.sessionId ?? null : props.sessionId(),
+      props.workspaceId?.(),
+    ]),
+  );
   const wrappedDraft = signal<{ owner: string; width: number; text: string } | null>(null);
   const wrappedAtCompactWidth = () => {
     const measured = wrappedDraft();
     return measured?.owner === editorOwner() && measured.width === paneWidth() && measured.text === props.draft();
   };
-  const compactSurface = () => !landing() && !touch() && !collapseInline() && !localDrag() && props.pane !== "btw"
+  const compactSurface = () => !landing() && !touch() && !collapseInline() && !localDrag()
     && !props.images().length && !props.files().length && !props.references?.().length && !props.attachmentNotice?.()
     && !props.draft().includes("\n") && !wrappedAtCompactWidth();
   let inputHandle: ComposerInputHandle | undefined;
-  const slash = props.pane === 0 ? primarySlash : props.pane === 1 ? secondarySlash : undefined;
+  const slash = props.pane === 0 ? primarySlash : props.pane === 1 ? secondarySlash : btwSlash;
+  const mentionPaneId = props.pane === "btw" ? "btw" : props.pane === 1 ? "secondary" : "primary";
   const pickerOpen = () => Boolean(slash && !localComposing() && (
     (slash.visible() && slash.rows().length) ||
-    (mentionOpen() && mentionInline() && mentionHits().length > 0 && mentionPane() === (props.pane === 1 ? "secondary" : "primary"))
+    (mentionOpen() && mentionInline() && mentionHits().length > 0 && mentionPane() === mentionPaneId)
   ));
   const suggestionActive = () => Boolean(props.promptSuggestion?.()) && !isDisabled()
     && !localComposing() && !props.draft();
@@ -7774,7 +7608,7 @@ function SessionComposer(props: SessionComposerProps) {
         onPress={anchor => props.onOpenPermissionPicker?.(anchor)} />
     </If>
     <If when={Boolean(props.showContextRing) && !isCompact()}>
-      <ContextUsageRing sessionId={props.sessionId} deviceId={props.deviceId}
+      <ContextUsageRing sessionId={props.sessionId} deviceId={props.deviceId} btw={props.pane === "btw"}
         accessibilityLabel={props.contextAccessibilityLabel} onFocusPane={props.onFocusPane} />
     </If>
   </>;
@@ -7988,7 +7822,8 @@ function SessionComposer(props: SessionComposerProps) {
                 />
                 <AgentPickerTrigger
                   compact={isCompact}
-                  sessionId={props.sessionId}
+                  sessionId={props.pane === "btw" ? () => currentSideQuestionParent()?.sessionId ?? null : props.sessionId}
+                  deviceId={props.deviceId}
                   locked={props.agentLocked}
                   accessibilityLabel={props.agentAccessibilityLabel}
                   onFocusPane={props.onFocusPane}
@@ -8001,7 +7836,7 @@ function SessionComposer(props: SessionComposerProps) {
               <If when={props.showModelPicker !== false}>
                 <ModelReasoningCapsule
                   primary={props.pane === 0}
-                  modelAnchor={props.pane === 0 ? composerModelAnchor : props.pane === 1 ? secondaryComposerModelAnchor : undefined}
+                  modelAnchor={props.pane === 0 ? composerModelAnchor : props.pane === 1 ? secondaryComposerModelAnchor : btwComposerModelAnchor}
                   compact={collapseInline}
                   sessionId={props.sessionId}
                   deviceId={props.deviceId}
@@ -8070,10 +7905,19 @@ function ComposerOverlays() {
     if (mentionOpen() && !mentionOwnerCurrent()) closeMentionPopover();
   });
   const mentionAnchor = () => {
-    const secondary = mentionPane() === "secondary";
-    const caret = secondary ? secondaryComposerCaretBounds() : composerCaretBounds();
+    const pane = mentionPane();
+    const caret = pane === "secondary"
+      ? secondaryComposerCaretBounds()
+      : pane === "btw"
+        ? btwComposerCaretBounds()
+        : composerCaretBounds();
     return mentionInline() && caret && caret.size.height > 0
-      ? caret : secondary ? secondaryComposerCardAnchor() : composerCardAnchor();
+      ? caret
+      : pane === "secondary"
+        ? secondaryComposerCardAnchor()
+        : pane === "btw"
+          ? btwComposerCardAnchor()
+          : composerCardAnchor();
   };
   return (
     <>
@@ -8130,6 +7974,7 @@ function ComposerOverlays() {
 
       <ComposerSlashOverlay slash={primarySlash} />
       <ComposerSlashOverlay slash={secondarySlash} />
+      <ComposerSlashOverlay slash={btwSlash} />
 
       <PopupPresence when={permissionModePickerOpen()}>
         <PopupOverlay
@@ -8336,7 +8181,7 @@ function ComposerDock() {
       onSubmit={() => void (followed() ? sendComposerTurn(composerText()) : primarySlash.submit())}
       onStop={() => void stopRunningTurn()}
       onFocusPane={() => {
-        if (splitPaneOpen()) focusPane(0);
+        if (anyRightSplitOpen()) focusPane(0);
       }}
       onPaste={(event, insertText) => void handleComposerPaste(event, insertText)}
       dragActive={composerFileDragActive}
@@ -8491,13 +8336,14 @@ function ComposerDock() {
 function AgentPickerTrigger(props: {
   compact: () => boolean;
   sessionId?: () => string | null;
+  deviceId?: () => string;
   locked?: () => boolean;
   accessibilityLabel?: string;
   onFocusPane?: () => void;
 }) {
   let triggerRef: ViewRef | null = null;
   const locked = props.locked ?? agentPickerLocked;
-  const modeType = () => agentTypeOf((props.sessionId ?? activeSessionId)());
+  const modeType = () => agentTypeOf((props.sessionId ?? activeSessionId)(), props.deviceId?.());
   const label = props.accessibilityLabel ?? "agent-picker";
   return (
     <If
@@ -8644,7 +8490,7 @@ function scheduleModelConfigHoverLeave(): void {
 }
 
 function hoverModelForConfig(modelId: string): void {
-  if (compactLayout() || pickerTargetIsBtw()) return;
+  if (compactLayout()) return;
   cancelModelConfigHoverLeave();
   modelConfigHoverId.set(modelId);
   modelReasoningError.set("");
@@ -8675,12 +8521,54 @@ function pickerTargetSession(): SessionModelTarget | undefined {
     : undefined;
 }
 
+function btwParentSession(): { sessionId: string | null; deviceId: string } {
+  const parent = currentSideQuestionParent();
+  return {
+    sessionId: parent?.sessionId ?? activeSessionId(),
+    deviceId: parent?.deviceId ?? activeSessionDevice(),
+  };
+}
+
+function btwEffectiveModelId(): string | null {
+  const override = sideQuestionModelOverride();
+  if (override) return override;
+  const parent = btwParentSession();
+  return modelIdForSession(parent.sessionId, parent.deviceId);
+}
+
+function btwEffectiveReasoningId(): string | null {
+  const override = sideQuestionReasoningOverride();
+  if (override !== undefined) return override;
+  const parent = btwParentSession();
+  return reasoningIdForSession(parent.sessionId, parent.deviceId);
+}
+
+function btwEffectiveReasoningLabel(): string {
+  const id = btwEffectiveReasoningId();
+  if (!id) return tr("common.auto");
+  const modelId = btwEffectiveModelId();
+  const deviceId = btwParentSession().deviceId;
+  const match = modelId ? reasoningChoicesForModel(modelId, deviceId)?.find(choice => choice.id === id) : undefined;
+  return match ? reasoningPresetLabel(match) : id;
+}
+
+function btwEffectiveContextLength(): number {
+  const override = sideQuestionContextLengthOverride();
+  if (override !== null && override > 0) return override;
+  const parent = btwParentSession();
+  return contextLengthForSession(parent.sessionId, parent.deviceId);
+}
+
+function btwExplicitContextLength(): number | null {
+  const override = sideQuestionContextLengthOverride();
+  if (override !== null && override > 0) return override;
+  const parent = btwParentSession();
+  return explicitContextLengthForSession(parent.sessionId, parent.deviceId);
+}
+
 function pickerTargetModelId(): string | null {
   const target = modelPickerTarget();
-  if (target?.kind === "btw") {
-    const parent = currentSideQuestionParent();
-    return sideQuestionModelOverride() ?? modelIdForSession(parent?.sessionId ?? null, parent?.deviceId);
-  }
+  if (target?.kind === "btw") return btwEffectiveModelId();
   if (target?.kind === "session") {
     return modelIdForSession(target.sessionId, target.deviceId);
   }
@@ -8689,6 +8577,7 @@ function pickerTargetModelId(): string | null {
 
 function pickerTargetReasoningId(): string | null {
   const target = modelPickerTarget();
+  if (target?.kind === "btw") return btwEffectiveReasoningId();
   if (target?.kind === "session") {
     return reasoningIdForSession(target.sessionId, target.deviceId);
   }
@@ -8697,6 +8586,7 @@ function pickerTargetReasoningId(): string | null {
 
 function pickerTargetReasoningLabel(): string {
   const target = modelPickerTarget();
+  if (target?.kind === "btw") return btwEffectiveReasoningLabel();
   if (target?.kind === "session") {
     return reasoningLabelForSession(target.sessionId, target.deviceId);
   }
@@ -8705,6 +8595,7 @@ function pickerTargetReasoningLabel(): string {
 
 function pickerTargetContextLength(): number {
   const target = modelPickerTarget();
+  if (target?.kind === "btw") return btwEffectiveContextLength();
   if (target?.kind === "session") {
     return contextLengthForSession(target.sessionId, target.deviceId);
   }
@@ -8717,10 +8608,40 @@ function selectModelForPickerTarget(
 ): void {
   const target = modelPickerTarget();
   if (target?.kind === "btw") {
+    const deviceId = pickerTargetDeviceId();
+    const switching = modelId !== btwEffectiveModelId();
     sideQuestionModelOverride.set(modelId);
-    modelPickerOpen.set(false);
-    modelPickerTarget.set(null);
-    resetModelPickerTransientState();
+    if (options && "reasoningPreset" in options) {
+      sideQuestionReasoningOverride.set(options.reasoningPreset ?? null);
+    } else if (switching) {
+      const choices = reasoningChoicesForModel(modelId, deviceId);
+      if (Array.isArray(choices)) {
+        const defaultHigh = defaultReasoningPresetFor(modelId, choices, deviceId);
+        if (defaultHigh !== null) {
+          sideQuestionReasoningOverride.set(defaultHigh);
+        } else {
+          const current = btwEffectiveReasoningId();
+          const currentChoice = choices.find(choice => choice.id === current);
+          sideQuestionReasoningOverride.set(currentChoice && !currentChoice.manualOnly ? currentChoice.id : null);
+        }
+      } else {
+        sideQuestionReasoningOverride.set(undefined);
+        void ensureReasoningChoicesForModel(modelId, deviceId).then(loaded => {
+          if (sideQuestionModelOverride() !== modelId) return;
+          if (untracked(sideQuestionReasoningOverride) !== undefined) return;
+          const defaultHigh = defaultReasoningPresetFor(modelId, loaded, deviceId);
+          if (defaultHigh !== null) sideQuestionReasoningOverride.set(defaultHigh);
+        });
+      }
+    }
+    if (options && "contextWindowOverride" in options) {
+      sideQuestionContextLengthOverride.set(options.contextWindowOverride ?? DEFAULT_SESSION_CONTEXT_TOKENS);
+    }
+    if (!options?.keepOpen) {
+      modelPickerOpen.set(false);
+      modelPickerTarget.set(null);
+      resetModelPickerTransientState();
+    }
     return;
   }
   const sessionTarget = pickerTargetSession();
@@ -8732,17 +8653,32 @@ function selectModelForPickerTarget(
 }
 
 function selectContextForPickerTarget(modelId: string, tokens: number): void {
-  if (pickerTargetIsBtw()) return;
-  const sessionTarget = pickerTargetSession();
   modelConfigPinnedId.set(modelId);
   modelCustomContextError.set("");
+  if (pickerTargetIsBtw()) {
+    const switching = modelId !== btwEffectiveModelId();
+    sideQuestionContextLengthOverride.set(tokens);
+    if (switching) {
+      selectModelForPickerTarget(modelId, { contextWindowOverride: tokens, keepOpen: true });
+    }
+    return;
+  }
+  const sessionTarget = pickerTargetSession();
   void chooseContextLength(tokens, sessionTarget, { modelId, keepOpen: true });
 }
 
 async function selectReasoningForPickerTarget(modelId: string, presetId: string | null): Promise<void> {
-  if (pickerTargetIsBtw()) return;
   modelConfigPinnedId.set(modelId);
   modelReasoningError.set("");
+  if (pickerTargetIsBtw()) {
+    const switching = modelId !== btwEffectiveModelId();
+    if (switching) {
+      selectModelForPickerTarget(modelId, { reasoningPreset: presetId, keepOpen: true });
+    } else {
+      sideQuestionReasoningOverride.set(presetId);
+    }
+    return;
+  }
   const sessionTarget = pickerTargetSession();
   if (modelId === pickerTargetModelId()) {
     try {
@@ -8775,12 +8711,13 @@ function ModelReasoningCapsule(props: {
   });
   const resolvedLabel = computed(() => {
     if (props.btwMode) {
+      const parent = btwParentSession();
       const override = sideQuestionModelOverride();
       if (override) {
-        return catalogModelText(override, currentSideQuestionParent()?.deviceId ?? activeSessionDevice())?.label
+        return catalogModelText(override, parent.deviceId)?.label
           ?? tr("settings.defaultModels.choose");
       }
-      return modelTextForSession(activeSessionId(), activeSessionDevice()).label;
+      return modelTextForSession(parent.sessionId, parent.deviceId).label;
     }
     return props.sessionId
       ? modelTextForSession(props.sessionId(), props.deviceId?.()).label
@@ -8789,12 +8726,18 @@ function ModelReasoningCapsule(props: {
   const reasoningId = computed(() =>
     props.showReasoning === false
       ? null
-      : props.sessionId
-        ? reasoningIdForSession(props.sessionId(), props.deviceId?.())
-        : activeReasoningId(),
+      : props.btwMode
+        ? btwEffectiveReasoningId()
+        : props.sessionId
+          ? reasoningIdForSession(props.sessionId(), props.deviceId?.())
+          : activeReasoningId(),
   );
   const reasoningLabel = computed(() =>
-    props.sessionId ? reasoningLabelForSession(props.sessionId(), props.deviceId?.()) : activeReasoningLabel(),
+    props.btwMode
+      ? btwEffectiveReasoningLabel()
+      : props.sessionId
+        ? reasoningLabelForSession(props.sessionId(), props.deviceId?.())
+        : activeReasoningLabel(),
   );
   const reasoningElevated = computed(() => {
     const id = reasoningId();
@@ -8802,13 +8745,13 @@ function ModelReasoningCapsule(props: {
   });
   const explicitContext = computed(() =>
     props.btwMode
-      ? null
+      ? btwExplicitContextLength()
       : props.sessionId
         ? explicitContextLengthForSession(props.sessionId(), props.deviceId?.())
         : explicitContextLengthForSession(activeSessionId(), activeSessionDevice()),
   );
   const metaBadge = computed(() => {
-    if (props.btwMode || props.compact()) return "";
+    if (props.compact()) return "";
     const parts: string[] = [];
     if (reasoningElevated()) parts.push(reasoningLabel());
     const explicit = explicitContext();
@@ -8855,9 +8798,8 @@ function ModelReasoningCapsule(props: {
             // Other devices' models may have come or gone since the last read.
             void refreshFleetModels();
             const currentId = pickerTargetModelId();
-            const target = currentTarget();
-            const targetDevice = target.kind === "session" ? target.deviceId : undefined;
-            if (currentId && !props.btwMode) void ensureReasoningChoicesForModel(currentId, targetDevice);
+            const targetDevice = pickerTargetDeviceId();
+            if (currentId) void ensureReasoningChoicesForModel(currentId, targetDevice);
           }
         }}
         style={{
@@ -9082,7 +9024,11 @@ function MentionPopoverSurface(props: { placement: Placement }) {
           >
             {mentionBrowseDir()
               ? toRelativeWorkspacePath(mentionBrowseDir(), mentionOwnerRoot()) || mentionBrowseDir()
-              : (mentionPane() === "secondary" ? secondaryWorkspaceName() : activeWorkspace()?.name) || tr("sessions.mentionRootLabel")}
+              : (mentionPane() === "secondary"
+                ? secondaryWorkspaceName()
+                : mentionPane() === "btw"
+                  ? btwParentWorkspaceRecord()?.name
+                  : activeWorkspace()?.name) || tr("sessions.mentionRootLabel")}
           </Text>
         </View>
       </If>
@@ -9422,7 +9368,7 @@ function estimateModelPickerTextPx(text: string, fontSize: number): number {
 
 function estimateModelPickerWidth(
   groups: ReadonlyArray<ModelPickerGroup>,
-  opts: { compact: boolean; btw: boolean; hasFilter: boolean },
+  opts: { compact: boolean; hasFilter: boolean },
 ): number {
   const minW = opts.compact ? MODEL_PICKER_COMPACT_MIN_WIDTH : MODEL_PICKER_MIN_WIDTH;
   const maxW = opts.compact ? MODEL_PICKER_COMPACT_MAX_WIDTH : MODEL_PICKER_MAX_WIDTH;
@@ -9432,7 +9378,7 @@ function estimateModelPickerWidth(
   const deviceSize = textSize(12);
   const chromePadding = POPOVER_PADDING * 2 + POPOVER_ROW_PADDING_X * 2;
   const primaryTagWidth = estimateModelPickerTextPx(tr("models.primary"), tagSize) + 10 + space.chip;
-  const trailingSlot = (opts.btw ? 16 : 30) + space.sm + 12;
+  const trailingSlot = 30 + space.sm + 12;
 
   let widest =
     estimateModelPickerTextPx(tr("models.searchPlaceholder"), textSize(12)) +
@@ -9652,15 +9598,14 @@ function ModelPickerSurface(props: {
   }))]);
 
   const desktopSideModelId = computed(() =>
-    !compactLayout() && !pickerTargetIsBtw() ? activeModelConfigId() : null,
+    !compactLayout() ? activeModelConfigId() : null,
   );
   const mobileTrayModelId = computed(() =>
-    compactLayout() && !pickerTargetIsBtw() ? (modelConfigPinnedId() ?? "") : "",
+    compactLayout() ? (modelConfigPinnedId() ?? "") : "",
   );
   const contentPanelWidth = computed(() =>
     estimateModelPickerWidth(catalog(), {
       compact: compactLayout(),
-      btw: pickerTargetIsBtw(),
       hasFilter: providers().length > 0,
     }),
   );
@@ -10043,7 +9988,7 @@ function ModelPickerRow(props: {
   const disabled = () => props.disabled || !props.choice.selectable;
   const inspected = () => activeModelConfigId() === ref;
   const activeConfigBadge = () => {
-    if (!active() || pickerTargetIsBtw()) return "";
+    if (!active()) return "";
     const parts: string[] = [];
     const rId = pickerTargetReasoningId();
     if (rId && rId !== "default") parts.push(pickerTargetReasoningLabel());
@@ -10066,10 +10011,6 @@ function ModelPickerRow(props: {
       }}
       onPress={() => {
         if (disabled()) return;
-        if (pickerTargetIsBtw()) {
-          selectModelForPickerTarget(ref);
-          return;
-        }
         modelConfigPinnedId.set(ref);
         modelCustomContextOpen.set(false);
         modelCustomContextError.set("");
@@ -10178,7 +10119,7 @@ function ModelPickerRow(props: {
         <If when={active()}>
           <PopoverCheck />
         </If>
-        <If when={props.choice.selectable && !pickerTargetIsBtw()}>
+        <If when={props.choice.selectable}>
           <Icon
             name="chevron-right"
             size={12}
@@ -11681,32 +11622,37 @@ function SecondaryComposerDock() {
     permissionModePickerOpen.set(next);
   };
 
-  const secondaryDropOpts = (target = secondaryComposerDraft.capture()) => {
+  const secondaryAttachmentTarget = (target = secondaryComposerDraft.capture()): ComposerAttachmentTarget => {
     const deviceId = secondarySessionDevice();
     const workspace = secondaryWorkspaceRecord();
     return {
+      workspaceId: secondaryWorkspaceId() ?? undefined,
       workspaceRoot: secondaryWorkspaceRoot() || "",
+      deviceId,
+      isRemote: isRemoteWorkspace(workspace),
       allowLocalPath: isLocalAttachmentPathAllowed({ deviceId, workspace }),
+      connection: target.connection,
       idPrefix: "sec-",
-      onAddImage: (item: ImageAttachment) => attachImageToDraft(target, item),
-      onAddFile: (item: FileAttachment) => attachFileToDraft(target, item),
+      isVisible: target.isVisible,
+      onAddImage: item => attachImageToDraft(target, item),
+      onAddFile: item => attachFileToDraft(target, item),
+      onNotice: (message, tone = "error") => {
+        if (target.isVisible()) pushToast(localizeHostError(message), tone);
+      },
+      onFocus: () => {
+        if (target.isVisible()) inputRef?.focus();
+      },
     };
   };
 
   const handleSecondaryPaste = async (event: ComposerPaste, insertText: (text: string) => void) => {
     focusPane(1);
     const target = secondaryComposerDraft.capture();
-    const ws = secondaryWorkspaceRecord();
-    const isRemote = isRemoteWorkspace(ws);
-    await handlePanePaste(event, {
-      ...secondaryDropOpts(target),
-      workspaceId: secondaryWorkspaceId() ?? undefined,
-      deviceId: secondarySessionDevice(),
-      connection: target.connection,
-      isRemote,
-      onInsertText: text => insertIntoDraft(target, insertText, text),
-      onFocusInput: () => { if (target.isVisible()) inputRef?.focus(); },
-    });
+    await intakeComposerPaste(
+      event,
+      text => insertIntoDraft(target, insertText, text),
+      secondaryAttachmentTarget(target),
+    );
   };
 
   const followed = () => secondaryExternalHistory.history()?.kind === "source";
@@ -11745,7 +11691,7 @@ function SecondaryComposerDock() {
       onFocusPane={() => focusPane(1)}
       onPaste={(event, insertText) => void handleSecondaryPaste(event, insertText)}
       onFileDrop={event => {
-        if (event.uris?.length) handlePaneUriDrop(event.uris, event.mimeTypes ?? [], secondaryDropOpts());
+        intakeComposerDrop(event, secondaryAttachmentTarget());
       }}
       inputRef={el => {
         inputRef = el;
@@ -11799,15 +11745,14 @@ function SecondaryComposerDock() {
             onSelect: fromPlus(() => { focusPane(1); openSessionWhiteboard(boardOwnerForPane(1)); }),
           },
           {
-            id: "secondary-reference",
-            icon: "at",
-            label: tr("sessions.referenceFile"),
-            accessibilityLabel: "secondary-reference",
-            onSelect: fromPlus(() => openMention(secondaryMentionOwner)),
-          },
-          {
-            id: "secondary-composer-acp", icon: "bot", label: tr("sessions.delegateAcp"), accessibilityLabel: "secondary-composer-acp",
-            onSelect: fromPlus(() => openMention(secondaryMentionOwner, "acp")),
+            id: "sec-pick-files",
+            icon: "paperclip",
+            label: tr("chat.attach.pickFiles"),
+            accessibilityLabel: "secondary-attach-file",
+            onSelect: fromPlus(() => {
+              focusPane(1);
+              void attachFilesFromPicker(secondaryAttachmentTarget());
+            }),
           },
           {
             id: "sec-pick-images",
@@ -11819,6 +11764,17 @@ function SecondaryComposerDock() {
               const target = secondaryComposerDraft.capture();
               void attachImagesFromPicker(image => attachImageToDraft(target, image), target.isVisible);
             }),
+          },
+          {
+            id: "secondary-reference",
+            icon: "at",
+            label: tr("sessions.referenceFile"),
+            accessibilityLabel: "secondary-reference",
+            onSelect: fromPlus(() => openMention(secondaryMentionOwner)),
+          },
+          {
+            id: "secondary-composer-acp", icon: "bot", label: tr("sessions.delegateAcp"), accessibilityLabel: "secondary-composer-acp",
+            onSelect: fromPlus(() => openMention(secondaryMentionOwner, "acp")),
           },
         ];
         const targetWorkspaceId = secondaryWorkspaceId() || activeWorkspaceId();
@@ -11882,6 +11838,7 @@ function SecondarySessionPane(props?: { auxPaneHosted?: boolean }) {
       onPress={() => (splitPaneOpen() && focusedPane() !== 1 ? activateSecondary : undefined)}
       style={() => ({
         flexGrow: 1 - sessionSplitRatio(),
+        flexShrink: 1,
         flexBasis: 0,
         minWidth: SESSION_PANE_MIN_WIDTH,
       })}
@@ -11918,58 +11875,85 @@ function SecondarySessionPane(props?: { auxPaneHosted?: boolean }) {
   );
 }
 
-/** BTW composes the ordinary transcript and footer, without persistent message actions. */
-function BtwTurn(props: { entry: SideQuestion }) {
-  const hovered = signal(false);
-  const rounds = computed(() => props.entry.state === "running" ? props.entry.rounds : props.entry.rounds.map(round => ({
-    ...round, completed: true, thinkingEnded: true,
-    tools: round.tools.map(tool => ["queued", "waiting", "running", "confirmation"].includes(tool.status)
-      ? { ...tool, status: "cancelled" as const } : tool),
-  })));
-  const blocks = computed(() => buildLiveDisplayBlocks(rounds(), rounds));
-  const waitingPlacement = computed(() => liveWaitingPlacement(props.entry.state === "running", blocks(), rounds(), rounds));
-  const prefix = () => `btw-${props.entry.requestId}-`;
-  const footerTurn = computed(() => props.entry.transcript ?? {
-    turnId: props.entry.turnId ?? `btw-turn-${props.entry.requestId}`,
-    user: { text: props.entry.question },
-    items: props.entry.rounds.filter(round => round.text).map(round => ({ kind: "text", text: round.text })),
+const syntheticBtwTurnCache = new WeakMap<SideQuestion, TranscriptTurnView>();
+
+/**
+ * Projects a settled/stopped ephemeral BTW entry into the exact `TranscriptTurnView`
+ * consumed by `buildTranscriptBlockProjection` and `SessionTranscriptList`, so BTW
+ * and normal sessions share a single virtualized transcript renderer end to end.
+ */
+function btwEntryToTranscriptTurn(entry: SideQuestion, turnIndex: number): TranscriptTurnView {
+  if (entry.transcript) return entry.transcript;
+  const cached = syntheticBtwTurnCache.get(entry);
+  if (cached && cached.turnIndex === turnIndex) return cached;
+  const items: ApiTranscriptItemView[] = [];
+  entry.rounds.forEach((round, roundIndex) => {
+    if (round.thinking.trim()) {
+      items.push({
+        kind: "thinking",
+        id: round.roundId === "__default__" || entry.rounds.length === 1 ? "live-thinking" : `live-thinking-${round.roundId}`,
+        roundIndex,
+        text: round.thinking,
+        ...(round.reasoningKind ? { reasoningKind: round.reasoningKind } : {}),
+      });
+    }
+    let cursor = 0;
+    let segment = 0;
+    for (const tool of round.tools) {
+      const offset = Math.max(cursor, tool.textOffset ?? 0);
+      if (offset > cursor) {
+        const slice = round.text.slice(cursor, offset);
+        if (slice.trim()) {
+          items.push({ kind: "text", id: `${round.roundId}-text-${segment}`, roundIndex, text: slice });
+          segment += 1;
+        }
+        cursor = offset;
+      }
+      const settledStatus = ["queued", "waiting", "running", "confirmation"].includes(tool.status)
+        ? "cancelled"
+        : tool.status;
+      items.push({
+        kind: "tool",
+        roundIndex,
+        tool: {
+          id: tool.toolId,
+          name: tool.effectiveToolName || tool.toolName,
+          status: settledStatus,
+          ...(tool.input !== undefined ? { input: tool.input } : {}),
+          ...(tool.result !== undefined ? { result: tool.result } : {}),
+          ...(tool.resultForAssistant ? { resultForAssistant: tool.resultForAssistant } : {}),
+          ...(tool.error !== undefined ? { error: tool.error } : {}),
+          ...(tool.durationMs !== undefined ? { durationMs: tool.durationMs } : {}),
+          ...(tool.startedAt !== undefined ? { startMs: tool.startedAt } : {}),
+          ...(settledStatus === "completed" ? { success: true } : settledStatus === "failed" ? { success: false } : {}),
+        },
+      });
+    }
+    const tail = round.text.slice(cursor);
+    if (tail.trim()) {
+      items.push({ kind: "text", id: `${round.roundId}-text-${segment}`, roundIndex, text: tail });
+    }
   });
-  return (
-    <View
-      accessibilityLabel={`btw-turn-${props.entry.requestId}`}
-      onMouseEnter={() => hovered.set(true)}
-      onMouseLeave={() => hovered.set(false)}
-      style={{ width: "100%", gap: space.md }}
-    >
-      <UserBubble
-        partKey={`btw-${props.entry.requestId}`}
-        text={props.entry.question}
-        timestamp={props.entry.transcript?.user.timestampMs}
-        images={props.entry.images}
-      />
-      <View accessibilityLabel="side-question-answer" style={{ width: "100%", gap: space.sm }}>
-        <If when={Boolean(props.entry.transcript)}>
-          <TranscriptItems items={turnItems(props.entry.transcript)} preserveFullReply={true} ephemeral={true} />
-        </If>
-        <If when={!props.entry.transcript}>
-          <LiveTranscriptBlocks
-            blocks={blocks}
-            pane={rounds}
-            cardPrefix={prefix()}
-            live={props.entry.state === "running"}
-            trailingGroupAwaitingNext={() => waitingPlacement() === "trailing-group"}
-            startedAt={() => props.entry.startedAt}
-          />
-        </If>
-        <If when={waitingPlacement() === "indicator"}>
-          <TurnWaitingIndicator startedAt={() => props.entry.startedAt} accessibilityLabel="side-question-state" />
-        </If>
-        <If when={props.entry.state !== "running"}>
-          <TurnFooter turn={footerTurn()} visible={hovered() || compactLayout()} allowFork={false} />
-        </If>
-      </View>
-    </View>
-  );
+  const view: TranscriptTurnView = {
+    turnId: entry.turnId ?? `btw-turn-${entry.requestId}`,
+    turnIndex,
+    kind: "user_dialog",
+    status: entry.state === "failed" ? "failed" : entry.state === "cancelled" ? "cancelled" : "done",
+    settled: true,
+    user: {
+      id: `btw-user-${entry.requestId}`,
+      text: entry.question,
+      timestampMs: entry.startedAt,
+      ...(entry.images?.length ? { images: entry.images } : {}),
+      ...(entry.composerPresentation ? { composerPresentation: entry.composerPresentation } : {}),
+    },
+    items,
+    ...(entry.error ? { error: entry.error } : {}),
+    startTimeMs: entry.startedAt,
+    assistantTimestampMs: entry.startedAt,
+  };
+  syntheticBtwTurnCache.set(entry, view);
+  return view;
 }
 
 /**
@@ -12032,14 +12016,16 @@ function quoteInSideQuestion(text: string): void {
 }
 
 function BtwSessionPane(props?: { compact?: boolean; auxPaneHosted?: boolean }) {
-  const selection = useTranscriptSelection(() => currentSideQuestionParent()?.deviceId ?? "");
-  let lastBtwContentHeight = 0;
-  const btwActiveRailKey = signal("");
-  const btwTurnRowRefs = new Map<string, ViewRef>();
-  const btwTurnOffsets = new Map<string, number>();
-
+  btwSlash.mount();
   ensureModelsLoaded();
+  subscribeContextUsage();
 
+  let listRef: ListRef | undefined;
+  const btwActiveRailKey = signal("");
+  let btwFirstViewableIndex = -1;
+  let btwViewableCount = 0;
+
+  const isCompact = Boolean(props?.compact);
   const current = () => sideQuestion();
   const history = () => sideQuestionHistory();
   const running = computed(() => current()?.state === "running");
@@ -12048,7 +12034,8 @@ function BtwSessionPane(props?: { compact?: boolean; auxPaneHosted?: boolean }) 
       !running() && !sideQuestionClosing() && !sideQuestionStopping() &&
       (Boolean(sideQuestionDraft().trim()) ||
         sideQuestionImageAttachments().length > 0 ||
-        sideQuestionFileAttachments().length > 0) &&
+        sideQuestionFileAttachments().length > 0 ||
+        sideQuestionSessionReferences().length > 0) &&
       Boolean(currentSideQuestionParent()) &&
       !sideQuestionUnsupported(),
   );
@@ -12056,23 +12043,98 @@ function BtwSessionPane(props?: { compact?: boolean; auxPaneHosted?: boolean }) 
     const first = history()[0]?.question ?? "";
     return first ? collapsedExcerpt(first, 40) : "";
   });
-  const btwJumpRows = computed(() => history().map(item => ({ key: item.requestId })));
-  const btwHistoryByKey = computed(() => {
-    const map = new Map<string, (ReturnType<typeof history>)[number]>();
-    for (const entry of history()) map.set(entry.requestId, entry);
-    return map;
+
+  const btwStageKey = computed(() => {
+    const parent = currentSideQuestionParent();
+    return parent ? `btw:${parent.deviceId}/${parent.sessionId}` : "btw:empty";
   });
-  const btwPreviewOf = (key: string): TurnJumpPreviewData | null => {
-    const item = btwHistoryByKey().get(key);
-    if (!item) return null;
-    return {
-      prompt: collapsedExcerpt(item.question, 140),
-      reply: collapsedExcerpt(item.answer, 220),
-    };
+  const btwLivePane: LivePane = () => sideQuestion()?.rounds ?? [];
+
+  const btwVisibleTurnRows = computed<TurnRow[]>(() => {
+    const entries = history();
+    const rows: TurnRow[] = [];
+    entries.forEach((entry, index) => {
+      if (entry.state === "running") return;
+      const turn = btwEntryToTranscriptTurn(entry, index);
+      const childKey = sessionKey(entry.childSessionId, entry.deviceId);
+      const turnId = turn.turnId || entry.turnId || `btw-turn-${entry.requestId}`;
+      rows.push({
+        key: `${childKey}|turn:${turnId}`,
+        turn,
+        sessionKey: childKey,
+        ephemeral: true,
+        accessibilityLabel: `btw-turn-${entry.requestId}`,
+        cardPrefix: `btw-${entry.requestId}-`,
+      });
+    });
+    return rows;
+  });
+
+  const btwTranscriptBlocks = computed<TranscriptBlockProjection>(() => {
+    const runningEntry = history().find(item => item.state === "running") ?? null;
+    if (!runningEntry) {
+      return buildTranscriptBlockProjection(btwVisibleTurnRows(), true, liveStreamedTurnIds);
+    }
+    const rounds = runningEntry.rounds;
+    const liveBlocks = buildLiveDisplayBlocks(rounds, btwLivePane);
+    const waitingPlacement = liveWaitingPlacement(true, liveBlocks, rounds, btwLivePane);
+    const turnId = runningEntry.turnId ?? `btw-turn-${runningEntry.requestId}`;
+    const childKey = sessionKey(runningEntry.childSessionId, runningEntry.deviceId);
+    const images: UserImage[] = (runningEntry.images ?? []).map((img, idx) => ({
+      id: img.id || `btw-img-${idx}`,
+      name: img.name,
+      ...(img.dataUrl ? { dataUrl: img.dataUrl } : {}),
+      ...(img.imagePath ? { imagePath: img.imagePath } : {}),
+    }));
+    return buildTranscriptBlockProjection(btwVisibleTurnRows(), true, liveStreamedTurnIds, {
+      pane: btwLivePane,
+      sessionKeyId: childKey,
+      liveTurnId: turnId,
+      pendingTurnId: "",
+      userPrompt: {
+        text: runningEntry.question,
+        images,
+        ...(runningEntry.referenceDraft ? { referenceDraft: runningEntry.referenceDraft } : {}),
+        createdAt: runningEntry.startedAt,
+      },
+      liveDisplayBlocks: liveBlocks,
+      awaitingResponse: waitingPlacement === "indicator",
+      trailingGroupAwaitingNext: waitingPlacement === "trailing-group",
+      waitingStartedAt: () => runningEntry.startedAt,
+      reserveFooterSpace: shouldReserveLiveFooterSpace(false, liveBlocks),
+      cardPrefix: `btw-${runningEntry.requestId}-`,
+      ephemeral: true,
+      accessibilityLabel: `btw-turn-${runningEntry.requestId}`,
+      waitingAccessibilityLabel: "side-question-state",
+    });
+  });
+
+  const btwRailTurnRows = computed<TurnRow[]>(() => btwTranscriptBlocks().railTurnRows);
+  const btwColumnPadX = () => (isCompact ? space.lg : paneColumnPadX(btwRailTurnRows().length >= 2));
+
+  const syncBtwRailForLatest = () => {
+    const rows = btwRailTurnRows();
+    if (rows.length === 0) {
+      if (btwActiveRailKey() !== "") btwActiveRailKey.set("");
+      return;
+    }
+    if (btwScroll.following()) {
+      const last = rows[rows.length - 1]!.key;
+      if (btwActiveRailKey() !== last) btwActiveRailKey.set(last);
+    }
   };
 
-  const syncBtwRail = (scrollY: number) => {
-    const rows = btwJumpRows();
+  const btwScroll = createTranscriptScrollController({
+    onAtBottom: syncBtwRailForLatest,
+    onScrollStart: () => {
+      if (hoveredSecondaryTurnKey()) hoveredSecondaryTurnKey.set("");
+    },
+  });
+
+  const syncBtwRailFromViewable = (viewableItems: ReadonlyArray<ViewToken<TranscriptBlockRow>>) => {
+    btwFirstViewableIndex = viewableItems[0]?.index ?? -1;
+    btwViewableCount = viewableItems.length;
+    const rows = btwRailTurnRows();
     if (rows.length === 0) {
       if (btwActiveRailKey() !== "") btwActiveRailKey.set("");
       return;
@@ -12082,94 +12144,142 @@ function BtwSessionPane(props?: { compact?: boolean; auxPaneHosted?: boolean }) 
       if (btwActiveRailKey() !== last) btwActiveRailKey.set(last);
       return;
     }
-    const threshold = scrollY + 96;
-    let active = rows[0]!.key;
-    for (const row of rows) {
-      const offset = btwTurnOffsets.get(row.key);
-      if (offset !== undefined && offset <= threshold) active = row.key;
+    const firstTurnKey = viewableItems[0]?.item?.turnKey;
+    if (firstTurnKey && btwActiveRailKey() !== firstTurnKey) {
+      btwActiveRailKey.set(firstTurnKey);
     }
-    if (btwActiveRailKey() !== active) btwActiveRailKey.set(active);
   };
-
-  const btwScroll = createTranscriptScrollController({
-    onAtBottom: () => syncBtwRail(0),
-  });
-  cleanup(() => {
-    btwScroll.dispose();
-  });
 
   const jumpToBtwTurn = (rowKey: string) => {
-    const ref = rowKey ? btwTurnRowRefs.get(rowKey) : undefined;
-    if (!ref) return;
+    const index = rowKey ? btwTranscriptBlocks().firstIndexByTurnKey.get(rowKey) : undefined;
+    if (index === undefined) return;
     btwScroll.detachForNavigation(500);
     btwActiveRailKey.set(rowKey);
-    ref.reveal({ vertical: "start", animated: !motionReduced() });
-  };
-
-  effect(() => {
-    const list = history();
-    list.length;
-    current()?.rounds;
-    current()?.transcript;
-    syncBtwRail(0);
-    btwScroll.notifyContentChanged();
-  });
-
-  const btwDropOpts = () => ({
-    workspaceRoot: currentSideQuestionParent()?.workspacePath || "",
-    idPrefix: "btw-",
-    onAddImage: addSideQuestionImageAttachment,
-    onAddFile: addSideQuestionFileAttachment,
-  });
-
-  const handleBtwPaste = async (event: ComposerPaste, insertText: (text: string) => void) => {
-    const parent = currentSideQuestionParent();
-    const owner = parent?.workspaceId
-      ? fleetWorkspaceByKey({ deviceId: parent.deviceId, workspaceId: parent.workspaceId }) : null;
-    const isRemote = owner ? owner.kind === "remote_ssh"
-      : parent?.workspaceId === activeWorkspaceId() && isRemoteActiveWorkspace();
-    await handlePanePaste(event, {
-      ...btwDropOpts(),
-      workspaceId: parent?.workspaceId || undefined,
-      deviceId: parent?.deviceId,
-      isRemote,
-      onInsertText: insertText,
-      onFocusInput: () => btwComposerInputRef?.focus(),
+    listRef?.scrollToIndex({
+      index,
+      viewPosition: 0,
+      animated: isShortHop(index, btwFirstViewableIndex, btwViewableCount),
     });
   };
 
-  const submit = () => {
+  cleanup(() => {
+    btwScroll.dispose();
+    hoveredSecondaryTurnKey.set("");
+    listRef = undefined;
+  });
+
+  let lastBtwFollowKey = "";
+  effect(() => {
+    const blocks = btwTranscriptBlocks();
+    const active = current();
+    const rounds = active?.rounds ?? [];
+    syncBtwRailForLatest();
+    const stepCount = rounds.reduce((sum, round) => sum + round.tools.length + (round.thinking ? 1 : 0), 0);
+    const nextKey = [
+      btwStageKey(),
+      blocks.lastStructuralRowKey,
+      blocks.structuralRowCount,
+      active?.requestId ?? "",
+      active?.state ?? "",
+      rounds.length,
+      stepCount,
+    ].join("|");
+    if (nextKey !== lastBtwFollowKey) {
+      lastBtwFollowKey = nextKey;
+      btwScroll.notifyContentChanged();
+    }
+  });
+
+  effect(() => {
+    const childId = sideQuestionChildId();
     const parent = currentSideQuestionParent();
-    if (!canSend() || !parent) return;
+    if (childId && parent) {
+      void loadSessionPermissionMode(childId, {
+        workspaceId: parent.workspaceId ?? null,
+        workspacePath: parent.workspacePath ?? "",
+        turnId: current()?.turnId ?? null,
+      });
+    }
+  });
+
+  effect(() => {
+    const parent = currentSideQuestionParent();
+    if (!parent) return;
+    btwEffectiveModelId();
+    void ensureReasoningLoaded({
+      sessionId: parent.sessionId,
+      deviceId: parent.deviceId,
+      workspaceId: parent.workspaceId ?? null,
+    });
+  });
+
+  const openBtwPermissionPicker = (anchor: ViewRef | null) => {
+    const parent = currentSideQuestionParent();
+    if (!parent) return;
+    if (!isCompact) focusPane(1);
+    permissionModeTarget.set({
+      sessionId: sideQuestionChildId() ?? parent.sessionId,
+      workspaceId: parent.workspaceId ?? null,
+      workspacePath: parent.workspacePath ?? "",
+      turnId: current()?.turnId ?? null,
+      btw: true,
+    });
+    permissionPillAnchor.set(anchor);
+    permissionModeAlign.set("end");
+    const next = !permissionModePickerOpen();
+    closePickers();
+    permissionModePickerOpen.set(next);
+  };
+
+  const btwAttachmentTarget = (): ComposerAttachmentTarget => {
+    const parent = currentSideQuestionParent();
+    const ws = btwParentWorkspaceRecord();
+    const isRemote = ws ? isRemoteWorkspace(ws)
+      : parent?.workspaceId === activeWorkspaceId() && isRemoteActiveWorkspace();
+    return {
+      workspaceId: parent?.workspaceId || undefined,
+      workspaceRoot: parent?.workspacePath || "",
+      deviceId: parent?.deviceId ?? "",
+      isRemote,
+      allowLocalPath: isLocalAttachmentPathAllowed({ deviceId: parent?.deviceId ?? "", workspace: ws }),
+      connection: backendConnection(),
+      idPrefix: "btw-",
+      onAddImage: addSideQuestionImageAttachment,
+      onAddFile: addSideQuestionFileAttachment,
+      onNotice: (message, tone = "error") => pushToast(localizeHostError(message), tone),
+      onFocus: () => btwComposerInputRef?.focus(),
+    };
+  };
+
+  const handleBtwPaste = async (event: ComposerPaste, insertText: (text: string) => void) => {
+    if (!isCompact) focusPane(1);
+    await intakeComposerPaste(event, insertText, btwAttachmentTarget());
+  };
+
+  const submit = () => {
+    if (!canSend()) return;
     btwScroll.jumpToEnd({ animated: false });
-    void askSideQuestion(
-      {
-        ...parent,
-        modelId: sideQuestionModelOverride(),
-      },
-      sideQuestionDraft(),
-    );
+    void btwSlash.submit();
   };
 
-  const handleScroll = (event: ScrollEvent) => {
-    selection.scrolled(event.offset.y);
-    btwScroll.handleScroll(event);
-    syncBtwRail(event.offset.y);
+  const activateBtw = () => {
+    if (!isCompact && sideQuestionOpen()) focusPane(1);
   };
-
-  const isCompact = Boolean(props?.compact);
   const showAuxToggle = () => !isCompact && !(props?.auxPaneHosted && auxPaneOpen());
-  const btwColumnPadX = () => (isCompact ? space.lg : paneColumnPadX(history().length >= 2));
 
   return (
     <SessionPaneShell
       testID={isCompact ? undefined : "side-question-pane"}
       accessibilityLabel="side-question-sheet"
+      interactive={() => !isCompact}
+      onInteract={activateBtw}
+      onPress={() => (!isCompact && sideQuestionOpen() && focusedPane() !== 1 ? activateBtw : undefined)}
       style={() =>
         isCompact
           ? { flex: 1 }
           : {
               flexGrow: 1 - sessionSplitRatio(),
+              flexShrink: 1,
               flexBasis: 0,
               minWidth: SESSION_PANE_MIN_WIDTH,
             }
@@ -12180,10 +12290,22 @@ function BtwSessionPane(props?: { compact?: boolean; auxPaneHosted?: boolean }) 
             testID="side-question-header"
             title={() => tr("btw.title")}
             subtitle={firstSubtitle}
+            focused={() => focusedPane() === 1}
+            inactive={() => focusedPane() !== 1}
             stacked={() => Boolean(firstSubtitle())}
             hasMeta={() => Boolean(firstSubtitle())}
             leadingIcon="sparkles"
             bordered={() => true}
+            focusAccessibilityLabel="btw-pane-focus"
+            focusIndicatorTestID="btw-pane-active-indicator"
+            onFocus={activateBtw}
+            deviation={compact => (
+              <DeviationChip
+                sessionId={sideQuestionChildId}
+                accessibilityLabel="btw-session-permission-deviation"
+                compact={compact}
+              />
+            )}
             actions={
               <>
                 <If when={history().length > 0}>
@@ -12213,188 +12335,120 @@ function BtwSessionPane(props?: { compact?: boolean; auxPaneHosted?: boolean }) 
           />
         </If>
       }
+      banners={
+        <If when={sideQuestionUnsupported()}>
+          <View style={{ paddingHorizontal: btwColumnPadX(), paddingTop: space.sm }}>
+            <View style={{ width: "100%", maxWidth: contentWidth(), alignSelf: "center" }}>
+              <InlineBanner
+                tone="warning"
+                accessibilityLabel="side-question-unsupported"
+                message={tr("btw.hostUpdate")}
+              />
+            </View>
+          </View>
+        </If>
+      }
       transcript={
-        <View style={{ flex: 1, minHeight: 0, position: "relative" }}>
-          <Scroll
-            smoothWheel
-            wheelLineHeight={CONVERSATION_WHEEL_LINE_HEIGHT}
-            ref={el => {
-              btwScroll.attach(el);
-            }}
-            style={{ flex: 1, minHeight: 0 }}
-            contentStyle={{
-              flexGrow: 1,
-              paddingHorizontal: btwColumnPadX(),
-              paddingTop: space.xl,
-              paddingBottom: space.x3l,
-            }}
-            onWheel={btwScroll.handleWheel}
-            onScrollDragStart={btwScroll.handleScrollDragStart}
-            onScrollDragEnd={btwScroll.handleScrollDragEnd}
-            onMomentumStart={btwScroll.handleMomentumStart}
-            onMomentumEnd={btwScroll.handleMomentumEnd}
-            onScroll={handleScroll}
-          >
-            <View
-              onLayout={event => {
-                const nextH = event.bounds.size.height;
-                if (lastBtwContentHeight > 0 && nextH > lastBtwContentHeight + 0.5) {
-                  btwScroll.handleTailResize(nextH - lastBtwContentHeight);
-                }
-                lastBtwContentHeight = nextH;
-              }}
-              style={{
-                width: "100%",
-                maxWidth: contentWidth(),
-                alignSelf: "center",
-                flexGrow: history().length === 0 ? 1 : 0,
-                gap: 16,
-              }}
-            >
-              <If when={!sideQuestionCloseRequest() && sideQuestionStopError()}>
-                {error => <FloatingNotice tone="danger" message={tr("btw.stopFailed", { error: localizeHostError(error()) })} />}
-              </If>
-              <If when={sideQuestionUnsupported()}>
-                <InlineBanner
-                  tone="warning"
-                  accessibilityLabel="side-question-unsupported"
-                  message={tr("btw.hostUpdate")}
-                />
-              </If>
-
-              <If when={history().length === 0 && !sideQuestionUnsupported()}>
+        <SessionTranscriptList
+          pane={1}
+          isBtw={true}
+          ephemeral={true}
+          livePane={btwLivePane}
+          hideRail={() => isCompact}
+          paddingHorizontal={btwColumnPadX}
+          sessionKey={btwStageKey}
+          isLoadingEmpty={() => false}
+          onCommitSession={() => {
+            btwActiveRailKey.set("");
+            hoveredSecondaryTurnKey.set("");
+            btwScroll.reset();
+          }}
+          blocks={btwTranscriptBlocks}
+          visibleTurnRows={btwVisibleTurnRows}
+          railTurnRows={btwRailTurnRows}
+          hasEarlier={() => false}
+          loadingEarlier={() => false}
+          onLoadEarlier={() => {}}
+          scrollController={btwScroll}
+          onListRef={el => {
+            listRef = el;
+          }}
+          onViewableItemsChange={syncBtwRailFromViewable}
+          activeRailKey={btwActiveRailKey}
+          onJumpTurn={jumpToBtwTurn}
+          railAccessibilityLabel="btw-turn-jump-rail"
+          railTickPrefix="btw-turn-jump-"
+          onJumpLatest={() => btwScroll.jumpToEnd({ animated: !motionReduced() })}
+          latestAccessibilityLabel="btw-jump-latest"
+          empty={() => history().length === 0}
+          emptyView={() => (
+            <If when={!sideQuestionUnsupported()}>
+              <View
+                style={{
+                  flex: 1,
+                  justifyContent: "center",
+                  alignItems: "center",
+                  paddingHorizontal: btwColumnPadX(),
+                  paddingVertical: space.xxl,
+                  gap: space.md,
+                }}
+              >
                 <View
                   style={{
-                    flexGrow: 1,
-                    justifyContent: "center",
+                    width: 40,
+                    height: 40,
+                    borderRadius: radii.lg,
+                    borderCurve: "continuous",
+                    backgroundColor: palette().surfaceTertiary,
+                    borderWidth: 1,
+                    borderColor: palette().borderSubtle,
                     alignItems: "center",
-                    paddingVertical: space.xxl,
-                    gap: space.md,
+                    justifyContent: "center",
                   }}
                 >
-                  <View
-                    style={{
-                      width: 40,
-                      height: 40,
-                      borderRadius: radii.lg,
-                      borderCurve: "continuous",
-                      backgroundColor: palette().surfaceTertiary,
-                      borderWidth: 1,
-                      borderColor: palette().borderSubtle,
-                      alignItems: "center",
-                      justifyContent: "center",
-                    }}
-                  >
-                    <Icon name="sparkles" size={18} color={palette().accent} />
-                  </View>
-                  <Text
-                    style={{
-                      ...textStyle("caption", { color: palette().textMuted }),
-                      textAlign: "center",
-                      maxWidth: 320,
-                    }}
-                  >
-                    {tr("btw.body")}
-                  </Text>
+                  <Icon name="sparkles" size={18} color={palette().accent} />
                 </View>
-              </If>
-
-              <Each of={history()} key={item => item.requestId}>
-                {entry => (
-                  <View
-                    ref={el => {
-                      const key = entry().requestId;
-                      if (el) btwTurnRowRefs.set(key, el);
-                      else {
-                        btwTurnRowRefs.delete(key);
-                        btwTurnOffsets.delete(key);
-                      }
-                    }}
-                    onLayout={event => {
-                      const y = event.bounds.origin.y;
-                      if (Number.isFinite(y)) btwTurnOffsets.set(entry().requestId, y);
-                    }}
-                    style={{ gap: space.md }}
-                  >
-                    <TranscriptSelectionContext.Provider value={selection}>
-                      <BtwTurn entry={entry()} />
-                    </TranscriptSelectionContext.Provider>
-
-                    <If when={entry().state === "cancelled"}>
-                      <View
-                        accessibilityLabel="side-question-state"
-                        style={transcriptRowStyle(false)}
-                      >
-                        <TranscriptRowIconSlot>
-                          <Icon name="info" size={14} color={palette().textMuted} />
-                        </TranscriptRowIconSlot>
-                        <Text style={textStyle("label", { color: palette().textMuted })}>
-                          {tr("btw.stopped")}
-                        </Text>
-                      </View>
-                    </If>
-
-                    <If when={entry().state === "failed"}>
-                      <View
-                        accessibilityLabel="side-question-state"
-                        style={{
-                          flexDirection: "row",
-                          alignItems: "flex-start",
-                          gap: space.sm,
-                          paddingLeft: space.md,
-                          borderLeftWidth: 2,
-                          borderColor: palette().danger,
-                        }}
-                      >
-                        <TranscriptRowIconSlot style={{ marginTop: 2 }}>
-                          <Icon name="close" size={14} color={palette().danger} />
-                        </TranscriptRowIconSlot>
-                        <Text style={{ ...textStyle("body", { color: palette().text }), flex: 1, minWidth: 0 }}>
-                          {tr("btw.failed", { error: entry().error ? localizeHostError(entry().error!) : "" })}
-                        </Text>
-                      </View>
-                    </If>
-                  </View>
-                )}
-              </Each>
-            </View>
-          </Scroll>
-          <TranscriptSelectionToolbar selection={selection} onQuote={quoteInSideQuestion} onBtw={quoteInSideQuestion} />
-
-          <If when={!isCompact}>
-            <TurnJumpRail
-              rows={btwJumpRows}
-              previewOf={btwPreviewOf}
-              activeKey={btwActiveRailKey}
-              onJump={jumpToBtwTurn}
-              accessibilityLabel="btw-turn-jump-rail"
-              tickPrefix="btw-turn-jump-"
-            />
-          </If>
-
-          <If when={!btwScroll.following()}>
-            <LatestPill
-              accessibilityLabel="btw-jump-latest"
-              onPress={() => btwScroll.jumpToEnd({ animated: !motionReduced() })}
-            />
-          </If>
-        </View>
+                <Text
+                  style={{
+                    ...textStyle("caption", { color: palette().textMuted }),
+                    textAlign: "center",
+                    maxWidth: 320,
+                  }}
+                >
+                  {tr("btw.body")}
+                </Text>
+              </View>
+            </If>
+          )}
+          notice={() => ""}
+          loadEarlierAccessibilityLabel="btw-load-earlier"
+          turnError={() =>
+            !sideQuestionCloseRequest() && sideQuestionStopError()
+              ? tr("btw.stopFailed", { error: localizeHostError(sideQuestionStopError()) })
+              : ""
+          }
+          onDismissTurnError={() => sideQuestionStopError.set("")}
+          sendNotice={() => ""}
+          onDismissSendNotice={() => {}}
+        />
       }
       preComposer={
-        <>
-          <PermissionPrompts sessionId={() => sideQuestion()?.childSessionId ?? null} padX={btwColumnPadX} />
-          <QuestionPrompts
-            items={() => questionsForSession(sideQuestion()?.childSessionId ?? null, sideQuestion()?.deviceId ?? "")}
-            device={() => sessionAttentionDevice(sideQuestion()?.deviceId ?? "")}
-            padX={btwColumnPadX}
-          />
-        </>
+        <If when={Boolean(sideQuestionChildId())}>
+          <>
+            <PermissionPrompts sessionId={() => sideQuestionChildId()} padX={btwColumnPadX} />
+            <QuestionPrompts
+              items={() => questionsForSession(sideQuestionChildId(), sideQuestion()?.deviceId ?? "")}
+              device={() => sessionAttentionDevice(sideQuestion()?.deviceId ?? "")}
+              padX={btwColumnPadX}
+            />
+          </>
+        </If>
       }
       composer={
         <SessionComposer
           pane="btw"
           padX={btwColumnPadX}
-          sessionId={() => currentSideQuestionParent()?.sessionId ?? null}
+          sessionId={() => sideQuestionChildId() ?? currentSideQuestionParent()?.sessionId ?? null}
           deviceId={() => currentSideQuestionParent()?.deviceId ?? ""}
           workspaceId={() => currentSideQuestionParent()?.workspaceId ?? null}
           draft={sideQuestionDraft}
@@ -12405,26 +12459,50 @@ function BtwSessionPane(props?: { compact?: boolean; auxPaneHosted?: boolean }) 
           compact={() => isCompact}
           images={sideQuestionImageAttachments}
           files={sideQuestionFileAttachments}
+          references={sideQuestionSessionReferences}
+          onRemoveReference={removeSideQuestionSessionReference}
           attachmentIdPrefix="btw-"
           onRemoveImage={id => removeSideQuestionImageAttachment(id)}
           onRemoveFile={id => removeSideQuestionFileAttachment(id)}
           onSubmit={submit}
           onStop={() => void cancelSideQuestion()}
+          onFocusPane={activateBtw}
           onPaste={(event, insertText) => void handleBtwPaste(event, insertText)}
           onFileDrop={event => {
-            if (event.uris?.length) handlePaneUriDrop(event.uris, event.mimeTypes ?? [], btwDropOpts());
+            intakeComposerDrop(event, btwAttachmentTarget());
           }}
           inputRef={el => { btwComposerInputRef = el; }}
+          cardRef={el => btwComposerCardAnchor.set(el)}
+          plusAnchor={btwComposerPlusAnchor}
+          onInputChange={(next, caret) => {
+            sideQuestionDraft.set(next);
+            syncInlineMention(next, caret, false, btwMentionOwner);
+          }}
+          onFocusChange={focused => btwComposerFocused.set(focused)}
+          onSelectionChange={end => syncInlineMention(sideQuestionDraft(), end, true, btwMentionOwner)}
+          onCaretMove={bounds => btwComposerCaretBounds.set(bounds)}
+          onKeyPress={key => {
+            if (mentionOpen() && mentionInline() && mentionPane() === "btw") handleMentionKeyNavigation(key);
+            else btwSlash.handleKey(key);
+          }}
           autoFocus={true}
           inputAccessibilityLabel="side-question-input"
           sendAccessibilityLabel="side-question-ask"
           stopAccessibilityLabel="side-question-stop"
           plusAccessibilityLabel="btw-composer-plus"
+          agentAccessibilityLabel="btw-agent-picker"
           modelAccessibilityLabel="btw-bot-capsule-trigger"
-          showAgentPicker={false}
-          showReasoning={false}
-          showPermissionShield={false}
-          showContextRing={false}
+          reasoningAccessibilityLabel="btw-reasoning-picker"
+          permissionAccessibilityLabel="btw-permission-mode-pill"
+          permissionWarningAccessibilityLabel="btw-permission-mode-warning"
+          contextAccessibilityLabel="btw-context-usage"
+          showAgentPicker={true}
+          agentLocked={() => true}
+          showModelPicker={true}
+          showReasoning={true}
+          showPermissionShield={true}
+          onOpenPermissionPicker={anchor => openBtwPermissionPicker(anchor)}
+          showContextRing={true}
           plusItems={(compact, anchor, close) => {
             const fromPlus = (action: () => void) => () => {
               close();
@@ -12432,15 +12510,50 @@ function BtwSessionPane(props?: { compact?: boolean; auxPaneHosted?: boolean }) 
             };
             const items: DropdownMenuItem[] = [
               {
+                id: "btw-pick-files",
+                icon: "paperclip",
+                label: tr("chat.attach.pickFiles"),
+                accessibilityLabel: "btw-attach-file",
+                onSelect: fromPlus(() => {
+                  activateBtw();
+                  void attachFilesFromPicker(btwAttachmentTarget());
+                }),
+              },
+              {
                 id: "btw-pick-images",
                 icon: "image",
                 label: tr("chat.attach.pickImages"),
                 accessibilityLabel: "btw-attach-image-file",
                 onSelect: fromPlus(() => {
+                  activateBtw();
                   void attachImagesFromPicker(addSideQuestionImageAttachment);
                 }),
               },
+              {
+                id: "btw-reference",
+                icon: "at",
+                label: tr("sessions.referenceFile"),
+                accessibilityLabel: "btw-reference",
+                onSelect: fromPlus(() => openMention(btwMentionOwner)),
+              },
+              {
+                id: "btw-composer-acp",
+                icon: "bot",
+                label: tr("sessions.delegateAcp"),
+                accessibilityLabel: "btw-composer-acp",
+                onSelect: fromPlus(() => openMention(btwMentionOwner, "acp")),
+              },
             ];
+            if (history().length > 0) {
+              items.push({
+                id: "btw-new-thread",
+                icon: "plus",
+                label: tr("nav.newSession"),
+                separator: true,
+                accessibilityLabel: "btw-composer-plus-new-thread",
+                onSelect: fromPlus(() => requestSideQuestionClose(undefined, "reset")),
+              });
+            }
             return items;
           }}
         />
@@ -12469,8 +12582,14 @@ function SessionWorkspace(props: SessionsSceneProps) {
     },
     { active: () => Boolean(activeSessionId()) },
   );
+  let wasBtwSplitOpen = untracked(sideQuestionOpen);
   effect(() => {
-    if (sideQuestionOpen() && splitPaneOpen()) {
+    const btwOpen = sideQuestionOpen();
+    if (btwOpen && !wasBtwSplitOpen) {
+      setSessionSplitRatio(SESSION_SPLIT_DEFAULT_RATIO);
+    }
+    wasBtwSplitOpen = btwOpen;
+    if (btwOpen && splitPaneOpen()) {
       closeSplitPane(1);
     }
   });
@@ -12541,16 +12660,16 @@ function SessionWorkspace(props: SessionsSceneProps) {
     >
       <SessionPaneShell
         testID="primary-session-pane"
-        interactive={() => splitPaneOpen()}
+        interactive={() => anyRightSplitOpen()}
         onInteract={() => {
-          if (splitPaneOpen()) focusPane(0);
+          if (anyRightSplitOpen()) focusPane(0);
         }}
-        onPress={() => (splitPaneOpen() && focusedPane() !== 0 ? () => focusPane(0) : undefined)}
+        onPress={() => (anyRightSplitOpen() && focusedPane() !== 0 ? () => focusPane(0) : undefined)}
         controlInsets={() => reserveSpaceForPanes() ? {} : overlayInset()}
         style={() => ({
-          flex: showSplit() ? undefined : 1,
           flexGrow: showSplit() ? sessionSplitRatio() : 1,
-          flexBasis: showSplit() ? 0 : undefined,
+          flexShrink: 1,
+          flexBasis: 0,
           minWidth: showSplit() ? SESSION_PANE_MIN_WIDTH : 0,
         })}
         header={<ConversationHeader paneToRight={showSplit} auxPaneHosted={props?.auxPaneHosted} />}

@@ -57,7 +57,7 @@ export interface MentionHit {
 }
 
 export interface MentionOwner {
-  pane: "primary" | "secondary";
+  pane: "primary" | "secondary" | "btw";
   key: () => string | null;
   sessionId: () => string | null;
   deviceId: () => string;
@@ -87,7 +87,7 @@ let owner = primaryMentionOwner;
 let ownerKey: string | null = null;
 
 export const mentionOpen = signal(false);
-export const mentionPane = signal<"primary" | "secondary">("primary");
+export const mentionPane = signal<"primary" | "secondary" | "btw">("primary");
 export type MentionSource =
   | "sources"
   | "all"
