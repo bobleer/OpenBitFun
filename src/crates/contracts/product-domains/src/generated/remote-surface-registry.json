@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "digest": "fnv1a64:306977f3248222e7",
+  "digest": "fnv1a64:650ab06b677fdc89",
   "capabilities": {
     "ids": [
       "model_routing_v1",
@@ -8153,6 +8153,18 @@
       }
     },
     {
+      "id": "stage_controller_attachments",
+      "surface": "tauri_command",
+      "remoteWorkspace": "RemoteRouted",
+      "peer": {
+        "kind": "controller_local"
+      },
+      "cliPeer": {
+        "kind": "unsupported",
+        "reason": "the controller keeps this command; peer hosts refuse it before dispatch"
+      }
+    },
+    {
       "id": "start_acp_dialog_turn",
       "surface": "tauri_command",
       "remoteWorkspace": "LegacyUnaudited",
@@ -13530,6 +13542,12 @@
       "id": "ssh_test_connection",
       "route": {
         "kind": "by_target"
+      }
+    },
+    {
+      "id": "stage_controller_attachments",
+      "route": {
+        "kind": "entry_local"
       }
     },
     {

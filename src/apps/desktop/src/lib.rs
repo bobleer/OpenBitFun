@@ -801,6 +801,7 @@ backend_commands![
     backend_protocol::native_commands::get_clipboard_image,
     backend_protocol::native_commands::write_clipboard_image,
     paste_controller_files,
+    stage_controller_attachments,
     workspace_paste_target,
     paste_files,
     get_config,

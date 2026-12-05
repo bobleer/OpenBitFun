@@ -591,6 +591,7 @@
       "export_local_file_to_path",
       "paste_controller_files",
       "paste_files",
+      "stage_controller_attachments",
       "workspace_paste_target",
       "write_clipboard_image"
     ],

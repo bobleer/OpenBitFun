@@ -827,6 +827,7 @@ const FLEET_ROUTES: &[FleetRouting] = &[
     target("ssh_start_port_forward"),
     target("ssh_stop_port_forward"),
     target("ssh_test_connection"),
+    local("stage_controller_attachments"),
     owner("start_acp_dialog_turn",                                     Session,   "request.sessionId"),
     owner("start_dialog_turn",                                         Session,   "request.sessionId"),
     owner("start_file_watch",                                          Workspace, "request.workspaceId"),

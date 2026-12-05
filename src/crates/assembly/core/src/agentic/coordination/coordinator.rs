@@ -7336,6 +7336,19 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
             self.session_manager.is_transient_session(&session_id),
         );
 
+        let turn_tool_context =
+            crate::agentic::tools::tool_context_runtime::build_tool_description_context(
+                &runtime_agent_type,
+                session_workspace.as_ref(),
+                workspace_services.as_ref(),
+                Some(&session_id),
+                None,
+                None,
+                None,
+                &skill_agent_context_vars,
+                &runtime_tool_restrictions,
+            );
+
         // Materialize references only when a queued turn is actually being
         // dispatched. The agent receives local artifact URIs, never a path to
         // another session's persisted storage.
@@ -7353,6 +7366,14 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
                 user_message_metadata.as_ref(),
             )
             .await?,
+        );
+        additional_prepended_messages.extend(
+            super::file_attachments::materialize_attached_context_for_turn(
+                &original_user_input,
+                user_message_metadata.as_ref(),
+                &turn_tool_context,
+            )
+            .await,
         );
 
         let wrapped_user_input_payload = self
@@ -7398,23 +7419,11 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
         if let Some(images) = image_contexts.as_ref().filter(|images| !images.is_empty()) {
             image_input_messages.push(Message::user_multimodal(String::new(), images.clone()));
         }
-        let image_tool_context =
-            crate::agentic::tools::tool_context_runtime::build_tool_description_context(
-                &runtime_agent_type,
-                session_workspace.as_ref(),
-                workspace_services.as_ref(),
-                Some(&session_id),
-                None,
-                None,
-                None,
-                &skill_agent_context_vars,
-                &runtime_tool_restrictions,
-            );
         let image_requirement = ExecutionEngine::resolve_image_input_requirement(
             &image_input_messages,
             0,
             session.config.enable_tools,
-            &image_tool_context,
+            &turn_tool_context,
         )
         .await;
 
@@ -12419,10 +12428,12 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
                 )
                 .await?;
         } else if let Some(selection) = initial_model_selection {
-            self.update_session_model_selection(
+            self.update_session_model_selection_with_options(
                 child_session_id,
                 &selection.model_id,
                 selection.reasoning_preset.as_deref(),
+                selection.routing_mode.as_deref(),
+                selection.context_window_override,
             )
             .await?;
         } else if let Some(model_id) = model_id

@@ -872,6 +872,7 @@ pub(super) const OPERATIONS: &[OperationDefinition] = &[
     op("ssh_start_port_forward",                                     Agnostic,    Proxied,          CLI_NO_DESKTOP_IDE_SURFACE),
     op("ssh_stop_port_forward",                                      Agnostic,    Proxied,          CLI_NO_DESKTOP_IDE_SURFACE),
     op("ssh_test_connection",                                        Agnostic,    Proxied,          CLI_NO_DESKTOP_IDE_SURFACE),
+    op("stage_controller_attachments",                               Routed,      ControllerLocal,  REFUSED),
     op("start_acp_dialog_turn",                                      Unaudited,   Proxied,          HANDLED),
     op("start_dialog_turn",                                          Routed,      Proxied,          HANDLED),
     op("start_file_watch",                                           Unsupported, Proxied,          HANDLED),
