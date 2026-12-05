@@ -181,14 +181,12 @@ export function PromptReferenceEditor(props: {
     if (mounted && !composition && !editor.composing) props.onAcceptSuggestion?.();
   });
   // Forward app/shell shortcuts through RichEditor so NSH's catch-all `ctrl+`/`cmd+`
-  // binding table does not swallow them (especially on web where `overFocused` is ignored).
-  const shortcutKeys = new RichEditorPlugin("composer-shortcuts").captureKeys(
-    richEditorForwardKeys(),
-    key => {
-      if (shortcutRecording()) return;
-      dispatchRichEditorKey(key);
-    },
-  );
+  // binding table does not swallow them while the composer is focused.
+  const shortcutKeys = new RichEditorPlugin("composer-shortcuts");
+  const handleShortcutKey = (key: string) => {
+    if (!mounted || shortcutRecording()) return;
+    dispatchRichEditorKey(key);
+  };
   const pastePlugin = new RichEditorPlugin("composer-paste")
     .handlePaste((_slice, data) => {
       if (!mounted || props.disabled) return true;
@@ -225,6 +223,13 @@ export function PromptReferenceEditor(props: {
   copyKeys.capturing = false;
   effect(() => { pickerKeys.capturing = Boolean(props.pickerOpen?.()); });
   effect(() => { escapeKey.capturing = Boolean(props.onEscape) && !props.disabled && !props.pickerOpen?.(); });
+  effect(() => {
+    try {
+      shortcutKeys.captureKeys(richEditorForwardKeys(), handleShortcutKey);
+    } catch (error) {
+      console.warn("Failed to update composer RichEditor shortcut forwarding", error);
+    }
+  });
   effect(() => { shortcutKeys.capturing = !shortcutRecording(); });
   effect(() => { suggestionKeys.capturing = Boolean(props.suggestionActive?.()) && !props.pickerOpen?.(); });
   let lastRevision = editor.revision;

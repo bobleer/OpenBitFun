@@ -301,3 +301,65 @@ for (const platform of ["macos", "windows", "linux", "web"] as const) {
     await app.waitFor("global-search-dialog");
   });
 }
+
+test("mounted RichEditor composer and visual Markdown editor react to live shortcut changes", async () => {
+  const mdPath = "/repo/LIVE.md";
+  const { backend, writes } = filesBackend({ [mdPath]: "# Live\n\nBody.\n" });
+  const base = backend.handlers["openbitfun.invoke"];
+  let keybindings: Record<string, unknown> = { __version__: 1, overrides: {} };
+  backend.handlers["openbitfun.invoke"] = (data: unknown) => {
+    const { action, request } = (data ?? {}) as { action?: string; request?: { path?: string } };
+    if (action === "get_config" && request?.path === "app.keybindings") {
+      return { ok: true, value: keybindings };
+    }
+    return base(data);
+  };
+
+  const app = await open("../App.tsx", { ...MACOS, host: { handlers: backend.handlers } });
+  // 1. Mount and focus PromptReferenceEditor (<RichEditor>) in the composer.
+  await app.waitFor("composer");
+  await app.type("composer", "[$code-review] draft");
+  await app.waitFor("composer-prompt-reference-skill-code-review");
+
+  // Rebind `search.global` to Mod+P while the composer RichEditor stays mounted and focused.
+  keybindings = {
+    __version__: 1,
+    overrides: {
+      "search.global": { key: "p", ctrl: true },
+      "file.save": { key: "s", ctrl: true, shift: true },
+    },
+  };
+  await app.host.send("openbitfun.event", {
+    event: "account://settings-applied",
+    payload: { keys: ["app.keybindings"] },
+  });
+
+  await app.keyboard.press("mod+p");
+  await app.waitFor("global-search-dialog");
+  await app.keyboard.press("escape");
+  await app.waitFor("global-search-dialog", { state: "gone" });
+
+  // 2. Mount and focus visual MarkdownDocumentEditor (<RichEditor>), then rebind `file.save` live.
+  await openToolScene(app, "files");
+  await app.waitFor("LIVE.md");
+  await app.press("LIVE.md");
+  await app.waitFor("file-editor");
+  await app.type("file-editor", " first");
+  await app.keyboard.press("mod+shift+s");
+  await app.waitUntil(() => writes.some(entry => entry.filePath === mdPath && entry.content?.includes("first")));
+
+  // Rebind `file.save` back to Mod+J while the Markdown RichEditor stays mounted and focused.
+  keybindings = {
+    __version__: 1,
+    overrides: {
+      "file.save": { key: "j", ctrl: true, shift: true },
+    },
+  };
+  await app.host.send("openbitfun.event", {
+    event: "account://settings-applied",
+    payload: { keys: ["app.keybindings"] },
+  });
+  await app.type("file-editor", " second");
+  await app.keyboard.press("mod+shift+j");
+  await app.waitUntil(() => writes.some(entry => entry.filePath === mdPath && entry.content?.includes("second")));
+});
