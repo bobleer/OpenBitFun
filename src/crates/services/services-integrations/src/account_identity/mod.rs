@@ -6,6 +6,7 @@ mod email;
 mod flow;
 #[cfg(test)]
 mod refresh_tests;
+#[cfg_attr(not(feature = "remote-connect"), allow(unused_imports))]
 pub(crate) use credentials::profile_credential_vault;
 use credentials::CredentialStore;
 pub use credentials::{
