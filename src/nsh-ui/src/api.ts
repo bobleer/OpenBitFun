@@ -1177,10 +1177,15 @@ interface SnapshotCleanupResult {
   errors: string[];
 }
 
-export function inspectSnapshotStorage(period: SnapshotPeriod) {
-  return invokeCommand<SnapshotStorageOverview>("inspect_snapshot_storage", { period });
+export function inspectSnapshotStorage(period: SnapshotPeriod, route?: InvokeCommandOptions) {
+  return invokeCommand<SnapshotStorageOverview>("inspect_snapshot_storage", { period }, route);
 }
 
-export function cleanSnapshotStorage(workspaceId: string, period: SnapshotPeriod, candidates: SnapshotCandidate[]) {
-  return invokeCommand<SnapshotCleanupResult>("clean_snapshot_storage", { workspaceId, period, candidates });
+export function cleanSnapshotStorage(
+  workspaceId: string,
+  period: SnapshotPeriod,
+  candidates: SnapshotCandidate[],
+  route?: InvokeCommandOptions,
+) {
+  return invokeCommand<SnapshotCleanupResult>("clean_snapshot_storage", { workspaceId, period, candidates }, route);
 }

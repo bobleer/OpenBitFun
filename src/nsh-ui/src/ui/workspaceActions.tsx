@@ -12,8 +12,7 @@
 
 import { Clipboard, signal, Text, View, type JSX } from "nsh";
 import { revealInExplorer, type WorkspaceRecord } from "../api";
-import { fleetActive, invokeCommand, invokeRawCommand, listenEvent, pickLocalDirectory, windowShellId } from "../bridge";
-import { controllerPort } from "../controller/controllerPort";
+import { fleetActive, invokeCommand, invokeRawCommand, listenEvent } from "../bridge";
 import { fleetDeviceById, refreshFleetNavigator } from "../fleetStore";
 import { formatBytes } from "../format";
 import { isTransferCancelled } from "../shared/errorUtils";
@@ -24,6 +23,7 @@ import {
   disconnectSsh,
   openPortForwardModal,
   openSshConnectionModal,
+  pickDirectoryForDevice,
   remoteWorkspaceAliasOf,
 } from "../sshRemoteStore";
 import {
@@ -789,10 +789,18 @@ const transferId = signal("");
 const transferProgress = signal<{ done: number; total: number } | null>(null);
 const transferNotice = signal("");
 
-/** Whether this window can name a local path for the workspace's connection. */
+/**
+ * Whether SSH path transfer (`remote_upload_from_local_path` /
+ * `remote_download_to_local_path`) is supported by the device that holds this
+ * workspace's SSH connection. Desktop hosts serve it locally and over fleet
+ * (picking the host-side folder via OS picker locally or the in-app host
+ * directory browser on peers/web/phone); CLI peer hosts do not implement it.
+ */
 export function transferAvailableHere(target: WorkspaceActionTarget): boolean {
-  if (controllerPort() || windowShellId() === "browser") return false;
-  return sessionIsOnThisMachine(target);
+  if (!fleetActive() || !target.deviceId) return true;
+  const device = fleetDeviceById(target.deviceId);
+  if (!device) return true;
+  return device.hostKind.toLowerCase() !== "cli";
 }
 
 function posixBase(path: string): string {
@@ -825,9 +833,14 @@ export function openTransfer(workspace: WorkspaceActionTarget, connectionId: str
 }
 
 async function chooseLocalFolder(): Promise<void> {
+  const target = transferTarget();
   try {
-    const picked = await pickLocalDirectory({ title: tr("transfer.chooseFolder") });
-    if (picked) transferLocal.set(picked);
+    await pickDirectoryForDevice({
+      title: tr("transfer.chooseFolder"),
+      deviceId: target?.workspace.deviceId,
+      initialPath: transferLocal().trim() || undefined,
+      onSelect: picked => transferLocal.set(picked),
+    });
   } catch (error) {
     transferNotice.set(errorText(error));
   }
@@ -920,10 +933,20 @@ function progressText(): string {
 function TransferDialog(): JSX.Element {
   const upload = () => transferTarget()?.direction === "upload";
   const running = () => transferId() !== "";
+  const transferSubtitle = (): string | undefined => {
+    const deviceId = transferTarget()?.workspace.deviceId;
+    if (!fleetActive() || !deviceId) return undefined;
+    const dev = fleetDeviceById(deviceId);
+    if (dev && !dev.isClientDevice && dev.name) {
+      return tr("ssh.deviceWorkspaceSubtitle", { device: dev.name });
+    }
+    return undefined;
+  };
   return (
     <ModalDialog
       open={Boolean(transferTarget())}
       title={upload() ? tr("transfer.uploadTitle", { name: transferTarget()?.workspace.name ?? "" }) : tr("transfer.downloadTitle", { name: transferTarget()?.workspace.name ?? "" })}
+      subtitle={transferSubtitle()}
       size="md"
       accessibilityLabel="workspace-transfer-modal"
       closeOnBackdropPress={!running()}

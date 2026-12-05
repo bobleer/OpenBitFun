@@ -173,19 +173,40 @@ async function revealSessionStorage(target: SessionActionTarget): Promise<void> 
   }
 }
 
-/** Writes the session's Markdown transcript on its device; a local file is shown in the file manager. */
+/** Writes the session's Markdown transcript on its device; locally reveals it, remotely downloads it here. */
 async function exportSessionMarkdown(target: SessionActionTarget): Promise<void> {
   try {
+    const route = routeOptions(target);
     const exported = await invokeCommand<{ transcriptPath?: string; transcript_path?: string }>(
       "export_session_transcript",
       { session_id: target.sessionId, workspace_id: target.workspaceId, tools: true },
-      routeOptions(target),
+      route,
     );
     const path = exported?.transcriptPath ?? exported?.transcript_path ?? "";
-    pushToast(tr("shell.session.exported", { title: target.title }), "success");
     if (path && sessionIsOnThisMachine(target)) {
+      pushToast(tr("shell.session.exported", { title: target.title }), "success");
       await revealInExplorer(path, target.workspaceId).catch(() => undefined);
+      return;
     }
+    if (path) {
+      const { downloadHostFileToController } = await import("../fileStore");
+      const delivered = await downloadHostFileToController(path, route);
+      if (delivered?.savedPath) {
+        pushToast(tr("files.downloadSaved", { path: delivered.savedPath }), "success");
+        return;
+      }
+      if (delivered?.mode === "save") {
+        pushToast(tr("files.downloadStarted", { name: delivered.fileName }), "info");
+        return;
+      }
+      if (delivered?.mode === "share") {
+        pushToast(tr("shell.session.exported", { title: target.title }), "success");
+        return;
+      }
+      pushToast(tr("shell.session.exportedAt", { title: target.title, path }), "success");
+      return;
+    }
+    pushToast(tr("shell.session.exported", { title: target.title }), "success");
   } catch (error) {
     pushToast(tr("shell.session.exportFailed", { error: errorText(error) }), "error");
   }

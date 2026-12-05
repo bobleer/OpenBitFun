@@ -28,7 +28,7 @@ import { errorText, invokeSettingsMutation } from "./settingsMutations";
 import { setPromptSuggestionsEnabled } from "./promptSuggestionStore";
 import { TASK_MODEL_ROWS } from "./taskModelStore";
 import { currentDeviceScopeKey, isDeviceOnThisMachine } from "./shared/deviceScope";
-import { runStep } from "./state";
+import { deviceContext, runStep } from "./state";
 import { superAgentUi } from "./productGates"; // wave23-E
 
 export type FieldKind = "boolean" | "select" | "number" | "text" | "model" | "model-target";
@@ -1763,9 +1763,8 @@ export async function setMemoryEnabled(value: boolean): Promise<void> {
   }
 }
 
-/** Shows the memory folder in the host's file manager (`get_memory_paths`). */
+/** Shows the memory folder in the host's file manager locally, or in-app on peers/web/phone (`get_memory_paths`). */
 export async function openMemoryFolder(): Promise<void> {
-  if (!isDeviceOnThisMachine()) return;
   const op = memoryOperation("open");
   if (!op) return;
   try {
@@ -1773,10 +1772,21 @@ export async function openMemoryFolder(): Promise<void> {
       "get_memory_paths",
       {}, op.route,
     );
-    if (!op.current() || !isDeviceOnThisMachine()) return;
+    if (!op.current()) return;
     const folder = paths?.memoriesRootDir ?? paths?.memories_root_dir ?? "";
     if (!folder) throw new Error(tr("settings.memory.noFolder"));
-    await invokeCommand("reveal_in_explorer", { path: folder }, op.route);
+    if (isDeviceOnThisMachine()) {
+      await invokeCommand("reveal_in_explorer", { path: folder }, op.route);
+    } else {
+      const { openHostFileBrowser } = await import("./sshRemoteStore");
+      await openHostFileBrowser({
+        deviceId: deviceContext() || undefined,
+        title: tr("settings.memory.openFolder"),
+        initialPath: folder,
+        selectDirectoriesOnly: false,
+        readOnly: true,
+      });
+    }
   } catch (error) {
     op.fail(error);
   } finally {

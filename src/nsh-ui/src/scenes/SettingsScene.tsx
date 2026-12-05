@@ -38,7 +38,7 @@ import { backendConnection, entryDeviceId, fleetActive, invokeCommand, windowShe
 import { fleetDeviceById, fleetDevices, refreshFleetNavigator } from "../fleetStore";
 import { confirmBtwClose, setConfirmBtwClose } from "../btwStore";
 import { isCommandUnavailable } from "../hostCommands";
-import { isRemotePeerContext } from "../shared/deviceScope";
+import { isDeviceOnThisMachine, isRemotePeerContext } from "../shared/deviceScope";
 import { isRemoteWorkspace } from "../shared/workspaceUtils";
 import { errorMessageOf } from "../shared/errorUtils";
 import { ImageGenerationSettings } from "./ImageGenerationSettings";
@@ -1012,7 +1012,7 @@ export function canOpenSettingsSearchTarget(id: SettingsPageId, anchor?: string)
   const pageId = resolveSettingsPage(id);
   const page = ALL_SETTINGS_PAGES.find(entry => entry.id === pageId);
   if (!page || !settingsPageVisible(page)) return false;
-  if (pageId === "storage" && !localSnapshotStorageAvailable()) return false;
+  if (pageId === "storage" && !snapshotStorageAvailable()) return false;
   const section = anchor ?? SETTINGS_PAGE_ALIASES[id]?.anchor;
   return !section || page.anchors.some(entry => entry.id === section) ||
     SETTINGS_SECTIONS.some(entry => resolveSettingsPage(entry.page) === pageId && entry.id === section);
@@ -5090,8 +5090,30 @@ function LogFilesSection() {
                 >
                   {info().sessionLogDir || tr("settings.logs.noFolder")}
                 </Text>
+                <If when={Boolean(info().sessionLogDir)}>
+                  <IconButton
+                    icon="copy"
+                    size="sm"
+                    tooltip={tr("files.copyPath")}
+                    accessibilityLabel="logging-copy-folder"
+                    onPress={() => {
+                      const folder = info().sessionLogDir;
+                      if (!folder) return;
+                      void Clipboard.writeText(folder).then(
+                        () => pushToast(tr("shell.ws.pathCopied"), "success"),
+                        () => pushToast(tr("error.unsupported"), "error"),
+                      );
+                    }}
+                  />
+                </If>
                 <Button
-                  label={loggingBusy() === "reveal" ? tr("settings.logs.opening") : tr("common.open")}
+                  label={
+                    loggingBusy() === "reveal"
+                      ? tr("settings.logs.opening")
+                      : !isDeviceOnThisMachine()
+                        ? tr("common.browse")
+                        : tr("common.open")
+                  }
                   tooltip={tr("settings.logs.openFolder")}
                   variant="secondary"
                   size="sm"
@@ -7182,9 +7204,10 @@ function MemorySettingsSection() {
             disabled={actionsDisabled()} onPress={() => menuOpen.set(!menuOpen())} />
         </View>
         <DropdownMenu open={menuOpen()} anchor={menuAnchor} align="end" onClose={() => menuOpen.set(false)} items={[
-          { id: "memory-open-folder", label: tr("settings.memory.openFolder"), icon: "folder-open",
-            accessibilityLabel: "memory-open-folder", disabled: isRemotePeerContext(),
-            hint: isRemotePeerContext() ? tr("settings.memory.folderLocalOnly") : undefined, onSelect: () => void openMemoryFolder() },
+          { id: "memory-open-folder",
+            label: !isDeviceOnThisMachine() ? tr("settings.memory.browseFolder") : tr("settings.memory.openFolder"),
+            icon: "folder-open",
+            accessibilityLabel: "memory-open-folder", onSelect: () => void openMemoryFolder() },
           { id: "memory-reset-settings", label: tr("settings.memory.resetSettings"), icon: "undo",
             accessibilityLabel: "memory-reset-settings", onSelect: () => confirm.set("settings") },
           { id: "memory-reset", label: tr("settings.memory.reset"), icon: "trash", danger: true,
@@ -8031,10 +8054,20 @@ async function deleteAllArchived(): Promise<void> {
   }
 }
 
-/** These commands operate on the desktop's snapshot store, including its local SSH mirrors. */
-function localSnapshotStorageAvailable(): boolean {
-  return windowShellId() === "nsh-desktop" && !isRemotePeerContext()
-    && (!fleetActive() || !deviceContext() || deviceContext() === entryDeviceId());
+/**
+ * Snapshot storage commands run locally on this desktop or over fleet on any
+ * Desktop host that advertises `snapshot_storage_v1` (never leaking controller
+ * storage onto an older peer or CLI host).
+ */
+function snapshotStorageAvailable(): boolean {
+  if (windowShellId() === "nsh-desktop" && !isRemotePeerContext()
+    && (!fleetActive() || !deviceContext() || deviceContext() === entryDeviceId())) {
+    return true;
+  }
+  if (!fleetActive()) return false;
+  const target = deviceContext() || entryDeviceId() || "";
+  if (!target) return false;
+  return fleetDeviceById(target)?.hostCapabilities?.includes("snapshot_storage_v1") === true;
 }
 
 function SnapshotStorageSection() {
@@ -8048,8 +8081,13 @@ function SnapshotStorageSection() {
   const outcome = signal<{ message: string; warning: boolean } | null>(null);
   const expanded = signal<string[]>([]);
   let mounted = true;
-  cleanup(() => { mounted = false; });
+  let scanTicket = 0;
+  cleanup(() => { mounted = false; scanTicket += 1; });
 
+  const storageRoute = () => {
+    const target = deviceContext();
+    return fleetActive() && target ? { target } : undefined;
+  };
   const busy = () => scanning() || cleaning() || confirming();
   const rows = () => (data()?.workspaces ?? []).filter(row => !workspace() || row.workspaceId === workspace());
   const count = () => rows().reduce((sum, row) => sum + row.candidates.length, 0);
@@ -8062,29 +8100,45 @@ function SnapshotStorageSection() {
     ? tr("storage.hostUnsupported") : localizeHostError(errorMessageOf(cause));
 
   async function scan() {
-    if (!mounted || scanning() || !localSnapshotStorageAvailable()) return;
+    if (!mounted || !snapshotStorageAvailable()) return;
+    const ticket = ++scanTicket;
+    const route = storageRoute();
     scanning.set(true);
     error.set("");
     try {
-      const result = await inspectSnapshotStorage(period());
-      if (!mounted) return;
+      const result = await inspectSnapshotStorage(period(), route);
+      if (!mounted || ticket !== scanTicket) return;
       data.set(result);
       if (!result.workspaces.some(row => row.workspaceId === workspace())) workspace.set("");
     } catch (cause) {
-      if (mounted) {
+      if (mounted && ticket === scanTicket) {
         data.set(null);
         error.set(describeError(cause, "inspect_snapshot_storage"));
       }
     } finally {
-      if (mounted) scanning.set(false);
+      if (mounted && ticket === scanTicket) scanning.set(false);
     }
   }
-  untracked(() => void scan());
+  effect(() => {
+    const _device = deviceContext();
+    void _device;
+    untracked(() => {
+      workspace.set("");
+      data.set(null);
+      error.set("");
+      outcome.set(null);
+      expanded.set([]);
+      confirming.set(false);
+      void scan();
+    });
+  });
 
   async function clean() {
-    if (!confirming() || cleaning() || scanning() || !localSnapshotStorageAvailable()) return;
+    if (!confirming() || cleaning() || scanning() || !snapshotStorageAvailable()) return;
     const selected = rows().filter(row => row.candidates.length);
     const reviewedPeriod = period();
+    const route = storageRoute();
+    const ticket = scanTicket;
     cleaning.set(true);
     confirming.set(false);
     outcome.set(null);
@@ -8094,7 +8148,7 @@ function SnapshotStorageSection() {
     const errors: string[] = [];
     for (const row of selected) {
       try {
-        const result = await cleanSnapshotStorage(row.workspaceId, reviewedPeriod, row.candidates);
+        const result = await cleanSnapshotStorage(row.workspaceId, reviewedPeriod, row.candidates, route);
         removed += result.removedSessions;
         skipped += result.skippedSessions;
         freed += result.freedBytes;
@@ -8104,11 +8158,11 @@ function SnapshotStorageSection() {
         errors.push(row.name + " · " + describeError(cause, "clean_snapshot_storage"));
       }
     }
-    if (!mounted) return;
+    if (!mounted || ticket !== scanTicket) return;
     const summary = tr("storage.result", { sessions: formatCount(removed), skipped: formatCount(skipped), size: formatBytes(freed) });
     outcome.set({ message: [summary, ...errors].join("\n"), warning: skipped > 0 || errors.length > 0 });
     await scan();
-    if (mounted) cleaning.set(false);
+    if (mounted && ticket === scanTicket) cleaning.set(false);
   }
 
   return (
@@ -9013,7 +9067,7 @@ function SettingsPageBody(props: { pageId: SettingsPageId }) {
   if (page === "openbitfun") return <OpenBitFunSection />;
   if (page === "activity") return <ActivityPage />;
   if (page === "storage") return (
-    <If when={localSnapshotStorageAvailable()} else={
+    <If when={snapshotStorageAvailable()} else={
       <UnsupportedNote title={tr("settings.page.storage")} message={tr("storage.desktopOnly")} />
     }>
       <SnapshotStorageSection />

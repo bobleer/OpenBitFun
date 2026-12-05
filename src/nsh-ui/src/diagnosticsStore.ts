@@ -9,8 +9,10 @@
 // retried somewhere else.
 
 import { signal } from "nsh";
-import { invokeCommand } from "./bridge";
-import { runStep } from "./state";
+import { fleetActive, invokeCommand } from "./bridge";
+import { tr } from "./i18n";
+import { isDeviceOnThisMachine } from "./shared/deviceScope";
+import { deviceContext, runStep } from "./state";
 
 /** What `get_runtime_logging_info` reports about this run. */
 export interface RuntimeLoggingInfo {
@@ -78,7 +80,7 @@ export async function loadRuntimeLogging(): Promise<void> {
   });
 }
 
-/** Shows the session log folder in this machine's file manager. */
+/** Shows the session log folder in the file manager locally, or in-app on peers/web/phone. */
 export async function revealLogFolder(): Promise<void> {
   const folder = runtimeLogging()?.sessionLogDir;
   if (!folder) {
@@ -88,7 +90,18 @@ export async function revealLogFolder(): Promise<void> {
   loggingBusy.set("reveal");
   loggingNotice.set("");
   try {
-    await invokeCommand<unknown>("reveal_in_explorer", { path: folder });
+    if (isDeviceOnThisMachine()) {
+      await invokeCommand<unknown>("reveal_in_explorer", { path: folder });
+    } else {
+      const { openHostFileBrowser } = await import("./sshRemoteStore");
+      await openHostFileBrowser({
+        deviceId: deviceContext() || undefined,
+        title: tr("settings.logs.title"),
+        initialPath: folder,
+        selectDirectoriesOnly: false,
+        readOnly: true,
+      });
+    }
   } catch (error) {
     loggingNotice.set(error instanceof Error ? error.message : String(error));
   } finally {
@@ -97,19 +110,33 @@ export async function revealLogFolder(): Promise<void> {
 }
 
 /**
- * Writes a diagnostics bundle and shows where it landed. The bundle carries
- * whatever the sensitive-diagnostics switch allows, so the section says that
- * next to the button instead of asking twice.
+ * Writes a diagnostics bundle and shows where it landed. Locally it opens the
+ * system file manager; on a peer or browser/phone controller it downloads the
+ * bundle straight to the controller device when possible.
  */
 export async function exportDiagnosticsBundle(): Promise<void> {
   loggingBusy.set("export");
   loggingNotice.set("");
+  const target = deviceContext();
+  const route = fleetActive() && target ? { target } : undefined;
   try {
-    const result = await invokeCommand<Record<string, unknown>>("export_diagnostics_bundle", {});
+    const result = await invokeCommand<Record<string, unknown>>("export_diagnostics_bundle", {}, route);
     const bundlePath = readString(result, ["bundlePath", "bundle_path"]);
-    loggingNotice.set(bundlePath ? `Exported ${bundlePath}` : "Bundle exported");
-    if (bundlePath) {
+    if (bundlePath && isDeviceOnThisMachine()) {
+      loggingNotice.set(`Exported ${bundlePath}`);
       await invokeCommand<unknown>("reveal_in_explorer", { path: bundlePath }).catch(() => null);
+    } else if (bundlePath) {
+      const { downloadHostFileToController } = await import("./fileStore");
+      const delivered = await downloadHostFileToController(bundlePath, route);
+      loggingNotice.set(
+        delivered?.savedPath
+          ? tr("files.downloadSaved", { path: delivered.savedPath })
+          : delivered?.mode === "save"
+            ? tr("files.downloadStarted", { name: delivered.fileName })
+            : `Exported ${bundlePath}`,
+      );
+    } else {
+      loggingNotice.set("Bundle exported");
     }
   } catch (error) {
     loggingNotice.set(error instanceof Error ? error.message : String(error));

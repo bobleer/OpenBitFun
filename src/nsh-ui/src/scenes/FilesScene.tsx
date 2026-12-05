@@ -92,6 +92,7 @@ import {
   pasteFromClipboard,
   canImportNativeFiles,
   importDroppedFiles,
+  uploadFilesFromPicker,
   fileImportDirectory,
   pdfPreviewSupported,
   pendingEdit,
@@ -490,17 +491,30 @@ async function openHtmlGateway(path: string): Promise<void> {
 }
 
 /**
- * "Open in browser" asks the OS of the device that owns the file: offered only
- * in the desktop app, for a local workspace of this same device.
+ * "Open in browser": on local workspaces of this desktop it opens the local
+ * file directly; on peer or SSH remote workspaces on desktop it opens the
+ * controller's loopback HTML preview gateway URL in the user's browser.
  */
 function canOpenInSystemBrowser(): boolean {
-  if (windowShellId() !== "nsh-desktop" || isRemoteWorkspace()) return false;
-  return !fleetActive() || !deviceContext() || deviceContext() === entryDeviceId();
+  if (windowShellId() !== "nsh-desktop") return false;
+  if (!isRemoteWorkspace() && (!fleetActive() || !deviceContext() || deviceContext() === entryDeviceId())) {
+    return true;
+  }
+  return htmlGatewayAvailable();
 }
 
 async function openHtmlInSystemBrowser(path: string): Promise<void> {
   try {
-    await invokeCommand<unknown>("open_html_file_in_browser", { path });
+    const isLocalOwnFile =
+      !isRemoteWorkspace() && (!fleetActive() || !deviceContext() || deviceContext() === entryDeviceId());
+    if (isLocalOwnFile) {
+      await invokeCommand<unknown>("open_html_file_in_browser", { path });
+      return;
+    }
+    await openHtmlGateway(path);
+    const url = untracked(htmlGateway)?.url;
+    if (!url) throw new Error(untracked(htmlGatewayError) || tr("error.unsupported"));
+    await openUrl(url);
   } catch (error) {
     pushToast(localizeHostError(error instanceof Error ? error.message : String(error)), "error");
   }
@@ -754,12 +768,21 @@ function fileMenuItems(target: string | null = selectedPath()): DropdownMenuItem
       onSelect: () => createIn("directory"),
     },
     {
-      id: "paste",
-      label: tr("common.paste"),
-      icon: "clipboard-paste",
-      accessibilityLabel: "Paste",
-      onSelect: () => void pasteFromClipboard(target),
+      id: "upload-files",
+      label: tr("files.uploadFiles"),
+      icon: "upload",
+      accessibilityLabel: "Upload files",
+      onSelect: () => void uploadFilesFromPicker(target),
     },
+    ...(canImportNativeFiles()
+      ? [{
+          id: "paste",
+          label: tr("common.paste"),
+          icon: "clipboard-paste" as IconName,
+          accessibilityLabel: "Paste",
+          onSelect: () => void pasteFromClipboard(target),
+        }]
+      : []),
     { id: "sep-1", label: "", separator: true },
   );
   if (hasSelection) {

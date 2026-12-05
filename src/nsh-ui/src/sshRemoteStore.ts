@@ -14,19 +14,21 @@ import { isCommandUnavailable } from "./hostCommands";
 import { computed, signal } from "nsh";
 import { getRecentWorkspaces, type WorkspaceRecord } from "./api";
 import { fleetActive, invokeCommand, invokeRawCommand, listenEvent, pickLocalDirectory } from "./bridge";
-import { refreshFleetNavigator } from "./fleetStore";
+import { fleetDeviceById, refreshFleetNavigator } from "./fleetStore";
 import { localizeHostError, tr } from "./i18n";
-import { currentDeviceScopeKey } from "./shared/deviceScope";
+import { currentDeviceScopeKey, isDeviceOnThisMachine } from "./shared/deviceScope";
 import { isRemoteWorkspace } from "./shared/workspaceUtils";
 import {
   activeScene,
   activeWorkspace,
   closeWorkspace,
+  deviceContext,
   insertWorkspaceRecord,
   loadWorkspaces,
   navigateScene,
   onWorkspaceChanged,
   openPathWorkspace,
+  selectDeviceContext,
   selectWorkspace,
   workspaces,
 } from "./state";
@@ -285,11 +287,24 @@ export interface OpenSshConnectionOptions {
   onDismiss?: () => void;
 }
 
+export type FileBrowserMode = "ssh" | "host";
+
 export interface OpenRemoteFileBrowserOptions {
   homePath?: string;
   selectDirectoriesOnly?: boolean;
   connectionName?: string;
   sshHost?: string;
+  onSelect?: (path: string) => void;
+}
+
+export interface OpenHostFileBrowserOptions {
+  deviceId?: string;
+  deviceName?: string;
+  title?: string;
+  confirmLabel?: string;
+  initialPath?: string;
+  selectDirectoriesOnly?: boolean;
+  readOnly?: boolean;
   onSelect?: (path: string) => void;
 }
 
@@ -378,6 +393,78 @@ export function getRemoteParentPath(path: string): string | null {
   if (parts.length === 1) return "/";
   parts.pop();
   return `/${parts.join("/")}`;
+}
+
+export function isWindowsHostPath(path: string): boolean {
+  const trimmed = path.trim();
+  return /^[A-Za-z]:(?:[\\/]|$)/.test(trimmed) || trimmed.startsWith("\\\\");
+}
+
+export function normalizeHostPath(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "/";
+  if (/^[A-Za-z]:(?:[\\/]|$)/.test(trimmed)) {
+    const drive = `${trimmed[0].toUpperCase()}:`;
+    const rest = trimmed
+      .slice(2)
+      .replace(/\//g, "\\")
+      .replace(/\\+/g, "\\")
+      .replace(/^\\+/, "")
+      .replace(/\\+$/, "");
+    return rest ? `${drive}\\${rest}` : `${drive}\\`;
+  }
+  if (trimmed.startsWith("\\\\")) {
+    const rest = trimmed
+      .slice(2)
+      .replace(/\//g, "\\")
+      .replace(/\\+/g, "\\")
+      .replace(/^\\+/, "")
+      .replace(/\\+$/, "");
+    return rest ? `\\\\${rest}` : "\\\\";
+  }
+  return normalizeRemotePath(trimmed);
+}
+
+export function joinHostPath(dir: string, fileName: string): string {
+  const trimmedDir = dir.trim();
+  if (isWindowsHostPath(trimmedDir)) {
+    const base = normalizeHostPath(trimmedDir);
+    const cleaned = fileName
+      .trim()
+      .replace(/\//g, "\\")
+      .replace(/^\\+/, "")
+      .replace(/\\+$/, "");
+    if (!cleaned) return base;
+    return base.endsWith("\\") ? `${base}${cleaned}` : `${base}\\${cleaned}`;
+  }
+  return joinRemotePath(trimmedDir, fileName);
+}
+
+export function getHostParentPath(path: string): string | null {
+  const trimmed = path.trim();
+  if (!trimmed) return null;
+  if (/^[A-Za-z]:(?:[\\/]|$)/.test(trimmed)) {
+    const normalized = normalizeHostPath(trimmed);
+    const driveRoot = `${normalized[0]}:\\`;
+    if (normalized.length <= driveRoot.length) return null;
+    const parts = normalized.slice(3).split("\\").filter(Boolean);
+    if (parts.length <= 1) return driveRoot;
+    parts.pop();
+    return `${driveRoot}${parts.join("\\")}`;
+  }
+  if (trimmed.startsWith("\\\\")) {
+    const normalized = normalizeHostPath(trimmed);
+    const parts = normalized.slice(2).split("\\").filter(Boolean);
+    // Keep at least \\server\share as root.
+    if (parts.length <= 2) return null;
+    parts.pop();
+    return `\\\\${parts.join("\\")}`;
+  }
+  return getRemoteParentPath(trimmed);
+}
+
+export function getBrowserParentPath(path: string): string | null {
+  return browserMode() === "host" ? getHostParentPath(path) : getRemoteParentPath(path);
 }
 
 export function projectFolderName(path: string): string {
@@ -615,7 +702,12 @@ export const authPromptCertificatePath = signal<string>("");
 export const authPromptVerificationCode = signal<string>("");
 export const authPromptError = signal<string>("");
 
-// Remote File Browser state
+// Remote & Host File Browser state
+export const browserMode = signal<FileBrowserMode>("ssh");
+export const browserTargetDeviceId = signal<string | null>(null);
+export const browserTitle = signal<string>("");
+export const browserConfirmLabel = signal<string>("");
+export const browserReadOnly = signal<boolean>(false);
 export const browserConnectionId = signal<string | null>(null);
 export const browserConnectionName = signal<string>("");
 export const browserSshHost = signal<string>("");
@@ -1817,11 +1909,37 @@ export async function disconnectSsh(connectionId: string): Promise<void> {
 // Remote File Browser & Remote Workspace Open/Close
 // ============================================================================
 
-export async function loadRemoteDirectory(path: string): Promise<void> {
+function browserHostRoute(): { target: string } | undefined {
+  const target = browserTargetDeviceId();
+  return fleetActive() && target ? { target } : undefined;
+}
+
+function normalizeHostDirectoryEntries(raw: unknown): RemoteFileEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const entries: RemoteFileEntry[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const node = item as Record<string, unknown>;
+    const path = typeof node.path === "string" ? node.path : "";
+    const name = typeof node.name === "string" && node.name ? node.name : projectFolderName(path);
+    if (!path || !name) continue;
+    const isDir = Boolean(node.isDirectory ?? node.is_directory ?? node.isDir ?? node.is_dir);
+    const isSymlink = Boolean(node.isSymlink ?? node.is_symlink);
+    const size = typeof node.size === "number" ? node.size : undefined;
+    entries.push({ name, path, isDir, isFile: !isDir, isSymlink, size });
+  }
+  return entries.sort((a, b) => {
+    if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
+}
+
+export async function loadRemoteDirectory(path: string): Promise<boolean> {
+  const mode = browserMode();
   const connectionId = browserConnectionId();
-  if (!connectionId) return;
+  if (mode === "ssh" && !connectionId) return false;
   const ticket = ++directoryRequestTicket;
-  const normalized = normalizeRemotePath(path);
+  const normalized = mode === "host" ? normalizeHostPath(path) : normalizeRemotePath(path);
 
   browserLoading.set(true);
   browserError.set("");
@@ -1829,22 +1947,35 @@ export async function loadRemoteDirectory(path: string): Promise<void> {
   browserEditingPath.set(false);
 
   try {
-    const entries = await invokeRawCommand<RemoteFileEntry[]>("remote_read_dir", {
-      connectionId,
-      path: normalized,
-    });
-    if (ticket !== directoryRequestTicket) return;
-    const sorted = [...(Array.isArray(entries) ? entries : [])].sort((a, b) => {
-      if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
-      return a.name.localeCompare(b.name);
-    });
+    let sorted: RemoteFileEntry[];
+    if (mode === "host") {
+      const nodes = await invokeCommand<unknown[]>(
+        "get_directory_children",
+        { path: normalized, remoteConnectionId: "" },
+        browserHostRoute(),
+      );
+      if (ticket !== directoryRequestTicket) return false;
+      sorted = normalizeHostDirectoryEntries(nodes);
+    } else {
+      const entries = await invokeRawCommand<RemoteFileEntry[]>("remote_read_dir", {
+        connectionId: connectionId!,
+        path: normalized,
+      });
+      if (ticket !== directoryRequestTicket) return false;
+      sorted = [...(Array.isArray(entries) ? entries : [])].sort((a, b) => {
+        if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      });
+    }
     browserEntries.set(sorted);
     browserCurrentPath.set(normalized);
     browserPathInput.set(normalized);
+    return true;
   } catch (error) {
     if (ticket === directoryRequestTicket) {
       browserError.set(errorMessage(error));
     }
+    return false;
   } finally {
     if (ticket === directoryRequestTicket) {
       browserLoading.set(false);
@@ -1865,9 +1996,37 @@ export async function createRemoteDirectory(
   rawNameOrPath: string,
   navigateInto = true,
 ): Promise<boolean> {
-  const connectionId = browserConnectionId();
+  const mode = browserMode();
   const trimmed = rawNameOrPath.trim();
-  if (!connectionId || !trimmed) return false;
+  if (!trimmed) return false;
+  if (mode === "host") {
+    if (browserReadOnly()) return false;
+    const isAbs = trimmed.startsWith("/") || isWindowsHostPath(trimmed);
+    const targetPath = isAbs
+      ? normalizeHostPath(trimmed)
+      : joinHostPath(browserCurrentPath(), trimmed);
+    browserBusy.set(true);
+    browserError.set("");
+    try {
+      await invokeCommand<unknown>(
+        "create_directory",
+        { path: targetPath, remoteConnectionId: "" },
+        browserHostRoute(),
+      );
+      browserNewDirOpen.set(false);
+      browserNewDirName.set("");
+      await loadRemoteDirectory(navigateInto ? targetPath : browserCurrentPath());
+      return true;
+    } catch (error) {
+      browserError.set(errorMessage(error));
+      return false;
+    } finally {
+      browserBusy.set(false);
+    }
+  }
+
+  const connectionId = browserConnectionId();
+  if (!connectionId) return false;
   const targetPath = trimmed.startsWith("/")
     ? normalizeRemotePath(trimmed)
     : joinRemotePath(browserCurrentPath(), trimmed);
@@ -1900,24 +2059,40 @@ export async function createRemoteDirectory(
 }
 
 export async function submitRemoteRename(): Promise<boolean> {
-  const connectionId = browserConnectionId();
+  const mode = browserMode();
   const entry = browserRenamingEntry();
   const nextName = browserRenameValue().trim();
-  if (!connectionId || !entry || !nextName) return false;
+  if (!entry || !nextName) return false;
+  if (mode === "host" && browserReadOnly()) return false;
   if (nextName === entry.name) {
     browserRenamingEntry.set(null);
     return true;
   }
-  const parent = getRemoteParentPath(entry.path) ?? "/";
-  const newPath = joinRemotePath(parent, nextName);
+  const connectionId = browserConnectionId();
+  if (mode === "ssh" && !connectionId) return false;
+
+  const parent =
+    mode === "host"
+      ? (getHostParentPath(entry.path) ?? browserCurrentPath())
+      : (getRemoteParentPath(entry.path) ?? "/");
+  const newPath =
+    mode === "host" ? joinHostPath(parent, nextName) : joinRemotePath(parent, nextName);
   browserBusy.set(true);
   browserError.set("");
   try {
-    await invokeRawCommand<void>("remote_rename", {
-      connectionId,
-      oldPath: entry.path,
-      newPath,
-    });
+    if (mode === "host") {
+      await invokeCommand<unknown>(
+        "rename_file",
+        { oldPath: entry.path, newPath, remoteConnectionId: "" },
+        browserHostRoute(),
+      );
+    } else {
+      await invokeRawCommand<void>("remote_rename", {
+        connectionId: connectionId!,
+        oldPath: entry.path,
+        newPath,
+      });
+    }
     browserRenamingEntry.set(null);
     browserRenameValue.set("");
     await loadRemoteDirectory(browserCurrentPath());
@@ -1931,17 +2106,37 @@ export async function submitRemoteRename(): Promise<boolean> {
 }
 
 export async function confirmRemoteDelete(): Promise<boolean> {
-  const connectionId = browserConnectionId();
+  const mode = browserMode();
   const entry = browserConfirmDeleteEntry();
-  if (!connectionId || !entry) return false;
+  if (!entry) return false;
+  if (mode === "host" && browserReadOnly()) return false;
+  const connectionId = browserConnectionId();
+  if (mode === "ssh" && !connectionId) return false;
+
   browserBusy.set(true);
   browserError.set("");
   try {
-    await invokeRawCommand<void>("remote_remove", {
-      connectionId,
-      path: entry.path,
-      recursive: entry.isDir,
-    });
+    if (mode === "host") {
+      if (entry.isDir) {
+        await invokeCommand<unknown>(
+          "delete_directory",
+          { path: entry.path, recursive: true, remoteConnectionId: "" },
+          browserHostRoute(),
+        );
+      } else {
+        await invokeCommand<unknown>(
+          "delete_file",
+          { path: entry.path, remoteConnectionId: "" },
+          browserHostRoute(),
+        );
+      }
+    } else {
+      await invokeRawCommand<void>("remote_remove", {
+        connectionId: connectionId!,
+        path: entry.path,
+        recursive: entry.isDir,
+      });
+    }
     browserConfirmDeleteEntry.set(null);
     await loadRemoteDirectory(browserCurrentPath());
     return true;
@@ -2082,8 +2277,45 @@ export function cancelRemoteWorkspaceRebind(): void {
 }
 
 export async function confirmBrowserSelection(): Promise<void> {
+  if (browserLoading()) return;
+  const mode = browserMode();
+  if (mode === "host") {
+    if (browserReadOnly()) {
+      closeRemoteFileBrowser();
+      return;
+    }
+    const chosen = browserSelectDirectoriesOnly()
+      ? browserCurrentPath()
+      : browserSelectedPath() || browserCurrentPath();
+    if (!chosen) return;
+    if (browserSelectCallback) {
+      const cb = browserSelectCallback;
+      browserSelectCallback = null;
+      remoteFileBrowserOpen.set(false);
+      cb(chosen);
+      return;
+    }
+    const target = browserTargetDeviceId();
+    browserBusy.set(true);
+    browserError.set("");
+    try {
+      if (fleetActive() && target && target !== deviceContext()) {
+        await selectDeviceContext(target);
+      }
+      await openPathWorkspace(chosen);
+      remoteFileBrowserOpen.set(false);
+      newWorkspaceModalOpen.set(false);
+      navigateScene("sessions");
+    } catch (error) {
+      browserError.set(errorMessage(error));
+    } finally {
+      browserBusy.set(false);
+    }
+    return;
+  }
+
   const connectionId = browserConnectionId();
-  if (!connectionId || browserLoading()) return;
+  if (!connectionId) return;
   const chosen = browserSelectDirectoriesOnly()
     ? browserCurrentPath()
     : browserSelectedPath() || browserCurrentPath();
@@ -2596,14 +2828,45 @@ export function addLocalFolderToNewWorkspace(rawPath?: string): void {
   newWorkspaceError.set("");
 }
 
-/** Opens the host's native directory picker and appends the chosen local folder. */
+/**
+ * Picks a directory on `deviceId` (default: active `deviceContext()`): uses the
+ * native OS folder dialog when the target is this desktop machine, and opens
+ * the in-app host directory browser for fleet peers, browsers, and phones.
+ */
+export async function pickDirectoryForDevice(options: {
+  title: string;
+  deviceId?: string;
+  initialPath?: string;
+  onSelect: (path: string) => void;
+}): Promise<void> {
+  if (isDeviceOnThisMachine(options.deviceId)) {
+    const picked = await pickLocalDirectory({
+      title: options.title,
+      ...(options.initialPath ? { defaultPath: options.initialPath } : {}),
+    });
+    if (picked?.trim()) options.onSelect(picked.trim());
+    return;
+  }
+  await openHostFileBrowser({
+    deviceId: options.deviceId,
+    title: options.title,
+    initialPath: options.initialPath,
+    selectDirectoriesOnly: true,
+    onSelect: options.onSelect,
+  });
+}
+
+/** Picks a folder on the target device (native picker locally; host browser on peers/web/phone). */
 export async function pickLocalFolderForNewWorkspace(title: string): Promise<void> {
   try {
-    const picked = await pickLocalDirectory({ title });
-    if (picked?.trim()) {
-      newWorkspaceLocalPathInput.set(picked.trim());
-      newWorkspaceError.set("");
-    }
+    await pickDirectoryForDevice({
+      title,
+      initialPath: newWorkspaceLocalPathInput().trim() || undefined,
+      onSelect: picked => {
+        newWorkspaceLocalPathInput.set(picked);
+        newWorkspaceError.set("");
+      },
+    });
   } catch (error) {
     newWorkspaceError.set(errorMessage(error));
   }
@@ -2925,6 +3188,11 @@ export async function openRemoteFileBrowser(
   initialPath?: string,
   options: OpenRemoteFileBrowserOptions = {},
 ): Promise<void> {
+  browserMode.set("ssh");
+  browserTargetDeviceId.set(null);
+  browserTitle.set("");
+  browserConfirmLabel.set("");
+  browserReadOnly.set(false);
   browserSelectCallback = options.onSelect ?? null;
   browserPickerMode.set(Boolean(options.onSelect));
   browserConnectionId.set(connectionId);
@@ -2960,7 +3228,87 @@ export async function openRemoteFileBrowser(
   await loadRemoteDirectory(startPath);
 }
 
+/**
+ * Opens the in-app directory browser against a runtime host's own filesystem
+ * (fleet peer Desktop/CLI, or the target device from a browser/phone controller).
+ */
+export async function openHostFileBrowser(
+  options: OpenHostFileBrowserOptions = {},
+): Promise<void> {
+  const target = (options.deviceId ?? deviceContext() ?? "").trim() || null;
+  const device = target ? fleetDeviceById(target) : undefined;
+  const displayName =
+    options.deviceName?.trim() ||
+    device?.name ||
+    (fleetActive() ? target ?? "" : "");
+
+  browserMode.set("host");
+  browserTargetDeviceId.set(target);
+  browserConnectionId.set(null);
+  browserConnectionName.set(displayName);
+  browserSshHost.set("");
+  browserTitle.set(options.title?.trim() ?? "");
+  browserConfirmLabel.set(options.confirmLabel?.trim() ?? "");
+  browserReadOnly.set(Boolean(options.readOnly));
+  browserSelectCallback = options.onSelect ?? null;
+  browserPickerMode.set(Boolean(options.onSelect) || Boolean(options.readOnly));
+  browserSelectDirectoriesOnly.set(options.selectDirectoriesOnly ?? !options.readOnly);
+  browserFilter.set("");
+  browserNewDirOpen.set(false);
+  browserNewDirName.set("");
+  browserRenamingEntry.set(null);
+  browserRenameValue.set("");
+  browserConfirmDeleteEntry.set(null);
+  browserPendingRebind.set(null);
+  browserEntries.set([]);
+  browserError.set("");
+  browserCurrentPath.set("");
+  browserPathInput.set("");
+  browserLoading.set(true);
+  remoteFileBrowserOpen.set(true);
+
+  const openTicket = ++directoryRequestTicket;
+  const route = fleetActive() && target ? { target } : undefined;
+  const resolveHome = async (): Promise<string> => {
+    try {
+      const sysInfo = await invokeCommand<{ home_dir?: string; homeDir?: string }>(
+        "get_system_info",
+        {},
+        route,
+      );
+      const rawHome = (sysInfo?.homeDir ?? sysInfo?.home_dir ?? "").trim();
+      if (rawHome) return normalizeHostPath(rawHome);
+    } catch {
+      // Fall back to POSIX root if host system info is unavailable.
+    }
+    return "/";
+  };
+
+  const requested = options.initialPath?.trim() ? normalizeHostPath(options.initialPath) : "";
+  if (requested) {
+    browserHomePath.set(requested);
+    browserCurrentPath.set(requested);
+    browserPathInput.set(requested);
+    const loaded = await loadRemoteDirectory(requested);
+    if (loaded || options.readOnly || !remoteFileBrowserOpen()) return;
+    // User typed a partial or non-existent path before pressing Browse: fall back to home.
+    const fallbackHome = await resolveHome();
+    if (!remoteFileBrowserOpen()) return;
+    browserHomePath.set(fallbackHome);
+    await loadRemoteDirectory(fallbackHome);
+    return;
+  }
+
+  const home = await resolveHome();
+  if (openTicket !== directoryRequestTicket || !remoteFileBrowserOpen()) return;
+  browserHomePath.set(home);
+  browserCurrentPath.set(home);
+  browserPathInput.set(home);
+  await loadRemoteDirectory(home);
+}
+
 export function closeRemoteFileBrowser(): void {
+  directoryRequestTicket += 1;
   browserSelectCallback = null;
   browserPendingRebind.set(null);
   remoteFileBrowserOpen.set(false);
