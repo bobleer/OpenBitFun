@@ -19,7 +19,9 @@ use std::time::Duration;
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
-use openbitfun_product_domains::account::{AccountDevice, AccountInfo, AccountSnapshotProjection};
+use openbitfun_product_domains::account::{
+    validate_github_authorization_url, AccountDevice, AccountInfo, AccountSnapshotProjection,
+};
 
 use openbitfun_core::service::remote_connect::account_runtime::{
     AccountRoutingStartRequest, AccountRuntime, AccountRuntimeHost,
@@ -140,6 +142,37 @@ pub(crate) fn redact_login_error(error: anyhow::Error, secrets: [&str; 3]) -> an
         }
     }
     anyhow!(bounded_account_error(&message))
+}
+
+pub(crate) fn browser_open_command(os: &str, url: &str) -> (&'static str, Vec<String>) {
+    match os {
+        "macos" => ("open", vec![url.to_string()]),
+        // `rundll32 url.dll,FileProtocolHandler` hands the URL directly to
+        // ShellExecute without passing through `cmd.exe`, so `&` in OAuth query
+        // strings never splits or truncates `redirect_uri`.
+        "windows" => (
+            "rundll32",
+            vec!["url.dll,FileProtocolHandler".to_string(), url.to_string()],
+        ),
+        _ => ("xdg-open", vec![url.to_string()]),
+    }
+}
+
+/// Launches a validated GitHub OAuth authorization URL in the local OS browser
+/// without flashing a console window or inheriting terminal stdio.
+pub(crate) fn open_github_url_in_browser(url: &str) -> Result<(), String> {
+    if !validate_github_authorization_url(url) {
+        return Err("Refusing to open an invalid GitHub authorization URL.".to_string());
+    }
+    let (program, args) = browser_open_command(std::env::consts::OS, url);
+    openbitfun_services_core::process_manager::create_command(program)
+        .args(&args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("Could not launch '{program}': {error}"))
 }
 
 /// Redacted/bounded transport detail for logs only; never rendered in the UI.
