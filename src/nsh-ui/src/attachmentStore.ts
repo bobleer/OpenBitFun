@@ -1,19 +1,21 @@
 import { Buffer } from "buffer";
-import { createWorkspaceDirectory, type WorkspaceRecord } from "./api";
+import { createWorkspaceDirectory, stageControllerAttachments, type WorkspaceRecord } from "./api";
 import type { BackendConnection } from "./backendConnection";
 import { BoundedLruCache } from "./boundedCache";
 import { backendConnection, entryDeviceId, fleetActive, invokeCommand } from "./bridge";
 import { primaryComposerDraft, type ComposerDraftTarget } from "./composerDraftStore";
 import { controllerPort } from "./controller/controllerPort";
 import { fleetDeviceById } from "./fleetStore";
-import { basename } from "./format";
+import { basename, formatBytes } from "./format";
 import { tr } from "./i18n";
 import { MEDIA_PREVIEW_LIMIT_BYTES, mediaMimeOf } from "./mediaFormats";
 import { promptReferenceParts } from "./promptReferences";
 import { activeSessionDevice, activeSessionId, activeWorkspace, activeWorkspaceId, activeWorkspaceRoot, deviceContext } from "./state";
 import { mergeSessionReferences, messageWithSessionReferences, sessionReferenceKey, type SessionReferenceCandidate } from "./sessionReferences";
 import { isRemoteWorkspace } from "./shared/workspaceUtils";
+import { isDesktopLocalShell, isDeviceOnThisMachine } from "./shared/deviceScope";
 import { resolveOpenBitFunFileUri } from "./ui/markdown";
+import { binaryFileHash, writeWorkspaceBinary } from "./workspaceBinaryFile";
 import { Clipboard, Picker, signal, untracked } from "nsh";
 
 /**
@@ -82,11 +84,15 @@ export interface FileAttachment {
   whiteboardContext?: WhiteboardContext;
   id: string;
   name: string;
-  /** Full path on the workspace host (or relative path when root is unknown). */
+  /** Full path on the workspace host (or `openbitfun://runtime/<ws>/attachments/...` when staged). */
   path: string;
   /** Workspace-relative POSIX path when inside the active workspace root. */
   relativePath?: string;
+  /** Original controller path when staged onto another host (used for deduplication). */
+  sourcePath?: string;
   isDirectory?: boolean;
+  sizeBytes?: number;
+  mimeType?: string;
   source: "file" | "folder" | "pasted-text";
   lineCount?: number;
   charCount?: number;
@@ -101,6 +107,7 @@ export const sessionReferenceAttachments = primaryComposerDraft.references;
 export const attachmentNotice = signal<string>("");
 
 let nextId = 0;
+let nextDropId = 0;
 
 export function countTextLines(text: string): number {
   if (!text) return 0;
@@ -124,8 +131,21 @@ export function toRelativeWorkspacePath(filePath: string, root: string): string 
   return undefined;
 }
 
+function sameFileAttachment(
+  existing: FileAttachment,
+  incoming: Pick<FileAttachment, "path" | "isDirectory" | "sourcePath">,
+): boolean {
+  if (existing.path === incoming.path && Boolean(existing.isDirectory) === Boolean(incoming.isDirectory)) {
+    return true;
+  }
+  if (incoming.sourcePath && existing.sourcePath && existing.sourcePath === incoming.sourcePath) {
+    return true;
+  }
+  return false;
+}
+
 export function addFileAttachment(input: Omit<FileAttachment, "id">): FileAttachment {
-  const existing = fileAttachments().find(item => item.path === input.path && item.isDirectory === input.isDirectory);
+  const existing = fileAttachments().find(item => sameFileAttachment(item, input));
   if (existing) return existing;
   const entry: FileAttachment = {
     id: `file-attachment-${++nextId}`,
@@ -137,7 +157,7 @@ export function addFileAttachment(input: Omit<FileAttachment, "id">): FileAttach
 }
 
 export function attachFileToDraft(target: ComposerDraftTarget, entry: FileAttachment): void {
-  target.update(draft => draft.files.some(item => item.path === entry.path && item.isDirectory === entry.isDirectory)
+  target.update(draft => draft.files.some(item => sameFileAttachment(item, entry))
     ? draft : { ...draft, files: [...draft.files, entry] });
 }
 
@@ -229,8 +249,29 @@ export function composerMessage(
   const displayBody = invocation === undefined ? body : composeMessageWithFileAttachments(invocation, files);
   const message = invocation === undefined ? payload : { ...messageWithSessionReferences(displayBody, references), text: payload.text };
   const whiteboardContext = files.find(file => file.whiteboardContext)?.whiteboardContext;
-  if (!whiteboardContext) return { message, displayBody };
-  return { displayBody, message: { ...message, userMessageMetadata: { ...message.userMessageMetadata, whiteboardContext } } };
+  const fileAttachmentMetadata = files.length > 0
+    ? files.map(file => ({
+        name: file.name,
+        path: file.path,
+        ...(file.relativePath ? { relativePath: file.relativePath } : {}),
+        isDirectory: Boolean(file.isDirectory),
+        source: file.source,
+        ...(typeof file.sizeBytes === "number" ? { sizeBytes: file.sizeBytes } : {}),
+        ...(file.mimeType ? { mimeType: file.mimeType } : {}),
+      }))
+    : undefined;
+  if (!whiteboardContext && !fileAttachmentMetadata) return { message, displayBody };
+  return {
+    displayBody,
+    message: {
+      ...message,
+      userMessageMetadata: {
+        ...message.userMessageMetadata,
+        ...(whiteboardContext ? { whiteboardContext } : {}),
+        ...(fileAttachmentMetadata ? { fileAttachments: fileAttachmentMetadata } : {}),
+      },
+    },
+  };
 }
 
 function isRemoteWorkspaceObj(ws: unknown): boolean {
@@ -310,6 +351,498 @@ export async function saveLongTextPasteToWorkspace(
   } catch {
     return null;
   }
+}
+
+export const REMOTE_ATTACHMENT_MAX_BYTES = 32 * 1024 * 1024;
+const REMOTE_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
+const REMOTE_DROP_TEXT_FALLBACK_MAX_BYTES = 1024 * 1024;
+const IMAGE_EXTENSIONS = new Set([
+  "png",
+  "jpg",
+  "jpeg",
+  "gif",
+  "webp",
+  "bmp",
+  "svg",
+  "heic",
+  "avif",
+]);
+
+export function isImageMimeOrPath(mime: string, nameOrUri: string): boolean {
+  if (mime.toLowerCase().startsWith("image/")) return true;
+  const clean = nameOrUri.split(/[?#]/)[0] ?? nameOrUri;
+  const ext = clean.split(".").pop()?.toLowerCase() ?? "";
+  return IMAGE_EXTENSIONS.has(ext);
+}
+
+/**
+ * Unified composer attachment intake target shared across Primary, Secondary
+ * Split, and BTW composers and across every entry point (button pickers, drag
+ * & drop, clipboard paste, @ mention, and Files Explorer "Add to chat").
+ */
+export interface ComposerAttachmentTarget {
+  workspaceId?: string;
+  workspaceRoot: string;
+  deviceId: string;
+  isRemote: boolean;
+  allowLocalPath: boolean;
+  connection: BackendConnection;
+  idPrefix?: string;
+  onAddImage: (item: ImageAttachment) => void;
+  onAddFile: (item: FileAttachment) => void;
+  onNotice?: (message: string, tone?: "error" | "warning" | "info" | "success") => void;
+  onFocus?: () => void;
+  isVisible?: () => boolean;
+}
+
+function reportTargetNotice(
+  target: ComposerAttachmentTarget,
+  message: string,
+  tone: "error" | "warning" | "info" | "success" = "error",
+): void {
+  if (target.isVisible && !target.isVisible()) return;
+  if (target.onNotice) {
+    target.onNotice(message, tone);
+  } else if (tone === "error" || tone === "warning") {
+    attachmentNotice.set(message);
+  }
+}
+
+function canUploadRuntimeAttachment(deviceId: string): boolean {
+  if (isDeviceOnThisMachine(deviceId)) return true;
+  const device = fleetDeviceById(deviceId);
+  if (!device) return false;
+  return device.hostCapabilities.includes("runtime_attachment_upload_v1");
+}
+
+function safeRuntimeAttachmentSegment(name: string): string {
+  const cleaned = name
+    .trim()
+    .replace(/[\x00-\x1f/\\:*?"<>|]/g, "_")
+    .replace(/^\.+/, "_")
+    .slice(0, 180);
+  return cleaned || "attachment";
+}
+
+/**
+ * Unified workspace file/folder reference intake for `@` mentions and
+ * Files Explorer "Add to chat".
+ */
+export function attachWorkspaceFileReference(
+  target: Pick<ComposerAttachmentTarget, "workspaceRoot" | "idPrefix" | "onAddFile" | "onFocus">,
+  input: { path: string; name?: string; relativePath?: string; isDirectory: boolean },
+): FileAttachment {
+  const name = (input.name || basename(input.path) || input.path).trim();
+  const relativePath = input.relativePath || toRelativeWorkspacePath(input.path, target.workspaceRoot);
+  const entry: FileAttachment = {
+    id: `${target.idPrefix ?? ""}file-attachment-${++nextId}`,
+    name,
+    path: input.path,
+    ...(relativePath ? { relativePath } : {}),
+    isDirectory: input.isDirectory,
+    source: input.isDirectory ? "folder" : "file",
+  };
+  target.onAddFile(entry);
+  target.onFocus?.();
+  return entry;
+}
+
+/**
+ * Stages in-memory bytes (from `Picker.pickFiles`, browser paste `event.files`,
+ * browser drops, or `blob:`/`data:` URIs) into the target session.
+ * - Supported images become inline `ImageAttachment` (`dataUrl`).
+ * - All non-image files (PDF, DOCX, XLSX, ZIP, code, text, binary) stream via
+ *   `workspace_file_upload` into `openbitfun://runtime/<workspaceId>/attachments/...`
+ *   on local, remote SSH/Docker, and peer Desktop/CLI hosts, falling back to
+ *   `saveLongTextPasteToWorkspace` for small UTF-8 files on legacy peers.
+ */
+export async function stageFileBytesToTarget(
+  bytes: Uint8Array,
+  name: string,
+  mimeType: string,
+  target: ComposerAttachmentTarget,
+  sourcePath?: string,
+): Promise<boolean> {
+  if (backendConnection() !== target.connection) return false;
+  const prefix = target.idPrefix ?? "";
+
+  if (isImageMimeOrPath(mimeType, name)) {
+    if (bytes.byteLength > REMOTE_IMAGE_MAX_BYTES) {
+      reportTargetNotice(target, tr("files.downloadTooLarge", { size: formatBytes(bytes.byteLength) }), "error");
+      return false;
+    }
+    const contentType = mimeType || mimeOfPath(name);
+    target.onAddImage({
+      id: `${prefix}attachment-${++nextId}`,
+      name: name || `image-${nextId}.${extensionOf(contentType)}`,
+      mimeType: contentType,
+      fileSize: bytes.byteLength,
+      dataUrl: `data:${contentType};base64,${Buffer.from(bytes).toString("base64")}`,
+    });
+    if (!target.isVisible || target.isVisible()) attachmentNotice.set("");
+    target.onFocus?.();
+    return true;
+  }
+
+  if (bytes.byteLength > REMOTE_ATTACHMENT_MAX_BYTES) {
+    reportTargetNotice(target, tr("files.downloadTooLarge", { size: formatBytes(bytes.byteLength) }), "error");
+    return false;
+  }
+
+  if (!target.workspaceId) {
+    reportTargetNotice(target, tr("error.unsupported"), "error");
+    return false;
+  }
+
+  const safeName = safeRuntimeAttachmentSegment(name);
+  if (canUploadRuntimeAttachment(target.deviceId)) {
+    try {
+      const uploadId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      const runtimeUri = `openbitfun://runtime/${target.workspaceId}/attachments/${uploadId}/${safeName}`;
+      const base64 = Buffer.from(bytes).toString("base64");
+      const sha256 = await binaryFileHash(base64);
+      await writeWorkspaceBinary({
+        workspace: { deviceId: fleetActive() ? target.deviceId : "", workspaceId: target.workspaceId },
+        path: runtimeUri,
+        base64,
+        sha256,
+        expectedHash: "",
+        assertCurrent: () => {
+          if (backendConnection() !== target.connection) throw new Error("Connection changed");
+        },
+      });
+      if (backendConnection() !== target.connection) return false;
+      target.onAddFile({
+        id: `${prefix}file-attachment-${++nextId}`,
+        name: name || safeName,
+        path: runtimeUri,
+        ...(sourcePath ? { sourcePath } : {}),
+        isDirectory: false,
+        sizeBytes: bytes.byteLength,
+        ...(mimeType ? { mimeType } : {}),
+        source: "file",
+      });
+      if (!target.isVisible || target.isVisible()) attachmentNotice.set("");
+      target.onFocus?.();
+      return true;
+    } catch (error) {
+      // Fall through to legacy UTF-8 text save if the host rejected runtime attachment uploads.
+      if (bytes.byteLength > REMOTE_DROP_TEXT_FALLBACK_MAX_BYTES || bytes.includes(0)) {
+        reportTargetNotice(target, error instanceof Error ? error.message : String(error), "error");
+        return false;
+      }
+    }
+  }
+
+  if (bytes.byteLength <= REMOTE_DROP_TEXT_FALLBACK_MAX_BYTES && !bytes.includes(0)) {
+    try {
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      const saved = await saveLongTextPasteToWorkspace(text, {
+        workspaceId: target.workspaceId,
+        workspaceRoot: target.workspaceRoot,
+        deviceId: target.deviceId,
+        connection: target.connection,
+        isRemote: target.isRemote,
+        fileName: name,
+      });
+      if (saved) {
+        target.onAddFile(sourcePath ? { ...saved, sourcePath } : saved);
+        if (!target.isVisible || target.isVisible()) attachmentNotice.set("");
+        target.onFocus?.();
+        return true;
+      }
+    } catch {
+      // Not valid UTF-8 text.
+    }
+  }
+
+  reportTargetNotice(
+    target,
+    !canUploadRuntimeAttachment(target.deviceId) ? tr("error.hostFeatureNeedsUpdate") : tr("error.unsupported"),
+    "error",
+  );
+  return false;
+}
+
+/** Unified handler for browser/picker `File` objects (images, PDFs, Office docs, archives, text, code). */
+export async function intakeBrowserFiles(
+  files: ReadonlyArray<File>,
+  target: ComposerAttachmentTarget,
+): Promise<number> {
+  let added = 0;
+  for (const file of files) {
+    if (backendConnection() !== target.connection) break;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const ok = await stageFileBytesToTarget(bytes, file.name || "attachment", file.type || "", target);
+      if (ok) added += 1;
+    } catch (error) {
+      reportTargetNotice(target, error instanceof Error ? error.message : String(error), "error");
+    }
+  }
+  return added;
+}
+
+/**
+ * Unified "+ Attach files" picker for Desktop, Browser, and Phone controllers.
+ * Picks any files (images, PDFs, Office docs, logs, archives, code) and routes
+ * them through the same staging pipeline as drag-and-drop and paste.
+ */
+export async function attachFilesFromPicker(target: ComposerAttachmentTarget): Promise<number> {
+  if (!target.isVisible || target.isVisible()) attachmentNotice.set("");
+  let picked: Awaited<ReturnType<typeof Picker.pickFiles>>;
+  try {
+    picked = await Picker.pickFiles({ multiple: true, maxSize: REMOTE_ATTACHMENT_MAX_BYTES });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    reportTargetNotice(
+      target,
+      message.includes("ERR_ACCESS_DENIED") ? tr("chat.attach.filePickerUnavailable") : message,
+      "error",
+    );
+    return 0;
+  }
+  if (!Array.isArray(picked) || picked.length === 0) return 0;
+  const readable: File[] = [];
+  for (const entry of picked) {
+    if (entry.status === "tooLarge" || !entry.file) {
+      reportTargetNotice(
+        target,
+        tr("files.downloadTooLarge", { size: formatBytes(REMOTE_ATTACHMENT_MAX_BYTES) }),
+        "error",
+      );
+      continue;
+    }
+    readable.push(entry.file);
+  }
+  return await intakeBrowserFiles(readable, target);
+}
+
+/**
+ * Unified handler for dropped or clipboard-pasted file URIs (`file://`, `blob:`,
+ * `data:`) across Primary, Secondary Split, and BTW composers.
+ *
+ * On native desktop (`nsh-desktop` / `kind === "native"`), delegates controller
+ * `file://` paths directly to the controller's in-process Rust backend
+ * (`stage_controller_attachments`), avoiding `fetch("file://")` failures and
+ * JS heap bloat while handling files, folders, and images uniformly for both
+ * local workspaces and remote peer / SSH / Docker hosts.
+ */
+export async function intakeControllerFileUris(
+  uris: ReadonlyArray<string>,
+  mimeTypes: ReadonlyArray<string>,
+  target: ComposerAttachmentTarget,
+): Promise<number> {
+  const cleanedUris = uris.filter(Boolean);
+  if (cleanedUris.length === 0 || backendConnection() !== target.connection) return 0;
+  const prefix = target.idPrefix ?? "";
+
+  const canUseNativeStager =
+    isDesktopLocalShell() &&
+    target.connection.kind === "native" &&
+    cleanedUris.every(uri => /^file:\/\//i.test(uri) || uri.startsWith("/") || /^[A-Za-z]:[\\/]/.test(uri));
+
+  if (canUseNativeStager) {
+    const sourcePaths = cleanedUris.map(uri => (uri.startsWith("file://") ? pathOfFileUrl(uri) : uri)).filter(Boolean);
+    if (sourcePaths.length === 0) return 0;
+    const isPeer = Boolean(
+      fleetActive() &&
+      target.deviceId &&
+      target.deviceId !== entryDeviceId() &&
+      fleetDeviceById(target.deviceId)?.isClientDevice !== true,
+    );
+    try {
+      const staged = await stageControllerAttachments(target.connection, {
+        sourcePaths,
+        workspaceId: target.workspaceId ?? "",
+        ...(isPeer ? { targetDeviceId: target.deviceId } : {}),
+      });
+      if (backendConnection() !== target.connection) return 0;
+      let added = 0;
+      for (const img of staged.images ?? []) {
+        target.onAddImage({
+          id: `${prefix}attachment-drop-${++nextDropId}`,
+          name: img.name,
+          mimeType: img.mimeType,
+          fileSize: img.fileSize,
+          ...(img.width ? { width: img.width } : {}),
+          ...(img.height ? { height: img.height } : {}),
+          ...(img.imagePath ? { imagePath: img.imagePath } : {}),
+          ...(img.dataUrl ? { dataUrl: img.dataUrl } : {}),
+        });
+        added += 1;
+      }
+      for (const file of staged.files ?? []) {
+        target.onAddFile({
+          id: `${prefix}file-attachment-${++nextId}`,
+          name: file.name,
+          path: file.path,
+          ...(file.relativePath ? { relativePath: file.relativePath } : {}),
+          ...(file.sourcePath ? { sourcePath: file.sourcePath } : {}),
+          isDirectory: file.isDirectory,
+          sizeBytes: file.sizeBytes,
+          ...(file.mimeType ? { mimeType: file.mimeType } : {}),
+          source: file.isDirectory ? "folder" : "file",
+        });
+        added += 1;
+      }
+      if (staged.failed?.length) {
+        reportTargetNotice(target, staged.failed[0].error || tr("error.unsupported"), "error");
+      } else if (added > 0) {
+        if (!target.isVisible || target.isVisible()) attachmentNotice.set("");
+        target.onFocus?.();
+      }
+      return added;
+    } catch (error) {
+      reportTargetNotice(target, error instanceof Error ? error.message : String(error), "error");
+      return 0;
+    }
+  }
+
+  // Non-native paths (dev page host, browser blob:/data: URIs, test harnesses).
+  let added = 0;
+  for (let i = 0; i < cleanedUris.length; i += 1) {
+    const uri = cleanedUris[i];
+    const mime = mimeTypes[i] ?? "";
+    const filePath = uri.startsWith("file://") ? pathOfFileUrl(uri) : uri;
+    const name = basename(filePath) || `file-${i + 1}`;
+
+    if (target.allowLocalPath) {
+      if (isImageMimeOrPath(mime, name)) {
+        target.onAddImage({
+          id: `${prefix}attachment-drop-${++nextDropId}`,
+          name,
+          mimeType: mime || mimeOfPath(name),
+          fileSize: 0,
+          imagePath: filePath,
+        });
+      } else {
+        target.onAddFile({
+          id: `${prefix}file-attachment-${++nextId}`,
+          name,
+          path: filePath,
+          relativePath: toRelativeWorkspacePath(filePath, target.workspaceRoot),
+          isDirectory: false,
+          source: "file",
+        });
+      }
+      added += 1;
+      continue;
+    }
+
+    // Remote/peer target without native stager: fetch bytes (blob:/data: or test URI)
+    // and stage via workspace_file_upload — NEVER attach controller-local path.
+    try {
+      const response = await fetch(uri);
+      if (!response.ok) throw new Error(tr("error.unsupported"));
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      const contentType = response.headers.get("content-type") ?? mime;
+      const ok = await stageFileBytesToTarget(bytes, name, contentType, target, filePath);
+      if (ok) added += 1;
+    } catch {
+      reportTargetNotice(target, tr("error.unsupported"), "error");
+    }
+  }
+
+  if (added > 0) {
+    if (!target.isVisible || target.isVisible()) attachmentNotice.set("");
+    target.onFocus?.();
+  }
+  return added;
+}
+
+/** Unified file drop entry point for Primary, Secondary Split, and BTW composers. */
+export function intakeComposerDrop(
+  event: { uris?: string[]; mimeTypes?: string[]; files?: File[] },
+  target: ComposerAttachmentTarget,
+): void {
+  if (event.files && event.files.length > 0) {
+    void intakeBrowserFiles(event.files, target);
+  }
+  if (event.uris && event.uris.length > 0) {
+    void intakeControllerFileUris(event.uris, event.mimeTypes ?? [], target);
+  }
+}
+
+/** Unified paste entry point for Primary, Secondary Split, and BTW composers. */
+export async function intakeComposerPaste(
+  event: { text?: string; files?: File[]; uris?: string[] },
+  insertText: (text: string) => void,
+  target: ComposerAttachmentTarget,
+): Promise<void> {
+  let handled = false;
+  if (event.files && event.files.length > 0) {
+    const added = await intakeBrowserFiles(event.files, target);
+    if (added > 0) handled = true;
+  }
+  if (event.uris && event.uris.length > 0) {
+    await intakeControllerFileUris(event.uris, [], target);
+    handled = true;
+  }
+  if (handled) return;
+
+  const text = event.text ?? "";
+  if (!text) return;
+  if (isLongTextPaste(text)) {
+    const saved = await saveLongTextPasteToWorkspace(text, {
+      workspaceId: target.workspaceId,
+      workspaceRoot: target.workspaceRoot,
+      deviceId: target.deviceId,
+      connection: target.connection,
+      isRemote: target.isRemote,
+    });
+    if (saved) {
+      target.onAddFile(saved);
+      target.onFocus?.();
+      return;
+    }
+    // Fallback: stage long text as a runtime attachment if workspace directory is read-only.
+    const staged = await stageFileBytesToTarget(
+      new TextEncoder().encode(text),
+      formatPastedFileName(),
+      "text/plain",
+      target,
+    );
+    if (staged) return;
+    reportTargetNotice(target, tr("sessions.pastedSaveFailed"), "warning");
+  }
+  insertText(text);
+}
+
+/**
+ * Stages a controller-local dropped file onto a remote peer or SSH/Docker
+ * workspace so the executing agent can read it without ever passing a broken
+ * controller-local filesystem path. Uses `workspace_file_upload` into
+ * `openbitfun://runtime/<workspace>/attachments/...` when supported, falling
+ * back to `saveLongTextPasteToWorkspace` for small UTF-8 text files.
+ */
+export async function uploadRemoteDroppedFile(
+  uri: string,
+  name: string,
+  owner: {
+    workspaceId?: string;
+    workspaceRoot: string;
+    deviceId: string;
+    isRemote: boolean;
+    connection: BackendConnection;
+  },
+): Promise<FileAttachment | null> {
+  let result: FileAttachment | null = null;
+  try {
+    const response = await fetch(uri);
+    if (!response.ok) return null;
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    await stageFileBytesToTarget(bytes, name, response.headers.get("content-type") ?? "", {
+      ...owner,
+      allowLocalPath: false,
+      onAddImage: () => {},
+      onAddFile: file => { result = file; },
+      onNotice: () => {},
+    });
+  } catch {
+    return null;
+  }
+  return result;
 }
 
 /**

@@ -155,10 +155,11 @@ import {
   secondaryWorkspaceId,
   splitPaneOpen,
 } from "../state";
-import { secondaryComposerText } from "../splitSessionStore";
+import { attachFileToDraft, attachWorkspaceFileReference } from "../attachmentStore";
+import { primaryComposerDraft, secondaryComposerDraft } from "../composerDraftStore";
+import { secondaryComposerText, secondaryWorkspaceRoot } from "../splitSessionStore";
 import { settingsValues } from "../settingsStore";
 import { entryDeviceId, fleetActive, invokeCommand, windowShellId } from "../bridge";
-import { mentionToken } from "../mentionStore";
 import { openTerminal } from "../terminalStore";
 import type { MarkdownImageWorkspace } from "../ui/markdownDocumentImage";
 import {
@@ -719,7 +720,17 @@ async function locateInFileTree(path: string): Promise<void> {
 
 function addPathToChat(path: string, directory: boolean): void {
   const name = basename(path) || path;
-  composerText.update(text => `${text}${text && !text.endsWith(" ") ? " " : ""}${mentionToken({ path, name, directory })}`);
+  const targetIsSplit = splitPaneOpen() && focusedPane() === 1 && Boolean(secondarySessionId());
+  const draft = (targetIsSplit ? secondaryComposerDraft : primaryComposerDraft).capture();
+  const root = targetIsSplit ? (secondaryWorkspaceRoot() || activeWorkspaceRoot()) : activeWorkspaceRoot();
+  attachWorkspaceFileReference(
+    {
+      workspaceRoot: root,
+      idPrefix: targetIsSplit ? "sec-" : "",
+      onAddFile: item => attachFileToDraft(draft, item),
+    },
+    { path, name, isDirectory: directory },
+  );
   pushToast(tr("files.addedToChat", { name }), "success");
 }
 

@@ -2932,6 +2932,8 @@ export const enUSMessages = {
   "chat.externalSlash.runOnce": "Run once",
   "chat.attach.pickerUnavailable": "This window cannot open the image picker; paste or drop an image instead",
   "chat.attach.pickImages": "Attach images from files",
+  "chat.attach.pickFiles": "Attach files",
+  "chat.attach.filePickerUnavailable": "This window cannot open the file picker; drag and drop files instead",
   "chat.permission.reasonPlaceholder": "Tell the agent why (optional)",
   "chat.permission.sendReject": "Reject with reason",
   "chat.permission.rejectWithReason": "Reject with reason…",

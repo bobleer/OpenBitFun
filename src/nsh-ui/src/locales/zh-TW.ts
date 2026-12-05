@@ -2931,6 +2931,8 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "chat.externalSlash.remember": "允許並記住",
   "chat.externalSlash.runOnce": "僅執行一次",
   "chat.attach.pickImages": "從檔案加入圖片",
+  "chat.attach.pickFiles": "加入檔案",
+  "chat.attach.filePickerUnavailable": "目前視窗不支援選擇檔案，請直接拖入檔案",
   "chat.permission.reasonPlaceholder": "告訴智能體原因（選填）",
   "chat.permission.sendReject": "附原因拒絕",
   "chat.permission.rejectWithReason": "附原因拒絕…",

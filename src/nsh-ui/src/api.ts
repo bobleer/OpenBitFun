@@ -548,6 +548,55 @@ export function pasteWorkspaceFiles(
   );
 }
 
+export interface StagedControllerImage {
+  sourcePath: string;
+  name: string;
+  mimeType: string;
+  fileSize: number;
+  width?: number;
+  height?: number;
+  imagePath?: string;
+  dataUrl?: string;
+}
+
+export interface StagedControllerFile {
+  sourcePath: string;
+  name: string;
+  path: string;
+  relativePath?: string;
+  isDirectory: boolean;
+  sizeBytes: number;
+  mimeType?: string;
+  staged: boolean;
+}
+
+export interface StageControllerAttachmentsResponse {
+  images: StagedControllerImage[];
+  files: StagedControllerFile[];
+  failed: Array<{ path: string; error: string }>;
+}
+
+/**
+ * Stages controller-local files, folders, or images for a composer session on
+ * either the local workspace (zero-copy metadata verification) or a fleet peer /
+ * remote SSH/Docker workspace (inline images + chunked runtime attachment upload).
+ */
+export function stageControllerAttachments(
+  connection: ReturnType<typeof backendConnection>,
+  request: {
+    sourcePaths: string[];
+    workspaceId: string;
+    targetDeviceId?: string;
+    transferId?: string;
+  },
+) {
+  return invokeDesktopPaste<StageControllerAttachmentsResponse>(
+    connection,
+    "stage_controller_attachments",
+    request,
+  );
+}
+
 /**
  * Workspace search. `search_files` streams its progress through events and
  * returns the rows this call already has; the scene renders those and does not
