@@ -5,13 +5,12 @@
 //!   phone runs after its first unlock, never synced or restored to another
 //!   phone). The simulator, which grants no keychain group to ad hoc builds,
 //!   keeps it in the app container.
-//! - macOS (development hosts): the login Keychain.
 //! - Android: sealed with an AES-256-GCM key in the Android Keystore into a
 //!   0600 file in the app's private data directory (`keystore_android.rs`);
 //!   the owner-only private file alone where the module cannot reach the
 //!   app's JVM (Android 8 to 11).
-//! - Others: a 0600 file in the app's private data directory, which only
-//!   this app's user can read.
+//! - Desktop development hosts (macOS, Linux, Windows): a 0600 file in the
+//!   app's private data directory, avoiding OS login keychain prompts.
 
 use std::path::PathBuf;
 
@@ -87,11 +86,11 @@ pub(crate) trait SecretStore: Send + Sync + 'static {
     fn kind(&self) -> &'static str;
 }
 
-#[cfg(any(all(target_os = "ios", not(target_abi = "sim")), target_os = "macos"))]
+#[cfg(all(target_os = "ios", not(target_abi = "sim")))]
 const SERVICE: &str = "com.openbitfun.mobile.controller";
-#[cfg(any(all(target_os = "ios", not(target_abi = "sim")), target_os = "macos"))]
+#[cfg(all(target_os = "ios", not(target_abi = "sim")))]
 const ACCOUNT: &str = "identity";
-#[cfg(any(all(target_os = "ios", not(target_abi = "sim")), target_os = "macos"))]
+#[cfg(all(target_os = "ios", not(target_abi = "sim")))]
 const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
 
 /// The platform's store for this app.
@@ -108,7 +107,7 @@ pub(crate) fn platform_store(data_dir: &std::path::Path) -> Box<dyn SecretStore>
             path: data_dir.join("controller").join("identity.json"),
         })
     }
-    #[cfg(any(all(target_os = "ios", not(target_abi = "sim")), target_os = "macos"))]
+    #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
     {
         let _ = data_dir;
         Box::new(Keychain)
@@ -117,7 +116,7 @@ pub(crate) fn platform_store(data_dir: &std::path::Path) -> Box<dyn SecretStore>
     {
         crate::keystore_android::store(data_dir)
     }
-    #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     {
         Box::new(PrivateFile {
             path: data_dir.join("controller").join("identity.json"),
@@ -125,10 +124,10 @@ pub(crate) fn platform_store(data_dir: &std::path::Path) -> Box<dyn SecretStore>
     }
 }
 
-#[cfg(any(all(target_os = "ios", not(target_abi = "sim")), target_os = "macos"))]
+#[cfg(all(target_os = "ios", not(target_abi = "sim")))]
 struct Keychain;
 
-#[cfg(any(all(target_os = "ios", not(target_abi = "sim")), target_os = "macos"))]
+#[cfg(all(target_os = "ios", not(target_abi = "sim")))]
 impl SecretStore for Keychain {
     fn load(&self) -> Result<Option<Vec<u8>>, String> {
         use security_framework::passwords::get_generic_password;
@@ -329,18 +328,12 @@ impl<S: RecordSealer> SecretStore for SealedFileStore<S> {
 }
 
 /// A 0600 file in a private directory.
-#[cfg_attr(
-    any(all(target_os = "ios", not(target_abi = "sim")), target_os = "macos"),
-    allow(dead_code)
-)]
+#[cfg_attr(all(target_os = "ios", not(target_abi = "sim")), allow(dead_code))]
 pub(crate) struct PrivateFile {
     pub(crate) path: PathBuf,
 }
 
-#[cfg_attr(
-    any(all(target_os = "ios", not(target_abi = "sim")), target_os = "macos"),
-    allow(dead_code)
-)]
+#[cfg_attr(all(target_os = "ios", not(target_abi = "sim")), allow(dead_code))]
 impl SecretStore for PrivateFile {
     fn load(&self) -> Result<Option<Vec<u8>>, String> {
         match std::fs::read(&self.path) {
@@ -362,10 +355,7 @@ impl SecretStore for PrivateFile {
 
 /// Writes `bytes` through a temporary file (0600, directory 0700) and
 /// renames it into place, so a crash never leaves half a record.
-#[cfg_attr(
-    any(all(target_os = "ios", not(target_abi = "sim")), target_os = "macos"),
-    allow(dead_code)
-)]
+#[cfg_attr(all(target_os = "ios", not(target_abi = "sim")), allow(dead_code))]
 pub(crate) fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     if let Some(parent) = path.parent() {
@@ -556,6 +546,24 @@ mod tests {
             Some(&b"{\"version\":1,\"new\":true}"[..])
         );
 
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn desktop_dev_host_uses_private_file_instead_of_os_keychain() {
+        let dir = std::env::temp_dir().join(format!(
+            "obf-mobile-platform-store-{}",
+            crate::crypto::new_device_id()
+        ));
+        let store = platform_store(&dir);
+        assert_eq!(store.kind(), "private_file");
+        assert_eq!(store.load().unwrap(), None);
+        store.save(b"{\"version\":1}").unwrap();
+        assert_eq!(
+            store.load().unwrap().as_deref(),
+            Some(&b"{\"version\":1}"[..])
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 }
