@@ -1559,25 +1559,23 @@ function VisualEditorBody(props: { owner: MarkdownDocumentEditorProps }) {
   };
   const searchHighlight = new RichEditorPlugin(FILE_SEARCH_HIGHLIGHT);
   // Forward non-formatting app shortcuts (`Mod-s`, `Mod-f`, `Mod-k`, `Mod-j`, `Mod-,`, `Ctrl-\``, ...)
-  // through RichEditor so NSH's catch-all `ctrl+`/`cmd+` binding table never swallows Ctrl+S / Cmd+S
-  // (critical on Windows, macOS, Linux, and Web where `keymap.js` drops `overFocused`).
-  const docShortcutKeys = new RichEditorPlugin("doc-shortcuts").captureKeys(
-    richEditorForwardKeys({ preserveMarkdownFormatting: true }),
-    key => {
-      if (shortcutRecording()) return;
-      const saveKey = nshKeystrokeToProseMirror(effectiveKeystrokeById("file.save", "mod+s"));
-      if (saveKey && key === saveKey && owner.onSave) {
-        owner.onSave();
-        return;
-      }
-      const findKey = nshKeystrokeToProseMirror(effectiveKeystrokeById("search.inView", "mod+f"));
-      if (findKey && key === findKey && owner.onFind) {
-        owner.onFind();
-        return;
-      }
-      dispatchRichEditorKey(key, { preserveMarkdownFormatting: true });
-    },
-  );
+  // through RichEditor so NSH's catch-all `ctrl+`/`cmd+` binding table never swallows them while
+  // the visual Markdown editor is focused.
+  const docShortcutKeys = new RichEditorPlugin("doc-shortcuts");
+  const handleDocShortcutKey = (key: string) => {
+    if (!mounted || shortcutRecording()) return;
+    const saveKey = nshKeystrokeToProseMirror(effectiveKeystrokeById("file.save", "mod+s"));
+    if (saveKey && key === saveKey && owner.onSave) {
+      owner.onSave();
+      return;
+    }
+    const findKey = nshKeystrokeToProseMirror(effectiveKeystrokeById("search.inView", "mod+f"));
+    if (findKey && key === findKey && owner.onFind) {
+      owner.onFind();
+      return;
+    }
+    dispatchRichEditorKey(key, { preserveMarkdownFormatting: true });
+  };
   const session = createMarkdownSession(baselineSplit.body, undefined, node => <View style={{ gap: space.xs, maxWidth: "100%" }}>
     <If when={owner.imageWorkspace} else={owner.renderImage?.(imageAttributes(node)) ?? (
       <MarkdownImageView image={imageAttributes(node)} documentPath={owner.documentPath ?? key}
@@ -1589,6 +1587,16 @@ function VisualEditorBody(props: { owner: MarkdownDocumentEditorProps }) {
     <IconButton icon="edit" size="xs" tooltip={tr("doc.editImage")} accessibilityLabel="doc-edit-image"
       onPress={() => editingImage.set(node)} />
   </View>, [searchHighlight, docShortcutKeys]);
+  effect(() => {
+    try {
+      docShortcutKeys.captureKeys(
+        richEditorForwardKeys({ preserveMarkdownFormatting: true }),
+        handleDocShortcutKey,
+      );
+    } catch (error) {
+      console.warn("Failed to update markdown RichEditor shortcut forwarding", error);
+    }
+  });
   effect(() => {
     docShortcutKeys.capturing = !shortcutRecording();
   });
