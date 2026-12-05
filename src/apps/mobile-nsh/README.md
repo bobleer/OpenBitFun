@@ -32,8 +32,9 @@ The native module is a transport and identity adapter, not a product backend:
   and keys there. The directory is never a transport.
 - `keystore.rs`: the device key, the token pair and the directory token as one
   record. iOS: Keychain, `AfterFirstUnlockThisDeviceOnly`; the iOS simulator
-  (an ad hoc signed app gets no keychain group, `errSecMissingEntitlement`)
-  keeps a 0600 file in the app container.
+  (an ad hoc signed app gets no keychain group, `errSecMissingEntitlement`) and
+  desktop development hosts (macOS/Linux/Windows) keep a 0600 file in the app
+  data directory without prompting the OS login keychain.
 - `keystore_android.rs`: on Android the record is sealed with an AES-256-GCM
   key in the Android Keystore (`controller/identity.sealed`, 0600). NSH does
   not hand native modules the app's JVM, so the module takes it from
