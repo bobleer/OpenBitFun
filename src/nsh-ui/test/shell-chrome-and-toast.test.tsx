@@ -462,13 +462,14 @@ test("macOS window and navigation controls share the session and tool toolbar ce
   await openSession(app, "NSH skeleton");
   await app.waitFor("id:session-tools-toggle");
   const workspaceRow = app.layout("id:sidebar-workspace-row-workspace-1")!;
+  const workspaceLabel = app.layout("id:sidebar-workspace-row-workspace-1 >> text:OpenBitFun")!;
   expect(Math.abs(workspaceRow.x - macWindowControlsInset)).toBeLessThanOrEqual(0.5);
   expect(app.layout("sidebar-device-tree >> text:Workspaces")!.x).toBe(workspaceRow.x);
   for (const [selector, label] of [["global-search-trigger", "Search everything"], ["nav-overview", "Home"]]) {
     expect(app.layout(selector)!.x).toBe(workspaceRow.x);
-    expect(app.layout(`${selector} >> text:${label}`)!.x).toBe(workspaceRow.x + space.lg + space.sm);
+    expect(app.layout(`${selector} >> text:${label}`)!.x).toBe(workspaceLabel.x);
   }
-  expect(app.layout("id:sidebar-account-label")!.x).toBe(workspaceRow.x + space.lg + space.sm);
+  expect(app.layout("id:sidebar-account-label")!.x).toBe(workspaceLabel.x);
   const toggleX = app.layout("toggle-drawer")!.x;
   for (const control of ["toggle-drawer", "nav-back", "nav-forward", "id:session-tools-toggle"]) {
     expectTitleBarCenter(control);
