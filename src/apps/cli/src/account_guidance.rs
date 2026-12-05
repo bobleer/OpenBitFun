@@ -24,6 +24,9 @@ const UPDATE_SENTENCE: &str =
 const UPDATE_HINT: &str = "Update OpenBitFun on this device to continue.";
 /// Keeps the existing sign-in wording and flow.
 const AUTH_SENTENCE: &str = "Sign in to continue.";
+/// Local credential vault or config directory IO failure (never blame the network/server).
+const LOCAL_STORAGE_SENTENCE: &str =
+    "Could not access the local OpenBitFun credential store. Check config directory permissions and free disk space, then retry.";
 /// Deliberately conservative: an unrecognized failure stays retryable.
 const UNKNOWN_SENTENCE: &str =
     "The account service rejected the request. Check the network or update OpenBitFun, then retry.";
@@ -38,6 +41,8 @@ enum AccountFailureKind {
     ClientOutdated,
     /// The account session must be established again.
     Auth,
+    /// Local credential vault / config filesystem failure.
+    LocalStorage,
     Unknown,
 }
 
@@ -76,10 +81,29 @@ const NETWORK_MARKERS: &[&str] = &[
     "tls",
 ];
 
+/// Local credential store / config directory failures that must not be
+/// misreported as network or server rejections.
+const LOCAL_STORAGE_MARKERS: &[&str] = &[
+    "system credential store",
+    "local credential vault",
+    "local credential key",
+    "market credentials",
+    "system config directory unavailable",
+    "read-only file system",
+    "no space left on device",
+    "permission denied",
+];
+
 fn classify(message: &str) -> AccountFailureKind {
     let lower = message.to_ascii_lowercase();
     if OUTDATED_MARKERS.iter().any(|marker| lower.contains(marker)) {
         return AccountFailureKind::ClientOutdated;
+    }
+    if LOCAL_STORAGE_MARKERS
+        .iter()
+        .any(|marker| lower.contains(marker))
+    {
+        return AccountFailureKind::LocalStorage;
     }
     let status = http_status(&lower);
     if matches!(status, Some(401 | 403)) || AUTH_MARKERS.iter().any(|m| lower.contains(m)) {
@@ -136,6 +160,7 @@ fn guidance_for(kind: AccountFailureKind) -> (&'static str, Option<&'static str>
         AccountFailureKind::ServiceUnavailable => (SERVICE_UNAVAILABLE_SENTENCE, None),
         AccountFailureKind::ClientOutdated => (UPDATE_SENTENCE, Some(UPDATE_HINT)),
         AccountFailureKind::Auth => (AUTH_SENTENCE, None),
+        AccountFailureKind::LocalStorage => (LOCAL_STORAGE_SENTENCE, None),
         AccountFailureKind::Unknown => (UNKNOWN_SENTENCE, None),
     }
 }
@@ -222,12 +247,28 @@ mod tests {
     }
 
     #[test]
+    fn local_credential_storage_errors_do_not_blame_the_network_or_service() {
+        for message in [
+            "write market credentials: create local credential key /root/.config/openbitfun/data/.market_credentials_vault.key: Permission denied",
+            "initialize system credential store: D-Bus session bus unavailable",
+            "read market credentials: read local credential vault: Read-only file system",
+        ] {
+            assert_eq!(
+                account_failure_guidance(message).0,
+                LOCAL_STORAGE_SENTENCE,
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
     fn no_sentence_leaks_a_status_or_exception_text() {
         let kinds = [
             AccountFailureKind::Network,
             AccountFailureKind::ServiceUnavailable,
             AccountFailureKind::ClientOutdated,
             AccountFailureKind::Auth,
+            AccountFailureKind::LocalStorage,
             AccountFailureKind::Unknown,
         ];
         for kind in kinds {

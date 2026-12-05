@@ -11,7 +11,6 @@
 //!    CLI completes sign-in automatically just like Desktop, Phone, and Browser.
 
 use std::io::{IsTerminal, Write};
-use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -160,33 +159,8 @@ fn can_open_local_browser_with_env(os: &str, has_env: impl Fn(&str) -> bool) -> 
     }
 }
 
-fn browser_open_command(os: &str, url: &str) -> (&'static str, Vec<String>) {
-    match os {
-        "macos" => ("open", vec![url.to_string()]),
-        // `rundll32 url.dll,FileProtocolHandler` hands the URL directly to
-        // ShellExecute without passing through `cmd.exe`, so `&` in OAuth query
-        // strings never splits or truncates `redirect_uri`.
-        "windows" => (
-            "rundll32",
-            vec!["url.dll,FileProtocolHandler".to_string(), url.to_string()],
-        ),
-        _ => ("xdg-open", vec![url.to_string()]),
-    }
-}
-
 pub(crate) fn open_github_url_in_browser(url: &str) -> Result<(), String> {
-    if !validate_github_authorization_url(url) {
-        return Err("Refusing to open an invalid GitHub authorization URL.".to_string());
-    }
-    let (program, args) = browser_open_command(std::env::consts::OS, url);
-    openbitfun_services_core::process_manager::create_command(program)
-        .args(&args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map(|_| ())
-        .map_err(|error| format!("Could not launch '{program}': {error}"))
+    crate::account::open_github_url_in_browser(url)
 }
 
 fn format_osc52_sequence(text: &str, in_tmux: bool, in_screen: bool) -> String {
@@ -290,11 +264,11 @@ mod tests {
     #[test]
     fn windows_browser_opener_uses_rundll32_to_preserve_ampersands() {
         let url = "https://github.com/login/oauth/authorize?client_id=Ov23li&redirect_uri=https%3A%2F%2Fauth.openbitfun.com%2Fapi%2Fv1%2Fauth%2Fgithub%2Fcallback&state=s";
-        let (prog, args) = browser_open_command("windows", url);
+        let (prog, args) = crate::account::browser_open_command("windows", url);
         assert_eq!(prog, "rundll32");
         assert_eq!(args, vec!["url.dll,FileProtocolHandler", url]);
 
-        let (mac_prog, mac_args) = browser_open_command("macos", url);
+        let (mac_prog, mac_args) = crate::account::browser_open_command("macos", url);
         assert_eq!(mac_prog, "open");
         assert_eq!(mac_args, vec![url]);
     }
