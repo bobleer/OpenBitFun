@@ -873,9 +873,8 @@ function WorkspaceList(props: { node: DeviceTreeNode; indent: number; single: bo
         )}
       </Each>
       <RecentlyClosed node={props.node} indent={props.indent} />
-      {/* An empty device offers its New workspace row when it is the only one or this device;
-          other devices keep the action on their header, so a long device list stays calm. */}
-      <If when={props.node.workspaces.length === 0 && (props.single || props.node.isClient)}>
+      {/* An expanded empty device that can create workspaces offers a direct New workspace row. */}
+      <If when={props.node.workspaces.length === 0 && (props.single || props.node.isClient || deviceCanCreateWorkspace(props.node).allowed)}>
         <QuietRow
           indent={props.indent}
           icon="folder-plus"

@@ -5,7 +5,8 @@
 // dropped after a mutation in that directory, because the host is the only
 // authority on what a directory now contains.
 
-import { Clipboard, computed, signal } from "nsh";
+import { Buffer } from "buffer";
+import { Clipboard, computed, Picker, signal } from "nsh";
 import { backendConnection, entryDeviceId, fleetActive, invokeCommand, invokeRawCommand, listenEvent, localBinaryFileExport, windowShellId } from "./bridge";
 import { fleetDeviceById } from "./fleetStore";
 import { holdGitStatusLive } from "./gitStatusLive";
@@ -18,6 +19,7 @@ import { readFileWithEncoding, type EditorFileByteIdentity, type EditorFileEncod
 import { localizeHostError, tr } from "./i18n";
 import { pushToast } from "./ui/overlays";
 import { rendererAssets } from "./documentRenderers";
+import { binaryFileHash, writeWorkspaceBinary } from "./workspaceBinaryFile";
 import {
   dirnameOfPath,
   fileUrlToPath,
@@ -980,6 +982,115 @@ export function importDroppedFiles(uris: string[], target: string): Promise<void
   return importNativeFiles(target, uris);
 }
 
+/**
+ * Picks local files via NSH `Picker.pickFiles` and streams them into the active
+ * workspace (local, SSH/Docker, or fleet peer Desktop/CLI) through chunked
+ * `workspace_file_upload`, so browsers and phones have full upload parity with
+ * desktop drag-and-drop and clipboard paste.
+ */
+export async function uploadFilesFromPicker(target?: string | null): Promise<void> {
+  const workspaceId = activeWorkspaceId();
+  const root = activeWorkspaceRoot();
+  const targetDirectory = fileImportDirectory(target === undefined ? selectedPath() : target);
+  if (!workspaceId || !root || !targetDirectory) return;
+
+  let picked: Awaited<ReturnType<typeof Picker.pickFiles>>;
+  try {
+    picked = await Picker.pickFiles({ multiple: true, maxSize: INLINE_DOWNLOAD_LIMIT_BYTES });
+  } catch (error) {
+    pushToast(localizeHostError(errorMessageOf(error)), "error");
+    return;
+  }
+  if (!Array.isArray(picked) || picked.length === 0) return;
+
+  const connection = backendConnection();
+  const scope = currentWorkspaceKey();
+  const device = deviceContext();
+  const route = toolFleetRoute();
+  const workspaceKey = { deviceId: fleetActive() ? device : "", workspaceId };
+  const canAllocateTarget =
+    !isRemotePeerContext(device) ||
+    fleetDeviceById(device)?.hostCapabilities?.includes("workspace_clipboard_paste_v1") === true;
+  const id = newFileTransferId("import");
+
+  await runStep(async () => {
+    let copied = 0;
+    const failed: Array<{ path: string; error: string }> = [];
+    fileTransfers.update(list => [
+      ...list,
+      { id, direction: "import", name: picked[0]?.name || "file", done: 0, total: picked.length, cancellable: false },
+    ]);
+    try {
+      for (let i = 0; i < picked.length; i += 1) {
+        const entry = picked[i];
+        const safeName = (entry.name || `upload-${i + 1}`).replace(/[\\/:\0]+/g, "_").trim() || `upload-${i + 1}`;
+        updateFileTransfer(id, {
+          name: picked.length === 1
+            ? safeName
+            : tr("files.importItem", { name: safeName, index: formatCount(i + 1), count: formatCount(picked.length) }),
+          done: i,
+          total: picked.length,
+        });
+        if (!entry.file || entry.status !== "read") {
+          failed.push({ path: safeName, error: tr("files.downloadTooLarge", { size: formatBytes(INLINE_DOWNLOAD_LIMIT_BYTES) }) });
+          continue;
+        }
+        try {
+          const bytes = new Uint8Array(await entry.file.arrayBuffer());
+          const base64 = Buffer.from(bytes).toString("base64");
+          const sha256 = await binaryFileHash(base64);
+          let destPath = joinPath(targetDirectory, safeName);
+          if (canAllocateTarget) {
+            const allocated = await invokeCommand<string>(
+              "workspace_paste_target",
+              { workspaceId, parent: targetDirectory, action: "entry", name: safeName, directory: false },
+              route,
+            ).catch(() => null);
+            if (typeof allocated === "string" && allocated.trim()) {
+              destPath = allocated.trim();
+            }
+          }
+          await writeWorkspaceBinary({
+            workspace: workspaceKey,
+            path: destPath,
+            base64,
+            sha256,
+            expectedHash: "",
+            assertCurrent: () => {
+              if (backendConnection() !== connection || currentWorkspaceKey() !== scope) {
+                throw new Error("Workspace changed during upload");
+              }
+            },
+          });
+          copied += 1;
+        } catch (error) {
+          failed.push({ path: safeName, error: errorMessageOf(error) });
+        }
+      }
+      if (backendConnection() === connection && scope === currentWorkspaceKey()) {
+        if (copied > 0 && targetDirectory !== root && !expandedDirs().includes(targetDirectory)) {
+          await setExpanded(targetDirectory, true, { refresh: true });
+        } else if (copied > 0) {
+          await refreshDirectory(targetDirectory);
+        }
+        if (copied > 0 && scope === currentWorkspaceKey()) void loadGitStatus();
+      }
+      if (failed.length && copied > 0) {
+        pushToast(tr("files.importPartial", {
+          copied: formatCount(copied), failed: formatCount(failed.length),
+          path: failed[0].path, reason: localizeHostError(failed[0].error),
+        }), "warning");
+      } else if (failed.length) {
+        pushToast(localizeHostError(failed[0].error), "error");
+      } else if (copied > 0) {
+        pushToast(formatPlural(copied, "files.importOne", "files.importMany"), "success");
+      }
+    } finally {
+      fileTransfers.update(list => list.filter(item => item.id !== id));
+    }
+  }, { trackBusy: false, clearError: false });
+}
+
 /** Capture the workspace and the receiving directory before the first await. */
 async function importNativeFiles(targetDirectory: string, droppedUris?: string[]): Promise<void> {
   const workspaceId = activeWorkspaceId();
@@ -1372,6 +1483,55 @@ export async function downloadWorkspaceFile(path: string): Promise<void> {
   } finally {
     stopProgress();
     fileTransfers.update(list => list.filter(item => item.id !== id));
+  }
+}
+
+/**
+ * Delivers an arbitrary host-local file (such as an exported session Markdown
+ * transcript or diagnostics zip on a peer host) to the controller device's
+ * Downloads folder, browser download, or phone share sheet.
+ */
+export async function downloadHostFileToController(
+  hostPath: string,
+  route?: { target: string },
+): Promise<{ savedPath?: string; fileName: string; mode: "backend" | "save" | "share" } | null> {
+  const mode = fileDownloadMode();
+  if (!mode || !hostPath) return null;
+  const fileName = basename(hostPath) || "download";
+  try {
+    const meta = await invokeCommand<{ size?: number }>(
+      "get_file_metadata",
+      { path: hostPath, remoteConnectionId: "" },
+      route,
+    ).catch(() => null);
+    if (typeof meta?.size === "number" && meta.size > INLINE_DOWNLOAD_LIMIT_BYTES) {
+      return null;
+    }
+    const base64 = await invokeCommand<string>(
+      "read_file_content",
+      { filePath: hostPath, encoding: "base64", remoteConnectionId: "" },
+      route,
+    );
+    if (typeof base64 !== "string") return null;
+    if (mode === "backend") {
+      const saved = await invokeCommand<SavedDownload>("save_file_to_downloads", {
+        fileName,
+        contentBase64: base64,
+        transferId: newFileTransferId("download"),
+      });
+      return { savedPath: saved?.savedPath ?? fileName, fileName, mode };
+    }
+    const fileExport = localBinaryFileExport();
+    if (!fileExport) return null;
+    const outcome = await fileExport.run({
+      title: tr(mode === "share" ? "files.share" : "files.download"),
+      fileName,
+      base64,
+      mimeType: mediaMimeOf(hostPath),
+    });
+    return outcome === "cancelled" ? null : { fileName, mode };
+  } catch {
+    return null;
   }
 }
 

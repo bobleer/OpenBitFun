@@ -8,7 +8,7 @@
 import { computed, signal } from "nsh";
 import { invokeCommand, invokeRawCommand } from "./bridge";
 import { tr } from "./i18n";
-import { currentDeviceScopeKey, isRemotePeerContext } from "./shared/deviceScope";
+import { currentDeviceScopeKey } from "./shared/deviceScope";
 import { isRemoteWorkspace } from "./shared/workspaceUtils";
 import { activeWorkspace, activeWorkspaceId, activeWorkspaceRoot } from "./state";
 
@@ -271,9 +271,6 @@ export const folderInstallUnsupportedReason = computed<string | null>(() => {
   if (isRemoteWorkspace(activeWorkspace())) {
     return tr("skills.folderInstallRemoteWorkspace");
   }
-  if (isRemotePeerContext()) {
-    return tr("skills.folderInstallDesktopOnly");
-  }
   return null;
 });
 
@@ -534,6 +531,27 @@ export function setFolderPathValue(path: string): void {
   folderPathInput.set(path);
   folderValidation.set(null);
   folderInstallError.set(null);
+}
+
+/** Picks a skill folder on the active device and immediately validates `SKILL.md`. */
+export async function browseFolderForSkill(): Promise<void> {
+  if (folderInstallUnsupportedReason()) {
+    folderInstallError.set(folderInstallUnsupportedReason());
+    return;
+  }
+  try {
+    const { pickDirectoryForDevice } = await import("./sshRemoteStore");
+    await pickDirectoryForDevice({
+      title: tr("skills.folderSource"),
+      initialPath: folderPathInput().trim() || undefined,
+      onSelect: picked => {
+        setFolderPathValue(picked);
+        void validateFolderSkillPath();
+      },
+    });
+  } catch (error) {
+    folderInstallError.set(error instanceof Error ? error.message : String(error));
+  }
 }
 
 export async function validateFolderSkillPath(): Promise<void> {

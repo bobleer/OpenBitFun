@@ -42,7 +42,6 @@ import {
   onMainWindowCloseRequest,
   openHostEventChannel,
   pageDrawsWindowControls,
-  pickLocalDirectory,
   quitApplication,
   settleFleetHandshake,
   shellMenuShortcutIds,
@@ -253,6 +252,7 @@ import {
   loadSavedConnections,
   newWorkspaceModalOpen,
   openNewWorkspaceModal,
+  pickDirectoryForDevice,
   portForwardModalOpen,
   quickConnectSavedConnection,
   remoteFileBrowserOpen,
@@ -1644,18 +1644,21 @@ function WindowControls() {
 }
 
 /**
- * Opens a local folder as a workspace through the native picker, refused with
- * its own message where no native picker exists.
+ * Opens a folder on the active device as a workspace: uses the native OS picker
+ * on this desktop machine, and the in-app host directory browser on fleet peers,
+ * browsers, and phones.
  */
 async function pickAndOpenWorkspaceFolder(): Promise<void> {
-  let selected: string | null = null;
   try {
-    selected = await pickLocalDirectory({ title: tr("shell.pickFolderTitle") });
+    await pickDirectoryForDevice({
+      title: tr("shell.pickFolderTitle"),
+      onSelect: selected => {
+        void openPathWorkspace(selected);
+      },
+    });
   } catch (error) {
     pushToast(tr("shell.pickFolderUnavailable", { error: errorText(error) }), "warning");
-    return;
   }
-  if (selected) await openPathWorkspace(selected);
 }
 
 type CloseButtonBehavior = "minimize_to_tray" | "quit" | "ask";
@@ -3928,15 +3931,15 @@ function StudioApp() {
       </If>
       <GlobalSearchPanel open={searchOpen} commands={localizedCommandItems} settings={settingsSearchItems} capabilities={searchCapabilities}
         activate={runShellSearchItem} icon={searchItemIcon} shortcut={shortcutLabelFor("search.global")} />
-      <If when={sshModalsEverOpened()}>
-        <LazySshWorkspaceModals />
-      </If>
       <AccountAuthModal />
       <RemoteDisclaimerModal />
       <SessionActionDialogs />
       <SideQuestionCloseDialog />
       <DeviceActionDialogs />
       <WorkspaceActionDialogs />
+      <If when={sshModalsEverOpened()}>
+        <LazySshWorkspaceModals />
+      </If>
       <AboutDialog updateAction={inAppUpdatesAvailable() ? updateMenuItem() : undefined} />
       <CloseAskDialog />
       <ImageLightboxHost />

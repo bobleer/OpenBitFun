@@ -1,11 +1,14 @@
 import { cleanup, computed, effect, lifecycle, openUrl, Scroll, signal, Text, untracked, View } from "nsh";
+import { fleetActive } from "../bridge";
 import { revealPath } from "../fileStore";
+import { fleetDeviceById } from "../fleetStore";
 import { formatCount, formatPlural } from "../format";
 import { localizeHostError, tr } from "../i18n";
 import { dirnameOfPath, isRemoteWorkspace, resolveWorkspaceMarkdownLink } from "../shared/workspaceUtils";
 import { navigateScene } from "../state";
 import {
   addingFolderSkill,
+  browseFolderForSkill,
   canDeleteInstalledSkill,
   canToggleInstalledSkill,
   closeSkillInspector,
@@ -227,10 +230,20 @@ function FolderInstallModal() {
     Boolean(folderPathInput().trim()) &&
     folderValidation()?.valid === true;
 
+  const folderModalSubtitle = (): string | undefined => {
+    if (!fleetActive()) return undefined;
+    const dev = fleetDeviceById(deviceContext());
+    if (dev && !dev.isClientDevice && dev.name) {
+      return tr("ssh.deviceWorkspaceSubtitle", { device: dev.name });
+    }
+    return undefined;
+  };
+
   return (
     <ModalDialog
       open={installDrawerOpen()}
       title={tr("skills.installModalTitle")}
+      subtitle={folderModalSubtitle()}
       size="md"
       accessibilityLabel="skills-folder-install-dialog"
       onClose={() => installDrawerOpen.set(false)}
@@ -282,20 +295,31 @@ function FolderInstallModal() {
             readonly={Boolean(folderInstallUnsupportedReason())}
             accessibilityLabel="skill-folder-path-input"
             trailing={
-              <Button
-                label={validatingFolder() ? tr("common.validating") : tr("skills.validate")}
-                variant="secondary"
-                size="xs"
-                pill={false}
-                loading={validatingFolder()}
-                disabled={
-                  Boolean(folderInstallUnsupportedReason())
-                  || validatingFolder()
-                  || !folderPathInput().trim()
-                }
-                accessibilityLabel="skill-folder-validate"
-                onPress={() => void validateFolderSkillPath()}
-              />
+              <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
+                <Button
+                  label={tr("common.browse")}
+                  variant="ghost"
+                  size="xs"
+                  pill={false}
+                  disabled={Boolean(folderInstallUnsupportedReason()) || validatingFolder() || addingFolderSkill()}
+                  accessibilityLabel="skill-folder-browse"
+                  onPress={() => void browseFolderForSkill()}
+                />
+                <Button
+                  label={validatingFolder() ? tr("common.validating") : tr("skills.validate")}
+                  variant="secondary"
+                  size="xs"
+                  pill={false}
+                  loading={validatingFolder()}
+                  disabled={
+                    Boolean(folderInstallUnsupportedReason())
+                    || validatingFolder()
+                    || !folderPathInput().trim()
+                  }
+                  accessibilityLabel="skill-folder-validate"
+                  onPress={() => void validateFolderSkillPath()}
+                />
+              </View>
             }
             onChange={val => setFolderPathValue(val)}
             onSubmit={() => void validateFolderSkillPath()}
