@@ -43,17 +43,29 @@ pub fn resolve_user_message_route(
 /// The sole agent mode allowed for assistant workspaces.
 pub const ASSISTANT_MODE_ID: &str = "Claw";
 
+/// Prefix used to identify external ACP agents in session mode catalogs and
+/// persisted `SessionMetadata.agent_type`.
+pub const ACP_MODE_PREFIX: &str = "acp:";
+
 /// Mode ids a project session is never switched to from the composer: Claw
 /// belongs exclusively to assistant workspaces, and `cowork` / `multitask` /
 /// `plan` are retired ids an older peer or stored preference may still name.
 const INELIGIBLE_MODE_IDS: [&str; 4] = ["claw", "cowork", "multitask", "plan"];
 
 /// One mode the host's agent registry reported, before the catalog rules.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SessionModeSource {
     pub id: String,
     pub name: String,
     pub description: String,
+    /// `"acp"` for external ACP agents; `None` for native/built-in agents.
+    pub runtime_kind: Option<String>,
+    /// Underlying ACP client id (e.g. `"claude-code"`) for external ACP entries.
+    pub client_id: Option<String>,
+    /// Readiness state for external agents (`"ready"`, `"needs_setup"`, `"unavailable"`).
+    pub availability: Option<String>,
+    /// Optional host-supplied one-line status hint.
+    pub status_hint: Option<String>,
 }
 
 /// The stored harness preference (`app.flow_chat`).
@@ -84,6 +96,14 @@ pub struct SessionModeCatalogEntry {
     /// Whether the session can be bound to this entry now. A started session
     /// only keeps its own mode; picking another one needs a new session.
     pub switchable: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub availability: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_hint: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,6 +131,41 @@ fn is_ineligible(id: &str) -> bool {
 /// Whether `id` names the assistant-only `Claw` mode (case-insensitive).
 pub fn is_assistant_mode_id(id: &str) -> bool {
     id.trim().eq_ignore_ascii_case(ASSISTANT_MODE_ID)
+}
+
+/// Extracts the external ACP client id from an `acp:<client_id>` mode id.
+pub fn acp_client_id_from_mode_id(id: &str) -> Option<&str> {
+    let trimmed = id.trim();
+    if trimmed.len() <= ACP_MODE_PREFIX.len() {
+        return None;
+    }
+    let (prefix, rest) = trimmed.split_at(ACP_MODE_PREFIX.len());
+    if prefix.eq_ignore_ascii_case(ACP_MODE_PREFIX) {
+        let client_id = rest.trim();
+        if !client_id.is_empty() {
+            return Some(client_id);
+        }
+    }
+    None
+}
+
+/// Whether `id` names an external ACP agent (`acp:<client_id>`).
+pub fn is_acp_mode_id(id: &str) -> bool {
+    acp_client_id_from_mode_id(id).is_some()
+}
+
+/// Maps an imported external session ecosystem id (e.g. `"codex"`, `"claude-code"`,
+/// `"opencode"`, `"pi"`, `"deepseek-harness"`) to its built-in ACP client id when
+/// native ACP continuation (`session/resume` / `session/load`) is supported.
+pub fn acp_client_id_for_external_ecosystem(ecosystem_id: &str) -> Option<&'static str> {
+    match ecosystem_id.trim().to_ascii_lowercase().as_str() {
+        "codex" => Some("codex"),
+        "claude-code" => Some("claude-code"),
+        "opencode" => Some("opencode"),
+        "pi" => Some("pi"),
+        "deepseek-harness" => Some("dsh"),
+        _ => None,
+    }
 }
 
 /// Two mode ids name the same mode when they differ only by case, spacing or a
@@ -145,9 +200,11 @@ pub fn resolve_session_agent_type_for_workspace(
 }
 
 /// A stored preference value the composer may start a session as, or `None`.
+/// External ACP agents are explicit per-session choices and never overwrite the
+/// workspace's default built-in profile.
 pub fn eligible_default_mode_id(value: Option<&str>) -> Option<String> {
     let id = value?.trim();
-    if id.is_empty() || is_ineligible(id) {
+    if id.is_empty() || is_ineligible(id) || is_acp_mode_id(id) {
         return None;
     }
     Some(canonical_mode_id(id))
@@ -195,6 +252,10 @@ pub fn build_session_mode_catalog_for_workspace(
                 description,
                 profile: false,
                 switchable,
+                runtime_kind: None,
+                client_id: None,
+                availability: None,
+                status_hint: None,
             }],
             default_mode_id: ASSISTANT_MODE_ID.to_string(),
             session_mode_id: session.map(|session| canonical_mode_id(&session.mode_id)),
@@ -205,6 +266,7 @@ pub fn build_session_mode_catalog_for_workspace(
     let mut seen = std::collections::HashSet::new();
     let mut profiles: Vec<(HarnessId, SessionModeCatalogEntry)> = Vec::new();
     let mut others = Vec::new();
+    let mut external_acp = Vec::new();
     for row in rows {
         let raw = row.id.trim();
         if raw.is_empty() || is_ineligible(raw) {
@@ -217,6 +279,21 @@ pub fn build_session_mode_catalog_for_workspace(
         if !seen.insert(id.to_ascii_lowercase()) {
             continue;
         }
+        let is_acp = row.runtime_kind.as_deref() == Some("acp") || is_acp_mode_id(&id);
+        let runtime_kind = if is_acp {
+            Some("acp".to_string())
+        } else {
+            row.runtime_kind.clone()
+        };
+        let client_id = row
+            .client_id
+            .clone()
+            .or_else(|| acp_client_id_from_mode_id(&id).map(str::to_string));
+        let availability = row.availability.clone();
+        let ready_to_bind = !matches!(
+            availability.as_deref(),
+            Some("needs_setup") | Some("unavailable")
+        );
         let name = row.name.trim();
         let entry = SessionModeCatalogEntry {
             label: if name.is_empty() {
@@ -227,10 +304,18 @@ pub fn build_session_mode_catalog_for_workspace(
             id,
             description: row.description.trim().to_string(),
             profile: profile.is_some(),
-            switchable: true,
+            switchable: ready_to_bind,
+            runtime_kind,
+            client_id,
+            availability,
+            status_hint: row
+                .status_hint
+                .clone()
+                .filter(|hint| !hint.trim().is_empty()),
         };
         match profile {
             Some(profile) => profiles.push((profile, entry)),
+            None if is_acp => external_acp.push(entry),
             None => others.push(entry),
         }
     }
@@ -244,6 +329,7 @@ pub fn build_session_mode_catalog_for_workspace(
         })
         .collect();
     entries.extend(others);
+    entries.extend(external_acp);
 
     if let Some(session) = session.filter(|session| session.started) {
         for entry in &mut entries {
@@ -489,6 +575,7 @@ mod tests {
             id: id.into(),
             name: name.into(),
             description: String::new(),
+            ..Default::default()
         }
     }
 
@@ -653,6 +740,7 @@ mod tests {
                 id: "Claw".into(),
                 name: "Claw".into(),
                 description: "Personal assistant for daily tasks".into(),
+                ..Default::default()
             },
             source("custom-agent", "Custom Agent"),
         ];
@@ -673,6 +761,10 @@ mod tests {
                 description: "Personal assistant for daily tasks".into(),
                 profile: false,
                 switchable: true,
+                runtime_kind: None,
+                client_id: None,
+                availability: None,
+                status_hint: None,
             }
         );
 
@@ -833,5 +925,104 @@ mod tests {
         let mut live = unread_metadata(None);
         assert!(!acknowledge_session_unread(&mut live, Some(u64::MAX)));
         assert!(acknowledge_session_unread(&mut live, None));
+    }
+
+    #[test]
+    fn acp_entries_group_after_native_modes_respect_readiness_and_never_pollute_defaults() {
+        let rows = vec![
+            SessionModeSource {
+                id: "acp:claude-code".into(),
+                name: "Claude Code".into(),
+                description: "npx --yes @agentclientprotocol/claude-agent-acp@latest".into(),
+                runtime_kind: Some("acp".into()),
+                client_id: Some("claude-code".into()),
+                availability: Some("ready".into()),
+                status_hint: Some("runnable".into()),
+            },
+            SessionModeSource {
+                id: "acp:pi".into(),
+                name: "Pi".into(),
+                description: "npx --yes pi-acp@0.0.35".into(),
+                runtime_kind: Some("acp".into()),
+                client_id: Some("pi".into()),
+                availability: Some("needs_setup".into()),
+                status_hint: Some("missing pi-acp".into()),
+            },
+            source("Standard", "Standard"),
+            source("custom-native", "Custom Native"),
+        ];
+        let pref = SessionModePreference {
+            strategy: Some(ChatInputDefaultModeStrategy::FollowLast),
+            default_mode_id: None,
+            last_mode_id: Some("acp:claude-code".into()),
+        };
+
+        // Project workspace: profiles -> custom native -> external ACP.
+        let catalog = build_session_mode_catalog_for_workspace(&rows, &pref, None, false);
+        let ids: Vec<_> = catalog.entries.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["Standard", "custom-native", "acp:claude-code", "acp:pi"]
+        );
+        // External ACP never overwrites default new-session mode.
+        assert_eq!(catalog.default_mode_id, "Standard");
+        assert_eq!(eligible_default_mode_id(Some("acp:claude-code")), None);
+        assert_eq!(
+            acp_client_id_from_mode_id("acp:claude-code"),
+            Some("claude-code")
+        );
+        assert!(catalog.entries[2].switchable);
+        assert_eq!(catalog.entries[2].runtime_kind.as_deref(), Some("acp"));
+        assert_eq!(catalog.entries[2].client_id.as_deref(), Some("claude-code"));
+        assert_eq!(catalog.entries[2].availability.as_deref(), Some("ready"));
+        assert!(!catalog.entries[3].switchable);
+        assert_eq!(
+            catalog.entries[3].availability.as_deref(),
+            Some("needs_setup")
+        );
+
+        // Started ACP session locks to its own ACP agent.
+        let started_acp = SessionModeFacts {
+            mode_id: "acp:claude-code".into(),
+            started: true,
+        };
+        let locked =
+            build_session_mode_catalog_for_workspace(&rows, &pref, Some(&started_acp), false);
+        let switchable: Vec<_> = locked
+            .entries
+            .iter()
+            .map(|e| (e.id.as_str(), e.switchable))
+            .collect();
+        assert_eq!(
+            switchable,
+            [
+                ("Standard", false),
+                ("custom-native", false),
+                ("acp:claude-code", true),
+                ("acp:pi", false)
+            ]
+        );
+
+        // Assistant workspace excludes external ACP completely.
+        let assistant = build_session_mode_catalog_for_workspace(&rows, &pref, None, true);
+        assert_eq!(assistant.entries.len(), 1);
+        assert_eq!(assistant.entries[0].id, ASSISTANT_MODE_ID);
+
+        assert_eq!(acp_client_id_for_external_ecosystem("codex"), Some("codex"));
+        assert_eq!(
+            acp_client_id_for_external_ecosystem("claude-code"),
+            Some("claude-code")
+        );
+        assert_eq!(
+            acp_client_id_for_external_ecosystem("opencode"),
+            Some("opencode")
+        );
+        assert_eq!(acp_client_id_for_external_ecosystem("pi"), Some("pi"));
+        assert_eq!(
+            acp_client_id_for_external_ecosystem("deepseek-harness"),
+            Some("dsh")
+        );
+        assert_eq!(acp_client_id_for_external_ecosystem("cursor"), None);
+        assert_eq!(acp_client_id_for_external_ecosystem("zcode"), None);
     }
 }

@@ -288,6 +288,8 @@ import { runAfterInitialHydration } from "../startupScheduler";
 import {
   type AgentChoice,
   agentCatalogNotice,
+  agentChoices,
+  agentExternalChoices,
   agentIdsMatch,
   agentDescription,
   agentLabel,
@@ -297,8 +299,25 @@ import {
   agentProfiles,
   chooseAgentMode,
   ensureAgentModes,
+  isAcpAgentType,
   reloadAgentModes,
 } from "../agentModeStore";
+import {
+  acpCommandsForSession,
+  acpExtraConfigOptions,
+  acpModelLabelForSession,
+  acpOptionsForSession,
+  acpResumeErrorForSession,
+  acpSessionError,
+  acpSessionLoadingKey,
+  connectAcpSessionOptions,
+  observeAcpSessionOptions,
+  selectAcpSessionModel,
+  subscribeAcpSessionEvents,
+  syncActiveAcpSessionOptions,
+  updateAcpSessionConfig,
+} from "../acpSessionStore";
+import type { AcpAvailableCommand } from "../api";
 import { ensureQuickActions, quickActions } from "../quickActionStore";
 import {
   clearPromptSuggestion,
@@ -5614,6 +5633,7 @@ async function runModelSlashCommand(arg: string, pane: ComposerSlashPane): Promi
 }
 
 type SlashPickerRow = { kind: "command"; item: SlashCommand }
+  | { kind: "acp"; item: AcpAvailableCommand }
   | { kind: "skill"; item: SlashSkillItem }
   | { kind: "mcp"; item: McpPromptEntry }
   | { kind: "external"; item: ExternalSlashItem };
@@ -5622,6 +5642,13 @@ function slashPickerRowContent(row: SlashPickerRow): { id: string; icon: IconNam
   switch (row.kind) {
     case "command":
       return { id: "slash-command-" + row.item.id, icon: "command", title: row.item.command, subtitle: slashCommandLabel(row.item) };
+    case "acp":
+      return {
+        id: "slash-acp-" + row.item.name,
+        icon: "bot",
+        title: "/" + row.item.name + (row.item.inputHint ? ` ${row.item.inputHint}` : ""),
+        subtitle: row.item.description || "",
+      };
     case "external":
       return {
         id: "slash-external-" + row.item.id, icon: "command", title: "/" + row.item.name,
@@ -5668,12 +5695,22 @@ function createComposerSlash(pane: ComposerSlashPane) {
   const scopeKey = computed(() => scope()?.key);
   const matches = {
     commands: computed(() => inlineToken() ? [] : slashCommandsFor(pane.draft(), Boolean(pane.running()), catalog.commands())),
+    acp: computed(() => {
+      if (inlineToken() || !isAcpAgentType(agentTypeOf(pane.sessionId(), pane.deviceId()))) return [];
+      const draft = pane.draft().trim();
+      if (!draft.startsWith("/")) return [];
+      const query = draft.slice(1).toLowerCase();
+      return acpCommandsForSession(pane.sessionId(), pane.deviceId()).filter(
+        cmd => !query || cmd.name.toLowerCase().includes(query) || cmd.description.toLowerCase().includes(query),
+      );
+    }),
     skills: computed(() => slashSkillsFor(inlineToken()?.query ?? pane.draft(), catalog.skills())),
     prompts: computed(() => inlineToken() ? [] : mcpPromptsFor(pane.draft(), mcp.prompts())),
     external: computed(() => inlineToken() ? [] : externalSlashMatches(scope(), pane.draft())),
   };
   const sections = computed(() => {
     const groups: { label: MessageKey; rows: SlashPickerRow[] }[] = [
+      { label: "sessions.acpSlashSection", rows: matches.acp().map(item => ({ kind: "acp", item })) },
       { label: "chat.slash.title", rows: matches.commands().map(item => ({ kind: "command", item })) },
       { label: "chat.externalSlash.title", rows: matches.external().map(item => ({ kind: "external", item })) },
       { label: "mcpPrompts.title", rows: matches.prompts().map(item => ({ kind: "mcp", item })) },
@@ -5794,7 +5831,7 @@ function createComposerSlash(pane: ComposerSlashPane) {
     }
   }
 
-  function nativeRow(row: Exclude<SlashPickerRow, { kind: "external" }>, args = ""): NativeSlashItem {
+  function nativeRow(row: Exclude<SlashPickerRow, { kind: "external" } | { kind: "acp" }>, args = ""): NativeSlashItem {
     if (row.kind === "command") {
       const command = row.item;
       const kind = "action";
@@ -5902,6 +5939,11 @@ function createComposerSlash(pane: ComposerSlashPane) {
 
   function stage(row: SlashPickerRow): void {
     if (insertInlineSkill(row)) return;
+    if (row.kind === "acp") {
+      pane.draft.set("/" + row.item.name + " ");
+      pane.focus();
+      return;
+    }
     const owner = scope();
     if (row.kind === "external") {
       if (!owner || row.item.availability.state !== "available") {
@@ -5925,7 +5967,7 @@ function createComposerSlash(pane: ComposerSlashPane) {
 
   function select(row: SlashPickerRow): void {
     if (insertInlineSkill(row)) return;
-    if (row.kind === "external") stage(row);
+    if (row.kind === "acp" || row.kind === "external") stage(row);
     else if (!scope()) void nativeRow(row).run();
     else {
       pane.focus();
@@ -8090,6 +8132,14 @@ function ComposerDock() {
     ensurePromptSuggestionSettingLoaded();
   }));
   subscribeContextUsage();
+  subscribeAcpSessionEvents();
+  effect(() => {
+    activeSessionId();
+    activeSessionDevice();
+    activeWorkspaceId();
+    agentTypeOf(activeSessionId(), activeSessionDevice());
+    return untracked(() => runAfterInitialHydration(() => syncActiveAcpSessionOptions()));
+  });
   effect(() => {
     const id = activeSessionId();
     activeWorkspaceId();
@@ -8307,6 +8357,29 @@ function ComposerDock() {
             {history => <ExternalHistoryBanner history={history()} sessionKey={activeSessionKey()} sessionId={activeSessionId()}
               deviceId={activeSessionDevice()} workspaceId={activeWorkspaceId()} creating={creating()}
               onOpen={(id, device, workspace) => { selectSession(id, device, workspace); void refreshSessionsSilently(); }} />}
+          </If>
+          <If when={acpResumeErrorForSession(activeSessionId())}>
+            {reason => (
+              <View
+                testID="acp-resume-degraded-banner"
+                style={{
+                  paddingHorizontal: space.md,
+                  paddingVertical: space.sm,
+                  borderRadius: radii.md,
+                  borderWidth: 1,
+                  borderColor: palette().borderSubtle,
+                  backgroundColor: palette().surfaceSubtle,
+                  gap: space.hair,
+                }}
+              >
+                <Text style={{ ...textStyle("caption", { color: stateColor("needs_you") }), fontWeight: "500" }}>
+                  {tr("sessions.acpResumeDegradedTitle")}
+                </Text>
+                <Text style={textStyle("caption", { color: palette().textMuted })}>
+                  {`${localizeHostError(reason())} ${tr("sessions.acpResumeDegradedHint")}`}
+                </Text>
+              </View>
+            )}
           </If>
           <QueueHostNotice />
           <QueuedPanel />
@@ -8709,6 +8782,13 @@ function ModelReasoningCapsule(props: {
   cleanup(() => {
     if (props.modelAnchor?.() === modelTriggerRef) props.modelAnchor?.set(null);
   });
+  const acpAgentType = computed(() => {
+    if (props.btwMode) return null;
+    const sid = props.sessionId ? props.sessionId() : activeSessionId();
+    const dev = props.deviceId ? props.deviceId() : activeSessionDevice();
+    const agent = agentTypeOf(sid, dev);
+    return isAcpAgentType(agent) ? agent : null;
+  });
   const resolvedLabel = computed(() => {
     if (props.btwMode) {
       const parent = btwParentSession();
@@ -8718,6 +8798,16 @@ function ModelReasoningCapsule(props: {
           ?? tr("settings.defaultModels.choose");
       }
       return modelTextForSession(parent.sessionId, parent.deviceId).label;
+    }
+    const acpAgent = acpAgentType();
+    if (acpAgent) {
+      const sid = props.sessionId ? props.sessionId() : activeSessionId();
+      const dev = props.deviceId ? props.deviceId() : activeSessionDevice();
+      return acpModelLabelForSession(
+        sid,
+        tr("sessions.acpManagedModel", { name: agentLabel(acpAgent) }),
+        dev,
+      );
     }
     return props.sessionId
       ? modelTextForSession(props.sessionId(), props.deviceId?.()).label
@@ -8751,7 +8841,7 @@ function ModelReasoningCapsule(props: {
         : explicitContextLengthForSession(activeSessionId(), activeSessionDevice()),
   );
   const metaBadge = computed(() => {
-    if (props.compact()) return "";
+    if (props.compact() || acpAgentType()) return "";
     const parts: string[] = [];
     if (reasoningElevated()) parts.push(reasoningLabel());
     const explicit = explicitContext();
@@ -8794,6 +8884,12 @@ function ModelReasoningCapsule(props: {
           closePickers(next ? "model" : undefined);
           modelPickerOpen.set(next);
           if (next) {
+            const target = currentTarget();
+            const acpAgent = acpAgentType();
+            if (acpAgent && target.kind === "session") {
+              void observeAcpSessionOptions(target.sessionId, acpAgent, target.workspaceId ?? null, target.deviceId ?? "");
+              return;
+            }
             resetModelPickerTransientState();
             // Other devices' models may have come or gone since the last read.
             void refreshFleetModels();
@@ -9233,12 +9329,26 @@ function QuickActionsSurface(props: { placement: Placement }) {
 function AgentRow(props: { choice: AgentChoice }) {
   const current = () => agentIdsMatch(agentTypeOf(activeSessionId()), props.choice.id);
   const label = () => agentLabel(props.choice.id, props.choice.label);
+  const needsSetup = () =>
+    props.choice.availability === "needs_setup" || props.choice.availability === "unavailable";
+  const running = () => !needsSetup() && props.choice.statusHint === "running";
+  const subtitle = () =>
+    needsSetup() && props.choice.statusHint
+      ? props.choice.statusHint
+      : agentDescription(props.choice);
   return (
     <View
       role="button"
       accessibilityLabel={`agent-option-${props.choice.id}`}
       accessibilityState={{ selected: current() }}
-      onPress={() => void chooseAgentMode(props.choice.id)}
+      onPress={() => {
+        if (needsSetup()) {
+          closePickers();
+          openDeviceSettings("mcp", activeSessionDevice() || deviceContext(), "acp");
+          return;
+        }
+        void chooseAgentMode(props.choice.id);
+      }}
       style={popoverRowStyle()}
       hoverStyle={popoverRowHoverStyle()}
       activeStyle={popoverRowActiveStyle()}
@@ -9248,13 +9358,21 @@ function AgentRow(props: { choice: AgentChoice }) {
         icon={agentModeIcon(props.choice.id)}
         title={label()}
         titleWeight={current() ? "500" : "400"}
-        subtitle={agentDescription(props.choice)}
+        subtitle={subtitle()}
         trailing={
-          current() ? (
-            <View accessibilityLabel={`✓ ${label()}`} style={{ flexShrink: 0 }}>
-              <PopoverCheck />
-            </View>
-          ) : undefined
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 0 }}>
+            <If when={needsSetup()}>
+              <Badge label={tr("sessions.agentNeedsSetup")} size="xs" />
+            </If>
+            <If when={running()}>
+              <Badge label={tr("sessions.agentRunning")} size="xs" />
+            </If>
+            <If when={current()}>
+              <View accessibilityLabel={`✓ ${label()}`} style={{ flexShrink: 0 }}>
+                <PopoverCheck />
+              </View>
+            </If>
+          </View>
         }
       />
     </View>
@@ -9264,10 +9382,14 @@ function AgentRow(props: { choice: AgentChoice }) {
 function AgentPickerSurface(props: { placement: Placement }) {
   const motion = usePopoverMotion(() => props.placement, "start", () => closePickers());
   const hasNotices = () => agentCatalogNotice().length > 0 || agentNotice().length > 0;
+  const hasBuiltin = () => agentProfiles().length > 0;
+  const hasExternal = () => agentExternalChoices().length > 0;
+  const isAssistantOnly = () =>
+    agentChoices().length === 1 && agentIdsMatch(agentChoices()[0]!.id, "Claw");
   return (
     <View
       style={[
-        overlayPopoverStyle(296),
+        overlayPopoverStyle(312),
         {
           gap: POPOVER_ROW_GAP,
           padding: POPOVER_PADDING,
@@ -9276,22 +9398,61 @@ function AgentPickerSurface(props: { placement: Placement }) {
         motion.style,
       ]}
     >
-      <If when={agentProfiles().length > 0}>
-        <Scroll smoothWheel style={{ maxHeight: 332, minHeight: 0 }} scrollbar={true}>
+      <If when={hasBuiltin() || hasExternal()}>
+        <Scroll smoothWheel style={{ maxHeight: 360, minHeight: 0 }} scrollbar={true}>
           <View style={{ gap: POPOVER_ROW_GAP }}>
-            <Each of={agentProfiles()} key={choice => choice.id}>
-              {choice => <AgentRow choice={choice()} />}
-            </Each>
+            <If when={hasBuiltin()}>
+              <If when={hasExternal()}>
+                <PopoverSectionHeader label={tr("sessions.agentGroupBuiltin")} first={true} />
+              </If>
+              <Each of={agentProfiles()} key={choice => choice.id}>
+                {choice => <AgentRow choice={choice()} />}
+              </Each>
+            </If>
+            <If when={hasExternal()}>
+              <PopoverSectionHeader label={tr("sessions.agentGroupExternal")} first={!hasBuiltin()} />
+              <Each of={agentExternalChoices()} key={choice => choice.id}>
+                {choice => <AgentRow choice={choice()} />}
+              </Each>
+            </If>
           </View>
         </Scroll>
+      </If>
+      <If when={!isAssistantOnly()}>
+        <View
+          style={{
+            paddingTop: space.xs,
+            borderTopWidth: hasBuiltin() || hasExternal() ? 1 : 0,
+            borderColor: palette().borderSubtle,
+          }}
+        >
+          <View
+            role="button"
+            accessibilityLabel="agent-picker-manage-acp"
+            onPress={() => {
+              closePickers();
+              openDeviceSettings("mcp", activeSessionDevice() || deviceContext(), "acp");
+            }}
+            style={popoverRowStyle()}
+            hoverStyle={popoverRowHoverStyle()}
+            activeStyle={popoverRowActiveStyle()}
+            focusVisibleStyle={focusRingStyle(-1)}
+          >
+            <ListRowContent
+              icon="settings"
+              title={tr("sessions.agentManageExternal")}
+              titleWeight="400"
+            />
+          </View>
+        </View>
       </If>
       <If when={hasNotices()}>
         <View
           style={{
             paddingHorizontal: POPOVER_ROW_PADDING_X,
-            paddingTop: agentProfiles().length > 0 ? space.sm : space.xs,
+            paddingTop: hasBuiltin() || hasExternal() ? space.sm : space.xs,
             paddingBottom: space.xs,
-            ...(agentProfiles().length > 0
+            ...(hasBuiltin() || hasExternal()
               ? {
                   borderTopWidth: 1,
                   borderColor: palette().borderSubtle,
@@ -9452,6 +9613,13 @@ function ModelPickerOverlay() {
     }
     close();
   };
+  const acpSessionTarget = computed(() => {
+    const target = modelPickerTarget();
+    if (!target || target.kind !== "session") return null;
+    const agent = agentTypeOf(target.sessionId, target.deviceId);
+    if (!isAcpAgentType(agent)) return null;
+    return { ...target, agentType: agent };
+  });
   return (
     <PopupOverlay
       anchor={modelPickerAnchor()}
@@ -9466,20 +9634,259 @@ function ModelPickerOverlay() {
       onPressOutside={close}
       onCancel={dismiss}
     >
-      <ModelPickerSurface
-        placement={modelPickerPlacement()}
-        availableWidth={availableWidth()}
-        provider={provider()}
-        onProviderChange={provider.set}
-        filterOpen={filterOpen()}
-        onFilterOpen={open => {
-          if (!open) lastDismiss = Date.now();
-          filterOpen.set(open);
-        }}
-        onCompositionChange={composingSearch.set}
-        onDismiss={dismiss}
-      />
+      <If
+        when={acpSessionTarget()}
+        else={
+          <ModelPickerSurface
+            placement={modelPickerPlacement()}
+            availableWidth={availableWidth()}
+            provider={provider()}
+            onProviderChange={provider.set}
+            filterOpen={filterOpen()}
+            onFilterOpen={open => {
+              if (!open) lastDismiss = Date.now();
+              filterOpen.set(open);
+            }}
+            onCompositionChange={composingSearch.set}
+            onDismiss={dismiss}
+          />
+        }
+      >
+        {target => (
+          <AcpOptionsSurface
+            placement={modelPickerPlacement()}
+            sessionId={target().sessionId}
+            deviceId={target().deviceId ?? ""}
+            workspaceId={target().workspaceId ?? null}
+            agentType={target().agentType}
+            onDismiss={close}
+          />
+        )}
+      </If>
     </PopupOverlay>
+  );
+}
+
+function AcpOptionsSurface(props: {
+  placement: Placement;
+  sessionId: string | null;
+  deviceId: string;
+  workspaceId: string | null;
+  agentType: string;
+  onDismiss: () => void;
+}) {
+  const motion = usePopoverMotion(() => props.placement, "start", props.onDismiss);
+  const name = () => agentLabel(props.agentType);
+  const options = () => acpOptionsForSession(props.sessionId, props.deviceId);
+  const extraOptions = () => acpExtraConfigOptions(options());
+  const key = () => (props.sessionId ? sessionKey(props.sessionId, props.deviceId) : "");
+  const loading = () => Boolean(key() && acpSessionLoadingKey() === key());
+  const needsConnect = () => {
+    const opts = options();
+    if (!opts) return true;
+    return Boolean(opts.agentDisconnected && opts.availableModels.length === 0 && extraOptions().length === 0);
+  };
+  return (
+    <View
+      testID="acp-options-popover"
+      style={[
+        overlayPopoverStyle(320),
+        {
+          gap: space.sm,
+          padding: POPOVER_PADDING,
+          transformOrigin: popoverOrigin(props.placement, "start"),
+        },
+        motion.style,
+      ]}
+    >
+      <View style={{ paddingHorizontal: POPOVER_ROW_PADDING_X, paddingTop: space.xs }}>
+        <Text style={{ ...textStyle("label", { color: palette().text }), fontWeight: "500" }}>
+          {tr("sessions.acpOptionsTitle", { name: name() })}
+        </Text>
+      </View>
+      <If when={acpSessionError()}>
+        {err => <FloatingNotice tone="danger" message={localizeHostError(err())} />}
+      </If>
+      <If
+        when={needsConnect()}
+        else={
+          <Scroll smoothWheel style={{ maxHeight: 340, minHeight: 0 }} scrollbar={true}>
+            <View style={{ gap: POPOVER_ROW_GAP }}>
+              <If
+                when={(options()?.availableModels.length ?? 0) > 0}
+                else={
+                  <View style={{ paddingHorizontal: POPOVER_ROW_PADDING_X, paddingVertical: space.xs }}>
+                    <Text style={textStyle("caption", { color: palette().textMuted })}>
+                      {tr("sessions.acpNoSelectableModels", { name: name() })}
+                    </Text>
+                  </View>
+                }
+              >
+                <Each of={options()?.availableModels ?? []} key={m => m.id}>
+                  {model => {
+                    const selected = () => options()?.currentModelId === model().id;
+                    return (
+                      <View
+                        role="button"
+                        accessibilityLabel={`acp-model-option-${model().id}`}
+                        accessibilityState={{ selected: selected() }}
+                        onPress={() => {
+                          if (!loading()) {
+                            void selectAcpSessionModel(
+                              props.sessionId,
+                              props.agentType,
+                              model().id,
+                              props.workspaceId,
+                              props.deviceId,
+                            );
+                          }
+                        }}
+                        style={popoverRowStyle()}
+                        hoverStyle={popoverRowHoverStyle()}
+                        activeStyle={popoverRowActiveStyle()}
+                        focusVisibleStyle={focusRingStyle(-1)}
+                      >
+                        <ListRowContent
+                          icon="cpu"
+                          title={model().name || model().id}
+                          titleWeight={selected() ? "500" : "400"}
+                          subtitle={model().description || model().providerName || ""}
+                          trailing={selected() ? <PopoverCheck /> : undefined}
+                        />
+                      </View>
+                    );
+                  }}
+                </Each>
+              </If>
+              <If when={extraOptions().length > 0}>
+                <PopoverSectionHeader label={tr("sessions.acpConfigOptions")} first={false} />
+                <Each of={extraOptions()} key={opt => opt.id}>
+                  {opt => (
+                    <View style={{ gap: space.hair }}>
+                      <If when={opt().type === "boolean"}>
+                        <View
+                          role="button"
+                          accessibilityLabel={`acp-config-bool-${opt().id}`}
+                          onPress={() => {
+                            const item = opt();
+                            if (item.type !== "boolean" || loading()) return;
+                            void updateAcpSessionConfig(
+                              props.sessionId,
+                              props.agentType,
+                              item.id,
+                              { type: "boolean", value: !item.currentValue },
+                              props.workspaceId,
+                              props.deviceId,
+                            );
+                          }}
+                          style={popoverRowStyle()}
+                          hoverStyle={popoverRowHoverStyle()}
+                          activeStyle={popoverRowActiveStyle()}
+                          focusVisibleStyle={focusRingStyle(-1)}
+                        >
+                          <ListRowContent
+                            title={opt().name}
+                            subtitle={opt().description || ""}
+                            trailing={
+                              <Badge
+                                label={opt().type === "boolean" && opt().currentValue ? tr("common.enabled") : tr("common.disabled")}
+                                size="xs"
+                              />
+                            }
+                          />
+                        </View>
+                      </If>
+                      <If when={opt().type === "select"}>
+                        <View style={{ paddingHorizontal: POPOVER_ROW_PADDING_X, paddingTop: space.xs, gap: space.xs }}>
+                          <Text style={textStyle("caption", { color: palette().textMuted })}>{opt().name}</Text>
+                          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
+                            <Each
+                              of={(() => {
+                                const item = opt();
+                                return item.type === "select" ? item.options : [];
+                              })()}
+                              key={choice => choice.value}
+                            >
+                              {choice => {
+                                const selected = () => {
+                                  const item = opt();
+                                  return item.type === "select" && item.currentValue === choice().value;
+                                };
+                                return (
+                                  <Button
+                                    label={choice().name || choice().value}
+                                    size="sm"
+                                    variant={selected() ? "primary" : "secondary"}
+                                    disabled={loading()}
+                                    accessibilityLabel={`acp-config-${opt().id}-${choice().value}`}
+                                    onPress={() => {
+                                      void updateAcpSessionConfig(
+                                        props.sessionId,
+                                        props.agentType,
+                                        opt().id,
+                                        { type: "select", value: choice().value },
+                                        props.workspaceId,
+                                        props.deviceId,
+                                      );
+                                    }}
+                                  />
+                                );
+                              }}
+                            </Each>
+                          </View>
+                        </View>
+                      </If>
+                    </View>
+                  )}
+                </Each>
+              </If>
+              <If when={Boolean(options()?.agentDisconnected) && Boolean(props.sessionId)}>
+                <View style={{ paddingHorizontal: POPOVER_ROW_PADDING_X, paddingTop: space.sm }}>
+                  <Button
+                    label={loading() ? tr("sessions.acpConnecting") : tr("sessions.acpConnectNow")}
+                    size="sm"
+                    variant="secondary"
+                    disabled={loading()}
+                    accessibilityLabel="acp-options-connect"
+                    onPress={() => {
+                      void connectAcpSessionOptions(
+                        props.sessionId,
+                        props.agentType,
+                        props.workspaceId,
+                        props.deviceId,
+                      );
+                    }}
+                  />
+                </View>
+              </If>
+            </View>
+          </Scroll>
+        }
+      >
+        <View style={{ paddingHorizontal: POPOVER_ROW_PADDING_X, paddingBottom: space.xs, gap: space.sm }}>
+          <Text style={textStyle("caption", { color: palette().textMuted })}>
+            {tr("sessions.acpNotConnected", { name: name() })}
+          </Text>
+          <If when={Boolean(props.sessionId)}>
+            <Button
+              label={loading() ? tr("sessions.acpConnecting") : tr("sessions.acpConnectNow")}
+              size="sm"
+              variant="primary"
+              disabled={loading()}
+              accessibilityLabel="acp-options-connect"
+              onPress={() => {
+                void connectAcpSessionOptions(
+                  props.sessionId,
+                  props.agentType,
+                  props.workspaceId,
+                  props.deviceId,
+                );
+              }}
+            />
+          </If>
+        </View>
+      </If>
+    </View>
   );
 }
 
@@ -11578,6 +11985,16 @@ function SecondaryComposerDock() {
   let inputRef: ComposerInputHandle | undefined;
   ensureModelsLoaded();
   subscribeContextUsage();
+  subscribeAcpSessionEvents();
+  effect(() => {
+    const id = secondarySessionId();
+    const dev = secondarySessionDevice();
+    const wsId = secondaryWorkspaceId();
+    const agent = agentTypeOf(id, dev);
+    if (id && isAcpAgentType(agent)) {
+      return untracked(() => runAfterInitialHydration(() => void observeAcpSessionOptions(id, agent, wsId, dev)));
+    }
+  });
 
   const secondaryModelTarget = (): SessionModelTarget => ({
     sessionId: secondarySessionId(),

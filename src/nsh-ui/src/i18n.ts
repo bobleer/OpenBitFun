@@ -704,6 +704,79 @@ function localizeDockerError(locale: AppLocale, text: string): string | null {
   return null;
 }
 
+function unwrapAcpProtocolText(text: string): string {
+  let cleaned = text.trim();
+  cleaned = cleaned.replace(/^(?:Service error:\s*)+/i, "");
+  cleaned = cleaned.replace(/^ACP protocol error:\s*/i, "");
+  const jsonStart = cleaned.indexOf("{");
+  if (jsonStart >= 0) {
+    try {
+      const parsed = JSON.parse(cleaned.slice(jsonStart)) as Record<string, unknown>;
+      const detail = typeof parsed.details === "string" ? parsed.details
+        : typeof parsed.message === "string" ? parsed.message
+          : typeof parsed.error === "string" ? parsed.error : "";
+      if (detail.trim()) {
+        const prefix = cleaned.slice(0, jsonStart).trim().replace(/:$/, "").trim();
+        const isGenericPrefix = !prefix || /^(?:internal error|invalid request)$/i.test(prefix);
+        cleaned = isGenericPrefix ? detail.trim() : `${prefix}: ${detail.trim()}`;
+      }
+    } catch {
+      // Fall through to raw cleaned string.
+    }
+  }
+  return cleaned;
+}
+
+function localizeAcpError(locale: AppLocale, rawText: string): string | null {
+  const isAcpText =
+    /ACP|thread_active_writer|already has an active writer|Cannot change this thread's model provider|Codex session is in use by another/i.test(rawText);
+  if (!isAcpText) return null;
+  const unwrapped = unwrapAcpProtocolText(rawText);
+
+  const providerMatch = unwrapped.match(
+    /Cannot change this thread's model provider from [`'"]?([^`'"\s]+)[`'"]? to [`'"]?([^`'"\s]+)[`'"]? on resume/i,
+  );
+  if (providerMatch) {
+    return trForLocale(locale, "error.acpResumeProviderMismatch", {
+      from: providerMatch[1]!,
+      to: providerMatch[2]!,
+    });
+  }
+
+  if (/thread_active_writer|already has an active writer|in use by another .*client/i.test(unwrapped)) {
+    return trForLocale(locale, "error.acpResumeWriterBusy");
+  }
+
+  const exitMatch = unwrapped.match(
+    /ACP client ['"]([^'"]+)['"] exited before initialization completed(?::\s*([\s\S]+))?/i,
+  );
+  if (exitMatch) {
+    const summary = trForLocale(locale, "error.acpStartupExited", { name: exitMatch[1]! });
+    const detail = (exitMatch[2] ?? "").trim();
+    return detail ? trForLocale(locale, "error.withDetail", { summary, detail }) : summary;
+  }
+
+  if (/does not support resuming or loading a saved session/i.test(unwrapped)) {
+    return trForLocale(locale, "error.acpResumeUnsupported");
+  }
+
+  const emptyResponseMatch = unwrapped.match(
+    /ACP client ['"]([^'"]+)['"] finished without a response(?:\s*\(model:\s*([^)]+)\))?/i,
+  );
+  if (emptyResponseMatch) {
+    const name = emptyResponseMatch[1]!;
+    const model = (emptyResponseMatch[2] ?? "").trim();
+    return model
+      ? trForLocale(locale, "error.acpEmptyResponseWithModel", { name, model })
+      : trForLocale(locale, "error.acpEmptyResponse", { name });
+  }
+
+  if (unwrapped !== rawText.trim() && /ACP protocol error/i.test(rawText)) {
+    return unwrapped;
+  }
+  return null;
+}
+
 function localizeHostErrorForLocale(locale: AppLocale, raw: unknown, source: ErrorSource): string {
   const text = extractRawErrorMessage(raw);
   if (!text) return "";
@@ -711,6 +784,8 @@ function localizeHostErrorForLocale(locale: AppLocale, raw: unknown, source: Err
   if (/Failed to delete (?:persisted )?session: (?:session_in_use: )?Session is already open for writing:/i.test(text)) {
     return trForLocale(locale, "sessions.deleteWriterBusy");
   }
+  const acpError = localizeAcpError(locale, text);
+  if (acpError !== null) return acpError;
   const fleetRefusal = localizeFleetRefusal(locale, text);
   if (fleetRefusal !== null) return fleetRefusal;
 

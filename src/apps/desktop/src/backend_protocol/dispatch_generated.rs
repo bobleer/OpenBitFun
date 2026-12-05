@@ -3458,6 +3458,7 @@ fn command_fork_session(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'
         let result = crate::fork_session(
             arg(&args, "request", "fork_session")?,
             host.command_state("fork_session")?,
+            host.command_state("fork_session")?,
         ).await;
         CommandResponse(result).finish()
     })
@@ -8505,6 +8506,8 @@ fn command_submit_user_answers(host: &Arc<NativeHost>, args: Value) -> DispatchF
 fn command_submit_user_message(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
     Box::pin(async move {
         let result = crate::api::session_policy_api::submit_user_message(
+            host.command_state("submit_user_message")?,
+            HostHandle::new(Arc::clone(host)),
             host.command_state("submit_user_message")?,
             host.command_state("submit_user_message")?,
             host.command_state("submit_user_message")?,

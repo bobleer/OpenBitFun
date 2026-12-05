@@ -94,6 +94,195 @@ impl AcpSessionPersistence {
         })
     }
 
+    /// Ensures a persisted session record exists and carries the ACP provider
+    /// metadata for `openbitfun_session_id`. Used when a blank session created
+    /// lazily via `create_session` + `update_session_mode("acp:<client_id>")`
+    /// receives its first user message.
+    pub(super) async fn ensure_flow_session_record(
+        &self,
+        session_storage_path: &Path,
+        workspace_id: &str,
+        workspace_path: &str,
+        openbitfun_session_id: &str,
+        client_id: &str,
+        session_name: Option<String>,
+    ) -> OpenBitFunResult<()> {
+        let agent_type = format!("acp:{client_id}");
+        if let Some(mut existing) = self
+            .manager
+            .load_session_metadata(session_storage_path, openbitfun_session_id)
+            .await?
+        {
+            let mut changed = false;
+            if existing.agent_type != agent_type {
+                existing.agent_type = agent_type;
+                changed = true;
+            }
+            if existing.workspace_id.as_deref() != Some(workspace_id) {
+                existing.workspace_id = Some(workspace_id.to_string());
+                changed = true;
+            }
+            if existing.workspace_path.as_deref() != Some(workspace_path) {
+                existing.workspace_path = Some(workspace_path.to_string());
+                changed = true;
+            }
+            let fields = custom_fields(&mut existing);
+            if fields
+                .get(CUSTOM_METADATA_PROVIDER_KEY)
+                .and_then(Value::as_str)
+                != Some(CUSTOM_METADATA_PROVIDER_VALUE)
+            {
+                fields.insert(
+                    CUSTOM_METADATA_PROVIDER_KEY.into(),
+                    json!(CUSTOM_METADATA_PROVIDER_VALUE),
+                );
+                changed = true;
+            }
+            if fields
+                .get(CUSTOM_METADATA_CLIENT_ID_KEY)
+                .and_then(Value::as_str)
+                != Some(client_id)
+            {
+                fields.insert(CUSTOM_METADATA_CLIENT_ID_KEY.into(), json!(client_id));
+                changed = true;
+            }
+            fields
+                .entry("kind".to_string())
+                .or_insert_with(|| json!("normal"));
+            fields
+                .entry(CUSTOM_METADATA_REMOTE_SESSION_ID_KEY.to_string())
+                .or_insert(Value::Null);
+            fields
+                .entry(CUSTOM_METADATA_RESUME_STRATEGY_KEY.to_string())
+                .or_insert(Value::Null);
+            fields
+                .entry(CUSTOM_METADATA_LAST_RESUME_ERROR_KEY.to_string())
+                .or_insert(Value::Null);
+            if changed {
+                self.manager
+                    .save_session_metadata(session_storage_path, &existing)
+                    .await?;
+            }
+            return Ok(());
+        }
+
+        let session_name = session_name
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| format!("{client_id} ACP"));
+        let mut metadata = SessionMetadata::new(
+            openbitfun_session_id.to_string(),
+            session_name,
+            agent_type,
+            "primary".to_string(),
+        );
+        metadata.workspace_id = Some(workspace_id.to_string());
+        metadata.workspace_path = Some(workspace_path.to_string());
+        metadata.custom_metadata = Some(json!({
+            "kind": "normal",
+            CUSTOM_METADATA_PROVIDER_KEY: CUSTOM_METADATA_PROVIDER_VALUE,
+            CUSTOM_METADATA_CLIENT_ID_KEY: client_id,
+            CUSTOM_METADATA_REMOTE_SESSION_ID_KEY: null,
+            CUSTOM_METADATA_RESUME_STRATEGY_KEY: null,
+            CUSTOM_METADATA_LAST_RESUME_ERROR_KEY: null,
+        }));
+        let _ = self
+            .manager
+            .create_session_metadata_if_absent(session_storage_path, &metadata)
+            .await?;
+        Ok(())
+    }
+
+    /// Rebinds a freshly forked external-history branch so subsequent turns
+    /// continue the original external CLI session natively through ACP
+    /// (`session/resume` / `session/load`) using `externalBranchOf.sourceSessionId`.
+    pub(super) async fn attach_external_branch_to_acp(
+        &self,
+        session_storage_path: &Path,
+        openbitfun_session_id: &str,
+        client_id: &str,
+    ) -> OpenBitFunResult<String> {
+        let mut existing = self
+            .manager
+            .load_session_metadata(session_storage_path, openbitfun_session_id)
+            .await?
+            .ok_or_else(|| {
+                OpenBitFunError::NotFound(format!(
+                    "Branched session metadata not found: {openbitfun_session_id}"
+                ))
+            })?;
+        let branch_info = existing
+            .custom_metadata
+            .as_ref()
+            .and_then(|custom| custom.get("externalBranchOf"))
+            .ok_or_else(|| {
+                OpenBitFunError::Validation(
+                    "Only branches created from imported external history can attach to a native ACP session".to_string(),
+                )
+            })?;
+        let ecosystem_id = branch_info
+            .get("ecosystemId")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| {
+                OpenBitFunError::Validation(
+                    "External branch metadata is missing ecosystemId".to_string(),
+                )
+            })?;
+        let expected_client =
+            openbitfun_core::agentic::session_policy::acp_client_id_for_external_ecosystem(
+                ecosystem_id,
+            )
+            .ok_or_else(|| {
+                OpenBitFunError::Validation(format!(
+                    "External ecosystem '{ecosystem_id}' does not support native ACP continuation"
+                ))
+            })?;
+        if !expected_client.eq_ignore_ascii_case(client_id.trim()) {
+            return Err(OpenBitFunError::Validation(format!(
+                "External ecosystem '{ecosystem_id}' requires ACP client '{expected_client}', got '{client_id}'"
+            )));
+        }
+        let source_session_id = branch_info
+            .get("sourceSessionId")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| {
+                OpenBitFunError::Validation(
+                    "External branch metadata is missing sourceSessionId".to_string(),
+                )
+            })?
+            .to_string();
+
+        let agent_type = format!("acp:{expected_client}");
+        let runtime_from_turn = existing.turn_count as u64;
+        existing.agent_type = agent_type.clone();
+        existing.model_name = "primary".to_string();
+        let fields = custom_fields(&mut existing);
+        fields.remove("acpSessionOptions");
+        fields.insert(
+            CUSTOM_METADATA_PROVIDER_KEY.into(),
+            json!(CUSTOM_METADATA_PROVIDER_VALUE),
+        );
+        fields.insert(CUSTOM_METADATA_CLIENT_ID_KEY.into(), json!(expected_client));
+        fields.insert(
+            CUSTOM_METADATA_REMOTE_SESSION_ID_KEY.into(),
+            json!(source_session_id),
+        );
+        fields.insert("acpRuntimeFromTurn".into(), json!(runtime_from_turn));
+        fields.insert("acpContinuationFromExternal".into(), json!(true));
+        fields.insert(CUSTOM_METADATA_RESUME_STRATEGY_KEY.into(), Value::Null);
+        fields.insert(CUSTOM_METADATA_LAST_RESUME_ERROR_KEY.into(), Value::Null);
+        fields
+            .entry("kind".to_string())
+            .or_insert_with(|| json!("normal"));
+        self.manager
+            .save_session_metadata(session_storage_path, &existing)
+            .await?;
+        Ok(agent_type)
+    }
+
     pub(super) async fn delete_flow_session_record(
         &self,
         session_storage_path: &Path,
@@ -368,23 +557,40 @@ impl AcpSessionPersistence {
         &self,
         path: &Path,
         session: &str,
+        client_id: &str,
     ) -> OpenBitFunResult<super::AcpSessionOptions> {
         let metadata = self.manager.load_session_metadata(path, session).await?;
         let mut options = super::AcpSessionOptions::before_first_snapshot();
         if let Some(record) = metadata {
-            if let Some(saved) = record
-                .custom_metadata
-                .as_ref()
-                .and_then(|v| v.get("acpSessionOptions"))
-            {
-                options = serde_json::from_value(saved.clone())
-                    .map_err(|error| OpenBitFunError::Deserialization(error.to_string()))?;
-            }
-            if options.current_model_id.is_none()
-                && !record.model_name.is_empty()
-                && record.model_name != "primary"
-            {
-                options.current_model_id = Some(record.model_name);
+            let custom = record.custom_metadata.as_ref();
+            let saved_provider = custom
+                .and_then(|v| v.get(CUSTOM_METADATA_PROVIDER_KEY))
+                .and_then(Value::as_str);
+            let saved_client_id = custom
+                .and_then(|v| v.get(CUSTOM_METADATA_CLIENT_ID_KEY))
+                .and_then(Value::as_str);
+            let same_client = saved_client_id
+                .map(|id| id.eq_ignore_ascii_case(client_id))
+                .unwrap_or(false);
+            let is_acp_record = saved_provider == Some(CUSTOM_METADATA_PROVIDER_VALUE)
+                && (saved_client_id.is_none() || same_client);
+            if is_acp_record {
+                if let Some(saved) = custom.and_then(|v| v.get("acpSessionOptions")) {
+                    options = serde_json::from_value(saved.clone())
+                        .map_err(|error| OpenBitFunError::Deserialization(error.to_string()))?;
+                }
+                let continuation_from_external = custom
+                    .and_then(|v| v.get("acpContinuationFromExternal"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                if options.current_model_id.is_none()
+                    && !continuation_from_external
+                    && record.turn_count > 0
+                    && !record.model_name.is_empty()
+                    && record.model_name != "primary"
+                {
+                    options.current_model_id = Some(record.model_name);
+                }
             }
         }
         Ok(options)

@@ -343,6 +343,164 @@ pub fn core_permission_request_manager() -> Result<Arc<PermissionRequestManager>
         .ok_or_else(|| "Failed to initialize shared permission request manager".to_string())
 }
 
+/// Outcome of a permission prompt bridged from an external runtime (such as an
+/// external ACP client) into the unified `PermissionRequestManager`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExternalPermissionDecision {
+    Once,
+    Always,
+    Reject,
+    Cancelled,
+}
+
+/// Request metadata submitted by an external agent runtime to the unified
+/// permission manager so local, mobile, browser, and Fleet surfaces can answer
+/// it over `permission://event` and `respond_permission`.
+#[derive(Debug, Clone)]
+pub struct ExternalPermissionRequest {
+    pub request_id: String,
+    pub tool_call_id: Option<String>,
+    pub project_path: Option<String>,
+    pub project_id: String,
+    pub session_id: String,
+    pub agent_id: String,
+    pub action: String,
+    pub resources: Vec<String>,
+    pub display_metadata: serde_json::Map<String, serde_json::Value>,
+}
+
+/// Live handle for an external permission prompt registered in the shared
+/// `PermissionRequestManager`.
+pub struct ExternalPermissionRegistration {
+    manager: Arc<PermissionRequestManager>,
+    request_id: String,
+    pending: Option<openbitfun_agent_runtime::permission::PendingPermissionReceiver>,
+}
+
+impl ExternalPermissionRegistration {
+    pub async fn wait(&mut self) -> ExternalPermissionDecision {
+        let Some(pending) = self.pending.take() else {
+            return ExternalPermissionDecision::Cancelled;
+        };
+        match pending.wait().await {
+            openbitfun_agent_runtime::permission::PermissionWaitOutcome::Replied(
+                openbitfun_runtime_ports::PermissionReply::Once
+                | openbitfun_runtime_ports::PermissionReply::OnceWithInput { .. },
+            ) => ExternalPermissionDecision::Once,
+            openbitfun_agent_runtime::permission::PermissionWaitOutcome::Replied(
+                openbitfun_runtime_ports::PermissionReply::Always,
+            ) => ExternalPermissionDecision::Always,
+            openbitfun_agent_runtime::permission::PermissionWaitOutcome::Replied(
+                openbitfun_runtime_ports::PermissionReply::Reject { .. },
+            ) => ExternalPermissionDecision::Reject,
+            openbitfun_agent_runtime::permission::PermissionWaitOutcome::Cancelled { .. } => {
+                ExternalPermissionDecision::Cancelled
+            }
+        }
+    }
+
+    pub async fn cancel(&self, reason: &str) {
+        let _ = self.manager.cancel_request(&self.request_id, reason).await;
+    }
+}
+
+/// Registers an external runtime permission prompt on the shared
+/// `PermissionRequestManager`.
+pub async fn register_external_permission_request(
+    request: ExternalPermissionRequest,
+) -> Result<ExternalPermissionRegistration, String> {
+    let manager = core_permission_request_manager()?;
+    let request_id = request.request_id.clone();
+    let dialog_turn_id = request.session_id.clone();
+    let port_request = openbitfun_runtime_ports::PermissionRequest {
+        request_id: request_id.clone(),
+        round_id: format!("ext-perm-{request_id}"),
+        order: 0,
+        tool_call_id: request.tool_call_id,
+        project_path: request.project_path,
+        project_id: request.project_id,
+        session_id: request.session_id,
+        agent_id: request.agent_id.clone(),
+        action: request.action,
+        resources: request.resources,
+        save_resources: Vec::new(),
+        source: openbitfun_runtime_ports::PermissionRequestSource {
+            kind: openbitfun_runtime_ports::PermissionRequestSourceKind::Extension,
+            identity: request.agent_id,
+        },
+        delegation: None,
+        display_metadata: request.display_metadata,
+    };
+    let mut pending_list = manager
+        .register_batch_for_turn(vec![port_request], dialog_turn_id)
+        .await
+        .map_err(|error| error.to_string())?;
+    let pending = pending_list
+        .pop()
+        .ok_or_else(|| "Permission manager returned no receiver".to_string())?;
+    Ok(ExternalPermissionRegistration {
+        manager,
+        request_id,
+        pending: Some(pending),
+    })
+}
+
+/// Lists pending permission requests for `session_id` as `(request_id, agent_id, action, resources)`.
+pub fn list_pending_external_permissions(
+    session_id: &str,
+) -> Result<Vec<(String, String, String, Vec<String>)>, String> {
+    let manager = core_permission_request_manager()?;
+    Ok(manager
+        .pending_requests()
+        .into_iter()
+        .filter(|item| item.session_id == session_id)
+        .map(|item| (item.request_id, item.agent_id, item.action, item.resources))
+        .collect())
+}
+
+/// Answers a pending permission request on the shared manager (used by tests
+/// and external runtime bridges).
+pub async fn reply_external_permission_request(
+    request_id: &str,
+    decision: ExternalPermissionDecision,
+) -> Result<(), String> {
+    let manager = core_permission_request_manager()?;
+    match decision {
+        ExternalPermissionDecision::Once => manager
+            .reply(
+                request_id,
+                openbitfun_runtime_ports::PermissionReply::Once,
+                openbitfun_runtime_ports::PermissionReplySource::User,
+            )
+            .await
+            .map(|_| ())
+            .map_err(|error| error.to_string()),
+        ExternalPermissionDecision::Always => manager
+            .reply(
+                request_id,
+                openbitfun_runtime_ports::PermissionReply::Always,
+                openbitfun_runtime_ports::PermissionReplySource::User,
+            )
+            .await
+            .map(|_| ())
+            .map_err(|error| error.to_string()),
+        ExternalPermissionDecision::Reject => manager
+            .reply(
+                request_id,
+                openbitfun_runtime_ports::PermissionReply::Reject { feedback: None },
+                openbitfun_runtime_ports::PermissionReplySource::User,
+            )
+            .await
+            .map(|_| ())
+            .map_err(|error| error.to_string()),
+        ExternalPermissionDecision::Cancelled => manager
+            .cancel_request(request_id, "Cancelled")
+            .await
+            .map(|_| ())
+            .map_err(|error| error.to_string()),
+    }
+}
+
 /// Serializes one compatibility mutation with Core's session lifecycle.
 pub struct CoreSessionMutationPermit {
     _guard: KeyedAsyncLockGuard,

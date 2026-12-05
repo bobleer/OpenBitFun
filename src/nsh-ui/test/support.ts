@@ -1663,7 +1663,15 @@ export function createBackend(options: BackendOptions = {}): Backend {
 
   /** The fixture host's mode catalog: assistant workspaces offer only Claw; project workspaces exclude Claw. */
   function answerModeCatalog(payload: Record<string, unknown>): unknown {
-    const rows = (options.agentModes ?? DEFAULT_AGENT_MODES) as Array<{ id: string; name?: string; description?: string }>;
+    const rows = (options.agentModes ?? DEFAULT_AGENT_MODES) as Array<{
+      id: string;
+      name?: string;
+      description?: string;
+      runtimeKind?: string;
+      clientId?: string;
+      availability?: string;
+      statusHint?: string;
+    }>;
     const sessionId = String(payload.sessionId ?? "");
     const row = sessions.find(item => item.sessionId === sessionId);
     const started = Boolean(row) && Number(row?.messageCount ?? 1) > 0;
@@ -1691,7 +1699,17 @@ export function createBackend(options: BackendOptions = {}): Backend {
     const profileOf = (id: string) =>
       profiles.find(name => name.toLowerCase() === (aliases[id.toLowerCase()] ?? id).toLowerCase()) ?? null;
     const seen = new Set<string>();
-    const entries: Array<{ id: string; label: string; description: string; profile: boolean; switchable: boolean }> = [];
+    const entries: Array<{
+      id: string;
+      label: string;
+      description: string;
+      profile: boolean;
+      switchable: boolean;
+      runtimeKind?: string;
+      clientId?: string;
+      availability?: string;
+      statusHint?: string;
+    }> = [];
     for (const row of rows) {
       const raw = String(row.id ?? "").trim();
       if (!raw || ["claw", "multitask", "plan"].includes(raw.toLowerCase())) continue;
@@ -1699,7 +1717,19 @@ export function createBackend(options: BackendOptions = {}): Backend {
       const id = profile ?? raw;
       if (seen.has(id.toLowerCase())) continue;
       seen.add(id.toLowerCase());
-      entries.push({ id, label: String(row.name ?? "").trim() || id, description: String(row.description ?? ""), profile: profile !== null, switchable: true });
+      const isAcp = row.runtimeKind === "acp" || id.toLowerCase().startsWith("acp:");
+      const availability = row.availability;
+      const readyToBind = availability !== "needs_setup" && availability !== "unavailable";
+      entries.push({
+        id,
+        label: String(row.name ?? "").trim() || id,
+        description: String(row.description ?? ""),
+        profile: profile !== null,
+        switchable: readyToBind,
+        ...(isAcp ? { runtimeKind: "acp", clientId: row.clientId ?? id.slice(4) } : {}),
+        ...(availability ? { availability } : {}),
+        ...(row.statusHint ? { statusHint: row.statusHint } : {}),
+      });
     }
     const ordered = [
       ...profiles.flatMap(name => entries.filter(entry => entry.profile && entry.id === name)),

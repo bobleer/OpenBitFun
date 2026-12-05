@@ -615,3 +615,98 @@ async fn assistant_workspace_session_rejects_non_claw_mode_update_and_preserves_
 
     let _ = ws_service.close_workspace(&assistant_ws.id).await;
 }
+
+#[tokio::test]
+async fn project_session_binds_and_creates_acp_mode_while_assistant_rejects_it() {
+    let (coordinator, session_manager) = test_coordinator();
+    let project_dir = tempfile::tempdir().expect("project workspace");
+    crate::service::workspace::legacy_compat::register_local_fixture_blocking(project_dir.path());
+    let ws_service = crate::service::workspace::get_global_workspace_service()
+        .expect("global workspace service should be initialized");
+    let project_path = project_dir.path().to_string_lossy().into_owned();
+    let project_ws = ws_service
+        .open_workspace_with_options(
+            project_dir.path().to_path_buf(),
+            crate::service::workspace::WorkspaceCreateOptions::default(),
+        )
+        .await
+        .expect("project workspace should register");
+
+    let blank = coordinator
+        .create_session_with_workspace(
+            None,
+            "Project chat".to_string(),
+            "Standard".to_string(),
+            SessionConfig {
+                workspace_id: Some(project_ws.id.clone()),
+                workspace_path: Some(project_path.clone()),
+                ..SessionConfig::default()
+            },
+            project_path.clone(),
+        )
+        .await
+        .expect("project session should be created");
+    coordinator
+        .update_session_mode(&blank.session_id, "acp:antigravity")
+        .await
+        .expect("blank project session must accept acp:* mode binding");
+    let rebound = session_manager
+        .get_session(&blank.session_id)
+        .expect("rebound session should stay loaded");
+    assert_eq!(rebound.agent_type, "acp:antigravity");
+
+    let created_acp = coordinator
+        .create_session_with_workspace(
+            None,
+            "Direct ACP chat".to_string(),
+            "acp:codex".to_string(),
+            SessionConfig {
+                workspace_id: Some(project_ws.id.clone()),
+                workspace_path: Some(project_path.clone()),
+                ..SessionConfig::default()
+            },
+            project_path,
+        )
+        .await
+        .expect("project session creation with acp:* mode should succeed");
+    assert_eq!(created_acp.agent_type, "acp:codex");
+    let _ = ws_service.close_workspace(&project_ws.id).await;
+
+    let assistant_dir = tempfile::tempdir().expect("assistant workspace");
+    let assistant_path = assistant_dir.path().to_string_lossy().into_owned();
+    let assistant_ws = ws_service
+        .open_workspace_with_options(
+            assistant_dir.path().to_path_buf(),
+            crate::service::workspace::WorkspaceCreateOptions {
+                workspace_kind: openbitfun_core_types::WorkspaceKind::Assistant,
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("assistant workspace should register");
+    let assistant_session = coordinator
+        .create_session_with_workspace(
+            None,
+            "Assistant ACP attempt".to_string(),
+            "acp:antigravity".to_string(),
+            SessionConfig {
+                workspace_id: Some(assistant_ws.id.clone()),
+                workspace_path: Some(assistant_path.clone()),
+                ..SessionConfig::default()
+            },
+            assistant_path,
+        )
+        .await
+        .expect("assistant session should fall back to Claw");
+    assert_eq!(assistant_session.agent_type, "Claw");
+    let err = coordinator
+        .update_session_mode(&assistant_session.session_id, "acp:antigravity")
+        .await
+        .expect_err("assistant session must reject switching to acp:*");
+    assert!(
+        err.to_string()
+            .contains(crate::agentic::session_policy::SESSION_MODE_LOCKED_CODE),
+        "unexpected error: {err}"
+    );
+    let _ = ws_service.close_workspace(&assistant_ws.id).await;
+}

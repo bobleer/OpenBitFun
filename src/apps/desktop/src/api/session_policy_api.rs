@@ -24,9 +24,9 @@ use openbitfun_core::agentic::coordination::{
 };
 use openbitfun_core::agentic::image_analysis::ImageContextData;
 use openbitfun_core::agentic::session_policy::{
-    build_session_mode_catalog_for_workspace, session_commands, SessionCommandDescriptor,
-    SessionCommandId, SessionModeCatalog, SessionModeFacts, SessionModePreference,
-    SessionModeSource,
+    acp_client_id_from_mode_id, build_session_mode_catalog_for_workspace, session_commands,
+    SessionCommandDescriptor, SessionCommandId, SessionModeCatalog, SessionModeFacts,
+    SessionModePreference, SessionModeSource,
 };
 use openbitfun_core::service::config::types::{AppFlowChatConfig, ChatInputSendDuringTurn};
 use openbitfun_core::service::workspace::{WorkspaceKind, WorkspaceService};
@@ -134,6 +134,8 @@ fn trimmed(value: Option<String>) -> Option<String> {
 /// core function.
 // @backend-command
 pub async fn submit_user_message(
+    app_state: State<'_, AppState>,
+    app_handle: HostHandle,
     runtime: State<'_, DesktopRuntimeContext>,
     coordinator: State<'_, Arc<ConversationCoordinator>>,
     scheduler: State<'_, Arc<DialogScheduler>>,
@@ -145,6 +147,78 @@ pub async fn submit_user_message(
     }
     let workspace_id = trimmed(request.workspace_id);
     let workspace_path = trimmed(request.workspace_path);
+
+    // Check whether this session is bound to an external ACP agent (`acp:<client_id>`)
+    // before touching the native coordinator lock.
+    let explicit_agent_type = trimmed(request.agent_type);
+    let resolved_acp_client_id = if request.continue_from_turn_id.is_none() {
+        let mut candidate_agent = explicit_agent_type.clone().or_else(|| {
+            coordinator
+                .get_session_manager()
+                .get_session(&session_id)
+                .map(|session| session.agent_type.clone())
+        });
+        if candidate_agent.is_none() && (workspace_id.is_some() || workspace_path.is_some()) {
+            if let Ok(Some(metadata)) = runtime
+                .session_application()
+                .load_session_metadata(
+                    desktop_session_scope(
+                        workspace_id.clone(),
+                        workspace_path.clone().unwrap_or_default(),
+                        request.remote_connection_id.clone(),
+                        request.remote_ssh_host.clone(),
+                    ),
+                    &session_id,
+                )
+                .await
+            {
+                candidate_agent = Some(metadata.agent_type);
+            }
+        }
+        candidate_agent
+            .as_deref()
+            .and_then(acp_client_id_from_mode_id)
+            .map(str::to_string)
+    } else {
+        None
+    };
+
+    if let Some(client_id) = resolved_acp_client_id {
+        let turn_id = trimmed(request.turn_id).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let image_contexts = if request.attachments.is_empty() {
+            None
+        } else {
+            Some(resolve_missing_image_payloads(request.attachments)?)
+        };
+        crate::api::acp_client_api::dispatch_acp_dialog_turn(
+            app_state.inner(),
+            app_handle,
+            crate::api::acp_client_api::StartAcpDialogTurnRequest {
+                session_id,
+                client_id,
+                user_input: request.text,
+                original_user_input: trimmed(request.display_text),
+                image_contexts,
+                user_message_metadata: request.user_message_metadata,
+                turn_id: turn_id.clone(),
+                workspace_id,
+                workspace_path,
+                remote_connection_id: request.remote_connection_id,
+                remote_ssh_host: request.remote_ssh_host,
+                timeout_seconds: None,
+            },
+        )
+        .await?;
+        return Ok(SubmitUserMessageResponse {
+            outcome: "started",
+            turn_id,
+            queue_item_id: None,
+            steering_id: None,
+            forked_session_id: None,
+            error: None,
+        });
+    }
+
     if request.continue_from_turn_id.is_none()
         && (workspace_id.is_some() || workspace_path.is_some())
     {
@@ -171,7 +245,7 @@ pub async fn submit_user_message(
             .map(desktop_image_attachment)
             .collect()
     };
-    let agent_type = match trimmed(request.agent_type) {
+    let agent_type = match explicit_agent_type {
         Some(agent_type) => agent_type,
         None => coordinator
             .get_session_manager()
@@ -334,12 +408,13 @@ pub async fn get_session_mode_catalog(
         }),
     )
     .await?;
-    let rows: Vec<SessionModeSource> = modes
+    let mut rows: Vec<SessionModeSource> = modes
         .into_iter()
         .map(|mode| SessionModeSource {
             id: mode.id,
             name: mode.name,
             description: mode.description,
+            ..Default::default()
         })
         .collect();
     let mut persisted_metadata = None;
@@ -418,6 +493,26 @@ pub async fn get_session_mode_catalog(
                 remote_ssh_host.as_deref(),
             )
             .await;
+        }
+    }
+    if !is_assistant {
+        if let Some(acp_service) = state.acp_client_service.as_ref() {
+            let mut effective_remote_conn = remote_connection_id.clone();
+            if effective_remote_conn.is_none() {
+                if let Some(wid) = workspace_id.as_deref() {
+                    if let Some(ws) = state.workspace_service.get_workspace(wid).await {
+                        if ws.workspace_kind == WorkspaceKind::Remote {
+                            effective_remote_conn =
+                                ws.remote_ssh_connection_id().map(str::to_owned);
+                        }
+                    }
+                }
+            }
+            rows.extend(
+                acp_service
+                    .mode_catalog_sources(effective_remote_conn.as_deref())
+                    .await,
+            );
         }
     }
     let preference = flow_chat_preference(&state).await;
@@ -793,11 +888,13 @@ mod tests {
                 id: "Standard".into(),
                 name: "Standard".into(),
                 description: "Default".into(),
+                ..Default::default()
             },
             SessionModeSource {
                 id: "Claw".into(),
                 name: "Claw".into(),
                 description: "Personal assistant".into(),
+                ..Default::default()
             },
         ];
         let assistant_catalog = build_session_mode_catalog_for_workspace(

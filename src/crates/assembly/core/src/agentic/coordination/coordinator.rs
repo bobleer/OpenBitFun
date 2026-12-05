@@ -3234,23 +3234,28 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
             config.agent_route_key.clone()
         };
         let workspace_binding = self.session_manager.build_workspace_binding(&config).await;
-        let external_sources_supported = workspace_binding
-            .as_ref()
-            .is_some_and(|workspace| !workspace.is_remote());
-        let primary_agent_binding = Self::resolve_primary_agent_for_workspace(
-            &agent_type,
-            config.workspace_id.as_deref(),
-            external_sources_supported,
-            None,
-            expected_route_key.as_deref(),
-        )
-        .await?;
-        config.agent_route_owner = primary_agent_binding.route_owner;
-        config.agent_route_key = primary_agent_binding.route_key.clone();
-        apply_primary_agent_model_default(
-            &mut config,
-            primary_agent_binding.model_binding.as_ref(),
-        );
+        if crate::agentic::session_policy::is_acp_mode_id(&agent_type) {
+            config.agent_route_owner = SessionAgentRouteOwner::Local;
+            config.agent_route_key = None;
+        } else {
+            let external_sources_supported = workspace_binding
+                .as_ref()
+                .is_some_and(|workspace| !workspace.is_remote());
+            let primary_agent_binding = Self::resolve_primary_agent_for_workspace(
+                &agent_type,
+                config.workspace_id.as_deref(),
+                external_sources_supported,
+                None,
+                expected_route_key.as_deref(),
+            )
+            .await?;
+            config.agent_route_owner = primary_agent_binding.route_owner;
+            config.agent_route_key = primary_agent_binding.route_key.clone();
+            apply_primary_agent_model_default(
+                &mut config,
+                primary_agent_binding.model_binding.as_ref(),
+            );
+        }
         let has_test_defaults = {
             #[cfg(test)]
             {
@@ -14737,6 +14742,17 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
         } else {
             mode_id
         };
+        if crate::agentic::session_policy::is_acp_mode_id(effective_mode_id) {
+            return self
+                .session_manager
+                .update_session_agent_binding(
+                    session_id,
+                    effective_mode_id,
+                    SessionAgentRouteOwner::Local,
+                    None,
+                )
+                .await;
+        }
         let external_sources_supported = workspace
             .as_ref()
             .is_some_and(|workspace| !workspace.is_remote());
