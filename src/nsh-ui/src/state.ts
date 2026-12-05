@@ -94,12 +94,12 @@ import { compactLayout, layout } from "./theme";
 import { noteTranscriptSource } from "./toolDetailStore";
 import {
   activeSessionId, activeSessionDevice, activeSessionKey,
-  secondarySessionId, secondarySessionDevice, secondarySessionKey, splitPaneOpen,
+  secondarySessionId, secondarySessionDevice, secondarySessionKey, splitPaneOpen, sideQuestionOpen,
 } from "./sessionIdentity";
 
 export {
   activeSessionId, activeSessionDevice, activeSessionKey,
-  secondarySessionId, secondarySessionDevice, secondarySessionKey, splitPaneOpen,
+  secondarySessionId, secondarySessionDevice, secondarySessionKey, splitPaneOpen, sideQuestionOpen,
 } from "./sessionIdentity";
 
 /**
@@ -442,7 +442,7 @@ export function setSessionSplitRatio(ratio: number): void {
 }
 
 export function focusPane(pane: 0 | 1): void {
-  const next: 0 | 1 = splitPaneOpen() ? pane : 0;
+  const next: 0 | 1 = splitPaneOpen() || sideQuestionOpen() ? pane : 0;
   if (focusedPane() !== next) focusedPane.set(next);
 }
 
@@ -477,9 +477,6 @@ export async function loadShellLayout(): Promise<void> {
       }
       if (doc.auxPaneSide === "left" || doc.auxPaneSide === "right" || doc.auxPaneSide === "bottom") {
         auxPaneSide.set(doc.auxPaneSide);
-      }
-      if (typeof doc.sessionSplitRatio === "number" && Number.isFinite(doc.sessionSplitRatio)) {
-        setSessionSplitRatio(doc.sessionSplitRatio);
       }
       if (doc.sessionGrouping === "grouped" || doc.sessionGrouping === "flat") {
         sessionGrouping.set(doc.sessionGrouping);
@@ -524,7 +521,6 @@ export function persistShellLayout(): void {
     auxPaneWidth: auxPaneWidth(),
     auxPaneHeight: auxPaneHeight(),
     auxPaneSide: auxPaneSide(),
-    sessionSplitRatio: sessionSplitRatio(),
     sessionGrouping: sessionGrouping(),
     collapsedWorkspaces: collapsedWorkspaces(),
   };

@@ -12,7 +12,7 @@
  */
 
 import { McpAppLauncher } from "./sessionExtras"; // wave22-p5
-import { cleanup, Clipboard, computed, effect, Image, openUrl, Scroll, signal, Text, untracked, View } from "nsh";
+import { batch, cleanup, Clipboard, computed, effect, Image, openUrl, Scroll, signal, Text, untracked, View } from "nsh";
 import type { JSX, Signal, ViewRef, ViewStyle } from "nsh";
 import { DiffView } from "nsh/base";
 import { codeReviewReport } from "../codeReviewReport";
@@ -484,6 +484,12 @@ function statusTone(state: ToolRunState): "accent" | "success" | "warning" | "mu
  * long transcript, and a closed card never lays out its body.
  */
 const expandedCardSignals = new Map<string, Signal<boolean>>();
+/**
+ * Bumped on `resetExpandedCards()` so reactive readers (e.g. virtualized transcript
+ * block projections evaluated before a deferred session-switch fade completes) re-run
+ * and subscribe to the freshly created per-card signals rather than orphaned ones.
+ */
+const expandedCardsEpoch = signal(0);
 
 function expandedSignal(cardId: string): Signal<boolean> {
   let entry = expandedCardSignals.get(cardId);
@@ -496,15 +502,19 @@ function expandedSignal(cardId: string): Signal<boolean> {
 
 /** Whether a card is open (reactive for that card only). */
 export function isCardExpanded(cardId: string): boolean {
+  expandedCardsEpoch();
   return expandedSignal(cardId)();
 }
 
 /** Forgets every card's open state; called when the transcript is disposed. */
 export function resetExpandedCards(): void {
-  for (const entry of expandedCardSignals.values()) {
-    if (entry()) entry.set(false);
-  }
-  expandedCardSignals.clear();
+  batch(() => {
+    for (const entry of expandedCardSignals.values()) {
+      if (entry()) entry.set(false);
+    }
+    expandedCardSignals.clear();
+    expandedCardsEpoch.update(epoch => epoch + 1);
+  });
 }
 
 function toggleCard(cardId: string): void {

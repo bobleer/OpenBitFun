@@ -354,21 +354,16 @@ mod tests {
         let mut current = legacy;
         current["userMessageMetadata"] = metadata.clone();
         current["initialModelSelection"] = serde_json::json!({
-            "modelId": "primary", "reasoningPreset": "high"
+            "modelId": "primary", "reasoningPreset": "high", "contextWindowOverride": 256_000
         });
         current["futureField"] = serde_json::json!(true);
         let request: BtwAskStreamRequest = serde_json::from_value(current).unwrap();
         let round_trip: BtwAskStreamRequest =
             serde_json::from_value(serde_json::to_value(request).unwrap()).unwrap();
         assert_eq!(round_trip.user_message_metadata, Some(metadata));
-        assert_eq!(
-            round_trip
-                .initial_model_selection
-                .unwrap()
-                .reasoning_preset
-                .as_deref(),
-            Some("high")
-        );
+        let selection = round_trip.initial_model_selection.unwrap();
+        assert_eq!(selection.reasoning_preset.as_deref(), Some("high"));
+        assert_eq!(selection.context_window_override, Some(Some(256_000)));
         let auto: openbitfun_runtime_ports::AgentSessionModelSelection =
             serde_json::from_value(serde_json::json!({ "modelId": "primary" })).unwrap();
         assert!(auto.reasoning_preset.is_none());

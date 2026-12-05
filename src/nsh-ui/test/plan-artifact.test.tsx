@@ -132,6 +132,7 @@ test("a legacy runtime plan uses its fleet owner and copies to the project witho
   });
   const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, platform: "web", host: { handlers: host.handlers } });
   await app.press("id:sidebar-session-s-b1");
+  await app.waitFor("label:explore-group-explore:tool:plan-call");
   await app.press("label:explore-group-explore:tool:plan-call");
   await app.waitFor("Release review");
   files.set(PROJECT_FILE, "Existing project file");

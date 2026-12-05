@@ -973,9 +973,11 @@ test("split + right sidebar keeps 44px 2-line headers aligned, pins the inspecto
   expect(t0.y).toBe(t1.y);
   expect(m0.y).toBe(m1.y);
 
-  // Active focus bar spans the full pane header width along the bottom hairline (never shrunk to title text width).
+  // Active focus bar spans the full pane header width and aligns flush with the neighboring header's bottom hairline.
   const focusBar = app.layout("id:secondary-pane-active-indicator")!;
   expect(Math.abs(focusBar.width - h1.width)).toBeLessThanOrEqual(2);
+  expect(focusBar.y + focusBar.height).toBe(h1.y + h1.height);
+  expect(focusBar.y + focusBar.height).toBe(h0.y + h0.height);
 
   // Constrained 1240px laptop viewport with docked sidebar + split -> AuxPane degrades to sheet so panes stay wide!
   await app.setViewport(1240, 800);
@@ -1222,4 +1224,41 @@ test("non-fleet cross-workspace split resolves real session titles in Pane 1 hea
   await app.press("id:aux-scope-switcher");
   await app.waitFor("aux-scope-pane-1 >> text:Weekly reading notes");
   expect(app.shows("aux-scope-pane-1 >> text:s-notes-1")).toBe(false);
+});
+
+test("opening split view starts both sessions at equal widths even after a prior drag or legacy persisted ratio", async () => {
+  const backend = createBackend();
+  const app = await open("../App.tsx", {
+    ...DESKTOP,
+    storage: {
+      "openbitfun.nsh.shell-layout.v1": JSON.stringify({
+        navWidth: 320,
+        sessionSplitRatio: 0.72,
+      }),
+    },
+    host: { handlers: backend.handlers },
+  });
+  await openSession(app, "NSH skeleton");
+
+  // Legacy shell-layout document is read tolerantly (other fields preserved) while opening split starts 50/50.
+  await app.press("id:session-split-toggle");
+  await app.waitFor("id:secondary-session-pane");
+  const initial0 = app.layout("id:primary-session-pane")!;
+  const initial1 = app.layout("id:secondary-session-pane")!;
+  expect(Math.abs(initial0.width - initial1.width)).toBeLessThanOrEqual(2);
+
+  // Manual dragging during an open split session still resizes panes as requested.
+  await app.drag("session-split-handle", { x: 180 });
+  const dragged0 = app.layout("id:primary-session-pane")!;
+  const dragged1 = app.layout("id:secondary-session-pane")!;
+  expect(dragged0.width - dragged1.width).toBeGreaterThan(100);
+
+  // Closing and reopening split view resets both sessions back to equal widths.
+  await app.press("session-pane-close-1");
+  await app.waitFor("id:secondary-session-pane", { state: "gone" });
+  await app.press("id:session-split-toggle");
+  await app.waitFor("id:secondary-session-pane");
+  const reopened0 = app.layout("id:primary-session-pane")!;
+  const reopened1 = app.layout("id:secondary-session-pane")!;
+  expect(Math.abs(reopened0.width - reopened1.width)).toBeLessThanOrEqual(2);
 });

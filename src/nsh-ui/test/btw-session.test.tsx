@@ -134,3 +134,95 @@ test("BTW recovers missing reasoning, tool work and text from a journal after dr
   await app.press("side-question-stop");
   await app.waitFor("Stopped.");
 });
+
+test("BTW shares model config side panel, composer controls, and aligned pane focus with normal sessions", async () => {
+  const fixture = btwBackend();
+  const modelWrites: Record<string, unknown>[] = [];
+  const permissionWrites: Record<string, unknown>[] = [];
+  const base = fixture.backend.handlers["openbitfun.invoke"];
+  fixture.backend.handlers["openbitfun.invoke"] = (data: unknown) => {
+    const args = data as { action?: string; request?: Record<string, unknown> };
+    if (args.action === "update_session_model") {
+      modelWrites.push(args.request ?? {});
+      return base(data);
+    }
+    if (args.action === "update_session_permission_mode") {
+      permissionWrites.push(args.request ?? {});
+      return base(data);
+    }
+    return base(data);
+  };
+
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: fixture.backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.type("composer", "/btw");
+  await app.press("Send");
+  await app.waitFor("id:side-question-pane");
+
+  // Equal 50/50 split widths and aligned active focus indicator on BTW pane.
+  const primaryBox = app.layout("id:primary-session-pane")!;
+  const btwBox = app.layout("id:side-question-pane")!;
+  expect(Math.abs(primaryBox.width - btwBox.width)).toBeLessThanOrEqual(2);
+  expect(app.shows("id:btw-pane-active-indicator")).toBe(true);
+  expect(app.shows("id:primary-pane-active-indicator")).toBe(false);
+  const primaryHeader = app.layout("id:session-header")!;
+  const btwIndicator = app.layout("id:btw-pane-active-indicator")!;
+  expect(Math.abs((btwIndicator.y + btwIndicator.height) - (primaryHeader.y + primaryHeader.height))).toBeLessThanOrEqual(1);
+  await app.press("primary-pane-focus");
+  await app.waitFor("id:primary-pane-active-indicator");
+  expect(app.shows("id:btw-pane-active-indicator")).toBe(false);
+  await app.press("btw-pane-focus");
+  await app.waitFor("id:btw-pane-active-indicator");
+
+  // Unified composer controls: agent badge, model capsule, permission shield, and + menu parity.
+  expect(app.shows("btw-agent-picker")).toBe(true);
+  expect(app.shows("btw-bot-capsule-trigger")).toBe(true);
+  expect(app.shows("btw-permission-mode-pill")).toBe(true);
+  await app.press("btw-composer-plus");
+  await app.waitFor("btw-reference");
+  expect(app.shows("btw-composer-acp")).toBe(true);
+  expect(app.shows("btw-attach-image-file")).toBe(true);
+  await app.keyboard.press("escape");
+
+  // Changing BTW permission before turn 1 does not mutate the parent session.
+  await app.press("btw-permission-mode-pill");
+  await app.waitFor("permission-mode-auto");
+  await app.press("permission-mode-auto");
+  expect(permissionWrites).toHaveLength(0);
+
+  // Opening BTW model picker renders the identical config side panel (reasoning + context length)
+  // without mutating the parent session, updates the capsule badge, and forwards initialModelSelection.
+  await app.press("btw-bot-capsule-trigger");
+  await app.waitFor("model-option-cfg-fast");
+  await app.press("model-option-cfg-fast");
+  await app.waitFor("id:model-config-side-panel");
+  const sidePanel = app.layout("id:model-config-side-panel")!;
+  expect(sidePanel.x).toBeGreaterThanOrEqual(0);
+  expect(sidePanel.x + sidePanel.width).toBeLessThanOrEqual(DESKTOP.width);
+  await app.waitFor("reasoning-option-low");
+  expect(app.shows("context-option-256000")).toBe(true);
+  await app.press("reasoning-option-low");
+  await app.press("context-option-256000");
+  await app.press("model-config-close");
+  await app.waitFor("id:model-config-side-panel", { state: "gone" });
+  expect(modelWrites).toHaveLength(0);
+  expect(app.shows("label:btw-bot-capsule-trigger >> text:Low · 256K")).toBe(true);
+
+  await app.type("side-question-input", "Check the config panel");
+  await app.press("side-question-ask");
+  await app.waitUntil(() => fixture.requests.length === 1);
+  expect(fixture.requests[0]).toMatchObject({
+    sessionId: "session-1",
+    modelId: "cfg-fast",
+    initialModelSelection: {
+      modelId: "cfg-fast",
+      reasoningPreset: "low",
+      contextWindowOverride: 256_000,
+    },
+  });
+  await app.waitUntil(() => permissionWrites.length === 1);
+  expect(permissionWrites[0]).toMatchObject({
+    sessionId: fixture.requests[0]?.childSessionId,
+    mode: "auto",
+  });
+});

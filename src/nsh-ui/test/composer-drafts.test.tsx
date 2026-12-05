@@ -27,7 +27,7 @@ test("composer drafts move with text and attachments through swap, close and reo
   await app.waitFor("secondary-attachment-preview-attachment-drop-1");
   expect(app.shows("secondary-file-attachment-second.txt")).toBe(false);
 
-  await app.press("id:session-split-toggle");
+  await app.press("session-pane-close-1");
   expect(app.shows("secondary-composer")).toBe(false);
   await openSession(app, "NSH skeleton");
   expect(composerValue(app)).toBe("First session draft");

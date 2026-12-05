@@ -78,10 +78,12 @@ import {
   INITIAL_FAST_TURN_COUNT,
   mergePrependedTurns,
   secondaryWorkspaceId,
+  SESSION_SPLIT_DEFAULT_RATIO,
   sessionKey,
   sessionLastActivityMs,
   sessionSummaryOnDevice,
   sessions,
+  setSessionSplitRatio,
   shouldAutoBackfillTurns,
   splitPaneOpen,
   TAIL_REFRESH_MIN_LIMIT,
@@ -385,7 +387,9 @@ export function selectSecondarySession(
     activeWorkspaceId() ||
     null;
 
+  const openingSplit = !untracked(splitPaneOpen);
   batch(() => {
+    if (openingSplit) setSessionSplitRatio(SESSION_SPLIT_DEFAULT_RATIO);
     splitPaneOpen.set(true);
     focusedPane.set(1);
     if (prevKey !== nextKey) {
@@ -456,7 +460,9 @@ export function openSplitPane(target?: {
     requestSideQuestionClose(() => openSplitPane(target), "replace");
     return;
   }
+  const openingSplit = !untracked(splitPaneOpen);
   batch(() => {
+    if (openingSplit) setSessionSplitRatio(SESSION_SPLIT_DEFAULT_RATIO);
     splitPaneOpen.set(true);
     focusedPane.set(1);
     resetSecondaryRuntimeState();
@@ -508,6 +514,7 @@ export function closeSplitPane(paneToClose: 0 | 1 = 1): void {
       applySecondary: () => {
         promoteSecondaryExternalHistory();
         splitPaneOpen.set(false);
+        setSessionSplitRatio(SESSION_SPLIT_DEFAULT_RATIO);
         focusedPane.set(0);
         auxOwnerPane.set(0);
         secondarySessionId.set(null);
@@ -522,6 +529,7 @@ export function closeSplitPane(paneToClose: 0 | 1 = 1): void {
   batch(() => {
     notifySecondarySessionSwitch("close", secId, secKey);
     splitPaneOpen.set(false);
+    setSessionSplitRatio(SESSION_SPLIT_DEFAULT_RATIO);
     focusedPane.set(0);
     auxOwnerPane.set(0);
     secondarySessionId.set(null);
