@@ -806,3 +806,117 @@ async fn serves_embedded_ui_bundle_on_loopback_without_web_root() {
 
     server.shutdown();
 }
+
+#[test]
+fn select_preferred_lan_ipv4_skips_virtual_tun_and_prefers_physical_lan() {
+    use std::net::{IpAddr, Ipv4Addr};
+
+    // Mirrors macOS with Clash TUN (`utun1024` 198.18.0.0), EasyTier mesh
+    // (`et0` 10.126.126.5), primary Wi-Fi (`en0` 192.168.43.30), and secondary
+    // USB adapter (`en8` 192.168.1.2).
+    let macos = vec![
+        ("lo0".into(), IpAddr::V4(Ipv4Addr::LOCALHOST)),
+        ("utun1024".into(), IpAddr::V4(Ipv4Addr::new(198, 18, 0, 1))),
+        ("et0".into(), IpAddr::V4(Ipv4Addr::new(10, 126, 126, 5))),
+        ("en8".into(), IpAddr::V4(Ipv4Addr::new(192, 168, 1, 2))),
+        ("en0".into(), IpAddr::V4(Ipv4Addr::new(192, 168, 43, 30))),
+    ];
+    assert_eq!(
+        super::select_preferred_lan_ipv4(&macos, Some(Ipv4Addr::new(198, 18, 0, 1))),
+        Some(Ipv4Addr::new(192, 168, 43, 30))
+    );
+
+    // Linux Ethernet (`eth0`) must NOT be treated as virtual `et*`.
+    let linux = vec![
+        ("docker0".into(), IpAddr::V4(Ipv4Addr::new(172, 17, 0, 1))),
+        ("eth0".into(), IpAddr::V4(Ipv4Addr::new(10, 0, 0, 42))),
+    ];
+    assert_eq!(
+        super::select_preferred_lan_ipv4(&linux, None),
+        Some(Ipv4Addr::new(10, 0, 0, 42))
+    );
+
+    // Windows Ethernet + active default route match boosts non-en0 interface.
+    let windows = vec![
+        (
+            "Ethernet".into(),
+            IpAddr::V4(Ipv4Addr::new(192, 168, 2, 10)),
+        ),
+        (
+            "vEthernet (WSL)".into(),
+            IpAddr::V4(Ipv4Addr::new(172, 20, 0, 1)),
+        ),
+    ];
+    assert_eq!(
+        super::select_preferred_lan_ipv4(&windows, Some(Ipv4Addr::new(192, 168, 2, 10))),
+        Some(Ipv4Addr::new(192, 168, 2, 10))
+    );
+}
+
+#[tokio::test]
+async fn lan_bound_listener_accepts_private_ip_host_and_blocks_dns_rebinding() {
+    let web = tempfile::tempdir().unwrap();
+    std::fs::write(
+        web.path().join("index.html"),
+        "<!doctype html><html><head></head><body>lan-ok</body></html>",
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let backend = Arc::new(FakeBackend {
+        hub: EventHub::new(64),
+    });
+    let mut options = ObpServerOptions::new(dir.path().to_path_buf());
+    options.web_root = Some(web.path().to_path_buf());
+    options.loopback_port = 0;
+    options.bind_lan = true;
+    let server = ObpServer::new(backend, options).unwrap();
+    let addr = server.start_loopback().await.unwrap();
+    let port = addr.port();
+    assert_eq!(addr.ip(), std::net::Ipv4Addr::LOCALHOST);
+
+    let client = super::test_http::Client::new();
+    // Private IP literal Host header on the bound port is allowed and injects ws://<lan-ip>:<port>/obp.
+    let lan_host = format!("192.168.43.30:{port}");
+    let index = client
+        .get(format!("http://{addr}/"))
+        .header("host", &lan_host)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(index.status().as_u16(), 200);
+    let body = index.text().await.unwrap();
+    assert!(body.contains(&format!("ws://{lan_host}/obp")));
+
+    // Foreign domain Host header is still refused with 421 (DNS rebinding guard).
+    let rebind = client
+        .get(format!("http://{addr}/"))
+        .header("host", format!("evil.example:{port}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(rebind.status().as_u16(), 421);
+
+    // Public IP literal Host header is also refused with 421.
+    let public_ip = client
+        .get(format!("http://{addr}/"))
+        .header("host", format!("8.8.8.8:{port}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(public_ip.status().as_u16(), 421);
+
+    // Status exposes lan_owner_url whenever a LAN IP is detected on this host.
+    let status = server.status();
+    if let Some(ip) = super::detect_lan_ipv4() {
+        assert_eq!(
+            status.lan_url.as_deref(),
+            Some(format!("http://{ip}:{port}/").as_str())
+        );
+        assert!(status
+            .lan_owner_url
+            .as_deref()
+            .is_some_and(|url| url.starts_with(&format!("http://{ip}:{port}/?token="))));
+    }
+
+    server.shutdown();
+}

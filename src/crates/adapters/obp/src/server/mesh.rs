@@ -297,6 +297,7 @@ impl ObpServer {
         *lock(&self.mesh.incoming) = Some(incoming);
         *lock(&self.mesh.listener) = Some(RunningListener {
             addr: local,
+            lan_enabled: false,
             shutdown: Some(shutdown),
         });
         log::info!(
