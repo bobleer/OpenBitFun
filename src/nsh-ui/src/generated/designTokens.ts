@@ -21,7 +21,7 @@ export const designTokens = {
       "lg": 12,
       "xl": 16,
       "pill": 9999,
-      "scene": 24
+      "scene": 12
     },
     "controlHeight": {
       "xs": 24,

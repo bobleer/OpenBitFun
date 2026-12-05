@@ -103,7 +103,7 @@ switcher in the main flow.
   (display 28, pageTitle 22, modalTitle 17, sectionTitle 16, prose 15, body 14, label 13,
   caption 12, micro 11; weights 400/500/600; CJK prose 1.7), `space` (2, 4, 8, 12, 16, 20,
   24, 32, 40, 48, 64; `chip` 6 only inside chips and code wells; `spacing` is
-  deprecated), `layout` (docked sidebar 300 with a 216–480 resize range, breakpoints 1200/960/720, canvas inset 8 and
+  deprecated), `layout` (docked sidebar 300 with a 216–480 resize range, breakpoints 1200/960/720, canvas inset 6 and
   radius 12, conversation 760, page 720, settings 680), `radii` (4, 6, 8, 12, 16, pill;
   nested shapes through `concentricRadius`), `elevationShadow(0-3)` (only the composer is
   lifted in a page), and `springs` / `motionTiming` / `NEVER_ANIMATE`. Use the scale; no
@@ -274,8 +274,11 @@ switcher in the main flow.
 - `App.tsx`: the shell (visual spec §4.2, wave 15). Desktop: a 300px resizable sidebar
   (an overlay drawer at 720–959) holding Search (⌘K),
   Library, and the device tree, with the account row below (menu: Settings, update,
-  About, sign in/out); the canvas
-  is inset 8 with radius 12 and a 44 title bar carrying nothing scene-specific. Phone
+  About, sign in/out); the canvas has a 6 px window-edge inset, a 12 px radius,
+  and a 44 px toolbar. The docked sidebar shares the floating canvas's top and
+  window-edge inset. On macOS the sidebar buttons and native traffic lights
+  align with that toolbar, which hosts the navigation buttons when the sidebar
+  is hidden and the scene has its own toolbar. Phone
   (< 720): a 48 top bar (☰ history drawer | title | avatar on OpenBitFun), the scene,
   and a 56 tab bar (`PhoneTabBar` in `ui/fleet.tsx`) on Sessions / Library (plus
   OpenBitFun when that gate is on); a session draws its own header instead. Sessions open from the

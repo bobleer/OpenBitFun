@@ -2,8 +2,8 @@
 // bottom-left 10-second auto-dismissing ToastHost.
 import { expect, open, test } from "nsh/test";
 import { dateKeyOf } from "../src/routinesStore";
-import { getAppearancePreset } from "../src/theme";
-import { createBackend, fleetDeviceRow, fleetObpHost, openSession } from "./support";
+import { getAppearancePreset, layout, macWindowControlsInset, macWindowTitleBarHeight, space } from "../src/theme";
+import { createBackend, fleetDeviceRow, fleetObpHost, openSession, openToolScene } from "./support";
 
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
 const PHONE = { width: 375, height: 812, platform: "macos" as const };
@@ -36,10 +36,10 @@ test("the docked sidebar shares its resize edge with the conversation", async ()
   const sidebar = "id:docked-sidebar";
   const handle = "nav-split-handle";
   await app.waitFor(handle);
-  expect(app.layout(sidebar)?.width).toBe(300);
+  expect(app.layout(sidebar)?.width).toBe(300 - layout.canvasInset);
   expect(app.layout("id:shell-canvas")?.x).toBe(300);
   await app.drag(handle, { x: 40, y: 0 });
-  expect(app.layout(sidebar)?.width).toBe(340);
+  expect(app.layout(sidebar)?.width).toBe(340 - layout.canvasInset);
   expect(app.layout("id:shell-canvas")?.x).toBe(340);
 });
 
@@ -416,18 +416,82 @@ test("Windows scene and sidebar follow the active appearance's surface colors", 
     (call.request as { value?: string }).value === "system"));
 });
 
-test("macOS preserves its floating inset canvas without Windows caption drag strips", async () => {
+test("macOS shares the window inset across the sidebar and canvas edges", async () => {
   const backend = createBackend();
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
   await app.waitFor("Settings");
+  const canvas = app.layout("id:shell-canvas")!;
+  const sidebar = app.layout("id:docked-sidebar")!;
+  const splitter = app.layout("nav-split-handle")!;
+  expect(sidebar.x).toBe(6);
+  expect(sidebar.y).toBe(canvas.y);
+  expect(app.layout("global-search-trigger")!.x).toBe(sidebar.x + space.sm);
+  expect(sidebar.x + sidebar.width).toBe(layout.navDefaultWidth);
+  expect(splitter.x + splitter.width / 2).toBe(sidebar.x + sidebar.width);
+  expect(canvas.x).toBe(sidebar.x + sidebar.width);
+  expect(canvas.y).toBe(6);
+  expect(canvas.x + canvas.width).toBe(DESKTOP.width - 6);
+  expect(canvas.y + canvas.height).toBe(DESKTOP.height - 6);
+  expect(app.shows("id:windows-title-bar")).toBe(false);
   await app.press("Settings");
   await app.waitFor("nav-settings-page-general");
-  const canvas = app.layout("id:shell-canvas")!;
-  expect(app.shows("id:windows-title-bar")).toBe(false);
-  expect(canvas.y).toBe(8);
-  expect(canvas.height).toBe(900 - 16);
   expect(app.shows("id:settings-caption-drag-strip")).toBe(false);
   expect(app.shows("id:window-caption-divider")).toBe(false);
+
+  await app.press("toggle-drawer");
+  await app.waitUntil(() => !app.shows("id:docked-sidebar"));
+  const { x, y, width, height } = app.layout("id:shell-canvas")!;
+  expect([x, y, width, height]).toEqual([6, 6, DESKTOP.width - 12, DESKTOP.height - 12]);
+});
+
+test("macOS window and navigation controls share the session and tool toolbar centerline", async () => {
+  const backend = createBackend();
+  backend.handlers["openbitfun.windowChrome"] = () => ({
+    ok: true,
+    value: { native: true, platform: "macos", overlayTrafficLights: true },
+  });
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  const centerY = (selector: string) => {
+    const { y, height } = app.layout(selector)!;
+    return y + height / 2;
+  };
+  const expectTitleBarCenter = (selector: string) => {
+    expect(Math.abs(centerY(selector) - macWindowTitleBarHeight / 2)).toBeLessThanOrEqual(0.5);
+  };
+
+  await openSession(app, "NSH skeleton");
+  await app.waitFor("id:session-tools-toggle");
+  const workspaceRow = app.layout("id:sidebar-workspace-row-workspace-1")!;
+  expect(Math.abs(workspaceRow.x - macWindowControlsInset)).toBeLessThanOrEqual(0.5);
+  expect(app.layout("sidebar-device-tree >> text:Workspaces")!.x).toBe(workspaceRow.x);
+  for (const [selector, label] of [["global-search-trigger", "Search everything"], ["nav-overview", "Home"]]) {
+    expect(app.layout(selector)!.x).toBe(workspaceRow.x);
+    expect(app.layout(`${selector} >> text:${label}`)!.x).toBe(workspaceRow.x + space.lg + space.sm);
+  }
+  expect(app.layout("id:sidebar-account-label")!.x).toBe(workspaceRow.x + space.lg + space.sm);
+  const toggleX = app.layout("toggle-drawer")!.x;
+  for (const control of ["toggle-drawer", "nav-back", "nav-forward", "id:session-tools-toggle"]) {
+    expectTitleBarCenter(control);
+  }
+
+  await app.press("toggle-drawer");
+  await app.waitFor("id:session-header >> topbar-nav-back");
+  expect(app.shows("id:scene-top-bar")).toBe(false);
+  expect(app.layout("toggle-drawer")!.x).toBe(toggleX);
+  for (const control of ["toggle-drawer", "topbar-nav-back", "topbar-nav-forward", "id:session-tools-toggle"]) {
+    expectTitleBarCenter(control);
+  }
+
+  await app.press("toggle-drawer");
+  await openToolScene(app, "files");
+  await app.waitFor("id:tool-pane-header");
+  await app.press("toggle-drawer");
+  await app.waitFor("id:tool-pane-header >> topbar-nav-back");
+  expect(app.shows("id:scene-top-bar")).toBe(false);
+  expectTitleBarCenter("toggle-drawer");
+  await app.press("topbar-nav-back");
+  await app.waitFor("id:session-header >> topbar-nav-forward");
+  expectTitleBarCenter("id:session-tools-toggle");
 });
 
 test("Windows compact chat window hosts native caption controls in a dedicated chrome title bar", async () => {
