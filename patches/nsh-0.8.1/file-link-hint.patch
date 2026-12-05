@@ -9,7 +9,7 @@
  //! a link's text cannot hide its destination. It lives here, `doc(hidden)`,
  //! because the core already depends on the `url` crate and `nsh-base`
  //! depends on the core only.
-@@ -108,7 +108,8 @@
+@@ -108,7 +108,8 @@ const HINT_USERINFO: usize = 16;
  /// keeps at most 16 characters (`HINT_USERINFO`). A scheme-relative `href`
  /// (`//cdn.example.com/a`) shows the same with no scheme. Any other `href`
  /// (a path of the app's, `docs/intro`, `?q=1`, an `#anchor`) shows as it is
@@ -19,8 +19,8 @@
  /// or turns or hides text (bidi controls, zero-width marks) shows as its
  /// percent-escapes, as do all non-ASCII characters of an `href` that looks
  /// absolute but does not parse.
-@@ -132,6 +133,15 @@
-
+@@ -132,6 +133,15 @@ pub fn hint_url(href: &str, max_chars: usize) -> Option<(String, String)> {
+ 
  /// `href`'s head and rest, before any cut ([`hint_url`]).
  fn hint_parts(href: &str) -> (String, String) {
 +    if let Some((prefix, path)) = href.split_once(':')
@@ -35,7 +35,7 @@
      if href.starts_with("//") {
          // As a page of a secure site would resolve it: the same host rules
          // (punycode, ports), with no scheme of its own to show.
-@@ -150,12 +160,50 @@
+@@ -150,12 +160,50 @@ fn hint_parts(href: &str) -> (String, String) {
              }
              return (head, rest);
          }
@@ -49,7 +49,6 @@
 +        }
          Ok(parsed) => parsed_parts(&parsed, 0),
 -        Err(_) => (String::new(), escaped(href, has_scheme(href))),
--    }
 +        Err(_) if has_scheme(href) => (String::new(), escaped(href, HintText::AsciiUrl)),
 +        Err(_) => (String::new(), file_hint(href)),
 +    }
@@ -83,15 +82,15 @@
 +            shown.push_str(&path[at..at + 3]);
 +            start = at + 3;
 +        }
-+    }
+     }
 +    shown.push_str(&percent_decode_str(&path[start..]).decode_utf8().ok()?);
 +    Some(shown)
  }
-
+ 
  /// Whether the authority of the scheme-relative `href` writes a port
-@@ -240,14 +288,13 @@
+@@ -240,14 +288,13 @@ fn has_scheme(href: &str) -> bool {
  }
-
+ 
  /// `href` with the characters a hint must not show as they are (controls,
 -/// white space, bidi controls and invisible marks; all non-ASCII ones when
 -/// `ascii`) as percent-escapes of their UTF-8 bytes.
@@ -107,7 +106,7 @@
              || matches!(
                  c,
                  '\u{061C}'
-@@ -262,7 +309,7 @@
+@@ -262,7 +309,7 @@ fn escaped(href: &str, ascii: bool) -> String {
                      | '\u{FEFF}'
                      | '\u{FFA0}'
              )
@@ -116,23 +115,24 @@
          if hidden {
              let mut bytes = [0; 4];
              for b in c.encode_utf8(&mut bytes).bytes() {
-@@ -273,6 +320,12 @@
-         }
-     }
+@@ -275,6 +322,12 @@ fn escaped(href: &str, ascii: bool) -> String {
      out
-+}
-+
+ }
+ 
 +enum HintText {
 +    FilePath,
 +    Url,
 +    AsciiUrl,
- }
-
++}
++
  #[cfg(test)]
-@@ -455,6 +508,45 @@
+ mod tests {
+     use super::*;
+@@ -454,6 +507,45 @@ mod tests {
+         assert_eq!(rest.chars().count(), SHOWN);
      }
-
-     #[test]
+ 
++    #[test]
 +    fn file_hints_decode_the_path_before_shortening_it() {
 +        let name = "%E7%BC%96%E8%BE%91%E8%8D%89%E7%A8%BF.md";
 +        for prefix in [
@@ -171,7 +171,6 @@
 +        }
 +    }
 +
-+    #[test]
+     #[test]
      fn an_absolute_looking_href_that_does_not_parse_shows_in_ascii() {
          let (head, rest) = parts("https://\u{430}pple.com:99999/");
-         assert!(head.is_empty());

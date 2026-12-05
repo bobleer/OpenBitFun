@@ -37,7 +37,8 @@
      if !surface.hwnd().is_invalid() {
 --- a/src/app.rs
 +++ b/src/app.rs
-@@ -800,9 +800,9 @@
+@@ -799,11 +799,11 @@ fn run_on_this_thread(source: AppSource, options: AppOptions) -> std::process::E
+     // restart starts it again.
      nsh_core::restart::run_at_exit();
      if RESTART.take() {
 -        if cfg!(feature = "dev") {
@@ -52,3 +53,4 @@
 +        if let Err(err) = nsh_core::restart::spawn_after_exit() {
              log::error!("cannot restart the app: {err}");
          }
+     }

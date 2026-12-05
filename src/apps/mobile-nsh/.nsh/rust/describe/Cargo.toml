@@ -9,7 +9,7 @@ name = "nsh-app-openbitfun-mobile-native-2c6bb152-describe"
 path = "main.rs"
 
 [dependencies]
-nsh-core = { version = "=0.8.0", features = ["declarations"] }
+nsh-core = { version = "=0.8.1", features = ["declarations"] }
 app_openbitfun_mobile_native = { package = "openbitfun-mobile-native", path = "/Users/liwenbo/ide_dev/repo/OpenBitFun/src/apps/mobile-nsh/native" }
-app_nsh_extra = { package = "nsh-extra", version = "=0.8.0", features = ["share"] }
+app_nsh_extra = { package = "nsh-extra", version = "=0.8.1", features = ["share"] }
 workspace-hack = { package = "nsh-app-openbitfun-mobile-native-2c6bb152-hack", path = "../hack" }

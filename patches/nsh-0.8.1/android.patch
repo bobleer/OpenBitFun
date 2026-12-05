@@ -1,6 +1,6 @@
 --- a/java/com/longbridge/nsh/NshView.java
 +++ b/java/com/longbridge/nsh/NshView.java
-@@ -976,9 +976,7 @@ public class NshView extends FrameLayout {
+@@ -977,9 +977,7 @@ public class NshView extends FrameLayout {
          Native.environment(handle, new float[] {
              top / density, right / density, bottom / density, left / density, reported / density, (float) keyboardDuration, fontScale,
              android.text.TextUtils.getLayoutDirectionFromLocale(java.util.Locale.getDefault()) == LAYOUT_DIRECTION_RTL ? 1 : 0,
@@ -25,7 +25,7 @@
      /**
 --- a/java/com/longbridge/nsh/Mounter.java
 +++ b/java/com/longbridge/nsh/Mounter.java
-@@ -1098,7 +1098,7 @@ final class Mounter {
+@@ -1099,7 +1099,7 @@ final class Mounter {
              detach(v);
              return;
          }
@@ -34,7 +34,7 @@
          a.setDuration(t.duration);
          a.setStartDelay(t.delay);
          a.setInterpolator(interpolator(t));
-@@ -1147,7 +1147,7 @@ final class Mounter {
+@@ -1148,7 +1148,7 @@ final class Mounter {
              } else {
                  v.setAlpha(0);
              }
@@ -43,7 +43,7 @@
              a.setDuration(t.duration);
              a.setStartDelay(t.delay);
              a.setInterpolator(interpolator(t));
-@@ -1263,7 +1263,7 @@ final class Mounter {
+@@ -1268,7 +1268,7 @@ final class Mounter {
          Animator running = layoutAnimators.get(id);
          if (running != null && !moves) running.cancel();
          if (moves) {
@@ -52,7 +52,7 @@
              a.setDuration(t.duration);
              a.setStartDelay(t.delay);
              a.setInterpolator(interpolator(t));
-@@ -1467,7 +1467,7 @@ final class Mounter {
+@@ -1482,7 +1482,7 @@ final class Mounter {
          final boolean clip = (props & 32) != 0 && clipTo != null && from.clipPath != null
                  && !java.util.Arrays.equals(clipTo, from.clipPath);
          final float[] clipNow = clip ? from.clipPath.clone() : null;
@@ -61,7 +61,7 @@
          a.setDuration((long) fx.transitionDuration);
          a.setStartDelay((long) fx.transitionDelay);
          a.setInterpolator(fx.transitionInterpolator());
-@@ -1576,7 +1576,7 @@ final class Mounter {
+@@ -1591,7 +1591,7 @@ final class Mounter {
          }
          Effects.Motion motion = new Effects.Motion();
          motions.put(id, motion);
@@ -70,7 +70,7 @@
          a.setDuration((long) fx.animationDuration);
          a.setStartDelay((long) fx.animationDelay);
          a.setInterpolator(new android.view.animation.LinearInterpolator());
-@@ -3469,7 +3469,7 @@ final class Mounter {
+@@ -3555,7 +3555,7 @@ final class Mounter {
          ScrollBox scroll = scrollAround(focused);
          if (scroll != null) {
              // With the keyboard: along its curve, from when it started.
@@ -78,10 +78,10 @@
 +            ValueAnimator a = FrameAnimator.ofFloat(0, 1);
              a.setDuration(keyboardDuration);
              a.setInterpolator(keyboardInterpolator);
-             if (scroll.reveal(focused, margin, a)) {
+             // Where the layout puts the scroll view: it may still be
 --- a/java/com/longbridge/nsh/TextBox.java
 +++ b/java/com/longbridge/nsh/TextBox.java
-@@ -691,8 +691,6 @@ final class TextBox extends android.view.ViewGroup implements Node {
+@@ -698,8 +698,6 @@ final class TextBox extends android.view.ViewGroup implements Node {
          uniformColor = to;
          boolean covered = fx != null && (fx.transitionProps & 1) != 0
                  && fx.transitionDuration + fx.transitionDelay > 0
@@ -90,7 +90,7 @@
                  && isAttachedToWindow();
          if (!covered || !one || !wasOne) {
              stopColorTransition();
-@@ -706,7 +704,7 @@ final class TextBox extends android.view.ViewGroup implements Node {
+@@ -713,7 +711,7 @@ final class TextBox extends android.view.ViewGroup implements Node {
          final int start = transitioning ? transitionColor : from;
          final int end = to;
          android.animation.ValueAnimator running = colorTransition;
@@ -101,7 +101,7 @@
          a.setInterpolator(fx.transitionInterpolator());
 --- a/java/com/longbridge/nsh/ScrollBox.java
 +++ b/java/com/longbridge/nsh/ScrollBox.java
-@@ -1376,7 +1376,7 @@ final class ScrollBox extends FrameLayout implements Node {
+@@ -1389,7 +1389,7 @@ final class ScrollBox extends FrameLayout implements Node {
                  return;
              }
              float from = scale;
@@ -110,7 +110,7 @@
              zoomAnimation.setDuration(300);
              zoomAnimation.setInterpolator(new android.view.animation.DecelerateInterpolator(1.5f));
              zoomAnimation.addUpdateListener(a -> {
-@@ -1556,7 +1556,7 @@ final class ScrollBox extends FrameLayout implements Node {
+@@ -1569,7 +1569,7 @@ final class ScrollBox extends FrameLayout implements Node {
              float from = scale, fx = lastX, fy = lastY;
              float px = (getScrollX() + fx - getPaddingLeft() - offsetX(scale)) / scale;
              float py = (getScrollY() + fy - getPaddingTop() - offsetY(scale)) / scale;
@@ -119,7 +119,7 @@
              zoomAnimation.setDuration(250);
              zoomAnimation.setInterpolator(new android.view.animation.DecelerateInterpolator());
              zoomAnimation.addUpdateListener(a -> {
-@@ -1818,7 +1818,7 @@ final class ScrollBox extends FrameLayout implements Node {
+@@ -1836,7 +1836,7 @@ final class ScrollBox extends FrameLayout implements Node {
      }
  
      private void animatePull(float to, Runnable end) {

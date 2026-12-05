@@ -1,6 +1,6 @@
 --- a/nsh.js
 +++ b/nsh.js
-@@ -259,7 +259,6 @@ const KEYFRAMES = `
+@@ -268,7 +268,6 @@ const KEYFRAMES = `
  @keyframes nsh-spinner { to { transform: rotate(360deg); } }
  /* Reduced motion: style transitions and keyframes do not run, as on the
     native backends. */
@@ -8,7 +8,7 @@
  /* Touches pan only scroll views (the page neither scrolls, zooms nor
     refreshes under the app, and pans and presses get no pointercancel);
     overflow is clipped, never hidden, so that the browser cannot scroll a
-@@ -2363,8 +2362,6 @@ class Player {
+@@ -2365,8 +2364,6 @@ class Player {
    /** Follows what the page's environment depends on. */
    installEnvironment() {
      const changed = () => this.environmentChanged();
@@ -17,7 +17,7 @@
      // The pixel ratio changes with the page's zoom and the screen: a query
      // for the current one says when it no longer holds.
      const resolution = () => {
-@@ -2462,7 +2459,7 @@ class Player {
+@@ -2464,7 +2461,7 @@ class Player {
        languages: [...new Set([locale, ...languages.filter(Boolean)])],
        regional: regional(locale),
        rtl: dir === "rtl" || dir === "ltr" ? dir === "rtl" : rightToLeft(locale),
@@ -26,7 +26,7 @@
        fontScale: Math.round(fontSize / 16 * 100) / 100,
        pixelRatio: devicePixelRatio || 1,
        safeArea: this.safeArea(),
-@@ -3649,11 +3646,10 @@ class Player {
+@@ -3651,11 +3648,10 @@ class Player {
    // Layout animations (`LayoutAnimation`): frames move, new views appear
    // and removed ones disappear with Web Animations, which run over the
    // views' own (inline and class) styles without replacing them, as the
@@ -40,7 +40,7 @@
    }
  
    /** Views whose frames, appearing and disappearing belong to navigation. */
-@@ -4086,14 +4082,11 @@ class Player {
+@@ -4088,14 +4084,11 @@ class Player {
     * alone its `sample_from`, and `nsh.progress` how much of the upper side
     * shows: 0 to 1, or 1 to 0 when `reverse`. The views are where they end
     * at once under it. Calls `done` when it ends; false where it cannot run
@@ -56,7 +56,7 @@
      const r = host.getBoundingClientRect();
      if (!r.width || !r.height || !this.shaderDraws(nav.layer)) return false;
      const o = document.createElement("div");
-@@ -6471,7 +6464,7 @@ class Player {
+@@ -6487,7 +6480,7 @@ class Player {
    screenMotion(screen) {
      const animation = screen?._screen?.animation ?? "default";
      if (animation === "none") return null;
@@ -65,7 +65,7 @@
      return { duration: SLIDE_MS, fade: false };
    }
  
-@@ -7173,10 +7166,9 @@ class Player {
+@@ -7189,10 +7182,9 @@ class Player {
    }
  
    /** The motion modal `el` comes and goes with: `"slide"`, `"fade"` or
@@ -78,7 +78,7 @@
    }
  
    /** Modal `el` out of sight, as it starts and ends: below the root's
-@@ -9279,12 +9271,6 @@ class Player {
+@@ -9299,12 +9291,6 @@ class Player {
    updateRootClasses() {
      this.root.classList.toggle("nsh-dark", this.shownDark);
      this.root.classList.toggle("nsh-desktop", this.desktopUI);
