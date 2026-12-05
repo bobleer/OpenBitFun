@@ -13,7 +13,7 @@ const HANDLE = "user-87b544d554494ceaa50e23d89550a954";
 
 type Identity = { provider: string; accountId: string; displayName: string; initial: string } | null;
 
-function accountHost(options: { rateLimited?: boolean; githubAuthorizationUrl?: string } = {}) {
+function accountHost(options: { rateLimited?: boolean; emailDeliveryFailed?: boolean; githubAuthorizationUrl?: string } = {}) {
   const base = createBackend();
   const invoke = base.handlers["openbitfun.invoke"];
   const calls: string[] = [];
@@ -35,6 +35,9 @@ function accountHost(options: { rateLimited?: boolean; githubAuthorizationUrl?: 
         return ok(identity);
       case "account_email_start":
         if (options.rateLimited) return fail("rate_limited: Too many verification requests.");
+        if (options.emailDeliveryFailed) {
+          return fail("unavailable: Could not send the verification email. Please try again later.");
+        }
         return ok({ challengeId: "ch-1", email: "me@example.com", codeLength: 8, retryAfterSeconds: 60, expiresAt: null });
       case "account_email_verify": {
         const request = (args.request ?? {}) as { challengeId?: string; code?: string };
@@ -131,6 +134,16 @@ test("refusals are worded by their code", async () => {
   await app.waitFor("remote-disclaimer-agree");
   await app.press("remote-disclaimer-agree");
   await app.waitFor("text:Too many attempts. Wait a minute and try again.");
+});
+
+test("email delivery failure surfaces the localized unavailable guidance", async () => {
+  const { base } = accountHost({ emailDeliveryFailed: true });
+  const app = await open(FIXTURE, { ...DESKTOP, host: { handlers: base.handlers } });
+  await app.type("account-auth-email-input", "me@example.com");
+  await app.press("label:account-auth-continue");
+  await app.waitFor("remote-disclaimer-agree");
+  await app.press("remote-disclaimer-agree");
+  await app.waitFor("text:Could not send the verification email right now. Please try again later or sign in with GitHub.");
 });
 
 test("use on this device only leaves the sign-in without an account", async () => {

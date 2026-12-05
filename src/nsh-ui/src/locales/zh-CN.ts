@@ -3666,6 +3666,8 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "devices.obp.title": "浏览器与已配对设备",
   "devices.obp.footnote": "已配对的手机或浏览器可以操控这台电脑上的会话，可随时在此撤销。",
   "devices.obp.browserHere": "这台电脑上的浏览器",
+  "devices.obp.lanWebUi": "局域网WebUI",
+  "devices.obp.lanUnavailableFallback": "未检测到局域网地址，当前链接仅限本机访问。",
   "devices.obp.openBrowser": "在浏览器中打开",
   "devices.obp.noWebUi": "当前版本暂不支持网页访问。",
   "devices.obp.noLoopback": "本地服务尚未启动。",
@@ -5053,6 +5055,7 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "signin.githubExpired": "本次 GitHub 登录已过期。请重新开始，获取新的授权链接。",
   "signin.githubBody": "请在浏览器中授权 OpenBitFun 访问 GitHub，然后回到这里。",
   "signin.errUnsupported": "暂时无法使用邮箱登录，请改用 GitHub 登录。",
+  "signin.errUnavailable": "暂时无法发送验证邮件，请稍后重试或改用 GitHub 登录。",
   // wave23-b: a device whose network is off, and the settings number rows.
   "error.fleetNetworkOff": "本设备的设备网络未开启，无法连接其他设备。登录账号并开启设备网络后即可使用。",
   "error.fleetUnavailable": "此操作需要设备网络。请登录账号并开启设备网络。",

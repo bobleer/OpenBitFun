@@ -304,6 +304,7 @@ import {
 import { RemoteDisclaimerModal } from "./src/ui/RemoteDisclaimerModal";
 import { createLazyScene } from "./src/ui/lazyScene";
 import { AboutDialog, openAboutDialog } from "./src/ui/AboutDialog";
+import { LanWebUiDialog, openLanWebUiDialog } from "./src/ui/LanWebUiDialog";
 import {
   clearNotifications,
   markAllNotificationsRead,
@@ -316,7 +317,6 @@ import { MiniAppAuxPane } from "./src/ui/miniAppFrame";
 import { expandAuxSpaceToPage, openSpace } from "./src/spaceViewStore";
 import { COMPACT_CHAT_WIDTH, CompactChatWebOverlay } from "./src/compactChatWindow";
 import { closeCompactChat, compactChatNativeAvailable, compactChatOpen, openCompactChat } from "./src/miniAppChatBridge";
-import { obpError, obpErrorMessage, openOwnerBrowser } from "./src/obpStore";
 import { SessionListScene } from "./src/scenes/SessionListScene";
 import { DeviceActionDialogs } from "./src/deviceActions";
 import { LibraryScopeChip } from "./src/scenes/LibraryChrome";
@@ -955,14 +955,6 @@ function AccountAvatar(props: { size: number; testID?: string }) {
 const accountMenuOpen = signal(false);
 const accountMenuAnchor = signal<ViewRef | null>(null);
 
-async function openInBrowserFromMenu(): Promise<void> {
-  const opened = await openOwnerBrowser();
-  if (!opened) {
-    const code = obpError();
-    pushToast(code ? obpErrorMessage(code) : tr("devices.obp.noLoopback"), "warning");
-  }
-}
-
 function accountMenuItems(): DropdownMenuItem[] {
   const items: DropdownMenuItem[] = [
     {
@@ -975,11 +967,11 @@ function accountMenuItems(): DropdownMenuItem[] {
   ];
   if (windowShellId() === "nsh-desktop" && !controllerPort()) {
     items.push({
-      id: "account-open-browser",
-      label: tr("devices.obp.openBrowser"),
-      icon: "external-link",
-      accessibilityLabel: "account-menu-open-browser",
-      onSelect: () => void openInBrowserFromMenu(),
+      id: "account-lan-webui",
+      label: tr("devices.obp.lanWebUi"),
+      icon: "globe",
+      accessibilityLabel: "account-menu-lan-webui",
+      onSelect: () => openLanWebUiDialog(),
     });
   }
   if (updatePhase() === "ready") {
@@ -3951,6 +3943,7 @@ function StudioApp() {
         <LazySshWorkspaceModals />
       </If>
       <AboutDialog updateAction={inAppUpdatesAvailable() ? updateMenuItem() : undefined} />
+      <LanWebUiDialog />
       <CloseAskDialog />
       <ImageLightboxHost />
       <CompactChatWebOverlay />

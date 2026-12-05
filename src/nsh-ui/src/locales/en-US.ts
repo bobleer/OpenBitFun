@@ -3667,6 +3667,8 @@ export const enUSMessages = {
   "devices.obp.title": "Browser and paired devices",
   "devices.obp.footnote": "A paired phone or browser can drive this computer's sessions. Revoke it here at any time.",
   "devices.obp.browserHere": "Browser on this computer",
+  "devices.obp.lanWebUi": "LAN WebUI",
+  "devices.obp.lanUnavailableFallback": "No LAN IP detected; this link only works on this computer.",
   "devices.obp.openBrowser": "Open in browser",
   "devices.obp.noWebUi": "This build has no web UI bundle to serve.",
   "devices.obp.noLoopback": "The local listener is not running.",
@@ -5054,6 +5056,7 @@ export const enUSMessages = {
   "signin.githubExpired": "This GitHub sign-in expired. Start again to get a new authorization link.",
   "signin.githubBody": "Authorize OpenBitFun on GitHub in your browser, then come back here.",
   "signin.errUnsupported": "Email sign-in isn't available right now. Sign in with GitHub instead.",
+  "signin.errUnavailable": "Could not send the verification email right now. Please try again later or sign in with GitHub.",
   // wave23-b: a device whose network is off, and the settings number rows.
   "error.fleetNetworkOff": "This device's network is off, so other devices can't be reached. Sign in and turn on the device network to use them.",
   "error.fleetUnavailable": "This needs the device network. Sign in to your account and turn on the device network.",

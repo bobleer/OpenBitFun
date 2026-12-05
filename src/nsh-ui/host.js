@@ -3517,6 +3517,8 @@ const DEV_FIXTURES = {
     webUi: true,
     loopbackUrl: "http://127.0.0.1:47610/",
     ownerUrl: "http://127.0.0.1:47610/?token=dev",
+    lanUrl: "http://192.168.1.24:47610/",
+    lanOwnerUrl: "http://192.168.1.24:47610/?token=dev",
     pairedClients: [],
     ownerConnections: 1,
     pairedConnections: 0,

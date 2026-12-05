@@ -491,8 +491,9 @@ test("macOS Dock reopen restores a closed main window and focuses compact chat w
   });
 });
 
-test("account menu omits duplicate Settings and opens the loopback web UI on native desktop", async () => {
+test("account menu omits duplicate Settings and opens the LAN WebUI modal with QR, URL, and browser launch", async () => {
   const ownerUrl = "http://127.0.0.1:47610/?token=test-owner-token";
+  const lanOwnerUrl = "http://192.168.43.30:47610/?token=test-owner-token";
   const backend = createBackend();
   const baseInvoke = backend.handlers["openbitfun.invoke"] as (data: unknown) => unknown;
   let statusCalls = 0;
@@ -508,6 +509,8 @@ test("account menu omits duplicate Settings and opens the loopback web UI on nat
           webUi: true,
           loopbackUrl: "http://127.0.0.1:47610/",
           ownerUrl,
+          lanUrl: "http://192.168.43.30:47610/",
+          lanOwnerUrl,
           pairedClients: [],
           ownerConnections: 0,
           pairedConnections: 0,
@@ -523,10 +526,31 @@ test("account menu omits duplicate Settings and opens the loopback web UI on nat
   expect(app.shows("id:nav-settings-button")).toBe(true);
 
   await app.press("label:account-row");
-  await app.waitFor("label:account-menu-open-browser");
+  await app.waitFor("label:account-menu-lan-webui");
   expect(app.shows("label:account-menu-settings")).toBe(false);
 
-  await app.press("label:account-menu-open-browser");
-  await app.waitUntil(() => app.openedUrls().includes(ownerUrl));
+  await app.press("label:account-menu-lan-webui");
+  await app.waitFor("label:lan-webui-modal");
+  await app.waitFor("label:lan-webui-qr");
+  await app.waitFor("label:lan-webui-url");
+  expect(app.shows(`text:${lanOwnerUrl}`)).toBe(true);
+  expect(app.shows("label:lan-webui-copy-url")).toBe(true);
+  expect(app.shows("label:lan-webui-open-browser")).toBe(true);
+  expect(app.shows("label:lan-webui-fallback-note")).toBe(false);
   expect(statusCalls).toBeGreaterThanOrEqual(1);
+
+  const qrBox = app.layout("label:lan-webui-qr")!;
+  const openBtnBox = app.layout("label:lan-webui-open-browser")!;
+  const urlBox = app.layout("label:lan-webui-url")!;
+  expect(qrBox).toBeTruthy();
+  expect(openBtnBox).toBeTruthy();
+  expect(urlBox).toBeTruthy();
+  expect(qrBox.width).toBe(196);
+  expect(qrBox.height).toBe(196);
+  expect(urlBox.y).toBeGreaterThan(qrBox.y + qrBox.height);
+  expect(openBtnBox.y).toBeGreaterThan(urlBox.y + urlBox.height);
+  expect(openBtnBox.width).toBeGreaterThan(280);
+
+  await app.press("label:lan-webui-open-browser");
+  await app.waitUntil(() => app.openedUrls().includes(lanOwnerUrl));
 });

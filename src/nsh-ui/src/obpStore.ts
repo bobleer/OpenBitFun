@@ -26,6 +26,8 @@ export interface ObpStatus {
   webUi: boolean;
   loopbackUrl: string | null;
   ownerUrl: string | null;
+  lanUrl?: string | null;
+  lanOwnerUrl?: string | null;
   pairedClients: ObpPairedClient[];
   ownerConnections: number;
   pairedConnections: number;
@@ -94,9 +96,19 @@ export function obpErrorMessage(code: string): string {
   return localizeHostError(code);
 }
 
-export function openOwnerBrowser(): Promise<boolean> {
+export function preferredWebUiUrl(status: ObpStatus | null): string | null {
+  if (!status) return null;
+  return status.lanOwnerUrl || status.ownerUrl || null;
+}
+
+export function openOwnerBrowser(explicitUrl?: string): Promise<boolean> {
   let opened = false;
   return run(async () => {
+    if (explicitUrl) {
+      await openUrl(explicitUrl);
+      opened = true;
+      return;
+    }
     let status = obpStatus();
     if (!status || !status.ownerUrl || !status.webUi) {
       status = await invokeCommand<ObpStatus>("obp_get_status");
@@ -108,10 +120,11 @@ export function openOwnerBrowser(): Promise<boolean> {
     if (!status.webUi) {
       throw new Error("obp_no_web_ui");
     }
-    if (!status.ownerUrl) {
+    const targetUrl = status.ownerUrl;
+    if (!targetUrl) {
       throw new Error("obp_no_loopback");
     }
-    await openUrl(status.ownerUrl);
+    await openUrl(targetUrl);
     opened = true;
   }).then(() => opened);
 }

@@ -345,6 +345,8 @@ function emailSignInError(error: unknown): string {
       return tr("signin.errNetwork");
     case "unsupported":
       return tr("signin.errUnsupported");
+    case "unavailable":
+      return tr("signin.errUnavailable");
     default:
       return localizeHostError(raw.replace(/^[a-z_]+:\s*/, ""));
   }
