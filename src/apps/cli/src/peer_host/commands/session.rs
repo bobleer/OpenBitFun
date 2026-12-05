@@ -1200,6 +1200,8 @@ async fn branch_session(
     openbitfun_agent_runtime::session_control::validate_session_id(&source_session_id)?;
     let scope = ensure_session_workspace_runtime_ownership(state, request).await?;
     let workspace_id = optional_string(request, "workspaceId");
+    let target_agent_type = optional_string(request, "targetAgentType")
+        .or_else(|| optional_string(request, "target_agent_type"));
     // The runtime resolves an owning workspace ID itself; the path is only the
     // pre-ID upgrade input for controllers that cannot send one.
     let workspace_path = if workspace_id.is_some() {
@@ -1207,17 +1209,17 @@ async fn branch_session(
     } else {
         scope.workspace_path.to_string_lossy().to_string()
     };
-    let result = match source_turn_id {
+    let mut result = match source_turn_id {
         Some(source_turn_id) => {
             state
                 .agent_runtime
                 .fork_session_at_turn(AgentSessionForkAtTurnRequest {
-                    workspace_id,
-                    workspace_path,
+                    workspace_id: workspace_id.clone(),
+                    workspace_path: workspace_path.clone(),
                     source_session_id,
                     source_turn_id,
-                    remote_connection_id: scope.remote_connection_id,
-                    remote_ssh_host: scope.remote_ssh_host,
+                    remote_connection_id: scope.remote_connection_id.clone(),
+                    remote_ssh_host: scope.remote_ssh_host.clone(),
                 })
                 .await
         }
@@ -1225,16 +1227,49 @@ async fn branch_session(
             state
                 .agent_runtime
                 .fork_session(AgentSessionForkRequest {
-                    workspace_id,
-                    workspace_path,
+                    workspace_id: workspace_id.clone(),
+                    workspace_path: workspace_path.clone(),
                     source_session_id,
-                    remote_connection_id: scope.remote_connection_id,
-                    remote_ssh_host: scope.remote_ssh_host,
+                    remote_connection_id: scope.remote_connection_id.clone(),
+                    remote_ssh_host: scope.remote_ssh_host.clone(),
                 })
                 .await
         }
     }
     .map_err(|error| format!("Failed to fork session: {}", error.into_message()))?;
+    if let Some(client_id) = target_agent_type
+        .as_deref()
+        .and_then(openbitfun_core::agentic::session_policy::acp_client_id_from_mode_id)
+    {
+        match super::acp::attach_external_branch_to_acp(
+            state,
+            &result.session_id,
+            client_id,
+            workspace_id.as_deref(),
+            (!workspace_path.trim().is_empty()).then_some(workspace_path.as_str()),
+            scope.remote_connection_id.as_deref(),
+            scope.remote_ssh_host.as_deref(),
+        )
+        .await
+        {
+            Ok(agent_type) => {
+                result.agent_type = agent_type;
+            }
+            Err(error) => {
+                let _ = state
+                    .agent_runtime
+                    .delete_session(AgentSessionDeleteRequest {
+                        workspace_id,
+                        workspace_path,
+                        session_id: result.session_id.clone(),
+                        remote_connection_id: scope.remote_connection_id,
+                        remote_ssh_host: scope.remote_ssh_host,
+                    })
+                    .await;
+                return Err(format!("Failed to attach ACP continuation: {error}"));
+            }
+        }
+    }
     crate::fleet_host::refresh_local_now().await;
     Ok(json!({
         "sessionId": result.session_id,
@@ -1623,6 +1658,7 @@ fn mode_sources_from_available_modes(
                     id: id.to_string(),
                     name: name.to_string(),
                     description: description.to_string(),
+                    ..Default::default()
                 },
             )
         })
@@ -1659,7 +1695,7 @@ pub(crate) async fn get_session_mode_catalog(
     let remote_ssh_host = optional_string(request, "remoteSshHost");
 
     let mode_dtos = get_available_modes(state, args).await?;
-    let rows = mode_sources_from_available_modes(&mode_dtos);
+    let mut rows = mode_sources_from_available_modes(&mode_dtos);
 
     let mut persisted_metadata = None;
     let loaded_session = match session_id.as_deref() {
@@ -1744,6 +1780,29 @@ pub(crate) async fn get_session_mode_catalog(
                 remote_ssh_host.as_deref(),
             )
             .await;
+        }
+    }
+
+    if !is_assistant {
+        if let Ok(acp_service) = super::acp::acp_service().await {
+            let mut effective_remote_conn = remote_connection_id.clone();
+            if effective_remote_conn.is_none() {
+                if let Some(wid) = workspace_id.as_deref() {
+                    if let Some(ws) = state.workspace_service.get_workspace(wid).await {
+                        if ws.workspace_kind
+                            == openbitfun_core::service::workspace::WorkspaceKind::Remote
+                        {
+                            effective_remote_conn =
+                                ws.remote_ssh_connection_id().map(str::to_owned);
+                        }
+                    }
+                }
+            }
+            rows.extend(
+                acp_service
+                    .mode_catalog_sources(effective_remote_conn.as_deref())
+                    .await,
+            );
         }
     }
 

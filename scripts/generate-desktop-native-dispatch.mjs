@@ -424,7 +424,11 @@ const registryExportPath = path.join(
   repoRoot,
   'src/crates/contracts/product-domains/src/generated/remote-surface-registry.json',
 );
-const structRoots = [desktopSrc, path.join(repoRoot, 'src/crates')];
+const structRoots = [
+  desktopSrc,
+  path.join(repoRoot, 'src/crates'),
+  path.join(repoRoot, 'third_party/agent-sdk/src/crates'),
+].filter((dir) => fs.existsSync(dir));
 export const FLEET_OWNER_ID_KEYS = new Set(['sessionId', 'session_id', 'workspaceId', 'workspace_id']);
 
 function walkRust(dir, out = []) {

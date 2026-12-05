@@ -299,10 +299,17 @@ async function clientAction(
   try {
     await invokeSettingsMutation(action, { clientId }, { target: device });
     if (device !== deviceContext()) return;
-    if (action === "add_acp_client_preset") reloadAgentModes();
+    if (
+      action === "add_acp_client_preset" ||
+      action === "install_acp_client_cli" ||
+      action === "predownload_acp_client_adapter"
+    ) {
+      reloadAgentModes();
+    }
     acpNotice.set(`${label} ${clientId}`);
     await loadAcpClients();
     if (device === deviceContext()) await probeAcpClients(true);
+    if (device === deviceContext()) reloadAgentModes();
   } catch (error) {
     if (device === deviceContext()) acpNotice.set(errorText(error));
   } finally {

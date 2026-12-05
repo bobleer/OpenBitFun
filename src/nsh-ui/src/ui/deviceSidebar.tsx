@@ -15,6 +15,7 @@ import { cleanup, effect, platform, signal, Text, untracked, View, type JSX, typ
 import { UiTheme } from "../../../../design-system/packages/nsh-ui/src/appearance";
 import { NavigationHeading, NavigationItem, NavigationLabel } from "../../../../design-system/packages/nsh-ui/src/navigation";
 import { backendConnection, fleetActive } from "../bridge";
+import { agentLabel, isAcpAgentType } from "../agentModeStore";
 import type { SessionPage } from "../api";
 import { EXTERNAL_SESSION_NAMES, externalSessionPreferencesChanged } from "../externalSessionHistory";
 import { isRemoteWorkspace } from "../shared/workspaceUtils";
@@ -335,6 +336,14 @@ function SessionRow(props: { node: DeviceTreeNode; workspaceId: string; row: Tre
             accessibilityLabel={tr("session.importedSource", { source: externalSessionSourceLabel(props.row.importedSource || props.row.source || "") })}
           />
         </If>
+        <If when={!props.row.importedSource && !props.row.source && isAcpAgentType(props.row.agentType)}>
+          <Badge
+            label={agentLabel(props.row.agentType!)}
+            size="xs"
+            surface="chrome"
+            accessibilityLabel={`acp-session-badge-${props.row.sessionId}`}
+          />
+        </If>
       </View>
     </TreeRow>
   );
@@ -356,6 +365,7 @@ function WorkspaceBranch(props: { node: DeviceTreeNode; workspace: TreeWorkspace
     id: props.workspace.workspaceId, name: props.workspace.name, rootPath: props.workspace.rootPath,
     workspaceKind: props.workspace.kind, sshHost: props.workspace.sshHost, connectionId: props.workspace.connectionId,
   });
+  const externalHistorySupported = () => !remote() && props.workspace.kind !== "assistant";
   const selectedSource = () => filtered()?.source;
   const catalogRows = () => {
     const page = filtered()?.page;
@@ -371,7 +381,7 @@ function WorkspaceBranch(props: { node: DeviceTreeNode; workspace: TreeWorkspace
     count = Math.max(SESSION_PAGE, visibleLimit()),
     revealing = false,
   ): Promise<boolean> {
-    if (remote()) return false;
+    if (!externalHistorySupported()) return false;
     const ticket = ++request;
     const connection = backendConnection();
     const deviceId = props.node.deviceId;
@@ -463,7 +473,7 @@ function WorkspaceBranch(props: { node: DeviceTreeNode; workspace: TreeWorkspace
       observedConnection = connection;
       observed = false;
     }
-    if (!open() || remote() || !workspacesLoaded()) return;
+    if (!open() || !externalHistorySupported() || !workspacesLoaded()) return;
     const change = externalSessionPreferencesChanged();
     const changed = change && change.revision !== observedRevision && (!fleetActive() || change.deviceId === props.node.deviceId);
     if (changed) observedRevision = change.revision;
@@ -475,7 +485,7 @@ function WorkspaceBranch(props: { node: DeviceTreeNode; workspace: TreeWorkspace
   const childIndent = () => props.indent;
   const host = () => remoteWorkspaceHost(props.workspace);
   const hasBranchBody = () =>
-    (!remote() && discovery() !== "idle") ||
+    (externalHistorySupported() && discovery() !== "idle") ||
     (Boolean(selectedSource()) && !rows().length && discovery() === "idle") ||
     rows().length > 0 ||
     hasMore() ||
@@ -487,7 +497,7 @@ function WorkspaceBranch(props: { node: DeviceTreeNode; workspace: TreeWorkspace
         contentGap={layout.navItemGap}
         content={() => (
           <View style={{ gap: layout.navItemGap }}>
-            <If when={!remote() && discovery() !== "idle"}>
+            <If when={externalHistorySupported() && discovery() !== "idle"}>
               <QuietRow indent={childIndent()} accessibilityLabel={`sidebar-source-refresh-${props.workspace.workspaceId}`}
                 label={tr(discovery() === "failed" ? "sessions.externalDiscoveryRetry" :
                   discovery() === "unsupported" ? "sessions.externalHistoryUpdateHost" :
@@ -557,7 +567,7 @@ function WorkspaceBranch(props: { node: DeviceTreeNode; workspace: TreeWorkspace
         onPress={() => {
           const unfolding = !open();
           toggleWorkspace(props.node.deviceId, props.workspace.workspaceId);
-          if (unfolding && !remote()) {
+          if (unfolding && externalHistorySupported()) {
             observed = true;
             void readCatalog(Boolean(sources()?.length), selectedSource(), SESSION_PAGE, true);
           }
@@ -589,7 +599,7 @@ function WorkspaceBranch(props: { node: DeviceTreeNode; workspace: TreeWorkspace
         }
         trailing={
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.hair, flexShrink: 0 }}>
-            <If when={open() && !remote() && Boolean(sources()?.length || selectedSource())}>
+            <If when={open() && externalHistorySupported() && Boolean(sources()?.length || selectedSource())}>
               <RowMenuButton
                 label={selectedSource() === "openbitfun" ? "OpenBitFun" :
                   EXTERNAL_SESSION_NAMES[selectedSource() ?? ""] ?? tr("sessions.externalSourceAll")}

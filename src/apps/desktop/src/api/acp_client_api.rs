@@ -116,6 +116,37 @@ async fn resolve_optional_acp_workspace_scope(
     .map(Some)
 }
 
+pub(crate) async fn attach_external_branch_to_acp(
+    app_state: &AppState,
+    openbitfun_session_id: &str,
+    client_id: &str,
+    workspace_id: Option<&str>,
+    workspace_path: Option<&str>,
+    remote_connection_id: Option<&str>,
+    remote_ssh_host: Option<&str>,
+) -> Result<String, String> {
+    let service = app_state
+        .acp_client_service
+        .as_ref()
+        .ok_or_else(|| "ACP client service not initialized".to_string())?;
+    let scope = resolve_acp_workspace_scope(
+        app_state,
+        workspace_id,
+        workspace_path,
+        remote_connection_id,
+        remote_ssh_host,
+    )
+    .await?;
+    service
+        .attach_external_branch_to_acp(
+            &scope.session_storage_path,
+            openbitfun_session_id,
+            client_id,
+        )
+        .await
+        .map_err(|error| error.to_string())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcpClientIdRequest {
@@ -437,6 +468,14 @@ pub async fn start_acp_dialog_turn(
     app_handle: HostHandle,
     request: StartAcpDialogTurnRequest,
 ) -> Result<(), String> {
+    dispatch_acp_dialog_turn(state.inner(), app_handle, request).await
+}
+
+pub(crate) async fn dispatch_acp_dialog_turn(
+    state: &AppState,
+    app_handle: HostHandle,
+    request: StartAcpDialogTurnRequest,
+) -> Result<(), String> {
     let service = state
         .acp_client_service
         .as_ref()
@@ -451,7 +490,7 @@ pub async fn start_acp_dialog_turn(
         .clone()
         .unwrap_or_else(|| request.user_input.clone());
     let scope = resolve_optional_acp_workspace_scope(
-        &state,
+        state,
         request.workspace_id.as_deref(),
         request.workspace_path.as_deref(),
         request.remote_connection_id.as_deref(),
@@ -459,11 +498,27 @@ pub async fn start_acp_dialog_turn(
     )
     .await?;
     let (workspace_path, remote_connection_id, session_storage_path) = match scope {
-        Some(scope) => (
-            Some(scope.workspace_path),
-            scope.remote_connection_id,
-            Some(scope.session_storage_path),
-        ),
+        Some(scope) => {
+            // Seamlessly promote a lazily bound blank session (created via
+            // `create_session` + `update_session_mode("acp:<id>")`) on its
+            // first turn without ever spawning the ACP process beforehand.
+            service
+                .ensure_flow_session_record(
+                    &scope.session_storage_path,
+                    &scope.workspace_id,
+                    &scope.workspace_path,
+                    &session_id,
+                    &request.client_id,
+                    None,
+                )
+                .await
+                .map_err(|error| error.to_string())?;
+            (
+                Some(scope.workspace_path),
+                scope.remote_connection_id,
+                Some(scope.session_storage_path),
+            )
+        }
         None => (None, None, None),
     };
 

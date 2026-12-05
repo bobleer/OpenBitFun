@@ -48,6 +48,47 @@ export interface AgentChoice {
   profile: boolean;
   /** Whether the open session can be bound to this agent now (host decision). */
   switchable: boolean;
+  /** `"acp"` for external ACP agents; `"native"` or undefined for built-in/native agents. */
+  runtimeKind?: "native" | "acp" | (string & {});
+  /** Underlying ACP client id (e.g. `"claude-code"`) when `runtimeKind === "acp"`. */
+  clientId?: string;
+  /** Host readiness for external agents (`"ready"`, `"needs_setup"`, `"unavailable"`). */
+  availability?: "ready" | "needs_setup" | "unavailable" | (string & {});
+  /** Short host-supplied status hint (e.g. `"running"` or missing binary note). */
+  statusHint?: string;
+}
+
+export function acpClientIdOf(agentType: string | null | undefined): string | null {
+  const trimmed = (agentType ?? "").trim();
+  if (trimmed.length <= 4) return null;
+  if (!trimmed.toLowerCase().startsWith("acp:")) return null;
+  const clientId = trimmed.slice(4).trim();
+  return clientId || null;
+}
+
+export function isAcpAgentType(agentType: string | null | undefined): boolean {
+  return acpClientIdOf(agentType) !== null;
+}
+
+export function acpClientIdForExternalEcosystem(ecosystemId: string | null | undefined): string | null {
+  switch ((ecosystemId ?? "").trim().toLowerCase()) {
+    case "codex": return "codex";
+    case "claude-code": return "claude-code";
+    case "opencode": return "opencode";
+    case "pi": return "pi";
+    case "deepseek-harness": return "dsh";
+    default: return null;
+  }
+}
+
+export function readyAcpChoiceForEcosystem(ecosystemId: string | null | undefined): AgentChoice | null {
+  const clientId = acpClientIdForExternalEcosystem(ecosystemId);
+  if (!clientId) return null;
+  return agentExternalChoices().find(choice =>
+    (choice.clientId ?? acpClientIdOf(choice.id))?.toLowerCase() === clientId &&
+    choice.availability !== "needs_setup" &&
+    choice.availability !== "unavailable",
+  ) ?? null;
 }
 
 export const agentChoices = signal<AgentChoice[]>([]);
@@ -60,8 +101,10 @@ const catalogSession = signal<{ key: string; started: boolean } | null>(null);
 
 export const agentProfiles = computed<AgentChoice[]>(() =>
   agentChoices().filter(choice => choice.profile));
+export const agentExternalChoices = computed<AgentChoice[]>(() =>
+  agentChoices().filter(choice => choice.runtimeKind === "acp" || isAcpAgentType(choice.id)));
 export const agentAgents = computed<AgentChoice[]>(() =>
-  agentChoices().filter(choice => !choice.profile));
+  agentChoices().filter(choice => !choice.profile && choice.runtimeKind !== "acp" && !isAcpAgentType(choice.id)));
 
 /** A first turn can arrive after the host answered the mode catalogue. */
 export const agentPickerLocked = computed(() => {
@@ -105,8 +148,12 @@ export function agentLabel(agentType: string, hostLabel?: string): string {
   const id = (agentType ?? "").trim() || DEFAULT_AGENT_TYPE;
   const mode = builtinMode(id);
   if (mode && currentLocale() !== "en-US") return tr(`agents.mode${mode}`);
-  return hostLabel || agentChoices().find(choice => agentIdsMatch(choice.id, id))?.label ||
-    (mode ? tr(`agents.mode${mode}`) : id);
+  const fromCatalog = agentChoices().find(choice => agentIdsMatch(choice.id, id))?.label;
+  if (hostLabel || fromCatalog) return hostLabel || fromCatalog!;
+  if (mode) return tr(`agents.mode${mode}`);
+  const acpId = acpClientIdOf(id);
+  if (acpId) return acpId;
+  return id;
 }
 
 export function agentDescription(choice: AgentChoice): string {
@@ -117,12 +164,17 @@ export function agentDescription(choice: AgentChoice): string {
 }
 
 function choiceOf(entry: SessionModeCatalogEntry): AgentChoice {
+  const acpId = entry.clientId ?? acpClientIdOf(entry.id) ?? undefined;
   return {
     id: entry.id,
     label: entry.label || entry.id,
     description: entry.description ?? "",
     profile: entry.profile === true,
     switchable: entry.switchable !== false,
+    runtimeKind: entry.runtimeKind ?? (acpId ? "acp" : undefined),
+    clientId: acpId,
+    availability: entry.availability,
+    statusHint: entry.statusHint,
   };
 }
 

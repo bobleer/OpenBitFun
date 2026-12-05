@@ -927,6 +927,78 @@ pub(crate) async fn submit_user_message(
         .filter(|value| !value.is_null())
         .map(|value| value.as_str().ok_or("Invalid external history turn ID"))
         .transpose()?;
+    let explicit_agent_type = optional_string(request, "agentType");
+    let resolved_acp_client_id = if continue_from_turn_id.is_none() {
+        let mut candidate_agent = explicit_agent_type
+            .clone()
+            .or_else(|| state.compatibility.session_agent_type(&session_id));
+        if candidate_agent.is_none() && (workspace_id.is_some() || workspace_path.is_some()) {
+            if let Ok(storage_path) =
+                super::session::resolved_session_storage_path(state, request).await
+            {
+                if let Ok(Some(metadata)) = state
+                    .compatibility
+                    .load_persisted_session_metadata(&storage_path, &session_id)
+                    .await
+                {
+                    candidate_agent = Some(metadata.agent_type);
+                }
+            }
+        }
+        candidate_agent
+            .as_deref()
+            .and_then(openbitfun_core::agentic::session_policy::acp_client_id_from_mode_id)
+            .map(str::to_string)
+    } else {
+        None
+    };
+
+    if let Some(client_id) = resolved_acp_client_id {
+        let text = request
+            .get("text")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let display_text = optional_string(request, "displayText");
+        let turn_id =
+            optional_string(request, "turnId").unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let image_contexts = request
+            .get("attachments")
+            .or_else(|| request.get("imageContexts"))
+            .filter(|value| !value.is_null())
+            .map(|value| {
+                serde_json::from_value::<
+                    Vec<openbitfun_core::agentic::image_analysis::ImageContextData>,
+                >(value.clone())
+                .map_err(|error| format!("Invalid attachments: {error}"))
+            })
+            .transpose()?;
+        let user_message_metadata = request
+            .get("userMessageMetadata")
+            .filter(|value| !value.is_null())
+            .cloned();
+        let acp_request = json!({
+            "request": {
+                "sessionId": session_id,
+                "clientId": client_id,
+                "userInput": text,
+                "originalUserInput": display_text,
+                "imageContexts": image_contexts,
+                "userMessageMetadata": user_message_metadata,
+                "turnId": turn_id,
+                "workspaceId": workspace_id,
+                "workspacePath": workspace_path,
+                "remoteConnectionId": remote_connection_id,
+                "remoteSshHost": remote_ssh_host,
+            }
+        });
+        super::acp::start_acp_dialog_turn(state, &acp_request).await?;
+        return Ok(json!({
+            "outcome": "started",
+            "turnId": turn_id,
+        }));
+    }
+
     if continue_from_turn_id.is_none() && (workspace_id.is_some() || workspace_path.is_some()) {
         super::session::ensure_coordinator_session(state, args).await?;
     }
@@ -938,7 +1010,7 @@ pub(crate) async fn submit_user_message(
         .to_string();
     let display_text = optional_string(request, "displayText");
     let turn_id = optional_string(request, "turnId");
-    let agent_type = optional_string(request, "agentType")
+    let agent_type = explicit_agent_type
         .or_else(|| state.compatibility.session_agent_type(&session_id))
         .unwrap_or_default();
     let attachments = if request.get("attachments").is_some() {

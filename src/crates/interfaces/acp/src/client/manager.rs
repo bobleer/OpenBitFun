@@ -56,9 +56,11 @@ use super::remote_capability_store::RemoteAcpCapabilityStore;
 use super::remote_session::{preferred_resume_strategies, AcpRemoteSessionStrategy};
 use super::remote_shell::{remote_user_shell_command, render_remote_env_assignments, shell_escape};
 use super::requirements::{
-    acp_requirement_spec, apply_command_environment, install_npm_cli_package,
+    acp_requirement_spec, apply_command_environment, apply_fallback_proxy_environment,
+    detect_os_proxy_env, has_explicit_proxy_env, install_npm_cli_package,
     install_remote_npm_cli_package, predownload_npm_adapter, probe_executable, probe_npm_adapter,
-    probe_remote_executable, probe_remote_npx_adapter, resolve_configured_command,
+    probe_remote_executable, probe_remote_npx_adapter, proxy_env_from_config,
+    resolve_configured_command, ResolvedProxyEnv,
 };
 use super::session_options::{
     model_config_id, session_options_from_state, AcpAvailableCommand, AcpSessionContextUsage,
@@ -167,9 +169,18 @@ pub struct AcpClientService {
     config_service: Arc<ConfigService>,
     session_persistence: AcpSessionPersistence,
     remote_capability_store: RemoteAcpCapabilityStore,
+    local_requirement_probes: RwLock<Option<Vec<AcpClientRequirementProbe>>>,
     clients: DashMap<String, Arc<AcpClientConnection>>,
     pending_permissions: DashMap<String, PendingPermission>,
     session_permission_modes: DashMap<String, AcpClientPermissionMode>,
+    remote_session_contexts: DashMap<String, AcpRemoteSessionContext>,
+}
+
+#[derive(Debug, Clone)]
+struct AcpRemoteSessionContext {
+    openbitfun_session_id: String,
+    client_id: String,
+    cwd: PathBuf,
 }
 
 struct PendingPermission {
@@ -312,9 +323,11 @@ impl AcpClientService {
                     .user_data_dir()
                     .join("ssh_acp_capabilities.json"),
             ),
+            local_requirement_probes: RwLock::new(None),
             clients: DashMap::new(),
             pending_permissions: DashMap::new(),
             session_permission_modes: DashMap::new(),
+            remote_session_contexts: DashMap::new(),
         }))
     }
 
@@ -777,7 +790,150 @@ impl AcpClientService {
             });
         }
 
+        *self.local_requirement_probes.write().await = Some(probes.clone());
         Ok(probes)
+    }
+
+    /// Returns fast, non-blocking external ACP entries for `get_session_mode_catalog`.
+    /// For SSH remote workspaces (`remote_connection_id: Some(..)`), returns only
+    /// cached remote probes so local binaries are never misrepresented as remote.
+    /// For local workspaces, reads configured enabled clients and annotates them
+    /// with cached local probes (warming the cache in the background when cold).
+    pub async fn mode_catalog_sources(
+        self: &Arc<Self>,
+        remote_connection_id: Option<&str>,
+    ) -> Vec<openbitfun_core::agentic::session_policy::SessionModeSource> {
+        use openbitfun_core::agentic::session_policy::{SessionModeSource, ACP_MODE_PREFIX};
+
+        if let Some(conn_id) = remote_connection_id
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            let Some(snapshot) = self.remote_capability_store.get(conn_id).await else {
+                return Vec::new();
+            };
+            return snapshot
+                .probes
+                .into_iter()
+                .map(|probe| {
+                    let name = probe
+                        .preset_name
+                        .clone()
+                        .unwrap_or_else(|| probe.id.clone());
+                    let availability = if probe.runnable {
+                        "ready"
+                    } else {
+                        "needs_setup"
+                    };
+                    let status_hint = if probe.runnable {
+                        None
+                    } else {
+                        probe
+                            .notes
+                            .first()
+                            .cloned()
+                            .or_else(|| Some("Setup required on remote host".to_string()))
+                    };
+                    SessionModeSource {
+                        id: format!("{ACP_MODE_PREFIX}{}", probe.id),
+                        name,
+                        description: probe.tool.path.unwrap_or_default(),
+                        runtime_kind: Some("acp".to_string()),
+                        client_id: Some(probe.id),
+                        availability: Some(availability.to_string()),
+                        status_hint,
+                    }
+                })
+                .collect();
+        }
+
+        let Ok(clients) = self.list_clients().await else {
+            return Vec::new();
+        };
+        let cached_probes = self.local_requirement_probes.read().await.clone();
+        if cached_probes.is_none() {
+            let service = self.clone();
+            tokio::spawn(async move {
+                let _ = service.probe_client_requirements(None, false).await;
+            });
+        }
+        let probe_map: HashMap<String, AcpClientRequirementProbe> = cached_probes
+            .unwrap_or_default()
+            .into_iter()
+            .map(|probe| (probe.id.clone(), probe))
+            .collect();
+
+        clients
+            .into_iter()
+            .filter(|client| client.enabled)
+            .map(|client| {
+                let probe = probe_map.get(&client.id);
+                let (availability, status_hint) = match probe {
+                    Some(probe) if !probe.runnable => (
+                        "needs_setup",
+                        probe
+                            .notes
+                            .first()
+                            .cloned()
+                            .or_else(|| Some("Setup required".to_string())),
+                    ),
+                    _ => (
+                        "ready",
+                        if client.status == AcpClientStatus::Running {
+                            Some("running".to_string())
+                        } else {
+                            None
+                        },
+                    ),
+                };
+                let description = std::iter::once(client.command.as_str())
+                    .chain(client.args.iter().map(String::as_str))
+                    .filter(|part| !part.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                SessionModeSource {
+                    id: format!("{ACP_MODE_PREFIX}{}", client.id),
+                    name: client.name,
+                    description,
+                    runtime_kind: Some("acp".to_string()),
+                    client_id: Some(client.id),
+                    availability: Some(availability.to_string()),
+                    status_hint,
+                }
+            })
+            .collect()
+    }
+
+    pub async fn ensure_flow_session_record(
+        &self,
+        session_storage_path: &Path,
+        workspace_id: &str,
+        workspace_path: &str,
+        openbitfun_session_id: &str,
+        client_id: &str,
+        session_name: Option<String>,
+    ) -> OpenBitFunResult<()> {
+        self.session_persistence
+            .ensure_flow_session_record(
+                session_storage_path,
+                workspace_id,
+                workspace_path,
+                openbitfun_session_id,
+                client_id,
+                session_name,
+            )
+            .await
+    }
+
+    pub async fn attach_external_branch_to_acp(
+        &self,
+        session_storage_path: &Path,
+        openbitfun_session_id: &str,
+        client_id: &str,
+    ) -> OpenBitFunResult<String> {
+        self.session_persistence
+            .attach_external_branch_to_acp(session_storage_path, openbitfun_session_id, client_id)
+            .await
     }
 
     pub async fn refresh_remote_client_requirements(
@@ -894,7 +1050,11 @@ impl AcpClientService {
             ))
         })?;
 
-        predownload_npm_adapter(adapter.package, adapter.bin).await
+        let result = predownload_npm_adapter(adapter.package, adapter.bin).await;
+        if result.is_ok() {
+            *self.local_requirement_probes.write().await = None;
+        }
+        result
     }
 
     pub async fn install_client_cli(
@@ -924,7 +1084,11 @@ impl AcpClientService {
             })?;
             install_remote_npm_cli_package(&ssh_manager, remote_connection_id, package).await
         } else {
-            install_npm_cli_package(package).await
+            let result = install_npm_cli_package(package).await;
+            if result.is_ok() {
+                *self.local_requirement_probes.write().await = None;
+            }
+            result
         }
     }
 
@@ -1203,6 +1367,7 @@ impl AcpClientService {
         client.sessions.clear();
         for handle in client.cancel_handles.iter() {
             self.session_permission_modes.remove(&handle.session_id);
+            self.remote_session_contexts.remove(&handle.session_id);
         }
         client.cancel_handles.clear();
         *status = AcpClientStatus::Stopped;
@@ -1291,6 +1456,7 @@ impl AcpClientService {
                 };
 
                 self.session_permission_modes.remove(&remote_session_id);
+                self.remote_session_contexts.remove(&remote_session_id);
                 let connection = cancel_handle
                     .as_ref()
                     .map(|handle| handle.connection.clone());
@@ -1356,6 +1522,7 @@ impl AcpClientService {
             .set_config(CONFIG_PATH, document)
             .await?;
         self.initialize_all().await?;
+        *self.local_requirement_probes.write().await = None;
         self.remote_capability_store.clear().await
     }
 
@@ -1378,6 +1545,7 @@ impl AcpClientService {
             )
             .await?;
         self.initialize_all().await?;
+        *self.local_requirement_probes.write().await = None;
         self.remote_capability_store.clear().await
     }
 
@@ -1448,7 +1616,7 @@ impl AcpClientService {
         let mut options = match storage {
             Some(path) => {
                 self.session_persistence
-                    .saved_options(path, session_id)
+                    .saved_options(path, session_id, client_id)
                     .await?
             }
             None => AcpSessionOptions::before_first_snapshot(),
@@ -1963,6 +2131,7 @@ impl AcpClientService {
                 .as_ref()
                 .ok_or_else(|| OpenBitFunError::service("ACP session was not initialized"))?;
             let remote_session_id = active.session_id().to_string();
+            let is_slash_command = prompt.trim_start().starts_with('/');
             let Some(mut prompt) = self.executions.submit_prompt(
                 &openbitfun_session_id,
                 admitted_turn,
@@ -2034,25 +2203,33 @@ impl AcpClientService {
                             &mut on_event,
                         )
                         .await?;
+                        let final_options = session.publish_metadata();
                         if let Some(path) = session_storage_path.as_deref() {
                             if let Err(error) = self
                                 .session_persistence
-                                .save_options(
-                                    path,
-                                    &openbitfun_session_id,
-                                    &session.publish_metadata(),
-                                )
+                                .save_options(path, &openbitfun_session_id, &final_options)
                                 .await
                             {
                                 warn!("Failed to persist final ACP session options: session_id={openbitfun_session_id}, error={error}");
                             }
                         }
-                        let event = if matches!(stop_reason, StopReason::Cancelled) {
-                            AcpClientStreamEvent::Cancelled
-                        } else {
-                            AcpClientStreamEvent::Completed
-                        };
-                        on_event(event)?;
+                        if matches!(stop_reason, StopReason::Cancelled) {
+                            on_event(AcpClientStreamEvent::Cancelled)?;
+                            break;
+                        }
+                        if let Some(error) = empty_acp_turn_error(
+                            client_id,
+                            final_options.current_model_id.as_deref(),
+                            is_slash_command,
+                            round_tracker.has_visible_output(),
+                        ) {
+                            warn!(
+                                "ACP client finished without visible output: client_id={}, session_id={}, model={:?}, stop_reason={:?}",
+                                client_id, openbitfun_session_id, final_options.current_model_id, stop_reason
+                            );
+                            return Err(error);
+                        }
+                        on_event(AcpClientStreamEvent::Completed)?;
                         break;
                     }
                     _ => {}
@@ -2530,7 +2707,21 @@ impl AcpClientService {
         }
         if client.connection.read().await.is_some() {
             self.session_permission_modes
-                .insert(remote_session_id, client.config.permission_mode);
+                .insert(remote_session_id.clone(), client.config.permission_mode);
+            self.remote_session_contexts.insert(
+                remote_session_id,
+                AcpRemoteSessionContext {
+                    openbitfun_session_id: openbitfun_session_id.to_string(),
+                    client_id: client.client_id.clone(),
+                    cwd: PathBuf::from(
+                        session_key
+                            .split_once(':')
+                            .and_then(|(_, rest)| rest.split_once(':'))
+                            .map(|(_, path)| path)
+                            .unwrap_or_default(),
+                    ),
+                },
+            );
             client.cancel_handles.insert(
                 session_key.to_string(),
                 AcpCancelHandle::new(&active, session.stop_requested.clone()),
@@ -2624,13 +2815,67 @@ impl AcpClientService {
             },
         );
 
+        let context = self
+            .remote_session_contexts
+            .get(&session_id)
+            .map(|entry| entry.value().clone());
+        let openbitfun_session_id = context
+            .as_ref()
+            .map(|ctx| ctx.openbitfun_session_id.clone())
+            .unwrap_or_else(|| session_id.clone());
+        let agent_id = context
+            .as_ref()
+            .map(|ctx| format!("acp:{}", ctx.client_id))
+            .unwrap_or_else(|| "acp".to_string());
+        let project_path = context
+            .as_ref()
+            .map(|ctx| ctx.cwd.to_string_lossy().into_owned())
+            .filter(|path| !path.is_empty());
+
+        let (action, resources) = summarize_acp_permission_tool_call(&request.tool_call);
+        let mut display_metadata = serde_json::Map::new();
+        display_metadata.insert("acpPermissionId".into(), json!(permission_id));
+        display_metadata.insert("acpRemoteSessionId".into(), json!(session_id));
+        display_metadata.insert("toolCall".into(), json!(request.tool_call));
+        display_metadata.insert("options".into(), json!(request.options));
+
         let payload = json!({
             "permissionId": permission_id,
-            "sessionId": session_id,
+            "sessionId": openbitfun_session_id,
+            "acpRemoteSessionId": session_id,
             "toolCall": request.tool_call,
             "options": request.options,
         });
 
+        // Bridge into the unified PermissionRequestManager so NSH desktop,
+        // mobile, browser, Fleet Attention, and IM bots receive and answer the
+        // prompt over `permission://event` + `respond_permission`.
+        let unified_bridge =
+            match openbitfun_core::product_runtime::register_external_permission_request(
+                openbitfun_core::product_runtime::ExternalPermissionRequest {
+                    request_id: permission_id.clone(),
+                    tool_call_id: Some(request.tool_call.tool_call_id.to_string()),
+                    project_path: project_path.clone(),
+                    project_id: project_path
+                        .unwrap_or_else(|| format!("acp:{openbitfun_session_id}")),
+                    session_id: openbitfun_session_id.clone(),
+                    agent_id,
+                    action,
+                    resources,
+                    display_metadata,
+                },
+            )
+            .await
+            {
+                Ok(registration) => Some(registration),
+                Err(error) => {
+                    debug!("Unified permission manager unavailable for ACP request: {error}");
+                    None
+                }
+            };
+
+        // Keep emitting the legacy custom event for older clients that still
+        // respond via `submit_acp_permission_response`.
         if let Err(error) = emit_global_event(BackendEvent::Custom {
             event_name: "backend-event-acppermissionrequest".to_string(),
             payload,
@@ -2640,18 +2885,71 @@ impl AcpClientService {
             warn!("Failed to emit ACP permission request: {}", error);
         }
 
-        match tokio::time::timeout(PERMISSION_TIMEOUT, rx).await {
-            Ok(Ok(response)) => Ok(response),
-            Ok(Err(_)) => Ok(RequestPermissionResponse::new(
-                RequestPermissionOutcome::Cancelled,
-            )),
-            Err(_) => {
-                self.pending_permissions.remove(&permission_id);
-                Ok(RequestPermissionResponse::new(
-                    RequestPermissionOutcome::Cancelled,
-                ))
+        let response = match unified_bridge {
+            Some(mut registration) => {
+                tokio::select! {
+                    decision = registration.wait() => {
+                        self.pending_permissions.remove(&permission_id);
+                        match decision {
+                            openbitfun_core::product_runtime::ExternalPermissionDecision::Once => {
+                                select_permission_by_kind(
+                                    &request,
+                                    PermissionOptionKind::AllowOnce,
+                                    true,
+                                )
+                            }
+                            openbitfun_core::product_runtime::ExternalPermissionDecision::Always => {
+                                self.session_permission_modes
+                                    .insert(session_id.clone(), AcpClientPermissionMode::AllowOnce);
+                                select_permission_by_kind(
+                                    &request,
+                                    PermissionOptionKind::AllowAlways,
+                                    true,
+                                )
+                            }
+                            openbitfun_core::product_runtime::ExternalPermissionDecision::Reject => {
+                                select_permission_by_kind(
+                                    &request,
+                                    PermissionOptionKind::RejectOnce,
+                                    false,
+                                )
+                            }
+                            openbitfun_core::product_runtime::ExternalPermissionDecision::Cancelled => {
+                                RequestPermissionResponse::new(RequestPermissionOutcome::Cancelled)
+                            }
+                        }
+                    }
+                    legacy = rx => {
+                        registration
+                            .cancel("Answered via legacy ACP permission endpoint")
+                            .await;
+                        match legacy {
+                            Ok(response) => response,
+                            Err(_) => RequestPermissionResponse::new(
+                                RequestPermissionOutcome::Cancelled,
+                            ),
+                        }
+                    }
+                    _ = tokio::time::sleep(PERMISSION_TIMEOUT) => {
+                        self.pending_permissions.remove(&permission_id);
+                        registration
+                            .cancel("ACP permission request timed out")
+                            .await;
+                        RequestPermissionResponse::new(RequestPermissionOutcome::Cancelled)
+                    }
+                }
             }
-        }
+            None => match tokio::time::timeout(PERMISSION_TIMEOUT, rx).await {
+                Ok(Ok(response)) => response,
+                Ok(Err(_)) => RequestPermissionResponse::new(RequestPermissionOutcome::Cancelled),
+                Err(_) => {
+                    self.pending_permissions.remove(&permission_id);
+                    RequestPermissionResponse::new(RequestPermissionOutcome::Cancelled)
+                }
+            },
+        };
+
+        Ok(response)
     }
 
     fn permission_mode_for_session(&self, session_id: &str) -> AcpClientPermissionMode {
@@ -2666,6 +2964,7 @@ impl AcpClientService {
         client_id: &str,
         connection_id: &str,
         config: &AcpClientConfig,
+        workspace_path: Option<&str>,
     ) -> OpenBitFunResult<(
         ByteStreams<AcpOutgoingStream, AcpIncomingStream>,
         Child,
@@ -2680,6 +2979,12 @@ impl AcpClientService {
 
         let program = resolve_configured_command(&config.command, &config.env);
         let mut command = openbitfun_core::util::process_manager::create_tokio_command(&program);
+        if let Some(dir) = workspace_path
+            .map(str::trim)
+            .filter(|dir| !dir.is_empty() && Path::new(dir).is_dir())
+        {
+            command.current_dir(dir);
+        }
         command
             .args(&config.args)
             .stdin(Stdio::piped())
@@ -2690,6 +2995,15 @@ impl AcpClientService {
             // goes into the error the user is shown.
             .stderr(Stdio::piped());
         apply_command_environment(&mut command, Some(&config.env));
+        if let Some(proxy_env) = self.resolve_local_proxy_env(&config.env).await {
+            if apply_fallback_proxy_environment(&mut command, Some(&config.env), &proxy_env) {
+                debug!(
+                    "Injected fallback proxy environment for local ACP client '{}': {}",
+                    client_id,
+                    proxy_env.redacted_summary()
+                );
+            }
+        }
         configure_process_group(&mut command);
 
         let mut child = command.spawn().map_err(|error| {
@@ -2732,6 +3046,25 @@ impl AcpClientService {
         ))
     }
 
+    async fn resolve_local_proxy_env(
+        &self,
+        extra_env: &HashMap<String, String>,
+    ) -> Option<ResolvedProxyEnv> {
+        if has_explicit_proxy_env(Some(extra_env)) {
+            return None;
+        }
+        if let Ok(ai_config) = self
+            .config_service
+            .get_config::<openbitfun_core::service::config::types::AIConfig>(Some("ai"))
+            .await
+        {
+            if let Some(configured) = proxy_env_from_config(&ai_config.proxy) {
+                return Some(configured);
+            }
+        }
+        detect_os_proxy_env().await
+    }
+
     async fn open_transport_for_connection(
         &self,
         client_id: &str,
@@ -2750,7 +3083,7 @@ impl AcpClientService {
                 .await
                 .map(|(transport, stderr_tail)| (transport, None, stderr_tail)),
             None => self
-                .start_local_transport(client_id, connection_id, config)
+                .start_local_transport(client_id, connection_id, config, workspace_path)
                 .await
                 .map(|(transport, child, stderr_tail)| (transport, Some(child), stderr_tail)),
         }
@@ -3520,7 +3853,59 @@ fn update_session_config_options(session: &mut AcpRemoteSession, events: &[AcpCl
 }
 
 pub(super) fn protocol_error(error: impl std::fmt::Display) -> OpenBitFunError {
-    OpenBitFunError::service(format!("ACP protocol error: {}", error))
+    let raw = error.to_string();
+    let message = format_acp_protocol_error_message(&raw);
+    OpenBitFunError::service(message)
+}
+
+fn empty_acp_turn_error(
+    client_id: &str,
+    current_model_id: Option<&str>,
+    is_slash_command: bool,
+    has_visible_output: bool,
+) -> Option<OpenBitFunError> {
+    if has_visible_output || is_slash_command {
+        return None;
+    }
+    let model = current_model_id
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let message = match model {
+        Some(model) => format!(
+            "ACP client '{client_id}' finished without a response (model: {model}). Check the selected model, account sign-in, or network proxy settings."
+        ),
+        None => format!(
+            "ACP client '{client_id}' finished without a response. Check the selected model, account sign-in, or network proxy settings."
+        ),
+    };
+    Some(OpenBitFunError::service(message))
+}
+
+fn format_acp_protocol_error_message(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some(json_start) = trimmed.find('{') {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&trimmed[json_start..]) {
+            let prefix = trimmed[..json_start].trim().trim_end_matches(':').trim();
+            let details = value
+                .get("details")
+                .and_then(serde_json::Value::as_str)
+                .or_else(|| value.get("message").and_then(serde_json::Value::as_str))
+                .or_else(|| value.get("error").and_then(serde_json::Value::as_str))
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            if let Some(details) = details {
+                let generic_prefix = prefix.is_empty()
+                    || prefix.eq_ignore_ascii_case("internal error")
+                    || prefix.eq_ignore_ascii_case("invalid request")
+                    || prefix.eq_ignore_ascii_case("acp protocol error");
+                if generic_prefix {
+                    return format!("ACP protocol error: {details}");
+                }
+                return format!("ACP protocol error: {prefix}: {details}");
+            }
+        }
+    }
+    format!("ACP protocol error: {trimmed}")
 }
 
 /// The last lines an agent wrote to stderr, kept so a startup failure can say
@@ -3703,6 +4088,68 @@ fn select_permission_option_id(options: &[PermissionOption], approve: bool) -> S
                 "reject_once".to_string()
             }
         })
+}
+
+fn summarize_acp_permission_tool_call(
+    tool_call: &agent_client_protocol::schema::ToolCallUpdate,
+) -> (String, Vec<String>) {
+    use agent_client_protocol::schema::ToolKind;
+
+    let action = match tool_call.fields.kind {
+        Some(ToolKind::Execute) => "execute",
+        Some(ToolKind::Edit) => "edit",
+        Some(ToolKind::Delete) => "delete",
+        Some(ToolKind::Move) => "move",
+        Some(ToolKind::Read) => "read",
+        Some(ToolKind::Search) => "search",
+        Some(ToolKind::Fetch) => "fetch",
+        _ => "acp_tool",
+    }
+    .to_string();
+
+    let mut resources = Vec::new();
+    if let Some(title) = tool_call
+        .fields
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        resources.push(title.to_string());
+    }
+    if let Some(locations) = tool_call.fields.locations.as_ref() {
+        for location in locations {
+            let path = location.path.to_string_lossy().trim().to_string();
+            if !path.is_empty() && !resources.contains(&path) {
+                resources.push(path);
+            }
+        }
+    }
+    if resources.is_empty() {
+        if let Some(raw_input) = tool_call.fields.raw_input.as_ref() {
+            if let Some(cmd) = raw_input
+                .get("command")
+                .or_else(|| raw_input.get("cmd"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                resources.push(cmd.to_string());
+            } else if let Some(path) = raw_input
+                .get("path")
+                .or_else(|| raw_input.get("file_path"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                resources.push(path.to_string());
+            }
+        }
+    }
+    if resources.is_empty() {
+        resources.push(tool_call.tool_call_id.to_string());
+    }
+    (action, resources)
 }
 
 #[cfg(test)]
@@ -4092,5 +4539,325 @@ mod tests {
         // there either way.
         assert_eq!(resolved.args, vec!["--profile", "openbitfun-acp"]);
         assert!(resolved.enabled);
+    }
+
+    #[tokio::test]
+    async fn ensure_flow_session_record_promotes_blank_session_without_clobbering_remote_id() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let path_manager = Arc::new(
+            openbitfun_core::infrastructure::PathManager::with_user_root_for_tests(
+                root.path().to_path_buf(),
+            ),
+        );
+        let persistence = AcpSessionPersistence::new(path_manager).expect("persistence");
+        let storage = root.path().join("workspace");
+        tokio::fs::create_dir_all(&storage).await.expect("mkdir");
+
+        // Simulate a blank session originally created as Standard and lazily switched to acp:claude-code.
+        let mut blank = openbitfun_core::service::session::SessionMetadata::new(
+            "sess-lazy-1".into(),
+            "New session".into(),
+            "acp:claude-code".into(),
+            "primary".into(),
+        );
+        blank.workspace_id = Some("ws-1".into());
+        blank.workspace_path = Some("/repo".into());
+        persistence
+            .manager
+            .save_session_metadata(&storage, &blank)
+            .await
+            .expect("save blank");
+
+        persistence
+            .ensure_flow_session_record(
+                &storage,
+                "ws-1",
+                "/repo",
+                "sess-lazy-1",
+                "claude-code",
+                None,
+            )
+            .await
+            .expect("promote blank session");
+
+        let promoted = persistence
+            .manager
+            .load_session_metadata(&storage, "sess-lazy-1")
+            .await
+            .expect("load")
+            .expect("metadata");
+        assert_eq!(promoted.agent_type, "acp:claude-code");
+        let custom = promoted.custom_metadata.expect("custom metadata");
+        assert_eq!(custom["provider"], "acp");
+        assert_eq!(custom["acpClientId"], "claude-code");
+
+        // Existing remote session binding survives subsequent ensure_flow_session_record calls.
+        persistence
+            .update_remote_session_state(
+                &storage,
+                "sess-lazy-1",
+                "remote-sess-42",
+                "new",
+                None,
+                false,
+            )
+            .await
+            .expect("bind remote");
+        persistence
+            .ensure_flow_session_record(
+                &storage,
+                "ws-1",
+                "/repo",
+                "sess-lazy-1",
+                "claude-code",
+                None,
+            )
+            .await
+            .expect("idempotent promote");
+        let after = persistence
+            .manager
+            .load_session_metadata(&storage, "sess-lazy-1")
+            .await
+            .expect("load")
+            .expect("metadata");
+        assert_eq!(
+            after.custom_metadata.as_ref().unwrap()["acpRemoteSessionId"],
+            "remote-sess-42"
+        );
+    }
+
+    #[tokio::test]
+    async fn handle_permission_request_bridges_to_unified_permission_manager() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let path_manager = Arc::new(
+            openbitfun_core::infrastructure::PathManager::with_user_root_for_tests(
+                root.path().to_path_buf(),
+            ),
+        );
+        let config_service = Arc::new(
+            openbitfun_core::service::config::ConfigService::new()
+                .await
+                .expect("config service"),
+        );
+        let service = AcpClientService::new(config_service, path_manager).expect("acp service");
+        let remote_id = format!("remote-perm-{}", uuid::Uuid::new_v4());
+        let local_session_id = format!("sess-perm-{}", uuid::Uuid::new_v4());
+        service.remote_session_contexts.insert(
+            remote_id.clone(),
+            AcpRemoteSessionContext {
+                openbitfun_session_id: local_session_id.clone(),
+                client_id: "claude-code".to_string(),
+                cwd: PathBuf::from("/repo"),
+            },
+        );
+
+        let request = RequestPermissionRequest::new(
+            agent_client_protocol::schema::SessionId::new(remote_id.clone()),
+            agent_client_protocol::schema::ToolCallUpdate::new(
+                agent_client_protocol::schema::ToolCallId::new("tool-1"),
+                agent_client_protocol::schema::ToolCallUpdateFields::new()
+                    .title("Run cargo test")
+                    .kind(agent_client_protocol::schema::ToolKind::Execute),
+            ),
+            vec![
+                PermissionOption::new("opt-once", "Allow once", PermissionOptionKind::AllowOnce),
+                PermissionOption::new(
+                    "opt-always",
+                    "Allow always",
+                    PermissionOptionKind::AllowAlways,
+                ),
+                PermissionOption::new("opt-reject", "Reject", PermissionOptionKind::RejectOnce),
+            ],
+        );
+
+        let svc = service.clone();
+        let handle = tokio::spawn(async move { svc.handle_permission_request(request).await });
+
+        // Wait for the unified permission manager to register our OpenBitFun session prompt.
+        let asked_id = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Ok(pending) =
+                    openbitfun_core::product_runtime::list_pending_external_permissions(
+                        &local_session_id,
+                    )
+                {
+                    if let Some((request_id, agent_id, action, resources)) =
+                        pending.into_iter().next()
+                    {
+                        assert_eq!(agent_id, "acp:claude-code");
+                        assert_eq!(action, "execute");
+                        assert!(resources.iter().any(|r| r == "Run cargo test"));
+                        break request_id;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("received unified permission prompt");
+
+        openbitfun_core::product_runtime::reply_external_permission_request(
+            &asked_id,
+            openbitfun_core::product_runtime::ExternalPermissionDecision::Always,
+        )
+        .await
+        .expect("reply Always");
+
+        let response = handle
+            .await
+            .expect("task joined")
+            .expect("permission response");
+        assert_eq!(
+            response.outcome,
+            RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new("opt-always"))
+        );
+        assert_eq!(
+            service.permission_mode_for_session(&remote_id),
+            AcpClientPermissionMode::AllowOnce
+        );
+    }
+
+    #[tokio::test]
+    async fn attach_external_branch_to_acp_binds_native_remote_session_id_and_validates_ecosystem()
+    {
+        let root = tempfile::tempdir().expect("tempdir");
+        let path_manager = Arc::new(
+            openbitfun_core::infrastructure::PathManager::with_user_root_for_tests(
+                root.path().to_path_buf(),
+            ),
+        );
+        let persistence =
+            super::super::session_persistence::AcpSessionPersistence::new(path_manager)
+                .expect("persistence");
+        let storage = root.path().join("workspace");
+        std::fs::create_dir_all(&storage).expect("storage dir");
+
+        let mut branched = openbitfun_core::service::session::SessionMetadata::new(
+            "branch-codex-1".to_string(),
+            "Codex chat".to_string(),
+            "Standard".to_string(),
+            "primary".to_string(),
+        );
+        branched.turn_count = 4;
+        branched.custom_metadata = Some(json!({
+            "externalBranchOf": {
+                "sessionId": "external-codex-1",
+                "ecosystemId": "codex",
+                "sourceSessionId": "019a-codex-thread-uuid",
+                "contentVersion": "v1"
+            }
+        }));
+        persistence
+            .manager
+            .save_session_metadata(&storage, &branched)
+            .await
+            .expect("save branch");
+
+        let mismatch = persistence
+            .attach_external_branch_to_acp(&storage, "branch-codex-1", "claude-code")
+            .await
+            .expect_err("mismatched ACP client must be rejected");
+        assert!(mismatch.to_string().contains("requires ACP client 'codex'"));
+
+        let bound_agent = persistence
+            .attach_external_branch_to_acp(&storage, "branch-codex-1", "codex")
+            .await
+            .expect("attach codex branch to ACP");
+        assert_eq!(bound_agent, "acp:codex");
+
+        let saved = persistence
+            .manager
+            .load_session_metadata(&storage, "branch-codex-1")
+            .await
+            .expect("load")
+            .expect("metadata");
+        assert_eq!(saved.agent_type, "acp:codex");
+        let custom = saved.custom_metadata.as_ref().expect("custom metadata");
+        assert_eq!(
+            custom[super::super::session_persistence::CUSTOM_METADATA_PROVIDER_KEY],
+            super::super::session_persistence::CUSTOM_METADATA_PROVIDER_VALUE
+        );
+        assert_eq!(custom["acpClientId"], "codex");
+        assert_eq!(custom["acpRemoteSessionId"], "019a-codex-thread-uuid");
+        assert_eq!(custom["acpRuntimeFromTurn"], 4);
+        assert_eq!(custom["acpContinuationFromExternal"], true);
+    }
+
+    #[test]
+    fn protocol_error_unwraps_json_details_payload() {
+        let err = protocol_error(
+            "Internal error: {\n  \"details\": \"failed to load configuration: Cannot change this thread's model provider from `openai` to `custom` on resume.\"\n}",
+        );
+        let text = err.to_string();
+        assert!(!text.contains("\"details\""));
+        assert!(text.contains(
+            "Cannot change this thread's model provider from `openai` to `custom` on resume."
+        ));
+    }
+
+    #[tokio::test]
+    async fn saved_options_ignores_native_blank_session_model_name() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let path_manager = Arc::new(
+            openbitfun_core::infrastructure::PathManager::with_user_root_for_tests(
+                root.path().to_path_buf(),
+            ),
+        );
+        let persistence =
+            super::super::session_persistence::AcpSessionPersistence::new(path_manager)
+                .expect("persistence");
+        let storage = root.path().join("workspace");
+        std::fs::create_dir_all(&storage).expect("storage dir");
+
+        let blank = openbitfun_core::service::session::SessionMetadata::new(
+            "blank-lazy-acp".to_string(),
+            "New session".to_string(),
+            "acp:opencode".to_string(),
+            "DeepSeek-V4.1-Flash-1017".to_string(),
+        );
+        persistence
+            .manager
+            .save_session_metadata(&storage, &blank)
+            .await
+            .expect("save blank");
+
+        let opts = persistence
+            .saved_options(&storage, "blank-lazy-acp", "opencode")
+            .await
+            .expect("saved options");
+        assert_eq!(opts.current_model_id, None);
+    }
+
+    #[test]
+    fn empty_acp_turn_error_flags_silent_non_slash_turns_only() {
+        assert!(
+            empty_acp_turn_error("opencode", Some("opencode/big-pickle"), false, true).is_none()
+        );
+        assert!(
+            empty_acp_turn_error("opencode", Some("opencode/big-pickle"), true, false).is_none()
+        );
+
+        let with_model =
+            empty_acp_turn_error("opencode", Some("opencode/big-pickle"), false, false)
+                .expect("empty turn with model should error")
+                .to_string();
+        assert!(with_model.contains(
+            "ACP client 'opencode' finished without a response (model: opencode/big-pickle)"
+        ));
+
+        let without_model = empty_acp_turn_error("opencode", None, false, false)
+            .expect("empty turn without model should error")
+            .to_string();
+        assert!(without_model.contains("ACP client 'opencode' finished without a response."));
+    }
+
+    #[test]
+    fn round_tracker_tracks_visible_output_accurately() {
+        let mut tracker = AcpStreamRoundTracker::new();
+        assert!(!tracker.has_visible_output());
+        tracker.apply(AcpClientStreamEvent::AgentText("   \n ".to_string()));
+        assert!(!tracker.has_visible_output());
+        tracker.apply(AcpClientStreamEvent::AgentText("hello".to_string()));
+        assert!(tracker.has_visible_output());
     }
 }

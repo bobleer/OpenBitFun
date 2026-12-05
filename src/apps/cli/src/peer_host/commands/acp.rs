@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use crate::peer_host::args::request_value;
 use crate::peer_host::state::PeerHostState;
 
-async fn acp_service() -> Result<Arc<AcpClientService>, String> {
+pub(crate) async fn acp_service() -> Result<Arc<AcpClientService>, String> {
     if let Some(service) = crate::get_acp_client_service() {
         return Ok(service);
     }
@@ -118,6 +118,34 @@ async fn resolve_optional_acp_workspace_scope(
     )
     .await
     .map(Some)
+}
+
+pub(crate) async fn attach_external_branch_to_acp(
+    state: &PeerHostState,
+    openbitfun_session_id: &str,
+    client_id: &str,
+    workspace_id: Option<&str>,
+    workspace_path: Option<&str>,
+    remote_connection_id: Option<&str>,
+    remote_ssh_host: Option<&str>,
+) -> Result<String, String> {
+    let service = acp_service().await?;
+    let scope = resolve_acp_workspace_scope(
+        state,
+        workspace_id,
+        workspace_path,
+        remote_connection_id,
+        remote_ssh_host,
+    )
+    .await?;
+    service
+        .attach_external_branch_to_acp(
+            &scope.session_storage_path,
+            openbitfun_session_id,
+            client_id,
+        )
+        .await
+        .map_err(|error| error.to_string())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -437,9 +465,16 @@ pub(crate) async fn start_acp_dialog_turn(
     state: &PeerHostState,
     args: &Value,
 ) -> Result<Value, String> {
-    let service = acp_service().await?;
     let request: StartAcpDialogTurnRequest = serde_json::from_value(request_value(args).clone())
         .map_err(|e| format!("Invalid ACP dialog turn request: {e}"))?;
+    dispatch_acp_dialog_turn(state, request).await
+}
+
+pub(crate) async fn dispatch_acp_dialog_turn(
+    state: &PeerHostState,
+    request: StartAcpDialogTurnRequest,
+) -> Result<Value, String> {
+    let service = acp_service().await?;
 
     let session_id = request.session_id.clone();
     let turn_id = request.turn_id.clone();
@@ -457,11 +492,24 @@ pub(crate) async fn start_acp_dialog_turn(
     )
     .await?;
     let (workspace_path, remote_connection_id, session_storage_path) = match scope {
-        Some(scope) => (
-            Some(scope.workspace_path),
-            scope.remote_connection_id,
-            Some(scope.session_storage_path),
-        ),
+        Some(scope) => {
+            service
+                .ensure_flow_session_record(
+                    &scope.session_storage_path,
+                    &scope.workspace_id,
+                    &scope.workspace_path,
+                    &session_id,
+                    &request.client_id,
+                    None,
+                )
+                .await
+                .map_err(|error| error.to_string())?;
+            (
+                Some(scope.workspace_path),
+                scope.remote_connection_id,
+                Some(scope.session_storage_path),
+            )
+        }
         None => (None, None, None),
     };
 

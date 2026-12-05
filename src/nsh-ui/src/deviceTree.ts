@@ -54,6 +54,7 @@ import type { WorkspaceActionTarget } from "./ui/workspaceActions";
 /** A session row of the device tree. */
 export interface DeviceTreeSession {
   sessionId: string;
+  agentType?: string;
   source?: string;
   followsSource?: boolean;
   title: string;
@@ -257,6 +258,7 @@ function pagedRow(
   }
   return {
     sessionId: row.sessionId,
+    ...(row.agentType ? { agentType: row.agentType } : {}),
     source: row.customMetadata?.importedFrom,
     followsSource: row.customMetadata?.externalHistoryMode === "follow",
     title: row.sessionName || untitled,
@@ -340,6 +342,7 @@ function buildDeviceTree(): DeviceTreeNode[] {
             const page = pages[pageKey(device.deviceId, workspace.workspaceId)];
             const preview = workspace.sessions.map(row => ({
               sessionId: row.sessionId,
+              ...(row.agentType ? { agentType: row.agentType } : {}),
               title: row.title || untitled,
               mark: fleetPreviewMark(row, device.deviceId, status),
               ageMs: row.lastActivityMs,

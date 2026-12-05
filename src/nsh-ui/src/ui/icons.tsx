@@ -16,7 +16,8 @@ export interface IconProps {
   style?: StyleProp<ViewStyle>;
 }
 
-export function agentModeIcon(id: string): HarnessId | "user" {
+export function agentModeIcon(id: string): HarnessId | "bot" | "user" {
+  if (id.trim().toLowerCase().startsWith("acp:")) return "bot";
   return canonicalHarnessId(id) ?? "user";
 }
 

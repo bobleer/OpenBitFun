@@ -261,6 +261,14 @@ pub struct ForkSessionRequest {
     pub remote_connection_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_ssh_host: Option<String>,
+    /// Optional target runtime mode when continuing an imported external
+    /// session directly via ACP (e.g. `"acp:codex"`).
+    #[serde(
+        default,
+        alias = "targetAgentType",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub target_agent_type: Option<String>,
 }
 
 pub type ForkSessionResponse = SessionBranchResult;
@@ -756,22 +764,52 @@ pub async fn load_persisted_session_metadata(
 // @backend-command
 pub async fn fork_session(
     request: ForkSessionRequest,
+    app_state: State<'_, AppState>,
     runtime: State<'_, DesktopRuntimeContext>,
 ) -> Result<ForkSessionResponse, String> {
-    let response = runtime
+    let scope_request = desktop_session_scope(
+        request.workspace_id.clone(),
+        request.workspace_path.clone(),
+        request.remote_connection_id.clone(),
+        request.remote_ssh_host.clone(),
+    );
+    let mut response = runtime
         .session_application()
         .fork_session(
-            desktop_session_scope(
-                request.workspace_id,
-                request.workspace_path,
-                request.remote_connection_id,
-                request.remote_ssh_host,
-            ),
+            scope_request.clone(),
             request.source_session_id,
             request.source_turn_id,
         )
         .await
         .map_err(|error| format!("Failed to fork session: {}", desktop_session_error(error)))?;
+    if let Some(client_id) = request
+        .target_agent_type
+        .as_deref()
+        .and_then(openbitfun_core::agentic::session_policy::acp_client_id_from_mode_id)
+    {
+        match crate::api::acp_client_api::attach_external_branch_to_acp(
+            app_state.inner(),
+            &response.session_id,
+            client_id,
+            request.workspace_id.as_deref(),
+            (!request.workspace_path.trim().is_empty()).then_some(request.workspace_path.as_str()),
+            request.remote_connection_id.as_deref(),
+            request.remote_ssh_host.as_deref(),
+        )
+        .await
+        {
+            Ok(agent_type) => {
+                response.agent_type = agent_type;
+            }
+            Err(error) => {
+                let _ = runtime
+                    .session_application()
+                    .delete_session(scope_request, response.session_id.clone())
+                    .await;
+                return Err(format!("Failed to attach ACP continuation: {error}"));
+            }
+        }
+    }
     crate::fleet::refresh_local_now().await;
     Ok(response)
 }

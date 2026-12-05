@@ -40,6 +40,7 @@ enum AcpStreamItemKind {
 pub(super) struct AcpStreamRoundTracker {
     next_round_index: usize,
     last_item_kind: Option<AcpStreamItemKind>,
+    has_visible_output: bool,
 }
 
 #[derive(Debug, Default)]
@@ -68,9 +69,17 @@ impl AcpStreamRoundTracker {
         Self::default()
     }
 
+    pub(super) fn has_visible_output(&self) -> bool {
+        self.has_visible_output
+    }
+
     pub(super) fn apply(&mut self, event: AcpClientStreamEvent) -> Vec<AcpClientStreamEvent> {
         match event {
-            AcpClientStreamEvent::AgentText(_) | AcpClientStreamEvent::AgentThought(_) => {
+            AcpClientStreamEvent::AgentText(ref text)
+            | AcpClientStreamEvent::AgentThought(ref text) => {
+                if !text.trim().is_empty() {
+                    self.has_visible_output = true;
+                }
                 let mut events = Vec::new();
                 if self.last_item_kind.is_none()
                     || self.last_item_kind == Some(AcpStreamItemKind::Tool)
@@ -82,6 +91,7 @@ impl AcpStreamRoundTracker {
                 events
             }
             AcpClientStreamEvent::ToolEvent(_) => {
+                self.has_visible_output = true;
                 let mut events = Vec::new();
                 if self.last_item_kind.is_none() {
                     events.push(self.next_round_started_event());
@@ -90,10 +100,15 @@ impl AcpStreamRoundTracker {
                 events.push(event);
                 events
             }
+            AcpClientStreamEvent::PlanUpdated(ref entries) => {
+                if !entries.is_empty() {
+                    self.has_visible_output = true;
+                }
+                vec![event]
+            }
             AcpClientStreamEvent::ModelRoundStarted { .. }
             | AcpClientStreamEvent::ContextUsageUpdated(_)
             | AcpClientStreamEvent::AvailableCommandsUpdated(_)
-            | AcpClientStreamEvent::PlanUpdated(_)
             | AcpClientStreamEvent::ConfigOptionsUpdated(_)
             | AcpClientStreamEvent::Completed
             | AcpClientStreamEvent::Cancelled => vec![event],
