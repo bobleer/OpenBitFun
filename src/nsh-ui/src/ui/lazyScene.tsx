@@ -13,6 +13,7 @@ export function createLazyScene<P>(
 ): {
   Component: LazyComponent<P>;
   preload: () => Promise<LazyComponent<P> | null>;
+  ready: () => boolean;
 } {
   const loaded = signal<{ fn: LazyComponent<P> } | null>(null);
   const failed = signal(false);
@@ -56,5 +57,5 @@ export function createLazyScene<P>(
     );
   }
 
-  return { Component, preload };
+  return { Component, preload, ready: () => loaded() !== null };
 }

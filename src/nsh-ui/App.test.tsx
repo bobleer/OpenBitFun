@@ -57,6 +57,32 @@ test("shell and sessions come from the host", async () => {
   expect(listCall?.request).toMatchObject({ workspace_id: "workspace-1", limit: 50 });
 });
 
+test("the sidebar divider spans the content between the shortcuts and workspaces with equal insets", async () => {
+  const backend = createBackend();
+  backend.handlers["openbitfun.windowChrome"] = () => ({
+    ok: true,
+    value: { native: true, platform: "macos", overlayTrafficLights: true },
+  });
+  const app = await open("./App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await app.waitFor("id:sidebar-workspace-row-workspace-1");
+  await app.hover("id:sidebar-workspace-row-workspace-1");
+  await app.waitFor("sidebar-workspace-actions-workspace-1");
+
+  const sidebar = app.layout("id:docked-sidebar")!;
+  const taskBoard = app.layout("nav-task-board")!;
+  const divider = app.layout("id:sidebar-library-divider")!;
+  const workspaces = app.layout("sidebar-device-tree >> text:Workspaces")!;
+  const workspaceActions = app.layout("sidebar-workspace-actions-workspace-1")!;
+  const leftGap = divider.x - sidebar.x;
+  const rightGap = sidebar.x + sidebar.width - (divider.x + divider.width);
+  expect(leftGap).toBeGreaterThan(0);
+  expect(leftGap).toBe(rightGap);
+  expect(divider.y).toBeGreaterThan(taskBoard.y + taskBoard.height);
+  expect(divider.y + divider.height).toBeLessThan(workspaces.y);
+  expect(divider.x).toBeLessThanOrEqual(workspaces.x);
+  expect(divider.x + divider.width).toBeGreaterThanOrEqual(workspaceActions.x + workspaceActions.width);
+});
+
 test("sessions open side by side in split view without hidden background tabs", async () => {
   const backend = createBackend();
   const app = await open("./App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
@@ -149,6 +175,7 @@ test("session header actions archive, rename and send a turn", async () => {
 
   await showAllSessions(app, "NSH skeleton");
   await openSessionRow(app, "NSH skeleton >> nth=0");
+  expect(app.shows("id:session-header >> text:/")).toBe(true);
 
   await app.press("thread-actions-trigger");
   await app.press("Rename");

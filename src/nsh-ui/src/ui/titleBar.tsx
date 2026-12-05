@@ -11,6 +11,15 @@ export const SceneAtWindowTop = context<() => boolean>(() => false);
 /** The desktop tab row can share a scene's existing caption without another header. */
 export const SceneWorkbenchTabs = context<{ visible: () => boolean; render: () => JSX.Element } | null>(null);
 
+/** Bottom padding that aligns a topmost scene toolbar with the native window controls. */
+export const SceneToolbarBottomPadding = context<() => number>(() => 0);
+
+/** The collapsed sidebar's actions for a scene that owns the top toolbar. */
+export const SceneLeadingNavigation = context<() => {
+  inset: () => number;
+  actions: () => JSX.Element;
+} | null>(() => null);
+
 /**
  * Full-width Windows title bar sharing the navigation sidebar chrome palette
  * and reserving space for the native minimize/maximize/close caption buttons.

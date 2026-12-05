@@ -12,6 +12,7 @@ import { COMPACT_CHAT_WINDOW_ID, startCompactChatWindow } from "./compactChatWin
 import { compactChatMode, compactChatOpen } from "./miniAppChatBridge";
 import { tr } from "./i18n";
 import { effectiveKeystroke, isCaretShortcut, keystrokeReservedHere, SHORTCUT_DEFINITIONS } from "./shortcutsStore";
+import { macWindowControlsInset, macWindowTitleBarHeight } from "./theme";
 import type { FileDialogOptions, ShellActions, WindowChromeSink, WindowShell } from "./windowShell";
 
 export interface NshDesktopShellDeps {
@@ -286,6 +287,15 @@ export function createNshDesktopShell(deps: NshDesktopShellDeps = {}): WindowShe
         // NSH removes listeners when their owning effect reruns. Keep this
         // subscription independent of focus, bounds and title bar updates.
         win.set({ closeOnPress: false });
+        if (os === "macos") {
+          win.set({
+            titleBar: {
+              style: "hidden",
+              height: macWindowTitleBarHeight,
+              controlsOffset: { x: macWindowControlsInset, y: macWindowControlsInset },
+            },
+          });
+        }
         win.on("closePress", requestClose);
       });
       effect(() => {

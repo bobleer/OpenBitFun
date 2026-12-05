@@ -59,7 +59,7 @@ import {
 } from "./src/bridge";
 import { SessionWhiteboard } from "./src/ui/SessionWhiteboard";
 import { bindWhiteboardInspector } from "./src/sessionWhiteboard";
-import { CaptionActionStrip, SceneAtWindowTop, SceneCaptionInset, SceneWorkbenchTabs, WindowsChromeTitleBar } from "./src/ui/titleBar";
+import { CaptionActionStrip, SceneAtWindowTop, SceneCaptionInset, SceneLeadingNavigation, SceneToolbarBottomPadding, SceneWorkbenchTabs, WindowsChromeTitleBar } from "./src/ui/titleBar";
 import { closeActiveWorkbenchTab, moveWorkbenchSelection, trackWorkbenchTabs, WorkbenchTabs } from "./src/ui/workbenchTabs";
 import { UiTheme } from "../../design-system/packages/nsh-ui/src/appearance";
 import { ScrollArea } from "../../design-system/packages/nsh-ui/src/content";
@@ -199,6 +199,8 @@ import {
   type AppearanceId,
   compactLayout,
   layout,
+  macToolbarBottomPadding,
+  macWindowControlsInset,
   space,
   textStyle,
   touchSlop,
@@ -343,13 +345,17 @@ import { BrowserPageLayer, BrowserScene } from "./src/scenes/BrowserScene";
 import type { SettingsPageId } from "./src/settingsStore";
 import { ensureSettingsModule, openSettingsPage as openSettingsPageLazy, settingsModule } from "./src/settingsNav";
 
-const LazyOpenBitFunScene = createLazyScene(() => import("./src/scenes/OpenBitFunScene").then(m => m.OpenBitFunScene)).Component;
+const { Component: LazyOpenBitFunScene, ready: openBitFunSceneReady } = createLazyScene(() =>
+  import("./src/scenes/OpenBitFunScene").then(m => m.OpenBitFunScene));
 const LazyLibraryScene = createLazyScene(() => import("./src/scenes/LibraryScene").then(m => m.LibraryScene)).Component;
 const LazyOverviewScene = createLazyScene(() => import("./src/scenes/OverviewScene").then(m => m.OverviewScene)).Component;
 const LazyRoutinesScene = createLazyScene<{ taskBoard?: boolean }>(() => import("./src/scenes/RoutinesScene").then(m => m.RoutinesScene)).Component;
-const LazyFilesScene = createLazyScene<{ compact?: boolean }>(() => import("./src/scenes/FilesScene").then(m => m.FilesScene)).Component;
-const LazyGitScene = createLazyScene<{ compact?: boolean }>(() => import("./src/scenes/GitScene").then(m => m.GitScene)).Component;
-const LazyTerminalScene = createLazyScene<{ compact?: boolean }>(() => import("./src/scenes/TerminalScene").then(m => m.TerminalScene)).Component;
+const { Component: LazyFilesScene, ready: filesSceneReady } = createLazyScene<{ compact?: boolean }>(() =>
+  import("./src/scenes/FilesScene").then(m => m.FilesScene));
+const { Component: LazyGitScene, ready: gitSceneReady } = createLazyScene<{ compact?: boolean }>(() =>
+  import("./src/scenes/GitScene").then(m => m.GitScene));
+const { Component: LazyTerminalScene, ready: terminalSceneReady } = createLazyScene<{ compact?: boolean }>(() =>
+  import("./src/scenes/TerminalScene").then(m => m.TerminalScene));
 const LazySettingsScene = createLazyScene(() => ensureSettingsModule().then(m => {
   if (!m) throw new Error("SettingsScene chunk unavailable");
   return m.SettingsScene;
@@ -823,16 +829,19 @@ function auxElementForTab(tab: string) {
 // the conversation history (UI-B's `ConversationHistory`), then All sessions,
 // Library and the account row. Devices, versions and routes never appear here.
 
-/** The sidebar's 44 title row: the traffic lights' inset, sidebar toggle, back and forward. */
-function NavBar() {
+/** The sidebar's title row: the traffic lights' inset, sidebar toggle, back and forward. */
+function NavBar(props: { windowInset?: number } = {}) {
+  const topInset = () => sidebarTopBarInset() - (props.windowInset ?? 0);
   return (
     <View
       {...titlebarBarProps()}
       style={{
-        height: layout.topBarHeight,
+        height: layout.topBarHeight + topInset(),
         flexShrink: 0,
-        paddingLeft: trafficLightInsetPx() > 0 ? trafficLightInsetPx() : space.sm,
+        paddingLeft: Math.max(space.sm, trafficLightInsetPx() - (props.windowInset ?? 0)),
         paddingRight: space.sm,
+        paddingTop: topInset(),
+        paddingBottom: floatingCanvas() ? layout.chromeBorderWidth + windowToolbarBottomPadding() : 0,
         flexDirection: "row",
         alignItems: "center",
         gap: space.xs,
@@ -1015,12 +1024,12 @@ function AccountRow() {
   return (
     <View
       ref={el => accountMenuAnchor.set(el)}
-      style={{ flexDirection: "row", alignItems: "center", gap: space.xs, paddingHorizontal: space.sm, paddingBottom: space.sm }}
+      style={{ flexDirection: "row", alignItems: "center", gap: space.xs, paddingLeft: navPanelLeftPadding(), paddingRight: space.sm, paddingBottom: space.sm }}
     >
       <UiTheme.Provider value={componentChromeAppearance()}>
         <NavigationItem label="account-row" expanded={accountMenuOpen()} style={{ flex: 1 }}
           onPress={() => accountMenuOpen.update(open => !open)}
-          leading={<AccountAvatar size={space.xl} testID="sidebar-account-avatar" />}
+          leadingSize={space.lg} leading={<AccountAvatar size={space.xl} testID="sidebar-account-avatar" />}
           endContent={<If when={isUpdateDownloading()}><AppUpdateProgress /></If>}>
           <NavigationLabel testID="sidebar-account-label">{accountLabel()}</NavigationLabel>
         </NavigationItem>
@@ -1122,8 +1131,6 @@ function SidebarPanel(props: { label: string; children: JSX.Element; footer: JSX
           paddingHorizontal: 0,
           paddingTop: space.sm,
           gap: layout.navItemGap,
-          borderTopWidth: 1,
-          borderColor: palette().chromeBorder,
         }}
         footer={props.footer}>
         {props.children}
@@ -1138,9 +1145,11 @@ function SidebarPanel(props: { label: string; children: JSX.Element; footer: JSX
  * account row with Settings anchored at the bottom.
  */
 function DeviceNavPanel(props: { onNavigate?: () => void }) {
+  // Fit the leading icons and the trailing workspace actions with the same inset on both sides.
+  const dividerInset = () => Math.min(navPanelLeftPadding() + space.sm, space.sm + space.xs);
   return (
     <SidebarPanel label={tr("nav.sessions")} footer={<AccountRow />}>
-      <View style={{ paddingHorizontal: space.sm, gap: layout.navItemGap, flexShrink: 0 }}>
+      <View style={{ paddingLeft: navPanelLeftPadding(), paddingRight: space.sm, gap: layout.navItemGap, flexShrink: 0 }}>
         {(() => {
           let searchRowRef: ViewRef | null = null;
           return (
@@ -1160,31 +1169,47 @@ function DeviceNavPanel(props: { onNavigate?: () => void }) {
             </View>
           );
         })()}
-        <View style={{ marginTop: space.sm, gap: layout.navItemGap }}><SidebarRow
-          label={tr(desktopWorkbench() ? "nav.overview" : "nav.library")}
-          icon={desktopWorkbench() ? "home" : "package"}
-          active={activeScene() === (desktopWorkbench() ? "overview" : "library") && !spaceShortcutActive()}
-          accessibilityLabel={desktopWorkbench() ? "nav-overview" : "nav-library"}
-          onPress={() => {
-            if (spaceShortcutActive()) closeSpacePage();
-            navigateScene(desktopWorkbench() ? "overview" : "library");
-            props.onNavigate?.();
-          }}
-        />
-        <If when={desktopWorkbench()}>
-          <SidebarRow label={tr("nav.taskBoard")} icon="clock" active={activeScene() === "task-board"}
-            accessibilityLabel="nav-task-board" onPress={() => {
-              navigateScene("task-board");
+        <View style={{ marginTop: space.sm, gap: layout.navItemGap }}>
+          <SidebarRow
+            label={tr(desktopWorkbench() ? "nav.overview" : "nav.library")}
+            icon={desktopWorkbench() ? "home" : "package"}
+            active={activeScene() === (desktopWorkbench() ? "overview" : "library") && !spaceShortcutActive()}
+            accessibilityLabel={desktopWorkbench() ? "nav-overview" : "nav-library"}
+            onPress={() => {
+              if (spaceShortcutActive()) closeSpacePage();
+              navigateScene(desktopWorkbench() ? "overview" : "library");
               props.onNavigate?.();
-            }} />
-        </If></View>
+            }}
+          />
+          <If when={desktopWorkbench()}>
+            <SidebarRow label={tr("nav.taskBoard")} icon="clock" active={activeScene() === "task-board"}
+              accessibilityLabel="nav-task-board" onPress={() => {
+                navigateScene("task-board");
+                props.onNavigate?.();
+              }} />
+          </If>
+        </View>
+      </View>
+      <View
+        style={{
+          height: space.lg,
+          flexShrink: 0,
+          paddingHorizontal: dividerInset(),
+          justifyContent: "center",
+          pointerEvents: "none",
+        }}
+      >
+        <View
+          testID="sidebar-library-divider"
+          style={{ height: layout.chromeBorderWidth, backgroundColor: palette().chromeBorder }}
+        />
       </View>
       <ScrollArea
         smoothWheel
         scrollbarVisibility="always"
         label="sidebar-tree-scroll"
-        style={{ flex: 1, minHeight: 0, marginTop: space.lg }}
-        contentStyle={{ paddingHorizontal: space.sm, paddingBottom: space.md }}
+        style={{ flex: 1, minHeight: 0 }}
+        contentStyle={{ paddingLeft: navPanelLeftPadding(), paddingRight: space.sm, paddingBottom: space.md }}
       >
         <SpaceShortcuts onNavigate={props.onNavigate} />
         <DeviceSidebarTree onNavigate={props.onNavigate} />
@@ -1200,7 +1225,7 @@ function DeviceNavPanel(props: { onNavigate?: () => void }) {
 function SuperAgentNavPanel(props: { onNavigate?: () => void }) {
   return (
     <SidebarPanel label={tr("nav.superAgent")} footer={<>
-      <View style={{ paddingHorizontal: space.sm }}>
+      <View style={{ paddingLeft: navPanelLeftPadding(), paddingRight: space.sm }}>
         <SidebarRow
           label={tr("nav.library")}
           icon="package"
@@ -1215,7 +1240,7 @@ function SuperAgentNavPanel(props: { onNavigate?: () => void }) {
       </View>
       <AccountRow />
     </>}>
-      <View style={{ paddingHorizontal: space.sm, gap: layout.navItemGap, flexShrink: 0 }}>
+      <View style={{ paddingLeft: navPanelLeftPadding(), paddingRight: space.sm, gap: layout.navItemGap, flexShrink: 0 }}>
         <SidebarRow
           label={tr("nav.superAgent")}
           leading={<BitMatrixGlyph size={14} color={palette().chromeText} />}
@@ -1264,7 +1289,7 @@ function SuperAgentNavPanel(props: { onNavigate?: () => void }) {
         scrollbarVisibility="always"
         label="sidebar-history"
         style={{ flex: 1, minHeight: 0, marginTop: space.lg }}
-        contentStyle={{ paddingHorizontal: space.sm, paddingBottom: space.md }}
+        contentStyle={{ paddingLeft: navPanelLeftPadding(), paddingRight: space.sm, paddingBottom: space.md }}
       >
         <If when={showCloudHistory()}>
           <ConversationHistory onOpen={props.onNavigate} />
@@ -2266,6 +2291,9 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
           height: compactShell() ? layout.phoneTopBarHeight : layout.topBarHeight,
           paddingLeft: compactShell() ? space.md : space.sm,
           paddingRight: compactShell() ? space.xs : (props.captionInset?.() ?? 0) + space.md,
+          paddingBottom: !auxAsSheet() && (auxPaneSide() !== "bottom" || auxFillsScene())
+            ? sceneToolbarBottomPadding()
+            : 0,
           flexDirection: "row",
           alignItems: "stretch",
           gap: space.sm,
@@ -2675,6 +2703,8 @@ const overlayNav = computed(() => !compactShell() && shellWidth() > 0 && shellWi
 const sidebarDocked = computed(() => drawerOpen() && !compactShell() && !overlayNav());
 
 const nativeWindowsCanvas = computed(() => nativeWindow() && windowPlatform() === "windows");
+const nativeMacCanvas = computed(() => nativeWindow() && windowPlatform() === "macos" && !compactShell());
+const windowToolbarBottomPadding = computed(() => nativeMacCanvas() ? macToolbarBottomPadding : 0);
 // The desktop scene and sidebar share the caption row. A compact window cannot
 // reserve the system buttons' width in its touch-sized scene headers.
 const hasWindowsTitleBar = computed(() => nativeWindowsCanvas() && compactShell() && windowControlsRightInsetPx() > 0);
@@ -2682,7 +2712,17 @@ const workspaceCaptionInset = computed(() => hasWindowsTitleBar() ? 0 : windowCo
 const joinedWindowsCanvas = computed(() => nativeWindowsCanvas() && sidebarDocked());
 const floatingCanvas = computed(() => !compactShell() && !nativeWindowsCanvas());
 const canvasEdgeInset = computed(() => floatingCanvas() ? layout.canvasInset : 0);
+const canvasTopInset = computed(() => workspaceCaptionInset() > 0 ? 0 : canvasEdgeInset());
+const navPanelLeftPadding = computed(() => {
+  const windowInset = sidebarDocked() ? canvasTopInset() : 0;
+  // The sidebar rows already inset their leading icon or text by space.sm.
+  if (nativeMacCanvas()) return Math.max(0, macWindowControlsInset - windowInset - space.sm);
+  return windowInset > 0 ? 0 : space.sm;
+});
 const canvasLeftInset = computed(() => !floatingCanvas() || sidebarDocked() ? 0 : layout.canvasInset);
+const canvasFrameWidth = computed(() => floatingCanvas() ? layout.chromeBorderWidth : 0);
+const sidebarTopBarInset = computed(() => canvasTopInset() + canvasFrameWidth());
+const collapsedNavInset = computed(() => Math.max(space.sm, trafficLightInsetPx() - canvasLeftInset() - canvasFrameWidth()));
 // Keep the floating canvas's existing docking threshold. On Windows the canvas meets the frame on every edge.
 const canvasWidthAllowance = computed(() => floatingCanvas() ? 2 * layout.canvasInset : 0);
 
@@ -2741,9 +2781,32 @@ const auxAtCanvasRight = computed(() =>
   auxPaneOpen() && (auxFillsScene() || (auxPaneSide() === "right" && !auxAsSheet())),
 );
 
+const sceneCanHostNavigation = computed(() => {
+  if (auxPaneOpen() && (auxFillsScene() || (auxPaneSide() === "left" && !auxAsSheet()))) return false;
+  switch (sceneGroupKey()) {
+    case "sessions": return !compactChatOpen();
+    case "openbitfun": return openBitFunSceneReady() && Boolean(activeConversationId());
+    case "files": return filesSceneReady();
+    case "git": return gitSceneReady();
+    case "terminal": return terminalSceneReady();
+    case "browser": return true;
+    default: return false;
+  }
+});
+const inlineSceneNavigation = computed(() =>
+  nativeMacCanvas() && !sidebarDocked() && sceneCanHostNavigation(),
+);
+const collapsedSceneNavigation = {
+  inset: collapsedNavInset,
+  actions: () => <CollapsedNavActions />,
+};
+const sceneLeadingNavigation = () => inlineSceneNavigation() && !drawerOpen() ? collapsedSceneNavigation : null;
+
 function showSceneTopBar(): boolean {
-  return !hasWindowsTitleBar() && (!sidebarDocked() || pageDrawsWindowControls());
+  return !hasWindowsTitleBar() && ((!sidebarDocked() && !inlineSceneNavigation()) || pageDrawsWindowControls());
 }
+
+const sceneToolbarBottomPadding = computed(() => showSceneTopBar() ? 0 : windowToolbarBottomPadding());
 
 function sceneAtWindowTop(): boolean {
   return !hasWindowsTitleBar() && usesNativeDragRegions() && !compactShell() && !showSceneTopBar();
@@ -2763,7 +2826,7 @@ function showCaptionDivider(): boolean {
 
 function canvasCaptionInset(): number {
   if (compactShell() || showSceneTopBar()) return 0;
-  const rightFrame = floatingCanvas() ? canvasEdgeInset() + 1 : 0;
+  const rightFrame = canvasEdgeInset() + canvasFrameWidth();
   return Math.max(0, workspaceCaptionInset() - rightFrame);
 }
 
@@ -2862,11 +2925,8 @@ function WindowsTitleBar() {
 }
 
 /**
- * The canvas's 44 top bar on desktop: the sidebar toggle and back/forward when
- * the sidebar is hidden (76 kept for the traffic lights), a drag region, and
- * the window controls the frameless window needs. Scenes draw their own
- * headers under it; it carries nothing scene-specific except the workspace
- * tools while a session is open.
+ * The window chrome for scenes without inline navigation and hosts that need
+ * the app to draw window controls.
  */
 function SceneTopBar() {
   return (
@@ -2878,13 +2938,14 @@ function SceneTopBar() {
         flexShrink: 0,
         minWidth: 0,
         overflow: "hidden",
-        paddingLeft: !drawerOpen() && trafficLightInsetPx() > 0 ? layout.trafficLightInset : space.sm,
+        paddingLeft: !drawerOpen() ? collapsedNavInset() : space.sm,
         paddingRight: workspaceCaptionInset() > 0 ? workspaceCaptionInset() : space.sm,
+        paddingBottom: windowToolbarBottomPadding(),
         flexDirection: "row",
         alignItems: "center",
         gap: space.sm,
         backgroundColor: palette().canvas,
-        borderBottomWidth: 1,
+        borderBottomWidth: layout.chromeBorderWidth,
         borderColor: palette().borderSubtle,
       }}
     >
@@ -3638,16 +3699,20 @@ function StudioApp() {
             <View
               testID="docked-sidebar"
               style={{
-                width: navWidth(),
+                // The saved sidebar width includes the window gutter so moving the
+                // sidebar inward keeps the divider and the canvas in place.
+                width: navWidth() - canvasTopInset(),
+                marginLeft: canvasTopInset(),
+                marginTop: canvasTopInset(),
                 flexShrink: 1,
-                minWidth: layout.navMinWidth,
-                maxWidth: layout.navMaxWidth,
+                minWidth: layout.navMinWidth - canvasTopInset(),
+                maxWidth: layout.navMaxWidth - canvasTopInset(),
                 minHeight: 0,
                 flexDirection: "column",
                 backgroundColor: palette().chromeBg,
               }}
             >
-              <NavBar />
+              <NavBar windowInset={canvasTopInset()} />
               <NavPanel />
             </View>
             <SplitHandle
@@ -3682,7 +3747,7 @@ function StudioApp() {
           flex: 1,
           minWidth: 0,
           minHeight: 0,
-          marginTop: workspaceCaptionInset() > 0 ? 0 : canvasEdgeInset(),
+          marginTop: canvasTopInset(),
           marginRight: canvasEdgeInset(),
           marginBottom: canvasEdgeInset(),
           marginLeft: canvasLeftInset(),
@@ -3697,7 +3762,7 @@ function StudioApp() {
           borderTopRightRadius: floatingCanvas() ? layout.canvasRadius : 0,
           borderBottomRightRadius: floatingCanvas() ? layout.canvasRadius : 0,
           borderCurve: floatingCanvas() ? "continuous" : "circular",
-          borderWidth: floatingCanvas() ? 1 : 0,
+          borderWidth: canvasFrameWidth(),
           borderColor: palette().borderSubtle,
           backgroundColor: palette().canvas,
           boxShadow: floatingCanvas() || joinedWindowsCanvas() ? palette().shadowSceneEdge : undefined,
@@ -3733,17 +3798,26 @@ function StudioApp() {
                 style={{ flexDirection: "column", overflow: "visible" }}
               >
                 <ErrorBoundary
-                  fallback={(error, reset) => <SceneErrorCard error={error} reset={reset} area="scene" />}
+                  fallback={(error, reset) => (
+                    <>
+                      <If when={inlineSceneNavigation()}><SceneTopBar /></If>
+                      <SceneErrorCard error={error} reset={reset} area="scene" />
+                    </>
+                  )}
                 >
                   {/* Keyed by canonical scene group so switching primary routes gets a crisp 110ms GPU settle without remounting Library sub-tabs. */}
                   <SceneCaptionInset.Provider value={sceneCaptionInset}>
                     <SceneAtWindowTop.Provider value={sceneAtWindowTop}>
-                      <SceneWorkbenchTabs.Provider value={{ visible: () => desktopWorkbench() && !showSceneTopBar(),
-                        render: () => <WorkbenchTabs /> }}>
-                        <SmoothSwap swapKey={sceneGroupKey} skipInitial>
-                          {group => sceneElementForGroup(group)}
-                        </SmoothSwap>
-                      </SceneWorkbenchTabs.Provider>
+                      <SceneToolbarBottomPadding.Provider value={sceneToolbarBottomPadding}>
+                        <SceneLeadingNavigation.Provider value={sceneLeadingNavigation}>
+                          <SceneWorkbenchTabs.Provider value={{ visible: () => desktopWorkbench() && !showSceneTopBar(),
+                            render: () => <WorkbenchTabs /> }}>
+                            <SmoothSwap swapKey={sceneGroupKey} skipInitial>
+                              {group => sceneElementForGroup(group)}
+                            </SmoothSwap>
+                          </SceneWorkbenchTabs.Provider>
+                        </SceneLeadingNavigation.Provider>
+                      </SceneToolbarBottomPadding.Provider>
                     </SceneAtWindowTop.Provider>
                   </SceneCaptionInset.Provider>
                 </ErrorBoundary>
