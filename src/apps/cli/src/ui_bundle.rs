@@ -10,12 +10,34 @@
 //! plain `cargo build`) answers `ui_bundle_unavailable` instead of serving a
 //! UI from another build.
 
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 use openbitfun_obp::server::UiBundleSource;
 use serde_json::Value;
 
 include!(concat!(env!("OUT_DIR"), "/embedded_ui_bundle.rs"));
+
+/// Optional directory-based web UI root when running in development or when
+/// `OPENBITFUN_WEB_UI_DIR` overrides the embedded bundle.
+pub(crate) fn fallback_web_root() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(dir) = std::env::var_os("OPENBITFUN_WEB_UI_DIR") {
+        if !dir.is_empty() {
+            candidates.push(PathBuf::from(dir));
+        }
+    }
+    if EMBEDDED_UI_MANIFEST.is_none() && cfg!(debug_assertions) {
+        candidates.push(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../target/desktop-nsh/web/OpenBitFun"),
+        );
+    }
+    candidates
+        .into_iter()
+        .find(|dir| dir.join("index.html").is_file())
+        .and_then(|dir| dir.canonicalize().ok())
+}
 
 /// The bundle compiled into this executable, or why there is none.
 pub(crate) fn source() -> Arc<UiBundleSource> {

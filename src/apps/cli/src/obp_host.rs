@@ -33,6 +33,7 @@ use openbitfun_link::MeshStatus;
 use openbitfun_obp::server::{
     serve_on_link, CloudAgentPolicy, CloudAgentPolicyFuture, MeshAuthority, ObpBackend,
     ObpDispatchFuture, ObpServer, ObpServerOptions, PairKeyFuture, PeerHostKind,
+    DEFAULT_LOOPBACK_PORT,
 };
 use openbitfun_obp::EventHub;
 use serde::{Deserialize, Serialize};
@@ -54,11 +55,49 @@ const STATUS_FRESH_MS: u64 = 60_000;
 
 struct CliObpHost {
     hub: Arc<EventHub>,
-    link: Arc<Link>,
+    link: Option<Arc<Link>>,
     server: Arc<ObpServer>,
 }
 
+/// Loopback addresses for `openbitfun --web`.
+#[derive(Debug, Clone)]
+pub(crate) struct WebLoopbackInfo {
+    pub loopback_url: String,
+    pub owner_url: String,
+}
+
 static HOST: OnceLock<CliObpHost> = OnceLock::new();
+
+fn env_port(name: &str, default: u16) -> u16 {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.trim().parse().ok())
+        .unwrap_or(default)
+}
+
+fn build_cli_obp_server(
+    dir: &std::path::Path,
+) -> Result<(Arc<EventHub>, Arc<dyn ObpBackend>, Arc<ObpServer>), String> {
+    let hub = EventHub::new(openbitfun_obp::DEFAULT_EVENT_REPLAY_CAPACITY);
+    let backend = Arc::new(CliObpBackend {
+        hub: Arc::clone(&hub),
+        data_dir: dir.display().to_string(),
+        instance: OnceLock::new(),
+    });
+    let mut options = ObpServerOptions::new(dir.join("obp"));
+    // Loopback is only bound when `start_web_loopback` (`openbitfun --web`) is called.
+    options.loopback_port = env_port("OPENBITFUN_OBP_PORT", DEFAULT_LOOPBACK_PORT);
+    // Optional disk bundle in dev builds (`OPENBITFUN_WEB_UI_DIR` or `target/desktop-nsh/web`);
+    // release binaries serve directly from the compiled-in `ui_bundle`.
+    options.web_root = crate::ui_bundle::fallback_web_root();
+    // The web UI a browser loads from this host (compiled in; see `crate::ui_bundle`).
+    options.ui_bundle = Some(crate::ui_bundle::source());
+    let instance_slot = Arc::clone(&backend);
+    let fleet_backend: Arc<dyn ObpBackend> = Arc::clone(&backend) as Arc<dyn ObpBackend>;
+    let server = ObpServer::new(backend, options).map_err(|error| error.to_string())?;
+    let _ = instance_slot.instance.set(server.instance_id().to_string());
+    Ok((hub, fleet_backend, server))
+}
 
 /// Returns whether the running OBP host accepted the event for its controller stream.
 pub(crate) fn publish_event(event: &str, payload: &Value) -> bool {
@@ -70,8 +109,8 @@ pub(crate) fn publish_event(event: &str, payload: &Value) -> bool {
 /// Re-checks whether this process should be on Link now (routing started or
 /// stopped, remote control switched).
 pub(crate) fn wake() {
-    if let Some(host) = HOST.get() {
-        host.link.wake();
+    if let Some(link) = HOST.get().and_then(|host| host.link.as_ref()) {
+        link.wake();
     }
 }
 
@@ -81,11 +120,46 @@ pub(crate) async fn shutdown() {
         crate::fleet_host::stop();
         crate::account_settings_sync::detach_replica(false);
         host.server.shutdown();
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(8), host.link.shutdown()).await;
+        if let Some(link) = &host.link {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(8), link.shutdown()).await;
+        }
         if let Some(dir) = host_dir() {
             let _ = std::fs::remove_file(dir.join(STATUS_FILE));
         }
     }
+}
+
+/// Starts the local loopback HTTP/WebSocket web UI listener for `openbitfun --web`.
+pub(crate) async fn start_web_loopback() -> anyhow::Result<WebLoopbackInfo> {
+    if HOST.get().is_none() {
+        let dir = host_dir()
+            .ok_or_else(|| anyhow::anyhow!("CLI web UI unavailable: no user data directory"))?;
+        let (hub, _backend, server) = build_cli_obp_server(&dir)
+            .map_err(|error| anyhow::anyhow!("CLI OBP listener unavailable: {error}"))?;
+        let _ = HOST.set(CliObpHost {
+            hub,
+            link: None,
+            server,
+        });
+    }
+    let host = HOST
+        .get()
+        .ok_or_else(|| anyhow::anyhow!("CLI OBP listener failed to initialize"))?;
+    if !host.server.has_web_ui() {
+        return Err(anyhow::anyhow!(
+            "No web UI bundle is available for `openbitfun --web`. Build/install the CLI with `pnpm run cli:build` (or build the dev bundle with `pnpm run desktop-nsh:web` / set OPENBITFUN_WEB_UI_DIR)."
+        ));
+    }
+    let addr = host
+        .server
+        .start_loopback()
+        .await
+        .map_err(|error| anyhow::anyhow!("Failed to start local web UI listener: {error}"))?;
+    let owner_token = host.server.owner_token();
+    Ok(WebLoopbackInfo {
+        loopback_url: format!("http://{addr}/"),
+        owner_url: format!("http://{addr}/?token={owner_token}"),
+    })
 }
 
 /// Starts the host for this process (idempotent). Link stays idle until
@@ -102,30 +176,14 @@ pub(crate) fn install(runtime: &Arc<CliRuntimeContext>) {
         tracing::warn!("CLI remote control over Link unavailable: no user data directory");
         return;
     };
-    let hub = EventHub::new(openbitfun_obp::DEFAULT_EVENT_REPLAY_CAPACITY);
-    let backend = Arc::new(CliObpBackend {
-        hub: Arc::clone(&hub),
-        data_dir: dir.display().to_string(),
-        instance: OnceLock::new(),
-    });
-    let mut options = ObpServerOptions::new(dir.join("obp"));
-    // No loopback listener: the CLI's own UI is the terminal; browsers on
-    // this machine use the desktop app or the web controller.
-    options.loopback_port = 0;
-    // The web UI a browser loads from this host (compiled in; see
-    // `crate::ui_bundle`).
-    options.ui_bundle = Some(crate::ui_bundle::source());
-    let instance_slot = Arc::clone(&backend);
-    let fleet_backend: Arc<dyn ObpBackend> = Arc::clone(&backend) as Arc<dyn ObpBackend>;
-    let fleet_hub = Arc::clone(&hub);
-    let server = match ObpServer::new(backend, options) {
-        Ok(server) => server,
+    let (hub, fleet_backend, server) = match build_cli_obp_server(&dir) {
+        Ok(parts) => parts,
         Err(error) => {
             tracing::warn!("CLI OBP listener unavailable: {error}");
             return;
         }
     };
-    let _ = instance_slot.instance.set(server.instance_id().to_string());
+    let fleet_hub = Arc::clone(&hub);
     let gate = Arc::new(Mutex::new("starting"));
     let link = Link::start(
         LinkOptions::from_environment(dir.join("mesh"), env!("CARGO_PKG_VERSION")),
@@ -136,7 +194,7 @@ pub(crate) fn install(runtime: &Arc<CliRuntimeContext>) {
     );
     let host = CliObpHost {
         hub,
-        link: Arc::clone(&link),
+        link: Some(Arc::clone(&link)),
         server: Arc::clone(&server),
     };
     if HOST.set(host).is_err() {
