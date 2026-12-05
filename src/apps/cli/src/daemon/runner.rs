@@ -53,6 +53,22 @@ pub(crate) async fn run_daemon() -> Result<()> {
         tracing::warn!("Initial daemon device claim failed; will retry: {error}");
     }
 
+    // Serve the local/LAN Web UI in the background whenever the daemon is up
+    // so `openbitfun web` can print the live URL and return immediately.
+    if !std::env::var("OPENBITFUN_OBP_LISTENER")
+        .map(|value| value.eq_ignore_ascii_case("off") || value == "0")
+        .unwrap_or(false)
+    {
+        match crate::obp_host::start_web_loopback().await {
+            Ok(info) => tracing::info!(
+                "Daemon web UI listening at {} (lan={})",
+                info.loopback_url,
+                info.lan_url.as_deref().unwrap_or("none")
+            ),
+            Err(error) => tracing::warn!("Daemon web UI listener not started: {error}"),
+        }
+    }
+
     // Continuous account settings sync (30s pull + debounced push) so this
     // always-on host converges with cloud changes made on other devices and
     // attached controllers see fresh config without reconnecting.
