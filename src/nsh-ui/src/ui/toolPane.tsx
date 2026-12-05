@@ -9,7 +9,7 @@ import { tr } from "../i18n";
 import { remoteWorkspaceAliasOf } from "../sshRemoteStore";
 import { activeScene, activeWorkspace, activeWorkspaceKey, navigateScene, showDevice } from "../state";
 import { compactLayout, layout, palette, space, textStyle } from "../theme";
-import { SceneAtWindowTop, SceneCaptionInset, SceneWorkbenchTabs } from "./titleBar";
+import { SceneAtWindowTop, SceneCaptionInset, SceneLeadingNavigation, SceneToolbarBottomPadding, SceneWorkbenchTabs } from "./titleBar";
 import { DeviceBadge, deviceException } from "./fleet";
 import { SegmentedTabs, type SegmentedTabOption } from "./primitives";
 
@@ -54,6 +54,8 @@ export function ToolPaneHeader() {
   const captionInset = SceneCaptionInset();
   const atWindowTop = SceneAtWindowTop();
   const tabs = SceneWorkbenchTabs();
+  const leading = SceneLeadingNavigation();
+  const toolbarBottomPadding = SceneToolbarBottomPadding();
   const device = () => fleetDeviceById(activeWorkspaceKey()?.deviceId);
   return (
     <View
@@ -61,17 +63,19 @@ export function ToolPaneHeader() {
       desktop={atWindowTop() ? { windowDrag: true } : undefined}
       style={{
         minHeight: layout.topBarHeight,
-        paddingLeft: tabs?.visible() ? space.xs : compactLayout() ? layout.phoneGutter : space.xxl,
+        paddingLeft: leading()?.inset() ?? (tabs?.visible() ? space.xs : compactLayout() ? layout.phoneGutter : space.xxl),
         paddingRight: captionInset() > 0 ? captionInset() + space.sm : compactLayout() ? layout.phoneGutter : space.xxl,
-        paddingVertical: compactLayout() ? space.sm : 0,
+        paddingTop: compactLayout() ? space.sm : 0,
+        paddingBottom: compactLayout() ? space.sm : toolbarBottomPadding(),
         flexDirection: compactLayout() ? "column" : "row",
         alignItems: compactLayout() ? "stretch" : "center",
         gap: compactLayout() ? space.sm : space.md,
-        borderBottomWidth: 1,
+        borderBottomWidth: layout.chromeBorderWidth,
         borderColor: palette().borderSubtle,
         backgroundColor: palette().canvas,
       }}
     >
+      <If when={leading()}>{navigation => navigation().actions()}</If>
       <View
         style={{
           flex: compactLayout() ? undefined : 1,

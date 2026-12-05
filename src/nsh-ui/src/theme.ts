@@ -1318,7 +1318,8 @@ export const layout = {
   navItemHeight: designTokens.metrics.navigationPanel.itemHeight,
   /** Vertical gap between adjacent left-sidebar buttons (1 px). */
   navItemGap: 1,
-  canvasInset: 8,
+  canvasInset: 6,
+  chromeBorderWidth: 1,
   canvasRadius: designTokens.metrics.radius.scene,
   inspectorWidth: 420,
   inspectorMinWidth: 360,
@@ -1331,7 +1332,7 @@ export const layout = {
   topBarHeight: 44,
   phoneTopBarHeight: 56,
   phoneLargeTitleBarHeight: 96,
-  /** Left space kept for the macOS traffic lights while the sidebar is hidden. */
+  /** Fallback clearance for the compact chat window's macOS traffic lights. */
   trafficLightInset: 76,
   /** UIKit's compact tab bar content height before the home-indicator inset. */
   phoneSystemTabBarHeight: 49,
@@ -1354,6 +1355,13 @@ export const layout = {
   sectionGap: 32,
   sectionHeaderGap: 8,
 } as const;
+
+/** Balance the visible clearance above and below the macOS window controls. */
+export const macToolbarBottomPadding = layout.canvasInset;
+export const macWindowTitleBarHeight =
+  layout.topBarHeight + 2 * layout.canvasInset + layout.chromeBorderWidth - macToolbarBottomPadding;
+const macWindowButtonSize = 14;
+export const macWindowControlsInset = (macWindowTitleBarHeight - macWindowButtonSize) / 2;
 
 /**
  * Unified interactive control height scale locking buttons, inputs, selects,

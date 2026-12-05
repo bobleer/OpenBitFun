@@ -26,7 +26,7 @@ import type {
 } from "nsh";
 import { DiffView, Input, TextView } from "nsh/base";
 import { Haptics } from "nsh/mobile";
-import { CaptionActionStrip, SceneAtWindowTop, SceneCaptionInset, SceneWorkbenchTabs } from "../ui/titleBar";
+import { CaptionActionStrip, SceneAtWindowTop, SceneCaptionInset, SceneLeadingNavigation, SceneToolbarBottomPadding, SceneWorkbenchTabs } from "../ui/titleBar";
 import { fleetActive, fleetDeviceContext, invokeCommand } from "../bridge";
 import { errorMessageOf } from "../backendConnection";
 import { bindPickerNavigation } from "../ui/pickerNavigation";
@@ -1631,7 +1631,7 @@ function SessionBreadcrumb(props: {
               <Icon name="chevron-right" size={isCompact() ? 10 : 12} color={palette().textMuted} />
             </If>
             <If when={!visibleDevice() && !isCompact()}>
-              <Text style={textStyle("caption", { color: palette().textMuted })}>·</Text>
+              <Text style={textStyle("caption", { color: palette().textMuted })}>/</Text>
             </If>
             <View
               role="button"
@@ -1653,7 +1653,7 @@ function SessionBreadcrumb(props: {
             >
               <Text
                 style={{
-                  ...textStyle(isCompact() ? "micro" : "caption", {
+                  ...textStyle(isCompact() ? "micro" : "label", {
                     color: isCompact() ? palette().textMuted : palette().textSecondary,
                   }),
                   fontWeight: isCompact() ? "400" : "500",
@@ -1723,6 +1723,7 @@ function SessionToolsToggleButton() {
 function SessionHeaderBar(props: {
   paneToRight?: () => boolean;
   workbenchTabs?: boolean;
+  leadingNavigation?: boolean;
   testID?: string;
   titleTestID?: string;
   title: () => string;
@@ -1748,6 +1749,9 @@ function SessionHeaderBar(props: {
   const atWindowTop = SceneAtWindowTop();
   const tabs = SceneWorkbenchTabs();
   const showTabs = () => props.workbenchTabs && !props.tall?.() && tabs?.visible();
+  const sceneNavigation = SceneLeadingNavigation();
+  const toolbarBottomPadding = SceneToolbarBottomPadding();
+  const leading = () => props.leadingNavigation ? sceneNavigation() : null;
   const captionInset = () => props.paneToRight?.() ? 0 : sceneInset();
   const focusLabel = () =>
     typeof props.focusAccessibilityLabel === "function"
@@ -1768,7 +1772,6 @@ function SessionHeaderBar(props: {
     return layout.topBarHeight;
   };
   const titleColor = () => (props.inactive?.() ? palette().textSecondary : palette().text);
-  const titleWeight = () => (props.inactive?.() ? "500" : "600");
 
   return (
     <View
@@ -1782,12 +1785,13 @@ function SessionHeaderBar(props: {
         position: "relative",
         height: barHeight(),
         minHeight: barHeight(),
-        paddingLeft: showTabs() ? space.xs : isStacked() ? space.md : sessionsPadX(),
+        paddingLeft: leading()?.inset() ?? (showTabs() ? space.xs : isStacked() ? space.md : sessionsPadX()),
         paddingRight: captionInset() > 0 ? captionInset() + space.sm : space.md,
+        paddingBottom: toolbarBottomPadding(),
         justifyContent: "center",
         gap: space.hair,
         backgroundColor: palette().canvas,
-        borderBottomWidth: 1,
+        borderBottomWidth: layout.chromeBorderWidth,
         borderColor: props.bordered?.() ? palette().borderSubtle : "transparent",
         flexShrink: 0,
         ...paintTransition(MOTION_DURATION.fast),
@@ -1796,6 +1800,7 @@ function SessionHeaderBar(props: {
       <ConversationToolbar style={{ gap: space.sm, minHeight: isStacked() ? 0 : layout.topBarHeight - space.lg }}
         actions={<CaptionActionStrip inset={captionInset()} gap={space.hair}>{props.actions}</CaptionActionStrip>}
       >
+        <If when={leading()}>{navigation => navigation().actions()}</If>
         <View
           role={focusActive() ? "button" : undefined}
           accessibilityLabel={focusLabel()}
@@ -1833,8 +1838,8 @@ function SessionHeaderBar(props: {
                 <ConversationTitle
                   testID={props.titleTestID}
                   style={{
-                    ...textStyle(isStacked() ? "caption" : "sectionTitle", { color: titleColor() }),
-                    fontWeight: titleWeight(),
+                    ...textStyle(isStacked() ? "caption" : "label", { color: titleColor() }),
+                    fontWeight: "500",
                     ...(isStacked() ? { lineHeight: textLineHeight(12, 1.25) } : {}),
                     minWidth: 0,
                     numberOfLines: 1,
@@ -2100,6 +2105,7 @@ function ConversationHeader(props: { paneToRight: () => boolean; auxPaneHosted?:
             testID="session-header"
             workbenchTabs={!splitPaneOpen()}
             paneToRight={props.paneToRight}
+            leadingNavigation
             titleTestID="session-title"
             title={() => desktopWelcome() ? "" : headerTitle()}
             focused={() => splitPaneOpen() && focusedPane() === 0}
