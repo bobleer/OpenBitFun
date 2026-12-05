@@ -1,6 +1,7 @@
 import { type JSX } from "nsh";
 import { UiTheme } from "../../../../design-system/packages/nsh-ui/src/appearance";
 import { NavigationItem, NavigationLabel } from "../../../../design-system/packages/nsh-ui/src/navigation";
+import { designTokens } from "../generated/designTokens";
 import { compactLayout, componentChromeAppearance, layout, palette, space } from "../theme";
 import { Icon, type IconName } from "./icons";
 import { TooltipBubble } from "./primitives";
@@ -27,7 +28,8 @@ export function SidebarRow(props: {
     <UiTheme.Provider value={componentChromeAppearance()}>
       <NavigationItem label={props.accessibilityLabel ?? props.label} selected={props.active}
         variant={props.variant} disabled={props.disabled} tooltip={tip()} onPress={props.onPress}
-        height={props.touchSized ? layout.touchTarget : undefined} leadingSize={space.lg} endContent={props.trailing}
+        height={props.touchSized ? layout.touchTarget : undefined} leadingSize={designTokens.metrics.navigationPanel.iconSize}
+        endContent={props.trailing}
         leading={
           <If when={props.leading} else={<Icon name={props.icon ?? "inbox"} size={space.lg} color={palette().chromeTextMuted} />}>
             {props.leading}

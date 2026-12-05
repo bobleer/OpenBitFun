@@ -1029,7 +1029,7 @@ function AccountRow() {
       <UiTheme.Provider value={componentChromeAppearance()}>
         <NavigationItem label="account-row" expanded={accountMenuOpen()} style={{ flex: 1 }}
           onPress={() => accountMenuOpen.update(open => !open)}
-          leadingSize={space.lg} leading={<AccountAvatar size={space.xl} testID="sidebar-account-avatar" />}
+          leading={<AccountAvatar size={space.xl} testID="sidebar-account-avatar" />}
           endContent={<If when={isUpdateDownloading()}><AppUpdateProgress /></If>}>
           <NavigationLabel testID="sidebar-account-label">{accountLabel()}</NavigationLabel>
         </NavigationItem>

@@ -442,6 +442,7 @@ test("snapshot storage cleans only confirmed preview revisions and refreshes act
   await app.press("snapshot-storage-clean");
   await app.waitFor("Permanently delete these file snapshots?");
   await app.press("Cancel");
+  await app.waitFor("Permanently delete these file snapshots?", { state: "gone" });
   expect(cleaned).toBe(false);
   await app.press("snapshot-storage-clean");
   await app.press("snapshot-storage-confirm");
