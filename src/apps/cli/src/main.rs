@@ -1931,6 +1931,7 @@ async fn run_web_mode(foreground: bool) -> Result<()> {
         BootstrapProfile::Interactive,
     )
     .await?;
+    obp_host::bind_runtime(&runtime);
 
     if let Ok(account_info) = runtime.account_runtime().account_info().await {
         tracing::info!(
