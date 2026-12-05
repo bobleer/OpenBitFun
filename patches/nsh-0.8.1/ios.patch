@@ -31,7 +31,7 @@
          };
 --- a/src/mount.rs
 +++ b/src/mount.rs
-@@ -7202,7 +7202,7 @@ fn compact_top(split: &crate::split::SplitHost) -> Option<NodeId> {
+@@ -7292,7 +7292,7 @@ fn compact_top(split: &crate::split::SplitHost) -> Option<NodeId> {
  }
  
  pub(crate) fn reduce_motion() -> bool {

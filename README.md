@@ -154,7 +154,7 @@ pnpm install
 pnpm run desktop:dev
 ```
 
-`pnpm install` automatically downloads and verifies (SHA-256) the pinned NSH CLI (`v0.8.0`) into `~/.nsh/bin` and links it into `node_modules/.bin/nsh` (set `OPENBITFUN_SKIP_NSH_INSTALL=1` to skip; see [`docs/architecture/nsh-frontend.md`](docs/architecture/nsh-frontend.md)). `desktop:dev` builds with the active Rust toolchain before launch and hot-reloads TSX in the native window as you save. Restart it after Rust changes. Use `pnpm run desktop:dev -- --no-hmr` to launch from the built UI bundle, `pnpm run desktop:preview:debug` to reuse the last build, or `pnpm run nsh-ui:dev` for browser-only UI development. See the [CLI guide](./src/apps/cli/README.md) for the command-line workflow.
+`pnpm install` automatically downloads and verifies (SHA-256) the pinned NSH CLI (`v0.8.1`) into `~/.nsh/bin` and links it into `node_modules/.bin/nsh` (set `OPENBITFUN_SKIP_NSH_INSTALL=1` to skip; see [`docs/architecture/nsh-frontend.md`](docs/architecture/nsh-frontend.md)). `desktop:dev` builds with the active Rust toolchain before launch and hot-reloads TSX in the native window as you save. Restart it after Rust changes. Use `pnpm run desktop:dev -- --no-hmr` to launch from the built UI bundle, `pnpm run desktop:preview:debug` to reuse the last build, or `pnpm run nsh-ui:dev` for browser-only UI development. See the [CLI guide](./src/apps/cli/README.md) for the command-line workflow.
 
 </details>
 

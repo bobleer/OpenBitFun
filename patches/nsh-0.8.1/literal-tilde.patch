@@ -1,6 +1,6 @@
 --- a/src/text_view/markdown/mod.rs
 +++ b/src/text_view/markdown/mod.rs
-@@ -333,6 +333,8 @@ fn plugins_keep_constructs(parser: &Parser) -> bool {
+@@ -332,6 +332,8 @@ fn plugins_keep_constructs(parser: &Parser) -> bool {
  fn own_options(parser: &Parser, frontmatter: bool, mdx: bool) -> ParseOptions {
      let opts = &parser.options;
      let mut options = ParseOptions::gfm();

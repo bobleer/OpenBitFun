@@ -33,7 +33,7 @@
          rtl: gtk::Widget::default_direction() == gtk::TextDirection::Rtl,
          screen_reader,
      }
-@@ -475,7 +471,7 @@ fn update(surface: &Surface, appearance: Appearance) {
+@@ -494,7 +490,7 @@ fn update(surface: &Surface, appearance: Appearance) {
      env.locale = LOCALE.with(|l| *l);
      env.locale_settings = locale_settings();
      env.font_scale = appearance.font_scale;
@@ -42,60 +42,10 @@
      env.rtl = appearance.rtl;
      env.screen_reader = appearance.screen_reader;
      env.pixel_ratio = crate::window::primary(surface)
---- a/src/keymap.rs
-+++ b/src/keymap.rs
-@@ -152,6 +152,7 @@ pub(crate) fn attach(surface: &Rc<Surface>, root: &NshView) {
-                 let held = &surface.keymap.held;
-                 if repeat || held.get() != Some(id) {
-                     held.set(Some(id));
-+                    crate::text_input::flush_focused_change(widget);
-                     surface.event(
-                         ROOT_ID,
-                         EventKind::KeyCommand,
-@@ -211,6 +212,7 @@ pub(crate) fn press(surface: &Surface, stroke: Keystroke) -> bool {
-         .rev()
-         .find(|b| b.keystroke == stroke && fires(b));
-     if let Some(binding) = fired {
-+        crate::text_input::flush_focused_change(root.upcast_ref());
-         surface.event(
-             ROOT_ID,
-             EventKind::KeyCommand,
-@@ -314,6 +316,7 @@ pub(crate) fn raw(surface: &Surface, event: &gtk::gdk::Event, repeat: bool) -> R
-         watch_releases(surface, &window);
-     }
-     surface.keymap.held.set(Some(binding.id));
-+    crate::text_input::flush_focused_change(root.upcast_ref());
-     surface.event(
-         ROOT_ID,
-         EventKind::KeyCommand,
---- a/src/text_input.rs
-+++ b/src/text_input.rs
-@@ -1667,6 +1667,22 @@ pub(crate) fn accessory(_surface: &Rc<Surface>, _parent: &NshView, child: &NshVi
-     log::debug!("input accessory {} is not shown on Linux", child.id());
- }
- 
-+/// Reports text already typed before a shortcut acts on the focused input.
-+pub(crate) fn flush_focused_change(widget: &gtk::Widget) {
-+    let Some(input) = widget
-+        .root()
-+        .and_then(|root| root.focus())
-+        .and_then(|focus| focus.ancestor(NshView::static_type()))
-+        .and_downcast::<NshView>()
-+        .and_then(|view| view.state().input.clone())
-+    else {
-+        return;
-+    };
-+    if let Some(cx) = input.cx.get() {
-+        cx.flush_change();
-+    }
-+}
-+
- /// `focus()`.
- pub(crate) fn focus(view: &NshView) {
-     let input = view.state().input.clone();
 --- a/src/app.rs
 +++ b/src/app.rs
-@@ -809,9 +809,9 @@
+@@ -808,11 +808,11 @@ pub fn run_app(source: AppSource, mut options: AppOptions) -> glib::ExitCode {
+     // restart starts it again.
      nsh_core::restart::run_at_exit();
      if RESTART.take() {
 -        if cfg!(feature = "dev") {
@@ -110,3 +60,4 @@
 +        if let Err(err) = nsh_core::restart::spawn_after_exit() {
              log::error!("cannot restart the app: {err}");
          }
+     }

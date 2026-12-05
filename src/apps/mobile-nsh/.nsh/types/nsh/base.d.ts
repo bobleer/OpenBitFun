@@ -3646,7 +3646,7 @@ export interface DatePickerProps extends Omit<ComponentHostProps, "accessibility
   hourCycle?: HourCycle;
   /** The time a date gets before the user sets one (default `00:00`). */
   defaultTime?: string | null;
-  /** A clear button while there is a value (`gpui-component`'s `cleanable`): a press clears it, reported by `onChange(null)`. */
+  /** A clear button while there is a value (`gpui-component`'s `cleanable`): a press clears it, reported by `onChange(null)`, as do Delete and Backspace on the trigger. */
   cleanable?: boolean;
   /** Buttons in the popup that set the value (`gpui-component`'s `presets`): today, the last seven days. */
   presets?: (DateRangePreset)[];
@@ -4826,7 +4826,7 @@ export interface ResizablePanelGroupProps extends ComponentHostProps {
   renderHandle?: (value: ResizeHandleContext) => JSX.Element;
   /** The panels: `ResizablePanel`s, its direct children. Made where the group places them, so they find it. */
   children?: JSX.Element;
-  /** A drag of a handle ended and moved it: the size of every visible panel along the axis, in the order they are laid out (left to right, top to bottom). Pass them back as the panels' `size` to keep the layout (when the app makes the group again, saved with its settings). */
+  /** A drag of a handle ended and moved it: the size of every visible panel along the axis, in the order they are laid out (left to right, top to bottom). Pass them back as the panels' `size` to keep the layout (when the app makes the group again, saved with its settings). A main-axis resize of the group also ends an active drag and reports its last applied sizes, so the app retains the user's preference. */
   onResize?: (event: { sizes: (number)[] }) => void;
 }
 

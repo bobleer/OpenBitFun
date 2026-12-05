@@ -52,7 +52,7 @@ selection and heavy-output verification are documented in
 [`tests/e2e/AGENTS.md`](../tests/e2e/AGENTS.md); results and outstanding work are
 tracked in the [workload report](../docs/performance/06-workload-residency-baseline-2026-11-05.md).
 
-## NSH 0.8.0 platform animation settings
+## NSH 0.8.1 platform animation settings
 
 OpenBitFun plays its authored transitions on every platform. NSH also controls
 native navigation, layout and widget animations below the shared UI. The
@@ -70,7 +70,7 @@ the mobile app's `nsh.lock`. Update these patches together with the NSH pin.
 Run `pnpm run nsh-ui:dev` for web hot reload. To verify the release bundle,
 run `pnpm run desktop-nsh:web` followed by `node scripts/test-nsh-web-motion.mjs`.
 
-## NSH 0.8.0 Markdown strikethrough
+## NSH 0.8.1 Markdown strikethrough
 
 `literal-tilde.patch` applies the parser change proposed in
 [NSH PR #4188](https://github.com/longbridge/nsh/pull/4188) to the pinned

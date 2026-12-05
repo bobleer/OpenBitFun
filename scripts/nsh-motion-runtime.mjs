@@ -1,4 +1,4 @@
-// NSH 0.8.0 consults the OS again below TSX (including style and layout
+// NSH 0.8.1 consults the OS again below TSX (including style and layout
 // transitions). Apply the product policy at its platform input. Stage immutable
 // copies per patch digest so Cargo, other apps and concurrent builds stay isolated.
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -17,14 +17,14 @@ const version = NSH_VERSION.slice(1);
 const patches = path.join(root, 'patches', `nsh-${version}`);
 const cache = path.join(root, 'target', 'nsh-runtime', version);
 const checksum = {
-  core: '1b66be38948f3ac337e4caef469810de9eb0b61e58baf2caaf1f4aa5b19ddd3b',
-  base: '3b10a3d1c9d55fb34516d7d7d32d0c5b97f4c6822501d53a165f905c691a6631',
-  web: 'c218216e2aa8a271c8ef1f5a2812825e5ee5241de0f489e2ef035f6e0621327e',
-  macos: 'b216d5cda484c4898a8ff5a0ef6c735840fcece7d53e0b23574c15f56dc54606',
-  windows: '59ff20e33641dd6af6b9f413d2f8a3e5bec670bcec61f9da3b9a51558be0fb81',
-  linux: 'd658a379dfa454bc599a261cc84dd3ee6f3df9f4c8c1efc5c79c55cff1899d45',
-  ios: 'a0e10afa1a2d7cf285adb8e4fdcf4bab1408979bfd38a7559b7564d4570581f2',
-  android: '966ad8d4dc57904f46f2a0e08e54a73656d391cc99aad081226c0d14e1d4ab64',
+  core: 'ad4d1b16bf80a42175276b5e918fe38babab810f735cad7b72a7253d9d7515b3',
+  base: 'c1b3a7027e64e2c3eb90011eac9ba2a5153612fc94ce708a82b3dbcd4d341e92',
+  web: 'e7a90f51c5bccabe32175b4b331db1363a9a7a0083ce3ee5b7019f6831d73556',
+  macos: '221e379a14774a9729ae5fb7488e91888d985d7a5eda9fa7441d904544df4284',
+  windows: '76fed6ee6b77aa72449c53a35898278e17a16a913e012b045fee2fcd3c259b87',
+  linux: '2ffa1e7308ee43e8c9fc56c7b9b4791c6131d7daba055d6b28fbfb9e43b0ecdb',
+  ios: 'cee27dbdb28626ba9ec1b7509361ad990c0644e81cbd82a49de2bc820f832675',
+  android: 'dc90e23e10811585b36e438df51260cd1ffe7190bb2962bd56884c83bf9fb967',
 };
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
