@@ -4,6 +4,9 @@ use crate::client::execution::tests::Journal;
 use crate::client::execution::AcpProjectionJournal;
 use crate::client::prompt::tests::Harness;
 use crate::client::session_options::AcpSessionConfigKind;
+use crate::client::session_persistence::{
+    CUSTOM_METADATA_CLIENT_ID_KEY, CUSTOM_METADATA_PROVIDER_KEY, CUSTOM_METADATA_PROVIDER_VALUE,
+};
 use agent_client_protocol::schema::{
     AgentCapabilities, SessionCapabilities, SessionResumeCapabilities,
 };
@@ -250,9 +253,11 @@ async fn model_config_selection_refreshes_dependent_options() -> OpenBitFunResul
         "configOptions": config_options.clone()
     });
     saved_options["configOptions"][0]["currentValue"] = json!("model-b");
-    session
-        .save_history(json!({"acpSessionOptions": saved_options}))
-        .await?;
+    // Saved options are only read back for records marked as ACP sessions.
+    let mut custom = json!({"acpSessionOptions": saved_options});
+    custom[CUSTOM_METADATA_PROVIDER_KEY] = json!(CUSTOM_METADATA_PROVIDER_VALUE);
+    custom[CUSTOM_METADATA_CLIENT_ID_KEY] = json!("opencode");
+    session.save_history(custom).await?;
     let path = session.root.path();
     let saved = session
         .service
