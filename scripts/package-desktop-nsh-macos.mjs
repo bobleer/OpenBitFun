@@ -102,10 +102,13 @@ copyResources(
   ],
   join(contents, "Resources"),
 );
-// The downloaded daemon carries the linker's ad hoc signature; give the copy
-// in the bundle its own so the sealed bundle verifies (release signing
-// replaces it with the Developer ID signature, `scripts/ci/package-native-macos-release.sh`).
-run("codesign", ["--force", "--sign", "-", join(contents, "Resources", flashgrep[1])]);
+// Strip unstripped symbols from the staged copy (leaving the SHA-256-verified
+// cache in `resources/flashgrep/` untouched), then give it an ad hoc signature
+// so the sealed bundle verifies (release signing replaces it with the Developer
+// ID signature, `scripts/ci/package-native-macos-release.sh`).
+const stagedFlashgrep = join(contents, "Resources", flashgrep[1]);
+run("strip", ["-x", stagedFlashgrep]);
+run("codesign", ["--force", "--sign", "-", stagedFlashgrep]);
 
 
 const xml = value => String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");

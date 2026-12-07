@@ -69,14 +69,22 @@ cpSync(so, join(app, "libopenbitfun_desktop_lib.so"));
 copyUiBundle(nshOut, join(app, "nsh"), identity);
 
 writeWebBundleManifest(join(webOut, "OpenBitFun"), identity);
+const flashgrep = flashgrepResource(options.target);
 copyResources(
   backendResources({
     webSite: join(webOut, "OpenBitFun"),
-    flashgrep: flashgrepResource(options.target),
+    flashgrep,
     dshProfile: dshProfileResource(),
   }),
   app,
 );
+if (!options.target || options.target === process.env.HOST_TRIPLE) {
+  try {
+    run("strip", ["--strip-unneeded", join(app, flashgrep[1])]);
+  } catch {
+    console.warn(`[desktop-package] strip unavailable for ${flashgrep[1]}; shipping unstripped copy`);
+  }
+}
 const icon = productIcon(identity, "linux");
 if (existsSync(icon)) cpSync(icon, join(app, `${identity.productId}.png`));
 writeFileSync(

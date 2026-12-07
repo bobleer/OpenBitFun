@@ -717,54 +717,102 @@ async fn static_files(
         return serve_bundle_file(&state, &headers, path).await;
     };
     if path == "/" || path == "/index.html" {
-        return match tokio::fs::read_to_string(root.join("index.html")).await {
+        let index = match tokio::fs::read_to_string(root.join("index.html")).await {
+            Ok(index) => Ok(index),
+            Err(plain_err) => match tokio::fs::read(root.join("index.html.br")).await {
+                Ok(br_bytes) => crate::ui_bundle::decompress_brotli(&br_bytes)
+                    .and_then(|raw| String::from_utf8(raw).ok())
+                    .ok_or_else(|| "failed to decode index.html.br".to_string()),
+                Err(_) => Err(plain_err.to_string()),
+            },
+        };
+        return match index {
             Ok(index) => html_index_response(&state, &headers, &index),
             Err(error) => page(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "The web UI could not be read",
-                &error.to_string(),
+                &error,
             ),
         };
     }
-    let Some(file) = resolve(root, path) else {
+    let plain_file = resolve(root, path);
+    let br_file = resolve(root, &format!("{path}.br"));
+    if plain_file.is_none() && br_file.is_none() {
         return page(
             StatusCode::NOT_FOUND,
             "Not found",
             "No such file in the web UI bundle.",
         );
-    };
+    }
     let accepts = header_str(&headers, header::ACCEPT_ENCODING).unwrap_or_default();
-    let mut encoded = None;
-    for (token, extension) in [("br", "br"), ("gzip", "gz")] {
-        if !accepts
+    let accepts_encoding = |token: &str| {
+        accepts
             .split(',')
             .any(|item| item.trim().split(';').next() == Some(token))
+    };
+    let (bytes, encoding) = if accepts_encoding("br") && br_file.is_some() {
+        match tokio::fs::read(br_file.as_ref().unwrap()).await {
+            Ok(bytes) => (bytes, Some("br")),
+            Err(error) => {
+                return page(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "The file could not be read",
+                    &error.to_string(),
+                )
+            }
+        }
+    } else if let Some(file) = plain_file {
+        let mut encoded = None;
+        if accepts_encoding("gzip") {
+            let mut candidate = file.clone().into_os_string();
+            candidate.push(".gz");
+            let candidate = PathBuf::from(candidate);
+            if candidate.is_file() {
+                encoded = Some((candidate, "gzip"));
+            }
+        }
+        let (source, encoding) = match encoded {
+            Some((source, encoding)) => (source, Some(encoding)),
+            None => (file, None),
+        };
+        match tokio::fs::read(&source).await {
+            Ok(bytes) => (bytes, encoding),
+            Err(error) => {
+                return page(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "The file could not be read",
+                    &error.to_string(),
+                )
+            }
+        }
+    } else {
+        // Only `<path>.br` is stored on disk; decompress on demand for non-br clients.
+        let br_bytes = match tokio::fs::read(br_file.as_ref().unwrap()).await {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                return page(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "The file could not be read",
+                    &error.to_string(),
+                )
+            }
+        };
+        match tokio::task::spawn_blocking(move || crate::ui_bundle::decompress_brotli(&br_bytes))
+            .await
+            .ok()
+            .flatten()
         {
-            continue;
-        }
-        let mut candidate = file.clone().into_os_string();
-        candidate.push(format!(".{extension}"));
-        let candidate = PathBuf::from(candidate);
-        if candidate.is_file() {
-            encoded = Some((candidate, token));
-            break;
-        }
-    }
-    let (source, encoding) = match encoded {
-        Some((source, encoding)) => (source, Some(encoding)),
-        None => (file.clone(), None),
-    };
-    let bytes = match tokio::fs::read(&source).await {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            return page(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "The file could not be read",
-                &error.to_string(),
-            )
+            Some(plain) => (plain, None),
+            None => {
+                return page(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "The file could not be decoded",
+                    "Failed to decompress brotli asset.",
+                )
+            }
         }
     };
-    let mime = mime_guess::from_path(&file).first_or_octet_stream();
+    let mime = mime_guess::from_path(path.trim_start_matches('/')).first_or_octet_stream();
     build_static_asset_response(path, bytes, mime.essence_str(), encoding)
 }
 

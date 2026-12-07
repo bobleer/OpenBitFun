@@ -84,6 +84,15 @@ fn collect_bundle_files(root: &Path, dir: &Path, files: &mut Vec<(String, std::p
         if path.is_dir() {
             collect_bundle_files(root, &path, files);
         } else if path.is_file() && name != "ui-bundle.json" {
+            // Skip uncompressed twins when a `.br` sibling is present: `UiBundle`
+            // decompresses `.br` on demand while preserving the exact manifest and `bundleId`.
+            if !name.ends_with(".br") {
+                let mut br_sibling = path.as_os_str().to_os_string();
+                br_sibling.push(".br");
+                if Path::new(&br_sibling).is_file() {
+                    continue;
+                }
+            }
             let relative = path
                 .strip_prefix(root)
                 .expect("bundle file under its root")

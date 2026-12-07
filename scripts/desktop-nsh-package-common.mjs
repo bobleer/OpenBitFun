@@ -564,6 +564,36 @@ export function writeWebBundleManifest(webSite, identity, write = writeUiBundleM
   return bundleId;
 }
 
+/**
+ * Filter for copying packaged resources:
+ * - `nsh-web`: drop unused `.gz` siblings and uncompressed twins when a `.br`
+ *   sibling exists (keeping `index.html` and `ui-bundle.json` verbatim so
+ *   directory checks and manifest verification stay unchanged; `UiBundle`
+ *   decompresses `.br` on demand for identity reads).
+ * - `resources/agent-companion-pets`: skip repo documentation files
+ *   (`README.md`, `preview.gif`) that are never loaded at runtime.
+ */
+export function resourceCopyFilter(dest) {
+  if (dest === "nsh-web") {
+    return src => {
+      if (src.endsWith(".gz")) return false;
+      const name = basename(src);
+      if (name === "index.html" || name === "ui-bundle.json" || src.endsWith(".br")) {
+        return true;
+      }
+      if (existsSync(`${src}.br`)) return false;
+      return true;
+    };
+  }
+  if (dest === "resources/agent-companion-pets") {
+    return src => {
+      const name = basename(src).toLowerCase();
+      return name !== "readme.md" && name !== "preview.gif";
+    };
+  }
+  return undefined;
+}
+
 /** Copies what exists; a missing optional resource is reported, not fatal. */
 export function copyResources(pairs, destRoot) {
   for (const [src, dest] of pairs) {
@@ -572,7 +602,12 @@ export function copyResources(pairs, destRoot) {
       continue;
     }
     mkdirSync(dirname(join(destRoot, dest)), { recursive: true });
-    cpSync(src, join(destRoot, dest), { recursive: true, dereference: true });
+    const filter = resourceCopyFilter(dest);
+    cpSync(src, join(destRoot, dest), {
+      recursive: true,
+      dereference: true,
+      ...(filter ? { filter } : {}),
+    });
   }
 }
 

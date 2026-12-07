@@ -331,7 +331,9 @@ debug-assertions = false
 overflow-checks = false
 
 [profile.release]
-opt-level = 3
+# Optimize for binary size: shrinks the ~146 MiB desktop backend `__text`
+# segment by ~20–25% with ThinLTO while preserving fast parallel builds.
+opt-level = "s"
 # Thin LTO with Cargo's default `codegen-units = 16`: keeps cross-CGU inlining
 # and DCE while letting LLVM compile and ThinLTO-optimize in parallel across
 # cores (a forced `codegen-units = 1` serializes LLVM codegen per crate).

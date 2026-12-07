@@ -30,6 +30,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
@@ -336,6 +337,15 @@ impl std::fmt::Debug for UiBundle {
     }
 }
 
+/// Decompresses a `.br` bundle member to its identity bytes.
+pub(crate) fn decompress_brotli(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    brotli_decompressor::Decompressor::new(bytes, 4096)
+        .read_to_end(&mut out)
+        .ok()?;
+    Some(out)
+}
+
 /// The on-disk name of a file (`.br` sibling included) under the bundle.
 fn stored_name(path: &str, encoding: FileEncoding) -> Cow<'_, str> {
     match encoding {
@@ -424,15 +434,31 @@ impl UiBundle {
         Self::checked(manifest, Store::Embedded(files.iter().copied().collect()))
     }
 
-    fn raw(&self, path: &str, encoding: FileEncoding) -> Option<Cow<'static, [u8]>> {
-        let name = stored_name(path, encoding);
+    fn raw_direct(&self, name: &str) -> Option<Cow<'static, [u8]>> {
         match &self.store {
             Store::Directory(root) => {
-                let file = resolve_under(root, &name)?;
+                let file = resolve_under(root, name)?;
                 std::fs::read(file).ok().map(Cow::Owned)
             }
-            Store::Embedded(files) => files.get(name.as_ref()).map(|bytes| Cow::Borrowed(*bytes)),
+            Store::Embedded(files) => files.get(name).map(|bytes| Cow::Borrowed(*bytes)),
         }
+    }
+
+    fn raw(&self, path: &str, encoding: FileEncoding) -> Option<Cow<'static, [u8]>> {
+        let name = stored_name(path, encoding);
+        if let Some(bytes) = self.raw_direct(&name) {
+            return Some(bytes);
+        }
+        // Packaged bundles may omit the uncompressed twin when `<path>.br` is
+        // stored, keeping the manifest and `bundleId` identical while avoiding
+        // shipping the same asset twice. Decompress on demand for identity
+        // requests and startup verification.
+        if encoding == FileEncoding::Identity {
+            let br_name = stored_name(path, FileEncoding::Brotli);
+            let br_bytes = self.raw_direct(&br_name)?;
+            return decompress_brotli(&br_bytes).map(Cow::Owned);
+        }
+        None
     }
 
     pub fn manifest(&self) -> &Manifest {

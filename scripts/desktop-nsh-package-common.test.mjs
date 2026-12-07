@@ -9,6 +9,7 @@ import {
   backendResources,
   cargoOutDir,
   computeNativeUiFingerprint,
+  copyResources,
   copyUiBundle,
   dshProfileResource,
   flashgrepResource,
@@ -258,4 +259,49 @@ test('runner builds in isolated target/desktop-nsh-runner and stages next to bac
   assert.equal(shouldParallelizeCargo({ profile: 'release', env: {}, totalMemBytes: 32 * 1024 ** 3 }), true);
   assert.equal(shouldParallelizeCargo({ profile: 'release', env: { OPENBITFUN_PARALLEL_CARGO: '0' }, totalMemBytes: 64 * 1024 ** 3 }), false);
   assert.equal(shouldParallelizeCargo({ profile: 'release', env: { OPENBITFUN_PARALLEL_CARGO: '1', CI: 'true' }, totalMemBytes: 8e9 }), true);
+});
+
+test('copyResources prunes .gz and redundant raw files from nsh-web and docs from companion pets', (t) => {
+  const work = mkdtempSync(join(tmpdir(), 'openbitfun-copy-filter-'));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const webSrc = join(work, 'web-src');
+  mkdirSync(join(webSrc, 'assets'), { recursive: true });
+  writeFileSync(join(webSrc, 'index.html'), '<!doctype html>');
+  writeFileSync(join(webSrc, 'index.html.br'), 'br-index');
+  writeFileSync(join(webSrc, 'index.html.gz'), 'gz-index');
+  writeFileSync(join(webSrc, 'ui-bundle.json'), '{}');
+  writeFileSync(join(webSrc, 'app.js'), 'raw-app');
+  writeFileSync(join(webSrc, 'app.js.br'), 'br-app');
+  writeFileSync(join(webSrc, 'app.js.gz'), 'gz-app');
+  writeFileSync(join(webSrc, 'assets', 'icon.webp'), 'webp');
+
+  const petsSrc = join(work, 'pets-src', 'girl');
+  mkdirSync(petsSrc, { recursive: true });
+  writeFileSync(join(petsSrc, 'pet.json'), '{}');
+  writeFileSync(join(petsSrc, 'spritesheet.webp'), 'sheet');
+  writeFileSync(join(petsSrc, 'preview.gif'), 'gif');
+  writeFileSync(join(petsSrc, 'README.md'), 'doc');
+
+  const dest = join(work, 'out');
+  copyResources(
+    [
+      [webSrc, 'nsh-web'],
+      [join(work, 'pets-src'), 'resources/agent-companion-pets'],
+    ],
+    dest,
+  );
+
+  assert.equal(existsSync(join(dest, 'nsh-web/index.html')), true);
+  assert.equal(existsSync(join(dest, 'nsh-web/index.html.br')), true);
+  assert.equal(existsSync(join(dest, 'nsh-web/index.html.gz')), false);
+  assert.equal(existsSync(join(dest, 'nsh-web/ui-bundle.json')), true);
+  assert.equal(existsSync(join(dest, 'nsh-web/app.js')), false);
+  assert.equal(existsSync(join(dest, 'nsh-web/app.js.br')), true);
+  assert.equal(existsSync(join(dest, 'nsh-web/app.js.gz')), false);
+  assert.equal(existsSync(join(dest, 'nsh-web/assets/icon.webp')), true);
+
+  assert.equal(existsSync(join(dest, 'resources/agent-companion-pets/girl/pet.json')), true);
+  assert.equal(existsSync(join(dest, 'resources/agent-companion-pets/girl/spritesheet.webp')), true);
+  assert.equal(existsSync(join(dest, 'resources/agent-companion-pets/girl/preview.gif')), false);
+  assert.equal(existsSync(join(dest, 'resources/agent-companion-pets/girl/README.md')), false);
 });

@@ -11,7 +11,7 @@ import figureScript from "../assets/vendor/figure-renderer.js?url";
 import figureImageLoader from "../assets/vendor/figure-image-loader.js?url";
 import atlasStyle from "../assets/vendor/figure-atlas/regional-map.css?url";
 import atlasNotices from "../assets/vendor/figure-atlas/NOTICES.txt?url";
-import routingStrategies from "../assets/model-pools/routing-strategies-v1.png";
+import routingStrategies from "../assets/model-pools/routing-strategies-v1.webp";
 import codingShowcase from "../assets/vendor/space-showcases/coding-footprint.webp";
 import divinationShowcase from "../assets/vendor/space-showcases/daily-divination.webp";
 import gomokuShowcase from "../assets/vendor/space-showcases/gomoku.webp";

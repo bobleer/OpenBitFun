@@ -106,7 +106,9 @@ pub struct BuiltinMiniAppBundle {
 ///
 /// The concrete seeding runtime still lives in the app/core integration layer;
 /// this list owns only the stable bundle identity and embedded source assets.
-pub const BUILTIN_APPS: &[BuiltinMiniAppBundle] = &[
+/// Declared `static` (not `const`) so downstream crates share one copy in
+/// read-only data instead of duplicating the embedded asset strings per crate.
+pub static BUILTIN_APPS: &[BuiltinMiniAppBundle] = &[
     BuiltinMiniAppBundle {
         id: "builtin-gomoku",
         version: 11,

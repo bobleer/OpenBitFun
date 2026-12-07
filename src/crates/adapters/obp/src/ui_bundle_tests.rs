@@ -301,3 +301,56 @@ fn an_embedded_bundle_is_checked_and_served_like_a_directory() {
         "{error}"
     );
 }
+
+const REAL_INDEX_BR: &[u8] = &[
+    27, 30, 0, 248, 37, 95, 120, 232, 178, 16, 78, 132, 73, 6, 48, 80, 225, 114, 7,
+];
+const REAL_APP_BR: &[u8] = &[
+    139, 8, 128, 99, 111, 110, 115, 111, 108, 101, 46, 108, 111, 103, 40, 39, 97, 112, 112, 39, 41,
+    3,
+];
+
+#[test]
+fn br_only_directory_and_embedded_bundles_serve_both_br_and_decompressed_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = write_bundle(
+        dir.path(),
+        &[
+            ("index.html", INDEX),
+            ("index.html.br", REAL_INDEX_BR),
+            ("assets/app.js", APP),
+            ("assets/app.js.br", REAL_APP_BR),
+        ],
+    );
+    // Remove uncompressed twins after manifest generation, keeping only `.br` siblings.
+    std::fs::remove_file(dir.path().join("index.html")).unwrap();
+    std::fs::remove_file(dir.path().join("assets/app.js")).unwrap();
+
+    let bundle = UiBundle::load_dir(dir.path()).unwrap();
+    assert_eq!(bundle.bundle_id(), bundle_id(&manifest).unwrap());
+
+    let br = bundle.read(&sha256_hex(REAL_APP_BR)).unwrap();
+    assert_eq!(br.encoding, FileEncoding::Brotli);
+    assert_eq!(&*br.bytes, REAL_APP_BR);
+
+    let plain = bundle.read(&sha256_hex(APP)).unwrap();
+    assert_eq!(plain.encoding, FileEncoding::Identity);
+    assert_eq!(&*plain.bytes, APP);
+
+    let by_path_br = bundle.read_path("/assets/app.js", true).unwrap();
+    assert_eq!(by_path_br.encoding, FileEncoding::Brotli);
+    let by_path_plain = bundle.read_path("/assets/app.js", false).unwrap();
+    assert_eq!(by_path_plain.encoding, FileEncoding::Identity);
+    assert_eq!(&*by_path_plain.bytes, APP);
+
+    // Same for `.br`-only embedded bundles (used by the CLI).
+    let manifest_bytes = serde_json::to_vec(&manifest).unwrap();
+    static BR_ONLY_EMBEDDED: &[(&str, &[u8])] = &[
+        ("index.html.br", REAL_INDEX_BR),
+        ("assets/app.js.br", REAL_APP_BR),
+    ];
+    let embedded = UiBundle::from_embedded(&manifest_bytes, BR_ONLY_EMBEDDED).unwrap();
+    assert_eq!(embedded.bundle_id(), bundle_id(&manifest).unwrap());
+    assert_eq!(&*embedded.read(&sha256_hex(INDEX)).unwrap().bytes, INDEX);
+    assert_eq!(&*embedded.read(&sha256_hex(APP)).unwrap().bytes, APP);
+}

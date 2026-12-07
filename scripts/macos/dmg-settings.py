@@ -8,7 +8,7 @@ width = int(defines["width"])
 height = int(defines["height"])
 icon_y = int(defines["icon_y"])
 
-format = "UDZO"
+format = "ULMO"
 filesystem = "HFS+"
 files = [str(app), *(str(note) for note in notes)]
 symlinks = {"Applications": "/Applications"}

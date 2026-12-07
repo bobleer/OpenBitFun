@@ -25,12 +25,27 @@ fn readonly(name: &str) -> bool {
 
 // These are the same immutable, offline application resources shipped to the editor.
 // Never load executable JS from the session, user-installed MiniApps or the working tree.
-const EDITOR: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../contracts/product-domains/src/miniapp/builtin/assets/mind-map/dist/ui.bundle.js"
-));
+// When `tools-miniapp` is enabled, reuse the single `BUILTIN_APPS` static instead of
+// embedding a second copy of the archive into the binary.
+#[cfg(feature = "tools-miniapp")]
+fn editor_bundle() -> Result<&'static str, String> {
+    openbitfun_product_domains::miniapp::builtin::BUILTIN_APPS
+        .iter()
+        .find(|app| app.id == openbitfun_product_domains::miniapp::agent_bridge::WHITEBOARD_APP_ID)
+        .map(|app| app.ui_js)
+        .ok_or_else(|| "Missing built-in whiteboard MiniApp bundle".to_string())
+}
+
+#[cfg(not(feature = "tools-miniapp"))]
+fn editor_bundle() -> Result<&'static str, String> {
+    Ok(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../contracts/product-domains/src/miniapp/builtin/assets/mind-map/dist/ui.bundle.js"
+    )))
+}
+
 static ASSETS: LazyLock<Result<(Vec<u8>, Vec<u8>), String>> = LazyLock::new(|| {
-    let mut chunks = EDITOR.split("await unpack(\"").skip(1);
+    let mut chunks = editor_bundle()?.split("await unpack(\"").skip(1);
     let mut unpack = || -> Result<Vec<u8>, String> {
         let encoded = chunks
             .next()
