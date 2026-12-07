@@ -44,7 +44,7 @@ provider-neutral contracts owned by `openbitfun-agent-stream`.
   Preserve tool-result identities, opaque tool text and durable attachments.
   A gateway HTTP 413 stops retries of the same body. An explicit model context
   error keeps its token-overflow classification.
-  Verify with `cargo test --locked -p openbitfun-ai-adapters --features vision-input --lib -- client::image_budget vision_tokens oversized_http_body`.
+  Verify with `cargo test --locked --manifest-path third_party/agent-sdk/Cargo.toml -p obf-agent-providers --features vision-input --lib -- client::image_budget vision_tokens oversized_http_body`.
 - Normalize explicitly reported response models into the typed stream
   `response_model` observation. Responses/Codex lifecycle metadata is emitted
   before an associated error, and Chat Completions model identifiers remain

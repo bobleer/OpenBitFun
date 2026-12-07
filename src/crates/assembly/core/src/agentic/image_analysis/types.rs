@@ -121,7 +121,7 @@ impl ImageLimits {
                 // (e.g. Anthropic's 5 MB base64 budget and 1568px width limit).
                 max_size: 2 * 1024 * 1024,
                 max_width: 1568,
-                max_height: 2048,
+                max_height: MAX_IMAGE_EDGE,
                 max_images_per_request: usize::MAX,
             },
             _ => Self::default(),
