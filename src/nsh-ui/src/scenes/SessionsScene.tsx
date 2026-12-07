@@ -143,6 +143,7 @@ import {
 import {
   ExploreGroupCard,
   FoldedGroupStep,
+  addFoldedGroupOpenListener,
   isCardExpanded,
   persistedToolState,
   resetExpandedCards,
@@ -4466,6 +4467,8 @@ function TranscriptBlockCell(props: {
   ephemeral?: boolean;
   onTailResize?: (deltaHeight: number) => void;
   isScrolling?: () => boolean;
+  /** The node of a folded group's first step row, so the pane can reveal it once opened. */
+  onFoldStepView?: (groupCardId: string, el: ViewRef | null) => void;
 }) {
   const isSecondary = props.pane === 1;
   const activeLivePane: LivePane = props.livePane ?? (props.pane ?? 0);
@@ -4607,6 +4610,10 @@ function TranscriptBlockCell(props: {
               index={r().index}
               first={r().first}
               stateOf={persistedToolState}
+              viewRef={el => {
+                const step = untracked(groupStepRow);
+                if (step?.first) props.onFoldStepView?.(step.groupCardId, el);
+              }}
               renderThinking={entry => renderFoldedThinking(entry, activeLivePane, r().cardPrefix ?? "")}
               renderTool={(entry, cardId) => (
                 <SessionTranscriptTool
@@ -4787,6 +4794,9 @@ interface TranscriptSnapshot {
   showLoading: boolean;
 }
 
+/** Room kept under an opened folded group's first step, so the steps read as the expansion. */
+const FOLDED_STEP_REVEAL_ROOM = 96;
+
 /**
  * Single virtualized transcript list shared by Primary, Secondary Split, and BTW panes.
  * Guarantees identical scroll geometry, unified live/settled cells, non-text
@@ -4828,6 +4838,7 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
 
   let lastLive: TranscriptSnapshot | null = null;
   let mountedListEl: ListRef | undefined;
+  let stageViewEl: ViewRef | undefined;
   let activeFade: CompositeAnimation | null = null;
   let fadeSeq = 0;
   let fadeInRaf: number | null = null;
@@ -5116,6 +5127,31 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
     deferredEarlierLoad = null;
   });
   const isTransitioning = () => stage() === "fading-out" || stage() === "waiting-load";
+  // The list inserts a folded group's steps where the group sits and keeps the rows under the
+  // click where they were, so opening a group near the bottom edge puts its steps below the
+  // viewport: the chevron turns and nothing else appears until the reader scrolls by hand.
+  const foldStepViews = new Map<string, ViewRef>();
+  const revealFoldedSteps = (cardId: string, attempt = 0): void => {
+    // Reading back through the transcript rather than following a live end: a following list
+    // keeps the new rows in view by itself, while here they land under the click, off screen.
+    if (props.scrollController.following()) return;
+    const step = foldStepViews.get(cardId);
+    const stageView = stageViewEl;
+    if (!step || !stageView) {
+      if (attempt < 2 && typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => revealFoldedSteps(cardId, attempt + 1));
+      }
+      return;
+    }
+    void Promise.all([step.measure(), stageView.measure()]).then(([stepBox, stageBox]) => {
+      if (!stepBox || !stageBox || isTransitioning()) return;
+      const readable = stageBox.pagePosition.y + stageBox.bounds.size.height - FOLDED_STEP_REVEAL_ROOM;
+      const top = stepBox.pagePosition.y;
+      if (top <= readable) return;
+      props.scrollController.revealPoints(top - readable);
+    });
+  };
+  cleanup(addFoldedGroupOpenListener(revealFoldedSteps));
   const requestEarlierTurns = (): void => {
     // A short tail can touch both edges on mount. Its initial backfill already
     // owns paging until the reader scrolls or jumps away from the latest turn.
@@ -5226,6 +5262,10 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
                     onTailResize={delta => {
                       if (!isTransitioning()) props.scrollController.handleTailResize(delta);
                     }}
+                    onFoldStepView={(groupCardId, el) => {
+                      if (el) foldStepViews.set(groupCardId, el);
+                      else foldStepViews.delete(groupCardId);
+                    }}
                     isScrolling={props.scrollController.isScrolling}
                   />
                 </TranscriptSelectionContext.Provider>
@@ -5247,6 +5287,9 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
       </If>
 
       <View
+        ref={el => {
+          stageViewEl = el;
+        }}
         testID={props.isBtw ? "btw-transcript-stage" : props.pane === 0 ? "primary-transcript-stage" : "secondary-transcript-stage"}
         style={{
           flex: 1,

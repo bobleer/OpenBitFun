@@ -103,6 +103,13 @@ export interface TranscriptScrollController {
   /** Notifies the controller that transcript rows or content structurally changed. */
   notifyContentChanged(): void;
   /**
+   * Scrolls by `deltaPoints` without re-engaging follow, to bring an expansion that
+   * landed below the viewport into view (a folded group's steps, whose rows the list
+   * inserts in place, leaving the rows under the click where they were). The list
+   * clamps it inside its content.
+   */
+  revealPoints(deltaPoints: number): void;
+  /**
    * Notifies the controller that older rows were prepended above an unchanged tail.
    * When the list already has scrollable extent, native `maintainVisibleContentPosition`
    * keeps the viewport anchored; when underfilled or unmeasured, snap to the end
@@ -499,6 +506,14 @@ export function createTranscriptScrollController(
     scheduleFollowEnd();
   };
 
+  const revealPoints = (deltaPoints: number) => {
+    if (!target || userDragging || !hasObservedScroll) return;
+    if (!Number.isFinite(deltaPoints) || Math.abs(deltaPoints) < 0.5) return;
+    cancelFollowFrame();
+    if (following()) following.set(false);
+    target.scrollToOffset?.({ offset: lastClampedY + deltaPoints, animated: true });
+  };
+
   const notifyPrepended = () => {
     if (!following() || userDragging || !target) return;
     if (hasObservedScroll && !isUnderfilled()) return;
@@ -580,6 +595,7 @@ export function createTranscriptScrollController(
     handleScroll,
     handleTailResize,
     notifyContentChanged,
+    revealPoints,
     notifyPrepended,
     jumpToEnd,
     detachForNavigation,

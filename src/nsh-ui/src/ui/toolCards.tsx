@@ -520,7 +520,27 @@ export function resetExpandedCards(): void {
 
 function toggleCard(cardId: string): void {
   const entry = expandedSignal(cardId);
-  entry.set(!entry());
+  const open = !entry();
+  entry.set(open);
+  if (open) for (const listener of foldedGroupOpenListeners) listener(cardId);
+}
+
+type FoldedGroupOpenListener = (cardId: string) => void;
+
+/**
+ * Transcript panes that draw a folded group's steps as their own rows listen here: opening
+ * the group inserts those rows where it sits, and a list keeps the rows under the click
+ * where they were, so an expansion at the bottom edge would land below the viewport with
+ * nothing to see. The pane scrolls the first step into view instead.
+ */
+const foldedGroupOpenListeners = new Set<FoldedGroupOpenListener>();
+
+/** Returns the call that stops listening. */
+export function addFoldedGroupOpenListener(listener: FoldedGroupOpenListener): () => void {
+  foldedGroupOpenListeners.add(listener);
+  return () => {
+    foldedGroupOpenListeners.delete(listener);
+  };
 }
 
 const copiedToolBlock = signal("");
@@ -2227,6 +2247,8 @@ export function FoldedGroupStep(props: {
   index: number;
   first: boolean;
   stateOf: (call: ToolCallView) => ToolRunState;
+  /** The row's own node, for a transcript that measures where the group's first step landed. */
+  viewRef?: (el: ViewRef | null) => void;
   renderThinking?: (item: () => Extract<FoldedProcessItem, { kind: "thinking" }>) => JSX.Element;
   renderTool?: (item: () => Extract<FoldedProcessItem, { kind: "tool" }>, cardId: () => string) => JSX.Element;
 }) {
@@ -2234,6 +2256,7 @@ export function FoldedGroupStep(props: {
   const toolEntry = () => (props.entry.kind === "tool" ? props.entry : null);
   return (
     <View
+      ref={props.viewRef}
       style={{
         marginLeft: TRANSCRIPT_ROW_RAIL_OFFSET,
         paddingLeft: space.lg,
