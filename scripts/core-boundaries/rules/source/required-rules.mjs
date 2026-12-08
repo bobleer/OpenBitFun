@@ -8161,7 +8161,7 @@ export const requiredContentRules = [
         message: 'missing product config hook for workspace-search repo config',
       },
       {
-        regex: /\bensure_workspace_gitignore_ignores_openbitfun\b/,
+        regex: /\bensure_project_gitignore\b/,
         message: 'missing workspace bootstrap hook for search warmup',
       },
     ],

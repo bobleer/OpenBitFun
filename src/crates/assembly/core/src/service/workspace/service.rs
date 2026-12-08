@@ -17,9 +17,7 @@ use super::WorktreeTopologyFreshness;
 use crate::infrastructure::storage::{PersistenceService, StorageOptions};
 use crate::infrastructure::{try_get_path_manager_arc, PathManager};
 use crate::legacy_migration::legacy_assistant_workspace_root;
-use crate::service::bootstrap::{
-    ensure_workspace_gitignore_ignores_openbitfun, initialize_workspace_persona_files,
-};
+use crate::service::bootstrap::{ensure_project_gitignore, initialize_workspace_persona_files};
 #[cfg(feature = "git")]
 use crate::service::git::{GitError, GitWorktreeInfo};
 #[cfg(feature = "remote-workspace")]
@@ -250,10 +248,9 @@ impl WorkspaceService {
             return;
         }
 
-        if let Err(e) = ensure_workspace_gitignore_ignores_openbitfun(&workspace.root_path).await {
+        if let Err(e) = ensure_project_gitignore(&workspace.root_path).await {
             warn!(
-                "Failed to ensure workspace .gitignore ignores {}: workspace_path={} trigger={} error={}",
-                openbitfun_core_types::product_identity::hidden_data_directory(),
+                "Failed to initialize project ignore rules: workspace_path={} trigger={} error={}",
                 workspace.root_path.display(),
                 trigger,
                 e
@@ -1274,6 +1271,8 @@ impl WorkspaceService {
             .await
             .set_current_workspace(workspace.id.clone())?;
         self.save_workspace_data().await?;
+        self.ensure_workspace_gitignore_best_effort(&workspace, "opened by ID")
+            .await;
         self.ensure_workspace_runtime_best_effort(&workspace, "opened by ID")
             .await;
         #[cfg(feature = "remote-workspace")]
@@ -2972,10 +2971,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn project_gitignore_is_initialized_on_open_reopen_and_restore() {
+        let env = TestEnvironment::new();
+        let service = build_test_workspace_service(env.path_manager.clone()).await;
+        let project = env.create_workspace_dir("project");
+        assert!(crate::util::create_test_command("git")
+            .current_dir(&project)
+            .args(["init", "--quiet"])
+            .status()
+            .unwrap()
+            .success());
+        let ignore = env.path_manager.project_root(&project).join(".gitignore");
+
+        let opened = service.open_workspace(project.clone()).await.unwrap();
+        fs::remove_file(&ignore).await.unwrap();
+        service.open_workspace_by_id(&opened.id).await.unwrap();
+        fs::remove_file(&ignore).await.unwrap();
+        let restored = build_test_workspace_service(env.path_manager.clone()).await;
+        restored.load_workspace_history_only().await.unwrap();
+        assert!(ignore.is_file());
+        assert!(!project.join(".gitignore").exists());
+    }
+
+    #[tokio::test]
     async fn ensure_workspace_gitignore_best_effort_skips_remote_workspaces() {
         let env = TestEnvironment::new();
         let service = build_test_workspace_service(env.path_manager.clone()).await;
-        let remote_workspace_root = PathBuf::from("/srv/openbitfun/remote-workspace-shadow");
+        let remote_workspace_root = env.create_workspace_dir("remote-workspace-shadow");
+        std::fs::create_dir(remote_workspace_root.join(".git")).unwrap();
 
         let remote_workspace = WorkspaceInfo::new(
             remote_workspace_root.clone(),
@@ -2992,6 +3015,9 @@ mod tests {
         service
             .ensure_workspace_gitignore_best_effort(&remote_workspace, "test")
             .await;
+        assert!(!remote_workspace_root
+            .join(openbitfun_core_types::product_identity::hidden_data_directory())
+            .exists());
     }
 
     /// Directory operands handed to CLI/ACP hosts resolve to a stable record

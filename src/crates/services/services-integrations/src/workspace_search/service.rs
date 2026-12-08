@@ -740,8 +740,7 @@ impl WorkspaceSearchService {
         if let Err(error) = self.hooks.ensure_workspace_ready(&repo_root).await {
             log::warn!(
                 target: FLASHGREP_LOG_TARGET,
-                "Failed to ensure workspace .gitignore ignores {} before search warmup: path={}, error={}",
-                openbitfun_services_core::product_identity::hidden_data_directory(),
+                "Failed to prepare workspace before search warmup: path={}, error={}",
                 repo_root.display(),
                 error
             );
