@@ -54,3 +54,53 @@
              log::error!("cannot restart the app: {err}");
          }
      }
+--- a/src/text.rs
++++ b/src/text.rs
+@@ -1723,7 +1723,11 @@ impl DWriteTextEngine {
+             } else {
+                 DWRITE_READING_DIRECTION_LEFT_TO_RIGHT
+             });
+-            let _ = format.SetWordWrapping(if t.no_wrap {
++            // Single-line text must keep the whole paragraph on line 1 so
++            // DirectWrite trims character-by-character at the box width
++            // (matching CoreText, Pango, and Web) instead of word-wrapping a
++            // long following token off line 1 before applying the ellipsis.
++            let _ = format.SetWordWrapping(if t.no_wrap || t.max_lines == 1 {
+                 DWRITE_WORD_WRAPPING_NO_WRAP
+             } else {
+                 DWRITE_WORD_WRAPPING_EMERGENCY_BREAK
+@@ -1926,6 +1930,7 @@ impl DWriteTextEngine {
+             && lines.len() > shown
+             && shown > 0
+             && lines[shown - 1].newlineLength > 0
++            && !lines[shown - 1].isTrimmed.as_bool()
+     }
+ 
+     /// The extents above and below the baseline of the line of `p` from
+@@ -4872,6 +4877,26 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn single_line_tail_ellipsis_keeps_partial_following_word() {
++        let engine = engine();
++        let mut t = text(&[("· 116.204.99.124", plain(13.0))]);
++        t.max_lines = 1;
++        t.ellipsize = EllipsizeMode::Tail;
++        let prepared = engine.prepare(&t);
++        let full = engine.measure(&prepared, None);
++        let narrow = engine.measure(&prepared, Some(px(full.width.0 * 0.7)));
++        let layout = engine.layout(&prepared, narrow);
++        let lines = engine.lines(&layout);
++        assert_eq!(lines.len(), 1);
++        assert!((lines[0].x + lines[0].width).0 <= narrow.width.0 + 1.0);
++        let shown = drawn(&t, &layout);
++        assert!(
++            shown.starts_with("· 116"),
++            "single-line ellipsis must truncate inside the following word: {shown:?}"
++        );
++    }
++
+     #[test]
+     fn lines_report_metrics() {
+         let engine = engine();

@@ -67,6 +67,12 @@ to stage patched copies under `target/nsh-runtime`. The Rust crate archives
 are checked against the pinned release checksums. HarmonyOS uses the commit in
 the mobile app's `nsh.lock`. Update these patches together with the NSH pin.
 
+`windows.patch` also sets `DWRITE_WORD_WRAPPING_NO_WRAP` for single-line text
+(`max_lines == 1`) in `nsh-platform-windows/src/text.rs` so DirectWrite trims
+character-by-character at the box width (matching CoreText, Pango, and Web)
+instead of word-wrapping a long following token (such as `· 116.204.99.124`)
+off the first line and leaving only `····`.
+
 Run `pnpm run nsh-ui:dev` for web hot reload. To verify the release bundle,
 run `pnpm run desktop-nsh:web` followed by `node scripts/test-nsh-web-motion.mjs`.
 
