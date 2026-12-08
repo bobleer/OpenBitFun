@@ -22,10 +22,12 @@ export interface MobileShellDeps {
 
 const exportDirectory = "${dataDir}/markdown-exports";
 const exportLifetimeMs = 24 * 60 * 60 * 1000;
-const markdownFileName = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*\.md$/;
+const textExportFileName = /^[a-zA-Z0-9\u00a0-\uffff][a-zA-Z0-9\u00a0-\uffff _.()-]*\.(?:md|html?|txt|json|csv|svg)$/i;
 const imageExports = "${dataDir}/image-exports";
 const pdfExports = "${dataDir}/pdf-exports";
+const miniAppExports = "${dataDir}/miniapp-exports";
 const maxSharedImageBytes = 8 * 1024 * 1024;
+const maxSharedDocumentBytes = 32 * 1024 * 1024;
 
 function validExportName(name: string): boolean {
   return Boolean(name.trim()) && name !== "." && name !== ".." && !/[\\/:\0]/.test(name);
@@ -35,7 +37,7 @@ async function discardExpiredExports(): Promise<void> {
   const expiresBefore = Date.now() - exportLifetimeMs;
   const names = await readdir(exportDirectory).catch(() => []);
   for (const name of names) {
-    if (!markdownFileName.test(name)) continue;
+    if (!textExportFileName.test(name)) continue;
     const path = `${exportDirectory}/${name}`;
     const entry = await lstat(path).catch(() => null);
     if (entry?.isFile() && entry.mtimeMs < expiresBefore) await unlink(path).catch(() => undefined);
@@ -100,10 +102,15 @@ export function createMobileShell(deps: MobileShellDeps = {}): WindowShell {
       kind: "share",
       async run({ title, fileName, text }) {
         if (!share || !await share.available()) return unsupported("Sharing files");
-        if (!markdownFileName.test(fileName)) throw new Error("Invalid Markdown export filename");
+        if (!validExportName(fileName) || !textExportFileName.test(fileName)) {
+          throw new Error("Invalid text export filename");
+        }
         await discardExpiredExports();
         await mkdir(exportDirectory, { recursive: true });
-        const path = `${exportDirectory}/${fileName.slice(0, -3)}-${crypto.randomUUID().slice(0, 8)}.md`;
+        const dot = fileName.lastIndexOf(".");
+        const stem = dot > 0 ? fileName.slice(0, dot) : fileName;
+        const ext = dot > 0 ? fileName.slice(dot) : ".txt";
+        const path = `${exportDirectory}/${stem}-${crypto.randomUUID().slice(0, 8)}${ext}`;
         let shared = false;
         try {
           await writeFile(path, text);
@@ -121,16 +128,20 @@ export function createMobileShell(deps: MobileShellDeps = {}): WindowShell {
       async run({ title, fileName, base64, mimeType }) {
         if (!share || !await share.available()) return unsupported("Sharing files");
         const pdf = mimeType === "application/pdf" && /\.pdf$/i.test(fileName);
-        if ((!pdf && !mimeType.startsWith("image/")) || !validExportName(fileName)) {
-          throw new Error(mimeType === "application/pdf" ? "Invalid PDF export" : "Invalid image export");
+        const image = mimeType.startsWith("image/");
+        const deckOrArchive =
+          (mimeType === "application/vnd.openxmlformats-officedocument.presentationml.presentation" && /\.pptx$/i.test(fileName))
+          || (mimeType === "application/zip" && /\.zip$/i.test(fileName));
+        if ((!pdf && !image && !deckOrArchive) || !validExportName(fileName)) {
+          throw new Error(pdf ? "Invalid PDF export" : image ? "Invalid image export" : "Invalid file export");
         }
-        const maxBytes = pdf ? MAX_REVIEW_PDF : maxSharedImageBytes;
-        const tooLarge = pdf ? "pdf-too-large" : "IMAGE_SHARE_TOO_LARGE";
+        const maxBytes = pdf ? MAX_REVIEW_PDF : deckOrArchive ? maxSharedDocumentBytes : maxSharedImageBytes;
+        const tooLarge = pdf ? "pdf-too-large" : deckOrArchive ? "FILE_SHARE_TOO_LARGE" : "IMAGE_SHARE_TOO_LARGE";
         if (base64.length > Math.ceil(maxBytes / 3) * 4) throw new Error(tooLarge);
         const bytes = Uint8Array.from(atob(base64), char => char.charCodeAt(0));
         if (bytes.length > maxBytes) throw new Error(tooLarge);
-        if (bytes.length === 0) throw new Error(pdf ? "PDF data is empty" : "Image data is empty");
-        const root = pdf ? pdfExports : imageExports;
+        if (bytes.length === 0) throw new Error(pdf ? "PDF data is empty" : "File data is empty");
+        const root = pdf ? pdfExports : deckOrArchive ? miniAppExports : imageExports;
         await discardExpiredBinaryShares(root);
         const directory = root + "/" + crypto.randomUUID();
         const path = `${directory}/${fileName}`;

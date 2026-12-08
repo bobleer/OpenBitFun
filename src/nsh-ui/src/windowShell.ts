@@ -69,7 +69,7 @@ export interface FileDialogOptions {
 
 export interface TextFileExport {
   kind: "save" | "share";
-  run(options: { title: string; fileName: string; text: string }): Promise<"saved" | "started" | "shared" | "cancelled">;
+  run(options: { title: string; fileName: string; text: string; mimeType?: string }): Promise<"saved" | "started" | "shared" | "cancelled">;
 }
 
 export interface BinaryFileExport {

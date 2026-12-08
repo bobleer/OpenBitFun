@@ -14,12 +14,22 @@
 // claimed, forwarded into the page and answered the same way.
 
 import { lifecycle, platform, signal } from "nsh";
-import type { FileDialogFilter, FileDialogOptions } from "./windowShell";
+import type { BinaryFileExport, FileDialogFilter, FileDialogOptions, TextFileExport } from "./windowShell";
 
-/** The page's `window.parent` is the page itself; its posts reach `onMessage`. */
+/** The page's `window.parent` is the page itself; host envelopes reach `onMessage`
+ * while ordinary same-window `window.postMessage` calls (e.g. JSZip / setImmediate
+ * schedulers) continue through the native browser channel untouched. */
 export const SPACE_FRAME_SHIM = `(function(){
   if (window.__obfSpaceBridge) return; window.__obfSpaceBridge = true;
   var real = window.parent, self = window, handshake = false;
+  var nativePost = typeof window.postMessage === "function" ? window.postMessage.bind(window) : null;
+  var isHostMsg = function (d) {
+    if (!d || typeof d !== "object") return false;
+    if (d.jsonrpc === "2.0") return true;
+    if (typeof d.method === "string" && d.method.indexOf("openbitfun/") === 0) return true;
+    if (typeof d.type === "string" && d.type.indexOf("openbitfun:") === 0) return true;
+    return false;
+  };
   try {
     addEventListener("message", function (e) {
       if (e.source === real && real !== self && e.ports && e.ports.length) {
@@ -29,7 +39,12 @@ export const SPACE_FRAME_SHIM = `(function(){
     Object.defineProperty(window, "parent", { configurable: true, get: function () { return handshake ? real : self; } });
   } catch (e) {}
   var send = function (data) { try { window.nsh.postMessage(typeof data === "string" ? data : JSON.stringify(data)); } catch (e) {} };
-  try { window.postMessage = function (data) { send(data); }; } catch (e) {}
+  try {
+    window.postMessage = function (data) {
+      if (isHostMsg(data)) { send(data); return; }
+      if (nativePost) return nativePost.apply(window, arguments);
+    };
+  } catch (e) {}
   window.__obfSpaceDeliver = function (data) { window.dispatchEvent(new MessageEvent("message", { data: data, source: window })); };
 })();`;
 
@@ -114,6 +129,8 @@ export interface SpaceFrameDeps {
   openUrl?: (url: string) => void;
   writeClipboard?: (text: string) => void;
   readClipboard?: () => Promise<string>;
+  saveTextFile?: TextFileExport["run"];
+  saveBinaryFile?: BinaryFileExport["run"];
   showNotification?: (title: string, body: string) => Promise<void>;
   pickFileDialog?: (options: FileDialogOptions) => Promise<string | string[] | null>;
   showMessageDialog?: (options: { title: string; message: string }) => Promise<boolean>;
@@ -133,7 +150,8 @@ const WINDOW_SHELL_CAPABILITIES = [
   "miniapp_agent_bridge_v1",
 ];
 /** Methods this client performs itself once the device authorized them. */
-const LOCAL_METHODS = new Set(["system.openExternal", "clipboard.writeText"]);
+const LOCAL_METHODS = new Set(["system.openExternal", "clipboard.writeText", "system.saveFile"]);
+const MAX_SAVE_FILE_BYTES = 32 * 1024 * 1024;
 /** Private host adapter RPCs that untrusted page content must never invoke directly. */
 const PRIVATE_HOST_RPCS = new Set(["authorizeLocal", "grantSelectedPath"]);
 /** Methods that need the desktop Shell's own UI (native file/message dialogs, clipboard read, notifications). */
@@ -196,6 +214,18 @@ export function spaceDocumentBaseUrl(os: string, html: string): string | undefin
 
 function text(value: unknown): string {
   return typeof value === "string" ? value : "";
+}
+
+function sanitizeExportFileName(raw: string): string {
+  const cleaned = raw
+    .replace(/[\u0000-\u001f\u007f]+/g, "")
+    .replace(/[\\/:*?"<>|]+/g, "-")
+    .trim()
+    .slice(0, 160);
+  if (!cleaned || cleaned === "." || cleaned === "..") {
+    throw new Error("Invalid export filename");
+  }
+  return cleaned;
 }
 
 function errorText(error: unknown): string {
@@ -510,14 +540,53 @@ export class SpaceFrameSession {
       if (LOCAL_METHODS.has(method)) {
         // The device decides whether this app may; this client only performs it.
         await this.call("rpc", { method: "authorizeLocal", params: { action: method } });
+        if (generation !== this.generation) throw new Error("MiniApp content view changed");
         if (method === "system.openExternal") {
           const url = text(params.url);
           const allowed = this.isWindowMode() ? /^(https?:\/\/|mailto:)/i : /^https?:\/\//i;
           if (!allowed.test(url) || !this.deps.openUrl) throw new Error("This link cannot open here");
           this.deps.openUrl(url);
-        } else {
+          reply(null);
+          return;
+        }
+        if (method === "clipboard.writeText") {
           if (!this.deps.writeClipboard) throw new Error("The clipboard is not available here");
           this.deps.writeClipboard(String(params.text ?? ""));
+          reply(null);
+          return;
+        }
+        if (method === "system.saveFile") {
+          const fileName = sanitizeExportFileName(text(params.filename) || text(params.fileName));
+          const title = text(params.title).trim() || boot?.name || "Export";
+          const mimeType = text(params.mimeType).trim() || "application/octet-stream";
+          if (typeof params.base64 === "string") {
+            const base64 = params.base64.replace(/^data:[^;]*;base64,/i, "").trim();
+            if (!base64) throw new Error("Export file data is empty");
+            if (base64.length > Math.ceil(MAX_SAVE_FILE_BYTES / 3) * 4) {
+              throw new Error("Export file exceeds the 32 MiB limit");
+            }
+            if (!this.deps.saveBinaryFile) throw new Error("File export is not available in this host");
+            const outcome = await this.deps.saveBinaryFile({ title, fileName, base64, mimeType });
+            if (generation !== this.generation) throw new Error("MiniApp content view changed");
+            reply({ outcome, filename: fileName });
+            return;
+          }
+          if (typeof params.text === "string") {
+            if (params.text.length > MAX_SAVE_FILE_BYTES) {
+              throw new Error("Export file exceeds the 32 MiB limit");
+            }
+            if (!this.deps.saveTextFile) throw new Error("File export is not available in this host");
+            const outcome = await this.deps.saveTextFile({
+              title,
+              fileName,
+              text: params.text,
+              mimeType: text(params.mimeType).trim() || "text/plain;charset=utf-8",
+            });
+            if (generation !== this.generation) throw new Error("MiniApp content view changed");
+            reply({ outcome, filename: fileName });
+            return;
+          }
+          throw new Error("system.saveFile requires text or base64 content");
         }
         reply(null);
         return;

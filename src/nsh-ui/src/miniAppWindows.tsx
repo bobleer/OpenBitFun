@@ -28,7 +28,7 @@ import {
   type WebViewRef,
 } from "nsh";
 import { isAvailable, Window, type WindowOptions, type WindowRef } from "nsh/desktop";
-import { invokeCommand } from "./bridge";
+import { invokeCommand, localBinaryFileExport, localTextFileExport } from "./bridge";
 import { localizeHostError, tr } from "./i18n";
 import { resolvedScheme, palette, radii, space, textStyle } from "./theme";
 import {
@@ -334,6 +334,16 @@ function MiniAppWindowView(props: {
     openUrl: url => void openUrl(url).catch(() => undefined),
     writeClipboard: text => void Clipboard.writeText(text).catch(() => undefined),
     readClipboard: () => Clipboard.readText(),
+    saveTextFile: options => {
+      const exporter = localTextFileExport();
+      if (!exporter) return Promise.reject(new Error("File export is not available in this host"));
+      return exporter.run(options);
+    },
+    saveBinaryFile: options => {
+      const exporter = localBinaryFileExport();
+      if (!exporter) return Promise.reject(new Error("File export is not available in this host"));
+      return exporter.run(options);
+    },
     showNotification: props.deps.showNotification,
     pickFileDialog: props.deps.pickFileDialog,
     showMessageDialog: options =>
@@ -626,8 +636,12 @@ function MiniAppWindowView(props: {
                 onMessage={event => void session.receive(event.data)}
                 onLoad={() => void session.pageLoaded()}
                 onError={event => {
+                  const message = event.message || "error";
+                  if (session.status() === "ready" && /navigation to .* is not granted/i.test(message)) {
+                    return;
+                  }
                   session.status.set("failed");
-                  session.error.set(event.message || "error");
+                  session.error.set(message);
                 }}
                 style={{ flex: 1, minHeight: 0, alignSelf: "stretch" }}
               />

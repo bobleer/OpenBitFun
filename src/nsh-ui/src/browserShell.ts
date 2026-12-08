@@ -14,13 +14,29 @@ function unsupported(what: string): Promise<never> {
 
 async function downloadFile(fileName: string, contents: Blob): Promise<"started"> {
   type DownloadLink = { href: string; download: string; click(): void; remove(): void };
-  const doc = (globalThis as { document?: {
+  type BrowserDocument = {
     createElement(tag: "a"): DownloadLink;
-    body: { appendChild(link: DownloadLink): void };
-  } }).document;
-  if (!doc) return unsupported("Downloading files");
+    body?: { appendChild(link: DownloadLink): void } | null;
+  };
+  type BrowserWindow = {
+    document?: BrowserDocument;
+    parent?: BrowserWindow;
+    URL?: typeof URL;
+  };
+  const currentWin = (globalThis as { window?: BrowserWindow }).window;
+  let hostWin: BrowserWindow | undefined = currentWin;
+  try {
+    if (currentWin?.parent && currentWin.parent !== currentWin && currentWin.parent.document?.body) {
+      hostWin = currentWin.parent;
+    }
+  } catch {
+    hostWin = currentWin;
+  }
+  const doc = hostWin?.document ?? (globalThis as { document?: BrowserDocument }).document;
+  const urlApi = hostWin?.URL ?? URL;
+  if (!doc?.body) return unsupported("Downloading files");
   const link = doc.createElement("a");
-  const url = URL.createObjectURL(contents);
+  const url = urlApi.createObjectURL(contents);
   try {
     link.href = url;
     link.download = fileName;
@@ -29,7 +45,7 @@ async function downloadFile(fileName: string, contents: Blob): Promise<"started"
     return "started";
   } finally {
     link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setTimeout(() => urlApi.revokeObjectURL(url), 10_000);
   }
 }
 
@@ -67,8 +83,8 @@ export function createBrowserShell(): WindowShell {
     },
     textFileExport: {
       kind: "save",
-      run({ fileName, text }) {
-        return downloadFile(fileName, new Blob([text], { type: "text/markdown;charset=utf-8" }));
+      run({ fileName, text, mimeType }) {
+        return downloadFile(fileName, new Blob([text], { type: mimeType || "text/markdown;charset=utf-8" }));
       },
     },
     binaryFileExport: {

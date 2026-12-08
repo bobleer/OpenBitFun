@@ -267,6 +267,7 @@ pub fn build_bridge_script(
     system: {{
       openExternal: (url) => _rpc('system.openExternal', {{ url }}),
       revealInFolder: (path) => _rpc('system.revealInFolder', {{ path }}),
+      saveFile: (opts) => _rpc('system.saveFile', opts || {{}}),
     }},
     storage: {{
       get: (key) => _call('storage.get', {{ key }}),

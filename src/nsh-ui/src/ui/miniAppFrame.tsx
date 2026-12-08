@@ -195,8 +195,13 @@ function WebHostedMiniAppFrame(props: {
         sendRender(props.html());
       }}
       onError={event => {
+        const message = event.message || "error";
+        if (props.session.status() === "ready" && /navigation to .* is not granted/i.test(message)) {
+          pushToast(localizeHostError(message), "warning");
+          return;
+        }
         props.session.status.set("failed");
-        props.session.error.set(event.message || "error");
+        props.session.error.set(message);
       }}
       style={{
         flex: 1,
@@ -232,8 +237,13 @@ export function MiniAppFrame(props: { session: SpaceFrameSession }) {
               onMessage={event => void props.session.receive(event.data)}
               onLoad={() => void props.session.pageLoaded()}
               onError={event => {
+                const message = event.message || "error";
+                if (props.session.status() === "ready" && /navigation to .* is not granted/i.test(message)) {
+                  pushToast(localizeHostError(message), "warning");
+                  return;
+                }
                 props.session.status.set("failed");
-                props.session.error.set(event.message || "error");
+                props.session.error.set(message);
               }}
               style={{
                 flex: 1,

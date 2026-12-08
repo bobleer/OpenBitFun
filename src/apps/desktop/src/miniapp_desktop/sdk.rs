@@ -247,9 +247,7 @@ pub(crate) async fn call(
             {
                 return Err("MiniApp lacks host.deck_render permission".into());
             }
-            Err(crate::host::unsupported_in_native_host(
-                "deck.renderPage (slide rendering needed the retired Tauri WebView)",
-            ))
+            encode(super::deck_render::render_slide_page(decode(params)?).await?)
         }
         "authorizeLocal" => {
             let action = string(&params, "action")?;
@@ -261,6 +259,7 @@ pub(crate) async fn call(
                 "clipboard.readText" => !strict || permissions.is_some_and(|p| p.clipboard_read),
                 "clipboard.writeText" => !strict || permissions.is_some_and(|p| p.clipboard_write),
                 "system.openExternal" => !strict || permissions.is_some_and(|p| p.open_external),
+                "system.saveFile" => !strict || permissions.is_some_and(|p| p.dialog),
                 "system.revealInFolder" => {
                     !strict || permissions.is_some_and(|p| p.reveal_in_folder)
                 }

@@ -180,6 +180,7 @@ pub async fn start_native_backend(host: Arc<NativeHost>) -> Result<BackendServic
 /// processes, marks a clean exit and closes the event stream.
 pub async fn shutdown_native_backend(service: &BackendService, reason: &'static str) {
     crate::api::html_preview_api::release_all_previews();
+    crate::miniapp_desktop::deck_render::shutdown().await;
     let host = service.host();
     if let Some(controller) = host.try_state::<Arc<crate::external_control::DesktopController>>() {
         controller.stop().await;

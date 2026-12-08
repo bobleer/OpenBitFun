@@ -110,7 +110,9 @@ export function TextField(props: TextFieldProps) {
           )}
         </If>
         <FieldInput
-          ref={props.inputRef}
+          ref={node => {
+            if (typeof props.inputRef === "function") props.inputRef(node);
+          }}
           testID={props.testID}
           value={props.value}
           placeholder={props.placeholder}
@@ -292,7 +294,9 @@ export function SearchInput(props: SearchInputProps) {
         />
       </If>
       <FieldInput
-        ref={props.inputRef}
+        ref={node => {
+          if (typeof props.inputRef === "function") props.inputRef(node);
+        }}
         value={props.value}
         placeholder={props.placeholder ?? props.searchPlaceholder}
         autoFocus={props.autoFocus && !props.disabled}

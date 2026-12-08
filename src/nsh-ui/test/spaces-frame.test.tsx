@@ -277,9 +277,10 @@ test("large Windows Space documents use isolated in-memory URLs at the WebView2 
   expect(spaceDocumentBaseUrl("web", html)).toBeUndefined();
 });
 
-test("frame shim: the page posts through window.nsh and receives from itself", () => {
+test("frame shim: the page posts through window.nsh and preserves native window.postMessage for libraries", () => {
   expect(SPACE_FRAME_SHIM).toContain("window.nsh.postMessage");
   expect(SPACE_FRAME_SHIM).toContain('Object.defineProperty(window, "parent"');
+  expect(SPACE_FRAME_SHIM).toContain("nativePost.apply(window, arguments)");
   expect(spaceDeliverScript({ id: 1 })).toBe('window.__obfSpaceDeliver && window.__obfSpaceDeliver({"id":1});true;');
 });
 
@@ -688,4 +689,112 @@ test("spaces: a Space docks into the session right sidebar and expands back, and
   await app.waitFor("label:compact-chat-web-overlay");
   await app.press("label:compact-chat-close");
   await app.waitFor("label:compact-chat-web-overlay", { state: "gone" });
+});
+
+test("frame bridge: system.saveFile authorizes on the device and exports text or binary through the local controller", async () => {
+  const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const delivered: unknown[] = [];
+  const savedText: Array<{ title: string; fileName: string; text: string; mimeType?: string }> = [];
+  const savedBinary: Array<{ title: string; fileName: string; base64: string; mimeType: string }> = [];
+
+  const session = new SpaceFrameSession("builtin-ppt-live", "/work/repo", {
+    invoke: async (method, params) => {
+      calls.push({ method, params });
+      if (method === "open") {
+        return {
+          instance: { instanceId: "inst-save" },
+          view: { viewId: "view-save" },
+          app: { name: "PPT Live", compiled_html: "<main>Deck</main>" },
+          locale: "en-US",
+          appearanceMode: "light",
+        };
+      }
+      if (method === "poll") {
+        await new Promise(resolve => setTimeout(resolve, 25));
+        return { events: [], cursor: 0 };
+      }
+      return null;
+    },
+    deliver: message => delivered.push(message),
+    saveTextFile: async options => {
+      savedText.push(options);
+      return "started";
+    },
+    saveBinaryFile: async options => {
+      savedBinary.push(options);
+      return options.fileName.includes("cancel") ? "cancelled" : "saved";
+    },
+    pollWaitMs: 0,
+  });
+
+  await session.open("light");
+  await session.pageLoaded();
+
+  await session.receive(JSON.stringify({
+    jsonrpc: "2.0",
+    id: "save-html",
+    method: "system.saveFile",
+    params: {
+      filename: "Deck:Q4/2026.html",
+      text: "<!doctype html><title>Deck</title>",
+      mimeType: "text/html;charset=utf-8",
+      title: "Q4 Deck",
+    },
+  }));
+  expect(calls.some(call =>
+    call.method === "rpc"
+    && call.params.method === "authorizeLocal"
+    && (call.params.params as Record<string, unknown>)?.action === "system.saveFile"
+  )).toBe(true);
+  expect(savedText).toEqual([{
+    title: "Q4 Deck",
+    fileName: "Deck-Q4-2026.html",
+    text: "<!doctype html><title>Deck</title>",
+    mimeType: "text/html;charset=utf-8",
+  }]);
+  expect(delivered).toContainEqual({
+    jsonrpc: "2.0",
+    id: "save-html",
+    result: { outcome: "started", filename: "Deck-Q4-2026.html" },
+  });
+
+  await session.receive(JSON.stringify({
+    jsonrpc: "2.0",
+    id: "save-pptx",
+    method: "system.saveFile",
+    params: {
+      filename: "deck.pptx",
+      base64: "data:application/octet-stream;base64,UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==",
+      mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    },
+  }));
+  expect(savedBinary).toEqual([{
+    title: "PPT Live",
+    fileName: "deck.pptx",
+    base64: "UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==",
+    mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  }]);
+  expect(delivered).toContainEqual({
+    jsonrpc: "2.0",
+    id: "save-pptx",
+    result: { outcome: "saved", filename: "deck.pptx" },
+  });
+
+  await session.receive(JSON.stringify({
+    jsonrpc: "2.0",
+    id: "save-cancel",
+    method: "system.saveFile",
+    params: {
+      filename: "cancel.pdf",
+      base64: "JVBERi0xLjQK",
+      mimeType: "application/pdf",
+    },
+  }));
+  expect(delivered).toContainEqual({
+    jsonrpc: "2.0",
+    id: "save-cancel",
+    result: { outcome: "cancelled", filename: "cancel.pdf" },
+  });
+
+  await session.close();
 });

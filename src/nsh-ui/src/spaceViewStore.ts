@@ -11,7 +11,15 @@
 // stay on that device.
 
 import { computed, Clipboard, openUrl, signal } from "nsh";
-import { backendConnection, invokeCommand, invokeRawCommand, listenEvent, windowShellId } from "./bridge";
+import {
+  backendConnection,
+  invokeCommand,
+  invokeRawCommand,
+  listenEvent,
+  localBinaryFileExport,
+  localTextFileExport,
+  windowShellId,
+} from "./bridge";
 import { fleetActive, entryDeviceId } from "./bridge";
 import { tr } from "./i18n";
 import { isDesktopLocalShell, isRemotePeerContext } from "./shared/deviceScope";
@@ -222,6 +230,16 @@ export function openSpacePage(input: {
     deliver,
     openUrl: url => void openUrl(url).catch(() => undefined),
     writeClipboard: text => void Clipboard.writeText(text).catch(() => undefined),
+    saveTextFile: options => {
+      const exporter = localTextFileExport();
+      if (!exporter) return Promise.reject(new Error("File export is not available in this host"));
+      return exporter.run(options);
+    },
+    saveBinaryFile: options => {
+      const exporter = localBinaryFileExport();
+      if (!exporter) return Promise.reject(new Error("File export is not available in this host"));
+      return exporter.run(options);
+    },
     chat: chatHooks,
   });
   sessionRef = session;

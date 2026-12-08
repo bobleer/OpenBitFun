@@ -2,6 +2,7 @@
 //! The shell branch never initializes AppState, the Agent runtime, or the main UI.
 pub(crate) mod catalog;
 mod chat;
+pub(crate) mod deck_render;
 pub(crate) mod inline;
 mod ipc;
 mod launcher;

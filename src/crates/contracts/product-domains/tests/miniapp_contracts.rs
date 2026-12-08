@@ -574,6 +574,7 @@ fn miniapp_bridge_exposes_host_notification_namespace() {
     assert!(bridge.contains("notifications.system"));
     assert!(bridge.contains("system:"));
     assert!(bridge.contains("system.openExternal"));
+    assert!(bridge.contains("system.saveFile"));
 }
 
 #[test]

@@ -6920,7 +6920,10 @@ var STRINGS = {
     exportHtmlWorking: "Exporting HTML...",
     exportHtmlFailed: "HTML export failed:",
     exportSavedTo: "Exported to Downloads folder: {{path}}",
+    exportSaved: "Exported: {{path}}",
+    exportCancelled: "Export cancelled.",
     exportPptxWorking: "Rendering editable PPTX...",
+    exportPptxPackaging: "Packaging editable PPTX...",
     exportPptxDone: "Editable PPTX downloaded.",
     exportPptxFailed: "PPTX export failed:",
     exportDiagnosticsSummary: "Exported with visual adjustments: {{counts}}. {{locations}}",
@@ -6932,9 +6935,11 @@ var STRINGS = {
     exportDiagnosticsPhaseDegraded: "degraded",
     exportDiagnosticsPhaseBlocking: "blocking failure",
     exportPdfWorking: "Rendering PDF...",
+    exportPdfMerging: "Merging PDF pages...",
     exportPdfDone: "PDF downloaded.",
     exportPdfFailed: "PDF export failed:",
     exportPngWorking: "Rendering PNG slides...",
+    exportPngPackaging: "Packaging PNG archive...",
     exportPngDone: "PNG slide archive downloaded.",
     exportPngFailed: "PNG export failed:",
     exportDeckEmpty: "Generate slides before exporting.",
@@ -7335,7 +7340,10 @@ var STRINGS = {
     exportHtmlWorking: "\u6B63\u5728\u5BFC\u51FA HTML...",
     exportHtmlFailed: "HTML \u5BFC\u51FA\u5931\u8D25\uFF1A",
     exportSavedTo: "\u5DF2\u5BFC\u51FA\u5230\u4E0B\u8F7D\u6587\u4EF6\u5939\uFF1A{{path}}",
+    exportSaved: "\u5DF2\u5BFC\u51FA\uFF1A{{path}}",
+    exportCancelled: "\u5DF2\u53D6\u6D88\u5BFC\u51FA\u3002",
     exportPptxWorking: "\u6B63\u5728\u6E32\u67D3\u53EF\u7F16\u8F91 PPTX...",
+    exportPptxPackaging: "\u6B63\u5728\u6253\u5305\u53EF\u7F16\u8F91 PPTX...",
     exportPptxDone: "\u53EF\u7F16\u8F91 PPTX \u5DF2\u4E0B\u8F7D\u3002",
     exportPptxFailed: "PPTX \u5BFC\u51FA\u5931\u8D25\uFF1A",
     exportDiagnosticsSummary: "\u5DF2\u5B8C\u6210\u5BFC\u51FA\uFF0C\u5E76\u8FDB\u884C\u4E86\u89C6\u89C9\u8C03\u6574\uFF1A{{counts}}\u3002{{locations}}",
@@ -7347,9 +7355,11 @@ var STRINGS = {
     exportDiagnosticsPhaseDegraded: "\u964D\u7EA7\u5904\u7406",
     exportDiagnosticsPhaseBlocking: "\u963B\u65AD\u5931\u8D25",
     exportPdfWorking: "\u6B63\u5728\u6E32\u67D3 PDF...",
+    exportPdfMerging: "\u6B63\u5728\u5408\u5E76 PDF \u9875\u9762...",
     exportPdfDone: "PDF \u5DF2\u4E0B\u8F7D\u3002",
     exportPdfFailed: "PDF \u5BFC\u51FA\u5931\u8D25\uFF1A",
     exportPngWorking: "\u6B63\u5728\u6E32\u67D3 PNG \u9875\u9762...",
+    exportPngPackaging: "\u6B63\u5728\u6253\u5305 PNG \u538B\u7F29\u5305...",
     exportPngDone: "PNG \u9875\u9762\u538B\u7F29\u5305\u5DF2\u4E0B\u8F7D\u3002",
     exportPngFailed: "PNG \u5BFC\u51FA\u5931\u8D25\uFF1A",
     exportDeckEmpty: "\u8BF7\u5148\u751F\u6210\u5E7B\u706F\u7247\u540E\u518D\u5BFC\u51FA\u3002",
@@ -37249,32 +37259,43 @@ html,body{margin:0;background:#111;color:#fff;font-family:system-ui,-apple-syste
 </body>
 </html>`;
 }
-function downloadHtmlDeck(state2) {
-  const blob = new Blob([buildHtmlDeck(state2)], { type: "text/html;charset=utf-8" });
+function triggerBrowserDownload(blob, filename) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
-  const filename = `${fileSafe(state2.title || "ppt-live")}.html`;
   link.href = url;
   link.download = filename;
   document.body.append(link);
   link.click();
   link.remove();
-  URL.revokeObjectURL(url);
-  return filename;
+  setTimeout(() => URL.revokeObjectURL(url), 1e4);
 }
-function downloadBase64File(base64, filename, mimeType) {
-  const binary = atob(base64);
+async function saveExportTextFile(text2, filename, mimeType, title) {
+  const hostSave = globalThis.app?.system?.saveFile;
+  if (typeof hostSave === "function") {
+    const result = await hostSave({ filename, text: text2, mimeType, title });
+    return {
+      filename: result?.filename || filename,
+      outcome: result?.outcome || "saved"
+    };
+  }
+  triggerBrowserDownload(new Blob([text2], { type: mimeType }), filename);
+  return { filename, outcome: "started" };
+}
+async function saveExportBase64File(base64, filename, mimeType, title) {
+  const cleanBase64 = String(base64 || "").replace(/^data:.*;base64,/, "");
+  const hostSave = globalThis.app?.system?.saveFile;
+  if (typeof hostSave === "function") {
+    const result = await hostSave({ filename, base64: cleanBase64, mimeType, title });
+    return {
+      filename: result?.filename || filename,
+      outcome: result?.outcome || "saved"
+    };
+  }
+  const binary = atob(cleanBase64);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-  const blob = new Blob([bytes], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
+  triggerBrowserDownload(new Blob([bytes], { type: mimeType }), filename);
+  return { filename, outcome: "started" };
 }
 function fileSafe(value) {
   return String(value || "ppt-live").replace(/[\\/:*?"<>|]+/g, "-").slice(0, 96);
@@ -40282,16 +40303,25 @@ function movePresent(delta) {
   state.presentIndex = clamp(state.presentIndex + delta, 0, state.slides.length - 1);
   renderPresent();
 }
-function exportHtml() {
+async function exportHtml() {
   if (!(state.slides || []).length) {
     setExportStatus(translate("exportDeckEmpty"));
     return null;
   }
   updateBriefFromInputs({ includeTopic: !hasUsableDeckForRevision() });
-  const filename = downloadHtmlDeck(state);
-  setExportStatus(translate("exportSavedTo", { path: filename }));
-  revealDownloadFolder();
-  return filename;
+  const filename = `${fileSafe(state.title || "ppt-live")}.html`;
+  const saved = await saveExportTextFile(
+    buildHtmlDeck(state),
+    filename,
+    "text/html;charset=utf-8",
+    state.title || "PPT Live"
+  );
+  if (saved.outcome === "cancelled") {
+    setExportStatus(translate("exportCancelled"));
+    return null;
+  }
+  setExportStatus(saved.outcome === "started" ? translate("exportSavedTo", { path: saved.filename }) : translate("exportSaved", { path: saved.filename }));
+  return saved.filename;
 }
 function ensureExportableDeck() {
   updateBriefFromInputs({ includeTopic: !hasUsableDeckForRevision() });
@@ -40390,19 +40420,19 @@ async function renderSlidesInHostWebView(slides, format) {
   }
   return pages;
 }
-function revealDownloadFolder() {
-  const reveal = runtime()?.system?.revealInFolder;
-  if (typeof reveal !== "function") return;
-  Promise.resolve().then(() => reveal()).catch((error2) => {
-    runtime().log?.warn?.("PPT Live reveal download folder failed", { error: String(error2) });
-  });
-}
 async function executeExport(format) {
   if (format === "html") {
     updateBriefFromInputs({ includeTopic: !hasUsableDeckForRevision() });
-    const filename2 = downloadHtmlDeck(state);
-    if (!filename2) throw new Error(translate("exportDeckEmpty"));
-    return { filename: filename2 };
+    const html = buildHtmlDeck(state);
+    if (!html) throw new Error(translate("exportDeckEmpty"));
+    const filename2 = `${fileSafe(state.title || "ppt-live")}.html`;
+    const saved2 = await saveExportTextFile(
+      html,
+      filename2,
+      "text/html;charset=utf-8",
+      state.title || "PPT Live"
+    );
+    return { filename: saved2.filename, outcome: saved2.outcome };
   }
   const slides = state.slides || [];
   if (!slides.length) throw new Error(translate("exportDeckEmpty"));
@@ -40414,15 +40444,21 @@ async function executeExport(format) {
       onSlideProgress: (pageNumber) => setExportRenderProgress(pageNumber - 1, slides.length, "pptx"),
       onDegrade: (record2) => exportDegradations.push(record2)
     });
+    setExportModalFeedback("loading", translate("exportPptxPackaging"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
     result = await exportEditablePptx(deckPayload, scenes, {
       onDegrade: (record2) => exportDegradations.push(record2)
     });
     result.exportSummary = summarizePptxExportDiagnostics(scenes, exportDegradations);
   } else if (format === "pdf") {
     const pages = await renderSlidesInHostWebView(slides, "pdf");
+    setExportModalFeedback("loading", translate("exportPdfMerging"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
     result = await exportPdfFromBase64Pages(deckPayload, pages.map((page) => page.base64));
   } else if (format === "png") {
     const pages = await renderSlidesInHostWebView(slides, "png");
+    setExportModalFeedback("loading", translate("exportPngPackaging"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
     result = await exportPngZipFromPages(deckPayload, pages);
   } else {
     throw new Error(translate("exportFormatUnavailable"));
@@ -40430,12 +40466,17 @@ async function executeExport(format) {
   const base64 = typeof result?.base64 === "string" ? result.base64.replace(/^data:.*;base64,/, "") : "";
   if (!base64) throw new Error(`export${format} returned no data`);
   const filename = result.filename || `${fileSafe(state.title || "ppt-live")}`;
-  downloadBase64File(
+  const saved = await saveExportBase64File(
     base64,
     filename,
-    result.mimeType || "application/octet-stream"
+    result.mimeType || "application/octet-stream",
+    state.title || "PPT Live"
   );
-  return { filename, exportSummary: result?.exportSummary || null };
+  return {
+    filename: saved.filename,
+    outcome: saved.outcome,
+    exportSummary: result?.exportSummary || null
+  };
 }
 var exportInFlight = false;
 var handlers = {
@@ -40679,7 +40720,9 @@ function bindEvents() {
   $("closePreview")?.addEventListener("click", () => $("previewDialog")?.close());
   $("prevPresent")?.addEventListener("click", () => movePresent(-1));
   $("nextPresent")?.addEventListener("click", () => movePresent(1));
-  $("exportHtml")?.addEventListener("click", exportHtml);
+  $("exportHtml")?.addEventListener("click", () => {
+    void exportHtml();
+  });
   $("restyleDeck")?.addEventListener("click", restyleDeck);
   document.querySelectorAll("[data-add-element]").forEach((button) => {
     button.addEventListener("click", () => addElement(button.dataset.addElement));
@@ -41027,11 +41070,15 @@ async function confirmExportFromModal() {
   $("exportOverlay")?.classList.add("is-exporting");
   setExportModalBusy(true);
   setExportModalFeedback("loading", labels.working);
-  const previewFrame = $("exportPreviewFrame");
-  const previewSnapshot = previewFrame?.innerHTML || "";
   try {
-    const { filename, exportSummary } = await executeExport(format);
-    const savedMessage = translate("exportSavedTo", { path: filename });
+    const { filename, outcome, exportSummary } = await executeExport(format);
+    if (outcome === "cancelled") {
+      $("exportOverlay")?.classList.remove("is-exporting");
+      resetExportModalFeedback();
+      setExportStatus(translate("exportCancelled"));
+      return;
+    }
+    const savedMessage = outcome === "started" ? translate("exportSavedTo", { path: filename }) : translate("exportSaved", { path: filename });
     const diagnosticMessage = formatExportDiagnostics(exportSummary);
     if (diagnosticMessage) {
       runtime().log?.info?.(`PPT Live ${format} export completed with visual adjustments`, {
@@ -41043,7 +41090,6 @@ async function confirmExportFromModal() {
     $("exportOverlay")?.classList.remove("is-exporting");
     setExportModalFeedback("success", savedMessage);
     setExportStatus(savedMessage);
-    revealDownloadFolder();
     await new Promise((resolve) => setTimeout(resolve, 1600));
     closeExportModal();
   } catch (error2) {
@@ -41060,7 +41106,6 @@ async function confirmExportFromModal() {
     setExportModalFeedback("error", `${labels.failed} ${message}`);
     setExportStatus(`${labels.failed} ${message}`);
   } finally {
-    if (previewFrame && previewSnapshot) previewFrame.innerHTML = previewSnapshot;
     setExportModalBusy(false);
     exportInFlight = false;
   }
