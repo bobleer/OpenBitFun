@@ -670,7 +670,7 @@ pub(super) const OPERATIONS: &[OperationDefinition] = &[
     // Mesh-only bot lane: legacy peer hosts refuse it; the OBP mesh listener admits it for account devices.
     host_invoke_only("obp_remote_command",                           Agnostic,    OperatorOnly,     REFUSED),
     op("obp_revoke_paired_client",                                   Agnostic,    ControllerLocal,  REFUSED),
-    op("open_file_in_external_app",                                  Unsupported, OperatorOnly,     REFUSED),
+    op("open_file_in_external_app",                                  Unsupported, ControllerLocal,  REFUSED),
     op("open_html_file_in_browser",                                  LocalOnly,   Proxied,          CLI_NOT_IMPLEMENTED),
     op("open_remote_workspace",                                      Routed,      Proxied,          HANDLED),
     op("open_workspace",                                             Routed,      Proxied,          HANDLED),

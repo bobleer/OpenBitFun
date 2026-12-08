@@ -85,7 +85,7 @@ export interface OpenSessionFileLinkOptions extends OpenFileExternallyOptions {
 
 export function clientLocalityForDevice(deviceId?: string | null): FileOpenClientLocality {
   if (!isDesktopLocalShell()) return "no_local_shell";
-  return isDeviceOnThisMachine(deviceId) ? "local_desktop" : "remote_device";
+  return isDeviceOnThisMachine(deviceId || undefined) ? "local_desktop" : "remote_device";
 }
 
 function deviceLabelOf(deviceId?: string | null): string {
@@ -177,7 +177,6 @@ export async function openFileExternally(options: OpenFileExternallyOptions): Pr
     const reply = await invokeCommand<OpenFileInExternalAppResponse | null>(
       "open_file_in_external_app",
       payload,
-      route,
     );
     if (reply?.outcome === "revealed_in_file_manager") {
       pushToast(tr("files.openExternalRevealedFallback", { name }), "warning");

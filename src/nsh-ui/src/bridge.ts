@@ -297,6 +297,26 @@ export async function invokeDesktopPaste<T>(
   return await invokeOn(connection, command, { request }, false, command) as T;
 }
 
+/**
+ * Runs an `OperatorOnly` command directly against the local native desktop
+ * backend (`Scope::Owner`) when the caller already verified the workspace lives
+ * on this machine; remote transports fall through to normal fleet routing so
+ * peer hosts return their explicit scope refusal.
+ */
+export async function invokeLocalOwnerCommand<T>(
+  action: string,
+  request?: Record<string, unknown>,
+  options?: InvokeCommandOptions,
+): Promise<T> {
+  if (fleetHandshakePending()) await settleFleetHandshake();
+  const connection = activeConnection();
+  const args = request === undefined || request === null ? undefined : { request };
+  if (connection.kind !== "websocket" && connection.kind !== "mesh") {
+    return (await invokeOn(connection, action, args, false, action)) as T;
+  }
+  return runCommand<T>(action, args, false, options);
+}
+
 async function runCommand<T>(
   action: string,
   args: Record<string, unknown> | undefined,

@@ -2,7 +2,7 @@
 
 import { computed, effect, lifecycle, signal } from "nsh";
 import { sameGitStatus, type GitFileStatus, type GitStatus, type WorkspaceRecord } from "./api";
-import { invokeCommand as invokeBackendCommand, invokeRawCommand } from "./bridge";
+import { invokeCommand as invokeBackendCommand, invokeLocalOwnerCommand, invokeRawCommand } from "./bridge";
 import { subscribeWorkspaceFileChanges } from "./fileStore";
 import { gitLiveMode, holdGitStatusLive, renewGitStatusLive, type GitStatusChange } from "./gitStatusLive";
 import { isCommandUnavailable } from "./hostCommands";
@@ -12,6 +12,7 @@ import {
   toolFleetRoute,
   toolWorkspace as activeWorkspace,
 } from "./auxScope";
+import { isDeviceOnThisMachine } from "./shared/deviceScope";
 import { isRemoteWorkspace } from "./shared/workspaceUtils";
 import { startQuickPromptInSession } from "./state";
 
@@ -439,10 +440,14 @@ export async function trustCurrentRepository(): Promise<void> {
   gitError.set("");
   gitNotice.set("");
   try {
-    const outcome = await invokeCommand<Record<string, unknown>>("git_trust_repository", {
+    const route = toolFleetRoute();
+    const request = {
       workspaceId: ws.id,
       repositoryPath: ws.rootPath,
-    });
+    };
+    const outcome = isDeviceOnThisMachine(route?.target)
+      ? await invokeLocalOwnerCommand<Record<string, unknown>>("git_trust_repository", request, route)
+      : await invokeCommand<Record<string, unknown>>("git_trust_repository", request);
     const nextState = String(outcome?.state ?? "");
     if (nextState === "trusted") {
       gitNotice.set("Repository added to Git safe.directory");

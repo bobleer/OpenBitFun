@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "digest": "fnv1a64:d051b83f310da504",
+  "digest": "fnv1a64:66087a2ceb541e38",
   "capabilities": {
     "ids": [
       "model_routing_v1",
@@ -5854,7 +5854,7 @@
       "surface": "tauri_command",
       "remoteWorkspace": "RemoteUnsupported",
       "peer": {
-        "kind": "operator_only"
+        "kind": "controller_local"
       },
       "cliPeer": {
         "kind": "unsupported",
@@ -12251,9 +12251,7 @@
     {
       "id": "open_file_in_external_app",
       "route": {
-        "kind": "by_owner",
-        "entity": "workspace",
-        "path": "request.workspaceId"
+        "kind": "entry_local"
       }
     },
     {

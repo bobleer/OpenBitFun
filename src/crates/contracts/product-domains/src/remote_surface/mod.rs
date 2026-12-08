@@ -659,6 +659,7 @@ mod tests {
         let local: BTreeSet<&str> = controller_local_commands().collect();
         for anchor in [
             "show_main_window",
+            "open_file_in_external_app",
             "reveal_session_storage_directory",
             "account_login",
             "account_github_start",

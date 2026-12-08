@@ -630,7 +630,7 @@ const FLEET_ROUTES: &[FleetRouting] = &[
     local("obp_create_pairing"),
     local("obp_get_status"),
     local("obp_revoke_paired_client"),
-    owner("open_file_in_external_app",                                 Workspace, "request.workspaceId"),
+    local("open_file_in_external_app"),
     target("open_html_file_in_browser"),
     target("open_remote_workspace"),
     target_because("open_workspace",                                            OPENS_ON_CHOSEN_DEVICE),
@@ -1099,6 +1099,11 @@ mod tests {
             fleet_route("reveal_session_storage_directory"),
             FleetRoute::EntryLocal,
             "opening a local file manager must use the backend owner's connection"
+        );
+        assert_eq!(
+            fleet_route("open_file_in_external_app"),
+            FleetRoute::EntryLocal,
+            "launching a local OS default app must use the backend owner's connection"
         );
         assert_eq!(
             fleet_route("a_command_from_a_newer_client"),

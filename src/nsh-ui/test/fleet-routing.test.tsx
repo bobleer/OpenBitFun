@@ -14,10 +14,12 @@ import {
   fleetActive,
   installBackendConnection,
   invokeCommand,
+  invokeLocalOwnerCommand,
   invokeRawCommand,
   listenEvent,
   type EventMeta,
 } from "../src/bridge";
+import { openFileExternally } from "../src/fileOpenAction";
 import { pasteWorkspaceFiles } from "../src/api";
 import { fleetNavigator, refreshFleetNavigator, resetFleetStore } from "../src/fleetStore";
 import { loadModels as loadSettingsModels, modelDraft, openModelEditor, saveProviderModels, closeModelForm } from "../src/modelSettingsStore";
@@ -118,9 +120,14 @@ test("routing table: owner ids are read at the registry path; fleet verbs and co
   expect(isFleetPlainCommand("fleet_navigator")).toBe(true);
   expect(isFleetPlainCommand("fleet_call")).toBe(true);
   expect(isFleetPlainCommand("account_status")).toBe(true);
+  expect(isFleetPlainCommand("open_file_in_external_app")).toBe(true);
   expect(isFleetPlainCommand("reveal_session_storage_directory")).toBe(true);
   expect(isFleetPlainCommand("mesh_status")).toBe(true);
   expect(isFleetPlainCommand("paste_controller_files")).toBe(true);
+  expect(fleetRouteFor("open_file_in_external_app", { request: { workspaceId: "ws-b", path: "/repo/a.xlsx" } }, {
+    ownerOf: () => "dev-b",
+    deviceContext: () => "dev-a",
+  })).toBe(null);
   expect(fleetOwnerKeyOf("workspace_paste_target", { request: { workspaceId: "ws-b" } })).toEqual({
     entity: "workspace", id: "ws-b",
   });
@@ -789,6 +796,117 @@ test("ACP settings ignore superseded list and document reads and save to the dev
   } finally {
     closeAcpJson();
     activeWorkspaceKey.set(workspace);
+    installBackendConnection(previous);
+  }
+});
+
+test("native desktop with fleet active sends open_file_in_external_app and local-owner git_trust_repository plain instead of fleet_call", async () => {
+  const { backendConnection } = await import("../src/bridge");
+  const previous = backendConnection();
+  const calls: Array<{ command: string; args: unknown }> = [];
+  const nativeWithFleet: BackendConnection = {
+    kind: "native",
+    async invoke(command, args) {
+      if (command === "fleet_events") return new Promise(() => undefined);
+      calls.push({ command, args });
+      if (command === "fleet_navigator") return NAVIGATOR;
+      if (command === "fleet_prompts") return { revision: 1, prompts: [] };
+      if (command === "fleet_call") {
+        const inner = (args as { request?: { command?: string } } | undefined)?.request?.command;
+        if (inner === "open_file_in_external_app" || inner === "git_trust_repository") {
+          throw new Error(`forbidden_for_scope: command '${inner}' runs only for the backend owner on that machine`);
+        }
+        return { ok: true };
+      }
+      if (command === "open_file_in_external_app") {
+        return { outcome: "opened_external", method: "open" };
+      }
+      if (command === "git_trust_repository") {
+        return { state: "trusted" };
+      }
+      return null;
+    },
+    subscribe: () => () => undefined,
+    ready: async () => ({ version: "2.0.0", platform: "macos", dataDir: null, fleet: ENTRY }),
+    state: () => "connected",
+    error: () => "",
+    lastSeq: () => null,
+    fleet: () => ENTRY,
+  };
+
+  try {
+    installBackendConnection(nativeWithFleet);
+    await nativeWithFleet.ready();
+    expect(fleetActive()).toBe(true);
+    resetFleetStore();
+    await refreshFleetNavigator({ full: true });
+    calls.length = 0;
+
+    // Local desktop workspace: open_file_in_external_app stays plain (ControllerLocal) and succeeds.
+    const opened = await openFileExternally({
+      path: "/repo/reports/q4.xlsx",
+      workspaceId: "ws-1",
+      deviceId: "dev-a",
+      isRemoteWorkspace: false,
+    });
+    expect(opened).toBe(true);
+    expect(calls).toEqual([
+      {
+        command: "open_file_in_external_app",
+        args: { request: { path: "/repo/reports/q4.xlsx", workspaceId: "ws-1" } },
+      },
+    ]);
+
+    // Remote peer workspace: openFileExternally refuses locally without invoking backend.
+    calls.length = 0;
+    const remoteOpened = await openFileExternally({
+      path: "/repo/reports/q4.xlsx",
+      workspaceId: "ws-1",
+      deviceId: "dev-b",
+      isRemoteWorkspace: false,
+    });
+    expect(remoteOpened).toBe(false);
+    expect(calls).toEqual([]);
+
+    // Local desktop owner OperatorOnly call (`git_trust_repository`): goes plain on native transport.
+    calls.length = 0;
+    const trusted = await invokeLocalOwnerCommand<{ state: string }>("git_trust_repository", {
+      workspaceId: "ws-1",
+      repositoryPath: "/repo",
+    });
+    expect(trusted).toEqual({ state: "trusted" });
+    expect(calls).toEqual([
+      {
+        command: "git_trust_repository",
+        args: { request: { workspaceId: "ws-1", repositoryPath: "/repo" } },
+      },
+    ]);
+
+    // Remote/websocket transport: invokeLocalOwnerCommand still routes via fleet_call so peer refuses explicitly.
+    const wsCalls: Array<{ command: string; args: unknown }> = [];
+    const remoteWs: BackendConnection = {
+      ...nativeWithFleet,
+      kind: "websocket",
+      async invoke(command, args) {
+        wsCalls.push({ command, args });
+        return nativeWithFleet.invoke(command, args);
+      },
+    };
+    installBackendConnection(remoteWs);
+    await remoteWs.ready();
+    wsCalls.length = 0;
+    let refused = "";
+    try {
+      await invokeLocalOwnerCommand("git_trust_repository", {
+        workspaceId: "ws-1",
+        repositoryPath: "/repo",
+      }, { target: "dev-b" });
+    } catch (error) {
+      refused = error instanceof Error ? error.message : String(error);
+    }
+    expect(refused).toContain("forbidden_for_scope:");
+    expect(wsCalls[0]?.command).toBe("fleet_call");
+  } finally {
     installBackendConnection(previous);
   }
 });

@@ -7,7 +7,7 @@
 //! - `resolve_file_open_action`: runs on the workspace-owning device (`ByOwner`)
 //!   and evaluates `openbitfun_product_domains::file_open_policy::decide_file_open`
 //!   after a cheap `stat` (never reading file contents or converting documents).
-//! - `open_file_in_external_app`: local-only and `OperatorOnly` in the Product
+//! - `open_file_in_external_app`: local-only and `ControllerLocal` in the Product
 //!   Operation Registry; opens a local path in the OS default application with
 //!   explicit fallback to the system file manager on launch failure, and refuses
 //!   remote SSH/Docker workspaces without local fallback.
