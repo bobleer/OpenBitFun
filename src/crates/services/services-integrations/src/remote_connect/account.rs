@@ -144,8 +144,32 @@ impl AccountSession {
         keys.clear();
     }
 
+    /// Drops the cached pair key and device kind for one peer so the next
+    /// lookup fetches the peer's current public key from the account directory.
+    pub async fn invalidate_peer_key(&self, relay_url: &str, device_id: &str) -> Result<bool> {
+        let endpoint = AccountClient::endpoint(
+            relay_url,
+            &format!("/api/devices/{}/key", urlencoding::encode(device_id)),
+        )?;
+        let cache_id = endpoint.to_string();
+        let mut keys = self.peer_keys.lock().await;
+        self.peer_generation.fetch_add(1, Ordering::SeqCst);
+        Ok(keys.remove(&cache_id).is_some())
+    }
+
     pub async fn peer_message_key(&self, relay_url: &str, device_id: &str) -> Result<[u8; 32]> {
         Ok(self.peer_cipher(relay_url, device_id).await?.key)
+    }
+
+    /// Invalidates any cached key for `device_id` and resolves a fresh pair
+    /// key from the account directory.
+    pub async fn refresh_peer_message_key(
+        &self,
+        relay_url: &str,
+        device_id: &str,
+    ) -> Result<[u8; 32]> {
+        self.invalidate_peer_key(relay_url, device_id).await?;
+        self.peer_message_key(relay_url, device_id).await
     }
 
     /// The directory row kind of `device_id` (`desktop`, `cli`, `mobile`,
@@ -1193,6 +1217,81 @@ mod tests {
             None
         );
         server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn refresh_peer_message_key_replaces_stale_cached_key_without_evicting_other_peers() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let first_rotated = super::super::encryption::KeyPair::generate();
+        let second_rotated = super::super::encryption::KeyPair::generate();
+        let steady_peer = super::super::encryption::KeyPair::generate();
+        let first_b64 = first_rotated.public_key_base64();
+        let second_b64 = second_rotated.public_key_base64();
+        let steady_b64 = steady_peer.public_key_base64();
+        let rotated_hits = Arc::new(AtomicUsize::new(0));
+        let steady_hits = Arc::new(AtomicUsize::new(0));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+
+        let rotated_hits_server = Arc::clone(&rotated_hits);
+        let steady_hits_server = Arc::clone(&steady_hits);
+        let server = tokio::spawn(async move {
+            for _ in 0..3 {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = [0; 4096];
+                let length = stream.read(&mut request).await.unwrap();
+                let line = String::from_utf8_lossy(&request[..length]).to_string();
+                let body = if line.starts_with("GET /api/devices/rotated/key ") {
+                    let hit = rotated_hits_server.fetch_add(1, Ordering::SeqCst);
+                    let public_key = if hit == 0 { &first_b64 } else { &second_b64 };
+                    serde_json::json!({
+                        "device_id": "rotated",
+                        "public_key": public_key,
+                        "device_kind": "desktop",
+                    })
+                } else {
+                    steady_hits_server.fetch_add(1, Ordering::SeqCst);
+                    serde_json::json!({
+                        "device_id": "steady",
+                        "public_key": steady_b64,
+                        "device_kind": "cli",
+                    })
+                }
+                .to_string();
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                stream.write_all(reply.as_bytes()).await.unwrap();
+            }
+        });
+
+        let secret = [9; 32];
+        let session = AccountSession::new("fixture".into(), "fixture".into(), secret);
+        let key_before = session.peer_message_key(&url, "rotated").await.unwrap();
+        let steady_before = session.peer_message_key(&url, "steady").await.unwrap();
+        let key_after = session
+            .refresh_peer_message_key(&url, "rotated")
+            .await
+            .unwrap();
+        let steady_after = session.peer_message_key(&url, "steady").await.unwrap();
+
+        server.await.unwrap();
+        assert_eq!(
+            key_before,
+            device_crypto::derive_message_key(&secret, &first_rotated.public_key_bytes()).unwrap()
+        );
+        assert_eq!(
+            key_after,
+            device_crypto::derive_message_key(&secret, &second_rotated.public_key_bytes()).unwrap()
+        );
+        assert_ne!(key_before, key_after);
+        assert_eq!(steady_before, steady_after);
+        assert_eq!(rotated_hits.load(Ordering::SeqCst), 2);
+        assert_eq!(steady_hits.load(Ordering::SeqCst), 1);
     }
 
     #[test]

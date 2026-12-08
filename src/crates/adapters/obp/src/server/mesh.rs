@@ -30,7 +30,7 @@ use std::net::Ipv4Addr;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::extract::WebSocketUpgrade;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -62,6 +62,10 @@ pub trait MeshIncoming: Send + Sync + 'static {
 
 /// How long a client may take to finish the TLS handshake.
 pub(super) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Minimum gap between directory key refreshes for the same peer after an
+/// invalid handshake proof, preventing repeated bad handshakes from flooding
+/// the account directory.
+const PEER_KEY_REFRESH_COOLDOWN: Duration = Duration::from_secs(15);
 /// Handshaken connections waiting for the HTTP server to take them.
 const ACCEPT_QUEUE: usize = 64;
 
@@ -219,6 +223,8 @@ pub(super) struct MeshListenerState {
     fingerprint: std::sync::Mutex<Option<String>>,
     /// Accepted handshake nonces until they can no longer pass the clock check.
     nonces: std::sync::Mutex<HashMap<String, u64>>,
+    /// Last directory key refresh per peer device after an invalid proof.
+    peer_key_refreshes: std::sync::Mutex<HashMap<String, Instant>>,
 }
 
 impl ObpServer {
@@ -337,11 +343,28 @@ impl ObpServer {
         }
         *lock(&self.mesh.incoming) = None;
         *lock(&self.mesh.authority) = None;
+        lock(&self.mesh.peer_key_refreshes).clear();
         for entry in lock(&self.connections).values() {
             if entry.via_mesh {
                 entry.stop.send_replace(Some(StopReason::Shutdown));
             }
         }
+    }
+
+    fn allow_peer_key_refresh(&self, device_id: &str) -> bool {
+        let now = Instant::now();
+        let mut refreshes = lock(&self.mesh.peer_key_refreshes);
+        if refreshes.len() > 256 {
+            refreshes
+                .retain(|_, at| now.saturating_duration_since(*at) < PEER_KEY_REFRESH_COOLDOWN);
+        }
+        if let Some(last) = refreshes.get(device_id) {
+            if now.saturating_duration_since(*last) < PEER_KEY_REFRESH_COOLDOWN {
+                return false;
+            }
+        }
+        refreshes.insert(device_id.to_string(), now);
+        true
     }
 
     pub(super) fn mesh_info(&self) -> Option<MeshInfo> {
@@ -534,7 +557,7 @@ pub(super) async fn verify_client(
             "the device is not part of this account",
         )
     })?;
-    let key = handshake::handshake_key(&pair_key);
+    let mut key = handshake::handshake_key(&pair_key);
     let verified = Claims {
         client_device_id: claims.device.to_string(),
         server_device_id: local,
@@ -543,13 +566,39 @@ pub(super) async fn verify_client(
         nonce: claims.nonce.to_string(),
     };
     if !handshake::verify(&key, Role::Client, &verified, claims.proof) {
-        log::warn!(
-            "OBP mesh handshake proof rejected: device={}",
-            claims.device
-        );
-        return Err(HandshakeRefusal::unauthorized(
-            "the account-device proof is invalid",
-        ));
+        let mut recovered = false;
+        if server.allow_peer_key_refresh(claims.device) {
+            match authority.refresh_pair_key(claims.device).await {
+                Ok(refreshed_pair_key) if refreshed_pair_key != pair_key => {
+                    let refreshed_key = handshake::handshake_key(&refreshed_pair_key);
+                    if handshake::verify(&refreshed_key, Role::Client, &verified, claims.proof) {
+                        log::info!(
+                            "OBP mesh handshake recovered after refreshing peer key: device={}",
+                            claims.device
+                        );
+                        key = refreshed_key;
+                        recovered = true;
+                    }
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    log::debug!(
+                        "OBP mesh peer key refresh failed: device={}, error={}",
+                        claims.device,
+                        error
+                    );
+                }
+            }
+        }
+        if !recovered {
+            log::warn!(
+                "OBP mesh handshake proof rejected: device={}",
+                claims.device
+            );
+            return Err(HandshakeRefusal::unauthorized(
+                "the account-device proof is invalid",
+            ));
+        }
     }
     // The directory row kind picks the scope: the account's cloud agent
     // (`cloud_agent`) gets its closed allowlist, never the account-device

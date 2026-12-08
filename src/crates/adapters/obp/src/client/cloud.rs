@@ -278,10 +278,41 @@ impl CloudNodeConnector {
             .ok_or_else(|| "mesh_signed_out: this device is not signed in".to_string())?;
         let pair = self.authority.pair_key(device_id).await?;
         let mut stream = self.opener.open().await?;
-        let (send, recv) = client_handshake(&mut stream, &local, device_id, &pair).await?;
+        let (send, recv) = match client_handshake(&mut stream, &local, device_id, &pair).await {
+            Ok(ciphers) => ciphers,
+            Err(error) if is_cloud_key_mismatch_error(&error) => {
+                match self.authority.refresh_pair_key(device_id).await {
+                    Ok(fresh_pair) if fresh_pair != pair => {
+                        log::info!(
+                            "Refreshed cloud node key after auth refusal; retrying connection: device={device_id}"
+                        );
+                        stream = self.opener.open().await?;
+                        client_handshake(&mut stream, &local, device_id, &fresh_pair).await?
+                    }
+                    Ok(_) => return Err(error),
+                    Err(refresh_error) => {
+                        log::debug!(
+                            "Cloud node key refresh failed after auth refusal: device={device_id}, error={refresh_error}"
+                        );
+                        return Err(error);
+                    }
+                }
+            }
+            Err(error) => return Err(error),
+        };
         let socket = start_channel(stream, send, recv);
         MeshObpConnection::start(socket, device_id.to_string(), options, self.client.clone()).await
     }
+}
+
+fn is_cloud_key_mismatch_error(error: &str) -> bool {
+    if error.starts_with("mesh_impostor:") {
+        return true;
+    }
+    let lower = error.to_ascii_lowercase();
+    lower.starts_with("unauthorized:")
+        && !lower.contains("clock")
+        && !lower.contains("already used")
 }
 
 fn b64() -> base64::engine::GeneralPurpose {

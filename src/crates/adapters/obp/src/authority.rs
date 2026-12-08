@@ -25,6 +25,13 @@ pub trait MeshAuthority: Send + Sync + 'static {
     /// The X25519 pair key shared with `device_id`; an error when the device
     /// is not in this account's directory.
     fn pair_key<'a>(&'a self, device_id: &'a str) -> PairKeyFuture<'a>;
+    /// Drops any cached pair key for `device_id` and resolves a fresh key from
+    /// the account directory (used after a handshake proof mismatch when a peer
+    /// rotated its device key). Authorities that do not cache keys keep the
+    /// default implementation, which delegates to [`Self::pair_key`].
+    fn refresh_pair_key<'a>(&'a self, device_id: &'a str) -> PairKeyFuture<'a> {
+        self.pair_key(device_id)
+    }
     /// The directory row kind of `device_id` (`desktop`, `cli`, `mobile`,
     /// `cloud_agent`, …), asked after its handshake proof verified. `None`:
     /// the directory predates the kind or the row has none; the device then

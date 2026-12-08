@@ -1188,3 +1188,190 @@ async fn cloud_agent_replica_access_is_limited_to_superagent_collections() {
     connection.close().await;
     server.stop_mesh();
 }
+
+/// An authority that simulates a cached stale key on `pair_key` and returns the
+/// rotated key when `refresh_pair_key` is invoked.
+struct RefreshingAuthority {
+    local: String,
+    cached: std::sync::Mutex<HashMap<String, [u8; 32]>>,
+    directory: std::sync::Mutex<HashMap<String, [u8; 32]>>,
+    refreshes: std::sync::atomic::AtomicUsize,
+}
+
+impl RefreshingAuthority {
+    fn new(local: &str, cached: &[(&str, [u8; 32])], directory: &[(&str, [u8; 32])]) -> Arc<Self> {
+        Arc::new(Self {
+            local: local.to_string(),
+            cached: std::sync::Mutex::new(
+                cached
+                    .iter()
+                    .map(|(id, key)| ((*id).to_string(), *key))
+                    .collect(),
+            ),
+            directory: std::sync::Mutex::new(
+                directory
+                    .iter()
+                    .map(|(id, key)| ((*id).to_string(), *key))
+                    .collect(),
+            ),
+            refreshes: std::sync::atomic::AtomicUsize::new(0),
+        })
+    }
+
+    fn refresh_count(&self) -> usize {
+        self.refreshes.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl MeshAuthority for RefreshingAuthority {
+    fn local_device_id(&self) -> Option<String> {
+        Some(self.local.clone())
+    }
+
+    fn pair_key<'a>(&'a self, device_id: &'a str) -> PairKeyFuture<'a> {
+        let key = self.cached.lock().unwrap().get(device_id).copied();
+        Box::pin(async move { key.ok_or_else(|| format!("unknown device {device_id}")) })
+    }
+
+    fn refresh_pair_key<'a>(&'a self, device_id: &'a str) -> PairKeyFuture<'a> {
+        self.refreshes
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let fresh = self.directory.lock().unwrap().get(device_id).copied();
+        if let Some(key) = fresh {
+            self.cached
+                .lock()
+                .unwrap()
+                .insert(device_id.to_string(), key);
+        }
+        Box::pin(async move { fresh.ok_or_else(|| format!("unknown device {device_id}")) })
+    }
+}
+
+async fn server_with_authority(
+    authority: Arc<dyn MeshAuthority>,
+) -> (Arc<ObpServer>, Arc<EventHub>, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = EventHub::new(256);
+    let mut options = ObpServerOptions::new(dir.path().join("obp"));
+    options.loopback_port = 0;
+    let server = ObpServer::new(
+        Arc::new(EchoBackend {
+            hub: Arc::clone(&hub),
+        }),
+        options,
+    )
+    .unwrap();
+    server.start_mesh(authority).await.unwrap();
+    (server, hub, dir)
+}
+
+#[tokio::test]
+async fn server_refreshes_stale_peer_key_on_invalid_proof_and_rate_limits_bad_peers() {
+    let _range = SHARED_DEVICE_ID_RANGE.lock().await;
+    const STALE_KEY: [u8; 32] = [31; 32];
+    const FRESH_KEY: [u8; 32] = [32; 32];
+    const WRONG_KEY: [u8; 32] = [33; 32];
+
+    let target_id = "refresh-server-bob";
+    let client_id = "refresh-client-alice";
+    let bogus_id = "refresh-client-bogus";
+
+    let server_authority = RefreshingAuthority::new(
+        target_id,
+        &[(client_id, STALE_KEY), (bogus_id, STALE_KEY)],
+        &[(client_id, FRESH_KEY), (bogus_id, STALE_KEY)],
+    );
+    let (server, _hub, _dir) =
+        server_with_authority(Arc::clone(&server_authority) as Arc<dyn MeshAuthority>).await;
+    let addr = server.mesh_addr().unwrap();
+
+    // Client already uses the rotated key while server still holds the stale
+    // cached key: server refreshes once and accepts the handshake immediately.
+    let client = MeshDialer {
+        connector: Arc::new(LoopbackConnector),
+        authority: RefreshingAuthority::new(
+            client_id,
+            &[(target_id, FRESH_KEY)],
+            &[(target_id, FRESH_KEY)],
+        ),
+    };
+    let target = MeshTarget {
+        device_id: target_id.to_string(),
+        virtual_ip: Ipv4Addr::LOCALHOST,
+        port: Some(addr.port()),
+    };
+    let connection = client
+        .connect(&target, MeshConnectOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(connection.hello()["scope"], "account-device");
+    assert_eq!(server_authority.refresh_count(), 1);
+    connection.close().await;
+
+    // Repeated invalid proofs from a peer whose directory key did not rotate
+    // trigger at most one refresh within the cooldown window.
+    let bogus = MeshDialer {
+        connector: Arc::new(LoopbackConnector),
+        authority: RefreshingAuthority::new(
+            bogus_id,
+            &[(target_id, WRONG_KEY)],
+            &[(target_id, WRONG_KEY)],
+        ),
+    };
+    assert!(bogus
+        .connect(&target, MeshConnectOptions::default())
+        .await
+        .is_err());
+    assert_eq!(server_authority.refresh_count(), 2);
+    assert!(bogus
+        .connect(&target, MeshConnectOptions::default())
+        .await
+        .is_err());
+    assert_eq!(server_authority.refresh_count(), 2);
+    server.stop_mesh();
+}
+
+#[tokio::test]
+async fn client_refreshes_stale_peer_key_after_401_refusal_and_reconnects() {
+    let _range = SHARED_DEVICE_ID_RANGE.lock().await;
+    const STALE_KEY: [u8; 32] = [41; 32];
+    const FRESH_KEY: [u8; 32] = [42; 32];
+
+    let target_id = "client-refresh-bob";
+    let client_id = "client-refresh-alice";
+
+    // Server already expects the rotated key (and does not need to refresh).
+    let server_authority = RefreshingAuthority::new(
+        target_id,
+        &[(client_id, FRESH_KEY)],
+        &[(client_id, FRESH_KEY)],
+    );
+    let (server, _hub, _dir) =
+        server_with_authority(Arc::clone(&server_authority) as Arc<dyn MeshAuthority>).await;
+    let addr = server.mesh_addr().unwrap();
+
+    // Client still has the stale key cached: first attempt gets 401, client
+    // refreshes from the directory and retries automatically.
+    let client_authority = RefreshingAuthority::new(
+        client_id,
+        &[(target_id, STALE_KEY)],
+        &[(target_id, FRESH_KEY)],
+    );
+    let client = MeshDialer {
+        connector: Arc::new(LoopbackConnector),
+        authority: Arc::clone(&client_authority) as Arc<dyn MeshAuthority>,
+    };
+    let target = MeshTarget {
+        device_id: target_id.to_string(),
+        virtual_ip: Ipv4Addr::LOCALHOST,
+        port: Some(addr.port()),
+    };
+    let connection = client
+        .connect(&target, MeshConnectOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(connection.hello()["scope"], "account-device");
+    assert_eq!(client_authority.refresh_count(), 1);
+    connection.close().await;
+    server.stop_mesh();
+}

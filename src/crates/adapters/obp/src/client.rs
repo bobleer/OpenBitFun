@@ -495,6 +495,20 @@ impl dyn MeshConnector {
     }
 }
 
+/// Whether a mesh dial error indicates a stale cached peer public key (either
+/// the peer refused our HMAC proof with 401 or its server proof failed our
+/// verification). Clock skew and nonce replay are excluded.
+fn is_peer_key_mismatch_error(error: &str) -> bool {
+    if error.starts_with("mesh_impostor:") {
+        return true;
+    }
+    let lower = error.to_ascii_lowercase();
+    error.starts_with("mesh_refused:")
+        && error.contains("401")
+        && !lower.contains("clock")
+        && !lower.contains("already used")
+}
+
 impl MeshDialer {
     async fn open(&self, ip: Ipv4Addr, port: u16) -> Result<Box<dyn MeshIo>, String> {
         self.connector.open(ip, port).await
@@ -559,8 +573,8 @@ impl MeshDialer {
             }
             Err(error) => Err(error),
         };
-        match first_attempt {
-            Ok(connection) => Ok(connection),
+        let attempt = match first_attempt {
+            Ok(connection) => return Ok(connection),
             Err(error) if target.port.is_none() && should_scan_other_ports(&error) => {
                 let wrong_device = is_wrong_device_error(&error);
                 let (port, _) = match self
@@ -583,7 +597,7 @@ impl MeshDialer {
                     }
                 };
                 let stream = self.open(target.virtual_ip, port).await?;
-                connect(
+                let result = connect(
                     stream,
                     Dial {
                         local_device_id: &local,
@@ -592,13 +606,53 @@ impl MeshDialer {
                         authority: format!("{}:{port}", target.virtual_ip),
                         client: default_client_name(),
                     },
-                    options,
+                    options.clone(),
                 )
-                .await
+                .await;
+                (port, result)
             }
-            Err(error) if is_wrong_device_error(&error) => Err(self
-                .describe_wrong_device_port(target, first_port, error)
-                .await),
+            Err(error) if is_wrong_device_error(&error) => {
+                return Err(self
+                    .describe_wrong_device_port(target, first_port, error)
+                    .await);
+            }
+            Err(error) => (first_port, Err(error)),
+        };
+        let (port, result) = attempt;
+        match result {
+            Ok(connection) => Ok(connection),
+            Err(error) if is_peer_key_mismatch_error(&error) => {
+                match self.authority.refresh_pair_key(&target.device_id).await {
+                    Ok(fresh_pair_key) if fresh_pair_key != pair_key => {
+                        log::info!(
+                            "Refreshed peer key after OBP auth refusal; retrying connection: device={}",
+                            target.device_id
+                        );
+                        let stream = self.open(target.virtual_ip, port).await?;
+                        connect(
+                            stream,
+                            Dial {
+                                local_device_id: &local,
+                                target_device_id: &target.device_id,
+                                pair_key: fresh_pair_key,
+                                authority: format!("{}:{port}", target.virtual_ip),
+                                client: default_client_name(),
+                            },
+                            options,
+                        )
+                        .await
+                    }
+                    Ok(_) => Err(error),
+                    Err(refresh_error) => {
+                        log::debug!(
+                            "OBP peer key refresh failed after auth refusal: device={}, error={}",
+                            target.device_id,
+                            refresh_error
+                        );
+                        Err(error)
+                    }
+                }
+            }
             Err(error) => Err(error),
         }
     }

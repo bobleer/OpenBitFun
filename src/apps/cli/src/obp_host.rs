@@ -334,12 +334,12 @@ struct CliMeshAuthority {
     account: AccountIdentity,
 }
 
-impl MeshAuthority for CliMeshAuthority {
-    fn local_device_id(&self) -> Option<String> {
-        Some(self.account.device_id.clone())
-    }
-
-    fn pair_key<'a>(&'a self, device_id: &'a str) -> PairKeyFuture<'a> {
+impl CliMeshAuthority {
+    fn resolve_pair_key<'a>(
+        &'a self,
+        device_id: &'a str,
+        force_refresh: bool,
+    ) -> PairKeyFuture<'a> {
         Box::pin(async move {
             if !openbitfun_link::handshake::valid_device_id(device_id) {
                 return Err("invalid device id".to_string());
@@ -359,7 +359,14 @@ impl MeshAuthority for CliMeshAuthority {
                 if session.user_id != self.account.user_id {
                     return Err("the signed-in account changed".to_string());
                 }
-                match session.peer_message_key(&directory_url, device_id).await {
+                let lookup = if force_refresh {
+                    session
+                        .refresh_peer_message_key(&directory_url, device_id)
+                        .await
+                } else {
+                    session.peer_message_key(&directory_url, device_id).await
+                };
+                match lookup {
                     Err(error)
                         if !retried
                             && openbitfun_core::service::remote_connect::account::error_indicates_expired_token(
@@ -375,6 +382,20 @@ impl MeshAuthority for CliMeshAuthority {
                 }
             }
         })
+    }
+}
+
+impl MeshAuthority for CliMeshAuthority {
+    fn local_device_id(&self) -> Option<String> {
+        Some(self.account.device_id.clone())
+    }
+
+    fn pair_key<'a>(&'a self, device_id: &'a str) -> PairKeyFuture<'a> {
+        self.resolve_pair_key(device_id, false)
+    }
+
+    fn refresh_pair_key<'a>(&'a self, device_id: &'a str) -> PairKeyFuture<'a> {
+        self.resolve_pair_key(device_id, true)
     }
 
     /// The directory row kind (the same cached key lookup): `cloud_agent`

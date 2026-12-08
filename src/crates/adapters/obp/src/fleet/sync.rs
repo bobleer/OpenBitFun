@@ -366,6 +366,7 @@ impl FleetSync {
         let mut stop = self.stop.subscribe();
         let mut followed = self.peers.follow_updates();
         let mut backoff = self.config.retry_min;
+        let mut last_logged_error: Option<String> = None;
         loop {
             // Snapshot the retry generation before dialing so a Link presence
             // change arriving while this attempt fails wakes the backoff wait.
@@ -373,10 +374,18 @@ impl FleetSync {
             let attempted_at = tokio::time::Instant::now();
             match self.peers.subscribe_index(&device_id).await {
                 Err(error) => {
-                    log::debug!("Fleet index link failed: device_id={device_id}, error={error}");
+                    if last_logged_error.as_deref() != Some(error.as_str()) {
+                        log::warn!("Fleet index link failed: device_id={device_id}, error={error}");
+                        last_logged_error = Some(error.clone());
+                    } else {
+                        log::debug!(
+                            "Fleet index link failed: device_id={device_id}, error={error}"
+                        );
+                    }
                     self.index.mark_link_failed(&device_id, &error);
                 }
                 Ok(subscription) => {
+                    last_logged_error = None;
                     backoff = self.config.retry_min;
                     let reason = self
                         .follow(&device_id, subscription, &hint, &mut stop)

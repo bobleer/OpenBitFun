@@ -85,6 +85,26 @@ impl MeshAuthority for AccountMeshAuthority {
         })
     }
 
+    fn refresh_pair_key<'a>(&'a self, device_id: &'a str) -> PairKeyFuture<'a> {
+        Box::pin(async move {
+            if !openbitfun_link::handshake::valid_device_id(device_id) {
+                return Err("invalid device id".to_string());
+            }
+            crate::api::account_directory::with_directory_session(
+                |session, directory_url| async move {
+                    if session.user_id != self.account.user_id {
+                        return Err("the signed-in account changed".to_string());
+                    }
+                    session
+                        .refresh_peer_message_key(&directory_url, device_id)
+                        .await
+                        .map_err(|error| format!("device key refresh failed: {error}"))
+                },
+            )
+            .await
+        })
+    }
+
     /// The directory row kind (the same cached key lookup): `cloud_agent`
     /// gives the account's cloud agent its narrow scope.
     fn device_kind<'a>(&'a self, device_id: &'a str) -> openbitfun_obp::DeviceKindFuture<'a> {
