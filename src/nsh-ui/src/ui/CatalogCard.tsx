@@ -25,7 +25,7 @@ export function CatalogCard(props: {
       borderRadius: metrics.radius, borderCurve: "continuous", padding: metrics.padding,
       backgroundColor: palette().surfaceTertiary, ...pressTransition() }, props.style]}
       hoverStyle={{ backgroundColor: palette().surfaceSubtle }}>
-      <View ref={props.viewRef} role="button" testID={props.testID} accessibilityLabel={props.label}
+      <View ref={node => props.viewRef?.(node)} role="button" testID={props.testID} accessibilityLabel={props.label}
         accessibilityDescription={props.description} onPress={props.onOpen}
         style={{ flexGrow: 1, flexBasis: props.actionPlacement === "trailing" ? 0 : undefined,
           minWidth: 0, gap: metrics.gap, borderRadius: metrics.radius, cursor: "pointer" }}

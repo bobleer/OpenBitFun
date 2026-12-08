@@ -85,7 +85,7 @@ export function ModalDialog(props: ModalDialogProps) {
 
 /** The workspace supplies localized labels and the system-owned presentation on iOS. */
 export type DropdownMenuProps = Omit<SharedDropdownMenuProps,
-  "compactItemHeight" | "instantMotion" | "confirmationLabels" | "renderTooltip" | "dangerPressed">;
+  "compactItemHeight" | "presentation" | "instantMotion" | "confirmationLabels" | "renderTooltip" | "dangerPressed">;
 
 export function DropdownMenu(props: DropdownMenuProps) {
   const nativePresented = signal(false);
@@ -104,6 +104,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
     <SharedDropdownMenu open={props.open && !useNativeSheet()} anchor={props.anchor} items={props.items}
       placement={props.placement} align={props.align} offset={props.offset} maxHeight={props.maxHeight}
       onClose={props.onClose} onExitComplete={props.onExitComplete}
+      presentation={compactLayout() ? "sheet" : "popover"}
       compactItemHeight={compactLayout() ? layout.touchTarget : undefined} instantMotion={isHeadlessMotionSync()}
       confirmationLabels={{ cancel: tr("common.cancel"), confirm: tr("common.confirm") }}
       renderTooltip={text => <TooltipBubble text={text} />} dangerPressed={palette().dangerHoverBg} />

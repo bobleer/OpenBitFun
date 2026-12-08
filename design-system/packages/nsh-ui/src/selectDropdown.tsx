@@ -241,7 +241,9 @@ function SelectPopoverSurface<T extends string>(props: Pick<SelectDropdownProps<
         </View>
       </If>
       <Scroll
-        ref={props.listRef}
+        ref={node => {
+          if (typeof props.listRef === "function") props.listRef(node);
+        }}
         role="listbox"
         smoothWheel
         style={{ flexShrink: 1, minHeight: 0, maxHeight: listMaxHeight() }}

@@ -79,6 +79,7 @@ import {
   space,
   textLineHeight,
   textSize,
+  compactLayout,
   textStyle,
   textTracking,
   typeScale,
@@ -1954,7 +1955,7 @@ function VisualEditorBody(props: { owner: MarkdownDocumentEditorProps }) {
                     placeholderColor: palette().textMuted,
                     caretColor: palette().accent,
                     fontFamily: fontMono(),
-                    fontSize: textSize(typeScale.caption),
+                    fontSize: compactLayout() ? Math.max(16, textSize(typeScale.caption)) : textSize(typeScale.caption),
                     lineHeight: textLineHeight(typeScale.caption, 1.5),
                   }}
                   onChange={event => updateFrontmatterYaml(event.value)}

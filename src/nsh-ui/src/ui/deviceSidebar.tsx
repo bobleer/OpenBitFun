@@ -59,6 +59,7 @@ import { StateMark, deviceException, deviceGlyphIcon, stateColor, type MarkState
 import { Icon, type IconName } from "./icons";
 import { MOTION_DURATION, SmoothDisclosure, animateLayout, paintTransition, rotatingChevronStyle } from "./motion";
 import { ContextMenuOverlay, DropdownMenu, pushToast, type DropdownMenuItem } from "./overlays";
+import { createContextMenuTrigger } from "./touchInteraction";
 import { Badge, Button, IconButton, TooltipBubble } from "./primitives";
 import { externalSessionSourceLabel } from "../externalSession";
 import { sessionMenuItems } from "./sessionActions";
@@ -196,6 +197,7 @@ function TreeRow(props: {
     contextAt.set(point);
     props.onContextMenuOpenChange?.(point !== null);
   };
+  const contextTrigger = createContextMenuTrigger(pos => setContextAt(pos));
   return (
     <>
       <NavigationItem
@@ -209,7 +211,8 @@ function TreeRow(props: {
         tooltip={props.disabledReason && !compactLayout() ? <TooltipBubble text={props.disabledReason} /> : undefined}
         onPress={props.onPress}
         onHover={props.onHover}
-        onContextMenu={props.contextMenuItems ? event => setContextAt(event.pagePosition) : undefined}
+        onContextMenu={props.contextMenuItems ? contextTrigger.onContextMenu : undefined}
+        onLongPress={props.contextMenuItems ? contextTrigger.onLongPress : undefined}
         leading={props.leading}
         actions={props.trailing}
       >
@@ -824,15 +827,15 @@ function DeviceSection(props: { node: DeviceTreeNode; onNavigate?: () => void })
             <If when={!(hovered() || menuOpen())}>
               <DevRouteTag node={props.node} />
             </If>
-            <If when={!(hovered() || menuOpen() || touchFirst)}>
+            <If when={!(hovered() || menuOpen() || alwaysShowRowActions())}>
               <DeviceState node={props.node} />
             </If>
-            <If when={hovered() || menuOpen() || touchFirst}>
+            <If when={hovered() || menuOpen() || alwaysShowRowActions()}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: space.hair }}>
                 <If when={canCreate()}>
                   <IconButton
                     icon="folder-plus"
-                    size="xs"
+                    size={compactLayout() ? "sm" : "xs"}
                     surface="chrome"
                     tooltip={tr("nav.newWorkspace")}
                     accessibilityLabel={`sidebar-new-workspace-${id()}`}
@@ -1094,10 +1097,12 @@ function SectionHeader(props: {
   contextMenuItems?: () => ReadonlyArray<DropdownMenuItem>;
 }) {
   const contextAt = signal<Point | null>(null);
+  const contextTrigger = createContextMenuTrigger(pos => contextAt.set(pos));
   return (
     <>
       <NavigationHeading label={props.label} actions={props.action}
-        onContextMenu={props.contextMenuItems ? event => contextAt.set(event.pagePosition) : undefined} />
+        onContextMenu={props.contextMenuItems ? contextTrigger.onContextMenu : undefined}
+        onLongPress={props.contextMenuItems ? contextTrigger.onLongPress : undefined} />
       <ContextMenuOverlay
         open={Boolean(props.contextMenuItems && contextAt())}
         position={contextAt()}
@@ -1145,7 +1150,7 @@ function SidebarTree(props: { onNavigate?: () => void }): JSX.Element {
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.hair }}>
               <IconButton
                 icon="folder-plus"
-                size="xs"
+                size={compactLayout() ? "sm" : "xs"}
                 surface="chrome"
                 tooltip={tr("nav.newWorkspace")}
                 accessibilityLabel="sidebar-new-workspace"

@@ -1,11 +1,11 @@
 import { Animated, cleanup, createAnimatedValue, PanResponder, View, type CompositeAnimation, type JSX } from "nsh";
 import { popSettingsCompactSubpage } from "../../settingsNav";
-import { activeScene, canGoBack, goBackScene, navigateScene } from "../../state";
+import { activeScene, auxPaneOpen, canGoBack, goBackScene, navigateScene } from "../../state";
 import { MOTION_SPRING_SNAPPY, motionReduced } from "../motion";
 import { nativeIOSPhone } from "./phoneTokens";
 
 export function PhoneEdgeBackGesture(props: { enabled: boolean; children?: JSX.Element }): JSX.Element {
-  const canSwipeBack = () => canGoBack() || activeScene() === "settings" || activeScene() === "sessions";
+  const canSwipeBack = () => auxPaneOpen() || canGoBack() || activeScene() === "settings" || activeScene() === "sessions";
   const dragX = createAnimatedValue(0);
   let activeAnim: CompositeAnimation | null = null;
 
@@ -48,6 +48,10 @@ export function PhoneEdgeBackGesture(props: { enabled: boolean; children?: JSX.E
       if (committed) {
         stopAnim();
         dragX.set(0);
+        if (auxPaneOpen()) {
+          auxPaneOpen.set(false);
+          return;
+        }
         if (activeScene() === "settings" && popSettingsCompactSubpage()) return;
         if (activeScene() === "sessions") {
           navigateScene("all-sessions");

@@ -455,7 +455,7 @@ function GroupHeader(props: {
         userSelect: "none",
         ...paintTransition(MOTION_DURATION.fast),
       }}
-      hoverStyle={{ backgroundColor: palette().panelHover }}
+      hoverStyle={compactLayout() ? undefined : { backgroundColor: palette().panelHover }}
       activeStyle={{ opacity: 0.88 }}
       focusVisibleStyle={focusRingStyle()}
     >
@@ -1610,7 +1610,7 @@ function BranchesView(props: { compact?: boolean }) {
                         : "transparent",
                       ...paintTransition(MOTION_DURATION.fast),
                     }}
-                    hoverStyle={{ backgroundColor: palette().surfaceSubtle }}
+                    hoverStyle={compactLayout() ? undefined : { backgroundColor: palette().surfaceSubtle }}
                   >
                     <Icon
                       name="git-branch"
@@ -1962,7 +1962,7 @@ function HistoryRow(props: {
         userSelect: "none",
         ...paintTransition(MOTION_DURATION.fast),
       }}
-      hoverStyle={{ backgroundColor: selected() ? palette().accentSoft : palette().panelHover }}
+      hoverStyle={compactLayout() ? undefined : { backgroundColor: selected() ? palette().accentSoft : palette().panelHover }}
       focusVisibleStyle={focusRingStyle()}
     >
       <CommitGraphRail

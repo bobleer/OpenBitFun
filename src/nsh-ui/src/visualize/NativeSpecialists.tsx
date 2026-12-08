@@ -94,7 +94,7 @@ function SearchBox(props: { value: () => string; onChange: (next: string) => voi
         borderColor: palette().border,
         backgroundColor: palette().inputBg,
         fontFamily: inputFontSans(),
-        fontSize: textSize(12),
+        fontSize: compactLayout() ? Math.max(16, textSize(12)) : textSize(12),
         color: palette().text,
         placeholderColor: palette().textMuted,
         caretColor: palette().accent,

@@ -195,6 +195,7 @@ import {
   retryRemoteWorkspace,
 } from "../sshRemoteStore";
 import { activeWorkspace, deviceContext } from "../state";
+import { createContextMenuTrigger } from "./touchInteraction";
 import {
   compactLayout,
   controlHeight,
@@ -2800,6 +2801,11 @@ function RemoteFileBrowserModal() {
                     const isSelected = () => browserSelectedPath() === entry().path;
                     const inert = () =>
                       browserSelectDirectoriesOnly() && !entry().isDir && !entry().isSymlink;
+                    const rowContextTrigger = createContextMenuTrigger(pos => {
+                      ctxMenuEntry.set(entry());
+                      ctxMenuPos.set(pos);
+                      ctxMenuOpen.set(true);
+                    });
                     return (
                       <View
                         style={{
@@ -2834,11 +2840,8 @@ function RemoteFileBrowserModal() {
                               browserSelectedPath.set(entry().path);
                             }
                           }}
-                          onContextMenu={e => {
-                            ctxMenuEntry.set(entry());
-                            ctxMenuPos.set(e.pagePosition);
-                            ctxMenuOpen.set(true);
-                          }}
+                          onContextMenu={rowContextTrigger.onContextMenu}
+                          onLongPress={rowContextTrigger.onLongPress}
                           style={{
                             flex: 1,
                             minWidth: 0,

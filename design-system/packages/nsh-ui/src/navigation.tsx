@@ -21,12 +21,12 @@ export function NavigationLabel(props: { children?: JSX.Element; selected?: bool
   </TextLabel>;
 }
 
-export function NavigationHeading(props: { label: string; actions?: JSX.Element; onContextMenu?: ViewProps["onContextMenu"] }) {
+export function NavigationHeading(props: { label: string; actions?: JSX.Element; onContextMenu?: ViewProps["onContextMenu"]; onLongPress?: ViewProps["onLongPress"] }) {
   const size = () => {
     const base = sizeToken("type.label.xs.fontSize");
     return useAppearance().scaleText?.(base) ?? base;
   };
-  return <View onContextMenu={props.onContextMenu} style={{ flexDirection: "row", alignItems: "center", minWidth: 0,
+  return <View onContextMenu={props.onContextMenu} onLongPress={props.onLongPress} style={{ flexDirection: "row", alignItems: "center", minWidth: 0,
     minHeight: navigationSize("headingHeight"), gap: navigationSize("headingGap"), paddingHorizontal: navigationSize("headingPaddingInline") }}>
     <TextLabel heading={2} size={size()} lineHeight={Math.round(size() * sizeToken("type.label.xs.lineHeight"))}
       weight={sizeToken("type.label.xs.fontWeight")}
@@ -52,6 +52,7 @@ export function NavigationItem(props: {
   pressRef?: (node: ViewRef | null) => void;
   tooltip?: ViewProps["tooltip"];
   onPress: () => void;
+  onLongPress?: ViewProps["onLongPress"];
   onHover?: (hovered: boolean) => void;
   onContextMenu?: ViewProps["onContextMenu"];
   leading?: JSX.Element;
@@ -81,6 +82,7 @@ export function NavigationItem(props: {
     <View ref={node => props.pressRef?.(node)} role="button" testID={props.testID} accessibilityLabel={props.label} accessibilityHint={props.disabledReason}
       accessibilityState={{ disabled: disabled(), selected: props.expanded === undefined ? Boolean(props.selected) : undefined, expanded: props.expanded }}
       disabled={disabled()} tooltip={props.tooltip} onPress={disabled() ? undefined : props.onPress}
+      onLongPress={props.onLongPress}
       focusVisibleStyle={{ outlineWidth: 2, outlineColor: token("color.focus.ring"), outlineOffset: -1 }}
       style={{ ...row(), height: "100%", flex: 1, borderRadius: radius(),
         cursor: disabled() ? "default" : search() ? "text" : "pointer", userSelect: "none" }}>
@@ -236,7 +238,9 @@ export function DocumentTabs(props: {
             activeStyle={{ transform: [{ scale: 0.98 }] }}
             style={{ flex: 1, minWidth: 0, height: "100%", flexDirection: "row",
               borderRadius: pillRadius(), cursor: "pointer" }}>
-            <View style={{ flex: 1, minWidth: 0, height: "100%", paddingHorizontal: inset(),
+            <View
+              onLongPress={props.onContextMenu ? event => props.onContextMenu?.(id, event?.pagePosition ?? { x: 0, y: 0 }) : undefined}
+              style={{ flex: 1, minWidth: 0, height: "100%", paddingHorizontal: inset(),
               flexDirection: "row", alignItems: "center", justifyContent: "center", gap: sizeToken("control.tabGroup.itemGap"),
               clipPath: showClose() ? `inset(0 ${actionSize() + actionInset()}px 0 0)` : undefined }}>
               <If when={item().leading != null}>

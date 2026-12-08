@@ -24,7 +24,7 @@ export function ActionCard(props: {
 }) {
   const selection = () => designControlColors()?.rowSelection ?? palette().panelHover;
   return (
-    <View ref={props.viewRef} role={props.selected === undefined ? "button" : "option"}
+    <View ref={node => props.viewRef?.(node)} role={props.selected === undefined ? "button" : "option"}
       testID={props.testID} accessibilityLabel={props.label}
       accessibilityDescription={[props.detail, props.description].filter(Boolean).join("\n") || undefined}
       accessibilityState={{ selected: props.selected, disabled: props.disabled }}

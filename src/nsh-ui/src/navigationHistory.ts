@@ -12,10 +12,17 @@
 
 import { cleanup, effect, platform, untracked, UrlScheme } from "nsh";
 import { BackHandler } from "nsh/mobile";
-import { goBackScene, goForwardScene, navHistory, navIndex } from "./state";
+import { popSettingsCompactSubpage } from "./settingsNav";
+import { activeScene, auxPaneOpen, goBackScene, goForwardScene, navHistory, navIndex } from "./state";
+import { compactLayout } from "./theme";
 
 function installAndroidBack(): void {
   const stop = BackHandler.on("press", () => {
+    if (untracked(compactLayout) && untracked(auxPaneOpen)) {
+      auxPaneOpen.set(false);
+      return true;
+    }
+    if (untracked(activeScene) === "settings" && popSettingsCompactSubpage()) return true;
     if (untracked(navIndex) <= 0) return false;
     goBackScene();
     return true;

@@ -2165,7 +2165,7 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
         iconSize={compactShell() ? 18 : undefined}
         testID={!compactShell() && auxPaneOpen() && activeScene() === "sessions" ? "session-tools-toggle" : undefined}
         accessibilityLabel="aux-close"
-        tooltip={<TooltipBubble text={tr("nav.closeAuxPane")} shortcut={shortcutLabelFor("panel.toggleRight")} />}
+        tooltip={compactShell() ? undefined : <TooltipBubble text={tr("nav.closeAuxPane")} shortcut={shortcutLabelFor("panel.toggleRight")} />}
         style={compactShell() ? { width: layout.touchTarget, height: layout.touchTarget, borderRadius: radii.pill } : undefined}
         onPress={toggleAuxPane}
       />
@@ -2184,7 +2184,7 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
   const auxTabItems = () => (
     <UiTheme.Provider value={componentAppearance()}>
       <PillTabs
-        role={compactShell() ? undefined : "tablist"}
+        role="tablist"
         size={compactShell() ? "md" : "sm"}
         compactInactive={!compactShell() && useCompactTabPills()}
         activeId={auxPaneTab()}
@@ -2203,7 +2203,7 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
           id: tab.id,
           label: tr(tab.labelKey),
           accessibilityLabel: `aux-tab-${tab.id}`,
-          tooltip: <TooltipBubble text={tr(tab.labelKey)} />,
+          tooltip: compactShell() ? undefined : <TooltipBubble text={tr(tab.labelKey)} />,
           icon: (active, hovered) => (
             <Icon
               name={tab.icon}
@@ -2252,7 +2252,7 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
         minWidth: 0,
         minHeight: 0,
         flexDirection: "column",
-        paddingBottom: compactShell() && !phoneTabScenes().includes(activeScene()) ? safeArea().bottom : 0,
+        paddingBottom: compactShell() && (auxFillsScene() || !phoneTabScenes().includes(activeScene())) ? safeArea().bottom : 0,
         backgroundColor: palette().canvas,
       }}
     >
@@ -2295,16 +2295,17 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
             </If>
           }
         >
-          <Scroll
-            horizontal
+          <ScrollArea
+            orientation="horizontal"
             smoothWheel
-            scrollbar={false}
-            role="tablist"
+            edgeFade
+            edgeColor={palette().canvas}
+            scrollbarVisibility="hidden"
             style={{ flex: 1, minWidth: 0 }}
-            contentStyle={{ flexDirection: "row", alignItems: "center", gap: space.xs }}
+            contentStyle={{ flexDirection: "row", alignItems: "center", gap: space.xs, paddingRight: space.sm }}
           >
             {auxTabItems()}
-          </Scroll>
+          </ScrollArea>
         </If>
         {auxScopeChip()}
         {/* Draggable header spacer: pull downwards to dock at bottom, or left/right to move sides. */}
@@ -3810,7 +3811,7 @@ function StudioApp() {
           when={!compactShell()}
           else={
             <View style={{ flexShrink: 0, paddingTop: safeArea().top, backgroundColor: palette().canvas }}>
-              <If when={activeScene() !== "sessions"}>
+              <If when={activeScene() !== "sessions" && !(auxPaneOpen() && auxFillsScene())}>
                 <PhoneTopBar />
               </If>
             </View>
@@ -3925,7 +3926,7 @@ function StudioApp() {
             )}
           </If>
         </PhoneEdgeBackGesture>
-        <If when={compactShell() && phoneTabScenes().includes(activeScene())}>
+        <If when={compactShell() && phoneTabScenes().includes(activeScene()) && !(auxPaneOpen() && auxFillsScene())}>
           <PhoneTabs />
         </If>
       </WorkbenchCanvas>

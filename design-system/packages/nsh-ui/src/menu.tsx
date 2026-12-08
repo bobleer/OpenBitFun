@@ -18,7 +18,7 @@ const row = () => ({ flexDirection: "row" as const, alignItems: "center" as cons
 type RowProps = Pick<ViewProps, "ref" | "onLayout" | "onMouseEnter" | "tooltip" | "accessibilityHint" | "testID" | "style" |
   "activeStyle" | "hoverStyle" | "focusVisibleStyle"> & {
   label: string; children?: JSX.Element; selected?: boolean; highlighted?: boolean; disabled?: boolean;
-  danger?: boolean; compact?: boolean; focusable?: boolean; onPress: () => void;
+  danger?: boolean; compact?: boolean; focusable?: boolean; hoverable?: boolean; onPress: () => void;
 };
 
 function PopupRow(props: RowProps & { role: "menuitem" | "option" }) {
@@ -36,7 +36,7 @@ function PopupRow(props: RowProps & { role: "menuitem" | "option" }) {
       transitionProperty: "background-color, transform", transitionDuration: sizeToken("motion.duration.fast"),
     }, props.style]}
     disabledStyle={{ opacity: 0.45 }}
-    hoverStyle={props.hoverStyle ?? { backgroundColor: props.disabled ? "transparent" : hover() }}
+    hoverStyle={props.hoverable === false ? undefined : (props.hoverStyle ?? { backgroundColor: props.disabled ? "transparent" : hover() })}
     activeStyle={props.activeStyle ?? { backgroundColor: token("color.action.neutral.surfacePressed") }}
     focusVisibleStyle={props.focusVisibleStyle ?? focusPaint(-1)}>
     {props.children ?? <TextLabel tone={props.danger ? "danger" : "default"} size={sizeToken("type.label.md.fontSize")}>{props.label}</TextLabel>}
@@ -46,12 +46,12 @@ function PopupRow(props: RowProps & { role: "menuitem" | "option" }) {
 export function MenuItem(props: RowProps) { return <PopupRow {...props} role="menuitem" />; }
 export function ListboxOption(props: RowProps) { return <PopupRow {...props} role="option" />; }
 
-export function MenuList(props: Pick<ViewProps, "style" | "ref" | "onKeyDown" | "focusable" | "accessibilityActiveDescendant"> & {
+export function MenuList(props: Pick<ViewProps, "style" | "ref" | "onKeyDown" | "onLayout" | "focusable" | "accessibilityActiveDescendant"> & {
   label?: string; children?: JSX.Element; framed?: boolean;
 }) {
   return <View role="menu" ref={node => { if (typeof props.ref === "function") props.ref(node); }}
     accessibilityLabel={props.label} accessibilityActiveDescendant={props.accessibilityActiveDescendant}
-    onKeyDown={props.onKeyDown} focusable={props.focusable}
+    onKeyDown={props.onKeyDown} onLayout={props.onLayout} focusable={props.focusable}
     style={[props.framed ? menuStyle() : { minWidth: 0, gap: menuSize("rowGap") }, props.style]}>{props.children}</View>;
 }
 

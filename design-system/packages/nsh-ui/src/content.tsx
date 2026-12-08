@@ -187,7 +187,7 @@ export function ScrollArea(props: Pick<ScrollProps, "onScroll" | "smoothWheel" |
       ctx.fillRect(0, 0, width, height);
     }} />;
   return <View onLayout={props.onLayout} style={[{ minWidth: 0, minHeight: 0, position: "relative" }, props.style]}>
-    <Scroll testID={props.testID} ref={props.scrollRef} accessibilityLabel={props.label} horizontal={horizontal()}
+    <Scroll testID={props.testID} ref={node => { if (typeof props.scrollRef === "function") props.scrollRef(node); }} accessibilityLabel={props.label} horizontal={horizontal()}
       smoothWheel={props.smoothWheel} pagingEnabled={props.pagingEnabled}
       scrollbar={props.scrollbarVisibility !== "hidden" && (props.scrollbarVisibility !== "hover" || hovered())}
       onMouseEnter={() => hovered.set(true)} onMouseLeave={() => hovered.set(false)}

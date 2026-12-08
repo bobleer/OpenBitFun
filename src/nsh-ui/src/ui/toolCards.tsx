@@ -2256,7 +2256,7 @@ export function FoldedGroupStep(props: {
   const toolEntry = () => (props.entry.kind === "tool" ? props.entry : null);
   return (
     <View
-      ref={props.viewRef}
+      ref={node => props.viewRef?.(node)}
       style={{
         marginLeft: TRANSCRIPT_ROW_RAIL_OFFSET,
         paddingLeft: space.lg,
