@@ -10425,6 +10425,70 @@ impl SessionManager {
             .await;
     }
 
+    pub(crate) async fn prune_model_window(session: &Session) -> usize {
+        if let Some(window) = session.config.context_window_override {
+            return window;
+        }
+        // Offline recovery must also work after the user removes a model or
+        // its config becomes unavailable. Retain the last known session window.
+        Self::load_ai_config_for_session(&session.config)
+            .await
+            .ok()
+            .flatten()
+            .as_ref()
+            .and_then(|ai| concrete_model_for_session_selection(ai, session))
+            .map(|model| {
+                model
+                    .context_window
+                    .unwrap_or(crate::service::config::types::DEFAULT_MODEL_CONTEXT_WINDOW_TOKENS)
+                    as usize
+            })
+            .unwrap_or(session.config.max_context_tokens)
+    }
+
+    pub(crate) async fn prune_context_locked(
+        &self,
+        session: &Session,
+        keep: usize,
+        window: usize,
+    ) -> OpenBitFunResult<openbitfun_product_domains::context_prune::ContextPruneResult> {
+        let id = &session.session_id;
+        let (messages, result, changed) =
+            self.context_store.try_transform_context(id, |current| {
+                let (messages, result) =
+                    super::compression::prune::prune_context(current, keep, window);
+                let changed = !messages
+                    .iter()
+                    .map(|m| &m.id)
+                    .eq(current.iter().map(|m| &m.id));
+                Ok((None, (messages, result, changed)))
+            })?;
+        if changed {
+            if let Some(index) = session.dialog_turn_ids.len().checked_sub(1) {
+                if self.should_persist_session_id(id) {
+                    let path = self.metadata_workspace_path_for_update(id).await?;
+                    self.persistence_manager
+                        .save_turn_context_snapshot(&path, id, index, &messages)
+                        .await?;
+                } else if let Some(mut history) = self.transient_turns.get_mut(id) {
+                    history.context_snapshots.insert(index, messages.clone());
+                }
+            }
+            self.context_store.replace_context(id, messages.clone());
+            if let Some(mut session) = self.sessions.get_mut(id) {
+                session.model_conversation_scope = Arc::new(uuid::Uuid::new_v4().to_string());
+            }
+            self.review_read_receipt_store.clear_session(id);
+            self.prune_token_anchors_to_messages(id, &messages).await;
+            self.rebuild_skill_agent_listing_baseline_to_latest(id)
+                .await;
+            self.invalidate_prompt_cache(id, PromptCacheScope::All, "context_pruned")
+                .await;
+        }
+        self.clear_recoverable_error_state(id);
+        Ok(result)
+    }
+
     /// Caller holds the session mutation guard through the subsequent formal
     /// compression side effects. The context entry lock also fences appends.
     pub(crate) fn transform_compression_context<T>(

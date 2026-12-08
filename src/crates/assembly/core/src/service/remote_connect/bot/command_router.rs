@@ -3699,18 +3699,36 @@ async fn handle_chat(
     // When switched to a remote device, run the turn directly on that device
     // over OpenBitFun Link (preferring native push via `bot_channel_run_turn`,
     // falling back to legacy `send_message` + poll only for older 2.0 peers).
-    if state.active_remote_device.is_some() {
-        // Session commands run through this host's command owner; a remote
-        // device's session is not one of them, so say so instead of sending
-        // the command text to that device's agent as an ordinary prompt.
-        if crate::agentic::session_policy::parse_session_command(message).is_some() {
+    if let Some(device) = state.active_remote_device.as_ref() {
+        // Session maintenance always belongs to the selected runtime.
+        if let Some((command, arg)) = crate::agentic::session_policy::parse_session_command(message)
+        {
+            if command == crate::agentic::session_policy::SessionCommandId::Prune {
+                let Some(session_id) = state.current_session_id.as_deref() else {
+                    return result_from_menu(state, need_session_view(state, s));
+                };
+                if let Some(port) = super::bot_fleet_port() {
+                    let text = match remote_prune(
+                        port.as_ref(),
+                        &device.device_id,
+                        session_id,
+                        arg.as_deref(),
+                        s,
+                    )
+                    .await
+                    {
+                        Ok(reply) => reply,
+                        Err(error) => format!("{}{error}", s.session_command_failed_prefix),
+                    };
+                    return result_from_menu(state, MenuView::plain(text));
+                }
+            }
             return result_from_menu(state, MenuView::plain(s.session_command_remote_unsupported));
         }
         let session_id = match state.current_session_id.clone() {
             Some(id) => id,
             None => return result_from_menu(state, need_session_view(state, s)),
         };
-        let device = state.active_remote_device.as_ref().unwrap();
         let remote_target = match (state.relay_url.clone(), state.delegated_account.clone()) {
             (Some(relay_url), Some(account)) => RemoteBotTarget {
                 relay_url,
@@ -3796,8 +3814,58 @@ async fn handle_chat(
     } // end local branch
 }
 
-/// Runs `/compact`, `/init` or `/reload` through the same owner the desktop
-/// slash menu uses, so a bot offers exactly the commands the composer offers.
+async fn remote_prune(
+    port: &dyn super::BotFleetPort,
+    device: &str,
+    session_id: &str,
+    arg: Option<&str>,
+    s: &BotStrings,
+) -> Result<String, String> {
+    let commands = port
+        .call_fleet(
+            device,
+            "list_session_commands",
+            serde_json::json!({"request": {"sessionId": session_id}}),
+        )
+        .await?;
+    let Some(descriptor) = commands
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["id"] == "prune"))
+    else {
+        return Ok(s.session_command_prune_unsupported.into());
+    };
+    if descriptor["available"] == false {
+        return Ok(s.session_command_busy.into());
+    }
+    let response = port
+        .call_fleet(
+            device,
+            "execute_session_command",
+            serde_json::json!({"request": {"sessionId": session_id, "id": "prune", "arg": arg}}),
+        )
+        .await?;
+    let result =
+        serde_json::from_value(response["prune"].clone()).map_err(|error| error.to_string())?;
+    Ok(prune_reply(result, s))
+}
+
+fn prune_reply(
+    result: openbitfun_product_domains::context_prune::ContextPruneResult,
+    s: &BotStrings,
+) -> String {
+    let mut message = s
+        .session_command_pruned
+        .replace("{turns}", &result.recent_turns.to_string())
+        .replace("{users}", &result.earlier_user_messages.to_string())
+        .replace("{images}", &result.images_replaced.to_string());
+    if result.exceeds_window {
+        message.push(' ');
+        message.push_str(s.session_command_prune_smaller);
+    }
+    message
+}
+
+/// Execute a session command through the same owner as the composer.
 async fn run_session_command(
     state: &mut BotChatState,
     session_id: &str,
@@ -3821,6 +3889,7 @@ async fn run_session_command(
         .execute_session_command(session_id, command, arg, DialogTriggerSource::Bot)
         .await
     {
+        Ok(SessionCommandOutcome::Pruned { prune }) => prune_reply(prune, s),
         Ok(SessionCommandOutcome::CompactionStarted { .. }) => {
             s.session_command_compact_started.to_string()
         }
@@ -7576,8 +7645,48 @@ mod fleet_bot_router_tests {
                 command.to_string(),
                 args,
             ));
-            self.reply.lock().unwrap().clone()
+            self.reply
+                .lock()
+                .unwrap()
+                .clone()
+                .map(|reply| reply.get(command).cloned().unwrap_or(reply))
         }
+    }
+
+    #[tokio::test]
+    async fn prune_is_routed_to_the_selected_fleet_owner_after_capability_discovery() {
+        let s = strings_for(BotLanguage::EnUS);
+        let port = MockBotFleetPort {
+            calls: Mutex::default(),
+            reply: Mutex::new(Ok(serde_json::json!({
+                "list_session_commands": [{"id":"prune","available":true}],
+                "execute_session_command":{"outcome":"pruned","prune":{"recentTurns":1,"earlierUserMessages":2,"imagesReplaced":3,"exceedsWindow":false}}
+            }))),
+        };
+        let reply = remote_prune(&port, "peer", "session-a", Some("1"), s)
+            .await
+            .unwrap();
+        assert!(reply.contains("Images replaced: 3"), "{reply}");
+        let calls = port.calls.lock().unwrap().clone();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(
+            calls[1],
+            (
+                "peer".into(),
+                "execute_session_command".into(),
+                serde_json::json!({
+                    "request": {"sessionId":"session-a","id":"prune","arg":"1"}
+                })
+            )
+        );
+        *port.reply.lock().unwrap() = Ok(serde_json::json!([{"id":"compact"}]));
+        assert_eq!(
+            remote_prune(&port, "older", "session-b", None, s)
+                .await
+                .unwrap(),
+            s.session_command_prune_unsupported
+        );
+        assert_eq!(port.calls.lock().unwrap().len(), 3);
     }
 
     #[tokio::test]

@@ -6487,6 +6487,53 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
         Ok(plan)
     }
 
+    pub(crate) async fn prune_context(
+        &self,
+        session_id: &str,
+        keep: usize,
+    ) -> OpenBitFunResult<openbitfun_product_domains::context_prune::ContextPruneResult> {
+        let _guard = self
+            .session_manager
+            .acquire_session_mutation(session_id)
+            .await?;
+        let session = self
+            .session_manager
+            .get_session(session_id)
+            .ok_or_else(|| OpenBitFunError::NotFound(format!("Session not found: {session_id}")))?;
+        if matches!(session.state, SessionState::Processing { .. }) {
+            return Err(OpenBitFunError::validation(
+                "session_busy: /prune requires an idle session",
+            ));
+        }
+        if session.config.agent_route_owner != SessionAgentRouteOwner::Local
+            || session.agent_type.starts_with("acp:")
+        {
+            return Err(OpenBitFunError::NotImplemented(
+                "The external agent owns this session's context".into(),
+            ));
+        }
+        self.ensure_workspace_runtime_ownership_for_reference(
+            session.config.workspace_id.as_deref(),
+            session.config.workspace_path.as_deref().unwrap_or_default(),
+            session.config.remote_connection_id.as_deref(),
+            session.config.remote_ssh_host.as_deref(),
+        )
+        .await?;
+        let window = if let Some(pool_id) = session.config.model_pool_id.as_deref() {
+            self.execution_engine
+                .model_pools
+                .context_budget(pool_id)
+                .await
+                .map(|budget| budget.context_window as usize)
+                .unwrap_or(session.config.max_context_tokens)
+        } else {
+            SessionManager::prune_model_window(&session).await
+        };
+        self.session_manager
+            .prune_context_locked(&session, keep, window)
+            .await
+    }
+
     async fn start_manual_compaction_task(
         &self,
         session_id: String,

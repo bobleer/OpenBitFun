@@ -193,7 +193,7 @@ impl ContextCompressor {
         summary_request_messages.extend_from_slice(raw_summary_slice);
         let summary_pending_image_start = pending_start.min(summary_request_messages.len());
 
-        let retained_user_token_budget = (context_window / 10).min(Self::MAX_RETAINED_USER_TOKENS);
+        let retained_user_token_budget = Self::retained_user_budget(context_window);
         let (retained_user_messages, retained_user_tokens) =
             Self::retain_historical_user_messages(&summary_messages, retained_user_token_budget);
         debug!(
@@ -316,24 +316,36 @@ impl ContextCompressor {
         units
     }
 
+    pub(super) fn retained_user_budget(context_window: usize) -> usize {
+        (context_window / 10).min(Self::MAX_RETAINED_USER_TOKENS)
+    }
+
     fn retain_historical_user_messages(
         summary_messages: &[Message],
         token_budget: usize,
     ) -> (Vec<Message>, usize) {
-        let mut retained = Vec::new();
-        let mut retained_tokens = 0usize;
-
-        for message in summary_messages
+        let users = summary_messages
             .iter()
             .rev()
-            .filter(|message| message.is_actual_user_message())
-        {
-            let message_tokens = message.estimate_tokens_with_reasoning(true);
+            .filter(|m| m.is_actual_user_message());
+        let (retained, tokens) = Self::retain_user_suffix(users, token_budget, |m| *m);
+        (retained.into_iter().cloned().collect(), tokens)
+    }
+
+    pub(super) fn retain_user_suffix<T>(
+        newest_first: impl Iterator<Item = T>,
+        token_budget: usize,
+        message_of: impl Fn(&T) -> &Message,
+    ) -> (Vec<T>, usize) {
+        let mut retained = Vec::new();
+        let mut retained_tokens = 0usize;
+        for message in newest_first {
+            let message_tokens = message_of(&message).estimate_tokens_with_reasoning(true);
             if retained_tokens.saturating_add(message_tokens) > token_budget {
                 break;
             }
             retained_tokens += message_tokens;
-            retained.push(message.clone());
+            retained.push(message);
         }
 
         retained.reverse();

@@ -1111,6 +1111,7 @@ impl StartupPage {
             | ActionHandler::ExternalHooks
             | ActionHandler::Status
             | ActionHandler::WorkspaceDiff
+            | ActionHandler::PruneSession
             | ActionHandler::CompactSession
             | ActionHandler::GoalPrompt
             | ActionHandler::Editor

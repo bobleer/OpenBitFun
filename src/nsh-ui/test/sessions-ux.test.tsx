@@ -1315,6 +1315,11 @@ test("slash commands run the host command instead of sending a turn", async () =
   });
   expect(composerValue(app)).toBe("");
 
+  await app.type("composer", "/prune 1");
+  await app.submit("composer");
+  await app.waitFor("Recent turns kept: 1. Earlier user messages kept: 2. Images replaced: 3. Your original chat history is still available.");
+  expect(backend.calls.filter(call => call.action === "execute_session_command").at(-1)?.request)
+    .toMatchObject({ sessionId: "session-1", id: "prune", arg: "1" });
   await app.type("composer", "/reload skills");
   await app.submit("composer");
   const reload = backend.calls.filter(call => call.action === "execute_session_command").at(-1);
@@ -1346,8 +1351,11 @@ test("a host without session commands says so instead of listing a client copy",
   await openSession(app, "NSH skeleton");
   await app.waitFor("Port the session list.");
   await app.type("composer", "/");
-  await app.waitFor("Update OpenBitFun on this device to use /compact, /init, and /reload.");
+  await app.waitFor("Update OpenBitFun on the session’s device to use this command.");
   expect(app.shows("slash-command-compact")).toBe(false);
+  await app.type("composer", "prune 0");
+  await app.submit("composer");
+  expect(backend.actions()).not.toContain("submit_user_message");
 });
 
 test("the host decides whether a mid-turn message steers or queues", async () => {

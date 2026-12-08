@@ -2934,6 +2934,9 @@ export const enUSMessages = {
   "chat.context.used": "{{used}} tokens in the last request",
   "chat.loadEarlier": "Load earlier turns",
   "chat.loadingEarlier": "Loading earlier turns…",
+  "chat.slash.prune": "Prune context without a model call (keeps 3 recent turns by default)",
+  "chat.slash.pruned": "Recent turns kept: {{turns}}. Earlier user messages kept: {{users}}. Images replaced: {{images}}.",
+  "chat.slash.pruneSmaller": "The context is still too large. Try /prune 1 or /prune 0.",
   "chat.slash.compact": "Compact the conversation to free context",
   "chat.slash.init": "Write AGENTS.md for this workspace",
   "chat.slash.reload": "Reload skills and instructions",
@@ -3721,7 +3724,7 @@ export const enUSMessages = {
   // session policy (wave 3)
   "chat.send.hostUpdateRequired": "This device cannot take a message during a running turn. Update OpenBitFun on it, or wait for the turn to finish.",
   "chat.queue.hostUpdateRequired": "This device has no message queue. Update OpenBitFun on it to queue messages during a turn.",
-  "chat.slash.hostUpdateRequired": "Update OpenBitFun on this device to use /compact, /init, and /reload.",
+  "chat.slash.hostUpdateRequired": "Update OpenBitFun on the session’s device to use this command.",
   "sessions.agentCatalogUnavailable": "This device does not offer an agent catalog: {{error}}",
   "sessions.agentCatalogHostUpdate": "This device lists modes without the shared order and defaults. Update OpenBitFun on it.",
   // routines + assistant + capability flags (wave 4)

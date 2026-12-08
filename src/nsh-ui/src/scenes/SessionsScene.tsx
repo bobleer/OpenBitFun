@@ -5678,7 +5678,7 @@ type SlashPickerRow = { kind: "command"; item: SlashCommand }
 function slashPickerRowContent(row: SlashPickerRow): { id: string; icon: IconName; title: string; subtitle: string } {
   switch (row.kind) {
     case "command":
-      return { id: "slash-command-" + row.item.id, icon: "command", title: row.item.command, subtitle: slashCommandLabel(row.item) };
+      return { id: "slash-command-" + row.item.id, icon: "command", title: [row.item.command, row.item.argHint].filter(Boolean).join(" "), subtitle: slashCommandLabel(row.item) };
     case "acp":
       return {
         id: "slash-acp-" + row.item.name,
@@ -6110,6 +6110,10 @@ function createComposerSlash(pane: ComposerSlashPane) {
           return;
         }
       }
+    }
+    if (line?.name === "prune") {
+      notice(tr(pane.references().length ? "chat.externalSlash.nativeContext" : "chat.slash.hostUpdateRequired"));
+      return;
     }
     await pane.send(draft, policy);
   }

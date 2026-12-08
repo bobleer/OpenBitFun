@@ -1267,6 +1267,7 @@ export interface SessionCommandDescriptor {
   idleOnly: boolean;
   available: boolean;
   args?: string[];
+  argHint?: string;
 }
 
 export const listSessionCommands = (sessionId: string | null, route?: InvokeCommandOptions) =>
@@ -1277,7 +1278,7 @@ export const executeSessionCommand = (request: {
   id: string;
   arg?: string;
   workspaceId?: string;
-}, route?: InvokeCommandOptions) => invokeCommand<{ id: string; outcome: string; turnId?: string }>("execute_session_command", request, route);
+}, route?: InvokeCommandOptions) => invokeCommand<{ id: string; outcome: string; turnId?: string; prune?: { recentTurns: number; earlierUserMessages: number; imagesReplaced: number; exceedsWindow: boolean } }>("execute_session_command", request, route);
 
 export const stopDialogTurn = (sessionId: string, dialogTurnId?: string, route?: InvokeCommandOptions) =>
   invokeCommand<{ turnId: string; method: string }>("stop_dialog_turn", {

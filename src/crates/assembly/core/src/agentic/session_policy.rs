@@ -422,16 +422,18 @@ pub fn check_session_mode_rebind_for_workspace(
 #[serde(rename_all = "snake_case")]
 pub enum SessionCommandId {
     Compact,
+    Prune,
     Init,
     Reload,
 }
 
 impl SessionCommandId {
-    pub const ALL: [Self; 3] = [Self::Compact, Self::Init, Self::Reload];
+    pub const ALL: [Self; 4] = [Self::Compact, Self::Prune, Self::Init, Self::Reload];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Compact => "compact",
+            Self::Prune => "prune",
             Self::Init => "init",
             Self::Reload => "reload",
         }
@@ -444,12 +446,13 @@ impl SessionCommandId {
 
     /// Commands that start or rewrite a turn wait until the running one ends.
     pub const fn idle_only(self) -> bool {
-        matches!(self, Self::Compact | Self::Init)
+        matches!(self, Self::Compact | Self::Prune | Self::Init)
     }
 
     const fn description(self) -> &'static str {
         match self {
             Self::Compact => "Summarize the conversation to free context",
+            Self::Prune => "Prune context without a model call (default: keep 3 turns)",
             Self::Init => "Generate or update AGENTS.md for this workspace",
             Self::Reload => "Reload skills and project instructions",
         }
@@ -478,6 +481,8 @@ pub struct SessionCommandDescriptor {
     pub available: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub args: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arg_hint: Option<String>,
 }
 
 /// The commands a session offers, in menu order.
@@ -491,6 +496,7 @@ pub fn session_commands(running: bool) -> Vec<SessionCommandDescriptor> {
             description: id.description().to_string(),
             idle_only: id.idle_only(),
             available: !(running && id.idle_only()),
+            arg_hint: (id == SessionCommandId::Prune).then(|| "[N]".into()),
             args: id.args().iter().map(|arg| (*arg).to_string()).collect(),
         })
         .collect()
@@ -503,6 +509,13 @@ pub fn parse_session_command(text: &str) -> Option<(SessionCommandId, Option<Str
     let rest = trimmed.strip_prefix('/')?;
     let mut parts = rest.split_whitespace();
     let id = SessionCommandId::parse(parts.next()?)?;
+    if id == SessionCommandId::Prune {
+        // Claim malformed invocations too, so syntax errors never become model prompts.
+        let arg = rest
+            .split_once(char::is_whitespace)
+            .map(|(_, arg)| arg.trim().to_owned());
+        return Some((id, arg));
+    }
     let arg = parts.next().map(str::to_ascii_lowercase);
     if parts.next().is_some() {
         return None;
@@ -512,6 +525,18 @@ pub fn parse_session_command(text: &str) -> Option<(SessionCommandId, Option<Str
         (Some(arg), allowed) if allowed.contains(&arg.as_str()) => Some((id, Some(arg.clone()))),
         _ => None,
     }
+}
+
+/// Number of recent dialog turns retained by the model-free prune command.
+pub fn prune_turn_count(arg: Option<&str>) -> Result<usize, &'static str> {
+    let Some(value) = arg.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(3);
+    };
+    const USAGE: &str = "Usage: /prune [N] (N must be a non-negative integer)";
+    if !value.bytes().all(|c| c.is_ascii_digit()) {
+        return Err(USAGE);
+    }
+    value.parse().map_err(|_| USAGE)
 }
 
 // ── Unread / failed ─────────────────────────────────────────────────
@@ -843,6 +868,17 @@ mod tests {
     }
 
     #[test]
+    fn prune_arguments_belong_to_the_command_even_when_invalid() {
+        assert_eq!(prune_turn_count(None), Ok(3));
+        assert_eq!(prune_turn_count(Some("0")), Ok(0));
+        for arg in ["-1", "1.5", "two", "3 2", "999999999999999999999999999"] {
+            let (id, raw) = parse_session_command(&format!("/prune {arg}")).unwrap();
+            assert_eq!(id, SessionCommandId::Prune);
+            assert!(prune_turn_count(raw.as_deref()).is_err());
+        }
+    }
+
+    #[test]
     fn session_commands_parse_and_gate_on_running_turns() {
         assert_eq!(
             parse_session_command("/compact"),
@@ -865,6 +901,7 @@ mod tests {
             idle,
             [
                 ("/compact".to_string(), true),
+                ("/prune".to_string(), true),
                 ("/init".to_string(), true),
                 ("/reload".to_string(), true)
             ]
@@ -873,8 +910,8 @@ mod tests {
             .into_iter()
             .map(|command| command.available)
             .collect();
-        assert_eq!(running, [false, false, true]);
-        let wire = serde_json::to_value(&session_commands(false)[2]).unwrap();
+        assert_eq!(running, [false, false, false, true]);
+        let wire = serde_json::to_value(&session_commands(false)[3]).unwrap();
         assert_eq!(wire["id"], "reload");
         assert_eq!(wire["labelKey"], "chat.slash.reload");
         assert_eq!(wire["args"], serde_json::json!(["skills", "instructions"]));

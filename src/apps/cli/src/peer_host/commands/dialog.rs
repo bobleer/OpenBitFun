@@ -1233,7 +1233,6 @@ pub(crate) async fn execute_session_command(
     state: &PeerHostState,
     args: &Value,
 ) -> Result<Value, String> {
-    use openbitfun_core::agentic::coordination::SessionCommandOutcome;
     use openbitfun_core::agentic::session_policy::SessionCommandId;
 
     let request = request_value(args);
@@ -1259,17 +1258,8 @@ pub(crate) async fn execute_session_command(
         )
         .await
         .map_err(|error| error.to_string())?;
-    let mut payload = json!({
-        "id": id,
-        "outcome": match outcome {
-            SessionCommandOutcome::CompactionStarted { .. } => "compaction_started",
-            SessionCommandOutcome::InitStarted { .. } => "init_started",
-            SessionCommandOutcome::Reloaded { .. } => "reloaded",
-        },
-    });
-    if let Some(turn_id) = outcome.turn_id() {
-        payload["turnId"] = json!(turn_id);
-    }
+    let mut payload = serde_json::to_value(outcome).map_err(|error| error.to_string())?;
+    payload["id"] = json!(id);
     Ok(payload)
 }
 

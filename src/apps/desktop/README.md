@@ -910,6 +910,14 @@ scheduled-job and desktop-result notifications are unavailable there. Ordinary
 WeChat-initiated requests keep their existing cross-device reply path. This feature
 does not add cross-host Peer Device or Detached Dispatch result delivery.
 
+## Pruning session context
+
+In the session composer, `/prune` can recover a long conversation even when its
+model cannot summarize it. It keeps the latest three dialog turns, replaces
+images with text, and keeps earlier user prompts within the compaction budget.
+Use `/prune N` to choose the number of recent turns, or `/prune 0` to keep
+only budgeted user prompts. The original transcript and attachments remain available.
+
 ## Image input limits
 
 For a vision model that accepts only a limited number of images, set **Images

@@ -117,6 +117,7 @@ equivalent exists:
 | `/timeline` | Navigate persisted user messages without changing the session. |
 | `/fork` | Fork the full session or fork immediately before a selected prompt. |
 | `/goal <objective>` | Start a persistent goal through the shared runtime; while working, steer the active turn toward it. |
+| `/prune [N]` | Free context without a model call. Keep the latest N dialog turns (default 3), replace images with text, and retain older user prompts within the compaction budget. Use `/prune 0` for user prompts only. The saved transcript stays available. |
 | `/compact` or `/summarize` | Compact model context without deleting the saved transcript. |
 | `/undo` / `/redo` | Move the persisted session timeline backward or forward. |
 | `/diff` | Review staged, unstaged, and untracked workspace changes. |

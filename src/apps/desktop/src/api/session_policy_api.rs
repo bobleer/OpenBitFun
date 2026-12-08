@@ -585,10 +585,8 @@ pub struct ExecuteSessionCommandRequest {
 #[serde(rename_all = "camelCase")]
 pub struct ExecuteSessionCommandResponse {
     pub id: SessionCommandId,
-    /// `compaction_started`, `init_started` or `reloaded`.
-    pub outcome: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub turn_id: Option<String>,
+    #[serde(flatten)]
+    pub outcome: SessionCommandOutcome,
 }
 
 // @backend-command
@@ -627,15 +625,7 @@ pub async fn execute_session_command(
         )
         .await
         .map_err(|error| error.to_string())?;
-    Ok(ExecuteSessionCommandResponse {
-        id,
-        turn_id: outcome.turn_id().map(str::to_string),
-        outcome: match outcome {
-            SessionCommandOutcome::CompactionStarted { .. } => "compaction_started",
-            SessionCommandOutcome::InitStarted { .. } => "init_started",
-            SessionCommandOutcome::Reloaded { .. } => "reloaded",
-        },
-    })
+    Ok(ExecuteSessionCommandResponse { id, outcome })
 }
 
 // ── stop_dialog_turn ────────────────────────────────────────────────

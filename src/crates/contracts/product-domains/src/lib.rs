@@ -5,6 +5,7 @@
 
 pub mod account;
 pub mod agent_catalog;
+pub mod context_prune;
 pub mod detached_dispatch_control;
 pub mod file_open_policy;
 pub mod fleet;

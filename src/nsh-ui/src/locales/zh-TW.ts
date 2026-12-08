@@ -2933,6 +2933,9 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "chat.context.used": "上次請求 {{used}} tokens",
   "chat.loadEarlier": "載入更早的訊息",
   "chat.loadingEarlier": "正在載入更早的訊息…",
+  "chat.slash.prune": "裁剪上下文，無需呼叫模型（預設保留最近 3 輪）",
+  "chat.slash.pruned": "已保留最近 {{turns}} 輪及更早的 {{users}} 則使用者訊息，已替換 {{images}} 張圖片。",
+  "chat.slash.pruneSmaller": "上下文仍然過大，請嘗試 /prune 1 或 /prune 0。",
   "chat.slash.compact": "壓縮對話以釋放上下文",
   "chat.slash.init": "為此工作區產生 AGENTS.md",
   "chat.slash.reload": "重新載入技能與指令",
@@ -3720,7 +3723,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
   // session policy (wave 3)
   "chat.send.hostUpdateRequired": "請等待目前回覆結束，或更新 OpenBitFun 以支援隨時插話。",
   "chat.queue.hostUpdateRequired": "請更新 OpenBitFun 以支援訊息排隊。",
-  "chat.slash.hostUpdateRequired": "請更新 OpenBitFun 以使用 /compact、/init 與 /reload 命令。",
+  "chat.slash.hostUpdateRequired": "請更新工作階段所在裝置的 OpenBitFun 以使用此命令。",
   "sessions.agentCatalogUnavailable": "無法取得智能體清單：{{error}}",
   "sessions.agentCatalogHostUpdate": "請更新 OpenBitFun 以取得完整的智能體排序與預設設定。",
   // routines + assistant + capability flags (wave 4)

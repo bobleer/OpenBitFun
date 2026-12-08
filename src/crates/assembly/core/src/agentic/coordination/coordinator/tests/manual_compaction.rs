@@ -426,3 +426,133 @@ async fn applied_manual_compaction_emits_failed_terminal_when_turn_persistence_f
         } if turn_id == "compact-turn" && error.contains("was applied")
     ));
 }
+
+#[tokio::test]
+async fn prune_after_failed_turn_survives_restore_without_rewriting_the_transcript() {
+    let workspace = tempfile::tempdir().unwrap();
+    crate::service::workspace::legacy_compat::register_local_fixture_blocking(workspace.path());
+    assert_prune_recovery(SessionConfig {
+        workspace_path: Some(workspace.path().to_string_lossy().into_owned()),
+        ..Default::default()
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn prune_uses_the_remote_workspaces_session_storage_without_opening_ssh() {
+    let root = format!("/remote/prune-{}", uuid::Uuid::new_v4());
+    let remote = crate::service::workspace::legacy_compat::register_remote_fixture(
+        &root,
+        "prune-fixture",
+        "prune.example.test",
+    )
+    .await;
+    assert_prune_recovery(SessionConfig {
+        workspace_id: Some(remote.id),
+        workspace_path: Some(root),
+        remote_connection_id: Some("prune-fixture".into()),
+        remote_ssh_host: Some("prune.example.test".into()),
+        ..Default::default()
+    })
+    .await;
+}
+
+async fn assert_prune_recovery(config: SessionConfig) {
+    use crate::agentic::image_analysis::ImageContextData;
+    let (coordinator, manager) = test_persistent_coordinator();
+    let session = manager
+        .create_session("Prune".into(), "Standard".into(), config)
+        .await
+        .unwrap();
+    let id = &session.session_id;
+    let image = ImageContextData {
+        id: "missing".into(),
+        image_path: Some("/missing/screenshot.png".into()),
+        data_url: None,
+        mime_type: "image/png".into(),
+        metadata: None,
+    };
+    let turn = manager
+        .start_dialog_turn(
+            id,
+            "Standard".into(),
+            "Read screenshot".into(),
+            None,
+            Some(vec![image.clone()]),
+            Some(serde_json::json!({"images": [image]})),
+        )
+        .await
+        .unwrap();
+    let busy = coordinator
+        .prune_context(id, 1)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(busy.contains("session_busy"), "{busy}");
+    ConversationCoordinator::persist_failed_dialog_turn(
+        &coordinator.event_queue,
+        &manager,
+        None,
+        id,
+        &turn,
+        &OpenBitFunError::AIClient("Context too large".into()),
+        false,
+    )
+    .await;
+    let storage = manager.effective_session_storage_path(id).await.unwrap();
+    let persistence = manager.persistence_manager();
+    let transcript = || persistence.load_session_turns(&storage, id);
+    let before = serde_json::to_value(transcript().await.unwrap()).unwrap();
+    // A failed atomic write must leave the live context available for a retry.
+    let snapshot = persistence
+        .session_layout(&storage)
+        .context_snapshot_path(id, 0);
+    let backup = snapshot.with_extension("backup");
+    let had_snapshot = snapshot.exists();
+    if had_snapshot {
+        tokio::fs::rename(&snapshot, &backup).await.unwrap();
+    }
+    tokio::fs::create_dir_all(&snapshot).await.unwrap();
+    assert!(coordinator.prune_context(id, 1).await.is_err());
+    assert!(manager.get_context_messages(id).await.unwrap().iter().any(
+        |m| matches!(&m.content, MessageContent::Multimodal { images, .. } if images.len() == 1)
+    ));
+    tokio::fs::remove_dir(&snapshot).await.unwrap();
+    if had_snapshot {
+        tokio::fs::rename(&backup, &snapshot).await.unwrap();
+    }
+    let stats = coordinator.prune_context(id, 1).await.unwrap();
+    assert_eq!(stats.images_replaced, 1);
+    assert_eq!(
+        serde_json::to_value(transcript().await.unwrap()).unwrap(),
+        before
+    );
+    assert!(matches!(
+        manager.get_session(id).unwrap().state,
+        SessionState::Idle
+    ));
+    manager.unload_session_from_memory(id).await.unwrap();
+    let restored_manager = SessionManager::new(
+        Arc::new(SessionContextStore::new()),
+        persistence.clone(),
+        SessionManagerConfig::default(),
+    );
+    restored_manager
+        .restore_session_from_storage_path(&storage, id)
+        .await
+        .unwrap();
+    let restored = restored_manager.get_context_messages(id).await.unwrap();
+    assert_eq!(restored.len(), 1);
+    assert!(
+        matches!(&restored[0].content, MessageContent::Text(text) if text.contains("Read screenshot") && text.contains("[Image omitted"))
+    );
+    restored_manager
+        .start_dialog_turn(id, "Standard".into(), "Continue".into(), None, None, None)
+        .await
+        .unwrap();
+    let next = restored_manager.get_context_messages(id).await.unwrap();
+    assert_eq!(next.len(), 2);
+    assert!(next
+        .iter()
+        .all(|m| matches!(m.content, MessageContent::Text(_))));
+}

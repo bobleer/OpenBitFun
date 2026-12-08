@@ -7,27 +7,43 @@ use super::*;
 use crate::agentic::session::PromptCacheScope;
 use crate::agentic::session_policy::SessionCommandId;
 use crate::agentic::tools::implementations::skills::SkillRegistry;
+use openbitfun_product_domains::context_prune::ContextPruneResult;
 use openbitfun_runtime_ports::AgentContextReloadTarget;
 
 /// Refusal code for an idle-only command sent while a turn runs.
 pub const SESSION_COMMAND_BUSY_CODE: &str = "session_busy";
 
 /// What a session command started or changed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(
+    tag = "outcome",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
 pub enum SessionCommandOutcome {
     /// Manual compaction was accepted and runs as `turn_id`.
-    CompactionStarted { turn_id: String },
+    CompactionStarted {
+        turn_id: String,
+    },
+    Pruned {
+        prune: ContextPruneResult,
+    },
     /// The AGENTS.md generation turn was submitted as `turn_id`.
-    InitStarted { turn_id: String },
+    InitStarted {
+        turn_id: String,
+    },
     /// Skills and/or project instructions were reloaded.
-    Reloaded { target: AgentContextReloadTarget },
+    Reloaded {
+        #[serde(skip_serializing)]
+        target: AgentContextReloadTarget,
+    },
 }
 
 impl SessionCommandOutcome {
     pub fn turn_id(&self) -> Option<&str> {
         match self {
             Self::CompactionStarted { turn_id } | Self::InitStarted { turn_id } => Some(turn_id),
-            Self::Reloaded { .. } => None,
+            Self::Reloaded { .. } | Self::Pruned { .. } => None,
         }
     }
 }
@@ -69,6 +85,31 @@ pub(crate) async fn reload_loaded_session_context(
 }
 
 impl DialogScheduler {
+    pub async fn prune_session(
+        &self,
+        session_id: &str,
+        keep: usize,
+    ) -> OpenBitFunResult<ContextPruneResult> {
+        let operation = self.lock_session_operation(session_id).await;
+        self.coordinator
+            .restore_unloaded_session_for_admission(session_id)
+            .await?;
+        if self.is_session_busy_or_queued(session_id) {
+            return Err(OpenBitFunError::validation(
+                "session_busy: /prune requires an idle session",
+            ));
+        }
+        let coordinator = self.coordinator.clone();
+        let session_id = session_id.to_owned();
+        // A dropped remote request must not cancel the disk/cache commit halfway through.
+        tokio::spawn(async move {
+            let _operation = operation;
+            coordinator.prune_context(&session_id, keep).await
+        })
+        .await
+        .map_err(|error| OpenBitFunError::Service(error.to_string()))?
+    }
+
     /// Runs one session command for any surface. The session is restored first
     /// when it is not loaded; idle-only commands are refused with a stable code
     /// while a turn runs or messages wait, instead of racing the running turn.
@@ -98,6 +139,13 @@ impl DialogScheduler {
                     .start_manual_compaction_detached(session_id.to_string(), None)
                     .await?;
                 Ok(SessionCommandOutcome::CompactionStarted { turn_id })
+            }
+            SessionCommandId::Prune => {
+                let keep = crate::agentic::session_policy::prune_turn_count(arg)
+                    .map_err(|error| OpenBitFunError::validation(error))?;
+                self.prune_session(session_id, keep)
+                    .await
+                    .map(|prune| SessionCommandOutcome::Pruned { prune })
             }
             SessionCommandId::Init => {
                 // The loaded session's own binding locates the workspace.

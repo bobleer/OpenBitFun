@@ -15,6 +15,7 @@ import { fleetActive, invokeCommand, invokeRawCommand } from "./bridge";
 import { localDeviceId } from "./devicePrefsStore";
 import { isRuntimeFleetDevice, isSidebarFleetDevice, remoteWorkspaceHost } from "./deviceTree";
 import { fleetDeviceById, fleetDevices } from "./fleetStore";
+import { formatCount } from "./format";
 import { tr, type MessageKey } from "./i18n";
 import { fleetModelText, readChatModelsForDevice, readFleetModelsForDevice } from "./modelStore";
 import {
@@ -1223,7 +1224,7 @@ export function createSlashCommandCatalog() {
       sessionCommands.set((rows ?? []).map(row => ({
         id: String(row.id), command: row.command || `/${row.id}`, labelKey: row.labelKey ?? "",
         description: row.description ?? "", idleOnly: row.idleOnly === true,
-        available: row.available !== false, args: Array.isArray(row.args) ? row.args : [],
+        available: row.available !== false, argHint: row.argHint, args: Array.isArray(row.args) ? row.args : [],
       })));
     }).catch(error => {
       if (commandsRequest?.promise === promise) unsupported.set(isMissingCommand(error, "list_session_commands"));
@@ -1382,7 +1383,7 @@ export function parseSlashCommand(text: string, commands: readonly SlashCommand[
   }
   const command = commands.find(entry => entry.id === id);
   if (!command) return null;
-  if (command.local) {
+  if (command.local || command.argHint) {
     return { command, arg: rawArg };
   }
   if (/\s/.test(rawArg)) return null;
@@ -1412,6 +1413,12 @@ export async function runSlashCommand(
       ...(arg ? { arg } : {}),
       ...(workspaceId ? { workspaceId } : {}),
     }, fleetActive() && device ? { target: device } : undefined);
+    if (result.outcome === "pruned" && result.prune) {
+      const stats = result.prune;
+      const message = tr("chat.slash.pruned", { turns: formatCount(stats.recentTurns),
+        users: formatCount(stats.earlierUserMessages), images: formatCount(stats.imagesReplaced) });
+      return { ok: true, message: stats.exceedsWindow ? message + " " + tr("chat.slash.pruneSmaller") : message, outcome: result.outcome };
+    }
     const key = STARTED_MESSAGES[result?.outcome ?? ""];
     return { ok: true, message: key ? tr(key) : command.command, outcome: result?.outcome };
   } catch (error) {
