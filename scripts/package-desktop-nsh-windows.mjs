@@ -93,14 +93,16 @@ const arch = (options.target ?? process.arch).includes("aarch64") || process.arc
 writePackageInfo(app, { ...options, identity, version: pkg.version, inBundle: true, executable });
 const archive = join(outDir, `${appName}-nsh_${pkg.version}_${arch}-windows.zip`);
 rmSync(archive, { force: true });
-if (process.platform === "win32") {
-  run("powershell.exe", [
-    "-NoProfile",
-    "-Command",
-    `Compress-Archive -Path '${app}' -DestinationPath '${archive}'`,
-  ]);
-} else {
-  run("zip", ["-qr", archive, appName], { cwd: join(outDir, "windows") });
+if (!options.noArchive) {
+  if (process.platform === "win32") {
+    run("powershell.exe", [
+      "-NoProfile",
+      "-Command",
+      `Compress-Archive -Path '${app}' -DestinationPath '${archive}'`,
+    ]);
+  } else {
+    run("zip", ["-qr", archive, appName], { cwd: join(outDir, "windows") });
+  }
 }
 
 let installer = null;

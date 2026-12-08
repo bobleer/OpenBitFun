@@ -85,3 +85,14 @@ test('preparePluginHost supports optional skip when bun is unavailable and detec
   assert.equal(plan.needsBuild, true);
   assert.equal(plan.installFingerprint, fp1.installFingerprint);
 });
+
+test('computePluginHostFingerprints is identical across LF and CRLF checkouts', (t) => {
+  const hostDir = makeHostFixture(t);
+  const lf = computePluginHostFingerprints(hostDir);
+  writeFileSync(path.join(hostDir, 'package.json'), '{"name":"ext-host"}\r\n');
+  writeFileSync(path.join(hostDir, 'bun.lock'), 'lock-v1\r\n');
+  writeFileSync(path.join(hostDir, 'tsconfig.json'), '{}\r\n');
+  writeFileSync(path.join(hostDir, 'src', 'main.ts'), 'export const v = 1;\r\n');
+  const crlf = computePluginHostFingerprints(hostDir);
+  assert.deepEqual(crlf, lf);
+});

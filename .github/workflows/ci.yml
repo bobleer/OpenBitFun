@@ -95,7 +95,7 @@ jobs:
           exit "$rc"
 
       - name: Verify release contracts
-        run: node --test scripts/release-channel.test.mjs scripts/tauri-release-manifest.test.mjs scripts/linux-binaries-manifest.test.mjs scripts/ci/native-release-tooling.test.mjs
+        run: node --test scripts/release-channel.test.mjs scripts/tauri-release-manifest.test.mjs scripts/linux-binaries-manifest.test.mjs scripts/ci/native-release-tooling.test.mjs scripts/ci/rust-release-cache.test.mjs
 
       - name: Validate Relay deployment and packaging contracts
         run: node --test scripts/relay/*.test.mjs

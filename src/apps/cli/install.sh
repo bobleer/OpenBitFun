@@ -25,6 +25,7 @@
 #   CARGO_BUILD_JOBS         Optional rustc parallelism limit for small VPS
 #   OPENBITFUN_CLI_WEB_UI_DIR    A prebuilt web UI bundle to embed (with ui-bundle.json)
 #   OPENBITFUN_CLI_WEB_UI        Set to off to build without the web UI
+#   OPENBITFUN_CLI_SKIP_BUILD    Set to 1 to install an already-built binary without running cargo build
 
 set -euo pipefail
 
@@ -339,6 +340,7 @@ Environment:
   OPENBITFUN_CLI_SKIP_SHELLRC  Set to 1 to skip ~/.bashrc and ~/.zshrc edits
   CARGO_TARGET_DIR         Cargo target directory override
   CARGO_BUILD_JOBS         Limit rustc parallelism (useful on small VPS)
+  OPENBITFUN_CLI_SKIP_BUILD    Set to 1 to skip cargo build and install an existing binary
 EOF
 }
 
@@ -367,33 +369,39 @@ echo "Host:   ${HOST_OS} / ${HOST_ARCH} ($(uname -m))"
 echo "Install dir: $BIN_DIR"
 
 assert_supported_host
-require_cargo
+if [ "${OPENBITFUN_CLI_SKIP_BUILD:-0}" != "1" ]; then
+  require_cargo
+fi
 
 mkdir -p "$BIN_DIR"
 
 echo ""
-echo "[1/4] Building openbitfun (release)..."
-cd "$REPO_ROOT"
-# The web UI browsers load from this CLI (src/apps/cli/src/ui_bundle.rs),
-# built from this tree and embedded by build.rs.
-if [ -z "${OPENBITFUN_CLI_WEB_UI_DIR:-}" ] && [ "${OPENBITFUN_CLI_WEB_UI:-}" != "off" ]; then
-  if command -v nsh >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
-    WEB_UI_OUT="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}/cli-web-ui"
-    rm -rf "$WEB_UI_OUT"
-    node scripts/nsh-motion-runtime.mjs package src/nsh-ui/WebApp.tsx --target web -o "$WEB_UI_OUT"
-    node scripts/write-ui-bundle-manifest.mjs "$WEB_UI_OUT"
-    for candidate in "$WEB_UI_OUT"/*/; do
-      if [ -f "${candidate}ui-bundle.json" ]; then
-        export OPENBITFUN_CLI_WEB_UI_DIR="${candidate%/}"
-      fi
-    done
-  else
-    echo "Note: nsh or node not found; this CLI is built without the web UI, so"
-    echo "      browsers cannot open it (install the NSH toolchain and re-run)."
+if [ "${OPENBITFUN_CLI_SKIP_BUILD:-0}" = "1" ]; then
+  echo "[1/4] Using prebuilt openbitfun binary (OPENBITFUN_CLI_SKIP_BUILD=1)..."
+else
+  echo "[1/4] Building openbitfun (release)..."
+  cd "$REPO_ROOT"
+  # The web UI browsers load from this CLI (src/apps/cli/src/ui_bundle.rs),
+  # built from this tree and embedded by build.rs.
+  if [ -z "${OPENBITFUN_CLI_WEB_UI_DIR:-}" ] && [ "${OPENBITFUN_CLI_WEB_UI:-}" != "off" ]; then
+    if command -v nsh >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+      WEB_UI_OUT="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}/cli-web-ui"
+      rm -rf "$WEB_UI_OUT"
+      node scripts/nsh-motion-runtime.mjs package src/nsh-ui/WebApp.tsx --target web -o "$WEB_UI_OUT"
+      node scripts/write-ui-bundle-manifest.mjs "$WEB_UI_OUT"
+      for candidate in "$WEB_UI_OUT"/*/; do
+        if [ -f "${candidate}ui-bundle.json" ]; then
+          export OPENBITFUN_CLI_WEB_UI_DIR="${candidate%/}"
+        fi
+      done
+    else
+      echo "Note: nsh or node not found; this CLI is built without the web UI, so"
+      echo "      browsers cannot open it (install the NSH toolchain and re-run)."
+    fi
   fi
+  # Build from workspace root so path deps resolve.
+  cargo build -p openbitfun-cli --release --bin openbitfun
 fi
-# Build from workspace root so path deps resolve.
-cargo build -p openbitfun-cli --release --bin openbitfun
 
 TARGET_DIR="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}"
 if [ -n "${CARGO_BUILD_TARGET:-}" ]; then

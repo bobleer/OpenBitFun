@@ -23,7 +23,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, w
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { webRuntimeEnv } from './nsh-motion-runtime.mjs';
+import { webRuntimeEnv, webRuntimeEnvAsync } from './nsh-motion-runtime.mjs';
 import { NSH_VERSION } from './ci/install-nsh.mjs';
 import { MANIFEST_FILE, readUiBundleManifest, writeUiBundleManifest } from './write-ui-bundle-manifest.mjs';
 import { prepareFigureMapAssets, prepareFigureRendererAsset, preparePdfRendererAsset, prepareWhiteboardRendererAsset } from './sync-nsh-vendor-assets.mjs';
@@ -259,6 +259,26 @@ export function buildDesktopWebUi({
   }
 }
 
+function verifyPrebuiltWebBundle(outDir) {
+  const stampPath = path.join(outDir, STAMP_FILE);
+  if (!existsSync(stampPath)) {
+    throw new Error(`OPENBITFUN_PREBUILT_UI=1 requires a prebuilt web UI stamp at ${stampPath}`);
+  }
+  const stamp = JSON.parse(readFileSync(stampPath, 'utf8'));
+  if (stamp?.schema !== STAMP_SCHEMA || typeof stamp?.bundleDirName !== 'string' || !stamp.bundleId) {
+    throw new Error(`Prebuilt web UI stamp at ${stampPath} is invalid`);
+  }
+  const bundleDir = path.join(outDir, stamp.bundleDirName);
+  if (!existsSync(path.join(bundleDir, 'index.html')) || !existsSync(path.join(bundleDir, MANIFEST_FILE))) {
+    throw new Error(`Prebuilt web UI bundle at ${bundleDir} is incomplete`);
+  }
+  const { bundleId } = readUiBundleManifest(bundleDir);
+  if (bundleId !== stamp.bundleId) {
+    throw new Error(`Prebuilt web UI manifest bundleId (${bundleId}) does not match stamp (${stamp.bundleId})`);
+  }
+  return { built: false, bundleId, bundleDir, reason: 'prebuilt (OPENBITFUN_PREBUILT_UI=1)' };
+}
+
 export async function buildDesktopWebUiAsync({
   rootDir = ROOT,
   outDir = DEFAULT_OUT_DIR,
@@ -266,6 +286,11 @@ export async function buildDesktopWebUiAsync({
   product = undefined,
   env = process.env,
 } = {}) {
+  if (!force && env.OPENBITFUN_PREBUILT_UI === '1') {
+    const verified = verifyPrebuiltWebBundle(outDir);
+    console.log(`[desktop-web] Web UI bundle ${verified.reason} (bundleId ${verified.bundleId})`);
+    return verified;
+  }
   const nshEnv = resolveNshEnvironment(env);
   const nsh = readNshVersion(nshEnv);
   prepareDesktopRendererAssets(rootDir);
@@ -287,11 +312,12 @@ export async function buildDesktopWebUiAsync({
   const stagingDir = `${outDir}.staging-${process.pid}-${Date.now()}`;
   rmSync(stagingDir, { recursive: true, force: true });
   try {
+    const runtimeEnv = await webRuntimeEnvAsync(nshEnv);
     await new Promise((resolvePromise, rejectPromise) => {
       const child = spawn('nsh', ['package', 'src/nsh-ui/WebApp.tsx', '--target', 'web', '-o', stagingDir], {
         cwd: rootDir,
         stdio: 'inherit',
-        env: webRuntimeEnv(nshEnv),
+        env: runtimeEnv,
         windowsHide: true,
         shell: process.platform === 'win32',
       });

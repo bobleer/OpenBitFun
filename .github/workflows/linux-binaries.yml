@@ -35,6 +35,11 @@ on:
         required: false
         default: true
         type: boolean
+      prebuilt_web_ui_artifact:
+        description: "Optional caller artifact containing target/desktop-nsh/web-release/OpenBitFun."
+        required: false
+        default: ""
+        type: string
     secrets:
       release_signing_key:
         description: "Tauri/minisign private key, base64. Absent on forks: archives ship unsigned."
@@ -50,8 +55,77 @@ permissions:
   contents: read
 
 jobs:
+  web-ui:
+    name: Build CLI Web UI
+    # The NSH build tool needs glibc 2.39. Its browser output is portable;
+    # keep both native binary builds on Jammy for the glibc 2.35 floor.
+    # Skipped when the caller already built and uploaded the shared web UI.
+    if: inputs.prebuilt_web_ui_artifact == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.checkout_ref }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+
+      - name: Restore NSH web runtime cache
+        id: nsh-web-runtime
+        uses: actions/cache/restore@v5
+        with:
+          path: target/nsh-runtime
+          key: nsh-web-runtime-v1-${{ hashFiles('scripts/ci/install-nsh.mjs', 'scripts/nsh-motion-runtime.mjs', 'patches/**') }}
+
+      - name: Install LLVM tools for the NSH browser runtime
+        if: steps.nsh-web-runtime.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang llvm
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the CLI's web UI
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          node scripts/set-build-version.mjs --version "${RELEASE_VERSION%%+*}"
+          node scripts/ci/build-cli-web-ui.mjs
+
+      - name: Save NSH web runtime cache
+        if: >-
+          success() &&
+          inputs.cache_write && github.event_name != 'pull_request' &&
+          github.event_name != 'pull_request_target' &&
+          steps.nsh-web-runtime.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: target/nsh-runtime
+          key: ${{ steps.nsh-web-runtime.outputs.cache-primary-key }}
+
+      - name: Upload CLI web bundle for native builds
+        uses: actions/upload-artifact@v6
+        with:
+          name: openbitfun-cli-web-${{ inputs.artifact_prefix }}
+          path: ${{ env.OPENBITFUN_CLI_WEB_UI_DIR }}/
+          retention-days: ${{ inputs.artifact_retention_days }}
+          if-no-files-found: error
+
   build:
     name: Linux Binaries (${{ matrix.platform.name }})
+    needs: [web-ui]
+    if: ${{ !cancelled() && (needs.web-ui.result == 'success' || needs.web-ui.result == 'skipped') }}
     runs-on: ${{ matrix.platform.os }}
     timeout-minutes: 90
 
@@ -87,6 +161,7 @@ jobs:
 
       - name: Resolve Bun executable cache
         id: bun-cache-target
+        if: inputs.prebuilt_web_ui_artifact == ''
         shell: bash
         run: |
           if [[ -f scripts/ci/bun-cache-target.mjs ]]; then
@@ -97,13 +172,14 @@ jobs:
 
       - name: Restore Bun executable
         id: bun-executable-cache
-        if: steps.bun-cache-target.outputs.key != ''
+        if: inputs.prebuilt_web_ui_artifact == '' && steps.bun-cache-target.outputs.key != ''
         uses: actions/cache/restore@v5
         with:
           path: ${{ steps.bun-cache-target.outputs.path }}
           key: ${{ steps.bun-cache-target.outputs.key }}
 
       - name: Setup Bun
+        if: inputs.prebuilt_web_ui_artifact == ''
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: "1.3.14"
@@ -111,6 +187,7 @@ jobs:
 
       - name: Save Bun executable
         if: >-
+          inputs.prebuilt_web_ui_artifact == '' &&
           inputs.cache_write && github.event_name != 'pull_request' &&
           github.event_name != 'pull_request_target' &&
           steps.bun-cache-target.outputs.key != '' &&
@@ -121,6 +198,7 @@ jobs:
           key: ${{ steps.bun-cache-target.outputs.key }}
 
       - name: Build plugin Host resources
+        if: inputs.prebuilt_web_ui_artifact == ''
         run: |
           bun install --cwd src/apps/extension-host --frozen-lockfile
           bun run --cwd src/apps/extension-host build
@@ -136,6 +214,7 @@ jobs:
             clang \
             cmake \
             curl \
+            lld \
             libxcb1-dev \
             libxcb-render0-dev \
             libxcb-shape0-dev \
@@ -153,13 +232,40 @@ jobs:
         with:
           targets: ${{ matrix.platform.target }}
 
-      - name: Cache Rust build
-        uses: swatinem/rust-cache@v2
+      - name: Resolve Rust release cache keys
+        id: rust-cache-keys
+        shell: bash
+        run: |
+          if [[ -f scripts/ci/rust-release-cache.mjs ]]; then
+            node scripts/ci/rust-release-cache.mjs key \
+              --scope linux-binaries \
+              --platform "${{ matrix.platform.name }}" \
+              --target "${{ matrix.platform.target }}" \
+              --rustflags "-C link-arg=-fuse-ld=lld"
+          else
+            echo "::notice::Lean Rust release caching is unavailable for this older source revision."
+          fi
+
+      - name: Restore Cargo registry cache
+        id: cargo-registry
+        if: steps.rust-cache-keys.outputs.registry_key != ''
+        uses: actions/cache/restore@v5
         with:
-          shared-key: "linux-binaries-v2-${{ github.base_ref || github.ref_name }}-${{ matrix.platform.name }}"
-          cache-bin: false
-          save-if: ${{ inputs.cache_write && github.event_name != 'pull_request' }}
-          cache-on-failure: ${{ inputs.cache_write && github.event_name != 'pull_request' }}
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: ${{ steps.rust-cache-keys.outputs.registry_key }}
+          restore-keys: ${{ steps.rust-cache-keys.outputs.registry_restore_key }}
+
+      - name: Restore Rust compiler cache
+        id: rust-target
+        if: steps.rust-cache-keys.outputs.target_key != ''
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.rust-cache-keys.outputs.target_paths }}
+          key: ${{ steps.rust-cache-keys.outputs.target_key }}
+          restore-keys: ${{ steps.rust-cache-keys.outputs.target_restore_key }}
 
       - name: Verify committed Cargo metadata
         run: cargo metadata --locked --no-deps
@@ -181,15 +287,41 @@ jobs:
       - name: Verify projected Cargo metadata
         run: cargo metadata --locked --no-deps
 
-      - name: Build the CLI's web UI
-        # Browsers load the web UI from the device they control, so the CLI
-        # embeds the one built from this commit (src/apps/cli/build.rs).
+      - name: Download CLI web bundle (standalone)
+        if: inputs.prebuilt_web_ui_artifact == ''
+        uses: actions/download-artifact@v7
+        with:
+          name: openbitfun-cli-web-${{ inputs.artifact_prefix }}
+          path: target/cli-web-ui/embedded
+
+      - name: Download shared UI web bundle (caller-provided)
+        if: inputs.prebuilt_web_ui_artifact != ''
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ inputs.prebuilt_web_ui_artifact }}
+          path: target/cli-web-ui/shared
+
+      - name: Resolve CLI web UI directory
         shell: bash
-        run: node scripts/ci/build-cli-web-ui.mjs
+        run: |
+          set -euo pipefail
+          if [[ -n "${{ inputs.prebuilt_web_ui_artifact }}" ]]; then
+            WEB_DIR="${GITHUB_WORKSPACE}/target/cli-web-ui/shared/target/desktop-nsh/web-release/OpenBitFun"
+            EXT_HOST_SRC="${GITHUB_WORKSPACE}/target/cli-web-ui/shared/src/apps/extension-host/dist"
+            test -f "${EXT_HOST_SRC}/extension-host.js"
+            mkdir -p src/apps/extension-host/dist
+            cp -R "${EXT_HOST_SRC}/." src/apps/extension-host/dist/
+          else
+            WEB_DIR="${GITHUB_WORKSPACE}/target/cli-web-ui/embedded"
+          fi
+          test -f "${WEB_DIR}/ui-bundle.json"
+          test -f "src/apps/extension-host/dist/extension-host.js"
+          echo "OPENBITFUN_CLI_WEB_UI_DIR=${WEB_DIR}" >> "$GITHUB_ENV"
 
       - name: Build CLI and Relay Server
         shell: bash
         env:
+          RUSTFLAGS: -C link-arg=-fuse-ld=lld
           # Compiled into the CLI; its presence makes signature verification
           # mandatory for self-update. Unset on forks, which then fall back to
           # checksum-only.
@@ -212,13 +344,16 @@ jobs:
           bash scripts/ci/check-glibc-floor.sh 2.35 \
             "$rel/openbitfun-relay-server" \
             "$rel/relay-admin" \
-            "$rel/openbitfun" \
             "$rel/openbitfun"
 
+      # Reuse the just-built release binary instead of letting install.sh invoke
+      # a separate `cargo build -p openbitfun-cli` (different feature unification
+      # and missing OPENBITFUN_RELEASE_PUBKEY).
       - name: Test CLI installer
         shell: bash
         env:
           CARGO_BUILD_TARGET: ${{ matrix.platform.target }}
+          OPENBITFUN_CLI_SKIP_BUILD: "1"
         run: bash scripts/cli/test-install-unix.sh "${{ matrix.platform.target }}"
 
       - name: Package CLI
@@ -268,6 +403,45 @@ jobs:
           test -s "$RELAY_CHECKSUM"
           sha256sum --check "$CLI_CHECKSUM"
           sha256sum --check "$RELAY_CHECKSUM"
+
+      - name: Save Cargo registry cache
+        if: >-
+          success() &&
+          inputs.cache_write && github.event_name != 'pull_request' &&
+          github.event_name != 'pull_request_target' &&
+          steps.rust-cache-keys.outputs.registry_key != '' &&
+          steps.cargo-registry.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: ${{ steps.cargo-registry.outputs.cache-primary-key }}
+
+      - name: Clean workspace crates before saving Rust cache
+        if: >-
+          success() &&
+          inputs.cache_write && github.event_name != 'pull_request' &&
+          github.event_name != 'pull_request_target' &&
+          steps.rust-cache-keys.outputs.target_key != '' &&
+          steps.rust-target.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          node scripts/ci/rust-release-cache.mjs clean \
+            --target "${{ matrix.platform.target }}"
+
+      - name: Save Rust compiler cache
+        if: >-
+          success() &&
+          inputs.cache_write && github.event_name != 'pull_request' &&
+          github.event_name != 'pull_request_target' &&
+          steps.rust-cache-keys.outputs.target_key != '' &&
+          steps.rust-target.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ steps.rust-cache-keys.outputs.target_paths }}
+          key: ${{ steps.rust-target.outputs.cache-primary-key }}
 
       - name: Stage Relay image validation context
         if: ${{ inputs.validate_relay_image }}

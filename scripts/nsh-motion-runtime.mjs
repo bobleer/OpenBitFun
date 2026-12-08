@@ -1,7 +1,7 @@
 // NSH 0.8.1 consults the OS again below TSX (including style and layout
 // transitions). Apply the product policy at its platform input. Stage immutable
 // copies per patch digest so Cargo, other apps and concurrent builds stay isolated.
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
@@ -46,8 +46,37 @@ function prepare(name, inputs, build) {
   return dest;
 }
 
+async function prepareAsync(name, inputs, build) {
+  const hash = createHash('sha256').update(readFileSync(fileURLToPath(import.meta.url)));
+  for (const input of inputs) hash.update(readFileSync(input));
+  const dest = path.join(cache, `${name}-${hash.digest('hex').slice(0, 20)}`);
+  if (!existsSync(dest)) {
+    mkdirSync(cache, { recursive: true });
+    const stage = mkdtempSync(path.join(cache, `.${name}-`));
+    try {
+      await build(stage);
+      try { renameSync(stage, dest); }
+      catch (error) { if (!existsSync(dest)) throw error; }
+    } finally {
+      rmSync(stage, { recursive: true, force: true });
+    }
+  }
+  return dest;
+}
+
 function run(tool, args, cwd, env = process.env) {
   execFileSync(tool, args, { cwd, env, windowsHide: true, stdio: 'inherit' });
+}
+
+function runAsync(tool, args, cwd, env = process.env) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const child = spawn(tool, args, { cwd, env, windowsHide: true, stdio: 'inherit' });
+    child.on('error', rejectPromise);
+    child.on('close', (code, signal) => {
+      if (code === 0) resolvePromise();
+      else rejectPromise(new Error(`${tool} ${args.join(' ')} failed (status ${code ?? signal ?? 'unknown'})`));
+    });
+  });
 }
 
 export function applyPatch(stage, patch) {
@@ -120,18 +149,8 @@ function installedComponent(component, env) {
   return dir;
 }
 
-// nsh package links its browser runtime from a prebuilt Wasm module. Build
-// that input from the matching published crate, using the same profile and
-// flags as NSH's distribution. The dev host uses a different feature set.
-function buildWebModule(web, development, env) {
-  const source = crateSource('nsh-platform-web', checksum.web, [], env);
+function resolveWebBuildConfig(env) {
   const target = 'wasm32-unknown-unknown';
-  const targetDir = path.join(path.dirname(web), 'cargo-target');
-  const options = { cwd: source, env, windowsHide: true, encoding: 'utf8' };
-  const libdir = execFileSync('rustc', ['--print', 'target-libdir', '--target', target], options).trim();
-  if (!existsSync(libdir) || !readdirSync(libdir).some(name => name.startsWith('libcore-'))) {
-    run('rustup', ['target', 'add', target], source, env);
-  }
   const suffix = process.platform === 'win32' ? '.exe' : '';
   const compilerDirs = (env.PATH || env.Path || '').split(path.delimiter).filter(Boolean);
   if (process.platform === 'darwin') {
@@ -148,10 +167,11 @@ function buildWebModule(web, development, env) {
     const prebuilts = path.join(ndk, 'toolchains', 'llvm', 'prebuilt');
     if (existsSync(prebuilts)) compilerDirs.push(...readdirSync(prebuilts).map(host => path.join(prebuilts, host, 'bin')));
   }
+  const probeOptions = { env, windowsHide: true, encoding: 'utf8' };
   const compiler = env.CC_wasm32_unknown_unknown || env['CC_wasm32-unknown-unknown'] || compilerDirs
     .map(dir => path.join(dir, 'clang' + suffix))
     .find(bin => existsSync(bin) && spawnSync(bin, ['--target=wasm32', '-x', 'c', '-c', '-', '-o', process.platform === 'win32' ? 'NUL' : '/dev/null'],
-      { ...options, input: '' }).status === 0);
+      { ...probeOptions, input: '' }).status === 0);
   if (!compiler) throw new Error('Building the NSH web runtime requires LLVM clang with wasm32 support. Set CC_wasm32_unknown_unknown to its path.');
   const ar = path.join(path.dirname(compiler), 'llvm-ar' + suffix);
   const cargoEnv = {
@@ -162,14 +182,49 @@ function buildWebModule(web, development, env) {
     // even when a desktop build supplies native-target flags through RUSTFLAGS.
     CARGO_ENCODED_RUSTFLAGS: ['-C', 'link-arg=-zstack-size=8388608', '--cfg', 'getrandom_backend="custom"'].join('\x1f'),
   };
-  run(env.CARGO || 'cargo', ['build', '--lib', '--locked', '--manifest-path', path.join(source, 'Cargo.toml'),
+  return { target, cargoEnv };
+}
+
+function webModuleCargoArgs(source, target, targetDir, development, env) {
+  return [
+    'build', '--lib', '--locked', '--manifest-path', path.join(source, 'Cargo.toml'),
     '--target', target, '--target-dir', targetDir, '--release', '--no-default-features',
     '--features', development ? 'dev' : 'browser,linkable',
     '--config', `paths = ${JSON.stringify(sharedSources(env))}`,
     '--config', 'profile.release.opt-level="z"', '--config', 'profile.release.lto="fat"',
     '--config', 'profile.release.codegen-units=1', '--config', 'profile.release.strip=true',
     '--config', 'profile.release.panic="abort"',
-  ], source, cargoEnv);
+  ];
+}
+
+// nsh package links its browser runtime from a prebuilt Wasm module. Build
+// that input from the matching published crate, using the same profile and
+// flags as NSH's distribution. The dev host uses a different feature set.
+function buildWebModule(web, development, env) {
+  const source = crateSource('nsh-platform-web', checksum.web, [], env);
+  const { target, cargoEnv } = resolveWebBuildConfig(env);
+  const targetDir = path.join(path.dirname(web), 'cargo-target');
+  const options = { cwd: source, env, windowsHide: true, encoding: 'utf8' };
+  const libdir = execFileSync('rustc', ['--print', 'target-libdir', '--target', target], options).trim();
+  if (!existsSync(libdir) || !readdirSync(libdir).some(name => name.startsWith('libcore-'))) {
+    run('rustup', ['target', 'add', target], source, env);
+  }
+  run(env.CARGO || 'cargo', webModuleCargoArgs(source, target, targetDir, development, env), source, cargoEnv);
+  copyFileSync(path.join(targetDir, target, 'release', 'nsh_platform_web.wasm'),
+    path.join(web, development ? 'nsh-dev.wasm' : 'nsh-browser.wasm'));
+  rmSync(targetDir, { recursive: true });
+}
+
+async function buildWebModuleAsync(web, development, env) {
+  const source = crateSource('nsh-platform-web', checksum.web, [], env);
+  const { target, cargoEnv } = resolveWebBuildConfig(env);
+  const targetDir = path.join(path.dirname(web), 'cargo-target');
+  const options = { cwd: source, env, windowsHide: true, encoding: 'utf8' };
+  const libdir = execFileSync('rustc', ['--print', 'target-libdir', '--target', target], options).trim();
+  if (!existsSync(libdir) || !readdirSync(libdir).some(name => name.startsWith('libcore-'))) {
+    await runAsync('rustup', ['target', 'add', target], source, env);
+  }
+  await runAsync(env.CARGO || 'cargo', webModuleCargoArgs(source, target, targetDir, development, env), source, cargoEnv);
   copyFileSync(path.join(targetDir, target, 'release', 'nsh_platform_web.wasm'),
     path.join(web, development ? 'nsh-dev.wasm' : 'nsh-browser.wasm'));
   rmSync(targetDir, { recursive: true });
@@ -185,6 +240,23 @@ export function webRuntimeEnv(env, development = false) {
     applyPatch(web, patch);
     buildWebModule(web, development, env);
   });
+  return { ...env, NSH_RUNTIME: runtime };
+}
+
+export async function webRuntimeEnvAsync(env, development = false) {
+  const source = installedComponent('web', env);
+  const patch = path.join(patches, 'web.patch');
+  const module = development ? 'nsh-dev.wasm' : 'nsh-browser.wasm';
+  const runtime = await prepareAsync(
+    development ? 'web-dev' : 'web',
+    [patch, textViewPatch, linkHintPatch, path.join(source, 'nsh.js'), path.join(source, module)],
+    async stage => {
+      const web = path.join(stage, 'web');
+      cpSync(source, web, { recursive: true });
+      applyPatch(web, patch);
+      await buildWebModuleAsync(web, development, env);
+    },
+  );
   return { ...env, NSH_RUNTIME: runtime };
 }
 

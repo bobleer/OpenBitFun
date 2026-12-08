@@ -49,6 +49,10 @@ function readJsonSafe(filePath) {
   }
 }
 
+function readNormalizedText(filePath) {
+  return readFileSync(filePath, 'utf8').replace(/\r\n/g, '\n');
+}
+
 export function computePluginHostFingerprints(hostDir = DEFAULT_HOST_DIR) {
   const installHash = createHash('sha256');
   installHash.update(`schema:${STAMP_SCHEMA}\n`);
@@ -56,7 +60,7 @@ export function computePluginHostFingerprints(hostDir = DEFAULT_HOST_DIR) {
     const full = path.join(hostDir, name);
     if (existsSync(full)) {
       installHash.update(`file:${name}\0`);
-      installHash.update(readFileSync(full));
+      installHash.update(readNormalizedText(full));
       installHash.update('\0');
     }
   }
@@ -67,12 +71,12 @@ export function computePluginHostFingerprints(hostDir = DEFAULT_HOST_DIR) {
   const tsconfig = path.join(hostDir, 'tsconfig.json');
   if (existsSync(tsconfig)) {
     buildHash.update('file:tsconfig.json\0');
-    buildHash.update(readFileSync(tsconfig));
+    buildHash.update(readNormalizedText(tsconfig));
     buildHash.update('\0');
   }
   for (const entry of collectFiles(path.join(hostDir, 'src'))) {
     buildHash.update(`file:src/${entry.relative}\0`);
-    buildHash.update(readFileSync(entry.full));
+    buildHash.update(readNormalizedText(entry.full));
     buildHash.update('\0');
   }
   return {
@@ -131,6 +135,18 @@ export function preparePluginHost({
   env = process.env,
   run = spawnSync,
 } = {}) {
+  if (!force && env.OPENBITFUN_PREBUILT_UI === '1') {
+    const { buildFingerprint } = computePluginHostFingerprints(hostDir);
+    const distEntry = path.join(hostDir, 'dist', 'extension-host.js');
+    const buildStampPath = path.join(hostDir, 'dist', BUILD_STAMP_FILE);
+    const buildStamp = readJsonSafe(buildStampPath);
+    if (!existsSync(distEntry) || buildStamp?.schema !== STAMP_SCHEMA || buildStamp?.fingerprint !== buildFingerprint) {
+      throw new Error(`OPENBITFUN_PREBUILT_UI=1 requires a matching prebuilt plugin-host bundle at ${distEntry}`);
+    }
+    console.log('[plugin-host] Prebuilt (OPENBITFUN_PREBUILT_UI=1).');
+    return { installed: false, built: false, skipped: false, distEntry };
+  }
+
   const plan = planPluginHostPrepare({ hostDir, force });
   if (!plan.needsInstall && !plan.needsBuild) {
     console.log('[plugin-host] Up to date.');

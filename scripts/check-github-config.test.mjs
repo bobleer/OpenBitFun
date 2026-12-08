@@ -926,13 +926,15 @@ test('nightly validates generated inputs and projected lockfiles before packagin
     ),
   );
   const callInputs = workflow.on.workflow_call.inputs;
+  const buildUiJob = workflow.jobs['build-ui'];
+  const buildUiSteps = buildUiJob.steps;
   const packageJob = workflow.jobs.package;
   const linuxJob = workflow.jobs['linux-binaries'];
   const steps = packageJob.steps;
   const committedMetadataIndex = steps.findIndex(
     (step) => step.name === 'Verify committed Cargo metadata',
   );
-  const nshIndex = steps.findIndex(
+  const nshIndex = buildUiSteps.findIndex(
     (step) => step.name === 'Install NSH CLI',
   );
   const patchIndex = steps.findIndex(
@@ -971,12 +973,13 @@ test('nightly validates generated inputs and projected lockfiles before packagin
   const node = steps.find((step) => step.name === 'Setup Node.js');
   assert.equal(node?.with?.cache, undefined);
   assert.equal(node?.with?.['package-manager-cache'], false);
-  const rustCache = steps.find((step) =>
-    step.uses?.startsWith('swatinem/rust-cache@'));
-  const restoreOnlyOnPr =
-    "${{ inputs.cache_write && github.event_name != 'pull_request' }}";
-  assert.equal(rustCache?.with?.['save-if'], restoreOnlyOnPr);
-  assert.equal(rustCache?.with?.['cache-on-failure'], restoreOnlyOnPr);
+  const rustSaveSteps = steps.filter((step) => step.uses === 'actions/cache/save@v5');
+  assert.ok(rustSaveSteps.length >= 2, 'nightly package must save Cargo registry and Rust compiler caches explicitly');
+  for (const saveStep of rustSaveSteps) {
+    assert.match(saveStep.if ?? '', /inputs\.cache_write/);
+    assert.match(saveStep.if ?? '', /github\.event_name != 'pull_request'/);
+    assert.match(saveStep.if ?? '', /github\.event_name != 'pull_request_target'/);
+  }
   const upload = steps.find((step) => step.uses?.startsWith('actions/upload-artifact@'));
   const verifyOutputs = steps.find((step) => step.name === 'Verify package outputs');
   // Every producer emits the native package its publishing caller collects.
@@ -985,7 +988,7 @@ test('nightly validates generated inputs and projected lockfiles before packagin
   assert.match(verifyOutputs?.run ?? '', /OpenBitFun-nsh_\*\.app\.tar\.gz/);
   assert.match(verifyOutputs?.run ?? '', /dmg\/\*\.dmg/);
   assert.doesNotMatch(verifyOutputs?.run ?? '', /AppImage|openbitfun-installer\.exe|\.deb|\.rpm/);
-  assert.equal(steps[nshIndex]?.run, 'node scripts/ci/install-nsh.mjs');
+  assert.equal(buildUiSteps[nshIndex]?.run, 'node scripts/ci/install-nsh.mjs');
   assert.ok(steps.every((step) => !String(step.run ?? '').includes('src/web-ui')),
     'nightly must not build the retired React desktop UI');
   assert.ok(steps.indexOf(verifyOutputs) < steps.indexOf(upload));
@@ -995,7 +998,6 @@ test('nightly validates generated inputs and projected lockfiles before packagin
   assert.notEqual(nshIndex, -1);
   assert.ok(
     committedMetadataIndex < patchIndex &&
-      nshIndex < buildIndex &&
       patchIndex < metadataIndex &&
       metadataIndex < buildIndex,
     'nightly must verify the projected lockfile before nested locked build hooks run',
@@ -1089,12 +1091,16 @@ test('Linux binary packaging uses the shared locked version projection contract'
   assert.equal(steps[committedIndex].run, 'cargo metadata --locked --no-deps');
   assert.equal(steps[projectedIndex].run, 'cargo metadata --locked --no-deps');
   assert.match(steps[buildIndex].run, /cargo build --locked --release/);
-  const rustCache = steps.find((step) =>
-    step.uses?.startsWith('swatinem/rust-cache@'));
-  const restoreOnlyOnPr =
-    "${{ inputs.cache_write && github.event_name != 'pull_request' }}";
-  assert.equal(rustCache?.with?.['save-if'], restoreOnlyOnPr);
-  assert.equal(rustCache?.with?.['cache-on-failure'], restoreOnlyOnPr);
+  const rustSaveSteps = steps.filter((step) => step.uses === 'actions/cache/save@v5');
+  assert.ok(rustSaveSteps.length >= 2, 'linux-binaries must save caches explicitly under cache_write guard');
+  for (const saveStep of rustSaveSteps) {
+    assert.match(saveStep.if ?? '', /inputs\.cache_write/);
+    assert.match(saveStep.if ?? '', /github\.event_name != 'pull_request'/);
+    assert.match(saveStep.if ?? '', /github\.event_name != 'pull_request_target'/);
+  }
+  const testInstaller = steps.find((step) => step.name === 'Test CLI installer');
+  assert.equal(testInstaller?.env?.OPENBITFUN_CLI_SKIP_BUILD, '1',
+    'Test CLI installer must reuse the release binary instead of rebuilding without OPENBITFUN_RELEASE_PUBKEY');
   const upload = steps.find((step) => step.uses?.startsWith('actions/upload-artifact@'));
   const verifyOutputs = steps.find((step) => step.name === 'Verify Linux binary outputs');
   const validateImage = steps.find((step) => step.name === 'Validate Relay runtime image');
@@ -1123,6 +1129,12 @@ test('PR-capable release builds cannot save repository caches or upload CI packa
 
   for (const workflow of [artifacts, linux]) {
     for (const job of Object.values(workflow.jobs)) {
+      for (const saveStep of (job.steps ?? []).filter((step) =>
+        step.uses === 'actions/cache/save@v5')) {
+        assert.match(saveStep.if ?? '', /inputs\.cache_write/);
+        assert.match(saveStep.if ?? '', /github\.event_name != 'pull_request'/);
+        assert.match(saveStep.if ?? '', /github\.event_name != 'pull_request_target'/);
+      }
       for (const cache of (job.steps ?? []).filter((step) =>
         step.uses?.startsWith('swatinem/rust-cache@'))) {
         assert.match(cache.with['save-if'], /github\.event_name != 'pull_request'/);
@@ -1208,8 +1220,9 @@ test('Bun cache target CLI appends GitHub outputs without installing or download
 test('Bun caches restore before setup and save only on a permitted cache miss', () => {
   const cases = [
     ['ci.yml', 'frontend-build', 'main'],
-    ['nightly-artifacts.yml', 'package', 'caller'],
+    ['nightly-artifacts.yml', 'build-ui', 'caller'],
     ['linux-binaries.yml', 'build', 'caller'],
+    ['desktop-package.yml', 'build-ui', 'release'],
     ['desktop-package.yml', 'package', 'release'],
   ];
   for (const [file, jobId, policy] of cases) {
@@ -1228,14 +1241,22 @@ test('Bun caches restore before setup and save only on a permitted cache miss', 
     assert.equal(restore.with['fail-on-cache-miss'], undefined, 'a cold cache must proceed to setup');
     assert.equal(setup.with['no-cache'], true, 'setup-bun must not save implicitly');
     assert.equal(setup.if, target.if);
-    if (policy === 'main') assert.equal(setup.if, restore.if);
-    else assert.equal(restore.if, "steps.bun-cache-target.outputs.key != ''");
+    if (policy === 'main') {
+      assert.equal(setup.if, restore.if);
+    } else if (setup.if) {
+      assert.equal(restore.if, `${setup.if} && steps.bun-cache-target.outputs.key != ''`);
+    } else {
+      assert.equal(restore.if, "steps.bun-cache-target.outputs.key != ''");
+    }
     assert.equal(save.uses, 'actions/cache/save@v5');
     assert.deepEqual(save.with, restore.with);
     for (const [before, after] of [[node, target], [target, restore], [restore, setup], [setup, save]]) {
-      assert.ok(steps.indexOf(before) < steps.indexOf(after), `${file}: cache/setup ordering`);
+      assert.ok(steps.indexOf(before) < steps.indexOf(after), `${file} (${jobId}): cache/setup ordering`);
     }
-    const build = steps.find((step) => step.name === 'Build plugin Host resources' || step.name === 'Build desktop app');
+    const build = steps.find((step) =>
+      step.name === 'Build plugin Host resources' ||
+      step.name === 'Build desktop app' ||
+      step.name === 'Build shared UI and JS resources');
     assert.ok(steps.indexOf(save) < steps.indexOf(build), 'save the installed tool before repository build commands use it');
 
     // Evaluate the actual workflow condition, including a PR caller trying to
@@ -1243,19 +1264,22 @@ test('Bun caches restore before setup and save only on a permitted cache miss', 
     const expression = save.if
       .replaceAll('steps.bun-cache-target.outputs.key', 'cacheKey')
       .replaceAll('steps.bun-executable-cache.outputs.cache-hit', 'cacheHit')
+      .replaceAll('steps.capabilities.outputs.prebuilt_ui', 'prebuiltUi')
+      .replaceAll('needs.build-ui.outputs.prebuilt_ui', 'fallbackPrebuiltUi')
       .replaceAll('needs.build-impact.outputs.frontend_required', 'frontendRequired');
-    const allows = (event, { ref = 'refs/heads/main', write = true, hit = '', frontend = 'true', key = 'bun-key' } = {}) =>
+    const allows = (event, { ref = 'refs/heads/main', write = true, hit = '', frontend = 'true', key = 'bun-key', prebuiltWebUi = '' } = {}) =>
       runInNewContext(expression, {
-        github: { event_name: event, ref }, inputs: { cache_write: write },
+        github: { event_name: event, ref }, inputs: { cache_write: write, prebuilt_web_ui_artifact: prebuiltWebUi },
         cacheHit: hit, frontendRequired: frontend, cacheKey: key,
+        prebuiltUi: 'true', fallbackPrebuiltUi: 'false',
       });
     for (const event of ['pull_request', 'pull_request_target']) {
-      assert.equal(allows(event), false, `${file}: PRs cannot save, even if cache_write is true`);
+      assert.equal(allows(event), false, `${file} (${jobId}): PRs cannot save, even if cache_write is true`);
     }
     const writerEvent = policy === 'release' ? 'release' : 'push';
-    assert.equal(allows(writerEvent), true, `${file}: permitted builds fill a cold cache`);
+    assert.equal(allows(writerEvent), true, `${file} (${jobId}): permitted builds fill a cold cache`);
     assert.equal(allows(writerEvent, { hit: 'false' }), true);
-    assert.equal(allows(writerEvent, { hit: 'true' }), false, `${file}: exact hits are not re-uploaded`);
+    assert.equal(allows(writerEvent, { hit: 'true' }), false, `${file} (${jobId}): exact hits are not re-uploaded`);
     if (policy === 'caller') assert.equal(allows('push', { write: false }), false);
     if (policy === 'main') {
       assert.equal(allows('push', { ref: 'refs/heads/feature' }), false);
@@ -1273,7 +1297,7 @@ test('packaging older source revisions skips Bun caching without skipping instal
   const root = mkdtempSync(path.join(tmpdir(), 'openbitfun-old-source-bun-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const [file, jobId] of [
-    ['nightly-artifacts.yml', 'package'], ['linux-binaries.yml', 'build'], ['desktop-package.yml', 'package'],
+    ['nightly-artifacts.yml', 'build-ui'], ['linux-binaries.yml', 'build'], ['desktop-package.yml', 'package'],
   ]) {
     const workflow = yaml.parse(readFileSync(path.join(repoRoot, '.github/workflows', file), 'utf8'));
     const steps = workflow.jobs[jobId].steps;
@@ -1288,7 +1312,7 @@ test('packaging older source revisions skips Bun caching without skipping instal
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /::notice::Bun caching is unavailable/);
     assert.equal(readFileSync(output, 'utf8'), '');
-    assert.equal(setup.if, undefined, 'cache availability must not gate Bun installation');
+    assert.equal(setup.if, target.if, 'cache availability must not gate Bun installation');
   }
 });
 
@@ -1437,12 +1461,62 @@ test('Desktop packaging installs Bun before preparing the OpenCode extension Hos
   const workflow = yaml.parse(
     readFileSync(path.join(repoRoot, '.github/workflows/desktop-package.yml'), 'utf8'),
   );
+  // Shared UI job builds the plugin Host once for current revisions.
+  const uiSteps = workflow.jobs['build-ui'].steps;
+  const uiBunIndex = uiSteps.findIndex((step) => step.uses === 'oven-sh/setup-bun@v2');
+  const uiBuildIndex = uiSteps.findIndex((step) => step.name === 'Build shared UI and JS resources');
+  assert.ok(uiBunIndex >= 0 && uiBunIndex < uiBuildIndex);
+  assert.equal(uiSteps[uiBunIndex].with['bun-version'], '1.3.14');
+
+  // Platform runners keep a fallback Bun + plugin Host path for older tags.
   const steps = workflow.jobs.package.steps;
   const bunIndex = steps.findIndex((step) => step.uses === 'oven-sh/setup-bun@v2');
   const buildIndex = steps.findIndex((step) => step.name === 'Build desktop app');
   assert.ok(bunIndex >= 0 && bunIndex < buildIndex);
-  assert.equal(steps[bunIndex].if, undefined, 'every Desktop platform needs Bun');
+  assert.equal(steps[bunIndex].if, "needs.build-ui.outputs.prebuilt_ui != 'true'");
   assert.equal(steps[bunIndex].with['bun-version'], '1.3.14');
+});
+
+test('Release and Nightly packaging share one Rust desktop cache namespace and skip CLI rebuild during installer tests', () => {
+  const desktop = yaml.parse(readFileSync(path.join(repoRoot, '.github/workflows/desktop-package.yml'), 'utf8'));
+  const nightly = yaml.parse(readFileSync(path.join(repoRoot, '.github/workflows/nightly-artifacts.yml'), 'utf8'));
+  const cli = yaml.parse(readFileSync(path.join(repoRoot, '.github/workflows/cli-package.yml'), 'utf8'));
+
+  const desktopKeyStep = desktop.jobs.package.steps.find((s) => s.id === 'rust-cache-keys');
+  const nightlyKeyStep = nightly.jobs.package.steps.find((s) => s.id === 'rust-cache-keys');
+  assert.match(desktopKeyStep?.run ?? '', /--scope desktop/);
+  assert.match(nightlyKeyStep?.run ?? '', /--scope desktop/);
+  assert.ok(desktop.jobs.package.steps.some((s) => s.id === 'rust-runner'),
+    'desktop-package must restore the independent NSH runner cache');
+  assert.ok(nightly.jobs.package.steps.some((s) => s.id === 'rust-runner'),
+    'nightly-artifacts must restore the independent NSH runner cache');
+  const nightlyMacCli = nightly.jobs.package.steps.find((s) => s.id === 'macos-cli');
+  assert.doesNotMatch(nightlyMacCli?.run ?? '', /cargo build --release --target/,
+    'nightly macOS CLI must build in host target/release to reuse desktop compilation artifacts');
+  assert.match(nightlyMacCli?.run ?? '', /package-unix\.sh "\$ASSET_VERSION" "\$TARGET" target\/release/);
+  assert.equal(desktop.jobs['linux-binaries'].with.cache_write, true,
+    'desktop-package must allow linux-binaries to refresh trusted release caches');
+
+  for (const name of ['Test installer (Unix)', 'Test installer (Windows)']) {
+    const step = cli.jobs.build.steps.find((s) => s.name === name);
+    assert.equal(step?.env?.OPENBITFUN_CLI_SKIP_BUILD, '1',
+      `${name} must reuse the built CLI binary without stripping OPENBITFUN_RELEASE_PUBKEY`);
+  }
+
+  for (const [label, wf] of [['desktop-package.yml', desktop], ['nightly-artifacts.yml', nightly], ['cli-package.yml', cli]]) {
+    const uiUploads = (wf.jobs['build-ui']?.steps ?? []).filter((s) => s.uses?.startsWith('actions/upload-artifact@'));
+    assert.ok(uiUploads.length > 0, `${label}: build-ui must upload shared UI artifacts`);
+    for (const upload of uiUploads) {
+      assert.equal(upload.with?.['include-hidden-files'], true,
+        `${label}: ${upload.name} must include hidden stamp dotfiles (.build-stamp.json, .openbitfun-bridge.json)`);
+    }
+    for (const job of Object.values(wf.jobs)) {
+      for (const save of (job.steps ?? []).filter((s) => s.uses === 'actions/cache/save@v5' && s.name !== 'Save Bun executable')) {
+        assert.match(save.if ?? '', /\bsuccess\(\)/,
+          `${label}: ${save.name} must require success() so failed builds never poison caches`);
+      }
+    }
+  }
 });
 
 test('Desktop packaging keeps beta identity explicit and stable-safe', () => {

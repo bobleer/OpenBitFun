@@ -224,6 +224,23 @@ function main() {
     return;
   }
 
+  if (process.env.OPENBITFUN_PREBUILT_UI === '1') {
+    const stampPath = path.join(OUT_DIR, STAMP_FILENAME);
+    if (!existsSync(stampPath)) {
+      fail(`OPENBITFUN_PREBUILT_UI=1 requires a prebuilt dsh-profile stamp at ${stampPath}`, 1);
+    }
+    try {
+      const stamp = JSON.parse(readFileSync(stampPath, 'utf8'));
+      if (typeof stamp.profile !== 'string' || stamp.profile === '' || typeof stamp.content !== 'string' || stamp.content === '') {
+        fail(`Prebuilt dsh-profile stamp at ${stampPath} is incomplete`, 1);
+      }
+    } catch {
+      fail(`Prebuilt dsh-profile stamp at ${stampPath} is unreadable`, 1);
+    }
+    process.stdout.write('[dsh-profile] prebuilt (OPENBITFUN_PREBUILT_UI=1)\n');
+    return;
+  }
+
   const force =
     process.argv.includes('--force') || process.env.OPENBITFUN_DSH_PROFILE_FORCE_BUILD === '1';
   const plan = getDshProfileRebuildPlan({ force });
