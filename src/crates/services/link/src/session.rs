@@ -129,11 +129,28 @@ fn same_network(a: &MeshCredentials, b: &MeshCredentials) -> bool {
     a.network_name == b.network_name && a.network_secret == b.network_secret && a.peers == b.peers
 }
 
+fn is_signed_out_error(error: &str) -> bool {
+    let lower = error.trim().to_ascii_lowercase();
+    lower.starts_with("signed_out:")
+        || lower.starts_with("mesh_signed_out:")
+        || lower.contains("refresh token is invalid or expired")
+        || lower.contains("sign-in expired")
+}
+
+fn classify_session_token_error(error: String) -> FetchError {
+    if is_signed_out_error(&error) {
+        FetchError::Refused(error)
+    } else {
+        FetchError::Transient(error)
+    }
+}
+
 struct Running {
     account: AccountIdentity,
     node: Arc<LinkNode>,
     credentials: MeshCredentials,
     needs_rejoin: bool,
+    auth_refused: Option<String>,
     relay_only: bool,
     tasks: Vec<tokio::task::JoinHandle<()>>,
 }
@@ -366,19 +383,28 @@ impl Link {
                 break;
             }
             self.reconcile().await;
-            let wait = match self.status.borrow().state {
-                MeshState::Failed => {
-                    let wait = retry_backoff.min(self.options.account_poll);
-                    retry_backoff = (retry_backoff * 2).min(self.options.account_poll);
-                    wait
-                }
-                MeshState::Restarting | MeshState::Starting => {
-                    retry_backoff = MIN_BACKOFF;
-                    Duration::ZERO
-                }
-                _ => {
-                    retry_backoff = MIN_BACKOFF;
-                    self.options.account_poll
+            let wait = {
+                let status = self.status.borrow();
+                match status.state {
+                    MeshState::Failed
+                        if status.reason.as_deref().is_some_and(is_signed_out_error) =>
+                    {
+                        retry_backoff = MIN_BACKOFF;
+                        self.options.account_poll
+                    }
+                    MeshState::Failed => {
+                        let wait = retry_backoff.min(self.options.account_poll);
+                        retry_backoff = (retry_backoff * 2).min(self.options.account_poll);
+                        wait
+                    }
+                    MeshState::Restarting | MeshState::Starting => {
+                        retry_backoff = MIN_BACKOFF;
+                        Duration::ZERO
+                    }
+                    _ => {
+                        retry_backoff = MIN_BACKOFF;
+                        self.options.account_poll
+                    }
                 }
             };
             if wait.is_zero() {
@@ -453,7 +479,7 @@ impl Link {
 
     /// Keeps a running node's token fresh and replaces a node that stopped.
     async fn maintain(self: &Arc<Self>) {
-        let (account, node, credentials, needs_rejoin, relay_only) = {
+        let (account, node, credentials, needs_rejoin, auth_refused, relay_only) = {
             let running = self.running.lock().await;
             let Some(running) = running.as_ref() else {
                 return;
@@ -463,9 +489,16 @@ impl Link {
                 Arc::clone(&running.node),
                 running.credentials.clone(),
                 running.needs_rejoin,
+                running.auth_refused.clone(),
                 running.relay_only,
             )
         };
+        if let Some(reason) = auth_refused {
+            log::warn!("Stopping Link after authentication refusal: {}", reason);
+            self.stop_running_with_reason(MeshState::Failed, Some(reason))
+                .await;
+            return;
+        }
         if self.relay_only() != relay_only {
             log::warn!("Rejoining Link in relay-only mode after controller reachability failure");
             self.stop_running(MeshState::Restarting).await;
@@ -505,6 +538,11 @@ impl Link {
                 log::warn!("The account network changed; rejoining");
                 self.stop_running(MeshState::Starting).await;
                 self.wake.notify_one();
+            }
+            Err(FetchError::Refused(error)) if is_signed_out_error(&error) => {
+                log::warn!("Link join token refresh refused: {}", error);
+                self.stop_running_with_reason(MeshState::Failed, Some(error))
+                    .await;
             }
             Err(error) => log::warn!("Link join token refresh failed: {}", error),
         }
@@ -578,6 +616,25 @@ impl Link {
                     self.wake.notify_one();
                 }
             }
+            Err(FetchError::Refused(error)) if is_signed_out_error(&error) => {
+                log::warn!("Cached Link credentials refused by issuer: {}", error);
+                let should_wake = {
+                    let mut guard = self.running.lock().await;
+                    if let Some(running) = guard.as_mut() {
+                        if running.account == account && Arc::ptr_eq(&running.node, &node) {
+                            running.auth_refused = Some(error);
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                };
+                if should_wake {
+                    self.wake.notify_one();
+                }
+            }
             Err(error) => {
                 log::debug!(
                     "Background Link credential verification deferred: {}",
@@ -592,7 +649,7 @@ impl Link {
             .session
             .access_token()
             .await
-            .map_err(FetchError::Transient)?
+            .map_err(classify_session_token_error)?
             .ok_or_else(|| {
                 FetchError::Refused("sign in to OpenBitFun to join your devices".into())
             })?;
@@ -721,6 +778,7 @@ impl Link {
                 node,
                 credentials,
                 needs_rejoin: false,
+                auth_refused: None,
                 relay_only,
                 tasks,
             },
@@ -728,7 +786,11 @@ impl Link {
         ))
     }
 
-    async fn stop_running(&self, reason: MeshState) {
+    async fn stop_running(&self, state: MeshState) {
+        self.stop_running_with_reason(state, None).await;
+    }
+
+    async fn stop_running_with_reason(&self, state: MeshState, reason: Option<String>) {
         let running = self.running.lock().await.take();
         *lock(&self.node) = None;
         if let Some(running) = running {
@@ -736,9 +798,9 @@ impl Link {
                 task.abort();
             }
             running.node.stop().await;
-            log::info!("Link stopped: reason={:?}", reason);
+            log::info!("Link stopped: reason={:?}", state);
         }
-        self.set_state(reason, None);
+        self.set_state(state, reason);
     }
 }
 
@@ -1050,5 +1112,93 @@ mod tests {
             count >= 2,
             "expected failed startup to retry before 30s account_poll, got {count} calls"
         );
+    }
+
+    #[tokio::test]
+    async fn signed_out_access_token_error_refuses_cached_credentials_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let account = AccountIdentity {
+            user_id: "user-1".into(),
+            device_id: "dev-a".into(),
+        };
+        let expired_cached = CachedCredentials {
+            user_id: account.user_id.clone(),
+            device_id: Some(account.device_id.clone()),
+            issuer_url: Some("https://issuer.example".into()),
+            credentials: sample_credentials(Some(now_secs() - 60)),
+        };
+        write_private(
+            &dir.path().join(CREDENTIALS_FILE),
+            &serde_json::to_vec(&expired_cached).unwrap(),
+        )
+        .unwrap();
+
+        struct ErrorTokenSession(&'static str);
+        impl AccountSession for ErrorTokenSession {
+            fn identity(&self) -> BoxFuture<'_, Option<AccountIdentity>> {
+                Box::pin(async {
+                    Some(AccountIdentity {
+                        user_id: "user-1".into(),
+                        device_id: "dev-a".into(),
+                    })
+                })
+            }
+            fn access_token(&self) -> BoxFuture<'_, Result<Option<String>, String>> {
+                let msg = self.0.to_string();
+                Box::pin(async move { Err(msg) })
+            }
+        }
+
+        let make_link = |err: &'static str| {
+            let (inbound_sender, inbound) = mpsc::channel(ACCEPT_QUEUE);
+            Arc::new(Link {
+                options: LinkOptions {
+                    data_dir: dir.path().to_path_buf(),
+                    issuer_url: "https://issuer.example".into(),
+                    client_version: "2.0.0-test".into(),
+                    preferred_listener_port: None,
+                    disable_p2p: true,
+                    role: NodeRole::Controller,
+                    display_name: None,
+                    tls_roots: crate::issuer::TlsRoots::default(),
+                    account_poll: Duration::from_secs(15),
+                    status_interval: Duration::from_secs(10),
+                },
+                session: Arc::new(ErrorTokenSession(err)),
+                status: watch::channel(MeshStatus::new(MeshState::SignedOut, None)).0,
+                running: tokio::sync::Mutex::new(None),
+                node: Mutex::new(None),
+                wake: Notify::new(),
+                controller_relay_fallback: AtomicBool::new(false),
+                stopping: watch::channel(false).0,
+                restarts: Mutex::new(0),
+                inbound_sender,
+                inbound: tokio::sync::Mutex::new(inbound),
+                supervisor: Mutex::new(None),
+            })
+        };
+
+        // Explicit signed_out error must fail with Refused and never fall back to stale cache.
+        let signed_out_link =
+            make_link("signed_out: The refresh token is invalid or expired. (HTTP 401)");
+        let err = signed_out_link
+            .credentials(&account)
+            .await
+            .expect_err("signed_out must not fall back to cached credentials");
+        assert_eq!(err.0, MeshState::Failed);
+        assert!(
+            err.1.starts_with("signed_out:"),
+            "unexpected reason: {}",
+            err.1
+        );
+
+        // Transient transport errors must keep offline cached-credentials fallback working.
+        let transient_link = make_link("network: temporary DNS failure");
+        let (cached_creds, from_cache) = transient_link
+            .credentials(&account)
+            .await
+            .expect("transient error should still use cached credentials");
+        assert!(from_cache);
+        assert_eq!(cached_creds, expired_cached.credentials);
     }
 }

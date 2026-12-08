@@ -656,11 +656,18 @@ impl Controller {
         let status = match self.link() {
             Some(link) => {
                 let observed = wait_until_joined(&link).await;
+                if let Some(error) = signed_out_mesh_error(&link.status()) {
+                    return Err(error);
+                }
                 let expected = expected_route_devices(&device_id, &devices);
                 // The join this call waited for, else the tracked one (the
                 // tracker may not have seen a join that just happened).
                 let joined_at = observed.or(*lock(&self.joined_at));
-                wait_for_first_routes(&link, &expected, joined_at).await
+                let status = wait_for_first_routes(&link, &expected, joined_at).await;
+                if let Some(error) = signed_out_mesh_error(&status) {
+                    return Err(error);
+                }
+                status
             }
             None => MeshStatus::new(MeshState::Disabled, None),
         };
@@ -977,6 +984,9 @@ impl Controller {
             return Ok(entry_answer(Vec::new()));
         };
         let status = link.refresh().await;
+        if let Some(error) = signed_out_mesh_error(&status) {
+            return Err(error);
+        }
         let routed = entry_rows(&own_device_id, &devices, &status);
         let facts: Vec<Option<InfoFacts>> = match link.node() {
             Some(node) => futures::future::join_all(routed.iter().map(|candidate| {
@@ -1274,6 +1284,23 @@ fn expected_route_devices<'a>(
 /// UI's controller port): directory rows joined with their Link route. This
 /// phone, other controllers (phones, browser sessions), and the cloud agent
 /// (not a Link member) are left out.
+/// Extracts a port-level `signed_out:` error when Link failed because the
+/// account's session or refresh token was refused, so the mobile shell prompts
+/// to sign in again instead of misreporting every device as offline.
+fn signed_out_mesh_error(status: &MeshStatus) -> Option<String> {
+    if status.state != MeshState::Failed {
+        return None;
+    }
+    let reason = status.reason.as_deref()?.trim();
+    if reason.starts_with("signed_out:") {
+        return Some(reason.to_string());
+    }
+    if let Some(rest) = reason.strip_prefix("mesh_signed_out:") {
+        return Some(format!("signed_out:{}", rest));
+    }
+    None
+}
+
 fn device_rows(
     own_device_id: &str,
     devices: &[account::DirectoryDevice],
@@ -1728,6 +1755,36 @@ mod tests {
         assert!(rows
             .iter()
             .all(|row| row["unavailable"]["code"] == "network_down"));
+    }
+
+    #[test]
+    fn signed_out_mesh_error_surfaces_auth_failure_and_ignores_transient_failures() {
+        let signed_out = MeshStatus::new(
+            MeshState::Failed,
+            Some("signed_out: The refresh token is invalid or expired. (HTTP 401)".into()),
+        );
+        assert_eq!(
+            signed_out_mesh_error(&signed_out).as_deref(),
+            Some("signed_out: The refresh token is invalid or expired. (HTTP 401)")
+        );
+
+        let mesh_signed_out = MeshStatus::new(
+            MeshState::Failed,
+            Some("mesh_signed_out: sign in to reach your other devices".into()),
+        );
+        assert_eq!(
+            signed_out_mesh_error(&mesh_signed_out).as_deref(),
+            Some("signed_out: sign in to reach your other devices")
+        );
+
+        let transient = MeshStatus::new(
+            MeshState::Failed,
+            Some("network: connection timed out".into()),
+        );
+        assert_eq!(signed_out_mesh_error(&transient), None);
+
+        let running = MeshStatus::new(MeshState::Running, None);
+        assert_eq!(signed_out_mesh_error(&running), None);
     }
 
     #[test]
