@@ -7663,14 +7663,6 @@ function SessionComposer(props: SessionComposerProps) {
       props.workspaceId?.(),
     ]),
   );
-  const wrappedDraft = signal<{ owner: string; width: number; text: string } | null>(null);
-  const wrappedAtCompactWidth = () => {
-    const measured = wrappedDraft();
-    return measured?.owner === editorOwner() && measured.width === paneWidth() && measured.text === props.draft();
-  };
-  // Always use the stable 2-row floating composer card (editor row above, toolbar below)
-  // so typing, prompt suggestions, and full model names never crowd or jump mid-input.
-  const compactSurface = () => false;
   let inputHandle: ComposerInputHandle | undefined;
   const slash = props.pane === 0 ? primarySlash : props.pane === 1 ? secondarySlash : btwSlash;
   const mentionPaneId = props.pane === "btw" ? "btw" : props.pane === 1 ? "secondary" : "primary";
@@ -7748,7 +7740,7 @@ function SessionComposer(props: SessionComposerProps) {
         <ChatComposer
           cardRef={props.cardRef}
           dragging={localDrag()}
-          compact={compactSurface()}
+          compact={false}
           attachmentStrip={
             <ComposerAttachmentStrip
               images={props.images}
@@ -7784,11 +7776,6 @@ function SessionComposer(props: SessionComposerProps) {
                       lineHeight={editorLineHeight()}
                       minHeight={editorLineHeight()}
                       maxHeight={editorMaxHeight()}
-                      onContentHeightChange={height => {
-                        if (compactSurface() && height > editorLineHeight() * 1.5) {
-                          wrappedDraft.set({ owner: editorOwner(), width: paneWidth(), text: props.draft() });
-                        }
-                      }}
                       autoFocus={props.autoFocus}
                       pickerOpen={pickerOpen}
                       suggestionActive={suggestionActive}

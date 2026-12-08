@@ -1,6 +1,42 @@
 import { expect, open, test } from "nsh/test";
 import { clearComposer, composerValue, openSession } from "./support";
 
+test("soft wrapping digits and punctuation keeps both composer lines visible", async () => {
+  const app = await open("./fixtures/composerApp.tsx", { width: 1100, height: 800, platform: "macos" });
+  await openSession(app, "NSH skeleton");
+  const editor = () => app.layout("composer-editor")!;
+  const sample = "1".repeat(32);
+  await app.type("composer", sample);
+  const lineHeight = editor().height;
+  // Approach the wrap boundary using the host font's digit advance.
+  const advance = (app.layout("id:rich-editor-caret")!.x - editor().x) / sample.length;
+  expect(advance).toBeGreaterThan(0);
+  const count = Math.max(sample.length, Math.floor(editor().width / advance) - 2);
+  let digits = "1".repeat(count);
+  await app.type("composer", digits.slice(sample.length));
+  while (editor().height === lineHeight && digits.length < count + 10) {
+    await app.keyboard.press("1");
+    digits += "1";
+  }
+  expect(editor().height).toBeGreaterThan(lineHeight);
+  for (const last of ["1", "。"]) {
+    await app.keyboard.press("backspace");
+    expect(editor().height).toBe(lineHeight);
+    await app.type("composer", last);
+    const draft = digits.slice(0, -1) + last;
+    expect(composerValue(app)).toBe(draft);
+    expect(editor().height).toBeGreaterThan(lineHeight);
+    expect(app.layout("text:" + draft)!.clipped).toBe(false);
+  }
+
+  await app.paste("composer", { text: "\n2\n3\n4\n5\n6" });
+  expect(editor().height).toBe(5 * lineHeight);
+  await app.keyboard.press("x");
+  await app.waitUntil(() => app.layout("id:rich-editor-caret")?.clipped === false);
+  await clearComposer(app);
+  expect(editor().height).toBe(lineHeight);
+});
+
 test("composer context menu edits the selection and keeps the editor focused", async () => {
   const app = await open("./fixtures/composerApp.tsx", { width: 1440, height: 900, platform: "macos" });
   await openSession(app, "NSH skeleton");

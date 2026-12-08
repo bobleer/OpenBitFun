@@ -144,7 +144,6 @@ export function PromptReferenceEditor(props: {
   onChange: (draft: string, caret: number) => void;
   onSelection?: (selection: ComposerSelection) => void;
   onCaretMove?: (bounds: Bounds) => void;
-  onContentHeightChange?: (height: number) => void;
   onFocus?: () => void;
   onBlur?: () => void;
   onComposition?: (composing: boolean) => void;
@@ -156,7 +155,6 @@ export function PromptReferenceEditor(props: {
 }) {
   let ref: RichEditorRef | undefined;
   const menuPosition = signal<Point | null>(null);
-  const contentHeight = signal(props.minHeight);
   let composition = false;
   let mounted = true;
   const resetComposition = () => {
@@ -408,11 +406,8 @@ export function PromptReferenceEditor(props: {
         ref?.focus();
         menuPosition.set(event.pagePosition);
       }}
-      onContentSizeChange={({ contentSize }) => {
-        contentHeight.set(contentSize.height);
-        props.onContentHeightChange?.(contentSize.height);
-      }}
-      style={{ flex: 1, minWidth: 0, height: Math.min(props.maxHeight, Math.max(props.minHeight, contentHeight())) }}
+      // Let wrapping resize the viewport in the same layout pass that places the caret.
+      style={{ flex: 1, minWidth: 0, minHeight: props.minHeight, maxHeight: props.maxHeight }}
       styles={{
         content: { padding: 0, color: palette().text, fontFamily: inputFontSans(), fontSize: props.fontSize, lineHeight: props.lineHeight },
         nodes: { paragraph: { margin: 0, padding: 0 } },
