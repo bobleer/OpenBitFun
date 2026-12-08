@@ -11,6 +11,7 @@ import {
 } from "./motion";
 import { registerEscapeDismiss } from "./overlayStack";
 import { PopupOverlay, PopupPresence, usePopupOpen, usePopupProgress } from "./popupPresence";
+import { keyHintTokenGap, splitKeyHintTokens } from "./selection";
 import { overlayFrameStyle } from "./surfaces";
 
 /** Debounces one Escape arriving through both the overlay and keymap. */
@@ -427,19 +428,36 @@ function AnchoredMenuList(props: Pick<DropdownMenuProps, "compactItemHeight" | "
                                     </Text>
                                   )}
                                 </If>
-                                <If when={item().shortcut ?? ""}>
-                                  {shortcutText => (
-                                    <Text
-                                      style={{
-                                        color: token("color.content.muted"),
-                                        fontSize: textSize(12),
-                                        fontVariant: ["tabular-nums"],
-                                        lineHeight: textLineHeight(12, 1.3),
-                                      }}
-                                    >
-                                      {shortcutText()}
-                                    </Text>
-                                  )}
+                                <If when={item().shortcut?.trim() ?? ""}>
+                                  {shortcutText => {
+                                    const tokens = () => splitKeyHintTokens(shortcutText());
+                                    return (
+                                      <View
+                                        accessibilityLabel={shortcutText()}
+                                        style={{
+                                          flexDirection: "row",
+                                          alignItems: "center",
+                                          flexShrink: 0,
+                                          gap: keyHintTokenGap(tokens(), space(1)),
+                                        }}
+                                      >
+                                        <Each of={tokens()} key="index">
+                                          {part => (
+                                            <Text
+                                              style={{
+                                                color: token("color.content.muted"),
+                                                fontSize: textSize(12),
+                                                fontVariant: ["tabular-nums"],
+                                                lineHeight: textLineHeight(12, 1.3),
+                                              }}
+                                            >
+                                              {part()}
+                                            </Text>
+                                          )}
+                                        </Each>
+                                      </View>
+                                    );
+                                  }}
                                 </If>
                                 <If when={Boolean(item().active)}>
                                   <Icon name="check" size={13} tint={token("color.accent.default")} />

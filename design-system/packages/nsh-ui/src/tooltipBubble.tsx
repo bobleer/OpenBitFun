@@ -2,6 +2,7 @@ import { Text, View, effect, signal, type Align, type JSX, type Placement } from
 import { Tooltip } from "nsh/base";
 import { sizeToken, token, useAppearance, type UiAppearance } from "./appearance";
 import { createPopupFade, MOTION_DURATION, MOTION_EASE_STANDARD } from "./motion";
+import { keyHintTokenGap, splitKeyHintTokens } from "./selection";
 
 // --- Styled Tooltip Bubble (`nsh/base` <Tooltip>) ---
 
@@ -115,7 +116,7 @@ export function TooltipBubble(props: TooltipBubbleProps) {
         <If
           when={Boolean(props.children)}
           else={
-            <View style={{ flexDirection: "row", alignItems: "center", gap: space(1), minWidth: 0, flexShrink: 1 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space(2), minWidth: 0, flexShrink: 1 }}>
               <Text
                 style={{
                   flexShrink: 1,
@@ -128,22 +129,39 @@ export function TooltipBubble(props: TooltipBubbleProps) {
               >
                 {props.text ?? ""}
               </Text>
-              <If when={props.shortcut ?? ""}>
-                {keys => (
-                  <Text
-                    style={{
-                      flexShrink: 0,
-                      color: props.appearance?.textElevatedMuted ?? color("color.content.muted"),
-                      fontFamily: props.monospace ?? theme().monospace,
-                      fontSize: textSize(11),
-                      fontWeight: "500",
-                      fontVariant: ["tabular-nums"],
-                      lineHeight: textLineHeight(11, 14 / 11),
-                    }}
-                  >
-                    {keys()}
-                  </Text>
-                )}
+              <If when={props.shortcut?.trim() ?? ""}>
+                {keys => {
+                  const tokens = () => splitKeyHintTokens(keys());
+                  return (
+                    <View
+                      accessibilityLabel={keys()}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        flexShrink: 0,
+                        gap: keyHintTokenGap(tokens(), space(1)),
+                      }}
+                    >
+                      <Each of={tokens()} key="index">
+                        {part => (
+                          <Text
+                            style={{
+                              flexShrink: 0,
+                              color: props.appearance?.textElevatedMuted ?? color("color.content.muted"),
+                              fontFamily: props.monospace ?? theme().monospace,
+                              fontSize: textSize(11),
+                              fontWeight: "500",
+                              fontVariant: ["tabular-nums"],
+                              lineHeight: textLineHeight(11, 14 / 11),
+                            }}
+                          >
+                            {part()}
+                          </Text>
+                        )}
+                      </Each>
+                    </View>
+                  );
+                }}
               </If>
             </View>
           }

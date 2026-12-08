@@ -59,24 +59,68 @@ export function Disclosure(props: {
   );
 }
 
+const KEY_HINT_GLYPHS = new Set([
+  "⌃", "⌥", "⇧", "⌘",
+  "↑", "↓", "←", "→",
+  "↵", "⏎", "⌫", "⌦", "⇥", "⎋", "␣", "⇞", "⇟", "↖", "↘",
+]);
+
+/** Splits compact shortcut strings like `"⌘K"`, `"⇧⌘B"`, `"↑↓"`, or `"Ctrl+K"` into individual key tokens. */
+export function splitKeyHintTokens(label: string): string[] {
+  const trimmed = label.trim();
+  if (!trimmed) return [];
+  const tokens: string[] = [];
+  for (const part of trimmed.split(/\s+/)) {
+    let buffer = "";
+    for (const ch of part) {
+      if (KEY_HINT_GLYPHS.has(ch) || ch === "+") {
+        if (buffer) {
+          tokens.push(buffer);
+          buffer = "";
+        }
+        tokens.push(ch);
+      } else {
+        buffer += ch;
+      }
+    }
+    if (buffer) tokens.push(buffer);
+  }
+  return tokens;
+}
+
+/** Uses tighter spacing around explicit `+` separators (`Ctrl + K`) and fuller breathing room between adjacent key symbols (`⌘ K`). */
+export function keyHintTokenGap(tokens: readonly string[], baseGap: number): number {
+  return tokens.length > 2 && tokens.includes("+") ? Math.max(1, Math.round(baseGap / 2)) : baseGap;
+}
+
 export function KeyHint(props: { label: string; outlined?: boolean; style?: StyleProp<ViewStyle>; labelStyle?: StyleProp<TextStyle> }) {
   const fontSize = () => {
     const base = props.outlined ? 11 : sizeToken("type.micro.fontSize");
     return useAppearance().scaleText?.(base) ?? base;
   };
+  const tokens = () => splitKeyHintTokens(props.label);
+  const gap = () => keyHintTokenGap(tokens(), space(1));
   return (
-    <View style={[{
-      alignItems: "center", justifyContent: "center", flexShrink: 0,
-      paddingHorizontal: space(1), paddingVertical: props.outlined ? 1 : space(1) / 2,
-      borderRadius: sizeToken("radius.xs"), borderCurve: "continuous", backgroundColor: token("color.keyHint.background"),
-      borderWidth: props.outlined ? 1 : undefined, borderColor: props.outlined ? token("color.border.default") : undefined,
-    }, props.style]}>
-      <TextLabel mono={props.outlined} size={fontSize()} lineHeight={props.outlined ? Math.round(fontSize() * 14 / 11)
-        : fontSize() * sizeToken("type.modifier.leading.none.lineHeight")}
-        weight={props.outlined ? "500" : String(sizeToken("type.micro.fontWeight")) as TextStyle["fontWeight"]}
-        style={[{ color: token("color.keyHint.content"), numberOfLines: 1,
-          fontVariant: props.outlined ? ["tabular-nums"] : undefined,
-          letterSpacing: props.outlined ? undefined : fontSize() * sizeToken("type.micro.letterSpacing") }, props.labelStyle]}>{props.label}</TextLabel>
+    <View
+      accessibilityLabel={props.label}
+      style={[{
+        flexDirection: "row", alignItems: "center", justifyContent: "center", flexShrink: 0,
+        gap: gap(),
+        paddingHorizontal: space(1) + space(1) / 2, paddingVertical: props.outlined ? 1 : space(1) / 2,
+        borderRadius: sizeToken("radius.xs"), borderCurve: "continuous", backgroundColor: token("color.keyHint.background"),
+        borderWidth: props.outlined ? 1 : undefined, borderColor: props.outlined ? token("color.border.default") : undefined,
+      }, props.style]}
+    >
+      <Each of={tokens()} key="index">
+        {part => (
+          <TextLabel mono={props.outlined} size={fontSize()} lineHeight={props.outlined ? Math.round(fontSize() * 14 / 11)
+            : fontSize() * sizeToken("type.modifier.leading.none.lineHeight")}
+            weight={props.outlined ? "500" : String(sizeToken("type.micro.fontWeight")) as TextStyle["fontWeight"]}
+            style={[{ color: token("color.keyHint.content"), numberOfLines: 1, userSelect: "none",
+              fontVariant: props.outlined ? ["tabular-nums"] : undefined,
+              letterSpacing: props.outlined ? undefined : fontSize() * sizeToken("type.micro.letterSpacing") }, props.labelStyle]}>{part()}</TextLabel>
+        )}
+      </Each>
     </View>
   );
 }

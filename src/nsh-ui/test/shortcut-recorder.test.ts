@@ -1,5 +1,6 @@
 // Cross-platform shortcut parsing, reservation, conflict, and RichEditor forwarding tests.
 import { expect, test } from "nsh/test";
+import { keyHintTokenGap, splitKeyHintTokens } from "../../../design-system/packages/nsh-ui/src/selection";
 import {
   codeEditorFocused,
   comparableKeystroke,
@@ -136,4 +137,22 @@ test("ProseMirror key conversion and focus-aware overFocused rules protect Markd
     codeEditorFocused.set(false);
     markdownVisualFocused.set(false);
   }
+});
+
+test("splitKeyHintTokens separates modifier symbols and preserves multi-letter keys", () => {
+  expect(splitKeyHintTokens("⌘K")).toEqual(["⌘", "K"]);
+  expect(splitKeyHintTokens("⇧⌘B")).toEqual(["⇧", "⌘", "B"]);
+  expect(splitKeyHintTokens("⌃⌥⇧⌘P")).toEqual(["⌃", "⌥", "⇧", "⌘", "P"]);
+  expect(splitKeyHintTokens("⌘+")).toEqual(["⌘", "+"]);
+  expect(splitKeyHintTokens("⌘Esc")).toEqual(["⌘", "Esc"]);
+  expect(splitKeyHintTokens("↑↓")).toEqual(["↑", "↓"]);
+  expect(splitKeyHintTokens("Esc")).toEqual(["Esc"]);
+  expect(splitKeyHintTokens("Ctrl+K")).toEqual(["Ctrl", "+", "K"]);
+  expect(splitKeyHintTokens("Ctrl++")).toEqual(["Ctrl", "+", "+"]);
+  expect(splitKeyHintTokens("⌘ K")).toEqual(["⌘", "K"]);
+  expect(splitKeyHintTokens("")).toEqual([]);
+
+  expect(keyHintTokenGap(["⌘", "K"], 4)).toBe(4);
+  expect(keyHintTokenGap(["⌘", "+"], 4)).toBe(4);
+  expect(keyHintTokenGap(["Ctrl", "+", "K"], 4)).toBe(2);
 });

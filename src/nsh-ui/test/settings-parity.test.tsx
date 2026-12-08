@@ -330,6 +330,11 @@ test("a stored shortcut override rebinds the shell, and Settings resets it to th
   };
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
   await app.waitFor("label:nav-split-handle");
+  const sidebarCmd = app.layout("global-search-trigger >> text:⌘");
+  const sidebarKey = app.layout("global-search-trigger >> text:K");
+  expect(sidebarCmd).not.toBeNull();
+  expect(sidebarKey).not.toBeNull();
+  expect(sidebarKey!.x - (sidebarCmd!.x + sidebarCmd!.width)).toBeGreaterThanOrEqual(3);
   // The override replaced the default: Command-Shift-B toggles the sidebar.
   await app.keyboard.press("mod+shift+b");
   await app.waitUntil(() => !app.shows("label:nav-split-handle"));
@@ -340,8 +345,13 @@ test("a stored shortcut override rebinds the shell, and Settings resets it to th
   await app.press("nav-settings-page-shortcuts");
   await app.waitFor("shortcut-keys-panel.toggleLeft");
   expect(app.texts()).toContain("Show or hide the sidebar");
-  expect(app.texts()).toContain("⇧⌘B");
-  expect(app.texts()).toContain("⌘K");
+  expect(app.shows("label:⇧⌘B")).toBe(true);
+  expect(app.shows("label:⌘K")).toBe(true);
+  const cmdLayout = app.layout("shortcut-keys-search.global >> text:⌘");
+  const keyLayout = app.layout("shortcut-keys-search.global >> text:K");
+  expect(cmdLayout).not.toBeNull();
+  expect(keyLayout).not.toBeNull();
+  expect(keyLayout!.x - (cmdLayout!.x + cmdLayout!.width)).toBeGreaterThanOrEqual(3);
 
   await app.press("shortcut-reset-panel.toggleLeft");
   await app.waitUntil(() => writes.length === 1);
