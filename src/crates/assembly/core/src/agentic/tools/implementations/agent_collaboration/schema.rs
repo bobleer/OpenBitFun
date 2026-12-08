@@ -157,7 +157,7 @@ impl AgentSpawnTool {
     pub(super) fn agent_spawn_input_schema() -> Value {
         json!({
             "type": "object",
-            "x-property-order": ["agent_id", "agent_type", "prompt", "fork_context", "model_id"],
+            "x-property-order": ["agent_id", "agent_type", "prompt", "model_id"],
             "properties": {
                 "agent_id": {
                     "type": "string",
@@ -166,23 +166,18 @@ impl AgentSpawnTool {
                 },
                 "agent_type": {
                     "type": "string",
-                    "description": "Exact `type` from `<available_agents>`. Required unless `fork_context` is true."
+                    "description": "Exact `type` from `<available_agents>`."
                 },
                 "prompt": {
                     "type": "string",
-                    "description": "Objective, scope, constraints, and expected result (self-contained unless `fork_context` is true)."
-                },
-                "fork_context": {
-                    "type": "boolean",
-                    "default": false,
-                    "description": "When true, fork a copy of this conversation's context instead of starting fresh (omit `agent_type`)."
+                    "description": "Self-contained objective, scope, constraints, and expected result."
                 },
                 "model_id": {
                     "type": "string",
                     "description": "Optional: `inherit`, `primary`, `fast`, or a configured model ID (via `ListModels` when available)."
                 }
             },
-            "required": ["agent_id", "prompt"],
+            "required": ["agent_id", "agent_type", "prompt"],
             "additionalProperties": false
         })
     }
@@ -196,8 +191,7 @@ impl AgentSpawnTool {
         format!(
             r#"Launch a new background agent sharing your workspace.
 - Pick a unique `agent_id` (`[a-z][a-z0-9_-]{{0,31}}`).
-- Fresh agent (default): set exact `agent_type` from `<available_agents>` and make `prompt` self-contained (under 180 lines / 16KB): objective, scope, paths/symbols, edit vs read-only expectation, and desired output.
-- Forked agent (`fork_context: true`, omit `agent_type`): copies current conversation context so `prompt` can reference prior findings without repeating them.
+- Set the exact `agent_type` from `<available_agents>` and make `prompt` self-contained (under 180 lines / 16KB): objective, scope, paths/symbols, edit vs read-only expectation, and desired output.
 - Give parallel writers non-overlapping file scopes.{model_guidance}
 - Returns `bg_task_id`. Collect results with `AgentWait`, send follow-ups with `AgentSendInput` (`agent_id`), and stop/remove with `AgentControl`."#
         )
@@ -210,7 +204,6 @@ impl AgentForkTool {
         schema["x-property-order"] = json!(["agent_id", "prompt", "model_id"]);
         let props = schema["properties"].as_object_mut().unwrap();
         props.remove("agent_type");
-        props.remove("fork_context");
         schema["required"] = json!(["agent_id", "prompt"]);
         schema["properties"]["prompt"]["description"] = json!(
             "Objective, scope, constraints, and expected result (may reference inherited context)."

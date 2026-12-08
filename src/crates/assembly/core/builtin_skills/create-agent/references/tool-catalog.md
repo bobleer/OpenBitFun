@@ -32,7 +32,8 @@ Use these tables to select tools for the user's tasks, then put their exact name
 
 | Tool name | Purpose |
 | --- | --- |
-| `AgentSpawn` | Launch a background agent (fresh via `agent_type`, or forked with current context via `fork_context: true`). |
+| `AgentSpawn` | Launch a fresh background agent of the specified `agent_type`. |
+| `AgentFork` | Launch a background agent with a copy of the current conversation context. |
 | `AgentSendInput` | Send an instruction to an existing agent. |
 | `AgentWait` | Wait for selected background agent results. |
 | `AgentList` | List direct child agents and their status. |

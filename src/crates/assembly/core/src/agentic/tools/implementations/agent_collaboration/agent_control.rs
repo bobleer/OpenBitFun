@@ -1,12 +1,6 @@
 use super::*;
 
-const AGENT_SPAWN_FIELDS: &[&str] = &[
-    "agent_id",
-    "prompt",
-    "agent_type",
-    "fork_context",
-    "model_id",
-];
+const AGENT_SPAWN_FIELDS: &[&str] = &["agent_id", "prompt", "agent_type", "model_id"];
 const AGENT_FORK_FIELDS: &[&str] = &["agent_id", "prompt", "model_id"];
 const AGENT_SEND_INPUT_FIELDS: &[&str] = &["agent_id", "prompt", "model_id"];
 
@@ -102,41 +96,15 @@ impl AgentSpawnTool {
             .expect("required_string already verified agent_id is a string");
         crate::agentic::coordination::validate_agent_id(raw_agent_id)?;
         let prompt = required_string(object, "prompt", "AgentSpawn")?;
-        let fork_context = match object.get("fork_context") {
-            None | Some(Value::Null) => false,
-            Some(value) => value.as_bool().ok_or_else(|| {
-                OpenBitFunError::tool("fork_context must be a boolean".to_string())
-            })?,
-        };
-        let agent_type = optional_string(object, "agent_type")?;
+        let agent_type = required_string(object, "agent_type", "AgentSpawn")?;
         let model_id = optional_string(object, "model_id")?;
-        let mut task_input = if fork_context {
-            if agent_type.is_some() {
-                return Err(OpenBitFunError::tool(
-                    "agent_type must be omitted when fork_context is true".to_string(),
-                ));
-            }
-            json!({
-                "action": "spawn",
-                "agent_id": agent_id,
-                "prompt": prompt,
-                "fork_context": true,
-                "run_in_background": true
-            })
-        } else {
-            let agent_type = agent_type.ok_or_else(|| {
-                OpenBitFunError::tool(
-                    "agent_type is required for AgentSpawn unless fork_context is true".to_string(),
-                )
-            })?;
-            json!({
-                "action": "spawn",
-                "agent_id": agent_id,
-                "prompt": prompt,
-                "subagent_type": agent_type,
-                "run_in_background": true
-            })
-        };
+        let mut task_input = json!({
+            "action": "spawn",
+            "agent_id": agent_id,
+            "prompt": prompt,
+            "subagent_type": agent_type,
+            "run_in_background": true
+        });
         insert_optional_model_id(&mut task_input, model_id);
         Ok(task_input)
     }

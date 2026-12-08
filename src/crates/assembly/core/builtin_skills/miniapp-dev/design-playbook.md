@@ -72,7 +72,7 @@
 - 确认桥接结果与 UI 一致，未知动作/错误参数没有部分写入；日常操作不调用源码更新或重载
 
 - 在 Toolbox 里启动应用（或通过 `MiniAppBrowser` 验证），分别检查 light/dark 与中英文显示状态
-- 需要独立视角审阅时，用 `AgentSpawn`（可设 `fork_context: true` 或从 `<available_agents>` 选择审阅子代理）对截图与交互列 issue
+- 需要独立视角审阅时，从 `<available_agents>` 选择审阅子代理，用 `AgentSpawn` 启动并提供截图与交互说明，让它列出问题。需要继承当前对话时用 `AgentFork`
 - 检查清单见本文末"视觉 QA Checklist"
 
 ---

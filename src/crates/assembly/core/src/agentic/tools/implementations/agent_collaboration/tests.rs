@@ -131,6 +131,27 @@ fn find_agent_block_index(description: &str, agent_id: &str) -> usize {
         .unwrap_or_else(|| panic!("expected agent block for {}", agent_id))
 }
 
+#[test]
+fn agent_spawn_requires_a_type_and_rejects_fork_context() {
+    let schema = AgentSpawnTool::new().input_schema();
+    assert_eq!(
+        schema["required"],
+        json!(["agent_id", "agent_type", "prompt"])
+    );
+    assert!(schema["properties"].get("fork_context").is_none());
+
+    let mut input = json!({"agent_id": "parser", "prompt": "Review the parser"});
+    assert!(AgentSpawnTool::task_input(&input).is_err());
+    input["agent_type"] = json!("Explore");
+    let task = AgentSpawnTool::task_input(&input).unwrap();
+    assert_eq!(task["subagent_type"], "Explore");
+    assert!(task.get("fork_context").is_none());
+    for value in [true, false] {
+        input["fork_context"] = json!(value);
+        assert!(AgentSpawnTool::task_input(&input).is_err());
+    }
+}
+
 #[tokio::test]
 async fn agent_spawn_rejects_invalid_or_missing_caller_ids() {
     for agent_id in [
@@ -2639,7 +2660,8 @@ async fn subagent_model_override_policy_reaches_ptc_bindings() {
                 .await;
                 let guide = manifest.ptc_tool_calling_guide.unwrap();
                 assert!(guide.contains("AgentSpawn"));
-                assert!(guide.contains("fork_context"));
+                assert!(guide.contains("AgentFork"));
+                assert!(!guide.contains("fork_context"));
                 assert!(guide.contains("AgentSendInput"));
                 assert_eq!(guide.contains("model_id"), allowed);
             })
