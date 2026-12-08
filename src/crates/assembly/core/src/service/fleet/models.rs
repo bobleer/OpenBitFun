@@ -74,7 +74,7 @@ fn capability_name(capability: &ModelCapability) -> Option<String> {
 
 /// This device's configured chat models as its digest publishes them:
 /// enabled text models only, never another device's relay entries, the
-/// primary model marked.
+/// primary model marked. The effective config supplies model availability.
 pub fn catalog_of(ai: &crate::service::config::types::AIConfig) -> Vec<FleetModel> {
     let primary = ai.resolve_model_selection("primary");
     // Labelled over every configured model, in order, as the device's own

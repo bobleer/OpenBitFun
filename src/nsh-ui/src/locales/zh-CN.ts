@@ -3712,6 +3712,8 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "settings.notice.hostUpdateRequired": "设备版本较旧，请先更新 OpenBitFun 后再修改此项。",
   "settings.notice.languageNotPersisted": "语言已在当前窗口切换，但设备版本较旧未能保存，请更新 OpenBitFun。",
   "settings.models.outputClamped": "输出上限已按上下文窗口允许的范围调低。",
+  "settings.models.imageServiceConflict": "生图服务也使用这些模型：{{models}}。它们不能作为会话模型使用；如需当作文本模型，请先停用对应的生图服务。",
+  "settings.models.imageServiceModel": "已配置为生图服务，不能作为会话模型使用。",
   "settings.models.previewUnavailable": "请先更新该设备上的 OpenBitFun 后再预览请求地址。",
   "chat.quickAction.unreadable": "无法读取已保存的快捷操作。",
   "devices.dispatchHostUpdateRequired": "请更新本机 OpenBitFun 后再检查目标设备。",

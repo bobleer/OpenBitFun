@@ -3713,6 +3713,8 @@ export const enUSMessages = {
   "settings.notice.hostUpdateRequired": "This device is older than this window and cannot apply this change. Update OpenBitFun on it.",
   "settings.notice.languageNotPersisted": "Language changed in this window. Saving to the connected device failed. Choose the language again to retry.",
   "settings.models.outputClamped": "The output limit was lowered to what the context window allows.",
+  "settings.models.imageServiceConflict": "An image generation service also generates with {{models}}. Those models cannot run a session; disable the service to use one as a text model.",
+  "settings.models.imageServiceModel": "Configured as an image service; it cannot run a session.",
   "settings.models.previewUnavailable": "This device cannot preview the request URL; update OpenBitFun on it.",
   "chat.quickAction.unreadable": "The stored quick actions could not be read.",
   "devices.dispatchHostUpdateRequired": "This computer's OpenBitFun cannot check dispatch targets yet. Update it.",

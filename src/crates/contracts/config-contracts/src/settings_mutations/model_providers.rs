@@ -92,7 +92,7 @@ fn unavailable_reason(model: &Value) -> Option<&'static str> {
     None
 }
 
-pub fn settings_view(models: &Value) -> Result<Value, String> {
+pub fn settings_view(models: &Value, media: &crate::types::MediaConfig) -> Result<Value, String> {
     let entries = models
         .as_array()
         .ok_or("The stored model list is not an array")?;
@@ -103,8 +103,20 @@ pub fn settings_view(models: &Value) -> Result<Value, String> {
         .collect();
     let mut groups: Vec<ProviderGroup<'_>> = Vec::new();
     let mut indices = BTreeMap::<String, usize>::new();
+    let mut image_service_conflicts = Vec::new();
     for model in &mut projected {
-        if let Some(reason) = unavailable_reason(model) {
+        let reason = unavailable_reason(model).or_else(|| {
+            let config = serde_json::from_value::<AIModelConfig>(model.clone()).ok()?;
+            if !media.is_image_service_model(&config) {
+                return None;
+            }
+            let name = config.model_name.trim();
+            if !image_service_conflicts.iter().any(|known| known == name) {
+                image_service_conflicts.push(name.to_owned());
+            }
+            Some(IMAGE_SERVICE_MODEL_REASON)
+        });
+        if let Some(reason) = reason {
             model["enabled"] = json!(false);
             model["unavailableReason"] = json!(reason);
         }
@@ -128,20 +140,30 @@ pub fn settings_view(models: &Value) -> Result<Value, String> {
         groups[index].model_ids.push(id);
         groups[index].enabled_count += usize::from(model["enabled"].as_bool() != Some(false));
     }
-    Ok(json!({ "models": projected, "providers": groups, "supportsCustomRequestBody": true }))
+    Ok(json!({
+        "models": projected,
+        "providers": groups,
+        "supportsCustomRequestBody": true,
+        "imageServiceConflicts": image_service_conflicts,
+    }))
 }
 
 /// Both provider-level and individual model saves publish the committed view.
 pub fn saved_view(
     models: &Value,
+    media: &crate::types::MediaConfig,
     ids: Vec<String>,
     clamped_ids: Vec<String>,
 ) -> Result<Value, String> {
-    let mut view = settings_view(models)?;
+    let mut view = settings_view(models, media)?;
     view["ids"] = json!(ids);
     view["clampedIds"] = json!(clamped_ids);
     Ok(view)
 }
+
+/// Why a stored model cannot run a session when a media service owns its route.
+pub const IMAGE_SERVICE_MODEL_REASON: &str =
+    "This model is configured as an image service and cannot run a session";
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -380,7 +402,7 @@ mod tests {
         other["api_key"] = json!("key-two");
         first["request_url"] = json!("http://gateway.test/v1/chat/completions");
         let old = json!([first, second, other]);
-        let groups = settings_view(&old).unwrap()["providers"].clone();
+        let groups = settings_view(&old, &Default::default()).unwrap()["providers"].clone();
         assert_eq!(
             groups[0],
             json!({"sourceId":"a","name":"csi","modelIds":["a","b"],"enabledCount":1})
@@ -417,7 +439,7 @@ mod tests {
             assert!(entry["metadata"]["future"].is_null());
             let _: AIModelConfig = serde_json::from_value(entry.clone()).unwrap();
         }
-        let groups = settings_view(&added).unwrap();
+        let groups = settings_view(&added, &Default::default()).unwrap();
         assert_eq!(
             groups["providers"][0]["modelIds"].as_array().unwrap().len(),
             4
@@ -491,7 +513,7 @@ mod tests {
             "models":[{"modelName":"alpha"},{"modelName":"beta"}]});
         let first = change(&json!([]), request.clone()).unwrap();
         let second = change(&first, request).unwrap();
-        let view = settings_view(&second).unwrap();
+        let view = settings_view(&second, &Default::default()).unwrap();
         assert_eq!(view["providers"].as_array().unwrap().len(), 2);
         assert_ne!(
             first[0]["metadata"][INSTANCE],
@@ -513,7 +535,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(added[0], current[0]);
-        let view = settings_view(&added).unwrap();
+        let view = settings_view(&added, &Default::default()).unwrap();
         assert_eq!(view["providers"].as_array().unwrap().len(), 1);
         assert_eq!(view["providers"][0]["name"], "");
     }
@@ -529,7 +551,7 @@ mod tests {
             {"id":"guarded","metadata":{(guard):{"model":{"auth":{"type":"subscription"}}}}},
             {"id":"other","metadata":{(guard):{"model":{"auth":{"type":"api_key"}}}}}
         ]);
-        let view = settings_view(&saved).unwrap();
+        let view = settings_view(&saved, &Default::default()).unwrap();
         assert_eq!(view["models"].as_array().unwrap().len(), 2);
         assert_eq!(view["models"][0], saved[0]);
         assert_eq!(view["models"][1]["id"], "other");
@@ -548,12 +570,37 @@ mod tests {
             json!({"kind":"addModels","sourceId":"sub","models":[{"modelName":"b"}]}),
         )
         .unwrap_err();
-        let view = settings_view(&current).unwrap();
+        let view = settings_view(&current, &Default::default()).unwrap();
         assert_eq!(
             view,
-            json!({"models": [], "providers": [], "supportsCustomRequestBody": true})
+            json!({"models": [], "providers": [], "supportsCustomRequestBody": true, "imageServiceConflicts": []})
         );
         assert_eq!(current[0]["auth"]["type"], "subscription");
         assert!(error.contains("unsupported authentication method"));
+    }
+
+    #[test]
+    fn deleting_an_unrelated_model_keeps_the_image_conflict_in_settings() {
+        let models = json!([
+            {"id":"image","provider":"openai","model_name":"deployment","base_url":"https://gateway.test/team/v1/chat/completions","enabled":true},
+            {"id":"other-gateway","provider":"openai","model_name":"deployment","base_url":"https://other.test/team/v1","enabled":true},
+            {"id":"other-team","provider":"openai","model_name":"deployment","base_url":"https://gateway.test/other/v1","enabled":true},
+            {"id":"unrelated","provider":"openai","model_name":"chat","base_url":"https://gateway.test/team/v1","enabled":true}
+        ]);
+        let media = serde_json::from_value(json!({"image_services": [
+            {"id":"image","dialect":"openai_images","model_name":"deployment","base_url":"https://gateway.test/team/v1","enabled":true}
+        ]})).unwrap();
+        let remaining = delete_ai_model(&models, "unrelated").unwrap();
+        let view = settings_view(&remaining, &media).unwrap();
+        assert_eq!(view["imageServiceConflicts"], json!(["deployment"]));
+        assert_eq!(
+            view["models"][0]["unavailableReason"],
+            IMAGE_SERVICE_MODEL_REASON
+        );
+        assert_eq!(view["models"][0]["enabled"], false);
+        assert_eq!(view["models"][1]["enabled"], true);
+        assert_eq!(view["models"][2]["enabled"], true);
+        assert_eq!(view["providers"][0]["enabledCount"], 0);
+        assert_eq!(remaining[0]["enabled"], true);
     }
 }

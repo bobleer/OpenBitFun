@@ -90,6 +90,45 @@ fn a_device_publishes_its_enabled_chat_models_without_relay_entries_or_secrets()
     assert!(!wire.contains("fixture-secret") && !wire.contains("example.invalid"));
 }
 
+#[test]
+fn a_model_an_image_service_generates_with_is_not_published_as_a_chat_model() {
+    let mut ai = ConfigAIConfig::default();
+    ai.models = vec![
+        AIModelConfig {
+            model_name: "gemini-nano-banana-2.1".into(),
+            base_url: "https://generativelanguage.googleapis.com".into(),
+            ..configured(
+                "m-image",
+                "Gemini",
+                "gemini",
+                vec![ModelCapability::TextChat],
+            )
+        },
+        AIModelConfig {
+            model_name: "gpt-5".into(),
+            ..configured("m-chat", "GPT", "openai", vec![ModelCapability::TextChat])
+        },
+    ];
+    assert_eq!(catalog_of(&ai).len(), 2);
+    let media: crate::service::config::types::MediaConfig =
+        serde_json::from_value(serde_json::json!({
+            "image_services": [{
+                "id": "gemini-images",
+                "provider": {"id": "gemini"},
+                "model_name": "gemini-nano-banana-2.1",
+                "enabled": true
+            }]
+        }))
+        .unwrap();
+    media.disable_image_service_models(&mut ai);
+    let catalog = catalog_of(&ai);
+    let ids: Vec<&str> = catalog
+        .iter()
+        .map(|model| model.model_id.as_str())
+        .collect();
+    assert_eq!(ids, ["m-chat"]);
+}
+
 fn choice(device: &str, model: &str, this: bool) -> FleetModelChoice {
     FleetModelChoice {
         model: FleetModel {

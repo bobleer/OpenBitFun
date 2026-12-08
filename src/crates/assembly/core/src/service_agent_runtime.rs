@@ -2690,7 +2690,10 @@ impl CoreServiceAgentRuntime {
                 &global_config,
                 &effective_ai,
             );
-        let ai_config: AIConfig = global_config.ai;
+        let mut ai_config = global_config.ai;
+        global_config
+            .media
+            .disable_image_service_models(&mut ai_config);
         let defaults = ai_config.api_default_models();
         let models_dev = load_models_dev_reasoning_catalog().await;
         let models_dev_reasoning_catalog =

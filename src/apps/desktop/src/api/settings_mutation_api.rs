@@ -14,6 +14,7 @@ use openbitfun_core::service::config::settings_mutations::{
     PermissionRuleUpsertRequest, SetDefaultModelsRequest, SuperagentSettingsRequest,
     WebSearchProviderRequest, SUPERAGENT_PATH,
 };
+use openbitfun_core::service::config::types::MediaConfig;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -25,6 +26,14 @@ const WEB_SEARCH_PATH: &str = "ai.web_search";
 fn mint_model_id() -> String {
     let id = uuid::Uuid::new_v4().simple().to_string();
     format!("model_{}", &id[..12])
+}
+
+async fn media_config(state: &AppState) -> Result<MediaConfig, String> {
+    state
+        .config_service
+        .get_config(Some("media"))
+        .await
+        .map_err(|error| error.to_string())
 }
 
 #[derive(Debug, Deserialize)]
@@ -47,12 +56,14 @@ pub async fn get_ai_model_settings(
         .get_config::<Value>(Some(MODELS_PATH))
         .await
         .map_err(|e| e.to_string())?;
-    model_providers::settings_view(&models)
+    let media = media_config(&state).await?;
+    model_providers::settings_view(&models, &media)
 }
 
 // @backend-command
 pub async fn update_ai_model_provider(
     app: HostHandle,
+    state: State<'_, AppState>,
     request: ProviderChange,
 ) -> Result<Value, String> {
     let mut written = None;
@@ -63,7 +74,8 @@ pub async fn update_ai_model_provider(
     })
     .await?;
     let (ids, clamped_ids) = written.unwrap_or_default();
-    model_providers::saved_view(&models, ids, clamped_ids)
+    let media = media_config(&state).await?;
+    model_providers::saved_view(&models, &media, ids, clamped_ids)
 }
 
 /// Creates or edits models. The host mints ids, normalizes the request
@@ -72,6 +84,7 @@ pub async fn update_ai_model_provider(
 // @backend-command
 pub async fn ai_model_upsert(
     app: HostHandle,
+    state: State<'_, AppState>,
     request: AiModelUpsertCommandRequest,
 ) -> Result<Value, String> {
     let mut written = None;
@@ -83,7 +96,8 @@ pub async fn ai_model_upsert(
     })
     .await?;
     let (ids, clamped_ids) = written.unwrap_or_default();
-    model_providers::saved_view(&models, ids, clamped_ids)
+    let media = media_config(&state).await?;
+    model_providers::saved_view(&models, &media, ids, clamped_ids)
 }
 
 #[derive(Debug, Deserialize)]
@@ -109,7 +123,8 @@ pub async fn ai_model_delete(
         .model_api_settings("ai.default_models")
         .await
         .unwrap_or(Value::Null);
-    let mut view = model_providers::settings_view(&models)?;
+    let media = media_config(&state).await?;
+    let mut view = model_providers::settings_view(&models, &media)?;
     view["defaultModels"] = default_models;
     Ok(view)
 }

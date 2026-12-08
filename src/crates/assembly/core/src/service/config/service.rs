@@ -227,7 +227,9 @@ impl ConfigService {
 
     /// Preserve explicitly selected bindings for execution diagnostics, including unavailable ones.
     pub(crate) async fn ai_config_with_runtime_models(&self) -> OpenBitFunResult<AIConfig> {
-        let mut ai: AIConfig = self.get_config(Some("ai")).await?;
+        let manager = self.manager.read().await;
+        let config = manager.get_config();
+        let mut ai = config.ai.clone();
         for runtime_model in self.runtime_ai_models.read().await.values() {
             if let Some(model) = ai
                 .models
@@ -239,6 +241,7 @@ impl ConfigService {
                 ai.models.push(runtime_model.clone());
             }
         }
+        config.media.disable_image_service_models(&mut ai);
         Ok(ai)
     }
 
@@ -298,9 +301,9 @@ impl ConfigService {
     ) -> OpenBitFunResult<DefaultModelsConfig> {
         let mut manager = self.manager.write().await;
         let config = manager.get_config();
-        let defaults = request
-            .apply(&config.ai)
-            .map_err(OpenBitFunError::validation)?;
+        let mut ai = config.ai.clone();
+        config.media.disable_image_service_models(&mut ai);
+        let defaults = request.apply(&ai).map_err(OpenBitFunError::validation)?;
         let primary_changed = defaults.primary != config.ai.default_models.primary;
         if !primary_changed && defaults.fast == config.ai.default_models.fast {
             return Ok(defaults);

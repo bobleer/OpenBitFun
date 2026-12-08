@@ -4,6 +4,7 @@
 //! with the shared `settings_mutations` rules under the shared product-control
 //! executor, so a controller driving this CLI never writes whole documents.
 
+use openbitfun_core::service::config::types::MediaConfig;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 
@@ -37,6 +38,15 @@ fn mint_model_id() -> String {
     format!("model_{}", &id[..12])
 }
 
+async fn media_config() -> Result<MediaConfig, String> {
+    openbitfun_core::service::config::get_global_config_service()
+        .await
+        .map_err(|error| error.to_string())?
+        .get_config(Some("media"))
+        .await
+        .map_err(|error| error.to_string())
+}
+
 pub(crate) async fn get_ai_model_settings() -> Result<Value, String> {
     let models = openbitfun_core::service::config::get_global_config_service()
         .await
@@ -44,7 +54,8 @@ pub(crate) async fn get_ai_model_settings() -> Result<Value, String> {
         .get_config::<Value>(Some("ai.models"))
         .await
         .map_err(|e| e.to_string())?;
-    model_providers::settings_view(&models)
+    let media = media_config().await?;
+    model_providers::settings_view(&models, &media)
 }
 
 pub(crate) async fn update_ai_model_provider(args: &Value) -> Result<Value, String> {
@@ -57,7 +68,8 @@ pub(crate) async fn update_ai_model_provider(args: &Value) -> Result<Value, Stri
     })
     .await?;
     let (ids, clamped_ids) = written.unwrap_or_default();
-    model_providers::saved_view(&models, ids, clamped_ids)
+    let media = media_config().await?;
+    model_providers::saved_view(&models, &media, ids, clamped_ids)
 }
 
 pub(crate) async fn ai_model_upsert(args: &Value) -> Result<Value, String> {
@@ -75,7 +87,8 @@ pub(crate) async fn ai_model_upsert(args: &Value) -> Result<Value, String> {
     })
     .await?;
     let (ids, clamped_ids) = written.unwrap_or_default();
-    model_providers::saved_view(&models, ids, clamped_ids)
+    let media = media_config().await?;
+    model_providers::saved_view(&models, &media, ids, clamped_ids)
 }
 
 pub(crate) async fn ai_model_delete(args: &Value) -> Result<Value, String> {
@@ -94,7 +107,8 @@ pub(crate) async fn ai_model_delete(args: &Value) -> Result<Value, String> {
         .model_api_settings("ai.default_models")
         .await
         .unwrap_or(Value::Null);
-    let mut view = model_providers::settings_view(&models)?;
+    let media = media_config().await?;
+    let mut view = model_providers::settings_view(&models, &media)?;
     view["defaultModels"] = default_models;
     Ok(view)
 }

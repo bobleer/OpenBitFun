@@ -558,7 +558,8 @@ export async function readChatModelsForDevice(deviceId: string): Promise<ModelOp
 }
 
 function optionOf(entry: ModelCatalogEntry, legacyModelNameKeying: boolean): ModelOption {
-  const capabilities = Array.isArray(entry.capabilities) ? entry.capabilities : [];
+  const declared = Array.isArray(entry.capabilities) ? entry.capabilities : null;
+  const capabilities = declared ?? [];
   const configId = entry.id || entry.model_name;
   const modelName = entry.model_name || entry.id;
   return {
@@ -569,10 +570,13 @@ function optionOf(entry: ModelCatalogEntry, legacyModelNameKeying: boolean): Mod
     label: entry.label || entry.name || modelName,
     detail: entry.label ? entry.detail ?? "" : entry.provider ?? "",
     provider: entry.provider ?? "",
-    chat:
-      capabilities.length === 0 ||
-      capabilities.includes("text_chat") ||
-      capabilities.includes("chat"),
+    // A host that publishes no capability list (an older peer) keeps its models
+    // selectable. A host that publishes one has said what the model does, and a
+    // model that does not chat is not this picker's choice — Settings > Models
+    // already reads the same list this way.
+    chat: declared
+      ? capabilities.includes("text_chat") || capabilities.includes("chat")
+      : true,
     ...(typeof entry.context_window === "number" && entry.context_window > 0
       ? { contextWindow: entry.context_window }
       : {}),

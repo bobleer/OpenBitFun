@@ -3712,6 +3712,8 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "settings.notice.hostUpdateRequired": "裝置版本較舊，請先更新 OpenBitFun 後再修改此項。",
   "settings.notice.languageNotPersisted": "語言已在目前視窗切換，但裝置版本較舊未能儲存，請更新 OpenBitFun。",
   "settings.models.outputClamped": "輸出上限已依上下文視窗允許的範圍調低。",
+  "settings.models.imageServiceConflict": "生圖服務也使用這些模型：{{models}}。它們不能作為對話模型使用；如需當作文字模型，請先停用對應的生圖服務。",
+  "settings.models.imageServiceModel": "已設定為生圖服務，不能作為對話模型使用。",
   "settings.models.previewUnavailable": "請先更新該裝置上的 OpenBitFun 後再預覽請求位址。",
   "chat.quickAction.unreadable": "無法讀取已儲存的快捷操作。",
   "devices.dispatchHostUpdateRequired": "請更新本機 OpenBitFun 後再檢查目標裝置。",

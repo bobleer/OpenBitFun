@@ -1219,7 +1219,113 @@ impl ImageServiceConfig {
     }
 }
 
+impl ImageServiceConfig {
+    fn model_api_url(&self) -> Option<url::Url> {
+        if let Some(provider) = &self.provider {
+            let endpoint = provider
+                .endpoint
+                .as_deref()
+                .map(str::trim)
+                .filter(|endpoint| !endpoint.is_empty())
+                .unwrap_or_else(|| {
+                    openbitfun_core_types::ai::image_provider_default_endpoint(&provider.id)
+                });
+            let endpoint = endpoint.replace("{model}", self.model_name.trim());
+            let mut api = model_api_url(&endpoint, true)?;
+            if provider.id == "azure" && api.path() == "/" {
+                api.set_path("/openai/v1");
+            }
+            return Some(api);
+        }
+        let endpoint = self
+            .request_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|url| !url.is_empty())
+            .unwrap_or(&self.base_url);
+        model_api_url(endpoint, true)
+    }
+}
+
+/// Remove known request resources while retaining the gateway path and routing
+/// query. Two deployments on different paths under one host remain distinct.
+fn model_api_url(endpoint: &str, image: bool) -> Option<url::Url> {
+    let mut url = url::Url::parse(endpoint.trim()).ok()?;
+    if !matches!(url.scheme(), "http" | "https") || !url.has_host() {
+        return None;
+    }
+    let path = url.path().trim_end_matches('/');
+    let resource_paths: &[&str] = if image {
+        &[
+            ImageDialect::OpenAiImages.endpoint_path(),
+            ImageDialect::DashScopeNative.endpoint_path(),
+            "/images",
+        ]
+    } else {
+        &["/chat/completions", "/responses", "/messages"]
+    };
+    let root = resource_paths
+        .iter()
+        .find_map(|resource| path.strip_suffix(resource))
+        .unwrap_or(path);
+
+    // Gemini's chat and image APIs use different resources on the same API.
+    let root = if url.host_str() == Some("generativelanguage.googleapis.com") {
+        let root = root.strip_suffix("/interactions").unwrap_or(root);
+        let root = crate::conversion::gemini_stored_base_url(root);
+        if !image && url.query() == Some("alt=sse") {
+            url.set_query(None);
+        }
+        root
+    } else {
+        root.to_owned()
+    };
+    url.set_path(&root);
+    url.set_fragment(None);
+    Some(url)
+}
+
 impl MediaConfig {
+    /// Whether an enabled image service uses this model name on the same API.
+    pub fn is_image_service_model(&self, model: &AIModelConfig) -> bool {
+        let name = model.model_name.trim();
+        if name.is_empty() {
+            return false;
+        }
+        let mut services = self
+            .image_services
+            .iter()
+            .filter(|service| {
+                service.enabled
+                    && !service.uses_retired_subscription()
+                    && service.model_name.trim() == name
+            })
+            .peekable();
+        if services.peek().is_none() {
+            return false;
+        }
+        let request_url = model
+            .request_url
+            .as_deref()
+            .filter(|url| !url.trim().is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                crate::conversion::resolve_request_url(&model.base_url, &model.provider, name)
+            });
+        let Some(model_api) = model_api_url(&request_url, false) else {
+            return false;
+        };
+        services.any(|service| service.model_api_url().as_ref() == Some(&model_api))
+    }
+
+    pub fn disable_image_service_models(&self, ai: &mut AIConfig) {
+        for model in &mut ai.models {
+            if model.enabled && self.is_image_service_model(model) {
+                model.enabled = false;
+            }
+        }
+    }
+
     pub fn into_api_settings(mut self) -> Self {
         if self.image_services.iter().any(|service| {
             service.uses_retired_subscription()
@@ -5606,6 +5712,46 @@ mod media_config_tests {
             serde_json::from_value::<ImageServiceConfig>(saved).unwrap(),
             service
         );
+    }
+
+    #[test]
+    fn saved_gemini_service_only_blocks_the_same_active_api_model() {
+        let saved = serde_json::json!({
+            "image_services": [{
+                "id": "gemini-image",
+                "provider": {"id": "gemini"},
+                "model_name": "gemini-nano-banana-2.1",
+                "enabled": true
+            }]
+        });
+        let media: MediaConfig = serde_json::from_value(saved.clone()).unwrap();
+        let mut model = AIModelConfig {
+            provider: "gemini".into(),
+            model_name: "gemini-nano-banana-2.1".into(),
+            base_url: "https://generativelanguage.googleapis.com/v1beta".into(),
+            ..Default::default()
+        };
+        assert!(media.is_image_service_model(&model));
+        let round_trip = serde_json::to_value(&media).unwrap();
+        let reloaded: MediaConfig = serde_json::from_value(round_trip).unwrap();
+        assert!(reloaded.is_image_service_model(&model));
+
+        model.request_url =
+            Some("https://different.test/v1beta/models/fixture:streamGenerateContent".into());
+        assert!(!media.is_image_service_model(&model));
+        model.request_url = None;
+
+        let mut disabled = saved.clone();
+        disabled["image_services"][0]["enabled"] = false.into();
+        let disabled: MediaConfig = serde_json::from_value(disabled).unwrap();
+        assert!(!disabled.is_image_service_model(&model));
+
+        let mut retired = saved;
+        retired["image_services"][0]["dialect"] = "chatgpt_codex".into();
+        let retired: MediaConfig = serde_json::from_value(retired).unwrap();
+        assert!(!retired.is_image_service_model(&model));
+        assert_eq!(retired.image_services.len(), 1);
+        assert!(retired.into_api_settings().image_services.is_empty());
     }
 
     #[test]

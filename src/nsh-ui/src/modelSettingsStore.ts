@@ -38,6 +38,16 @@ export function modelUnavailableReason(model: StoredModel | undefined): string {
   return model?.unavailableReason ? localizeHostError(model.unavailableReason, "model") : "";
 }
 
+/**
+ * The notice naming the models `ai.models` and a media image service both
+ * configure. The host computes the list, because both namespaces are its own;
+ * this surface only says them.
+ */
+function imageServiceConflictNotice(names: unknown): string {
+  const list = Array.isArray(names) ? names.map(String).filter(Boolean) : [];
+  return list.length === 0 ? "" : tr("settings.models.imageServiceConflict", { models: list.join(", ") });
+}
+
 export interface StoredProviderGroup {
   sourceId: string;
   name: string;
@@ -48,6 +58,8 @@ interface ModelSettingsView {
   models: StoredModel[];
   providers: StoredProviderGroup[];
   supportsCustomRequestBody?: boolean;
+  /** Model names `media.image_services` also generates with; the host computes them. */
+  imageServiceConflicts?: unknown;
 }
 export const storedProviderGroups = signal<StoredProviderGroup[] | null>(null);
 export const providerCustomBodySupported = signal(false);
@@ -415,6 +427,8 @@ export async function loadModels(): Promise<void> {
         if (!current()) return;
         providerCustomBodySupported.set(view.supportsCustomRequestBody === true);
         setStoredModels(view.models, view.providers);
+        const conflicts = imageServiceConflictNotice(view.imageServiceConflicts);
+        if (conflicts) modelSettingsNotice.set(conflicts);
       } catch (error) {
         if (!isMissingCommand(error, "get_ai_model_settings")) throw error;
         const list = await getConfig("ai.models", false, route);
@@ -463,15 +477,17 @@ export interface ModelUpsertResult {
   ids: string[];
   clampedIds: string[];
   providers?: StoredProviderGroup[];
+  imageServiceConflicts: string[];
 }
 
 async function saveModelIntents(models: ModelUpsert[], route?: InvokeCommandOptions): Promise<ModelUpsertResult> {
-  const reply = await invokeSettingsMutation<{ models?: unknown; ids?: unknown; clampedIds?: unknown; providers?: StoredProviderGroup[] }>("ai_model_upsert", { models }, route);
+  const reply = await invokeSettingsMutation<{ models?: unknown; ids?: unknown; clampedIds?: unknown; providers?: StoredProviderGroup[]; imageServiceConflicts?: unknown }>("ai_model_upsert", { models }, route);
   return {
     models: normalizeModels(reply?.models),
     providers: reply?.providers,
     ids: Array.isArray(reply?.ids) ? reply.ids.map(String) : [],
     clampedIds: Array.isArray(reply?.clampedIds) ? reply.clampedIds.map(String) : [],
+    imageServiceConflicts: Array.isArray(reply?.imageServiceConflicts) ? reply.imageServiceConflicts.map(String) : [],
   };
 }
 
@@ -496,7 +512,8 @@ export async function upsertModels(models: ModelUpsert[], done: (result: ModelUp
     if (device !== deviceContext()) return null;
     setStoredModels(result.models, result.providers);
     const clamped = result.clampedIds.length > 0 ? ` ${tr("settings.models.outputClamped")}` : "";
-    modelSettingsNotice.set(`${done(result)}${clamped}`);
+    const conflicts = imageServiceConflictNotice(result.imageServiceConflicts);
+    modelSettingsNotice.set(`${done(result)}${clamped}${conflicts ? ` ${conflicts}` : ""}`);
     return result;
   } catch (error) {
     if (device === deviceContext()) modelSettingsNotice.set(errorText(error));
@@ -697,7 +714,11 @@ export async function saveProviderModels(draft: ModelDraft, models: ProviderMode
     const view = await invokeSettingsMutation<ModelSettingsView & { ids: string[]; clampedIds?: string[] }>("update_ai_model_provider", request, { target: draft.device || undefined });
     if (draft.device !== deviceContext()) return false;
     setStoredModels(view.models, view.providers);
-    if (view.clampedIds?.length) modelSettingsNotice.set(tr("settings.models.outputClamped"));
+    const notices = [
+      view.clampedIds?.length ? tr("settings.models.outputClamped") : "",
+      imageServiceConflictNotice(view.imageServiceConflicts),
+    ].filter(Boolean);
+    if (notices.length > 0) modelSettingsNotice.set(notices.join(" "));
     if (draft.action !== "update") {
       const sourceId = draft.sourceId ?? view.ids[0];
       if (sourceId) revealModelProvider.set(sourceId);

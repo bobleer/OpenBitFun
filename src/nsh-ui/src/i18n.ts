@@ -810,6 +810,10 @@ function localizeHostErrorForLocale(locale: AppLocale, raw: unknown, source: Err
     return trForLocale(locale, "error.sshAuth");
   }
   if (text.includes("This model uses an unsupported authentication method")) return trForLocale(locale, "settings.models.unsupportedAuth");
+  // The host declares this reason for a model a media image service generates with.
+  if (text.includes("This model is configured as an image service")) {
+    return trForLocale(locale, "settings.models.imageServiceModel");
+  }
   if (isAuthRequiredError(text)) {
     if (source === "service" && /^authentication failed\s+\S/i.test(text)) return text;
     const key: MessageKey = source === "account" ? "error.authRequired"

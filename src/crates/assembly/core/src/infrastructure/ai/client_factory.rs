@@ -108,6 +108,11 @@ async fn configured_model_in_service(
         model
     };
     model.validate_api_auth().map_err(anyhow::Error::msg)?;
+    if global_config.media.is_image_service_model(&model) {
+        return Err(anyhow!(
+            openbitfun_config_contracts::settings_mutations::model_providers::IMAGE_SERVICE_MODEL_REASON
+        ));
+    }
     if !model.enabled {
         return Err(anyhow!(
             "Model '{}' (id={}) is currently disabled; enable it in settings or pick another model",
@@ -816,6 +821,99 @@ mod tests {
                 "no provider connection may open after revocation"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn image_service_conflict_blocks_existing_bindings_and_prepared_clients() {
+        use crate::service::config::types::{ImageServiceConfig, MediaConfig};
+        use openbitfun_config_contracts::settings_mutations::model_providers::IMAGE_SERVICE_MODEL_REASON;
+        let dir = tempfile::tempdir().unwrap();
+        let config = Arc::new(
+            ConfigService::with_settings(ConfigManagerSettings {
+                path_manager: Some(Arc::new(PathManager::with_user_root_for_tests(
+                    dir.path().join("image-service-model"),
+                ))),
+                auto_save: true,
+                backup_count: 0,
+            })
+            .await
+            .unwrap(),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base_url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let model = AIModelConfig {
+            id: "saved-image-model".into(),
+            name: "Saved model".into(),
+            provider: "openai".into(),
+            model_name: "fixture".into(),
+            enabled: true,
+            base_url: base_url.clone(),
+            api_key: "synthetic-key".into(),
+            ..Default::default()
+        };
+        config.set_config("ai.models", vec![&model]).await.unwrap();
+        config
+            .set_config("ai.default_models.primary", &model.id)
+            .await
+            .unwrap();
+
+        let factory = AIClientFactory::new_for_test(config.clone());
+        let stored: Vec<AIModelConfig> = config.get_config(Some("ai.models")).await.unwrap();
+        let fingerprint = model_runtime_binding_fingerprint(&stored[0]);
+        let prepared = factory
+            .get_client_by_approved_binding(&model.id, &fingerprint)
+            .await
+            .unwrap();
+
+        let mut media = MediaConfig {
+            image_services: vec![ImageServiceConfig {
+                id: "fixture-images".into(),
+                model_name: model.model_name.clone(),
+                api_key: "synthetic-key".into(),
+                base_url,
+                enabled: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        config.set_config("media", &media).await.unwrap();
+        let effective = config.get_effective_ai_config().await.unwrap();
+        assert!(effective.resolve_model_selection(&model.id).is_none());
+        assert!(effective.resolve_model_selection("primary").is_none());
+        assert!(factory.get_client_resolved("primary").await.is_err());
+        let bound = factory
+            .get_client_by_approved_binding(&model.id, &fingerprint)
+            .await;
+        assert_eq!(bound.unwrap_err().to_string(), IMAGE_SERVICE_MODEL_REASON);
+
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            prepared.send_message_stream_once(
+                vec![openbitfun_core_types::Message::user("Continue".into())],
+                None,
+                None,
+            ),
+        )
+        .await
+        .unwrap();
+        assert!(result
+            .err()
+            .unwrap()
+            .to_string()
+            .contains(IMAGE_SERVICE_MODEL_REASON));
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(20), listener.accept())
+                .await
+                .is_err()
+        );
+
+        media.image_services[0].enabled = false;
+        config.set_config("media", &media).await.unwrap();
+        assert!(factory.get_client_resolved("primary").await.is_ok());
+        assert!(factory
+            .get_client_by_approved_binding(&model.id, &fingerprint)
+            .await
+            .is_ok());
     }
 
     #[tokio::test]

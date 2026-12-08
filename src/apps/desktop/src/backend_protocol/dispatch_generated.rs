@@ -1760,6 +1760,7 @@ fn command_ai_model_upsert(host: &Arc<NativeHost>, args: Value) -> DispatchFutur
     Box::pin(async move {
         let result = crate::api::settings_mutation_api::ai_model_upsert(
             HostHandle::new(Arc::clone(host)),
+            host.command_state("ai_model_upsert")?,
             arg(&args, "request", "ai_model_upsert")?,
         ).await;
         CommandResponse(result).finish()
@@ -8801,6 +8802,7 @@ fn command_update_ai_model_provider(host: &Arc<NativeHost>, args: Value) -> Disp
     Box::pin(async move {
         let result = crate::api::settings_mutation_api::update_ai_model_provider(
             HostHandle::new(Arc::clone(host)),
+            host.command_state("update_ai_model_provider")?,
             arg(&args, "request", "update_ai_model_provider")?,
         ).await;
         CommandResponse(result).finish()
