@@ -148,10 +148,11 @@ overflow-checks = false
 
 # Same release profiles as the root workspace, so the runner and the backend
 # library it loads are built alike (`scripts/package-desktop-nsh-macos.mjs`).
-# Keep Cargo's default `codegen-units = 16` so ThinLTO runs in parallel across cores.
+# Keep crate-local ThinLTO (`lto = false`) to avoid cross-crate bitcode bloat
+# and multi-minute LTO link bottlenecks in release packaging.
 [profile.release]
 opt-level = "s"
-lto = "thin"
+lto = false
 strip = true
 
 [profile.release-fast]

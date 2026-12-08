@@ -331,13 +331,12 @@ debug-assertions = false
 overflow-checks = false
 
 [profile.release]
-# Optimize for binary size: shrinks the ~146 MiB desktop backend `__text`
-# segment by ~20–25% with ThinLTO while preserving fast parallel builds.
+# Optimize for binary size (`opt-level = "s"` + `strip = true`) while keeping
+# crate-local ThinLTO (`lto = false`) so Cargo skips cross-crate LLVM bitcode
+# emission (`-C embed-bitcode=no`). Cross-crate `lto = "thin"` added 13–50 min
+# per platform in CI and roughly doubled Rust compiler cache size.
 opt-level = "s"
-# Thin LTO with Cargo's default `codegen-units = 16`: keeps cross-CGU inlining
-# and DCE while letting LLVM compile and ThinLTO-optimize in parallel across
-# cores (a forced `codegen-units = 1` serializes LLVM codegen per crate).
-lto = "thin"
+lto = false
 strip = true
 # Keep unwinding enabled for scoped `catch_unwind` recovery, such as the relay
 # client's TLS connector construction. Aborting would turn those recoverable
