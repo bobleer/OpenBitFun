@@ -119,8 +119,7 @@ interface HostOptions {
 }
 
 /** The gateway API, the page realm's channel and loader, and device backends behind it. */
-function controllerHost(options: HostOptions = {}) {
-  const backend = createDeviceBackend();
+function controllerHost(options: HostOptions = {}, backend = createDeviceBackend()) {
   const requests: Array<{ method: string; url: string; body: unknown }> = [];
   const sessionChecks: number[] = [];
   const opened: Array<Record<string, unknown>> = [];
@@ -402,7 +401,8 @@ test("GitHub authorization URL validation rejects truncated redirect_uri and TUI
 });
 
 test("sign in with the email code; the device opens by itself and runs in place over the end-to-end channel", async () => {
-  const host = controllerHost();
+  // Exercise the device's workspace read without hydrating an unrelated transcript at sign-in.
+  const host = controllerHost({}, createDeviceBackend({ sessions: [] }));
   const app = await start(host);
 
   await app.waitFor("label:controller-email");
@@ -430,7 +430,7 @@ test("sign in with the email code; the device opens by itself and runs in place 
   await app.type("controller-code-input", "1234 5678");
 
   // No device picker: the only usable device opens, and its UI is this page's.
-  await until(app, "label:controller-studio");
+  await until(app, "label:controller-studio >> label:nav-library");
   // `listDevices()` and `entryCandidates()` share one `GET /devices` round-trip.
   expect(host.deviceFetches).toBe(1);
   // The browser's own device key is registered at sign-in.
@@ -448,8 +448,7 @@ test("sign in with the email code; the device opens by itself and runs in place 
   expect(host.calls[0]).toBe("ui_bundle_manifest");
   expect(host.prepared).toEqual([{ manifest: MANIFEST, deviceId: "desk-1" }]);
   expect(host.launched).toEqual([]);
-  await until(app, "label:nav-library");
-  expect(host.calls.length).toBeGreaterThan(1);
+  await app.waitUntil(() => host.calls.includes("get_workspace_navigator"));
   // The account row names the page's own account, never "Sign in".
   await until(app, "label:account-row >> text:me@example.com");
   await until(app, "label:account-row >> text:Sign in", "gone");

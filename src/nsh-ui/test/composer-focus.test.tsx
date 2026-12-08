@@ -120,7 +120,7 @@ test("skill selection and deletion keep the same keyboard target", async () => {
     await app.keyboard.press("/");
     await app.waitFor("slash-command-compact");
     await app.keyboard.press("down");
-    expect(app.accessibility("slash-command-init")?.selected).toBe(true);
+    expect(app.accessibility("slash-command-prune")?.selected).toBe(true);
     await app.keyboard.press("backspace");
     await app.waitFor("slash-command-compact", { state: "gone" });
     await app.keyboard.press("/");

@@ -2665,8 +2665,8 @@ export function createBackend(options: BackendOptions = {}): Backend {
         const sessionId = String(payload.sessionId ?? "");
         const busy = Boolean(runningTurnsBySession[sessionId]);
         return [
-          { id: "prune", command: "/prune", argHint: "[N]", idleOnly: true, available: !busy },
           { id: "compact", command: "/compact", labelKey: "chat.slash.compact", description: "Summarize the conversation to free context", idleOnly: true, available: !busy },
+          { id: "prune", command: "/prune", labelKey: "chat.slash.prune", description: "Prune context without a model call (default: keep 3 turns)", argHint: "[N]", idleOnly: true, available: !busy },
           { id: "init", command: "/init", labelKey: "chat.slash.init", description: "Generate or update AGENTS.md for this workspace", idleOnly: true, available: !busy },
           { id: "reload", command: "/reload", labelKey: "chat.slash.reload", description: "Reload skills and project instructions", idleOnly: false, available: true, args: ["skills", "instructions"] },
         ];

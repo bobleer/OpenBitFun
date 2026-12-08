@@ -296,7 +296,7 @@ test("slash keyboard navigation keeps commands and skills visible across scroll 
   await app.type("composer", "/");
   await app.waitFor("slash-skill-test-skill-5");
   const rows = [
-    ...["compact", "init", "reload", "model", "goal", "btw", "review", "usage"].map(id => `slash-command-${id}`),
+    ...["compact", "prune", "init", "reload", "model", "goal", "btw", "review", "usage"].map(id => `slash-command-${id}`),
     ...skills.map(name => `slash-skill-${name}`),
   ];
   const expectVisible = (selector: string) => {
