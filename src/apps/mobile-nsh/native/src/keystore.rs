@@ -90,8 +90,78 @@ pub(crate) trait SecretStore: Send + Sync + 'static {
 const SERVICE: &str = "com.openbitfun.mobile.controller";
 #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
 const ACCOUNT: &str = "identity";
-#[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+#[cfg(any(all(target_os = "ios", not(target_abi = "sim")), test))]
+const ERR_SEC_AUTH_FAILED: i32 = -25293;
+#[cfg(any(all(target_os = "ios", not(target_abi = "sim")), test))]
 const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
+#[cfg(any(all(target_os = "ios", not(target_abi = "sim")), test))]
+const ERR_SEC_AUTH_NEEDED: i32 = -25330;
+
+#[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+#[link(name = "Security", kind = "framework")]
+extern "C" {
+    static kSecAttrAccessible: core_foundation::string::CFStringRef;
+    static kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly: core_foundation::string::CFStringRef;
+}
+
+/// Saves a Keychain record using in-place `SecItemUpdate` first, adding a new
+/// `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` item when absent, and
+/// migrating legacy `kSecAttrAccessControl` items once when `SecItemUpdate`
+/// fails with `errSecAuthFailed` (-25293) or `errSecAuthNeeded` (-25330).
+///
+/// Other errors (such as `errSecInteractionNotAllowed` when the device is
+/// locked before first unlock) fail loudly without deleting the existing item.
+#[cfg(any(all(target_os = "ios", not(target_abi = "sim")), test))]
+fn save_keychain_item<U, A, D>(mut update: U, mut add: A, mut delete: D) -> Result<(), String>
+where
+    U: FnMut() -> Result<(), (i32, String)>,
+    A: FnMut() -> Result<(), (i32, String)>,
+    D: FnMut() -> Result<(), (i32, String)>,
+{
+    match update() {
+        Ok(()) => Ok(()),
+        Err((ERR_SEC_ITEM_NOT_FOUND, _)) => match add() {
+            Ok(()) => Ok(()),
+            Err((_, add_error)) => {
+                // A concurrent writer may have added the item after our
+                // first update saw errSecItemNotFound; retry update once.
+                if update().is_ok() {
+                    return Ok(());
+                }
+                Err(format!(
+                    "the Keychain refused to keep the device key: {add_error}"
+                ))
+            }
+        },
+        Err((code, _)) if code == ERR_SEC_AUTH_FAILED || code == ERR_SEC_AUTH_NEEDED => {
+            log::warn!(
+                "Migrating legacy Keychain item (OSStatus {code}) from SecAccessControl to kSecAttrAccessible"
+            );
+            match delete() {
+                Ok(()) | Err((ERR_SEC_ITEM_NOT_FOUND, _)) => {}
+                Err((_, delete_error)) => {
+                    return Err(format!(
+                        "the Keychain refused to replace the legacy device key: {delete_error}"
+                    ));
+                }
+            }
+            match add() {
+                Ok(()) => Ok(()),
+                Err((_, add_error)) => {
+                    if update().is_ok() {
+                        return Ok(());
+                    }
+                    Err(format!(
+                        "the Keychain refused to keep the device key: {add_error}"
+                    ))
+                }
+            }
+        }
+        Err((_, error)) => Err(format!(
+            "the Keychain refused to keep the device key: {error}"
+        )),
+    }
+}
 
 /// The platform's store for this app.
 pub(crate) fn platform_store(data_dir: &std::path::Path) -> Box<dyn SecretStore> {
@@ -141,12 +211,18 @@ impl SecretStore for Keychain {
     }
 
     fn save(&self, bytes: &[u8]) -> Result<(), String> {
+        use core_foundation::base::TCFType;
         use core_foundation::data::CFData;
+        use core_foundation::string::CFString;
         use security_framework::item::{
             update_item, ItemClass, ItemSearchOptions, ItemUpdateOptions, ItemUpdateValue,
         };
-        use security_framework::passwords::set_generic_password_options;
+        use security_framework::passwords::{
+            delete_generic_password, set_generic_password_options,
+        };
         use security_framework::passwords_options::PasswordOptions;
+
+        let map_err = |error: security_framework::base::Error| (error.code(), error.to_string());
 
         // Update the existing item in place (`SecItemUpdate`) before falling
         // back to `SecItemAdd`, so a failed write or crash never leaves a
@@ -159,39 +235,29 @@ impl SecretStore for Keychain {
         let mut update = ItemUpdateOptions::new();
         update.set_value(ItemUpdateValue::Data(CFData::from_buffer(bytes)));
 
-        match update_item(&search, &update) {
-            Ok(()) => Ok(()),
-            Err(error) if error.code() == ERR_SEC_ITEM_NOT_FOUND => {
-                #[cfg_attr(not(target_os = "ios"), allow(unused_mut))]
-                let mut options = PasswordOptions::new_generic_password(SERVICE, ACCOUNT);
-                #[cfg(target_os = "ios")]
-                {
-                    use security_framework::access_control::{ProtectionMode, SecAccessControl};
-                    let access = SecAccessControl::create_with_protection(
-                        Some(ProtectionMode::AccessibleAfterFirstUnlockThisDeviceOnly),
-                        0,
-                    )
-                    .map_err(|error| format!("the Keychain access control failed: {error}"))?;
-                    options.set_access_control(access);
-                }
-                match set_generic_password_options(bytes, options) {
-                    Ok(()) => Ok(()),
-                    Err(add_error) => {
-                        // A concurrent writer may have added the item after our
-                        // first update saw errSecItemNotFound; retry update once.
-                        if update_item(&search, &update).is_ok() {
-                            return Ok(());
-                        }
-                        Err(format!(
-                            "the Keychain refused to keep the device key: {add_error}"
-                        ))
-                    }
-                }
+        let add = || {
+            let mut options = PasswordOptions::new_generic_password(SERVICE, ACCOUNT);
+            // Use `kSecAttrAccessible` instead of `kSecAttrAccessControl`
+            // (`SecAccessControlCreateWithFlags(..., 0)`): iOS Keychain V7
+            // attaches a `dacl(true)` ACL to `SecAccessControl` items and
+            // rejects in-place `SecItemUpdate` with `errSecAuthNeeded` (-25330)
+            // / `errSecAuthFailed` (-25293).
+            #[allow(deprecated)]
+            unsafe {
+                options.query.push((
+                    CFString::wrap_under_get_rule(kSecAttrAccessible),
+                    CFString::wrap_under_get_rule(kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
+                        .into_CFType(),
+                ));
             }
-            Err(error) => Err(format!(
-                "the Keychain refused to keep the device key: {error}"
-            )),
-        }
+            set_generic_password_options(bytes, options).map_err(map_err)
+        };
+
+        save_keychain_item(
+            || update_item(&search, &update).map_err(map_err),
+            add,
+            || delete_generic_password(SERVICE, ACCOUNT).map_err(map_err),
+        )
     }
 
     fn kind(&self) -> &'static str {
@@ -565,5 +631,100 @@ mod tests {
             Some(&b"{\"version\":1}"[..])
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn keychain_save_updates_in_place_without_deleting() {
+        let calls = std::cell::RefCell::new(Vec::new());
+        save_keychain_item(
+            || {
+                calls.borrow_mut().push("update");
+                Ok(())
+            },
+            || {
+                calls.borrow_mut().push("add");
+                Ok(())
+            },
+            || {
+                calls.borrow_mut().push("delete");
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(*calls.borrow(), vec!["update"]);
+    }
+
+    #[test]
+    fn keychain_save_adds_when_missing_and_retries_update_on_race() {
+        let calls = std::cell::RefCell::new(Vec::new());
+        let mut update_attempts = 0;
+        save_keychain_item(
+            || {
+                calls.borrow_mut().push("update");
+                update_attempts += 1;
+                if update_attempts == 1 {
+                    Err((ERR_SEC_ITEM_NOT_FOUND, "item not found".into()))
+                } else {
+                    Ok(())
+                }
+            },
+            || {
+                calls.borrow_mut().push("add");
+                Err((-25299, "duplicate item".into()))
+            },
+            || {
+                calls.borrow_mut().push("delete");
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(*calls.borrow(), vec!["update", "add", "update"]);
+    }
+
+    #[test]
+    fn keychain_save_migrates_legacy_access_control_item_on_auth_error() {
+        for status in [ERR_SEC_AUTH_FAILED, ERR_SEC_AUTH_NEEDED] {
+            let calls = std::cell::RefCell::new(Vec::new());
+            save_keychain_item(
+                || {
+                    calls.borrow_mut().push("update");
+                    Err((status, format!("OSStatus {status}")))
+                },
+                || {
+                    calls.borrow_mut().push("add");
+                    Ok(())
+                },
+                || {
+                    calls.borrow_mut().push("delete");
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert_eq!(*calls.borrow(), vec!["update", "delete", "add"]);
+        }
+    }
+
+    #[test]
+    fn keychain_save_does_not_delete_on_non_acl_errors() {
+        for status in [-25308, -34018] {
+            let calls = std::cell::RefCell::new(Vec::new());
+            let err = save_keychain_item(
+                || {
+                    calls.borrow_mut().push("update");
+                    Err((status, format!("OSStatus {status}")))
+                },
+                || {
+                    calls.borrow_mut().push("add");
+                    Ok(())
+                },
+                || {
+                    calls.borrow_mut().push("delete");
+                    Ok(())
+                },
+            )
+            .unwrap_err();
+            assert!(err.contains(&format!("OSStatus {status}")), "{err}");
+            assert_eq!(*calls.borrow(), vec!["update"]);
+        }
     }
 }
