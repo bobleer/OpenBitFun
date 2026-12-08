@@ -81,6 +81,28 @@ for (const setting of [
   });
 }
 
+test("ToastHost follows the selected appearance after mounting", async () => {
+  const darkOverlay = "#26262af7";
+  const lightOverlay = "#fffffff5";
+  const app = await open("./fixtures/toastFixture.tsx", { ...DESKTOP, colorScheme: "dark", clock: {} });
+  await app.press("push-success");
+  const toast = "label:Saved settings";
+  await app.waitFor(toast);
+  expect(app.viewStyle(toast)?.backgroundColor).toBe(darkOverlay);
+
+  await app.setColorScheme("light");
+  expect(app.viewStyle(toast)?.backgroundColor).toBe(lightOverlay);
+  await app.press("push-error");
+  expect(app.viewStyle("label:Action failed")?.backgroundColor).toBe(lightOverlay);
+
+  await app.press("open-modal");
+  await app.press("validate");
+  const modalToast = "label:Validation failed";
+  expect(app.viewStyle(modalToast)?.backgroundColor).toBe(lightOverlay);
+  await app.setColorScheme("dark");
+  expect(app.viewStyle(modalToast)?.backgroundColor).toBe(darkOverlay);
+});
+
 test("ToastHost appears at the bottom-left on desktop and auto-dismisses all notifications after 10s", async () => {
   const app = await open("./fixtures/toastFixture.tsx", { ...DESKTOP, clock: {} });
 
