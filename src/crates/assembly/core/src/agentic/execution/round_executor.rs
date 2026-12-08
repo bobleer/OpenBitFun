@@ -775,6 +775,7 @@ impl RoundExecutor {
                     suppress_cancel_lifecycle_event: coordinator_owns_cancel_lifecycle(
                         &context.context_vars,
                     ),
+                    suppress_failure_lifecycle_event: true,
                     ..Default::default()
                 },
             )

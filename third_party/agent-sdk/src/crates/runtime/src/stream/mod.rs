@@ -319,6 +319,9 @@ pub struct StreamProcessOptions {
     /// Suppress the stream-owned terminal cancellation event when a higher
     /// layer owns the authoritative cancellation lifecycle.
     pub suppress_cancel_lifecycle_event: bool,
+    /// Suppress the stream-owned terminal failure event when a higher layer
+    /// owns retries and authoritative turn failure settlement.
+    pub suppress_failure_lifecycle_event: bool,
     /// Allow broad JSON repair for non-Write tools, but only after a provider
     /// confirms a normal tool-use completion.
     pub allow_normal_tool_json_repair: bool,
@@ -383,6 +386,7 @@ struct StreamContext {
     token_limit_finish_reason: Option<String>,
     allow_normal_tool_json_repair: bool,
     suppress_cancel_lifecycle_event: bool,
+    suppress_failure_lifecycle_event: bool,
 }
 
 impl StreamContext {
@@ -429,6 +433,7 @@ impl StreamContext {
             token_limit_finish_reason: None,
             allow_normal_tool_json_repair: options.allow_normal_tool_json_repair,
             suppress_cancel_lifecycle_event: options.suppress_cancel_lifecycle_event,
+            suppress_failure_lifecycle_event: options.suppress_failure_lifecycle_event,
         }
     }
 
@@ -561,6 +566,7 @@ where
     S: Stream + Unpin,
 {
     match watchdog_deadline {
+        Some(deadline) if deadline <= TokioInstant::now() => TimedStreamItem::TimedOut,
         Some(deadline) => match tokio::time::timeout_at(deadline, stream.next()).await {
             Ok(Some(item)) => TimedStreamItem::Item(item),
             Ok(None) => TimedStreamItem::End,
@@ -587,6 +593,7 @@ struct GracefulShutdownInput {
     tool_calls: Vec<ToolCall>,
     reason: String,
     suppress_cancel_lifecycle_event: bool,
+    suppress_failure_lifecycle_event: bool,
 }
 
 impl StreamProcessor {
@@ -689,6 +696,7 @@ impl StreamProcessor {
             tool_calls: ctx.tool_calls.clone(),
             reason,
             suppress_cancel_lifecycle_event: ctx.suppress_cancel_lifecycle_event,
+            suppress_failure_lifecycle_event: ctx.suppress_failure_lifecycle_event,
         })
         .await;
     }
@@ -704,6 +712,7 @@ impl StreamProcessor {
             tool_calls,
             reason,
             suppress_cancel_lifecycle_event,
+            suppress_failure_lifecycle_event,
         } = input;
         debug!(
             "Starting graceful shutdown: session_id={}, reason={}",
@@ -765,7 +774,12 @@ impl StreamProcessor {
         }
 
         // 2. Send dialog turn status update (if tools were cleaned up)
-        if tool_call_count > 0 && !(is_user_cancellation && suppress_cancel_lifecycle_event) {
+        let suppress_lifecycle = if is_user_cancellation {
+            suppress_cancel_lifecycle_event
+        } else {
+            suppress_failure_lifecycle_event
+        };
+        if tool_call_count > 0 && !suppress_lifecycle {
             let event = if is_user_cancellation {
                 AgenticEvent::DialogTurnCancelled {
                     session_id: session_id.clone(),
@@ -1281,6 +1295,21 @@ impl StreamProcessor {
                         }
                     };
 
+                    let has_stream_progress = response
+                        .text
+                        .as_deref()
+                        .is_some_and(|t| !t.is_empty())
+                        || response
+                            .reasoning_content
+                            .as_deref()
+                            .is_some_and(|r| !r.is_empty())
+                        || response
+                            .thinking_signature
+                            .as_deref()
+                            .is_some_and(|s| !s.is_empty())
+                        || response.tool_call.is_some()
+                        || response.finish_reason.is_some();
+
                     let UnifiedResponse {
                         response_model,
                         text,
@@ -1381,7 +1410,9 @@ impl StreamProcessor {
                             ctx.token_limit_finish_reason = Some(reason);
                         }
                     }
-                    watchdog_deadline = next_watchdog_deadline();
+                    if has_stream_progress {
+                        watchdog_deadline = next_watchdog_deadline();
+                    }
                 }
             }
         }
@@ -1876,6 +1907,7 @@ mod tests {
                 }],
                 reason: "User cancelled stream processing".to_string(),
                 suppress_cancel_lifecycle_event: false,
+                suppress_failure_lifecycle_event: false,
             })
             .await;
 
@@ -1919,6 +1951,7 @@ mod tests {
                 }],
                 reason: "User cancelled stream processing".to_string(),
                 suppress_cancel_lifecycle_event: true,
+                suppress_failure_lifecycle_event: false,
             })
             .await;
 
@@ -1930,6 +1963,89 @@ mod tests {
                 tool_event: ToolEventData::Cancelled { identity, .. },
                 ..
             } if identity.tool_id == "tool_1"
+        ));
+    }
+
+    #[tokio::test]
+    async fn graceful_shutdown_suppresses_turn_failure_when_caller_owns_retries() {
+        let sink = Arc::new(RecordingEventSink::default());
+        let processor = StreamProcessor::new(sink.clone());
+
+        processor
+            .graceful_shutdown(GracefulShutdownInput {
+                session_id: "session_1".to_string(),
+                turn_id: "turn_1".to_string(),
+                round_id: "round_1".to_string(),
+                attempt_id: "attempt_1".to_string(),
+                attempt_index: 1,
+                tool_calls: vec![ToolCall {
+                    tool_id: "tool_1".to_string(),
+                    tool_name: "Read".to_string(),
+                    arguments: json!({}),
+                    raw_arguments: None,
+                    is_error: false,
+                    parse_error: None,
+                    recovered_from_truncation: false,
+                    repair_kind: Default::default(),
+                }],
+                reason: "SSE Parsing Error: truncated".to_string(),
+                suppress_cancel_lifecycle_event: true,
+                suppress_failure_lifecycle_event: true,
+            })
+            .await;
+
+        let events = sink.events.lock().await;
+        assert_eq!(events.len(), 1);
+        assert!(matches!(
+            &events[0],
+            AgenticEvent::ToolEvent {
+                tool_event: ToolEventData::Failed { identity, .. },
+                ..
+            } if identity.tool_id == "tool_1"
+        ));
+    }
+
+    #[tokio::test]
+    async fn watchdog_times_out_when_stream_only_emits_empty_metadata_chunks() {
+        let processor = build_processor();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let producer = tokio::spawn(async move {
+            loop {
+                if tx
+                    .send(Ok(UnifiedResponse {
+                        response_model: Some("model-keepalive".to_string()),
+                        ..Default::default()
+                    }))
+                    .is_err()
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        });
+        let stream = tokio_stream::wrappers::UnboundedReceiverStream::new(rx);
+        let result = tokio::time::timeout(
+            Duration::from_millis(500),
+            processor.process_stream(
+                stream.boxed(),
+                Some(Duration::from_millis(40)),
+                None,
+                "session".into(),
+                "turn".into(),
+                "round".into(),
+                "attempt".into(),
+                1,
+                &CancellationToken::new(),
+            ),
+        )
+        .await
+        .expect("watchdog must fire even while empty metadata chunks keep arriving");
+        producer.abort();
+
+        let err = result.expect_err("stream with only metadata chunks must time out");
+        assert!(matches!(
+            err.error,
+            StreamProcessorError::AiClient(ref msg) if msg.contains("watchdog timeout")
         ));
     }
 

@@ -200,4 +200,107 @@ mod tests {
         assert_eq!(options.hidden_text_tags.len(), 1);
         assert_eq!(options.hidden_text_tags[0].name, "custom");
     }
+
+    #[tokio::test]
+    async fn watchdog_times_out_when_stream_only_emits_empty_metadata_chunks() {
+        use futures::StreamExt;
+
+        let event_queue = Arc::new(EventQueue::new(Default::default()));
+        let processor = StreamProcessor::new(event_queue);
+        let (tx, rx) = mpsc::unbounded_channel();
+        let producer = tokio::spawn(async move {
+            loop {
+                if tx
+                    .send(Ok(openbitfun_ai_adapters::UnifiedResponse {
+                        response_model: Some("keepalive-model".to_string()),
+                        ..Default::default()
+                    }))
+                    .is_err()
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        });
+        let stream = futures::stream::unfold(rx, |mut rx| async move {
+            rx.recv().await.map(|item| (item, rx))
+        });
+
+        let result = tokio::time::timeout(
+            Duration::from_millis(500),
+            processor.process_stream(
+                stream.boxed(),
+                Some(Duration::from_millis(40)),
+                None,
+                "session".into(),
+                "turn".into(),
+                "round".into(),
+                "attempt".into(),
+                1,
+                &CancellationToken::new(),
+            ),
+        )
+        .await
+        .expect("watchdog must fire even while metadata-only chunks arrive");
+        producer.abort();
+
+        let err = result.expect_err("metadata-only stream must time out");
+        assert!(matches!(
+            err.error,
+            OpenBitFunError::AIClient(ref msg) if msg.contains("watchdog timeout")
+        ));
+    }
+
+    #[tokio::test]
+    async fn stream_error_with_detected_tool_suppresses_premature_dialog_turn_failed() {
+        use futures::StreamExt;
+
+        let event_queue = Arc::new(EventQueue::new(Default::default()));
+        let processor = StreamProcessor::new(event_queue.clone());
+        let stream = futures::stream::iter(vec![
+            Ok(openbitfun_ai_adapters::UnifiedResponse {
+                tool_call: Some(openbitfun_ai_adapters::UnifiedToolCall {
+                    tool_call_index: Some(0),
+                    id: Some("tool_1".into()),
+                    name: Some("Read".into()),
+                    arguments: Some(r#"{"path":"a.rs""#.into()),
+                    arguments_is_snapshot: false,
+                }),
+                ..Default::default()
+            }),
+            Err(anyhow::anyhow!("SSE Parsing Error: truncated frame")),
+        ]);
+
+        let result = processor
+            .process_stream_with_options(
+                stream.boxed(),
+                None,
+                None,
+                "session".into(),
+                "turn".into(),
+                "round".into(),
+                "attempt".into(),
+                1,
+                &CancellationToken::new(),
+                StreamProcessOptions {
+                    suppress_failure_lifecycle_event: true,
+                    ..Default::default()
+                },
+            )
+            .await;
+
+        assert!(result.is_err());
+        let events = event_queue.dequeue_batch(16).await;
+        assert!(events.iter().any(|env| matches!(
+            &env.event,
+            crate::agentic::events::AgenticEvent::ToolEvent {
+                tool_event: openbitfun_events::ToolEventData::Failed { identity, .. },
+                ..
+            } if identity.tool_id == "tool_1"
+        )));
+        assert!(!events.iter().any(|env| matches!(
+            &env.event,
+            crate::agentic::events::AgenticEvent::DialogTurnFailed { .. }
+        )));
+    }
 }
