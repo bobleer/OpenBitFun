@@ -354,3 +354,40 @@ fn br_only_directory_and_embedded_bundles_serve_both_br_and_decompressed_identit
     assert_eq!(&*embedded.read(&sha256_hex(INDEX)).unwrap().bytes, INDEX);
     assert_eq!(&*embedded.read(&sha256_hex(APP)).unwrap().bytes, APP);
 }
+
+#[test]
+fn read_vendor_asset_text_resolves_fingerprinted_br_only_vendor_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let _manifest = write_bundle(
+        dir.path(),
+        &[
+            ("index.html", INDEX),
+            (
+                "assets/assets/vendor/mermaid-11.17.2/mermaid.min.a1b2c3d4e5.js",
+                APP,
+            ),
+            (
+                "assets/assets/vendor/mermaid-11.17.2/mermaid.min.a1b2c3d4e5.js.br",
+                REAL_APP_BR,
+            ),
+        ],
+    );
+    std::fs::remove_file(
+        dir.path()
+            .join("assets/assets/vendor/mermaid-11.17.2/mermaid.min.a1b2c3d4e5.js"),
+    )
+    .unwrap();
+
+    let bundle = UiBundle::load_dir(dir.path()).unwrap();
+    assert_eq!(
+        bundle
+            .read_vendor_asset_text("assets/vendor/mermaid-11.17.2/mermaid.min.js")
+            .as_deref(),
+        Some("console.log('app')")
+    );
+    assert_eq!(bundle.read_vendor_asset_text("index.html"), None);
+    assert_eq!(
+        bundle.read_vendor_asset_text("assets/vendor/../index.html"),
+        None
+    );
+}

@@ -9,11 +9,10 @@ use crate::util::types::ToolImageAttachment;
 use async_trait::async_trait;
 use attachment::BoardAttachment;
 use base64::{engine::general_purpose::STANDARD, Engine};
-use flate2::read::GzDecoder;
 use openbitfun_product_domains::product_control::validate_operation_arguments;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, io::Read, sync::LazyLock};
+use std::{collections::HashMap, sync::LazyLock};
 
 pub struct WhiteboardSceneTool(pub &'static str);
 
@@ -23,53 +22,29 @@ fn readonly(name: &str) -> bool {
         .any(|prefix| name.starts_with(prefix))
 }
 
-// These are the same immutable, offline application resources shipped to the editor.
-// Never load executable JS from the session, user-installed MiniApps or the working tree.
-// When `tools-miniapp` is enabled, reuse the single `BUILTIN_APPS` static instead of
-// embedding a second copy of the archive into the binary.
-#[cfg(feature = "tools-miniapp")]
-fn editor_bundle() -> Result<&'static str, String> {
-    openbitfun_product_domains::miniapp::builtin::BUILTIN_APPS
-        .iter()
-        .find(|app| app.id == openbitfun_product_domains::miniapp::agent_bridge::WHITEBOARD_APP_ID)
-        .map(|app| app.ui_js)
-        .ok_or_else(|| "Missing built-in whiteboard MiniApp bundle".to_string())
+// These are the same immutable, offline application resources shipped to the editor
+// (resolved from the host's bundled `nsh-web` vendor assets). Never load executable
+// JS from the session, user-installed MiniApps or the working tree.
+static RUNTIME_SCRIPT: tokio::sync::OnceCell<Vec<u8>> = tokio::sync::OnceCell::const_new();
+
+async fn load_runtime_script() -> OpenBitFunResult<Vec<u8>> {
+    let bytes = RUNTIME_SCRIPT
+        .get_or_try_init(|| async {
+            tokio::task::spawn_blocking(crate::product_runtime::load_whiteboard_runtime_script)
+                .await
+                .map_err(|e| OpenBitFunError::tool(format!("Load whiteboard runtime failed: {e}")))?
+                .map(String::into_bytes)
+                .map_err(OpenBitFunError::tool)
+        })
+        .await?;
+    Ok(bytes.clone())
 }
 
-#[cfg(not(feature = "tools-miniapp"))]
-fn editor_bundle() -> Result<&'static str, String> {
-    Ok(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../contracts/product-domains/src/miniapp/builtin/assets/mind-map/dist/ui.bundle.js"
-    )))
-}
-
-static ASSETS: LazyLock<Result<(Vec<u8>, Vec<u8>), String>> = LazyLock::new(|| {
-    let mut chunks = editor_bundle()?.split("await unpack(\"").skip(1);
-    let mut unpack = || -> Result<Vec<u8>, String> {
-        let encoded = chunks
-            .next()
-            .and_then(|s| s.split_once('"'))
-            .ok_or("Missing offline Excalidraw asset")?
-            .0;
-        let compressed = STANDARD.decode(encoded).map_err(|e| e.to_string())?;
-        let mut data = Vec::new();
-        GzDecoder::new(compressed.as_slice())
-            .read_to_end(&mut data)
-            .map_err(|e| e.to_string())?;
-        Ok(data)
-    };
-    let style = unpack()?;
-    let script = unpack()?;
-    Ok((script, style))
-});
 async fn render_headless(request: Value) -> OpenBitFunResult<Value> {
-    let (script, style) = ASSETS
-        .as_ref()
-        .map_err(|e| OpenBitFunError::tool(e.clone()))?;
+    let script = load_runtime_script().await?;
     let encoded = openbitfun_services_core::offline_renderer::render(
         script,
-        style,
+        Vec::new(),
         STANDARD.encode(request.to_string()),
     )
     .await

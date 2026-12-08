@@ -41,7 +41,7 @@ fn browser() -> Result<PathBuf> {
 
 /// Only immutable application assets belong in script/style. Data enters through a base64 text node.
 /// The caller owns decoding the similarly encoded result; no controller filesystem or browser session is used.
-pub async fn render(script: &'static [u8], style: &'static [u8], input: String) -> Result<String> {
+pub async fn render(script: Vec<u8>, style: Vec<u8>, input: String) -> Result<String> {
     let browser = browser()?;
     if !input
         .bytes()

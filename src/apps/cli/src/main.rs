@@ -2066,6 +2066,7 @@ fn main() {
     // work (OBP and Link TLS, reqwest rustls paths, Feishu wss) so every client uses
     // the same explicit process-level provider.
     openbitfun_core::service::remote_connect::ensure_rustls_crypto_provider();
+    ui_bundle::register_whiteboard_runtime_provider();
 
     let worker = std::thread::Builder::new()
         .stack_size(16 * 1024 * 1024)

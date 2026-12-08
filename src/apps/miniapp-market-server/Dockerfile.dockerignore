@@ -59,6 +59,4 @@ src/miniapp-market-web/public/identity.html
 src/miniapp-market-web/public/assets/nsh-account
 !src/crates/contracts/product-domains/src/miniapp/builtin/assets/ppt-live/dist/
 !src/crates/contracts/product-domains/src/miniapp/builtin/assets/ppt-live/dist/ui.bundle.js
-!src/crates/contracts/product-domains/src/miniapp/builtin/assets/mind-map/dist/
-!src/crates/contracts/product-domains/src/miniapp/builtin/assets/mind-map/dist/ui.bundle.js
 **/target

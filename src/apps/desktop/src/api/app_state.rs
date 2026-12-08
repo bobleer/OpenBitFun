@@ -162,6 +162,16 @@ impl AppState {
             ));
         }
 
+        openbitfun_core::product_runtime::register_whiteboard_runtime_provider(Arc::new(|| {
+            let mermaid = crate::backend_protocol::ws::read_bundled_vendor_asset(
+                "assets/vendor/mermaid-11.17.2/mermaid.min.js",
+            )?;
+            let whiteboard = crate::backend_protocol::ws::read_bundled_vendor_asset(
+                "assets/vendor/session-whiteboard.js",
+            )?;
+            Ok(openbitfun_core::product_runtime::combine_whiteboard_runtime(&mermaid, &whiteboard))
+        }));
+
         let miniapp_manager = Arc::new(MiniAppManager::new(path_manager.clone()));
         initialize_global_miniapp_manager(miniapp_manager.clone());
         match miniapp_manager.mark_stale_drafts_for_cleanup().await {

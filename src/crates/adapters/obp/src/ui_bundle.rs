@@ -516,6 +516,47 @@ impl UiBundle {
             encoding: FileEncoding::Identity,
         })
     }
+
+    /// Resolves a logical vendor asset path (e.g.
+    /// `"assets/vendor/session-whiteboard.js"`) to its exact or fingerprinted
+    /// entry in the manifest (e.g.
+    /// `"assets/assets/vendor/session-whiteboard.<hex>.js"`) and returns its
+    /// decompressed UTF-8 text.
+    pub fn read_vendor_asset_text(&self, logical_path: &str) -> Option<String> {
+        let rel = logical_path.trim_start_matches('/');
+        if !rel.starts_with("assets/vendor/") || !is_valid_bundle_path(rel) {
+            return None;
+        }
+        let matched = self
+            .manifest
+            .files
+            .iter()
+            .find(|entry| matches_logical_vendor_path(&entry.path, rel))?;
+        let file = self.read_path(&matched.path, false)?;
+        String::from_utf8(file.bytes.into_owned()).ok()
+    }
+}
+
+fn matches_logical_vendor_path(manifest_path: &str, logical_path: &str) -> bool {
+    let candidate = manifest_path
+        .strip_prefix("assets/")
+        .unwrap_or(manifest_path);
+    if candidate == logical_path || manifest_path == logical_path {
+        return true;
+    }
+    let Some((stem, ext)) = logical_path.rsplit_once('.') else {
+        return false;
+    };
+    let Some(rest) = candidate.strip_prefix(stem) else {
+        return false;
+    };
+    let Some(rest) = rest.strip_prefix('.') else {
+        return false;
+    };
+    let Some(hash) = rest.strip_suffix(ext).and_then(|s| s.strip_suffix('.')) else {
+        return false;
+    };
+    !hash.is_empty() && hash.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// What a directory source last loaded, and the manifest file it came from.

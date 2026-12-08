@@ -474,6 +474,57 @@ fn external_session_running_turn_id(session_id: &str) -> Option<String> {
     probe(session_id)
 }
 
+pub type WhiteboardRuntimeProvider = Arc<dyn Fn() -> Result<String, String> + Send + Sync>;
+
+static WHITEBOARD_RUNTIME_PROVIDER: std::sync::RwLock<Option<WhiteboardRuntimeProvider>> =
+    std::sync::RwLock::new(None);
+
+/// Registers the host provider that supplies the combined offline whiteboard
+/// runtime (`mermaid.min.js` + unified `session-whiteboard.js`) from the
+/// host's single bundled `nsh-web` asset set.
+pub fn register_whiteboard_runtime_provider(provider: WhiteboardRuntimeProvider) {
+    *WHITEBOARD_RUNTIME_PROVIDER
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(provider);
+}
+
+/// Combines the shared vendor `mermaid.min.js` and unified
+/// `session-whiteboard.js` into a single script that works inside both classic
+/// `<script>` tags and `<script type="module">` (MiniApp compiled HTML).
+pub fn combine_whiteboard_runtime(mermaid_js: &str, whiteboard_js: &str) -> String {
+    let mermaid = mermaid_js.replace(
+        "globalThis.__esbuild_esm_mermaid_nm",
+        "(globalThis.__esbuild_esm_mermaid_nm||__esbuild_esm_mermaid_nm)",
+    );
+    format!("(()=>{{{mermaid}\n}})();\n{whiteboard_js}")
+}
+
+/// Resolves the combined offline whiteboard runtime script from the registered
+/// host provider (falling back to `src/nsh-ui/assets/vendor` in debug builds).
+pub fn load_whiteboard_runtime_script() -> Result<String, String> {
+    if let Some(provider) = WHITEBOARD_RUNTIME_PROVIDER
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+    {
+        return provider();
+    }
+    if cfg!(debug_assertions) {
+        let vendor = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../nsh-ui/assets/vendor");
+        let mermaid_path = vendor.join("mermaid-11.17.2/mermaid.min.js");
+        let board_path = vendor.join("session-whiteboard.js");
+        if mermaid_path.is_file() && board_path.is_file() {
+            let mermaid = std::fs::read_to_string(&mermaid_path)
+                .map_err(|e| format!("read {}: {e}", mermaid_path.display()))?;
+            let board = std::fs::read_to_string(&board_path)
+                .map_err(|e| format!("read {}: {e}", board_path.display()))?;
+            return Ok(combine_whiteboard_runtime(&mermaid, &board));
+        }
+    }
+    Err("Whiteboard runtime assets are unavailable on this host".to_string())
+}
+
 /// Lists pending permission requests for `session_id` as `(request_id, agent_id, action, resources)`.
 pub fn list_pending_external_permissions(
     session_id: &str,

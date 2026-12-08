@@ -4,7 +4,7 @@
 // is a gitignored copy of `src/nsh-ui/assets/vendor`, the one in the repository,
 // written by `scripts/sync-nsh-vendor-assets.mjs` before every native build.
 import { setRendererAssets } from "../../../nsh-ui/src/documentRenderers";
-import mermaidScript from "../assets/vendor/mermaid-10.9.1/mermaid.min.js?url";
+import mermaidScript from "../assets/vendor/mermaid-11.17.2/mermaid.min.js?url";
 import katexScript from "../assets/vendor/katex-0.16.11/katex.min.js?url";
 import katexStyle from "../assets/vendor/katex-0.16.11/katex.css?url";
 import echartsScript from "../assets/vendor/echarts-6.0.0/echarts.min.js?url";

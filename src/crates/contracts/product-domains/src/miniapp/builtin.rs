@@ -15,6 +15,10 @@ use sha2::{Digest, Sha256};
 pub const BUILTIN_INSTALL_MARKER: &str = ".builtin-manifest.json";
 pub const BUILTIN_PLACEHOLDER_COMPILED_HTML: &str =
     "<!DOCTYPE html><html><body>Loading...</body></html>";
+/// Sentinel `ui_js` for `builtin-mind-map`: its runtime script is resolved
+/// from the host's single bundled `nsh-web` vendor copy (`mermaid.min.js` +
+/// `session-whiteboard.js`) instead of embedding a duplicate copy in binaries.
+pub const WHITEBOARD_EXTERNAL_RUNTIME_MARKER: &str = "/* openbitfun:external-whiteboard-runtime */";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BuiltinInstallMarker {
@@ -44,6 +48,7 @@ pub enum BuiltinSeedAction {
 pub struct BuiltinMiniAppSeedBundleRequest {
     pub app: &'static BuiltinMiniAppBundle,
     pub seeded_at_ms: i64,
+    pub ui_js_override: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,6 +91,18 @@ pub trait BuiltinMiniAppSeedHost: Send + Sync {
         app_id: &'static str,
         artifacts: BuiltinSeedArtifacts,
     ) -> MiniAppPortFuture<'_, ()>;
+    fn resolve_ui_js(
+        &self,
+        app: &'static BuiltinMiniAppBundle,
+    ) -> MiniAppPortFuture<'_, Option<String>> {
+        Box::pin(async move {
+            if app.ui_js == WHITEBOARD_EXTERNAL_RUNTIME_MARKER {
+                Ok(None)
+            } else {
+                Ok(Some(app.ui_js.to_string()))
+            }
+        })
+    }
 }
 
 /// Pure built-in MiniApp asset bundle shape. The owning runtime still decides
@@ -161,22 +178,26 @@ pub static BUILTIN_APPS: &[BuiltinMiniAppBundle] = &[
     },
     BuiltinMiniAppBundle {
         id: "builtin-mind-map",
-        version: 5,
+        version: 6,
         meta_json: include_str!("builtin/assets/mind-map/meta.json"),
         html: include_str!("builtin/assets/mind-map/index.html"),
         css: include_str!("builtin/assets/mind-map/style.css"),
-        ui_js: include_str!(concat!(env!("OUT_DIR"), "/builtin-mind-map.js")),
+        ui_js: WHITEBOARD_EXTERNAL_RUNTIME_MARKER,
         worker_js: "module.exports = {};",
         esm_dependencies_json: "[]",
     },
 ];
 
 pub fn builtin_content_hash(app: &BuiltinMiniAppBundle) -> String {
+    builtin_content_hash_with_ui_js(app, app.ui_js)
+}
+
+pub fn builtin_content_hash_with_ui_js(app: &BuiltinMiniAppBundle, ui_js: &str) -> String {
     let mut hasher = Sha256::new();
     hash_builtin_asset(&mut hasher, "meta.json", app.meta_json);
     hash_builtin_asset(&mut hasher, "index.html", app.html);
     hash_builtin_asset(&mut hasher, "style.css", app.css);
-    hash_builtin_asset(&mut hasher, "ui.js", app.ui_js);
+    hash_builtin_asset(&mut hasher, "ui.js", ui_js);
     hash_builtin_asset(&mut hasher, "worker.js", app.worker_js);
     hash_builtin_asset(
         &mut hasher,
@@ -197,7 +218,14 @@ pub fn build_builtin_install_marker(
 }
 
 pub fn build_builtin_seed_artifacts(app: &BuiltinMiniAppBundle) -> BuiltinSeedArtifacts {
-    let content_hash = builtin_content_hash(app);
+    build_builtin_seed_artifacts_with_ui_js(app, app.ui_js)
+}
+
+pub fn build_builtin_seed_artifacts_with_ui_js(
+    app: &BuiltinMiniAppBundle,
+    ui_js: &str,
+) -> BuiltinSeedArtifacts {
+    let content_hash = builtin_content_hash_with_ui_js(app, ui_js);
     BuiltinSeedArtifacts {
         marker: build_builtin_install_marker(app, &content_hash),
         content_hash,
@@ -226,7 +254,15 @@ pub fn resolve_builtin_seed_check(
     app: &BuiltinMiniAppBundle,
     installed: Option<&BuiltinInstallMarker>,
 ) -> BuiltinSeedCheck {
-    let artifacts = build_builtin_seed_artifacts(app);
+    resolve_builtin_seed_check_with_ui_js(app, app.ui_js, installed)
+}
+
+pub fn resolve_builtin_seed_check_with_ui_js(
+    app: &BuiltinMiniAppBundle,
+    ui_js: &str,
+    installed: Option<&BuiltinInstallMarker>,
+) -> BuiltinSeedCheck {
+    let artifacts = build_builtin_seed_artifacts_with_ui_js(app, ui_js);
     if should_seed_builtin_app(app, &artifacts.content_hash, installed) {
         BuiltinSeedCheck::NeedsSeed(artifacts)
     } else {
@@ -262,11 +298,21 @@ pub async fn seed_builtin_miniapp_with_host(
     host: &dyn BuiltinMiniAppSeedHost,
     app: &'static BuiltinMiniAppBundle,
 ) -> MiniAppPortResult<BuiltinMiniAppSeedOutcome> {
-    let installed = host.installed_marker(app.id).await?;
-    let artifacts = match resolve_builtin_seed_check(app, installed.as_ref()) {
-        BuiltinSeedCheck::Skip => return Ok(BuiltinMiniAppSeedOutcome::Skipped),
-        BuiltinSeedCheck::NeedsSeed(artifacts) => artifacts,
+    let ui_js_override = if app.ui_js == WHITEBOARD_EXTERNAL_RUNTIME_MARKER {
+        match host.resolve_ui_js(app).await? {
+            Some(resolved) => Some(resolved),
+            None => return Ok(BuiltinMiniAppSeedOutcome::Skipped),
+        }
+    } else {
+        None
     };
+    let effective_ui_js = ui_js_override.as_deref().unwrap_or(app.ui_js);
+    let installed = host.installed_marker(app.id).await?;
+    let artifacts =
+        match resolve_builtin_seed_check_with_ui_js(app, effective_ui_js, installed.as_ref()) {
+            BuiltinSeedCheck::Skip => return Ok(BuiltinMiniAppSeedOutcome::Skipped),
+            BuiltinSeedCheck::NeedsSeed(artifacts) => artifacts,
+        };
 
     let now_ms = host.now_ms();
     if host.has_local_override(app.id).await? {
@@ -286,6 +332,7 @@ pub async fn seed_builtin_miniapp_with_host(
     host.seed_bundle(BuiltinMiniAppSeedBundleRequest {
         app,
         seeded_at_ms: now_ms,
+        ui_js_override,
     })
     .await?;
     host.write_seed_markers(app.id, artifacts).await?;
@@ -645,5 +692,27 @@ mod tests {
         assert!(!app.html.contains("src=\"./ui.js\""));
         assert!(!app.html.contains("href=\"./style.css\""));
         assert!(app.css.contains("--openbitfun-bg"));
+    }
+
+    #[tokio::test]
+    async fn external_whiteboard_runtime_skips_when_unavailable_and_hashes_resolved_script() {
+        let whiteboard = BUILTIN_APPS
+            .iter()
+            .find(|app| app.id == "builtin-mind-map")
+            .expect("builtin-mind-map bundle");
+        assert_eq!(whiteboard.ui_js, super::WHITEBOARD_EXTERNAL_RUNTIME_MARKER);
+
+        // Default FakeSeedHost returns None for external runtimes -> skip cleanly.
+        let host = FakeSeedHost::new();
+        let outcome = port_ok(seed_builtin_miniapp_with_host(host.as_ref(), whiteboard).await);
+        assert_eq!(outcome, BuiltinMiniAppSeedOutcome::Skipped);
+        assert!(host.seeded_bundles.lock().unwrap().is_empty());
+
+        // With a host that resolves the external runtime, the content hash tracks
+        // the resolved bytes rather than the static sentinel.
+        let h1 = super::builtin_content_hash_with_ui_js(whiteboard, "/* runtime v1 */");
+        let h2 = super::builtin_content_hash_with_ui_js(whiteboard, "/* runtime v2 */");
+        assert_ne!(h1, h2);
+        assert_ne!(h1, builtin_content_hash(whiteboard));
     }
 }

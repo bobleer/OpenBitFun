@@ -509,6 +509,7 @@
     "deviceMeshTransport": [
       "mesh_list_devices",
       "mesh_status",
+      "read_bundled_renderer_asset",
       "ui_bundle_manifest"
     ],
     "fleetLayer": [

@@ -35,13 +35,15 @@ import { Icon } from "./icons";
 import { pushToast } from "./overlays";
 import { BoardProposalPreview, readBoardPreview, type BoardPreview } from "./BoardProposalPreview";
 
-function boardHtml(url?: string) {
-  const src = url?.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
-  const scriptOrigin = url ? new URL(url).origin : "'none'";
+function boardHtml(scripts: string[] = []) {
+  const esc = (u: string) => u.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+  const origins = [...new Set(scripts.map(u => new URL(u).origin))];
+  const scriptOrigin = origins.length > 0 ? origins.join(" ") : "'none'";
   const csp = `default-src 'none'; script-src ${scriptOrigin}; style-src 'unsafe-inline'; font-src data: blob:; img-src data: blob:; connect-src data: blob:`;
+  const tags = scripts.map(u => `<script src="${esc(u)}"></script>`).join("");
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <meta http-equiv="Content-Security-Policy" content="${csp}"><style>html,body,#root{height:100%;margin:0;overflow:hidden}</style>
-    </head><body><div id="root"></div>${src ? `<script src="${src}"></script>` : ""}</body></html>`;
+    </head><body><div id="root"></div>${tags}</body></html>`;
 }
 
 function boardAppearance() {
@@ -125,15 +127,18 @@ function BoardPane(props: { owner: BoardOwner }) {
     preview.set(null);
     clearTimeout(deadline);
     try {
-      const asset = rendererAssets()?.whiteboardScript;
+      const assets = rendererAssets();
+      const asset = assets?.whiteboardScript;
+      const mermaidAsset = assets?.mermaidScript;
       if (!asset || !(await WebView.available())) throw new Error(tr("board.unavailable"));
-      const [renderer] = await Promise.all([
-        isWeb ? resolveBrowserAsset(asset) : readRendererAsset(asset),
+      const requiredAssets = mermaidAsset ? [mermaidAsset, asset] : [asset];
+      const [renderers] = await Promise.all([
+        Promise.all(requiredAssets.map(u => (isWeb ? resolveBrowserAsset(u) : readRendererAsset(u)))),
         readDisk && !doc.dirty ? doc.load() : Promise.resolve(),
       ]);
       if (disposed || ticket !== opening) return;
-      script = isWeb ? "" : renderer;
-      html.set(boardHtml(isWeb ? renderer : undefined));
+      script = isWeb ? "" : renderers.join("\n");
+      html.set(boardHtml(isWeb ? renderers : []));
       deadline = setTimeout(() => {
         if (!disposed && !mounted()) {
           failed.set(true);

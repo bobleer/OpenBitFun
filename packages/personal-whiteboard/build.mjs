@@ -1,64 +1,152 @@
-// Bundle the patched SDK, Mermaid parser and their fonts into the offline MiniApp.
+// Bundle the patched Excalidraw SDK, shared Mermaid bridge, and subsetted
+// Xiaolai GB2312 font into the single unified whiteboard runtime
+// (`src/nsh-ui/assets/vendor/session-whiteboard.js`).
 import { build } from 'esbuild';
 import * as sass from 'sass';
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { packBuiltinRuntime } from './builtinRuntime.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
-const builtin = resolve(root, '../../src/crates/contracts/product-domains/src/miniapp/builtin/assets/mind-map');
-// Keep the compiled document under the standalone MiniApp shell's 16 MiB IPC
-// frame. Ship all SDK faces for basic Han, punctuation and Kana. The browser
-// supplies fallback glyphs for Hangul and the rare CJK Extension A block.
+const xiaolaiGb2312Path = resolve(root, 'assets/Xiaolai-GB2312.woff2');
+const XIAOLAI_GB2312_RANGE = 'U+0020-024F,U+2000-206F,U+2190-21FF,U+2500-25FF,U+3000-30FF,U+4E00-9FFF,U+FF00-FFEF';
+
+// Replace the 205 Excalidraw Xiaolai WOFF2 subsets (~12 MiB raw / ~9.1 MiB kept
+// base64) with one pre-merged GB2312 subset (`assets/Xiaolai-GB2312.woff2`,
+// 1.40 MiB raw covering 6,763 common Simplified Chinese characters + punctuation
+// and Kana; rare characters fall back to the OS CJK font). All other compact
+// Excalidraw faces remain inline as data URLs for offline CSP & SVG export.
 function embeddedFontSource(path) {
   let source = readFileSync(path, 'utf8');
   const xiaolai = new Set(Array.from(source.matchAll(/var (\w+)="\.\/fonts\/Xiaolai\//g), match => match[1]));
-  const removed = new Set();
-  source = source.replace(/\{uri:(\w+),descriptors:\{unicodeRange:"([^"]+)"\}\},?/g, (definition, id, range) => {
-    if (!xiaolai.has(id)) return definition;
-    const first = parseInt(range.slice(2), 16);
-    if ((first >= 0xac00 && first <= 0xd7ff) || (first >= 0x3400 && first < 0x4e00)) {
-      removed.add(id); return '';
+  if (xiaolai.size > 0) {
+    const xiaolaiUri = 'data:font/woff2;base64,' + readFileSync(xiaolaiGb2312Path).toString('base64');
+    let inserted = false;
+    source = source.replace(/\{uri:(\w+),descriptors:\{unicodeRange:"([^"]+)"\}\},?/g, (definition, id) => {
+      if (!xiaolai.has(id)) return definition;
+      if (!inserted) {
+        inserted = true;
+        return `{uri:${JSON.stringify(xiaolaiUri)},descriptors:{unicodeRange:${JSON.stringify(XIAOLAI_GB2312_RANGE)}}},`;
+      }
+      return '';
+    });
+    for (const id of xiaolai) {
+      source = source.replace(new RegExp('var ' + id + '="[^"]+";'), '');
     }
-    return definition;
-  });
-  for (const id of removed) source = source.replace(new RegExp('var ' + id + '="[^"]+";'), '');
+  }
   // Embedded font URLs also need to work for SVG export under the offline CSP.
   return source.replace('fetchFont(t){', 'fetchFont(t){if(typeof t==="string" && t.startsWith("data:font/woff2;base64,"))return Promise.resolve(Uint8Array.from(atob(t.split(",")[1]),c=>c.charCodeAt(0)).buffer);')
     .replace(/"(\.\/fonts\/[^"]+\.woff2)"/g, (_, font) =>
       JSON.stringify('data:font/woff2;base64,' + readFileSync(resolve(dirname(path), font)).toString('base64')));
 }
-const session = process.argv.includes('--session');
+
+// Excalidraw's runtime SVG font subsetter embeds ~1.68 MiB of base64 WASM
+// (`woff2.wasm` + `hb-subset.wasm`) that cannot instantiate under our strict
+// CSP (no `'wasm-unsafe-eval'`) and already falls back to `toBase64(buffer)`.
+// Stubbing those two chunks keeps SVG font embedding intact while dropping the
+// dead WASM payloads completely.
+const SUBSET_CHUNK_STUB = `
+const Commands = { Subset: 'SUBSET' };
+const toBase64 = async (buf) => {
+  const bytes = new Uint8Array(buf);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return 'data:font/woff2;base64,' + btoa(binary);
+};
+const subsetToBinary = async (buf) => buf;
+const subsetToBase64 = async (buf) => toBase64(buf);
+export { Commands as a, subsetToBase64 as b, subsetToBinary as c, toBase64 as d };
+`;
+
+// Inject mode-specific stylesheets lazily only when that mode mounts, so
+// SessionBoard and standalone MiniApp styles never interfere with each other.
+function styleInjectorModule(cssText) {
+  return `(() => {
+    const s = document.createElement('style');
+    s.textContent = ${JSON.stringify(cssText)};
+    document.head.append(s);
+  })();\n`;
+}
+
 // The pinned SDK has no prop for the five canvas quick picks. Substitute only
-// that tuple in the session bundle so native selection, undo and custom colors
-// all continue to use the SDK's canvas action.
+// that tuple so native selection, undo and custom colors all continue to use
+// the SDK's canvas action.
 const sdkPaperPicks = /\[\w+\.white,"#f8f9fa","#f5faff","#fffce8","#fdf8f6"\]/;
 const sessionPaperPicks = ['#ffffff', '#ffdfad', '#bfe8ce', '#bcdcf8', '#29364a'];
 let paperPicksApplied = false;
+let wasmStubApplied = false;
+
 const result = await build({
-  absWorkingDir: root, entryPoints: [session ? 'src/sessionEntry.ts' : 'src/entry.ts'], bundle: true, minify: true, write: false,
-  legalComments: 'inline', format: 'iife', outdir: 'out', jsx: 'automatic', target: ['safari16.4', 'chrome109'],
-  conditions: ['production'], define: { 'process.env.NODE_ENV': '"production"', 'import.meta.url': 'undefined' },
-  alias: { react: dirname(require.resolve('react/package.json')), 'react-dom': dirname(require.resolve('react-dom/package.json')) },
+  absWorkingDir: root,
+  entryPoints: ['src/sessionEntry.ts'],
+  bundle: true,
+  minify: true,
+  write: false,
+  legalComments: 'inline',
+  format: 'iife',
+  outdir: 'out',
+  jsx: 'automatic',
+  target: ['safari16.4', 'chrome109'],
+  conditions: ['production'],
+  define: { 'process.env.NODE_ENV': '"production"', 'import.meta.url': 'undefined' },
+  alias: {
+    react: dirname(require.resolve('react/package.json')),
+    'react-dom': dirname(require.resolve('react-dom/package.json')),
+  },
   loader: { '.woff2': 'dataurl', '.woff': 'dataurl', '.ttf': 'dataurl' },
   plugins: [{
     name: 'whiteboard-assets',
     setup(plugin) {
-      plugin.onLoad({ filter: /\.scss$/ }, ({ path }) => ({ contents: sass.compile(path).css, loader: 'css', resolveDir: dirname(path) }));
-      if (session) {
-        // Reuse the SDK's dark UI styles, including portalled dialogs, independently
-        // of the scene theme used by its canvas, text editor and image renderer.
-        plugin.onLoad({ filter: /excalidraw[\\/]dist[\\/]prod[\\/]index\.css$/ }, ({ path }) => ({
-          contents: readFileSync(path, 'utf8').replaceAll('.excalidraw.theme--dark', '.excalidraw:is(.theme--dark, [data-whiteboard-chrome="dark"] *)'),
-          loader: 'css', resolveDir: dirname(path),
-        }));
-      }
+      // Reuse the shared vendor `mermaid.min.js` loaded on `globalThis.mermaid`
+      // instead of duplicating ~3.15 MiB of Mermaid/Cytoscape/KaTeX inside the whiteboard.
+      plugin.onResolve({ filter: /^mermaid$/ }, () => ({
+        path: 'mermaid',
+        namespace: 'shared-mermaid',
+      }));
+      plugin.onLoad({ filter: /.*/, namespace: 'shared-mermaid' }, () => ({
+        contents: `export default globalThis.mermaid;\n`,
+        loader: 'js',
+      }));
+
+      // Lazily inject mode-specific styles inside their respective entry modules.
+      plugin.onLoad({ filter: /[\\/]src[\\/](SessionBoard\.css|workbench\.scss|CrewBoardCanvas\.scss)$/ }, ({ path }) => {
+        const css = path.endsWith('.scss')
+          ? sass.compile(path, { style: 'compressed' }).css
+          : readFileSync(path, 'utf8');
+        return { contents: styleInjectorModule(css), loader: 'js', resolveDir: dirname(path) };
+      });
+      plugin.onLoad({ filter: /\.scss$/ }, ({ path }) => ({
+        contents: sass.compile(path, { style: 'compressed' }).css,
+        loader: 'css',
+        resolveDir: dirname(path),
+      }));
+
+      // Reuse the SDK's dark UI styles, including portalled dialogs, independently
+      // of the scene theme used by its canvas, text editor and image renderer.
+      plugin.onLoad({ filter: /excalidraw[\\/]dist[\\/]prod[\\/]index\.css$/ }, ({ path }) => ({
+        contents: readFileSync(path, 'utf8').replaceAll(
+          '.excalidraw.theme--dark',
+          '.excalidraw:is(.theme--dark, [data-whiteboard-chrome="dark"] *)',
+        ),
+        loader: 'css',
+        resolveDir: dirname(path),
+      }));
+
       plugin.onLoad({ filter: /excalidraw[\\/]dist[\\/]prod[\\/]chunk-[^\\/]*\.js$/ }, ({ path }) => {
+        const raw = readFileSync(path, 'utf8');
+        if (
+          raw.includes('hb_subset_input_create_or_fail') &&
+          /export\{[^}]+as a,[^}]+as b,[^}]+as c,[^}]+as d\}/.test(raw)
+        ) {
+          wasmStubApplied = true;
+          return { contents: SUBSET_CHUNK_STUB, loader: 'js', resolveDir: dirname(path) };
+        }
         let contents = embeddedFontSource(path);
-        if (session && sdkPaperPicks.test(contents)) {
+        if (sdkPaperPicks.test(contents)) {
           contents = contents.replace(sdkPaperPicks, JSON.stringify(sessionPaperPicks));
           paperPicksApplied = true;
         }
@@ -67,17 +155,21 @@ const result = await build({
     },
   }],
 });
-if (session && !paperPicksApplied) throw new Error('Excalidraw canvas background presets were not found');
+
+if (!paperPicksApplied) throw new Error('Excalidraw canvas background presets were not found');
+if (!wasmStubApplied) throw new Error('Excalidraw WASM font-subsetter chunk was not found');
 const js = result.outputFiles.find(f => f.path.endsWith('.js')).text;
 const css = result.outputFiles.find(f => f.path.endsWith('.css')).text;
-// Cargo restores the archived SDK fonts before embedding the standalone MiniApp.
-const dir = session ? resolve(root, '../../src/nsh-ui/assets/vendor') : builtin;
-const target = resolve(dir, session ? 'session-whiteboard.js' : 'ui.runtime.pack');
-const content = session
-  ? '(()=>{const style=document.createElement("style");style.textContent=' + JSON.stringify(css) + ';document.head.append(style);})();\n' + js
-  : packBuiltinRuntime(readFileSync(resolve(builtin, 'dist/ui.bundle.js'), 'utf8'), css, js);
+const dir = resolve(root, '../../src/nsh-ui/assets/vendor');
+const target = resolve(dir, 'session-whiteboard.js');
+const content =
+  '(()=>{const style=document.createElement("style");style.textContent=' +
+  JSON.stringify(css) +
+  ';document.head.append(style);})();\n' +
+  js;
+
 if (!existsSync(target) || readFileSync(target, 'utf8') !== content) {
   if (process.argv.includes('--check')) process.exit(3);
-  mkdirSync(dir, {recursive:true});
-  writeFileSync(target,content);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(target, content);
 }

@@ -58,6 +58,35 @@ pub(crate) async fn ui_bundle_manifest() -> Result<Value, String> {
     openbitfun_obp::server::ui_bundle_manifest(source()).await
 }
 
+fn read_vendor_asset(logical_path: &str) -> Result<String, String> {
+    if let Ok(bundle) = source().current() {
+        if let Some(text) = bundle.read_vendor_asset_text(logical_path) {
+            return Ok(text);
+        }
+    }
+    if let Some(root) = fallback_web_root() {
+        if let Ok(bundle) = openbitfun_obp::ui_bundle::UiBundle::load_dir(&root) {
+            if let Some(text) = bundle.read_vendor_asset_text(logical_path) {
+                return Ok(text);
+            }
+        }
+    }
+    Err(format!(
+        "bundled renderer asset unavailable in CLI web UI bundle: {logical_path}"
+    ))
+}
+
+/// Registers the CLI's embedded `nsh-web` bundle as the whiteboard runtime
+/// provider so headless whiteboard scene tools reuse it without embedding a
+/// second copy in the binary.
+pub(crate) fn register_whiteboard_runtime_provider() {
+    openbitfun_core::product_runtime::register_whiteboard_runtime_provider(Arc::new(|| {
+        let mermaid = read_vendor_asset("assets/vendor/mermaid-11.17.2/mermaid.min.js")?;
+        let whiteboard = read_vendor_asset("assets/vendor/session-whiteboard.js")?;
+        Ok(openbitfun_core::product_runtime::combine_whiteboard_runtime(&mermaid, &whiteboard))
+    }));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -3,15 +3,22 @@ import { after, before, test } from 'node:test';
 import { createServer } from 'node:http';
 import { existsSync, readFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
-import { decodeBuiltinRuntime } from '../builtinRuntime.mjs';
 
 let server, browser, url;
 const channel = 'session-whiteboard';
+const mermaidScriptPath = new URL('../../../src/nsh-ui/assets/vendor/mermaid-11.17.2/mermaid.min.js', import.meta.url);
+const boardScriptPath = new URL('../../../src/nsh-ui/assets/vendor/session-whiteboard.js', import.meta.url);
 before(async () => {
-  const script = readFileSync(new URL('../../../src/nsh-ui/assets/vendor/session-whiteboard.js', import.meta.url));
+  const mermaidScript = readFileSync(mermaidScriptPath);
+  const script = readFileSync(boardScriptPath);
   const html = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; font-src data: blob:; img-src data: blob:; connect-src data: blob:">
-    <style>html,body,#root{height:100%;margin:0}</style><div id="root"></div><script src="/board.js"></script>`;
+    <style>html,body,#root{height:100%;margin:0}</style><div id="root"></div><script src="/mermaid.min.js"></script><script src="/board.js"></script>`;
   server = createServer((req, res) => {
+    if (req.url === '/mermaid.min.js') {
+      res.writeHead(200, {'content-type':'application/javascript'});
+      res.end(mermaidScript);
+      return;
+    }
     const js = req.url === '/board.js';
     res.writeHead(200, {'content-type':js ? 'application/javascript' : 'text/html; charset=utf-8'});
     res.end(js ? script : html);
@@ -425,17 +432,15 @@ test('a legacy Mermaid proposal can be previewed and added again after keyboard 
 });
 
 async function sceneWorker(t) {
-  const assets = new URL('../../../src/crates/contracts/product-domains/src/miniapp/builtin/assets/mind-map/', import.meta.url);
-  const archive = readFileSync(new URL('dist/ui.bundle.js', assets), 'utf8');
-  const packed = readFileSync(new URL('ui.runtime.pack', assets), 'utf8');
-  const [css, script] = decodeBuiltinRuntime(archive, packed);
+  const mermaid = readFileSync(mermaidScriptPath, 'utf8');
+  const script = readFileSync(boardScriptPath, 'utf8');
   const page=await browser.newPage();
   t.after(()=>page.close());
   return async function run(name,input,scene) {
     const request=Buffer.from(JSON.stringify({name,input,scene,sceneId:'fixture'})).toString('base64');
     await page.goto('about:blank');
     await page.setContent('<div hidden id="offline-scene-request">'+request+'</div>');
-    await page.addStyleTag({content:css});
+    await page.addScriptTag({content:mermaid});
     await page.addScriptTag({content:script});
     const value=await page.locator('#scene-result').textContent({timeout:12000});
     const result=JSON.parse(Buffer.from(value,'base64').toString());

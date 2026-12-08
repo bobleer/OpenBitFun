@@ -20,11 +20,16 @@ const jobs = signal<Job[]>([]);
 
 export async function renderWhiteboardScene(request: Record<string, unknown>): Promise<unknown> {
   const deadline = Date.now() + 60_000;
-  const asset = rendererAssets()?.whiteboardScript;
+  const assets = rendererAssets();
+  const asset = assets?.whiteboardScript;
+  const mermaidAsset = assets?.mermaidScript;
   if (!mounted || !asset || !(await WebView.available())) {
     throw new Error("The native desktop whiteboard renderer is unavailable");
   }
-  const script = await readRendererAsset(asset);
+  const scripts = await Promise.all(
+    (mermaidAsset ? [mermaidAsset, asset] : [asset]).map(readRendererAsset),
+  );
+  const script = scripts.join("\n");
   if (!mounted) throw new Error("The native desktop whiteboard renderer closed");
   const id = ++nextId;
   return new Promise((resolve, reject) => {

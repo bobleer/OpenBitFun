@@ -11,7 +11,7 @@ use chrono::Utc;
 use openbitfun_product_domains::miniapp::builtin::{
     seed_builtin_miniapps_with_host, BuiltinInstallMarker, BuiltinMiniAppSeedBundleRequest,
     BuiltinMiniAppSeedHost, BuiltinMiniAppSeedOutcome, BuiltinMiniAppSeedReport,
-    BuiltinSeedArtifacts, BUILTIN_INSTALL_MARKER,
+    BuiltinSeedArtifacts, BUILTIN_INSTALL_MARKER, WHITEBOARD_EXTERNAL_RUNTIME_MARKER,
 };
 pub use openbitfun_product_domains::miniapp::builtin::{
     BuiltinMiniAppBundle as BuiltinApp, BUILTIN_APPS,
@@ -114,6 +114,33 @@ impl BuiltinMiniAppSeedHost for CoreBuiltinMiniAppSeedHost {
                 .map_err(map_openbitfun_error_to_miniapp_port_error)
         })
     }
+
+    fn resolve_ui_js(&self, app: &'static BuiltinApp) -> MiniAppPortFuture<'_, Option<String>> {
+        Box::pin(async move {
+            if app.ui_js != WHITEBOARD_EXTERNAL_RUNTIME_MARKER {
+                return Ok(Some(app.ui_js.to_string()));
+            }
+            match tokio::task::spawn_blocking(
+                crate::product_runtime::load_whiteboard_runtime_script,
+            )
+            .await
+            {
+                Ok(Ok(script)) => Ok(Some(script)),
+                Ok(Err(reason)) => {
+                    log::warn!("skipping builtin miniapp '{}' seed: {}", app.id, reason);
+                    Ok(None)
+                }
+                Err(error) => {
+                    log::warn!(
+                        "skipping builtin miniapp '{}' seed after join failure: {}",
+                        app.id,
+                        error
+                    );
+                    Ok(None)
+                }
+            }
+        })
+    }
 }
 
 async fn prepare_builtin_seed_bundle(
@@ -121,13 +148,27 @@ async fn prepare_builtin_seed_bundle(
     request: BuiltinMiniAppSeedBundleRequest,
 ) -> OpenBitFunResult<()> {
     let app_dir = manager.path_manager().miniapp_dir(request.app.id);
-    miniapp_builtin_io::prepare_builtin_seed_bundle_files(
-        &app_dir,
-        request.app,
-        request.seeded_at_ms,
-    )
-    .await
-    .map_err(map_builtin_io_error)?;
+    match request.ui_js_override.as_deref() {
+        Some(ui_js) => {
+            miniapp_builtin_io::prepare_builtin_seed_bundle_files_with_ui_js(
+                &app_dir,
+                request.app,
+                Some(ui_js),
+                request.seeded_at_ms,
+            )
+            .await
+            .map_err(map_builtin_io_error)?;
+        }
+        None => {
+            miniapp_builtin_io::prepare_builtin_seed_bundle_files(
+                &app_dir,
+                request.app,
+                request.seeded_at_ms,
+            )
+            .await
+            .map_err(map_builtin_io_error)?;
+        }
+    }
 
     // Recompile to assemble the final compiled.html with bridge + theme + import map.
     manager.recompile(request.app.id, "dark", None).await?;

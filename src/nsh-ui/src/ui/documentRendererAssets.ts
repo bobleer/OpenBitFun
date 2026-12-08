@@ -1,4 +1,7 @@
 import { host } from "nsh";
+import { invokeCommand } from "../bridge";
+
+const BUNDLED_VENDOR_PREFIX = "obf-vendor://";
 
 export async function resolveBrowserAsset(asset: string): Promise<string> {
   const url = await host.call<string | null>("openbitfun.documentRendererAsset", { asset });
@@ -7,6 +10,11 @@ export async function resolveBrowserAsset(asset: string): Promise<string> {
 }
 
 export async function readRendererAsset(url: string): Promise<string> {
+  if (url.startsWith(BUNDLED_VENDOR_PREFIX)) {
+    return invokeCommand<string>("read_bundled_renderer_asset", {
+      assetPath: url.slice(BUNDLED_VENDOR_PREFIX.length),
+    });
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30_000);
   try {

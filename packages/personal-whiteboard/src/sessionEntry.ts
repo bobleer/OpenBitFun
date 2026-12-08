@@ -1,5 +1,9 @@
-// The desktop uses this bundle in both the interactive sidebar and isolated draft views.
-if (document.getElementById('native-scene-renderer')) {
+// Unified whiteboard runtime: serves the session sidebar, standalone MiniApp,
+// native WebView scene renderer, and offline Agent scene renderer from one bundle.
+const offlineRequest = document.getElementById('offline-scene-request');
+if (offlineRequest) {
+  void import('./sceneTools.js').then(({ runOfflineSceneTool }) => runOfflineSceneTool(offlineRequest));
+} else if (document.getElementById('native-scene-renderer')) {
   const channel = 'whiteboard-renderer';
   const post = (payload: Record<string, unknown>) =>
     (window as Window & { nsh?: { postMessage(raw: string): void } }).nsh?.postMessage(
@@ -25,6 +29,11 @@ if (document.getElementById('native-scene-renderer')) {
     }
   });
   post({ type: 'ready' });
+} else if (
+  document.getElementById('root')?.dataset.whiteboardMode === 'miniapp' ||
+  document.documentElement.hasAttribute('data-openbitfun-design-system-root')
+) {
+  void import('./App');
 } else {
   void import('./SessionBoard');
 }

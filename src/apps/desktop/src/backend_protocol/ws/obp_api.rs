@@ -122,6 +122,51 @@ pub async fn ui_bundle_manifest(request: UiBundleManifestRequest) -> Result<Valu
     }
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadBundledRendererAssetRequest {
+    pub asset_path: String,
+}
+
+/// Reads a packaged vendor renderer asset (e.g. `"assets/vendor/session-whiteboard.js"`)
+/// from the desktop host's single `nsh-web` bundle (decompressing `.br` on demand),
+/// with a debug-build fallback to `src/nsh-ui/assets/vendor`.
+pub(crate) fn read_bundled_vendor_asset(logical_path: &str) -> Result<String, String> {
+    let rel = logical_path.trim_start_matches('/');
+    if !rel.starts_with("assets/vendor/") || !openbitfun_obp::ui_bundle::is_valid_bundle_path(rel) {
+        return Err(format!("invalid renderer asset path: {logical_path}"));
+    }
+    if let Ok(bundle) = standalone_source().current() {
+        if let Some(text) = bundle.read_vendor_asset_text(rel) {
+            return Ok(text);
+        }
+    }
+    if cfg!(debug_assertions) {
+        let dev_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../nsh-ui")
+            .join(rel);
+        if dev_path.is_file() {
+            return std::fs::read_to_string(&dev_path)
+                .map_err(|error| format!("read {}: {error}", dev_path.display()));
+        }
+    }
+    Err(format!(
+        "bundled renderer asset unavailable: {logical_path}"
+    ))
+}
+
+/// Reads a single text document/whiteboard renderer asset from this desktop
+/// controller's bundled `nsh-web` resources (`ControllerLocal`).
+// @backend-command
+pub async fn read_bundled_renderer_asset(
+    request: ReadBundledRendererAssetRequest,
+) -> Result<String, String> {
+    let path = request.asset_path;
+    tokio::task::spawn_blocking(move || read_bundled_vendor_asset(&path))
+        .await
+        .map_err(|error| format!("read_bundled_renderer_asset join failed: {error}"))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

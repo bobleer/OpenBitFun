@@ -1327,6 +1327,7 @@ backend_commands![
     backend_protocol::ws::obp_revoke_paired_client,
     // The web UI bundle a browser loads from this device (wave 10).
     backend_protocol::ws::ui_bundle_manifest,
+    backend_protocol::ws::read_bundled_renderer_asset,
     // Device network (OpenBitFun Link in-process; OBP to other account devices)
     mesh::mesh_api::mesh_status,
     mesh::mesh_api::mesh_list_devices,

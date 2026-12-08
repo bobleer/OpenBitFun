@@ -5,9 +5,9 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
 import { injectedScript, readSource } from '../../../scripts/test-support/miniapp-bridge.mjs';
-import { builtinRuntimeLoader } from '../builtinRuntime.mjs';
 
 const assets = 'src/crates/contracts/product-domains/src/miniapp/builtin/assets/mind-map';
+const vendorAssets = 'src/nsh-ui/assets/vendor';
 const sdk = injectedScript({ app_id_esc: '"builtin-mind-map"' });
 let server, browser, url;
 
@@ -79,9 +79,13 @@ function initHost() {
 before(async () => {
   const bootstrap = '<script>(' + initHost.toString() + ')()</script><script>' + sdk + '</script>';
   const policy = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; connect-src 'self'; img-src data: blob:; font-src data:;\">";
-  const loader = builtinRuntimeLoader(readSource(assets + '/dist/ui.bundle.js'), readSource(assets + '/ui.runtime.pack'));
+  const mermaid = readSource(vendorAssets + '/mermaid-11.17.2/mermaid.min.js').replace(
+    'globalThis.__esbuild_esm_mermaid_nm',
+    '(globalThis.__esbuild_esm_mermaid_nm||__esbuild_esm_mermaid_nm)',
+  );
+  const runtime = '(()=>{\n' + mermaid + '\n})();\n' + readSource(vendorAssets + '/session-whiteboard.js');
   const html = readSource(assets + '/index.html').replace('<head>', () => '<head>' + policy + '<style>' + readSource(assets + '/style.css') + '</style>' + bootstrap)
-    .replace('</body>', () => '<script type="module">' + loader + '</script></body>');
+    .replace('</body>', () => '<script type="module">' + runtime + '</script></body>');
   assert.ok(Buffer.byteLength(html) < 16 * 1024 * 1024, 'Compiled document must fit in one MiniApp IPC frame');
   server = createServer((_req, res) => { res.writeHead(200, {'content-type':'text/html; charset=utf-8'}); res.end(html); });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

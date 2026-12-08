@@ -23,10 +23,15 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(fileURLToPath(import.meta.url), '..', '..');
 const require = createRequire(import.meta.url);
 export const VENDOR_SOURCE = join(root, 'src', 'nsh-ui', 'assets', 'vendor');
-export const VENDOR_TARGETS = [
-  join(root, 'src', 'apps', 'desktop-nsh', 'assets', 'vendor'),
-  join(root, 'src', 'apps', 'mobile-nsh', 'assets', 'vendor'),
-];
+export const DESKTOP_VENDOR_TARGET = join(root, 'src', 'apps', 'desktop-nsh', 'assets', 'vendor');
+export const MOBILE_VENDOR_TARGET = join(root, 'src', 'apps', 'mobile-nsh', 'assets', 'vendor');
+export const VENDOR_TARGETS = [DESKTOP_VENDOR_TARGET, MOBILE_VENDOR_TARGET];
+
+// `desktop-nsh` reads JS/CSS/TXT renderer assets on demand from the desktop
+// package's single `Resources/nsh-web` bundle (`read_bundled_renderer_asset`),
+// so only compact image artwork rendered by native `<Image>` widgets needs to
+// be mirrored into `src/apps/desktop-nsh/assets/vendor`.
+const DESKTOP_NATIVE_VENDOR_FILTER = file => /\.(webp|png|jpe?g|gif|svg)$/i.test(file);
 
 /** The pinned PDF.js dependency and its renderer are compiled as a classic script. */
 export function preparePdfRendererAsset({ check = false } = {}) {
@@ -186,8 +191,8 @@ export function syncVendorAssets({ check = false } = {}) {
     ...prepareWhiteboardRendererAsset({ check }),
     ...preparePdfRendererAsset({ check }), ...prepareFigureRendererAsset({ check }), ...prepareFigureMapAssets({ check }),
   ];
-  const syncDirectory = (source, target) => {
-    const sourceFiles = listFiles(source);
+  const syncDirectory = (source, target, filter = () => true) => {
+    const sourceFiles = listFiles(source).filter(filter);
     if (sourceFiles.length === 0) throw new Error(`no shared UI files under ${source}`);
     for (const file of sourceFiles) {
       const from = join(source, file);
@@ -207,7 +212,8 @@ export function syncVendorAssets({ check = false } = {}) {
     }
   };
   for (const target of VENDOR_TARGETS) {
-    syncDirectory(VENDOR_SOURCE, target);
+    const filter = target === DESKTOP_VENDOR_TARGET ? DESKTOP_NATIVE_VENDOR_FILTER : () => true;
+    syncDirectory(VENDOR_SOURCE, target, filter);
     syncDirectory(join(dirname(VENDOR_SOURCE), 'model-pools'), join(dirname(target), 'model-pools'));
   }
   return stale;
