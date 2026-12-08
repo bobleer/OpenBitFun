@@ -42,12 +42,3 @@ export interface DrawingEdit {
   to?: string;
 }
 export interface AssistResult { summary: string; drawingEdits?: DrawingEdit[]; boardEdits?: AssistBoardEdit[]; boardCreates?: AssistBoardCreates }
-export interface AssistTurn {
-  origin?: 'hostAgent';
-  kind?: 'compact';
-  compactionApplied?: boolean;
-  sessionId?: string;
-  id: string; message: string; status: 'running' | 'completed' | 'failed' | 'cancelled';
-  text: string; started: number; result?: AssistResult; error?: string; context: AssistContext;
-}
-export interface AssistState { turns: AssistTurn[]; modelName?: string; sessionId?: string }

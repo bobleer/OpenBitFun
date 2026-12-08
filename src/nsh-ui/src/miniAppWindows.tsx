@@ -43,7 +43,6 @@ import { createNormalSessionChatHooks } from "./miniAppChatBridge";
 import { openLibrary } from "./state";
 import { spacesView } from "./miniAppMarketStore";
 import { Icon, type IconName } from "./ui/icons";
-import { CrewBoardShell } from "./ui/CrewBoardChrome";
 import { Spinner } from "./ui/motion";
 import { ModalDialog } from "./ui/overlays";
 import { Button, IconButton, TextField } from "./ui/primitives";
@@ -610,7 +609,6 @@ function MiniAppWindowView(props: {
       {/* Main body: WebView + optional collapsible Chat drawer */}
       <View style={{ flex: 1, minHeight: 0, flexDirection: "row" }}>
         <View style={{ flex: 1, minHeight: 0, position: "relative" }}>
-          <CrewBoardShell session={session}>
           <If when={session.bootstrap()}>
             {boot => (
               <WebView
@@ -625,7 +623,6 @@ function MiniAppWindowView(props: {
                 baseUrl={boot().baseUrl}
                 incognito
                 injectedJavaScriptBeforeContentLoaded={SPACE_FRAME_SHIM}
-                onDownload={session.appId === "builtin-mind-map" ? event => session.sendEvent("whiteboard:download", { state: event.state, filename: event.filename }) : undefined}
                 onMessage={event => void session.receive(event.data)}
                 onLoad={() => void session.pageLoaded()}
                 onError={event => {
@@ -636,7 +633,6 @@ function MiniAppWindowView(props: {
               />
             )}
           </If>
-          </CrewBoardShell>
 
           <If when={session.status() === "opening" || session.status() === "failed"}>
             <View

@@ -98,15 +98,6 @@ pub async fn prepare_builtin_seed_bundle_files(
     app: &BuiltinMiniAppBundle,
     now: i64,
 ) -> MiniAppBuiltinIoResult<()> {
-    prepare_builtin_seed_bundle_files_with_ui_js(app_dir, app, None, now).await
-}
-
-pub async fn prepare_builtin_seed_bundle_files_with_ui_js(
-    app_dir: &Path,
-    app: &BuiltinMiniAppBundle,
-    ui_js_override: Option<&str>,
-    now: i64,
-) -> MiniAppBuiltinIoResult<()> {
     let source_dir = app_dir.join("source");
     tokio::fs::create_dir_all(&source_dir)
         .await
@@ -129,12 +120,7 @@ pub async fn prepare_builtin_seed_bundle_files_with_ui_js(
     write_text_file(&meta_path, &meta_json).await?;
 
     for (file_name, content) in builtin_source_files(app) {
-        let effective = if file_name == openbitfun_product_domains::miniapp::storage::UI_JS {
-            ui_js_override.unwrap_or(content)
-        } else {
-            content
-        };
-        write_text_file(&source_dir.join(file_name), effective).await?;
+        write_text_file(&source_dir.join(file_name), content).await?;
     }
 
     let pkg = build_builtin_package_json(app.id);

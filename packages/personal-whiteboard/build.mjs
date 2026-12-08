@@ -2,7 +2,6 @@
 // Xiaolai GB2312 font into the single unified whiteboard runtime
 // (`src/nsh-ui/assets/vendor/session-whiteboard.js`).
 import { build } from 'esbuild';
-import * as sass from 'sass';
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -62,8 +61,6 @@ const subsetToBase64 = async (buf) => toBase64(buf);
 export { Commands as a, subsetToBase64 as b, subsetToBinary as c, toBase64 as d };
 `;
 
-// Inject mode-specific stylesheets lazily only when that mode mounts, so
-// SessionBoard and standalone MiniApp styles never interfere with each other.
 function styleInjectorModule(cssText) {
   return `(() => {
     const s = document.createElement('style');
@@ -112,17 +109,9 @@ const result = await build({
         loader: 'js',
       }));
 
-      // Lazily inject mode-specific styles inside their respective entry modules.
-      plugin.onLoad({ filter: /[\\/]src[\\/](SessionBoard\.css|workbench\.scss|CrewBoardCanvas\.scss)$/ }, ({ path }) => {
-        const css = path.endsWith('.scss')
-          ? sass.compile(path, { style: 'compressed' }).css
-          : readFileSync(path, 'utf8');
-        return { contents: styleInjectorModule(css), loader: 'js', resolveDir: dirname(path) };
-      });
-      plugin.onLoad({ filter: /\.scss$/ }, ({ path }) => ({
-        contents: sass.compile(path, { style: 'compressed' }).css,
-        loader: 'css',
-        resolveDir: dirname(path),
+      plugin.onLoad({ filter: /[\\/]src[\\/]SessionBoard\.css$/ }, ({ path }) => ({
+        contents: styleInjectorModule(readFileSync(path, 'utf8')),
+        loader: 'js',
       }));
 
       // Reuse the SDK's dark UI styles, including portalled dialogs, independently

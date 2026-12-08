@@ -75,12 +75,9 @@ Each website owns its browser host. Playbook handles URL history and the
 clipboard. The public market uses its existing same-origin API and keeps file
 selection, cookies and sign-in redirects at that host boundary.
 
-The session whiteboard uses NSH for session actions and proposal previews. In
-the built-in personal whiteboard, the Space host draws the board picker, name
-dialog, export menu, and AI panel after the guest announces support. Excalidraw
-owns the drawing scene and its editing controls, including tool selection, zoom,
-keyboard shortcuts, undo and redo, and editor dialogs. Export and AI actions
-still use the existing editor and MiniApp SDK.
+The session whiteboard uses NSH for session actions and proposal previews.
+Excalidraw owns the drawing scene and its editing controls, including tool
+selection, zoom, keyboard shortcuts, undo and redo, and editor dialogs.
 
 ## Transport
 

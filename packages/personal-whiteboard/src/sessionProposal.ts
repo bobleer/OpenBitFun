@@ -177,10 +177,7 @@ export function applySceneProposal(
     },
   });
   const scene = new Map(existing);
-  for (const change of planDrawingChanges(
-    { getDrawingElements: () => [...captured.values()], getNote: () => undefined },
-    edits,
-  )) {
+  for (const change of planDrawingChanges([...captured.values()], edits)) {
     for (const el of change.after) scene.set(el.id, el);
   }
   const scope = boundsOf([...captured.values()]);

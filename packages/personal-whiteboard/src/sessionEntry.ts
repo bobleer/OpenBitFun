@@ -1,4 +1,4 @@
-// Unified whiteboard runtime: serves the session sidebar, standalone MiniApp,
+// Whiteboard runtime for the session sidebar,
 // native WebView scene renderer, and offline Agent scene renderer from one bundle.
 const offlineRequest = document.getElementById('offline-scene-request');
 if (offlineRequest) {
@@ -29,11 +29,6 @@ if (offlineRequest) {
     }
   });
   post({ type: 'ready' });
-} else if (
-  document.getElementById('root')?.dataset.whiteboardMode === 'miniapp' ||
-  document.documentElement.hasAttribute('data-openbitfun-design-system-root')
-) {
-  void import('./App');
 } else {
   void import('./SessionBoard');
 }

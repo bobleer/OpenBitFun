@@ -1,14 +1,12 @@
 import { convertToExcalidrawElements, newElementWith, restoreElements } from '@excalidraw/excalidraw';
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
 import { arrowElements } from './boardCompose';
-import type { CrewBoardModel } from './boardModel';
 import type { AssistContext, DrawingEdit, ModuleShape } from './types';
 
 const shapes = new Set<ModuleShape>(['rectangle', 'ellipse', 'diamond']);
 const isShape = (type: unknown): type is ModuleShape => shapes.has(type as ModuleShape);
 const editableFields = new Set(['id', 'text', 'shape', 'strokeColor', 'backgroundColor', 'from', 'to']);
 const color = (v: unknown) => typeof v === 'string' && (v === 'transparent' || /^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(v));
-export const editFormat = 'edits: [{id, text?, shape?: rectangle|ellipse|diamond, strokeColor?: hex, backgroundColor?: hex, from?: nodeId, to?: nodeId}]. Text edits rename a note, label, module, or arrow. Reconnect an existing arrow by its own id. Use IDs from the observed scope.';
 
 export function validateEdits(raw: unknown, context: AssistContext): DrawingEdit[] {
   if (!Array.isArray(raw)) throw new Error('Expected an array of board edits');
@@ -51,17 +49,15 @@ export interface DrawingChange {
 }
 
 /** Keep the original IDs, layer order, groups and styling when editing a drawing in place. */
-export function planDrawingChanges(model: Pick<CrewBoardModel, 'getDrawingElements' | 'getNote'>, edits: readonly DrawingEdit[]): DrawingChange[] {
-  const scene = model.getDrawingElements();
+export function planDrawingChanges(scene: readonly ExcalidrawElement[], edits: readonly DrawingEdit[]): DrawingChange[] {
   const byId = new Map(scene.map(el => [el.id, el]));
-  const rectOf = (id: string) => model.getNote(id) ?? byId.get(id);
   return edits.map(edit => {
     const old = byId.get(edit.id);
     if (!old) throw new Error('board_selection_changed');
     let next: ExcalidrawElement = old;
     const before = [old], after: ExcalidrawElement[] = [];
     if (edit.from && edit.to && old.type === 'arrow') {
-      const [route] = arrowElements([{ key: old.id, from: edit.from, to: edit.to }], rectOf);
+      const [route] = arrowElements([{ key: old.id, from: edit.from, to: edit.to }], id => byId.get(id));
       if (route?.type !== 'arrow') throw new Error('board_selection_changed');
       // Reconnecting replaces the route with a straight segment between the new bindings.
       next = newElementWith(old, { x: route.x, y: route.y, width: route.width, height: route.height, angle: 0,

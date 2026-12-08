@@ -261,42 +261,6 @@ The working scene and its review files live in the workspace under
 `.openbitfun/whiteboards/`. Each conversation has its own canvas.
 Use **Add to whiteboard** on a Mermaid reply to continue editing its diagram.
 
-## Personal whiteboard Space
-
-Open **Library → Spaces → Mind Map** to draw on an Excalidraw canvas. Press **N**
-to add a sticky note. Use **Whiteboard AI** to ask about selected objects, the
-visible area, or the whole board. On an empty board, choose the whole board and
-describe a mind map to create. Preview a proposal, check the notes, connections
-or editable diagram you want, then confirm. Ask it to rename a label, change
-a module's shape or colors, or reconnect an existing arrow. Select its endpoints
-as well, or choose the whole board. Undo and redo work on applied edits.
-
-Each board has its own hidden OpenBitFun Agent session. It uses the host's
-primary model and a system prompt dedicated to personal whiteboards. The Agent
-can call three tools across multiple model rounds:
-
-- `Read` inspects the immutable snapshot supplied for the current request.
-- `Grep` finds matching labels, object IDs, or arrow endpoints in that snapshot.
-- `ProposeWhiteboardChanges` prepares edits or additions for preview. Select the
-  changes to apply, then confirm them on the canvas.
-
-A host Agent can also use `MiniAppBrowser` to observe an open board and submit an
-`edit_board` proposal through `act_bridge`. It uses the same confirmation flow.
-
-Enter `/compact` in the board's AI panel to summarize the model context while
-keeping the visible conversation. **Clear current conversation** asks for
-confirmation, then clears that board's messages and model context. The canvas
-and confirmed diagrams stay available. Applying a Mermaid diagram saves its
-original source in the producing session at `artifacts/whiteboard/<turn-id>.mmd`.
-The original source is available as a reference when the request includes the
-diagram's elements.
-
-The Space saves boards and private AI history on its host device. The export
-menu offers editable Excalidraw, PNG and SVG. Existing personal mind maps open
-as linked notes. To rebuild the offline SDK bundle after a source or dependency
-change, run `pnpm --filter @openbitfun/personal-whiteboard build` after the
-design system packages have been built.
-
 ## Independent MiniApps
 
 MiniApps use a customizable titlebar in independent windows, with native macOS

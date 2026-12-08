@@ -16,7 +16,7 @@ pub const MINIAPP_AGENT_SURFACE: &str = "miniapp_agent";
 pub const MINIAPP_AGENT_SESSION_NAME: &str = "MiniApp Agent Run";
 pub const MINIAPP_AGENT_KIND: &str = "Standard";
 pub const WHITEBOARD_AGENT_KIND: &str = "PersonalWhiteboard";
-pub const WHITEBOARD_APP_ID: &str = "builtin-mind-map";
+pub use super::builtin::RETIRED_MIND_MAP_ID as WHITEBOARD_APP_ID;
 pub const AGENT_ACCESS_DISABLED_MESSAGE: &str = "Agent access is not enabled for this MiniApp";
 pub const UNKNOWN_AGENT_SESSION_MESSAGE: &str = "Unknown MiniApp agent session";
 pub const UNKNOWN_AGENT_RUN_MESSAGE: &str = "Unknown MiniApp agent run";

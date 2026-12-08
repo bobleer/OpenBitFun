@@ -14,8 +14,6 @@
 // claimed, forwarded into the page and answered the same way.
 
 import { lifecycle, platform, signal } from "nsh";
-import { crewAssistantProtocol, readCrewAssistantState, type CrewAssistantCommand, type CrewAssistantState } from "../../../packages/personal-whiteboard/src/crewAssistantChrome";
-import { crewBoardAppId, crewChromeProtocol, readCrewChromeState, type CrewChromeAction, type CrewChromeState } from "../../../packages/personal-whiteboard/src/crewChrome";
 import type { FileDialogFilter, FileDialogOptions } from "./windowShell";
 
 /** The page's `window.parent` is the page itself; its posts reach `onMessage`. */
@@ -211,8 +209,6 @@ export class SpaceFrameSession {
   readonly bootstrap = signal<SpaceFrameBootstrap | null>(null);
   readonly agentLog = signal<SpaceAgentEntry[]>([]);
   readonly agentReady = signal(false);
-  readonly crewChrome = signal<CrewChromeState | null>(null);
-  readonly crewAssistant = signal<CrewAssistantState | null>(null);
   private nonce = newNonce();
   private cursor = 0;
   private generation = 0;
@@ -246,24 +242,6 @@ export class SpaceFrameSession {
   /** Sends a host event (`chrome:action`, `chat:userMessage`, etc.) into the MiniApp document. */
   sendEvent(event: string, payload: unknown): void {
     this.event(event, payload);
-  }
-
-  sendCrewChromeAction(action: CrewChromeAction): void {
-    const state = this.crewChrome();
-    if (state && this.status() === "ready") this.event(crewChromeProtocol.action, { activeId: state.activeId, action });
-  }
-
-  sendCrewAssistantAction(command: CrewAssistantCommand): void {
-    const assistant = this.crewAssistant();
-    const chrome = this.crewChrome();
-    if (assistant && chrome?.assistantOpen && chrome.activeId === assistant.boardId && this.status() === "ready") {
-      this.event(crewAssistantProtocol.action, { boardId: assistant.boardId, command });
-    }
-  }
-
-  private clearCrewPresentation(): void {
-    this.crewChrome.set(null);
-    this.crewAssistant.set(null);
   }
 
   /** Loads the compact chat snapshot for a session owned by this window instance. */
@@ -301,7 +279,6 @@ export class SpaceFrameSession {
   async open(appearanceMode?: string): Promise<void> {
     const generation = ++this.generation;
     this.status.set("opening");
-    this.clearCrewPresentation();
     this.error.set("");
     this.loaded = false;
     this.cursor = 0;
@@ -362,7 +339,6 @@ export class SpaceFrameSession {
       this.status.set("ready");
       this.event("activate", {});
       this.event("chat:hostModeChange", { mode: this.deps.chat?.getHostMode?.() ?? "standalone" });
-      if (this.appId === crewBoardAppId) this.event(crewChromeProtocol.ready, null);
     } catch (error) {
       if (generation === this.generation) this.fail(error);
     }
@@ -374,7 +350,6 @@ export class SpaceFrameSession {
 
   private fail(error: unknown): void {
     const message = errorText(error);
-    this.clearCrewPresentation();
     // Another client took the view over: say so instead of a raw failure.
     if (/identity mismatch/i.test(message)) {
       this.status.set("replaced");
@@ -395,7 +370,6 @@ export class SpaceFrameSession {
 
   private stop(): void {
     this.generation++;
-    this.clearCrewPresentation();
     if (this.pollSleepTimer !== null) {
       clearTimeout(this.pollSleepTimer);
       this.pollSleepTimer = null;
@@ -491,24 +465,6 @@ export class SpaceFrameSession {
       return;
     }
     if (!data || typeof data !== "object") return;
-    if (data.type === crewAssistantProtocol.state) {
-      if (this.appId !== crewBoardAppId || this.status() !== "ready") return;
-      const state = data.state === null ? null : readCrewAssistantState(data.state);
-      if (state || data.state === null) this.crewAssistant.set(state);
-      return;
-    }
-    if (data.type === crewChromeProtocol.probe || data.type === crewChromeProtocol.state) {
-      if (this.appId !== crewBoardAppId || this.status() !== "ready") return;
-      if (data.type === crewChromeProtocol.probe) {
-        this.event(crewChromeProtocol.ready, null);
-      } else if (data.state === null) {
-        this.crewChrome.set(null);
-      } else {
-        const state = readCrewChromeState(data.state);
-        if (state) this.crewChrome.set(state);
-      }
-      return;
-    }
     if (data.type === "openbitfun:miniapp-agent-ready") {
       this.capabilities = Array.isArray(data.capabilities) ? data.capabilities.slice(0, 8).map(String) : [];
       this.actions = Array.isArray(data.actions) ? data.actions.filter((a: unknown) => typeof a === "string" && a).slice(0, 32) : [];

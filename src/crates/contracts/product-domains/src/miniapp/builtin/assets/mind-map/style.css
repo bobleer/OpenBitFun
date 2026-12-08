@@ -1,2 +1,0 @@
-/* Size the host surface before the offline editor finishes loading. */
-html, body, #root { height: 100%; margin: 0; }

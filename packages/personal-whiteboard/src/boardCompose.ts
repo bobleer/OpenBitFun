@@ -1,10 +1,8 @@
 import { newId } from './id';
 import { convertToExcalidrawElements } from '@excalidraw/excalidraw';
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
-import type { AssistBoardArrow, AssistBoardEdit, AssistBoardNewNote } from './types';
-import { isBoardDrawingElement, type BoardNote, type BoardNotePatch } from './boardModel';
+import type { AssistBoardEdit, AssistBoardNewNote, AssistBoardNote } from './types';
 
-/** Matches `CrewBoardModel.addNote`. */
 export const NEW_NOTE_SIZE = { width: 200, height: 136 } as const;
 const COLUMN_GAP = 48;
 const ROW_GAP = 24;
@@ -14,16 +12,6 @@ export interface Rect { x: number; y: number; width: number; height: number }
 export interface Obstacle extends Rect { id: string }
 export interface PlannedNote extends Rect { id: string; ref: string; text: string; group?: string }
 export interface PlannedArrow { key: string; from: string; to: string; label?: string }
-export interface BoardProposalPlan {
-  /** Existing notes. Positions come from the client layout, never from the model. */
-  patches: BoardNotePatch[];
-  edits?: import('./drawingEdits').DrawingChange[];
-  notes: PlannedNote[];
-  arrows: PlannedArrow[];
-  /** Converted Mermaid diagram, already placed on the board. */
-  diagram: ExcalidrawElement[];
-}
-
 interface Member { id: string; group: string; order: number; index: number; width: number; height: number; existing: boolean }
 
 function intersects(a: Rect, b: Rect) {
@@ -57,13 +45,13 @@ export function boundsOf(rects: readonly Rect[]): Rect | null {
  * whole block then slides right until it covers nothing else on the board.
  */
 export function planLayout(input: {
-  notes: readonly BoardNote[];
+  notes: readonly AssistBoardNote[];
   edits: readonly AssistBoardEdit[];
   newNotes: readonly AssistBoardNewNote[];
   scope: Rect | null;
   obstacles: readonly Obstacle[];
   makeId?: () => string;
-}): { patches: BoardNotePatch[]; notes: PlannedNote[]; area: Rect | null } {
+}): { patches: AssistBoardEdit[]; notes: PlannedNote[]; area: Rect | null } {
   const makeId = input.makeId ?? (() => newId());
   const byId = new Map(input.notes.map(note => [note.id, note]));
   const members: Member[] = [];
@@ -107,7 +95,7 @@ export function planLayout(input: {
   }
   const patches = input.edits.flatMap(edit => {
     if (!byId.has(edit.id)) return [];
-    const patch: BoardNotePatch = { id: edit.id };
+    const patch: AssistBoardEdit = { id: edit.id };
     if (edit.text !== undefined) patch.text = edit.text;
     if (edit.group !== undefined) patch.group = edit.group;
     const position = positions.get(edit.id);
@@ -120,15 +108,6 @@ export function planLayout(input: {
     return { id, ref: note.ref, text: note.text, ...(note.group ? { group: note.group } : {}), ...positions.get(id)!, ...NEW_NOTE_SIZE };
   });
   return { patches, notes, area };
-}
-
-/** Resolve model refs to note ids and keep arrows whose both ends exist. */
-export function planArrows(arrows: readonly AssistBoardArrow[], refs: ReadonlyMap<string, string>, exists: (id: string) => boolean): PlannedArrow[] {
-  return arrows.flatMap((arrow, index) => {
-    const from = refs.get(arrow.from) ?? arrow.from;
-    const to = refs.get(arrow.to) ?? arrow.to;
-    return exists(from) && exists(to) && from !== to ? [{ key: `arrow-${index}`, from, to, ...(arrow.label ? { label: arrow.label } : {}) }] : [];
-  });
 }
 
 function edgePoint(rect: Rect & { type?: string; angle?: number }, toward: { x: number; y: number }) {
@@ -163,12 +142,14 @@ export function arrowElements(arrows: readonly PlannedArrow[], rectOf: (id: stri
   });
 }
 
+const mermaidDrawingTypes = new Set(['freedraw', 'text', 'line', 'arrow', 'rectangle', 'ellipse', 'diamond', 'frame', 'iframe', 'embeddable', 'magicframe']);
+
 /** Convert Mermaid source into board drawings, placed at `at`. Unsupported pieces are dropped. */
 export async function mermaidElements(source: string, at: { x: number; y: number }): Promise<ExcalidrawElement[]> {
   const { parseMermaidToExcalidraw } = await import('@excalidraw/mermaid-to-excalidraw');
   const { elements } = await parseMermaidToExcalidraw(source, { themeVariables: { fontSize: '16px' } });
   const converted = convertToExcalidrawElements(elements, { regenerateIds: true })
-    .filter(element => isBoardDrawingElement(element) && element.type !== 'image');
+    .filter(element => mermaidDrawingTypes.has(element.type));
   const box = boundsOf(converted);
   if (!box) return [];
   return converted.map(element => ({ ...element, x: element.x - box.x + at.x, y: element.y - box.y + at.y }) as ExcalidrawElement);
