@@ -8,16 +8,11 @@ import {
   libraryTab, navigateScene, selectSession, type LibraryTab, type SceneId,
 } from "../state";
 import { componentAppearance, designControlColors, palette, radii, space } from "../theme";
+import { workbenchTabs as tabs, type WorkbenchTarget } from "../workbenchTabStore";
 import { Icon, type IconName } from "./icons";
 import { motionReduced, SelectionCapsule, type CapsuleFrame } from "./motion";
 import { ContextMenuOverlay, type DropdownMenuItem } from "./overlays";
 import { IconButton } from "./primitives";
-
-type WorkbenchTarget = { pinned?: boolean } & (
-  | { id: string; scene: "sessions"; sessionId: string; deviceId: string; workspaceId?: string; title: string }
-  | { id: string; scene: "library"; section: LibraryTab }
-  | { id: string; scene: Exclude<SceneId, "sessions" | "library">; titleKey: MessageKey }
-);
 
 const sceneLabels: Partial<Record<SceneId, MessageKey>> = {
   overview: "nav.overview",
@@ -51,7 +46,6 @@ const libraryIcons: Record<LibraryTab, IconName> = {
   routines: "clock",
 };
 
-const tabs = signal<readonly WorkbenchTarget[]>([]);
 export const workbenchTabCount = computed(() => tabs().length);
 
 const currentTarget = computed((): WorkbenchTarget | null => {

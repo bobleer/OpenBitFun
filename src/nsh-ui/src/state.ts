@@ -97,6 +97,7 @@ import {
 } from "./api";
 import { compactLayout, layout } from "./theme";
 import { noteTranscriptSource } from "./toolDetailStore";
+import { removeSessionTab } from "./workbenchTabStore";
 import {
   activeSessionId, activeSessionDevice, activeSessionKey,
   secondarySessionId, secondarySessionDevice, secondarySessionKey, splitPaneOpen, sideQuestionOpen,
@@ -1082,6 +1083,7 @@ export function removeSessionFromEvent(sessionId: string, device: string): void 
     clearStreamedText();
   }
   secondaryPaneBridge?.clearIfMatches({ sessionId, deviceId: owner });
+  removeSessionTab(sessionId, owner);
 }
 
 let activeStepCount = 0;
@@ -2766,21 +2768,24 @@ export async function renameSession(sessionId: string, name: string): Promise<bo
 /** Apply an owner-confirmed archive or restore to any pane showing that session. */
 export function applySessionArchive(sessionId: string, workspace: WorkspaceKey, archived: boolean): void {
   const device = fleetActive() ? workspace.deviceId : "";
-  if (archived) secondaryPaneBridge?.clearIfMatches({ sessionId, deviceId: device });
   const current = activeWorkspaceKey();
-  if (current?.workspaceId !== workspace.workspaceId || current.deviceId !== device) return;
-  catalogueGeneration++;
-  // An archived session keeps its row so the archived list can restore it.
-  const nextStatus = archived ? "archived" : "active";
-  sessions.update(rows => rows.map(item => item.sessionId === sessionId
-    ? { ...item, status: nextStatus, persistedStatus: nextStatus } : item));
-  if (archived && activeSessionKey() === sessionKey(sessionId, device)) {
+  if (current?.workspaceId === workspace.workspaceId && current.deviceId === device) {
+    catalogueGeneration++;
+    // An archived session keeps its row so the archived list can restore it.
+    const nextStatus = archived ? "archived" : "active";
+    sessions.update(rows => rows.map(item => item.sessionId === sessionId
+      ? { ...item, status: nextStatus, persistedStatus: nextStatus } : item));
+  }
+  if (!archived) return;
+  if (activeSessionKey() === sessionKey(sessionId, device)) {
     cancelPendingTranscriptBackfill();
     transcriptCursor = null;
     transcriptHasEarlier.set(false);
     setActiveSession(null);
     sessionTurns.set([]);
   }
+  secondaryPaneBridge?.clearIfMatches({ sessionId, deviceId: device });
+  removeSessionTab(sessionId, device);
 }
 
 export async function archiveSessionRow(sessionId: string, archived: boolean): Promise<boolean> {

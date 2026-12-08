@@ -403,6 +403,7 @@ test("a peer deletion clears its split pane and preserves the same session id on
   const { subscribeAgentEvents } = await import("../src/agentEvents");
   const { selectSecondarySession } = await import("../src/splitSessionStore");
   const { secondarySessionKey, sessions } = await import("../src/state");
+  const { workbenchTabs } = await import("../src/workbenchTabStore");
   const connection = fakeConnection(ENTRY);
   installBackendConnection(connection);
   await connection.ready();
@@ -411,11 +412,15 @@ test("a peer deletion clears its split pane and preserves the same session id on
   selectSession("twinned", "dev-a", "ws-1", { freshlyCreated: true });
   selectSecondarySession("twinned", "dev-b", "ws-1", { freshlyCreated: true });
   sessions.set([{ sessionId: "twinned", sessionName: "Primary copy" }]);
+  workbenchTabs.set(["dev-a", "dev-b"].map(deviceId => ({
+    id: `workbench-session-${deviceId}/twinned`, scene: "sessions", deviceId, sessionId: "twinned", title: deviceId,
+  })));
   expect(secondarySessionKey()).toBe("dev-b/twinned");
   connection.push([{ event: "agentic://session-deleted", payload: { sessionId: "twinned" }, origin: "dev-b", seq: 1 }]);
   await settle();
   expect(secondarySessionKey()).toBe(null);
   expect(activeSessionKey()).toBe("dev-a/twinned");
+  expect(workbenchTabs().map(tab => tab.id)).toEqual(["workbench-session-dev-a/twinned"]);
   expect(sessions().some(row => row.sessionId === "twinned")).toBe(true);
 });
 

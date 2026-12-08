@@ -467,6 +467,35 @@ test("desktop workbench tabs show scroll buttons only in available directions wh
   expect(app.shows(left)).toBe(false);
 });
 
+for (const action of ["archive", "delete"] as const) {
+  test(`sidebar ${action} closes the background session tab and keeps the current conversation open`, async () => {
+    const backend = createBackend();
+    const app = await open("./fixtures/windowsCaptionApp.tsx", {
+      platform: "windows", width: 1440, height: 900, host: { handlers: backend.handlers },
+    });
+    const first = "id:workbench-session-/session-1";
+    const second = "id:workbench-session-/session-2";
+    await openSession(app, "NSH skeleton");
+    await app.waitFor(first);
+    await openSession(app, "Terminal migration");
+    await app.waitFor(second);
+
+    async function removeFromSidebar(sessionId: string) {
+      await app.hover(`id:sidebar-session-${sessionId} >> nth=0`);
+      await app.press(`sidebar-session-actions-${sessionId}`);
+      await app.press(`session-menu-${action}-${sessionId}`);
+      if (action === "delete") await app.press("session-delete-confirm");
+    }
+    await removeFromSidebar("session-1");
+    await app.waitFor(first, { state: "gone" });
+    expect(app.shows(second)).toBe(true);
+    expect(app.shows("Port the terminal.")).toBe(true);
+
+    await removeFromSidebar("session-2");
+    await app.waitFor(second, { state: "gone" });
+  });
+}
+
 test("desktop workbench tabs keep sessions, Home, and the task board reachable from the caption", async () => {
   const backend = createBackend();
   const app = await open("./fixtures/windowsCaptionApp.tsx", {
