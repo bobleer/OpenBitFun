@@ -1,7 +1,7 @@
 import { cleanup, Clipboard, effect, keymap as keyboard, signal, type Bounds, type PasteEvent, type Point } from "nsh";
 import {
   createRichEditor, defineExtension, Document, HardBreak, Paragraph, RichEditor, RichEditorPlugin,
-  history, keymap, setTextSelection, type RichEditorRef, type RichNodeJSON, type RichStepJSON,
+  history, keymap, scrollIntoView, setTextSelection, type RichEditorRef, type RichNodeJSON, type RichStepJSON,
 } from "nsh/base";
 import { tr } from "../i18n";
 import { promptReferenceParts, promptReferencesIn } from "../promptReferences";
@@ -326,6 +326,7 @@ export function PromptReferenceEditor(props: {
       origin: "api",
     });
     editor.dispatch({ steps: [], meta: { "closeHistory$": true } });
+    editor.run(scrollIntoView());
     lastRevision = editor.revision;
     if (next !== props.draft()) props.onChange(next, caret);
     ref?.focus();
