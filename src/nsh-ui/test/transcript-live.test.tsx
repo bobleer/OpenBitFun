@@ -419,11 +419,14 @@ test("waiting hands off cleanly to live thinking and SmoothDisclosure toggles wi
   backend.setRunningTurn("session-flow", turnId);
   await send("agentic://dialog-turn-started", { userInput: "Explain the pipeline" });
   await app.waitFor("label:turn-waiting-indicator");
+  expect(app.texts()).toContain("Waiting");
+  expect(app.texts()).not.toContain("Thinking…");
 
   // First thinking chunk hands off from TurnWaitingIndicator to ThinkingBlock in place.
   await send("agentic://text-chunk", { roundId: "r1", contentType: "thinking", text: "Tracing event pipeline carefully." });
   await app.waitUntil(() => !app.shows("label:turn-waiting-indicator"));
   expect(app.texts()).toContain("Thinking…");
+  expect(app.texts()).not.toContain("Waiting");
   expect(app.texts().join("\n")).not.toContain("Tracing event pipeline carefully.");
 
   // SmoothDisclosure opens to show reasoning, then collapses cleanly.

@@ -3673,7 +3673,7 @@ function TurnWaitingIndicator(props: {
       <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, flexShrink: 1, minWidth: 0 }}>
         <ActiveFlowText
           active={() => true}
-          text={() => tr("state.thinking")}
+          text={() => tr("state.waiting")}
           mutedColor={() => palette().textMuted}
           brightColor={() => palette().text}
           style={textStyle("label", { color: palette().textMuted, tabular: true })}

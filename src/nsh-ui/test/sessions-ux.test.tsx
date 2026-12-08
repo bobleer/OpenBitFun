@@ -3597,6 +3597,8 @@ test("sending a message immediately shows a waiting indicator until streaming st
   await app.press("Send");
   await app.waitFor("Explain the boot flow");
   await app.waitFor("label:turn-waiting-indicator");
+  expect(app.texts()).toContain("Waiting");
+  expect(app.texts()).not.toContain("Thinking…");
 
   // Still visible after dialog-turn-started while awaiting first token (TTFT).
   await app.host.send("openbitfun.event", {
@@ -3604,6 +3606,8 @@ test("sending a message immediately shows a waiting indicator until streaming st
     payload: { sessionId: "session-wait", turnId: "turn-wait-1", userInput: "Explain the boot flow" },
   });
   await app.waitFor("label:turn-waiting-indicator");
+  expect(app.texts()).toContain("Waiting");
+  expect(app.texts()).not.toContain("Thinking…");
 
   // Hides once a tool starts running inside the folded group, and the folded group absorbs
   // inter-round waiting in place ("Thinking…") with zero vertical bounce.
