@@ -165,7 +165,6 @@ export function subscribeContextUsage(): void {
     if (!payload) return;
     const sessionId = String(payload.sessionId ?? payload.session_id ?? "");
     if (!sessionId) return;
-    if (payload.isSubagent === true || payload.is_subagent === true) return;
     const used = num(payload, "inputTokens", "input_tokens");
     if (used === undefined) return;
     const max = num(payload, "maxContextTokens", "max_context_tokens") ?? null;

@@ -86,6 +86,7 @@ export interface ToolCallView {
   startedAt?: number;
   /** What a subagent the call started did, as the host nested it. */
   subagentItems?: TranscriptItemView[];
+  subagentSessionId?: string;
   /** A GenerativeUI call's source as it streamed (`GenUIStream`), before its arguments closed. */
   genuiStream?: { source: string; title?: string; format: string };
   /** Bounded argument stream for plan-producing tools before Started gives the complete input. */
@@ -149,6 +150,7 @@ export function toolCallOf(tool: TranscriptToolView, turn?: TranscriptTurnView):
     ...(tool.diffStats ? { diffStats: tool.diffStats } : {}),
     ...(tool.plan ? { plan: tool.plan } : {}),
     ...(typeof tool.durationMs === "number" ? { durationMs: tool.durationMs } : {}),
+    ...(tool.subagentSessionId ? { subagentSessionId: tool.subagentSessionId } : {}),
     ...(tool.subagentItems?.length ? { subagentItems: tool.subagentItems } : {}),
   };
 }
@@ -303,7 +305,7 @@ const EDIT_TOOL_NAMES = new Set(["edit", "editfile", "multiedit", "strreplace", 
 const OTHER_STEP_TOOL_NAMES = new Set([
   "skill", "loadskill", "useskill", "invokeskill",
   "todo", "todowrite", "createplan",
-  "task", "agentspawn", "agentfork",
+  "task", "agentspawn", "agentfork", "agentsendinput",
   "askuserquestion", "submitcodereview", "launchreviewagent",
   "openbitfuncontrol", "controlhub", "worktree", "portforward",
   "generativeui", "genui", "nativeui",

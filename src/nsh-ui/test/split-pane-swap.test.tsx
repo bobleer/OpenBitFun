@@ -291,3 +291,82 @@ test("swapping while a completed turn is settling completes the handoff on its n
   await completeEvent;
   expect(app.shows(`${PRIMARY} >> text:Persisted after swap.`)).toBe(true);
 });
+
+test("agent tool rows open their child in the right pane on the parent's device", async () => {
+  const backend = createBackend();
+  const childTurn = (text: string) => [{ turnId: text, userMessage: { content: text } }];
+  withTurns(backend, {
+    parent: [{
+      turnId: "delegation", userMessage: { content: "Delegate the checks" },
+      modelRounds: [{
+        toolItems: [
+          { id: "spawn", toolName: "AgentSpawn", subagentSessionId: "child-one" },
+          { id: "fork", toolName: "AgentFork" },
+          { id: "followup", toolName: "AgentSendInput", toolCall: { input: { agent_id: "worker", prompt: "Continue" } } },
+          { id: "missing", toolName: "AgentSendInput", toolCall: { input: { agent_id: "missing" } } },
+        ],
+      }],
+    }],
+    "child-one": childTurn("Spawned child transcript"),
+    "child-two": childTurn("Forked child transcript"),
+  });
+  const base = backend.handlers["openbitfun.invoke"];
+  backend.handlers["openbitfun.invoke"] = (data: unknown) => {
+    const { action, request } = data as { action: string; request: { session_id?: string } };
+    if (action === "load_persisted_session_metadata" && request.session_id === "child-one") {
+      return { ok: true, transport: "dev", value: {
+        sessionId: "child-one", sessionName: "Worker", agentType: "GeneralPurpose",
+      } };
+    }
+    if (action !== "get_session_lineage") return base(data);
+    return { ok: true, transport: "dev", value: { sessions: [
+      { parentSessionId: "another-parent", agentId: "worker", sessionId: "unrelated-child" },
+      { parentSessionId: "parent", agentId: "worker", sessionId: "child-one", agentType: "GeneralPurpose", sessionName: "Worker" },
+      { parentSessionId: "parent", parentToolCallId: "fork", sessionId: "child-two", agentType: "Explore", sessionName: "Explorer" },
+    ] } };
+  };
+  const host = fleetObpHost(backend, {
+    fleet: { protocol: 1, cursorState: {}, deviceId: "entry" },
+    navigator: { revision: 1, full: true, removedDeviceIds: [], devices: [
+      fleetDeviceRow("entry", "Entry", [], { isClientDevice: true }),
+      fleetDeviceRow("owner", "Owner", [{ workspaceId: "ws", name: "Project", rootPath: "/project",
+        sessions: [fleetSessionRow("owner", "ws", "parent", "Parent session")] }]),
+    ] },
+  });
+  const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, platform: "web", host: { handlers: host.handlers } });
+  await app.press("id:sidebar-session-parent");
+  await app.waitFor(`${PRIMARY} >> text:Delegate the checks`);
+  await app.press("label:explore-group-explore:tool:spawn");
+  const openChild = (id: string) => app.press(`id:open-subagent-explore:tool:spawn|${id}`);
+  await openChild("spawn");
+  await app.waitFor(`${SECONDARY} >> text:Spawned child transcript`);
+  await app.waitFor("label:secondary-agent-picker >> text:GeneralPurpose");
+  expect(host.fleetCalls.find(c => c.command === "load_persisted_session_metadata")).toMatchObject({
+    target: "owner", args: { request: { session_id: "child-one", workspace_id: "ws" } },
+  });
+  expect(host.fleetCalls.some(c => c.command === "get_session_lineage")).toBe(false);
+  await openChild("fork");
+  await app.waitFor(`${SECONDARY} >> text:Forked child transcript`);
+  await app.waitFor("label:secondary-agent-picker >> text:Explore");
+  await openChild("followup");
+  await app.waitFor(`${SECONDARY} >> text:Spawned child transcript`);
+  await app.waitFor("label:secondary-agent-picker >> text:GeneralPurpose");
+  await openChild("missing");
+  await app.waitFor("This tool call has no available child session.");
+  expect(app.shows(`${PRIMARY} >> text:Delegate the checks`)).toBe(true);
+  expect(app.shows(`${SECONDARY} >> text:Spawned child transcript`)).toBe(true);
+  expect(app.shows(`${PRIMARY} >> text:Standard`)).toBe(true);
+  await app.type("secondary-composer", "Continue the check");
+  await app.press("secondary-send-turn");
+  await app.waitUntil(() => host.fleetCalls.some(c => c.command === "submit_user_message"));
+  expect(host.fleetCalls.find(c => c.command === "submit_user_message")).toMatchObject({
+    target: "owner", args: { request: { sessionId: "child-one", agentType: "GeneralPurpose" } },
+  });
+  const lookups = host.fleetCalls.filter(c => c.command === "get_session_lineage");
+  expect(lookups.length).toBe(3);
+  expect(lookups.every(c => c.target === "owner")).toBe(true);
+  for (const sessionId of ["child-one", "child-two"]) {
+    expect(host.fleetCalls.some(c => c.command === "get_session_transcript_view" && c.target === "owner"
+      && (c.args.request as { session_id?: string }).session_id === sessionId)).toBe(true);
+  }
+});

@@ -2836,6 +2836,8 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "chat.tool.arguments": "參數",
   "chat.tool.matches": "{{count}} 個結果",
   "chat.tool.moreRows": "另有 {{count}} 項未顯示",
+  "chat.tool.openSubagent": "開啟子工作階段",
+  "chat.tool.subagentUnavailable": "此工具呼叫目前沒有可開啟的子工作階段。",
   "chat.tool.openSession": "開啟工作階段",
   "chat.tool.rejected": "已拒絕",
   "chat.tool.cancelled": "已取消",

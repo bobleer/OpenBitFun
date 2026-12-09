@@ -1316,6 +1316,7 @@ fn remote_chat_history_turn_from_core_turn(
                 .tool_items
                 .iter()
                 .map(|item| RemoteChatHistoryToolItem {
+                    subagent_session_id: item.subagent_session_id.clone(),
                     id: item.id.clone(),
                     name: item.effective_name().to_string(),
                     call: RemoteChatHistoryToolCall {

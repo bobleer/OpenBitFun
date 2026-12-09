@@ -540,6 +540,9 @@ pub struct TranscriptToolView {
     /// parent's own answer.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subagent_items: Vec<TranscriptItemView>,
+    /// The child session linked to this invocation by the runtime.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent_session_id: Option<String>,
 }
 
 /// One thing a reader sees in a turn, in the order it happened.
@@ -942,6 +945,7 @@ fn transcript_turn_view(turn: RemoteChatHistoryTurn) -> TranscriptTurnView {
                         duration_ms: item.duration_ms,
                         start_ms: item.start_ms,
                         plan,
+                        subagent_session_id: item.subagent_session_id,
                         subagent_items: Vec::new(),
                     },
                 },
@@ -1409,6 +1413,7 @@ mod tests {
                 tool_items: vec![RemoteChatHistoryToolItem {
                     id: "tool-task".to_string(),
                     name: "Task".to_string(),
+                    subagent_session_id: Some("child-session".into()),
                     call: RemoteChatHistoryToolCall {
                         id: "call-1".to_string(),
                         input: serde_json::json!({"description": "look around"}),
@@ -1506,6 +1511,11 @@ mod tests {
         assert_eq!(tool.success, Some(true));
         assert_eq!(tool.result_for_assistant.as_deref(), Some("done"));
         assert_eq!(tool.subagent_items.len(), 1);
+        let mut wire = serde_json::to_value(tool).unwrap();
+        assert_eq!(wire["subagentSessionId"], "child-session");
+        wire.as_object_mut().unwrap().remove("subagentSessionId");
+        let legacy: TranscriptToolView = serde_json::from_value(wire).unwrap();
+        assert!(legacy.subagent_session_id.is_none());
     }
 
     #[test]
@@ -1842,6 +1852,7 @@ mod tests {
                     duration_ms: None,
                     start_ms: 1,
                     plan: None,
+                    subagent_session_id: None,
                     subagent_items: Vec::new(),
                 }
             };
@@ -2033,6 +2044,7 @@ mod tests {
             duration_ms: None,
             start_ms: 1,
             plan: None,
+            subagent_session_id: None,
             subagent_items: Vec::new(),
         };
         let mut tool = edit.clone();

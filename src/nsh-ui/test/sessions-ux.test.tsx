@@ -1297,6 +1297,36 @@ test("the context ring reports the window the host measured", async () => {
   await app.waitFor("1.2K of 128K tokens (1%)");
 });
 
+test("a split child restores its own context usage and keeps live updates in its narrow menu", async () => {
+  const backend = createBackend();
+  const invoke = backend.handlers["openbitfun.invoke"];
+  backend.handlers["openbitfun.invoke"] = (data: unknown) => {
+    const response = invoke(data) as { ok: boolean; value?: Record<string, unknown> };
+    const { action, request } = data as { action?: string; request?: { session_id?: string } };
+    if (action !== "get_session_transcript_view" || !response.ok) return response;
+    const used = request?.session_id === "session-2" ? 16_000 : 32_000;
+    return { ...response, value: { ...response.value, contextUsage: { used, max: 128_000 } } };
+  };
+  const app = await open("../App.tsx", { ...DESKTOP, width: 1600, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.press("id:session-split-toggle");
+  await app.waitFor("secondary-context-usage");
+  await app.hover("secondary-context-usage");
+  await app.waitFor("16.0K of 128K tokens (13%)");
+  await app.host.send("openbitfun.event", {
+    event: "agentic://token-usage-updated",
+    payload: { sessionId: "session-2", inputTokens: 64_000, maxContextTokens: 128_000, isSubagent: true },
+  });
+  await app.waitFor("64.0K of 128K tokens (50%)");
+  await app.hover("context-usage");
+  await app.waitFor("32.0K of 128K tokens (25%)");
+  await app.drag("session-split-handle", { x: 350 });
+  await app.waitFor("secondary-context-usage", { state: "gone" });
+  await app.press("secondary-composer-plus");
+  await app.press("secondary-context-usage");
+  await app.waitFor("64.0K of 128K tokens (50%)");
+});
+
 test("slash commands run the host command instead of sending a turn", async () => {
   const backend = createBackend();
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });

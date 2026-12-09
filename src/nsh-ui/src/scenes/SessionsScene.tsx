@@ -32,6 +32,7 @@ import { errorMessageOf } from "../backendConnection";
 import { bindPickerNavigation } from "../ui/pickerNavigation";
 import { ConversationGreeting, WelcomeGreeting } from "../../../../design-system/packages/nsh-ui/src/welcome";
 import { bindShortcutById } from "../shortcutsStore";
+import { openToolSubagent } from "../subagentNavigation";
 import { captureSessionDraft, primaryComposerDraft, secondaryComposerDraft, stageComposerChange, type ComposerDraft, type ComposerDraftTarget } from "../composerDraftStore";
 import {
   dismissExternalSlashDialog,
@@ -3462,7 +3463,9 @@ function SessionToolCard(props: {
   const toolWorkspaceId = () => owner()?.workspace.workspaceId ?? (props.pane === 1 ? secondaryWorkspaceId() : activeWorkspaceId());
   return <If when={artifact()} else={
     <If when={toolKindOf(props.call) === "question" && state() !== "running" && state() !== "confirmation"}
-      else={<ToolCard call={props.call} cardId={props.cardId} status={state()} reviewTarget={reportTarget()} live={props.live} activateFileWorkspace={activateFileWorkspace} sessionId={toolSessionId()} workspaceId={toolWorkspaceId()} />}>
+      else={<ToolCard call={props.call} cardId={props.cardId} status={state()} reviewTarget={reportTarget()} live={props.live} activateFileWorkspace={activateFileWorkspace}
+        onOpenSubagent={() => void openToolSubagent(props.call, props.pane, props.sessionKey, toolWorkspaceId())}
+        sessionId={toolSessionId()} workspaceId={toolWorkspaceId()} />}>
       <QuestionOutcomeCard call={props.call} id={props.call.id ?? props.cardId} sessionKey={props.sessionKey}
         turnId={props.turnId} send={(origin, message) => sendSessionCardMessage(origin, message, "immediate")}
         fallback={<ToolCard call={props.call} cardId={props.cardId} status={state()} live={props.live} />} />
@@ -6781,9 +6784,21 @@ const activeContextUsage = computed(() => contextUsageFor(activeSessionId(), act
 
 const popoverContextUsage = computed(() => {
   const targetId = contextTargetSessionId();
-  if (targetId) return contextUsageFor(targetId, contextTargetDeviceId() || undefined, contextTargetIsBtw());
+  if (targetId || contextTargetIsBtw()) return contextUsageFor(targetId, contextTargetDeviceId() || undefined, contextTargetIsBtw());
   return activeContextUsage();
 });
+
+function openContextUsage(
+  sessionId: string | null, deviceId: string | undefined, btw: boolean, anchor: ViewRef | null, align: "start" | "end",
+) {
+  closePickers();
+  contextTargetSessionId.set(sessionId);
+  contextTargetDeviceId.set(deviceId ?? "");
+  contextTargetIsBtw.set(btw);
+  contextRingAnchor.set(anchor);
+  contextUsageAlign.set(align);
+  contextPopoverOpen.set(true);
+}
 
 /** How full the context window is, with details on hover, focus or press. */
 function ContextUsageRing(props: {
@@ -6819,14 +6834,9 @@ function ContextUsageRing(props: {
             )}
             onPress={() => {
               props.onFocusPane?.();
-              contextTargetSessionId.set(props.sessionId ? props.sessionId() : activeSessionId());
-              contextTargetDeviceId.set(props.deviceId ? props.deviceId() : activeSessionDevice());
-              contextTargetIsBtw.set(Boolean(props.btw));
-              contextRingAnchor.set(triggerRef);
-              contextUsageAlign.set("end");
-              const next = !contextPopoverOpen();
-              closePickers();
-              contextPopoverOpen.set(next);
+              if (contextPopoverOpen()) closePickers();
+              else openContextUsage(props.sessionId ? props.sessionId() : activeSessionId(),
+                props.deviceId ? props.deviceId() : activeSessionDevice(), Boolean(props.btw), triggerRef, "end");
             }}
             style={{
               width: chatComposerMetrics.controlHeight,
@@ -7081,22 +7091,6 @@ function composerPlusItems(compact: boolean): DropdownMenuItem[] {
             agentPickerOpen.set(true);
           }),
     });
-    const usage = activeContextUsage();
-    if (usage) {
-      items.push({
-        id: "context",
-        icon: "activity",
-        label: tr("chat.context.tooltip"),
-        trailingHint: usage.ratio !== null ? formatPercent(usage.ratio) : formatTokens(usage.used),
-        accessibilityLabel: "context-usage",
-        onSelect: fromPlus(() => {
-          contextRingAnchor.set(composerPlusAnchor());
-          contextUsageAlign.set("start");
-          closePickers();
-          contextPopoverOpen.set(true);
-        }),
-      });
-    }
   }
   return items;
 }
@@ -7707,6 +7701,26 @@ function SessionComposer(props: SessionComposerProps) {
       localPlusOpen.update(v => !v);
     }
   };
+  const plusMenuItems = () => {
+    const collapsed = collapseInline();
+    const items = props.plusItems(collapsed, localPlusAnchor, closePlus);
+    if (!collapsed || !props.showContextRing) return items;
+    const btw = props.pane === "btw";
+    const usage = contextUsageFor(props.sessionId(), props.deviceId?.(), btw);
+    if (usage) items.push({
+      id: "context",
+      icon: "activity",
+      label: tr("chat.context.tooltip"),
+      trailingHint: usage.ratio !== null ? formatPercent(usage.ratio) : formatTokens(usage.used),
+      accessibilityLabel: props.contextAccessibilityLabel ?? "context-usage",
+      onSelect: () => {
+        closePlus();
+        props.onFocusPane?.();
+        openContextUsage(props.sessionId(), props.deviceId?.(), btw, localPlusAnchor(), "start");
+      },
+    });
+    return items;
+  };
   const sessionControls = () => <>
     <If when={Boolean(props.showPermissionShield)}>
       <ComposerPermissionShield pane={props.pane} sessionId={props.sessionId} compact={isTouch}
@@ -7963,7 +7977,7 @@ function SessionComposer(props: SessionComposerProps) {
       <DropdownMenu
         open={localPlusOpen()}
         anchor={localPlusAnchor()}
-        items={props.plusItems(collapseInline(), localPlusAnchor, closePlus)}
+        items={plusMenuItems()}
         placement="top"
         align="start"
         onClose={closePlus}

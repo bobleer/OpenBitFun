@@ -2610,6 +2610,7 @@ pub struct RemoteChatHistoryThinkingItem {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RemoteChatHistoryToolItem {
+    pub subagent_session_id: Option<String>,
     pub id: String,
     pub name: String,
     pub call: RemoteChatHistoryToolCall,

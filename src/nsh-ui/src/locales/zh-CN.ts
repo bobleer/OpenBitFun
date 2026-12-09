@@ -2836,6 +2836,8 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "chat.tool.arguments": "参数",
   "chat.tool.matches": "{{count}} 个结果",
   "chat.tool.moreRows": "另有 {{count}} 项未显示",
+  "chat.tool.openSubagent": "打开子会话",
+  "chat.tool.subagentUnavailable": "此工具调用暂无可打开的子会话。",
   "chat.tool.openSession": "打开会话",
   "chat.tool.rejected": "已拒绝",
   "chat.tool.cancelled": "已取消",

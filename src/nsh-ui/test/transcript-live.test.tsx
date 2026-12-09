@@ -395,6 +395,23 @@ test("streaming ParamsPartial chunks resolve semantic targets without leaking ra
   });
   await app.waitFor("git status --short");
   expect(app.texts().join("\n")).not.toContain("ntrollers.rs");
+
+  const followup = { tool_id: "t-followup", tool_name: "AgentSendInput" };
+  await send("agentic://tool-event", {
+    roundId: "r1",
+    toolEvent: { ...followup, event_type: "ParamsPartial", params: '{"agent_id":"explore_hello","prompt":"Check the total' },
+  });
+  await app.waitFor("text:Check the total");
+  await send("agentic://tool-event", {
+    roundId: "r1",
+    toolEvent: { ...followup, event_type: "Started", params: { agent_id: "explore_hello", prompt: "Check the total again" } },
+  });
+  await send("agentic://tool-event", {
+    roundId: "r1", toolEvent: { ...followup, event_type: "Completed", result: "ok" },
+  });
+  await app.waitFor("text:Delegated");
+  expect(app.texts()).toContain("Check the total again");
+  expect(app.texts()).not.toContain("AgentSendInput");
 });
 
 test("waiting hands off cleanly to live thinking and SmoothDisclosure toggles without stale content", async () => {

@@ -104,7 +104,7 @@ const FILE_PARTIAL_NAMES = new Set([
 ]);
 const SEARCH_PARTIAL_NAMES = new Set(["grep", "searchfiles", "codebasesearch", "glob", "findfiles"]);
 const LS_PARTIAL_NAMES = new Set(["ls", "listdir", "listdirectory"]);
-const TASK_PARTIAL_NAMES = new Set(["task", "agentspawn", "agentfork"]);
+const TASK_PARTIAL_NAMES = new Set(["task", "agentspawn", "agentfork", "agentsendinput"]);
 const SKILL_PARTIAL_NAMES = new Set(["skill", "loadskill", "useskill", "invokeskill"]);
 
 function cleanSingleLine(value: string, limit = 160): string {

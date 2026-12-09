@@ -241,6 +241,7 @@ export interface TranscriptImage {
 }
 
 export interface TranscriptToolView {
+  subagentSessionId?: string;
   ptcToolCounts?: Record<string, number>;
   id: string;
   name: string;
@@ -385,11 +386,11 @@ export const getSessionTranscriptView = (
   }, options);
 
 /** Reads the owner metadata for a session whose fleet row only carries a summary. */
-export const loadPersistedSessionMetadata = (sessionId: string, workspaceId: string) =>
+export const loadPersistedSessionMetadata = (sessionId: string, workspaceId: string, options?: InvokeCommandOptions) =>
   invokeCommand<SessionSummary | null>("load_persisted_session_metadata", {
     session_id: sessionId,
     workspace_id: workspaceId,
-  });
+  }, options);
 
 export interface OperationDiffResult {
   filePath: string;

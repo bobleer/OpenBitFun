@@ -640,7 +640,8 @@ export function rememberWorkspaceSessionSummaries(
       const dev = fleetActive() ? (row.deviceId ?? deviceId) : "";
       const key = `${dev}/${row.sessionId}`;
       const existing = next[key];
-      if (!existing || existing.sessionName !== row.sessionName || existing.lastUpdated !== row.lastUpdated || existing.workspaceId !== row.workspaceId) {
+      if (!existing || existing.sessionName !== row.sessionName || existing.agentType !== row.agentType
+        || existing.lastUpdated !== row.lastUpdated || existing.workspaceId !== row.workspaceId) {
         next[key] = row;
         changed = true;
       }
@@ -652,7 +653,11 @@ export function rememberWorkspaceSessionSummaries(
 export function sessionSummaryOnDevice(sessionId: string | null, deviceId: string): SessionSummary | null {
   if (!sessionId) return null;
   const effectiveDevice = fleetActive() ? deviceId : "";
-  return sessions().find(row => row.sessionId === sessionId && (!fleetActive() || (row.deviceId ?? deviceContext()) === deviceId))
+  const first = sessionRowsById().get(sessionId);
+  const listed = first && fleetActive() && (first.deviceId ?? deviceContext()) !== deviceId
+    ? sessions().find(row => row.sessionId === sessionId && (row.deviceId ?? deviceContext()) === deviceId)
+    : first;
+  return listed
     ?? reviewSessionHeaders()[`${deviceId}/${sessionId}`]
     ?? workspaceSessionSummaryCacheFor(backendConnection())()[`${effectiveDevice}/${sessionId}`]
     ?? null;
@@ -2628,7 +2633,7 @@ export function agentTypeOf(sessionId: string | null, deviceId?: string): string
   if (bound) return bound;
   const fleetRow = fleetSessionRow(device, sessionId);
   if (deviceId && fleetRow?.agentType?.trim()) return fleetRow.agentType.trim();
-  const stored = sessionRowsById().get(sessionId)?.agentType;
+  const stored = sessionSummaryOnDevice(sessionId, device)?.agentType;
   if (stored && stored.trim()) return stored.trim();
   if (fleetRow?.agentType && fleetRow.agentType.trim()) return fleetRow.agentType.trim();
   if (sessionId !== activeSessionId()) return DEFAULT_AGENT_TYPE;

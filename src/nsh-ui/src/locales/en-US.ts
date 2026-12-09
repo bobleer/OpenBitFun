@@ -2837,6 +2837,8 @@ export const enUSMessages = {
   "chat.tool.arguments": "Arguments",
   "chat.tool.matches": "{{count}} results",
   "chat.tool.moreRows": "{{count}} more not shown",
+  "chat.tool.openSubagent": "Open child session",
+  "chat.tool.subagentUnavailable": "This tool call has no available child session.",
   "chat.tool.openSession": "Open session",
   "chat.tool.rejected": "Rejected",
   "chat.tool.cancelled": "Cancelled",

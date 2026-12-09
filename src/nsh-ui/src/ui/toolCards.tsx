@@ -133,6 +133,7 @@ const KIND_BY_NAME: Record<string, ToolKind> = {
   task: "task",
   agentspawn: "task",
   agentfork: "task",
+  agentsendinput: "task",
   askuserquestion: "question",
   submitcodereview: "review",
   viewimage: "image",
@@ -1089,9 +1090,11 @@ function WebLinkRow(props: { row: WebResultRow }) {
   );
 }
 
+const agentSessionTools = new Set(["agentspawn", "agentfork", "agentsendinput"]);
+
 function subagentSessionOf(call: ToolCallView): string {
-  const input = inputRecord(call);
-  const fromInput = firstStringOf(input, ["session_id", "sessionId"]);
+  if (call.subagentSessionId) return call.subagentSessionId;
+  const fromInput = firstStringOf(inputRecord(call), ["session_id", "sessionId"]);
   if (fromInput) return fromInput;
   const record = resultRecord(call.result);
   return record ? firstStringOf(record, ["session_id", "sessionId", "subagent_session_id", "subagentSessionId"]) : "";
@@ -1328,7 +1331,7 @@ function ToolImagePreview(props: { src: string }) {
   );
 }
 
-function ToolBody(props: { call: ToolCallView; cardId: string; kind: ToolKind; reviewTarget?: ReviewTarget | null; openFile: OpenToolFile }) {
+function ToolBody(props: { subagentHeaderAction?: boolean; call: ToolCallView; cardId: string; kind: ToolKind; reviewTarget?: ReviewTarget | null; openFile: OpenToolFile }) {
   const kind = () => props.kind;
   const isRunCode = () => normalizeToolName(props.call.name) === "runcode";
   const fetchedPage = computed(() => {
@@ -1392,7 +1395,7 @@ function ToolBody(props: { call: ToolCallView; cardId: string; kind: ToolKind; r
       <If when={kind() === "task" && (props.call.subagentItems?.length ?? 0) > 0}>
         <SubagentSteps call={props.call} cardId={props.cardId} />
       </If>
-      <If when={kind() === "task" ? subagentSessionOf(props.call) : ""}>
+      <If when={kind() === "task" && !props.subagentHeaderAction ? subagentSessionOf(props.call) : ""}>
         {sessionId => (
           <SmallButton
             label={tr("chat.tool.openSession")}
@@ -1646,6 +1649,7 @@ function toolFilePath(call: ToolCallView): string | null {
  */
 export function ToolCard(props: {
   call: ToolCallView; cardId: string; status?: ToolRunState; reviewTarget?: ReviewTarget | null; live?: boolean;
+  onOpenSubagent?: () => void;
   activateFileWorkspace?: () => boolean;
   sessionId?: string | null;
   workspaceId?: string | null;
@@ -1729,6 +1733,7 @@ export function ToolCard(props: {
   });
 
   const activelyRunning = computed(() => state() === "running" && !waiting());
+  const subagentHeaderAction = () => Boolean(props.onOpenSubagent) && agentSessionTools.has(normalizeToolName(props.call.name));
   const titleLabel = computed(() => toolTitleOf(props.call, state(), kind()));
   const targetLabel = computed(() => {
     if (kind() === "webfetch" && expanded() && expandable() && firstStringOf(inputRecord(props.call), ["url"])) return "";
@@ -1741,13 +1746,22 @@ export function ToolCard(props: {
     live={props.live}
     muted={muted()} confirmation={state() === "confirmation"} hint={hoverHint() || undefined}
     onToggle={() => toggleCard(props.cardId)}
-    actions={<If when={filePath() ?? ""}>
-      {() => <IconButton icon="external-link" size="xs" iconSize={toolCardMetrics.iconSize}
-        accessibilityLabel={"open-tool-file-" + props.call.name}
-        tooltip={tr("sessions.openInFiles")}
-        style={{ alignSelf: "center", width: toolCardHeaderHeight(), height: toolCardHeaderHeight() }}
-        onPress={() => void openHeaderFile()} />}
-    </If>}
+    actions={<>
+      <If when={subagentHeaderAction()}>
+        <IconButton icon="panel-right" size="xs" iconSize={toolCardMetrics.iconSize}
+          boxSize={toolCardHeaderHeight()}
+          accessibilityLabel={tr("chat.tool.openSubagent")} tooltip={tr("chat.tool.openSubagent")}
+          testID={`open-subagent-${props.cardId}`}
+          onPress={() => props.onOpenSubagent?.()} />
+      </If>
+      <If when={filePath() ?? ""}>
+        {() => <IconButton icon="external-link" size="xs" iconSize={toolCardMetrics.iconSize}
+          accessibilityLabel={"open-tool-file-" + props.call.name}
+          tooltip={tr("sessions.openInFiles")}
+          style={{ alignSelf: "center", width: toolCardHeaderHeight(), height: toolCardHeaderHeight() }}
+          onPress={() => void openHeaderFile()} />}
+      </If>
+    </>}
     leading={
       <If when={activelyRunning()} else={
           <Icon name={waiting() ? "clock" : ICON_BY_KIND[kind()]}
@@ -1848,7 +1862,7 @@ export function ToolCard(props: {
       </If>
     </>}
     body={() => <>
-      <ToolBody call={detailedToolCall(props.call)} cardId={props.cardId} kind={kind()} reviewTarget={props.reviewTarget} openFile={openFile} />
+      <ToolBody subagentHeaderAction={subagentHeaderAction()} call={detailedToolCall(props.call)} cardId={props.cardId} kind={kind()} reviewTarget={props.reviewTarget} openFile={openFile} />
       <ToolDetailNotice call={props.call} cardId={props.cardId} />
     </>}
   />;

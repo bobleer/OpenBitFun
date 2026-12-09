@@ -171,6 +171,8 @@ function fakeToolView(raw: unknown, fallbackId: string): FixtureRecord | null {
   const status = text(pick(record, "status")) || (hasResult ? "completed" : "completed");
   const error = text(pick(result, "error")) || text(pick(record, "error"));
   const out: FixtureRecord = { id, name, input: input ?? null, status, startMs: num(pick(record, "startTime", "start_time")) ?? 0 };
+  const childSessionId = text(pick(record, "subagentSessionId", "subagent_session_id"));
+  if (childSessionId) out.subagentSessionId = childSessionId;
   const success = pick(result, "success");
   if (typeof success === "boolean") out.success = success;
   if (error) out.error = error;
