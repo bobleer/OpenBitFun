@@ -207,6 +207,8 @@ function ToolGroupCard(props: {
   const count = () => props.group.toolNames.filter(name => props.selected.has(name)).length;
   const checked = () => count() === total();
   const rowStyle = () => ({
+    alignSelf: "stretch" as const,
+    borderRadius: 0,
     minHeight: compactLayout() ? layout.touchTarget : 38,
     paddingHorizontal: space.md,
     paddingVertical: space.xs,
@@ -269,7 +271,7 @@ function ToolGroupCard(props: {
                         textOverflow: "ellipsis",
                       }}
                     >
-                      {description()}
+                      {description().replace(/\s+/g, " ")}
                     </Text>
                   )}
                 </If>
