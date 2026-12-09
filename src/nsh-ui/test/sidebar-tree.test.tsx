@@ -720,3 +720,42 @@ for (const legacy of [false, true]) {
     expect(host.fleetCalls.some(call => ["get_workspace_icon", "set_workspace_icon"].includes(call.command))).toBe(false);
   });
 }
+
+test("sidebar session timestamps always render compact English units (1s/1m/1h/1d)", async () => {
+  const now = Date.now();
+  const nav = {
+    revision: 12,
+    full: true,
+    removedDeviceIds: [],
+    totals: { running: 0, waiting: 0, unread: 0 },
+    devices: [
+      fleetDeviceRow(
+        "dev-a",
+        "MacBook",
+        [
+          {
+            workspaceId: "ws-1",
+            name: "OpenBitFun",
+            rootPath: "/repo",
+            isHostCurrent: true,
+            sessions: [
+              fleetSessionRow("dev-a", "ws-1", "s-min", "Recent minutes", now - 19 * 60_000),
+              fleetSessionRow("dev-a", "ws-1", "s-hour", "Recent hours", now - 16 * 3_600_000),
+              fleetSessionRow("dev-a", "ws-1", "s-day", "Recent day", now - 86_400_000),
+            ],
+          },
+        ],
+        { isClientDevice: true },
+      ),
+    ],
+  };
+  const backend = createBackend({ configs: { app: { language: "zh-CN" } } });
+  const host = fleetObpHost(backend, { fleet: ENTRY, navigator: nav });
+  const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, host: { handlers: host.handlers } });
+  await showDevices(app);
+  await app.waitFor("text:工作区");
+  await app.waitFor("text:19m");
+  expect(app.shows("text:16h")).toBe(true);
+  expect(app.shows("text:1d")).toBe(true);
+  expect(app.texts().some(t => t.includes("分钟前") || t.includes("小时前") || t.includes("天前"))).toBe(false);
+});

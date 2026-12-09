@@ -177,6 +177,11 @@ test("a wrapped turn footer on a phone expands vertically without overlapping th
   await app.waitFor("label:NSH skeleton");
   await app.press("label:NSH skeleton");
   await app.waitFor("turn-footer-turn-1");
+  expect(
+    app.shows(
+      "label:turn-footer-turn-1 >> text:DeepSeek-V4.1-Flash-1017-Long-Model-Name · 37m52s · 13.4M in · 62.9K out · 13.3M cached",
+    ),
+  ).toBe(true);
   await app.waitFor("text:Follow-up question after long metadata");
 
   const copyBox = app.layout("copy-answer-turn-1")!;

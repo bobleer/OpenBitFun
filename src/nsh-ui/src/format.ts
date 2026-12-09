@@ -630,6 +630,50 @@ export function formatRelativeTime(value?: number, nowMs: number = Date.now()): 
 }
 
 /**
+ * Compact English relative age for dense list rows (`1s`, `19m`, `16h`, `1d`,
+ * `2w`, `3mo`, `1y`), independent of the active UI locale.
+ */
+export function formatCompactRelativeTime(value?: number, nowMs: number = Date.now()): string {
+  if (!value || !Number.isFinite(value) || !Number.isFinite(nowMs)) return "";
+  const diffSec = Math.max(0, Math.floor((nowMs - value) / 1000));
+  if (diffSec < 60) return `${Math.max(1, diffSec)}s`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m`;
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) return `${diffHours}h`;
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays < 7) return `${diffDays}d`;
+  if (diffDays < 30) return `${Math.floor(diffDays / 7)}w`;
+  if (diffDays < 365) return `${Math.min(11, Math.floor(diffDays / 30))}mo`;
+  return `${Math.floor(diffDays / 365)}y`;
+}
+
+/**
+ * Compact multi-unit duration for turn metadata (`450ms`, `1s`, `1m2s`,
+ * `1h2m3s`, `1d2h3m4s`), rounding sub-second boundaries cleanly without decimals.
+ */
+export function formatCompactDuration(durationMs?: number | null): string {
+  if (durationMs === null || durationMs === undefined || !Number.isFinite(durationMs) || durationMs <= 0) {
+    return "";
+  }
+  const roundedMs = Math.round(durationMs);
+  if (roundedMs < 1000) {
+    return `${Math.max(1, roundedMs)}ms`;
+  }
+  const totalSeconds = Math.round(durationMs / 1000);
+  const days = Math.floor(totalSeconds / 86_400);
+  const hours = Math.floor((totalSeconds % 86_400) / 3_600);
+  const minutes = Math.floor((totalSeconds % 3_600) / 60);
+  const seconds = totalSeconds % 60;
+  return [
+    days > 0 ? `${days}d` : "",
+    hours > 0 ? `${hours}h` : "",
+    minutes > 0 ? `${minutes}m` : "",
+    seconds > 0 ? `${seconds}s` : "",
+  ].join("");
+}
+
+/**
  * Locale-aware duration formatter following OpenBitFun's carry policy: rounded
  * seconds carry cleanly into minutes, and rounded minutes carry cleanly into
  * hours (never rendering `1h 60m` or `0m 60s`).

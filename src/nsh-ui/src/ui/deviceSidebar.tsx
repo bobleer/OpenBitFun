@@ -54,7 +54,7 @@ import {
 } from "../deviceTree";
 import { deviceCanCreateWorkspace, deviceMenuItems, newWorkspaceOn } from "../deviceActions";
 import { compactLayout, componentChromeAppearance, layout, palette, radii, space, textStyle } from "../theme";
-import { formatRelativeTime } from "../format";
+import { formatCompactRelativeTime, formatRelativeTime } from "../format";
 import { StateMark, deviceException, deviceGlyphIcon, stateColor, type MarkState } from "./fleet";
 import { Icon, type IconName } from "./icons";
 import { MOTION_DURATION, SmoothDisclosure, animateLayout, paintTransition, rotatingChevronStyle } from "./motion";
@@ -328,7 +328,7 @@ function SessionRow(props: { node: DeviceTreeNode; workspaceId: string; row: Tre
         <If
           when={hovered() || menuOpen() || alwaysShowRowActions()}
           else={
-            <If when={props.row.ageMs ? formatRelativeTime(props.row.ageMs) : ""}>
+            <If when={props.row.ageMs ? formatCompactRelativeTime(props.row.ageMs) : ""}>
               {age => (
                 <Text
                   style={{

@@ -1,6 +1,8 @@
 import { expect, open, test } from "nsh/test";
 import {
   formatBucket,
+  formatCompactDuration,
+  formatCompactRelativeTime,
   formatDate,
   formatDuration,
   formatMonthYear,
@@ -1825,6 +1827,21 @@ test("i18n normalizes locales, translates reactively across en-US/zh-CN/zh-TW, a
     expect(weekdayShortLabels(true)[0]).toBe("一");
     expect(formatRelativeTime(1_000_000 - 5 * 60_000, 1_000_000)).toBe("5 分钟前");
     expect(formatRelativeTime(1_000_000 + 2 * 3_600_000, 1_000_000)).toBe("2 小时后");
+    expect(formatCompactRelativeTime(1_000_000 - 400, 1_000_000)).toBe("1s");
+    expect(formatCompactRelativeTime(1_000_000 - 19 * 60_000, 1_000_000)).toBe("19m");
+    expect(formatCompactRelativeTime(1_000_000 - 16 * 3_600_000, 1_000_000)).toBe("16h");
+    expect(formatCompactRelativeTime(1_000_000 - 2 * 86_400_000, 1_000_000)).toBe("2d");
+    expect(formatCompactRelativeTime(1_000_000 - 14 * 86_400_000, 1_000_000)).toBe("2w");
+    expect(formatCompactRelativeTime(1_000_000 - 65 * 86_400_000, 1_000_000)).toBe("2mo");
+    expect(formatCompactRelativeTime(1_000_000 - 400 * 86_400_000, 1_000_000)).toBe("1y");
+    expect(formatCompactDuration(450)).toBe("450ms");
+    expect(formatCompactDuration(999.6)).toBe("1s");
+    expect(formatCompactDuration(1_200)).toBe("1s");
+    expect(formatCompactDuration(17_600)).toBe("18s");
+    expect(formatCompactDuration(59_500)).toBe("1m");
+    expect(formatCompactDuration(62_000)).toBe("1m2s");
+    expect(formatCompactDuration(3_723_000)).toBe("1h2m3s");
+    expect(formatCompactDuration(90_061_000)).toBe("1d1h1m1s");
     expect(formatDate(Date.UTC(2026, 10, 19, 12, 0))).toContain("2026年");
     expect(formatTimestamp(Date.UTC(2026, 10, 19, 12, 30))).toContain("年");
     expect(formatBucket("2026-01-02T00:00:00Z", false)).toContain("月");

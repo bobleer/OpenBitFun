@@ -299,7 +299,7 @@ test("tauri transcript progressively discloses thinking, compact tool strips, ch
   await app.waitFor("label:explore-group-explore:tool:turn-rich-1-0-tool-0");
   expect(app.texts()).not.toContain("cargo test -p core");
   expect(app.texts()).not.toContain("main.rs");
-  await app.waitFor("Primary model · 1.2s");
+  await app.waitFor("Primary model · 1s");
 
   // Expanding the process group reveals every tool step in chronological order.
   await app.press("label:explore-group-explore:tool:turn-rich-1-0-tool-0");

@@ -22,6 +22,7 @@ import {
 } from "../agentEvents";
 import {
   foldNonTextRuns,
+  formatCompactDuration,
   turnDurationMs,
   turnEffectiveModel,
   turnFailureOf,
@@ -272,13 +273,7 @@ export function turnTimestampOf(turn: unknown): number | undefined {
 
 export function turnMetadataLabel(turn: unknown): string {
   const model = turnEffectiveModel(turn) ?? "";
-  const durationMs = turnDurationMs(turn);
-  const duration =
-    durationMs !== null && Number.isFinite(durationMs) && durationMs > 0
-      ? durationMs >= 1000
-        ? `${(durationMs / 1000).toFixed(1)}s`
-        : `${Math.round(durationMs)}ms`
-      : "";
+  const duration = formatCompactDuration(turnDurationMs(turn));
   return [model, duration].filter(Boolean).join(" · ");
 }
 
