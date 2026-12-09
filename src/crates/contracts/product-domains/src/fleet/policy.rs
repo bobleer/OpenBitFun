@@ -76,44 +76,68 @@ pub fn compare_devices(a: &FleetDeviceFacts, b: &FleetDeviceFacts) -> Ordering {
         .then_with(|| a.device_id.cmp(&b.device_id))
 }
 
-/// Session order inside a workspace: most recent activity first, then id.
+/// Session order inside a workspace: active sessions first (waiting for user
+/// attention ahead of running/queued), then most recent activity first, then
+/// id.
 fn compare_sessions(a: &FleetSession, b: &FleetSession) -> Ordering {
-    b.last_activity_ms
-        .cmp(&a.last_activity_ms)
+    b.activity_rank()
+        .cmp(&a.activity_rank())
+        .then_with(|| b.last_activity_ms.cmp(&a.last_activity_ms))
         .then_with(|| a.session_id.cmp(&b.session_id))
 }
 
 /// Workspace order inside a device: assistant workspaces first (the device's
-/// primary assistant ahead of any other assistant), then the host's current
-/// workspace, then the most recent session activity, then name, then id.
+/// primary assistant ahead of any other assistant), then workspaces with
+/// active sessions (waiting ahead of running/queued), then most recently used
+/// (max of workspace access time and latest session activity), then
+/// `is_host_current` as a tie-breaker, then name, then id.
+pub fn compare_workspaces_with_activity_rank(
+    a: &FleetWorkspace,
+    a_active_rank: u8,
+    a_latest: u64,
+    b: &FleetWorkspace,
+    b_active_rank: u8,
+    b_latest: u64,
+) -> Ordering {
+    let is_assistant = |workspace: &FleetWorkspace| workspace.kind == FleetWorkspaceKind::Assistant;
+    let is_primary =
+        |workspace: &FleetWorkspace| is_assistant(workspace) && workspace.is_primary_assistant;
+    let a_recent = a_latest.max(a.last_accessed_ms);
+    let b_recent = b_latest.max(b.last_accessed_ms);
+    is_assistant(b)
+        .cmp(&is_assistant(a))
+        .then_with(|| is_primary(b).cmp(&is_primary(a)))
+        .then_with(|| b_active_rank.cmp(&a_active_rank))
+        .then_with(|| b_recent.cmp(&a_recent))
+        .then_with(|| b.is_host_current.cmp(&a.is_host_current))
+        .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        .then_with(|| a.workspace_id.cmp(&b.workspace_id))
+}
+
+/// Workspace order inside a device when only session recency timestamps are
+/// available (no active-session rank).
 pub fn compare_workspaces_with_activity(
     a: &FleetWorkspace,
     a_latest: u64,
     b: &FleetWorkspace,
     b_latest: u64,
 ) -> Ordering {
-    let is_assistant = |workspace: &FleetWorkspace| workspace.kind == FleetWorkspaceKind::Assistant;
-    let is_primary =
-        |workspace: &FleetWorkspace| is_assistant(workspace) && workspace.is_primary_assistant;
-    is_assistant(b)
-        .cmp(&is_assistant(a))
-        .then_with(|| is_primary(b).cmp(&is_primary(a)))
-        .then_with(|| b.is_host_current.cmp(&a.is_host_current))
-        .then_with(|| b_latest.cmp(&a_latest))
-        .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-        .then_with(|| a.workspace_id.cmp(&b.workspace_id))
+    compare_workspaces_with_activity_rank(a, 0, a_latest, b, 0, b_latest)
 }
 
 fn compare_workspaces(a: &FleetWorkspace, b: &FleetWorkspace) -> Ordering {
-    let latest = |workspace: &FleetWorkspace| {
-        workspace
-            .sessions
-            .iter()
-            .map(|session| session.last_activity_ms)
-            .max()
-            .unwrap_or(0)
+    let summary = |workspace: &FleetWorkspace| {
+        let mut active_rank = 0u8;
+        let mut latest = workspace.last_accessed_ms;
+        for session in &workspace.sessions {
+            active_rank = active_rank.max(session.activity_rank());
+            latest = latest.max(session.last_activity_ms);
+        }
+        (active_rank, latest)
     };
-    compare_workspaces_with_activity(a, latest(a), b, latest(b))
+    let (a_rank, a_latest) = summary(a);
+    let (b_rank, b_latest) = summary(b);
+    compare_workspaces_with_activity_rank(a, a_rank, a_latest, b, b_rank, b_latest)
 }
 
 // ---------------------------------------------------------------------------
@@ -1706,5 +1730,137 @@ mod tests {
         let bounded = project_device(&client, Some(&digest("mac", wide, wide_sessions)));
         assert_eq!(bounded.workspaces.len(), MAX_WORKSPACES_PER_DEVICE);
         assert_eq!(bounded.workspaces[0].workspace_id, "asst-last");
+    }
+
+    #[test]
+    fn active_sessions_and_recent_workspaces_lead_their_groups() {
+        let client = FleetDeviceFacts {
+            is_client_device: true,
+            ..facts("mac", "MacBook", FleetDeviceState::Online)
+        };
+
+        let mut stale_current = workspace("proj-stale-current", "Aardvark");
+        stale_current.is_host_current = true;
+        stale_current.last_accessed_ms = 100;
+
+        let mut recently_opened = workspace("proj-opened", "Zebra");
+        recently_opened.last_accessed_ms = 900;
+
+        let mut active_running = workspace("proj-running", "Beta");
+        active_running.last_accessed_ms = 200;
+
+        let mut active_waiting = workspace("proj-waiting", "Gamma");
+        active_waiting.last_accessed_ms = 150;
+
+        let mut primary_asst = workspace("asst-primary", "Assistant");
+        primary_asst.kind = FleetWorkspaceKind::Assistant;
+        primary_asst.is_primary_assistant = true;
+        primary_asst.last_accessed_ms = 10;
+
+        let mut s_waiting = session("proj-waiting", "s-wait", 50);
+        s_waiting.status = FleetSessionStatus::Waiting;
+        s_waiting.needs_attention = true;
+
+        let mut s_running_old = session("proj-running", "s-run-old", 60);
+        s_running_old.status = FleetSessionStatus::Running;
+
+        let mut s_running_new = session("proj-running", "s-run-new", 70);
+        s_running_new.status = FleetSessionStatus::Running;
+
+        let mut s_wait_in_running = session("proj-running", "s-wait-inner", 40);
+        s_wait_in_running.status = FleetSessionStatus::Waiting;
+        s_wait_in_running.needs_attention = true;
+
+        // Keep proj-running strictly Running (no waiting session) so proj-waiting leads it.
+        let _ = s_wait_in_running;
+        let s_idle_newest = session("proj-running", "s-idle-newest", 500);
+        let s_idle_older = session("proj-running", "s-idle-older", 100);
+
+        let mut s_waiting_inner = session("proj-waiting", "s-wait-older", 30);
+        s_waiting_inner.status = FleetSessionStatus::Waiting;
+        s_waiting_inner.needs_attention = true;
+        let mut s_waiting_running = session("proj-waiting", "s-run-mid", 200);
+        s_waiting_running.status = FleetSessionStatus::Running;
+        let s_waiting_idle = session("proj-waiting", "s-idle-latest", 800);
+
+        let partition = digest(
+            "mac",
+            vec![
+                stale_current,
+                recently_opened,
+                active_running,
+                active_waiting,
+                primary_asst,
+            ],
+            vec![
+                s_waiting,
+                s_waiting_inner,
+                s_waiting_running,
+                s_waiting_idle,
+                s_running_old,
+                s_running_new,
+                s_idle_newest,
+                s_idle_older,
+                session("proj-stale-current", "s-stale", 100),
+            ],
+        );
+
+        let device = project_device(&client, Some(&partition));
+        let ws_ids: Vec<&str> = device
+            .workspaces
+            .iter()
+            .map(|w| w.workspace_id.as_str())
+            .collect();
+        assert_eq!(
+            ws_ids,
+            [
+                "asst-primary",
+                "proj-waiting",
+                "proj-running",
+                "proj-opened",
+                "proj-stale-current",
+            ]
+        );
+
+        // Inside proj-waiting: Waiting (newest first), then Running, then Idle.
+        let waiting_sessions: Vec<&str> = device.workspaces[1]
+            .sessions
+            .iter()
+            .map(|s| s.session_id.as_str())
+            .collect();
+        assert_eq!(
+            waiting_sessions,
+            ["s-wait", "s-wait-older", "s-run-mid", "s-idle-latest"]
+        );
+
+        // Inside proj-running: Running (newest first), ahead of newer idle sessions.
+        let running_sessions: Vec<&str> = device.workspaces[2]
+            .sessions
+            .iter()
+            .map(|s| s.session_id.as_str())
+            .collect();
+        assert_eq!(
+            running_sessions,
+            ["s-run-new", "s-run-old", "s-idle-newest", "s-idle-older"]
+        );
+    }
+
+    #[test]
+    fn legacy_fleet_workspace_without_last_accessed_ms_deserializes_cleanly() {
+        let legacy: FleetWorkspace = serde_json::from_value(json!({
+            "deviceId": "dev-old",
+            "workspaceId": "ws-1",
+            "name": "Legacy",
+            "rootPath": "/repo",
+            "kind": "local",
+            "isHostCurrent": true
+        }))
+        .unwrap();
+        assert_eq!(legacy.last_accessed_ms, 0);
+        // Zero is omitted on the wire to stay compact for older peers.
+        assert!(serde_json::to_value(&legacy)
+            .unwrap()
+            .get("lastAccessedMs")
+            .is_none());
     }
 }

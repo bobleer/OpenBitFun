@@ -486,6 +486,10 @@ fn workspace_summary_preserves_remote_connection_metadata() {
     );
     assert_eq!(projected.connection_name.as_deref(), Some("Prod SSH"));
     assert!(projected.is_host_current);
+    assert_eq!(
+        projected.last_accessed_ms,
+        remote.last_accessed.timestamp_millis().max(0) as u64
+    );
 
     let local = make(
         "local_1",

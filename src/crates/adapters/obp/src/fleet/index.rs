@@ -1086,13 +1086,16 @@ fn normalize_partition(partition: &mut FleetDigest) {
     }
 }
 
-fn latest_activity(partition: &FleetDigest) -> BTreeMap<String, u64> {
-    let mut latest = BTreeMap::new();
+fn workspace_activity(partition: &FleetDigest) -> BTreeMap<String, (u8, u64)> {
+    let mut activity = BTreeMap::new();
     for session in &partition.sessions {
-        let entry = latest.entry(session.workspace_id.clone()).or_insert(0u64);
-        *entry = (*entry).max(session.last_activity_ms);
+        let entry = activity
+            .entry(session.workspace_id.clone())
+            .or_insert((0u8, 0u64));
+        entry.0 = entry.0.max(session.activity_rank());
+        entry.1 = entry.1.max(session.last_activity_ms);
     }
-    latest
+    activity
 }
 
 /// Apply the partition bounds of the contract: workspaces, sessions,
@@ -1100,16 +1103,13 @@ fn latest_activity(partition: &FleetDigest) -> BTreeMap<String, u64> {
 /// owner's own `sessionsTruncated` is kept; dropping anything here sets it.
 pub fn bound_partition(partition: &mut FleetDigest) {
     // Workspaces: assistant workspaces first (primary assistant first), then
-    // the host's current one, then most recent activity.
+    // active workspaces, then most recently used.
     if partition.workspaces.len() > MAX_WORKSPACES_PER_DEVICE {
-        let latest = latest_activity(partition);
+        let activity = workspace_activity(partition);
         partition.workspaces.sort_by(|a, b| {
-            compare_workspaces_with_activity(
-                a,
-                latest.get(&a.workspace_id).copied().unwrap_or(0),
-                b,
-                latest.get(&b.workspace_id).copied().unwrap_or(0),
-            )
+            let (a_rank, a_latest) = activity.get(&a.workspace_id).copied().unwrap_or((0, 0));
+            let (b_rank, b_latest) = activity.get(&b.workspace_id).copied().unwrap_or((0, 0));
+            compare_workspaces_with_activity_rank(a, a_rank, a_latest, b, b_rank, b_latest)
         });
         partition.workspaces.truncate(MAX_WORKSPACES_PER_DEVICE);
         let kept: BTreeSet<String> = partition

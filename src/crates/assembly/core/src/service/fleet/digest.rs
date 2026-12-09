@@ -647,6 +647,7 @@ pub fn workspace_summary_with_primary(
             info,
         ),
         is_host_current: current_id == Some(info.id.as_str()),
+        last_accessed_ms: info.last_accessed.timestamp_millis().max(0) as u64,
         is_primary_assistant: info.workspace_kind == WorkspaceKind::Assistant
             && primary_assistant_id == Some(info.id.as_str()),
         icon_glyph: openbitfun_core_types::workspace_icon::workspace_icon_glyph_from_metadata(
@@ -914,7 +915,7 @@ impl CoreFleetDigestSource {
             ..FleetDigestSnapshot::default()
         };
         if records.len() > MAX_WORKSPACES_PER_DEVICE {
-            crate::service::workspace::navigator::order_workspaces_assistants_first(
+            crate::service::workspace::navigator::order_workspaces_for_navigator(
                 &mut records,
                 primary_assistant.as_deref(),
             );

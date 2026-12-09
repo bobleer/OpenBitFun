@@ -23,6 +23,27 @@ pub fn order_workspaces_assistants_first(
     });
 }
 
+/// Orders workspaces for the sidebar/navigator: assistant workspaces first
+/// (with `primary_assistant_id` leading), then most recently used first
+/// (`last_accessed` descending), then case-insensitive name and id.
+pub fn order_workspaces_for_navigator(
+    workspaces: &mut [WorkspaceInfo],
+    primary_assistant_id: Option<&str>,
+) {
+    workspaces.sort_by(|a, b| {
+        let is_assistant = |info: &WorkspaceInfo| info.workspace_kind == WorkspaceKind::Assistant;
+        let is_primary = |info: &WorkspaceInfo| {
+            is_assistant(info) && primary_assistant_id == Some(info.id.as_str())
+        };
+        is_assistant(b)
+            .cmp(&is_assistant(a))
+            .then_with(|| is_primary(b).cmp(&is_primary(a)))
+            .then_with(|| b.last_accessed.cmp(&a.last_accessed))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+}
+
 /// Why `selected_id` is the workspace the navigator shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -248,6 +269,53 @@ mod tests {
                 "proj-1",
                 "remote-1",
                 "proj-2",
+            ]
+        );
+    }
+
+    #[test]
+    fn order_workspaces_for_navigator_orders_projects_by_most_recently_used() {
+        use openbitfun_services_core::workspace_records::{WorkspaceStatus, WorkspaceType};
+        use std::collections::HashMap;
+        use std::path::PathBuf;
+
+        let make = |id: &str, kind: WorkspaceKind, ts_secs: i64| WorkspaceInfo {
+            id: id.to_string(),
+            name: id.to_string(),
+            root_path: PathBuf::from(format!("/{id}")),
+            workspace_type: WorkspaceType::Other,
+            workspace_kind: kind,
+            assistant_id: None,
+            status: WorkspaceStatus::Inactive,
+            languages: Vec::new(),
+            opened_at: chrono::DateTime::from_timestamp(ts_secs, 0).unwrap(),
+            last_accessed: chrono::DateTime::from_timestamp(ts_secs, 0).unwrap(),
+            description: None,
+            tags: Vec::new(),
+            statistics: None,
+            identity: None,
+            worktree: None,
+            related_paths: Vec::new(),
+            metadata: HashMap::new(),
+        };
+
+        let mut list = vec![
+            make("proj-old", WorkspaceKind::Normal, 100),
+            make("proj-newest", WorkspaceKind::Normal, 500),
+            make("asst-secondary", WorkspaceKind::Assistant, 400),
+            make("remote-mid", WorkspaceKind::Remote, 300),
+            make("asst-primary", WorkspaceKind::Assistant, 50),
+        ];
+        order_workspaces_for_navigator(&mut list, Some("asst-primary"));
+        let ids: Vec<&str> = list.iter().map(|item| item.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec![
+                "asst-primary",
+                "asst-secondary",
+                "proj-newest",
+                "remote-mid",
+                "proj-old",
             ]
         );
     }

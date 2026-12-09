@@ -127,6 +127,7 @@ export interface FleetWorkspace {
   linkState?: string;
   directoryUnavailable?: boolean;
   isHostCurrent: boolean;
+  lastAccessedMs?: number;
   isPrimaryAssistant?: boolean;
   iconGlyph?: string;
   assistantAvatar?: string;

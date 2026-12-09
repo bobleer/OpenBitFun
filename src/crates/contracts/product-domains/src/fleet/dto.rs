@@ -79,6 +79,10 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
+fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+
 // ---------------------------------------------------------------------------
 // Enumerations
 // ---------------------------------------------------------------------------
@@ -308,6 +312,19 @@ pub struct FleetSession {
 }
 
 impl FleetSession {
+    /// Live activity priority for navigator display ordering: sessions waiting
+    /// for user attention lead (`2`), then actively running/queued sessions
+    /// (`1`), then idle/other sessions (`0`).
+    pub fn activity_rank(&self) -> u8 {
+        if self.status == FleetSessionStatus::Waiting || self.needs_attention {
+            2
+        } else if self.status == FleetSessionStatus::Running {
+            1
+        } else {
+            0
+        }
+    }
+
     /// Whether the session is kept beyond the per-workspace recency window.
     pub fn is_pinned_by_activity(&self) -> bool {
         self.unread
@@ -354,6 +371,14 @@ pub struct FleetWorkspace {
     /// The workspace the owning host has selected itself.
     #[serde(deserialize_with = "null_default")]
     pub is_host_current: bool,
+    /// Most recent access/open/activity time of this workspace on the owning
+    /// host (Unix ms). Absent (`0`) on older hosts.
+    #[serde(
+        default,
+        skip_serializing_if = "is_zero",
+        deserialize_with = "null_default"
+    )]
+    pub last_accessed_ms: u64,
     /// Whether this assistant workspace holds the device's primary assistant role.
     #[serde(
         default,
@@ -859,6 +884,7 @@ mod tests {
                     link_state: Some("connected".into()),
                     directory_unavailable: false,
                     is_host_current: true,
+                    last_accessed_ms: 0,
                     is_primary_assistant: false,
                     icon_glyph: Some("code".into()),
                     assistant_avatar: None,

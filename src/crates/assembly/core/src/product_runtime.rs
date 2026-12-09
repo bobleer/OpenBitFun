@@ -474,6 +474,117 @@ fn external_session_running_turn_id(session_id: &str) -> Option<String> {
     probe(session_id)
 }
 
+fn session_activity_summary_rank(
+    activity: &openbitfun_services_core::session::page::SessionActivitySummary,
+) -> u8 {
+    if activity.pending_approvals > 0 || activity.pending_questions > 0 {
+        2
+    } else if matches!(activity.execution.as_str(), "running" | "queued") {
+        1
+    } else {
+        0
+    }
+}
+
+fn session_page_parent_id(
+    metadata: &openbitfun_services_core::session::types::SessionMetadata,
+) -> Option<&str> {
+    metadata
+        .relationship
+        .as_ref()
+        .and_then(|relationship| relationship.parent_session_id.as_deref())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            metadata
+                .custom_metadata
+                .as_ref()
+                .and_then(|custom| custom.get("parentSessionId"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+        })
+}
+
+/// Orders a first-page session catalog so active sessions (waiting on user
+/// attention, then running/queued) appear ahead of idle sessions while keeping
+/// child sessions grouped immediately after their parent and leaving
+/// `next_cursor` untouched.
+fn order_session_page_active_first(page: &mut SessionMetadataPage) {
+    if page.sessions.len() <= 1 {
+        return;
+    }
+    let Some(activities) = page.activities.as_ref() else {
+        return;
+    };
+    let rank_by_id: std::collections::HashMap<&str, u8> = activities
+        .iter()
+        .map(|activity| {
+            (
+                activity.session_id.as_str(),
+                session_activity_summary_rank(activity),
+            )
+        })
+        .collect();
+    if rank_by_id.values().all(|&rank| rank == 0) {
+        return;
+    }
+
+    let mut groups: Vec<(SessionMetadata, Vec<SessionMetadata>)> = Vec::new();
+    for metadata in std::mem::take(&mut page.sessions) {
+        let belongs_to_last = groups.last().is_some_and(|(parent, _)| {
+            session_page_parent_id(&metadata) == Some(parent.session_id.as_str())
+        });
+        if belongs_to_last {
+            groups.last_mut().expect("nonempty").1.push(metadata);
+        } else {
+            groups.push((metadata, Vec::new()));
+        }
+    }
+
+    groups.sort_by(|(a_parent, a_children), (b_parent, b_children)| {
+        let group_rank = |parent: &SessionMetadata, children: &[SessionMetadata]| {
+            let mut rank = rank_by_id
+                .get(parent.session_id.as_str())
+                .copied()
+                .unwrap_or(0);
+            for child in children {
+                rank = rank.max(
+                    rank_by_id
+                        .get(child.session_id.as_str())
+                        .copied()
+                        .unwrap_or(0),
+                );
+            }
+            rank
+        };
+        group_rank(b_parent, b_children)
+            .cmp(&group_rank(a_parent, a_children))
+            .then_with(|| b_parent.last_active_at.cmp(&a_parent.last_active_at))
+            .then_with(|| a_parent.session_id.cmp(&b_parent.session_id))
+    });
+
+    for (parent, children) in groups {
+        page.sessions.push(parent);
+        page.sessions.extend(children);
+    }
+
+    if let Some(activities) = page.activities.take() {
+        let mut by_id: std::collections::HashMap<String, _> = activities
+            .into_iter()
+            .map(|activity| (activity.session_id.clone(), activity))
+            .collect();
+        let mut ordered = Vec::with_capacity(page.sessions.len());
+        for metadata in &page.sessions {
+            if let Some(activity) = by_id.remove(&metadata.session_id) {
+                ordered.push(activity);
+            }
+        }
+        ordered.extend(by_id.into_values());
+        page.activities = Some(ordered);
+    }
+}
+
 pub type WhiteboardRuntimeProvider = Arc<dyn Fn() -> Result<String, String> + Send + Sync>;
 
 static WHITEBOARD_RUNTIME_PROVIDER: std::sync::RwLock<Option<WhiteboardRuntimeProvider>> =
@@ -2204,6 +2315,18 @@ impl CoreAgentRuntimeCompatibility {
             .filter_map(|metadata| async { metadata })
             .collect::<Vec<_>>()
             .await;
+        if session_ids.is_none() {
+            for metadata in &mut page.sessions {
+                if let Some(live) = manager.get_session(&metadata.session_id) {
+                    let live_ms = live
+                        .last_activity_at
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_millis() as u64;
+                    metadata.last_active_at = metadata.last_active_at.max(live_ms);
+                }
+            }
+        }
         page.activities = Some(
             selected
                 .into_iter()
@@ -2262,6 +2385,9 @@ impl CoreAgentRuntimeCompatibility {
                 })
                 .collect(),
         );
+        if session_ids.is_none() && query.is_none() && cursor.is_none() {
+            order_session_page_active_first(&mut page);
+        }
         Ok(page)
     }
 
@@ -6721,5 +6847,91 @@ mod tests {
             matches!(error, OpenBitFunError::OutcomeUnknown(_)),
             "unexpected error: {error}"
         );
+    }
+
+    #[test]
+    fn order_session_page_active_first_promotes_waiting_and_running_with_children() {
+        use openbitfun_services_core::session::page::{
+            empty_session_metadata_page, SessionActivitySummary,
+        };
+        use openbitfun_services_core::session::types::{
+            SessionMetadata, SessionRelationship, SessionRelationshipKind,
+        };
+
+        let meta = |id: &str, last_active_at: u64, parent: Option<&str>| {
+            let mut m = SessionMetadata::new(
+                id.to_string(),
+                id.to_string(),
+                "Standard".to_string(),
+                "model".to_string(),
+            );
+            m.last_active_at = last_active_at;
+            if let Some(parent_id) = parent {
+                m.relationship = Some(SessionRelationship {
+                    parent_session_id: Some(parent_id.to_string()),
+                    kind: Some(SessionRelationshipKind::Btw),
+                    ..Default::default()
+                });
+            }
+            m
+        };
+        let activity = |id: &str, execution: &str, approvals: usize, questions: usize| {
+            SessionActivitySummary {
+                session_id: id.to_string(),
+                execution: execution.to_string(),
+                active_turn_id: None,
+                pending_approvals: approvals,
+                pending_questions: questions,
+                last_turn: None,
+                unread_completion: None,
+                unread_turn: None,
+                unread: Some(false),
+                failed: Some(false),
+            }
+        };
+
+        let mut page = empty_session_metadata_page();
+        page.next_cursor = Some("cursor-oldest".to_string());
+        page.sessions = vec![
+            meta("idle-newest", 900, None),
+            meta("running-old", 200, None),
+            meta("running-child", 150, Some("running-old")),
+            meta("waiting-oldest", 100, None),
+            meta("idle-older", 50, None),
+        ];
+        page.activities = Some(vec![
+            activity("idle-newest", "idle", 0, 0),
+            activity("running-old", "running", 0, 0),
+            activity("running-child", "idle", 0, 0),
+            activity("waiting-oldest", "running", 1, 0),
+            activity("idle-older", "idle", 0, 0),
+        ]);
+
+        super::order_session_page_active_first(&mut page);
+
+        let session_ids: Vec<&str> = page
+            .sessions
+            .iter()
+            .map(|item| item.session_id.as_str())
+            .collect();
+        assert_eq!(
+            session_ids,
+            [
+                "waiting-oldest",
+                "running-old",
+                "running-child",
+                "idle-newest",
+                "idle-older",
+            ]
+        );
+        let activity_ids: Vec<&str> = page
+            .activities
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|item| item.session_id.as_str())
+            .collect();
+        assert_eq!(activity_ids, session_ids);
+        assert_eq!(page.next_cursor.as_deref(), Some("cursor-oldest"));
     }
 }
