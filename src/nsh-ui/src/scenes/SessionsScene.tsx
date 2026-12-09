@@ -395,6 +395,7 @@ import {
   forkActiveSession,
   hasEarlierTurns,
   isSessionArchived,
+  isSubagentSession,
   loadEarlierTurns,
   loadTurns,
   onSplitPaneTransfer,
@@ -2659,7 +2660,7 @@ function UserBubble(props: {
           <If when={props.showCopy !== false}>
             <CopyChip partKey={props.partKey} text={composerReferenceDisplayText(props.referenceDraft, props.text)} />
           </If>
-          <If when={props.historyAction ? props.turnId : ""}>
+          <If when={props.historyAction && !isSubagentSession(props.historyAction.sessionKey) ? props.turnId : ""}>
             {turnId => (
               <>
                 <IconButton
@@ -2739,7 +2740,9 @@ function messagePaneHasWork(pane: 0 | 1): boolean {
 
 function messageActionDisabledReason(pane: 0 | 1, sessionKey: string): string {
   const secondary = pane === 1;
-  if ((secondary ? secondarySessionKey() : activeSessionKey()) !== sessionKey) return tr("chat.historyActionNotReady");
+  if ((secondary ? secondarySessionKey() : activeSessionKey()) !== sessionKey || isSubagentSession(sessionKey)) {
+    return tr("chat.historyActionNotReady");
+  }
   const history = (secondary ? secondaryExternalHistory : primaryExternalHistory).history();
   const summary = secondary ? secondarySessionSummary() : activeSession();
   if (history?.kind === "source" || (!history && summary?.customMetadata?.externalHistoryMode === "follow")) {
@@ -3782,7 +3785,10 @@ function WhiteboardTurnReview(props: { turnId: () => string; sessionKey: () => s
 
 /** One footer per settled turn: copy the answer, fork from here, and what it cost. */
 /** Copy, fork and "{model} · {duration}": on hover only (spec §3 Assistant). */
-function TurnFooter(props: { turn: unknown; visible?: boolean; allowFork?: boolean }) {
+function TurnFooter(props: { turn: unknown; visible?: boolean; allowFork?: boolean; pane: 0 | 1 }) {
+  const secondary = props.pane === 1;
+  const session = secondary ? secondarySessionKey : activeSessionKey;
+  const running = secondary ? secondaryRunningTurnId : runningTurnId;
   const hasAnswer = computed(() => turnHasAssistantText(props.turn));
   const turnId = computed(() => turnKeyOf(props.turn));
   const meta = computed(() =>
@@ -3822,7 +3828,7 @@ function TurnFooter(props: { turn: unknown; visible?: boolean; allowFork?: boole
           }}
         />
       </If>
-      <If when={props.allowFork !== false && turnId() && !runningTurnId() ? turnId() : ""}>
+      <If when={props.allowFork !== false && !running() && !isSubagentSession(session()) ? turnId() : ""}>
         {id => (
           <IconButton
             icon="git-branch"
@@ -3830,7 +3836,7 @@ function TurnFooter(props: { turn: unknown; visible?: boolean; allowFork?: boole
             iconSize={flowMetadata.metadataIconSize}
             accessibilityLabel={`fork-turn-${id()}`}
             tooltip={tr("chat.forkFromHere")}
-            onPress={() => void forkActiveSession(id())}
+            onPress={() => void forkActiveSession(id(), props.pane)}
           />
         )}
       </If>
@@ -4695,6 +4701,7 @@ function TranscriptBlockCell(props: {
                     {key => <WhiteboardTurnReview turnId={() => r().turnId} sessionKey={key} attached={() => Boolean(r().attachedWhiteboard)} pane={isSecondary ? 1 : 0} />}
                   </If>
                   <TurnFooter
+                    pane={props.pane ?? 0}
                     turn={r().turn}
                     visible={hoveredSignal() === r().turnKey || compactLayout()}
                     allowFork={!r().ephemeral && !props.ephemeral}

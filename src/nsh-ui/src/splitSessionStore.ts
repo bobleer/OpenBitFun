@@ -67,6 +67,7 @@ import {
   notifySecondarySessionSwitch,
   notifySessionCreated,
   registerSecondaryPaneBridge,
+  rememberSubagentSession,
   replacePrimaryPaneFromTransfer,
   runningTurns,
   runStep,
@@ -799,6 +800,7 @@ export async function loadSecondaryTurns(
       reconcilePlanBuildTurns(key, view.turns);
       secondaryTranscriptCursor = view.cursor ? { sessionKey: key, cursor: view.cursor } : null;
       batch(() => {
+        if (view!.isSubagent) rememberSubagentSession(key);
         restoreContextUsage(key, view!.contextUsage, usageAtReadStart);
         secondaryExternalHistory.update(key, view!.externalHistory);
         secondaryTranscriptNotice.set("");
@@ -1085,6 +1087,7 @@ export async function createSecondarySession(
 // Wire the bridge so `state.ts` and `agentEvents.ts` can coordinate with Pane 1
 // without circular module imports.
 registerSecondaryPaneBridge({
+  selectSession: selectSecondarySession,
   loadTurns: loadSecondaryTurns,
   clearIfMatches: predicate => {
     if (!splitPaneOpen()) return;

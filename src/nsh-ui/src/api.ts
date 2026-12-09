@@ -329,6 +329,7 @@ export interface TranscriptContextUsage {
 }
 
 export interface SessionTranscriptView {
+  isSubagent?: boolean;
   /** Last measured context size, when the session owner has a persisted reading. */
   contextUsage?: TranscriptContextUsage;
   externalHistory?: ExternalTranscriptHistory;

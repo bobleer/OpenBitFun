@@ -4,8 +4,8 @@ import type { ToolCallView } from "./format";
 import { localizeHostError, tr } from "./i18n";
 import { selectSecondarySession } from "./splitSessionStore";
 import {
-  activeScene, activeSessionKey, deviceIdOfKey, rememberWorkspaceSessionSummaries,
-  secondarySessionKey, selectSession, sessionIdOfKey,
+  activeScene, activeSessionKey, deviceIdOfKey, rememberSubagentSession, rememberWorkspaceSessionSummaries,
+  secondarySessionKey, selectSession, sessionIdOfKey, sessionKey,
 } from "./state";
 import { compactLayout } from "./theme";
 import { normalizeToolName, toolInputRecord } from "./toolPresentation";
@@ -70,6 +70,8 @@ export async function openToolSubagent(
     pushToast(localizeHostError(error), "error");
     if (!childId) return;
   }
+  // Tool links and lineage also identify children on hosts predating the transcript flag.
+  rememberSubagentSession(sessionKey(childId, device));
   if (compactLayout()) selectSession(childId, device, workspaceId);
   else selectSecondarySession(childId, device, workspaceId);
 }

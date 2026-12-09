@@ -594,6 +594,23 @@ export const deviceContext = computed<string>(() => {
 export const activeDeviceId = deviceContext;
 setFleetDeviceContextReader(() => deviceContext() || null);
 export const sessions = signal<SessionSummary[]>([]);
+
+// Child identity follows the owner session across pane swaps and transcript pages.
+const subagentSessions = signal<{ connection: ReturnType<typeof backendConnection>; keys: Set<string> } | null>(null);
+
+export function rememberSubagentSession(key: string): void {
+  const connection = backendConnection();
+  subagentSessions.update(current => {
+    const keys = current?.connection === connection ? current.keys : undefined;
+    return keys?.has(key) ? current : { connection, keys: new Set(keys).add(key) };
+  });
+}
+
+export function isSubagentSession(key: string | null): boolean {
+  const current = subagentSessions();
+  return !!key && current?.connection === backendConnection() && current.keys.has(key);
+}
+
 // Review children are opened by a direct host response. The workspace catalogue
 // can omit internal sessions, so an open Review retains its own display facts.
 const reviewSessionHeaders = signal<Record<string, SessionSummary>>({});
@@ -983,6 +1000,7 @@ export function notifySecondaryRunningTurn(
 }
 
 export interface SecondaryPaneBridge {
+  selectSession: (id: string, device: string, workspaceId: string) => void;
   loadTurns: (
     sessionId: string,
     options?: { silent?: boolean; onCommit?: (loaded: TranscriptTurnView[]) => void },
@@ -2112,6 +2130,7 @@ export async function loadTurns(
       reconcilePlanBuildTurns(key, view.turns);
       transcriptCursor = view.cursor ? { sessionKey: key, cursor: view.cursor } : null;
       batch(() => {
+        if (view!.isSubagent) rememberSubagentSession(key);
         restoreContextUsage(key, view!.contextUsage, usageAtReadStart);
         primaryExternalHistory.update(key, view!.externalHistory);
         transcriptNotice.set("");
@@ -2834,17 +2853,18 @@ function persistedTurnIdOf(turn: TranscriptTurnView | undefined): string {
 }
 
 /**
- * Forks the active session at one turn (the last loaded one when no turn is
- * named) and opens the fork the host made.
+ * Forks from the named turn (or the pane's last loaded turn) on its owning device.
  */
-export async function forkActiveSession(atTurnId?: string): Promise<void> {
-  const workspaceId = activeWorkspaceId();
-  const sessionId = activeSessionId();
-  if (!workspaceId || !sessionId) return;
-  const device = fleetActive() ? deviceContext() : "";
-  const workspace = activeWorkspaceKey();
-  const source = activeSessionKey();
-  const turns = sessionTurns();
+export async function forkActiveSession(atTurnId?: string, pane: 0 | 1 = 0): Promise<void> {
+  const secondary = pane === 1;
+  const readKey = secondary ? secondarySessionKey : activeSessionKey;
+  const readWorkspace = secondary ? secondaryWorkspaceId : activeWorkspaceId;
+  const workspaceId = readWorkspace();
+  const source = readKey();
+  if (!workspaceId || !source || isSubagentSession(source)) return;
+  const sessionId = sessionIdOfKey(source);
+  const device = deviceIdOfKey(source);
+  const turns = secondary ? secondaryPaneBridge?.getTurns() ?? [] : sessionTurns();
   const turnId = atTurnId || persistedTurnIdOf(turns[turns.length - 1]);
   if (!turnId) {
     lastError.set(tr("sessions.forkNoTurn"));
@@ -2854,8 +2874,9 @@ export async function forkActiveSession(atTurnId?: string): Promise<void> {
     const forked = await forkSession(sessionId, turnId, workspaceId, { target: device });
     const forkedId = lineageSessionIdOf(forked);
     refreshCreatedSessionRow(workspaceId, device, forkedId);
-    if (forkedId && activeWorkspaceKey() === workspace && activeSessionKey() === source) {
-      selectSession(forkedId, device, workspaceId);
+    if (forkedId && readWorkspace() === workspaceId && readKey() === source) {
+      if (secondary) secondaryPaneBridge?.selectSession(forkedId, device, workspaceId);
+      else selectSession(forkedId, device, workspaceId);
     }
   });
 }

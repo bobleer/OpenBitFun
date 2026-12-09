@@ -292,9 +292,40 @@ test("swapping while a completed turn is settling completes the handoff on its n
   expect(app.shows(`${PRIMARY} >> text:Persisted after swap.`)).toBe(true);
 });
 
+test("a directly opened subagent hides history actions while its neighboring session can fork", async () => {
+  const backend = createBackend();
+  const base = backend.handlers["openbitfun.invoke"];
+  backend.handlers["openbitfun.invoke"] = data => {
+    const { action, request } = data as { action: string; request?: { session_id?: string } };
+    const result = base(data);
+    if (action === "get_session_transcript_view" && request?.session_id === "session-1") {
+      const response = result as { ok: boolean; value: Record<string, unknown> };
+      return { ...response, value: { ...response.value, isSubagent: true } };
+    }
+    return result;
+  };
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.waitFor(`${PRIMARY} >> label:copy-answer-turn-2`);
+  expect(app.shows(`${PRIMARY} >> id:message-actions-turn-2`)).toBe(false);
+  expect(app.shows(`${PRIMARY} >> label:fork-turn-turn-2`)).toBe(false);
+
+  await app.press("id:session-split-toggle");
+  await app.waitFor(`${SECONDARY} >> id:message-actions-turn-2`);
+  await app.press(`${SECONDARY} >> label:fork-turn-turn-2`);
+  expect(backend.calls.find(call => call.action === "fork_session")?.request).toMatchObject({
+    source_session_id: "session-2", source_turn_id: "turn-2", workspace_id: "workspace-1",
+  });
+  await app.waitFor(`${SECONDARY} >> text:Fork of turn-2`);
+  expect(app.shows(`${PRIMARY} >> label:copy-answer-turn-2`)).toBe(true);
+});
+
 test("agent tool rows open their child in the right pane on the parent's device", async () => {
   const backend = createBackend();
-  const childTurn = (text: string) => [{ turnId: text, userMessage: { content: text } }];
+  const childTurn = (text: string) => [{
+    turnId: "child-turn", userMessage: { content: text },
+    modelRounds: [{ textItems: [{ id: "reply", content: "Child reply" }] }],
+  }];
   withTurns(backend, {
     parent: [{
       turnId: "delegation", userMessage: { content: "Delegate the checks" },
@@ -351,11 +382,23 @@ test("agent tool rows open their child in the right pane on the parent's device"
   await openChild("followup");
   await app.waitFor(`${SECONDARY} >> text:Spawned child transcript`);
   await app.waitFor("label:secondary-agent-picker >> text:GeneralPurpose");
+  await app.waitFor(`${SECONDARY} >> label:copy-answer-child-turn`);
+  expect(app.shows(`${SECONDARY} >> id:message-actions-child-turn`)).toBe(false);
+  expect(app.shows(`${SECONDARY} >> label:fork-turn-child-turn`)).toBe(false);
   await openChild("missing");
   await app.waitFor("This tool call has no available child session.");
   expect(app.shows(`${PRIMARY} >> text:Delegate the checks`)).toBe(true);
   expect(app.shows(`${SECONDARY} >> text:Spawned child transcript`)).toBe(true);
   expect(app.shows(`${PRIMARY} >> text:Standard`)).toBe(true);
+  await app.hover("id:split-divider-proximity-left");
+  await app.press("split-divider-swap");
+  await app.waitFor(`${PRIMARY} >> label:copy-answer-child-turn`);
+  expect(app.shows(`${PRIMARY} >> id:message-actions-child-turn`)).toBe(false);
+  expect(app.shows(`${PRIMARY} >> label:fork-turn-child-turn`)).toBe(false);
+  await app.waitFor(`${SECONDARY} >> id:message-actions-delegation`);
+  await app.waitFor(`${SECONDARY} >> label:fork-turn-delegation`);
+  await app.hover("id:split-divider-proximity-left");
+  await app.press("split-divider-swap");
   await app.type("secondary-composer", "Continue the check");
   await app.press("secondary-send-turn");
   await app.waitUntil(() => host.fleetCalls.some(c => c.command === "submit_user_message"));

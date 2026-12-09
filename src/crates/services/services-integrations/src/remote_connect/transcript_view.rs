@@ -371,6 +371,7 @@ impl SessionTranscriptView {
         metadata: &openbitfun_services_core::session::SessionMetadata,
         viewed_turn_id: Option<&str>,
     ) {
+        self.is_subagent = metadata.is_subagent();
         self.external_history = ExternalTranscriptHistory::from_metadata(metadata, viewed_turn_id);
         self.context_usage = if metadata.agent_type.starts_with("acp:") {
             metadata
@@ -727,6 +728,8 @@ pub struct TranscriptContextUsage {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionTranscriptView {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_subagent: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub external_history: Option<ExternalTranscriptHistory>,
     pub session_id: String,
@@ -1270,6 +1273,7 @@ pub fn session_transcript_view(
                 .map(cursor_for)
                 .or_else(|| cursor.map(ToOwned::to_owned));
             SessionTranscriptView {
+                is_subagent: false,
                 external_history: None,
                 session_id,
                 mode: "after".to_string(),
@@ -1282,6 +1286,7 @@ pub fn session_transcript_view(
             }
         }
         None => SessionTranscriptView {
+            is_subagent: false,
             external_history: None,
             session_id,
             mode: "full".to_string(),
@@ -1305,6 +1310,7 @@ pub fn session_transcript_view_before(
     has_earlier: bool,
 ) -> SessionTranscriptView {
     SessionTranscriptView {
+        is_subagent: false,
         external_history: None,
         session_id: session_id.into(),
         mode: "before".to_string(),
@@ -1324,6 +1330,23 @@ mod tests {
         RemoteChatHistoryRound, RemoteChatHistoryTextItem, RemoteChatHistoryThinkingItem,
         RemoteChatHistoryToolCall, RemoteChatHistoryToolItem,
     };
+
+    #[test]
+    fn identifies_subagent_transcripts_independently_of_agent_mode() {
+        use openbitfun_services_core::session::{SessionKind, SessionMetadata};
+        let mut metadata = SessionMetadata::new(
+            "s".into(),
+            "child".into(),
+            "Standard".into(),
+            "primary".into(),
+        );
+        let mut view = session_transcript_view("s", vec![], None, false);
+        view.attach_session_metadata(&metadata, None);
+        assert!(!view.is_subagent);
+        metadata.session_kind = SessionKind::Subagent;
+        view.attach_session_metadata(&metadata, None);
+        assert_eq!(serde_json::to_value(view).unwrap()["isSubagent"], true);
+    }
 
     #[test]
     fn reads_context_from_native_and_acp_session_metadata_without_turns() {
@@ -1914,6 +1937,7 @@ mod tests {
             ..build_transcript_view(vec![RemoteChatHistoryTurn::default()]).remove(0)
         };
         let mut view = SessionTranscriptView {
+            is_subagent: false,
             external_history: None,
             session_id: "s".into(),
             mode: "full".into(),
