@@ -5162,6 +5162,7 @@ export const enUSMessages = {
   "spaces.chat.detach": "Chat without {{name}}",
   "spaces.chat.reattach": "Link {{name}}",
   "sessions.agentGroupBuiltin": "Built-in modes",
+  "sessions.agentSubmenuBuiltin": "Built-in agents",
   "sessions.agentGroupExternal": "External agents",
   "sessions.agentNeedsSetup": "Set up",
   "sessions.agentRunning": "Running",

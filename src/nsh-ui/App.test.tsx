@@ -699,13 +699,15 @@ test("the composer's agent comes from the host catalogue and the shared preferen
     workspacePath: "/repo",
   });
 
-  // The composer mode picker offers only the four harness profiles (no agents section or footer hint).
+  // The top level offers only the four main modes plus secondary menu triggers; non-profile agents live in the submenu.
   await app.press("agent-picker");
   await app.waitFor("✓ Creative");
   expect(app.shows("agent-option-Minimal")).toBe(true);
   expect(app.shows("agent-option-Standard")).toBe(true);
   expect(app.shows("agent-option-Ultimate")).toBe(true);
   expect(app.shows("agent-option-Creative")).toBe(true);
+  expect(app.shows("agent-submenu-builtin")).toBe(true);
+  expect(app.shows("agent-submenu-external")).toBe(true);
   expect(app.texts()).not.toContain("Deep research");
   expect(app.texts()).not.toContain("OpenCode");
   expect(app.texts()).not.toContain("Claw");
@@ -715,13 +717,26 @@ test("the composer's agent comes from the host catalogue and the shared preferen
   expect(app.texts()).not.toContain(creativeDescription);
   await app.hover("agent-option-Creative");
   await app.waitFor(creativeDescription);
+
+  // Hovering the built-in agents submenu opens the cascading secondary menu beside the primary popover.
+  const mainBox = app.layout("id:agent-picker-popover")!;
+  await app.hover("agent-submenu-builtin");
+  await app.waitFor("id:agent-picker-submenu");
+  expect(app.shows("agent-option-DeepResearch")).toBe(true);
+  expect(app.shows("agent-option-opencode")).toBe(true);
+  const subBox = app.layout("id:agent-picker-submenu")!;
+  expect(subBox.x >= mainBox.x + mainBox.width || subBox.x + subBox.width <= mainBox.x).toBe(true);
+
+  // Moving hover back onto a main mode closes the cascading submenu cleanly.
+  await app.hover("agent-option-Standard");
+  await app.waitFor("id:agent-picker-submenu", { state: "gone" });
 });
 
-for (const [locale, labels, paperLabel] of [
-  ["zh-CN", ["极简", "标准", "极致", "创造"], "论文写作"],
-  ["zh-TW", ["極簡", "標準", "極致", "創造"], "論文寫作"],
+for (const [locale, labels, researchLabel, paperLabel, builtinSubmenuLabel] of [
+  ["zh-CN", ["极简", "标准", "极致", "创造"], "深度研究", "论文写作", "内置智能体"],
+  ["zh-TW", ["極簡", "標準", "極致", "創造"], "深度研究", "論文寫作", "內建智能體"],
 ] as const) {
-  test(`the agent picker localizes built-in profiles in ${locale} and omits non-profile agents`, async () => {
+  test(`the agent picker localizes built-in profiles and secondary built-in agents in ${locale}`, async () => {
     const profileIds = ["Minimal", "Standard", "Ultimate", "Creative"];
     const backend = createBackend({
       agentModes: [
@@ -743,9 +758,27 @@ for (const [locale, labels, paperLabel] of [
     expect(app.shows("agent-option-DeepResearch")).toBe(false);
     expect(app.shows("agent-option-PaperWriting")).toBe(false);
     expect(app.shows("agent-option-custom")).toBe(false);
+    expect(app.shows(`label:agent-submenu-builtin >> text:${builtinSubmenuLabel}`)).toBe(true);
+
+    // Opening the Built-in agents submenu reveals localized built-in and custom agents with active checkmark.
+    await app.press("agent-submenu-builtin");
+    await app.waitFor("agent-option-DeepResearch");
+    expect(app.shows(`label:agent-option-DeepResearch >> text:${researchLabel}`)).toBe(true);
+    expect(app.shows(`label:agent-option-PaperWriting >> text:${paperLabel}`)).toBe(true);
+    expect(app.shows(`✓ ${paperLabel}`)).toBe(true);
+    expect(app.shows("label:agent-option-custom >> text:My agent")).toBe(true);
+
+    // Selecting a built-in agent from the submenu binds it and closes the picker.
+    await app.press("agent-option-DeepResearch");
+    await app.waitFor(`label:agent-picker >> text:${researchLabel}`);
+    expect(backend.sessionModeWrites[0]?.modeId).toBe("DeepResearch");
+
+    // Switching back to one of the 4 main modes from the first level still works directly.
+    await app.press("agent-picker");
+    await app.waitFor("agent-option-Creative");
     await app.press("agent-option-Creative");
     await app.waitFor(`label:agent-picker >> text:${labels[3]}`);
-    expect(backend.sessionModeWrites[0]?.modeId).toBe("Creative");
+    expect(backend.sessionModeWrites[1]?.modeId).toBe("Creative");
   });
 }
 

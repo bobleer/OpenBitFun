@@ -289,6 +289,7 @@ import { ensureSendPolicy, midTurnSendPolicy } from "../sendPolicyStore";
 import { runAfterInitialHydration } from "../startupScheduler";
 import {
   type AgentChoice,
+  agentAgents,
   agentCatalogNotice,
   agentChoices,
   agentExternalChoices,
@@ -9416,7 +9417,15 @@ function QuickActionsSurface(props: { placement: Placement }) {
   );
 }
 
-function AgentRow(props: { choice: AgentChoice; onHover?: () => void; onRowLayout?: (y: number, height: number) => void; slidingHighlight?: boolean }) {
+type AgentSubmenuKind = "builtin" | "external";
+
+function AgentRow(props: {
+  choice: AgentChoice;
+  tooltipPlacement?: Placement;
+  onHover?: () => void;
+  onRowLayout?: (y: number, height: number) => void;
+  slidingHighlight?: boolean;
+}) {
   const current = () => agentIdsMatch(agentTypeOf(activeSessionId()), props.choice.id);
   const label = () => agentLabel(props.choice.id, props.choice.label);
   const needsSetup = () =>
@@ -9432,7 +9441,7 @@ function AgentRow(props: { choice: AgentChoice; onHover?: () => void; onRowLayou
       accessibilityLabel={`agent-option-${props.choice.id}`}
       accessibilityDescription={detail() || undefined}
       accessibilityState={{ selected: current() }}
-      tooltip={detail() ? <TooltipBubble text={detail()} placement="right" /> : undefined}
+      tooltip={detail() ? <TooltipBubble text={detail()} placement={props.tooltipPlacement ?? "right"} /> : undefined}
       onMouseEnter={props.onHover}
       onLayout={props.onRowLayout ? event => props.onRowLayout?.(event.bounds.origin.y, event.bounds.size.height) : undefined}
       onPress={() => {
@@ -9472,34 +9481,77 @@ function AgentRow(props: { choice: AgentChoice; onHover?: () => void; onRowLayou
   );
 }
 
-function AgentPickerSurface(props: { placement: Placement }) {
-  const motion = usePopoverMotion(() => props.placement, "start", () => closePickers());
+function AgentSubmenuTriggerRow(props: {
+  kind: AgentSubmenuKind;
+  icon: IconName;
+  label: string;
+  selected: boolean;
+  expanded: boolean;
+  onRef: (el: ViewRef | null) => void;
+  onRowLayout: (y: number, height: number) => void;
+  onMouseEnter: () => void;
+  onMouseLeave: () => void;
+  onPress: () => void;
+}) {
+  return (
+    <View
+      ref={props.onRef}
+      role="button"
+      accessibilityLabel={`agent-submenu-${props.kind}`}
+      accessibilityState={{ expanded: props.expanded, selected: props.selected }}
+      onMouseEnter={props.onMouseEnter}
+      onMouseLeave={props.onMouseLeave}
+      onLayout={event => props.onRowLayout(event.bounds.origin.y, event.bounds.size.height)}
+      onPress={props.onPress}
+      style={popoverRowStyle()}
+      activeStyle={popoverRowActiveStyle()}
+      focusVisibleStyle={focusRingStyle(-1)}
+    >
+      <ListRowContent
+        icon={props.icon}
+        title={props.label}
+        titleWeight={props.selected ? "500" : "400"}
+        trailing={
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 0 }}>
+            <If when={props.selected}>
+              <PopoverCheck />
+            </If>
+            <Icon
+              name="chevron-right"
+              size={12}
+              color={props.expanded || props.selected ? palette().textSecondary : palette().textMuted}
+            />
+          </View>
+        }
+      />
+    </View>
+  );
+}
+
+function AgentSubmenuContent(props: {
+  kind: () => AgentSubmenuKind;
+  tooltipPlacement?: () => Placement;
+}) {
   const hoveredKey = signal<string | null>(null);
   const rowRects = signal<Record<string, { y: number; height: number }>>({});
+  effect(() => {
+    props.kind();
+    hoveredKey.set(null);
+    rowRects.set({});
+  });
   const recordRowRect = (key: string, y: number, height: number) => {
     const old = rowRects()[key];
     if (old && old.y === y && old.height === height) return;
     rowRects.update(current => ({ ...current, [key]: { y, height } }));
   };
-  const hasNotices = () => agentCatalogNotice().length > 0 || agentNotice().length > 0;
-  const hasBuiltin = () => agentProfiles().length > 0;
-  const hasExternal = () => agentExternalChoices().length > 0;
-  const isAssistantOnly = () =>
-    agentChoices().length === 1 && agentIdsMatch(agentChoices()[0]!.id, "Claw");
+  const choices = () => (props.kind() === "builtin" ? agentAgents() : agentExternalChoices());
+  const isExternal = () => props.kind() === "external";
+  const hasChoices = () => choices().length > 0;
+  const tooltipSide = (): Placement => (props.tooltipPlacement?.() === "left" ? "left" : "right");
   return (
-    <View
-      style={[
-        overlayPopoverStyle(312),
-        {
-          gap: POPOVER_ROW_GAP,
-          padding: POPOVER_PADDING,
-          transformOrigin: popoverOrigin(props.placement, "start"),
-        },
-        motion.style,
-      ]}
-    >
-      <If when={hasBuiltin() || hasExternal()}>
-        <Scroll smoothWheel style={{ maxHeight: 360, minHeight: 0 }} scrollbar={true}>
+    <View style={{ gap: POPOVER_ROW_GAP }}>
+      <If when={hasChoices()}>
+        <Scroll smoothWheel style={{ maxHeight: 320, minHeight: 0 }} scrollbar={true}>
           <View
             onMouseLeave={() => hoveredKey.set(null)}
             style={{ position: "relative", gap: POPOVER_ROW_GAP }}
@@ -9512,72 +9564,336 @@ function AgentPickerSurface(props: { placement: Placement }) {
               backgroundColor={listRowHoverBg}
               radius={POPOVER_ROW_RADIUS}
             />
-            <If when={hasBuiltin()}>
-              <If when={hasExternal()}>
-                <PopoverSectionHeader label={tr("sessions.agentGroupBuiltin")} first={true} />
-              </If>
-              <Each of={agentProfiles()} key={choice => choice.id}>
-                {choice => (
-                  <AgentRow
-                    choice={choice()}
-                    slidingHighlight
-                    onRowLayout={(y, height) => recordRowRect(choice().id, y, height)}
-                    onHover={() => hoveredKey.set(choice().id)}
-                  />
-                )}
-              </Each>
-            </If>
-            <If when={hasExternal()}>
-              <PopoverSectionHeader label={tr("sessions.agentGroupExternal")} first={!hasBuiltin()} />
-              <Each of={agentExternalChoices()} key={choice => choice.id}>
-                {choice => (
-                  <AgentRow
-                    choice={choice()}
-                    slidingHighlight
-                    onRowLayout={(y, height) => recordRowRect(choice().id, y, height)}
-                    onHover={() => hoveredKey.set(choice().id)}
-                  />
-                )}
-              </Each>
-            </If>
+            <Each of={choices()} key={choice => choice.id}>
+              {choice => (
+                <AgentRow
+                  choice={choice()}
+                  tooltipPlacement={tooltipSide()}
+                  slidingHighlight
+                  onRowLayout={(y, height) => recordRowRect(choice().id, y, height)}
+                  onHover={() => hoveredKey.set(choice().id)}
+                />
+              )}
+            </Each>
           </View>
         </Scroll>
       </If>
-      <If when={!isAssistantOnly()}>
+      <If when={isExternal() && !hasChoices()}>
         <View
           style={{
-            paddingTop: space.xs,
-            borderTopWidth: hasBuiltin() || hasExternal() ? 1 : 0,
-            borderColor: palette().borderSubtle,
+            paddingHorizontal: POPOVER_ROW_PADDING_X,
+            paddingVertical: space.sm,
           }}
         >
-          <View
-            role="button"
-            accessibilityLabel="agent-picker-manage-acp"
-            onPress={() => {
-              closePickers();
-              openDeviceSettings("mcp", activeSessionDevice() || deviceContext(), "acp");
+          <Text
+            style={{
+              color: palette().textMuted,
+              fontSize: textSize(12),
+              lineHeight: textLineHeight(12, 1.4),
             }}
-            style={popoverRowStyle()}
-            hoverStyle={popoverRowHoverStyle()}
-            activeStyle={popoverRowActiveStyle()}
-            focusVisibleStyle={focusRingStyle(-1)}
           >
-            <ListRowContent
-              icon="settings"
-              title={tr("sessions.agentManageExternal")}
-              titleWeight="400"
-            />
-          </View>
+            {tr("settings.acp.empty")}
+          </Text>
         </View>
+      </If>
+      <If when={isExternal()}>
+        <View
+          style={{
+            height: 1,
+            backgroundColor: palette().borderSubtle,
+            marginVertical: space.xs,
+            marginHorizontal: POPOVER_ROW_PADDING_X,
+          }}
+        />
+        <View
+          role="button"
+          accessibilityLabel="agent-picker-manage-acp"
+          onPress={() => {
+            closePickers();
+            openDeviceSettings("mcp", activeSessionDevice() || deviceContext(), "acp");
+          }}
+          style={popoverRowStyle()}
+          hoverStyle={popoverRowHoverStyle()}
+          activeStyle={popoverRowActiveStyle()}
+          focusVisibleStyle={focusRingStyle(-1)}
+        >
+          <ListRowContent
+            icon="settings"
+            title={tr("sessions.agentManageExternal")}
+            titleWeight="400"
+          />
+        </View>
+      </If>
+    </View>
+  );
+}
+
+function AgentSubmenuSurface(props: {
+  kind: () => AgentSubmenuKind;
+  placement: () => Placement;
+  onMouseEnter: () => void;
+  onMouseLeave: () => void;
+  onClose: () => void;
+}) {
+  const motion = usePopoverMotion(props.placement, "start", props.onClose);
+  return (
+    <View
+      testID="agent-picker-submenu"
+      accessibilityLabel={`agent-submenu-panel-${props.kind()}`}
+      onMouseEnter={props.onMouseEnter}
+      onMouseLeave={props.onMouseLeave}
+      style={[
+        overlayPopoverStyle(296),
+        {
+          minWidth: 196,
+          gap: POPOVER_ROW_GAP,
+          padding: POPOVER_PADDING,
+          transformOrigin: popoverOrigin(props.placement(), "start"),
+        },
+        motion.style,
+      ]}
+    >
+      <AgentSubmenuContent kind={props.kind} tooltipPlacement={props.placement} />
+    </View>
+  );
+}
+
+function AgentPickerSurface(props: { placement: Placement }) {
+  const hoveredKey = signal<string | null>(null);
+  const rowRects = signal<Record<string, { y: number; height: number }>>({});
+  const hoveredSubmenu = signal<AgentSubmenuKind | null>(null);
+  const pinnedSubmenu = signal<AgentSubmenuKind | null>(null);
+  const mobileSubmenu = signal<AgentSubmenuKind | null>(null);
+  const submenuPlacement = signal<Placement>("right");
+  const triggerRefs = new Map<AgentSubmenuKind, ViewRef>();
+  let submenuLeaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const isCompact = () => compactLayout() || sessionsCompact();
+  const cancelSubmenuLeave = () => {
+    if (submenuLeaveTimer !== null) {
+      clearTimeout(submenuLeaveTimer);
+      submenuLeaveTimer = null;
+    }
+  };
+  const scheduleSubmenuLeave = () => {
+    cancelSubmenuLeave();
+    submenuLeaveTimer = setTimeout(() => {
+      submenuLeaveTimer = null;
+      hoveredSubmenu.set(null);
+    }, 180);
+  };
+  const closeSubmenu = () => {
+    cancelSubmenuLeave();
+    hoveredSubmenu.set(null);
+    pinnedSubmenu.set(null);
+  };
+  cleanup(() => cancelSubmenuLeave());
+
+  const motion = usePopoverMotion(() => props.placement, "start", () => {
+    if (isCompact() && mobileSubmenu()) {
+      mobileSubmenu.set(null);
+      return;
+    }
+    closeSubmenu();
+    closePickers();
+  });
+
+  const recordRowRect = (key: string, y: number, height: number) => {
+    const old = rowRects()[key];
+    if (old && old.y === y && old.height === height) return;
+    rowRects.update(current => ({ ...current, [key]: { y, height } }));
+  };
+
+  const isAssistantOnly = () =>
+    agentChoices().length === 1 && agentIdsMatch(agentChoices()[0]!.id, "Claw");
+  const hasProfiles = () => agentProfiles().length > 0;
+  const hasOtherBuiltin = () => !isAssistantOnly() && agentAgents().length > 0;
+  const showExternalSubmenu = () => !isAssistantOnly();
+  const hasSubmenus = () => hasOtherBuiltin() || showExternalSubmenu();
+  const hasContent = () => hasProfiles() || hasSubmenus();
+  const hasNotices = () => agentCatalogNotice().length > 0 || agentNotice().length > 0;
+
+  const currentModeId = () => agentTypeOf(activeSessionId());
+  const builtinSubmenuSelected = () =>
+    agentAgents().some(choice => agentIdsMatch(currentModeId(), choice.id));
+  const externalSubmenuSelected = () =>
+    agentExternalChoices().some(choice => agentIdsMatch(currentModeId(), choice.id));
+
+  const desktopSubmenu = computed<AgentSubmenuKind | null>(() => {
+    if (isCompact()) return null;
+    const active = hoveredSubmenu() ?? pinnedSubmenu();
+    if (active === "builtin" && !hasOtherBuiltin()) return null;
+    if (active === "external" && !showExternalSubmenu()) return null;
+    return active;
+  });
+
+  const submenuRowKey = (kind: AgentSubmenuKind) => `__submenu_${kind}`;
+
+  const hoverSubmenuTrigger = (kind: AgentSubmenuKind) => {
+    hoveredKey.set(submenuRowKey(kind));
+    if (isCompact()) return;
+    cancelSubmenuLeave();
+    hoveredSubmenu.set(kind);
+    if (pinnedSubmenu() && pinnedSubmenu() !== kind) {
+      pinnedSubmenu.set(null);
+    }
+  };
+
+  const leaveSubmenuTrigger = () => {
+    if (isCompact()) return;
+    scheduleSubmenuLeave();
+  };
+
+  const pressSubmenuTrigger = (kind: AgentSubmenuKind) => {
+    if (isCompact()) {
+      mobileSubmenu.set(kind);
+      return;
+    }
+    cancelSubmenuLeave();
+    if (pinnedSubmenu() === kind) {
+      pinnedSubmenu.set(null);
+      hoveredSubmenu.set(null);
+    } else {
+      pinnedSubmenu.set(kind);
+      hoveredSubmenu.set(null);
+    }
+  };
+
+  const mobileSubmenuTitle = (kind: AgentSubmenuKind) =>
+    kind === "builtin" ? tr("sessions.agentSubmenuBuiltin") : tr("sessions.agentGroupExternal");
+
+  return (
+    <View
+      testID="agent-picker-popover"
+      style={[
+        overlayPopoverStyle(280),
+        {
+          minWidth: 176,
+          gap: POPOVER_ROW_GAP,
+          padding: POPOVER_PADDING,
+          transformOrigin: popoverOrigin(props.placement, "start"),
+        },
+        motion.style,
+      ]}
+    >
+      <If
+        when={isCompact() ? mobileSubmenu() : null}
+        else={
+          <If when={hasContent()}>
+            <Scroll smoothWheel style={{ maxHeight: 360, minHeight: 0 }} scrollbar={true}>
+              <View
+                onMouseLeave={() => hoveredKey.set(null)}
+                style={{ position: "relative", gap: POPOVER_ROW_GAP }}
+              >
+                <SlidingRowHighlight
+                  activeRect={() => {
+                    const active = desktopSubmenu();
+                    const key = hoveredKey() ?? (active ? submenuRowKey(active) : null);
+                    return key ? (rowRects()[key] ?? null) : null;
+                  }}
+                  backgroundColor={listRowHoverBg}
+                  radius={POPOVER_ROW_RADIUS}
+                />
+                <If when={hasProfiles()}>
+                  <Each of={agentProfiles()} key={choice => choice.id}>
+                    {choice => (
+                      <AgentRow
+                        choice={choice()}
+                        slidingHighlight
+                        onRowLayout={(y, height) => recordRowRect(choice().id, y, height)}
+                        onHover={() => {
+                          hoveredKey.set(choice().id);
+                          closeSubmenu();
+                        }}
+                      />
+                    )}
+                  </Each>
+                </If>
+                <If when={hasProfiles() && hasSubmenus()}>
+                  <View
+                    style={{
+                      height: 1,
+                      backgroundColor: palette().borderSubtle,
+                      marginVertical: space.xs,
+                      marginHorizontal: POPOVER_ROW_PADDING_X,
+                    }}
+                  />
+                </If>
+                <If when={hasOtherBuiltin()}>
+                  <AgentSubmenuTriggerRow
+                    kind="builtin"
+                    icon="layers"
+                    label={tr("sessions.agentSubmenuBuiltin")}
+                    selected={builtinSubmenuSelected()}
+                    expanded={desktopSubmenu() === "builtin"}
+                    onRef={el => {
+                      if (el) triggerRefs.set("builtin", el);
+                      else triggerRefs.delete("builtin");
+                    }}
+                    onRowLayout={(y, height) => recordRowRect(submenuRowKey("builtin"), y, height)}
+                    onMouseEnter={() => hoverSubmenuTrigger("builtin")}
+                    onMouseLeave={leaveSubmenuTrigger}
+                    onPress={() => pressSubmenuTrigger("builtin")}
+                  />
+                </If>
+                <If when={showExternalSubmenu()}>
+                  <AgentSubmenuTriggerRow
+                    kind="external"
+                    icon="bot"
+                    label={tr("sessions.agentGroupExternal")}
+                    selected={externalSubmenuSelected()}
+                    expanded={desktopSubmenu() === "external"}
+                    onRef={el => {
+                      if (el) triggerRefs.set("external", el);
+                      else triggerRefs.delete("external");
+                    }}
+                    onRowLayout={(y, height) => recordRowRect(submenuRowKey("external"), y, height)}
+                    onMouseEnter={() => hoverSubmenuTrigger("external")}
+                    onMouseLeave={leaveSubmenuTrigger}
+                    onPress={() => pressSubmenuTrigger("external")}
+                  />
+                </If>
+              </View>
+            </Scroll>
+          </If>
+        }
+      >
+        {activeMobile => (
+          <View style={{ gap: POPOVER_ROW_GAP }}>
+            <View
+              role="button"
+              accessibilityLabel="agent-submenu-back"
+              onPress={() => mobileSubmenu.set(null)}
+              style={popoverRowStyle()}
+              hoverStyle={popoverRowHoverStyle()}
+              activeStyle={popoverRowActiveStyle()}
+              focusVisibleStyle={focusRingStyle(-1)}
+            >
+              <ListRowContent
+                icon="chevron-left"
+                title={mobileSubmenuTitle(activeMobile())}
+                titleWeight="500"
+              />
+            </View>
+            <View
+              style={{
+                height: 1,
+                backgroundColor: palette().borderSubtle,
+                marginVertical: space.xs,
+                marginHorizontal: POPOVER_ROW_PADDING_X,
+              }}
+            />
+            <AgentSubmenuContent kind={activeMobile} />
+          </View>
+        )}
       </If>
       <If when={hasNotices()}>
         <View
           style={{
             paddingHorizontal: POPOVER_ROW_PADDING_X,
-            paddingTop: hasBuiltin() || hasExternal() ? space.sm : space.xs,
+            paddingTop: hasContent() ? space.sm : space.xs,
             paddingBottom: space.xs,
-            ...(hasBuiltin() || hasExternal()
+            ...(hasContent()
               ? {
                   borderTopWidth: 1,
                   borderColor: palette().borderSubtle,
@@ -9595,6 +9911,26 @@ function AgentPickerSurface(props: { placement: Placement }) {
           </If>
         </View>
       </If>
+      <PopupPresence when={desktopSubmenu()}>
+        {submenu => (
+          <PopupOverlay
+            anchor={triggerRefs.get(submenu())}
+            placement="right"
+            align="start"
+            offset={POPOVER_PADDING + space.xs}
+            margin={8}
+            onPosition={pos => submenuPlacement.set(pos.placement)}
+          >
+            <AgentSubmenuSurface
+              kind={submenu}
+              placement={submenuPlacement}
+              onMouseEnter={cancelSubmenuLeave}
+              onMouseLeave={scheduleSubmenuLeave}
+              onClose={closeSubmenu}
+            />
+          </PopupOverlay>
+        )}
+      </PopupPresence>
     </View>
   );
 }

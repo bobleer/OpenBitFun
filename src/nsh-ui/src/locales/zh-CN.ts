@@ -5161,6 +5161,7 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "spaces.chat.detach": "暂时取消关联 {{name}}",
   "spaces.chat.reattach": "重新关联 {{name}}",
   "sessions.agentGroupBuiltin": "内置模式",
+  "sessions.agentSubmenuBuiltin": "内置智能体",
   "sessions.agentGroupExternal": "外部智能体",
   "sessions.agentNeedsSetup": "去配置",
   "sessions.agentRunning": "运行中",

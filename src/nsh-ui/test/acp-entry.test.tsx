@@ -121,11 +121,18 @@ test("grouped AgentPicker selects an external ACP agent lazily and switches mode
   await app.waitFor("label:agent-picker");
   await app.wait(250);
 
-  // Open grouped AgentPicker: shows built-in group, external group, ready & needs_setup rows, and manage footer.
+  // Open AgentPicker: top level shows only the main modes plus the External agents submenu trigger.
   await app.press("agent-picker");
+  await app.waitFor("label:agent-option-Standard");
+  expect(app.shows("label:agent-option-Standard")).toBe(true);
+  expect(app.shows("label:agent-option-Ultimate")).toBe(true);
+  expect(app.shows("label:agent-submenu-external")).toBe(true);
+  expect(app.shows("label:agent-option-acp:claude-code")).toBe(false);
+  expect(app.shows("label:agent-picker-manage-acp")).toBe(false);
+
+  // Opening External agents reveals ready & needs_setup rows plus the manage footer in a secondary menu.
+  await app.hover("label:agent-submenu-external");
   await app.waitFor("label:agent-option-acp:claude-code");
-  expect(app.shows("text:Built-in modes")).toBe(true);
-  expect(app.shows("text:External agents")).toBe(true);
   expect(app.shows("label:agent-option-acp:pi")).toBe(true);
   expect(app.shows("label:agent-picker-manage-acp")).toBe(true);
 
@@ -226,6 +233,8 @@ test("clicking a needs_setup external ACP agent navigates to Settings -> ACP", a
   await app.wait(250);
 
   await app.press("agent-picker");
+  await app.waitFor("label:agent-submenu-external");
+  await app.press("label:agent-submenu-external");
   await app.waitFor("label:agent-option-acp:pi");
   await app.press("label:agent-option-acp:pi");
   await app.waitFor("label:acp-reload");
@@ -376,4 +385,44 @@ test("localizeHostError translates raw ACP resume provider-mismatch and active-w
   } finally {
     currentLocale.set(previous);
   }
+});
+
+test("compact agent picker drills down into external agents submenu and backs out cleanly", async () => {
+  const backend = createBackend({
+    agentModes: ACP_MODES as never,
+    sessions: [
+      {
+        sessionId: "sess-compact",
+        sessionName: "Compact session",
+        workspaceId: "workspace-1",
+        agentType: "Standard",
+        messageCount: 0,
+        lastActiveAt: Date.now(),
+      },
+    ],
+  });
+
+  const app = await open(APP, { width: 420, height: 840, platform: "macos" as const, host: { handlers: backend.handlers } });
+  await app.waitFor("Compact session");
+  await app.press("Compact session");
+  await app.waitFor("composer-plus");
+
+  await app.press("composer-plus");
+  await app.waitFor("label:agent-picker");
+  await app.press("agent-picker");
+  await app.waitFor("label:agent-option-Standard");
+  expect(app.shows("label:agent-submenu-external")).toBe(true);
+  expect(app.shows("label:agent-option-acp:claude-code")).toBe(false);
+
+  // Tapping External agents drills down inside the same popover.
+  await app.press("label:agent-submenu-external");
+  await app.waitFor("label:agent-submenu-back");
+  expect(app.shows("label:agent-option-acp:claude-code")).toBe(true);
+  expect(app.shows("label:agent-picker-manage-acp")).toBe(true);
+  expect(app.shows("label:agent-option-Standard")).toBe(false);
+
+  // Tapping back returns to the 4 main modes without closing the picker.
+  await app.press("label:agent-submenu-back");
+  await app.waitFor("label:agent-option-Standard");
+  expect(app.shows("label:agent-option-acp:claude-code")).toBe(false);
 });

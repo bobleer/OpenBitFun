@@ -5161,6 +5161,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "spaces.chat.detach": "暫時取消關聯 {{name}}",
   "spaces.chat.reattach": "重新關聯 {{name}}",
   "sessions.agentGroupBuiltin": "內建模式",
+  "sessions.agentSubmenuBuiltin": "內建智能體",
   "sessions.agentGroupExternal": "外部智能體",
   "sessions.agentNeedsSetup": "去設定",
   "sessions.agentRunning": "執行中",
