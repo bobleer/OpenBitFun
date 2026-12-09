@@ -6227,6 +6227,7 @@ dependencies = [
  "tokio",
  "urlencoding",
  "uuid",
+ "which",
  "windows 0.61.3",
  "xz2",
  "zip 4.6.1",
