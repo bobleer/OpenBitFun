@@ -11416,6 +11416,7 @@ function QueuedPanel() {
                           icon="arrow-up"
                           size="xs"
                           variant="annotation"
+                          disabled={item().status === "steering_pending"}
                           tooltip={tr("sessions.sendNow")}
                           accessibilityLabel={tr("sessions.sendNow")}
                           onPress={() => void sendQueuedNow(item().id)}

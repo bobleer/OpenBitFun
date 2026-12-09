@@ -55,7 +55,20 @@ interface HostQueueSnapshot {
 }
 
 export const queuedMessages = signal<QueuedMessage[]>([]);
-export const queueNotice = signal("");
+const queueActionNotice = signal<{
+  sessionId: string;
+  ownerDevice: string;
+  operationId: string;
+  message: string;
+} | null>(null);
+
+export function queueNotice(): string {
+  const sessionId = activeSessionId();
+  const notice = queueActionNotice();
+  return sessionId && notice?.sessionId === sessionId && notice.ownerDevice === deviceOfSession(sessionId)
+    ? notice.message
+    : "";
+}
 /** Why there is no queue for this session (the host or peer needs an update); empty otherwise. */
 export const queueFallbackReason = signal("");
 /** `null` until the host has been asked; `false` means it has no queue. */
@@ -67,15 +80,16 @@ export const hostQueueAvailable = signal<boolean | null>(null);
 export const hostQueueReorderSupported = signal<boolean | null>(null);
 
 let nextId = 1;
-let hostEpoch = "";
 let hostSessionId = "";
 let hostDeviceId = "";
-/** The revision the last snapshot was issued at; a reorder has to name it. */
-let hostRevision = 0;
 /** Per-session monotonic request sequence so an older in-flight `list` cannot overwrite newer state. */
 const listSeqBySession = new Map<string, number>();
-/** Per-session revision watermark per queue epoch to reject out-of-order snapshots. */
-const sessionRevisionBySession = new Map<string, { epoch: string; revision: number }>();
+/** Queue scope and revision from the last accepted snapshot for each session. */
+const queueVersionBySession = new Map<string, {
+  ownerDevice: string;
+  epoch?: string;
+  revision?: number;
+}>();
 /** Turn IDs already observed in `dialog-turn-started`, so stale snapshots never resurrect them. */
 const startedTurnsBySession = new Map<string, Set<string>>();
 /** Per-row image attachments cached client-side (keyed by `idFor(sessionId, turnId)`). */
@@ -114,8 +128,9 @@ function bumpSessionSeq(sessionId: string): number {
 
 export function forgetQueueForSession(sessionId: string): void {
   listSeqBySession.delete(sessionId);
-  sessionRevisionBySession.delete(sessionId);
+  queueVersionBySession.delete(sessionId);
   startedTurnsBySession.delete(sessionId);
+  if (queueActionNotice()?.sessionId === sessionId) queueActionNotice.set(null);
   for (const key of [...queuedAttachmentsById.keys()]) {
     if (key.startsWith(`${sessionId}\u0000`)) queuedAttachmentsById.delete(key);
   }
@@ -236,11 +251,23 @@ function activeQueueRow(id: string): QueuedMessage | undefined {
   return queuedMessages().find(item => item.id === key && (item.ownerDevice ?? "") === device);
 }
 
+function beginQueueAction(sessionId: string, action: "cancel" | "promote" | "reorder"): string {
+  const operationId = `${action}-${nextId++}`;
+  queueActionNotice.set({ sessionId, ownerDevice: deviceOfSession(sessionId), operationId, message: "" });
+  return operationId;
+}
+
+function showQueueActionNotice(operationId: string, message: string): void {
+  const current = queueActionNotice();
+  if (current?.operationId === operationId) queueActionNotice.set({ ...current, message });
+}
+
 async function callQueue(sessionId: string, request: Record<string, unknown>): Promise<HostQueueSnapshot> {
   const ownerDevice = deviceOfSession(sessionId);
+  const version = queueVersionBySession.get(sessionId);
   const snapshot = await invokeCommand<HostQueueSnapshot>("manage_dialog_queue", {
     sessionId,
-    ...(hostEpoch && sessionId === hostSessionId && ownerDevice === hostDeviceId ? { queueEpoch: hostEpoch } : {}),
+    ...(version?.ownerDevice === ownerDevice && version.epoch ? { queueEpoch: version.epoch } : {}),
     ...request,
   }, ownerDevice ? { target: ownerDevice } : undefined);
   return { ...snapshot, ownerDevice };
@@ -259,25 +286,22 @@ function adoptSnapshot(
   if (options?.fromListSeq !== undefined && options.fromListSeq < (listSeqBySession.get(sessionId) ?? 0)) {
     return;
   }
-  const epoch = snapshot.queueEpoch ?? (sessionId === hostSessionId ? hostEpoch : "");
-  const previous = sessionRevisionBySession.get(sessionId);
+  const version = queueVersionBySession.get(sessionId);
+  const previous = version?.ownerDevice === ownerDevice ? version : undefined;
+  const epoch = snapshot.queueEpoch ?? previous?.epoch;
   if (
     options?.fromListSeq !== undefined &&
-    previous &&
     epoch &&
-    previous.epoch === epoch &&
+    previous?.epoch === epoch &&
+    typeof previous.revision === "number" &&
     typeof snapshot.revision === "number" &&
     snapshot.revision < previous.revision
   ) {
     return;
   }
-  if (typeof snapshot.revision === "number") {
-    sessionRevisionBySession.set(sessionId, { epoch, revision: snapshot.revision });
-  }
-  hostEpoch = snapshot.queueEpoch ?? hostEpoch;
+  setBounded(queueVersionBySession, sessionId, { ownerDevice, epoch, revision: snapshot.revision });
   hostSessionId = sessionId;
   hostDeviceId = ownerDevice;
-  hostRevision = snapshot.revision ?? hostRevision;
   hostQueueReorderSupported.set(snapshot.supportsReorder ?? null);
   const activeId = typeof snapshot.activeTurnId === "string" && snapshot.activeTurnId ? snapshot.activeTurnId : null;
   const started = startedTurnsBySession.get(sessionId);
@@ -357,6 +381,7 @@ export async function removeQueued(id: string): Promise<void> {
   const row = activeQueueRow(id);
   const sessionId = activeSessionId();
   if (!row || !sessionId) return;
+  const operationId = beginQueueAction(sessionId, "cancel");
   const turnId = row.id.slice(row.id.indexOf("\u0000") + 1);
   const previous = queuedMessages();
   const next = previous.filter(item => item !== row);
@@ -367,7 +392,7 @@ export async function removeQueued(id: string): Promise<void> {
     adoptSnapshot(sessionId, await callQueue(sessionId, {
       action: "cancel",
       turnId,
-      operationId: `cancel-${nextId++}`,
+      operationId,
     }));
   } catch {
     // The host kept it; restore the row rather than lying about it.
@@ -378,7 +403,7 @@ export async function removeQueued(id: string): Promise<void> {
         [sessionId]: previous.filter(item => item.id.startsWith(`${sessionId}\u0000`)).length,
       }));
     }
-    queueNotice.set(tr("chat.queue.cancelRefused"));
+    showQueueActionNotice(operationId, tr("chat.queue.cancelRefused"));
   }
 }
 
@@ -408,7 +433,8 @@ export async function takeQueued(id: string): Promise<string> {
 export async function sendQueuedNow(id: string): Promise<void> {
   const row = activeQueueRow(id);
   const sessionId = activeSessionId();
-  if (!row || !sessionId) return;
+  if (!row || !sessionId || row.status === "steering_pending") return;
+  const operationId = beginQueueAction(sessionId, "promote");
   const turnId = row.id.slice(row.id.indexOf("\u0000") + 1);
   const previous = queuedMessages();
   const next = previous.filter(item => item !== row);
@@ -419,7 +445,7 @@ export async function sendQueuedNow(id: string): Promise<void> {
     adoptSnapshot(sessionId, await callQueue(sessionId, {
       action: "promote",
       turnId,
-      operationId: `promote-${nextId++}`,
+      operationId,
       expectedActiveTurnId: runningTurnId(),
     }));
   } catch {
@@ -430,7 +456,7 @@ export async function sendQueuedNow(id: string): Promise<void> {
         [sessionId]: previous.filter(item => item.id.startsWith(`${sessionId}\u0000`)).length,
       }));
     }
-    queueNotice.set(tr("chat.queue.promoteRefused"));
+    showQueueActionNotice(operationId, tr("chat.queue.promoteRefused"));
   }
 }
 
@@ -446,6 +472,7 @@ export async function moveQueued(id: string, direction: -1 | 1): Promise<void> {
   const row = activeQueueRow(id);
   const sessionId = activeSessionId();
   if (!row || !sessionId) return;
+  const operationId = beginQueueAction(sessionId, "reorder");
   const turnId = row.id.slice(row.id.indexOf("\u0000") + 1);
   const previous = queuedMessages();
   // Optimistically swap the two session rows immediately so reordering feels instant.
@@ -468,12 +495,12 @@ export async function moveQueued(id: string, direction: -1 | 1): Promise<void> {
     snapshot = await callQueue(sessionId, { action: "list" });
   } catch {
     if (seq === (listSeqBySession.get(sessionId) ?? 0)) queuedMessages.set(previous);
-    queueNotice.set(tr("chat.queue.listRefused"));
+    showQueueActionNotice(operationId, tr("chat.queue.listRefused"));
     return;
   }
   adoptSnapshot(sessionId, snapshot, { fromListSeq: seq });
-  if (hostQueueReorderSupported() !== true) {
-    queueNotice.set(tr("chat.queue.reorderUnsupported"));
+  if (snapshot.supportsReorder !== true || typeof snapshot.revision !== "number") {
+    showQueueActionNotice(operationId, tr("chat.queue.reorderUnsupported"));
     return;
   }
   const turnIds = queueForSession(sessionId).map(item => item.id);
@@ -490,14 +517,13 @@ export async function moveQueued(id: string, direction: -1 | 1): Promise<void> {
       action: "reorder",
       turnId,
       beforeTurnId,
-      operationId: `reorder-${nextId++}`,
-      expectedRevision: hostRevision,
+      operationId,
+      expectedRevision: snapshot.revision,
     }));
-    queueNotice.set("");
   } catch {
     if (reorderSeq === (listSeqBySession.get(sessionId) ?? 0)) {
       adoptSnapshot(sessionId, snapshot);
     }
-    queueNotice.set(tr("chat.queue.reorderRefused"));
+    showQueueActionNotice(operationId, tr("chat.queue.reorderRefused"));
   }
 }
