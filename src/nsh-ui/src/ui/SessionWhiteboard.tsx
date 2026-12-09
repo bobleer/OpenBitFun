@@ -16,9 +16,9 @@ import { Button, IconButton } from "../../../../design-system/packages/nsh-ui/sr
 import { Alert, Empty, LoadingState } from "../../../../design-system/packages/nsh-ui/src/feedback";
 import { ToolbarGroup } from "../../../../design-system/packages/nsh-ui/src/navigation";
 import { rendererAssets } from "../documentRenderers";
-import { listenEvent } from "../bridge";
+import { listenEvent, localBinaryFileExport } from "../bridge";
 import { runningTurnOf } from "../state";
-import { currentLocale, tr } from "../i18n";
+import { currentLocale, localizeHostError, tr } from "../i18n";
 import {
   attachBoardSnapshot,
   boardDocument,
@@ -34,6 +34,15 @@ import { readRendererAsset, resolveBrowserAsset } from "./documentRendererAssets
 import { Icon } from "./icons";
 import { pushToast } from "./overlays";
 import { BoardProposalPreview, readBoardPreview, type BoardPreview } from "./BoardProposalPreview";
+
+// Excalidraw owns the image settings and encoding. Only the controller shell
+// chooses the save destination, including for a board on a remote workspace.
+const exportTypes = new Map([
+  ["png", "image/png"],
+  ["svg", "image/svg+xml"],
+  ["excalidrawlib", "application/vnd.excalidrawlib+json"],
+  ["excalidraw", "application/vnd.excalidraw+json"],
+]);
 
 function boardHtml(scripts: string[] = []) {
   const esc = (u: string) => u.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
@@ -257,9 +266,29 @@ function BoardPane(props: { owner: BoardOwner }) {
       send("init", {
         scene: doc.scene,
         libraryIO: true,
+        fileExport: !!localBinaryFileExport(),
+        previewFormat: isWeb ? "svg" : "png",
         lang: currentLocale(),
         ...boardAppearance(),
       });
+    if (m.type === "exportFile" && typeof m.id === "string") {
+      const ticket = opening;
+      try {
+        const exporter = localBinaryFileExport();
+        const fileName = typeof m.fileName === "string" ? m.fileName.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_") : "";
+        const mimeType = exportTypes.get(fileName.split(".").pop()?.toLowerCase() ?? "");
+        if (!exporter || !mimeType || typeof m.base64 !== "string" || !m.base64) throw new Error(tr("board.operationFailed"));
+        const outcome = await exporter.run({ title: tr("files.saveFile"), fileName, mimeType, base64: m.base64 });
+        if (!disposed && opening === ticket) send("exportResult", { id: m.id, cancelled: outcome === "cancelled" });
+      } catch (cause) {
+        if (!disposed && opening === ticket) {
+          const message = localizeHostError(cause);
+          send("exportResult", { id: m.id, error: message });
+          error(message);
+        }
+      }
+      return;
+    }
     if (m.type === "libraryLoadFailed") error(tr("board.libraryFailed"));
     if (m.type === "library" && typeof m.id === "string") {
       const ticket = opening;

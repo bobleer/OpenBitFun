@@ -22,6 +22,7 @@ import { clearSpot, mermaidElements, NEW_NOTE_SIZE } from "./boardCompose";
 import { applySceneProposal, type SceneProposal } from "./sessionProposal";
 import { selectionImageScale } from "./boardImageScale";
 import { sessionLibrary } from "./sessionLibrary";
+import { enableFileExport, finishFileExport, readDataUrl } from "./sessionFileAccess";
 
 type Scene = {
   type: "excalidraw";
@@ -145,11 +146,7 @@ async function attach(scope: "selection" | "board") {
       return { width: Math.max(1, Math.ceil(w * scale)), height: Math.max(1, Math.ceil(h * scale)), scale };
     },
   });
-  const reader = new FileReader();
-  reader.onload = () =>
-    post("attachment", { scope, png: reader.result, scene: JSON.stringify(scene, null, 2) });
-  reader.onerror = () => post("error");
-  reader.readAsDataURL(blob);
+  post("attachment", { scope, png: await readDataUrl(blob), scene: JSON.stringify(scene, null, 2) });
 }
 type NoteStyle = { paper: string; border: string };
 let noteStyle: NoteStyle | undefined;
@@ -218,6 +215,7 @@ async function insert(source: string) {
   editor.scrollToContent(objects, { fitToContent: true });
 }
 let previewId: string | undefined;
+let rasterPreview = false;
 
 function closePreview() {
   const id = previewId;
@@ -228,19 +226,27 @@ function closePreview() {
 async function showPreview(id: string, elements: readonly ExcalidrawElement[], files: BinaryFiles) {
   const background = editor!.getAppState().viewBackgroundColor;
   let picture: { src: string; width: number; height: number } | null = null;
-  if (elements.length) {
-    const svg = await exportToSvg({ elements, files,
-      appState: { viewBackgroundColor: background, exportWithDarkMode: false, exportBackground: true } });
+  const appState = { viewBackgroundColor: background, exportWithDarkMode: false, exportBackground: true };
+  if (elements.length && rasterPreview) {
+    // NSH's native SVG decoder uses system fonts. Paint with the editor's
+    // own fonts and keep logical dimensions for the preview's 1:1 zoom.
+    let width = 0, height = 0;
+    const file = await exportToBlob({
+      elements, files, appState, mimeType: "image/png",
+      getDimensions(w: number, h: number) {
+        width = w;
+        height = h;
+        const scale = Math.min(2, 4096 / Math.max(w, h, 1), Math.sqrt(8_000_000 / Math.max(w * h, 1)));
+        return { width: Math.max(1, Math.ceil(w * scale)), height: Math.max(1, Math.ceil(h * scale)), scale };
+      },
+    });
+    picture = { src: await readDataUrl(file), width, height };
+  } else if (elements.length) {
+    const svg = await exportToSvg({ elements, files, appState });
     const width = svg.width.baseVal.value || svg.viewBox.baseVal.width;
     const height = svg.height.baseVal.value || svg.viewBox.baseVal.height;
     const file = new Blob([new XMLSerializer().serializeToString(svg)], { type: "image/svg+xml" });
-    const src = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
-      reader.onerror = () => reject(reader.error);
-      reader.readAsDataURL(file);
-    });
-    picture = { src, width, height };
+    picture = { src: await readDataUrl(file), width, height };
   }
   closePreview();
   previewId = id;
@@ -316,11 +322,14 @@ window.addEventListener("message", (event) => {
   }
   if (message.type === "init" && !initialized) {
     initialized = true;
+    rasterPreview = message.previewFormat === "png";
+    if (message.fileExport) enableFileExport(post);
     const scene: Scene | null = message.scene ? JSON.parse(message.scene) : null;
     for (const id of scene?.openbitfunAppliedProposals ?? []) applied.add(id);
     root.render(<SessionEditor scene={scene} lang={message.lang} libraryIO={!!message.libraryIO} />);
   }
   if (message.type === "libraryResult") library.receive(message);
+  if (message.type === "exportResult") finishFileExport(message);
   if (message.type === "closePreview") closePreview();
   if ((message.type === "applyProposal" || message.type === "previewProposal") && message.review) {
     void runReview(message.review, message.type === "previewProposal").catch((e) =>

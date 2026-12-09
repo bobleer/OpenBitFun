@@ -26,6 +26,10 @@ test("the NSH proposal view toggles drawing scale and returns to the board on Es
 test("a proposal preview allows an empty board and validates the editor's picture", () => {
   const preview = { id: "proposal", background: "white", picture: null };
   expect(readBoardPreview(preview)).toEqual(preview);
+  for (const format of ["png", "svg+xml"]) {
+    const drawing = { ...preview, picture: { src: "data:image/" + format + ";base64,YQ==", width: 120, height: 60 } };
+    expect(readBoardPreview(drawing)).toEqual(drawing);
+  }
   expect(readBoardPreview({ ...preview, picture: { src: "data:text/html,example", width: 100, height: 100 } })).toBe(null);
 });
 

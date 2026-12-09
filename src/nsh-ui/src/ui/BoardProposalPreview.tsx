@@ -16,7 +16,7 @@ export function readBoardPreview(value: Partial<BoardPreview>): BoardPreview | n
   if (typeof value.id !== "string" || typeof value.background !== "string") return null;
   const picture = value.picture;
   if (picture === null) return { id: value.id, background: value.background, picture };
-  if (!picture || typeof picture.src !== "string" || !picture.src.startsWith("data:image/svg+xml;base64,")
+  if (!picture || typeof picture.src !== "string" || !/^data:image\/(?:svg\+xml|png);base64,/.test(picture.src)
     || !Number.isFinite(picture.width) || picture.width <= 0 || !Number.isFinite(picture.height) || picture.height <= 0) return null;
   return { id: value.id, background: value.background, picture };
 }

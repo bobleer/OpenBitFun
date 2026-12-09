@@ -81,6 +81,8 @@ runner = [
     "dep:nsh-macos-app",
     "dep:nsh-platform-macos",
     "dep:nsh-engine",
+    # All desktop shells use SHA-256 for file revisions and whiteboard reviews.
+    "nsh-engine/crypto",
     "dep:objc2",
     "dep:objc2-foundation",
     "dep:objc2-app-kit",

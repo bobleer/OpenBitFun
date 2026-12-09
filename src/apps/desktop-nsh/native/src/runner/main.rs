@@ -40,6 +40,41 @@ mod panel_drag;
 #[cfg(all(test, any(target_os = "macos", windows, target_os = "linux")))]
 mod terminal_scaling_tests;
 
+// The SDK test runner enables more features than the desktop binary. Exercise
+// the actual engine used for whiteboard revisions, snapshots and review paths.
+#[test]
+fn desktop_engine_hashes_whiteboard_revisions() {
+    use nsh_engine::{Bundle, Engine, EngineConfig, MountSink};
+    use std::{sync::mpsc, time::Duration};
+
+    struct Sink(mpsc::Sender<String>);
+    impl MountSink for Sink {
+        fn submit(&self, _: nsh_core::MountBatch) {}
+        fn report_error(&self, message: &str) {
+            let _ = self.0.send(message.to_owned());
+        }
+    }
+
+    let bundle = Bundle::source(
+        r#"import { host } from "nsh";
+           host.post("digest", crypto.createHash("sha256").update("白板").digest("hex"));"#
+            .into(),
+    )
+    .with_capabilities_json(Some(r#"{"host":["digest"]}"#))
+    .unwrap();
+    let config = EngineConfig::new(bundle);
+    let (tx, rx) = mpsc::channel();
+    let sink = Sink(tx.clone());
+    config.host.handle("digest", move |call| {
+        let _ = tx.send(call.data().as_str().unwrap().to_owned());
+    });
+    let _engine = Engine::start(config, || nsh_core::ApproxTextEngine, sink).unwrap();
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+        "55add4b949835235b2a2cd92a4b34adab48d5da4a3ac821ce39afc5a4754a0d0"
+    );
+}
+
 use std::process::ExitCode;
 
 /// How long a quit waits for the backend's graceful shutdown.

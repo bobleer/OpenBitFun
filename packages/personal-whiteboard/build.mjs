@@ -98,6 +98,14 @@ const result = await build({
   plugins: [{
     name: 'whiteboard-assets',
     setup(plugin) {
+      // Keep the SDK's export dialog and encoders. A native WebView cannot
+      // reliably save the detached download links used by browser-fs-access.
+      plugin.onResolve({ filter: /^browser-fs-access$/ }, ({ importer }) => {
+        if (/[\\/]excalidraw[\\/]dist[\\/]/.test(importer)) {
+          return { path: resolve(root, 'src/sessionFileAccess.ts') };
+        }
+      });
+
       // Reuse the shared vendor `mermaid.min.js` loaded on `globalThis.mermaid`
       // instead of duplicating ~3.15 MiB of Mermaid/Cytoscape/KaTeX inside the whiteboard.
       plugin.onResolve({ filter: /^mermaid$/ }, () => ({

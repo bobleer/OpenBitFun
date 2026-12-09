@@ -390,6 +390,9 @@ importers:
       '@excalidraw/mermaid-to-excalidraw':
         specifier: 2.2.2
         version: 2.2.2
+      browser-fs-access:
+        specifier: 0.29.1
+        version: 0.29.1
       mermaid:
         specifier: 11.17.2
         version: 11.17.2
