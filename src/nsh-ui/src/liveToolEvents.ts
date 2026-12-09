@@ -13,6 +13,8 @@ export interface LiveToolItem {
   planParameters?: string;
   /** Bounded partial JSON argument stream kept while `ParamsPartial` fragments arrive. */
   partialParams?: string;
+  /** True while tool arguments are still streaming (`EarlyDetected` / `ParamsPartial`). */
+  streamingParams?: boolean;
   detail: string;
   progressMessage?: string;
   error?: string;
@@ -42,6 +44,7 @@ export function liveToolToCallView(tool: LiveToolItem): ToolCallView {
     name: tool.effectiveToolName || tool.toolName,
     detail: tool.progressMessage || tool.detail,
     ...(tool.input !== undefined ? { input: tool.input } : {}),
+    ...(tool.streamingParams ? { streamingParams: true } : {}),
     ...(tool.planParameters ? { planParameters: tool.planParameters } : {}),
     status: tool.status,
     ...(tool.error ? { error: tool.error } : {}),
@@ -166,7 +169,7 @@ function partialFieldsForTool(toolName: string): { fields: readonly string[]; ba
     return { fields: ["url"] };
   }
   if (TASK_PARTIAL_NAMES.has(normalized)) {
-    return { fields: ["description", "subagent_type", "subagentType", "prompt"] };
+    return { fields: ["agent_type", "agentType", "description", "subagent_type", "subagentType", "prompt"] };
   }
   if (SKILL_PARTIAL_NAMES.has(normalized)) {
     return { fields: ["skill", "command", "skill_name", "skillName", "name"] };
@@ -250,23 +253,35 @@ export function applyToolEvent<T extends LiveRoundMeta>(
       const partialParams = fragment
         ? appendPartialParams(existing.partialParams ?? "", fragment)
         : existing.partialParams;
+      const effectiveName = next.effectiveToolName || next.toolName;
       const extractedDetail = partialParams
-        ? extractPartialToolDetail(next.effectiveToolName || next.toolName, partialParams)
+        ? extractPartialToolDetail(effectiveName, partialParams)
         : "";
       const nextDetail =
         extractedDetail ||
         (rawToolEvent.params && typeof rawToolEvent.params === "object"
           ? summarizeLiveInput(rawToolEvent.params)
           : next.detail);
+      let partialInput = existing.input;
+      if (partialParams && TASK_PARTIAL_NAMES.has(normalizeToolName(effectiveName))) {
+        const parsed: Record<string, string> = {};
+        for (const field of ["agent_id", "agent_type", "subagent_type", "model_id", "description"]) {
+          const val = pendingJsonString(partialParams, field);
+          if (val) parsed[field] = val;
+        }
+        if (Object.keys(parsed).length > 0) partialInput = parsed;
+      }
       const planParameters = eventType === "ParamsPartial" && typeof rawToolEvent.params === "string"
         && isPlanWritingTool(next.toolName) && existing.status === "running" && existing.input === undefined
         ? appendPlanParameters(existing.planParameters ?? "", rawToolEvent.params)
         : existing.planParameters;
+      const streamingParams = existing.status !== "completed";
       if (
         existingIdx >= 0 &&
         nextStatus === existing.status &&
         nextDetail === existing.detail &&
         partialParams === existing.partialParams &&
+        streamingParams === existing.streamingParams &&
         planParameters === existing.planParameters &&
         next.toolName === existing.toolName &&
         next.effectiveToolName === existing.effectiveToolName
@@ -278,6 +293,8 @@ export function applyToolEvent<T extends LiveRoundMeta>(
         status: nextStatus,
         detail: nextDetail,
         partialParams,
+        streamingParams,
+        ...(partialInput !== undefined ? { input: partialInput } : {}),
         planParameters,
       };
       break;
@@ -313,6 +330,7 @@ export function applyToolEvent<T extends LiveRoundMeta>(
         ...next,
         status: "running",
         partialParams: undefined,
+        streamingParams: false,
         planParameters: undefined,
         ...(identity.input !== undefined
           ? { input: identity.input, detail: summarizeLiveInput(identity.input) }
@@ -333,6 +351,7 @@ export function applyToolEvent<T extends LiveRoundMeta>(
         ...next,
         status: "confirmation",
         partialParams: undefined,
+        streamingParams: false,
         planParameters: undefined,
         ...(identity.input !== undefined
           ? { input: identity.input, detail: summarizeLiveInput(identity.input) }
@@ -348,6 +367,7 @@ export function applyToolEvent<T extends LiveRoundMeta>(
         ...next,
         status: eventType === "Rejected" ? "rejected" : "cancelled",
         partialParams: undefined,
+        streamingParams: false,
         ...(typeof rawToolEvent.reason === "string" ? { error: rawToolEvent.reason } : {}),
       };
       break;
@@ -358,6 +378,7 @@ export function applyToolEvent<T extends LiveRoundMeta>(
         ...next,
         status: "completed",
         partialParams: undefined,
+        streamingParams: false,
         ...(rawToolEvent.result !== undefined ? { result: rawToolEvent.result } : {}),
         ...(typeof resultForAssistant === "string" && resultForAssistant
           ? { resultForAssistant }
@@ -373,6 +394,7 @@ export function applyToolEvent<T extends LiveRoundMeta>(
         ...next,
         status: "failed",
         partialParams: undefined,
+        streamingParams: false,
         ...(typeof rawToolEvent.error === "string" ? { error: rawToolEvent.error } : {}),
         ...(typeof rawToolEvent.duration_ms === "number"
           ? { durationMs: rawToolEvent.duration_ms }

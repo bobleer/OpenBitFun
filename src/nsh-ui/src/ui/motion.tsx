@@ -50,7 +50,7 @@ export type { SheetEdge } from "../../../../design-system/packages/nsh-ui/src/sh
 import { Collapsible } from "nsh/base";
 import { backendConnection, windowShellId } from "../bridge";
 import { formatDuration } from "../format";
-import { compactLayout, palette, radii } from "../theme";
+import { compactLayout, isLightAppearance, palette, radii } from "../theme";
 
 export {
   MOTION_EASE_DRAWER, MOTION_EASE_DRAWER_BEZIER, MOTION_EASE_EXIT, MOTION_EASE_SMOOTH,
@@ -775,6 +775,118 @@ export function ActiveFlowText(props: {
     <Text style={[props.style, { color: animatedColor() }]}>
       {resolvedText()}
     </Text>
+  );
+}
+
+/**
+ * Crisp left-to-right travelling specular glint across short active status labels
+ * (e.g. "Running", "Spawning", "运行中"). Driven by a single UI-thread AnimatedValue
+ * per label with per-glyph GPU opacity interpolation so it stays razor-sharp across
+ * all Light & Dark themes and native/web targets, collapsing to a single static
+ * `<Text>` when inactive, reduced-motion, backgrounded, or under headless tests.
+ */
+export function GlintFlowText(props: {
+  active: boolean | (() => boolean);
+  text: string | (() => string);
+  phaseOffset?: number;
+  durationMs?: number;
+  style?: StyleProp<TextStyle>;
+}) {
+  const sweep = createAnimatedValue(0);
+  const duration = props.durationMs ?? 1550;
+  const rawPhase = props.phaseOffset ?? 0;
+  const phase = rawPhase > 0 && rawPhase < 1 ? rawPhase : 0;
+  let revision = 0;
+
+  const isActive = computed(() => (typeof props.active === "function" ? props.active() : props.active));
+  const animated = computed(
+    () => isActive() && lifecycle() !== "background" && !isHeadlessMotionSync() && !motionReduced(),
+  );
+
+  effect(() => {
+    const ticket = ++revision;
+    if (!animated()) {
+      void sweep.stop();
+      sweep.set(0);
+      return;
+    }
+    void sweep.stop().then(() => {
+      if (ticket !== revision) return;
+      sweep.set(phase);
+      if (phase > 0) {
+        void sweep.timing(1, { duration: duration * (1 - phase), easing: "linear" }).then(({ finished }) => {
+          if (!finished || ticket !== revision) return;
+          sweep.set(0);
+          void sweep.keyframes([0, 1], { duration, easing: "linear", iterations: "infinite" });
+        });
+      } else {
+        void sweep.keyframes([0, 1], { duration, easing: "linear", iterations: "infinite" });
+      }
+    });
+  });
+
+  cleanup(() => {
+    revision++;
+    void sweep.stop();
+  });
+
+  const resolvedText = computed(() => (typeof props.text === "function" ? props.text() : props.text));
+  const glyphs = computed(() => Array.from(resolvedText()).map((ch, idx) => ({ key: `${idx}:${ch}`, ch, idx })));
+
+  const glyphOpacity = (idx: number, total: number, light: boolean): AnimatedNode => {
+    const center = 0.14 + (total <= 1 ? 0.5 : idx / (total - 1)) * 0.54;
+    const width = total <= 4 ? 0.19 : 0.135;
+    if (light) {
+      const a = Math.max(0.001, center - width * 1.35);
+      const b = Math.max(a + 0.002, center - width * 0.55);
+      const c = Math.max(b + 0.002, center);
+      const d = Math.min(0.996, Math.max(c + 0.002, center + width * 0.55));
+      const e = Math.min(0.999, Math.max(d + 0.002, center + width * 1.35));
+      return sweep.interpolate({
+        inputRange: [0, a, b, c, d, e, 1],
+        outputRange: [0.54, 0.54, 0.18, 0.98, 0.18, 0.54, 0.54],
+      });
+    }
+    const a = Math.max(0.001, center - width);
+    const b = Math.max(a + 0.002, center);
+    const c = Math.min(0.999, Math.max(b + 0.002, center + width));
+    return sweep.interpolate({
+      inputRange: [0, a, b, c, 1],
+      outputRange: [0.42, 0.42, 1, 0.42, 0.42],
+    });
+  };
+
+  return (
+    <If
+      when={animated()}
+      else={
+        <Text style={[props.style, { color: palette().textMuted }]}>
+          {resolvedText()}
+        </Text>
+      }
+    >
+      <View
+        accessibilityLabel={resolvedText()}
+        style={{ flexDirection: "row", alignItems: "center", flexShrink: 0 }}
+      >
+        <Each of={glyphs()} key={item => item.key}>
+          {item => (
+            <Text
+              accessibilityElementsHidden
+              style={[
+                props.style,
+                {
+                  color: palette().text,
+                  opacity: glyphOpacity(item().idx, glyphs().length, isLightAppearance()),
+                },
+              ]}
+            >
+              {item().ch}
+            </Text>
+          )}
+        </Each>
+      </View>
+    </If>
   );
 }
 

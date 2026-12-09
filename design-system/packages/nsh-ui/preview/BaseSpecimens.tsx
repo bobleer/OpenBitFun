@@ -123,9 +123,10 @@ export function baseSpecimens() {
       <ui.ToastHost />
     </>),
     TurnNotice: () => surface(<ui.TurnNotice title="Reply failed" tone="danger" detailsLabel="Details"
-      diagnostic="The local model is unavailable.">
-      <ui.Button label="Retry" variant="quiet" size="sm" onPress={() => message.set("Retry requested")} />
-    </ui.TurnNotice>),
+      diagnostic="The local model is unavailable."
+      actions={<ui.Button label="Retry" variant="fill" size="sm" pill={false}
+        style={{ height: 24, paddingHorizontal: 8, borderRadius: 6 }}
+        onPress={() => message.set("Retry requested")} />} />),
     Disclosure: () => <ui.Disclosure label="Advanced settings" open={open()} onChange={open.set}>{text("Advanced preferences")}</ui.Disclosure>,
     Empty: () => <ui.Empty title="No workspaces" description="A workspace starts with a folder." icon={icon()} actions={button("Add folder")} />,
     Field: () => <ui.Field label="Workspace name" description="Use a name that identifies the project." required>

@@ -93,6 +93,7 @@ export type MentionSource =
   | "sources"
   | "all"
   | "files"
+  | "folders"
   | "workspaces"
   | "devices"
   | "models"
@@ -267,7 +268,7 @@ export function syncInlineMention(text: string, caret: number, fromSelectionOnly
   inlineToken = { start: trigger.start, end: trigger.end };
   if (!wasOpen) {
     bindMentionOwner(target);
-    mentionSource.set(trigger.query.trim() ? "all" : "files");
+    mentionSource.set("all");
     mentionNotice.set("");
     mentionHits.set([]);
     mentionSearched.set(false);
@@ -277,9 +278,45 @@ export function syncInlineMention(text: string, caret: number, fromSelectionOnly
   }
   mentionInline.set(true);
   if (!wasOpen || mentionQuery() !== trigger.query) {
-    if (!explicitSource) mentionSource.set(trigger.query.trim() ? "all" : "files");
+    if (!explicitSource) mentionSource.set("all");
     setMentionQuery(trigger.query);
   }
+}
+
+export interface MentionBreadcrumb {
+  label: string;
+  path: string;
+}
+
+/** Interactive path segments from the workspace root down to `mentionBrowseDir()`, POSIX-safe for remote hosts. */
+export function mentionBrowseBreadcrumbs(): MentionBreadcrumb[] {
+  const current = mentionBrowseDir().replace(/[\\/]+$/, "");
+  const root = owner.workspaceRoot().replace(/[\\/]+$/, "");
+  if (!current || current === root) return [];
+  const sep = !owner.remoteWorkspace() && current.includes("\\") && !current.includes("/") ? "\\" : "/";
+  const rel = toRelativeWorkspacePath(current, root);
+  if (!rel) {
+    const leaf = current.split(/[\\/]/).filter(Boolean).pop() || current;
+    return [{ label: leaf, path: current }];
+  }
+  const parts = rel.split(/[\\/]/).filter(Boolean);
+  const crumbs: MentionBreadcrumb[] = [];
+  let acc = root;
+  for (const part of parts) {
+    acc = acc ? `${acc}${sep}${part}` : part;
+    crumbs.push({ label: part, path: acc });
+  }
+  return crumbs;
+}
+
+/** Attaches the directory currently being browsed in `@` as a folder reference chip. */
+export function attachCurrentMentionDir(composer: ComposerInputHandle | undefined): void {
+  const dirPath = mentionBrowseDir().replace(/[\\/]+$/, "");
+  if (!dirPath) return;
+  const root = owner.workspaceRoot().replace(/[\\/]+$/, "");
+  const name = dirPath.split(/[\\/]/).filter(Boolean).pop() || dirPath;
+  const relativePath = toRelativeWorkspacePath(dirPath, root) ?? name;
+  insertMention({ path: dirPath, name, directory: true, relativePath }, composer);
 }
 
 export function browseMentionDir(dirPath: string): void {
@@ -292,7 +329,11 @@ export function browseMentionDir(dirPath: string): void {
     clearTimeout(debounceTimer);
     debounceTimer = null;
   }
-  void loadMentionDirectory(dirPath);
+  if (!dirPath && mentionSource() === "all") {
+    void loadMentionOverview();
+  } else {
+    void loadMentionDirectory(dirPath);
+  }
 }
 
 export function browseMentionParent(): void {
@@ -327,9 +368,11 @@ async function loadMentionDirectory(dirPath: string): Promise<void> {
     if (seq !== mentionReqSeq || !mentionOpen() || !mentionOwnerCurrent()) return;
     const entries: WorkspaceEntry[] = Array.isArray(raw) ? raw : [];
     const atRoot = !dirPath || dirPath === root;
+    const foldersOnly = mentionSource() === "folders";
     const filtered = entries.filter(entry => {
       const name = (entry.name || entry.path.split(/[\\/]/).filter(Boolean).pop() || "").trim();
       if (!name) return false;
+      if (foldersOnly && !entry.isDirectory) return false;
       if (atRoot && entry.isDirectory && IGNORED_BROWSE_DIRS.has(name)) return false;
       return true;
     });
@@ -360,6 +403,78 @@ async function loadMentionDirectory(dirPath: string): Promise<void> {
 }
 
 /**
+ * Bare `@` overview: combines workspace folders & files with instant local context
+ * categories (workspaces, devices) so every category group is discoverable immediately.
+ */
+async function loadMentionOverview(): Promise<void> {
+  const workspaceId = owner.workspaceId();
+  const root = owner.workspaceRoot().replace(/[\\/]+$/, "");
+  if (!mentionOpen() || !mentionOwnerCurrent()) return;
+  const scope = mentionCatalogScope();
+  const seq = ++mentionReqSeq;
+  const current = () => seq === mentionReqSeq && mentionOpen() && mentionOwnerCurrent() && mentionCatalogScope() === scope;
+  const extraWorkspaces = readWorkspacesMentionCatalog(scope).entries.slice(0, 3).map(entry => entry.hit);
+  const extraDevices = readDevicesMentionCatalog(scope).entries.slice(0, 2).map(entry => entry.hit);
+  if (!workspaceId || !root) {
+    mentionHits.set([...extraWorkspaces, ...extraDevices].slice(0, RESULT_LIMIT));
+    mentionTruncated.set(false);
+    mentionSearched.set(false);
+    mentionLoading.set(false);
+    return;
+  }
+  mentionLoading.set(true);
+  mentionNotice.set("");
+  mentionRetryable.set(false);
+  try {
+    const raw = await getDirectoryChildren(workspaceId, root, mentionRoute());
+    if (!current()) return;
+    const entries: WorkspaceEntry[] = Array.isArray(raw) ? raw : [];
+    const filtered = entries.filter(entry => {
+      const name = (entry.name || entry.path.split(/[\\/]/).filter(Boolean).pop() || "").trim();
+      if (!name) return false;
+      if (entry.isDirectory && IGNORED_BROWSE_DIRS.has(name)) return false;
+      return true;
+    });
+    const toHit = (entry: WorkspaceEntry): MentionHit => {
+      const name = entry.name || entry.path.split(/[\\/]/).filter(Boolean).pop() || entry.path;
+      return {
+        path: entry.path,
+        name,
+        directory: Boolean(entry.isDirectory),
+        relativePath: toRelativeWorkspacePath(entry.path, root) ?? name,
+      };
+    };
+    const dirs = filtered
+      .filter(entry => entry.isDirectory)
+      .sort((a, b) => (a.name || a.path).localeCompare(b.name || b.path, undefined, { sensitivity: "base" }))
+      .map(toHit);
+    const files = filtered
+      .filter(entry => !entry.isDirectory)
+      .sort((a, b) => (a.name || a.path).localeCompare(b.name || b.path, undefined, { sensitivity: "base" }))
+      .map(toHit);
+    const maxFileEntries = Math.max(8, RESULT_LIMIT - extraWorkspaces.length - extraDevices.length);
+    const dirCap = files.length > 0 ? Math.min(dirs.length, 4) : Math.min(dirs.length, maxFileEntries);
+    const fileCap = dirs.length > 0 ? Math.min(files.length, 5) : Math.min(files.length, maxFileEntries);
+    const combined = [
+      ...dirs.slice(0, dirCap),
+      ...files.slice(0, fileCap),
+      ...extraWorkspaces,
+      ...extraDevices,
+    ].slice(0, RESULT_LIMIT);
+    mentionHits.set(combined);
+    mentionTruncated.set(dirs.length > dirCap || files.length > fileCap);
+    mentionSearched.set(false);
+  } catch (error) {
+    if (!current()) return;
+    mentionHits.set([...extraWorkspaces, ...extraDevices].slice(0, RESULT_LIMIT));
+    mentionTruncated.set(false);
+    mentionNotice.set(error instanceof Error ? error.message : String(error));
+  } finally {
+    if (seq === mentionReqSeq) mentionLoading.set(false);
+  }
+}
+
+/**
  * A query entered in the popup searches every source. Clearing it returns
  * to the source list or the source and directory being browsed.
  */
@@ -370,10 +485,6 @@ export function setMentionQuery(query: string): void {
   mentionRetryable.set(false);
   if (debounceTimer !== null) clearTimeout(debounceTimer);
   const trimmed = query.trim();
-  if (!trimmed && mentionSource() === "all") {
-    mentionSource.set("files");
-    explicitSource = false;
-  }
   const source = mentionResultSource();
   if (source === "sources") {
     mentionHits.set([]);
@@ -403,7 +514,11 @@ export function setMentionQuery(query: string): void {
   if (!trimmed) {
     mentionSearched.set(false);
     mentionTruncated.set(false);
-    void loadMentionDirectory(mentionBrowseDir());
+    if (source === "all" && !mentionBrowseDir()) {
+      void loadMentionOverview();
+    } else {
+      void loadMentionDirectory(mentionBrowseDir());
+    }
     return;
   }
   // Drop unfiltered root-browse rows immediately when transitioning into search
@@ -421,6 +536,7 @@ function searchMentions(query: string): void {
   const workspaceId = owner.workspaceId();
   if (!mentionOpen() || !mentionOwnerCurrent()) return;
   const all = mentionResultSource() === "all";
+  const foldersOnly = mentionResultSource() === "folders";
   const scope = mentionCatalogScope();
   const seq = mentionReqSeq;
   const current = () => seq === mentionReqSeq && mentionOpen() && mentionOwnerCurrent() && mentionCatalogScope() === scope;
@@ -500,13 +616,44 @@ function searchMentions(query: string): void {
     }
     const reads: Promise<void>[] = [];
     if (workspaceId) {
-      reads.push(collect("files", searchWorkspaceFiles(workspaceId, query, {
-        searchContent: false, maxResults: RESULT_LIMIT + 6,
-      }, mentionRoute()).then(answer => {
-        const rows = rowsOf(answer);
-        fileCount = rows.length;
-        return hitsOf(rows, query);
-      })));
+      if (foldersOnly) {
+        const root = owner.workspaceRoot().replace(/[\\/]+$/, "");
+        const targetDir = mentionBrowseDir() || root;
+        const needle = query.trim().toLowerCase();
+        reads.push(collect("files", Promise.all([
+          searchWorkspaceFiles(workspaceId, query, {
+            searchContent: false, maxResults: RESULT_LIMIT + 6,
+          }, mentionRoute()).catch(() => []),
+          targetDir ? getDirectoryChildren(workspaceId, targetDir, mentionRoute()).catch(() => []) : Promise.resolve([]),
+        ]).then(([answer, children]) => {
+          const searchDirs = hitsOf(rowsOf(answer), query).filter(hit => hit.directory);
+          const seen = new Set(searchDirs.map(hit => hit.path));
+          const childEntries: WorkspaceEntry[] = Array.isArray(children) ? children : [];
+          for (const entry of childEntries) {
+            if (!entry.isDirectory) continue;
+            const name = (entry.name || entry.path.split(/[\\/]/).filter(Boolean).pop() || "").trim();
+            if (!name || seen.has(entry.path)) continue;
+            if (!targetDir || targetDir === root) {
+              if (IGNORED_BROWSE_DIRS.has(name)) continue;
+            }
+            const relativePath = toRelativeWorkspacePath(entry.path, root) ?? name;
+            if (name.toLowerCase().includes(needle) || relativePath.toLowerCase().includes(needle)) {
+              seen.add(entry.path);
+              searchDirs.push({ path: entry.path, name, directory: true, relativePath });
+            }
+          }
+          fileCount = searchDirs.length;
+          return searchDirs.slice(0, RESULT_LIMIT);
+        })));
+      } else {
+        reads.push(collect("files", searchWorkspaceFiles(workspaceId, query, {
+          searchContent: false, maxResults: RESULT_LIMIT + 6,
+        }, mentionRoute()).then(answer => {
+          const rows = rowsOf(answer);
+          fileCount = rows.length;
+          return hitsOf(rows, query);
+        })));
+      }
     }
     if (all) {
       if (canSearchSessionReferences()) reads.push(collect("sessions", fetchSessionMentions(query)));
@@ -556,7 +703,10 @@ function hitsOf(rows: unknown[], query = ""): MentionHit[] {
       if (lowerName.includes(q)) return 2;
       return 3;
     };
-    hits.sort((a, b) => score(a) - score(b) || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+    hits.sort((a, b) => {
+      if (a.directory !== b.directory) return a.directory ? -1 : 1;
+      return score(a) - score(b) || a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+    });
   }
   return hits.slice(0, RESULT_LIMIT);
 }
@@ -621,7 +771,7 @@ export function insertMention(hit: MentionHit, composer: ComposerInputHandle | u
 export function selectMentionSource(source: MentionSource): void {
   if (source === mentionSource() || !mentionOwnerCurrent()) return;
   explicitSource = true;
-  if (source === "sources") mentionBrowseDir.set("");
+  if (source !== "files" && source !== "folders" && source !== "all") mentionBrowseDir.set("");
   mentionSource.set(source);
   mentionHits.set([]);
   mentionSearched.set(false);

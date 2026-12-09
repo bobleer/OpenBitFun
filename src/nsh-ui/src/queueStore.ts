@@ -407,6 +407,16 @@ export async function removeQueued(id: string): Promise<void> {
   }
 }
 
+/** Cancels every currently queued message for the active session through the host queue. */
+export async function clearQueuedForActive(): Promise<void> {
+  const sessionId = activeSessionId();
+  if (!sessionId) return;
+  const rows = queueForSession(sessionId);
+  for (const row of rows) {
+    await removeQueued(row.id);
+  }
+}
+
 /** Hands a queued message (and its cached attachments) back to the composer and drops it from the queue. */
 export async function takeQueuedEntry(id: string): Promise<{
   content: string; attachments: ImageAttachment[]; referenceDraft?: SessionReferenceDraft;

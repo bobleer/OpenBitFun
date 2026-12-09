@@ -859,7 +859,7 @@ function NavBar(props: { windowInset?: number } = {}) {
       <UiTheme.Provider value={componentChromeAppearance()}>
         <ToolbarGroup style={{ gap: space.hair, flexShrink: 0 }}>
           <IconButton
-            icon="panel-left-close"
+            icon="square-padding-left"
             size="xs"
             surface="chrome"
             accessibilityLabel="toggle-drawer"
@@ -2130,8 +2130,8 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
   };
   const closeIcon = (): IconName => {
     if (compactShell()) return "close";
-    if (auxPaneSide() === "right") return "panel-right-close";
-    if (auxPaneSide() === "left") return "panel-left-close";
+    if (auxPaneSide() === "right") return "square-padding-right";
+    if (auxPaneSide() === "left") return "square-padding-left";
     return "close";
   };
   // A host that still overlays its caption on this pane keeps the controls at the leading edge.

@@ -1,8 +1,8 @@
-import { Canvas, cleanup, createAnimatedValue, effect, lifecycle, Path2D, reduceMotion, signal,
+import { Canvas, cleanup, createAnimatedValue, effect, lifecycle, Path2D, reduceMotion, signal, untracked,
   type AnimatedNode, type CanvasNumber, type CanvasRenderingContext2D } from "nsh";
 import { characterArtwork, characterIds, eggArtwork, logoArtwork, type VectorArtwork, type VectorNode, type CharacterId } from "./vectorArtwork";
 import { subagentHatchClips, type HatchKeyframe } from "../../ui/src/brand/subagent/subagentHatchClips";
-import { neutralMotionFrames, type MotionClip, type MotionPart } from "../../ui/src/brand/subagent/subagentMotion";
+import { failedRestClip, neutralMotionFrames, pressHoldClip, subagentMotionClips, type MotionClip, type MotionPart } from "../../ui/src/brand/subagent/subagentMotion";
 
 type Context = CanvasRenderingContext2D;
 type Pose = { x: CanvasNumber; y: CanvasNumber; angle: CanvasNumber; sx: CanvasNumber; sy: CanvasNumber; opacity: CanvasNumber };
@@ -159,7 +159,7 @@ function trackSnapshot(track: Track, position: number): NumericPose {
   return { x: channel("x"), y: channel("y"), angle: channel("angle"), sx: channel("sx"), sy: channel("sy"), opacity: channel("opacity") };
 }
 
-export function createCharacterPlayer(onFinish: () => void) {
+export function createCharacterPlayer(onFinish: () => void, options?: { suppressMotion?: () => boolean }) {
   const clock = createAnimatedValue(0);
   const pose = signal<ActorPose>(actorAtRest);
   let tracks: Record<MotionPart, Track> | undefined;
@@ -169,33 +169,56 @@ export function createCharacterPlayer(onFinish: () => void) {
   let rate = 1;
   let revision = 0;
 
+  const isSuppressed = () => reduceMotion() || Boolean(options?.suppressMotion?.());
+
   function run(position: number, ticket: number) {
     const clip = current;
-    if (!clip || paused || suspended || ticket !== revision || reduceMotion()) return;
+    if (!clip || paused || suspended || ticket !== revision || isSuppressed()) return;
     const duration = clip.duration / rate;
     if (clip.repeat && position <= 0) {
       void clock.keyframes([0, 1], { duration, easing: "linear", iterations: "infinite" });
     } else if (position < 1) {
       void clock.timing(1, { duration: duration * (1 - position), easing: "linear" }).then(({ finished }) => {
         if (!finished || ticket !== revision) return;
-        if (clip.repeat) run(0, ticket);
-        else if (clip.notify) onFinish();
+        if (clip.repeat) {
+          clock.set(0);
+          run(0, ticket);
+        } else if (clip.notify) onFinish();
       });
     }
   }
 
-  async function play(clip: MotionClip, { repeat = Boolean(clip.loop), fromCurrent = true, notify = true } = {}) {
+  async function play(
+    clip: MotionClip,
+    { repeat = Boolean(clip.loop), fromCurrent = true, notify = true, phaseOffset = 0 } = {},
+  ) {
     const ticket = ++revision;
     const previous = tracks;
     const { value } = await clock.stop();
     if (ticket !== revision) return;
+    const clampedPhase = repeat && phaseOffset > 0 && phaseOffset < 1 ? phaseOffset : 0;
     tracks = Object.fromEntries(partNames.map(part => [part, framesToTrack(clip.tracks[part] ?? neutralMotionFrames(),
       fromCurrent && !repeat && previous ? trackSnapshot(previous[part], value) : undefined)])) as Record<MotionPart, Track>;
-    clock.set(0);
-    pose.set(reduceMotion() ? actorAtRest : Object.fromEntries(partNames.map(part => [part, trackPose(tracks![part], clock)])) as ActorPose);
+    if (isSuppressed()) {
+      clock.set(1);
+      pose.set(repeat ? actorAtRest : Object.fromEntries(partNames.map(part => [part, tracks![part][tracks![part].length - 1]!.pose])) as ActorPose);
+      current = undefined;
+      if (notify && !repeat) onFinish();
+      return;
+    }
+    clock.set(clampedPhase);
+    pose.set(Object.fromEntries(partNames.map(part => [part, trackPose(tracks![part], clock)])) as ActorPose);
     current = { duration: clip.duration, repeat, notify };
-    if (reduceMotion()) { if (notify && !repeat) onFinish(); }
-    else run(0, ticket);
+    run(clampedPhase, ticket);
+  }
+
+  function rest(staticPose: NumericActorPose = actorAtRest) {
+    revision++;
+    current = undefined;
+    tracks = undefined;
+    void clock.stop();
+    clock.set(0);
+    pose.set(staticPose);
   }
 
   function sync() {
@@ -210,18 +233,28 @@ export function createCharacterPlayer(onFinish: () => void) {
     sync();
   });
   cleanup(() => { revision++; void clock.stop(); });
-  return { pose, play, pause(value: boolean) { if (paused !== value) { paused = value; sync(); } },
+  return { pose, play, rest, pause(value: boolean) { if (paused !== value) { paused = value; sync(); } },
     rate(value: number) { if (rate !== value) { rate = value; sync(); } } };
 }
 
-export function CharacterArt(props: { id: CharacterId; size: number; label?: string; pose?: ActorPose }) {
+export function CharacterArt(props: { id: CharacterId; size: number; label?: string; pose?: ActorPose; overflowPad?: number }) {
+  const pad = () => props.overflowPad ?? 0;
   return <Canvas role={props.label ? "image" : undefined} accessibilityLabel={props.label} accessibilityElementsHidden={!props.label}
-    style={{ width: props.size, height: props.size, flexShrink: 0 }} draw={(ctx, size) => {
+    style={{
+      width: props.size + pad() * 2,
+      height: props.size + pad() * 2,
+      ...(pad() ? { margin: -pad(), pointerEvents: "none" as const } : {}),
+      flexShrink: 0,
+    }} draw={(ctx, size) => {
       const data = characterArtwork(props.id);
       if (!data) return;
-      fit(ctx, data, size.width, size.height);
+      const inset = pad();
+      ctx.save();
+      if (inset) ctx.translate(inset, inset);
+      fit(ctx, data, size.width - inset * 2, size.height - inset * 2);
       if (props.pose) actor(ctx, data, props.pose, 1);
       else for (const node of data.nodes) paintVector(ctx, node, 1);
+      ctx.restore();
     }} />;
 }
 
@@ -286,6 +319,270 @@ export function SubagentHatch(props: { id: CharacterId; size: number; phase: Hat
       for (const node of eggArtwork.nodes) eggPart(ctx, node, poses, poses.shell?.opacity ?? 1);
     }
   }} />;
+}
+
+export type SubagentCharacterState =
+  | "incubating"
+  | "running"
+  | "waiting"
+  | "completed"
+  | "failed"
+  | "cancelled";
+
+const failedRestActorPose: NumericActorPose = {
+  body: neutral,
+  lever: parsePose(failedRestClip.tracks.lever![1]!, 0),
+  face: neutral,
+  eyes: parsePose(failedRestClip.tracks.eyes![1]!, 0),
+};
+
+/**
+ * Single-canvas articulated subagent character spanning the full lifecycle:
+ * incubating egg wobble -> 640ms hatch reveal -> staggered lively working bounce
+ * -> waiting upward gaze -> joyful completion hop (then serene rest + hover blink)
+ * -> failed head-shake (then drooping rest), plus press squash and click nod.
+ */
+export function SubagentCharacterCanvas(props: {
+  id: () => CharacterId;
+  size: number;
+  state: () => SubagentCharacterState;
+  phaseOffset?: number;
+  hovered?: () => boolean;
+  pressed?: () => boolean;
+  nodSeq?: () => number;
+  suppressMotion?: () => boolean;
+  overflowPad?: number;
+  label?: string;
+}) {
+  const pad = props.overflowPad ?? 6;
+  const phaseOffset = typeof props.phaseOffset === "number" && props.phaseOffset > 0 && props.phaseOffset < 1
+    ? props.phaseOffset
+    : 0;
+  const isSuppressed = () => reduceMotion() || Boolean(props.suppressMotion?.());
+
+  const hatchClock = createAnimatedValue(0);
+  const hatchPoses = signal<Readonly<Record<string, Pose>>>({});
+  const shell = signal(false);
+  let hatchRevision = 0;
+  let previousState: SubagentCharacterState | undefined;
+  let transient: "none" | "hatching" | "celebrating" | "shaking" | "nodding" = "none";
+  let lastNodSeq = untracked(() => props.nodSeq?.() ?? 0);
+
+  const player = createCharacterPlayer(() => {
+    const finished = transient;
+    transient = "none";
+    const current = untracked(props.state);
+    if (finished === "celebrating") {
+      if (current === "completed") {
+        if (untracked(() => Boolean(props.hovered?.())) && !isSuppressed()) {
+          void player.play(subagentMotionClips.hoverBlink, { repeat: true, fromCurrent: false, notify: false });
+        } else {
+          player.rest(actorAtRest);
+        }
+      }
+      return;
+    }
+    if (finished === "shaking") {
+      if (current === "failed") player.rest(failedRestActorPose);
+      return;
+    }
+    if (finished === "nodding") {
+      applySteadyState(current, false);
+    }
+  }, { suppressMotion: props.suppressMotion });
+
+  function clearShell() {
+    hatchRevision++;
+    void hatchClock.stop();
+    shell.set(false);
+    hatchPoses.set({});
+  }
+
+  function applySteadyState(current: SubagentCharacterState, fromCurrent = true) {
+    if (current === "incubating") return;
+    if (current === "running") {
+      void player.play(subagentMotionClips.working, { repeat: true, fromCurrent, notify: false, phaseOffset });
+      return;
+    }
+    if (current === "waiting") {
+      void player.play(subagentMotionClips.waiting, { repeat: true, fromCurrent, notify: false });
+      return;
+    }
+    if (current === "failed") {
+      player.rest(failedRestActorPose);
+      return;
+    }
+    if (current === "completed" && untracked(() => Boolean(props.hovered?.())) && !isSuppressed()) {
+      void player.play(subagentMotionClips.hoverBlink, { repeat: true, fromCurrent: false, notify: false });
+      return;
+    }
+    player.rest(actorAtRest);
+  }
+
+  // Primary lifecycle state machine.
+  effect(() => {
+    const next = props.state();
+    const visible = lifecycle() !== "background" && !isSuppressed();
+    const prior = previousState;
+    previousState = next;
+    if (prior === next && next !== "incubating") return;
+
+    if (next === "incubating") {
+      transient = "none";
+      player.rest(actorAtRest);
+      const ticket = ++hatchRevision;
+      shell.set(true);
+      hatchPoses.set(
+        Object.fromEntries(
+          Object.entries(incubation.tracks).map(([part, frames]) => [
+            part,
+            trackPose(framesToTrack(frames, undefined, 256), hatchClock),
+          ]),
+        ),
+      );
+      if (!visible) {
+        void hatchClock.stop();
+        hatchClock.set(0);
+        return;
+      }
+      void hatchClock.stop().then(() => {
+        if (ticket !== hatchRevision) return;
+        hatchClock.set(phaseOffset);
+        if (phaseOffset > 0) {
+          void hatchClock.timing(1, { duration: incubation.duration * (1 - phaseOffset), easing: "linear" }).then(({ finished }) => {
+            if (!finished || ticket !== hatchRevision) return;
+            hatchClock.set(0);
+            void hatchClock.keyframes([0, 1], { duration: incubation.duration, easing: "linear", iterations: "infinite" });
+          });
+        } else {
+          void hatchClock.keyframes([0, 1], { duration: incubation.duration, easing: "linear", iterations: "infinite" });
+        }
+      });
+      return;
+    }
+
+    if (prior === "incubating" && (next === "running" || next === "waiting") && visible) {
+      transient = "hatching";
+      player.rest(actorAtRest);
+      const ticket = ++hatchRevision;
+      shell.set(true);
+      hatchPoses.set(
+        Object.fromEntries(
+          Object.entries(reveal.tracks).map(([part, frames]) => [
+            part,
+            trackPose(framesToTrack(frames, undefined, 256), hatchClock),
+          ]),
+        ),
+      );
+      void hatchClock.stop().then(() => {
+        if (ticket !== hatchRevision) return;
+        hatchClock.set(0);
+        void hatchClock.timing(1, { duration: reveal.duration, easing: "linear" }).then(({ finished }) => {
+          if (!finished || ticket !== hatchRevision) return;
+          shell.set(false);
+          hatchPoses.set({});
+          if (transient === "hatching") transient = "none";
+          applySteadyState(untracked(props.state), false);
+        });
+      });
+      return;
+    }
+
+    clearShell();
+
+    if ((prior === "running" || prior === "waiting") && next === "completed" && visible) {
+      transient = "celebrating";
+      void player.play(subagentMotionClips.success, { repeat: false, fromCurrent: true, notify: true });
+      return;
+    }
+    if ((prior === "running" || prior === "waiting") && next === "failed" && visible) {
+      transient = "shaking";
+      void player.play(subagentMotionClips.blocked, { repeat: false, fromCurrent: true, notify: true });
+      return;
+    }
+
+    transient = "none";
+    applySteadyState(next, false);
+  });
+
+  // Polite hover blink while resting on a completed card.
+  effect(() => {
+    const hovered = Boolean(props.hovered?.());
+    const current = untracked(props.state);
+    if (current !== "completed" || transient !== "none" || untracked(() => Boolean(props.pressed?.()))) return;
+    if (hovered && !isSuppressed() && lifecycle() !== "background") {
+      void player.play(subagentMotionClips.hoverBlink, { repeat: true, fromCurrent: false, notify: false });
+    } else {
+      player.rest(actorAtRest);
+    }
+  });
+
+  // Subtle tactile squash on pointer press.
+  effect(() => {
+    const pressed = Boolean(props.pressed?.());
+    const current = untracked(props.state);
+    if (current === "incubating" || transient === "hatching" || isSuppressed()) return;
+    if (pressed) {
+      void player.play(pressHoldClip, { repeat: false, fromCurrent: true, notify: false });
+    } else if (transient === "none") {
+      applySteadyState(current, true);
+    }
+  });
+
+  // Crisp 260ms click confirmation nod.
+  effect(() => {
+    const seq = props.nodSeq?.() ?? 0;
+    if (seq === lastNodSeq) return;
+    lastNodSeq = seq;
+    const current = untracked(props.state);
+    if (current === "incubating" || transient === "hatching" || isSuppressed() || lifecycle() === "background") return;
+    transient = "nodding";
+    void player.play(subagentMotionClips.nod, { repeat: false, fromCurrent: true, notify: true });
+  });
+
+  cleanup(() => {
+    hatchRevision++;
+    void hatchClock.stop();
+  });
+
+  return (
+    <Canvas
+      role={props.label ? "image" : undefined}
+      accessibilityLabel={props.label}
+      accessibilityElementsHidden={!props.label}
+      style={{
+        width: props.size + pad * 2,
+        height: props.size + pad * 2,
+        margin: -pad,
+        flexShrink: 0,
+        pointerEvents: "none",
+      }}
+      draw={(ctx, bounds) => {
+        const data = characterArtwork(props.id());
+        if (!data) return;
+        const innerW = bounds.width - pad * 2;
+        const innerH = bounds.height - pad * 2;
+        const poses = hatchPoses();
+        ctx.save();
+        ctx.translate(pad, pad);
+        fit(ctx, data, innerW, innerH);
+        if (poses.avatar) {
+          transform(ctx, 128, 128, poses.avatar);
+          actor(ctx, data, actorAtRest, poses.avatar.opacity);
+        } else if (!shell()) {
+          actor(ctx, data, player.pose(), 1);
+        }
+        ctx.restore();
+        if (shell()) {
+          ctx.save();
+          ctx.translate(pad, pad);
+          fit(ctx, eggArtwork, innerW, innerH);
+          for (const node of eggArtwork.nodes) eggPart(ctx, node, poses, poses.shell?.opacity ?? 1);
+          ctx.restore();
+        }
+      }}
+    />
+  );
 }
 
 export function OutlineMark(props: { size: number; ink: string; active?: boolean; variant?: "counter-rotate" | "construction" }) {

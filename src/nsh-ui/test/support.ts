@@ -183,6 +183,10 @@ function fakeToolView(raw: unknown, fallbackId: string): FixtureRecord | null {
   if (forAssistant) out.resultForAssistant = forAssistant;
   const duration = num(pick(record, "durationMs", "duration_ms")) ?? num(pick(result, "durationMs", "duration_ms"));
   if (duration !== undefined) out.durationMs = duration;
+  const subagentModelId = text(pick(record, "subagentModelId", "subagent_model_id"));
+  if (subagentModelId) out.subagentModelId = subagentModelId;
+  const subagentModelDisplayName = text(pick(record, "subagentModelDisplayName", "subagent_model_display_name"));
+  if (subagentModelDisplayName) out.subagentModelDisplayName = subagentModelDisplayName;
   return out;
 }
 
@@ -3324,6 +3328,9 @@ export function createBackend(options: BackendOptions = {}): Backend {
       const raw = Object.prototype.hasOwnProperty.call(args, "raw");
       // A read the fake host makes of itself is not a command the client sent.
       if (!args.internal) calls.push({ action, request: raw ? args.raw : args.request, raw });
+      if (action === "get_session_lineage") {
+        return { ok: true, value: null, transport: "dev" };
+      }
       if (action === "get_session_transcript_view" && !options.transcriptViewUnsupported) {
         // The view projects the persisted turns, so a test that answers
         // `load_session_turns` itself feeds the view the same turns.

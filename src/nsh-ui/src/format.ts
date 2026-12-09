@@ -64,6 +64,8 @@ export interface ToolCallView {
   ptcToolCounts?: TranscriptToolView["ptcToolCounts"];
   /** The arguments as they were, so a card can read the ones it understands. */
   input?: unknown;
+  /** True while tool parameters are still streaming before `Started`. */
+  streamingParams?: boolean;
   /** Persisted execution status (e.g. `completed`, `error`, `running`, `cancelled`). */
   status?: string;
   interruptionReason?: string;
@@ -84,9 +86,14 @@ export interface ToolCallView {
   durationMs?: number;
   /** Epoch ms when a live tool call first started, for quiet elapsed timers. */
   startedAt?: number;
+  /** Persisted child session id linked to a subagent launch call. */
+  subagentSessionId?: string;
+  /** Model id recorded for the launched subagent session. */
+  subagentModelId?: string;
+  /** Human-readable model display name recorded for the launched subagent session. */
+  subagentModelDisplayName?: string;
   /** What a subagent the call started did, as the host nested it. */
   subagentItems?: TranscriptItemView[];
-  subagentSessionId?: string;
   /** A GenerativeUI call's source as it streamed (`GenUIStream`), before its arguments closed. */
   genuiStream?: { source: string; title?: string; format: string };
   /** Bounded argument stream for plan-producing tools before Started gives the complete input. */
@@ -151,6 +158,8 @@ export function toolCallOf(tool: TranscriptToolView, turn?: TranscriptTurnView):
     ...(tool.plan ? { plan: tool.plan } : {}),
     ...(typeof tool.durationMs === "number" ? { durationMs: tool.durationMs } : {}),
     ...(tool.subagentSessionId ? { subagentSessionId: tool.subagentSessionId } : {}),
+    ...(tool.subagentModelId ? { subagentModelId: tool.subagentModelId } : {}),
+    ...(tool.subagentModelDisplayName ? { subagentModelDisplayName: tool.subagentModelDisplayName } : {}),
     ...(tool.subagentItems?.length ? { subagentItems: tool.subagentItems } : {}),
   };
 }
@@ -186,16 +195,30 @@ export interface FoldedProcessGroup {
   calls: ToolCallView[];
 }
 
+/** Consecutive subagent launch calls surfaced directly in the transcript as a card grid. */
+export interface SubagentLaunchGroup {
+  kind: "subagents";
+  key: string;
+  calls: ToolCallView[];
+}
+
+const SUBAGENT_LAUNCH_TOOLS = new Set(["task", "agentspawn", "agentfork"]);
+
+export function isSubagentLaunchToolName(name: string): boolean {
+  return SUBAGENT_LAUNCH_TOOLS.has(normalizeToolName(name));
+}
+
 /**
- * One thing a reader sees in a turn, in the order it happened: only plain text
- * renders outside a fold; a standalone thinking block stays collapsed as its
- * own single toggle, and every tool call or multi-step non-text run folds into
+ * One thing a reader sees in a turn, in the order it happened: plain text and
+ * subagent launch grids render outside a fold; a standalone thinking block stays
+ * collapsed as its own single toggle, and other non-text process steps fold into
  * one collapsible group row.
  */
 export type TranscriptItem =
   | { kind: "text"; key: string; text: string }
   | Extract<FoldedProcessItem, { kind: "thinking" }>
-  | FoldedProcessGroup;
+  | FoldedProcessGroup
+  | SubagentLaunchGroup;
 
 /**
  * The turn's items as the transcript draws them. Keys are the host's item ids,
@@ -245,18 +268,21 @@ function readTurnItems(view: TranscriptTurnView): TranscriptItem[] {
 
 /**
  * Universal transcript folding rule shared by settled and live turns:
- * only plain text renders outside a fold. Every non-text run between text
- * blocks folds together regardless of tool name, outcome, or count — with a
- * lone thinking block staying a single collapsed toggle so it opens in one
- * click instead of two.
+ * plain text and consecutive subagent launch calls (`AgentSpawn`, `AgentFork`,
+ * `Task`) render outside a fold. Every other non-text run between them folds
+ * together regardless of tool name, outcome, or count — with a lone thinking
+ * block staying a single collapsed toggle so it opens in one click instead of two.
  */
 export function foldNonTextRuns<TText extends { kind: string }>(
-  items: ReadonlyArray<TText | FoldedProcessItem | FoldedProcessGroup>,
-  isText: (item: TText | FoldedProcessItem | FoldedProcessGroup) => item is TText,
-): Array<TText | Extract<FoldedProcessItem, { kind: "thinking" }> | FoldedProcessGroup> {
-  const folded: Array<TText | Extract<FoldedProcessItem, { kind: "thinking" }> | FoldedProcessGroup> = [];
+  items: ReadonlyArray<TText | FoldedProcessItem | FoldedProcessGroup | SubagentLaunchGroup>,
+  isText: (item: TText | FoldedProcessItem | FoldedProcessGroup | SubagentLaunchGroup) => item is TText,
+): Array<TText | Extract<FoldedProcessItem, { kind: "thinking" }> | FoldedProcessGroup | SubagentLaunchGroup> {
+  const folded: Array<
+    TText | Extract<FoldedProcessItem, { kind: "thinking" }> | FoldedProcessGroup | SubagentLaunchGroup
+  > = [];
   let run: FoldedProcessItem[] = [];
-  const flush = () => {
+  let subagentRun: Array<Extract<FoldedProcessItem, { kind: "tool" }>> = [];
+  const flushRun = () => {
     if (run.length === 0) return;
     if (run.length === 1 && run[0]!.kind === "thinking") {
       folded.push(run[0]!);
@@ -272,19 +298,46 @@ export function foldNonTextRuns<TText extends { kind: string }>(
     }
     run = [];
   };
+  const flushSubagents = () => {
+    if (subagentRun.length === 0) return;
+    folded.push({
+      kind: "subagents",
+      key: `subagents:${subagentRun[0]!.key}`,
+      calls: subagentRun.map(entry => entry.call),
+    });
+    subagentRun = [];
+  };
+  const pushItem = (entry: FoldedProcessItem) => {
+    if (entry.kind === "tool" && isSubagentLaunchToolName(entry.call.name)) {
+      flushRun();
+      subagentRun.push(entry);
+      return;
+    }
+    flushSubagents();
+    run.push(entry);
+  };
   for (const item of items) {
     if (isText(item)) {
-      flush();
+      flushRun();
+      flushSubagents();
       folded.push(item);
       continue;
     }
     if (item.kind === "explore") {
-      run.push(...item.items);
+      for (const inner of item.items) pushItem(inner);
       continue;
     }
-    run.push(item);
+    if (item.kind === "subagents") {
+      flushRun();
+      item.calls.forEach((call, idx) => {
+        subagentRun.push({ kind: "tool", key: `tool:${call.id || `${item.key}-${idx}`}`, call });
+      });
+      continue;
+    }
+    pushItem(item);
   }
-  flush();
+  flushRun();
+  flushSubagents();
   return folded;
 }
 

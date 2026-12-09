@@ -62,8 +62,9 @@ export function PromptReferenceCapsule(props: {
       style={{
         flexDirection: "row", alignItems: "center", gap: space.xs,
         maxWidth: 224, paddingHorizontal: space.chip, marginHorizontal: space.hair,
-        borderWidth: 1, borderRadius: radii.sm,
-        borderColor: props.selected ? palette().accent : palette().borderSubtle,
+        borderWidth: props.selected ? 1 : 0, borderRadius: radii.sm,
+        borderCurve: "continuous",
+        borderColor: props.selected ? palette().accent : "transparent",
         backgroundColor: palette().panelHover, userSelect: "none",
       }}
     >

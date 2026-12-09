@@ -2625,6 +2625,8 @@ pub struct RemoteChatHistoryToolItem {
     pub order_index: Option<usize>,
     pub is_subagent: bool,
     pub parent_task_tool_id: Option<String>,
+    pub subagent_model_id: Option<String>,
+    pub subagent_model_display_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

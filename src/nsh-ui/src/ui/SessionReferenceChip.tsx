@@ -14,7 +14,7 @@ export function SessionReferenceChip(props: {
   const hasAction = () => Boolean(props.onOpen);
   return (
     <View accessibilityLabel={props.label} style={{ flexDirection: "row", alignItems: "center",
-      borderRadius: radii.md, borderWidth: 1, borderColor: palette().borderSubtle,
+      borderRadius: radii.md, borderCurve: "continuous",
       backgroundColor: palette().surfaceTertiary, maxWidth: 224, minHeight: controlHeight.sm }}>
       <View role={hasAction() ? "button" : undefined} onPress={props.onOpen}
         accessibilityLabel={hasAction() ? tr("sessions.openSessionReference", { name: props.reference.sessionName }) : undefined}

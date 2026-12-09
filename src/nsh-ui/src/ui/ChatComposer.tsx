@@ -1,7 +1,7 @@
 import { type JSX, type ViewRef } from "nsh";
 import { ChatComposer as SharedChatComposer } from "../../../../design-system/packages/nsh-ui/src/flowChat";
 import { designTokens } from "../generated/designTokens";
-import { designControlColors, elevationShadow, palette, radii, space } from "../theme";
+import { elevationShadow, palette, radii, space } from "../theme";
 import { MOTION_DURATION, paintTransition } from "./motion";
 import { phoneGlassStyle } from "./phone/PhoneMaterial";
 import { nativeIOSPhone } from "./phone/phoneTokens";
@@ -11,6 +11,7 @@ export const CHAT_COMPOSER_MAX_LINES = 5;
 
 export function ChatComposer(props: {
   editor: JSX.Element;
+  header?: JSX.Element;
   startActions: JSX.Element;
   endActions: JSX.Element;
   attachmentStrip?: JSX.Element;
@@ -26,14 +27,24 @@ export function ChatComposer(props: {
       testID="chat-composer-surface"
       layout={props.compact ? "compact" : "expanded"}
       dragging={props.dragging}
+      header={props.header}
       editor={props.editor}
       startActions={props.startActions}
       endActions={props.endActions}
       attachmentStrip={props.attachmentStrip}
       contextBar={props.contextBar}
-      paint={{ surface: palette().panelRaised, border: designControlColors()?.composerBorder ?? palette().border,
-        hoverBorder: palette().borderStrong, focusBorder: palette().border,
-        dragFill: palette().accentSoft, dragBorder: palette().accent, shadow: palette().shadowComposer }}
+      paint={{
+        surface: palette().panelRaised,
+        border: "transparent",
+        hoverBorder: "transparent",
+        focusBorder: "transparent",
+        dragFill: palette().accentSoft,
+        dragBorder: palette().accent,
+        shadow: palette().shadowComposer,
+        hoverShadow: palette().shadowComposerFocus,
+        focusShadow: palette().shadowComposerFocus,
+        borderless: true,
+      }}
       style={[paintTransition(MOTION_DURATION.fast),
         { borderRadius: radii.xl + space.xs },
         props.contextBar != null ? { minHeight: chatComposerMetrics.expandedHeight - space.md } : undefined,
