@@ -15,12 +15,12 @@
 // `agentic://acp-context-usage-updated` instead. Nothing is estimated here — a
 // session without either reading shows no ring.
 
-import { signal } from "nsh";
+import { computed, signal } from "nsh";
 import type { TranscriptContextUsage } from "./api";
-import { invokeCommand, listenEvent } from "./bridge";
+import { backendConnection, invokeCommand, listenEvent } from "./bridge";
 import { tr } from "./i18n";
 import { ensurePermissions, permissionMode, type PermissionMode } from "./permissionPolicyStore";
-import { activeSessionId, activeWorkspaceId, activeWorkspaceRoot, runningTurnId, sessionKey } from "./state";
+import { activeSessionDevice, activeSessionId, activeWorkspaceId, activeWorkspaceRoot, runningTurnId, sessionKey } from "./state";
 
 export interface SessionPermissionState {
   /** The session's own choice; `null` follows the default. */
@@ -29,9 +29,29 @@ export interface SessionPermissionState {
   turnMode: PermissionMode | null;
 }
 
-export const sessionPermissionModes = signal<Record<string, SessionPermissionState>>({});
-/** `false` once a host refused the read: the pill is then not drawn. */
-export const permissionModeSupported = signal<boolean | null>(null);
+// A new connection owns a fresh set of session selectors. A refused read only
+// hides the selector for that device/session, including after a pane swap.
+const permissionCache = computed(() => ({
+  connection: backendConnection(),
+  modes: signal<Record<string, SessionPermissionState | null>>({}),
+  reads: new Map<string, symbol>(),
+}));
+
+interface PermissionScope {
+  deviceId?: string;
+  workspaceId?: string | null;
+  workspacePath?: string | null;
+  turnId?: string | null;
+}
+
+function sessionPermissionState(sessionId: string | null, deviceId = activeSessionDevice()) {
+  return sessionId ? permissionCache().modes()[sessionKey(sessionId, deviceId)] : undefined;
+}
+
+export function permissionModeSupported(sessionId: string | null, deviceId?: string): boolean {
+  return !!sessionId && sessionPermissionState(sessionId, deviceId) !== null;
+}
+
 export const permissionModeNotice = signal("");
 export const permissionModePickerOpen = signal(false);
 
@@ -44,21 +64,23 @@ function modeOf(value: unknown): PermissionMode | null {
   return null;
 }
 
-function adopt(sessionId: string, reply: unknown): void {
+function adopt(cache: ReturnType<typeof permissionCache>, key: string, reply: unknown): void {
   const record = (reply && typeof reply === "object" ? reply : {}) as Record<string, unknown>;
   const mode = modeOf(record.mode);
   const turnMode = modeOf(record.turnMode ?? record.turn_mode);
-  sessionPermissionModes.update(current => {
-    const prev = current[sessionId];
+  cache.modes.update(current => {
+    const prev = current[key];
     if (prev && prev.mode === mode && prev.turnMode === turnMode) return current;
-    return setBoundedRecord(current, sessionId, { mode, turnMode });
+    return setBoundedRecord(current, key, { mode, turnMode });
   });
 }
 
-function scope(options?: { workspaceId?: string | null; workspacePath?: string | null }): Record<string, unknown> {
+function scope(options?: PermissionScope): Record<string, unknown> {
   const workspaceId = options?.workspaceId !== undefined ? options.workspaceId : activeWorkspaceId();
   const workspacePath = options?.workspacePath !== undefined ? options.workspacePath : activeWorkspaceRoot();
   return {
+    // The composer addresses one open session, which can be a hidden agent or BTW child.
+    includeInternal: true,
     ...(workspaceId ? { workspaceId } : {}),
     ...(workspacePath ? { workspacePath } : {}),
   };
@@ -66,9 +88,14 @@ function scope(options?: { workspaceId?: string | null; workspacePath?: string |
 
 export async function loadSessionPermissionMode(
   sessionId: string | null,
-  options?: { workspaceId?: string | null; workspacePath?: string | null; turnId?: string | null },
+  options?: PermissionScope,
 ): Promise<void> {
   if (!sessionId) return;
+  const device = options?.deviceId ?? activeSessionDevice();
+  const key = sessionKey(sessionId, device);
+  const cache = permissionCache();
+  const read = Symbol();
+  cache.reads.set(key, read);
   ensurePermissions();
   try {
     const turnId = options?.turnId !== undefined ? options.turnId : runningTurnId();
@@ -76,55 +103,49 @@ export async function loadSessionPermissionMode(
       sessionId,
       ...(turnId ? { turnId } : {}),
       ...scope(options),
-    });
-    adopt(sessionId, reply);
-    permissionModeSupported.set(true);
+    }, { target: device });
+    if (cache.reads.get(key) === read) adopt(cache, key, reply);
   } catch {
-    permissionModeSupported.set(false);
+    if (cache.reads.get(key) === read) cache.modes.update(current => setBoundedRecord(current, key, null));
+  } finally {
+    if (cache.reads.get(key) === read) cache.reads.delete(key);
   }
 }
 
 /** The mode the next tool call of a session runs under. */
-export function effectivePermissionMode(sessionId: string | null): PermissionMode {
-  const state = sessionId ? sessionPermissionModes()[sessionId] : undefined;
+export function effectivePermissionMode(sessionId: string | null, deviceId?: string): PermissionMode {
+  const state = sessionPermissionState(sessionId, deviceId);
   return state?.turnMode ?? state?.mode ?? permissionMode() ?? "ask";
 }
 
 /** Whether the session follows the user-level default rather than its own choice. */
-export function followsDefaultMode(sessionId: string | null): boolean {
-  const state = sessionId ? sessionPermissionModes()[sessionId] : undefined;
+export function followsDefaultMode(sessionId: string | null, deviceId?: string): boolean {
+  const state = sessionPermissionState(sessionId, deviceId);
   return !state?.mode && !state?.turnMode;
 }
 
 export async function chooseSessionPermissionMode(
   mode: PermissionMode | null,
-  options?: { sessionId?: string | null; workspaceId?: string | null; workspacePath?: string | null; turnId?: string | null },
+  options?: PermissionScope & { sessionId?: string | null },
 ): Promise<void> {
   const sessionId = options?.sessionId !== undefined ? options.sessionId : activeSessionId();
   if (!sessionId) return;
   permissionModePickerOpen.set(false);
   permissionModeNotice.set("");
   const turnId = options?.turnId !== undefined ? options.turnId : runningTurnId();
+  const device = options?.deviceId ?? activeSessionDevice();
+  const key = sessionKey(sessionId, device);
+  const cache = permissionCache();
+  const request = { sessionId, mode, ...(turnId ? { turnId } : {}), ...scope(options) };
+  const route = { target: device };
   try {
-    adopt(
-      sessionId,
-      await invokeCommand<unknown>("update_session_permission_mode", {
-        sessionId,
-        mode,
-        ...(turnId ? { turnId } : {}),
-        ...scope(options),
-      }),
-    );
-    if (turnId) {
-      adopt(
-        sessionId,
-        await invokeCommand<unknown>("update_active_turn_permission_mode", {
-          sessionId,
-          turnId,
-          mode,
-          ...scope(options),
-        }),
-      );
+    const reply = await invokeCommand("update_session_permission_mode", request, route);
+    cache.reads.delete(key);
+    adopt(cache, key, reply);
+    if (turnId && backendConnection() === cache.connection) {
+      const active = await invokeCommand("update_active_turn_permission_mode", request, route);
+      cache.reads.delete(key);
+      adopt(cache, key, active);
     }
   } catch (error) {
     permissionModeNotice.set(

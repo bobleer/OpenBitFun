@@ -664,6 +664,7 @@ const renaming = signal(false);
 const renameValue = signal("");
 const permissionModeTarget = signal<{
   sessionId: string;
+  deviceId: string;
   workspaceId?: string | null;
   workspacePath?: string | null;
   turnId?: string | null;
@@ -1471,14 +1472,16 @@ function shouldShowBreadcrumbDevice(deviceId: string, compact: boolean): boolean
  * Shared across Primary and Split sessions.
  */
 function DeviationChip(props: {
+  deviceId?: () => string;
   sessionId?: () => string | null;
   accessibilityLabel?: string;
   compact?: () => boolean;
 } = {}) {
   const mode = () => {
     const id = (props.sessionId ?? activeSessionId)();
-    if (!id || permissionModeSupported() === false || followsDefaultMode(id)) return null;
-    const current = effectivePermissionMode(id);
+    const device = props.deviceId?.();
+    if (!permissionModeSupported(id, device) || followsDefaultMode(id, device)) return null;
+    const current = effectivePermissionMode(id, device);
     return current === permissionMode() ? null : current;
   };
   return (
@@ -6576,6 +6579,7 @@ function permissionModeSoftBg(mode: "ask" | "auto" | "full_access"): string {
  * `auto` -> accent sparkles, `full_access` -> warning amber unlock.
  */
 function ComposerPermissionShield(props: {
+  deviceId?: () => string;
   pane: 0 | 1 | "btw";
   sessionId: () => string | null;
   compact?: () => boolean;
@@ -6591,7 +6595,7 @@ function ComposerPermissionShield(props: {
       if (override !== undefined) return override ?? permissionMode() ?? "ask";
     }
     const id = props.sessionId();
-    return id ? effectivePermissionMode(id) : "ask";
+    return effectivePermissionMode(id, props.deviceId?.());
   };
   const isFullAccess = () => mode() === "full_access";
   const pickerActive = () =>
@@ -6602,7 +6606,7 @@ function ComposerPermissionShield(props: {
         ? !permissionModeTarget()?.btw && permissionModeTarget()?.sessionId === props.sessionId()
         : !permissionModeTarget());
   return (
-    <If when={permissionModeControl() === true && permissionModeSupported() !== false && Boolean(props.sessionId())}>
+    <If when={permissionModeControl() === true && permissionModeSupported(props.sessionId(), props.deviceId?.())}>
       <View
         ref={el => {
           triggerRef = el;
@@ -6674,16 +6678,16 @@ function PermissionModeSurface(props: { placement: Placement; align: "start" | "
     rowRects.update(current => ({ ...current, [key]: { y, height } }));
   };
   const targetSessionId = () => permissionModeTarget()?.sessionId ?? activeSessionId();
+  const targetDevice = () => permissionModeTarget()?.deviceId ?? activeSessionDevice();
   const isPreCreatedBtw = () => Boolean(permissionModeTarget()?.btw) && !sideQuestionChildId();
   const permissionRowCurrent = (mode: (typeof PERMISSION_MODE_ROWS)[number]["mode"]) => {
     if (isPreCreatedBtw()) {
       const override = sideQuestionPermissionOverride();
       if (override !== undefined) return override === mode;
     }
-    return (
-      (mode === null && followsDefaultMode(targetSessionId())) ||
-      (mode !== null && !followsDefaultMode(targetSessionId()) && effectivePermissionMode(targetSessionId()) === mode)
-    );
+    const id = targetSessionId();
+    const device = targetDevice();
+    return followsDefaultMode(id, device) ? mode === null : effectivePermissionMode(id, device) === mode;
   };
   return (
     <View
@@ -7730,7 +7734,7 @@ function SessionComposer(props: SessionComposerProps) {
   };
   const sessionControls = () => <>
     <If when={Boolean(props.showPermissionShield)}>
-      <ComposerPermissionShield pane={props.pane} sessionId={props.sessionId} compact={isTouch}
+      <ComposerPermissionShield pane={props.pane} sessionId={props.sessionId} deviceId={props.deviceId} compact={isTouch}
         showLabel={false} accessibilityLabel={props.permissionAccessibilityLabel ?? "permission-mode-pill"}
         warningAccessibilityLabel={props.permissionWarningAccessibilityLabel ?? "permission-mode-warning"}
         onPress={anchor => props.onOpenPermissionPicker?.(anchor)} />
@@ -8218,10 +8222,14 @@ function ComposerDock() {
   });
   effect(() => {
     const id = activeSessionId();
+    const deviceId = activeSessionDevice();
+    const turnId = runningTurnId();
     activeWorkspaceId();
     if (id) {
       return untracked(() => runAfterInitialHydration(() => {
-        if (activeSessionId() === id) void loadSessionPermissionMode(id);
+        if (activeSessionId() === id && activeSessionDevice() === deviceId) {
+          void loadSessionPermissionMode(id, { deviceId, turnId });
+        }
       }));
     }
   });
@@ -11660,6 +11668,7 @@ function SecondaryHeader(props?: { auxPaneHosted?: boolean }) {
       deviation={compact => (
         <DeviationChip
           sessionId={secondarySessionId}
+          deviceId={secondarySessionDevice}
           accessibilityLabel="secondary-session-permission-deviation"
           compact={compact}
         />
@@ -12145,6 +12154,7 @@ function SecondaryComposerDock() {
     const wsRoot = secondaryWorkspaceRoot();
     if (id) {
       void loadSessionPermissionMode(id, {
+        deviceId: secondarySessionDevice(),
         workspaceId: wsId,
         workspacePath: wsRoot,
         turnId: secondaryRunningTurnId(),
@@ -12165,6 +12175,7 @@ function SecondaryComposerDock() {
     focusPane(1);
     permissionModeTarget.set({
       sessionId: id,
+      deviceId: secondarySessionDevice(),
       workspaceId: secondaryWorkspaceId(),
       workspacePath: secondaryWorkspaceRoot(),
       turnId: secondaryRunningTurnId(),
@@ -12759,6 +12770,7 @@ function BtwSessionPane(props?: { compact?: boolean; auxPaneHosted?: boolean }) 
     const parent = currentSideQuestionParent();
     if (childId && parent) {
       void loadSessionPermissionMode(childId, {
+        deviceId: parent.deviceId,
         workspaceId: parent.workspaceId ?? null,
         workspacePath: parent.workspacePath ?? "",
         turnId: current()?.turnId ?? null,
@@ -12783,6 +12795,7 @@ function BtwSessionPane(props?: { compact?: boolean; auxPaneHosted?: boolean }) 
     if (!isCompact) focusPane(1);
     permissionModeTarget.set({
       sessionId: sideQuestionChildId() ?? parent.sessionId,
+      deviceId: parent.deviceId,
       workspaceId: parent.workspaceId ?? null,
       workspacePath: parent.workspacePath ?? "",
       turnId: current()?.turnId ?? null,
@@ -12866,6 +12879,7 @@ function BtwSessionPane(props?: { compact?: boolean; auxPaneHosted?: boolean }) 
             deviation={compact => (
               <DeviationChip
                 sessionId={sideQuestionChildId}
+                deviceId={() => currentSideQuestionParent()?.deviceId ?? ""}
                 accessibilityLabel="btw-session-permission-deviation"
                 compact={compact}
               />

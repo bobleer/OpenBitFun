@@ -343,7 +343,13 @@ test("agent tool rows open their child in the right pane on the parent's device"
   });
   const base = backend.handlers["openbitfun.invoke"];
   backend.handlers["openbitfun.invoke"] = (data: unknown) => {
-    const { action, request } = data as { action: string; request: { session_id?: string } };
+    const { action, request } = data as { action: string; request: { session_id?: string; sessionId?: string; includeInternal?: boolean } };
+    if (action === "get_session_permission_mode" && request.sessionId === "child-two") {
+      return { ok: false, error: "Session not found: child-two" };
+    }
+    if (action.endsWith("_permission_mode") && request.sessionId === "child-one" && !request.includeInternal) {
+      return { ok: false, error: "Session not found: child-one" };
+    }
     if (action === "load_persisted_session_metadata" && request.session_id === "child-one") {
       return { ok: true, transport: "dev", value: {
         sessionId: "child-one", sessionName: "Worker", agentType: "GeneralPurpose",
@@ -369,6 +375,7 @@ test("agent tool rows open their child in the right pane on the parent's device"
   await app.waitFor(`${PRIMARY} >> text:Delegate the checks`);
   await app.press("label:explore-group-explore:tool:spawn");
   const openChild = (id: string) => app.press(`id:open-subagent-explore:tool:spawn|${id}`);
+  await app.waitFor("permission-mode-pill");
   await openChild("spawn");
   await app.waitFor(`${SECONDARY} >> text:Spawned child transcript`);
   await app.waitFor("label:secondary-agent-picker >> text:GeneralPurpose");
@@ -376,12 +383,31 @@ test("agent tool rows open their child in the right pane on the parent's device"
     target: "owner", args: { request: { session_id: "child-one", workspace_id: "ws" } },
   });
   expect(host.fleetCalls.some(c => c.command === "get_session_lineage")).toBe(false);
+  expect(host.fleetCalls).toContainEqual({
+    target: "owner", command: "get_session_permission_mode",
+    args: { request: { sessionId: "child-one", workspaceId: "ws", workspacePath: "/project", includeInternal: true } },
+  });
+  await app.press("secondary-permission-mode-pill");
+  await app.press("permission-mode-auto");
+  await app.waitFor(`${SECONDARY} >> id:permission-mode-icon-sparkles`);
+  expect(app.shows(`${PRIMARY} >> id:permission-mode-icon-shield`)).toBe(true);
+  expect(host.fleetCalls.find(c => c.command === "update_session_permission_mode")).toMatchObject({
+    target: "owner", args: { request: { sessionId: "child-one", includeInternal: true, mode: "auto" } },
+  });
   await openChild("fork");
   await app.waitFor(`${SECONDARY} >> text:Forked child transcript`);
   await app.waitFor("label:secondary-agent-picker >> text:Explore");
+  await app.waitFor("secondary-permission-mode-pill", { state: "gone" });
+  expect(app.shows("permission-mode-pill")).toBe(true);
+  await app.press("session-pane-close-1");
+  await app.waitFor(SECONDARY, { state: "gone" });
+  await app.press("permission-mode-pill");
+  await app.waitFor("permission-mode-ask");
+  await app.keyboard.press("escape");
   await openChild("followup");
   await app.waitFor(`${SECONDARY} >> text:Spawned child transcript`);
   await app.waitFor("label:secondary-agent-picker >> text:GeneralPurpose");
+  await app.waitFor(`${SECONDARY} >> id:permission-mode-icon-sparkles`);
   await app.waitFor(`${SECONDARY} >> label:copy-answer-child-turn`);
   expect(app.shows(`${SECONDARY} >> id:message-actions-child-turn`)).toBe(false);
   expect(app.shows(`${SECONDARY} >> label:fork-turn-child-turn`)).toBe(false);

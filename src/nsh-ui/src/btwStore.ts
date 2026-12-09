@@ -360,6 +360,7 @@ export async function askSideQuestion(
     if (pendingPermission !== undefined && sideQuestionChildId() === entry.childSessionId) {
       sideQuestionPermissionOverride.set(undefined);
       void chooseSessionPermissionMode(pendingPermission, {
+        deviceId: target.deviceId,
         sessionId: entry.childSessionId,
         workspaceId: target.workspaceId ?? null,
         workspacePath: target.workspacePath ?? null,
