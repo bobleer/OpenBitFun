@@ -29,6 +29,7 @@ import {
   turnItems,
   turnParts,
   type FoldedProcessItem,
+  type SubagentLaunchGroup,
   type ToolCallView,
   type TranscriptItem,
   type TurnFailure,
@@ -89,7 +90,8 @@ export type LiveTextBlock = { kind: "liveText"; key: string; roundId: string; st
 export type LiveDisplayBlock =
   | LiveTextBlock
   | Extract<FoldedProcessItem, { kind: "thinking" }>
-  | { kind: "explore"; key: string; items: FoldedProcessItem[]; calls: ToolCallView[] };
+  | { kind: "explore"; key: string; items: FoldedProcessItem[]; calls: ToolCallView[] }
+  | SubagentLaunchGroup;
 
 export interface ResolvedLiveUserPrompt {
   text: string;
@@ -435,7 +437,7 @@ export function turnSignature(turn: unknown): string {
             ? `s${tool.result.length}`
             : "o";
       parts.push(
-        `T:${tool.id ?? i}:${tool.name}:${tool.status ?? ""}:${tool.success ?? ""}:${tool.durationMs ?? ""}:${tool.error?.length ?? 0}:${tool.subagentItems?.length ?? 0}:${resultTag}`,
+        `T:${tool.id ?? i}:${tool.name}:${tool.status ?? ""}:${tool.success ?? ""}:${tool.durationMs ?? ""}:${tool.error?.length ?? 0}:${tool.subagentSessionId ?? ""}:${tool.subagentModelId ?? ""}:${tool.subagentItems?.length ?? 0}:${resultTag}`,
       );
     }
   }
@@ -595,6 +597,8 @@ export function liveBlocksHaveActiveMotion(
         if (entry.kind === "thinking" && entry.live) return true;
         if (entry.kind === "tool" && persistedToolState(entry.call) === "running") return true;
       }
+    } else if (block.kind === "subagents") {
+      if (block.calls.some(call => persistedToolState(call) === "running")) return true;
     }
   }
   const latestRound = rounds[rounds.length - 1];
@@ -608,9 +612,14 @@ export function liveBlocksHaveActiveMotion(
 
 export function liveBlocksAwaitApproval(blocks: ReadonlyArray<LiveDisplayBlock>): boolean {
   for (const block of blocks) {
-    if (block.kind !== "explore") continue;
-    if (block.items.some(entry => entry.kind === "tool" && persistedToolState(entry.call) === "confirmation")) {
-      return true;
+    if (block.kind === "explore") {
+      if (block.items.some(entry => entry.kind === "tool" && persistedToolState(entry.call) === "confirmation")) {
+        return true;
+      }
+    } else if (block.kind === "subagents") {
+      if (block.calls.some(call => persistedToolState(call) === "confirmation")) {
+        return true;
+      }
     }
   }
   return false;
@@ -808,7 +817,11 @@ export function blocksForSingleTurn(
 
   if (items.length > 0 || (ephemeral && !failure)) {
     const attachedWhiteboard = userParts.some(part => /\.openbitfun\/whiteboards\/[a-f0-9]{64}-snapshot-/.test(part.text));
-    const ranTools = items.some(item => item.kind === "explore" && item.calls.length > 0);
+    const ranTools = items.some(
+      item =>
+        (item.kind === "explore" && item.calls.length > 0) ||
+        (item.kind === "subagents" && item.calls.length > 0),
+    );
     blocks.push({
       kind: "footer",
       key: `${turnKey}|footer`,
@@ -938,10 +951,10 @@ export function blocksForLiveTurn(
         preserveFullReply: true,
         live: true,
         ...(input.ephemeral && prefix ? { cardPrefix: prefix } : {}),
-        awaitingNext: input.trailingGroupAwaitingNext && index === lastIdx,
+        awaitingNext: block.kind === "explore" && input.trailingGroupAwaitingNext && index === lastIdx,
         topGap,
       });
-      if (isCardExpanded(groupCardId)) {
+      if (block.kind === "explore" && isCardExpanded(groupCardId)) {
         block.items.forEach((entry, stepIndex) => {
           blocks.push({
             kind: "groupStep",

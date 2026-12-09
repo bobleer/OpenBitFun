@@ -537,6 +537,10 @@ pub struct TranscriptToolView {
     pub start_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<RemotePlanTool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent_model_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent_model_display_name: Option<String>,
     /// What a subagent this call started did, in order. Never drawn as the
     /// parent's own answer.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -949,6 +953,8 @@ fn transcript_turn_view(turn: RemoteChatHistoryTurn) -> TranscriptTurnView {
                         start_ms: item.start_ms,
                         plan,
                         subagent_session_id: item.subagent_session_id,
+                        subagent_model_id: item.subagent_model_id,
+                        subagent_model_display_name: item.subagent_model_display_name,
                         subagent_items: Vec::new(),
                     },
                 },
@@ -1876,6 +1882,8 @@ mod tests {
                     start_ms: 1,
                     plan: None,
                     subagent_session_id: None,
+                    subagent_model_id: None,
+                    subagent_model_display_name: None,
                     subagent_items: Vec::new(),
                 }
             };
@@ -2069,6 +2077,8 @@ mod tests {
             start_ms: 1,
             plan: None,
             subagent_session_id: None,
+            subagent_model_id: None,
+            subagent_model_display_name: None,
             subagent_items: Vec::new(),
         };
         let mut tool = edit.clone();
@@ -2091,5 +2101,50 @@ mod tests {
         );
         // A whole read keeps the input and leaves the counting to the client.
         assert_eq!(serde_json::to_value(&edit).unwrap().get("diffStats"), None);
+    }
+
+    #[test]
+    fn subagent_metadata_survives_summary_and_legacy_deserialization() {
+        let mut turn = history_turn(0, false);
+        let item = &mut turn.rounds[0].tool_items[0];
+        item.name = "AgentSpawn".into();
+        item.subagent_session_id = Some("child-session-42".into());
+        item.subagent_model_id = Some("deepseek-flash".into());
+        item.subagent_model_display_name = Some("DeepSeek Flash".into());
+
+        let mut projected = build_transcript_view(vec![turn]).remove(0);
+        let tool = projected
+            .items
+            .iter_mut()
+            .find_map(|entry| match entry {
+                TranscriptItemView::Tool { tool, .. } => Some(tool),
+                _ => None,
+            })
+            .unwrap();
+        summarize_tool(tool);
+        assert_eq!(
+            tool.subagent_session_id.as_deref(),
+            Some("child-session-42")
+        );
+        assert_eq!(tool.subagent_model_id.as_deref(), Some("deepseek-flash"));
+        assert_eq!(
+            tool.subagent_model_display_name.as_deref(),
+            Some("DeepSeek Flash")
+        );
+
+        let mut wire = serde_json::to_value(&*tool).unwrap();
+        assert_eq!(wire["subagentSessionId"], "child-session-42");
+        assert_eq!(wire["subagentModelId"], "deepseek-flash");
+        assert_eq!(wire["subagentModelDisplayName"], "DeepSeek Flash");
+
+        // Legacy payload without subagent metadata still deserializes cleanly.
+        let obj = wire.as_object_mut().unwrap();
+        obj.remove("subagentSessionId");
+        obj.remove("subagentModelId");
+        obj.remove("subagentModelDisplayName");
+        let legacy: TranscriptToolView = serde_json::from_value(wire).unwrap();
+        assert_eq!(legacy.subagent_session_id, None);
+        assert_eq!(legacy.subagent_model_id, None);
+        assert_eq!(legacy.subagent_model_display_name, None);
     }
 }

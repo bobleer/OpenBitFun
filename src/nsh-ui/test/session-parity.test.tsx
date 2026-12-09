@@ -486,3 +486,85 @@ test("a finished MCP tool with a UI opens its app from the session's device", as
   expect(sent.fetch_mcp_app_resource?.[0]).toEqual({ serverId: "fs-server", resourceUri: "ui://fs-server/chart" });
   await app.waitFor("mcp-app-frame");
 });
+
+test("embedded goal band and integrated message queue live inside ChatComposer with inline controls", async () => {
+  const backend = createBackend();
+  let goalState: { objective: string; status: string } | null = null;
+  let queuedItems: Array<{ turnId: string; displayContent: string; status: string }> = [];
+  let revision = 1;
+  const sent = withCommands(backend, {
+    get_session_thread_goal: () => ({ goal: goalState }),
+    activate_session_goal: request => {
+      goalState = { objective: String(request.userHint ?? ""), status: "active" };
+      return { success: true, goal: goalState };
+    },
+    set_session_thread_goal_status: request => {
+      goalState = { objective: goalState?.objective ?? "", status: String(request.status ?? "active") };
+      return goalState;
+    },
+    get_config: request => {
+      if (request.path === "app.ai_experience.mid_turn_send_policy") return "queue";
+      return null;
+    },
+    manage_dialog_queue: request => {
+      const action = String(request.action ?? "list");
+      if (action === "cancel") {
+        queuedItems = queuedItems.filter(item => item.turnId !== String(request.turnId ?? ""));
+        revision += 1;
+      }
+      return {
+        sessionId: "session-1",
+        queueEpoch: "epoch-1",
+        revision,
+        supportsReorder: true,
+        items: queuedItems,
+      };
+    },
+    submit_user_message: request => {
+      const turnId = `queued-${queuedItems.length + 1}`;
+      queuedItems = [...queuedItems, { turnId, displayContent: String(request.text ?? ""), status: "queued" }];
+      revision += 1;
+      return { outcome: "queued", turnId };
+    },
+  });
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+
+  // Open /goal dialog, choose a quick-start template, and verify the Goal band renders inside ChatComposer.
+  await app.type("composer", "/goal");
+  await app.press("Send");
+  await app.waitFor("session-goal-dialog");
+  await app.press("goal-template-goal.template.fixTests");
+  await app.press("session-goal-save");
+  await app.waitFor("id:chat-composer-surface >> label:session-goal-strip");
+  expect(sent.activate_session_goal?.[0]).toMatchObject({
+    userHint: "Fix all failing tests and verify the suite passes",
+  });
+
+  // Inline pause, resume, and complete buttons work directly inside the Goal band.
+  await app.press("session-goal-pause");
+  await app.waitFor("Paused");
+  await app.press("session-goal-resume");
+  await app.waitFor("Working toward it");
+  await app.press("session-goal-complete");
+  await app.waitFor("Done");
+
+  // While a turn is running, queued messages render inside ChatComposer and Clear all cancels them through the host.
+  await app.host.send("openbitfun.event", {
+    event: "agentic://dialog-turn-started",
+    payload: { sessionId: "session-1", turnId: "turn-running-1" },
+  });
+  await app.waitFor("label:Stop");
+  await app.type("composer", "First queued follow-up");
+  await app.press("Send");
+  await app.waitFor("id:chat-composer-surface >> label:queued-panel");
+  await app.type("composer", "Second queued follow-up");
+  await app.press("Send");
+  await app.waitFor("queued-panel-clear");
+  expect(app.texts()).toContain("First queued follow-up");
+  expect(app.texts()).toContain("Second queued follow-up");
+
+  await app.press("queued-panel-clear");
+  await app.waitUntil(() => !app.shows("queued-panel"));
+  expect(queuedItems).toHaveLength(0);
+});

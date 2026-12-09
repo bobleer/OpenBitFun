@@ -17,7 +17,7 @@
 
 import { computed, signal } from "nsh";
 import type { TranscriptContextUsage } from "./api";
-import { backendConnection, invokeCommand, listenEvent } from "./bridge";
+import { backendConnection, invokeCommand, listenEvent, type InvokeCommandOptions } from "./bridge";
 import { tr } from "./i18n";
 import { ensurePermissions, permissionMode, type PermissionMode } from "./permissionPolicyStore";
 import { activeSessionDevice, activeSessionId, activeWorkspaceId, activeWorkspaceRoot, runningTurnId, sessionKey } from "./state";
@@ -224,5 +224,117 @@ export function restoreContextUsage(
       if (prev && prev.used === persisted.used && prev.max === persisted.max) return current;
       return setBoundedRecord(current, key, persisted);
     });
+  }
+}
+
+/** Prompt composition breakdown returned by `get_session_usage_report` (`UsageContextBreakdown`). */
+export interface ContextCompositionBreakdown {
+  systemPrompt: number;
+  toolDefinitions: number;
+  rules: number;
+  skills: number;
+  mcpTools: number;
+  subagentDefinitions: number;
+  summarizedConversation: number;
+  conversation: number;
+  contextWindow?: number | null;
+}
+
+export interface ContextCompositionState {
+  sessionKey: string | null;
+  loading: boolean;
+  breakdown: ContextCompositionBreakdown | null;
+  unavailableReason: string | null;
+}
+
+const EMPTY_COMPOSITION_STATE: ContextCompositionState = {
+  sessionKey: null,
+  loading: false,
+  breakdown: null,
+  unavailableReason: null,
+};
+
+export const contextCompositionState = signal<ContextCompositionState>(EMPTY_COMPOSITION_STATE);
+let contextCompositionSeq = 0;
+
+function nonNegInt(record: Record<string, unknown>, ...keys: string[]): number {
+  const value = num(record, ...keys);
+  return value !== undefined && value > 0 ? Math.round(value) : 0;
+}
+
+function parseCompositionBreakdown(raw: unknown): ContextCompositionBreakdown | null {
+  if (!raw || typeof raw !== "object") return null;
+  const record = raw as Record<string, unknown>;
+  const breakdown: ContextCompositionBreakdown = {
+    systemPrompt: nonNegInt(record, "systemPrompt", "system_prompt"),
+    toolDefinitions: nonNegInt(record, "toolDefinitions", "tool_definitions"),
+    rules: nonNegInt(record, "rules"),
+    skills: nonNegInt(record, "skills"),
+    mcpTools: nonNegInt(record, "mcpTools", "mcp_tools"),
+    subagentDefinitions: nonNegInt(record, "subagentDefinitions", "subagent_definitions"),
+    summarizedConversation: nonNegInt(record, "summarizedConversation", "summarized_conversation"),
+    conversation: nonNegInt(record, "conversation"),
+    contextWindow: num(record, "contextWindow", "context_window") ?? null,
+  };
+  const total =
+    breakdown.systemPrompt +
+    breakdown.toolDefinitions +
+    breakdown.rules +
+    breakdown.skills +
+    breakdown.mcpTools +
+    breakdown.subagentDefinitions +
+    breakdown.summarizedConversation +
+    breakdown.conversation;
+  return total > 0 ? breakdown : null;
+}
+
+export function clearContextComposition(): void {
+  ++contextCompositionSeq;
+  contextCompositionState.set(EMPTY_COMPOSITION_STATE);
+}
+
+/**
+ * Fetches the host-computed current context composition (`context_only: true`,
+ * skipping cumulative accounting) when opening the composer context popover.
+ * Gracefully returns `breakdown: null` on older hosts or ACP sessions.
+ */
+export async function loadContextComposition(
+  request: {
+    session_id: string;
+    workspace_id?: string;
+    workspace_path: string;
+    remote_connection_id?: string;
+    remote_ssh_host?: string;
+  },
+  route?: InvokeCommandOptions,
+): Promise<void> {
+  const key = sessionKey(request.session_id, route?.target ?? undefined);
+  const seq = ++contextCompositionSeq;
+  contextCompositionState.set({ sessionKey: key, loading: true, breakdown: null, unavailableReason: null });
+  try {
+    const report = await invokeCommand<Record<string, unknown>>(
+      "get_session_usage_report",
+      {
+        ...request,
+        context_estimate: { includeContents: false, contextOnly: true },
+      },
+      route,
+    );
+    if (seq !== contextCompositionSeq) return;
+    const estimate =
+      report && typeof report === "object"
+        ? ((report.contextEstimate ?? report.context_estimate) as Record<string, unknown> | undefined)
+        : undefined;
+    const breakdown =
+      parseCompositionBreakdown(estimate?.composition) ??
+      parseCompositionBreakdown(report?.context);
+    const unavailableReason =
+      !breakdown && typeof (estimate?.unavailableReason ?? estimate?.unavailable_reason) === "string"
+        ? String(estimate?.unavailableReason ?? estimate?.unavailable_reason)
+        : null;
+    contextCompositionState.set({ sessionKey: key, loading: false, breakdown, unavailableReason });
+  } catch {
+    if (seq !== contextCompositionSeq) return;
+    contextCompositionState.set({ sessionKey: key, loading: false, breakdown: null, unavailableReason: null });
   }
 }

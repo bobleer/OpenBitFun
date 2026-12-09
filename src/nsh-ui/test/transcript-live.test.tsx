@@ -75,13 +75,13 @@ test("a Task card lists the subagent's steps from the transcript view", async ()
   // The subagent's own answer belongs to the card, not the transcript.
   expect(app.texts()).not.toContain("Every module is small.");
 
-  await app.press("label:explore-group-explore:tool:task-1");
-  await app.press("tool-card-Task");
+  // The Task subagent card surfaces directly outside the exploration fold and opens its inline steps in one click.
+  await app.press("label:subagent-card-task-1");
   await app.waitFor("11 steps");
   // Only the latest steps show at first; the rest are one press away.
   expect(app.texts()).toContain("module-9.ts");
   expect(app.texts().join("\n")).not.toContain("module-0.ts");
-  await app.press("label:subagent-steps-all-explore:tool:task-1|task-1");
+  await app.press("label:subagent-steps-all-subagents:tool:task-1|task-1");
   await app.waitFor("module-0.ts");
   expect(app.texts()).toContain("Every module is small.");
 });
@@ -340,8 +340,7 @@ test("streaming ParamsPartial chunks resolve semantic targets without leaking ra
     roundId: "r1",
     toolEvent: { event_type: "ParamsPartial", tool_id: "t-task", tool_name: "Task", params: '{"pro' },
   });
-  await app.press("label:explore-group-explore:tool:t-task");
-  await app.waitFor("tool-card-Task");
+  await app.waitFor("label:subagent-card-t-task");
   expect(app.texts().join("\n")).not.toContain('{"pro');
 
   // Prompt streams first: only its clean first line surfaces, never raw escapes.
@@ -383,7 +382,7 @@ test("streaming ParamsPartial chunks resolve semantic targets without leaking ra
       params: "ntrollers.rs, do not over-read",
     },
   });
-  // ExecCommand accumulates partial cmd chunks cleanly.
+  // ExecCommand accumulates partial cmd chunks cleanly inside its own explore group.
   await send("agentic://tool-event", {
     roundId: "r1",
     toolEvent: { event_type: "EarlyDetected", tool_id: "t-exec", tool_name: "ExecCommand" },
@@ -396,6 +395,7 @@ test("streaming ParamsPartial chunks resolve semantic targets without leaking ra
     roundId: "r1",
     toolEvent: { event_type: "ParamsPartial", tool_id: "t-exec", tool_name: "ExecCommand", params: ' --short"}' },
   });
+  await app.press("label:explore-group-explore:tool:t-exec");
   await app.waitFor("git status --short");
   expect(app.texts().join("\n")).not.toContain("ntrollers.rs");
 

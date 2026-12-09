@@ -509,19 +509,27 @@ test("@ mention immediately lists workspace files & folders, drills into folders
   await openSession(app, "NSH skeleton");
   await app.waitFor("Message");
 
-  // Bare `@` immediately browses workspace root via `explorer_get_children` and hides noisy dirs.
+  // Bare `@` defaults to the categorized All overview (`Folders`, `Files`, `Workspaces`, `Devices`) and hides noisy dirs.
   await app.type("composer", "Check @");
   await app.waitFor("mention-option-docs");
+  expect(app.accessibility("id:mention-source-all")?.selected).toBe(true);
+  expect(app.shows("id:mention-section-folders")).toBe(true);
+  expect(app.shows("id:mention-section-files")).toBe(true);
+  expect(app.shows("id:mention-section-workspaces")).toBe(true);
+  expect(app.shows("id:mention-section-devices")).toBe(true);
   expect(app.shows("mention-option-README.md")).toBe(true);
   expect(app.shows("mention-browse-docs")).toBe(true);
   expect(app.shows("mention-option-node_modules")).toBe(false);
   expect(app.shows("mention-option-.git")).toBe(false);
 
-  // Drill into `docs/` folder, see `guide.md`, then navigate back up.
+  // Drill into `docs/` folder: tabs swap to breadcrumbs, see `guide.md`, then navigate back up to restore tabs.
   await app.press("mention-browse-docs");
   await app.waitFor("mention-option-guide.md");
+  expect(app.shows("id:mention-source-all")).toBe(false);
+  expect(app.shows("mention-breadcrumb-docs")).toBe(true);
   await app.press("mention-browse-up");
   await app.waitFor("mention-option-README.md");
+  expect(app.shows("id:mention-source-all")).toBe(true);
 
   // Selecting a folder removes `@` and attaches a styled folder chip (`#dir:docs`).
   await app.press("mention-option-docs");
@@ -530,6 +538,75 @@ test("@ mention immediately lists workspace files & folders, drills into folders
   await app.press("Send");
   const submitted = backend.calls.find(c => c.action === "submit_user_message")?.request as Record<string, unknown>;
   expect(submitted?.text).toBe("Check #dir:docs");
+});
+
+test("@ mention supports Folders filter tab, multi-level breadcrumbs, and attaching the browsed folder", async () => {
+  const backend = createBackend();
+  const baseInvoke = backend.handlers["openbitfun.invoke"];
+  backend.handlers["openbitfun.invoke"] = (data: unknown) => {
+    const args = (data ?? {}) as { action?: string; request?: Record<string, unknown> };
+    if (args.action === "explorer_get_children") {
+      const req = (args.request ?? {}) as Record<string, unknown>;
+      if (req.path === "/repo/docs") {
+        return {
+          ok: true,
+          value: [
+            { path: "/repo/docs/guides", name: "guides", isDirectory: true },
+            { path: "/repo/docs/overview.md", name: "overview.md", isDirectory: false },
+          ],
+          transport: "dev",
+        };
+      }
+      if (req.path === "/repo/docs/guides") {
+        return {
+          ok: true,
+          value: [
+            { path: "/repo/docs/guides/quickstart.md", name: "quickstart.md", isDirectory: false },
+          ],
+          transport: "dev",
+        };
+      }
+      return {
+        ok: true,
+        value: [
+          { path: "/repo/docs", name: "docs", isDirectory: true },
+          { path: "/repo/README.md", name: "README.md", isDirectory: false },
+        ],
+        transport: "dev",
+      };
+    }
+    return baseInvoke(data);
+  };
+
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.waitFor("Message");
+
+  // Switch to the Folders filter tab: files hide while folders remain browsable.
+  await app.type("composer", "Inspect @");
+  await app.waitFor("id:mention-source-folders");
+  const surface = app.layout("id:chat-composer-surface")!;
+  const mentionPopover = app.layout("id:mention-popover-surface")!;
+  expect(Math.abs(mentionPopover.x - surface.x)).toBeLessThanOrEqual(1);
+  expect(mentionPopover.y + mentionPopover.height).toBeLessThanOrEqual(surface.y - 6);
+  await app.press("id:mention-source-folders");
+  await app.waitFor("mention-option-docs");
+  expect(app.shows("mention-option-README.md")).toBe(false);
+
+  // Drill two levels deep (`docs` -> `guides`), verify breadcrumbs, and attach the browsed directory directly.
+  await app.press("mention-browse-docs");
+  await app.waitFor("mention-option-guides");
+  expect(app.shows("mention-option-overview.md")).toBe(false);
+  await app.press("mention-browse-guides");
+  await app.waitFor("mention-breadcrumb-guides");
+  expect(app.shows("mention-breadcrumb-docs")).toBe(true);
+  await app.press("mention-attach-current-dir");
+  await app.waitFor("file-attachment-guides");
+  expect(composerValue(app)).toBe("Inspect ");
+
+  await app.press("Send");
+  const submitted = backend.calls.find(c => c.action === "submit_user_message")?.request as Record<string, unknown>;
+  expect(submitted?.text).toBe("Inspect #dir:docs/guides");
 });
 
 test("split view keeps TurnJumpRail in both Primary and Secondary panes with unified composer parity", async () => {

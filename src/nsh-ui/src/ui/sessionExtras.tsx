@@ -36,7 +36,7 @@ import {
   sideQuestionOpen,
   subscribeSideQuestionEvents,
 } from "../btwStore";
-import { formatCount, formatPlural, type ToolCallView } from "../format";
+import { formatCount, formatPlural, formatTokens, type ToolCallView } from "../format";
 import {
   clearSessionGoal,
   goalBusy,
@@ -88,6 +88,8 @@ import {
   palette,
   radii,
   space,
+  textLineHeight,
+  textSize,
   textStyle,
 } from "../theme";
 import { BrandSpinner, MOTION_DURATION, paintTransition, pressTransition, tactileActiveStyle } from "./motion";
@@ -257,8 +259,27 @@ function goalMenuItems(goal: SessionGoal, target: GoalTarget): DropdownMenuItem[
   return items;
 }
 
-/** One quiet line under the session header while the session has a goal. */
-export function GoalStrip(props: { target?: () => GoalTarget | null; prefix?: string } = {}): JSX.Element {
+const GOAL_TEMPLATE_KEYS: ReadonlyArray<MessageKey> = [
+  "goal.template.fixTests",
+  "goal.template.refactor",
+  "goal.template.debug",
+];
+
+function goalStatusVisual(status: string): { icon: "circle-dot" | "pause" | "check" | "warning"; fg: string; bg: string } {
+  if (status === "complete") {
+    return { icon: "check", fg: palette().success, bg: palette().successSoft };
+  }
+  if (status === "paused") {
+    return { icon: "pause", fg: palette().warning, bg: palette().warningSoft };
+  }
+  if (status === "blocked" || status === "usageLimited" || status === "budgetLimited") {
+    return { icon: "warning", fg: palette().warning, bg: palette().warningSoft };
+  }
+  return { icon: "circle-dot", fg: palette().accent, bg: palette().accentSoft };
+}
+
+/** Borderless whisper-tinted goal band, integrated into the top of ChatComposer when `embedded`. */
+export function GoalStrip(props: { target?: () => GoalTarget | null; prefix?: string; embedded?: boolean } = {}): JSX.Element {
   const goalMenuOpen = signal(false);
   const goalMenuAnchor = signal<ViewRef | null>(null);
   effect(() => {
@@ -273,54 +294,135 @@ export function GoalStrip(props: { target?: () => GoalTarget | null; prefix?: st
   });
   return (
     <If when={current()}>
-      {entry => (
-        <View
-          accessibilityLabel={(props.prefix ?? "") + "session-goal-strip"}
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            gap: space.sm,
-            minHeight: space.x3l,
-            paddingHorizontal: compactLayout() ? space.lg : space.xxl,
-            borderBottomWidth: 1,
-            borderColor: palette().borderSubtle,
-          }}
-        >
-          <Icon name="circle-dot" size={14} color={palette().textMuted} />
-          <Text style={textStyle("caption", { color: palette().textMuted })}>{tr("goal.label")}</Text>
-          <Text
-            style={{
-              ...textStyle("label", { color: palette().text }),
-              fontWeight: "400",
-              flex: 1,
-              minWidth: 0,
-              numberOfLines: 1,
-              textOverflow: "ellipsis",
-            }}
+      {entry => {
+        const visual = () => goalStatusVisual(entry().goal.status);
+        const paused = () => entry().goal.status === "paused";
+        const done = () => entry().goal.status === "complete";
+        const tokens = () => {
+          const used = entry().goal.tokensUsed;
+          return typeof used === "number" && used > 0 ? formatTokens(used) : "";
+        };
+        return (
+          <View
+            accessibilityLabel={(props.prefix ?? "") + "session-goal-strip"}
+            style={props.embedded
+              ? {
+                flexDirection: "row",
+                alignItems: "center",
+                gap: space.sm,
+                minHeight: compactLayout() ? layout.touchTarget : 38,
+                paddingHorizontal: space.md,
+                paddingVertical: space.chip,
+                backgroundColor: visual().bg,
+                ...paintTransition(MOTION_DURATION.fast),
+              }
+              : {
+                flexDirection: "row",
+                alignItems: "center",
+                gap: space.sm,
+                minHeight: space.x3l,
+                paddingHorizontal: compactLayout() ? space.lg : space.xxl,
+                backgroundColor: visual().bg,
+              }}
           >
-            {entry().goal.objective}
-          </Text>
-          <Text style={textStyle("caption", { color: palette().textMuted })}>{goalStatusWord(entry().goal)}</Text>
-          <View ref={el => goalMenuAnchor.set(el)}>
-            <IconButton
-              icon="more"
-              size="xs"
-              tooltip={tr("goal.actions")}
-              accessibilityLabel={(props.prefix ?? "") + "session-goal-menu"}
-              style={compactLayout() ? { width: layout.touchTarget, height: layout.touchTarget } : undefined}
-              onPress={() => goalMenuOpen.set(!goalMenuOpen())}
+            <View
+              role="button"
+              accessibilityLabel={(props.prefix ?? "") + "session-goal-edit"}
+              tooltip={tr("goal.edit")}
+              onPress={() => openGoalDialog(entry().target)}
+              style={{
+                flex: 1,
+                minWidth: 0,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: space.sm,
+                borderRadius: radii.sm,
+                cursor: "pointer",
+                userSelect: "none",
+              }}
+              hoverStyle={{ opacity: 0.86 }}
+              focusVisibleStyle={focusRingStyle()}
+            >
+              <Icon name={visual().icon} size={13} color={visual().fg} />
+              <Text
+                style={{
+                  color: visual().fg,
+                  fontSize: textSize(11),
+                  lineHeight: textLineHeight(11, 1.3),
+                  fontWeight: "600",
+                  flexShrink: 0,
+                }}
+              >
+                {tr("goal.label")}
+              </Text>
+              <Text
+                style={{
+                  ...textStyle("caption", { color: palette().text }),
+                  fontWeight: "500",
+                  flex: 1,
+                  minWidth: 0,
+                  numberOfLines: 1,
+                  textOverflow: "ellipsis",
+                }}
+              >
+                {entry().goal.objective}
+              </Text>
+            </View>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 0 }}>
+              <Text
+                style={{
+                  color: visual().fg,
+                  fontSize: textSize(11),
+                  lineHeight: textLineHeight(11, 1.3),
+                  fontWeight: "500",
+                  flexShrink: 0,
+                }}
+              >
+                {tokens() ? `${goalStatusWord(entry().goal)} · ${tokens()}` : goalStatusWord(entry().goal)}
+              </Text>
+              <If when={!compactLayout() && !done()}>
+                <IconButton
+                  icon={paused() ? "play" : "pause"}
+                  size="xs"
+                  variant="annotation"
+                  disabled={goalBusy()}
+                  tooltip={tr(paused() ? "goal.resume" : "goal.pause")}
+                  accessibilityLabel={(props.prefix ?? "") + (paused() ? "session-goal-resume" : "session-goal-pause")}
+                  onPress={() => void runGoalAction(() => setSessionGoalStatus(entry().target, paused() ? "active" : "paused"))}
+                />
+                <IconButton
+                  icon="check"
+                  size="xs"
+                  variant="annotation"
+                  disabled={goalBusy()}
+                  tooltip={tr("goal.markComplete")}
+                  accessibilityLabel={(props.prefix ?? "") + "session-goal-complete"}
+                  onPress={() => void runGoalAction(() => setSessionGoalStatus(entry().target, "complete"))}
+                />
+              </If>
+              <View ref={el => goalMenuAnchor.set(el)}>
+                <IconButton
+                  icon="more"
+                  size="xs"
+                  variant="annotation"
+                  tooltip={tr("goal.actions")}
+                  accessibilityLabel={(props.prefix ?? "") + "session-goal-menu"}
+                  style={compactLayout() ? { width: layout.touchTarget, height: layout.touchTarget } : undefined}
+                  onPress={() => goalMenuOpen.set(!goalMenuOpen())}
+                />
+              </View>
+            </View>
+            <DropdownMenu
+              open={goalMenuOpen()}
+              anchor={goalMenuAnchor()}
+              items={goalMenuItems(entry().goal, entry().target)}
+              placement={props.embedded ? "top" : "bottom"}
+              align="end"
+              onClose={() => goalMenuOpen.set(false)}
             />
           </View>
-          <DropdownMenu
-            open={goalMenuOpen()}
-            anchor={goalMenuAnchor()}
-            items={goalMenuItems(entry().goal, entry().target)}
-            placement="bottom"
-            align="end"
-            onClose={() => goalMenuOpen.set(false)}
-          />
-        </View>
-      )}
+        );
+      }}
     </If>
   );
 }
@@ -341,21 +443,43 @@ function GoalDialog(): JSX.Element {
       accessibilityLabel="session-goal-dialog"
       onClose={() => goalDialog.set(null)}
       footer={
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-          <Button label={tr("common.cancel")} variant="secondary" size="sm" onPress={() => goalDialog.set(null)} />
-          <Button
-            label={goalDialog() === "edit" ? tr("common.save") : tr("goal.start")}
-            variant="primary"
-            size="sm"
-            loading={goalBusy()}
-            disabled={!goalDraft().trim()}
-            accessibilityLabel="session-goal-save"
-            onPress={() => void submitGoal()}
-          />
+        <View style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
+          <View style={{ flexDirection: "row", alignItems: "center" }}>
+            <If when={goalDialog() === "edit"}>
+              <Button
+                label={tr("goal.clear")}
+                variant="quiet"
+                tone="danger"
+                size="sm"
+                disabled={goalBusy()}
+                accessibilityLabel="session-goal-dialog-clear"
+                onPress={() => {
+                  const target = goalDialogTarget();
+                  if (!target) return;
+                  void runGoalAction(async () => {
+                    await clearSessionGoal(target);
+                    goalDialog.set(null);
+                  });
+                }}
+              />
+            </If>
+          </View>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+            <Button label={tr("common.cancel")} variant="secondary" size="sm" onPress={() => goalDialog.set(null)} />
+            <Button
+              label={goalDialog() === "edit" ? tr("common.save") : tr("goal.start")}
+              variant="primary"
+              size="sm"
+              loading={goalBusy()}
+              disabled={!goalDraft().trim()}
+              accessibilityLabel="session-goal-save"
+              onPress={() => void submitGoal()}
+            />
+          </View>
         </View>
       }
     >
-      <View style={{ gap: space.sm }}>
+      <View style={{ gap: space.md }}>
         <TextField
           autoFocus
           multiline
@@ -366,6 +490,49 @@ function GoalDialog(): JSX.Element {
           accessibilityLabel="session-goal-input"
           onChange={value => goalDraft.set(value)}
         />
+        <If when={goalDialog() === "set"}>
+          <View style={{ gap: space.xs }}>
+            <Text style={textStyle("caption", { color: palette().textMuted })}>{tr("goal.quickTemplates")}</Text>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.chip }}>
+              <Each of={GOAL_TEMPLATE_KEYS} key={key => key}>
+                {key => (
+                  <View
+                    role="button"
+                    accessibilityLabel={`goal-template-${key()}`}
+                    onPress={() => {
+                      goalDraft.set(tr(key()));
+                      goalError.set("");
+                    }}
+                    style={{
+                      paddingHorizontal: space.sm,
+                      paddingVertical: space.xs + 1,
+                      borderRadius: radii.pill,
+                      borderCurve: "continuous",
+                      backgroundColor: palette().surfaceTertiary,
+                      cursor: "pointer",
+                      userSelect: "none",
+                      ...pressTransition(MOTION_DURATION.fast),
+                    }}
+                    hoverStyle={{ backgroundColor: palette().panelHover }}
+                    activeStyle={tactileActiveStyle(0.97)}
+                    focusVisibleStyle={focusRingStyle()}
+                  >
+                    <Text
+                      style={{
+                        color: palette().textSecondary,
+                        fontSize: textSize(12),
+                        lineHeight: textLineHeight(12, 1.35),
+                        numberOfLines: 1,
+                      }}
+                    >
+                      {tr(key())}
+                    </Text>
+                  </View>
+                )}
+              </Each>
+            </View>
+          </View>
+        </If>
         <If when={goalError()}>
           <FloatingNotice tone="danger" message={goalError()} />
         </If>

@@ -260,6 +260,8 @@ export interface TranscriptToolView {
   durationMs?: number;
   startMs?: number;
   plan?: { file_path?: string; filePath?: string; name: string; overview?: string };
+  subagentModelId?: string;
+  subagentModelDisplayName?: string;
   /** What a subagent this call started did; never the parent's own answer. */
   subagentItems?: TranscriptItemView[];
 }
@@ -392,6 +394,47 @@ export const loadPersistedSessionMetadata = (sessionId: string, workspaceId: str
     session_id: sessionId,
     workspace_id: workspaceId,
   }, options);
+
+export interface SessionLineageEntry {
+  sessionId: string;
+  sessionName?: string;
+  agentType?: string;
+  createdAtMs?: number;
+  status?: string;
+  activeTurnId?: string;
+  parentSessionId?: string;
+  parentToolCallId?: string;
+  subagentType?: string;
+  agentId?: string;
+  workspaceId?: string;
+  workspacePath?: string;
+  remoteConnectionId?: string;
+  remoteSshHost?: string;
+  unreadCompletion?: string;
+  needsUserAttention?: string;
+}
+
+export interface SessionLineageSnapshot {
+  rootSessionId?: string;
+  anchorSessionId?: string;
+  entries?: SessionLineageEntry[];
+  sessions?: SessionLineageEntry[];
+}
+
+export const getSessionLineage = (
+  sessionId: string,
+  workspaceId?: string | null,
+  options?: InvokeCommandOptions,
+) =>
+  invokeCommand<SessionLineageSnapshot | null>(
+    "get_session_lineage",
+    {
+      session_id: sessionId,
+      ...(workspaceId ? { workspace_id: workspaceId } : {}),
+      workspace_path: "",
+    },
+    options,
+  );
 
 export interface OperationDiffResult {
   filePath: string;

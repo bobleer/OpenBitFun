@@ -1128,7 +1128,7 @@ function subagentStepRows(call: ToolCallView): SubagentStepRow[] {
 }
 
 /** The subagent's steps under a Task card, read from the transcript view's nested items. */
-function SubagentSteps(props: { call: ToolCallView; cardId: string }) {
+export function SubagentSteps(props: { call: ToolCallView; cardId: string }) {
   const rows = computed(() => subagentStepRows(props.call));
   const showAll = computed(() => subagentStepsOpen()[props.cardId] === true);
   const visible = computed(() => (showAll() ? rows() : rows().slice(-SUBAGENT_STEP_PREVIEW)));
@@ -1704,10 +1704,13 @@ export function ToolCard(props: {
   };
   const stats = computed(() => (kind() === "edit" || kind() === "write" ? diffStatsOf(props.call) : null));
   const exitCode = computed(() => (kind() === "exec" ? exitCodeOf(props.call) : undefined));
-  const muted = computed(() => state() === "cancelled");
+  const rejected = computed(() => state() === "cancelled" && props.call.status?.toLowerCase() === "rejected");
+  const muted = computed(() => state() === "cancelled" && !rejected());
   const waiting = computed(() => ["queued", "waiting"].includes(props.call.status?.toLowerCase() ?? ""));
   const statusText = computed(() => stateLabel(state(), props.call));
-  const statusColor = computed(() => (state() === "confirmation" ? stateColor("needs_you") : palette().textMuted));
+  const statusColor = computed(() =>
+    state() === "confirmation" || rejected() ? stateColor("needs_you") : palette().textMuted,
+  );
   const hoverHint = computed(() => {
     const duration = state() === "completed" || state() === "failed" ? formatDuration(props.call.durationMs) : "";
     const code = exitCode();
@@ -1729,7 +1732,7 @@ export function ToolCard(props: {
 
   return <ToolCardFrame
     name={props.call.name} expanded={expanded()} canExpand={expandable()}
-    leadingKey={activelyRunning() ? "running" : waiting() ? "waiting" : `settled:${kind()}`}
+    leadingKey={activelyRunning() ? "running" : waiting() ? "waiting" : rejected() ? "rejected" : `settled:${kind()}`}
     live={props.live}
     muted={muted()} confirmation={state() === "confirmation"} hint={hoverHint() || undefined}
     onToggle={() => toggleCard(props.cardId)}
@@ -1751,8 +1754,9 @@ export function ToolCard(props: {
     </>}
     leading={
       <If when={activelyRunning()} else={
-          <Icon name={waiting() ? "clock" : ICON_BY_KIND[kind()]}
-            size={toolCardMetrics.iconSize} color={palette().textSecondary} />
+          <Icon name={waiting() ? "clock" : rejected() ? "shield" : ICON_BY_KIND[kind()]}
+            size={toolCardMetrics.iconSize}
+            color={rejected() ? stateColor("needs_you") : palette().textSecondary} />
         }>
         <BrandSpinner size={toolCardMetrics.iconSize} color={stateColor("working")} variant="matrix" />
       </If>
@@ -1828,8 +1832,8 @@ export function ToolCard(props: {
         </View>}
       </If>
       <If when={statusText()}>
-        {label => <View style={{ minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.xs }}>
-          <Text style={{ ...textStyle(), flexShrink: 1, color: statusColor() }}>{label()}</Text>
+        {label => <View style={{ flexShrink: 0, flexDirection: "row", alignItems: "center", gap: space.xs }}>
+          <Text style={{ ...textStyle(), flexShrink: 0, color: statusColor() }}>{label()}</Text>
         </View>}
       </If>
       <If when={Boolean(props.live) && activelyRunning() && props.call.startedAt !== undefined}>

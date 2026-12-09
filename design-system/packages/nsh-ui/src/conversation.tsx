@@ -1,7 +1,7 @@
 import type { GlyphArtwork } from "./appearance";
-import { reduceMotion, Scroll, signal, View, type JSX, type StyleProp, type TextStyle, type ViewProps, type ViewRef, type ViewStyle } from "nsh";
+import { computed, reduceMotion, Scroll, signal, View, type JSX, type StyleProp, type TextStyle, type ViewProps, type ViewRef, type ViewStyle } from "nsh";
 import type { TextViewSelectionEvent } from "nsh/base";
-import { Button, IconButton } from "./controls";
+import { Button } from "./controls";
 import { OverflowText } from "./content";
 import { focusPaint, Glyph, sizeToken, space, TextLabel, token, useAppearance, type Tone } from "./appearance";
 import { Spinner } from "./spinner";
@@ -82,6 +82,7 @@ export function TurnNotice(props: {
   title: string;
   tone: "danger" | "warning" | "muted";
   summary?: string;
+  actions?: JSX.Element;
   children?: JSX.Element;
   trailing?: JSX.Element;
   detailsLabel?: string;
@@ -91,55 +92,169 @@ export function TurnNotice(props: {
   testID?: string;
 }) {
   const expanded = signal(false);
-  const textSize = () => {
-    const size = sizeToken("type.label.sm.fontSize");
+  const titleSize = () => {
+    const size = sizeToken("type.flow.control.fontSize");
     return useAppearance().scaleText?.(size) ?? size;
   };
-  const lineHeight = () => Math.round(textSize() * sizeToken("type.flow.support.lineHeight"));
+  const titleLineHeight = () => Math.round(titleSize() * sizeToken("type.flow.control.lineHeight"));
+  const supportSize = () => {
+    const size = sizeToken("type.flow.support.fontSize");
+    return useAppearance().scaleText?.(size) ?? size;
+  };
+  const supportLineHeight = () => Math.round(supportSize() * sizeToken("type.flow.support.lineHeight"));
   const quiet = () => props.tone === "muted";
-  return <View testID={props.testID} role={props.tone === "danger" ? "alert" : "region"} accessibilityLabel={props.title}
-    style={{ flexDirection: "row", alignItems: "flex-start", gap: sizeToken("space.2"), minWidth: 0,
-      paddingVertical: quiet() ? 0 : sizeToken("space.2"), paddingHorizontal: quiet() ? 0 : sizeToken("space.2") + sizeToken("space.1") / 2,
-      borderWidth: quiet() ? 0 : sizeToken("border.width.default"), borderRadius: sizeToken("radius.sm"), borderCurve: "continuous",
-      borderColor: quiet() ? undefined : token(`color.status.${props.tone}.border`),
-      backgroundColor: quiet() ? undefined : token(`color.status.${props.tone}.surface`) }}>
-    <View style={{ height: lineHeight(), justifyContent: "center", flexShrink: 0 }}>
-      <Glyph paths={quiet() ? "info" : "alert-circle"} size={sizeToken("control.icon.sizeMd")}
-        color={token(quiet() ? "color.content.muted" : `color.status.${props.tone}.emphasis`)} />
-    </View>
-    <View style={{ flex: 1, minWidth: 0, gap: sizeToken("space.2") }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space(2), minWidth: 0 }}>
-        <View style={{ flexDirection: "row", alignItems: "baseline", flex: 1, minWidth: 0, gap: space(2) }}>
-          <TextLabel tone={quiet() ? "muted" : "default"} size={textSize()} lineHeight={lineHeight()}
-            weight={quiet() ? "400" : sizeToken("type.label.selected.fontWeight")}
-            style={{ flexShrink: 1, minWidth: 0 }}>{props.title}</TextLabel>
-          <If when={props.summary}>{summary => <OverflowText size={textSize()} behavior="fade" overflowStyle="ellipsis"
-            textStyle={{ color: token("color.content.secondary"), lineHeight: lineHeight() }}>{summary()}</OverflowText>}</If>
+  const glyphName = () => (props.tone === "muted" ? "info" : props.tone === "warning" ? "warning" : "alert-circle");
+  const glyphColor = () => token(quiet() ? "color.content.muted" : `color.status.${props.tone}.emphasis`);
+  const actions = computed(() => props.actions);
+  const trailing = computed(() => props.trailing);
+  const hasInlineControls = () => Boolean(actions() || trailing() || props.detailsLabel);
+  const compactGap = () => space(1) + space(1) / 2;
+  return (
+    <View
+      testID={props.testID}
+      role={props.tone === "danger" ? "alert" : "region"}
+      accessibilityLabel={props.title}
+      style={{ width: "100%", minWidth: 0, flexDirection: "column", gap: compactGap() }}
+    >
+      <View
+        style={{
+          flexDirection: "row",
+          flexWrap: "wrap",
+          alignItems: "center",
+          minHeight: flowSize("metadataActionSize"),
+          rowGap: space(1),
+          columnGap: space(2),
+          minWidth: 0,
+        }}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", gap: compactGap(), flexShrink: 1, minWidth: 0 }}>
+          <View style={{ height: titleLineHeight(), justifyContent: "center", flexShrink: 0 }}>
+            <Glyph paths={glyphName()} size={flowSize("rowIconSize")} color={glyphColor()} />
+          </View>
+          <TextLabel
+            tone={quiet() ? "secondary" : "default"}
+            size={titleSize()}
+            lineHeight={titleLineHeight()}
+            weight={quiet() ? "400" : sizeToken("type.label.sm.fontWeight")}
+            style={{ flexShrink: 1, minWidth: 0 }}
+          >
+            {props.title}
+          </TextLabel>
+          <If when={props.summary}>
+            {summary => (
+              <OverflowText
+                size={supportSize()}
+                behavior="fade"
+                overflowStyle="ellipsis"
+                style={{ flexShrink: 1, minWidth: 0, maxWidth: 320 }}
+                textStyle={{ color: token("color.content.muted"), lineHeight: supportLineHeight() }}
+              >
+                {summary()}
+              </OverflowText>
+            )}
+          </If>
         </View>
-        {props.trailing}
-        <If when={props.detailsLabel}>{label => <IconButton label={label()} tooltip={label()}
-          testID={props.testID ? `${props.testID}-details` : undefined}
-          expanded={expanded()} name={expanded() ? "chevron-down" : "chevron-right"}
-          variant="quiet" boxSize={space(6)} iconSize={sizeToken("control.icon.sizeSm")}
-          onPress={() => expanded.update(value => !value)} />}</If>
+        <If when={hasInlineControls()}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space(1), flexShrink: 0, minWidth: 0 }}>
+            <View
+              accessibilityElementsHidden
+              style={{
+                width: sizeToken("border.width.default"),
+                height: space(3),
+                backgroundColor: token("color.border.subtle"),
+                marginRight: space(1),
+                flexShrink: 0,
+              }}
+            />
+            {actions()}
+            {trailing()}
+            <If when={props.detailsLabel}>
+              {label => (
+                <Button
+                  label={label()}
+                  testID={props.testID ? `${props.testID}-details` : undefined}
+                  expanded={expanded()}
+                  variant="quiet"
+                  size="xs"
+                  pill={false}
+                  trailing={
+                    <Glyph
+                      paths={expanded() ? "chevron-down" : "chevron-right"}
+                      size={sizeToken("control.icon.sizeXs")}
+                      color={token("color.content.muted")}
+                    />
+                  }
+                  style={{
+                    height: sizeToken("control.button.xsHeight"),
+                    paddingHorizontal: compactGap(),
+                    borderRadius: sizeToken("radius.sm"),
+                    borderWidth: 0,
+                  }}
+                  contentStyle={{ gap: space(1) / 2 }}
+                  onPress={() => expanded.update(value => !value)}
+                >
+                  <TextLabel
+                    tone="muted"
+                    size={supportSize()}
+                    lineHeight={supportLineHeight()}
+                    style={{ userSelect: "none" }}
+                  >
+                    {label()}
+                  </TextLabel>
+                </Button>
+              )}
+            </If>
+          </View>
+        </If>
       </View>
+      {props.children}
       <If when={Boolean(props.detailsLabel) && expanded()}>
-        <View role="group" accessibilityLabel={props.detailsLabel} style={{ gap: space(2), minWidth: 0 }}>
-          <Each of={props.facts ?? []}>{line => <TextLabel mono size={sizeToken("type.meta.fontSize")} tone="muted">{line()}</TextLabel>}</Each>
-          <If when={props.diagnostic}>{diagnostic => <>
-            <View style={{ alignItems: "flex-end" }}>{props.diagnosticAction}</View>
-            <Scroll smoothWheel style={{ maxHeight: 300, minHeight: 0 }} scrollbar>
-              <TextLabel mono size={sizeToken("type.meta.fontSize")} style={{ minWidth: 0, padding: space(2),
-                borderRadius: sizeToken("radius.xs"), backgroundColor: token("color.surface.canvas"), userSelect: "text" }}>
-                {diagnostic()}
-              </TextLabel>
-            </Scroll>
-          </>}</If>
+        <View
+          role="group"
+          accessibilityLabel={props.detailsLabel}
+          style={{
+            width: "100%",
+            maxWidth: 520,
+            minWidth: 0,
+            gap: compactGap(),
+            paddingHorizontal: space(3),
+            paddingVertical: space(2),
+            borderRadius: sizeToken("radius.md"),
+            borderCurve: "continuous",
+            borderWidth: sizeToken("border.width.default"),
+            borderColor: token("color.border.subtle"),
+            backgroundColor: token("color.surface.tertiary"),
+          }}
+        >
+          <If when={(props.facts?.length ?? 0) > 0 || Boolean(props.diagnosticAction)}>
+            <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: space(2), minWidth: 0 }}>
+              <View style={{ flex: 1, minWidth: 0, gap: space(1) / 2 }}>
+                <Each of={props.facts ?? []}>
+                  {line => <TextLabel mono size={sizeToken("type.meta.fontSize")} tone="muted" style={{ minWidth: 0 }}>{line()}</TextLabel>}
+                </Each>
+              </View>
+              {props.diagnosticAction}
+            </View>
+          </If>
+          <If when={props.diagnostic}>
+            {diagnostic => (
+              <Scroll smoothWheel style={{ maxHeight: 240, minHeight: 0 }} scrollbar>
+                <TextLabel
+                  mono
+                  tone="muted"
+                  size={sizeToken("type.meta.fontSize")}
+                  lineHeight={Math.round(sizeToken("type.meta.fontSize") * 1.5)}
+                  style={{ minWidth: 0, userSelect: "text" }}
+                >
+                  {diagnostic()}
+                </TextLabel>
+              </Scroll>
+            )}
+          </If>
         </View>
       </If>
-      {props.children}
     </View>
-  </View>;
+  );
 }
 
 export function FlowBody(props: { children?: JSX.Element; tone?: Tone; strong?: boolean; lines?: number }) {

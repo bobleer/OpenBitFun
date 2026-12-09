@@ -66,6 +66,13 @@ import {
 } from "./sessionStatusStore";
 import { clearPermissionsForSession } from "./permissionStore";
 import { clearPromptSuggestion, setPromptSuggestion } from "./promptSuggestionStore";
+import {
+  forgetSubagentSession,
+  invalidateSessionLineage,
+  linkSubagentSession,
+  recordSubagentTurnEnded,
+  recordSubagentTurnStarted,
+} from "./subagentLinkStore";
 import { clearQuestionsForSession, dropQuestionByToolId } from "./userQuestionStore";
 import {
   activeSessionDevice,
@@ -2075,6 +2082,7 @@ export function subscribeAgentEvents(): void {
       turnStarts.set(key, Date.now());
       clearReviewQueue(key);
       clearSessionFailed(sessionId, eventOrigin);
+      recordSubagentTurnStarted(key);
       runningTurns.update(current => {
         const next = { ...current };
         if (running) next[key] = running;
@@ -2140,6 +2148,7 @@ export function subscribeAgentEvents(): void {
 
     endTurn(payload);
     if (sessionId) {
+      recordSubagentTurnEnded(keyOf(sessionId), kind);
       clearQuestionsForSession(sessionId, eventOrigin);
       clearPermissionsForSession(sessionId, eventOrigin);
       if (kind === "completed") clearSessionFailed(sessionId, eventOrigin);
@@ -2202,6 +2211,50 @@ export function subscribeAgentEvents(): void {
     handleTerminalTurnEvent("failed", payload);
   });
 
+  onAgentEvent<{
+    sessionId?: string;
+    session_id?: string;
+    parentSessionId?: string;
+    parent_session_id?: string;
+    parentToolCallId?: string;
+    parent_tool_call_id?: string;
+    agentType?: string;
+    agent_type?: string;
+    modelId?: string;
+    model_id?: string;
+    focusedReviewDisplayLabel?: string;
+    focused_review_display_label?: string;
+  }>("agentic://subagent-session-linked", payload => {
+    const childSessionId = sessionOf(payload);
+    const parentSessionId =
+      (typeof payload?.parentSessionId === "string" && payload.parentSessionId) ||
+      (typeof payload?.parent_session_id === "string" && payload.parent_session_id) ||
+      "";
+    const parentToolCallId =
+      (typeof payload?.parentToolCallId === "string" && payload.parentToolCallId) ||
+      (typeof payload?.parent_tool_call_id === "string" && payload.parent_tool_call_id) ||
+      "";
+    if (!childSessionId || !parentSessionId || !parentToolCallId) return;
+    linkSubagentSession({
+      sessionId: childSessionId,
+      parentSessionId,
+      parentToolCallId,
+      deviceId: eventOrigin,
+      agentType:
+        (typeof payload?.agentType === "string" && payload.agentType) ||
+        (typeof payload?.agent_type === "string" && payload.agent_type) ||
+        undefined,
+      modelId:
+        (typeof payload?.modelId === "string" && payload.modelId) ||
+        (typeof payload?.model_id === "string" && payload.model_id) ||
+        undefined,
+      focusedReviewDisplayLabel:
+        (typeof payload?.focusedReviewDisplayLabel === "string" && payload.focusedReviewDisplayLabel) ||
+        (typeof payload?.focused_review_display_label === "string" && payload.focused_review_display_label) ||
+        undefined,
+    });
+  });
+
   onAgentEvent<SessionHistoryChangedPayload>("agentic://session-history-changed", payload => {
     const sessionId = sessionOf(payload);
     const settledTurnId =
@@ -2211,6 +2264,7 @@ export function subscribeAgentEvents(): void {
           ? payload.settled_turn_id
           : null;
     if (!sessionId) return;
+    invalidateSessionLineage(keyOf(sessionId));
 
     const slot = slotForSession(sessionId);
     if (slot) {
@@ -2311,6 +2365,7 @@ export function subscribeAgentEvents(): void {
       return next;
     });
     forgetSessionStatus(sessionId, eventOrigin);
+    forgetSubagentSession(key);
     clearPromptSuggestion(sessionId, eventOrigin);
     forgetComposerDraft(sessionKey(sessionId, eventOrigin));
     forgetQueueForSession(sessionId);

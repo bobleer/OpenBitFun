@@ -141,6 +141,7 @@ export function PromptReferenceEditor(props: {
   suggestionActive?: () => boolean;
   onAcceptSuggestion?: () => void;
   pickerOpen?: () => boolean;
+  pickerDrillOpen?: () => boolean;
   onChange: (draft: string, caret: number) => void;
   onSelection?: (selection: ComposerSelection) => void;
   onCaretMove?: (bounds: Bounds) => void;
@@ -172,6 +173,11 @@ export function PromptReferenceEditor(props: {
       if (mounted && !composition && !editor.composing) props.onPickerKey?.(key);
     },
   );
+  const pickerDrillKeys = new RichEditorPlugin("composer-picker-drill").captureKeys(
+    ["ArrowRight", "ArrowLeft"], key => {
+      if (mounted && !composition && !editor.composing) props.onPickerKey?.(key);
+    },
+  );
   const escapeKey = new RichEditorPlugin("composer-escape").captureKeys(["Escape"], () => {
     if (mounted && !props.disabled && !composition && !editor.composing) props.onEscape?.();
   });
@@ -199,7 +205,7 @@ export function PromptReferenceEditor(props: {
   const behavior = defineExtension({
     name: "composerBehavior",
     priority: 1000,
-    addProseMirrorPlugins: () => [submitKeys, pickerKeys, escapeKey, suggestionKeys, shortcutKeys, pastePlugin, copyKeys, history(), keymap({
+    addProseMirrorPlugins: () => [submitKeys, pickerKeys, pickerDrillKeys, escapeKey, suggestionKeys, shortcutKeys, pastePlugin, copyKeys, history(), keymap({
       "Mod-z": { command: "undo" },
       "Mod-y": { command: "redo" },
       "Mod-Shift-z": { command: "redo" },
@@ -234,6 +240,7 @@ export function PromptReferenceEditor(props: {
   submitKeys.capturing = Boolean(props.onSubmit);
   copyKeys.capturing = false;
   effect(() => { pickerKeys.capturing = Boolean(props.pickerOpen?.()); });
+  effect(() => { pickerDrillKeys.capturing = Boolean(props.pickerDrillOpen?.()); });
   effect(() => { escapeKey.capturing = Boolean(props.onEscape) && !props.disabled && !props.pickerOpen?.(); });
   effect(() => {
     try {
@@ -393,13 +400,14 @@ export function PromptReferenceEditor(props: {
     if (editor.isFocused) ref?.blur();
     // Release the native view as well as its session: the focused view owns the hardware key bindings.
     ref = undefined;
-    for (const plugin of [submitKeys, pickerKeys, escapeKey, suggestionKeys, shortcutKeys, copyKeys]) plugin.capturing = false;
+    for (const plugin of [submitKeys, pickerKeys, pickerDrillKeys, escapeKey, suggestionKeys, shortcutKeys, copyKeys]) plugin.capturing = false;
     props.onMount?.(undefined);
     editor.dispose();
     behavior.dispose();
     if (references !== referenceExtension) references.dispose();
     submitKeys.dispose();
     pickerKeys.dispose();
+    pickerDrillKeys.dispose();
     escapeKey.dispose();
     suggestionKeys.dispose();
     shortcutKeys.dispose();

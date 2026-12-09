@@ -25,6 +25,46 @@ function referenceBackend() {
   return { backend, lookups };
 }
 
+test("inline @ keyboard navigation keeps the selected result in view", async () => {
+  const backend = createBackend();
+  const files = Array.from({ length: 9 }, (_, index) => `file-${index}.md`);
+  const base = backend.handlers["openbitfun.invoke"];
+  backend.handlers["openbitfun.invoke"] = data => {
+    if ((data as { action?: string }).action === "explorer_get_children") {
+      return { ok: true, value: files.map(name => ({ name, path: `/repo/${name}`, isDirectory: false })) };
+    }
+    return base(data);
+  };
+  const app = await open("../App.tsx", { ...desktop, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.type("composer", "Check @");
+  await app.waitFor("id:mention-source-files");
+  await app.press("id:mention-source-files");
+  await app.waitFor("mention-option-file-8.md");
+
+  const expectVisible = (file: string) => {
+    const selector = `mention-option-${file}`;
+    expect(app.accessibility(selector)?.selected).toBe(true);
+    const viewport = app.layout("id:mention-result-list")!;
+    const row = app.layout(selector)!;
+    expect(row.y).toBeGreaterThanOrEqual(viewport.y - 1);
+    expect(row.y + row.height).toBeLessThanOrEqual(viewport.y + viewport.height + 1);
+  };
+  expectVisible(files[0]);
+  for (const file of files.slice(1)) {
+    await app.keyboard.press("down");
+    expectVisible(file);
+  }
+  await app.keyboard.press("down");
+  expectVisible(files[0]);
+  await app.keyboard.press("up");
+  expectVisible(files[8]);
+  await app.submit("composer");
+  await app.waitFor("file-attachment-file-8.md");
+  expect(composerValue(app)).toBe("Check ");
+  expect(backend.actions()).not.toContain("submit_user_message");
+});
+
 test("session references replace inline queries, queue with their locator and stay in their own pane", async () => {
   const { backend, lookups } = referenceBackend();
   const app = await open("../App.tsx", { ...desktop, host: { handlers: backend.handlers } });
@@ -297,6 +337,15 @@ test("the plus-menu reference picker browses sources and searches all four toget
   await app.press("Reference");
   await app.waitFor("id:mention-source-images");
   expect(directoryReads()).toBe(baseline);
+
+  await app.keyboard.press("up");
+  expect(app.accessibility("id:mention-source-images")?.selected).toBe(true);
+  const viewport = app.layout("id:mention-source-list")!;
+  const images = app.layout("id:mention-source-images")!;
+  expect(images.y + images.height).toBeLessThanOrEqual(viewport.y + viewport.height + 1);
+  await app.keyboard.press("down");
+  expect(app.accessibility("id:mention-source-files")?.selected).toBe(true);
+  expect(app.layout("id:mention-source-files")!.y).toBeGreaterThanOrEqual(viewport.y - 1);
 
   await app.submit("mention-query");
   await app.waitFor("mention-source-back");

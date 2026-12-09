@@ -33,7 +33,7 @@ export function ChatComposerContext(props: { leading?: JSX.Element; device?: str
 
 
 export function ChatComposerQueue(props: { title: string; count?: number | string; children?: JSX.Element; actions?: JSX.Element;
-  label?: string; toggleLabel?: string; leading?: JSX.Element; controlHeight?: number;
+  label?: string; toggleLabel?: string; leading?: JSX.Element; controlHeight?: number; integrated?: boolean;
   open?: boolean; defaultOpen?: boolean; onOpenChange?: (open: boolean) => void; style?: SurfaceStyle }) {
   const local = signal(props.defaultOpen !== false);
   const open = () => props.open ?? local();
@@ -43,18 +43,26 @@ export function ChatComposerQueue(props: { title: string; count?: number | strin
     props.onOpenChange?.(next);
   };
   return <View accessibilityLabel={props.label}
-    style={[{ minWidth: 0, paddingHorizontal: space(1), paddingTop: space(1) }, props.style]}>
-    <Collapsible open={open()} content={<View role="list" style={{ minWidth: 0 }}>{props.children}</View>}>
+    style={[props.integrated
+      ? { minWidth: 0, backgroundColor: token("color.surface.tertiary"), paddingHorizontal: space(2), paddingVertical: space(1) }
+      : { minWidth: 0, paddingHorizontal: space(1), paddingTop: space(1) }, props.style]}>
+    <Collapsible open={open()} content={<View role="list" style={props.integrated ? { minWidth: 0, gap: 2, paddingTop: space(1) } : { minWidth: 0 }}>{props.children}</View>}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space(1), minWidth: 0 }}>
         <NativeButton accessibilityLabel={props.toggleLabel ?? props.title} accessibilityState={{ expanded: open() }}
           onPress={toggle} focusVisibleStyle={focusPaint(-1)} hoverStyle={{ backgroundColor: token("color.action.quiet.hover") }}
           style={{ flex: 1, flexDirection: "row", minWidth: 0,
             minHeight: props.controlHeight ?? sizeToken("control.chatComposer.controlHeight"),
-            paddingHorizontal: space(2), gap: space(1), alignItems: "center", borderRadius: sizeToken("radius.md") }}>
+            paddingHorizontal: space(2), gap: space(1) + 2, alignItems: "center", borderRadius: sizeToken("radius.md") }}>
           {props.leading}
           <TextLabel size={12} weight="500" tone="secondary"
             style={{ flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }}>{props.title}</TextLabel>
-          <If when={props.count != null}><TextLabel size={12} tone="muted" style={{ fontVariant: ["tabular-nums"] }}>{props.count}</TextLabel></If>
+          <If when={props.count != null}>
+            <View style={props.integrated
+              ? { paddingHorizontal: space(1) + 2, paddingVertical: 1, borderRadius: 999, backgroundColor: token("color.surface.subtle") }
+              : undefined}>
+              <TextLabel size={11} weight="500" tone="muted" style={{ fontVariant: ["tabular-nums"], lineHeight: 15 }}>{props.count}</TextLabel>
+            </View>
+          </If>
           <View style={{ transform: [{ rotate: open() ? "90deg" : "0deg" }] }}>
             <Glyph size={12} paths="chevron-right" tone="muted" />
           </View>
@@ -66,11 +74,16 @@ export function ChatComposerQueue(props: { title: string; count?: number | strin
 }
 
 export function ChatComposerQueueItem(props: { label?: string; message?: JSX.Element; leading?: JSX.Element;
-  actions?: JSX.Element; status?: JSX.Element; children?: JSX.Element }) {
-  return <View style={{ flexDirection: "row", alignItems: "center", gap: space(2), minWidth: 0,
-    marginHorizontal: space(2), paddingVertical: space(1), minHeight: sizeToken("control.chatComposer.controlHeight"),
-    borderTopWidth: sizeToken("border.width.default"), borderColor: token("color.border.subtle") }}
-    hoverStyle={{ backgroundColor: token("color.surface.subtle") }} focusWithinStyle={{ backgroundColor: token("color.surface.subtle") }}>
+  actions?: JSX.Element; status?: JSX.Element; children?: JSX.Element; integrated?: boolean }) {
+  return <View style={props.integrated
+    ? { flexDirection: "row", alignItems: "center", gap: space(2), minWidth: 0,
+      paddingHorizontal: space(2), paddingVertical: space(1), minHeight: sizeToken("control.chatComposer.controlHeight") + 4,
+      borderRadius: sizeToken("radius.md"), borderCurve: "continuous" }
+    : { flexDirection: "row", alignItems: "center", gap: space(2), minWidth: 0,
+      marginHorizontal: space(2), paddingVertical: space(1), minHeight: sizeToken("control.chatComposer.controlHeight"),
+      borderTopWidth: sizeToken("border.width.default"), borderColor: token("color.border.subtle") }}
+    hoverStyle={{ backgroundColor: token(props.integrated ? "color.action.quiet.hover" : "color.surface.subtle") }}
+    focusWithinStyle={{ backgroundColor: token(props.integrated ? "color.action.quiet.hover" : "color.surface.subtle") }}>
     {props.leading}
     <View style={{ flex: 1, minWidth: 0 }}>{props.message ?? <FlowBody lines={1}>{props.label}</FlowBody>}{props.children}</View>
     {props.status}{props.actions}

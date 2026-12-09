@@ -123,9 +123,10 @@ export function WorkspaceControlSample(props: { name: SampleName; t: LabTranslat
         onPress={() => value.set(searchPlaceholder)} />;
     case "TurnNotice":
       return <If when={!open()} else={<Button label={notifications} onPress={() => open.set(false)} />}>
-        <TurnNotice title={t("components.preview.inputError")} tone="danger">
-          <Button label={close} variant="quiet" size="sm" onPress={() => open.set(true)} />
-        </TurnNotice>
+        <TurnNotice title={t("components.preview.inputError")} tone="danger"
+          actions={<Button label={close} variant="fill" size="sm" pill={false}
+            style={{ height: space(6), paddingHorizontal: space(2), borderRadius: 6 }}
+            onPress={() => open.set(true)} />} />
       </If>;
     case "UnderlineTabs":
       return <UnderlineTabs options={items} value={value() || items[0].value} onChange={value.set} />;

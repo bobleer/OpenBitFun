@@ -1,0 +1,312 @@
+import { expect, open, test } from "nsh/test";
+import { hashSubagentIdentity, resolveSubagentAvatarId, resolveSubagentName, resolveSubagentPhaseOffset } from "../src/subagentIdentity";
+import { resetSubagentLinkStore } from "../src/subagentLinkStore";
+import { createBackend, openSession } from "./support";
+
+const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
+
+type Backend = ReturnType<typeof createBackend>;
+
+function withTurns(
+  backend: Backend,
+  turnsBySession: Record<string, unknown[]>,
+  lineageBySession?: Record<string, unknown>,
+): void {
+  const base = backend.handlers["openbitfun.invoke"];
+  backend.handlers["openbitfun.invoke"] = (data: unknown) => {
+    const args = (data ?? {}) as { action?: string; request?: Record<string, unknown> };
+    const sessionId = typeof args.request?.session_id === "string" ? args.request.session_id : "";
+    if (args.action === "load_session_turns" && sessionId in turnsBySession) {
+      return { ok: true, value: turnsBySession[sessionId], transport: "dev" };
+    }
+    if (args.action === "get_session_lineage" && lineageBySession && sessionId in lineageBySession) {
+      return { ok: true, value: lineageBySession[sessionId], transport: "dev" };
+    }
+    return base(data);
+  };
+}
+
+test("subagent identity hashing is deterministic across avatars, names, and phase offsets", () => {
+  expect(hashSubagentIdentity("child-session-1")).toBe(hashSubagentIdentity("child-session-1"));
+  const avatarA = resolveSubagentAvatarId("child-session-1");
+  const avatarB = resolveSubagentAvatarId("child-session-1");
+  expect(avatarA).toBe(avatarB);
+  expect(avatarA.startsWith("robot-")).toBe(true);
+
+  const nameA = resolveSubagentName("child-session-1");
+  const nameB = resolveSubagentName("child-session-1");
+  expect(nameA).toBe(nameB);
+  expect(nameA.length).toBeGreaterThan(0);
+
+  const p0 = resolveSubagentPhaseOffset("child-session-1", 0);
+  const p1 = resolveSubagentPhaseOffset("child-session-2", 1);
+  expect(p0).toBeGreaterThanOrEqual(0);
+  expect(p0).toBeLessThan(1);
+  expect(p1).toBeGreaterThanOrEqual(0);
+  expect(p1).toBeLessThan(1);
+  expect(p0).not.toBe(p1);
+});
+
+test("parallel AgentSpawn cards surface directly in a grid between folded explore runs and open child sessions in split view", async () => {
+  resetSubagentLinkStore();
+  const backend = createBackend();
+  withTurns(
+    backend,
+    {
+      "session-1": [
+        {
+          turnId: "turn-swarm",
+          userMessage: { id: "u1", content: "Analyze distinctive features" },
+          modelRounds: [
+            {
+              toolItems: [
+                {
+                  id: "read-before",
+                  toolName: "Read",
+                  toolCall: { input: { file_path: "/repo/package.json" } },
+                  toolResult: { result: "ok", success: true },
+                },
+                {
+                  id: "spawn-1",
+                  toolName: "AgentSpawn",
+                  toolCall: {
+                    input: {
+                      agent_id: "pkg-1",
+                      agent_type: "SwarmWorker",
+                      model_id: "deepseek-flash",
+                      prompt: "Inspect workspace crates",
+                    },
+                  },
+                  toolResult: {
+                    result: { status: "started", agent_id: "pkg-1", bg_task_id: "bg-1" },
+                    success: true,
+                  },
+                  subagentSessionId: "child-session-1",
+                  subagentModelDisplayName: "deepseek-flash",
+                },
+                {
+                  id: "spawn-2",
+                  toolName: "AgentSpawn",
+                  toolCall: {
+                    input: {
+                      agent_id: "pkg-2",
+                      agent_type: "SwarmWorker",
+                      model_id: "deepseek-flash",
+                      prompt: "Inspect frontend architecture",
+                    },
+                  },
+                  toolResult: {
+                    result: { status: "started", agent_id: "pkg-2", bg_task_id: "bg-2" },
+                    success: true,
+                  },
+                  subagentSessionId: "child-session-2",
+                  subagentModelDisplayName: "deepseek-flash",
+                },
+                {
+                  id: "wait-after",
+                  toolName: "AgentWait",
+                  toolCall: { input: { bg_task_ids: ["bg-1", "bg-2"] } },
+                  toolResult: { result: { completed: 2 }, success: true },
+                },
+              ],
+              textItems: [{ id: "summary", content: "Swarm decomposition finished." }],
+            },
+          ],
+        },
+      ],
+      "child-session-1": [
+        {
+          turnId: "child-turn-1",
+          userMessage: { id: "cu1", content: "Inspect workspace crates" },
+          modelRounds: [
+            {
+              textItems: [{ id: "ct1", content: "Found 55 Rust workspace crates." }],
+            },
+          ],
+        },
+      ],
+    },
+    {
+      "session-1": {
+        rootSessionId: "session-1",
+        entries: [
+          {
+            sessionId: "child-session-1",
+            parentSessionId: "session-1",
+            parentToolCallId: "spawn-1",
+            subagentType: "SwarmWorker",
+            status: "active",
+            activeTurnId: "child-turn-live",
+          },
+          {
+            sessionId: "child-session-2",
+            parentSessionId: "session-1",
+            parentToolCallId: "spawn-2",
+            subagentType: "SwarmWorker",
+            status: "completed",
+          },
+        ],
+      },
+    },
+  );
+
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.waitFor("Swarm decomposition finished.");
+
+  // Both subagent cards surface directly outside exploration folds with deterministic names, role, and model.
+  await app.waitFor("label:subagent-card-spawn-1");
+  await app.waitFor("label:subagent-card-spawn-2");
+  const expectedName1 = resolveSubagentName("child-session-1");
+  const expectedName2 = resolveSubagentName("child-session-2");
+  expect(app.texts()).toContain(expectedName1);
+  expect(app.texts()).toContain(expectedName2);
+  expect(app.texts()).toContain("SwarmWorker");
+  expect(app.texts()).toContain("deepseek-flash");
+
+  // Lineage hydration reflects live running vs completed status.
+  await app.waitFor("Running");
+  expect(app.texts()).toContain("Done");
+
+  // Surrounding non-subagent tools remain collapsed in their own exploration groups.
+  expect(app.shows("label:explore-group-explore:tool:read-before")).toBe(true);
+  expect(app.shows("label:explore-group-explore:tool:wait-after")).toBe(true);
+
+  // Clicking a linked subagent card on desktop opens the child session side-by-side in Split View.
+  await app.press("label:subagent-card-spawn-1");
+  await app.waitFor("Found 55 Rust workspace crates.");
+});
+
+test("live AgentSpawn card transitions from Spawning -> Running -> Done -> Failed via live runtime events", async () => {
+  resetSubagentLinkStore();
+  const backend = createBackend();
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.waitFor("composer");
+
+  // Start a live parent turn.
+  await app.host.send("openbitfun.event", {
+    event: "agentic://dialog-turn-started",
+    payload: {
+      sessionId: "session-1",
+      turnId: "turn-live-sa",
+      userInput: "Run two workers in parallel",
+    },
+  });
+
+  // 1. Streaming parameters -> Spawning (incubating egg).
+  await app.host.send("openbitfun.event", {
+    event: "agentic://tool-event",
+    payload: {
+      sessionId: "session-1",
+      turnId: "turn-live-sa",
+      roundId: "round-1",
+      toolEvent: {
+        event_type: "ParamsPartial",
+        tool_id: "spawn-live-1",
+        tool_name: "AgentSpawn",
+        params: '{"agent_id":"worker-a","agent_type":"SwarmWorker","model_id":"deepseek-flash"',
+      },
+    },
+  });
+  await app.waitFor("label:subagent-card-spawn-live-1");
+  await app.waitFor("Spawning");
+  expect(app.texts()).toContain("SwarmWorker");
+
+  // 2. Tool starts + child session links -> Running (hatches into lively IP character).
+  await app.host.send("openbitfun.event", {
+    event: "agentic://tool-event",
+    payload: {
+      sessionId: "session-1",
+      turnId: "turn-live-sa",
+      roundId: "round-1",
+      toolEvent: {
+        event_type: "Started",
+        tool_id: "spawn-live-1",
+        tool_name: "AgentSpawn",
+        params: {
+          agent_id: "worker-a",
+          agent_type: "SwarmWorker",
+          model_id: "deepseek-flash",
+          prompt: "Audit backend crates",
+        },
+      },
+    },
+  });
+  await app.host.send("openbitfun.event", {
+    event: "agentic://subagent-session-linked",
+    payload: {
+      sessionId: "child-live-1",
+      parentSessionId: "session-1",
+      parentDialogTurnId: "turn-live-sa",
+      parentToolCallId: "spawn-live-1",
+      agentType: "SwarmWorker",
+      modelId: "deepseek-flash",
+    },
+  });
+  await app.host.send("openbitfun.event", {
+    event: "agentic://tool-event",
+    payload: {
+      sessionId: "session-1",
+      turnId: "turn-live-sa",
+      roundId: "round-1",
+      toolEvent: {
+        event_type: "Completed",
+        tool_id: "spawn-live-1",
+        tool_name: "AgentSpawn",
+        result: { status: "started", agent_id: "worker-a", bg_task_id: "bg-live-1" },
+      },
+    },
+  });
+
+  // Even though AgentSpawn returned `{ status: "started" }`, the card remains Running while the child executes.
+  await app.waitFor("Running");
+  expect(app.texts()).toContain(resolveSubagentName("child-live-1"));
+
+  // 3. Child session completes -> card transitions cleanly out of Running.
+  await app.host.send("openbitfun.event", {
+    event: "agentic://dialog-turn-started",
+    payload: { sessionId: "child-live-1", turnId: "child-t1" },
+  });
+  await app.host.send("openbitfun.event", {
+    event: "agentic://dialog-turn-completed",
+    payload: { sessionId: "child-live-1", turnId: "child-t1", success: true },
+  });
+  await app.waitUntil(() => !app.texts().includes("Running"));
+  expect(app.texts().some(t => t === "Done" || /^\d+(?:\.\d+)?\s*(?:ms|s)$/.test(t))).toBe(true);
+
+  // 4. Spawn a second worker whose child turn fails -> Failed.
+  await app.host.send("openbitfun.event", {
+    event: "agentic://tool-event",
+    payload: {
+      sessionId: "session-1",
+      turnId: "turn-live-sa",
+      roundId: "round-1",
+      toolEvent: {
+        event_type: "Started",
+        tool_id: "spawn-live-2",
+        tool_name: "AgentSpawn",
+        params: { agent_id: "worker-b", agent_type: "SwarmWorker", prompt: "Inspect failing hook" },
+      },
+    },
+  });
+  await app.host.send("openbitfun.event", {
+    event: "agentic://subagent-session-linked",
+    payload: {
+      sessionId: "child-live-2",
+      parentSessionId: "session-1",
+      parentDialogTurnId: "turn-live-sa",
+      parentToolCallId: "spawn-live-2",
+      agentType: "SwarmWorker",
+    },
+  });
+  await app.host.send("openbitfun.event", {
+    event: "agentic://dialog-turn-started",
+    payload: { sessionId: "child-live-2", turnId: "child-t2" },
+  });
+  await app.host.send("openbitfun.event", {
+    event: "agentic://dialog-turn-failed",
+    payload: { sessionId: "child-live-2", turnId: "child-t2", error: "Rate limited" },
+  });
+  await app.waitFor("Failed");
+});

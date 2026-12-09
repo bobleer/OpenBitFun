@@ -15982,6 +15982,10 @@
         "type": "string | undefined"
       },
       {
+        "name": "actions",
+        "type": "JSX.Element"
+      },
+      {
         "name": "children",
         "type": "JSX.Element"
       },

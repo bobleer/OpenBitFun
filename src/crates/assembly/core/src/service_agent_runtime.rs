@@ -1349,6 +1349,8 @@ fn remote_chat_history_turn_from_core_turn(
                     order_index: item.order_index,
                     is_subagent: item.is_subagent_item.unwrap_or(false),
                     parent_task_tool_id: item.parent_task_tool_id.clone(),
+                    subagent_model_id: item.subagent_model_id.clone(),
+                    subagent_model_display_name: item.subagent_model_display_name.clone(),
                 })
                 .collect(),
         })
