@@ -177,6 +177,7 @@ import {
   sessionReferenceAttachments,
   toRelativeWorkspacePath,
   type ComposerAttachmentTarget,
+  type ComposerDropEvent,
   type FileAttachment,
   type ImageAttachment,
 } from "../attachmentStore";
@@ -496,7 +497,7 @@ import { searchOpen, searchRevealTurn } from "../globalSearchStore";
 import { RemoteWorkspaceStatusBanner } from "../ui/RemoteWorkspaceStatusBanner";
 import { agentModeIcon, Icon, type IconName } from "../ui/icons";
 import { CHAT_COMPOSER_MAX_LINES, ChatComposer, chatComposerMetrics } from "../ui/ChatComposer";
-import { phoneGlassStyle } from "../ui/phone/PhoneMaterial";
+import { phoneGlassInteractiveStyle } from "../ui/phone/PhoneMaterial";
 import { nativeIOSPhone } from "../ui/phone/phoneTokens";
 import { SessionReferenceChip } from "../ui/SessionReferenceChip";
 import { PromptReferenceText } from "../ui/PromptReferenceText";
@@ -1356,6 +1357,28 @@ function insertIntoDraft(target: ComposerDraftTarget, insert: (text: string) => 
   else target.update(draft => ({ ...draft, text: draft.text + text }));
 }
 
+function appendDroppedText(existing: string, text: string): string {
+  const needsLead = existing.length > 0 && !/\s$/.test(existing);
+  return existing + (needsLead ? " " : "") + text;
+}
+
+function insertDroppedText(
+  input: ComposerInputHandle | undefined,
+  read: () => string,
+  write: (next: string) => void,
+  text: string,
+): void {
+  if (input) {
+    const sel = input.selection();
+    const current = read();
+    const prefix = sel && sel.start > 0 && !/\s$/.test(current.slice(0, sel.start)) ? " " : "";
+    const suffix = sel && sel.end < current.length && !/^\s/.test(current.slice(sel.end)) ? " " : "";
+    input.insertText(prefix + text + suffix);
+    return;
+  }
+  write(appendDroppedText(read(), text));
+}
+
 function primaryAttachmentTarget(target = primaryComposerDraft.capture()): ComposerAttachmentTarget {
   return {
     workspaceId: activeWorkspaceId() ?? undefined,
@@ -1367,6 +1390,13 @@ function primaryAttachmentTarget(target = primaryComposerDraft.capture()): Compo
     isVisible: target.isVisible,
     onAddImage: item => attachImageToDraft(target, item),
     onAddFile: item => attachFileToDraft(target, item),
+    onInsertText: text => {
+      if (target.isVisible()) {
+        insertDroppedText(composerInputRef, composerText, composerText.set, text);
+      } else {
+        target.update(draft => ({ ...draft, text: appendDroppedText(draft.text, text) }));
+      }
+    },
     onNotice: (message, tone = "error") => {
       if (!target.isVisible()) return;
       if (tone === "error") attachmentNotice.set(message);
@@ -1387,7 +1417,7 @@ function handleComposerPaste(event: ComposerPaste, insertText: (text: string) =>
   );
 }
 
-function handleComposerFileDrop(event: { uris: string[]; mimeTypes: string[]; files?: File[] }): void {
+function handleComposerFileDrop(event: ComposerDropEvent): void {
   composerFileDragActive.set(false);
   intakeComposerDrop(event, primaryAttachmentTarget());
 }
@@ -2187,7 +2217,7 @@ function ConversationHeader(props: { paneToRight: () => boolean; auxPaneHosted?:
             alignItems: "center",
             flexShrink: 0,
             ...(glass ? {
-              ...phoneGlassStyle,
+              ...phoneGlassInteractiveStyle,
               borderRadius: radii.pill,
               boxShadow: palette().shadowComposer,
             } : {}),
@@ -6971,7 +7001,7 @@ function TouchTargetButton(props: {
         cursor: props.disabled ? "default" : "pointer",
         userSelect: "none",
         ...(props.glass ? {
-          ...phoneGlassStyle,
+          ...phoneGlassInteractiveStyle,
           borderRadius: radii.pill,
           boxShadow: palette().shadowComposer,
         } : {}),
@@ -7473,7 +7503,7 @@ function ComposerDockLayout(props: {
   onLayoutWidth?: (width: number) => void;
   onFileDragEnter?: () => void;
   onFileDragLeave?: () => void;
-  onFileDrop?: (event: { uris: string[]; mimeTypes: string[] }) => void;
+  onFileDrop?: (event: ComposerDropEvent) => void;
   aboveCard?: JSX.Element;
   belowCard?: JSX.Element;
   children?: JSX.Element;
@@ -7596,7 +7626,7 @@ interface SessionComposerProps {
   onFocusChange?: (focused: boolean) => void;
   onPaste?: (event: ComposerPaste, insertText: (text: string) => void) => void;
   dragActive?: Signal<boolean>;
-  onFileDrop?: (event: { uris: string[]; mimeTypes: string[] }) => void;
+  onFileDrop?: (event: ComposerDropEvent) => void;
   cardRef?: (el: ViewRef | null) => void;
   inputRef?: (el: ComposerInputHandle | undefined) => void;
   autoFocus?: boolean;
@@ -12538,6 +12568,13 @@ function SecondaryComposerDock() {
       isVisible: target.isVisible,
       onAddImage: item => attachImageToDraft(target, item),
       onAddFile: item => attachFileToDraft(target, item),
+      onInsertText: text => {
+        if (target.isVisible()) {
+          insertDroppedText(inputRef, secondaryComposerText, secondaryComposerText.set, text);
+        } else {
+          target.update(draft => ({ ...draft, text: appendDroppedText(draft.text, text) }));
+        }
+      },
       onNotice: (message, tone = "error") => {
         if (target.isVisible()) pushToast(localizeHostError(message), tone);
       },
@@ -13160,6 +13197,7 @@ function BtwSessionPane(props?: { compact?: boolean; auxPaneHosted?: boolean }) 
       idPrefix: "btw-",
       onAddImage: addSideQuestionImageAttachment,
       onAddFile: addSideQuestionFileAttachment,
+      onInsertText: text => insertDroppedText(btwComposerInputRef, sideQuestionDraft, sideQuestionDraft.set, text),
       onNotice: (message, tone = "error") => pushToast(localizeHostError(message), tone),
       onFocus: () => btwComposerInputRef?.focus(),
     };

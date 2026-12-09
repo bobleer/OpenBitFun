@@ -35,6 +35,7 @@ import {
   setTextSelection,
   StarterKit,
   TextView,
+  type RichEditorRef,
   type RichEditorSession,
   type RichEditorStyles,
   type RichExtension,
@@ -839,7 +840,7 @@ function DiagramIsland(props: { kind: IslandKind; source: string; sourceVisible?
               javaScriptEnabled={false}
               scrollable={false}
               incognito={true}
-              style={{ alignSelf: "stretch", height: Math.max(hit.height, space.x4l) }}
+              style={{ alignSelf: "stretch", height: Math.max(hit.height, space.x4l), backgroundColor: palette().canvas }}
               onError={() => {
                 cachedSvg.set(null);
                 failed.set(true);
@@ -864,7 +865,7 @@ function DiagramIsland(props: { kind: IslandKind; source: string; sourceVisible?
             )}
             scrollable={false}
             incognito={true}
-            style={{ alignSelf: "stretch", height: Math.max(height(), space.x4l) }}
+            style={{ alignSelf: "stretch", height: Math.max(height(), space.x4l), backgroundColor: palette().canvas }}
             onLoad={event => {
               if (!injectScript() || disposed || renderer() !== loaded || cachedSvg()) return;
               const url = event.url;
@@ -1626,6 +1627,7 @@ function VisualEditorBody(props: { owner: MarkdownDocumentEditorProps }) {
   const aiPosition = signal<Point | null>(null);
   const aiAnchorView = signal<ViewRef | null>(null);
   const aiFallbackView = signal<ViewRef | null>(null);
+  let editorRef: RichEditorRef | undefined;
   const aiPanelHeight = signal(INLINE_AI_MAX_HEIGHT);
   const placementError = signal<"doc.aiTargetChanged" | "doc.aiInsertFailed" | null>(null);
   const aiOpen = () => aiKey && inlineAiComposer()?.documentKey === aiKey ? aiKey : null;
@@ -1763,10 +1765,11 @@ function VisualEditorBody(props: { owner: MarkdownDocumentEditorProps }) {
       const range = markdownLineRange(session, splitFrontmatter(owner.text).body,
         target.line - (splitFrontmatter(owner.text).frontmatter.match(/\n/g)?.length ?? 0));
       if (range && !owner.compact) session.focus();
-      if (!range || !session.run(chain([setTextSelection(range.caret), scrollIntoView()]))) {
+      if (!range || !session.run(editorRef ? setTextSelection(range.caret) : chain([setTextSelection(range.caret), scrollIntoView()]))) {
         owner.onRevealLine?.(target, false);
         return;
       }
+      editorRef?.scrollToPosition(range.caret, { block: "center", animated: false });
       const color = palette().warningSoft.replace(/\s/g, "");
       session.setDecorations(FILE_SEARCH_HIGHLIGHT, [{
         kind: "node", from: range.from, to: range.to,
@@ -1967,7 +1970,9 @@ function VisualEditorBody(props: { owner: MarkdownDocumentEditorProps }) {
         </View>
       </If>
       <RichEditor
+        ref={ref => { editorRef = ref; }}
         editor={session}
+        scrollMargin={{ top: space.xxl, bottom: space.x3l }}
         onLayout={event => {
           editorLaidOut.set(event.bounds.size.height > 0);
           scheduleAiPosition();
@@ -1983,6 +1988,7 @@ function VisualEditorBody(props: { owner: MarkdownDocumentEditorProps }) {
           scheduleAiPosition();
         }}
         onContentSizeChange={aiKey ? scheduleAiPosition : undefined}
+        onScroll={aiKey ? scheduleAiPosition : undefined}
         onTableScroll={aiKey ? scheduleAiPosition : undefined}
         onSelectionChange={event => syncSelectionState(event.selection.empty)}
         bubbleMenu={

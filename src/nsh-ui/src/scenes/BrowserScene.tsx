@@ -267,7 +267,7 @@ function BrowserPageView(props: { page: () => BrowserPage }) {
           registerBrowserHandle(label, node ?? null);
         }}
         src={initialUrl}
-        style={{ flex: 1, pointerEvents: splitDragging() ? "none" : "auto" }}
+        style={{ flex: 1, backgroundColor: palette().canvas, pointerEvents: splitDragging() ? "none" : "auto" }}
         desktop={{ allowsBackForwardNavigationGestures: true }}
         onLoadStart={event => events.loadStart(facts(event))}
         onLoad={event => events.load(facts(event))}
@@ -690,7 +690,7 @@ function PreviewBody(props: { compact: boolean }) {
               accessibilityLabel={`browser-preview-${preview().name}`}
               html={preview().html}
               incognito
-              style={{ flex: 1, pointerEvents: splitDragging() ? "none" : "auto" }}
+              style={{ flex: 1, backgroundColor: palette().canvas, pointerEvents: splitDragging() ? "none" : "auto" }}
             />
           </View>
         )}
@@ -838,7 +838,7 @@ function LiveView(props: { source: () => LiveViewSource; compact: boolean }) {
                 javaScriptEnabled={false}
                 scrollable={false}
                 incognito
-                style={{ flex: 1 }}
+                style={{ flex: 1, backgroundColor: palette().canvas }}
               />
             </View>
         </If>

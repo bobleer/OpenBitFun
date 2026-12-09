@@ -390,6 +390,7 @@ export interface ComposerAttachmentTarget {
   idPrefix?: string;
   onAddImage: (item: ImageAttachment) => void;
   onAddFile: (item: FileAttachment) => void;
+  onInsertText?: (text: string) => void;
   onNotice?: (message: string, tone?: "error" | "warning" | "info" | "success") => void;
   onFocus?: () => void;
   isVisible?: () => boolean;
@@ -751,16 +752,52 @@ export async function intakeControllerFileUris(
   return added;
 }
 
+export interface DroppedFileEntry {
+  file: File | null;
+  name: string;
+  type: string;
+  size: number;
+  status: "read" | "tooLarge";
+}
+
+export interface ComposerDropEvent {
+  uris?: string[];
+  mimeTypes?: string[];
+  files?: ReadonlyArray<File | DroppedFileEntry>;
+  links?: string[];
+}
+
 /** Unified file drop entry point for Primary, Secondary Split, and BTW composers. */
 export function intakeComposerDrop(
-  event: { uris?: string[]; mimeTypes?: string[]; files?: File[] },
+  event: ComposerDropEvent,
   target: ComposerAttachmentTarget,
 ): void {
   if (event.files && event.files.length > 0) {
-    void intakeBrowserFiles(event.files, target);
+    const readable: File[] = [];
+    for (const entry of event.files) {
+      if (entry instanceof File) {
+        readable.push(entry);
+      } else if (entry.status === "tooLarge" || !entry.file) {
+        reportTargetNotice(
+          target,
+          tr("files.downloadTooLarge", { size: formatBytes(REMOTE_ATTACHMENT_MAX_BYTES) }),
+          "error",
+        );
+      } else {
+        readable.push(entry.file);
+      }
+    }
+    if (readable.length > 0) {
+      void intakeBrowserFiles(readable, target);
+    }
   }
   if (event.uris && event.uris.length > 0) {
     void intakeControllerFileUris(event.uris, event.mimeTypes ?? [], target);
+  }
+  const links = (event.links ?? []).map(link => link.trim()).filter(Boolean);
+  if (links.length > 0 && target.onInsertText) {
+    target.onInsertText(links.join(" "));
+    target.onFocus?.();
   }
 }
 

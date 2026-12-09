@@ -312,6 +312,20 @@ const markPaths = logoArtwork.nodes.flatMap(canonicalPaths);
 const smallMarkContours = [0, 7, 14] as const;
 const mediumMarkContours = [0, 3, 7, 11, 14] as const;
 
+/** Minimal 3-contour `<svg>` string of the brand mark for native system tab bars (`nsh/mobile` `<Icon svg>`). */
+export function openBitFunTabIconSvg(selected = false): string {
+  const strokes = smallMarkContours.map(index => {
+    const d = markPaths[index];
+    if (!d) return "";
+    const edge = index === markPaths.length - 1;
+    const outer = index === 0;
+    const baseWidth = edge ? 6.4 : outer ? 4.8 : 3.8;
+    const width = selected ? +(baseWidth * 1.15).toFixed(2) : baseWidth;
+    return `<path d="${d}" stroke-width="${width}"/>`;
+  }).join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">${strokes}</svg>`;
+}
+
 /** Stroke weights of the native brand mark, including simplified small sizes. */
 export function OpenBitFunLogoMark(props: { size?: number; color: string; accessibilityLabel?: string }) {
   const size = () => props.size ?? 56;

@@ -4,6 +4,7 @@
 // surface only sends the user's choices and opens the child it is given.
 
 import { expect, open, test } from "nsh/test";
+import { patchLineNumber, reviewNotesMessage } from "../src/reviewStore";
 import { composerValue, createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession as openSessionRowOf, withReviewLaunchFixtures } from "./support";
 
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
@@ -330,4 +331,54 @@ test("a remote workspace and an older host each say why there is no review", asy
   await second.press("review-launch-open");
   await second.waitFor("text:This device cannot start a Review. Update OpenBitFun on it to use it.");
   expect(second.enabled("label:review-start")).toBe(false);
+});
+
+test("patchLineNumber maps 0-based diff indices to 1-based hunk line numbers for review notes", () => {
+  const patch = [
+    "diff --git a/src/lib.rs b/src/lib.rs",
+    "--- a/src/lib.rs",
+    "+++ b/src/lib.rs",
+    "@@ -42,3 +42,4 @@ fn alpha()",
+    " keep_a();",
+    "-old_line();",
+    "+new_line_1();",
+    "+new_line_2();",
+    " keep_b();",
+    "@@ -120,2 +121,2 @@ fn beta()",
+    "-before();",
+    "+after();",
+    " tail();",
+  ].join("\n");
+
+  expect(patchLineNumber(patch, "old", 0)).toBe(42);
+  expect(patchLineNumber(patch, "old", 1)).toBe(43);
+  expect(patchLineNumber(patch, "old", 3)).toBe(120);
+  expect(patchLineNumber(patch, "new", 0)).toBe(42);
+  expect(patchLineNumber(patch, "new", 2)).toBe(44);
+  expect(patchLineNumber(patch, "new", 4)).toBe(121);
+
+  expect(
+    reviewNotesMessage([
+      {
+        id: "n1",
+        sessionKey: "local/s1",
+        path: "src/lib.rs",
+        side: "new",
+        start: 1,
+        end: 2,
+        startNumber: patchLineNumber(patch, "new", 1),
+        endNumber: patchLineNumber(patch, "new", 2),
+        text: "Rename both calls",
+      },
+      {
+        id: "n2",
+        sessionKey: "local/s1",
+        path: "src/lib.rs",
+        side: "new",
+        start: 11,
+        end: 11,
+        text: "Legacy note without explicit gutter numbers",
+      },
+    ]),
+  ).toBe("src/lib.rs:43-44 Rename both calls\nsrc/lib.rs:12 Legacy note without explicit gutter numbers");
 });

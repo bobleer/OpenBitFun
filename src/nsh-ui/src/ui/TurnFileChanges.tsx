@@ -511,6 +511,7 @@ export function TurnChangesDiffModal(props: {
                     fontFamily={fontMono()}
                     fontSize={textSize(12)}
                     lineHeight={textLineHeight(12, 1.55)}
+                    contentInset={{ top: space.xs, bottom: space.xs }}
                     styles={createDiffViewStyles()}
                     style={{ flex: 1, minHeight: 0, minWidth: 0 }}
                   />

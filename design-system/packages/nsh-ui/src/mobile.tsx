@@ -448,7 +448,7 @@ export function SideDrawer(props: { label: string; panelLabel: string; dismissLa
   overlay?: JSX.Element; children?: JSX.Element;
   interactive?: boolean; panHandlers?: ReturnType<typeof PanResponder.create>["panHandlers"] }) {
   const interactive = () => props.interactive !== false;
-  return <Dialog open={true} animation={props.dialogAnimation ?? "fade"} accessibilityLabel={props.label} onCancel={props.onClose}
+  return <Dialog open={true} animation={props.dialogAnimation ?? "fade"} autoFocus={false} accessibilityLabel={props.label} onCancel={props.onClose}
     style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, flexDirection: "row",
       pointerEvents: interactive() ? "box-none" : "none" }}>
     <View

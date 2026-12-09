@@ -342,6 +342,7 @@ export function ModalDialog(props: ModalDialogProps) {
       <Dialog
         open={sheet.present()}
         animation="fade"
+        autoFocus={!props.compact}
         accessibilityLabel={props.accessibilityLabel ?? props.title ?? "Dialog"}
         // A transparent view handles outside presses separately from Escape, back and swipe.
         closeOnBackdropPress={false}

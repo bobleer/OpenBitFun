@@ -71,6 +71,10 @@ export function useTranscriptSelection(deviceId: () => string) {
       return enabled() && selected?.current() ? selected : null;
     }),
     changed(source: ViewRef, event: TextViewSelectionEvent, current: () => boolean) {
+      if (event.dragging) {
+        if (excerpt()?.source === source) dismiss();
+        return;
+      }
       if (event.text.trim()) {
         clearTimeout(clearTimer);
         pressing = false;

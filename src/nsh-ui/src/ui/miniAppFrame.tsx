@@ -207,6 +207,7 @@ function WebHostedMiniAppFrame(props: {
         flex: 1,
         minHeight: 0,
         alignSelf: "stretch",
+        backgroundColor: palette().canvas,
         borderRadius: concentricRadius(radii.lg, 1),
         overflow: "hidden",
       }}
@@ -249,6 +250,7 @@ export function MiniAppFrame(props: { session: SpaceFrameSession }) {
                 flex: 1,
                 minHeight: 0,
                 alignSelf: "stretch",
+                backgroundColor: palette().canvas,
                 borderRadius: concentricRadius(radii.lg, 1),
                 overflow: "hidden",
               }}

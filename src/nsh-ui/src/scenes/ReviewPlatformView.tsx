@@ -149,7 +149,7 @@ function ReviewFileCard(props: { file: ReviewPlatformFile; onAdd: () => void }) 
         <AddToChat testID={`pr-add-file-${props.file.path}`} onPress={props.onAdd} />
       </>}>
       <If when={expanded() ? props.file.patch : null}>
-        {patch => <DiffView patch={patch()} language="text" layout="unified" lineNumbers={true} indicators="bars"
+        {patch => <DiffView patch={patch()} language={props.file.path || "text"} layout="unified" lineNumbers={true} indicators="bars"
           fontFamily={fontMono()} styles={createDiffViewStyles()}
           style={{ minWidth: 0, height: Math.min(360, Math.max(90, patch().split("\n").length * 17)) }} />}
       </If>

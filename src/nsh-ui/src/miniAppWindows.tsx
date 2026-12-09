@@ -643,7 +643,7 @@ function MiniAppWindowView(props: {
                   session.status.set("failed");
                   session.error.set(message);
                 }}
-                style={{ flex: 1, minHeight: 0, alignSelf: "stretch" }}
+                style={{ flex: 1, minHeight: 0, alignSelf: "stretch", backgroundColor: palette().canvas }}
               />
             )}
           </If>

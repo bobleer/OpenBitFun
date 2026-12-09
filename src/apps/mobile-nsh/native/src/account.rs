@@ -88,8 +88,6 @@ pub(crate) struct Me {
 pub(crate) struct MeUser {
     #[serde(default)]
     pub(crate) login: String,
-    #[serde(default)]
-    pub(crate) avatar_url: String,
 }
 
 /// One device of the account directory.

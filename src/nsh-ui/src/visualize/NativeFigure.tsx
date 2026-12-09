@@ -1119,6 +1119,12 @@ function NativeCalendar(props: { stateKey: string; spec: Record<string, unknown>
         )
       : [];
 
+  const defaultMonth = initialDate ?? (
+    events
+      .map(event => text(event.start).slice(0, 10))
+      .find(candidate => /^\d{4}-\d{2}-\d{2}$/.test(candidate)) ?? null
+  );
+
   return (
     <View style={{ width: "100%", minWidth: 0, gap: space.sm }} accessibilityLabel="native-figure-calendar">
       <FigureTitle title={text(props.spec.title) || props.caption} description={text(props.spec.timeZone)} />
@@ -1127,11 +1133,12 @@ function NativeCalendar(props: { stateKey: string; spec: Record<string, unknown>
           label="‹"
           size="xs"
           variant="ghost"
-          onPress={() => value.set(shiftCalendarDate(text(value()) || initialDate || "2026-01-01", viewMode(), -1))}
+          onPress={() => value.set(shiftCalendarDate(text(value()) || defaultMonth || "2026-01-01", viewMode(), -1))}
         />
         <DesignSystemProvider appearance={componentWorkbenchAppearance()}>
           <DatePicker
             value={value()}
+            defaultMonth={defaultMonth}
             onChange={({ value: next }) => value.set(next)}
             cleanable
             trigger={<CalendarCell date={{ value: text(value()), placeholder: "Choose a date" }} />}
@@ -1141,7 +1148,7 @@ function NativeCalendar(props: { stateKey: string; spec: Record<string, unknown>
           label="›"
           size="xs"
           variant="ghost"
-          onPress={() => value.set(shiftCalendarDate(text(value()) || initialDate || "2026-01-01", viewMode(), 1))}
+          onPress={() => value.set(shiftCalendarDate(text(value()) || defaultMonth || "2026-01-01", viewMode(), 1))}
         />
         <SegmentedTabs
           value={viewMode()}

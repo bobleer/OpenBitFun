@@ -754,6 +754,7 @@ export function ImageLightboxHost() {
         <Dialog
           open={present()}
           animation="none"
+          autoFocus={false}
           accessibilityLabel="image-lightbox-modal"
           closeOnBackdropPress={true}
           closeOnEscape={true}

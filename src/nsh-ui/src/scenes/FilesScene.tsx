@@ -646,6 +646,7 @@ const treeItems = computed<TreeItem[]>(() => {
       const item: TreeItem = { id: entry.path, label: basename(entry.path) || entry.path };
       if (entry.isDirectory) {
         const loaded = children[entry.path];
+        item.expandable = true;
         item.children = loaded
           ? build(entry.path)
           : [{ id: `${entry.path}${PLACEHOLDER_SUFFIX}`, label: tr("common.loading"), disabled: true }];
@@ -3273,6 +3274,7 @@ function PreviewBody(props: { compact?: boolean }) {
                   fontFamily={fontMono()}
                   fontSize={textSize(12)}
                   lineHeight={textLineHeight(12, 1.55)}
+                  contentInset={{ top: space.xs, bottom: space.xs }}
                   styles={createDiffViewStyles()}
                   style={{ flex: 1, minHeight: 0, minWidth: 0 }}
                 />
@@ -3464,7 +3466,7 @@ function PreviewBody(props: { compact?: boolean }) {
                   html={pdfDocumentHtml(encoded(), palette().canvas)}
                   javaScriptEnabled={false}
                   incognito={true}
-                  style={{ flex: 1, minHeight: 0, minWidth: 0, pointerEvents: splitDragging() ? "none" : "auto" }}
+                  style={{ flex: 1, minHeight: 0, minWidth: 0, backgroundColor: palette().canvas, pointerEvents: splitDragging() ? "none" : "auto" }}
                   onError={() =>
                     openFile.update(current =>
                       current && current.path === file().path ? { ...current, content: "" } : current,

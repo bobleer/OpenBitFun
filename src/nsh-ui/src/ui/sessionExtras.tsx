@@ -795,6 +795,7 @@ function McpAppPanel(): JSX.Element {
                 flex: 1,
                 minHeight: 0,
                 alignSelf: "stretch",
+                backgroundColor: palette().canvas,
                 borderRadius: radii.md,
                 overflow: "hidden",
               }}

@@ -1,5 +1,6 @@
 import { platform, signal, Video, WebView, type WebViewRef } from "nsh";
 import { mediaMimeOf } from "../mediaFormats";
+import { palette } from "../theme";
 
 type MediaKind = "audio" | "video";
 
@@ -62,6 +63,6 @@ export function FileMediaPlayer(props: { kind: MediaKind; path: string; src: str
         if (event.data === "failed") props.onError();
         if (event.data === "unsupported") props.onError("unsupported");
       }} onError={() => props.onError()}
-      style={{ ...style(), pointerEvents: props.blockInput ? "none" : "auto" }} />
+      style={{ ...style(), backgroundColor: palette().canvas, pointerEvents: props.blockInput ? "none" : "auto" }} />
   </If>;
 }

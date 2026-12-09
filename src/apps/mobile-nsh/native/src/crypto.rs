@@ -7,7 +7,9 @@
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use hkdf::Hkdf;
 use rand::RngCore;
-use sha2::{Digest, Sha256};
+#[cfg(test)]
+use sha2::Digest;
+use sha2::Sha256;
 use x25519_dalek::{PublicKey, StaticSecret};
 
 /// HKDF salt of the device pair key (must match every other device).
@@ -75,6 +77,7 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 }
 
 /// `sha256:<hex>` of a certificate, as the OBP mesh handshake binds it.
+#[cfg(test)]
 pub(crate) fn fingerprint(certificate: &[u8]) -> String {
     format!("sha256:{}", hex(&Sha256::digest(certificate)))
 }

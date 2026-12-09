@@ -315,7 +315,7 @@ function Custom(props: { card: DesktopCard }) {
           incognito={true}
           javaScriptEnabled={false}
           onError={() => failed.set(true)}
-          style={{ flex: 1, minHeight: CUSTOM_MIN_HEIGHT, borderRadius: radii.sm, overflow: "hidden" }}
+          style={{ flex: 1, minHeight: CUSTOM_MIN_HEIGHT, backgroundColor: palette().canvas, borderRadius: radii.sm, overflow: "hidden" }}
         />
       </If>
       <If when={documentWebViewsAvailable() === false || failed()}>

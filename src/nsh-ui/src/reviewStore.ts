@@ -451,10 +451,75 @@ export interface ReviewNote {
   sessionKey: string;
   path: string;
   side: "old" | "new";
-  /** First and last line, from 0 (as `DiffView` numbers them). */
+  /** First and last line, from 0 (as `DiffView` indexes its side text). */
   start: number;
   end: number;
+  /** One-based source line numbers shown in the gutter (including patch hunk offsets). */
+  startNumber?: number;
+  endNumber?: number;
   text: string;
+}
+
+/**
+ * Resolves a 0-based `DiffView` side line index in a unified patch to its
+ * 1-based source file line number (matching `DiffLine.number` in the gutter).
+ */
+export function patchLineNumber(patch: string, side: "old" | "new", line: number): number {
+  const runs: Array<[firstIndex: number, startNumber: number]> = [];
+  let oldIndex = 0;
+  let newIndex = 0;
+  let inHunk = false;
+  let oldRemaining = 0;
+  let newRemaining = 0;
+
+  for (const raw of patch.split("\n")) {
+    const text = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+    if (text.startsWith("@@ ")) {
+      const match = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(text);
+      if (match) {
+        const oldStart = Number(match[1]);
+        const oldCount = match[2] !== undefined ? Number(match[2]) : 1;
+        const newStart = Number(match[3]);
+        const newCount = match[4] !== undefined ? Number(match[4]) : 1;
+        inHunk = true;
+        oldRemaining = oldCount;
+        newRemaining = newCount;
+        if (side === "old") runs.push([oldIndex, Math.max(1, oldStart)]);
+        else runs.push([newIndex, Math.max(1, newStart)]);
+      } else {
+        inHunk = false;
+      }
+      continue;
+    }
+    if (!inHunk) continue;
+    if (text.startsWith("\\ ")) continue;
+    if (text.startsWith("diff --git ") || (oldRemaining === 0 && newRemaining === 0)) {
+      inHunk = false;
+      continue;
+    }
+    const prefix = text[0];
+    if (prefix === "-") {
+      oldIndex += 1;
+      if (oldRemaining > 0) oldRemaining -= 1;
+    } else if (prefix === "+") {
+      newIndex += 1;
+      if (newRemaining > 0) newRemaining -= 1;
+    } else if (prefix === " " || text === "") {
+      oldIndex += 1;
+      newIndex += 1;
+      if (oldRemaining > 0) oldRemaining -= 1;
+      if (newRemaining > 0) newRemaining -= 1;
+    } else {
+      inHunk = false;
+    }
+  }
+
+  let matched: [number, number] | undefined;
+  for (const run of runs) {
+    if (run[0] <= line) matched = run;
+    else break;
+  }
+  return matched ? matched[1] + (line - matched[0]) : line + 1;
 }
 
 export const reviewNotes = signal<ReviewNote[]>([]);
@@ -490,7 +555,9 @@ export function reviewNotesMessage(notes: ReviewNote[]): string {
   return notes
     .filter(note => note.text.trim())
     .map(note => {
-      const lines = note.start === note.end ? `${note.start + 1}` : `${note.start + 1}-${note.end + 1}`;
+      const first = note.startNumber ?? note.start + 1;
+      const last = note.endNumber ?? note.end + 1;
+      const lines = first === last ? `${first}` : `${first}-${last}`;
       return `${note.path}:${lines} ${note.text.trim()}`;
     })
     .join("\n");

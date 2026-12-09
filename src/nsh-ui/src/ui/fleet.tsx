@@ -5,7 +5,7 @@
 // draw the value they are given and derive nothing.
 
 import { Canvas, Text, View, type StyleProp, type ViewStyle } from "nsh";
-import { Haptics, TabBar as SystemTabBar } from "nsh/mobile";
+import { Haptics, Icon as SystemTabIcon, TabBar as SystemTabBar, type TabIcon } from "nsh/mobile";
 import { nativeIOSPhone } from "./phone/phoneTokens";
 import { UiTheme } from "../../../../design-system/packages/nsh-ui/src/appearance";
 import { MobileTabBar } from "../../../../design-system/packages/nsh-ui/src/mobile";
@@ -26,7 +26,7 @@ import {
   type SurfacePlane,
 } from "../theme";
 import { Icon } from "./icons";
-import { OpenBitFunLogoMark } from "./studio";
+import { OpenBitFunLogoMark, openBitFunTabIconSvg } from "./studio";
 import {
   BrandSpinner,
   MOTION_DURATION,
@@ -438,19 +438,25 @@ export interface PhoneTab {
   onPress: () => void;
 }
 
-/** Native tab providers need their platform's symbol names. */
-function phoneSystemTabIcon(id: string): string | null {
+const OPENBITFUN_TAB_SVG = openBitFunTabIconSvg(false);
+const OPENBITFUN_TAB_SELECTED_SVG = openBitFunTabIconSvg(true);
+
+/** Native tab providers need their platform's symbol names or SVG icons. */
+function phoneSystemTabIcons(id: string): { icon: string | TabIcon | null; selectedIcon?: string | TabIcon | null } {
   switch (id) {
     case "openbitfun":
-      return "sparkles";
+      return {
+        icon: <SystemTabIcon symbol="sparkles" svg={OPENBITFUN_TAB_SVG} />,
+        selectedIcon: <SystemTabIcon symbol="sparkles" svg={OPENBITFUN_TAB_SELECTED_SVG} />,
+      };
     case "all-sessions":
-      return "message";
+      return { icon: "message", selectedIcon: "message.fill" };
     case "inbox":
-      return "tray";
+      return { icon: "tray", selectedIcon: "tray.fill" };
     case "library":
-      return "square.grid.2x2";
+      return { icon: "square.grid.2x2", selectedIcon: "square.grid.2x2.fill" };
     default:
-      return null;
+      return { icon: null };
   }
 }
 
@@ -491,11 +497,15 @@ export function PhoneTabBar(props: { tabs: PhoneTab[]; bottomInset?: number }) {
         />
         <SystemTabBar
           testID="phone-tab-bar"
-          items={props.tabs.map(tab => ({
-            title: tab.label,
-            icon: phoneSystemTabIcon(tab.id),
-            badge: tab.badge && tab.badge > 0 ? String(tab.badge) : null,
-          }))}
+          items={props.tabs.map(tab => {
+            const { icon, selectedIcon } = phoneSystemTabIcons(tab.id);
+            return {
+              title: tab.label,
+              icon,
+              selectedIcon,
+              badge: tab.badge && tab.badge > 0 ? String(tab.badge) : null,
+            };
+          })}
           selectedIndex={selectedIndex()}
           onChange={({ index }) => {
             Haptics.selection();

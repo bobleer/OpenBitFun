@@ -3,6 +3,7 @@
 // variants, the tooltip that a phone tap must not leave behind, and the
 // AttentionItem shell's collapsed, answered and unanswerable states.
 import { expect, open, test } from "nsh/test";
+import { openBitFunTabIconSvg } from "../src/ui/studio";
 
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
 const GALLERY = "./fixtures/foundationsGallery.tsx";
@@ -93,4 +94,14 @@ test("the empty state is centered text with no box", async () => {
   const app = await open(GALLERY, DESKTOP);
   await app.waitFor("Nothing needs you");
   expect(app.shows("text:Requests from your devices show up here.")).toBe(true);
+});
+
+test("openBitFunTabIconSvg produces a currentColor 3-contour SVG with bolder selected stroke", () => {
+  const normal = openBitFunTabIconSvg(false);
+  const selected = openBitFunTabIconSvg(true);
+  expect(normal.startsWith("<svg ")).toBe(true);
+  expect(normal.includes('stroke="currentColor"')).toBe(true);
+  expect((normal.match(/<path /g) ?? []).length).toBe(3);
+  expect(selected).not.toBe(normal);
+  expect(/#[0-9a-f]{3,8}/i.test(normal)).toBe(false);
 });

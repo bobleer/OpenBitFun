@@ -34,7 +34,7 @@ import {
   type ToolCallView,
 } from "../format";
 import { tr, type MessageKey } from "../i18n";
-import { addReviewNote, editingReviewNote, removeReviewNote, reviewNotesFor, updateReviewNote, type ReviewNote } from "../reviewStore";
+import { addReviewNote, editingReviewNote, patchLineNumber, removeReviewNote, reviewNotesFor, updateReviewNote, type ReviewNote } from "../reviewStore";
 import { openSessionFileLink } from "../fileOpenAction";
 import { activeSessionId, activeSessionKey, activeWorkspace, deviceContext, selectSession } from "../state";
 import { FlowDisclosureRow, FlowRowIconSlot, flowTranscriptRowStyle } from "../../../../design-system/packages/nsh-ui/src/conversation";
@@ -822,6 +822,7 @@ function DiffBody(props: { call: ToolCallView; kind: ToolKind }) {
               indicators="bars"
               inline="wordAlt"
               lineNumbers={true}
+              selectLineOnPress={true}
               fontFamily={fontMono()}
               fontSize={textSize(12)}
               lineHeight={lineHeight()}
@@ -842,12 +843,20 @@ function DiffBody(props: { call: ToolCallView; kind: ToolKind }) {
                   onPress={() => {
                     const key = activeSessionKey();
                     if (!key) return;
+                    const side: "old" | "new" = range.side === "old" ? "old" : "new";
+                    const patch = "patch" in value() ? (value() as { patch: string }).patch : undefined;
                     addReviewNote({
                       sessionKey: key,
                       path: filePath() ?? "",
-                      side: range.side === "old" ? "old" : "new",
+                      side,
                       start: range.start,
                       end: range.end,
+                      ...(patch
+                        ? {
+                            startNumber: patchLineNumber(patch, side, range.start),
+                            endNumber: patchLineNumber(patch, side, range.end),
+                          }
+                        : {}),
                     });
                   }}
                   style={{

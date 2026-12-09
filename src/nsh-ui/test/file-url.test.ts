@@ -1,10 +1,12 @@
 // Local paths become `file:` URLs that name the same file on macOS, Linux and Windows.
 import { expect, test } from "nsh/test";
+import type { BackendConnection } from "../src/backendConnection";
 import {
   composeMessageWithFileAttachments,
   extractUserMessageFileTags,
   fileUrlOfPath,
   formatFileAttachmentTag,
+  intakeComposerDrop,
   pathOfFileUrl,
 } from "../src/attachmentStore";
 
@@ -51,4 +53,34 @@ test("file attachment tags round-trip paths with spaces, quotes, and Windows sep
   const emptyQuoted = extractUserMessageFileTags('Keep #file:"" literal');
   expect(emptyQuoted.files).toEqual([]);
   expect(emptyQuoted.text).toBe('Keep #file:"" literal');
+});
+
+test("intakeComposerDrop inserts dropped links and reports too-large wrapped files", () => {
+  const inserted: string[] = [];
+  const notices: Array<{ message: string; tone?: string }> = [];
+  let focused = 0;
+  const target = {
+    workspaceRoot: "/repo",
+    deviceId: "local",
+    isRemote: false,
+    allowLocalPath: true,
+    connection: {} as BackendConnection,
+    onAddImage: () => {},
+    onAddFile: () => {},
+    onInsertText: (text: string) => inserted.push(text),
+    onNotice: (message: string, tone?: "error" | "warning" | "info" | "success") => notices.push({ message, tone }),
+    onFocus: () => { focused += 1; },
+  };
+
+  intakeComposerDrop({
+    uris: [],
+    mimeTypes: [],
+    links: [" https://example.com/a ", "", "https://example.com/b"],
+    files: [{ file: null, name: "huge.bin", type: "application/octet-stream", size: 99_999_999, status: "tooLarge" }],
+  }, target);
+
+  expect(inserted).toEqual(["https://example.com/a https://example.com/b"]);
+  expect(focused).toBe(1);
+  expect(notices.length).toBe(1);
+  expect(notices[0].tone).toBe("error");
 });

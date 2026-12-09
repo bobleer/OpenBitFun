@@ -35,7 +35,11 @@ import {
   textTracking,
   typeScale,
 } from "../theme";
-import { OpenBitFunLogoMark as SharedLogoMark } from "../../../../design-system/packages/nsh-ui/src/brandArtwork";
+import {
+  OpenBitFunLogoMark as SharedLogoMark,
+  openBitFunTabIconSvg,
+} from "../../../../design-system/packages/nsh-ui/src/brandArtwork";
+export { openBitFunTabIconSvg };
 import { Icon, type IconName } from "./icons";
 import { Card } from "../../../../design-system/packages/nsh-ui/src/content";
 import { DesignSystemProvider } from "../../../../design-system/packages/nsh-ui/src/appearance";

@@ -346,7 +346,8 @@ export function PdfDocumentViewer(props: {
             frame?.injectJavaScript(installScript);
           }}
           onMessage={event => onMessage(event.data)} onError={event => failed(event.code ?? event.message)}
-          style={{ flex: 1, minWidth: 0, minHeight: 0, visibility: props.hideSurface ? "hidden" : "visible",
+          style={{ flex: 1, minWidth: 0, minHeight: 0, backgroundColor: palette().canvasSubtle,
+            visibility: props.hideSurface ? "hidden" : "visible",
             pointerEvents: props.blockInput || props.hideSurface || !ready() ? "none" : "auto" }} />
       </If>
       <If when={!ready()}>

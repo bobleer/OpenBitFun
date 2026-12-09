@@ -1467,6 +1467,7 @@ function WorkingCopyView(props: { compact?: boolean; stacked?: boolean; aux?: bo
               fontFamily={fontMono()}
               fontSize={textSize(12)}
               lineHeight={textLineHeight(12, 1.55)}
+              contentInset={{ top: space.xs, bottom: space.xs }}
               styles={createDiffViewStyles()}
               style={{ flex: 1, minWidth: 0, minHeight: 0, overflow: "hidden" }}
             />
@@ -2303,6 +2304,7 @@ function CommitDetailsPane(props: { compact?: boolean; stacked?: boolean; flexGr
                   fontFamily={fontMono()}
                   fontSize={textSize(12)}
                   lineHeight={textLineHeight(12, 1.55)}
+                  contentInset={{ top: space.xs, bottom: space.xs }}
                   styles={createDiffViewStyles()}
                   style={{ flex: 1, minWidth: 0, minHeight: 0, overflow: "hidden" }}
                 />
