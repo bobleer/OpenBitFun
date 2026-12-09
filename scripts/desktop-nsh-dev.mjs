@@ -23,7 +23,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
-import { findMatchingNsh, NSH_VERSION } from './ci/install-nsh.mjs';
+import { ensureNsh, findMatchingNsh, NSH_VERSION } from './ci/install-nsh.mjs';
 import { stampDevAppIdentity } from './desktop-nsh-package-common.mjs';
 
 export { stampDevAppIdentity };
@@ -59,6 +59,19 @@ export function resolveDesktopDevWebMode(args = [], env = process.env, hasExisti
   }
   if (args.includes('--wait-web')) return 'sync';
   return hasExistingWebBundle ? 'background' : 'sync';
+}
+
+export async function ensureDesktopDevNsh({ find = findMatchingNsh, ensure = ensureNsh } = {}) {
+  const existing = find();
+  if (existing) return existing;
+  await ensure();
+  const installed = find();
+  if (!installed) {
+    throw new Error(
+      `NSH ${NSH_VERSION} is required for desktop hot reload. Run pnpm install (or pnpm run nsh:install).`,
+    );
+  }
+  return installed;
 }
 
 export function desktopDevServerArgs(platform = process.platform) {
@@ -102,10 +115,7 @@ async function main(args) {
   const dataMode = resolveDesktopDevDataMode(args);
   const noBuild = args.includes('--no-build');
   const hmr = !noBuild && !args.includes('--no-hmr');
-  const nsh = hmr ? findMatchingNsh() : null;
-  if (hmr && !nsh) {
-    throw new Error(`NSH ${NSH_VERSION} is required for desktop hot reload. Run pnpm install.`);
-  }
+  const nsh = hmr ? await ensureDesktopDevNsh() : null;
   const webOutDir = path.join(ROOT, 'target', 'desktop-nsh', 'web');
   const hasExistingWebBundle = existsSync(path.join(webOutDir, 'OpenBitFun', 'index.html'));
   const webMode = resolveDesktopDevWebMode(args, process.env, hasExistingWebBundle);

@@ -13,6 +13,11 @@ shamefullyHoist: false
 strictPeerDependencies: false
 autoInstallPeers: true
 
+# Keep `pnpm install` running root `postinstall` even when `pnpm-lock.yaml` is
+# unchanged, so existing checkouts still upgrade the pinned native NSH CLI and
+# sync vendor assets after pulling an NSH version bump.
+optimisticRepeatInstall: false
+
 allowBuilds:
   "@parcel/watcher": false
   esbuild: false

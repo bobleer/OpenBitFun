@@ -92,7 +92,7 @@ test('every Desktop package platform builds through a native packaging script', 
 });
 
 test('desktop:dev keeps the installed data by default and isolates it on request', async () => {
-  const { resolveDesktopDevDataMode, resolveDesktopDevStorageEnvironment, resolveDesktopDevWebMode } = await import('../desktop-nsh-dev.mjs');
+  const { ensureDesktopDevNsh, resolveDesktopDevDataMode, resolveDesktopDevStorageEnvironment, resolveDesktopDevWebMode } = await import('../desktop-nsh-dev.mjs');
   const { parseDesktopBuildArgs } = await import('../desktop-nsh-build.mjs');
   assert.equal(resolveDesktopDevDataMode([]), 'shared');
   assert.equal(resolveDesktopDevDataMode(['--isolated-data']), 'isolated');
@@ -121,6 +121,19 @@ test('desktop:dev keeps the installed data by default and isolates it on request
   assert.equal(scripts['desktop:preview:debug'], 'node scripts/desktop-nsh-dev.mjs --no-build');
   assert.equal(scripts['nsh:install'], 'node scripts/ci/install-nsh.mjs --ensure');
   assert.match(scripts.postinstall, /node scripts\/ci\/install-nsh\.mjs --postinstall/);
+  const workspaceYaml = readFileSync(path.join(root, 'pnpm-workspace.yaml'), 'utf8');
+  assert.match(workspaceYaml, /^optimisticRepeatInstall:\s*false\b/m);
+  let ensured = 0;
+  const resolved = await ensureDesktopDevNsh({
+    find: () => (ensured > 0 ? { binary: '/fake/nsh', bin: '/fake', version: NSH_VERSION, source: 'dir' } : null),
+    ensure: async () => { ensured += 1; },
+  });
+  assert.equal(ensured, 1);
+  assert.equal(resolved.binary, '/fake/nsh');
+  await assert.rejects(
+    () => ensureDesktopDevNsh({ find: () => null, ensure: async () => {} }),
+    /pnpm run nsh:install/,
+  );
   assert.doesNotMatch(Object.values(scripts).join('\n'), /desktop-tauri-build|scripts\/dev\.cjs|tauri dev/);
   // Keep desktop-nsh-dev.mjs free of top-level await and circular imports back
   // from desktop-nsh-build.mjs, which otherwise deadlocks ESM evaluation with exit code 13.

@@ -519,12 +519,16 @@ is installed automatically by `pnpm install`:
 - `pnpm install` runs `node scripts/ci/install-nsh.mjs --postinstall`, which
   reuses an existing matching `v0.9.0` installation if present or downloads the
   pinned release archive into `~/.nsh/bin`, then links/shims it into
-  `node_modules/.bin/nsh`.
+  `node_modules/.bin/nsh`. `pnpm-workspace.yaml` sets
+  `optimisticRepeatInstall: false` so `pnpm install` still runs `postinstall`
+  on existing checkouts after pulling an NSH bump even when `pnpm-lock.yaml` is
+  unchanged.
 - All `pnpm run ...` scripts (`desktop:dev`, `desktop:build`, `e2e:ui`,
   `desktop-nsh:*`, `mobile-nsh:check`) and `pnpm exec nsh ...` resolve
-  `node_modules/.bin/nsh` automatically without editing your shell `PATH`. To
-  run bare `nsh` commands directly inside `src/nsh-ui`, add `~/.nsh/bin` to
-  `PATH` (`export PATH="$HOME/.nsh/bin:$PATH"`).
+  `node_modules/.bin/nsh` automatically without editing your shell `PATH`.
+  `pnpm run desktop:dev` also calls `ensureNsh()` automatically if the pinned
+  CLI is missing or outdated. To run bare `nsh` commands directly inside
+  `src/nsh-ui`, add `~/.nsh/bin` to `PATH` (`export PATH="$HOME/.nsh/bin:$PATH"`).
 - To install or repair the pinned CLI manually, run `pnpm run nsh:install` (or
   `node scripts/ci/install-nsh.mjs`). Set `OPENBITFUN_SKIP_NSH_INSTALL=1` to
   opt out during `pnpm install` (for offline or non-NSH work); CI postinstall
@@ -533,6 +537,76 @@ is installed automatically by `pnpm install`:
 - Development and packaging use the active Rust toolchain. Cargo enforces the
   minimum version declared in the native crate manifests. To update an older
   stable toolchain, run `rustup update stable`.
+
+### Upgrading NSH
+
+Because NSH is a native toolchain distributed via GitHub Releases (not npm),
+upgrading NSH spans CLI installers, Cargo manifests, platform patches, and
+generated `.d.ts` contracts. Check every item below in the same change:
+
+1. **Pinned CLI & release checksums**:
+   - Update `NSH_VERSION` and all 5 platform SHA-256 digests (`darwin-arm64`,
+     `darwin-x64`, `linux-x64`, `linux-arm64`, `win32-x64`) in
+     `scripts/ci/install-nsh.mjs`.
+   - Keep `optimisticRepeatInstall: false` in `pnpm-workspace.yaml` so existing
+     checkouts upgrade NSH on `pnpm install` even without a `pnpm-lock.yaml`
+     change.
+   - Update the pinned version text in `README.md`, `CONTRIBUTING.md`, and this
+     document.
+2. **Rust crates, manifests, and lockfiles**:
+   - Bump `nsh-* = "=X.Y.Z"` (and `rust-version` if upstream raised MSRV) in
+     `src/apps/desktop-nsh/native/Cargo.toml` and refresh its `Cargo.lock`.
+   - Bump `nsh-extra` (and check whether `nsh-platform-harmonyos` published a
+     matching tag) in `src/apps/mobile-nsh/nsh.json`, refresh
+     `src/apps/mobile-nsh/nsh.lock`, and update
+     `src/apps/mobile-nsh/native/Cargo.toml` / `Cargo.lock`.
+   - Audit all remaining `nsh.json` manifests (`src/apps/desktop-nsh/nsh.json`,
+     `src/nsh-ui/nsh.json`, `src/nsh-ui/web/launcher/nsh.json`,
+     `src/miniapp-market-web/identity/nsh.json`,
+     `design-system/packages/nsh-ui/nsh.json`,
+     `design-system/apps/design-lab/native/nsh.json`, `website/src/nsh/nsh.json`)
+     for deprecated or renamed keys.
+3. **Platform patches & temporary workarounds (`patches/nsh-<version>/`)**:
+   - Read the upstream NSH release notes and inspect the unpacked platform crate
+     sources **before** rebasing. Drop any patch or workaround that upstream
+     has already shipped instead of carrying dead patches forward.
+   - Rebase remaining product-policy patches (forced `reduce_motion = false`,
+     desktop `OPENBITFUN_NSH_DEV_SERVER` exit code `75`) into
+     `patches/nsh-<version>/`, delete the previous `patches/nsh-<old>/`
+     directory, and update the upstream crate SHA-256 `checksum` map in
+     `scripts/nsh-motion-runtime.mjs`.
+   - Re-check tracked upstream workarounds and platform shims against the new
+     NSH source to retire any that upstream has resolved:
+     - `src/nsh-ui/src/ui/PromptReferenceEditor.tsx` (macOS initial sink priming
+       on `autoFocus` with non-empty text)
+     - `src/nsh-ui/src/ui/companion.tsx` (same-commit `<Each>` removal +
+       `scrollTo` ordering)
+     - `src/apps/desktop-nsh/native/src/runner/panel_drag.rs` (macOS `NshPanel`
+       window drag)
+     - `src/apps/desktop-nsh/native/src/runner/folder_picker.rs` (native
+       directory/save dialogs)
+     - `src/apps/desktop-nsh/native/src/runner/genui_card.rs` (nested `AppView`
+       cards across macOS/Windows/Linux)
+     - `src/nsh-ui/src/browserStore.ts` (macOS `WebViewRef.evaluate` wrapper)
+     - `src/nsh-ui/src/ui/terminalColors.ts` (ANSI 16-color SGR rewriter)
+4. **Refresh `.nsh/types` & audit API/behavior changes**:
+   - Run `pnpm install` to install the new pinned NSH CLI into `~/.nsh/bin` and
+     re-link `node_modules/.bin/nsh`.
+   - Run `nsh check` on `src/apps/desktop-nsh`, `src/apps/mobile-nsh`,
+     `src/nsh-ui`, and `design-system/packages/nsh-ui` to refresh generated
+     `.nsh/types/*.d.ts` and catch stricter checks or breaking renames.
+   - Diff the updated `.d.ts` files and review release-note behavior changes
+     (e.g., default `<WebView>` transparency, Markdown parsing changes, stricter
+     bundler/test assertions) and new opt-in component APIs.
+5. **Verification**:
+   - `pnpm run test:release-packaging` (verifies `NSH_VERSION` matches
+     `desktop-nsh/native/Cargo.toml` and covers `install-nsh.mjs` /
+     `desktop-nsh-dev.mjs`)
+   - `node --test scripts/nsh-motion-runtime.test.mjs`
+   - `nsh check src/apps/desktop-nsh && nsh check src/apps/mobile-nsh && nsh check design-system/packages/nsh-ui`
+   - `cargo test --manifest-path src/apps/mobile-nsh/native/Cargo.toml`
+   - Focused `nsh test` suites covering affected `src/nsh-ui/test/*.test.tsx`
+     surfaces.
 
 ## Verification
 

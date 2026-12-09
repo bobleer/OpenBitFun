@@ -4,7 +4,12 @@
 // runs the headless UI suite (`cd src/nsh-ui && nsh test .`).
 //
 // The NSH crates of the runner are pinned to the same version
-// (`src/apps/desktop-nsh/native/Cargo.toml`, `nsh-* = "=0.9.0"`): bump both together.
+// (`src/apps/desktop-nsh/native/Cargo.toml`, `nsh-* = "=0.9.0"`): bump them
+// together and follow the full checklist in `docs/architecture/nsh-frontend.md#upgrading-nsh`
+// (CLI checksums, motion patch checksums, mobile `nsh.json`/`nsh.lock`, patches,
+// and docs). `pnpm-workspace.yaml` sets `optimisticRepeatInstall: false` so
+// `pnpm install` re-runs `postinstall` on existing checkouts after a bump even
+// when `pnpm-lock.yaml` is unchanged.
 // Archives are verified against the SHA-256 digests pinned below, not against a
 // checksum downloaded from the same place.
 //

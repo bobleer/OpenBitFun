@@ -204,3 +204,5 @@ OpenBitFun 2.0 仅在**落盘会话记录与配置**上兼容 1.x（会话、对
   - 原生用户 Hooks 遵循 Codex Hook 契约（<https://learn.chatgpt.com/docs/hooks>），不要另起炉灶，新增或消除差异时同步更新差异表。
 - **SDLC Harness（生命周期证据、门禁、Artifact Graph、Project Profile、Deep Review、目标项目治理）**：[`docs/sdlc-harness/README.md`](docs/sdlc-harness/README.md)、[`docs/sdlc-harness/design.md`](docs/sdlc-harness/design.md)。
   - 不要把 OpenBitFun 仓库假设硬编码为目标项目规则；质量保护保持面向目标项目、基于证据、按风险分级、成本可控并可审计。
+- **升级 NSH（`nsh` CLI、桌面/移动端 crates、平台 patch、`.nsh/types`）**：[`docs/architecture/nsh-frontend.md#upgrading-nsh`](docs/architecture/nsh-frontend.md#upgrading-nsh)。
+  - 同步更新 CLI 校验和（`scripts/ci/install-nsh.mjs`）、动效运行时校验和（`scripts/nsh-motion-runtime.mjs`）以及桌面/移动端清单与 lockfile；rebase patch 前先核对上游发布说明和源码并移除已被上游合入的 patch/规避代码；保持 `pnpm-workspace.yaml` 中的 `optimisticRepeatInstall: false`，确保已有本地仓库执行 `pnpm install` 也能升级 NSH。

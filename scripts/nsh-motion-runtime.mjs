@@ -1,6 +1,8 @@
 // NSH 0.9.0 consults the OS again below TSX (including style and layout
 // transitions). Apply the product policy at its platform input. Stage immutable
 // copies per patch digest so Cargo, other apps and concurrent builds stay isolated.
+// When upgrading NSH, update `patches/nsh-<version>/` and the platform crate
+// `checksum` table below per `docs/architecture/nsh-frontend.md#upgrading-nsh`.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -89,7 +91,7 @@ export function platformSource(platform, env = process.env) {
 
 function pinnedNsh(env) {
   const nsh = findMatchingNsh({ env });
-  if (!nsh) throw new Error(`OpenBitFun requires nsh ${version}`);
+  if (!nsh) throw new Error(`OpenBitFun requires nsh ${version}. Run pnpm install (or pnpm run nsh:install).`);
   return nsh.binary;
 }
 
