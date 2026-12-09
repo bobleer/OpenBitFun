@@ -581,8 +581,8 @@ generated `.d.ts` contracts. Check every item below in the same change:
        on `autoFocus` with non-empty text)
      - `src/nsh-ui/src/ui/companion.tsx` (same-commit `<Each>` removal +
        `scrollTo` ordering)
-     - `src/apps/desktop-nsh/native/src/runner/panel_drag.rs` (macOS `NshPanel`
-       window drag)
+     - `patches/nsh-<version>/macos.patch` (`chrome.rs` / `input.rs`
+       `NonactivatingPanel` pointer-drag hunks, `longbridge/nsh#4476`)
      - `src/apps/desktop-nsh/native/src/runner/folder_picker.rs` (native
        directory/save dialogs)
      - `src/apps/desktop-nsh/native/src/runner/genui_card.rs` (nested `AppView`

@@ -35,8 +35,6 @@ mod folder_picker;
 mod genui_card;
 #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 mod miniapp_launch;
-#[cfg(target_os = "macos")]
-mod panel_drag;
 #[cfg(all(test, any(target_os = "macos", windows, target_os = "linux")))]
 mod terminal_scaling_tests;
 
@@ -154,9 +152,6 @@ fn main() -> ExitCode {
         #[cfg(not(windows))]
         register_exit_shutdown(backend);
     }
-
-    #[cfg(target_os = "macos")]
-    panel_drag::install();
 
     platform::set_ui_sets(vec![nsh_base::registry(), native_registry]);
     openbitfun_nsh_native::set_native_cards_available(platform::register_native_cards());
