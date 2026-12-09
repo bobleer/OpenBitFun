@@ -13,8 +13,55 @@
 import { cleanup, effect, platform, untracked, UrlScheme } from "nsh";
 import { BackHandler } from "nsh/mobile";
 import { popSettingsCompactSubpage } from "./settingsNav";
-import { activeScene, auxPaneOpen, goBackScene, goForwardScene, navHistory, navIndex } from "./state";
+import {
+  activeScene,
+  auxPaneOpen,
+  goBackScene,
+  goForwardScene,
+  navHistory,
+  navIndex,
+  navigateScene,
+  resetNavigation,
+  type SceneId,
+} from "./state";
 import { compactLayout } from "./theme";
+
+const VALID_SCENES: ReadonlySet<SceneId> = new Set<SceneId>([
+  "openbitfun",
+  "all-sessions",
+  "device",
+  "library",
+  "home",
+  "overview",
+  "task-board",
+  "sessions",
+  "assistants",
+  "agents",
+  "skills",
+  "routines",
+  "files",
+  "git",
+  "terminal",
+  "browser",
+  "spaces",
+  "devices",
+  "settings",
+]);
+
+/** Parses `scene=<id>` from a URL fragment, returning `null` when absent or unknown. */
+export function parseSceneFromUrl(url: string): SceneId | null {
+  const hash = url.indexOf("#");
+  if (hash < 0) return null;
+  const raw = new URLSearchParams(url.slice(hash + 1)).get("scene")?.trim();
+  if (!raw || !VALID_SCENES.has(raw as SceneId)) return null;
+  return raw as SceneId;
+}
+
+/** Initial scene requested by the browser URL fragment (when running on web). */
+export function initialUrlScene(): SceneId | null {
+  if (platform.os !== "web") return null;
+  return parseSceneFromUrl(UrlScheme.url() ?? "");
+}
 
 function installAndroidBack(): void {
   const stop = BackHandler.on("press", () => {
@@ -44,6 +91,10 @@ export function addressForScene(url: string, scene: string): string {
 }
 
 function installWebHistory(): void {
+  const initialRequested = parseSceneFromUrl(UrlScheme.url() ?? "");
+  if (initialRequested && initialRequested !== untracked(activeScene)) {
+    resetNavigation(initialRequested);
+  }
   let synced = untracked(navIndex);
   // The browser moved: the scene follows, and the entry it moved to stays.
   let browserMoves = 0;
@@ -56,6 +107,10 @@ function installWebHistory(): void {
       browserMoves += 1;
       moved = goForwardScene();
     } else {
+      const target = parseSceneFromUrl(change.url ?? "");
+      if (target && target !== untracked(activeScene)) {
+        navigateScene(target);
+      }
       return;
     }
     if (!moved) {

@@ -17,11 +17,10 @@ import { refreshFleetNavigator } from "./fleetStore";
 import { errorText, invokeSettingsMutation, isMissingCommand } from "./settingsMutations";
 import { errorMessageOf } from "./shared/errorUtils";
 import {
-  activeSessionDevice,
   activeSessionId,
   activeWorkspaceId,
+  clearActiveSessionSelection,
   deviceContext,
-  sessionTurns,
   sessions,
 } from "./state";
 
@@ -387,9 +386,7 @@ export async function dismissStaleAcpSessionIfAbsent(
   if (!confirmedAbsent) return false;
   sessions.update(current => current.filter(item => item.sessionId !== sessionId));
   if (activeSessionId() === sessionId) {
-    activeSessionDevice.set("");
-    activeSessionId.set(null);
-    sessionTurns.set([]);
+    clearActiveSessionSelection();
   }
   if (fleetActive()) {
     void refreshFleetNavigator();

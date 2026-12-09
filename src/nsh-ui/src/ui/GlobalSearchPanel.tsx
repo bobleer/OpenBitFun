@@ -11,6 +11,7 @@ import { localizeHostError, tr, type MessageKey } from "../i18n";
 import { activeWorkspaceId, deviceContext } from "../state";
 import { compactLayout, componentAppearance, controlHeight, designControlColors, palette, space, textStyle } from "../theme";
 import { UiTheme } from "../../../../design-system/packages/nsh-ui/src/appearance";
+import { ScrollArea } from "../../../../design-system/packages/nsh-ui/src/content";
 import { SearchResultRow } from "../../../../design-system/packages/nsh-ui/src/selection";
 import { cardFrameStyle } from "../../../../design-system/packages/nsh-ui/src/surfaces";
 import type { IconName } from "./icons";
@@ -363,8 +364,10 @@ function GlobalSearchDialogContent(props: {
             items={scopes.map(([value, label]) => ({ value, label: tr(label),
               disabled: searchActionPrefix() && value !== "actions", testID: `global-search-scope-${value}` }))} />
         </Scroll>
-        <Scroll smoothWheel ref={node => { scroll = node; }} role="listbox" scrollbar={true} style={{ flex: 1, minHeight: 0, opacity: props.bodyOpacity() }}
-          contentStyle={{ paddingHorizontal: listInset(), paddingTop: space.xs, paddingBottom: space.md, gap: space.md }}>
+        <ScrollArea smoothWheel scrollRef={node => { scroll = node; }} role="listbox" scrollbarVisibility="auto"
+          edgeFade edgeColor={palette().surfaceElevated}
+          style={{ flex: 1, minHeight: 0, opacity: props.bodyOpacity() }}
+          contentStyle={{ paddingHorizontal: listInset(), paddingTop: space.xs, paddingBottom: space.lg, gap: space.md }}>
           <If when={searchNotice()}>
             {notice => <FloatingNotice tone="warning" message={localizeHostError(notice())} />}
           </If>
@@ -423,7 +426,7 @@ function GlobalSearchDialogContent(props: {
               }}
             </Each>
           </View>
-        </Scroll>
+        </ScrollArea>
         <If when={!compactLayout()}>
           <View style={{ flexDirection: "row", flexShrink: 0, alignItems: "center", justifyContent: "space-between",
             borderTopWidth: 1, borderColor: palette().borderSubtle, paddingHorizontal: horizontalInset(), paddingVertical: space.xs }}>

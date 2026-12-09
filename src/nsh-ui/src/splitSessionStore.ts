@@ -16,10 +16,10 @@ import { batch, computed, signal, untracked } from "nsh";
 import {
   type BlankSessionPreference,
   createSession,
+  getSessionTranscriptView,
   startDialogTurn,
   submitUserMessage,
   type ExternalCommandSubmission,
-  type SessionTranscriptView,
   type SubmitUserMessageResult,
   type TranscriptTurnView,
   type WorkspaceRecord,
@@ -38,6 +38,7 @@ import { fleetDeviceById, fleetSessionRow, fleetWorkspaceByKey } from "./fleetSt
 import { isCommandUnavailable } from "./hostCommands";
 import { tr } from "./i18n";
 import { noteTranscriptSource } from "./toolDetailStore";
+import { createTranscriptWindow } from "./transcript/windowStore";
 import { reconcilePlanBuildTurns } from "./planBuildStore";
 import { clearPermissionsForSession } from "./permissionStore";
 import { clearPromptSuggestion, hydratePromptSuggestionFromTranscript } from "./promptSuggestionStore";
@@ -74,12 +75,6 @@ import {
   secondarySessionDevice,
   secondarySessionId,
   secondarySessionKey,
-  BACKFILL_DELAY_MS,
-  BACKFILL_TURN_BATCH,
-  earlierPageSizeFor,
-  earliestTurnIndexOf,
-  INITIAL_FAST_TURN_COUNT,
-  mergePrependedTurns,
   secondaryWorkspaceId,
   SESSION_SPLIT_DEFAULT_RATIO,
   sessionKey,
@@ -87,9 +82,7 @@ import {
   sessionSummaryOnDevice,
   sessions,
   setSessionSplitRatio,
-  shouldAutoBackfillTurns,
   splitPaneOpen,
-  TAIL_REFRESH_MIN_LIMIT,
   workspaceDirectoryUnavailable,
   workspaces,
   type PaneTranscriptSnapshot,
@@ -98,9 +91,87 @@ import {
 } from "./state";
 import { clearQuestionsForSession, loadQuestionMailbox } from "./userQuestionStore";
 
-export const secondaryTurns = signal<TranscriptTurnView[]>([]);
-export const secondaryTurnsLoading = signal(false);
-export const secondaryTranscriptNotice = signal("");
+function resolveSecondaryWorkspaceId(sessionId: string, deviceId: string): string | null {
+  const explicit = untracked(secondaryWorkspaceId);
+  if (explicit) return explicit;
+  const row = sessionSummaryOnDevice(sessionId, deviceId);
+  if (row?.workspaceId) return row.workspaceId;
+  if (fleetActive()) {
+    const fleetRow = fleetSessionRow(deviceId, sessionId);
+    if (fleetRow?.workspaceId) return fleetRow.workspaceId;
+  }
+  return untracked(activeWorkspaceId);
+}
+
+const secondaryTranscriptWindow = createTranscriptWindow({
+  getSessionKey: () => secondarySessionKey(),
+  getSessionId: () => secondarySessionId(),
+  getDeviceId: () => secondarySessionDevice(),
+  isActive: () => untracked(splitPaneOpen),
+  resolveWorkspaceId: resolveSecondaryWorkspaceId,
+  hasActiveTurn: (sessionId, key) => {
+    if (untracked(runningTurns)[key]) return true;
+    const pending = untracked(secondaryPendingTurnState);
+    return Boolean(pending && matchesSecondaryPending(pending, sessionId, key));
+  },
+  fetchView: ({ sessionId, workspaceId, deviceId, limit, cursor, beforeTurnIndex, refreshExternalHistory }) =>
+    getSessionTranscriptView(sessionId, workspaceId, limit, cursor, beforeTurnIndex, {
+      ...(secondaryRouteOptions(deviceId) ?? {}),
+      refreshExternalHistory,
+    }),
+  runTailStep: (step, options) =>
+    runStep(step, options?.silent ? { trackBusy: false, clearError: false } : undefined),
+  isMissingTranscriptCommand: error => isCommandUnavailable(error, "get_session_transcript_view"),
+  outdatedHostMessage: () => tr("sessions.transcriptHostOutdated"),
+  onTurnsReceived: (turns, meta) => {
+    noteTranscriptSource(turns, meta);
+    if (!meta.isBeforePage) {
+      reconcilePlanBuildTurns(sessionKey(meta.sessionId, meta.deviceId), turns);
+    }
+  },
+  captureReadStart: key => untracked(() => contextUsage()[key]),
+  onTailCommit: ({ sessionId, key, deviceId, view, turns, usageAtReadStart, customOnCommit }) => {
+    if (view.isSubagent) rememberSubagentSession(key);
+    restoreContextUsage(key, view.contextUsage, usageAtReadStart as ReturnType<typeof contextUsage>[string]);
+    secondaryExternalHistory.update(key, view.externalHistory);
+    if (customOnCommit) {
+      customOnCommit(turns);
+    } else {
+      reconcileSecondaryPendingWithPersisted(sessionId, turns, key);
+    }
+    hydratePromptSuggestionFromTranscript(
+      sessionId,
+      view.runningTurn?.activeTurnId ? null : view.promptSuggestion,
+      turns[turns.length - 1],
+      deviceId,
+    );
+  },
+  afterTailCommit: ({ sessionId, key, deviceId, view }) => {
+    if (view.runningTurn?.activeTurnId) {
+      notifySecondaryRunningTurn(sessionId, deviceId, view.runningTurn);
+    } else {
+      const staleTurn = runningTurns()[key];
+      const pending = secondaryPendingTurnState();
+      const optimisticStart =
+        pending &&
+        matchesSecondaryPending(pending, sessionId, key) &&
+        (!pending.turnId || pending.turnId === staleTurn);
+      if (staleTurn && !optimisticStart) {
+        runningTurns.update(current => {
+          if (current[key] !== staleTurn) return current;
+          const next = { ...current };
+          delete next[key];
+          return next;
+        });
+      }
+    }
+  },
+});
+
+export const secondaryTurns = secondaryTranscriptWindow.turns;
+export const secondaryTurnsLoading = secondaryTranscriptWindow.loading;
+export const secondaryLoadingEarlierTurns = secondaryTranscriptWindow.loadingEarlier;
+export const secondaryTranscriptNotice = secondaryTranscriptWindow.notice;
 export const secondaryTurnError = signal("");
 export const secondarySendNotice = signal("");
 export const secondaryPendingTurnState = signal<PendingTurnState | null>(null);
@@ -108,29 +179,17 @@ export const secondaryComposerText = secondaryComposerDraft.text;
 export const secondaryImageAttachments = secondaryComposerDraft.images;
 export const secondaryFileAttachments = secondaryComposerDraft.files;
 export const secondarySessionReferences = secondaryComposerDraft.references;
-const secondaryTranscriptHasEarlier = signal(false);
-
-let secondaryTranscriptCursor: { sessionKey: string; cursor: string } | null = null;
-let secondaryTurnsLoadSeq = 0;
-let secondaryEarlierLoadSeq = 0;
-let secondaryEarlierInFlight = false;
-let secondaryBackfillTimer: ReturnType<typeof setTimeout> | null = null;
-let secondaryAutoBackfillGuard: (() => boolean) | null = null;
-let secondaryBeforePrependListener: (() => void) | null = null;
 
 export function registerSecondaryAutoBackfillGuard(guard: (() => boolean) | null): void {
-  secondaryAutoBackfillGuard = guard;
+  secondaryTranscriptWindow.setAutoBackfillGuard(guard);
 }
 
-export function registerSecondaryBeforePrependListener(listener: (() => void) | null): void {
-  secondaryBeforePrependListener = listener;
+export function resumeSecondaryAutoBackfill(options?: { onlyIfPaused?: boolean }): void {
+  secondaryTranscriptWindow.resumeAutoBackfillIfNeeded(options);
 }
 
-function cancelPendingSecondaryBackfill(): void {
-  if (secondaryBackfillTimer !== null) {
-    clearTimeout(secondaryBackfillTimer);
-    secondaryBackfillTimer = null;
-  }
+export function canLoadSecondaryEarlierTurnsNow(options?: { force?: boolean }): boolean {
+  return secondaryTranscriptWindow.canLoadEarlierNow(options);
 }
 
 function secondaryRouteOptions(deviceId?: string): { target: string } | undefined {
@@ -194,7 +253,7 @@ export const secondarySessionTitle = computed<string>(() => {
 });
 
 export const secondaryHasEarlierTurns = computed<boolean>(
-  () => Boolean(secondarySessionId()) && secondaryTranscriptHasEarlier(),
+  () => secondaryTranscriptWindow.hasEarlier(),
 );
 
 export function removeSecondaryImageAttachment(id: string): void {
@@ -241,6 +300,7 @@ export function setSecondaryPendingTurn(
   secondaryPendingTurnState.set({
     sessionId,
     sessionKey: key,
+    submissionId: turnId || createClientTurnId(),
     ...(turnId ? { turnId } : {}),
     userText: trimmed,
     ...(images && images.length > 0 ? { images: [...images] } : {}),
@@ -308,15 +368,7 @@ function reconcileSecondaryPendingWithPersisted(
 
 function resetSecondaryRuntimeState(): void {
   secondaryExternalHistory.clear();
-  cancelPendingSecondaryBackfill();
-  secondaryTurnsLoadSeq += 1;
-  secondaryEarlierLoadSeq += 1;
-  secondaryEarlierInFlight = false;
-  secondaryTranscriptCursor = null;
-  secondaryTranscriptHasEarlier.set(false);
-  secondaryTurns.set([]);
-  secondaryTurnsLoading.set(false);
-  secondaryTranscriptNotice.set("");
+  secondaryTranscriptWindow.reset();
   secondaryTurnError.set("");
   secondarySendNotice.set("");
   secondaryPendingTurnState.set(null);
@@ -417,9 +469,10 @@ export function selectSecondarySession(
   } else {
     markSessionSeen(sessionId, seenActivity, device, resolvedWs ?? undefined);
   }
+  const currentCursor = secondaryTranscriptWindow.getCursor();
   const sameSessionWithHistory =
     prevKey === nextKey &&
-    Boolean(secondaryTranscriptCursor && secondaryTranscriptCursor.sessionKey === nextKey) &&
+    Boolean(currentCursor && currentCursor.sessionKey === nextKey) &&
     untracked(secondaryTurns).length > 0;
   const needsExternalRefresh =
     !sameSessionWithHistory ||
@@ -428,6 +481,7 @@ export function selectSecondarySession(
     Boolean(fleetRow?.importedSource && secondaryExternalHistory.history()?.kind !== "branch");
   void loadSecondaryTurns(sessionId, {
     silent: true,
+    ...(resolvedWs ? { workspaceId: resolvedWs } : {}),
     ...(needsExternalRefresh ? { refreshExternalHistory: true } : {}),
   });
   void loadQuestionMailbox(sessionId, device);
@@ -492,15 +546,16 @@ export function closeSplitPane(paneToClose: 0 | 1 = 1): void {
   const secKey = untracked(secondarySessionKey);
 
   if (paneToClose === 0 && secId && !(secWs && workspaceDirectoryUnavailable(secWs, secDev))) {
+    const secWindow = secondaryTranscriptWindow.snapshot();
     const incomingForPrimary: PaneTranscriptSnapshot = {
       sessionId: secId,
       deviceId: secDev,
       workspaceId: secWs,
-      turns: untracked(secondaryTurns),
-      turnsLoading: untracked(secondaryTurnsLoading),
-      cursor: secondaryTranscriptCursor,
-      hasEarlier: untracked(secondaryTranscriptHasEarlier),
-      transcriptNotice: untracked(secondaryTranscriptNotice),
+      turns: secWindow.turns,
+      turnsLoading: secWindow.turnsLoading,
+      cursor: secWindow.cursor,
+      hasEarlier: secWindow.hasEarlier,
+      transcriptNotice: secWindow.transcriptNotice,
       turnError: untracked(secondaryTurnError),
       sendNotice: untracked(secondarySendNotice),
       pendingTurn: untracked(secondaryPendingTurnState),
@@ -558,24 +613,20 @@ export function swapSplitPanes(): void {
   if (!pId || !sId) return;
   if (sWs && workspaceDirectoryUnavailable(sWs, sDev)) return;
 
+  const secWindow = secondaryTranscriptWindow.snapshot();
   const incomingForPrimary: PaneTranscriptSnapshot = {
     sessionId: sId,
     deviceId: sDev,
     workspaceId: sWs,
-    turns: untracked(secondaryTurns),
-    turnsLoading: untracked(secondaryTurnsLoading),
-    cursor: secondaryTranscriptCursor,
-    hasEarlier: untracked(secondaryTranscriptHasEarlier),
-    transcriptNotice: untracked(secondaryTranscriptNotice),
+    turns: secWindow.turns,
+    turnsLoading: secWindow.turnsLoading,
+    cursor: secWindow.cursor,
+    hasEarlier: secWindow.hasEarlier,
+    transcriptNotice: secWindow.transcriptNotice,
     turnError: untracked(secondaryTurnError),
     sendNotice: untracked(secondarySendNotice),
     pendingTurn: untracked(secondaryPendingTurnState),
   };
-
-  cancelPendingSecondaryBackfill();
-  secondaryTurnsLoadSeq += 1;
-  secondaryEarlierLoadSeq += 1;
-  secondaryEarlierInFlight = false;
 
   const transfer: SplitPaneTransferEvent = {
     kind: "swap",
@@ -594,11 +645,13 @@ export function swapSplitPanes(): void {
       secondarySessionDevice.set(prev.deviceId);
       secondaryWorkspaceId.set(prev.workspaceId);
       secondarySessionId.set(prev.sessionId);
-      secondaryTranscriptCursor = prev.cursor;
-      secondaryTranscriptHasEarlier.set(prev.hasEarlier);
-      secondaryTurns.set(prev.turns);
-      secondaryTurnsLoading.set(prev.turnsLoading);
-      secondaryTranscriptNotice.set(prev.transcriptNotice);
+      secondaryTranscriptWindow.restore({
+        turns: prev.turns,
+        turnsLoading: prev.turnsLoading,
+        cursor: prev.cursor,
+        hasEarlier: prev.hasEarlier,
+        transcriptNotice: prev.transcriptNotice,
+      });
       secondaryTurnError.set(prev.turnError);
       secondarySendNotice.set(prev.sendNotice);
       secondaryPendingTurnState.set(prev.pendingTurn);
@@ -607,11 +660,10 @@ export function swapSplitPanes(): void {
   });
 
   if (previousPrimary.sessionId) {
-    const newSecKey = `${previousPrimary.deviceId}/${previousPrimary.sessionId}`;
     if (previousPrimary.turnsLoading) {
       void loadSecondaryTurns(previousPrimary.sessionId, { silent: true, refreshExternalHistory: true });
-    } else if (previousPrimary.hasEarlier && shouldAutoBackfillTurns(previousPrimary.turns)) {
-      scheduleSecondaryBackfill(previousPrimary.sessionId, newSecKey, secondaryTurnsLoadSeq);
+    } else {
+      secondaryTranscriptWindow.resumeAutoBackfillIfNeeded();
     }
   }
 }
@@ -627,238 +679,15 @@ export function clearSecondarySession(): void {
   });
 }
 
-function scheduleSecondaryBackfill(sessionId: string, key: string, expectedLoadSeq: number): void {
-  cancelPendingSecondaryBackfill();
-  if (!secondaryTranscriptHasEarlier()) return;
-  if (!shouldAutoBackfillTurns(secondaryTurns())) return;
-  secondaryBackfillTimer = setTimeout(() => {
-    secondaryBackfillTimer = null;
-    if (!splitPaneOpen() || secondaryTurnsLoadSeq !== expectedLoadSeq || secondarySessionKey() !== key) return;
-    if (secondaryEarlierInFlight || !secondaryTranscriptHasEarlier()) return;
-    if (!shouldAutoBackfillTurns(secondaryTurns())) return;
-    if (secondaryAutoBackfillGuard && !secondaryAutoBackfillGuard()) return;
-    void fetchSecondaryEarlierPage(sessionId, key, BACKFILL_TURN_BATCH, {
-      isAutoBackfill: true,
-      expectedLoadSeq,
-    });
-  }, BACKFILL_DELAY_MS);
-}
-
-async function fetchSecondaryEarlierPage(
-  sessionId: string,
-  key: string,
-  pageSize: number,
-  options?: { isAutoBackfill?: boolean; expectedLoadSeq?: number },
-): Promise<void> {
-  if (!splitPaneOpen() || secondarySessionId() !== sessionId) return;
-  const workspaceId = secondaryWorkspaceId() || activeWorkspaceId();
-  if (!workspaceId || secondaryEarlierInFlight) return;
-  const device = secondarySessionDevice();
-  const earliest = earliestTurnIndexOf(secondaryTurns());
-  if (earliest === undefined || earliest === 0) {
-    secondaryTranscriptHasEarlier.set(false);
-    return;
-  }
-
-  const reqSeq = ++secondaryEarlierLoadSeq;
-  const loadSeqSnapshot = options?.expectedLoadSeq ?? secondaryTurnsLoadSeq;
-  secondaryEarlierInFlight = true;
-  try {
-    const view = await invokeCommand<SessionTranscriptView>(
-      "get_session_transcript_view",
-      {
-        session_id: sessionId,
-        workspace_id: workspaceId,
-        limit: pageSize,
-        before_turn_index: earliest,
-        tool_detail: "summary",
-      },
-      secondaryRouteOptions(device),
-    );
-    if (
-      !splitPaneOpen() ||
-      reqSeq !== secondaryEarlierLoadSeq ||
-      secondaryTurnsLoadSeq !== loadSeqSnapshot ||
-      secondarySessionKey() !== key
-    ) {
-      return;
-    }
-    if (view.mode !== "before") return;
-    const older = Array.isArray(view.turns) ? view.turns : [];
-    noteTranscriptSource(older, { sessionId, workspaceId, deviceId: device });
-    const more = Boolean(view.hasEarlier);
-    if (older.length > 0) {
-      secondaryBeforePrependListener?.();
-    }
-    batch(() => {
-      if (older.length > 0) {
-        secondaryTurns.set(mergePrependedTurns(older, secondaryTurns()));
-      }
-      secondaryTranscriptHasEarlier.set(more);
-    });
-    if (
-      options?.isAutoBackfill &&
-      more &&
-      older.length > 0 &&
-      shouldAutoBackfillTurns(secondaryTurns())
-    ) {
-      scheduleSecondaryBackfill(sessionId, key, loadSeqSnapshot);
-    }
-  } catch (error) {
-    if (!options?.isAutoBackfill) throw error;
-  } finally {
-    secondaryEarlierInFlight = false;
-  }
-}
-
 export async function loadSecondaryTurns(
   sessionId: string,
-  options?: { silent?: boolean; refreshExternalHistory?: boolean; onCommit?: (loaded: TranscriptTurnView[]) => void },
+  options?: { silent?: boolean; refreshExternalHistory?: boolean; workspaceId?: string; onCommit?: (loaded: TranscriptTurnView[]) => void },
 ): Promise<TranscriptTurnView[] | null> {
-  if (!splitPaneOpen() || secondarySessionId() !== sessionId) return null;
-  const workspaceId = secondaryWorkspaceId() || activeWorkspaceId();
-  if (!workspaceId) return null;
-  const key = secondarySessionKey();
-  if (!key) return null;
-  const device = secondarySessionDevice();
-  const seq = ++secondaryTurnsLoadSeq;
-  const usageAtReadStart = untracked(() => contextUsage()[key]);
-  let loaded: TranscriptTurnView[] | null = null;
-
-  await runStep(
-    async () => {
-      const held = secondaryTurns();
-      const hasSameSessionCursor =
-        Boolean(secondaryTranscriptCursor && secondaryTranscriptCursor.sessionKey === key) &&
-        secondarySessionKey() === key &&
-        held.length > 0;
-      const useCursor = !options?.refreshExternalHistory && hasSameSessionCursor;
-      const cursor = useCursor ? secondaryTranscriptCursor!.cursor : undefined;
-      const limit = useCursor
-        ? Math.max(TAIL_REFRESH_MIN_LIMIT, INITIAL_FAST_TURN_COUNT)
-        : hasSameSessionCursor
-          ? Math.min(Math.max(held.length, INITIAL_FAST_TURN_COUNT), 30)
-          : INITIAL_FAST_TURN_COUNT;
-      let view: SessionTranscriptView | null = null;
-      try {
-        view = await invokeCommand<SessionTranscriptView>(
-          "get_session_transcript_view",
-          {
-            session_id: sessionId,
-            workspace_id: workspaceId,
-            ...(limit ? { limit } : {}),
-            ...(options?.refreshExternalHistory ? { refresh_external_history: true } : {}),
-            ...(cursor ? { cursor } : { tool_detail: "summary" }),
-          },
-          secondaryRouteOptions(device),
-        );
-        if (seq !== secondaryTurnsLoadSeq || secondarySessionKey() !== key) return;
-        if (view.mode === "after" && !held.some(turn => turn.turnIndex === view!.keptThroughIndex)) {
-          const fallbackLimit = Math.min(Math.max(held.length, INITIAL_FAST_TURN_COUNT), 30);
-          view = await invokeCommand<SessionTranscriptView>(
-            "get_session_transcript_view",
-            {
-              session_id: sessionId,
-              workspace_id: workspaceId,
-              limit: fallbackLimit,
-              tool_detail: "summary",
-            },
-            secondaryRouteOptions(device),
-          );
-        }
-      } catch (error) {
-        if (isCommandUnavailable(error, "get_session_transcript_view")) {
-          if (seq === secondaryTurnsLoadSeq && secondarySessionKey() === key) {
-            secondaryTranscriptCursor = null;
-            secondaryTranscriptHasEarlier.set(false);
-            secondaryTranscriptNotice.set(tr("sessions.transcriptHostOutdated"));
-            secondaryTurns.set([]);
-          }
-          loaded = [];
-          return;
-        }
-        throw error;
-      } finally {
-        if (seq === secondaryTurnsLoadSeq && secondarySessionKey() === key) {
-          secondaryTurnsLoading.set(false);
-        }
-      }
-      if (seq !== secondaryTurnsLoadSeq || secondarySessionKey() !== key || !view) return;
-      const unchanged =
-        view.mode === "after" &&
-        view.turns.length === 0 &&
-        held.length > 0 &&
-        held.every(turn => turn.turnIndex <= (view!.keptThroughIndex ?? -1));
-      const list = unchanged
-        ? held
-        : view.mode === "after"
-          ? [...held.filter(turn => turn.turnIndex <= (view!.keptThroughIndex ?? -1)), ...view.turns]
-          : Array.isArray(view.turns)
-            ? view.turns
-            : [];
-      noteTranscriptSource(view.turns, { sessionId, workspaceId, deviceId: device });
-      reconcilePlanBuildTurns(key, view.turns);
-      secondaryTranscriptCursor = view.cursor ? { sessionKey: key, cursor: view.cursor } : null;
-      batch(() => {
-        if (view!.isSubagent) rememberSubagentSession(key);
-        restoreContextUsage(key, view!.contextUsage, usageAtReadStart);
-        secondaryExternalHistory.update(key, view!.externalHistory);
-        secondaryTranscriptNotice.set("");
-        secondaryTurnsLoading.set(false);
-        if (view!.mode === "full") {
-          secondaryTranscriptHasEarlier.set(Boolean(view!.hasEarlier));
-        }
-        if (!unchanged) secondaryTurns.set(list);
-        if (options?.onCommit) {
-          options.onCommit(list);
-        } else {
-          reconcileSecondaryPendingWithPersisted(sessionId, list, key);
-        }
-        hydratePromptSuggestionFromTranscript(
-          sessionId,
-          view.runningTurn?.activeTurnId ? null : view.promptSuggestion,
-          list[list.length - 1],
-          device,
-        );
-      });
-      if (view.runningTurn?.activeTurnId) {
-        notifySecondaryRunningTurn(sessionId, device, view.runningTurn);
-      } else {
-        const staleTurn = runningTurns()[key];
-        const pending = secondaryPendingTurnState();
-        const optimisticStart =
-          pending &&
-          pending.sessionId === sessionId &&
-          (!pending.sessionKey || pending.sessionKey === key) &&
-          (!pending.turnId || pending.turnId === staleTurn);
-        if (staleTurn && !optimisticStart) {
-          runningTurns.update(current => {
-            if (current[key] !== staleTurn) return current;
-            const next = { ...current };
-            delete next[key];
-            return next;
-          });
-        }
-      }
-      if (
-        ((view.mode === "full" && view.hasEarlier) || (view.mode === "after" && secondaryTranscriptHasEarlier())) &&
-        shouldAutoBackfillTurns(list)
-      ) {
-        scheduleSecondaryBackfill(sessionId, key, seq);
-      }
-      loaded = list;
-    },
-    options?.silent ? { trackBusy: false, clearError: false } : undefined,
-  );
-  return loaded;
+  return secondaryTranscriptWindow.loadTail(sessionId, options);
 }
 
-export async function loadSecondaryEarlierTurns(): Promise<void> {
-  const sessionId = secondarySessionId();
-  const key = secondarySessionKey();
-  if (!sessionId || !key) return;
-  cancelPendingSecondaryBackfill();
-  await fetchSecondaryEarlierPage(sessionId, key, earlierPageSizeFor(secondaryTurns()), { isAutoBackfill: false });
+export async function loadSecondaryEarlierTurns(options?: { force?: boolean }): Promise<void> {
+  await secondaryTranscriptWindow.loadEarlier(options);
 }
 
 export async function sendSecondaryTurn(
@@ -961,7 +790,14 @@ export async function sendSecondaryTurn(
         if (result.outcome === "failed") restoreDraft();
         else outcome = result.outcome;
         if (target.isVisible()) {
+          const forkedKey = `${device}/${result.forkedSessionId}`;
+          if (result.outcome === "started" && result.turnId) {
+            runningTurns.update(current => ({ ...current, [forkedKey]: result.turnId }));
+          }
           selectSecondarySession(result.forkedSessionId, device, workspaceId);
+          if (result.outcome === "started" && result.turnId) {
+            setSecondaryPendingTurn(result.forkedSessionId, message.displayText, result.turnId, outgoingImages, pendingRefDraft);
+          }
           if (result.outcome === "failed") {
             transferComposerDraft(target, secondaryComposerDraft.capture(), draft);
             secondaryTurnError.set(result.error || tr("sessions.externalHistorySendFailed"));

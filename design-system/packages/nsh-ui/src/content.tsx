@@ -166,41 +166,82 @@ export function NumberBadge(props: { value: number | string; label?: string; sty
   </View>;
 }
 
-export function ScrollArea(props: Pick<ScrollProps, "onScroll" | "smoothWheel" | "pagingEnabled"> & {
+/** Returns the same RGB color at 0 alpha so Canvas 2D gradients never pass through dark gray (`rgba(0,0,0,0)`). */
+function withZeroAlpha(color: string): string {
+  const c = color.trim();
+  if (c.startsWith("#")) {
+    const hex = c.slice(1);
+    if (hex.length === 3 || hex.length === 4) {
+      const r = Number.parseInt(hex[0]! + hex[0]!, 16);
+      const g = Number.parseInt(hex[1]! + hex[1]!, 16);
+      const b = Number.parseInt(hex[2]! + hex[2]!, 16);
+      if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) return `rgba(${r}, ${g}, ${b}, 0)`;
+    } else if (hex.length === 6 || hex.length === 8) {
+      const r = Number.parseInt(hex.slice(0, 2), 16);
+      const g = Number.parseInt(hex.slice(2, 4), 16);
+      const b = Number.parseInt(hex.slice(4, 6), 16);
+      if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) return `rgba(${r}, ${g}, ${b}, 0)`;
+    }
+  }
+  const rgb = /^rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)/i.exec(c);
+  if (rgb) return `rgba(${rgb[1]}, ${rgb[2]}, ${rgb[3]}, 0)`;
+  return "transparent";
+}
+
+export function ScrollArea(props: Pick<ScrollProps, "onScroll" | "smoothWheel" | "pagingEnabled" | "role"> & {
   children?: JSX.Element; orientation?: "horizontal" | "vertical";
   scrollbarVisibility?: "auto" | "hover" | "always" | "hidden"; label?: string; edgeFade?: boolean; edgeColor?: string;
   scrollRef?: (ref: ScrollRef | null) => void; contentStyle?: SurfaceStyle; style?: SurfaceStyle; testID?: string;
   onLayout?: ViewProps["onLayout"] }) {
   const hovered = signal(false);
   const horizontal = () => props.orientation === "horizontal";
-  const before = signal(false);
-  const after = signal(false);
+  const viewportExtent = signal(0);
+  const contentExtent = signal(0);
+  const scrollDistance = signal(0);
+  const before = () => scrollDistance() > 1;
+  const after = () => viewportExtent() > 0 && Math.max(0, contentExtent() - viewportExtent()) - scrollDistance() > 1;
   const fade = (start: boolean) => <Canvas accessibilityElementsHidden
     style={[{ position: "absolute", pointerEvents: "none" }, horizontal()
-      ? { top: 0, bottom: 0, width: 16, left: start ? 0 : undefined, right: start ? undefined : 0 }
-      : { left: 0, right: 0, height: 16, top: start ? 0 : undefined, bottom: start ? undefined : 0 }]}
+      ? { top: 0, bottom: 0, width: 24, left: start ? 0 : undefined, right: start ? undefined : 0 }
+      : { left: 0, right: 0, height: 20, top: start ? 0 : undefined, bottom: start ? undefined : 0 }]}
     draw={(ctx, { width, height }) => {
+      const solid = props.edgeColor ?? token("color.surface.raised");
       const gradient = ctx.createLinearGradient(0, 0, horizontal() ? width : 0, horizontal() ? 0 : height);
-      gradient.addColorStop(start ? 0 : 1, props.edgeColor ?? token("color.surface.raised"));
-      gradient.addColorStop(start ? 1 : 0, "transparent");
+      gradient.addColorStop(start ? 0 : 1, solid);
+      gradient.addColorStop(start ? 1 : 0, withZeroAlpha(solid));
       ctx.fillStyle = gradient;
       ctx.fillRect(0, 0, width, height);
     }} />;
   return <View onLayout={props.onLayout} style={[{ minWidth: 0, minHeight: 0, position: "relative" }, props.style]}>
-    <Scroll testID={props.testID} ref={node => { if (typeof props.scrollRef === "function") props.scrollRef(node); }} accessibilityLabel={props.label} horizontal={horizontal()}
+    <Scroll testID={props.testID} ref={node => { if (typeof props.scrollRef === "function") props.scrollRef(node); }}
+      role={props.role} accessibilityLabel={props.label} horizontal={horizontal()}
       smoothWheel={props.smoothWheel} pagingEnabled={props.pagingEnabled}
       scrollbar={props.scrollbarVisibility !== "hidden" && (props.scrollbarVisibility !== "hover" || hovered())}
       onMouseEnter={() => hovered.set(true)} onMouseLeave={() => hovered.set(false)}
+      onLayout={event => {
+        if (!props.edgeFade) return;
+        const size = event.bounds.size;
+        viewportExtent.set(horizontal() ? size.width : size.height);
+      }}
       onScroll={event => {
         props.onScroll?.(event);
         if (!props.edgeFade) return;
         const { offset, contentSize, size } = event;
-        const distance = Math.abs(horizontal() ? offset.x : offset.y);
-        const extent = horizontal() ? contentSize.width - size.width : contentSize.height - size.height;
-        before.set(distance > 1);
-        after.set(extent - distance > 1);
-      }} style={{ flexGrow: 1, flexShrink: 1, minWidth: 0, minHeight: 0 }} contentStyle={props.contentStyle}>
-      {props.children}
+        scrollDistance.set(Math.abs(horizontal() ? offset.x : offset.y));
+        viewportExtent.set(horizontal() ? size.width : size.height);
+        contentExtent.set(horizontal() ? contentSize.width : contentSize.height);
+      }} style={{ flexGrow: 1, flexShrink: 1, minWidth: 0, minHeight: 0 }} contentStyle={props.edgeFade ? undefined : props.contentStyle}>
+      <If when={props.edgeFade} else={props.children}>
+        <View
+          onLayout={event => {
+            const size = event.bounds.size;
+            contentExtent.set(horizontal() ? size.width : size.height);
+          }}
+          style={[horizontal() ? { flexDirection: "row", alignItems: "center", flexShrink: 0 } : { flexDirection: "column", flexShrink: 0 }, props.contentStyle]}
+        >
+          {props.children}
+        </View>
+      </If>
     </Scroll>
     <If when={props.edgeFade && before()}>{fade(true)}</If>
     <If when={props.edgeFade && after()}>{fade(false)}</If>

@@ -59,6 +59,22 @@ test("a phone opens on Sessions, the device tree, with Library as the other tab"
   expect(app.shows("phone-tab-bar")).toBe(false);
   await app.press("phone-back");
   await app.waitFor("phone-tab-bar");
+
+  // Switching between Sessions (large title) and Library (compact bar) keeps phone-account working on both tabs.
+  await app.press("phone-tab-library");
+  await app.waitFor("library-tab-assistants");
+  await app.press("phone-account");
+  await app.waitFor("text:Preferences");
+  await app.press("phone-back");
+  await app.waitFor("library-tab-assistants");
+  await app.press("phone-tab-all-sessions");
+  await app.waitFor("label:session-list-scene");
+  await app.press("phone-tab-library");
+  await app.waitFor("library-tab-assistants");
+  await app.press("phone-account");
+  await app.waitFor("text:Preferences");
+  await app.press("phone-back");
+  await app.waitFor("library-tab-assistants");
 });
 
 test("with Super Agent on, a phone gets its three tabs and the top bar instead of the sidebar", async () => {

@@ -185,28 +185,33 @@ export function moveWorkbenchSelection(delta: number): void {
 export function WorkbenchTabs(props: { onNewSession?: () => void } = {}) {
   const menu = signal<{ id: string; position: Point } | null>(null);
   const menuTab = computed(() => tabs().find(tab => tab.id === menu()?.id));
-  const hovered = signal(false);
+  const stripWidth = signal(0);
   const viewport = signal<Size>({ width: 0, height: 0 });
   const contentWidth = signal(0);
   const scrollOffset = signal(0);
-  const scrollLimit = computed(() => Math.max(0, contentWidth() - viewport().width));
+  const newTabWidth = () => (props.onNewSession ? 26 + space.xs : 0);
+  // Measure available width from the outer strip (excluding `+`) so showing inline
+  // scroll buttons never causes oscillation when the window widens back past overflow.
+  const availableScrollWidth = computed(() => Math.max(0, stripWidth() - newTabWidth()));
+  const overflows = computed(() => availableScrollWidth() > 0 && contentWidth() > availableScrollWidth() + 1);
+  const scrollLimit = computed(() => (overflows() ? Math.max(0, contentWidth() - viewport().width) : 0));
   const scrollPosition = computed(() => Math.max(0, Math.min(scrollOffset(), scrollLimit())));
   const arrowSize = computed(() => Math.min(sizeToken("control.tabGroup.itemHeightSm", componentAppearance()),
-    viewport().height, viewport().width / 2));
+    viewport().height || sizeToken("control.tabGroup.itemHeightSm", componentAppearance()),
+    availableScrollWidth() > 0 ? availableScrollWidth() / 3 : sizeToken("control.tabGroup.itemHeightSm", componentAppearance())));
   let scrollRef: ScrollRef | null = null;
   const scrollByPage = (direction: number) => {
-    const step = Math.max(arrowSize(), viewport().width - arrowSize() * 2);
+    const step = Math.max(arrowSize(), viewport().width - arrowSize());
     const x = Math.max(0, Math.min(scrollLimit(), scrollPosition() + direction * step));
     scrollRef?.scrollTo({ x, animated: !motionReduced() });
   };
   const scrollButton = (side: "left" | "right") => {
     const left = side === "left";
     const label = () => tr(left ? "workbench.scrollLeft" : "workbench.scrollRight");
-    return <If when={hovered() && arrowSize() > 0 && (left ? scrollPosition() : scrollLimit() - scrollPosition()) > 1}>
+    return <If when={overflows() && arrowSize() > 0 && (left ? scrollPosition() : scrollLimit() - scrollPosition()) > 1}>
       <IconButton icon={left ? "chevron-left" : "chevron-right"} boxSize={arrowSize()} shape="circle"
         iconSize={space.lg} iconColor={palette().text}
-        style={{ position: "absolute", top: (viewport().height - arrowSize()) / 2,
-          left: left ? 0 : viewport().width - arrowSize(), zIndex: 1, backgroundColor: palette().surfaceTertiary }}
+        style={{ flexShrink: 0, backgroundColor: palette().surfaceTertiary }}
         testID={`workbench-scroll-${side}`} accessibilityLabel={label()} tooltip={label()}
         onPress={() => scrollByPage(left ? -1 : 1)} />
     </If>;
@@ -218,11 +223,53 @@ export function WorkbenchTabs(props: { onNewSession?: () => void } = {}) {
     frames.update(current => ({ ...current, [id]: frame }));
   };
   const activeTabId = () => currentTarget()?.id ?? "";
+
+  // Auto-scroll the active tab into view when switched, opened, or when the
+  // viewport narrows — without fighting manual horizontal scrolling.
+  let lastAutoScrollKey = "";
+  let lastAutoScrollViewport = 0;
+  let lastAutoScrollTab = "";
+  effect(() => {
+    const id = activeTabId();
+    const frame = id ? frames()[id] : undefined;
+    const viewWidth = viewport().width;
+    const limit = scrollLimit();
+    if (!id || !frame || viewWidth <= 0 || limit <= 0 || !scrollRef) return;
+    const key = `${id}|${Math.round(frame.x)}:${Math.round(frame.width)}|${Math.round(viewWidth)}`;
+    const tabChanged = id !== lastAutoScrollTab;
+    const viewportShrank = lastAutoScrollViewport > 0 && viewWidth < lastAutoScrollViewport - 1;
+    if (key === lastAutoScrollKey) return;
+    if (!tabChanged && !viewportShrank && lastAutoScrollTab === id) {
+      lastAutoScrollKey = key;
+      lastAutoScrollViewport = viewWidth;
+      return;
+    }
+    lastAutoScrollKey = key;
+    lastAutoScrollViewport = viewWidth;
+    lastAutoScrollTab = id;
+    untracked(() => {
+      const currentX = scrollPosition();
+      const leftEdge = frame.x;
+      const rightEdge = frame.x + frame.width + space.xs * 2;
+      let targetX: number | null = null;
+      if (leftEdge < currentX) {
+        targetX = Math.max(0, leftEdge);
+      } else if (rightEdge > currentX + viewWidth) {
+        targetX = Math.min(limit, rightEdge - viewWidth);
+      }
+      if (targetX !== null && Math.abs(targetX - currentX) > 1) {
+        scrollRef?.scrollTo({ x: targetX, animated: tabChanged && !motionReduced() });
+      }
+    });
+  });
+
   return <UiTheme.Provider value={componentAppearance()}>
     <View
       testID="workbench-tabs"
-      onMouseEnter={() => hovered.set(true)}
-      onMouseLeave={() => hovered.set(false)}
+      onLayout={event => {
+        const w = event.bounds.size.width;
+        if (w > 0 && Math.abs(w - stripWidth()) > 1) stripWidth.set(w);
+      }}
       style={{
         position: "relative",
         flex: 1,
@@ -233,6 +280,7 @@ export function WorkbenchTabs(props: { onNewSession?: () => void } = {}) {
         gap: space.xs,
       }}
     >
+      {scrollButton("left")}
       <Scroll testID="workbench-tab-scroll" horizontal smoothWheel scrollbar={false}
         ref={node => { scrollRef = node; }}
         onLayout={event => viewport.set(event.bounds.size)}
@@ -272,7 +320,6 @@ export function WorkbenchTabs(props: { onNewSession?: () => void } = {}) {
           />
         </View>
       </Scroll>
-      {scrollButton("left")}
       {scrollButton("right")}
       <If when={Boolean(props.onNewSession)}>
         <IconButton

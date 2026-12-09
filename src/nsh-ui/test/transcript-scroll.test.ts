@@ -402,3 +402,165 @@ test("prepending older turns preserves exact row identity and constant opening t
     expect(after.rows[offset + i]?.topGap).toBe(before.rows[i]?.topGap);
   }
 });
+
+test("shallow list latched onLoadMoreAtStart while following triggers onReachStart immediately upon scrolling up", () => {
+  let reachStartCount = 0;
+  let clockMs = 10_000;
+  const ctrl = createTranscriptScrollController({
+    now: () => clockMs,
+    onReachStart: () => {
+      reachStartCount += 1;
+    },
+  });
+  ctrl.attach({ scrollToEnd() {} });
+
+  // Shallow list: content=950, viewport=800 -> rawMax=150 <= 0.5*800 (400).
+  // NSH scrolls to bottom (150), sees near_start=true, and latches onLoadMoreAtStart while following=true.
+  ctrl.handleScroll(scrollEvent(150, 950, 800));
+  expect(ctrl.following()).toBe(true);
+  ctrl.handleLoadMoreAtStart();
+  expect(reachStartCount).toBe(0);
+
+  // User wheels up while a new turn is streaming: detaches follow AND fires onReachStart immediately
+  // without waiting for NSH to unlatch onLoadMoreAtStart.
+  ctrl.handleWheel(wheelEvent(-20));
+  expect(ctrl.following()).toBe(false);
+  expect(reachStartCount).toBe(1);
+
+  // Also works when detaching via non-wheel scroll (keyboard / scrollbar / drag) with no onWheel event.
+  ctrl.jumpToEnd({ animated: false });
+  ctrl.handleScroll(scrollEvent(150, 950, 800));
+  ctrl.handleLoadMoreAtStart();
+  expect(reachStartCount).toBe(1);
+  ctrl.handleScroll(scrollEvent(120, 950, 800));
+  expect(ctrl.following()).toBe(false);
+  expect(reachStartCount).toBe(2);
+});
+
+test("unmeasured upward wheel probes one frame and fires onReachStart only when no scroll occurs", () => {
+  let reachStartCount = 0;
+  let nextFrameId = 1;
+  const frames = new Map<number, (ts: number) => void>();
+  const ctrl = createTranscriptScrollController({
+    onReachStart: () => {
+      reachStartCount += 1;
+    },
+    requestFrame: cb => {
+      const id = nextFrameId++;
+      frames.set(id, cb);
+      return id;
+    },
+    cancelFrame: id => {
+      frames.delete(id);
+    },
+  });
+
+  // Unmeasured underfilled list (onScroll never fires): probe fires on next frame.
+  ctrl.handleWheel(wheelEvent(-24));
+  expect(reachStartCount).toBe(0);
+  expect(frames.size).toBe(1);
+  for (const [, cb] of [...frames]) cb(16);
+  frames.clear();
+  expect(reachStartCount).toBe(1);
+
+  // Unmeasured tall list (onScroll fires before next frame at y=1200 > 400): probe cancels cleanly.
+  ctrl.reset();
+  ctrl.handleWheel(wheelEvent(-24));
+  expect(frames.size).toBe(1);
+  ctrl.handleScroll(scrollEvent(1200, 2000, 800));
+  expect(frames.size).toBe(0);
+  expect(reachStartCount).toBe(1);
+});
+
+test("prepend anchor offset shift and short detached lists never falsely re-engage follow", () => {
+  const h = createHarness();
+  // Short list: rawMax = 0, y = 0.
+  h.ctrl.handleScroll(scrollEvent(0, 500, 600));
+  h.ctrl.detachForEarlierHistory();
+  expect(h.ctrl.following()).toBe(false);
+  // Does not block subsequent upward paging via navSuppressUntil.
+  expect(h.ctrl.navigationSettlesAt()).toBe(0);
+
+  // Even after grace expires, staying at y=0 on an underfilled list must NOT snap back to following.
+  h.advanceClock(500);
+  h.ctrl.handleScroll(scrollEvent(0, 500, 600));
+  expect(h.ctrl.following()).toBe(false);
+
+  // Earlier page prepends +1100pt while detached: native maintainVisibleContentPosition
+  // moves offset 0 -> 1100 and contentHeight 500 -> 1600 (rawMax 0 -> 1000, distFromEnd stays 0).
+  h.ctrl.notifyPrepended();
+  h.advanceClock(500);
+  h.ctrl.handleScroll(scrollEvent(1000, 1600, 600));
+  expect(h.ctrl.following()).toBe(false);
+
+  // Streaming tail growth while detached must NOT yank the reader back to bottom.
+  h.calls.length = 0;
+  h.ctrl.handleTailResize(48);
+  h.ctrl.notifyContentChanged();
+  h.flushFrame();
+  expect(h.calls).toEqual([]);
+});
+
+test("consecutive detachForNavigation calls defer onReachStart until the latest jump settles", async () => {
+  let reachStartCount = 0;
+  const ctrl = createTranscriptScrollController({
+    onReachStart: () => {
+      reachStartCount += 1;
+    },
+  });
+  ctrl.attach({ scrollToEnd() {} });
+
+  ctrl.handleScroll(scrollEvent(1200, 1800, 600));
+  ctrl.detachForNavigation(40);
+  ctrl.handleScroll(scrollEvent(0, 1800, 600));
+  expect(reachStartCount).toBe(0);
+
+  // Second navigation jump extends suppression before the first timer fires.
+  await new Promise(resolve => setTimeout(resolve, 20));
+  ctrl.detachForNavigation(60);
+  ctrl.handleScroll(scrollEvent(0, 1800, 600));
+  await new Promise(resolve => setTimeout(resolve, 30));
+  expect(reachStartCount).toBe(0);
+
+  // Once the extended suppression settles, onReachStart fires cleanly.
+  await new Promise(resolve => setTimeout(resolve, 50));
+  expect(reachStartCount).toBe(1);
+  ctrl.dispose();
+});
+
+test("following viewport resize re-pins to bottom when wrapped content grows taller", () => {
+  const h = createHarness();
+  // Resting at the bottom on desktop width (content 1800, viewport 800, y = 1000).
+  h.ctrl.handleScroll(scrollEvent(1000, 1800, 800));
+  expect(h.ctrl.following()).toBe(true);
+  h.calls.length = 0;
+
+  // Viewport narrows to phone width: wrapped markdown increases contentHeight 1800 -> 2600 while y stays 1000.
+  h.ctrl.handleScroll(scrollEvent(1000, 2600, 700));
+  expect(h.ctrl.following()).toBe(true);
+  h.flushFrame();
+  expect(h.calls).toEqual([{ kind: "end", animated: false }]);
+});
+
+test("jumpToEnd settles to true bottom when virtualized cells expand contentHeight after the initial jump", () => {
+  const h = createHarness();
+  // Reader scrolled up in history (content 2400, viewport 800, y = 200).
+  h.ctrl.handleScroll(scrollEvent(1600, 2400, 800));
+  h.ctrl.handleWheel(wheelEvent(-40));
+  h.ctrl.handleScroll(scrollEvent(200, 2400, 800));
+  expect(h.ctrl.following()).toBe(false);
+  h.calls.length = 0;
+
+  // Single Latest click triggers scrollToEnd; newly bound bottom turns expand contentHeight 2400 -> 3400.
+  h.ctrl.jumpToEnd({ animated: false });
+  h.flushFrame();
+  expect(h.ctrl.following()).toBe(true);
+  expect(h.calls.length).toBeGreaterThanOrEqual(1);
+  h.calls.length = 0;
+
+  // Initial scroll landed at old max (1600) while real measured content grew to 3400 (rawMax = 2600).
+  h.ctrl.handleScroll(scrollEvent(1600, 3400, 800));
+  h.flushFrame();
+  expect(h.calls).toEqual([{ kind: "end", animated: false }]);
+  expect(h.ctrl.following()).toBe(true);
+});

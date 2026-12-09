@@ -19,10 +19,6 @@ export function PhoneNavigationBar(props: PhoneNavigationBarProps): JSX.Element 
   const nativePhone = nativeIOSPhone();
   const stacked = () => large() && !nativePhone;
   const inlineLarge = () => large() && nativePhone;
-  const compactBar = <UiTheme.Provider value={componentAppearance()}>
-    <MobilePageHeader layout="bar" label={props.accessibilityLabel} title={props.title}
-      height={layout.phoneTopBarHeight} leading={props.leading} actions={props.trailing} />
-  </UiTheme.Provider>;
   return <If when={!nativePhone && !large()} else={
     <PhoneMaterial
       tone="canvas"
@@ -93,5 +89,10 @@ export function PhoneNavigationBar(props: PhoneNavigationBarProps): JSX.Element 
         </Text>
       </If>
     </PhoneMaterial>
-  }>{compactBar}</If>;
+  }>
+    <UiTheme.Provider value={componentAppearance()}>
+      <MobilePageHeader layout="bar" label={props.accessibilityLabel} title={props.title}
+        height={layout.phoneTopBarHeight} leading={props.leading} actions={props.trailing} />
+    </UiTheme.Provider>
+  </If>;
 }

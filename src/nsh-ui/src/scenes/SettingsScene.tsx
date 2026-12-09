@@ -9382,6 +9382,24 @@ export function SettingsScene(props: { dockedNavigation?: boolean; shellBackButt
             borderColor: palette().borderSubtle,
           }}
         >
+          <View style={{ paddingHorizontal: settingsNavigationMetrics.padding, paddingTop: settingsNavigationMetrics.padding, flexShrink: 0 }}>
+            <UiTheme.Provider value={componentAppearance()}>
+              <NavigationItem
+                label={tr("common.back")}
+                testID="settings-exit-back"
+                height={settingsNavigationMetrics.itemHeight}
+                onPress={() => {
+                  if (canGoBack()) goBackScene();
+                  else navigateScene(landingScene());
+                }}
+                leading={<Icon name="arrow-left" size={14} color={palette().textMuted} />}
+              >
+                <Text style={{ ...textStyle("label", { color: palette().text }), fontWeight: "500" }}>
+                  {tr("common.back")}
+                </Text>
+              </NavigationItem>
+            </UiTheme.Provider>
+          </View>
           <SettingsNavigationPanel />
         </View>
       </If>

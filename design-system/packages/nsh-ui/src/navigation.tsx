@@ -240,9 +240,9 @@ export function DocumentTabs(props: {
               borderRadius: pillRadius(), cursor: "pointer" }}>
             <View
               onLongPress={props.onContextMenu ? event => props.onContextMenu?.(id, event?.pagePosition ?? { x: 0, y: 0 }) : undefined}
-              style={{ flex: 1, minWidth: 0, height: "100%", paddingHorizontal: inset(),
-              flexDirection: "row", alignItems: "center", justifyContent: "center", gap: sizeToken("control.tabGroup.itemGap"),
-              clipPath: showClose() ? `inset(0 ${actionSize() + actionInset()}px 0 0)` : undefined }}>
+              style={{ flex: 1, minWidth: 0, height: "100%",
+                paddingHorizontal: Math.max(inset(), actionSize() + actionInset()),
+                flexDirection: "row", alignItems: "center", justifyContent: "center", gap: sizeToken("control.tabGroup.itemGap") }}>
               <If when={item().leading != null}>
                 <View testID={`${id}-leading`} style={{ flexShrink: 0, alignItems: "center", justifyContent: "center" }}>{item().leading}</View>
               </If>

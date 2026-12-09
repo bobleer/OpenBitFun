@@ -12,14 +12,16 @@
 // 3. Immediate upward-intent detection: observes `onWheel`, `onScrollDragStart`,
 //    and `onScroll` (including inside the bottom band) so the first upward
 //    gesture detaches follow without fighting the user.
-// 4. Overscroll & reflow immunity: clamps `offset.y` to `[0, rawMax]` so macOS
-//    rubber-band bounce and content shrinkage never trigger a false detach.
-// 5. Coarse signals only: exposes `following`, `scrolled`, and optional
-//    thresholded `farFromEnd` so high-frequency scrolling never triggers
-//    per-pixel reactive updates across the UI tree.
-// 6. Constant work per scroll frame: activity is a timestamp (no timer is
-//    armed per wheel or scroll event) and `onAtBottom` fires on transitions,
-//    not on every frame spent at the end.
+// 4. Overscroll, reflow, and prepend immunity: clamps `offset.y` to `[0, rawMax]`
+//    so macOS rubber-band bounce and content shrinkage never falsely detach, and
+//    requires genuine downward progress toward the end so prepend anchoring or
+//    short underfilled lists never falsely re-lock follow.
+// 5. Latch-proof upward history paging: unifies `<List onLoadMoreAtStart>`,
+//    scroll-geometry near-start detection, upward wheel on shallow/underfilled
+//    or unmeasured lists, and touch pull-down into one `onReachStart` contract,
+//    eliminating the dead zone where NSH latches `onLoadMoreAtStart` while
+//    `following()` is true.
+// 6. Coarse signals only & constant work per scroll frame.
 
 import { platform, signal, type Point, type ScrollEvent, type Signal, type WheelEvent } from "nsh";
 import { isHeadlessMotionSync } from "./ui/motion";
@@ -34,6 +36,9 @@ import { isHeadlessMotionSync } from "./ui/motion";
  */
 export const CONVERSATION_WHEEL_LINE_HEIGHT = platform.os === "windows" ? 33 : platform.os === "macos" ? 40 : platform.os === "linux" ? 53 : 0;
 
+/** Matches `<List loadMoreAtStartThreshold={0.5}>` so scroll-geometry detection aligns with NSH. */
+export const START_LOAD_THRESHOLD_RATIO = 0.5;
+
 export interface ScrollContainerTarget {
   scrollToEnd(options?: { animated?: boolean }): void;
   scrollToOffset?(options: { offset: number; animated?: boolean }): void;
@@ -45,10 +50,14 @@ export interface TranscriptScrollControllerOptions {
   reengageThreshold?: number;
   /** Optional distance threshold (in points) that toggles `farFromEnd`. */
   farThreshold?: number;
+  /** Fraction of viewport height from the start that counts as near-start for upward paging. */
+  startThresholdRatio?: number;
   /** Called whenever scroll settles at or re-engages the latest tail. */
   onAtBottom?: () => void;
   /** Called once when the viewport transitions from idle into active scrolling. */
   onScrollStart?: () => void;
+  /** Called when a detached reader reaches the start edge or scrolls up at the top of a short list. */
+  onReachStart?: () => void;
   /** Clock provider (injectable for deterministic tests). */
   now?: () => number;
   /** Injectable animation-frame scheduler for unit tests. */
@@ -82,10 +91,16 @@ export interface TranscriptScrollController {
   restore(snapshot: TranscriptScrollSnapshot): void;
   /** Attaches or detaches the underlying `<List>` / `<Scroll>` ref. */
   attach(ref: ScrollContainerTarget | undefined): void;
+  /** Binds or clears the handler invoked when upward paging should load earlier history. */
+  setStartReachHandler(handler: (() => void) | null): void;
   /** Resets geometry and re-engages follow (e.g. session switch). */
   reset(): void;
   /** Cancels pending frames/timers and releases the attached ref. */
   dispose(): void;
+  /** Observes `<List onLoadMoreAtStart>` without dropping latched approaches during follow mode. */
+  handleLoadMoreAtStart(): void;
+  /** Observes touch pull-down gestures when a short/unmeasured list cannot scroll further up. */
+  handleTouchPullStart(): void;
   /** Observes wheel/trackpad scroll events without blocking native scrolling. */
   handleWheel(event: WheelEvent, onUnderfilledUp?: () => void): void;
   /** Observes the start of a touch or scrollbar drag. */
@@ -111,19 +126,27 @@ export interface TranscriptScrollController {
   revealPoints(deltaPoints: number): void;
   /**
    * Notifies the controller that older rows were prepended above an unchanged tail.
-   * When the list already has scrollable extent, native `maintainVisibleContentPosition`
-   * keeps the viewport anchored; when underfilled or unmeasured, snap to the end
-   * immediately in the same frame so prepended history never flashes over the tail.
+   * When following and the list already has scrollable extent, native
+   * `maintainVisibleContentPosition` keeps the viewport anchored; when underfilled
+   * or unmeasured, snap to the end immediately in the same frame so prepended
+   * history never flashes over the tail. When detached, guard against native
+   * anchor offset adjustments falsely re-engaging follow.
    */
   notifyPrepended(): void;
   /** Explicitly re-engages follow and scrolls to the latest end (e.g. Latest pill / Send). */
   jumpToEnd(options?: { animated?: boolean }): void;
   /**
    * Detaches auto-follow for an intentional programmatic jump (TurnJumpRail,
-   * search match reveal, load earlier turns) so initial frames near the bottom
-   * cannot accidentally re-lock follow.
+   * search match reveal) so initial frames near the bottom cannot accidentally
+   * re-lock follow and upward paging waits for the jump to settle.
    */
   detachForNavigation(suppressMs?: number): void;
+  /**
+   * Detaches auto-follow when the reader explicitly requests earlier history
+   * (e.g. pressing "Load earlier"), protecting against prepend bottom re-lock
+   * without delaying subsequent upward paging.
+   */
+  detachForEarlierHistory(suppressMs?: number): void;
 }
 
 /** Default bottom re-engage band in points when scrolling downward. */
@@ -132,10 +155,16 @@ const DEFAULT_REENGAGE_THRESHOLD = 20;
 const UPWARD_STEP_EPSILON = 2;
 /** Minimum drop below adjusted high-water mark that detaches follow. */
 const HIGH_WATER_DETACH_EPSILON = 4;
-/** Grace period (ms) after upward wheel/scroll before bottom zone can re-engage. */
+/** Grace period (ms) after upward wheel/scroll or prepend before bottom zone can re-engage. */
 const WHEEL_DETACH_GRACE_MS = 340;
 /** Quiet window (ms) after wheel/scroll before hover effects resume. */
 const SCROLL_ACTIVE_SETTLE_MS = 140;
+/** Window (ms) during which a recent downward wheel counts as downward intent. */
+const DOWNWARD_WHEEL_INTENT_MS = 400;
+/** Delay after smooth-scroll motion pauses before verifying newly measured cells did not outgrow the jump target. */
+const JUMP_SETTLE_DELAY_MS = 180;
+/** Bounded follow-up passes when `jumpToEnd({ animated: true })` crosses unmeasured virtualized cells. */
+const JUMP_SETTLE_MAX_PASSES = 5;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -146,6 +175,7 @@ export function createTranscriptScrollController(
 ): TranscriptScrollController {
   const reengageThreshold = options.reengageThreshold ?? DEFAULT_REENGAGE_THRESHOLD;
   const farThreshold = options.farThreshold ?? 0;
+  const startThresholdRatio = options.startThresholdRatio ?? START_LOAD_THRESHOLD_RATIO;
   const now = options.now ?? (() => Date.now());
   const requestFrame =
     options.requestFrame ??
@@ -167,6 +197,7 @@ export function createTranscriptScrollController(
   const farFromEnd = signal(false);
 
   let target: ScrollContainerTarget | undefined;
+  let startReachHandler: (() => void) | null = options.onReachStart ?? null;
   let hasObservedScroll = false;
   let lastClampedY = 0;
   let lastRawMax = 0;
@@ -184,9 +215,21 @@ export function createTranscriptScrollController(
   let dragStartY = 0;
   let wheelDetachUntil = 0;
   let navSuppressUntil = 0;
+  let prependGraceUntil = 0;
+  let lastWheelDirection: "up" | "down" | null = null;
+  let lastWheelAt = Number.NEGATIVE_INFINITY;
+
+  /** Tracks whether NSH reported `onLoadMoreAtStart` while `following()` was true (and latched it). */
+  let startEdgeObservedWhileFollowing = false;
+  /** Tracks whether the detached viewport was already inside the near-start zone on the previous frame. */
+  let wasNearStartWhileDetached = false;
 
   let followRafId: number | null = null;
   let restoreRafId: number | null = null;
+  let unmeasuredUpProbeRafId: number | null = null;
+  let deferredStartTimer: ReturnType<typeof setTimeout> | null = null;
+  let jumpSettleTimer: ReturnType<typeof setTimeout> | null = null;
+  let jumpSettlePasses = 0;
   let pendingRestoreOffset: number | null = null;
 
   const setScrolledState = (next: boolean) => {
@@ -226,8 +269,113 @@ export function createTranscriptScrollController(
     }
   };
 
+  const cancelUnmeasuredUpProbe = () => {
+    if (unmeasuredUpProbeRafId !== null) {
+      cancelFrame(unmeasuredUpProbeRafId);
+      unmeasuredUpProbeRafId = null;
+    }
+  };
+
+  const cancelDeferredStart = () => {
+    if (deferredStartTimer !== null) {
+      clearTimeout(deferredStartTimer);
+      deferredStartTimer = null;
+    }
+  };
+
+  const cancelJumpSettle = () => {
+    if (jumpSettleTimer !== null) {
+      clearTimeout(jumpSettleTimer);
+      jumpSettleTimer = null;
+    }
+    jumpSettlePasses = 0;
+  };
+
+  const scheduleJumpSettle = () => {
+    if (jumpSettleTimer !== null) {
+      clearTimeout(jumpSettleTimer);
+      jumpSettleTimer = null;
+    }
+    if (jumpSettlePasses <= 0 || !following() || userDragging || !target) return;
+    jumpSettleTimer = setTimeout(() => {
+      jumpSettleTimer = null;
+      if (jumpSettlePasses <= 0 || !following() || userDragging || !target) {
+        jumpSettlePasses = 0;
+        return;
+      }
+      const distFromEnd = Math.max(0, lastRawMax - lastClampedY);
+      if (hasObservedScroll && distFromEnd > 4) {
+        jumpSettlePasses -= 1;
+        target.scrollToEnd({ animated: false });
+        options.onAtBottom?.();
+        if (jumpSettlePasses > 0) {
+          scheduleJumpSettle();
+        }
+      } else {
+        jumpSettlePasses = 0;
+      }
+    }, JUMP_SETTLE_DELAY_MS);
+  };
+
+  const isUnderfilled = () => lastViewportHeight > 0 && lastRawMax <= HIGH_WATER_DETACH_EPSILON;
+
+  const isNearStart = () =>
+    hasObservedScroll &&
+    lastViewportHeight > 0 &&
+    lastClampedY <= lastViewportHeight * startThresholdRatio;
+
+  const triggerStartReach = () => {
+    if (!startReachHandler) return;
+    const wait = navSuppressUntil - now();
+    if (wait > 0) {
+      if (deferredStartTimer !== null) return;
+      deferredStartTimer = setTimeout(() => {
+        deferredStartTimer = null;
+        if (!startReachHandler) return;
+        // Re-check in case a second programmatic navigation extended `navSuppressUntil`.
+        if (now() < navSuppressUntil) {
+          triggerStartReach();
+          return;
+        }
+        if (following() && !isUnderfilled() && hasObservedScroll) return;
+        if (isNearStart() || isUnderfilled() || !hasObservedScroll || startEdgeObservedWhileFollowing) {
+          startEdgeObservedWhileFollowing = false;
+          startReachHandler();
+        }
+      }, wait);
+      return;
+    }
+    cancelDeferredStart();
+    startEdgeObservedWhileFollowing = false;
+    startReachHandler();
+  };
+
+  const scheduleUnmeasuredUpProbe = () => {
+    if (!startReachHandler || hasObservedScroll) return;
+    const syncHeadless = options.requestFrame === undefined && (isHeadlessMotionSync() || typeof requestAnimationFrame !== "function");
+    if (syncHeadless) {
+      triggerStartReach();
+      return;
+    }
+    if (unmeasuredUpProbeRafId !== null) return;
+    const id = requestFrame(() => {
+      unmeasuredUpProbeRafId = null;
+      // If native `onScroll` did not fire within a frame of an upward wheel,
+      // the list is pinned at y=0 (underfilled) and cannot scroll up further.
+      if (!hasObservedScroll) {
+        triggerStartReach();
+      }
+    });
+    if (id < 0) {
+      triggerStartReach();
+    } else {
+      unmeasuredUpProbeRafId = id;
+    }
+  };
+
   const detachWithWheelGrace = (graceMs = WHEEL_DETACH_GRACE_MS) => {
     cancelFollowFrame();
+    cancelJumpSettle();
     if (following()) {
       following.set(false);
     }
@@ -259,7 +407,10 @@ export function createTranscriptScrollController(
 
   const reset = () => {
     cancelFollowFrame();
+    cancelJumpSettle();
     cancelRestoreFrame();
+    cancelUnmeasuredUpProbe();
+    cancelDeferredStart();
     pendingRestoreOffset = null;
     hasObservedScroll = false;
     lastClampedY = 0;
@@ -274,6 +425,11 @@ export function createTranscriptScrollController(
     dragStartY = 0;
     wheelDetachUntil = 0;
     navSuppressUntil = 0;
+    prependGraceUntil = 0;
+    lastWheelDirection = null;
+    lastWheelAt = Number.NEGATIVE_INFINITY;
+    startEdgeObservedWhileFollowing = false;
+    wasNearStartWhileDetached = false;
     setScrolledState(false);
     setFarState(false);
     following.set(true);
@@ -288,7 +444,10 @@ export function createTranscriptScrollController(
 
   const restore = (state: TranscriptScrollSnapshot) => {
     cancelFollowFrame();
+    cancelJumpSettle();
     cancelRestoreFrame();
+    cancelUnmeasuredUpProbe();
+    cancelDeferredStart();
     hasObservedScroll = false;
     lastClampedY = Math.max(0, Number.isFinite(state.offsetY) ? state.offsetY : 0);
     lastRawMax = 0;
@@ -301,6 +460,11 @@ export function createTranscriptScrollController(
     lastActivityAt = Number.NEGATIVE_INFINITY;
     dragStartY = 0;
     wheelDetachUntil = 0;
+    prependGraceUntil = 0;
+    lastWheelDirection = null;
+    lastWheelAt = Number.NEGATIVE_INFINITY;
+    startEdgeObservedWhileFollowing = false;
+    wasNearStartWhileDetached = false;
     navSuppressUntil = state.following ? 0 : now() + 500;
     pendingRestoreOffset = state.following ? null : lastClampedY;
     setScrolledState(state.scrolled);
@@ -308,7 +472,22 @@ export function createTranscriptScrollController(
     following.set(state.following);
   };
 
-  const isUnderfilled = () => lastViewportHeight > 0 && lastRawMax <= HIGH_WATER_DETACH_EPSILON;
+  const handleLoadMoreAtStart = () => {
+    if (following()) {
+      // NSH edge-latches `onLoadMoreAtStart` per `(near_start, count)`. Record
+      // that the start edge was already reached so detaching follow immediately
+      // triggers upward paging even if NSH stays latched.
+      startEdgeObservedWhileFollowing = true;
+      return;
+    }
+    triggerStartReach();
+  };
+
+  const handleTouchPullStart = () => {
+    if (isUnderfilled() || !hasObservedScroll || isNearStart() || startEdgeObservedWhileFollowing) {
+      triggerStartReach();
+    }
+  };
 
   const handleWheel = (event: WheelEvent, onUnderfilledUp?: () => void) => {
     // Ignore pinch-to-zoom gestures (Ctrl + wheel on Windows/web).
@@ -323,18 +502,36 @@ export function createTranscriptScrollController(
     pendingRestoreOffset = null;
 
     if (dy < -0.5) {
+      lastWheelDirection = "up";
+      lastWheelAt = now();
+      const verticalUp = Math.abs(dx) < -dy;
       // Only detach when the list actually has scrollable extent or scroll offset.
       if (lastRawMax > HIGH_WATER_DETACH_EPSILON || lastClampedY > HIGH_WATER_DETACH_EPSILON) {
         detachWithWheelGrace();
-      } else if (isUnderfilled() && Math.abs(dx) < -dy) {
+        if (verticalUp && (isNearStart() || startEdgeObservedWhileFollowing)) {
+          wasNearStartWhileDetached = isNearStart();
+          triggerStartReach();
+        }
+      } else if (isUnderfilled() && verticalUp) {
         onUnderfilledUp?.();
+        triggerStartReach();
+      } else if (!hasObservedScroll && verticalUp) {
+        if (startEdgeObservedWhileFollowing) {
+          triggerStartReach();
+        } else {
+          scheduleUnmeasuredUpProbe();
+        }
       }
       return;
     }
 
-    // Downward wheel clears upward-wheel grace immediately so reversing back
-    // toward the tail feels responsive.
+    // Downward wheel clears upward-wheel and prepend grace immediately so
+    // reversing back toward the tail feels responsive.
+    cancelUnmeasuredUpProbe();
+    lastWheelDirection = "down";
+    lastWheelAt = now();
     wheelDetachUntil = 0;
+    prependGraceUntil = 0;
     if (
       !following() &&
       !userDragging &&
@@ -344,6 +541,7 @@ export function createTranscriptScrollController(
     ) {
       following.set(true);
       highWaterY = lastClampedY;
+      wasNearStartWhileDetached = false;
       options.onAtBottom?.();
     }
   };
@@ -351,12 +549,14 @@ export function createTranscriptScrollController(
   const handleScrollDragStart = (event: { offset: Point }) => {
     markScrollActivity();
     cancelRestoreFrame();
+    cancelUnmeasuredUpProbe();
     pendingRestoreOffset = null;
     userDragging = true;
     dragStartY = hasObservedScroll
       ? clamp(event.offset.y, 0, Math.max(lastRawMax, event.offset.y))
       : Math.max(0, event.offset.y);
     cancelFollowFrame();
+    cancelJumpSettle();
   };
 
   const handleScrollDragEnd = (event: { offset: Point }) => {
@@ -370,17 +570,23 @@ export function createTranscriptScrollController(
     if (following()) {
       if (endY < dragStartY - 3) {
         detachWithWheelGrace();
+        if (isNearStart() || startEdgeObservedWhileFollowing) {
+          wasNearStartWhileDetached = isNearStart();
+          triggerStartReach();
+        }
       } else if (hasObservedScroll && lastRawMax - endY > 2) {
         scheduleFollowEnd();
       }
     } else if (
-      now() >= navSuppressUntil &&
+      now() >= Math.max(navSuppressUntil, prependGraceUntil) &&
       hasObservedScroll &&
+      lastRawMax > HIGH_WATER_DETACH_EPSILON &&
       lastRawMax - endY <= reengageThreshold &&
       (endY > dragStartY + 2 || lastRawMax - endY <= 4)
     ) {
       following.set(true);
       highWaterY = endY;
+      wasNearStartWhileDetached = false;
       options.onAtBottom?.();
     }
   };
@@ -388,6 +594,7 @@ export function createTranscriptScrollController(
   const handleMomentumStart = () => {
     markScrollActivity();
     cancelRestoreFrame();
+    cancelUnmeasuredUpProbe();
     pendingRestoreOffset = null;
     inMomentum = true;
     if (!following()) {
@@ -399,21 +606,25 @@ export function createTranscriptScrollController(
     inMomentum = false;
     // The fling has settled: hover may resume at once.
     lastActivityAt = Number.NEGATIVE_INFINITY;
-    const suppressUntil = Math.max(wheelDetachUntil, navSuppressUntil);
+    const suppressUntil = Math.max(wheelDetachUntil, navSuppressUntil, prependGraceUntil);
     if (
       !following() &&
       !userDragging &&
       now() >= suppressUntil &&
       hasObservedScroll &&
+      lastRawMax > HIGH_WATER_DETACH_EPSILON &&
       lastRawMax - lastClampedY <= 4
     ) {
       following.set(true);
       highWaterY = lastClampedY;
+      wasNearStartWhileDetached = false;
       options.onAtBottom?.();
     }
   };
 
   const handleScroll = (event: ScrollEvent) => {
+    cancelUnmeasuredUpProbe();
+
     const contentHeight = Math.max(0, event.contentSize.height);
     const viewportHeight = Math.max(0, event.size.height);
     const rawMax = Math.max(0, contentHeight - viewportHeight);
@@ -423,6 +634,8 @@ export function createTranscriptScrollController(
     const prevObserved = hasObservedScroll;
     const prevClampedY = lastClampedY;
     const prevRawMax = lastRawMax;
+    const prevViewportHeight = lastViewportHeight;
+    const prevDistFromEnd = prevObserved ? Math.max(0, prevRawMax - prevClampedY) : distFromEnd;
     const maxShrink = prevObserved ? Math.max(0, prevRawMax - rawMax) : 0;
 
     hasObservedScroll = true;
@@ -453,10 +666,19 @@ export function createTranscriptScrollController(
     const droppedBelowHighWater = prevObserved && clampedY < highWaterY - HIGH_WATER_DETACH_EPSILON;
     const draggedUp = userDragging && clampedY < dragStartY - UPWARD_STEP_EPSILON;
     const movedUp = steppedUp || droppedBelowHighWater || draggedUp;
+    const nearStartNow = isNearStart();
+
+    if (!nearStartNow) {
+      startEdgeObservedWhileFollowing = false;
+    }
 
     if (following() && movedUp) {
       // Detach immediately even if the user is still inside the bottom band.
       detachWithWheelGrace();
+      wasNearStartWhileDetached = nearStartNow;
+      if (nearStartNow || startEdgeObservedWhileFollowing) {
+        triggerStartReach();
+      }
       return;
     }
 
@@ -466,23 +688,59 @@ export function createTranscriptScrollController(
       if (clampedY > highWaterY) {
         highWaterY = clampedY;
       }
+      wasNearStartWhileDetached = false;
+      if (jumpSettlePasses > 0 && !userDragging) {
+        // Re-arm the settle check so we wait for smooth animation to finish,
+        // then snap if newly bound virtualized cells grew `contentHeight` past
+        // the initial `scrollToEnd` target.
+        scheduleJumpSettle();
+      } else if (
+        !userDragging &&
+        prevObserved &&
+        distFromEnd > 4 &&
+        (rawMax > prevRawMax + 2 || Math.abs(viewportHeight - prevViewportHeight) > 1)
+      ) {
+        // Content expanded (for example, viewport resize re-wrapped markdown or
+        // bottom cells measured taller) while following tail: stay pinned at end.
+        scheduleFollowEnd();
+      }
       return;
     }
 
-    // Currently detached: re-engage only when reaching the bottom without upward intent.
-    const suppressUntil = Math.max(wheelDetachUntil, navSuppressUntil);
-    const movedDown = !prevObserved || clampedY > prevClampedY + 0.5;
-    const atExactEnd = distFromEnd <= 4;
+    // Currently detached: re-engage only on genuine downward progress toward
+    // the end (never from a prepend anchor offset shift or an underfilled list).
+    const currentNow = now();
+    const suppressUntil = Math.max(wheelDetachUntil, navSuppressUntil, prependGraceUntil);
+    const movedCloserToEnd = prevObserved && distFromEnd < prevDistFromEnd - 0.5;
+    const recentDownwardWheel =
+      lastWheelDirection === "down" && currentNow - lastWheelAt <= DOWNWARD_WHEEL_INTENT_MS;
+    const atExactEndWithIntent =
+      rawMax > HIGH_WATER_DETACH_EPSILON &&
+      distFromEnd <= 4 &&
+      (movedCloserToEnd || recentDownwardWheel);
+
     if (
       distFromEnd <= reengageThreshold &&
       !userDragging &&
       !movedUp &&
-      now() >= suppressUntil &&
-      (movedDown || atExactEnd)
+      currentNow >= suppressUntil &&
+      (movedCloserToEnd || atExactEndWithIntent)
     ) {
       following.set(true);
       highWaterY = clampedY;
+      wasNearStartWhileDetached = false;
       options.onAtBottom?.();
+      return;
+    }
+
+    if (nearStartNow) {
+      const enteredNearStart = !wasNearStartWhileDetached;
+      wasNearStartWhileDetached = true;
+      if (enteredNearStart || movedUp || startEdgeObservedWhileFollowing) {
+        triggerStartReach();
+      }
+    } else {
+      wasNearStartWhileDetached = false;
     }
   };
 
@@ -510,12 +768,19 @@ export function createTranscriptScrollController(
     if (!target || userDragging || !hasObservedScroll) return;
     if (!Number.isFinite(deltaPoints) || Math.abs(deltaPoints) < 0.5) return;
     cancelFollowFrame();
+    cancelJumpSettle();
     if (following()) following.set(false);
     target.scrollToOffset?.({ offset: lastClampedY + deltaPoints, animated: true });
   };
 
   const notifyPrepended = () => {
-    if (!following() || userDragging || !target) return;
+    if (!following()) {
+      // Guard detached readers against native `maintainVisibleContentPosition`
+      // offset shifts falsely re-engaging follow.
+      prependGraceUntil = Math.max(prependGraceUntil, now() + WHEEL_DETACH_GRACE_MS);
+      return;
+    }
+    if (userDragging || !target) return;
     if (hasObservedScroll && !isUnderfilled()) return;
     cancelFollowFrame();
     target.scrollToEnd({ animated: false });
@@ -525,9 +790,14 @@ export function createTranscriptScrollController(
   const jumpToEnd = (jumpOptions?: { animated?: boolean }) => {
     wheelDetachUntil = 0;
     navSuppressUntil = 0;
+    prependGraceUntil = 0;
     cancelFollowFrame();
+    cancelJumpSettle();
     cancelRestoreFrame();
+    cancelUnmeasuredUpProbe();
+    cancelDeferredStart();
     pendingRestoreOffset = null;
+    wasNearStartWhileDetached = false;
     following.set(true);
     highWaterY = lastClampedY;
     if (!target) return;
@@ -535,13 +805,19 @@ export function createTranscriptScrollController(
     target.scrollToEnd({ animated });
     if (!animated) {
       scheduleFollowEnd();
+    } else {
+      jumpSettlePasses = JUMP_SETTLE_MAX_PASSES;
+      scheduleJumpSettle();
     }
     options.onAtBottom?.();
   };
 
   const detachForNavigation = (suppressMs = 500) => {
     cancelFollowFrame();
+    cancelJumpSettle();
     cancelRestoreFrame();
+    cancelUnmeasuredUpProbe();
+    cancelDeferredStart();
     pendingRestoreOffset = null;
     if (following()) {
       following.set(false);
@@ -549,13 +825,30 @@ export function createTranscriptScrollController(
     navSuppressUntil = Math.max(navSuppressUntil, now() + suppressMs);
   };
 
+  const detachForEarlierHistory = (suppressMs = WHEEL_DETACH_GRACE_MS) => {
+    cancelFollowFrame();
+    cancelJumpSettle();
+    cancelRestoreFrame();
+    cancelUnmeasuredUpProbe();
+    pendingRestoreOffset = null;
+    if (following()) {
+      following.set(false);
+    }
+    prependGraceUntil = Math.max(prependGraceUntil, now() + suppressMs);
+  };
+
   const dispose = () => {
     cancelFollowFrame();
+    cancelJumpSettle();
     cancelRestoreFrame();
+    cancelUnmeasuredUpProbe();
+    cancelDeferredStart();
     pendingRestoreOffset = null;
     userDragging = false;
     inMomentum = false;
     lastActivityAt = Number.NEGATIVE_INFINITY;
+    startEdgeObservedWhileFollowing = false;
+    wasNearStartWhileDetached = false;
     target = undefined;
   };
 
@@ -585,8 +878,17 @@ export function createTranscriptScrollController(
         if (id >= 0) restoreRafId = id;
       }
     },
+    setStartReachHandler: handler => {
+      startReachHandler = handler;
+      if (!handler) {
+        cancelUnmeasuredUpProbe();
+        cancelDeferredStart();
+      }
+    },
     reset,
     dispose,
+    handleLoadMoreAtStart,
+    handleTouchPullStart,
     handleWheel,
     handleScrollDragStart,
     handleScrollDragEnd,
@@ -599,5 +901,6 @@ export function createTranscriptScrollController(
     notifyPrepended,
     jumpToEnd,
     detachForNavigation,
+    detachForEarlierHistory,
   };
 }

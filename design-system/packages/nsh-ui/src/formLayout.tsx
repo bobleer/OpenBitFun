@@ -32,25 +32,30 @@ type FormSectionHeadingProps = {
 };
 
 export function FormSectionHeader(props: FormSectionHeadingProps) {
-  return <View style={{ flexDirection: props.compact ? "column" : "row", flexWrap: props.compact ? undefined : "wrap",
-    alignItems: props.inline && !props.compact ? "center" : "flex-start", minWidth: 0,
-    columnGap: sizeToken("layout.formSection.headerGap"), rowGap: space(2),
+  return <View selectable={props.selectable && Boolean(props.title || props.description)} style={{ flexDirection: "column", minWidth: 0,
+    gap: sizeToken("layout.formSection.titleDescriptionGap"),
     paddingHorizontal: props.inline ? fieldRowInset(Boolean(props.compact)) : undefined,
     paddingTop: props.inline ? space(2) : undefined, paddingBottom: props.inline ? space(1) : undefined }}>
-    {props.leading}
-    <If when={props.title || props.description}>
-      <View selectable={props.selectable && Boolean(props.title && props.description)}
-        style={{ flexGrow: 1, flexShrink: 1, flexBasis: props.compact ? undefined : 240, minWidth: 0, maxWidth: "100%",
-          gap: sizeToken("layout.formSection.titleDescriptionGap") }}>
-        <If when={props.title}><Text role="header" style={{ ...textRecipe(props.inline ? "type.label.md" : "type.heading.section"),
-          color: token(props.inline ? "color.content.secondary" : "color.content.primary") }}>{props.title}</Text></If>
-        <If when={props.description}><Text style={{ ...textRecipe("type.body.sm"),
-          color: token("color.content.primary"), maxWidth: 600 }}>{props.description}</Text></If>
+    <If when={props.leading || props.title || props.extra != null}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", minWidth: 0,
+        columnGap: sizeToken("layout.formSection.headerGap"), rowGap: space(2) }}>
+        {props.leading}
+        <If when={props.title}>
+          <Text role="header" style={{
+            ...textRecipe(props.inline ? "type.label.md" : "type.heading.section"),
+            color: token(props.inline ? "color.content.secondary" : "color.content.primary"),
+            flexGrow: 1, flexShrink: 1, minWidth: 0,
+          }}>{props.title}</Text>
+        </If>
+        <If when={props.extra != null}>
+          <View style={{ ...fieldInlineRowStyle, flexWrap: "wrap", gap: space(3), minWidth: 0,
+            maxWidth: "100%", flexShrink: 0, marginLeft: "auto" }}>{props.extra}</View>
+        </If>
       </View>
     </If>
-    <If when={props.extra != null}>
-      <View style={{ ...fieldInlineRowStyle, flexWrap: "wrap", gap: space(3), minWidth: 0,
-        maxWidth: "100%", marginLeft: props.compact ? undefined : "auto" }}>{props.extra}</View>
+    <If when={props.description}>
+      <Text style={{ ...textRecipe("type.body.sm"),
+        color: token("color.content.primary"), maxWidth: 600 }}>{props.description}</Text>
     </If>
   </View>;
 }

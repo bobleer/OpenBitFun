@@ -22,6 +22,7 @@ import {
   type ViewRef,
   untracked,
 } from "nsh";
+import { Button as NativeButton } from "nsh/base";
 import {
   backendConnection,
   bindWindowShell,
@@ -66,7 +67,7 @@ import { WorkbenchCanvas } from "../../design-system/packages/nsh-ui/src/workben
 import { ScrollArea } from "../../design-system/packages/nsh-ui/src/content";
 import { SideDrawer } from "../../design-system/packages/nsh-ui/src/mobile";
 import { NavigationItem, NavigationLabel, NavigationPanel, PillTabs, SplitViewSurface, ToolbarGroup } from "../../design-system/packages/nsh-ui/src/navigation";
-import { installSystemBack } from "./src/navigationHistory";
+import { initialUrlScene, installSystemBack } from "./src/navigationHistory";
 import { subscribeAgentEvents } from "./src/agentEvents";
 import { installBackendResync } from "./src/backendResync";
 import { installControlPresenter, presentControlTarget, resolveControlDestination,
@@ -173,6 +174,7 @@ import {
   resolveSceneAlias,
   landingScene,
   navHistory,
+  replaceCurrentScene,
   resetNavigation,
 } from "./src/state";
 import {
@@ -3049,25 +3051,30 @@ function PhoneTopBar() {
             />
           </If>
           <If when={isTab()}>
-            <View
-              role="button"
+            <NativeButton
               accessibilityLabel="phone-account"
+              tooltip={tr("nav.settings")}
               onPress={() => navigateScene("settings")}
+              hoverStyle={{ backgroundColor: palette().panelHover }}
               activeStyle={tactileActiveStyle(0.96)}
               focusVisibleStyle={focusRingStyle()}
               style={{
                 width: layout.touchTarget,
                 height: layout.touchTarget,
+                flexShrink: 0,
                 alignItems: "center",
                 justifyContent: "center",
                 borderRadius: radii.pill,
+                backgroundColor: "transparent",
                 cursor: "pointer",
                 userSelect: "none",
                 ...pressTransition(MOTION_DURATION.fast),
               }}
             >
-              <AccountAvatar size={28} />
-            </View>
+              <View accessibilityElementsHidden style={{ pointerEvents: "none" }}>
+                <AccountAvatar size={28} />
+              </View>
+            </NativeButton>
           </If>
         </>
       }
@@ -3267,6 +3274,7 @@ function AuxPaneSheet() {
             top: 0,
             right: onLeft() ? 0 : sheetAuxWidth(),
             bottom: 0,
+            backgroundColor: palette().scrimBg,
           }}
         />
         <View
@@ -3644,19 +3652,31 @@ function StudioApp() {
 
   // wave23-E: a phone opens on its first screen, the session list (the
   // account's device tree), instead of the desktop's session view; only at
-  // start (a desktop window narrowed later keeps what it shows).
+  // start (a desktop window narrowed later keeps what it shows), and never
+  // overriding an explicit `#scene=...` hash route such as `#scene=settings`.
   let landingDecided = false;
+  const requestedUrlScene = initialUrlScene();
   effect(() => {
     const compact = compactShell();
     // Decided once, when the window first has a width.
     if (landingDecided || shellWidth() <= 0) return;
     landingDecided = true;
     if (!compact || superAgentUi()) return;
+    if (requestedUrlScene && requestedUrlScene !== landingScene() && requestedUrlScene !== "all-sessions") return;
     untracked(() => {
       const history = navHistory();
       if (history.length !== 1 || history[0] !== landingScene() || activeScene() !== landingScene()) return;
       resetNavigation("all-sessions");
     });
+  });
+
+  // When a phone window widens past the phone breakpoint while on `all-sessions`,
+  // sync the route to `sessions` so `#scene=all-sessions` never stays stale in the URL.
+  effect(() => {
+    if (shellWidth() <= 0 || compactShell()) return;
+    if (activeScene() === "all-sessions") {
+      untracked(() => replaceCurrentScene("sessions"));
+    }
   });
 
   // Entering a compact layout folds the sidebar away; picking a scene there closes it again.
@@ -3991,13 +4011,21 @@ function StudioApp() {
  * once a device is connected.
  */
 function App() {
+  const toastBottomOffset = computed(() => {
+    if (!compactShell()) return 0;
+    if (auxPaneOpen() && auxFillsScene()) return 0;
+    const scene = activeScene();
+    if (scene === "sessions" && activeSessionId()) return 136;
+    if (phoneTabScenes().includes(scene)) return layout.phoneTabBarHeight + space.sm;
+    return 0;
+  });
   return (
     <View style={{ flex: 1, minHeight: 0, flexDirection: "column" }}>
       <If when={hasWindowsTitleBar()}>
         <WindowsTitleBar />
       </If>
       {controllerPort() ? <ControllerShell>{() => <StudioApp />}</ControllerShell> : <StudioApp />}
-      <ToastHost />
+      <ToastHost bottomOffset={toastBottomOffset()} />
     </View>
   );
 }

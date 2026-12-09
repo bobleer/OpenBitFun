@@ -1378,7 +1378,7 @@ export function TerminalScene(props: { compact?: boolean } = {}) {
             edgeColor={palette().canvasSubtle}
             scrollbarVisibility="hidden"
             style={{ flex: 1, minWidth: 0 }}
-            contentStyle={{ flexDirection: "row", alignItems: "center", gap: space.xs, paddingHorizontal: space.sm }}
+            contentStyle={{ flexDirection: "row", alignItems: "center", gap: space.xs, paddingLeft: space.sm, paddingRight: space.lg }}
           >
             <Each
               of={[

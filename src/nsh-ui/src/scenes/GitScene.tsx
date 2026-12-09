@@ -942,7 +942,12 @@ function WorkingCopyView(props: { compact?: boolean; stacked?: boolean; aux?: bo
         <Scroll
           smoothWheel
           style={{ flex: 1, minHeight: 0 }}
-          contentStyle={{ padding: props.compact ? 6 : 8, gap: props.compact ? 6 : 8 }}
+          contentStyle={{
+            paddingHorizontal: props.compact ? 6 : 8,
+            paddingTop: props.compact ? 6 : 8,
+            paddingBottom: props.compact ? space.lg : space.md,
+            gap: props.compact ? 6 : 8,
+          }}
         >
           <If when={totalWorkingChanges() === 0}>
             <View style={{ alignItems: "center", justifyContent: "center", paddingVertical: 16 }}>

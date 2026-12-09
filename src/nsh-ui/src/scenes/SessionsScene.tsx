@@ -24,7 +24,7 @@ import type {
   ViewStyle,
   ViewToken,
 } from "nsh";
-import { DiffView, Input, TextView } from "nsh/base";
+import { Button as NativeButton, DiffView, Input, TextView } from "nsh/base";
 import { Haptics } from "nsh/mobile";
 import { CaptionActionStrip, SceneAtWindowTop, SceneCaptionInset, SceneLeadingNavigation, SceneToolbarBottomPadding, SceneWorkbenchTabs } from "../ui/titleBar";
 import { backendConnection, fleetActive, fleetDeviceContext, invokeCommand } from "../bridge";
@@ -386,6 +386,7 @@ import {
   auxPaneSide,
   auxPaneTab,
   canGoBack,
+  canLoadEarlierTurnsNow,
   composerFocusRequest,
   goBackScene,
   navigateScene,
@@ -405,13 +406,14 @@ import {
   isSessionArchived,
   isSubagentSession,
   loadEarlierTurns,
+  loadingEarlierTurns,
   loadTurns,
   onSplitPaneTransfer,
   openInAuxPane,
   pendingTurnState,
   registerTranscriptAutoBackfillGuard,
-  registerTranscriptBeforePrependListener,
   renameSession,
+  resumePrimaryAutoBackfill,
   runningTurnId,
   secondarySessionDevice,
   secondarySessionId,
@@ -441,20 +443,22 @@ import {
 import {
   addSecondaryFileAttachment,
   addSecondarySessionReference,
+  canLoadSecondaryEarlierTurnsNow,
   closeSplitPane,
   createSecondarySession,
   loadSecondaryEarlierTurns,
   loadSecondaryTurns,
   openSplitPane,
   registerSecondaryAutoBackfillGuard,
-  registerSecondaryBeforePrependListener,
   removeSecondaryFileAttachment,
   removeSecondaryImageAttachment,
   removeSecondarySessionReference,
+  resumeSecondaryAutoBackfill,
   secondaryComposerText,
   secondaryFileAttachments,
   secondaryHasEarlierTurns,
   secondaryImageAttachments,
+  secondaryLoadingEarlierTurns,
   secondaryPendingTurnState,
   secondaryRunningTurnId,
   secondarySendNotice,
@@ -721,7 +725,10 @@ const slashMenuPlacement = signal<Placement>("top");
 const permissionModePlacement = signal<Placement>("top");
 const contextUsagePlacement = signal<Placement>("top");
 const primaryScroll = createTranscriptScrollController({
-  onAtBottom: () => syncActiveRailForLatest(),
+  onAtBottom: () => {
+    syncActiveRailForLatest();
+    resumePrimaryAutoBackfill({ onlyIfPaused: true });
+  },
   onScrollStart: () => {
     if (hoveredPrimaryTurnKey()) hoveredPrimaryTurnKey.set("");
   },
@@ -4280,18 +4287,18 @@ function DesktopWelcome() {
 /** Subtle elevated floating circular scroll-to-bottom control. */
 function LatestPill(props?: { onPress?: () => void; accessibilityLabel?: string }) {
   const motion = enterMotion("fadeInUp", MOTION_DURATION.fast);
-  const size = () => (compactLayout() ? layout.touchTarget : controlHeight.md);
+  const size = () => (compactLayout() ? 36 : controlHeight.md);
   return (
-    <View
-      role="button"
+    <NativeButton
       accessibilityLabel={props?.accessibilityLabel ?? "Latest"}
       tooltip={resolveTooltip(tr("sessions.latest"))}
+      hitSlop={compactLayout() ? touchSlop(36) : undefined}
       onPress={props?.onPress ?? jumpToTranscriptEndSmooth}
       style={[
         {
           position: "absolute",
           bottom: space.sm,
-          ...(compactLayout() ? { right: space.lg } : { alignSelf: "center" }),
+          ...(compactLayout() ? { right: space.md } : { alignSelf: "center" }),
           width: size(),
           height: size(),
           alignItems: "center",
@@ -4314,7 +4321,7 @@ function LatestPill(props?: { onPress?: () => void; accessibilityLabel?: string 
       focusVisibleStyle={focusRingStyle()}
     >
       <Icon name="arrow-down" size={14} color={palette().text} />
-    </View>
+    </NativeButton>
   );
 }
 
@@ -4438,20 +4445,19 @@ const visibleTurnRows = computed<TurnRow[]>(() => {
 /** The persisted turns the transcript draws, in order. */
 const visibleTurns = computed(() => visibleTurnRows().map(row => row.turn));
 
-const loadingEarlier = signal(false);
-
 /**
  * Widens the history window while NSH `<List maintainVisibleContentPosition>`
  * natively keeps the visible rows anchored in place above the reader's viewport.
  */
-async function showEarlierTurns(): Promise<void> {
-  if (loadingEarlier() || !hasEarlierTurns()) return;
-  loadingEarlier.set(true);
-  primaryScroll.detachForNavigation(300);
+async function showEarlierTurns(options?: { force?: boolean }): Promise<void> {
+  if (!canLoadEarlierTurnsNow(options)) return;
+  primaryScroll.detachForEarlierHistory();
   try {
-    await loadEarlierTurns();
-  } finally {
-    loadingEarlier.set(false);
+    await loadEarlierTurns(options);
+  } catch (error) {
+    if (options?.force) {
+      turnError.set(error instanceof Error ? error.message : String(error));
+    }
   }
 }
 
@@ -4896,7 +4902,7 @@ interface SessionTranscriptListProps {
   railTurnRows: () => TurnRow[];
   hasEarlier: () => boolean;
   loadingEarlier: () => boolean;
-  onLoadEarlier: () => void;
+  onLoadEarlier: (options?: { force?: boolean }) => void;
   scrollController: TranscriptScrollController;
   onListRef: (ref: ListRef | undefined) => void;
   onViewableItemsChange: (viewableItems: ReadonlyArray<ViewToken<TranscriptBlockRow>>) => void;
@@ -5255,14 +5261,16 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
     for (const row of activeSnapshot().railRows) map.set(row.key, row);
     return map;
   });
-  let deferredEarlierLoad: ReturnType<typeof setTimeout> | null = null;
+  const isTransitioning = () => stage() === "fading-out" || stage() === "waiting-load";
+  props.scrollController.setStartReachHandler(() => {
+    if (isTransitioning() || !props.hasEarlier() || props.loadingEarlier()) return;
+    props.onLoadEarlier();
+  });
   cleanup(() => {
+    props.scrollController.setStartReachHandler(null);
     cancelGrace();
     stopFade();
-    if (deferredEarlierLoad) clearTimeout(deferredEarlierLoad);
-    deferredEarlierLoad = null;
   });
-  const isTransitioning = () => stage() === "fading-out" || stage() === "waiting-load";
   // The list inserts a folded group's steps where the group sits and keeps the rows under the
   // click where they were, so opening a group near the bottom edge puts its steps below the
   // viewport: the chevron turns and nothing else appears until the reader scrolls by hand.
@@ -5288,32 +5296,9 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
     });
   };
   cleanup(addFoldedGroupOpenListener(revealFoldedSteps));
-  const requestEarlierTurns = (): void => {
-    // A short tail can touch both edges on mount. Its initial backfill already
-    // owns paging until the reader scrolls or jumps away from the latest turn.
-    if (isTransitioning() || props.scrollController.following() || !props.hasEarlier() || props.loadingEarlier()) return;
-    const wait = props.scrollController.navigationSettlesAt() - Date.now();
-    if (wait > 0) {
-      if (deferredEarlierLoad) return;
-      const key = displayedKey();
-      deferredEarlierLoad = setTimeout(() => {
-        deferredEarlierLoad = null;
-        if (displayedKey() === key && !isTransitioning()) requestEarlierTurns();
-      }, wait);
-      return;
-    }
-    props.onLoadEarlier();
-  };
-  // A folded history can reach both edges before the first gesture. Paging on
-  // explicit input also works after the native list has reported its top edge.
-  const requestUnderfilledPage = () => {
-    if (!isTransitioning() && props.hasEarlier() && !props.loadingEarlier() && props.scrollController.navigationSettlesAt() <= Date.now()) {
-      props.onLoadEarlier();
-    }
-  };
 
   const renderHeader = () => (
-    <If when={activeSnapshot().hasEarlier && activeSnapshot().visibleTurnCount > 0}>
+    <If when={activeSnapshot().hasEarlier}>
       <View style={{ width: "100%", alignItems: "center", paddingTop: TRANSCRIPT_TURN_GAP }}>
         <View style={{ width: "100%", maxWidth: contentWidth(), gap: space.md }}>
           <View style={{ alignSelf: "center" }}>
@@ -5324,7 +5309,7 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
               leadingIcon="history"
               loading={props.loadingEarlier()}
               accessibilityLabel={props.loadEarlierAccessibilityLabel}
-              onPress={props.onLoadEarlier}
+              onPress={() => props.onLoadEarlier({ force: true })}
             />
           </View>
         </View>
@@ -5357,14 +5342,16 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
               initialScrollAtEnd={startAtEnd}
               maintainVisibleContentPosition={{}}
               loadMoreAtStartThreshold={0.5}
-              onLoadMoreAtStart={requestEarlierTurns}
+              onLoadMoreAtStart={() => {
+                if (!isTransitioning()) props.scrollController.handleLoadMoreAtStart();
+              }}
               onWheel={e => {
-                if (!isTransitioning()) props.scrollController.handleWheel(e, requestUnderfilledPage);
+                if (!isTransitioning()) props.scrollController.handleWheel(e);
               }}
               onMoveShouldSetResponderCapture={(e, gesture) => {
                 if (!isTransitioning() && e.pointerType === "touch" && gesture.numberActiveTouches === 1 &&
-                    gesture.dy > 8 && gesture.dy > Math.abs(gesture.dx) && props.scrollController.isUnderfilled()) {
-                  requestUnderfilledPage();
+                    gesture.dy > 8 && gesture.dy > Math.abs(gesture.dx)) {
+                  props.scrollController.handleTouchPullStart();
                 }
                 return false;
               }}
@@ -5502,16 +5489,97 @@ function remapPaneUiStateForTransfer(kind: "swap" | "promote"): void {
   });
 }
 
+/**
+ * Stable identity key for deciding when a brand-new user prompt or steer
+ * should re-lock follow mode and jump to the bottom. Keyed on turnId (when
+ * available) plus steer count so mid-turn timestamp or metadata hydration
+ * never yanks a scrolled-up reader back to the tail.
+ */
+function livePromptTriggerKey(params: {
+  sessionKey: string | null;
+  liveTurnId: string | null | undefined;
+  liveSettling?: boolean;
+  pendingSubmissionId: string | null | undefined;
+  pendingTurnId: string | null | undefined;
+  prompt: ResolvedLiveUserPrompt;
+  steeredCount: number;
+}): string {
+  const { sessionKey, liveTurnId, liveSettling, pendingSubmissionId, pendingTurnId, prompt, steeredCount } = params;
+  // Never re-trigger scroll-to-end when an already-finishing turn is merely settling on disk.
+  if (!pendingSubmissionId && !pendingTurnId && liveSettling) return "";
+  const hasPrompt = Boolean(
+    prompt.text ||
+      prompt.images.length > 0 ||
+      prompt.referenceDraft?.references.length ||
+      steeredCount > 0,
+  );
+  if (!hasPrompt) return "";
+  // Single unified prefix so clearing `pendingTurnState` while `liveTurn` holds the same
+  // turnId never mutates the key and never yanks a scrolled-up reader back to the tail.
+  const stableTurnId = pendingSubmissionId || pendingTurnId || liveTurnId || "";
+  if (stableTurnId) {
+    return `${sessionKey ?? ""}|turn:${stableTurnId}|steer:${steeredCount}`;
+  }
+  return `${sessionKey ?? ""}|anon:${prompt.text}|${prompt.images.length}|${prompt.referenceDraft?.references.length ?? 0}|steer:${steeredCount}`;
+}
+
+/** Tracks structural transcript changes to distinguish earlier-turn prepends from tail growth. */
+function createTranscriptFollowTracker(scrollController: TranscriptScrollController) {
+  let lastStructureKey = "";
+  let lastTailKey = "";
+  let lastStructuralCount = 0;
+
+  return {
+    reset() {
+      lastStructureKey = "";
+      lastTailKey = "";
+      lastStructuralCount = 0;
+    },
+    observe(params: {
+      sessionId: string | null;
+      deviceId: string;
+      blocks: TranscriptBlockProjection;
+      liveTurnId: string;
+      liveRoundCount: number;
+      liveStepCount: number;
+      steeredCount: number;
+      awaitingResponse: boolean;
+    }) {
+      const nextTailKey = [
+        params.sessionId ?? "",
+        params.deviceId,
+        params.blocks.lastStructuralRowKey,
+        params.liveTurnId,
+        params.liveRoundCount,
+        params.liveStepCount,
+        params.steeredCount,
+        params.awaitingResponse ? 1 : 0,
+      ].join("|");
+      const nextFollowKey = `${nextTailKey}|${params.blocks.structuralRowCount}`;
+      if (nextFollowKey === lastStructureKey) return;
+      const prependedOnly =
+        lastStructureKey !== "" &&
+        nextTailKey === lastTailKey &&
+        params.blocks.structuralRowCount > lastStructuralCount;
+      lastStructureKey = nextFollowKey;
+      lastTailKey = nextTailKey;
+      lastStructuralCount = params.blocks.structuralRowCount;
+      if (prependedOnly) {
+        scrollController.notifyPrepended();
+      } else {
+        scrollController.notifyContentChanged();
+      }
+    },
+  };
+}
+
 function Transcript() {
   resetTranscriptScrollTracking();
   registerTranscriptAutoBackfillGuard(() => followLatest());
-  registerTranscriptBeforePrependListener(null);
   let lastSessionKey = activeSessionKey();
   let skipNextPrimarySessionReset: string | null = null;
   let lastLiveTurnId = liveTurn()?.turnId ?? "";
-  let lastFollowStructureKey = "";
-  let lastFollowTailKey = "";
-  let lastFollowStructuralCount = 0;
+  const followTracker = createTranscriptFollowTracker(primaryScroll);
   const stopSplitTransfer = onSplitPaneTransfer(event => {
     skipNextPrimarySessionReset = event.previousSecondaryKey;
     turnChangesReview.set(null);
@@ -5537,16 +5605,26 @@ function Transcript() {
   cleanup(() => {
     stopSplitTransfer();
     registerTranscriptAutoBackfillGuard(null);
-    registerTranscriptBeforePrependListener(null);
     primaryScroll.dispose();
     transcriptListRef = undefined;
   });
   const promptTriggerKey = () => {
-    const prompt = primaryLiveUserPrompt();
-    const steeredLen = liveTurn()?.steeredMessages?.length ?? 0;
-    const hasPrompt = Boolean(prompt.text || prompt.images.length > 0 || prompt.referenceDraft?.references.length || steeredLen > 0);
-    if (!hasPrompt) return "";
-    return `${prompt.createdAt ?? ""}|${prompt.text}|${prompt.images.length}|${prompt.referenceDraft?.references.length ?? 0}|${steeredLen}`;
+    const live = liveTurn();
+    const openKey = activeSessionKey();
+    const liveMatches = Boolean(
+      live?.turnId && live.sessionId === activeSessionId() && (live.deviceId ?? "") === activeSessionDevice(),
+    );
+    const pending = pendingTurnState();
+    const pendingMatches = Boolean(pending && (!pending.sessionKey || !openKey || pending.sessionKey === openKey));
+    return livePromptTriggerKey({
+      sessionKey: openKey,
+      liveTurnId: liveMatches ? live?.turnId : null,
+      liveSettling: liveMatches ? Boolean(live?.settling) : false,
+      pendingSubmissionId: pendingMatches ? pending?.submissionId : null,
+      pendingTurnId: pendingMatches ? pending?.turnId : null,
+      prompt: primaryLiveUserPrompt(),
+      steeredCount: liveMatches ? live?.steeredMessages?.length ?? 0 : 0,
+    });
   };
   let lastPromptKey = promptTriggerKey();
   const primarySessionStageKey = () => activeSessionKey() || "welcome";
@@ -5562,18 +5640,13 @@ function Transcript() {
     const id = nextStageKey === "welcome" ? null : nextStageKey;
     if (id !== lastSessionKey) {
       lastSessionKey = id;
+      followTracker.reset();
       if (id && id === skipNextPrimarySessionReset) {
         skipNextPrimarySessionReset = null;
         lastPromptKey = untracked(promptTriggerKey);
         lastLiveTurnId = untracked(liveTurn)?.turnId ?? "";
-        lastFollowStructureKey = "";
-        lastFollowTailKey = "";
-        lastFollowStructuralCount = 0;
       } else {
         skipNextPrimarySessionReset = null;
-        lastFollowStructureKey = "";
-        lastFollowTailKey = "";
-        lastFollowStructuralCount = 0;
         resetTranscriptScrollTracking();
         turnChangesReview.set(null);
         // The previous transcript's rows are disposed with their keys; drop the
@@ -5599,11 +5672,15 @@ function Transcript() {
   });
 
   // Whenever a new prompt (text, image, reference, or mid-turn steer) starts,
-  // re-lock follow mode and scroll to the latest tail.
+  // re-lock follow mode and scroll to the latest tail — except during an in-place
+  // split-pane transfer where the incoming pane keeps its restored scroll position.
   effect(() => {
     const key = promptTriggerKey();
     if (key && key !== lastPromptKey) {
       lastPromptKey = key;
+      if (skipNextPrimarySessionReset && untracked(activeSessionKey) === skipNextPrimarySessionReset) {
+        return;
+      }
       jumpToTranscriptEnd();
     } else if (!key) {
       lastPromptKey = "";
@@ -5634,31 +5711,16 @@ function Transcript() {
     const liveStepCount = currentLiveId
       ? (live?.rounds ?? []).reduce((sum, round) => sum + round.tools.length + (round.thinking ? 1 : 0), 0)
       : 0;
-    const nextTailKey = [
-      activeId ?? "",
-      activeDev,
-      blocks.lastStructuralRowKey,
-      currentLiveId,
-      currentLiveId ? live?.rounds.length ?? 0 : 0,
+    followTracker.observe({
+      sessionId: activeId,
+      deviceId: activeDev,
+      blocks,
+      liveTurnId: currentLiveId,
+      liveRoundCount: currentLiveId ? live?.rounds.length ?? 0 : 0,
       liveStepCount,
-      currentLiveId ? live?.steeredMessages?.length ?? 0 : 0,
-      primaryAwaitingResponse() ? 1 : 0,
-    ].join("|");
-    const nextFollowKey = `${nextTailKey}|${blocks.structuralRowCount}`;
-    if (nextFollowKey !== lastFollowStructureKey) {
-      const prependedOnly =
-        lastFollowStructureKey !== "" &&
-        nextTailKey === lastFollowTailKey &&
-        blocks.structuralRowCount > lastFollowStructuralCount;
-      lastFollowStructureKey = nextFollowKey;
-      lastFollowTailKey = nextTailKey;
-      lastFollowStructuralCount = blocks.structuralRowCount;
-      if (prependedOnly) {
-        primaryScroll.notifyPrepended();
-      } else {
-        primaryScroll.notifyContentChanged();
-      }
-    }
+      steeredCount: currentLiveId ? live?.steeredMessages?.length ?? 0 : 0,
+      awaitingResponse: primaryAwaitingResponse(),
+    });
   });
 
   return (
@@ -5670,9 +5732,9 @@ function Transcript() {
       blocks={primaryTranscriptBlocks}
       visibleTurnRows={visibleTurnRows}
       railTurnRows={primaryRailTurnRows}
-      hasEarlier={() => hasEarlierTurns() && sessionTurns().length > 0}
-      loadingEarlier={loadingEarlier}
-      onLoadEarlier={() => void showEarlierTurns()}
+      hasEarlier={hasEarlierTurns}
+      loadingEarlier={loadingEarlierTurns}
+      onLoadEarlier={opts => void showEarlierTurns(opts)}
       scrollController={primaryScroll}
       onListRef={el => {
         transcriptListRef = el;
@@ -6511,7 +6573,7 @@ function SlashCommandSurface(props: { placement: Placement; slash: ComposerSlash
         motion.style,
       ]}
     >
-      <Scroll testID={`${prefix}slash-command-list`} smoothWheel style={{ maxHeight: 312, minHeight: 0 }} scrollbar={true}>
+      <Scroll testID={`${prefix}slash-command-list`} smoothWheel style={{ maxHeight: 312, minHeight: 0 }} contentStyle={{ paddingBottom: space.xs }} scrollbar={true}>
         <View style={{ gap: space.hair }}>
           <Each of={props.sections} key={section => section.label}>
             {section => (
@@ -8283,7 +8345,8 @@ function SessionComposer(props: SessionComposerProps) {
   });
   const editorFontSize = () => isTouch() ? Math.max(16, textSize(chatComposerMetrics.textSize)) : textSize(chatComposerMetrics.textSize);
   const editorLineHeight = () => Math.round(editorFontSize() * 1.5);
-  const editorMaxHeight = () => editorLineHeight() * CHAT_COMPOSER_MAX_LINES;
+  const compactSuggestionCap = () => collapseInline() && !props.draft() && Boolean(props.promptSuggestion?.());
+  const editorMaxHeight = () => editorLineHeight() * (compactSuggestionCap() ? 2 : CHAT_COMPOSER_MAX_LINES);
   // Text, selections and undo history belong to this pane's draft owner.
   const editorOwner = computed(() =>
     JSON.stringify([
@@ -8767,7 +8830,6 @@ function SessionPaneShell(props: {
   controlInsets?: () => ViewStyle;
   interactive?: () => boolean;
   onInteract?: () => void;
-  onPress?: () => (() => void) | undefined;
   header?: JSX.Element;
   banners?: JSX.Element;
   transcript: JSX.Element;
@@ -8794,7 +8856,6 @@ function SessionPaneShell(props: {
         focusable={false}
         onTouchStartCapture={active() ? props.onInteract : undefined}
         onPressDown={active() ? props.onInteract : undefined}
-        onPress={active() && props.onPress ? props.onPress() : undefined}
         onMouseUp={active() ? props.onInteract : undefined}
         onKeyDown={active() ? props.onInteract : undefined}
         style={{ flex: 1, minHeight: 0, flexDirection: "column" }}
@@ -10895,8 +10956,8 @@ function modelHeaderMeta(modelId: string, groups: ModelPickerGroup[]): { label: 
 
 const MODEL_PICKER_MIN_WIDTH = 248;
 const MODEL_PICKER_COMPACT_MIN_WIDTH = 288;
-const MODEL_PICKER_MAX_WIDTH = 348;
-const MODEL_PICKER_COMPACT_MAX_WIDTH = 332;
+const MODEL_PICKER_MAX_WIDTH = 392;
+const MODEL_PICKER_COMPACT_MAX_WIDTH = 360;
 
 /** Lightweight glyph-width estimate (px) so the model picker hugs its catalog without jittering on hover or search. */
 function estimateModelPickerTextPx(text: string, fontSize: number): number {
@@ -10929,7 +10990,7 @@ function estimateModelPickerTextPx(text: string, fontSize: number): number {
 
 function estimateModelPickerWidth(
   groups: ReadonlyArray<ModelPickerGroup>,
-  opts: { compact: boolean; hasFilter: boolean },
+  opts: { compact: boolean; hasFilter: boolean; activeModelId?: string; activeBadge?: string },
 ): number {
   const minW = opts.compact ? MODEL_PICKER_COMPACT_MIN_WIDTH : MODEL_PICKER_MIN_WIDTH;
   const maxW = opts.compact ? MODEL_PICKER_COMPACT_MAX_WIDTH : MODEL_PICKER_MAX_WIDTH;
@@ -10939,6 +11000,9 @@ function estimateModelPickerWidth(
   const deviceSize = textSize(12);
   const chromePadding = POPOVER_PADDING * 2 + POPOVER_ROW_PADDING_X * 2;
   const primaryTagWidth = estimateModelPickerTextPx(tr("models.primary"), tagSize) + 10 + space.chip;
+  const activeBadgeWidth = opts.activeBadge
+    ? estimateModelPickerTextPx(opts.activeBadge, tagSize) + 12 + space.chip
+    : 0;
   const trailingSlot = 30 + space.sm + 12;
 
   let widest =
@@ -10965,8 +11029,9 @@ function estimateModelPickerWidth(
       );
     }
     for (const row of group.rows) {
+      const badgeExtra = row.ref === opts.activeModelId ? activeBadgeWidth : 0;
       const line1 =
-        estimateModelPickerTextPx(row.label, titleSize) + (row.primary ? primaryTagWidth : 0);
+        estimateModelPickerTextPx(row.label, titleSize) + (row.primary ? primaryTagWidth : 0) + badgeExtra;
       const line2 = row.detail ? estimateModelPickerTextPx(row.detail, detailSize) : 0;
       widest = Math.max(widest, chromePadding + Math.max(line1, line2) + trailingSlot);
     }
@@ -11410,10 +11475,19 @@ function ModelPickerSurface(props: {
   const mobileTrayModelId = computed(() =>
     compactLayout() ? (modelConfigPinnedId() ?? "") : "",
   );
+  const activePickerBadge = computed(() => {
+    const parts: string[] = [];
+    const rId = pickerTargetReasoningId();
+    if (rId && rId !== "default") parts.push(pickerTargetReasoningLabel());
+    parts.push(formatContextLengthLabel(pickerTargetContextLength()));
+    return parts.join(" · ");
+  });
   const contentPanelWidth = computed(() =>
     estimateModelPickerWidth(catalog(), {
       compact: compactLayout(),
       hasFilter: providers().length > 0,
+      activeModelId: pickerTargetModelId() ?? undefined,
+      activeBadge: activePickerBadge(),
     }),
   );
   const panelWidth = () => {
@@ -13215,7 +13289,6 @@ function SecondaryTranscript() {
   let listRef: ListRef | undefined;
   let lastSessionKey = secondarySessionKey();
   let skipNextSecondarySessionReset: string | null = null;
-  const loadingEarlierSec = signal(false);
   const secActiveRailKey = signal("");
   let secFirstViewableIndex = -1;
   let secViewableCount = 0;
@@ -13233,7 +13306,10 @@ function SecondaryTranscript() {
   };
 
   const secScroll = createTranscriptScrollController({
-    onAtBottom: syncSecRailForLatest,
+    onAtBottom: () => {
+      syncSecRailForLatest();
+      resumeSecondaryAutoBackfill({ onlyIfPaused: true });
+    },
     onScrollStart: () => {
       if (hoveredSecondaryTurnKey()) hoveredSecondaryTurnKey.set("");
     },
@@ -13281,23 +13357,22 @@ function SecondaryTranscript() {
   };
   secondaryPaneUiBridge = uiBridge;
   registerSecondaryAutoBackfillGuard(() => secScroll.following());
-  registerSecondaryBeforePrependListener(null);
   cleanup(() => {
     if (secondaryPaneUiBridge === uiBridge) secondaryPaneUiBridge = null;
     registerSecondaryAutoBackfillGuard(null);
-    registerSecondaryBeforePrependListener(null);
     secScroll.dispose();
     listRef = undefined;
   });
 
-  const showEarlierSecTurns = async (): Promise<void> => {
-    if (loadingEarlierSec() || !secondaryHasEarlierTurns()) return;
-    loadingEarlierSec.set(true);
-    secScroll.detachForNavigation(300);
+  const showEarlierSecTurns = async (options?: { force?: boolean }): Promise<void> => {
+    if (!canLoadSecondaryEarlierTurnsNow(options)) return;
+    secScroll.detachForEarlierHistory();
     try {
-      await loadSecondaryEarlierTurns();
-    } finally {
-      loadingEarlierSec.set(false);
+      await loadSecondaryEarlierTurns(options);
+    } catch (error) {
+      if (options?.force) {
+        secondaryTurnError.set(error instanceof Error ? error.message : String(error));
+      }
     }
   };
 
@@ -13311,24 +13386,31 @@ function SecondaryTranscript() {
     !secondaryLiveTurn();
 
   const secPromptTriggerKey = () => {
-    const prompt = secondaryLiveUserPrompt();
-    const steeredLen = secondaryLiveTurn()?.steeredMessages?.length ?? 0;
-    const hasPrompt = Boolean(prompt.text || prompt.images.length > 0 || prompt.referenceDraft?.references.length || steeredLen > 0);
-    if (!hasPrompt) return "";
-    return `${prompt.createdAt ?? ""}|${prompt.text}|${prompt.images.length}|${prompt.referenceDraft?.references.length ?? 0}|${steeredLen}`;
+    const live = secondaryLiveTurn();
+    const openKey = secondarySessionKey();
+    const liveMatches = Boolean(
+      live?.turnId && live.sessionId === secondarySessionId() && (live.deviceId ?? "") === secondarySessionDevice(),
+    );
+    const pending = secondaryPendingTurnState();
+    const pendingMatches = Boolean(pending && (!pending.sessionKey || !openKey || pending.sessionKey === openKey));
+    return livePromptTriggerKey({
+      sessionKey: openKey,
+      liveTurnId: liveMatches ? live?.turnId : null,
+      liveSettling: liveMatches ? Boolean(live?.settling) : false,
+      pendingSubmissionId: pendingMatches ? pending?.submissionId : null,
+      pendingTurnId: pendingMatches ? pending?.turnId : null,
+      prompt: secondaryLiveUserPrompt(),
+      steeredCount: liveMatches ? live?.steeredMessages?.length ?? 0 : 0,
+    });
   };
   let lastSecPromptKey = secPromptTriggerKey();
-  let lastSecFollowStructureKey = "";
-  let lastSecFollowTailKey = "";
-  let lastSecFollowStructuralCount = 0;
+  const secFollowTracker = createTranscriptFollowTracker(secScroll);
 
   const commitSecondarySessionSwitch = (nextStageKey: string) => {
     const key = nextStageKey === "empty" ? null : nextStageKey;
     if (key !== lastSessionKey) {
       lastSessionKey = key;
-      lastSecFollowStructureKey = "";
-      lastSecFollowTailKey = "";
-      lastSecFollowStructuralCount = 0;
+      secFollowTracker.reset();
       hoveredSecondaryTurnKey.set("");
       if (key && key === skipNextSecondarySessionReset) {
         skipNextSecondarySessionReset = null;
@@ -13345,6 +13427,9 @@ function SecondaryTranscript() {
     const key = secPromptTriggerKey();
     if (key && key !== lastSecPromptKey) {
       lastSecPromptKey = key;
+      if (skipNextSecondarySessionReset && untracked(secondarySessionKey) === skipNextSecondarySessionReset) {
+        return;
+      }
       secScroll.jumpToEnd({ animated: false });
     } else if (!key) {
       lastSecPromptKey = "";
@@ -13366,31 +13451,16 @@ function SecondaryTranscript() {
     const liveStepCount = currentLiveId
       ? liveRounds.reduce((sum, round) => sum + round.tools.length + (round.thinking ? 1 : 0), 0)
       : 0;
-    const nextTailKey = [
-      id ?? "",
-      dev,
-      blocks.lastStructuralRowKey,
-      currentLiveId,
-      currentLiveId ? liveRounds.length : 0,
+    secFollowTracker.observe({
+      sessionId: id,
+      deviceId: dev,
+      blocks,
+      liveTurnId: currentLiveId,
+      liveRoundCount: currentLiveId ? liveRounds.length : 0,
       liveStepCount,
-      currentLiveId ? live?.steeredMessages?.length ?? 0 : 0,
-      secondaryAwaitingResponse() ? 1 : 0,
-    ].join("|");
-    const nextFollowKey = `${nextTailKey}|${blocks.structuralRowCount}`;
-    if (nextFollowKey !== lastSecFollowStructureKey) {
-      const prependedOnly =
-        lastSecFollowStructureKey !== "" &&
-        nextTailKey === lastSecFollowTailKey &&
-        blocks.structuralRowCount > lastSecFollowStructuralCount;
-      lastSecFollowStructureKey = nextFollowKey;
-      lastSecFollowTailKey = nextTailKey;
-      lastSecFollowStructuralCount = blocks.structuralRowCount;
-      if (prependedOnly) {
-        secScroll.notifyPrepended();
-      } else {
-        secScroll.notifyContentChanged();
-      }
-    }
+      steeredCount: currentLiveId ? live?.steeredMessages?.length ?? 0 : 0,
+      awaitingResponse: secondaryAwaitingResponse(),
+    });
   });
 
   const showSecondaryWelcome = computed(
@@ -13412,9 +13482,9 @@ function SecondaryTranscript() {
       blocks={secondaryTranscriptBlocks}
       visibleTurnRows={secondaryVisibleTurnRows}
       railTurnRows={secondaryRailTurnRows}
-      hasEarlier={() => secondaryHasEarlierTurns() && secondaryTurns().length > 0}
-      loadingEarlier={loadingEarlierSec}
-      onLoadEarlier={() => void showEarlierSecTurns()}
+      hasEarlier={secondaryHasEarlierTurns}
+      loadingEarlier={secondaryLoadingEarlierTurns}
+      onLoadEarlier={opts => void showEarlierSecTurns(opts)}
       scrollController={secScroll}
       onListRef={el => {
         listRef = el;
@@ -13743,7 +13813,6 @@ function SecondarySessionPane(props?: { auxPaneHosted?: boolean }) {
     <SessionPaneShell
       testID="secondary-session-pane"
       onInteract={activateSecondary}
-      onPress={() => (splitPaneOpen() && focusedPane() !== 1 ? activateSecondary : undefined)}
       style={() => ({
         flexGrow: 1 - sessionSplitRatio(),
         flexShrink: 1,
@@ -14178,7 +14247,6 @@ function BtwSessionPane(props?: { compact?: boolean; auxPaneHosted?: boolean }) 
       accessibilityLabel="side-question-sheet"
       interactive={() => !isCompact}
       onInteract={activateBtw}
-      onPress={() => (!isCompact && sideQuestionOpen() && focusedPane() !== 1 ? activateBtw : undefined)}
       style={() =>
         isCompact
           ? { flex: 1 }
@@ -14518,7 +14586,7 @@ function SessionWorkspace(props: SessionsSceneProps) {
     dividerLeaveTimer = setTimeout(() => {
       dividerLeaveTimer = null;
       dividerNear.set(false);
-    }, 120);
+    }, 200);
   };
   cleanup(() => {
     if (dividerLeaveTimer) {
@@ -14563,7 +14631,6 @@ function SessionWorkspace(props: SessionsSceneProps) {
         onInteract={() => {
           if (anyRightSplitOpen()) focusPane(0);
         }}
-        onPress={() => (anyRightSplitOpen() && focusedPane() !== 0 ? () => focusPane(0) : undefined)}
         controlInsets={() => reserveSpaceForPanes() ? {} : overlayInset()}
         style={() => ({
           flexGrow: showSplit() ? sessionSplitRatio() : 1,
@@ -14658,8 +14725,7 @@ function SessionWorkspace(props: SessionsSceneProps) {
             onReset={() => setSessionSplitRatio(SESSION_SPLIT_DEFAULT_RATIO)}
           />
           <If when={canSwapSplit() && dividerNear()}>
-            <View
-              role="button"
+            <NativeButton
               tooltip={resolveTooltip(tr("sessions.splitSwap"))}
               accessibilityLabel="split-divider-swap"
               onMouseEnter={enterDividerNear}
@@ -14691,7 +14757,7 @@ function SessionWorkspace(props: SessionsSceneProps) {
               focusVisibleStyle={baseFocusRingStyle()}
             >
               <Icon name="arrow-left-right" size={12} color={palette().textSecondary} />
-            </View>
+            </NativeButton>
           </If>
         </View>
         <If when={showSecondarySplit()} else={<BtwSessionPane auxPaneHosted={props?.auxPaneHosted} />}>
