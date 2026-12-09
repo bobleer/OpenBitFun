@@ -548,6 +548,7 @@ const copiedToolBlock = signal("");
 
 function SmallCopyButton(props: { copyKey: string; text: string }) {
   const copied = computed(() => copiedToolBlock() === props.copyKey);
+  const label = () => copied() ? tr("common.copied") : tr("common.copy");
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
   cleanup(() => {
     if (copyTimer) {
@@ -556,9 +557,15 @@ function SmallCopyButton(props: { copyKey: string; text: string }) {
     }
   });
   return (
-    <View
-      role="button"
-      accessibilityLabel={`copy-${props.copyKey}`}
+    <IconButton
+      icon={copied() ? "check" : "copy"}
+      size="xs"
+      boxSize={compactLayout() ? layout.touchTarget : undefined}
+      iconSize={12}
+      iconColor={copied() ? stateColor("done") : palette().textMuted}
+      testID={`copy-${props.copyKey}`}
+      accessibilityLabel={label()}
+      tooltip={label()}
       onPress={() => {
         void Clipboard.writeText(props.text).then(() => {
           copiedToolBlock.set(props.copyKey);
@@ -569,37 +576,7 @@ function SmallCopyButton(props: { copyKey: string; text: string }) {
           }, 1500);
         });
       }}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "center",
-        minHeight: compactLayout() ? layout.touchTarget : undefined,
-        minWidth: compactLayout() ? layout.touchTarget : undefined,
-        gap: space.xs,
-        paddingHorizontal: space.chip,
-        paddingVertical: space.hair,
-        borderRadius: radii.xs,
-        borderCurve: "continuous",
-        cursor: "pointer",
-        userSelect: "none",
-        ...pressTransition(MOTION_DURATION.fast),
-      }}
-      hoverStyle={{ backgroundColor: palette().surfaceSubtle }}
-      activeStyle={tactileActiveStyle(0.97)}
-      focusVisibleStyle={focusRingStyle()}
-    >
-      <Icon name={copied() ? "check" : "copy"} size={12} color={copied() ? stateColor("done") : palette().textMuted} />
-      <Text
-        style={{
-          color: copied() ? stateColor("done") : palette().textMuted,
-          fontSize: textSize(12),
-          lineHeight: textLineHeight(12, 1.3),
-          fontWeight: "500",
-        }}
-      >
-        {copied() ? tr("common.copied") : tr("common.copy")}
-      </Text>
-    </View>
+    />
   );
 }
 
@@ -622,7 +599,7 @@ function SectionLabel(props: { label: string; children?: JSX.Element }) {
 }
 
 /** A bounded monospace block with its own copy button. */
-function MonoBlock(props: { copyKey: string; label: string; text: string; maxHeight?: number }) {
+function MonoBlock(props: { copyKey: string; label: string; text: string; displayPrefix?: string; maxHeight?: number }) {
   return (
     <View style={{ gap: space.xs }}>
       <SectionLabel label={props.label}>
@@ -651,7 +628,7 @@ function MonoBlock(props: { copyKey: string; label: string; text: string; maxHei
               userSelect: "text",
             }}
           >
-            {props.text}
+            {props.displayPrefix ? props.displayPrefix + props.text : props.text}
           </Text>
         </Scroll>
       </View>
@@ -1358,7 +1335,8 @@ function ToolBody(props: { subagentHeaderAction?: boolean; call: ToolCallView; c
           <MonoBlock
             copyKey={`${props.cardId}-command`}
             label={tr(isRunCode() ? "chat.tool.code" : "chat.tool.command")}
-            text={isRunCode() ? command() : `$ ${command()}`}
+            text={command()}
+            displayPrefix={isRunCode() ? undefined : "$ "}
             maxHeight={140}
           />
         )}

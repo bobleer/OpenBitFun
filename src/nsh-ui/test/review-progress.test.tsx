@@ -157,7 +157,7 @@ test("a split review's provider guidance copies diagnostics and opens the owner'
   await app.waitFor(pane + " >> label:review-recovery-model-settings");
   expect(app.texts()).toContain("The turn stopped: The model provider's quota or balance is exhausted.");
   expect(app.shows("id:primary-session-pane >> label:review-recovery-model-settings")).toBe(false);
-  await app.press(pane + " >> label:review-recovery-copy-diagnostics");
+  await app.press(pane + " >> id:review-recovery-copy-diagnostics");
   await app.waitUntil(() => app.clipboard()?.includes("requestId: review-provider-request") === true);
   expect(app.clipboard()).toContain("providerCode: quota_exceeded");
   expect(app.clipboard()).toContain("httpStatus: 429");
@@ -186,7 +186,7 @@ test("provider replay constraints keep the binding visible and honor the remaini
   await app.waitFor("This turn's saved context is tied to the original provider account.");
   await app.waitFor("Open model settings");
   expect(app.shows("Switch model")).toBe(false);
-  await app.press("label:review-recovery-copy-diagnostics");
+  await app.press("id:review-recovery-copy-diagnostics");
   await app.waitUntil(() => app.clipboard()?.includes("recoveryConstraint: account_bound_replay") === true);
   expect(app.clipboard()).toContain("providerCode: invalid_key");
 });

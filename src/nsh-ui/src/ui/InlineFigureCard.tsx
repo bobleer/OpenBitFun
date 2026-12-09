@@ -4,7 +4,7 @@ import { fontMono, palette, radii, space, textLineHeight, textSize, textStyle } 
 import { Icon } from "./icons";
 import type { InlineFigureDirective } from "./markdown";
 import { pushToast } from "./overlays";
-import { Button } from "./primitives";
+import { Button, IconButton } from "./primitives";
 
 export function InlineFigureCard(props: {
   figure: InlineFigureDirective;
@@ -45,8 +45,8 @@ export function InlineFigureCard(props: {
         <Button label={tr("common.open")} variant="ghost" size="xs"
           accessibilityLabel={`open-figure-${props.figure.slug}`} onPress={() => props.onOpenPath(props.figure.path)} />
       </If>
-      <Button label={tr("pane.files.copyPath")} variant="ghost" size="xs"
-        accessibilityLabel={`copy-figure-${props.figure.slug}`}
+      <IconButton icon="copy" size="xs" tooltip={tr("pane.files.copyPath")}
+        accessibilityLabel={tr("pane.files.copyPath")} testID={`copy-figure-${props.figure.slug}`}
         onPress={() => void Clipboard.writeText(props.figure.path).then(
           () => pushToast(tr("common.copied"), "success"),
           () => undefined,

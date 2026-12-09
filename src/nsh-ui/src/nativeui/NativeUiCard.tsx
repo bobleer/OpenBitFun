@@ -14,7 +14,7 @@ import { tr } from "../i18n";
 import { fontMono, palette, radii, space, textLineHeight, textSize, uiFontScale } from "../theme";
 import { Icon } from "../ui/icons";
 import { pushToast } from "../ui/overlays";
-import { Button } from "../ui/primitives";
+import { Button, IconButton } from "../ui/primitives";
 import type { ToolRunState } from "../ui/toolCards";
 import { nativeCardHost, nativeUiCallOf, unsupportedReason, type NativeUiCall } from "./nativeCardHost";
 
@@ -234,9 +234,10 @@ function SourceView(props: { source: string; visible: Signal<boolean> }) {
         {props.source || tr("nativeUi.noSource")}
       </Text>
       <View style={{ flexDirection: "row", gap: space.xs }}>
-        <Button
-          label={tr("common.copy")}
-          variant="ghost"
+        <IconButton
+          icon="copy"
+          accessibilityLabel={tr("common.copyCode")}
+          tooltip={tr("common.copyCode")}
           size="xs"
           onPress={() => {
             void Clipboard.writeText(props.source).then(

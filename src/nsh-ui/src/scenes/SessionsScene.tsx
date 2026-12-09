@@ -3978,8 +3978,8 @@ function TurnFailureNotice(props: { turn: unknown; failure: TurnFailure; pane?: 
             }} />}
         </If>
         <If when={guidance()?.diagnostic}>
-          {diagnostic => <SharedButton label={tr("review.recovery.copyDiagnostics")} size="sm" variant="quiet"
-            accessibilityLabel="review-recovery-copy-diagnostics" onPress={() => {
+          {diagnostic => <IconButton icon="copy" size="sm" tooltip={tr("review.recovery.copyDiagnostics")}
+            accessibilityLabel={tr("review.recovery.copyDiagnostics")} testID="review-recovery-copy-diagnostics" onPress={() => {
               void Clipboard.writeText(diagnostic()).then(
                 () => pushToast(tr("common.copied"), "success"),
                 () => pushToast(tr("review.recovery.copyFailed"), "warning"),

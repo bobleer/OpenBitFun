@@ -91,7 +91,7 @@ for (const name of ["RunCode", "ExecCommand"]) {
     const backend = createBackend();
     const source = name === "RunCode"
       ? 'const value = 1;\ntext(value);\ntext("finished");'
-      : 'printf "first"\nprintf "finished"';
+      : 'time sleep 20\nprintf "%s" "$HOME"';
     const displayed = name === "RunCode" ? source : `$ ${source}`;
     withTurns(backend, {
       "session-1": [{
@@ -117,8 +117,11 @@ for (const name of ["RunCode", "ExecCommand"]) {
     expect(app.texts()).toContain(name === "RunCode" ? "Result" : "Output");
     expect(app.texts()).not.toContain(name === "RunCode" ? "Command" : "Code");
     expect(app.texts()).not.toContain(name === "RunCode" ? "Output" : "Result");
-    await app.press("label:copy-explore:tool:full-input|full-input-command");
-    await app.waitUntil(() => app.clipboard() === displayed);
+    expect(app.texts()).not.toContain("Copy");
+    await app.press("id:copy-explore:tool:full-input|full-input-command");
+    await app.waitUntil(() => app.clipboard() === source);
+    await app.press("id:copy-explore:tool:full-input|full-input-result");
+    await app.waitUntil(() => app.clipboard() === "finished");
   });
 }
 
