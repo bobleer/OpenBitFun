@@ -1,5 +1,5 @@
 import { ToolPaneHeader } from "../ui/toolPane";
-import { cleanup, Clipboard, computed, effect, fontScale, keymap, pixelRatio, platform, Scroll, signal, Text, untracked, View, type Point, type TextStyle, type ViewRef, type ViewStyle } from "nsh";
+import { cleanup, Clipboard, computed, effect, fontScale, keymap, pixelRatio, platform, Scroll, signal, Text, untracked, View, type Point, type ViewRef } from "nsh";
 import { Terminal, type TerminalRef } from "nsh/base";
 import { UiTheme } from "../../../../design-system/packages/nsh-ui/src/appearance";
 import { OverflowText } from "../../../../design-system/packages/nsh-ui/src/content";
@@ -452,10 +452,9 @@ function quickProfileOptions(): SelectDropdownOption<string>[] {
 
 export interface TerminalGrid {
   fontFamily: string;
-  /** Unscaled base size inherited by `<Text>` inside `<Terminal>`, which NSH multiplies by `fontScale()`. */
+  /** Unscaled base font size; NSH 0.9+ scales both cell metrics and row text by `fontScale()`. */
   fontSize: number;
-  /** Drawn glyph size (`fontSize * fontScale()`) passed to `<Terminal>` so cell metrics match drawn glyphs. */
-  drawnFontSize: number;
+  /** Unscaled base line height aligned so `lineHeight * fontScale()` lands on whole device pixels. */
   lineHeight: number;
   scrollback: number;
 }
@@ -463,13 +462,9 @@ export interface TerminalGrid {
 /**
  * Resolves `<Terminal>` grid metrics for the active display density and OS text scale.
  *
- * NSH 0.7.2's `<Terminal>` measures cell width, wide-glyph advances, and row height from
- * `props.fontSize` / `props.lineHeight` without multiplying by `fontScale()` (unlike
- * `Editor` and `DiffView`), while `nsh-core` still scales every `<Text>` node inside its
- * rows by `fontScale()` (e.g. Windows Accessibility `TextScaleFactor`). Passing
- * `drawnFontSize = fontSize * textScale` to `<Terminal>` while overriding the host view's
- * inherited `style.fontSize = fontSize` keeps measured cells, cursor, backgrounds, PTY
- * columns, and drawn glyphs identical at every text scale.
+ * NSH 0.9+ scales `<Terminal>` cell width, row height, and row `<Text>` by `fontScale()`
+ * directly, so we pass unscaled `fontSize` and `lineHeight` aligned to whole device pixels
+ * after scaling.
  */
 export function resolveTerminalGrid(options: {
   fontFamily?: string | null;
@@ -484,11 +479,10 @@ export function resolveTerminalGrid(options: {
   return {
     fontFamily: terminalFontFamily(options.fontFamily),
     fontSize: options.fontSize,
-    drawnFontSize: options.fontSize * textScale,
-    // NSH lays out each rendered row on whole device pixels. Its grid and
-    // cursor must use that same height, including on fractional displays and
-    // non-100% OS text scales.
-    lineHeight: Math.round(baseLineHeight * textScale * scale) / scale,
+    // NSH lays out each rendered row on whole device pixels. Align the unscaled
+    // base line height so `lineHeight * fontScale()` lands on whole device pixels
+    // on fractional displays and non-100% OS text scales.
+    lineHeight: Math.round(baseLineHeight * textScale * scale) / (textScale * scale),
     scrollback: options.scrollback ?? 10_000,
   };
 }
@@ -662,10 +656,6 @@ function TerminalViewport(props: TerminalViewportProps) {
     terminalFocused.set(mountedTerminals.size > 0);
   });
 
-  // `nsh-core` inherits `fontSize` on component host views so descendant `<Text>`
-  // scales from the base size (`props.fontSize * fontScale() === props.drawnFontSize`),
-  // even though generated `ComponentHostProps.style` narrows to `ViewStyle`.
-  const hostStyle: TextStyle = { flex: 1, minHeight: 0, minWidth: 0, fontSize: props.fontSize };
   const viewportMenuTrigger = createContextMenuTrigger(pos => {
     menuSelection.set(selectedText());
     menuPosition.set(pos);
@@ -704,13 +694,9 @@ function TerminalViewport(props: TerminalViewportProps) {
               mountedTerminals.add(renderer);
             });
           }}
-          // A VT row is already wrapped to the emulator's columns; disallowing
-          // soft-wrap stops any overflow during resize settle from wrapping
-          // inside a centered fixed-height row and colliding with adjacent rows.
-          class="whitespace-nowrap"
-          style={hostStyle as ViewStyle}
+          style={{ flex: 1, minHeight: 0, minWidth: 0 }}
           fontFamily={props.fontFamily}
-          fontSize={props.drawnFontSize}
+          fontSize={props.fontSize}
           lineHeight={props.lineHeight}
           cursorStyle={cursorStyle()}
           accessibilityLabel="terminal-viewport"

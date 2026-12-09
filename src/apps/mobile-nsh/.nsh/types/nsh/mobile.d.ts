@@ -18,11 +18,17 @@ export type HapticNotification = "success" | "warning" | "error";
 export interface TabBarItem {
   /** Its title. */
   title: string;
-  /** Its icon, by the platform's name for it: an SF Symbol on iOS (`"house"`), a drawable of the app on Android (`res/drawable/home.xml` is `"home"`, `"android:ic_menu_search"` the system's); TS's `platform.select` picks one per platform. */
-  icon?: string | null;
-  /** Its badge: a text (`"3"`, `"New"`), or `""` for a badge with no text (Material 3's small dot on Android, UIKit's empty badge on iOS). `None` (the default) shows none. The badge is the system's (`badgeValue` on iOS, Material 3's on Android), and screen readers say its text with the title. */
+  /** Its icon (`TabIcon`): a platform symbol by name, or an SVG document. */
+  icon?: string | TabIcon | null;
+  /** Its icon while it is the selected tab (`TabIcon`, any kind `icon` takes), e.g. a filled form of an outlined `icon`: iOS's `selectedImage`, an Android drawable for the selected state. The bar swaps the two as the selection moves, with no new `items`. `None` (the default) keeps `icon` for both states; while its SVG is being drawn, or if it cannot be drawn and has no named fallback, the selected tab shows `icon`. Without an `icon` the tab shows no icon while it is not selected. */
+  selectedIcon?: string | TabIcon | null;
+  /** Its badge: a text (`"3"`, `"New"`), or `""` for a badge with no text, a small dot by the icon on both platforms (Material 3's small badge on Android). `None` (the default) shows none. The badge is the system's (`badgeValue` on iOS, Material 3's on Android), and screen readers say its text with the title. */
   badge?: string | null;
 }
+
+/** A tab's icon as `<Icon symbol="house" />` or `<Icon svg={markup} />` makes it
+ * (a JSX element, so any element type-checks; the bar takes only these). */
+export type TabIcon = JSX.Element;
 
 export interface TabBarProps extends ComponentHostProps {
   /** The tabs, in order. */
@@ -35,7 +41,7 @@ export interface TabBarProps extends ComponentHostProps {
   onChange?: (event: { index: number }) => void;
 }
 
-/** The system's tab bar: `UITabBar` on iOS (Liquid Glass on iOS 26), a Material 3 navigation bar on Android, each in the system's look. The app gives the tabs (`items`), says which is selected (`selectedIndex`), hears the user's choice (`onChange`), places the bar with its `class` and `style` and shows the selected tab's content; the bar's height is the system's where the style leaves it open. The selected tab takes the theme's `primary` (the other tabs keep the system's). The desktops and the web have no system tab bar: there it takes no room and shows nothing, and the app shows its tabs with `nsh/base`'s `Tabs`. */
+/** The system's tab bar: `UITabBar` on iOS (Liquid Glass on iOS 26), a Material 3 Expressive navigation bar on Android, each in the system's look. The app gives the tabs (`items`), says which is selected (`selectedIndex`), hears the user's choice (`onChange`), places the bar with its `class` and `style` and shows the selected tab's content; the bar's height is the system's where the style leaves it open. The selected tab takes the theme's `primary` (the other tabs keep the system's). On Android the bar's color is the element's background color (`class`, `style`, which an app sets to the page shown), else the theme's `background`; iOS keeps the system's material, with the element's background behind it as any element's. The desktops and the web have no system tab bar: there it takes no room and shows nothing, and the app shows its tabs with `nsh/base`'s `Tabs`. */
 export declare const TabBar: ((props: TabBarProps) => JSX.Element);
 
 /** The app's page in the system's settings. */
@@ -73,6 +79,14 @@ export declare const Haptics: HapticsModule;
  * shows no system tab bar there.
  */
 export declare const isAvailable: boolean;
+
+/**
+ * A `TabBar` tab's icon (its `icon` or `selectedIcon`): a platform symbol by name (`symbol`: an SF
+ * Symbol on iOS, a drawable of the app on Android) or an SVG document (`svg`),
+ * which the bar fits into its icon slot and tints. With both props, the symbol
+ * is a loading and error fallback. Icon describes the icon without rendering a view.
+ */
+export declare function Icon(props: { symbol: string; svg?: string } | { svg: string; symbol?: string }): TabIcon;
 
 
 export interface InputAccessoryViewProps {

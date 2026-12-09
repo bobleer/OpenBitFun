@@ -66,6 +66,9 @@ export type Align = "start" | "center" | "end";
 /** The edge of the viewport a `ToastStack`'s geometry is anchored to: the newest toast nearest it. */
 export type Anchor = "topLeft" | "topCenter" | "topRight" | "bottomLeft" | "bottomCenter" | "bottomRight" | "leftCenter" | "rightCenter";
 
+/** Automatic capitalization (`autoCapitalize`). */
+export type AutoCapitalize = "none" | "sentences" | "words" | "characters";
+
 /** Where an avatar's image is (`onStatusChange`'s `status`). */
 export type AvatarStatus = "idle" | "loading" | "loaded" | "error";
 
@@ -288,7 +291,7 @@ export interface DataTableColumn {
   resizable?: boolean | null;
   /** Whether a drag of its title moves it (default the table's `movableColumns`). */
   movable?: boolean | null;
-  /** Whether it takes part in selection (default true): a column of buttons or checkboxes sets false, and neither it nor its cells select. */
+  /** Whether presses and keys can select this column or one of its cells (default true). Set false for columns with buttons or checkboxes. A row or a rectangle spanning the column still includes it. */
   selectable?: boolean | null;
   /** It is not shown (default false): no title, cells or width, and no part in selection. Its `key`, width and place stay, so showing it again restores them. Group `span`s count the columns shown, so hide a column from its group's span too. */
   hidden?: boolean;
@@ -592,8 +595,10 @@ export type DiffLayout = "split" | "unified";
 export interface DiffLine {
   /** The side. */
   side: DiffSide;
-  /** The line, from 0. */
+  /** The line's index in the diff's text for this side, from 0. Use this with other 0-based `DiffView` APIs such as `DiffAnnotation::line`, `DiffLineRange`, and `setSelectedLines`. */
   line: number;
+  /** The one-based line number shown in the gutter, including any patch offset. Use this for display or matching source/patch line numbers. */
+  number: number;
 }
 
 /** Lines `start` to `end` (both included, from 0) of a side: the lines selected on the line numbers (`onLineSelectionChange`), or the line an annotation is added to (`renderAddAnnotation`). */
@@ -1431,6 +1436,8 @@ export interface MarkdownOptions {
   frontmatter?: boolean;
   /** MDX: JSX elements and `{expressions}` (default false). Elements are custom nodes named by their tag (their attributes, their content), expressions custom nodes `expression` (their text); raw HTML is then not read. */
   mdx?: boolean;
+  /** Keep single line breaks in paragraphs (and literal inline fallbacks such as unresolved references or raw HTML when `html: false`) as line breaks instead of flowing them as spaces (default false). Multiline Setext headings still fold single breaks into spaces so anchors stay stable. */
+  preserveLineBreaks?: boolean;
   /** The text is still arriving (a reply streamed by an AI model): syntax its end leaves open (`**bold`, `` `code ``, `[link](`, a table's header alone) is shown as if it were closed, not as literal characters until the rest arrives (default false). */
   streaming?: boolean;
 }
@@ -1458,6 +1465,9 @@ export interface MenuButtonItem {
   /** With `items`, its own actions are one choice (a sort order, a repeat interval): the app checks one at a time with `checked`. On iOS `UIMenuOptions.singleSelection`, a check mark on the chosen one; on Android an exclusive checkable group, radio buttons; on the desktops check marks. Without it, `checked` items are independent checks. Its sections' and submenus' actions are not part of the choice: they set their own. A whole menu of one choice is an untitled section with it. */
   singleSelection?: boolean;
 }
+
+/** How a `Menu` or `ContextMenu` presents itself (TS: `"auto" | "popover" | "sheet"`). */
+export type MenuPresentation = "auto" | "popover" | "sheet";
 
 /** Why a popup opened or closed (`onOpenChange`'s `reason`). */
 export type OpenChangeReason = "triggerPress" | "pressOutside" | "backdropPress" | "swipe" | "cancel" | "select" | "hover" | "focus" | "longPress" | "contextMenu" | "inputChange";
@@ -1630,8 +1640,10 @@ export interface RichEditorClasses {
   composition?: string | null;
   /** A node a node selection holds (after its node's classes). */
   selectedNode?: string | null;
-  /** The marker of a list's item (`•`, `◦`, `▪` by depth, or `1.`, `a.`, `i.`), for lists whose node spec's `extra.listMarker` is `"bullet"` or `"ordered"`: placed in the indent before the item, its end against it (in the list's indent, the list's node classes', as a browser indents `ul`). */
-  listMarker?: string | null;
+  /** The marker of a bulleted list's item (`•`, `◦`, `▪` by depth), for lists whose node spec's `extra.listMarker` is `"bullet"`: placed in the indent before the item, its end against it (in the list's indent, the list's node classes', as a browser indents `ul`). */
+  bulletMarker?: string | null;
+  /** The marker of a numbered list's item (`1.`, `a.`, `i.` by depth), for lists whose node spec's `extra.listMarker` is `"ordered"`, placed as `bulletMarker`. */
+  orderedMarker?: string | null;
   /** Over each cell a cell selection holds (the theme's selection color by default). */
   selectedCell?: string | null;
   /** The bar of a grip on the top border of a column and the left border of a row of the table the selection is in: pressing it selects the column or row, dragging it moves it. */
@@ -1696,6 +1708,14 @@ export interface RichEditorPastedFiles {
   html: string;
 }
 
+/** How `RichEditorApi::scroll_to_position` places a document position. */
+export interface RichEditorScrollOptions {
+  /** Vertical alignment in the viewport. Defaults to `"nearest"`. */
+  block?: ScrollAlignment | null;
+  /** Whether to animate the scroll. Defaults to `true`. */
+  animated?: boolean | null;
+}
+
 /** A `RichEditor`'s selection, in document positions. */
 export interface RichEditorSelection {
   /** The kind: `"text"`, `"node"`, `"all"` or a custom kind's id. */
@@ -1749,8 +1769,10 @@ export interface RichEditorStyles {
   composition?: StyleProp<TextStyle> | null;
   /** A node a node selection holds. */
   selectedNode?: StyleProp<TextStyle> | null;
-  /** The marker of a list's item. */
-  listMarker?: StyleProp<TextStyle> | null;
+  /** The marker of a bulleted list's item. */
+  bulletMarker?: StyleProp<TextStyle> | null;
+  /** The marker of a numbered list's item. */
+  orderedMarker?: StyleProp<TextStyle> | null;
   /** Over a selected cell. */
   selectedCell?: StyleProp<TextStyle> | null;
   /** A table's grip bar. */
@@ -2107,6 +2129,9 @@ export interface RichTransactionJSON {
   id?: number;
 }
 
+/** Where `reveal` puts a view along the axis of a scroll view around it (GPUI's `ScrollStrategy`, with the DOM's `ScrollLogicalPosition` names, as `SnapAlignment`). Physical: start and end are top and bottom along a vertical scroll view, left and right along a horizontal one, in either writing direction. */
+export type ScrollAlignment = "start" | "center" | "end" | "nearest";
+
 /** How a `Scrollbar` comes in (`gpui-base`'s `ScrollbarEntrance`). */
 export type ScrollbarEntrance = "fade" | "slideAndFade";
 
@@ -2221,8 +2246,8 @@ export type TextViewAlert = "note" | "tip" | "important" | "warning" | "caution"
 
 /** A block of a `TextViewDocument`, by its `type`. */
 export type TextViewBlock =
-  | { type: "paragraph"; content: TextViewInline[] }
-  | { type: "heading"; level: 1 | 2 | 3 | 4 | 5 | 6; content: TextViewInline[]; anchor?: string }
+  | { type: "paragraph"; content: TextViewInline[]; align?: "left" | "center" | "right" }
+  | { type: "heading"; level: 1 | 2 | 3 | 4 | 5 | 6; content: TextViewInline[]; anchor?: string; align?: "left" | "center" | "right" }
   | { type: "blockquote"; children: TextViewBlock[]; alert?: TextViewAlert }
   | { type: "list"; ordered?: boolean; start?: number; loose?: boolean; items: TextViewListItem[] }
   | ({ type: "codeBlock" } & TextViewCodeBlock)
@@ -2518,6 +2543,8 @@ export interface TextViewSelectionEvent {
   bounds?: Bounds | null;
   /** The same box in the root view the view is in, as of the event (an `Overlay`'s `anchor`). */
   pageBounds?: Bounds | null;
+  /** True while a pointer or selection-handle drag is still extending the selection; flips to `false` once the drag ends. */
+  dragging: boolean;
 }
 
 /** Inline styles of a `TextView`'s parts (`styles={{ link: { color: "#2563eb" } }}`), over its classes. */
@@ -2733,7 +2760,7 @@ export interface TreeEntry {
   label: string;
   /** How deep it is: 0 at the top, 1 under a top item, ... (indent the row's content by it). */
   depth: number;
-  /** It has children: it expands and collapses. */
+  /** It is a folder (has children or `expandable` is true): it expands and collapses. */
   folder: boolean;
   /** The item's `disabled`. */
   disabled: boolean;
@@ -2747,6 +2774,8 @@ export interface TreeItem {
   label: string;
   /** The items under it, in order: with any, it is a folder that expands and collapses. */
   children?: (TreeItem)[];
+  /** An empty folder, including one whose children load on expansion. */
+  expandable?: boolean;
   /** It cannot be selected, expanded or collapsed by the user: the keys pass over it, presses do nothing, `disabled:` styles apply and screen readers say it is dimmed. Its children stay as `expanded` says. */
   disabled?: boolean;
 }
@@ -2898,7 +2927,7 @@ export interface ButtonProps extends Omit<ComponentHostProps, "accessibilityLabe
   onPressUp?: () => void;
 }
 
-/** A press target that owns its behavior (presses, the disabled, selected, busy and expanded states, its role for screen readers) and leaves its look to the app: no colors, sizes or label of its own. The app's `class` and `style` style it, its states with `active:`, `hover:`, `focus-visible:` (the keyboard's ring), `selected:` and `disabled:` classes or `activeStyle`, `hoverStyle`, `focusVisibleStyle`, `selectedStyle` and `disabledStyle`, and its children are its content. `hitSlop` widens where presses count past its bounds, as a view's does. In a `Toolbar` (or a `ToggleGroup`), it is one of the toolbar's items: a stop of the keyboard focus only while it is the item Tab enters the toolbar at, disabled with the toolbar too. */
+/** A press target that owns its behavior (presses, the disabled, selected, busy and expanded states, its role for screen readers) and leaves its look to the app: no colors, sizes or label of its own. The app's `class` and `style` style it, its states with `active:`, `hover:`, `focus-visible:` (the keyboard's ring), `selected:` and `disabled:` classes or `activeStyle`, `hoverStyle`, `focusVisibleStyle`, `selectedStyle` and `disabledStyle`, and its children are its content: a string among them (`<Button>Save</Button>`) shows as a text, in the button's color. `hitSlop` widens where presses count past its bounds, as a view's does. In a `Toolbar` (or a `ToggleGroup`), it is one of the toolbar's items: a stop of the keyboard focus only while it is the item Tab enters the toolbar at, disabled with the toolbar too. */
 export declare const Button: ((props: ButtonProps) => JSX.Element);
 
 export interface CalendarProps extends ComponentHostProps {
@@ -2906,6 +2935,8 @@ export interface CalendarProps extends ComponentHostProps {
   value?: CalendarValue;
   /** The value at first, while `value` is not set. */
   defaultValue?: CalendarValue;
+  /** The month the calendar shows at first while it has no value, as a date in it (default: today's month). A value's month comes first. */
+  defaultMonth?: string | null;
   /** Pick a range: the first press starts it, the second ends it. */
   range?: boolean;
   /** How many months show side by side (`gpui-base`'s `number_of_months`), at least 1. */
@@ -3431,6 +3462,8 @@ export interface ContextMenuProps extends ComponentHostProps {
   open?: boolean | null;
   /** No menu: the secondary button and held fingers do nothing. */
   disabled?: boolean;
+  /** How the drawn menu presents itself: `"auto"` (default, a popup on desktops and tablets in a regular width, a bottom sheet on phones and tablets in a compact width), `"popover"` (always anchored), or `"sheet"` (always a bottom sheet over a backdrop). Ignored when iOS or Android shows the system menu (`items`). */
+  presentation?: MenuPresentation;
   /** As a popup: the gap between the pointer and the popup. */
   offset?: number;
   /** As a popup: the distance it keeps from the edges of the safe area. */
@@ -3451,6 +3484,16 @@ export interface ContextMenuProps extends ComponentHostProps {
   backdropClass?: string | null;
   /** The inline style of the backdrop, over its classes. */
   backdropStyle?: StyleProp<ViewStyle>;
+  /** As a sheet: shows a grabber at the top of the panel, above the scrolling items. Ignored in popup presentation and system menus. */
+  grabber?: boolean;
+  /** As a sheet: the classes of the grabber. */
+  grabberClass?: string | null;
+  /** As a sheet: the inline style of the grabber, over its classes. */
+  grabberStyle?: StyleProp<ViewStyle>;
+  /** As a sheet: decoration inside the grabber, separate from its touch and accessibility frame. */
+  grabberContent?: JSX.Element;
+  /** As a sheet: what screen readers call the grabber. */
+  grabberAccessibilityLabel?: string | null;
   /** What it is about: the secondary button on it (desktops), a finger held on it (touch screens), Shift+F10 or the Menu key while it has the focus (the web, Linux) or a screen reader's "show menu" action (macOS, Windows) opens the menu. */
   trigger?: JSX.Element;
   /** iOS and Android: the menu as data, for the system's own context menu. On iOS (and Mac Catalyst) any items make the menu the system's (`UIContextMenuInteraction`: the trigger lifts as its preview over the blurred screen, with the system's haptics, placement and motion), on Android the system's popup menu by the trigger, in place of the children; a chosen item comes back as `onSelect({ id })`. `MenuButton`'s items: ids, labels, SF Symbols (SVG icons on Android), checks, single choices, disabled and destructive items, submenus and sections. On every other platform `items`, `title` and `onSelect` are not used: the children are the menu, drawn as without `items`. */
@@ -3477,7 +3520,7 @@ export interface ContextMenuProps extends ComponentHostProps {
   onPreviewPress?: () => void;
 }
 
-/** A menu about its trigger: the secondary button (a right click, a two-finger click) opens it where the pointer is on the desktops; a finger held on the trigger opens it on touch screens, as a popup where the finger is on an iPad in a regular width, as a sheet at the bottom of the screen on phones, the other tablets and an iPad in a compact width (`Menu`'s presentations). While it is open, a secondary click on the trigger opens it again where the pointer is (it reports closing, then opening); one elsewhere closes it. Shift+F10 or the Menu key on the focused trigger (the web, Linux) and a screen reader's "show menu" action (VoiceOver's VO-Shift-M on macOS, UI Automation's `ShowContextMenu` on Windows) open it below the trigger with the keyboard focus on its first enabled item, as WAI-ARIA has it, and closing it gives the focus back to the trigger. So does an opening by the app (`open` set true with no request from the trigger). Opened by the pointer with no item focused, Down or Home focus the first enabled item and Up or End the last, as `Menu`'s keys do. Its items are those of `Menu`, and so is how it closes and how it is styled. Given `items`, iOS shows the system's context menu instead (`UIContextMenuInteraction`, on the native component `CONTEXT_MENU_COMPONENT`): a held finger lifts the trigger over the blurred screen and shows the items below it, a secondary click (an iPad's pointer, Mac Catalyst) shows them at the pointer, all answered natively without waiting for JS. It reports `onOpenChange`, `onOpen`, `onSelect({ id })`, `onCancel` and `onClose` as the drawn menu does; the app cannot open it (`open` set true shows nothing), and `open` set false closes it. Android shows the system's popup menu instead, on the same component: a held finger (as for the drawn menu) opens it below the trigger, lined up with its end, or below the held point when the trigger's bottom is out of sight, with the system's long-press haptic. It reports the same events, and the app can open it there (`open` set true: below the trigger). */
+/** A menu about its trigger: the secondary button (a right click, a two-finger click) opens it where the pointer is on the desktops; a finger held on the trigger opens it on touch screens, as a popup where the finger is on a tablet in a regular width, as a sheet at the bottom of the screen on phones and on a tablet in a compact width (`Menu`'s presentations). While it is open, a secondary click outside it, on the trigger or elsewhere, only closes it: it opens no other menu, the app's or the platform's. Shift+F10 or the Menu key on the focused trigger (the web, Linux) and a screen reader's "show menu" action (VoiceOver's VO-Shift-M on macOS, UI Automation's `ShowContextMenu` on Windows) open it below the trigger with the keyboard focus on its first enabled item, as WAI-ARIA has it, and closing it gives the focus back to the trigger. So does an opening by the app (`open` set true with no request from the trigger). Opened by the pointer with no item focused, Down or Home focus the first enabled item and Up or End the last, as `Menu`'s keys do. Its items are those of `Menu`, and so is how it closes and how it is styled. Given `items`, iOS shows the system's context menu instead (`UIContextMenuInteraction`, on the native component `CONTEXT_MENU_COMPONENT`): a held finger lifts the trigger over the blurred screen and shows the items below it, a secondary click (an iPad's pointer, Mac Catalyst) shows them at the pointer, all answered natively without waiting for JS. It reports `onOpenChange`, `onOpen`, `onSelect({ id })`, `onCancel` and `onClose` as the drawn menu does; the app cannot open it (`open` set true shows nothing), and `open` set false closes it. Android shows the system's popup menu instead, on the same component: a held finger (as for the drawn menu) opens it below the trigger, lined up with its end, or below the held point when the trigger's bottom is out of sight, with the system's long-press haptic. It reports the same events, and the app can open it there (`open` set true: below the trigger). */
 export declare const ContextMenu: ((props: ContextMenuProps) => JSX.Element);
 
 /** The ref of `DataTable`: its methods. */
@@ -3504,7 +3547,7 @@ export interface DataTableRef {
   fitColumn(key: string): Promise<number>;
   /** The texts of rows `start` to `end` (default all of those given) and of the titles, as shown: for export. */
   dump(start?: number | null, end?: number | null): Promise<DataTableDump>;
-  /** Puts the selection's text on the clipboard: a row's cells with tabs between, a column's cells with line breaks, a cell's text. */
+  /** Puts the selection's text on the clipboard, with tabs between columns and line breaks between rows. A rectangle copies its first 100,000 rows, with every selected column in each row. */
   copy(): void;
   /** Gives the table the keyboard: the arrow keys, Home, End, Page Up, Page Down, Tab, Escape and the copy shortcut act on it until another press or `blur`. */
   focus(): void;
@@ -3544,7 +3587,7 @@ export interface DataTableProps<T = any> extends Omit<ComponentHostProps, "ref" 
   columnSelectable?: boolean;
   /** Whether cells select (default false): a press of a cell selects it, and the arrow keys, Home, End, Page Up and Down and Tab move between cells. Without a row header, pressing the selected cell again selects its row (when `rowSelectable`). */
   cellSelectable?: boolean;
-  /** With `cellSelectable`, mouse drags and Shift-presses select a rectangle of cells. */
+  /** With `cellSelectable`, mouse drags, Shift-presses and Shift with the arrows, Page Up, Page Down, Home and End select a rectangle of cells. */
   cellRangeSelectable?: boolean;
   /** Whether a press with Shift or the platform's secondary modifier (Command on Apple platforms, Control elsewhere) held selects, as a press without it does (default true): a row, a cell or a title. An app that keeps its own selection of several rows, cells or columns sets false and handles those presses itself (`onRowPress`, `onColumnPress`). It applies where the platform reports the modifiers of a press. */
   selectOnModifierPress?: boolean;
@@ -3646,6 +3689,8 @@ export interface DatePickerProps extends Omit<ComponentHostProps, "accessibility
   hourCycle?: HourCycle;
   /** The time a date gets before the user sets one (default `00:00`). */
   defaultTime?: string | null;
+  /** The month the calendar opens on while there is no value, as a date in it (default: today's month). */
+  defaultMonth?: string | null;
   /** A clear button while there is a value (`gpui-component`'s `cleanable`): a press clears it, reported by `onChange(null)`, as do Delete and Backspace on the trigger. */
   cleanable?: boolean;
   /** Buttons in the popup that set the value (`gpui-component`'s `presets`): today, the last seven days. */
@@ -3789,7 +3834,7 @@ export interface DiffViewRef {
   hunks(): Promise<(DiffHunk)[]>;
   /** The lines added and deleted, and the changes. */
   stats(): Promise<DiffStats>;
-  /** Scrolls change `index` into view (its first row at the top). */
+  /** Scrolls change `index` into view (its first row at the top): before the first layout, once the view has a size. */
   goToHunk(index: number): void;
   /** Puts change `index`'s old lines back in the new text, and reports the texts (`onChange`). */
   revertHunk(index: number): void;
@@ -3815,7 +3860,7 @@ export interface DiffViewRef {
   currentHunk(): Promise<number | null>;
   /** The files of the patch, in order, with their counts (empty for two texts). */
   files(): Promise<(DiffFile)[]>;
-  /** Scrolls the header of the file at `path` (its `path`) to the top. */
+  /** Scrolls the header of the file at `path` (its `path`) to the top: before the first layout, once the view has a size. */
   scrollToFile(path: string): void;
   /** Hides the lines of the file at `path`: its header stays. */
   collapseFile(path: string): void;
@@ -3873,6 +3918,10 @@ export interface DiffViewProps extends Omit<ComponentHostProps, "ref"> {
   styles?: DiffViewStyles;
   /** Long lines wrap at the side's width, rather than scrolling sideways; a split row is as tall as its taller side. */
   softWrap?: boolean;
+  /** Extra space around the diff content in its scroll view (e.g. `top` to scroll under a translucent header, `bottom` for controls floating over the diff, `left`/`right` for horizontal margins). */
+  contentInset?: number | Partial<Edges>;
+  /** A tap on code selects that line just like a tap in the gutter and emits `onLineNumberPress`. Text selection still owns long presses. */
+  selectLineOnPress?: boolean;
   /** The app's content under lines (review comments), each drawn by `renderAnnotation`. */
   annotations?: (DiffAnnotation)[];
   /** The content of an annotation, across its line's side under the line, as tall as it lays out. */
@@ -4055,7 +4104,7 @@ export interface EditorRef {
   fold(line: number): void;
   /** Unfolds line `line`. */
   unfold(line: number): void;
-  /** Scrolls line `line` (from 0) into view. */
+  /** Scrolls line `line` (from 0) into view: before the first layout, once the editor has a size. */
   scrollToLine(line: number): void;
   /** Whether there is an edit to take back. */
   canUndo(): Promise<boolean>;
@@ -4077,9 +4126,9 @@ export interface EditorRef {
   offsetToPosition(offset: number): Promise<EditorPosition>;
   /** The offset of `position`, in UTF-16 code units of the text as `value()` returns it. */
   positionToOffset(position: EditorPosition): Promise<number>;
-  /** Scrolls `position` into view (unfolding what hides it), in the middle of the viewport with `center`. */
+  /** Scrolls `position` into view (unfolding what hides it), in the middle of the viewport with `center`: before the first layout, once the editor has a size. */
   revealPosition(position: EditorPosition, center: boolean): void;
-  /** Puts the caret at the start of line `line` (from 0) and scrolls it to the middle of the viewport. */
+  /** Puts the caret at the start of line `line` (from 0) and scrolls it to the middle of the viewport (before the first layout, once the editor has a size). */
   goToLine(line: number): void;
   /** Folds the fold on line `line` (starting there, else the innermost one around it) and every fold inside it. */
   foldRecursive(line: number): void;
@@ -4410,6 +4459,8 @@ export interface MenuProps extends ComponentHostProps {
   open?: boolean | null;
   /** Open at first, while `open` is not set. */
   defaultOpen?: boolean;
+  /** How the menu presents itself: `"auto"` (default, a popup on desktops and tablets in a regular width, a bottom sheet on phones and tablets in a compact width), `"popover"` (always anchored), or `"sheet"` (always a bottom sheet over a backdrop). */
+  presentation?: MenuPresentation;
   /** As a popup: the side of the trigger it goes on (default `"bottom"`); the other side when only that one has room. */
   placement?: Placement;
   /** As a popup: how it lines up with the trigger (default `"start"`). */
@@ -4434,6 +4485,16 @@ export interface MenuProps extends ComponentHostProps {
   backdropClass?: string | null;
   /** The inline style of the backdrop, over its classes. */
   backdropStyle?: StyleProp<ViewStyle>;
+  /** As a sheet: shows a grabber at the top of the panel, above the scrolling items so it stays pinned while long menus scroll. Looks like nothing by default: style it with `grabberClass` / `grabberStyle` or pass decoration in `grabberContent`. Ignored in popup presentation. */
+  grabber?: boolean;
+  /** As a sheet: the classes of the grabber. */
+  grabberClass?: string | null;
+  /** As a sheet: the inline style of the grabber, over its classes. */
+  grabberStyle?: StyleProp<ViewStyle>;
+  /** As a sheet: decoration inside the grabber, separate from its touch and accessibility frame. */
+  grabberContent?: JSX.Element;
+  /** As a sheet: what screen readers call the grabber. */
+  grabberAccessibilityLabel?: string | null;
   /** What opens it when pressed. */
   trigger?: JSX.Element;
   /** The items (`MenuItem`, `MenuSeparator`, `Submenu`, anything else), made on each opening. */
@@ -4450,7 +4511,7 @@ export interface MenuProps extends ComponentHostProps {
   onPosition?: (event: { placement: Placement; bounds: Bounds; available: Size }) => void;
 }
 
-/** A menu its trigger opens: a popup at the trigger on the desktops and on an iPad whose window is regular in width (UIKit's horizontal size class), a sheet at the bottom of the screen (over a backdrop) on phones and the other tablets and on an iPad in a compact width, whose items are `MenuItem`s, `MenuSeparator`s and `Submenu`s (cascading popups beside a popup's items, the sheet's next items in a sheet). Choosing an item, a press outside, Escape and the Android back button close it. Return, Space or Down on the focused trigger opens it with the keyboard focus on its first enabled item, Up on its last (WAI-ARIA's menu button); a press opens it with none, and in a popup Down or Home then focuses the first, Up or End the last, as the desktops' menus do. Page Down and Page Up go to the last and first enabled items in view, a view at a time, stopping at the ends. In a popup the pointer moving over an item gives it the keyboard focus, so the keys go on from it (its `focus:` styles apply, as `hover:` ones). In a popup a letter or digit moves the focus by `Select`'s typeahead to the next enabled item of the level the focus is in whose `accessibilityLabel`, else its text, starts with what was typed (a text field in the menu keeps its letters). The popup (each submenu's too) is never taller than the room on the side it goes on, nor the sheet than the window below the status bar: the items scroll inside it, the keys bring the item they move to into view, and a submenu closes once its trigger scrolls out of view. It goes on the side where it fits whole. It looks like nothing: style the popup or sheet with `popupClass` / `popupStyle` (draw the surface there, around the scrolling items), the backdrop with `backdropClass` / `backdropStyle`, and the items. */
+/** A menu its trigger opens: a popup at the trigger on the desktops and on a tablet whose window is regular in width (an iPad's by UIKit's horizontal size class), a sheet at the bottom of the screen (over a backdrop) on phones and on a tablet in a compact width, whose items are `MenuItem`s, `MenuSeparator`s and `Submenu`s (cascading popups beside a popup's items, the sheet's next items in a sheet). Choosing an item, a press outside, Escape and the Android back button close it. Return, Space or Down on the focused trigger opens it with the keyboard focus on its first enabled item, Up on its last (WAI-ARIA's menu button); a press opens it with none, and in a popup Down or Home then focuses the first, Up or End the last, as the desktops' menus do. Page Down and Page Up go to the last and first enabled items in view, a view at a time, stopping at the ends. In a popup the pointer moving over an item gives it the keyboard focus, so the keys go on from it (its `focus:` styles apply, as `hover:` ones). In a popup a letter or digit moves the focus by `Select`'s typeahead to the next enabled item of the level the focus is in whose `accessibilityLabel`, else its text, starts with what was typed (a text field in the menu keeps its letters). The popup (each submenu's too) is never taller than the room on the side it goes on, nor the sheet than the window below the status bar: the items scroll inside it, the keys bring the item they move to into view, and a submenu closes once its trigger scrolls out of view. It goes on the side where it fits whole. It looks like nothing: style the popup or sheet with `popupClass` / `popupStyle` (draw the surface there, around the scrolling items), the backdrop with `backdropClass` / `backdropStyle`, and the items. */
 export declare const Menu: ((props: MenuProps) => JSX.Element);
 
 export interface MenuBarProps extends ComponentHostProps {
@@ -4704,6 +4765,8 @@ export interface PopoverProps extends ComponentHostProps {
   popupClass?: string | null;
   /** The inline style of the popup, over its classes. */
   popupStyle?: StyleProp<ViewStyle>;
+  /** An element rendered elsewhere to place the popup against (TS: a `ViewRef`; Rust: an `ElementRef`). When set, it takes precedence over the trigger's bounds; it belongs to the same root view and stays mounted while the popup is open (in Rust with `default_open(true)`, render the target before the popover). Placement only: existing focus restoration and outside-press handling for the trigger still apply. */
+  anchor?: ViewRef | null;
   /** Classes the popup has in its first frame, which its `transition` classes animate from (Tailwind's `starting:`, CSS's `@starting-style`): its entrance. A state's classes apply over `popupClass` and `popupStyle`, as a state's styles do. */
   popupStartingClass?: string | null;
   /** The inline style of the popup in its first frame, over `popupStyle`. */
@@ -4847,6 +4910,12 @@ export interface RichEditorRef {
   stateJson(): Promise<unknown>;
   /** The selection. */
   selection(): Promise<RichEditorSelection>;
+  /** The current offset of the editor's scroll view, in points. Its `x` is zero. */
+  scrollOffset(): Promise<Point>;
+  /** Scrolls immediately to the vertical part of `offset` in points, within the scrollable range. */
+  setScrollOffset(offset: Point): void;
+  /** Scrolls the editor to document position `pos` without changing the selection. Text positions use their line and block starts use the block's bounds. Positions outside the document's range log a warning. */
+  scrollToPosition(pos: number, options?: RichEditorScrollOptions | null): void;
   /** Replaces the document with `doc` (ProseMirror's JSON), as a change undo takes back; an error (a rejection in TSX) when `doc` is not a document of the editor's schema. */
   setDocJson(doc: unknown): Promise<void>;
   /** Types `text` at the selection, as typing it would (input rules included). */
@@ -4869,6 +4938,8 @@ export interface RichEditorProps extends Omit<ComponentHostProps, "ref" | "acces
   editable?: boolean;
   /** The largest pasted file read, in bytes. Larger files reach `onPasteFiles` in `tooLarge` with only their name, MIME type and size. By default files of any size are read, as for an `Input`. */
   pasteMaxSize?: number;
+  /** Room kept between the selection and the editor's edges when it is scrolled into view, as ProseMirror's `scrollMargin`: one number for every side, or the sides named (each left out 0). An app with a toolbar floating over the editor's top keeps the caret clear of it with `{ top: <the toolbar's height> }`. Default 0: the selection scrolls just into the visible area. The layout does not change. */
+  scrollMargin?: number | Partial<Edges>;
   /** Shown in an empty textblock while the document has no content (Tiptap's placeholder extension): the one the selection is in, at the document's top level, while the document can be edited (`showOnlyCurrent`, `includeChildren`, `showOnlyWhenEditable`), in the block's own typography and the `placeholder` part. The block an input method composes in shows the composition instead. */
   placeholder?: string | null;
   /** Placeholders by node type name (`{ heading: "Heading", paragraph: "Write…" }`), over `placeholder` for the blocks of those types. */
@@ -4891,6 +4962,10 @@ export interface RichEditorProps extends Omit<ComponentHostProps, "ref" | "acces
   accessibilityLabel?: string | null;
   /** Shows the input accessory with this `nativeID` over the keyboard while the editor has the focus (`input_accessory_view`, TS `InputAccessoryView` of `nsh/mobile`; iOS), as `Input`'s `input_accessory` (TS `ios={{ inputAccessoryViewID }}`) does. The platforms without one show nothing. */
   inputAccessoryViewID?: string | null;
+  /** The keyboard corrects what is typed, as an `Input`'s `auto_correct` (TS `autoCorrect`) lets it: spelling, the suggestions over a soft keyboard and, on iOS and macOS, smart quotes, dashes and text replacement. Default false: a document may hold code and identifiers. Turn it on for an editor of prose (notes, a message). */
+  autoCorrect?: boolean;
+  /** Automatic capitalization, as an `Input`'s `auto_capitalize` (TS `autoCapitalize`). Default `"none"`; `"sentences"` is what a platform's own text view does for prose. */
+  autoCapitalize?: AutoCapitalize;
   /** Tiptap's bubble menu: shown next to the selection while the app fills it (the app decides when, from the session's state: a link under the caret, a selection of text), above it, below it where there is no room, in an overlay that follows the text as it scrolls. It looks like nothing: the app's content is the menu. */
   bubbleMenu?: JSX.Element;
   /** Where the bubble menu goes against the selection (default `"top"`; it flips to the other side without room). */
@@ -4901,6 +4976,8 @@ export interface RichEditorProps extends Omit<ComponentHostProps, "ref" | "acces
   contentLayer?: JSX.Element;
   /** The laid-out document's size changed (as `Input`'s `onContentSizeChange`): its full flow extent in points, offscreen blocks included, the `content` part's padding excluded. */
   onContentSizeChange?: (event: { contentSize: Size }) => void;
+  /** The editor's vertical scroll offset, scrollable content size, or viewport size changed. First reports once the viewport is laid out. Sizes and offsets are in points. The scrollable size includes content padding and fills at least the viewport. */
+  onScroll?: (event: { offset: Point; contentSize: Size; size: Size }) => void;
   /** A table moved inside its horizontal viewport. Content overlays may need to reposition. */
   onTableScroll?: () => void;
   /** The document changed. */
@@ -5070,7 +5147,9 @@ export interface SheetProps extends Omit<ComponentHostProps, "accessibilityLabel
   closeOnBackdropPress?: boolean;
   /** A bottom sheet follows a downward swipe and closes on release past 30% of its height or 800 points per second (default false). On iOS, a scroll inside it hands the same drag over at its top. */
   closeOnSwipe?: boolean;
-  /** The heights a bottom sheet rests at (none by default: as tall as its content). The panel is as tall as the largest and stands lower for a smaller one; a drag moves it between them, following the finger, and a release springs it to the nearest, or on in the direction of a flick; past the smallest it closes when `closeOnSwipe` allows. On iOS, a scroll inside it hands the downward drag over at its top. While the software keyboard is up, it rests at the largest, and back at its detent once the keyboard goes (the grabber goes on from that detent). Given to an open sheet that had none, or all taken away, or a `side` changing between the bottom and another edge, they take effect at once and the sheet makes its content again. */
+  /** Opening it gives the keyboard focus to the first control in its panel (default true; desktops and the web). With `false` no control in it has the focus until Tab moves it in; Tab still goes round the panel, and closing gives the focus back as before. */
+  autoFocus?: boolean;
+  /** The heights a bottom sheet rests at (none by default: as tall as its content). The panel is as tall as the largest and stands lower for a smaller one; a drag moves it between them, following the finger, and a release springs it to the nearest, or on in the direction of a flick; past the smallest it closes when `closeOnSwipe` allows. On iOS and Android, a vertical scroll inside it hands the downward drag over at its top. On Android, an upward drag expands the sheet first. While the software keyboard is up, it rests at the largest, and back at its detent once the keyboard goes (the grabber goes on from that detent). Given to an open sheet that had none, or all taken away, or a `side` changing between the bottom and another edge, they take effect at once and the sheet makes its content again. */
   detents?: (SheetDetent)[];
   /** The detent it rests at (controlled): the app owns the value and changes it in `onDetentChange`. Without it the sheet keeps its own (from `defaultDetent`); one that is not among `detents` is the smallest. */
   detent?: SheetDetent | null;
@@ -5082,6 +5161,8 @@ export interface SheetProps extends Omit<ComponentHostProps, "accessibilityLabel
   grabberClass?: string | null;
   /** The inline style of the grabber, over its classes. */
   grabberStyle?: StyleProp<ViewStyle>;
+  /** Decoration inside the grabber, separate from its touch and accessibility frame. */
+  grabberContent?: JSX.Element;
   /** What screen readers call the grabber. */
   grabberAccessibilityLabel?: string | null;
   /** What shows at the bottom of the panel, after the content (an input bar, the sheet's actions). With `detents` it stays at the bottom of the part of the panel that shows, at every detent and while a drag moves the panel between them (make the smallest detent tall enough to show it); below the smallest it goes with the panel. */
@@ -5114,7 +5195,7 @@ export interface SheetProps extends Omit<ComponentHostProps, "accessibilityLabel
   onDetentChange?: (event: { detent: SheetDetent }) => void;
 }
 
-/** A panel at an edge of the screen (`side`) over a backdrop that covers the rest and takes its presses, on top of everything in its root view; the same on every device. It slides in from its edge as its backdrop fades in, and back out as it closes (at once when the user asked for less motion): the backdrop's opacity and the panel's translation are the sheet's, so color the backdrop with its background. A press on the backdrop, Escape and the Android back button close it. It looks like nothing: style the panel with `popupClass` / `popupStyle` and the backdrop with `backdropClass` / `backdropStyle` (a translucent color). A bottom sheet given `detents` rests at one of those heights, as tall as the largest and lower for a smaller one: a drag moves it between them and a release springs it to one (`onDetentChange`), with an optional grabber screen readers adjust. It is a modal dialog, as `crate::dialog` is, on every platform: screen readers hear a dialog named by `accessibilityLabel` and keep to it, the keyboard focus leaves what is under it and Tab goes round its stops (where the keyboard moves between views), and the focus goes back where it was as it goes. */
+/** A panel at an edge of the screen (`side`) over a backdrop that covers the rest and takes its presses, on top of everything in its root view; the same on every device. It slides in from its edge as its backdrop fades in, and back out as it closes (at once when the user asked for less motion): the backdrop's opacity and the panel's translation are the sheet's, so color the backdrop with its background. A press on the backdrop, Escape and the Android back button close it. It looks like nothing: style the panel with `popupClass` / `popupStyle` and the backdrop with `backdropClass` / `backdropStyle` (a translucent color). A bottom sheet given `detents` rests at one of those heights, as tall as the largest and lower for a smaller one: a drag moves it between them and a release springs it to one (`onDetentChange`), with an optional grabber screen readers adjust. It is a modal dialog, as `crate::dialog` is, on every platform: screen readers hear a dialog named by `accessibilityLabel` and keep to it, the keyboard focus goes to the first control in its panel on the desktops and the web (unless `autoFocus` is false), Tab goes round its stops (where the keyboard moves between views), and the focus goes back where it was as it goes. */
 export declare const Sheet: ((props: SheetProps) => JSX.Element);
 
 export interface SliderProps extends Omit<ComponentHostProps, "accessibilityLabel" | "accessibilityDescribedBy"> {
@@ -5537,17 +5618,17 @@ export interface ToastStackProps extends ComponentHostProps {
   motion?: ToastMotion;
   /** The edge its geometry is anchored to (default `"topRight"`): the newest toast is nearest it. The app places the stack itself (an `Overlay` at that edge, inside the safe area). */
   placement?: Anchor;
-  /** Escape and the Android back button are heard while it holds toasts (`onCancel`; default true). */
+  /** Escape is heard while it holds toasts (`onCancel`; default true). The back button (and VoiceOver's escape gesture) is not: it goes to a dialog, the page or the app's back listeners, as if no toast were shown. */
   closeOnEscape?: boolean;
   /** The toasts, oldest first: each child is an item, keyed by its node. */
   children?: JSX.Element;
   /** Interaction expanded or collapsed it: the pointer on it, or a finger down on it. While expanded, pass `paused` to the manager's `advance`. */
   onExpandedChange?: (event: { expanded: boolean }) => void;
-  /** Escape or the Android back button while it holds toasts: dismiss the newest. */
+  /** Escape while it holds toasts: dismiss the newest. */
   onCancel?: () => void;
 }
 
-/** A deep toast stack, as `gpui-base`'s `ToastStack`: it measures its toasts (its children, oldest first) and lays them out from its `placement`'s edge, the newest nearest it. Collapsed, they overlap as layers `collapsedPeek` apart, each narrower by `collapsedScaleStep` and only `collapsedVisible` shown; expanded (the pointer on it, a finger down on it: `onExpandedChange`), they are a list `expandedGap` apart. Arrivals, departures and expansion move them with springs of the motion's `duration`. It hears Escape and back while it holds toasts (`onCancel`). It looks like nothing: its `class` and `style` give its width; the app places it. In a terminal only the newest toast shows, on the status line: the viewport's bottom row, whatever the stack's place; a newer toast replaces it there, nothing expands or moves, and the stack takes no Cell of its own. */
+/** A deep toast stack, as `gpui-base`'s `ToastStack`: it measures its toasts (its children, oldest first) and lays them out from its `placement`'s edge, the newest nearest it. Collapsed, they overlap as layers `collapsedPeek` apart, each narrower by `collapsedScaleStep` and only `collapsedVisible` shown; expanded (the pointer on it, a finger down on it: `onExpandedChange`), they are a list `expandedGap` apart. Arrivals, departures and expansion move them with springs of the motion's `duration`. It hears Escape, not the back button, while it holds toasts (`onCancel`). It looks like nothing: its `class` and `style` give its width; the app places it. In a terminal only the newest toast shows, on the status line: the viewport's bottom row, whatever the stack's place; a newer toast replaces it there, nothing expands or moves, and the stack takes no Cell of its own. */
 export declare const ToastStack: ((props: ToastStackProps) => JSX.Element);
 
 export interface ToggleProps extends Omit<ComponentHostProps, "accessibilityLabel"> {
@@ -5635,7 +5716,7 @@ export interface TooltipProps extends ComponentHostProps {
   delay?: number;
   /** No tooltip: it neither shows nor asks to. */
   disabled?: boolean;
-  /** Classes it has in its first frame, which its `transition` classes animate from (Tailwind's `starting:`, CSS's `@starting-style`): its entrance. A state's classes apply over its `class` and `style`, as a state's styles do. */
+  /** Classes it has in its first frame, which its `transition` classes animate from (Tailwind's `starting:`, CSS's `@starting-style`): its entrance. A state's classes apply over its `class` and `style`, as a state's styles do. Shown at once within the grace period of another tooltip, it skips them, as it skips its delay. */
   startingClass?: string | null;
   /** Its inline style in its first frame, over its classes (its `style` wins where both set a property). */
   startingStyle?: StyleProp<ViewStyle>;
@@ -5645,7 +5726,7 @@ export interface TooltipProps extends ComponentHostProps {
   endingStyle?: StyleProp<ViewStyle>;
   /** What it shows: the bubble is the tooltip itself, styled with its `class` / `style`. */
   children?: JSX.Element;
-  /** The pointer rested on the trigger, or left or pressed it (`reason` `"hover"`), the keyboard moved the focus to it or the focus left it (`"focus"`), or Escape was pressed while it was shown (`"cancel"`): set `open` to follow it. */
+  /** The pointer rested on the trigger, or left or pressed it (`reason` `"hover"`), the keyboard moved the focus to it or the focus left it (`"focus"`): set `open` to follow it. */
   onOpenChange?: (event: { open: boolean; reason: OpenChangeReason }) => void;
   /** It is shown. */
   onOpen?: () => void;
@@ -5653,7 +5734,7 @@ export interface TooltipProps extends ComponentHostProps {
   onClose?: () => void;
 }
 
-/** A hint about an element, given as the element's `tooltip` (`<View tooltip={<Tooltip>…</Tooltip>}>`, Rust `.tooltip(tooltip().child(..))`), as GPUI's `.tooltip(..)`: shown on top of everything next to the element on the desktops while the pointer rests on it (after `delay`; at once within 300 ms after the pointer left an element whose tooltip it showed, unless `delay` never ends), until the pointer leaves or presses it, and, except on macOS and iOS (whose tooltips follow only the pointer), at once when the keyboard moves the focus to it (Tab, an arrow, a shortcut, the app's `focus()` after a key), until the focus leaves; Escape hides it. A press that focuses the element (a click, a tap) leaves it to the pointer. Touch screens show it otherwise only when the app opens it (`open`). It never takes the pointer or presses, so the element works as it does without it. It looks like nothing: it is the bubble, styled with its `class` / `style`, and its children are what it says; its entrance and exit are the app's `transition` classes between its look and its starting and ending looks (`startingClass`, `endingClass`). In a terminal it shows at once (no delay but an endless one) and in one frame, framed next to its trigger with the terminal's colors rather than its look: the keyboard's focus and the pointer on the trigger show it alike. */
+/** A hint about an element, given as the element's `tooltip` (`<View tooltip={<Tooltip>…</Tooltip>}>`, Rust `.tooltip(tooltip().child(..))`), as GPUI's `.tooltip(..)`: shown on top of everything next to the element on the desktops while the pointer rests on it (after `delay`; at once within 300 ms after the pointer left an element whose tooltip it showed, unless `delay` never ends), until the pointer leaves or presses it, and, except on macOS and iOS outside a terminal (whose tooltips follow only the pointer), at once when the keyboard moves the focus to it (Tab, an arrow, a shortcut, the app's `focus()` after a key), until the focus leaves. It takes no key: Escape does with it shown what it does without it. A press that focuses the element (a click, a tap) leaves it to the pointer. Touch screens show it otherwise only when the app opens it (`open`). It never takes the pointer or presses, so the element works as it does without it. It looks like nothing: it is the bubble, styled with its `class` / `style`, and its children are what it says; its entrance and exit are the app's `transition` classes between its look and its starting and ending looks (`startingClass`, `endingClass`); shown at once within the grace period, it has no entrance. In a terminal it shows at once (no delay but an endless one) and in one frame, framed next to its trigger with the terminal's colors rather than its look: the keyboard's focus and the pointer on the trigger show it alike. */
 export declare const Tooltip: ((props: TooltipProps) => JSX.Element);
 
 /** The ref of `Tree`: its methods. */
@@ -6068,6 +6149,19 @@ export declare class CodeBlock {
 
 /** Colors code blocks by their `language`, as `TextView` colors fenced code: the same syntaxes and palette, highlighted off the engine thread (on the web from the page's syntaxes, fetched once). Its option `defaultLanguage` (Tiptap's; none by default) colors the blocks that name no language, without writing it into the document; without it they stay plain. Part of `StarterKit`; `StarterKit.configure({ codeBlockHighlight: false })` leaves code plain. Needs the platform's feature `highlight`. */
 export declare class CodeBlockHighlight {
+  /** Made by the class's members only. */
+  private constructor();
+  /** The extension with `options` merged into its defaults (Tiptap's `configure`). */
+  static configure(options?: unknown | null): RichExtension;
+  /** A new extension from it, with the parts `config` gives replaced (Tiptap's `extend`). */
+  static extend(config: RichExtensionConfig): RichExtension;
+  /** Frees the Rust value now (else when the object is collected); the object throws after. */
+  dispose(): void;
+  [Symbol.dispose](): void;
+}
+
+/** A block that folds its content away behind a summary line (`details`, `detailsSummary`, `detailsContent`; `<details><summary>`), the summary edited in place. Its `open` attribute is the state it is first drawn in; a press on the marker opens or closes it without a transaction, so folding is not an edit and a read-only editor folds too. Not part of `StarterKit`. */
+export declare class Details {
   /** Made by the class's members only. */
   private constructor();
   /** The extension with `options` merged into its defaults (Tiptap's `configure`). */
@@ -6686,7 +6780,8 @@ export declare class Underline {
 
 /**
  * A native text input (UITextField / UITextView, EditText); `ref` has
- * `focus()`, `blur()`, `setSelection(start, end)` and `insertText(text)`.
+ * `focus()`, `blur()`, `setSelection(start, end)`, `insertText(text)` and
+ * `commitComposition()`.
  */
 export declare function Input(props: InputProps): JSX.Element;
 

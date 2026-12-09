@@ -9,17 +9,17 @@ name = "nsh-app-openbitfun-mobile-native-2c6bb152-linux-app"
 path = "main.rs"
 
 [dependencies]
-nsh-linux-app = { version = "=0.8.1", default-features = false }
-nsh-core = { version = "=0.8.1" }
-nsh-base = { version = "=0.8.1", default-features = false }
+nsh-linux-app = { version = "=0.9.0", default-features = false }
+nsh-core = { version = "=0.9.0" }
+nsh-base = { version = "=0.9.0", default-features = false }
 app_openbitfun_mobile_native = { package = "openbitfun-mobile-native", path = "/Users/liwenbo/ide_dev/repo/OpenBitFun/src/apps/mobile-nsh/native" }
-app_nsh_extra = { package = "nsh-extra", version = "=0.8.1", features = ["share"] }
+app_nsh_extra = { package = "nsh-extra", version = "=0.9.0", features = ["share"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-nsh-platform-linux = { version = "=0.8.1", default-features = false }
+nsh-platform-linux = { version = "=0.9.0", default-features = false }
 
 [features]
-default = ["js", "shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "zlib", "crypto", "webview", "websocket", "updater", "svg", "net", "sound"]
+default = ["js", "shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "zlib", "crypto", "webview", "websocket", "updater", "svg", "net", "sound", "webp"]
 js = ["nsh-linux-app/js"]
 shader = ["nsh-linux-app/shader"]
 editor = ["nsh-linux-app/editor"]
@@ -37,3 +37,4 @@ updater = ["nsh-linux-app/updater"]
 svg = ["nsh-linux-app/svg"]
 net = ["nsh-linux-app/net"]
 sound = ["nsh-linux-app/sound"]
+webp = ["nsh-linux-app/webp"]

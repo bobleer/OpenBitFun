@@ -420,7 +420,8 @@ test("a phone shows the session device's page as a read-only live view, polled o
   await app.press("thread-actions-trigger");
   await app.waitFor("session-delete-trigger");
   expect(app.shows("session-browser-live")).toBe(false);
-  await app.press("thread-actions-trigger");
+  await app.press("id:menu-sheet-backdrop");
+  await app.waitUntil(() => !app.shows("menu-sheet-drag-handle"));
   await app.press("id:session-tools-toggle");
   await app.waitFor("aux-tab-browser");
   await app.press("aux-tab-browser");

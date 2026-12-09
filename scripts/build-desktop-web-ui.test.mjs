@@ -70,7 +70,7 @@ test('source fingerprint tracks UI, shared controls, atlas and locale changes an
     // A changed web runtime patch needs to invalidate cached bundles.
     const patchDir = path.join(repo, 'patches', 'nsh-' + NSH_VERSION.slice(1));
     mkdirSync(patchDir, { recursive: true });
-    for (const file of ['web.patch', 'literal-tilde.patch', 'file-link-hint.patch']) {
+    for (const file of ['web.patch']) {
       const patch = path.join(patchDir, file);
       writeFileSync(patch, 'runtime v1');
       const withPatch = computeDesktopWebSourceFingerprint({ rootDir: repo });

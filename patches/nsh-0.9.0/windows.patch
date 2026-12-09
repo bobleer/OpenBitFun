@@ -1,0 +1,50 @@
+--- a/src/system.rs
++++ b/src/system.rs
+@@ -123,7 +123,7 @@ use windows::{
+             Shell::{SetCurrentProcessExplicitAppUserModelID, ShellExecuteW},
+             WindowsAndMessaging::{
+                 GA_ROOT, GetAncestor, GetForegroundWindow, GetWindowThreadProcessId, IsIconic,
+-                IsWindowVisible, PostMessageW, SPI_GETCLIENTAREAANIMATION, SPI_GETSCREENREADER,
++                IsWindowVisible, PostMessageW, SPI_GETSCREENREADER,
+                 SW_SHOWNORMAL, SYSTEM_PARAMETERS_INFO_ACTION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+                 SystemParametersInfoW, WM_CLOSE,
+             },
+@@ -176,7 +176,6 @@ thread_local! {
+ struct Settings {
+     dark: bool,
+     font_scale: f32,
+-    reduce_motion: bool,
+     rtl: bool,
+     screen_reader: bool,
+     locale: Locale,
+@@ -290,8 +289,6 @@ fn settings() -> Settings {
+             w!("Software\\Microsoft\\Accessibility"),
+             w!("TextScaleFactor"),
+         )),
+-        // Animation effects off is Windows' reduce motion.
+-        reduce_motion: spi_bool(SPI_GETCLIENTAREAANIMATION) == Some(false),
+         rtl: ui_language_rtl(),
+         screen_reader: spi_bool(SPI_GETSCREENREADER) == Some(true),
+         locale,
+@@ -490,7 +487,7 @@ fn update(surface: &Surface, settings: Settings) {
+     env.locale_settings = settings.locale_settings;
+     env.locale_settings.time_zone = time_zone();
+     env.font_scale = settings.font_scale;
+-    env.reduce_motion = settings.reduce_motion;
++    env.reduce_motion = false;
+     env.rtl = settings.rtl;
+     env.screen_reader = settings.screen_reader;
+     if !surface.hwnd().is_invalid() {
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -858,6 +858,10 @@ fn run_on_this_thread(source: AppSource, options: AppOptions) -> std::process::E
+     nsh_core::restart::run_at_exit();
+     if RESTART.take() {
+         if dev_host {
++            if std::env::var_os("OPENBITFUN_NSH_DEV_SERVER").is_some() {
++                // The desktop:dev launcher owns the dev server and relaunches the runner.
++                return std::process::ExitCode::from(75);
++            }
+             // `nsh run` ends with its host and stops the dev server: a host
+             // started again would be cut off from both, so it only quits.
+             log::warn!("a development host quits on restart; restarting runs in a packaged app");

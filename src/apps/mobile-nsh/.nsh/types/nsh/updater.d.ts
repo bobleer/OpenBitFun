@@ -14,6 +14,12 @@ export interface AppUpdate {
   shell: boolean;
 }
 
+/** Options of `downloadUpdate`. */
+export interface DownloadUpdateOptions {
+  /** Stops the download, as `fetch`'s `signal` does: the promise rejects with an `AbortError` (`error.name`, `code` `"ABORT_ERR"`) at once, even while the server sends nothing or a retry waits, and the partial file is deleted, so the next `downloadUpdate` starts over. A signal that already aborted rejects before any request. */
+  signal?: AbortSignal | null;
+}
+
 /** Options of `checkForPackage`. */
 export interface PackageCheckOptions {
   /** As `checkForUpdate`'s: the language `notes` is in, when the manifest has it. */
@@ -85,8 +91,8 @@ export interface UpdatePromptOptions {
 /** Asks the source in `nsh.json`'s `"updater"` for a newer version: its `url` or `github`, or with `channel`, the manifest of that name in its `"channels"`. With `url`, asks that manifest instead, if the app opts in with `"updater": { "source": "runtime" }`. Resolves with the update, or `null` when the app is up to date, has no `"updater"`, or runs where apps do not update (the web or a development run). Rejects when the source is unreachable, the manifest has an invalid signature, or the options are unacceptable (for example, passing both `url` and `channel`). `downloadUpdate`, `installAndRestart` and `installOnQuit` use what the last check found, whichever source. */
 export declare function checkForUpdate(options?: UpdateCheckOptions | null): Promise<AppUpdate | null>;
 
-/** Downloads the update the last `checkForUpdate` found and checks it against the manifest, calling `onProgress` as bytes arrive. An interrupted transfer keeps its partial file keyed to the asset and resumes on the next call when the host supports HTTP `Range` requests, starting over when the server ignores the range or the file does not match. Transient network failures are retried within the call. Rejects with `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` when it found none or `canInstall` is false, and when the download fails or does not match. */
-export declare function downloadUpdate(onProgress?: ((progress: UpdateProgress) => void) | null): Promise<void>;
+/** Downloads the update the last `checkForUpdate` found and checks it against the manifest, calling `onProgress` as bytes arrive. An interrupted transfer keeps its partial file keyed to the asset and resumes on the next call when the host supports HTTP `Range` requests, starting over when the server ignores the range or the file does not match. Transient network failures are retried within the call. `signal` cancels it: the promise rejects with an `AbortError` and the partial file is deleted. A call made while a cancelled transfer still winds down (a stalled server, up to its 60-second timeout) waits for it. Rejects with `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` when it found none or `canInstall` is false, and when the download fails or does not match. */
+export declare function downloadUpdate(onProgress?: ((progress: UpdateProgress) => void) | null, options?: DownloadUpdateOptions | null): Promise<void>;
 
 /** Replaces the installed app with the downloaded update and restarts it as `Application.restart()` does: this run quits, and the new version starts once it has exited, so the promise settles only on failure. Rejects when nothing was downloaded, or when the app cannot be replaced, which leaves it as it was. */
 export declare function installAndRestart(): Promise<void>;

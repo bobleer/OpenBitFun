@@ -4,7 +4,7 @@
 // runs the headless UI suite (`cd src/nsh-ui && nsh test .`).
 //
 // The NSH crates of the runner are pinned to the same version
-// (`src/apps/desktop-nsh/native/Cargo.toml`, `nsh-* = "=0.8.1"`): bump both together.
+// (`src/apps/desktop-nsh/native/Cargo.toml`, `nsh-* = "=0.9.0"`): bump both together.
 // Archives are verified against the SHA-256 digests pinned below, not against a
 // checksum downloaded from the same place.
 //
@@ -40,14 +40,14 @@ import { fileURLToPath } from 'node:url';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-export const NSH_VERSION = 'v0.8.1';
+export const NSH_VERSION = 'v0.9.0';
 
 export const NSH_ASSETS = {
-  'darwin-arm64': { asset: 'nsh-macos-arm64.tar.gz', sha256: '9ecbf28fb7ecca8793c07adda622df5aaed51bf16bdd148c98738750f2f12c55' },
-  'darwin-x64': { asset: 'nsh-macos-x86_64.tar.gz', sha256: 'a33ea6be3e9bfbdc15506d17cd7502d9b95a8c6df77be1808e84311c09f59b6d' },
-  'linux-x64': { asset: 'nsh-linux-x86_64.tar.gz', sha256: '3c75ac3c33a3e1b589a920e7c13899b412e403387e4882f9ebca5d73a144b076' },
-  'linux-arm64': { asset: 'nsh-linux-arm64.tar.gz', sha256: 'abce29ca4316c14785978327860d378a9e44701bb3c91d1468073841166ba63e' },
-  'win32-x64': { asset: 'nsh-windows-x86_64.zip', sha256: '8f9f818b5fa36c576adc910689842fe241c919b59fe4fff51d45caacda79d274' },
+  'darwin-arm64': { asset: 'nsh-macos-arm64.tar.gz', sha256: 'eed54ce5bdcafee33fcc99d63203b5bfcae478cb805c72df35c8b65aa27a9913' },
+  'darwin-x64': { asset: 'nsh-macos-x86_64.tar.gz', sha256: 'e27d99b9fc0570549ad4589099aa2162baebabd48396e5487ceb6a462c3ee061' },
+  'linux-x64': { asset: 'nsh-linux-x86_64.tar.gz', sha256: 'd6fd87bed647299bafbe81da9b1f5d65a035e4c8af420a237c285cbd632cd200' },
+  'linux-arm64': { asset: 'nsh-linux-arm64.tar.gz', sha256: '5b9b3d87e7d710413bea63b3a50f16906da379d2f5180a9031a9e422ae5445a0' },
+  'win32-x64': { asset: 'nsh-windows-x86_64.zip', sha256: '2fded0e8d9634a81e4d9cabba297a7e1a17786664f318eb19851c873e856a8c4' },
 };
 
 export function nshAsset(platform = process.platform, arch = process.arch) {

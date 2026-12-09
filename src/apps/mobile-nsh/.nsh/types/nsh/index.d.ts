@@ -75,8 +75,9 @@ export interface Tokens {}
 
 /**
  * A theme, as `nsh.json`'s `"theme"` writes it: shadcn/ui's `cssVars`, the
- * values as CSS writes them (colors, `var(--name)`, `color-mix()`, lengths in
- * `px` or `rem`, font family lists for `font-*`). `theme`'s apply in both
+ * values as CSS writes them (colors, `var(--name)`, `color-mix()`, lengths and
+ * numbers in `px` or `rem` with `var()` and `calc()`, font family lists for
+ * `font-*`). `theme`'s apply in both
  * appearances, `light`'s in the light one and in the dark one where `dark`
  * leaves them out, `dark`'s in the dark one.
  */
@@ -584,9 +585,10 @@ export declare function token<K extends keyof Tokens>(name: K): Tokens[K];
  * at once, and classes naming tokens, `nsh/base` and Rust components'
  * `theme()` follow with the next frame. An embedding app's theme overrides
  * still win. `null` gives back the theme the app was built with. The theme
- * is read whole: a value NSH cannot read (a color it does not know, a value
- * that is no color in one appearance where the other's is) throws a
- * `TypeError` naming it, and the theme shown stays.
+ * is read whole: a value NSH cannot read (a color it does not know, a `var()`
+ * that names no color or number, an unreadable `calc()`, or a value that is
+ * no color in one appearance where the other's is) throws a `TypeError`
+ * naming it, and the theme shown stays.
  */
 export declare function setTheme(theme: Theme | null): void;
 
@@ -651,8 +653,8 @@ export declare function context<T>(defaultValue: T): Context<T>;
 
 /**
  * Renders `app` as the app root. On the desktops `app` declares its windows with
- * `<Window>` (a plain root or no window is an error); off them it renders the app's one
- * surface. Returns a function that removes it.
+ * `<Window>`; a plain root (no `<Window>`) renders in the implicit first window `main`.
+ * Off them it renders the app's one surface. Returns a function that removes it.
  */
 export declare function mount<P extends object>(app: Component<P>, props?: P): () => void;
 
@@ -755,6 +757,19 @@ export declare const Image: ((props: ImageProps) => JSX.Element) & ImageModule;
 /** A component (`Header`) or an element (`<Header />`). */
 export type ListSlot = (() => JSX.Element) | JSX.Element;
 
+/** An immutable indexed snapshot. Replace its identity to change its rows or
+ * length (an integer in `[0, 4194304]`, matching `nsh-core`'s dense per-row
+ * geometry budget). Only rendered or viewable rows are read; snapshots are
+ * never scanned to compare keys. `at(index)` is called only for indices inside
+ * `[0, length)`. */
+export interface ReadonlyListSource<T> {
+  readonly length: number;
+  at(index: number): T;
+  /** The changed span in a prior non-empty snapshot, or `undefined` to replace
+   * that snapshot. Validated as a function when present on any snapshot. */
+  spliceFrom?(previous: readonly T[] | ReadonlyListSource<T>): readonly [at: number, removed: number, inserted: number] | undefined;
+}
+
 /** An item that became viewable or stopped being viewable. */
 export interface ViewToken<T> {
   item: T;
@@ -776,7 +791,7 @@ export interface ViewabilityConfig {
  * id, accessibility, classes, touch and layout events, ...), which it
  * passes on as they are. */
 export interface ListProps<T> extends Omit<ViewProps, "children" | "ref">, ScrollingHostProps, ListHostProps {
-  each: readonly T[];
+  each: readonly T[] | ReadonlyListSource<T>;
   /** Above the items, scrolling with them. */
   header?: ListSlot;
   /** Below the items, scrolling with them. */
@@ -829,6 +844,7 @@ export type ListItemsProps<T> = Pick<ListProps<T>, "each" | "children" | "keyExt
  * Rows are recycled: keep per-item state in your data (keyed by id), not in
  * signals created inside the row.
  */
+export declare function List<T>(props: Omit<ListProps<T>, "each"> & { each: readonly T[] }): JSX.Element;
 export declare function List<T>(props: ListProps<T>): JSX.Element;
 
 
@@ -1309,6 +1325,20 @@ export declare const fpsEnabled: Accessor<boolean>;
 export declare const perfStats: Accessor<PerfStats | null>;
 
 /**
+ * What the user last gave the surface input with (reactive): `"keyboard"`
+ * after a key that is not a modifier alone, `"pointer"` after a mouse
+ * button, a pen or a finger went down, `null` before either; the input
+ * `focus-visible:` follows. The platform reports each input before it acts
+ * on it, so a handler reads the input that caused its event: a menu that
+ * closes on a choice gives the focus back to its trigger when the keyboard
+ * chose, and where the app wants it when a pointer did. On phones and
+ * tablets a finger is a pointer and a hardware keyboard's keys are the
+ * keyboard; whether an on-screen keyboard's keys count is the platform's
+ * (a browser counts every `keydown`).
+ */
+export declare const inputModality: Accessor<"keyboard" | "pointer" | null>;
+
+/**
  * The user's preferred text size relative to the default (reactive):
  * the system's, unless the embedding app set its own.
  */
@@ -1324,7 +1354,10 @@ export declare const pixelRatio: Accessor<number>;
 /**
  * The user's locale as a BCP 47 tag (`"en-US"`, `"zh-Hans-CN"`), which
  * `Intl` formats for by default (reactive): the system's, unless the
- * embedding app set its own.
+ * embedding app set its own. `Intl` formats a language other than English
+ * only when the app carries its data (`nsh.json` `locales`, or its
+ * translations); otherwise it falls back to `en-US`, and
+ * `resolvedOptions().locale` tells which one it used.
  */
 export declare const locale: Accessor<string>;
 
@@ -2093,6 +2126,24 @@ export interface Host {
 export declare const host: Host & hostModule & HostEvents;
 
 
+/** A section of a keymap table (`keymap.load`). */
+export interface KeymapSection {
+  /** The focus chain predicate (`"Editor"`, `"Select && open"`); none: the root. */
+  context?: string;
+  /** Keystrokes and the action each runs: a name, `[name, args]`, or `null` to unbind. */
+  bindings: Record<string, string | [string, unknown] | null>;
+}
+
+/** What an action handler gets. */
+export interface ActionEvent {
+  /** The action's name (`"editor::Rename"`). */
+  action: string;
+  /** Its arguments from the keymap, if any. */
+  args?: any;
+  /** The keystroke that ran it. */
+  keystroke: string;
+}
+
 export interface KeyBindingOptions {
   /** When the binding fires while a text input (or a web view) has the
    * keyboard focus. By default it does unless the input uses the keystroke
@@ -2168,6 +2219,21 @@ export interface Keymap {
   /** Binds each keystroke of `bindings` to its handler, which gets
    * `{ keystroke }` as written; returns a function that removes them all. */
   bind(bindings: Record<string, (e: { keystroke: string }) => void>, options?: KeyBindingOptions): () => void;
+  /** Binds `keystroke` to the named action (`"editor::Rename"`) over the
+   * defaults and the tables loaded before; `null` unbinds it. `context` is a
+   * predicate on the focus chain (`"Editor"`, `"Editor && !read_only"`); none
+   * binds it at the root. */
+  bind(keystroke: string, action: string | null, options?: { context?: string }): void;
+  /** Loads a keymap table (an array, or its JSON text) over the platform's
+   * defaults and the tables loaded before: `[{ context?: "Editor",
+   * bindings: { "mod+shift+r": "editor::Rename", "mod+]": ["editor::Indent", { levels: 1
+   * }], "mod+shift+z": null } }]`. The same keystroke in the same context
+   * rebinds it, `null` unbinds it. Throws on an invalid table, keeping none of it. */
+  load(table: string | KeymapSection[]): void;
+  /** Runs `handler` when a key runs the action `name`; returns a function
+   * that removes it. A handler added while a component renders is removed
+   * with the component; the newest handler of an action runs. */
+  onAction(name: string, handler: (e: ActionEvent) => void): () => void;
   /** `keystroke` as menus and hints show it where the app runs: `"⇧⌘L"` on
    * Apple platforms (and in a browser on one), `"Ctrl+Shift+L"` elsewhere,
    * for `"mod+shift+l"`; `"⌃⇧L"` in a macOS terminal that cannot report

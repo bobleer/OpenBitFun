@@ -344,12 +344,13 @@ export function PetWindowContent(props: PetWindowContentProps) {
       return;
     }
     const maxY = petBubbleMaxScrollY(count);
-    const node = scrollRef();
     const currentY = untracked(() => scrollOffsetY());
+    // Let NSH's ScrollContent clamping + `<Each>` resize-anchor `ScrollBy` pull the
+    // viewport back to `maxY`; issuing a synchronous `scrollTo` in the same commit
+    // puts `ScrollBy` after `Command::ScrollTo` in NSH v0.9.0 and double-shifts the list.
     if (currentY > maxY) {
       scrollOffsetY.set(maxY);
       petWheelTargetY = maxY;
-      node?.scrollTo({ y: maxY, animated: false });
     }
   });
 

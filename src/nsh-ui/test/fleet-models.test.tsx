@@ -453,7 +453,8 @@ test("mobile composer keeps model selector outside the + menu and opens inline c
   await app.press("composer-plus");
   await app.waitFor("attach-image-file");
   expect(app.shows("reasoning-picker")).toBe(false);
-  await app.press("composer-plus");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("attach-image-file"));
 
   // Tapping the inline model selector opens the picker; tapping a model opens the inline config tray.
   await app.press("bot-capsule-trigger");

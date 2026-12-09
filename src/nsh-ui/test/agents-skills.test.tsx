@@ -1432,6 +1432,8 @@ test("SkillsScene marketplace lists, searches, shows Installed badge, downloads,
   await app.press("skills-install-folder-toggle");
   expect(app.enabled("skill-folder-validate")).toBe(false);
   expect(app.enabled("skill-folder-install")).toBe(false);
+  await app.press("skill-folder-close");
+  await app.waitFor("skills-folder-install-dialog", { state: "gone" });
 
   await openLibraryTab(app, "agents");
   await app.waitFor("Remote workspace active: creating, editing, or deleting custom modes is unsupported on remote workspaces. You can still start sessions and inspect available modes.");

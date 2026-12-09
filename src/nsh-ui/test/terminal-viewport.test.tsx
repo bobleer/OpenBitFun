@@ -256,35 +256,36 @@ test("the shell keeps the size of the terminal view the user works in", async ()
   expect(lastSize()!.cols).toBeGreaterThan(fullWidth.cols);
 });
 
-test("terminal grid scales cell metrics and line height with OS fontScale and device pixels", async () => {
+test("terminal grid aligns unscaled lineHeight to whole device pixels under OS fontScale", async () => {
   const { resolveTerminalGrid } = await import("../src/scenes/TerminalScene");
 
   expect(resolveTerminalGrid({ fontSize: 14, pixelRatio: 2, fontScale: 1 })).toMatchObject({
     fontSize: 14,
-    drawnFontSize: 14,
     lineHeight: 19,
   });
 
   // 2880x1800 @ 200% Windows display scaling with OS Accessibility Text Size (115%..225%).
+  // NSH 0.9+ scales fontSize and lineHeight by fontScale natively, so resolveTerminalGrid
+  // keeps fontSize unscaled and aligns `lineHeight * fontScale` to whole device pixels.
   for (const textScale of [1.15, 1.25, 1.5, 2.25]) {
     const grid = resolveTerminalGrid({ fontSize: 14, pixelRatio: 2, fontScale: textScale });
     expect(grid.fontSize).toBe(14);
-    expect(Math.abs(grid.drawnFontSize - 14 * textScale)).toBeLessThan(1e-6);
-    expect(grid.lineHeight).toBe(Math.round(19 * textScale * 2) / 2);
-    expect(Math.abs(grid.lineHeight * 2 - Math.round(grid.lineHeight * 2))).toBeLessThan(1e-6);
+    const scaledLineHeight = grid.lineHeight * textScale;
+    expect(Math.abs(scaledLineHeight - Math.round(19 * textScale * 2) / 2)).toBeLessThan(1e-6);
+    expect(Math.abs(scaledLineHeight * 2 - Math.round(scaledLineHeight * 2))).toBeLessThan(1e-6);
   }
 
-  // Fractional display scaling + OS text scale keeps rows on whole device pixels.
+  // Fractional display scaling + OS text scale keeps scaled rows on whole device pixels.
   for (const ratio of [1.25, 1.5]) {
     const grid = resolveTerminalGrid({ fontSize: 14, pixelRatio: ratio, fontScale: 1.15 });
-    expect(Math.abs(grid.drawnFontSize - 14 * 1.15)).toBeLessThan(1e-6);
-    expect(Math.abs(grid.lineHeight * ratio - Math.round(grid.lineHeight * ratio))).toBeLessThan(1e-6);
+    expect(grid.fontSize).toBe(14);
+    const scaledLineHeight = grid.lineHeight * 1.15;
+    expect(Math.abs(scaledLineHeight * ratio - Math.round(scaledLineHeight * ratio))).toBeLessThan(1e-6);
   }
 
   // Non-finite or non-positive scales fall back safely to 1.
   expect(resolveTerminalGrid({ fontSize: 14, pixelRatio: 0, fontScale: Number.NaN })).toMatchObject({
     fontSize: 14,
-    drawnFontSize: 14,
     lineHeight: 19,
   });
 });

@@ -106,7 +106,7 @@ export function computeDesktopWebSourceFingerprint({
     hash.update('\0');
   }
 
-  const runtimePatches = ['web.patch', 'literal-tilde.patch', 'file-link-hint.patch'];
+  const runtimePatches = ['web.patch'];
   for (const file of ['scripts/nsh-motion-runtime.mjs', ...runtimePatches.map(name => `patches/nsh-${NSH_VERSION.slice(1)}/${name}`)]) {
     if (existsSync(path.join(rootDir, file))) hash.update(readFileSync(path.join(rootDir, file)));
   }

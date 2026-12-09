@@ -4,6 +4,8 @@
 export interface MakeDirectoryOptions {
   /** Creates the missing parents too. */
   recursive?: boolean | null;
+  /** Permission bits for the new directories (e.g. `0o700`), before the process umask, as in Node. Unix only; ignored on Windows and the Web. */
+  mode?: number | null;
 }
 
 /** `readdir`'s options. */

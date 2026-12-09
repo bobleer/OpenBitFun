@@ -64,9 +64,9 @@ test('applyPatch reports the failing patch path on mismatch', () => {
 
 test('.gitattributes pins patch files and patches/ assets to LF', () => {
   const checked = [
-    'patches/nsh-0.8.1/web.patch',
-    'patches/nsh-0.8.1/windows.patch',
-    'patches/nsh-0.8.1/FrameAnimator.java',
+    'patches/nsh-0.9.0/web.patch',
+    'patches/nsh-0.9.0/windows.patch',
+    'patches/nsh-0.9.0/FrameAnimator.java',
     'patches/@xterm__xterm@6.1.0-beta.141.patch',
   ];
   const output = execFileSync('git', ['check-attr', 'text', 'eol', '--', ...checked], {

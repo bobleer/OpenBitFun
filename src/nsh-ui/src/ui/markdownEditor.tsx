@@ -1257,7 +1257,8 @@ function editorStyles(compact: boolean, inset?: number): RichEditorStyles {
     caret: { backgroundColor: p.accent },
     selection: { backgroundColor: p.accentSoft },
     placeholder: { color: p.textMuted },
-    listMarker: { color: p.textMuted, fontVariant: ["tabular-nums"] },
+    bulletMarker: { color: p.textMuted },
+    orderedMarker: { color: p.textMuted, fontVariant: ["tabular-nums"] },
     taskCheckbox: { borderColor: p.borderStrong, borderRadius: radii.xs },
     nodes: {
       paragraph: { marginBottom: compact ? space.sm : space.md },

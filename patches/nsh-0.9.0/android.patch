@@ -1,6 +1,6 @@
 --- a/java/com/longbridge/nsh/NshView.java
 +++ b/java/com/longbridge/nsh/NshView.java
-@@ -977,9 +977,7 @@ public class NshView extends FrameLayout {
+@@ -992,9 +992,7 @@ public class NshView extends FrameLayout {
          Native.environment(handle, new float[] {
              top / density, right / density, bottom / density, left / density, reported / density, (float) keyboardDuration, fontScale,
              android.text.TextUtils.getLayoutDirectionFromLocale(java.util.Locale.getDefault()) == LAYOUT_DIRECTION_RTL ? 1 : 0,
@@ -25,7 +25,7 @@
      /**
 --- a/java/com/longbridge/nsh/Mounter.java
 +++ b/java/com/longbridge/nsh/Mounter.java
-@@ -1099,7 +1099,7 @@ final class Mounter {
+@@ -1112,7 +1112,7 @@ final class Mounter {
              detach(v);
              return;
          }
@@ -34,16 +34,16 @@
          a.setDuration(t.duration);
          a.setStartDelay(t.delay);
          a.setInterpolator(interpolator(t));
-@@ -1148,7 +1148,7 @@ final class Mounter {
-             } else {
+@@ -1162,7 +1162,7 @@ final class Mounter {
                  v.setAlpha(0);
              }
+             int mirror = mirror(v);
 -            ValueAnimator a = ValueAnimator.ofFloat(0, 1);
 +            ValueAnimator a = FrameAnimator.ofFloat(0, 1);
              a.setDuration(t.duration);
              a.setStartDelay(t.delay);
              a.setInterpolator(interpolator(t));
-@@ -1268,7 +1268,7 @@ final class Mounter {
+@@ -1296,7 +1296,7 @@ final class Mounter {
          Animator running = layoutAnimators.get(id);
          if (running != null && !moves) running.cancel();
          if (moves) {
@@ -52,7 +52,7 @@
              a.setDuration(t.duration);
              a.setStartDelay(t.delay);
              a.setInterpolator(interpolator(t));
-@@ -1482,7 +1482,7 @@ final class Mounter {
+@@ -1515,7 +1515,7 @@ final class Mounter {
          final boolean clip = (props & 32) != 0 && clipTo != null && from.clipPath != null
                  && !java.util.Arrays.equals(clipTo, from.clipPath);
          final float[] clipNow = clip ? from.clipPath.clone() : null;
@@ -61,7 +61,7 @@
          a.setDuration((long) fx.transitionDuration);
          a.setStartDelay((long) fx.transitionDelay);
          a.setInterpolator(fx.transitionInterpolator());
-@@ -1591,7 +1591,7 @@ final class Mounter {
+@@ -1626,7 +1626,7 @@ final class Mounter {
          }
          Effects.Motion motion = new Effects.Motion();
          motions.put(id, motion);
@@ -70,7 +70,7 @@
          a.setDuration((long) fx.animationDuration);
          a.setStartDelay((long) fx.animationDelay);
          a.setInterpolator(new android.view.animation.LinearInterpolator());
-@@ -3555,7 +3555,7 @@ final class Mounter {
+@@ -3679,7 +3679,7 @@ final class Mounter {
          ScrollBox scroll = scrollAround(focused);
          if (scroll != null) {
              // With the keyboard: along its curve, from when it started.
@@ -81,7 +81,7 @@
              // Where the layout puts the scroll view: it may still be
 --- a/java/com/longbridge/nsh/TextBox.java
 +++ b/java/com/longbridge/nsh/TextBox.java
-@@ -698,8 +698,6 @@ final class TextBox extends android.view.ViewGroup implements Node {
+@@ -729,8 +729,6 @@ final class TextBox extends android.view.ViewGroup implements Node {
          uniformColor = to;
          boolean covered = fx != null && (fx.transitionProps & 1) != 0
                  && fx.transitionDuration + fx.transitionDelay > 0
@@ -90,7 +90,7 @@
                  && isAttachedToWindow();
          if (!covered || !one || !wasOne) {
              stopColorTransition();
-@@ -713,7 +711,7 @@ final class TextBox extends android.view.ViewGroup implements Node {
+@@ -744,7 +742,7 @@ final class TextBox extends android.view.ViewGroup implements Node {
          final int start = transitioning ? transitionColor : from;
          final int end = to;
          android.animation.ValueAnimator running = colorTransition;
@@ -101,7 +101,7 @@
          a.setInterpolator(fx.transitionInterpolator());
 --- a/java/com/longbridge/nsh/ScrollBox.java
 +++ b/java/com/longbridge/nsh/ScrollBox.java
-@@ -1389,7 +1389,7 @@ final class ScrollBox extends FrameLayout implements Node {
+@@ -1584,7 +1584,7 @@ final class ScrollBox extends FrameLayout implements Node {
                  return;
              }
              float from = scale;
@@ -110,7 +110,7 @@
              zoomAnimation.setDuration(300);
              zoomAnimation.setInterpolator(new android.view.animation.DecelerateInterpolator(1.5f));
              zoomAnimation.addUpdateListener(a -> {
-@@ -1569,7 +1569,7 @@ final class ScrollBox extends FrameLayout implements Node {
+@@ -1764,7 +1764,7 @@ final class ScrollBox extends FrameLayout implements Node {
              float from = scale, fx = lastX, fy = lastY;
              float px = (getScrollX() + fx - getPaddingLeft() - offsetX(scale)) / scale;
              float py = (getScrollY() + fy - getPaddingTop() - offsetY(scale)) / scale;
@@ -119,7 +119,7 @@
              zoomAnimation.setDuration(250);
              zoomAnimation.setInterpolator(new android.view.animation.DecelerateInterpolator());
              zoomAnimation.addUpdateListener(a -> {
-@@ -1836,7 +1836,7 @@ final class ScrollBox extends FrameLayout implements Node {
+@@ -2067,7 +2067,7 @@ final class ScrollBox extends FrameLayout implements Node {
      }
  
      private void animatePull(float to, Runnable end) {
@@ -130,16 +130,16 @@
          if (end != null) {
 --- a/java/com/longbridge/nsh/StackBox.java
 +++ b/java/com/longbridge/nsh/StackBox.java
-@@ -267,7 +267,7 @@ final class StackBox extends FrameLayout implements Node {
+@@ -277,7 +277,7 @@ final class StackBox extends FrameLayout implements Node {
          // and text) takes the RenderThread longer than a frame.
-         lower.setLayerType(LAYER_TYPE_HARDWARE, null);
-         upper.setLayerType(LAYER_TYPE_HARDWARE, null);
+         slideLayer(lower);
+         slideLayer(upper);
 -        android.animation.ValueAnimator a = android.animation.ValueAnimator.ofFloat(push ? 1 : progress, push ? 0 : 1);
 +        android.animation.ValueAnimator a = FrameAnimator.ofFloat(push ? 1 : progress, push ? 0 : 1);
          a.setDuration(push ? 300 : Math.round(300 * (1 - progress)));
          a.setInterpolator(new DecelerateInterpolator(1.5f));
          a.addUpdateListener(x -> place(lower, upper, (float) x.getAnimatedValue(), w, fade));
-@@ -424,7 +424,7 @@ final class StackBox extends FrameLayout implements Node {
+@@ -434,7 +434,7 @@ final class StackBox extends FrameLayout implements Node {
          backProgress = -1;
          List<ScreenBox> none = new ArrayList<>();
          ScreenBox lower = shown.get(shown.size() - 2), upper = top();
@@ -158,7 +158,7 @@
      int animation; // 0 slide, 1 fade, 2 none
      /** `closeOnEscape`: the back button (Android's Escape) closes it here, then tells JS. */
      boolean closeOnEscape = true;
-@@ -116,15 +117,8 @@ final class ModalHost {
+@@ -118,15 +119,8 @@ final class ModalHost {
                  return;
              }
              if (animation == 0) container.setTranslationY(container.getHeight());
@@ -176,7 +176,7 @@
          };
          if (shaderIn(dialog, animateIn)) return;
          container.setAlpha(animation == 1 ? 0 : 1);
-@@ -203,7 +197,7 @@ final class ModalHost {
+@@ -205,7 +199,7 @@ final class ModalHost {
          if (dialog == null) return;
          finishChange();
          // Ends its own animation where it is going: `onShow` goes out, or the dismissed dialog goes.
@@ -185,7 +185,7 @@
          if (dialog == null || closing) return;
          container.setAlpha(1);
          container.setTranslationY(0);
-@@ -420,17 +414,30 @@ final class ModalHost {
+@@ -422,17 +416,30 @@ final class ModalHost {
              done.run();
              return;
          }
@@ -229,15 +229,15 @@
      /** Reports the window's size and insets: the content is laid out at them. */
 --- a/java/com/longbridge/nsh/TabBarComponent.java
 +++ b/java/com/longbridge/nsh/TabBarComponent.java
-@@ -58,6 +58,7 @@ final class TabBarComponent implements NshComponent {
-     private int inset;
+@@ -101,6 +101,7 @@ final class TabBarComponent implements NshComponent {
+     private int content;
      private final BottomBarVisibility visibility = new BottomBarVisibility();
      private boolean appliedHidden;
 +    private FrameAnimator barMotion;
  
-     TabBarComponent(Context context, NshComponentContext events, BooleanSupplier night) {
+     TabBarComponent(Context context, NshComponentContext events, BooleanSupplier night, Images images) {
          this.context = context;
-@@ -114,47 +115,34 @@ final class TabBarComponent implements NshComponent {
+@@ -181,47 +182,34 @@ final class TabBarComponent implements NshComponent {
          boolean next = visibility.hidden();
          if (next == appliedHidden) return;
          appliedHidden = next;

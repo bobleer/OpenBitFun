@@ -72,7 +72,7 @@ test('computeRustCacheKeys stays stable across beta/nightly version projection a
     );
     writeFileSync(
       path.join(dir, 'src/apps/desktop-nsh/native/Cargo.lock'),
-      'version = 4\n\n[[package]]\nname = "nsh-core"\nversion = "0.8.1"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "456"\n',
+      'version = 4\n\n[[package]]\nname = "nsh-core"\nversion = "0.9.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "456"\n',
     );
 
     const before = computeRustCacheKeys({

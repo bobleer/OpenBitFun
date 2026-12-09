@@ -531,8 +531,8 @@ The phone app (`src/apps/mobile-nsh`, iOS, Android and HarmonyOS) is the same NS
   (`scripts/package-mobile-nsh.mjs`, NSH `nsh package`). The HarmonyOS target is provided by the pinned
   `nsh-platform-harmonyos` module and builds the controller for `aarch64-unknown-linux-ohos`; it requires the
   DevEco Studio toolchain and a locally configured HAP signing profile. The module and Link build for
-  `aarch64-apple-ios(-sim)` in NSH's generated workspace (libc is pinned to 0.2.189 there: 0.2.191 limits
-  `RTAX_MAX` to macOS, which breaks EasyTier's `netdev` on iOS).
+  `aarch64-apple-ios(-sim)` in NSH's generated workspace (`openbitfun-link` omits EasyTier's `upnp`
+  feature on iOS so `natpmp`/`netdev` does not pull `libc::RTAX_MAX`, which `libc >= 0.2.190` limits to macOS).
 
 ### Browsers load the web UI from the device
 

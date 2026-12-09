@@ -21,8 +21,6 @@ const CURSOR_COLOR: Color = Color::rgba(0x0d, 0x94, 0x88, 0xff);
 struct HarnessProps {
     font_size: Prop<f32>,
     line_height: Prop<f32>,
-    override_host_font_size: Prop<Option<f32>>,
-    no_wrap: Prop<bool>,
     payload: Prop<SharedString>,
 }
 
@@ -32,7 +30,7 @@ fn TerminalHarness(props: HarnessProps) -> impl IntoElement {
     let wrote = signal(false);
     let payload = props.payload;
 
-    let mut host_style = Style::default()
+    let host_style = Style::default()
         .with(StyleKey::FlexGrow, PropertyValue::Number(1.0.into()))
         .with(
             StyleKey::MinHeight,
@@ -46,18 +44,6 @@ fn TerminalHarness(props: HarnessProps) -> impl IntoElement {
                 .length_value(Length::from(Points(0.0)))
                 .expect("valid minWidth"),
         );
-    if let Some(base_font_size) = props.override_host_font_size.get_untracked() {
-        let value = StyleKey::FontSize
-            .length_value(Length::from(Points(base_font_size)))
-            .expect("valid fontSize");
-        host_style = host_style.with(StyleKey::FontSize, value);
-    }
-
-    let host_class = if props.no_wrap.get_untracked() {
-        Some(SharedString::from("whitespace-nowrap"))
-    } else {
-        None
-    };
 
     view().size_full().child(
         nsh_base::terminal()
@@ -74,7 +60,6 @@ fn TerminalHarness(props: HarnessProps) -> impl IntoElement {
                     wrote.set(true);
                 }
             })
-            .app_class(host_class)
             .inline_style(host_style),
     )
 }
@@ -152,8 +137,6 @@ impl MountedTree {
 fn render_terminal(
     font_size: f32,
     line_height: f32,
-    override_host_font_size: Option<f32>,
-    no_wrap: bool,
     font_scale: f32,
     pixel_ratio: f32,
     viewport_width: f32,
@@ -177,8 +160,6 @@ fn render_terminal(
     let root = Root::new::<TerminalHarness>(move || HarnessProps {
         font_size: Prop::new(font_size),
         line_height: Prop::new(line_height),
-        override_host_font_size: Prop::new(override_host_font_size),
-        no_wrap: Prop::new(no_wrap),
         payload: Prop::new(payload.clone()),
     });
     core.mount_root(&root);
@@ -234,57 +215,20 @@ fn find_cursor(tree: &MountedTree) -> Bounds<Points> {
 }
 
 #[test]
-fn uncompensated_terminal_reproduces_windows_text_scale_misalignment_and_overlap() {
-    // 2880x1800 @ 200% display scaling (`pixel_ratio = 2.0`) with Windows
-    // Accessibility Text Size set to 115% (`font_scale = 1.15`).
-    let tree = render_terminal(14.0, 19.0, None, false, 1.15, 2.0, 464.0, SCREENSHOT_OUTPUT);
-    let rows = tree.non_empty_rows();
-
-    let (prompt_text, prompt_frame) = find_exact_row(&rows, "root@ubuntu:~/workspace/sub2api#");
-    let span_size = prompt_text.spans[0].style.font_size.0;
-    assert!(
-        (span_size - 16.1).abs() < 0.05,
-        "nsh-core scales terminal <Text> by font_scale (expected ~16.1pt, got {span_size})"
-    );
-    assert!(
-        !prompt_text.no_wrap,
-        "without whitespace-nowrap, terminal row text allows soft-wrapping"
-    );
-
-    let cursor = find_cursor(&tree);
-    let prompt_right = prompt_frame.origin.x.0 + prompt_frame.size.width.0;
-    assert!(
-        cursor.origin.x.0 < prompt_right - 10.0,
-        "uncompensated cursor ({}) should lag behind scaled prompt right edge ({prompt_right})",
-        cursor.origin.x.0
-    );
-
-    let (_, ls_frame) = find_exact_row(
-        &rows,
-        "backups  data  docker-compose.yml  postgres_data  redis_data",
-    );
-    assert!(
-        ls_frame.size.height.0 > 19.0,
-        "uncompensated 60-col ls output wraps taller than 19pt row ({}), colliding with adjacent rows",
-        ls_frame.size.height.0
-    );
-}
-
-#[test]
-fn compensated_terminal_aligns_cursor_and_prevents_row_overlap_under_windows_text_scale() {
-    // Mirrors `resolveTerminalGrid` + `<Terminal class="whitespace-nowrap" style={{ fontSize }} fontSize={drawnFontSize} lineHeight={lineHeight} />`.
+fn terminal_aligns_cursor_and_prevents_row_overlap_under_windows_text_scale() {
+    // Mirrors `resolveTerminalGrid` + `<Terminal fontSize={fontSize} lineHeight={lineHeight} />`
+    // on 2880x1800 @ 200% display scaling with Windows Accessibility Text Size at 115%.
     let base_font_size = 14.0_f32;
     let pixel_ratio = 2.0_f32;
     let font_scale = 1.15_f32;
     let drawn_font_size = base_font_size * font_scale;
     let base_line_height = (base_font_size * (18.0 / 13.0)).round();
-    let line_height = (base_line_height * font_scale * pixel_ratio).round() / pixel_ratio;
+    let scaled_line_height = (base_line_height * font_scale * pixel_ratio).round() / pixel_ratio;
+    let line_height = scaled_line_height / font_scale;
 
     let tree = render_terminal(
-        drawn_font_size,
+        base_font_size,
         line_height,
-        Some(base_font_size),
-        true,
         font_scale,
         pixel_ratio,
         464.0,
@@ -297,18 +241,18 @@ fn compensated_terminal_aligns_cursor_and_prevents_row_overlap_under_windows_tex
         rows.len()
     );
 
-    // Every rendered row's drawn glyph size matches `drawn_font_size` (also catches double-scaling if upstream NSH changes)
-    // and inherits `whitespace-nowrap`.
+    // Every rendered row's drawn glyph size equals `base_font_size * font_scale` (no double-scaling)
+    // and keeps `no_wrap` natively from NSH 0.9+.
     for (idx, (text, frame)) in rows.iter().enumerate() {
         let span_size = text.spans[0].style.font_size.0;
         assert!(
             (span_size - drawn_font_size).abs() < 0.05,
             "row {idx} span font_size should equal drawn_font_size ({drawn_font_size}), got {span_size}"
         );
-        assert!(text.no_wrap, "row {idx} should inherit whitespace-nowrap");
+        assert!(text.no_wrap, "row {idx} should set no_wrap natively");
         assert!(
-            frame.size.height.0 <= line_height + 0.5,
-            "row {idx} text height ({}) must fit within line_height ({line_height})",
+            frame.size.height.0 <= scaled_line_height + 0.5,
+            "row {idx} text height ({}) must fit within scaled_line_height ({scaled_line_height})",
             frame.size.height.0
         );
     }
@@ -325,7 +269,7 @@ fn compensated_terminal_aligns_cursor_and_prevents_row_overlap_under_windows_tex
         );
     }
 
-    // Cursor sits right after the 33-column prompt (`root@ubuntu:~/workspace/sub2api# `), not on top of `p`.
+    // Cursor sits right after the 33-column prompt (`root@ubuntu:~/workspace/sub2api# `).
     let (_, prompt_frame) = find_exact_row(&rows, "root@ubuntu:~/workspace/sub2api#");
     let cursor = find_cursor(&tree);
     let expected_cell_width = drawn_font_size * 0.55;
@@ -347,8 +291,8 @@ fn compensated_terminal_aligns_cursor_and_prevents_row_overlap_under_windows_tex
         cursor.size.width.0
     );
     assert!(
-        (cursor.size.height.0 - line_height).abs() <= 0.5,
-        "cursor height ({}) should match scaled line height ({line_height})",
+        (cursor.size.height.0 - scaled_line_height).abs() <= 0.5,
+        "cursor height ({}) should match scaled line height ({scaled_line_height})",
         cursor.size.height.0
     );
 }
@@ -373,8 +317,6 @@ fn nowrap_prevents_vertical_collision_when_viewport_shrinks_narrower_than_existi
     let root = Root::new::<TerminalHarness>(move || HarnessProps {
         font_size: Prop::new(14.0),
         line_height: Prop::new(19.0),
-        override_host_font_size: Prop::new(Some(14.0)),
-        no_wrap: Prop::new(true),
         payload: Prop::new(payload.clone()),
     });
     core.mount_root(&root);
@@ -422,7 +364,7 @@ fn nowrap_prevents_vertical_collision_when_viewport_shrinks_narrower_than_existi
         "existing 3 rows remain rendered after shrink"
     );
     for (idx, (text, frame)) in rows.iter().enumerate() {
-        assert!(text.no_wrap, "row {idx} keeps whitespace-nowrap");
+        assert!(text.no_wrap, "row {idx} keeps no_wrap");
         assert!(
             frame.size.height.0 <= 19.5,
             "row {idx} must not wrap taller than 19pt row after shrink, got {}",

@@ -1170,6 +1170,7 @@ test("shows all seven session importers when only four apps register external as
   for (const id of ["cursor", "pi", "zcode"]) {
     expect(app.shows("id:external-app-" + id)).toBe(true);
   }
+  await closeResourceCatalog(app);
   await app.press("id:external-import-tab-sessions");
   for (const [id, name] of [["cursor", "Cursor"], ["pi", "Pi"], ["zcode", "Zcode"]]) {
     await app.waitFor(`id:external-app-${id}`);

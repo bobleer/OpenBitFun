@@ -8,7 +8,9 @@ import java.util.ArrayList;
 /** Sample NSH's keyframes on the display clock, in the milliseconds specified by the app. */
 final class FrameAnimator extends ValueAnimator implements Choreographer.FrameCallback {
     private boolean started;
+    private boolean paused;
     private long startMs;
+    private long pausedAtMs;
 
     public static FrameAnimator ofFloat(float... values) {
         FrameAnimator animator = new FrameAnimator();
@@ -19,16 +21,33 @@ final class FrameAnimator extends ValueAnimator implements Choreographer.FrameCa
     @Override public void start() {
         if (started) cancel();
         started = true;
+        paused = false;
         startMs = AnimationUtils.currentAnimationTimeMillis() + getStartDelay();
         if (getListeners() != null) {
             for (AnimatorListener listener : new ArrayList<>(getListeners())) listener.onAnimationStart(this);
         }
         if (started && getStartDelay() == 0) setCurrentFraction(0f);
-        if (started) Choreographer.getInstance().postFrameCallback(this);
+        if (started && !paused) Choreographer.getInstance().postFrameCallback(this);
     }
 
+    @Override public void pause() {
+        if (!started || paused) return;
+        paused = true;
+        pausedAtMs = AnimationUtils.currentAnimationTimeMillis();
+        Choreographer.getInstance().removeFrameCallback(this);
+    }
+
+    @Override public void resume() {
+        if (!started || !paused) return;
+        paused = false;
+        startMs += AnimationUtils.currentAnimationTimeMillis() - pausedAtMs;
+        Choreographer.getInstance().postFrameCallback(this);
+    }
+
+    @Override public boolean isPaused() { return paused; }
+
     @Override public void doFrame(long timeNanos) {
-        if (!started) return;
+        if (!started || paused) return;
         long elapsed = timeNanos / 1_000_000L - startMs;
         if (elapsed >= 0) {
             int repeats = getRepeatCount();
@@ -38,20 +57,22 @@ final class FrameAnimator extends ValueAnimator implements Choreographer.FrameCa
             setCurrentFraction(fraction);
             if (finished && started) finish(false);
         }
-        if (started) Choreographer.getInstance().postFrameCallback(this);
+        if (started && !paused) Choreographer.getInstance().postFrameCallback(this);
     }
 
     @Override public void setCurrentPlayTime(long ms) {
-        startMs = AnimationUtils.currentAnimationTimeMillis() - ms;
+        long now = paused ? pausedAtMs : AnimationUtils.currentAnimationTimeMillis();
+        startMs = now - ms;
         setCurrentFraction(getDuration() == 0 ? 1 : (float) ms / getDuration());
     }
 
     @Override public boolean isStarted() { return started; }
-    @Override public boolean isRunning() { return started && AnimationUtils.currentAnimationTimeMillis() >= startMs; }
+    @Override public boolean isRunning() { return started && !paused && AnimationUtils.currentAnimationTimeMillis() >= startMs; }
     @Override public void cancel() { if (started) finish(true); }
 
     private void finish(boolean cancelled) {
         started = false;
+        paused = false;
         Choreographer.getInstance().removeFrameCallback(this);
         if (getListeners() == null) return;
         ArrayList<AnimatorListener> listeners = new ArrayList<>(getListeners());

@@ -78,7 +78,7 @@ test("BTW shares thinking, tools, streamed answers and hover footer without pers
   await send("session-history-changed", { settledTurnId: turnId });
   await app.waitUntil(() => app.texts().join("\n").includes("Side model"));
   const meta = app.texts().join("\n");
-  expect(meta).toContain("2.5s");
+  expect(meta).toContain("Side model · 3s");
   expect(meta).toContain("120");
   expect(meta).toContain("24");
   expect(app.viewStyle(`turn-footer-${turnId}`)?.opacity).toBe(0);

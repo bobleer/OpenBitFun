@@ -1,0 +1,52 @@
+--- a/src/system.rs
++++ b/src/system.rs
+@@ -187,7 +187,6 @@ window.nsh-window.nsh-transparent.csd, window.nsh-window.nsh-transparent.solid-c
+ struct Appearance {
+     dark: bool,
+     font_scale: f32,
+-    reduce_motion: bool,
+     rtl: bool,
+     screen_reader: bool,
+ }
+@@ -381,8 +380,8 @@ fn install() {
+     sync_composited(&display);
+     display.connect_composited_notify(sync_composited);
+     let settings = gtk::Settings::for_display(&display);
++    settings.set_gtk_enable_animations(true);
+     settings.connect_gtk_xft_dpi_notify(|_| system_changed());
+-    settings.connect_gtk_enable_animations_notify(|_| system_changed());
+ }
+ 
+ /// Schedules the asynchronous D-Bus and GSettings live-change watchers once
+@@ -449,9 +448,6 @@ fn appearance() -> Appearance {
+         font_scale: settings
+             .as_ref()
+             .map_or(1.0, |s| font_scale(s.gtk_xft_dpi())),
+-        reduce_motion: settings
+-            .as_ref()
+-            .is_some_and(|s| !s.is_gtk_enable_animations()),
+         rtl: gtk::Widget::default_direction() == gtk::TextDirection::Rtl,
+         screen_reader,
+     }
+@@ -578,7 +574,7 @@ fn build_environment(surface: &Surface, appearance: Appearance) -> Environment {
+     env.locale = LOCALE.with(|l| *l);
+     env.locale_settings = locale_settings();
+     env.font_scale = appearance.font_scale;
+-    env.reduce_motion = appearance.reduce_motion;
++    env.reduce_motion = false;
+     env.rtl = appearance.rtl;
+     env.screen_reader = appearance.screen_reader;
+     env.pixel_ratio = crate::window::primary(surface)
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -867,6 +867,10 @@ pub fn run_app(source: AppSource, mut options: AppOptions) -> glib::ExitCode {
+     nsh_core::restart::run_at_exit();
+     if RESTART.take() {
+         if dev_host {
++            if std::env::var_os("OPENBITFUN_NSH_DEV_SERVER").is_some() {
++                // The desktop:dev launcher owns the dev server and relaunches the runner.
++                return glib::ExitCode::new(75);
++            }
+             // `nsh run` ends with its host and stops the dev server: a host
+             // started again would be cut off from both, so it only quits.
+             log::warn!("a development host quits on restart; restarting runs in a packaged app");

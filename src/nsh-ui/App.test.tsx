@@ -2229,7 +2229,7 @@ test("Settings › Shortcuts lists the shell's shortcuts with their keys and wri
   await app.waitFor("Keyboard shortcuts");
   await app.waitFor("shortcut-keys-search.global");
   expect(app.texts()).toContain("Show or hide the sidebar");
-  expect(app.texts()).toContain("⌘B");
+  expect(app.shows("label:⌘B")).toBe(true);
   // The fixture's legacy entries name no shell shortcut: nothing shows as changed.
   expect(app.shows("shortcut-reset-all")).toBe(false);
   expect(backend.settingsWrites.filter(entry => entry.path.startsWith("app.keybindings"))).toHaveLength(0);
@@ -3973,18 +3973,19 @@ test("the MCP JSON editor guards draft exits and blocks stale saves until the st
   expect(app.enabled("settings-unsaved-save")).toBe(false);
   await app.press("settings-unsaved-keep");
   expect(app.value("mcp-json")).toBe("{}");
-  const sceneBack = app.shows("nav-back") ? "nav-back" : "topbar-nav-back";
-  await app.press(sceneBack);
+  await app.keyboard.press("escape");
+  if (!app.shows("settings-unsaved-dialog")) await app.keyboard.press("escape");
   await app.waitFor("settings-unsaved-dialog");
   await app.press("settings-unsaved-keep");
   expect(app.value("mcp-json")).toBe("{}");
 
   const draft = JSON.stringify({ ...stored, localDraft: true });
   await app.clear("mcp-json");
-  await app.type("mcp-json", draft);
+  await app.paste("mcp-json", { text: draft });
   const moved = JSON.stringify({ ...stored, otherClientEdit: true });
   backend.changeMcpDocumentElsewhere(moved);
-  await app.press("nav-settings-page-general");
+  await app.press("mcp-json-cancel");
+  await app.waitFor("settings-unsaved-dialog");
   await app.press("settings-unsaved-save");
   await app.waitFor("Not saved");
   expect(app.shows("settings-unsaved-dialog")).toBe(false);
@@ -4001,20 +4002,26 @@ test("the MCP JSON editor guards draft exits and blocks stale saves until the st
   await app.waitUntil(() => app.value("mcp-json") === moved);
   const merged = JSON.stringify({ ...JSON.parse(moved), localDraft: true });
   await app.clear("mcp-json");
-  await app.type("mcp-json", merged);
-  await app.press("nav-settings-page-general");
+  await app.paste("mcp-json", { text: merged });
+  await app.press("mcp-json-cancel");
+  await app.waitFor("settings-unsaved-dialog");
   await app.press("settings-unsaved-save");
-  await app.waitFor("Interface language");
+  await app.waitFor("mcp-json-editor", { state: "gone" });
   expect(backend.mcpSaves).toEqual([{ jsonConfig: merged, expectedFingerprint: "fp-2" }]);
   expect(app.shows("mcp-json-editor")).toBe(false);
+  await app.press("nav-settings-page-general");
+  await app.waitFor("Interface language");
 
   await app.press("nav-settings-page-mcp");
   await app.press("mcp-json-toggle");
   await app.clear("mcp-json");
   await app.type("mcp-json", '{"mcpServers":{}}');
-  await app.press(sceneBack);
+  await app.press("mcp-json-cancel");
   await app.waitFor("settings-unsaved-dialog");
   await app.press("settings-unsaved-discard");
+  await app.waitFor("mcp-json-editor", { state: "gone" });
+  const sceneBack = app.shows("nav-back") ? "nav-back" : "topbar-nav-back";
+  await app.press(sceneBack);
   await app.waitFor("nav-settings-page-mcp", { state: "gone" });
   expect(backend.mcpSaves).toHaveLength(1);
 });

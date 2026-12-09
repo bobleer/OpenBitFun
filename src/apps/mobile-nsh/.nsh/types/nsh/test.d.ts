@@ -326,6 +326,10 @@ export interface StubResponse {
   error?: string;
   /** How long the response takes, in milliseconds. */
   delay?: number;
+  /** Later parts of the body, sent after `body`, each `delay` milliseconds (on the app's clock) after the one before. */
+  parts?: { body: string; delay?: number }[];
+  /** The body does not end after its last part: the response stays open until the app aborts the request or the test closes the app. */
+  open?: boolean;
 }
 
 /** The unit of temperatures. */
@@ -424,6 +428,20 @@ export interface WindowState {
   scaleFactor: number;
 }
 
+/** The work the app's core did since it started (`app.workCounts()`): counts the app and the test's steps alone decide, the same on every machine and run. Each only grows; a test compares two readings. */
+export interface WorkCounts {
+  /** Ops the app's code sent the core. */
+  ops: number;
+  /** Commits that changed what the platform shows. */
+  commits: number;
+  /** Mount items those commits sent the platform. */
+  mountItems: number;
+  /** Views laid out anew: layouts not taken from a cache. */
+  layouts: number;
+  /** Texts measured anew: measurements not taken from a cache. */
+  textMeasures: number;
+}
+
 /** Declares the test `name`: `nsh test` runs `body` after the file is loaded, the tests of a file one after the other, in order. A test fails when `body` throws or the promise it returns rejects, and after `timeout` milliseconds (30 000). The apps it opened are closed when it ends. */
 export declare function test(name: string, body: () => void, timeout?: number | null): void;
 export declare namespace test {
@@ -478,15 +496,15 @@ export declare class App {
   drag(selector: string, by: DragBy, options?: DragOptions | null): Promise<void>;
   /** Drags as `drag` does but keeps the finger down, so the test can look at the screen mid-drag (a drag preview, a drop line); `drop()` lifts it. Headless, Linux and iOS; other native agents reject this step. */
   dragAndHold(selector: string, by: DragBy, options?: DragOptions | null): Promise<void>;
-  /** Drops local files (`file:` URLs, as a file manager drags them) on the middle of what `selector` names: it, or the nearest view around it listening, hears `onFileDrop`. Desktops, headless, on Linux and on macOS for now. */
+  /** Drops local files (`file:` URLs, as a file manager drags them) or web links (`http:`, `https:`, as a browser drags them) on the middle of what `selector` names: it, or the nearest view around it listening, hears `onFileDrop`, the links in its `links`; any other URL rejects. Desktops, headless, on Linux and on macOS for now. */
   dropFiles(selector: string, uris: (string)[]): Promise<void>;
-  /** Lifts the finger `dragAndHold` left down, where it is. */
+  /** Lifts the finger `dragAndHold` left down, where it is, at rest as a finger held still: the time the steps between let pass (a `wait`) passed for it, so its touch's `timestamp` comes that much after its last move, and the gesture ends with no speed. */
   drop(): Promise<void>;
-  /** Several fingers at once, as W3C WebDriver's Actions drive touch pointers: each pointer is a finger with an action per tick, and a tick runs the n-th action of every finger, then a display frame (or its longest `pause`) passes. The views listening to touches hear them (`onTouch*`, the responder's `onResponder*`, `PanResponder`), `pointerType` `"touch"`, with each finger's `id` as its `identifier`. Fingers stay down across steps until they lift or are cancelled. Native presses, pans and scroll views do not take these touches (`press` and `drag` drive those). Headless only for now. */
+  /** Several fingers at once, as W3C WebDriver's Actions drive touch pointers: each pointer is a finger with an action per tick, and a tick runs the n-th action of every finger, then a display frame (or its longest `pause`) passes. The views listening to touches hear them (`onTouch*`, the responder's `onResponder*`, `PanResponder`), `pointerType` `"touch"`, with each finger's `id` as its `identifier`. Fingers stay down across steps until they lift or are cancelled, and the time between steps (a `wait`) passes for them: their touches' `timestamp` counts it. Native presses, pans and scroll views do not take these touches (`press` and `drag` drive those). Headless only for now. */
   touch(pointers: (TouchPointer)[]): Promise<void>;
   /** The mouse's secondary button over the middle of what `selector` names: it, or the nearest view around it listening, hears `onContextMenu`, whose handler shows a menu (`Menu.popup`: read it with `menu()`). Desktops and the web only: a phone has no mouse. */
   rightClick(selector: string): Promise<void>;
-  /** An input method composes `text` in the input `selector` names (or the first input in it), as a user typing pinyin or kana sees it: the input takes the focus and `text` shows marked at the caret, in place of what it composed, without changing its value (`onCompositionChange`); the input is laid out with it. An empty `text` ends the composition with nothing committed: end it so before the next step on the input. Headless and on macOS for now. */
+  /** An input method composes `text` in the input `selector` names (or the first input in it), as a user typing pinyin or kana sees it: the input takes the focus and `text` shows marked at the caret, in place of what it composed, without changing its value (`onCompositionChange`); the input is laid out with it. An empty `text` ends the composition with nothing committed: end it so before the next step on the input. Headless, on macOS, iOS and Android for now. */
   compose(selector: string, text: string): Promise<void>;
   /** Pastes `content` into the input `selector` names (or the first input in it), as the user's paste does with it on the clipboard: the input takes the focus and hears `onPaste` (`files` are paths whose bytes it gets as `File`s), then its text goes in as `pasteBehavior` says. The machine's clipboard stays as it was. */
   paste(selector: string, content: PasteContent): Promise<void>;
@@ -496,13 +514,13 @@ export declare class App {
   closeMenu(): Promise<void>;
   /** Moves the mouse over the middle of what `selector` names: the views under it hear `onMouseEnter` (and the ones it left `onMouseLeave`), take their `hover:` styles and hear `onMouseMove`, with no button down. Desktops and the web (at any width: a browser has a mouse) only: an iOS or Android phone has none. */
   hover(selector: string): Promise<void>;
-  /** Lets the app run for `ms` milliseconds (timers and animations): on a manual clock, moves it by `ms` (`clock.runFor`). */
+  /** Lets the app run for `ms` milliseconds (timers and animations): on a manual clock, moves it by `ms` (`clock.runFor`); on a paused one (`clock.pause()`) it waits in real time only. */
   wait(ms: number): Promise<void>;
   /** Resolves once a view on screen matches `selector`; rejects (`ETIMEDOUT`) after `timeout` milliseconds (5000). On a manual clock the wait moves it, a display frame at a time, looking after each frame (the timers due run on the way, as with `clock.runFor`), by `timeout` at most: it rejects once the clock moved that far and as much real time passed, which what comes from outside the app (a route's function, the network) has. */
   waitFor(selector: string, options?: WaitOptions | null): Promise<void>;
-  /** Resolves once `condition` returns true, looking again after each change of the app (a render, an animation frame); rejects (`ETIMEDOUT`) after `options.timeout` milliseconds (5000): for what no selector says (`app.storage().note === "Milk"`). On a manual clock it moves the clock as `waitFor` does, a display frame between two looks, by the timeout at most, and rejects as `waitFor` does. */
+  /** Resolves once `condition` returns true, looking again after each change of the app (a render, an animation frame); rejects (`ETIMEDOUT`) after `options.timeout` milliseconds (5000): for what no selector says (`app.storage().note === "Milk"`). On a manual clock it moves the clock as `waitFor` does, a display frame between two looks, by the timeout at most, and rejects as `waitFor` does; on a paused one (`clock.pause()`) it waits in real time only. */
   waitUntil(condition: () => boolean, options?: WaitOptions | null): Promise<void>;
-  /** Holds a finger on what `selector` names (or the nearest view around it that hears long presses or presses) for its `delayLongPress` (500 ms): `onPressDown`, `onLongPress`, `onPressUp`. */
+  /** Holds a finger on what `selector` names (or the nearest view around it that hears long presses or presses) for its `delayLongPress` (500 ms): `onPressDown`, `onLongPress`, `onPressUp`. The finger's touches' `timestamp` count the hold: it lifts that long after it went down. */
   longPress(selector: string): Promise<void>;
   /** Empties the input `selector` names, as selecting all and deleting does. */
   clear(selector: string): Promise<void>;
@@ -538,6 +556,8 @@ export declare class App {
   picks(): (PickRequest)[];
   /** Calls `method` of the fake named `name` with `args`: the stand-in a native module the app turns on gives headless runs in place of a device (`"nsh-extra/speech"`: the recognizer the test speaks into; its methods are documented with the module). Resolves with its answer once the app is quiet. Rejects when no module of the app gives that fake, or the fake refuses the call. Headless runs only. */
   fake(name: string, method: string, args?: (unknown)[] | null): Promise<unknown>;
+  /** The work the app's core did since the app opened, every step taken so far included: ops applied, commits and their mount items, views laid out and texts measured anew. They depend on the app and the steps alone, so a test holds a change to them, where a timing would vary with the machine: `const before = app.workCounts(); await app.press("id:more");` `expect(app.workCounts().textMeasures - before.textMeasures).toBe(1)`. Headless runs only. */
+  workCounts(): WorkCounts;
   /** What the app asked of the speaker (`Sound`, `AudioPlayer`), in order. Headless apps play sound: sounds decode as WAV (their length from the header; anything else fails with `decode`), players play a minute of their source at once and end when `endAudio` says. Headless runs only. */
   audio(): (AudioCall)[];
   /** The players playing reach their end: `end` (those that loop start again). Then waits until the app is quiet. Rejects when none plays. Headless runs only. */
@@ -586,6 +606,8 @@ export declare class App {
   setNetworkState(state: NetworkStateOptions): Promise<void>;
   /** Gives the user the locale settings `settings` names (`{ hourCycle: "h23", timeZone: "Asia/Tokyo" }`), as the system does when the user changes them or travels; `localeSettings()` follows, with the others as they were. A time zone names the zone: local times stay the machine's. Headless only. */
   setLocaleSettings(settings: LocaleSettingsOptions): Promise<void>;
+  /** Makes `regions` the ones the device reserves (`[]`: none), as the system reports when a display folds or unfolds: each a `kind` and its `bounds` in points, as `open`'s `reservedRegions`; the ones before are replaced, and `reservedRegions()` follows. Headless only. */
+  setReservedRegions(regions: (ReservedRegion)[]): Promise<void>;
   /** The text on the clipboard now, `null` when it holds none. */
   clipboard(): string | null;
   /** The item on the clipboard now, `{ text, html? }` (`Clipboard.write`; text alone has no `html`), `null` when it holds none. Headless tests only. */
@@ -637,6 +659,10 @@ export declare class Clock {
   fastForward(ms: number): Promise<void>;
   /** Sets the wall time (`Date.now()`, `new Date()`) to `time`, moving no timer. */
   setSystemTime(time: Date | number): void;
+  /** Pauses the clock, as Playwright's `clock.pauseAt` does at the current time: from now on only `runFor`, `fastForward` and gestures (by the time they take) move it. The other steps run what is due now and leave the clock where it is; a frame the app asks for waits for the next move, and native animations keep their values. Waits (`wait`, `waitFor`, `waitUntil`) wait in real time only and reject at their timeout. Headless, and on Windows with `--target windows`, where the platform's animations are timed by the held clock: they stand until `runFor` moves it, so a screenshot after it shows that moment. The other real platforms reject it with `ERR_NSH_TEST_UNSUPPORTED` for now. */
+  pause(): void;
+  /** Resumes the clock after `pause()`: steps and waits move it again while the app animates. The animations a platform held to the clock (Windows) go on from where they stood. */
+  resume(): void;
   /** Frees the Rust value now (else when the object is collected); the object throws after. */
   dispose(): void;
   [Symbol.dispose](): void;

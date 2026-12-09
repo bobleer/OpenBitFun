@@ -12,7 +12,7 @@ path = "src/lib.rs"
 [dependencies]
 # The EasyTier fork (LGPL-3.0, source in this repository; see
 # third_party/easytier/OPENBITFUN-PATCH.md).
-easytier = { path = "../../../../third_party/easytier/easytier", default-features = false, features = ["websocket", "ffi-dataplane", "tcp-hole-punch", "upnp", "ring-crypto", "dhcp-ipv4"] }
+easytier = { path = "../../../../third_party/easytier/easytier", default-features = false, features = ["websocket", "ffi-dataplane", "tcp-hole-punch", "ring-crypto", "dhcp-ipv4"] }
 easytier-core = { path = "../../../../third_party/easytier/easytier-core", default-features = false, features = ["proxy-smoltcp-stack"] }
 toml = { workspace = true }
 network-interface = "2.0.5"
@@ -31,6 +31,12 @@ base64 = { workspace = true }
 hmac = { workspace = true }
 sha2 = { workspace = true }
 rand = { workspace = true }
+
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+# EasyTier's UPnP / NAT-PMP stack pulls `natpmp 0.5 -> netdev 0.31`, which uses
+# `libc::RTAX_MAX` (macOS-only since `libc 0.2.190`). iOS controllers do not
+# open router port mappings, and NSH 0.9.0 requires `libc >= 0.2.190`.
+easytier = { path = "../../../../third_party/easytier/easytier", default-features = false, features = ["upnp"] }
 
 [dev-dependencies]
 tempfile = { workspace = true }

@@ -584,24 +584,26 @@ test("a device switch holds an MCP JSON draft and saves it on the device where i
   await app.waitUntil(() => (app.value("mcp-json") ?? "").includes("fs-server"));
   const draft = JSON.stringify({ ...JSON.parse(app.value("mcp-json")!), deviceDraft: "saved on dev-a" });
   await app.clear("mcp-json");
-  await app.type("mcp-json", draft);
+  await app.paste("mcp-json", { text: draft });
 
-  const switchDevice = async () => {
-    await app.press("settings-scope-chip");
-    await app.press("settings-scope-device-dev-b");
+  const requestClose = async () => {
+    await app.press("mcp-json-cancel");
     await app.waitFor("settings-unsaved-dialog");
   };
-  await switchDevice();
+  await requestClose();
   expect(host.fleetCalls.some(call => call.target === "dev-b" && call.command === "get_mcp_servers")).toBe(false);
   await app.press("settings-unsaved-keep");
   expect(app.value("mcp-json")).toBe(draft);
-  await switchDevice();
+  await requestClose();
   await app.press("settings-unsaved-save");
-  await app.waitUntil(() => host.fleetCalls.some(call => call.target === "dev-b" && call.command === "get_mcp_servers"));
+  await app.waitFor("mcp-json-editor", { state: "gone" });
   expect(host.fleetCalls.filter(call => call.command === "save_mcp_json_config")).toMatchObject([
     { target: "dev-a", args: { jsonConfig: draft, expectedFingerprint: "fp-1" } },
   ]);
   expect(app.shows("mcp-json-editor")).toBe(false);
+  await app.press("settings-scope-chip");
+  await app.press("settings-scope-device-dev-b");
+  await app.waitUntil(() => host.fleetCalls.some(call => call.target === "dev-b" && call.command === "get_mcp_servers"));
 });
 
 test("a picked MCP file is read on the controller and imported only on the selected fleet device", async () => {

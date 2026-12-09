@@ -212,11 +212,25 @@ export function PromptReferenceEditor(props: {
   const initialDoc = draftDocument(initialText);
   let projection = draftProjection(initialDoc);
   const end = projection.positionAt(initialText.length);
+  // NSH v0.9.0's RichEditor starts with an empty native input sink (`sink_value = ""`)
+  // and only primes `sink_context()` after a click, key, or outside state change (`#4862`).
+  // With `autoFocus` on non-empty initial text, starting at pos 1 and advancing to `end`
+  // on mount focus seeds the sink before the first keystroke so typing a character matching
+  // the 8-byte macOS sink prefix (e.g. " ") cannot trip `#4440`'s strict refill check.
+  let syncedInitialSink = !props.autoFocus || end <= 1;
   const editor = createRichEditor({
     doc: initialDoc,
-    selection: { type: "text", anchor: end, head: end },
+    selection: syncedInitialSink ? { type: "text", anchor: end, head: end } : { type: "text", anchor: 1, head: 1 },
     extensions: [behavior, Document, Paragraph, textNode, HardBreak, references],
   });
+  const syncInitialSink = () => {
+    if (!mounted || syncedInitialSink) return;
+    syncedInitialSink = true;
+    if (editor.revision === lastRevision && editor.selection.head === 1) {
+      editor.run(setTextSelection(end, end));
+      lastRevision = editor.revision;
+    }
+  };
   submitKeys.capturing = Boolean(props.onSubmit);
   copyKeys.capturing = false;
   effect(() => { pickerKeys.capturing = Boolean(props.pickerOpen?.()); });
@@ -335,6 +349,7 @@ export function PromptReferenceEditor(props: {
     focus: () => { if (mounted) ref?.focus(); },
     setSelection: (start, end = start) => {
       if (!mounted) return;
+      syncedInitialSink = true;
       const snapshot = currentProjection();
       editor.run(setTextSelection(snapshot.positionAt(start), snapshot.positionAt(end)));
     },
@@ -434,7 +449,10 @@ export function PromptReferenceEditor(props: {
         text: "", uris: paste.uris,
         files: paste.files.map(file => new File([file.data], file.name, { type: file.mime })),
       }) : undefined}
-      onFocus={props.onFocus}
+      onFocus={() => {
+        syncInitialSink();
+        props.onFocus?.();
+      }}
       onBlur={() => {
         resetComposition();
         props.onBlur?.();

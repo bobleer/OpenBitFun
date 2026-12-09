@@ -115,7 +115,8 @@ export interface ImageProps extends CommonProps<ImageStyle>, ImageHostProps {
 }
 
 /** `<Shader>`: a view whose box a WGSL shader draws, under its children. */
-export interface ShaderProps extends CommonProps, ViewHostProps, ShaderHostProps {
+export interface ShaderProps
+  extends CommonProps, ViewHostProps, ShaderHostProps, ShaderFillHostProps {
   /** The WGSL defining `fn shade(uv: vec2f) -> vec4f`. */
   source: string;
   style?: StyleProp<ViewStyle>;
@@ -182,9 +183,9 @@ export interface OverlayProps extends CommonProps, OverlayHostProps {
 /** What JS sets on a Rust component's host itself: the app's classes
  * (appended to the component's own), its inline and state styles, its test id, its
  * accessibility, its tooltip, whether it is a stop of Tab, layout events, desktop file drops on it, the mouse over it, a context menu
- * asked for over it, the actions assistive technologies perform and the ref
- * (`ref.command(name, args)`). */
-export type ComponentHostProps = { [K in "class" | "classList" | "style" | "activeStyle" | "hoverStyle" | "focusStyle" | "focusWithinStyle" | "focusVisibleStyle" | "disabledStyle" | "testID" | "accessible" | "accessibilityLabel" | "accessibilityHint" | "accessibilityDescription" | "role" | "accessibilityState" | "accessibilityValue" | "accessibilityElementsHidden" | "importantForAccessibility" | "accessibilityLiveRegion" | "accessibilityActions" | "accessibilityLevel" | "accessibilityActiveDescendant" | "accessibilityControls" | "accessibilityDescribedBy" | "tooltip" | "focusable" | "onLayout" | "onFileDragEnter" | "onFileDragLeave" | "onFileDrop" | "onMouseEnter" | "onMouseMove" | "onMouseLeave" | "onMouseUp" | "onContextMenu" | "onAccessibilityAction" | "ref"]?: ViewProps[K] };
+ * asked for over it, the actions assistive technologies perform, the platform-only props
+ * (`android={{ ripple }}`) and the ref (`ref.command(name, args)`). */
+export type ComponentHostProps = { [K in "class" | "classList" | "style" | "activeStyle" | "hoverStyle" | "focusStyle" | "focusWithinStyle" | "focusVisibleStyle" | "disabledStyle" | "testID" | "accessible" | "accessibilityLabel" | "accessibilityHint" | "accessibilityDescription" | "role" | "accessibilityState" | "accessibilityValue" | "accessibilityElementsHidden" | "importantForAccessibility" | "accessibilityLiveRegion" | "accessibilityActions" | "accessibilityLevel" | "accessibilityActiveDescendant" | "accessibilityControls" | "accessibilityDescribedBy" | "tooltip" | "focusable" | "onLayout" | "onFileDragEnter" | "onFileDragLeave" | "onFileDrop" | "onMouseEnter" | "onMouseMove" | "onMouseLeave" | "onMouseUp" | "onContextMenu" | "onAccessibilityAction" | "ios" | "android" | "macos" | "windows" | "desktop" | "web" | "ref"]?: ViewProps[K] };
 
 /** An operating system (`platform.os`). */
 export type OS = "ios" | "android" | "macos" | "windows" | "linux" | "web";
@@ -353,16 +354,16 @@ export interface ViewStyle extends LayoutStyle {
   boxShadow?: string | BoxShadowLayer[];
   /** CSS gradients drawn over the background color: `linear-gradient(...)`, `radial-gradient(...)`, `conic-gradient(...)`, several separated by commas. */
   backgroundImage?: string;
-  /** CSS filters of the view and its content: `brightness()`, `contrast()`, `grayscale()`, `hue-rotate()`, `invert()`, `saturate()`, `sepia()`, `opacity()`, `blur()`, `drop-shadow()`. */
+  /** CSS filters of the view and its content: `brightness()`, `contrast()`, `grayscale()`, `hue-rotate()`, `invert()`, `saturate()`, `sepia()`, `opacity()`, `blur()`, `drop-shadow()`. With `transitionProperty: "filter"` (or `all`), the native transition engine animates a lone `blur()` radius, including to or from `none`, and applies other filter lists at once; Web forwards CSS `transition-property: filter` to the browser. */
   filter?: string;
   /** CSS filters of what is behind the view (`blur(10px)`). */
   backdropFilter?: string;
-  /** A CSS gradient whose alpha decides how much of the view is drawn, fully where opaque and not at all where transparent: `linear-gradient(...)`, `radial-gradient(...)`, `conic-gradient(...)`. Masks everything the view draws, its backdrop filter included, whose blur then draws without the system material's tint. It transitions (`transitionProperty: "mask-image"`, or `all`) between gradients of the same kind and number of stops, each stop's color and position on its own, so a fade can grow in from an edge; any other change, and to or from `none`, applies at once, as in CSS. Not drawn on Windows and GPUI. */
+  /** A CSS gradient whose alpha decides how much of the view is drawn, fully where opaque and not at all where transparent: `linear-gradient(...)`, `radial-gradient(...)`, `conic-gradient(...)`. Masks everything the view draws, its backdrop filter included, whose blur then draws without the system material's tint. It transitions (`transitionProperty: "mask-image"`, or `all`) between gradients of the same kind and number of stops, each stop's color and position on its own, so a fade can grow in from an edge; any other change, and to or from `none`, applies at once, as in CSS. Not drawn on GPUI. */
   maskImage?: string;
   /** CSS's `clip-path` with an `inset()` shape: `"inset(8px 0 0 50% round 12px)"` moves each edge in (one to four lengths or percentages of the width or height, as `margin`) and rounds the corners (`round`, one to four radii in points), or `"none"`. Everything the view draws, the views in it included, shows only inside the shape, and only there does a press reach the view or the views in it. It transitions (`transitionProperty: "clip-path"`, or `all`), each edge and radius on its own, so a panel can open out of a corner; to or from `none` it changes at once, as in CSS. */
   clipPath?: string;
-  /** A glass material behind the view's content (Apple's Liquid Glass). Drawn on iOS 26 and macOS 26 and later; elsewhere the view's `backdropFilter` is drawn as before, so give a glass view a blur to fall back to. */
-  glassEffect?: "none" | "regular" | "clear";
+  /** A glass material behind the view's content (Apple's Liquid Glass). Drawn on iOS 26 and macOS 26 and later; elsewhere the view's `backdropFilter` is drawn as before, so give a glass view a blur to fall back to. `interactive` after the material lets the glass react to presses on macOS 27 and later (it swells and highlights under the pointer, and clips its content to the glass shape regardless of `overflow`); elsewhere it is the plain material. */
+  glassEffect?: "none" | "regular" | "clear" | "regular interactive" | "clear interactive";
   /** A tint of the glass material (`glassEffect`; iOS 26 and macOS 26 and later): the color the native glass takes on, or `null` for the system default. A transparent color is an explicit tint, not a reset. Has no effect without glass; the blur fallback on earlier systems stays unchanged. */
   glassTintColor?: ColorValue;
   /** How the view blends with what is behind it. */
@@ -377,7 +378,7 @@ export interface ViewStyle extends LayoutStyle {
   visibility?: "visible" | "hidden" | "collapse";
   /** The pointer over the view (pointers and desktops). */
   cursor?: "auto" | "default" | "context-menu" | "alias" | "copy" | "cell" | "pointer" | "text" | "vertical-text" | "wait" | "progress" | "help" | "crosshair" | "move" | "all-scroll" | "grab" | "grabbing" | "not-allowed" | "no-drop" | "zoom-in" | "zoom-out" | "col-resize" | "e-resize" | "w-resize" | "ew-resize" | "row-resize" | "n-resize" | "s-resize" | "ns-resize" | "ne-resize" | "nw-resize" | "se-resize" | "sw-resize" | "nesw-resize" | "nwse-resize" | "none";
-  /** The properties that animate when they change (`"opacity, transform"`, `"all"`, `"colors"`, `"clip-path"`, `"mask-image"`). */
+  /** The properties that animate when they change (`"opacity, transform"`, `"all"`, `"colors"`, `"filter"`, `"clip-path"`, `"mask-image"`). */
   transitionProperty?: string;
   /** Milliseconds as a number, or `"150ms"` / `"0.2s"`. */
   transitionDuration?: number | `${number}ms` | `${number}s`;
@@ -454,6 +455,8 @@ export interface TextStyle extends ViewStyle {
   textDecorationStyle?: "solid" | "double" | "dotted" | "dashed" | "wavy";
   textDecorationThickness?: number | "auto" | "from-font";
   textUnderlineOffset?: number | "auto";
+  /** How glyph edges are smoothed (CSS's `-webkit-font-smoothing`, classes `antialiased` / `subpixel-antialiased`). The default is `"auto"`, which uses the platform's own text rendering. `"antialiased"` uses grayscale antialiasing with lighter strokes on macOS. */
+  fontSmoothing?: "auto" | "antialiased";
   color?: ColorValue | AnimatedNode;
   /** Points, or relative to the inherited font size as CSS's `em` and percentages (`"0.875em"`, `"87.5%"`), so a span scales with its paragraph. */
   fontSize?: number | `${number}em` | `${number}%`;
@@ -470,6 +473,8 @@ export interface TextStyle extends ViewStyle {
   writingDirection?: "auto" | "ltr" | "rtl";
   /** Where text shorter than its box sits (`<Text>` with a height). */
   textAlignVertical?: "auto" | "top" | "center" | "bottom";
+  /** CSS OpenType feature settings, or normal to reset. */
+  fontFeatureSettings?: string;
   /** OpenType number and letter forms: a list (`["tabular-nums"]`), or CSS's names separated by spaces (`"tabular-nums small-caps"`). */
   fontVariant?: FontVariantName[] | (string & {});
   /** CSS's `text-shadow`: offsets, blur and color (`"0 1px 2px rgb(0 0 0 / 0.3)"`), several separated by commas, drawn as the widest one; or its layers (`[{ x: 0, y: 1, blur: 2, color: "#0000004d" }]`); a layer without a color is the text color; `"none"`. */
@@ -560,6 +565,10 @@ export interface KeyEvent {
   repeat: boolean;
   /** The mounted `captureKeys` policy decided this transition: the platform runs no native default and types no text. It is this transition's decision, observed as the DOM's `defaultPrevented` is; a listener cannot veto handling after the fact. */
   defaultPrevented: boolean;
+  /** When the key went down or came up, in milliseconds since an arbitrary origin: the time the platform recorded, not when the listener ran, so `up.timestamp - down.timestamp` is how long the key was held. On the clock of the platform's touch events (a `TouchPoint`'s `timestamp`). The terminal, GPUI and synthetic input give the time the host received the key: a delay before that is not taken out, a wait for JS after it still is. */
+  timestamp: number;
+  /** Whether the platform cancelled this key release rather than ending the press normally (for example Android's `FLAG_CANCELED` or `onBackCancelled`). Always `false` on `onKeyDown`. */
+  cancelled: boolean;
 }
 
 /** Where the core placed an overlay: the payload of `onPosition`. */
@@ -608,7 +617,7 @@ export interface MouseEvent {
   pressedButton: MouseButton | null;
   /** The button that changed at this event: the released one on `onMouseUp`, `null` on a move. */
   button: MouseButton | null;
-  /** `"mouse"`, or `"pen"` for a pen over a tablet. */
+  /** `"mouse"`, or `"pen"` for a pen over a tablet; `"touch"` for a hover Android reports with a finger. */
   pointerType: PointerType;
   /** How hard it presses, 0 to 1 (`PointerEvent.pressure`): 0.5 with a button down and 0 without on a device without pressure. */
   pressure: number;
@@ -955,6 +964,12 @@ export type WindowsBackdropMaterial = "blur";
 
 /** The props of every element. */
 export interface HostProps {
+  /** The view is the element of this key. A view that comes in the commit that releases another one with the same key starts at the frame that one showed at and moves to its own (`View::shared_element`, `core/shared.rs`); `null` is none. */
+  sharedElement?: string;
+  /** The view is the container of this key, whose content differs at its two ends: it pairs and moves as a `sharedElement` does, its content crossfading with its pair's and its corners going from its pair's to its own (`View::shared_bounds`, `core/shared.rs`); `null` is none. */
+  sharedBounds?: string;
+  /** How a shared element moves from its pair's frame, as a layout animation's phase (`{ type, duration, stiffness, damping, mass, bezier }`); `null`: ease in and out over 300ms. */
+  sharedTransition?: LayoutAnimationAnimation | null;
   /** Drags drive these animated values (points) on the UI thread. */
   pan?: { x?: AnimatedValue; y?: AnimatedValue };
   /** Names the view for others: an input accessory's for `inputAccessoryViewID`, a scroll view's for the embedding app's `watchScroll`. */
@@ -994,8 +1009,8 @@ export interface HostProps {
   accessibilityLevel?: number;
   /** The element that is the active one while this element keeps the keyboard focus (ARIA's `aria-activedescendant`): a combo box's highlighted option, a list's cursor row. Screen readers read it as it changes. */
   accessibilityActiveDescendant?: ViewRef | null;
-  /** The element whose content this one controls (ARIA's `aria-controls`): a combo box's listbox. */
-  accessibilityControls?: ViewRef | null;
+  /** The elements whose content this one controls, in declaration order (ARIA's `aria-controls`): a combo box's listbox, a disclosure button's direct rows. */
+  accessibilityControls?: ViewRef | readonly ViewRef[] | null;
   /** The element whose text describes this one (ARIA's `aria-describedby`): a field's error or help line, placed apart from it. Screen readers read that text after the name, in the place of `accessibilityDescription` while it names a rendered element with text. */
   accessibilityDescribedBy?: ViewRef | null;
   /** An identifier for UI tests. */
@@ -1036,12 +1051,12 @@ export interface HostProps {
   onMouseUp?: (e: MouseEvent) => void;
   /** The secondary button (a right click, Control-click on Apple platforms) was pressed over the view: open a menu with `Menu.popup(items, e.pagePosition)`. The nearest listener hears it; a text input or selectable text nearer shows its own menu instead. */
   onContextMenu?: (e: ContextMenuEvent) => void;
-  /** A local file drag entered this destination (desktops, iOS and Android) with its offered file URLs and each one's MIME type by its name (`""` when the name says none); no file is read. GTK waits for its file-list preload; iOS and Android read files only on drop, so they offer no URLs; the Web offers no URLs, only the types the browser shows. */
-  onFileDragEnter?: (e: { uris: string[]; mimeTypes: string[] }) => void;
-  /** A local file drag left this destination (desktops, iOS, Android and the Web). */
+  /** A drag of local files or web links entered this destination (desktops, iOS and Android) with its offered file URLs and each one's MIME type by its name (`""` when the name says none), and its `http:`/`https:` `links` (a link or an image dragged out of a web page); no file is read. GTK waits for its file-list preload; iOS and Android read files only on drop, so they offer no URLs; the Web offers no URLs, only the types the browser shows. */
+  onFileDragEnter?: (e: { uris: string[]; mimeTypes: string[]; links: string[] }) => void;
+  /** A drag of local files or web links left this destination (desktops, iOS, Android and the Web). */
   onFileDragLeave?: () => void;
-  /** Local file URLs dropped on this destination (desktops, iOS, Android and the Web), with each one's MIME type by its name (`""` when the name says none); `pagePosition`: where, in the window's coordinates as a mouse event's (macOS, Windows, Linux, iOS, Android and the Web; absent on the GPUI backend). On the Web `uris` is empty and `files` holds the dropped regular files with their contents (`status` `"tooLarge"` past 512 MiB a drop; at most 100); elsewhere `files` is empty. */
-  onFileDrop?: (e: { uris: string[]; mimeTypes: string[]; pagePosition?: { x: number; y: number }; files: { file: File | null; name: string; type: string; size: number; status: "read" | "tooLarge" }[] }) => void;
+  /** Local file URLs or web links dropped on this destination (desktops, iOS, Android and the Web), with each one's MIME type by its name (`""` when the name says none); `pagePosition`: where, in the window's coordinates as a mouse event's (macOS, Windows, Linux, iOS, Android and the Web; absent on the GPUI backend). On the Web `uris` is empty and `files` holds the dropped regular files with their contents (`status` `"tooLarge"` past 512 MiB a drop; at most 100); elsewhere `files` is empty. `links` holds the `http:` and `https:` links dropped (a link or an image dragged out of a web page), never in `uris`; an item also offered as a file arrives as that file only. */
+  onFileDrop?: (e: { uris: string[]; mimeTypes: string[]; pagePosition?: { x: number; y: number }; files: { file: File | null; name: string; type: string; size: number; status: "read" | "tooLarge" }[]; links: string[] }) => void;
   /** The frame changed: its bounds in the parent. */
   onLayout?: (e: { bounds: Bounds }) => void;
   onPanStart?: (e: PanEvent) => void;
@@ -1060,9 +1075,9 @@ export interface HostProps {
   onFocusIn?: () => void;
   /** The keyboard focus left it: from it or a view inside it to one outside, or to none (it left `focus-within`). A view removed with the focus inside it hears nothing. */
   onFocusOut?: () => void;
-  /** A hardware key went down on the focused view or a view inside it on desktop and Web. It bubbles to enabled listening ancestors within the same native window. `defaultPrevented` is the mounted `captureKeys` decision for this transition. */
+  /** A hardware key went down on the focused view or a view inside it on desktop and Web. It bubbles to enabled listening ancestors within the same native window. `defaultPrevented` is the mounted `captureKeys` decision for this transition. A focused native input reports none, to itself or around it: it keeps the keys that edit it. Bind the keys a hidden input's component reacts to with `keymap.bind` and `forFocus` while it has the focus, or read `onKeyPress`. */
   onKeyDown?: (e: KeyEvent) => void;
-  /** A hardware key came up on the focused view, with this transition's `defaultPrevented` decision; it bubbles as `onKeyDown` does. A window that loses the focus invents no releases. */
+  /** A hardware key came up on the focused view, with this transition's `defaultPrevented` decision and `cancelled` when the platform cancelled the release (for example Android's `FLAG_CANCELED`); it bubbles as `onKeyDown` does. A window that loses the focus invents no releases, so not every key down gets its up: when `lifecycle()` leaves `active`, the view loses the focus, or the app opens a menu or an alert while a key is held, treat the keys held as released. A focused native input reports none. */
   onKeyUp?: (e: KeyEvent) => void;
 }
 
@@ -1118,8 +1133,8 @@ export interface ViewHostProps {
   selectable?: boolean;
   /** The app's items of the system's selection menu (iOS's edit menu, Android's floating text actions, the desktops' secondary-click menu), after the system's own, which stay. Plain items and separators only: submenus, roles, shortcuts and check marks are left out. A chosen item is reported as the root's `EventKind::Menu` with its id, as a menu's; the web shows the browser's menu alone. Empty is unset. */
   selectionMenu?: import("nsh/desktop").MenuItem[];
-  /** The selection across the texts of a `selectable` view changed: `text` is what a copy would give, empty once nothing is selected; `start` is where it starts in the view's whole text (UTF-16 units) when the platform knows it; `bounds` is the box around the selected text in the view and `pageBounds` in the root view it is in, as of the event (an `Overlay`'s `anchor`: a bar of actions on the selection), while something is selected and the platform knows them. `anchor` (where the selection started) and `focus` (where it goes now, before `anchor` when the user selected backward) name the `List` item each end is in by its key, with the offset in that item's text, while something is selected and the end is in a list item. Only the outermost selectable view of an area reports it. */
-  onSelectionChange?: (e: { text: string; start?: number; bounds?: Bounds; pageBounds?: Bounds; anchor?: TextSelectionEndpoint; focus?: TextSelectionEndpoint }) => void;
+  /** The selection across the texts of a `selectable` view changed: `text` is what a copy would give, empty once nothing is selected; `start` is where it starts in the view's whole text (UTF-16 units) when the platform knows it; `bounds` is the box around the selected text in the view and `pageBounds` in the root view it is in, as of the event (an `Overlay`'s `anchor`: a bar of actions on the selection), while something is selected and the platform knows them. `anchor` (where the selection started) and `focus` (where it goes now, before `anchor` when the user selected backward) name the `List` item each end is in by its key, with the offset in that item's text, while something is selected and the end is in a list item. `dragging` is `true` while a pointer or selection-handle drag is still extending the selection, then flips to `false` once the drag ends. Only the outermost selectable view of an area reports it. */
+  onSelectionChange?: (e: { text: string; start?: number; bounds?: Bounds; pageBounds?: Bounds; anchor?: TextSelectionEndpoint; focus?: TextSelectionEndpoint; dragging: boolean }) => void;
 }
 
 /** The props of `<Text>`. */
@@ -1353,6 +1368,8 @@ export interface NavPageHostProps {
   headerVisible?: boolean;
   /** The system tab bar leaves while this page is on top, moving with the transition (iOS and Android). */
   hidesBottomBarWhenPushed?: boolean;
+  /** MacOS, Windows, Linux and GPUI; ignored elsewhere): the opaque background in the window's color under the page's content, which hides the page below it. Off, the page has no background but its own, so what is under the stack (a window's glass or backdrop material) shows through it, and so does the page below while a transition runs. */
+  contentBackground?: boolean;
   /** The system header; ignored elsewhere): a large title; the content scrolls under the header. */
   headerLargeTitle?: boolean;
   /** The content extends under the system header (iOS and Android). */
@@ -1391,6 +1408,8 @@ export interface IOSNavPageHostProps {
   headerRightItems?: HeaderItem[];
   /** As `headerRightItems`, the leading UIKit bar buttons, first at the leading edge, after the back button when one shows; a non-empty list wins over `headerLeftSystemItem` / `headerLeftSymbol` and leaves `headerLeft`'s views out of the iOS bar. */
   headerLeftItems?: HeaderItem[];
+  /** The page zooms in from, and back into, the shared element of this key (`sharedElement` / `sharedBounds`) showing on the pages below it, as UIKit's `preferredTransition = .zoom` does, the swipe back and the pinch following the finger. No view showing with the key: the page moves as without it. */
+  zoomTransition?: string;
   /** The orientations the screen may take while the page is shown (default: the app's). Of the pages in the tree and displayed (not under `display: none`, as a tab not shown is), the most recently shown one with a setting decides; the core sends the result as `Command::Orientations`. */
   supportedOrientations?: ("portrait" | "portrait-upside-down" | "landscape" | "landscape-left" | "landscape-right")[];
 }
@@ -1415,6 +1434,8 @@ export interface DialogHostProps {
   closeOnBackdropPress?: boolean;
   /** Swiping a sheet down (iOS, phone browsers) closes it natively (default true); either way it calls `onCancel`. */
   closeOnSwipe?: boolean;
+  /** Opening it gives the keyboard focus to its first control (default true; desktops and the web). With `false` no control in it has the focus until Tab moves it in; Tab still goes round inside it, and closing gives the focus back as before. */
+  autoFocus?: boolean;
   /** The heights an iOS sheet (`presentation` `"pageSheet"` / `"formSheet"`) rests at (none by default: the system's full height). The user drags it between them, the system way; past the smallest it closes when `closeOnSwipe` allows. Ignored on other platforms and presentations: there, `Sheet` (`nsh/base`) rests at detents. */
   detents?: SheetDetent[];
   /** The detent of `detents` the sheet rests at: it moves there when the value changes. The user's moves stand even when the app does not follow them; follow `onDetentChange` to keep the value in step. */
@@ -1551,6 +1572,16 @@ export interface ShaderTransitionHostProps {
   fallback?: TransitionFallback;
 }
 
+/** The props of `<Shader>`. */
+export interface ShaderFillHostProps {
+  /** The fraction of the device's pixels per point its frames are rendered at (above 0, at most 1; 1 by default), stretched over the box. Layout, presses and the children are as they are. */
+  renderScale?: number;
+  /** The device refused this fill's pipeline. Fires once for the current source. */
+  onError?: (e: { message: string }) => void;
+  /** The first frame for the current source was drawn. Fires once for each source; not after a refusal (`onError`). */
+  onReady?: () => void;
+}
+
 /** The props of `<Overlay>`. */
 export interface OverlayHostProps {
   /** The view (a ref), the point (`{ x, y }` in the root view, as touches' `pageX` / `pageY`) or the box (`{ origin, size }` in the root view, as an input's caret `pageBounds`) it is placed against, following a view as it moves; without one it is laid out as a `position: fixed` box of its root view. */
@@ -1565,7 +1596,7 @@ export interface OverlayHostProps {
   margin?: number;
   /** A press went down outside the overlay, its anchor and the overlays inside it (where, in the root view). Closing is the app's: leave the overlay out. */
   onPressOutside?: (e: { pagePosition: Point }) => void;
-  /** Escape or the Android back button, while this is the top overlay listening to it (it takes the key from the overlays below, the pages and `BackHandler`). Closing is the app's. */
+  /** Escape or the Android back button, while this is the top overlay listening to it (it takes the key from the overlays below, the pages and `BackHandler`). A `Dialog` shown above takes the key first: this hears it once no dialog is above. Closing is the app's. */
   onCancel?: () => void;
   /** The core placed the overlay (again: the anchor moved, the overlay changed size, it went to the other side). */
   onPosition?: (e: OverlayPosition) => void;
@@ -1713,6 +1744,8 @@ export interface InputRef extends ViewRef {
   setSelection(start: number, end?: number): void;
   /** Inputs: inserts `text` in place of the selection as the user's edit: `maxLength` and the line rules apply, `onChange` reports it, and it is one step of the input's undo history where the platform keeps one (a new `value` is not). With `pasteBehavior="report"`, a paste the app allows or rewrites in `onPaste` goes in this way. */
   insertText(text: string): void;
+  /** Inputs: ends the input method's composition as the user's commit would: what it composed stays, and a `value` set while the user composed applies now rather than at an end the user may never reach. A chat's send button calls it with the empty value it sets. Nothing happens when no composition is in progress. */
+  commitComposition(): void;
 }
 
 /** A `<Scroll>`'s ref. */

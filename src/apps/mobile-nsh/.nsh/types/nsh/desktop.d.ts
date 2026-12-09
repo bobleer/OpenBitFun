@@ -400,9 +400,9 @@ export type ResizeEdge = "top" | "bottom" | "left" | "right" | "topLeft" | "topR
 export interface TitleBarOptions {
   /** `Default`: the system's title bar; `Hidden`: the app draws its own, filling the window up to its top edge. */
   style?: TitleBarStyle;
-  /** The app's bar's height in points, the system's window controls centered in it; the platform's own without it. */
+  /** The app's bar's height in points, the system's window controls centered in it; the platform's own without it. The height moves the controls, not their size: macOS's traffic lights and Linux's GTK window buttons keep the size and spacing the system and its theme give them, however tall the bar is. */
   height?: number | null;
-  /** Where the system's window controls go in a hidden title bar, from the window's top left corner (macOS's traffic lights). */
+  /** Where the system's window controls go in a hidden title bar, from the window's top left corner (macOS's traffic lights). On Windows the caption buttons move `x` in from the top right corner and `y` down, with the same inset below them, so their hover fills stay inside an inset header. GTK places its window buttons by the desktop's decoration layout, so on Linux it has no effect. */
   controlsOffset?: Point | null;
 }
 

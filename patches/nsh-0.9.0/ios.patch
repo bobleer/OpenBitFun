@@ -1,6 +1,6 @@
 --- a/src/surface.rs
 +++ b/src/surface.rs
-@@ -582,7 +582,7 @@ impl RootView {
+@@ -595,7 +595,7 @@ impl RootView {
              // The body text style is 17pt at the default size.
              font_scale: (body / 17.0) as f32,
              rtl: preferred_language_rtl(),
@@ -9,7 +9,7 @@
              pixel_ratio: scale as f32,
              screen_reader: objc2_ui_kit::UIAccessibilityIsVoiceOverRunning(),
              os: nsh_engine::Os::Ios,
-@@ -850,7 +850,6 @@ impl RootView {
+@@ -925,7 +925,6 @@ impl RootView {
          // SAFETY: immutable UIKit constants.
          let settings_names = unsafe {
              [
@@ -19,7 +19,7 @@
          };
 --- a/src/interaction.rs
 +++ b/src/interaction.rs
-@@ -297,8 +297,7 @@ impl TextColors {
+@@ -298,8 +298,7 @@ impl TextColors {
          style: &ViewStyle,
      ) {
          let recolor = if style.transition.is_some() && view.window().is_some() {
@@ -31,7 +31,7 @@
          };
 --- a/src/mount.rs
 +++ b/src/mount.rs
-@@ -7292,7 +7292,7 @@ fn compact_top(split: &crate::split::SplitHost) -> Option<NodeId> {
+@@ -7557,7 +7557,7 @@ fn compact_top(split: &crate::split::SplitHost) -> Option<NodeId> {
  }
  
  pub(crate) fn reduce_motion() -> bool {

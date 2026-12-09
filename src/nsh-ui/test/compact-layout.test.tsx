@@ -201,7 +201,8 @@ test("a phone session exposes the right sidebar beside ⋯ with touch-friendly i
   await app.press("sidebar-session-actions-session-1");
   await app.waitFor("session-menu-rename-session-1");
   expect(app.shows("session-menu-split-session-1")).toBe(false);
-  await app.press("sidebar-session-actions-session-1");
+  await app.press("id:menu-sheet-backdrop");
+  await app.waitUntil(() => !app.shows("menu-sheet-drag-handle"));
 
   // Open the session: right sidebar sits to the left of ⋯; split button stays hidden.
   await app.press("label:NSH skeleton");
