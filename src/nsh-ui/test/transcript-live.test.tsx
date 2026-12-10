@@ -266,6 +266,30 @@ test("a turn this surface followed from its start is not replayed again", async 
   await app.waitFor("Snapshot text and live text.");
 });
 
+test("switching workspaces parks a running turn before clearing the visible transcript", async () => {
+  const backend = createBackend();
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.waitFor("Port the session list.");
+  const turn = { sessionId: "session-1", turnId: "turn-workspace-switch" };
+  await app.host.send("openbitfun.event", {
+    event: "agentic://dialog-turn-started",
+    payload: { ...turn, userInput: "Keep the running progress visible" },
+  });
+  await app.host.send("openbitfun.event", {
+    event: "agentic://text-chunk",
+    payload: { ...turn, roundId: "r1", text: "Progress before switching." },
+  });
+  await app.waitFor("Progress before switching.");
+
+  await app.hover("id:sidebar-workspace-row-workspace-2");
+  await app.press("sidebar-new-session-workspace-2");
+  await app.waitUntil(() => !app.texts().includes("Progress before switching."));
+  await app.press("label:sidebar-workspace-workspace-1 >> NSH skeleton");
+  await app.waitFor("Progress before switching.");
+  expect(app.texts()).toContain("Keep the running progress visible");
+});
+
 test("a Mermaid reply keeps its source while streaming and uses the shared block when settled", async () => {
   const backend = createBackend();
   const history: Record<string, unknown[]> = { "session-1": [] };

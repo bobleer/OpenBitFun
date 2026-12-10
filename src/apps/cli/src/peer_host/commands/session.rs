@@ -101,6 +101,60 @@ fn runtime_event_snapshot_to_json(snapshot: SessionEventProjectionSnapshot) -> V
     })
 }
 
+fn running_turn_snapshot_to_json(
+    mut snapshot: SessionEventProjectionSnapshot,
+    acp: bool,
+) -> Option<Value> {
+    snapshot.active_turn_id.as_ref()?;
+    let terminal = snapshot.events.iter().rev().find_map(|event| match event {
+        AgenticEvent::DialogTurnStarted { .. } | AgenticEvent::DialogTurnRecovered { .. } => {
+            Some(false)
+        }
+        AgenticEvent::DialogTurnCompleted { .. }
+        | AgenticEvent::DialogTurnCancelled { .. }
+        | AgenticEvent::DialogTurnFailed { .. }
+        | AgenticEvent::DialogTurnInterrupted { .. } => Some(true),
+        _ => None,
+    });
+    if terminal == Some(true) {
+        return None;
+    }
+    for event in &mut snapshot.events {
+        if let AgenticEvent::DeepReviewQueueStateChanged {
+            session_id,
+            turn_id,
+            queue_state,
+        } = event
+        {
+            queue_state.controls_available = queue_state.controls_available
+                && openbitfun_agent_runtime::deep_review::has_live_deep_review_reviewer_control(
+                    session_id,
+                    turn_id,
+                    &queue_state.tool_id,
+                );
+        }
+    }
+    let mut projected = runtime_event_snapshot_to_json(snapshot);
+    let events = projected["events"].as_array_mut()?;
+    if events.is_empty() {
+        return None;
+    }
+    if acp {
+        for event in events {
+            match event["eventName"].as_str() {
+                Some("agentic://dialog-turn-started") => {
+                    event["payload"]["turnIndex"] = Value::Null
+                }
+                Some("agentic://model-round-started") => {
+                    event["payload"]["renderHints"] = json!({"disableExploreGrouping": true});
+                }
+                _ => {}
+            }
+        }
+    }
+    Some(projected)
+}
+
 /// Project the incremental catch-up answer in the same event shape the
 /// snapshot uses, so a controller applies both through one path.
 ///
@@ -668,7 +722,44 @@ pub(crate) async fn get_session_transcript_view(
             );
         }
     }
-    if !is_before_page && openbitfun_core::is_prompt_suggestion_enabled().await {
+    let running_turn = if is_before_page {
+        None
+    } else if let Some(snapshot) =
+        crate::get_acp_client_service().and_then(|service| service.execution_snapshot(&session_id))
+    {
+        if snapshot.running {
+            let projection = snapshot.projection;
+            running_turn_snapshot_to_json(
+                SessionEventProjectionSnapshot {
+                    session_id: projection.session_id,
+                    stream_id: projection.stream_id,
+                    cursor: projection.cursor,
+                    active_turn_id: projection.active_turn_id,
+                    events: projection.events,
+                },
+                true,
+            )
+        } else {
+            None
+        }
+    } else {
+        state
+            .agent_runtime
+            .session_event_projection_snapshot(&session_id)
+            .and_then(|snapshot| running_turn_snapshot_to_json(snapshot, false))
+    };
+    let running_turn = running_turn.filter(|snapshot| {
+        snapshot["activeTurnId"].as_str().is_some_and(|turn_id| {
+            !view
+                .turns
+                .iter()
+                .any(|turn| turn.turn_id == turn_id && turn.settled)
+        })
+    });
+    if !is_before_page
+        && running_turn.is_none()
+        && openbitfun_core::is_prompt_suggestion_enabled().await
+    {
         view.prompt_suggestion =
             openbitfun_core::resolved_transcript_prompt_suggestion(metadata.as_ref(), &page.turns);
     }
@@ -677,7 +768,12 @@ pub(crate) async fn get_session_transcript_view(
     if tool_detail.as_deref() == Some(openbitfun_core::TRANSCRIPT_TOOL_DETAIL_SUMMARY) {
         view.summarize_tool_results();
     }
-    serde_json::to_value(view).map_err(|e| format!("serialize transcript view: {e}"))
+    let mut response =
+        serde_json::to_value(view).map_err(|e| format!("serialize transcript view: {e}"))?;
+    if let Some(snapshot) = running_turn {
+        response["runningTurn"] = snapshot;
+    }
+    Ok(response)
 }
 
 pub(crate) async fn load_session_turn_window(
@@ -2131,7 +2227,8 @@ mod tests {
 
     use super::{
         overlay_live_session_state, peer_core_session_error, peer_runtime_session_error,
-        restored_session_to_json, runtime_event_snapshot_to_json, session_stats_validation_error,
+        restored_session_to_json, running_turn_snapshot_to_json, runtime_event_snapshot_to_json,
+        session_stats_validation_error,
     };
     use openbitfun_agent_runtime::sdk::{
         AgentSessionRestoreResult, AgentSessionSummary, PortError, PortErrorKind, RuntimeError,
@@ -2234,6 +2331,57 @@ mod tests {
         assert_eq!(value["activeTurnId"], "turn-1");
         assert_eq!(value["events"][0]["eventName"], "agentic://text-chunk");
         assert_eq!(value["events"][0]["payload"]["text"], "hello");
+    }
+
+    #[test]
+    fn transcript_running_turn_snapshot_replays_progress_and_omits_terminal_turns() {
+        let snapshot = SessionEventProjectionSnapshot {
+            session_id: "session-1".into(),
+            stream_id: "stream-1".into(),
+            cursor: 12,
+            active_turn_id: Some("turn-1".into()),
+            events: vec![
+                AgenticEvent::DialogTurnStarted {
+                    session_id: "session-1".into(),
+                    turn_id: "turn-1".into(),
+                    turn_index: 4,
+                    user_input: "continue the remote task".into(),
+                    original_user_input: None,
+                    user_message_metadata: None,
+                    session_binding: None,
+                },
+                AgenticEvent::TextChunk {
+                    session_id: "session-1".into(),
+                    turn_id: "turn-1".into(),
+                    round_id: "round-1".into(),
+                    attempt_id: None,
+                    attempt_index: None,
+                    text: "already completed work".into(),
+                },
+            ],
+        };
+        let projected = running_turn_snapshot_to_json(snapshot.clone(), false).unwrap();
+        assert_eq!(projected["activeTurnId"], "turn-1");
+        assert_eq!(projected["cursor"], 12);
+        assert!(projected["events"].as_array().unwrap().iter().any(|event| {
+            event["eventName"] == "agentic://text-chunk"
+                && event["payload"]["text"] == "already completed work"
+        }));
+
+        let mut terminal = snapshot;
+        terminal.events.push(AgenticEvent::DialogTurnCompleted {
+            session_id: "session-1".into(),
+            turn_id: "turn-1".into(),
+            total_rounds: 1,
+            total_tools: 0,
+            duration_ms: 1,
+            partial_recovery_reason: None,
+            success: Some(true),
+            finish_reason: None,
+            has_final_response: Some(true),
+            background_delivery: None,
+        });
+        assert!(running_turn_snapshot_to_json(terminal, false).is_none());
     }
 
     #[test]
