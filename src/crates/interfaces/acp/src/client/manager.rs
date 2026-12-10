@@ -1604,10 +1604,8 @@ impl AcpClientService {
 
         let option_id = request
             .option_id
-            .unwrap_or_else(|| select_permission_option_id(&pending.options, request.approve));
-        let response = RequestPermissionResponse::new(RequestPermissionOutcome::Selected(
-            SelectedPermissionOutcome::new(option_id),
-        ));
+            .or_else(|| select_permission_option_id(&pending.options, request.approve));
+        let response = permission_response(option_id);
         let _ = pending.sender.send(response);
         Ok(AcpClientPermissionResponse {
             permission_id: request.permission_id,
@@ -4135,29 +4133,23 @@ fn select_permission_by_kind(
     preferred: PermissionOptionKind,
     approve: bool,
 ) -> RequestPermissionResponse {
-    let fallback_kind = if approve {
-        PermissionOptionKind::AllowAlways
-    } else {
-        PermissionOptionKind::RejectAlways
-    };
     let option_id = request
         .options
         .iter()
         .find(|option| option.kind == preferred)
-        .or_else(|| {
-            request
-                .options
-                .iter()
-                .find(|option| option.kind == fallback_kind)
-        })
         .map(|option| option.option_id.to_string())
-        .unwrap_or_else(|| select_permission_option_id(&request.options, approve));
-    RequestPermissionResponse::new(RequestPermissionOutcome::Selected(
-        SelectedPermissionOutcome::new(option_id),
-    ))
+        .or_else(|| select_permission_option_id(&request.options, approve));
+    permission_response(option_id)
 }
 
-fn select_permission_option_id(options: &[PermissionOption], approve: bool) -> String {
+fn permission_response(option_id: Option<String>) -> RequestPermissionResponse {
+    RequestPermissionResponse::new(match option_id {
+        Some(id) => RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(id)),
+        None => RequestPermissionOutcome::Cancelled,
+    })
+}
+
+fn select_permission_option_id(options: &[PermissionOption], approve: bool) -> Option<String> {
     let preferred_kinds = if approve {
         [
             PermissionOptionKind::AllowOnce,
@@ -4173,15 +4165,7 @@ fn select_permission_option_id(options: &[PermissionOption], approve: bool) -> S
     options
         .iter()
         .find(|option| preferred_kinds.contains(&option.kind))
-        .or_else(|| options.first())
         .map(|option| option.option_id.to_string())
-        .unwrap_or_else(|| {
-            if approve {
-                "allow_once".to_string()
-            } else {
-                "reject_once".to_string()
-            }
-        })
 }
 
 fn summarize_acp_permission_tool_call(
@@ -4443,7 +4427,10 @@ mod tests {
             PermissionOption::new("yes-once", "Allow", PermissionOptionKind::AllowOnce),
         ];
 
-        assert_eq!(select_permission_option_id(&options, true), "yes-once");
+        assert_eq!(
+            select_permission_option_id(&options, true).as_deref(),
+            Some("yes-once")
+        );
     }
 
     #[test]
@@ -4453,7 +4440,47 @@ mod tests {
             PermissionOption::new("no-once", "Reject", PermissionOptionKind::RejectOnce),
         ];
 
-        assert_eq!(select_permission_option_id(&options, false), "no-once");
+        assert_eq!(
+            select_permission_option_id(&options, false).as_deref(),
+            Some("no-once")
+        );
+    }
+
+    #[test]
+    fn permission_request_is_cancelled_without_a_matching_choice() {
+        use agent_client_protocol::schema::{ToolCallUpdate, ToolCallUpdateFields};
+
+        for (preferred, approve, options) in [
+            (
+                PermissionOptionKind::RejectOnce,
+                false,
+                vec![PermissionOption::new(
+                    "yes",
+                    "Allow",
+                    PermissionOptionKind::AllowOnce,
+                )],
+            ),
+            (
+                PermissionOptionKind::AllowOnce,
+                true,
+                vec![PermissionOption::new(
+                    "no",
+                    "Reject",
+                    PermissionOptionKind::RejectOnce,
+                )],
+            ),
+            (PermissionOptionKind::AllowOnce, true, vec![]),
+        ] {
+            let request = RequestPermissionRequest::new(
+                "session",
+                ToolCallUpdate::new("tool", ToolCallUpdateFields::new()),
+                options,
+            );
+            assert_eq!(
+                select_permission_by_kind(&request, preferred, approve).outcome,
+                RequestPermissionOutcome::Cancelled,
+            );
+        }
     }
 
     #[test]

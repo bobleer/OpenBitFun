@@ -3141,9 +3141,9 @@ export const enUSMessages = {
   "settings.models.skipSsl": "Skip certificate checks",
   "settings.models.skipSslHint": "Only for a gateway with a self-signed certificate you trust.",
   "settings.permissions.anyAction": "* (any action)",
-  "settings.acp.permissionRejectOnce": "Reject tool calls once",
-  "settings.acp.permissionAsk": "Ask before tool calls",
-  "settings.acp.permissionAllowOnce": "Allow tool calls once",
+  "settings.acp.permissionRejectOnce": "Always reject tool calls",
+  "settings.acp.permissionAsk": "Ask before each tool call",
+  "settings.acp.permissionAllowOnce": "Always allow tool calls",
   // end settings (round 4)
   // App shell & navigation (round 4)
   "shell.window.minimize": "Minimize",

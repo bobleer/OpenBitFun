@@ -3140,9 +3140,9 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "settings.models.skipSsl": "跳过证书校验",
   "settings.models.skipSslHint": "仅用于你信任的自签名证书网关。",
   "settings.permissions.anyAction": "*（任意操作）",
-  "settings.acp.permissionRejectOnce": "单次拒绝工具调用",
-  "settings.acp.permissionAsk": "工具调用前询问",
-  "settings.acp.permissionAllowOnce": "单次允许工具调用",
+  "settings.acp.permissionRejectOnce": "始终拒绝工具调用",
+  "settings.acp.permissionAsk": "每次工具调用前询问",
+  "settings.acp.permissionAllowOnce": "始终允许工具调用",
   // end settings (round 4)
   // App shell & navigation (round 4)
   "shell.window.minimize": "最小化",
