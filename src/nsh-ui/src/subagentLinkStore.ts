@@ -44,6 +44,7 @@ const lineageByParentKey = signal<
     {
       byToolCallId: Record<string, SessionLineageEntry>;
       bySessionId: Record<string, SessionLineageEntry>;
+      byAgentId: Map<string, SessionLineageEntry>;
       loadedAt: number;
     }
   >
@@ -207,16 +208,20 @@ export function ensureSessionLineageLoaded(
       if (!Array.isArray(list)) return;
       const byToolCallId: Record<string, SessionLineageEntry> = {};
       const bySessionId: Record<string, SessionLineageEntry> = {};
+      const byAgentId = new Map<string, SessionLineageEntry>();
       for (const entry of list) {
         if (!entry || typeof entry.sessionId !== "string" || !entry.sessionId.trim()) continue;
         bySessionId[entry.sessionId] = entry;
+        if (entry.parentSessionId === parentSessionId && entry.agentId) {
+          byAgentId.set(entry.agentId, entry);
+        }
         if (typeof entry.parentToolCallId === "string" && entry.parentToolCallId.trim()) {
           byToolCallId[entry.parentToolCallId.trim()] = entry;
         }
       }
       lineageByParentKey.update(current => ({
         ...current,
-        [parentSessionKey]: { byToolCallId, bySessionId, loadedAt: Date.now() },
+        [parentSessionKey]: { byToolCallId, bySessionId, byAgentId, loadedAt: Date.now() },
       }));
     })
     .catch(() => {
@@ -238,11 +243,12 @@ export function linkedSubagentForTool(
   return linksByParentTool()[parentToolKey(parentSessionKey, parentToolCallId)] ?? null;
 }
 
-/** Reactive read of a hydrated lineage entry by tool call id or child session id. */
+/** Resolve a child by its tool or session link, or by its parent-scoped agent id for follow-ups. */
 export function lineageEntryForSubagent(
   parentSessionKey: string | null,
   parentToolCallId?: string,
   childSessionId?: string,
+  agentId?: string,
 ): SessionLineageEntry | null {
   if (!parentSessionKey) return null;
   const bucket = lineageByParentKey()[parentSessionKey];
@@ -253,7 +259,7 @@ export function lineageEntryForSubagent(
   if (childSessionId && bucket.bySessionId[childSessionId]) {
     return bucket.bySessionId[childSessionId]!;
   }
-  return null;
+  return !childSessionId && agentId ? bucket.byAgentId.get(agentId) ?? null : null;
 }
 
 /** Reactive read of live child session runtime status (running / waiting / completed / failed / cancelled). */

@@ -320,7 +320,7 @@ test("a directly opened subagent hides history actions while its neighboring ses
   expect(app.shows(`${PRIMARY} >> label:copy-answer-turn-2`)).toBe(true);
 });
 
-test("agent tool rows open their child in the right pane on the parent's device", async () => {
+test("agent tool cards open their child in the right pane on the parent's device", async () => {
   const backend = createBackend();
   const childTurn = (text: string) => [{
     turnId: "child-turn", userMessage: { content: text },
@@ -378,7 +378,6 @@ test("agent tool rows open their child in the right pane on the parent's device"
   const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, platform: "web", host: { handlers: host.handlers } });
   await app.press("id:sidebar-session-parent");
   await app.waitFor(`${PRIMARY} >> text:Delegate the checks`);
-  const openChildToolRow = (id: string) => app.press(`id:open-subagent-explore:tool:followup|${id}`);
   await app.waitFor("permission-mode-pill");
   await app.press("label:subagent-card-spawn");
   await app.waitFor(`${SECONDARY} >> text:Spawned child transcript`);
@@ -408,15 +407,15 @@ test("agent tool rows open their child in the right pane on the parent's device"
   await app.press("permission-mode-pill");
   await app.waitFor("permission-mode-ask");
   await app.keyboard.press("escape");
-  await app.press("label:explore-group-explore:tool:followup");
-  await openChildToolRow("followup");
+  await app.waitFor("label:subagent-card-followup >> text:GeneralPurpose");
+  await app.press("label:subagent-card-followup");
   await app.waitFor(`${SECONDARY} >> text:Spawned child transcript`);
   await app.waitFor("label:secondary-agent-picker >> text:GeneralPurpose");
   await app.waitFor(`${SECONDARY} >> id:permission-mode-icon-sparkles`);
   await app.waitFor(`${SECONDARY} >> label:copy-answer-child-turn`);
   expect(app.shows(`${SECONDARY} >> id:message-actions-child-turn`)).toBe(false);
   expect(app.shows(`${SECONDARY} >> label:fork-turn-child-turn`)).toBe(false);
-  await openChildToolRow("missing");
+  await app.press("label:subagent-card-missing");
   await app.waitFor("This tool call has no available child session.");
   expect(app.shows(`${PRIMARY} >> text:Delegate the checks`)).toBe(true);
   expect(app.shows(`${SECONDARY} >> text:Spawned child transcript`)).toBe(true);
@@ -437,7 +436,7 @@ test("agent tool rows open their child in the right pane on the parent's device"
     target: "owner", args: { request: { sessionId: "child-one", agentType: "GeneralPurpose" } },
   });
   const lookups = host.fleetCalls.filter(c => c.command === "get_session_lineage");
-  expect(lookups.length).toBe(3);
+  expect(lookups.length).toBe(2);
   expect(lookups.every(c => c.target === "owner")).toBe(true);
   for (const sessionId of ["child-one", "child-two"]) {
     expect(host.fleetCalls.some(c => c.command === "get_session_transcript_view" && c.target === "owner"

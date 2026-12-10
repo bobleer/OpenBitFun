@@ -29,7 +29,7 @@ import {
   turnItems,
   turnParts,
   type FoldedProcessItem,
-  type SubagentLaunchGroup,
+  type SubagentCardGroup,
   type ToolCallView,
   type TranscriptItem,
   type TurnFailure,
@@ -91,7 +91,7 @@ export type LiveDisplayBlock =
   | LiveTextBlock
   | Extract<FoldedProcessItem, { kind: "thinking" }>
   | { kind: "explore"; key: string; items: FoldedProcessItem[]; calls: ToolCallView[] }
-  | SubagentLaunchGroup;
+  | SubagentCardGroup;
 
 export interface ResolvedLiveUserPrompt {
   text: string;

@@ -195,22 +195,22 @@ export interface FoldedProcessGroup {
   calls: ToolCallView[];
 }
 
-/** Consecutive subagent launch calls surfaced directly in the transcript as a card grid. */
-export interface SubagentLaunchGroup {
+/** Consecutive subagent tool cards surfaced directly in the transcript as a card grid. */
+export interface SubagentCardGroup {
   kind: "subagents";
   key: string;
   calls: ToolCallView[];
 }
 
-const SUBAGENT_LAUNCH_TOOLS = new Set(["task", "agentspawn", "agentfork"]);
+const SUBAGENT_CARD_TOOLS = new Set(["task", "agentspawn", "agentfork", "agentsendinput"]);
 
-export function isSubagentLaunchToolName(name: string): boolean {
-  return SUBAGENT_LAUNCH_TOOLS.has(normalizeToolName(name));
+function isSubagentCardToolName(name: string): boolean {
+  return SUBAGENT_CARD_TOOLS.has(normalizeToolName(name));
 }
 
 /**
  * One thing a reader sees in a turn, in the order it happened: plain text and
- * subagent launch grids render outside a fold; a standalone thinking block stays
+ * subagent card grids render outside a fold; a standalone thinking block stays
  * collapsed as its own single toggle, and other non-text process steps fold into
  * one collapsible group row.
  */
@@ -218,7 +218,7 @@ export type TranscriptItem =
   | { kind: "text"; key: string; text: string }
   | Extract<FoldedProcessItem, { kind: "thinking" }>
   | FoldedProcessGroup
-  | SubagentLaunchGroup;
+  | SubagentCardGroup;
 
 /**
  * The turn's items as the transcript draws them. Keys are the host's item ids,
@@ -268,17 +268,17 @@ function readTurnItems(view: TranscriptTurnView): TranscriptItem[] {
 
 /**
  * Universal transcript folding rule shared by settled and live turns:
- * plain text and consecutive subagent launch calls (`AgentSpawn`, `AgentFork`,
+ * plain text and consecutive subagent calls (`AgentSpawn`, `AgentFork`, `AgentSendInput`,
  * `Task`) render outside a fold. Every other non-text run between them folds
  * together regardless of tool name, outcome, or count — with a lone thinking
  * block staying a single collapsed toggle so it opens in one click instead of two.
  */
 export function foldNonTextRuns<TText extends { kind: string }>(
-  items: ReadonlyArray<TText | FoldedProcessItem | FoldedProcessGroup | SubagentLaunchGroup>,
-  isText: (item: TText | FoldedProcessItem | FoldedProcessGroup | SubagentLaunchGroup) => item is TText,
-): Array<TText | Extract<FoldedProcessItem, { kind: "thinking" }> | FoldedProcessGroup | SubagentLaunchGroup> {
+  items: ReadonlyArray<TText | FoldedProcessItem | FoldedProcessGroup | SubagentCardGroup>,
+  isText: (item: TText | FoldedProcessItem | FoldedProcessGroup | SubagentCardGroup) => item is TText,
+): Array<TText | Extract<FoldedProcessItem, { kind: "thinking" }> | FoldedProcessGroup | SubagentCardGroup> {
   const folded: Array<
-    TText | Extract<FoldedProcessItem, { kind: "thinking" }> | FoldedProcessGroup | SubagentLaunchGroup
+    TText | Extract<FoldedProcessItem, { kind: "thinking" }> | FoldedProcessGroup | SubagentCardGroup
   > = [];
   let run: FoldedProcessItem[] = [];
   let subagentRun: Array<Extract<FoldedProcessItem, { kind: "tool" }>> = [];
@@ -308,7 +308,7 @@ export function foldNonTextRuns<TText extends { kind: string }>(
     subagentRun = [];
   };
   const pushItem = (entry: FoldedProcessItem) => {
-    if (entry.kind === "tool" && isSubagentLaunchToolName(entry.call.name)) {
+    if (entry.kind === "tool" && isSubagentCardToolName(entry.call.name)) {
       flushRun();
       subagentRun.push(entry);
       return;

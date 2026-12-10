@@ -428,16 +428,24 @@ test("streaming ParamsPartial chunks resolve semantic targets without leaking ra
     roundId: "r1",
     toolEvent: { ...followup, event_type: "ParamsPartial", params: '{"agent_id":"explore_hello","prompt":"Check the total' },
   });
-  await app.waitFor("text:Check the total");
+  const followupCard = "label:subagent-card-t-followup";
+  await app.waitFor(`${followupCard} >> text:Sending…`);
+  await app.waitFor(`${followupCard} >> text:Check the total`);
   await send("agentic://tool-event", {
     roundId: "r1",
     toolEvent: { ...followup, event_type: "Started", params: { agent_id: "explore_hello", prompt: "Check the total again" } },
   });
   await send("agentic://tool-event", {
-    roundId: "r1", toolEvent: { ...followup, event_type: "Completed", result: "ok" },
+    roundId: "r1", toolEvent: { ...followup, event_type: "Completed",
+      result: { status: "started", agent_id: "explore_hello", bg_task_id: "followup-job" } },
   });
-  await app.waitFor("text:Delegated");
-  expect(app.texts()).toContain("Check the total again");
+  await app.waitFor(`${followupCard} >> text:Running`);
+  await send("agentic://subagent-session-linked", {
+    sessionId: "child-explore", parentSessionId: "session-1", parentToolCallId: followup.tool_id,
+    agentType: "Explore", modelId: "deepseek-flash",
+  });
+  await app.waitFor(`${followupCard} >> text:Explore`);
+  await app.waitFor(`${followupCard} >> text:deepseek-flash`);
   expect(app.texts()).not.toContain("AgentSendInput");
 });
 

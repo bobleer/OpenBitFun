@@ -17,7 +17,7 @@ import {
   type SubagentCharacterState,
 } from "../../../../design-system/packages/nsh-ui/src/brandArtwork";
 import { contentWidth } from "../contentWidthStore";
-import { formatDuration, isSubagentLaunchToolName, type ToolCallView } from "../format";
+import { formatDuration, type ToolCallView } from "../format";
 import { tr } from "../i18n";
 import {
   activeSessionDevice,
@@ -68,11 +68,6 @@ import {
 import { Button, IconButton, focusRingStyle } from "./primitives";
 import { SubagentSteps, persistedToolState } from "./toolCards";
 
-/** Whether a tool call launches a subagent and belongs in the Subagent card grid. */
-export function isSubagentLaunchCall(call: Pick<ToolCallView, "name">): boolean {
-  return isSubagentLaunchToolName(call.name);
-}
-
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -110,6 +105,7 @@ function extractResultPreview(call: ToolCallView): string {
 
 interface ResolvedSubagentCardModel {
   linkedSessionId: string;
+  followupAgentId: string;
   identitySeed: string;
   avatarId: ReturnType<typeof resolveSubagentAvatarId>;
   name: string;
@@ -131,7 +127,10 @@ function resolveSubagentCardModel(
   const result = asRecord(call.result);
   const toolCallId = call.id?.trim() || "";
   const normalized = normalizeToolName(call.name);
-  const isBackgroundSpawn = normalized === "agentspawn" || normalized === "agentfork";
+  const isFollowup = normalized === "agentsendinput";
+  const isBackgroundCall = normalized === "agentspawn" || normalized === "agentfork" || isFollowup;
+  const agentId = firstString(input, ["agent_id", "agentId"]) || firstString(result, ["agent_id", "agentId"]);
+  const followupAgentId = isFollowup ? agentId : "";
 
   const liveLink = linkedSubagentForTool(parentSessionKey, toolCallId);
   const directSessionId =
@@ -142,12 +141,12 @@ function resolveSubagentCardModel(
     parentSessionKey,
     toolCallId,
     liveLink?.childSessionId || directSessionId,
+    followupAgentId,
   );
   const linkedSessionId = liveLink?.childSessionId || lineage?.sessionId || directSessionId || "";
 
   const fallbackAlias =
-    firstString(input, ["agent_id", "agentId"]) ||
-    firstString(result, ["agent_id", "agentId"]) ||
+    agentId ||
     toolCallId ||
     call.detail ||
     call.name;
@@ -162,6 +161,7 @@ function resolveSubagentCardModel(
     firstString(input, ["agent_type", "agentType", "subagent_type", "subagentType"]) ||
     (normalized === "agentfork" ? "Fork" : "") ||
     firstString(input, ["description"]) ||
+    (isFollowup ? firstString(input, ["prompt"]) : "") ||
     call.detail?.trim() ||
     tr("subagent.unknownAgent");
 
@@ -203,7 +203,7 @@ function resolveSubagentCardModel(
     state = "running";
   } else if (lineage?.status === "completed") {
     state = "completed";
-  } else if (isBackgroundSpawn && toolState === "completed" && result?.status === "started") {
+  } else if (isBackgroundCall && toolState === "completed" && result?.status === "started") {
     state = live ? "running" : "completed";
   } else if (toolState === "running") {
     state = "running";
@@ -214,7 +214,7 @@ function resolveSubagentCardModel(
   const durationMs =
     typeof childRuntime.durationMs === "number"
       ? childRuntime.durationMs
-      : !isBackgroundSpawn && typeof call.durationMs === "number"
+      : !isBackgroundCall && typeof call.durationMs === "number"
         ? call.durationMs
         : undefined;
 
@@ -228,6 +228,7 @@ function resolveSubagentCardModel(
 
   return {
     linkedSessionId,
+    followupAgentId,
     identitySeed,
     avatarId,
     name,
@@ -309,9 +310,15 @@ function SubagentCardItem(props: {
     return palette().text;
   });
 
-  const interactive = computed(() => Boolean(model().linkedSessionId || model().hasInlineDetails));
+  const interactive = computed(() => Boolean(
+    model().linkedSessionId || model().followupAgentId || model().hasInlineDetails,
+  ));
   const showOpenArrow = computed(() => hovered() && interactive());
-  const statusText = computed(() => statusLabelOf(model().state, model().durationMs));
+  const statusText = computed(() =>
+    model().state === "incubating" && normalizeToolName(props.call().name) === "agentsendinput"
+      ? tr("common.sending")
+      : statusLabelOf(model().state, model().durationMs),
+  );
   const suppressCharMotion = () => isHeadlessMotionSync() || motionReduced();
 
   const cardStyle = (): ViewStyle => ({
@@ -841,7 +848,8 @@ export function SubagentCardGrid(props: {
                   onActivate={model => {
                     const current = entry();
                     const hasInlineSteps = (current.call.subagentItems?.length ?? 0) > 0;
-                    if (model.linkedSessionId && !hasInlineSteps && !props.ephemeral) {
+                    const canOpenChild = model.linkedSessionId || (model.followupAgentId && model.state !== "failed");
+                    if (canOpenChild && !hasInlineSteps && !props.ephemeral) {
                       openChildSession(current.call, model.linkedSessionId);
                       return;
                     }
