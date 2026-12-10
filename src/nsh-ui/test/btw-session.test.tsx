@@ -100,6 +100,53 @@ test("BTW shares thinking, tools, streamed answers and hover footer without pers
   await app.waitFor("id:side-question-pane", { state: "gone" });
 });
 
+test("saving a BTW conversation opens the persisted session in the same pane with its draft", async () => {
+  const fixture = btwBackend();
+  const base = fixture.backend.handlers["openbitfun.invoke"];
+  const copies: Array<Record<string, unknown>> = [];
+  fixture.backend.handlers["openbitfun.invoke"] = (data: unknown) => {
+    const { action, request } = data as { action: string; request: Record<string, unknown> };
+    if (action === "copy_session") {
+      copies.push(request);
+      if (copies.length === 1) return { ok: false, error: "Save unavailable", transport: "dev" };
+    }
+    if (action === "get_session_transcript_view" && request.session_id === "session-copy") {
+      return { ok: true, transport: "dev", value: { sessionId: "session-copy", mode: "full", hasEarlier: false,
+        turns: fixture.requests.map((req, turnIndex) => ({ ...settledTurn(req), turnIndex })) } };
+    }
+    return base(data);
+  };
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: fixture.backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.type("composer", "/btw First side question");
+  await app.press("Send");
+  const save = "id:side-question-save";
+  for (let i = 0; i < 2; i++) {
+    await app.waitUntil(() => fixture.requests.length === i + 1);
+    const req = fixture.requests[i]!;
+    expect(app.enabled(save)).toBe(false);
+    await app.host.send("openbitfun.event", { event: "agentic://dialog-turn-completed",
+      payload: { sessionId: req.childSessionId, turnId: `btw-turn-${req.requestId}` } });
+    if (i === 0) {
+      await app.type("side-question-input", "Second side question");
+      await app.press("side-question-ask");
+    }
+  }
+  await app.type("side-question-input", "Next question draft");
+  await app.press(save);
+  await app.waitUntil(() => app.texts().join(" ").includes("Save unavailable"));
+  expect(app.value("side-question-input")).toBe("Next question draft");
+  await app.press(save);
+  await app.waitFor("id:side-question-pane", { state: "gone" });
+  await app.waitFor("id:secondary-session-pane >> text:First side question");
+  await app.waitFor("id:secondary-session-pane >> text:Second side question");
+  await app.waitFor("id:primary-session-pane >> text:Port the session list.");
+  await app.waitFor("id:sidebar-session-session-copy >> nth=0");
+  expect(app.value("secondary-composer")).toBe("Next question draft");
+  expect(copies).toHaveLength(2);
+  expect(copies[1]).toMatchObject({ source_session_id: fixture.requests[0]!.childSessionId, workspace_id: "workspace-1" });
+});
+
 test("BTW recovers missing reasoning, tool work and text from a journal after dropped events without repeating replayed chunks", async () => {
   const fixture = btwBackend();
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: fixture.backend.handlers } });

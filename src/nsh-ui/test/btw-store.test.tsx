@@ -4,7 +4,7 @@ import "../src/sessionStatusStore";
 import type { BackendConnection, BackendEvent } from "../src/backendConnection";
 import { backendConnection, installBackendConnection } from "../src/bridge";
 import {
-  askSideQuestion, refreshSideQuestionTranscript, resetSideQuestion,
+  askSideQuestion, refreshSideQuestionTranscript, resetSideQuestion, saveSideQuestionAsSession,
   sideQuestion, sideQuestionHistory, subscribeSideQuestionEvents,
 } from "../src/btwStore";
 
@@ -19,6 +19,8 @@ function connection() {
     async invoke(command, args) {
       const request = (args?.request ?? {}) as { target?: string; command?: string; args?: Record<string, unknown> };
       calls.push({ target: request.target, command: request.command ?? command, args: request.args ?? args ?? {} });
+      if (command === "fleet_navigator") return { revision: 1, full: true, devices: [], removedDeviceIds: [] };
+      if (request.command === "copy_session") return { sessionId: "saved-child" };
       if (request.command === "get_session_transcript_view") return { sessionId: sideQuestion()?.childSessionId, mode: "full", turns: [], hasEarlier: false };
       return { ok: true };
     },
@@ -55,6 +57,30 @@ test("BTW events and transcript reads stay on the owner, even when another devic
     expect(sideQuestion()?.childSessionId === first.childSessionId).toBe(false);
     expect(sideQuestionHistory().length).toBe(1);
     expect(host.calls.filter(call => call.command === "btw_ask_stream").map(call => call.target)).toEqual(["runtime-b", "runtime-a"]);
+  } finally {
+    resetSideQuestion();
+    installBackendConnection(previous);
+  }
+});
+
+test("saving a side conversation targets its owner and repeated presses create one session", async () => {
+  const previous = backendConnection();
+  const host = connection();
+  installBackendConnection(host.wire);
+  resetSideQuestion();
+  subscribeSideQuestionEvents();
+  try {
+    await askSideQuestion({ sessionId: "parent", deviceId: "runtime-b", workspaceId: "remote-workspace" }, "Save this question");
+    const current = sideQuestion()!;
+    host.push("runtime-b", "dialog-turn-completed", { sessionId: current.childSessionId, turnId: current.turnId });
+    const opened: string[][] = [];
+    const open = (...args: string[]) => { opened.push(args); };
+    await Promise.all([saveSideQuestionAsSession(open), saveSideQuestionAsSession(open)]);
+    expect(host.calls.filter(call => call.command === "copy_session")).toEqual([{
+      target: "runtime-b", command: "copy_session",
+      args: { request: { source_session_id: current.childSessionId, workspace_id: "remote-workspace" } },
+    }]);
+    expect(opened).toEqual([["saved-child", "runtime-b", "remote-workspace"]]);
   } finally {
     resetSideQuestion();
     installBackendConnection(previous);

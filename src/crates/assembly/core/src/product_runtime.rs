@@ -5903,6 +5903,7 @@ mod tests {
                 })
                 .await
                 .expect("temporary historical forks preserve the matching context snapshot");
+            assert_eq!(old_boundary.session_name, "Temporary question (1)");
             let older_context = persistence
                 .load_turn_context_snapshot(&storage_path, &old_boundary.session_id, 0)
                 .await
@@ -5912,17 +5913,20 @@ mod tests {
             assert!(older_context.contains("Inherited parent context"));
             assert!(older_context.contains("Answer 0"));
             assert!(!older_context.contains("Compacted temporary context"));
+            let save_request = AgentSessionForkRequest {
+                workspace_id: Some(record.id.clone()),
+                workspace_path: String::new(),
+                source_session_id: temporary.session_id.clone(),
+                remote_connection_id: None,
+                remote_ssh_host: None,
+            };
             let saved = port
-                .fork_session_at_turn(AgentSessionForkAtTurnRequest {
-                    workspace_id: Some(record.id.clone()),
-                    workspace_path: String::new(),
-                    source_session_id: temporary.session_id.clone(),
-                    source_turn_id: "btw-turn-2".to_string(),
-                    remote_connection_id: None,
-                    remote_ssh_host: None,
-                })
+                .fork_session(save_request.clone())
                 .await
                 .expect("save temporary BTW through the existing fork port");
+            assert_eq!(saved.session_name, "Temporary question");
+            let duplicate = port.fork_session(save_request).await.unwrap();
+            assert_eq!(duplicate.session_name, "Temporary question (2)");
             let saved_session = persistence
                 .load_session(&storage_path, &saved.session_id)
                 .await
@@ -5972,6 +5976,7 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert_eq!(saved_metadata.relationship, None);
+            assert_eq!(saved_metadata.session_name, saved.session_name);
             assert_eq!(
                 session_manager
                     .get_session(&temporary.session_id)

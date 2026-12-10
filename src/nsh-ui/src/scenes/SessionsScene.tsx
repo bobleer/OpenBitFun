@@ -27,7 +27,7 @@ import type {
 import { Button as NativeButton, DiffView, Input, TextView } from "nsh/base";
 import { Haptics } from "nsh/mobile";
 import { CaptionActionStrip, SceneAtWindowTop, SceneCaptionInset, SceneLeadingNavigation, SceneToolbarBottomPadding, SceneWorkbenchTabs } from "../ui/titleBar";
-import { backendConnection, fleetActive, fleetDeviceContext, invokeCommand } from "../bridge";
+import { backendConnection, entryDeviceId, fleetActive, fleetDeviceContext, invokeCommand, transportKind } from "../bridge";
 import { errorMessageOf } from "../backendConnection";
 import { bindPickerNavigation } from "../ui/pickerNavigation";
 import { ConversationGreeting, WelcomeGreeting } from "../../../../design-system/packages/nsh-ui/src/welcome";
@@ -594,6 +594,7 @@ import {
   removeSideQuestionImageAttachment,
   removeSideQuestionSessionReference,
   requestSideQuestionClose,
+  saveSideQuestionAsSession,
   sideQuestion,
   sideQuestionChildId,
   sideQuestionCloseRequest,
@@ -14000,6 +14001,11 @@ function BtwSessionPane(props?: { compact?: boolean; auxPaneHosted?: boolean }) 
   const current = () => sideQuestion();
   const history = () => sideQuestionHistory();
   const running = computed(() => current()?.state === "running");
+  const supportsSave = computed(() => {
+    const device = current()?.deviceId;
+    return !fleetActive() || (transportKind() === "native" && device === entryDeviceId()) ||
+      Boolean(device && fleetDeviceById(device)?.hostCapabilities?.includes("whole_session_copy_v1"));
+  });
   const canSend = computed(
     () =>
       !running() && !sideQuestionClosing() && !sideQuestionStopping() &&
@@ -14289,6 +14295,20 @@ function BtwSessionPane(props?: { compact?: boolean; auxPaneHosted?: boolean }) 
                     accessibilityLabel="side-question-new"
                     tooltip={tr("nav.newSession")}
                     onPress={() => requestSideQuestionClose(undefined, "reset")}
+                  />
+                </If>
+                <If when={history().length > 0 && supportsSave() && !sideQuestionUnsupported()}>
+                  <IconButton
+                    icon="pin"
+                    size="xs"
+                    testID="side-question-save"
+                    accessibilityLabel={tr("btw.saveAsSession")}
+                    tooltip={tr("btw.saveAsSession")}
+                    disabled={running() || !current()?.workspaceId || sideQuestionClosing() || sideQuestionStopping()}
+                    onPress={() => void saveSideQuestionAsSession((id, device, workspace) => {
+                      if (compactLayout()) selectSession(id, device, workspace);
+                      else selectSecondarySession(id, device, workspace);
+                    }).catch(error => pushToast(tr("btw.saveFailed", { error: localizeHostError(error) }), "error"))}
                   />
                 </If>
                 <IconButton

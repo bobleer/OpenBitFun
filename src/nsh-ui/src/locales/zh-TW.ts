@@ -4907,6 +4907,8 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "btw.skipClosePrompt": "不再提示",
   "btw.replaceAction": "取代",
   "btw.resetAction": "開始新側問",
+  "btw.saveAsSession": "儲存為一般會話",
+  "btw.saveFailed": "無法將臨時提問儲存為一般會話：{{error}}",
   "btw.stopFailed": "無法停止側問：{{error}}",
   "background.runningOne": "1 個背景任務正在執行",
   "background.runningOther": "{{count}} 個背景任務正在執行",

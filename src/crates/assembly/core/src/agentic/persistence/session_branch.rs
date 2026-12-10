@@ -183,8 +183,17 @@ impl PersistenceManager {
             })?;
         let copied_turn_count = request.boundary.copied_turn_count(source_turn_index);
 
-        let target_session_name =
-            format_branch_session_name(&branch_lineage.base_session_name, branch_lineage.ordinal);
+        // A whole temporary conversation gets its own title on first save.
+        let target_session_name = if source_session.kind == SessionKind::EphemeralChild
+            && copied_turn_count == source_turns.len()
+            && !metadata_list
+                .iter()
+                .any(|row| row.session_name.trim() == branch_lineage.base_session_name)
+        {
+            branch_lineage.base_session_name.clone()
+        } else {
+            format_branch_session_name(&branch_lineage.base_session_name, branch_lineage.ordinal)
+        };
         let target_agent_type = source_session.agent_type.clone();
 
         let mut target_config = source_session.config.clone();

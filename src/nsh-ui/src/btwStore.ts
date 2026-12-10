@@ -14,7 +14,8 @@ import {
 } from "./attachmentStore";
 import { replayStepStartTime, type StepStartTime } from "./liveToolEvents";
 import type { LiveModelRound } from "./agentEvents";
-import type { SessionTranscriptView, TranscriptTurnView } from "./api";
+import { copySession, type SessionTranscriptView, type TranscriptTurnView } from "./api";
+import { captureSessionDraft } from "./composerDraftStore";
 import { chooseSessionPermissionMode, contextUsage, restoreContextUsage } from "./composerStatusStore";
 import type { PermissionMode } from "./permissionPolicyStore";
 import { admitRuntimeEvent, type RuntimeReplayFloor } from "./runtimeEventReplay";
@@ -27,9 +28,9 @@ import {
   type SessionReferenceDraft,
 } from "./sessionReferences";
 import { reduceSideQuestionRounds, SIDE_QUESTION_EVENTS } from "./sideQuestionEvents";
-import { focusedPane, sessionKey, workspaces } from "./state";
+import { focusedPane, refreshCreatedSessionRow, sessionKey, workspaces } from "./state";
 import { noteTranscriptSource } from "./toolDetailStore";
-import { fleetActive, invokeCommand, listenEvent } from "./bridge";
+import { backendConnection, fleetActive, invokeCommand, listenEvent } from "./bridge";
 import { isMissingCommand } from "./settingsMutations";
 
 export { sideQuestionOpen } from "./sessionIdentity";
@@ -161,6 +162,36 @@ async function finishSideQuestionClose(request: SideQuestionCloseRequest, skipNe
     sideQuestionClosing.set(false);
   }
   request.afterClose?.();
+}
+
+/** Save the host's whole child transcript, then hand the pane and its draft to the new session. */
+export async function saveSideQuestionAsSession(
+  openSaved: (sessionId: string, deviceId: string, workspaceId: string) => void,
+): Promise<void> {
+  const current = sideQuestion();
+  if (!current?.workspaceId || current.state === "running" || sideQuestionUnsupported() ||
+      sideQuestionClosing() || sideQuestionStopping() || sideQuestionCloseRequest()) return;
+  const { childSessionId, deviceId, workspaceId } = current;
+  const connection = backendConnection();
+  sideQuestionClosing.set(true);
+  try {
+    const saved = await copySession(childSessionId, workspaceId, { target: deviceId });
+    if (connection !== backendConnection()) return;
+    if (!saved?.sessionId) throw new Error("Missing session ID in copy_session response");
+    const id = saved.sessionId;
+    refreshCreatedSessionRow(workspaceId, deviceId, id);
+    if (!sideQuestionOpen() || sideQuestionChildId() !== childSessionId) return;
+    batch(() => {
+      captureSessionDraft(sessionKey(id, deviceId)).update(() => ({
+        text: sideQuestionDraft(), images: sideQuestionImageAttachments(),
+        files: sideQuestionFileAttachments(), references: sideQuestionSessionReferences(),
+      }));
+      resetSideQuestion();
+      openSaved(id, deviceId, workspaceId);
+    });
+  } finally {
+    sideQuestionClosing.set(false);
+  }
 }
 
 export function addSideQuestionImageAttachment(item: ImageAttachment): void {
@@ -543,7 +574,7 @@ export function subscribeSideQuestionEvents(): void {
   });
 }
 
-/** Test seam. */
+/** Release the temporary pane after saving or resetting the UI. */
 export function resetSideQuestion(): void {
   batch(() => {
     resetSideQuestionThread();

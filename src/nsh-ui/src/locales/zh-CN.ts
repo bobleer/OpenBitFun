@@ -4907,6 +4907,8 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "btw.skipClosePrompt": "不再提示",
   "btw.replaceAction": "替换",
   "btw.resetAction": "开始新侧问",
+  "btw.saveAsSession": "保存为普通会话",
+  "btw.saveFailed": "无法将临时提问保存为普通会话：{{error}}",
   "btw.stopFailed": "无法停止侧问：{{error}}",
   "background.runningOne": "1 个后台任务正在运行",
   "background.runningOther": "{{count}} 个后台任务正在运行",

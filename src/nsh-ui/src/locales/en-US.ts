@@ -4908,6 +4908,8 @@ export const enUSMessages = {
   "btw.skipClosePrompt": "Don't ask again",
   "btw.replaceAction": "Replace",
   "btw.resetAction": "Start new",
+  "btw.saveAsSession": "Save as a regular session",
+  "btw.saveFailed": "Could not save the side conversation: {{error}}",
   "btw.stopFailed": "Could not stop the side conversation: {{error}}",
   "background.runningOne": "1 background task running",
   "background.runningOther": "{{count}} background tasks running",
