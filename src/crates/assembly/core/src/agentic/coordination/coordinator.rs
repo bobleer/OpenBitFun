@@ -4719,7 +4719,7 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
         let is_chinese = Self::is_chinese_locale().await;
         let kickoff_query = Self::assistant_bootstrap_kickoff_query(is_chinese);
         let expected_reply_language = if is_chinese { "Chinese" } else { "English" };
-        let workspace_binding = WorkspaceBinding::resolve_with_service(
+        WorkspaceBinding::resolve_with_service(
             session.config.workspace_id.as_deref().ok_or_else(|| {
                 OpenBitFunError::service("Assistant bootstrap requires its workspace ID")
             })?,
@@ -4733,15 +4733,7 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
         .await?;
         let (model_id, _) = self
             .execution_engine
-            .resolve_model_id_for_turn(
-                &session,
-                ASSISTANT_BOOTSTRAP_AGENT_TYPE,
-                Some(&workspace_binding),
-                0,
-                None,
-                None,
-                ImageInputRequirement::None,
-            )
+            .resolve_model_id_for_turn(&session, 0, None, None, ImageInputRequirement::None)
             .await?;
 
         let ai_client_factory =
@@ -7644,6 +7636,11 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
             user_message_metadata = Some(metadata);
         }
 
+        session = self
+            .session_manager
+            .bind_legacy_model_for_turn(session)
+            .await?;
+
         // Only new input can require a visual model. Admission can check it
         // without loading or cloning any images in the session's earlier turns.
         let mut image_input_messages = additional_prepended_messages.clone();
@@ -7670,15 +7667,7 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
         // first generation.
         let (resolved_model_id, resolved_model_binding_fingerprint) = self
             .execution_engine
-            .resolve_model_id_for_turn(
-                &session,
-                &effective_agent_type,
-                session_workspace.as_ref(),
-                turn_index,
-                None,
-                None,
-                image_requirement,
-            )
+            .resolve_model_id_for_turn(&session, turn_index, None, None, image_requirement)
             .await?;
         if image_requirement != ImageInputRequirement::None {
             let config_service = crate::service::config::get_global_config_service().await?;
@@ -8001,6 +7990,12 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
                 pool_id.clone(),
             );
         }
+        let title_binding = (turn_index == 0 && !suppress_session_title_generation).then(|| {
+            (
+                resolved_model_id.clone(),
+                resolved_model_binding_fingerprint.clone(),
+            )
+        });
         context_vars.insert(
             INTERRUPTED_TURN_RESOLVED_MODEL_ID_METADATA_KEY.to_string(),
             resolved_model_id,
@@ -8133,7 +8128,7 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
         };
 
         // Auto-generate session title on first message
-        if turn_index == 0 && !suppress_session_title_generation {
+        if let Some((title_model, title_fingerprint)) = title_binding {
             let sm = self.session_manager.clone();
             let eq = self.event_queue.clone();
             let sid = session_id.clone();
@@ -8146,7 +8141,13 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
             tokio::spawn(async move {
                 let allow_ai = is_ai_session_title_generation_enabled().await;
                 let resolved = sm
-                    .resolve_session_title(&sid, &msg, Some(20), allow_ai)
+                    .resolve_session_title_for_turn(
+                        &sid,
+                        &msg,
+                        Some(20),
+                        allow_ai,
+                        Some((&title_model, &title_fingerprint)),
+                    )
                     .await;
 
                 match sm

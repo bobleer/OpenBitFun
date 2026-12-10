@@ -802,13 +802,13 @@ impl ExecutionEngine {
             turn_postprocessor,
             round_executor,
             event_queue,
+            model_pools: session_manager.model_pools.clone(),
             session_manager,
             context_compressor,
             config,
             round_model_router: None,
             generation_messages: DashMap::new(),
             prompt_suggestions: PromptSuggestionRuntime::new(),
-            model_pools: Arc::new(super::model_pool::ModelPoolRuntime::default()),
         }
     }
 
@@ -1141,49 +1141,6 @@ impl ExecutionEngine {
         }
 
         Self::is_recoverable_historical_image_error(err)
-    }
-
-    fn resolve_model_id_for_turn_selection(
-        ai_config: &crate::service::config::types::AIConfig,
-        configured_model_id: &str,
-        frozen_model_id: Option<&str>,
-    ) -> OpenBitFunResult<String> {
-        if let Some(frozen_model_id) = frozen_model_id
-            .map(str::trim)
-            .filter(|model_id| !model_id.is_empty())
-        {
-            return ai_config
-                .resolve_model_reference(frozen_model_id)
-                .ok_or_else(|| {
-                    OpenBitFunError::Validation(format!(
-                        "Frozen dialog turn model contract is unavailable: {frozen_model_id}"
-                    ))
-                });
-        }
-
-        // A reference to one of this device's models qualified with its own
-        // id reads as the plain model id.
-        let configured_model_id =
-            crate::service::fleet::models::local_model_ref(configured_model_id);
-        let configured_model_id = configured_model_id.trim();
-        let selector = if configured_model_id.is_empty() || configured_model_id == "default" {
-            "primary"
-        } else {
-            configured_model_id
-        };
-        if let Some(resolved) = ai_config.resolve_model_selection(selector) {
-            return Ok(resolved);
-        }
-        // Another device's model that this host cannot resolve now fails the
-        // turn with its reason; it never silently runs the primary model.
-        if let Some(error) = crate::service::fleet::models::unresolved_model_error(selector) {
-            return Err(OpenBitFunError::AIClient(error));
-        }
-        ai_config.resolve_model_selection("primary").ok_or_else(|| {
-            OpenBitFunError::AIClient(
-                "Dialog turn model could not resolve a concrete primary model".to_string(),
-            )
-        })
     }
 
     fn validate_frozen_reasoning_contract(
@@ -1956,8 +1913,6 @@ impl ExecutionEngine {
     pub(crate) async fn resolve_model_id_for_turn(
         &self,
         session: &Session,
-        agent_type: &str,
-        workspace: Option<&WorkspaceBinding>,
         turn_index: usize,
         frozen_model_id: Option<&str>,
         frozen_model_binding_fingerprint: Option<&str>,
@@ -1967,24 +1922,9 @@ impl ExecutionEngine {
             let pool_id = session.config.model_pool_id.as_deref().ok_or_else(|| {
                 OpenBitFunError::validation("Pool session has no model pool selection")
             })?;
-            if let Some(binding) = session.config.model_pool_binding.clone() {
-                self.model_pools
-                    .restore_binding(
-                        &session.session_id,
-                        session.config.model_pool_selection_revision,
-                        binding,
-                    )
-                    .await?;
-            }
             return self
                 .model_pools
-                .preview(
-                    &session.session_id,
-                    session.config.model_pool_selection_revision,
-                    pool_id,
-                    session.config.enable_tools,
-                    image_requirement,
-                )
+                .preview_session_pool(session, pool_id, image_requirement)
                 .await;
         }
         let ai_config = SessionManager::load_ai_config_for_session(&session.config)
@@ -1994,106 +1934,16 @@ impl ExecutionEngine {
                     "Failed to get config service for model resolution".to_string(),
                 )
             })?;
-        if matches!(
-            session.config.model_binding_policy,
-            SessionModelBindingPolicy::ApprovedImmutable
-        ) {
-            let model_id = session
-                .config
-                .model_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|model_id| !model_id.is_empty())
-                .ok_or_else(|| {
-                    OpenBitFunError::AIClient(
-                        "Approved immutable session has no concrete model id".to_string(),
-                    )
-                })?;
-            let expected_fingerprint = session
-                .config
-                .model_binding_fingerprint
-                .as_deref()
-                .ok_or_else(|| {
-                    OpenBitFunError::AIClient(
-                        "Approved immutable session has no model binding fingerprint".to_string(),
-                    )
-                })?;
-            let mut matches = ai_config
-                .models
-                .iter()
-                .filter(|model| model.enabled && model.id == model_id);
-            let model = matches.next().ok_or_else(|| {
-                OpenBitFunError::AIClient(format!(
-                    "Approved model configuration is unavailable: {}",
-                    model_id
-                ))
-            })?;
-            if matches.next().is_some()
-                || model_runtime_binding_fingerprint(model) != expected_fingerprint
-            {
-                return Err(OpenBitFunError::AIClient(format!(
-                    "Approved model binding changed before execution: {}",
-                    model_id
-                )));
-            }
-            return Ok((model_id.to_string(), expected_fingerprint.to_string()));
-        }
-
-        let agent_registry = get_agent_registry();
-        let fallback_model_id = agent_registry
-            .get_model_id_for_agent(
-                agent_type,
-                workspace.and_then(|binding| binding.workspace_id.as_deref()),
+        let (model_id, model_binding_fingerprint) = self
+            .session_manager
+            .resolve_session_model_binding(
+                session,
+                &ai_config,
+                frozen_model_id,
+                frozen_model_binding_fingerprint,
+                image_requirement,
             )
-            .await
-            .map_err(|e| OpenBitFunError::AIClient(format!("Failed to get model ID: {}", e)))?;
-        let configured_model_id = session
-            .config
-            .model_id
-            .as_ref()
-            .map(|model_id| model_id.trim())
-            .filter(|model_id| !model_id.is_empty())
-            .map(str::to_string)
-            .unwrap_or(fallback_model_id.clone());
-        // Retained smart records still use their primary slot while release
-        // routing is closed. An explicit manual choice clears this policy in
-        // SessionManager; reads and execution never rewrite the saved record.
-        let configured_model_id = if session.config.model_routing.as_deref() == Some("smart")
-            && session.config.model_binding_policy != SessionModelBindingPolicy::ApprovedImmutable
-            && session.kind != crate::agentic::core::SessionKind::Subagent
-        {
-            "primary".to_string()
-        } else {
-            configured_model_id
-        };
-        let model_id = Self::resolve_model_id_for_turn_selection(
-            &ai_config,
-            &configured_model_id,
-            frozen_model_id,
-        )?;
-        let model = ai_config
-            .models
-            .iter()
-            .find(|model| model.enabled && model.id == model_id)
-            .ok_or_else(|| {
-                if frozen_model_id.is_some() {
-                    OpenBitFunError::Validation(format!(
-                        "Frozen dialog turn model contract is unavailable: {model_id}"
-                    ))
-                } else {
-                    OpenBitFunError::AIClient(format!(
-                        "Dialog turn model configuration is unavailable: {model_id}"
-                    ))
-                }
-            })?;
-        let model_binding_fingerprint = model_runtime_binding_fingerprint(model);
-        if frozen_model_binding_fingerprint
-            .is_some_and(|expected| expected != model_binding_fingerprint)
-        {
-            return Err(OpenBitFunError::Validation(format!(
-                "Frozen dialog turn model contract changed before execution: model_id={model_id}"
-            )));
-        }
+            .await?;
         if frozen_model_id.is_some() {
             info!(
                 "Using frozen dialog turn model: session_id={}, turn_index={}, resolved_model_id={}",
@@ -2710,8 +2560,6 @@ impl ExecutionEngine {
         let (model_id, model_binding_fingerprint) = self
             .resolve_model_id_for_turn(
                 session,
-                &context.agent_type,
-                context.workspace.as_ref(),
                 context.turn_index,
                 context
                     .context
@@ -3564,8 +3412,6 @@ impl ExecutionEngine {
             } else {
                 self.resolve_model_id_for_turn(
                     &session,
-                    &agent_type,
-                    context.workspace.as_ref(),
                     context.turn_index,
                     context
                         .context
@@ -7870,7 +7716,7 @@ mod tests {
         ai_config.default_models.fast = Some("deleted-fast-model".to_string());
 
         assert_eq!(
-            ExecutionEngine::resolve_model_id_for_turn_selection(&ai_config, "fast", None).unwrap(),
+            SessionManager::resolve_model_id_for_turn_selection(&ai_config, "fast", None).unwrap(),
             "model-primary"
         );
     }
@@ -7887,7 +7733,7 @@ mod tests {
         ai_config.default_models.primary = Some("model-new-default".to_string());
 
         assert_eq!(
-            ExecutionEngine::resolve_model_id_for_turn_selection(
+            SessionManager::resolve_model_id_for_turn_selection(
                 &ai_config,
                 "primary",
                 Some("model-original"),
@@ -7902,7 +7748,7 @@ mod tests {
         let ai_config = AIConfig::default();
 
         let error =
-            ExecutionEngine::resolve_model_id_for_turn_selection(&ai_config, "primary", None)
+            SessionManager::resolve_model_id_for_turn_selection(&ai_config, "primary", None)
                 .expect_err("a symbolic selector cannot become the frozen Turn model");
 
         assert!(error.to_string().contains("primary model"), "{error}");
@@ -7917,7 +7763,7 @@ mod tests {
             ..Default::default()
         };
 
-        let error = ExecutionEngine::resolve_model_id_for_turn_selection(
+        let error = SessionManager::resolve_model_id_for_turn_selection(
             &ai_config,
             "primary",
             Some("model-original"),

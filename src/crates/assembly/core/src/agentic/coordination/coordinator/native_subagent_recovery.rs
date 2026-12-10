@@ -79,21 +79,9 @@ impl ConversationCoordinator {
         turn_index: usize,
         deadline: Option<Instant>,
     ) -> OpenBitFunResult<serde_json::Value> {
-        let workspace = self
-            .session_manager
-            .build_workspace_binding(&session.config)
-            .await;
         let (model, binding) = self
             .execution_engine
-            .resolve_model_id_for_turn(
-                session,
-                agent_type,
-                workspace.as_ref(),
-                turn_index,
-                None,
-                None,
-                ImageInputRequirement::None,
-            )
+            .resolve_model_id_for_turn(session, turn_index, None, None, ImageInputRequirement::None)
             .await?;
         let selection = session.config.reasoning_preset.as_deref();
         let (preset, fingerprint) =
