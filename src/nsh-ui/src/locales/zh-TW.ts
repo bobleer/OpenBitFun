@@ -3140,9 +3140,9 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "settings.models.skipSsl": "略過憑證檢查",
   "settings.models.skipSslHint": "僅用於你信任的自簽憑證閘道。",
   "settings.permissions.anyAction": "*（任意操作）",
-  "settings.acp.permissionRejectOnce": "一律拒絕工具呼叫",
-  "settings.acp.permissionAsk": "每次工具呼叫前詢問",
-  "settings.acp.permissionAllowOnce": "一律允許工具呼叫",
+  "settings.acp.permissionRejectOnce": "一律拒絕",
+  "settings.acp.permissionAsk": "每次詢問",
+  "settings.acp.permissionAllowOnce": "一律允許",
   // end settings (round 4)
   // App shell & navigation (round 4)
   "shell.window.minimize": "最小化",
